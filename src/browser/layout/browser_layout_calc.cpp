@@ -15,6 +15,10 @@ struct CalcEnv {
     int parent_px;
     int font_px;
     int root_px;
+    int vw;
+    int vh;
+    int ch_px;
+    int ex_px;
 };
 
 CalcEnv g_cenv;
@@ -68,8 +72,36 @@ const char *cl_factor(const char *p, CalcTerm *t)
                !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))) {
         if (g_cenv.font_px <= 0) return 0;   /* em needs the node font */
         t->kind = 1; t->px100 = sign * n * g_cenv.font_px; p += 2;
+    } else if ((*p == 'v' || *p == 'V') && (p[1] == 'w' || p[1] == 'W') &&
+               !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))) {
+        if (g_cenv.vw <= 0) return 0;   /* vw needs the viewport width */
+        t->kind = 1; t->px100 = sign * n * g_cenv.vw / 100; p += 2;
+    } else if ((*p == 'v' || *p == 'V') && (p[1] == 'h' || p[1] == 'H') &&
+               !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))) {
+        if (g_cenv.vh <= 0) return 0;   /* vh needs the viewport height */
+        t->kind = 1; t->px100 = sign * n * g_cenv.vh / 100; p += 2;
+    } else if ((*p == 'v' || *p == 'V') && (p[1] == 'm' || p[1] == 'M') &&
+               (p[2] == 'i' || p[2] == 'I') && (p[3] == 'n' || p[3] == 'N') &&
+               !((p[4] >= 'a' && p[4] <= 'z') || (p[4] >= 'A' && p[4] <= 'Z'))) {
+        if (g_cenv.vw <= 0 || g_cenv.vh <= 0) return 0;
+        int mn = g_cenv.vw < g_cenv.vh ? g_cenv.vw : g_cenv.vh;
+        t->kind = 1; t->px100 = sign * n * mn / 100; p += 4;
+    } else if ((*p == 'v' || *p == 'V') && (p[1] == 'm' || p[1] == 'M') &&
+               (p[2] == 'a' || p[2] == 'A') && (p[3] == 'x' || p[3] == 'X') &&
+               !((p[4] >= 'a' && p[4] <= 'z') || (p[4] >= 'A' && p[4] <= 'Z'))) {
+        if (g_cenv.vw <= 0 || g_cenv.vh <= 0) return 0;
+        int mx = g_cenv.vw > g_cenv.vh ? g_cenv.vw : g_cenv.vh;
+        t->kind = 1; t->px100 = sign * n * mx / 100; p += 4;
+    } else if ((*p == 'c' || *p == 'C') && (p[1] == 'h' || p[1] == 'H') &&
+               !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))) {
+        if (g_cenv.ch_px <= 0) return 0;   /* ch needs the '0' advance */
+        t->kind = 1; t->px100 = sign * n * g_cenv.ch_px; p += 2;
+    } else if ((*p == 'e' || *p == 'E') && (p[1] == 'x' || p[1] == 'X') &&
+               !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))) {
+        if (g_cenv.ex_px <= 0) return 0;   /* ex needs the x-height */
+        t->kind = 1; t->px100 = sign * n * g_cenv.ex_px; p += 2;
     } else if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')) {
-        return 0;   /* vw, vh, ... unsupported */
+        return 0;   /* unknown unit */
     } else {
         t->px100 = sign * n;
     }
@@ -238,11 +270,22 @@ CalcLen BrowserLayout::calc_length(const char *expr, int parent_px) const
 CalcLen BrowserLayout::calc_length_ex(const char *expr, int parent_px,
                                       int font_px, int root_px) const
 {
+    return calc_length_units(expr, parent_px, font_px, root_px, 0, 0, 0, 0);
+}
+
+CalcLen BrowserLayout::calc_length_units(const char *expr, int parent_px,
+                                         int font_px, int root_px, int vw,
+                                         int vh, int ch_px, int ex_px) const
+{
     CalcLen r = {0, 0, 0};
     if (!expr) return r;
     g_cenv.parent_px = parent_px;
     g_cenv.font_px = font_px;
     g_cenv.root_px = root_px;
+    g_cenv.vw = vw;
+    g_cenv.vh = vh;
+    g_cenv.ch_px = ch_px;
+    g_cenv.ex_px = ex_px;
     const char *p = cl_skip(expr);
     CalcTerm t;
     t.kind = 0; t.px100 = 0; t.pct100 = 0;

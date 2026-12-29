@@ -235,6 +235,86 @@ int BrowserLayout::grid_place(const GridItemSpec *items, int n, int ncol,
     return rows_used;
 }
 
+int BrowserLayout::grid_place_col(const GridItemSpec *items, int n, int nrow,
+                                  int max_cols, GridPos *out, int dense) const
+{
+    if (!items || !out || n <= 0) return 0;
+    if (nrow < 1) nrow = 1;
+    if (nrow > 64) nrow = 64;
+    if (max_cols < 1) max_cols = 1;
+    if (max_cols > 8) max_cols = 8;
+    for (int i = 0; i < 64 * 8; i++) g_grid_occ[i] = 0;
+    int cur_r = 0, cur_c = 0;
+    int cols_used = 0;
+    for (int k = 0; k < n; k++) {
+        int cs = items[k].col_span > 0 ? items[k].col_span : 1;
+        int rs = items[k].row_span > 0 ? items[k].row_span : 1;
+        if (cs > max_cols) cs = max_cols;
+        if (rs > nrow) rs = nrow;
+        int cdef = items[k].col_start > 0;
+        int rdef = items[k].row_start > 0;
+        int c0 = cdef ? items[k].col_start - 1 : -1;
+        if (c0 >= 0 && c0 + cs > max_cols) c0 = max_cols - cs;
+        if (c0 < 0) c0 = cdef ? 0 : -1;
+        int r0 = rdef ? items[k].row_start - 1 : -1;
+        if (r0 >= 0 && r0 + rs > nrow) r0 = nrow - rs;
+        if (r0 < 0) r0 = rdef ? 0 : -1;
+        int pr = -1, pc = -1;
+        if (rdef && cdef) {
+            if (grid_fits(max_cols, r0, rs, c0, cs, nrow)) { pr = r0; pc = c0; }
+            else {
+                for (int c = 0; c + cs <= max_cols && pr < 0; c++)
+                    for (int r = 0; r + rs <= nrow; r++)
+                        if (grid_fits(max_cols, r, rs, c, cs, nrow)) { pr = r; pc = c; break; }
+            }
+        } else if (rdef) {
+            /* fixed row, auto column: first free column at that row */
+            for (int c = 0; c + cs <= max_cols && pr < 0; c++)
+                if (grid_fits(max_cols, r0, rs, c, cs, nrow)) { pr = r0; pc = c; }
+            if (pr < 0) {
+                for (int r = r0; r + rs <= nrow && pr < 0; r++)
+                    for (int c = 0; c + cs <= max_cols; c++)
+                        if (grid_fits(max_cols, r, rs, c, cs, nrow)) { pr = r; pc = c; break; }
+            }
+        } else if (cdef) {
+            for (int r = 0; r + rs <= nrow && pr < 0; r++)
+                if (grid_fits(max_cols, r, rs, c0, cs, nrow)) { pr = r; pc = c0; }
+        } else if (dense) {
+            /* column dense: first free slot scanning columns top to bottom */
+            for (int c = 0; c + cs <= max_cols && pr < 0; c++)
+                for (int r = 0; r + rs <= nrow; r++)
+                    if (grid_fits(max_cols, r, rs, c, cs, nrow)) { pr = r; pc = c; break; }
+        } else {
+            /* sparse column flow: fill down a column, then move right */
+            for (int c = cur_c; c + cs <= max_cols && pr < 0; c++) {
+                int rstart = (c == cur_c) ? cur_r : 0;
+                for (int r = rstart; r + rs <= nrow; r++)
+                    if (grid_fits(max_cols, r, rs, c, cs, nrow)) { pr = r; pc = c; break; }
+            }
+            if (pr >= 0) {
+                cur_r = pr + rs;
+                if (cur_r >= nrow) { cur_r = 0; cur_c = pc + 1; }
+                else cur_c = pc;
+            }
+        }
+        if (pr < 0) {
+            pr = rdef ? r0 : 0;
+            pc = cdef ? c0 : max_cols - cs;
+            if (pc < 0) pc = 0;
+            if (pr < 0) pr = 0;
+            if (pr + rs > nrow) pr = nrow - rs;
+            if (pc + cs > max_cols) pc = max_cols - cs;
+        }
+        for (int y = pr; y < pr + rs; y++)
+            for (int x = pc; x < pc + cs; x++)
+                g_grid_occ[y * 8 + x] = 1;
+        out[k].col = pc; out[k].row = pr;
+        out[k].col_span = cs; out[k].row_span = rs;
+        if (pc + cs > cols_used) cols_used = pc + cs;
+    }
+    return cols_used;
+}
+
 int BrowserLayout::grid_shorthand(const char *v, int is_grid,
                                   struct wc_browser_grid_short *out) const
 {
@@ -272,7 +352,7 @@ int BrowserLayout::grid_shorthand(const char *v, int is_grid,
     for (int i = 0; i < ll; i++) if (left[i] == '"' || left[i] == '\'') has_quote = 1;
     /* Tokens of the rows side: quoted area strings are kept in areas only;
      * auto-flow/dense/row/column are flags, the rest builds the rows list. */
-    int rn = 0, auto_flow = 0, dense = 0;
+    int rn = 0, auto_flow = 0, dense = 0, col_flow = 0;
     const char *s = left;
     int qq = 0;
     while (*s) {
@@ -293,7 +373,8 @@ int BrowserLayout::grid_shorthand(const char *v, int is_grid,
         if (sh_tok_eq(ts, tl, "auto-flow")) { auto_flow = 1; continue; }
         if (sh_tok_eq(ts, tl, "dense")) { if (is_grid) dense = 1; continue; }
         if (is_grid && (sh_tok_eq(ts, tl, "row") || sh_tok_eq(ts, tl, "column"))) {
-            auto_flow = 1;   /* column flow is treated as row flow */
+            auto_flow = 1;
+            if (sh_tok_eq(ts, tl, "column")) col_flow = 1;
             continue;
         }
         if (rn + tl + 2 < 64) {
@@ -313,6 +394,7 @@ int BrowserLayout::grid_shorthand(const char *v, int is_grid,
     if (is_grid && auto_flow) out->rows[0] = 0;
     out->auto_flow = auto_flow;
     out->dense = dense;
+    out->col_flow = col_flow;
     out->ok = 1;
     return 1;
 }
@@ -385,7 +467,8 @@ int BrowserLayout::tracks_ncol(const struct wc_browser_tracks *tr, int cw, int g
 
 int BrowserLayout::tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
                                int force_ncol, const unsigned char *used,
-                               int *colw, unsigned char *live) const
+                               int *colw, unsigned char *live,
+                               const int *maxcap) const
 {
     struct wc_browser_track ts[8];
     int n = 0, auto_end = 0;
@@ -434,6 +517,11 @@ int BrowserLayout::tracks_size(const struct wc_browser_tracks *tr, int cw, int g
         else if (t->maxk == 1) maxpx[k] = cw * t->maxv / 100;
         else if (t->maxk == 2) fr[k] = t->maxv > 0 ? t->maxv : 1;
         else isauto[k] = 1;
+        /* fit-content(): the caller may cap it below maxv with the measured
+         * content width, so the track hugs its content and never passes the
+         * declared limit. */
+        if (t->fit && maxcap && maxcap[k] >= 0 && maxpx[k] > maxcap[k])
+            maxpx[k] = maxcap[k];
         if (maxpx[k] >= 0 && maxpx[k] < minpx[k]) maxpx[k] = minpx[k];
         if (maxpx[k] >= 0) fixed_sum += maxpx[k];
         else if (fr[k]) { fixed_sum += minpx[k]; frsum += fr[k]; }

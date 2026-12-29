@@ -78,12 +78,25 @@ public:
     CalcLen calc_length_ex(const char *expr, int parent_px, int font_px,
                            int root_px) const;
 
+    /* Same, with viewport units: vw/vh against vw/vh px, vmin/vmax against
+     * the smaller/larger of the two, ch/ex against ch_px/ex_px. Units whose
+     * context is 0 fail (ok = 0), so existing callers keep the old rules. */
+    CalcLen calc_length_units(const char *expr, int parent_px, int font_px,
+                              int root_px, int vw, int vh, int ch_px,
+                              int ex_px) const;
+
     /* Place grid items into ncol columns (1..8). Explicit starts are kept
      * when free, collisions move to the next free slot, auto items use a
      * sparse row/column cursor, or the first free slot when dense != 0.
      * Returns the number of rows used. */
     int grid_place(const GridItemSpec *items, int n, int ncol, int max_rows,
                    GridPos *out, int dense = 0) const;
+
+    /* grid-auto-flow: column [dense] placement: auto items fill the nrow
+     * rows of a column before moving to the next column (implicit columns
+     * up to max_cols). Returns the number of columns used. */
+    int grid_place_col(const GridItemSpec *items, int n, int nrow, int max_cols,
+                       GridPos *out, int dense = 0) const;
 
     /* Split the grid-template / grid shorthands into rows, columns, quoted
      * area rows and auto-flow flags. Returns out->ok (1 parsed, 2 none). */
@@ -104,7 +117,8 @@ public:
      * column count. */
     int tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
                     int force_ncol, const unsigned char *used,
-                    int *colw, unsigned char *live) const;
+                    int *colw, unsigned char *live,
+                    const int *maxcap = 0) const;
 
     int border_bottom(int y0, int content_bottom, int padding_bottom,
                       int border_w) const;

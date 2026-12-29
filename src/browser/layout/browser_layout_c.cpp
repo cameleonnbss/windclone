@@ -62,6 +62,17 @@ int wc_browser_calc_ex(const char *expr, int parent_px, int font_px, int root_px
     return r.ok;
 }
 
+int wc_browser_calc_units(const char *expr, int parent_px, int font_px, int root_px,
+                          int vw, int vh, int ch_px, int ex_px,
+                          int *px, int *pct)
+{
+    wcl::CalcLen r = g_layout.calc_length_units(expr, parent_px, font_px, root_px,
+                                                vw, vh, ch_px, ex_px);
+    if (px) *px = r.px;
+    if (pct) *pct = r.pct;
+    return r.ok;
+}
+
 int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int ncol,
                           int max_rows, struct wc_browser_grid_pos *out)
 {
@@ -113,4 +124,34 @@ int wc_browser_tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
                            int *colw, unsigned char *live)
 {
     return g_layout.tracks_size(tr, cw, gap, force_ncol, used, colw, live);
+}
+
+int wc_browser_tracks_size_cap(const struct wc_browser_tracks *tr, int cw, int gap,
+                               int force_ncol, const unsigned char *used,
+                               int *colw, unsigned char *live, const int *maxcap)
+{
+    return g_layout.tracks_size(tr, cw, gap, force_ncol, used, colw, live, maxcap);
+}
+
+int wc_browser_grid_place_col(const struct wc_browser_grid_item *items, int n, int nrow,
+                              int max_cols, int dense, struct wc_browser_grid_pos *out)
+{
+    if (!items || !out) return 0;
+    wcl::GridItemSpec spec[48] = {};
+    wcl::GridPos pos[48] = {};
+    if (n > 48) n = 48;
+    for (int i = 0; i < n; i++) {
+        spec[i].col_start = items[i].col_start;
+        spec[i].col_span = items[i].col_span;
+        spec[i].row_start = items[i].row_start;
+        spec[i].row_span = items[i].row_span;
+    }
+    int cols = g_layout.grid_place_col(spec, n, nrow, max_cols, pos, dense);
+    for (int i = 0; i < n; i++) {
+        out[i].col = pos[i].col;
+        out[i].row = pos[i].row;
+        out[i].col_span = pos[i].col_span;
+        out[i].row_span = pos[i].row_span;
+    }
+    return cols;
 }

@@ -837,6 +837,7 @@ struct g_fontface {
 static struct g_fontface g_fontfaces[GFONTFACE_MAX];
 static int g_fontfaces_n;
 static int g_n_grid_placed, g_n_calc, g_n_dense;
+static int g_n_gcol, g_n_rowfit, g_n_gap_pct, g_n_vunits;
 static int g_n_tracks, g_n_autofit, g_n_text, g_n_aspect, g_n_bbox;
 /* Expressions of width/height that need the containing width at layout
  * time (min()/max()/clamp() with a percentage); 1-based offsets. */
@@ -1307,6 +1308,7 @@ struct g_style {
     /* modern CSS: positioning, flex, grid, effects */
     int16_t pos_top, pos_left, pos_right, pos_bottom;
     int16_t gap, row_gap;
+    int16_t gap_pct, row_gap_pct; /* % part of column-gap / row-gap */
     int16_t flex_basis, tr_x, tr_y, tr_xp, tr_yp;
     int16_t shadow_x, shadow_y, shadow_blur, grad_angle;
     uint32_t shadow_c, grad_c1, grad_c2;
@@ -1323,6 +1325,7 @@ struct g_style {
     int16_t area_id[8];
     uint8_t area_r0[8], area_c0[8], area_r1[8], area_c1[8];
     uint8_t gflow_dense;          /* grid-auto-flow: row dense */
+    uint8_t gflow_col;            /* grid-auto-flow: column */
     int16_t width_expr, height_expr; /* 1 + offset in g_calc_expr: min()/max()/clamp() waiting for the container width */
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
@@ -1613,9 +1616,15 @@ static int g_len_val(const char *v, int parent_px, int *is_pct)
     else if (v[0] == 'r' && v[1] == 'e' && v[2] == 'm') res = (hundred * g_root_fpx) / 100;
     else if (v[0] == 'v' && v[1] == 'w') res = (hundred * GFX_W) / 10000;
     else if (v[0] == 'v' && v[1] == 'h') res = (hundred * GFX_BODY_H) / 10000;
+    else if (v[0] == 'v' && v[1] == 'm' && v[2] == 'i' && v[3] == 'n')
+        res = (hundred * (GFX_W < GFX_BODY_H ? GFX_W : GFX_BODY_H)) / 10000;
+    else if (v[0] == 'v' && v[1] == 'm' && v[2] == 'a' && v[3] == 'x')
+        res = (hundred * (GFX_W > GFX_BODY_H ? GFX_W : GFX_BODY_H)) / 10000;
+    else if (v[0] == 'c' && v[1] == 'h') res = (hundred * (parent_px * 3 / 5)) / 10000;
+    else if (v[0] == 'e' && v[1] == 'x') res = (hundred * (parent_px / 2)) / 10000;
     else if (v[0] == 'p' && v[1] == 't') res = (hundred * 4) / 300;
     else res = (hundred + 50) / 100;
-    if (v[0] == 'e' || v[0] == 'r' || v[0] == 'p' || v[0] == 'v') return neg1 * res;
+    if (v[0] == 'e' || v[0] == 'r' || v[0] == 'p' || v[0] == 'v' || v[0] == 'c') return neg1 * res;
     res = (res * g_zoom) / 100;
     return neg1 * res;
 }
@@ -1913,6 +1922,27 @@ static int g_is_calc(const char *v)
            gf_ci_eq_n(v, "max(", 4) || gf_ci_eq_n(v, "clamp(", 6);
 }
 
+/* True when a declaration value contains a viewport/character unit (vw, vh,
+ * vmin, vmax, ch, ex), used only for the diagnostic counter. */
+static int g_has_vunit_n(const char *v, int len)
+{
+    for (int i = 0; i < len; i++) {
+        char c = v[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != 'v' && c != 'c' && c != 'e') continue;
+        if (i > 0) {
+            char b = v[i - 1];
+            if ((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) continue;
+        }
+        char n = i + 1 < len ? v[i + 1] : 0;
+        if (n >= 'A' && n <= 'Z') n = (char)(n + 32);
+        if (c == 'v' && (n == 'w' || n == 'h' || n == 'm')) return 1;
+        if (c == 'c' && n == 'h') return 1;
+        if (c == 'e' && n == 'x') return 1;
+    }
+    return 0;
+}
+
 /* Evaluate a calc()/min()/max()/clamp() expression through the layout engine:
  * px and pct parts. parent_px is the containing width used to compare
  * percentages inside min()/max()/clamp(); font_px/root_px resolve em/rem.
@@ -1921,7 +1951,10 @@ static int g_calc_val_ex(const char *v, int parent_px, int font_px, int root_px,
                          int *px, int *pct)
 {
     int x = 0, p = 0;
-    if (!wc_browser_calc_ex(v, parent_px, font_px, root_px, &x, &p)) return 0;
+    /* viewport and character units: vw/vh against the browser viewport,
+     * ch ~ '0' advance (3/5 em) and ex ~ x-height (1/2 em), approximations. */
+    if (!wc_browser_calc_units(v, parent_px, font_px, root_px, GFX_W, GFX_BODY_H,
+                               font_px * 3 / 5, font_px / 2, &x, &p)) return 0;
     if (x > 3000) x = 3000;
     if (x < -3000) x = -3000;
     if (p > 100) p = 100;
@@ -1945,9 +1978,10 @@ static int g_calc_expr_add(const char *s)
     return off + 1;
 }
 
-/* Names of grid-template-areas, interned per frame (1-based ids). */
-#define GAREA_NAME_MAX 16
-#define GAREA_NAMES 16
+/* Names of grid-template-areas, interned per frame (1-based ids). Nested
+ * grids share the pool, so keep room for several templates per frame. */
+#define GAREA_NAME_MAX 24
+#define GAREA_NAMES 64
 static char g_area_names[GAREA_NAMES][GAREA_NAME_MAX];
 static int g_area_names_n;
 
@@ -2139,12 +2173,14 @@ static void g_parse_grid_shorthand(struct g_style *st, const char *v, int is_gri
         for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
         st->area_n = 0; st->area_cols = 0;
         st->gflow_dense = 0;
+        st->gflow_col = 0;
         return;
     }
     st->display = GD_GRID;
     if (is_grid) {
         for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
         st->gflow_dense = 0;
+        st->gflow_col = 0;
         if (!gs.cols[0]) for (unsigned z = 0; z < sizeof(st->gcols); z++) ((unsigned char *)&st->gcols)[z] = 0;
     }
     if (gs.cols[0]) g_parse_grid_tpl(st, gs.cols);
@@ -2152,6 +2188,7 @@ static void g_parse_grid_shorthand(struct g_style *st, const char *v, int is_gri
     if (gs.auto_flow) for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
     else if (gs.rows[0]) g_parse_rows_tpl(st, gs.rows);
     if (is_grid && gs.dense) st->gflow_dense = 1;
+    if (is_grid && gs.col_flow) st->gflow_col = 1;
 }
 
 static int g_trans_ms_of(const char *v)
@@ -2447,6 +2484,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         }
         prop[pl] = '\0';
         int vs = colon + 1, ve = pe, vl = ve - vs;
+        if (g_has_vunit_n(decl + vs, vl)) g_n_vunits++;
         while (vs < ve && (decl[vs] == ' ' || decl[vs] == '\t')) vs++;
         vl = ve - vs;
         if (vl <= 0) continue;
@@ -2961,24 +2999,56 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             int ms = g_trans_ms_of(v);
             if (ms > st->trans_ms) st->trans_ms = (uint16_t)ms;
         } else if (seq(prop, "gap") || seq(prop, "column-gap") || seq(prop, "row-gap")) {
-            const char *sp = 0;
-            for (const char *p = v; *p; p++) if (*p == ' ') { sp = p; break; }
-            int pct = 0;
-            int a = g_len_val(v, st->fpx, &pct);
-            if (a < 0) a = 0;
-            if (a > 120) a = 120;
-            if (seq(prop, "row-gap")) { st->row_gap = (int16_t)a; }
-            else if (seq(prop, "column-gap")) { st->gap = (int16_t)a; }
-            else if (sp) {
-                int pct2 = 0;
-                int b = g_len_val(sp + 1, st->fpx, &pct2);
-                if (b < 0) b = 0;
-                if (b > 120) b = 120;
-                st->row_gap = (int16_t)a;
-                st->gap = (int16_t)b;
+            /* 1 or 2 tokens (row first, column second), each px/% or a
+             * calc()/min()/max()/clamp() with viewport units. */
+            int16_t gpx[2] = {0, 0}, gpc[2] = {0, 0};
+            int ntok = 0;
+            const char *gp = v;
+            while (*gp && ntok < 2) {
+                while (*gp == ' ' || *gp == '\t') gp++;
+                if (!*gp) break;
+                const char *ts = gp;
+                int dp = 0;
+                while (*gp) {
+                    if (*gp == '(') dp++;
+                    else if (*gp == ')') { if (dp > 0) dp--; }
+                    else if ((*gp == ' ' || *gp == '\t') && dp == 0) break;
+                    gp++;
+                }
+                int tl = (int)(gp - ts);
+                if (tl <= 0) break;
+                char tok[64];
+                if (tl > 63) tl = 63;
+                for (int k = 0; k < tl; k++) tok[k] = ts[k];
+                tok[tl] = '\0';
+                if (g_is_calc(tok)) {
+                    int cx = 0, cp = 0;
+                    if (g_calc_val_ex(tok, 0, st->fpx, g_root_fpx, &cx, &cp)) {
+                        if (cx < 0) cx = 0;
+                        if (cx > 120) cx = 120;
+                        if (cp < 0) cp = 0;
+                        if (cp > 100) cp = 100;
+                        gpx[ntok] = (int16_t)cx; gpc[ntok] = (int16_t)cp;
+                        ntok++;
+                        continue;
+                    }
+                }
+                int pct = 0;
+                int a = g_len_val(tok, st->fpx, &pct);
+                if (a < 0) a = 0;
+                if (pct) { if (a > 100) a = 100; gpx[ntok] = 0; gpc[ntok] = (int16_t)a; }
+                else { if (a > 120) a = 120; gpx[ntok] = (int16_t)a; gpc[ntok] = 0; }
+                ntok++;
+            }
+            if (ntok <= 0) ntok = 1;
+            if (seq(prop, "row-gap")) { st->row_gap = gpx[0]; st->row_gap_pct = gpc[0]; }
+            else if (seq(prop, "column-gap")) { st->gap = gpx[0]; st->gap_pct = gpc[0]; }
+            else if (ntok > 1) {
+                st->row_gap = gpx[0]; st->row_gap_pct = gpc[0];
+                st->gap = gpx[1]; st->gap_pct = gpc[1];
             } else {
-                st->gap = (int16_t)a;
-                st->row_gap = (int16_t)a;
+                st->gap = gpx[0]; st->gap_pct = gpc[0];
+                st->row_gap = gpx[0]; st->row_gap_pct = gpc[0];
             }
         } else if (seq(prop, "flex-direction")) {
             if (gf_ci_eq_n(v, "column", 6)) st->flex_dir = (gf_ci_eq_n(v, "column-reverse", 14)) ? GFD_COLREV : GFD_COL;
@@ -3064,9 +3134,10 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         } else if (seq(prop, "grid")) {
             g_parse_grid_shorthand(st, v, 1);
         } else if (seq(prop, "grid-auto-flow")) {
-            /* row dense: auto items fill holes left by explicit items.
-             * column flow is treated as row flow. */
+            /* row/column [dense]: dense fills holes left by explicit items;
+             * column fills down a column before moving right. */
             st->gflow_dense = (uint8_t)g_ci_word(v, "dense");
+            st->gflow_col = (uint8_t)g_ci_word(v, "column");
         } else if (seq(prop, "grid-template-columns")) {
             g_parse_grid_tpl(st, v);
         } else if (seq(prop, "grid-template-rows")) {
@@ -5077,6 +5148,24 @@ struct g_flex_item {
 };
 #define GFL_MAX 48
 
+/* Gap resolution: px plus a percentage of the container content width.
+ * column-gap (row == 0) and row-gap (row != 0); a row-gap left unset falls
+ * back to the column gap, like the shorthand sets both. */
+static int g_gap_px(const struct g_style *st, int cw, int row)
+{
+    int col = st->gap + (st->gap_pct ? cw * st->gap_pct / 100 : 0);
+    if (col < 0) col = 0;
+    if (col > 400) col = 400;
+    if (!row) return col;
+    if (st->row_gap > 0 || st->row_gap_pct > 0) {
+        int rg = st->row_gap + (st->row_gap_pct ? cw * st->row_gap_pct / 100 : 0);
+        if (rg < 0) rg = 0;
+        if (rg > 400) rg = 400;
+        return rg;
+    }
+    return col;
+}
+
 static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *st,
                          struct g_ctx *ctx, int link, int depth)
 {
@@ -5100,8 +5189,9 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
     if (n == 0) return cy;
     int row = (st->flex_dir == GFD_ROW || st->flex_dir == GFD_ROWREV);
     int rev = (st->flex_dir == GFD_ROWREV || st->flex_dir == GFD_COLREV);
-    int gap = st->gap > 0 ? st->gap : 0;
-    int rgap = st->row_gap > 0 ? st->row_gap : gap;
+    int gap = g_gap_px(st, cw, 0);
+    int rgap = g_gap_px(st, cw, 1);
+    if (!g_dry && (st->gap_pct || st->row_gap_pct)) g_n_gap_pct++;
     if (!row) {
         int ch = st->height_px > 0 ? st->height_px :
                  (st->height_pct > 0 ? GFX_BODY_H * st->height_pct / 100 : 0);
@@ -5126,7 +5216,7 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
             its[i].h = h > 0 ? h : 0;
             total += its[i].h;
         }
-        if (n > 1) total += gap * (n - 1);
+        if (n > 1) total += rgap * (n - 1);
         if (ch > 0) {
             int free = ch - total;
             if (free > 0) {
@@ -5139,7 +5229,7 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
             }
         }
         int y = cy;
-        int spacing = gap;
+        int spacing = rgap;
         if (ch > 0) {
             int rem = ch - total;
             if (rem > 0) {
@@ -5254,12 +5344,17 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
 static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *st,
                          struct g_ctx *ctx, int link, int depth)
 {
-    int gap = st->gap > 0 ? st->gap : 0;
-    int rgap = st->row_gap > 0 ? st->row_gap : gap;
+    int gap = g_gap_px(st, cw, 0);
+    int rgap = g_gap_px(st, cw, 1);
+    int h_avail = 0;
+    if (st->height_px > 0) h_avail = st->height_px;
+    else if (st->height_pct > 0) h_avail = GFX_BODY_H * st->height_pct / 100;
+    int col_flow = st->gflow_col != 0;
     int ncol = wc_browser_tracks_ncol(&st->gcols, cw, gap);
     if (st->area_cols > ncol) ncol = st->area_cols;
     if (ncol < 1) ncol = 1;
     if (ncol > 8) ncol = 8;
+    int nrow_tpl = wc_browser_tracks_ncol(&st->grows, h_avail > 0 ? h_avail : 0, rgap);
     int kids[GFL_MAX];
     struct wc_browser_grid_item spec[GFL_MAX];
     struct wc_browser_grid_pos pos[GFL_MAX];
@@ -5283,21 +5378,55 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         nk++;
     }
     if (nk == 0) return cy;
-    int nrows = wc_browser_grid_place_ex(spec, nk, ncol, 64, st->gflow_dense, pos);
+    int nrows;
+    if (col_flow) {
+        /* grid-auto-flow: column [dense]: fill the template rows in a column,
+         * then move to the next (implicit) column. */
+        int rlim = nrow_tpl > 0 ? nrow_tpl : 1;
+        int cols_used = wc_browser_grid_place_col(spec, nk, rlim, 8, st->gflow_dense, pos);
+        if (cols_used > ncol) ncol = cols_used;
+        if (ncol > 8) ncol = 8;
+        nrows = rlim;
+        for (int k = 0; k < nk; k++) {
+            int e = pos[k].row + pos[k].row_span;
+            if (e > nrows) nrows = e;
+        }
+    } else {
+        nrows = wc_browser_grid_place_ex(spec, nk, ncol, 64, st->gflow_dense, pos);
+    }
     if (!g_dry && st->gflow_dense) g_n_dense++;
+    if (nrows < nrow_tpl) nrows = nrow_tpl;
     if (nrows < 1) nrows = 1;
     if (nrows > 64) nrows = 64;
     /* Occupied columns: auto-fit collapses a repeated track that no item uses.
      * Occupancy is known after placement, so sizing runs once more with it. */
     unsigned char used[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    unsigned char used_rows[64];
+    for (int r = 0; r < 64; r++) used_rows[r] = 0;
     for (int k = 0; k < nk; k++) {
         int c0 = pos[k].col, cs = pos[k].col_span;
         if (c0 < 0) c0 = 0;
         for (int s = 0; s < cs && c0 + s < 8; s++) used[c0 + s] = 1;
+        int r0 = pos[k].row, rs = pos[k].row_span;
+        if (r0 < 0) r0 = 0;
+        for (int s = 0; s < rs && r0 + s < 64; s++) used_rows[r0 + s] = 1;
+    }
+    /* fit-content(): the column hugs its content and never passes the cap.
+     * The preferred width is estimated from the subtree text width. */
+    int fcap[8];
+    for (int k = 0; k < 8; k++) fcap[k] = -1;
+    for (int k = 0; k < nk; k++) {
+        if (spec[k].col_span > 1) continue;
+        int c0 = pos[k].col;
+        if (c0 < 0 || c0 >= 8) continue;
+        int need = g_measure_node(kids[k], st, 0);
+        if (need < 8) need = 8;
+        if (need > cw) need = cw;
+        if (fcap[c0] < need) fcap[c0] = need;
     }
     int colw[8], colx[8];
     unsigned char live[8];
-    int nsz = wc_browser_tracks_size(&st->gcols, cw, gap, ncol, used, colw, live);
+    int nsz = wc_browser_tracks_size_cap(&st->gcols, cw, gap, ncol, used, colw, live, fcap);
     for (int k = nsz; k < 8; k++) { colw[k] = 0; live[k] = 0; }
     {
         int xx = cx;
@@ -5305,6 +5434,11 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
             colx[k] = xx;
             if (live[k]) xx += colw[k] + gap;
         }
+    }
+    if (!g_dry) {
+        if (st->gap_pct || st->row_gap_pct) g_n_gap_pct++;
+        if (col_flow) g_n_gcol++;
+        if (st->grows.auto_mode) g_n_rowfit++;
     }
     if (!g_dry) {
         int mm = 0;
@@ -5354,27 +5488,69 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         for (int r = r0; r <= last; r++) sum += rowh[r];
         if (hs[k] > sum && r0 <= last) rowh[last] += hs[k] - sum;
     }
-    /* Row tracks: a px row keeps its height, minmax() clamps the content
-     * height into [min, max], fit-content(px) caps it. */
-    for (int r = 0; r < nrows && r < 8; r++) {
-        if (r >= st->grows.n) continue;
-        const struct wc_browser_track *t = &st->grows.t[r];
+    /* Row sizes: fixed px/% rows keep their track height, minmax() clamps,
+     * fit-content(px) hugs content up to its cap, fr rows share the explicit
+     * container height when there is one and follow content otherwise.
+     * repeat(auto-fill|auto-fit) rows work like columns: the count comes from
+     * the container height and empty auto-fit rows collapse. */
+    int tw[8];
+    unsigned char rlive[8];
+    for (int k = 0; k < 8; k++) rlive[k] = 1;
+    int rows_ext = h_avail > 0 ? h_avail : GFX_BODY_H;
+    int nr = wc_browser_tracks_size(&st->grows, rows_ext, rgap, nrows, used_rows, tw, rlive);
+    for (int r = 0; r < nrows; r++) {
+        int is_tr = 0;
+        const struct wc_browser_track *t = 0;
+        if (r < st->grows.n) { t = &st->grows.t[r]; is_tr = 1; }
+        else if (st->grows.auto_mode && r < nr) { t = &st->grows.rep; is_tr = 1; }
+        int collapsed = 0;
+        if (st->grows.auto_mode == 2 && r >= st->grows.n && r < nr) collapsed = rlive[r] ? 0 : 1;
+        if (collapsed) {
+            rowh[r] = 0;
+            continue;
+        }
+        if (!is_tr) continue;   /* implicit row: content height */
+        int content = rowh[r];
         int mn = 0, mx = -1;
         if (t->mink == 0) mn = t->minv;
-        else if (t->mink == 1) mn = GFX_BODY_H * t->minv / 100;
+        else if (t->mink == 1) mn = rows_ext * t->minv / 100;
         if (t->maxk == 0) mx = t->maxv;
-        else if (t->maxk == 1) mx = GFX_BODY_H * t->maxv / 100;
+        else if (t->maxk == 1) mx = rows_ext * t->maxv / 100;
         if (mn < 0) mn = 0;
         if (mx >= 0 && mx < mn) mx = mn;
-        int h = rowh[r];
-        if (h < mn) h = mn;
-        if (mx >= 0 && h > mx) h = mx;
-        rowh[r] = h;
+        if (t->maxk == 2) {
+            /* fr row: split the explicit height, else follow the content */
+            int v = content;
+            if (h_avail > 0) {
+                v = r < nr ? tw[r] : content;
+                if (v < content) v = content;
+            }
+            if (v < mn) v = mn;
+            rowh[r] = v;
+        } else if (t->maxk == 3) {
+            rowh[r] = content < mn ? mn : content;
+        } else if (t->fit) {
+            int v = content < mn ? mn : content;
+            if (mx >= 0 && v > mx) v = mx;
+            rowh[r] = v;
+        } else {
+            int v = r < nr ? tw[r] : (mx >= 0 ? mx : mn);
+            if (v < mn) v = mn;
+            rowh[r] = v;
+        }
     }
-    int y = cy;
+    int y = cy, prev_live = 0;
     for (int r = 0; r < nrows; r++) {
-        ys[r] = y;
-        y += rowh[r] + rgap;
+        int rl = 1;
+        if (r < nr && r >= st->grows.n && st->grows.auto_mode == 2) rl = rlive[r] ? 1 : 0;
+        if (rl) {
+            if (prev_live) y += rgap;
+            ys[r] = y;
+            y += rowh[r];
+            prev_live = 1;
+        } else {
+            ys[r] = y;
+        }
     }
     for (int k = 0; k < nk; k++) {
         int r0 = pos[k].row;
@@ -5382,7 +5558,7 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         g_layout_block(kids[k], xs[k], ys[r0], ws[k], st, ctx, link, depth + 1);
     }
     if (!g_dry) { g_n_grid++; g_n_grid_items += nk; }
-    return y - (rgap ? rgap : 0);
+    return y;
 }
 
 static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst,
@@ -5897,6 +6073,10 @@ static void g_log_modern(void)
     p = g_log_txt(p, " text="); p = g_log_int(p, g_n_text);
     p = g_log_txt(p, " aspect="); p = g_log_int(p, g_n_aspect);
     p = g_log_txt(p, " bbox="); p = g_log_int(p, g_n_bbox);
+    p = g_log_txt(p, " gcol="); p = g_log_int(p, g_n_gcol);
+    p = g_log_txt(p, " rowfit="); p = g_log_int(p, g_n_rowfit);
+    p = g_log_txt(p, " gappct="); p = g_log_int(p, g_n_gap_pct);
+    p = g_log_txt(p, " vunits="); p = g_log_int(p, g_n_vunits);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -5923,6 +6103,7 @@ static void g_frame_reset(void)
     g_n_float = g_n_clear = g_n_span = g_n_minmax = g_n_import = 0;
     g_n_focusm = g_n_hoverm = g_n_scrollbox = 0;
     g_n_grid_placed = g_n_calc = g_n_dense = 0;
+    g_n_gcol = g_n_rowfit = g_n_gap_pct = g_n_vunits = 0;
     g_n_tracks = g_n_autofit = g_n_text = g_n_aspect = g_n_bbox = 0;
     g_calc_expr_n = 0;
     g_area_names_n = 0;

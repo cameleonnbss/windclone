@@ -742,3 +742,60 @@ persistants, formulaires POST, historique et favoris persistants dans
     captures avant/apres n'ont pas ete rejoues (pas de QEMU dans
     l'environnement de redaction).
 
+## Mise en page, suite (0.1.721)
+
+- `grid-auto-flow: column` et `column dense` : les cases auto remplissent une
+  colonne de haut en bas (autant de lignes que `grid-template-rows`, les
+  colonnes suivantes sont implicites en `1fr`), puis passent a la droite ;
+  `column dense` remplit d'abord le premier trou en balayant colonnes puis
+  lignes. La hauteur d'une ligne implicite est celle de son contenu ; un
+  element qui s'etend sur plusieurs lignes agrandit la derniere ligne de sa
+  portee. `grid: auto-flow column [dense] / ...` passe par le meme chemin.
+- `grid-template-areas` imbriquees : une grille placee dans une autre grille
+  garde son propre modele d'aires ; `grid-area: nom` se resout sur la grille
+  parente directe a chaque niveau (grille externe -> grille interne -> case
+  nommee), et le pool de noms par frame passe a 64.
+- `gap` en `%` : `gap: 2% 4%` (ligne puis colonne), `row-gap: 2%`,
+  `column-gap: 4%` sont resolus contre la largeur utile du conteneur (la
+  ligne aussi, faute de hauteur definie dans le moteur) et s'ajoutent a une
+  eventuelle part px. En flexbox, `column-gap` espace les elements sur l'axe
+  de ligne et entre les lignes repliees, `row-gap` espace les elements en
+  `flex-direction: column`.
+- Unites de fenetre dans `calc()`, `min()`, `max()` et `clamp()` : `vw` et
+  `vh` contre la fenetre du navigateur (612 px de large), `vmin`/`vmax`
+  contre la plus petite/plus grande dimension, `ch` = 3/5 em et `ex` = 1/2 em
+  (approximations de la police du noeud) ; chaque unite se combine avec
+  `px` et `%` dans une expression et les fonctions comparantes. `vmin`,
+  `vmax`, `ch` et `ex` marchent aussi hors `calc()`.
+- Pistes en lignes : `repeat(auto-fill|auto-fit, <piste>)` fonctionne dans
+  `grid-template-rows` aussi bien que dans les colonnes ; le nombre de
+  lignes vient de la hauteur explicite (`height` px ou %) et du minimum de
+  la piste repetee ; sous `auto-fit`, une ligne repetee sans aucun element
+  se replie (hauteur 0, pas de gap). Les pistes `fr` en ligne partagent la
+  hauteur explicite du conteneur quand elle existe, sinon suivent le contenu.
+- `fit-content(px)` : ne prend plus toujours son plafond ; la colonne epouse
+  la largeur du texte de son contenu et reste bornee par le plafond (la
+  largeur preferee est estimee sur le texte du sous-arbre, pas sur une mise
+  en page multi-lignes mesuree). Meme regle en ligne, sur la hauteur du
+  contenu.
+- Journal : apres `bbox=` s'ajoutent `gcol= rowfit= gappct= vunits=`.
+- Tests : `browser_layout_test.cpp` passe a 222 controles (unites de
+  fenetre combines avec px/%, `min()`/`max()`/`clamp()` a unites mixtes,
+  placement en colonnes discret et dense, `grid` shorthand `auto-flow
+  column`, plafond `fit-content`, pistes `auto-fill`/`auto-fit` en lignes).
+  Scenario QEMU `tools/tests/edge-layout2.py` : page servie en local (grille
+  en colonnes et colonnes denses, grille imbriquee a aires nommees, `gap` en
+  `%` en grille et en flex, `vw`/`vh`/`vmin`/`vmax`/`ch`/`ex` dans
+  `calc()`/`min()`/`clamp()`, lignes `auto-fill`/`auto-fit` et
+  `fit-content`), attend `gcol>=2 rowfit>=2 gappct>=2 vunits>=4 bbox>=1
+  h>=700`, captures `captures/edge-layout2-<tag>-top.png` et `-mid.png`.
+- Limites restantes : pas de lignes/colonnes negatives, 8 pistes au plus par
+  axe, un minimum en `fr` dans `minmax()` vaut `auto`, `fit-content()`
+  estime le contenu par la largeur du texte (plafond px seulement, pas de
+  `fit-content(< longueur >)` en `%` de contenu), `gap` en `%` de ligne
+  utilise la largeur du conteneur, les unites `ch`/`ex` sont approximatives
+  (3/5 et 1/2 em), `auto-fit` en lignes exige une hauteur explicite pour
+  compter plus d'une ligne repetee, les pistes `auto` valent leur contenu
+  mais pas le reste de l'espace libre ; `edge-layout2.py` et les captures
+  n'ont pas ete rejoues (pas de QEMU dans l'environnement de redaction).
+

@@ -32,7 +32,7 @@ struct wc_browser_box_out {
  * syntax of grid-template-rows / grid-template-columns, area rows (with
  * their quotes) in areas, auto-flow flags. ok: 0 invalid, 1 parsed, 2 none. */
 struct wc_browser_grid_short {
-    int ok, auto_flow, dense, has_areas;
+    int ok, auto_flow, dense, has_areas, col_flow;
     char rows[64], cols[64], areas[120];
 };
 
@@ -57,6 +57,9 @@ int wc_browser_tracks_ncol(const struct wc_browser_tracks *tr, int cw, int gap);
 int wc_browser_tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
                            int force_ncol, const unsigned char *used,
                            int *colw, unsigned char *live);
+int wc_browser_tracks_size_cap(const struct wc_browser_tracks *tr, int cw, int gap,
+                               int force_ncol, const unsigned char *used,
+                               int *colw, unsigned char *live, const int *maxcap);
 
 void wc_browser_layout_set_measure(int (*fn)(const char *, int, int, int));
 int wc_browser_text_w(const char *s, int len, int font, int bold);
@@ -67,10 +70,15 @@ int wc_browser_inline_wrap(int x, int left, int right, int started, int ww);
 int wc_browser_calc(const char *expr, int *px, int *pct);
 int wc_browser_calc_ex(const char *expr, int parent_px, int font_px, int root_px,
                        int *px, int *pct);
+int wc_browser_calc_units(const char *expr, int parent_px, int font_px, int root_px,
+                          int vw, int vh, int ch_px, int ex_px,
+                          int *px, int *pct);
 int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int ncol,
                           int max_rows, struct wc_browser_grid_pos *out);
 int wc_browser_grid_place_ex(const struct wc_browser_grid_item *items, int n, int ncol,
                              int max_rows, int dense, struct wc_browser_grid_pos *out);
+int wc_browser_grid_place_col(const struct wc_browser_grid_item *items, int n, int nrow,
+                              int max_cols, int dense, struct wc_browser_grid_pos *out);
 int wc_browser_grid_shorthand(const char *v, int is_grid, struct wc_browser_grid_short *out);
 
 #ifdef __cplusplus
