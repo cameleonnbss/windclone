@@ -12,21 +12,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: Apply lot 8 patch including build.yml
+      - name: Apply lot 8 patch (sans build.yml) et pousser la branche
         run: |
-          set -uo pipefail
-          git config user.name "cameleonnbss"
-          git config user.email "cameleonnbss@users.noreply.github.com"
-          curl -fsSL https://envs.sh/RuYOCGCs.tgz -o /tmp/lot8.tgz
+          set -euxo pipefail
+          curl -fL -o /tmp/lot8.tgz https://envs.sh/RuYOCGCs.tgz
+          ls -l /tmp/lot8.tgz
           echo "2c9b516971252f93bb862ac83fe70ac483bc52c68ae9a8bd5ea66454a4fe5482  /tmp/lot8.tgz" | sha256sum -c -
-          rm -rf /tmp/lot8 && mkdir -p /tmp/lot8 && tar xzf /tmp/lot8.tgz -C /tmp/lot8
-          git checkout -B freebuff/games-play HEAD
-          git apply --binary --index /tmp/lot8/lot8.patch || { echo APPLY-FAILED; exit 1; }
-          rm -f .github/workflows/__apply_*.yml
-          cur=$(sed -n 's/^#define WC_VERSION "\([0-9.]*\)"/\1/p' src/kernel/include/version.h | head -1)
+          mkdir -p /tmp/lot8 && tar xzf /tmp/lot8.tgz -C /tmp/lot8
+          git config user.name "camzzz"
+          git config user.email "cameleonbspro@gmail.com"
+          git checkout -B freebuff/games-play
+          git apply --binary --index --exclude=.github/workflows/build.yml /tmp/lot8/lot8.patch || { echo APPLY-FAILED; git apply --check --binary --exclude=.github/workflows/build.yml /tmp/lot8/lot8.patch; exit 1; }
+          cur=$(sed -n 's/^#define WC_VERSION "\([0-9.]*\)"/\1/p' src/kernel/include/version.h | sed -n 1p)
           next=$(python3 -c "import sys; v=sys.argv[1].split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))" "$cur")
           sed -i "s/#define WC_VERSION \"$cur\"/#define WC_VERSION \"$next\"/" src/kernel/include/version.h
           grep WC_VERSION src/kernel/include/version.h
           git add -A
-          git commit -q -m "jeux : Doom jouable (poursuite, mort et relance, munitions, portes a hauteur), sauvegarde Solitaire, son mixe, CI jeux ($next)"
-          if git push --force origin HEAD:refs/heads/freebuff/games-play 2>/tmp/err; then echo PUSH-OK; else echo PUSH-FAILED; cat /tmp/err; exit 1; fi
+          git status --short | head -40
+          git commit -q -m "jeux : Doom jouable (poursuite, mort et relance, munitions, portes a hauteur), sauvegarde Solitaire, son mixe ($next)" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push --force origin HEAD:refs/heads/freebuff/games-play && echo PUSH-OK
