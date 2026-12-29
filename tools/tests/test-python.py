@@ -46,14 +46,14 @@ WANT = [
     "PYTEST repl: 3.5",
     "WindClone system report",
     "report saved: /tmp/sysinfo.txt",
-    "PYTEST sysinfo: windclone uptime ",
+    "PYTEST sysinfo: WINDCLONE-PC uptime ",
     "PYTEST mem: ",
     "PYTEST wc: 9 74 396 /etc/motd",
     "backup: archived ",
     "PYTEST backup: python ",
     "PYTEST backup tar: True True True",
     "WindClone system information",
-    "PYTEST wcinfo: windclone kernel ",
+    "PYTEST wcinfo: WINDCLONE-PC kernel ",
     "wcbackup: restored ",
     "PYTEST wcbackup restore: ",
     "PYTEST restored: True",
@@ -93,7 +93,7 @@ proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
 ok = False
 try:
-    deadline = time.time() + 45
+    deadline = time.time() + 120
     while time.time() < deadline:
         if proc.poll() is not None:
             break

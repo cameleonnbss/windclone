@@ -1822,7 +1822,7 @@ l'icone de leur bloc.
   seaux d'eau et de lave (verser, reprendre, rever­ser, son), equations,
   couleurs des blocs, monde infini (glissements, flux de couture).
 
-## Lot WinCraft 0.1.720 (issue #158) — rendu plus proche de Minecraft, ravines
+## Lot WinCraft 0.1.721 (issue #158) — rendu plus proche de Minecraft, ravines
 
 ### Rendu (`wincraft_draw.inc`, `wincraft.c`)
 
@@ -1900,11 +1900,11 @@ l'icone de leur bloc.
 
 - Test hote : `make build/wincraft_logic_test && ./build/wincraft_logic_test`
   -> `wincraft_logic_test: OK` (dont `/aa ssaa3`).
-- `tools/tests/wincraft-fidelite-test.py` rejoue en entier sur l'ISO 0.1.720 :
-  `WINCRAFT FIDELITE TEST OK`, 48 PASS, 0 FAIL (`captures/wincraft-0.1.720-fidelite.log`).
-- `tools/tests/wincraft-cheats-test.py` rejoue en entier sur l'ISO 0.1.720 :
-  `WINCRAFT CHEATS TEST OK`, 29 PASS, 0 FAIL (`captures/wincraft-0.1.720-cheats.log`).
-- `tools/tests/wincraft-test.py` rejoue en entier sur l'ISO 0.1.720 apres
+- `tools/tests/wincraft-fidelite-test.py` rejoue en entier sur l'ISO 0.1.721 :
+  `WINCRAFT FIDELITE TEST OK`, 48 PASS, 0 FAIL (`captures/wincraft-0.1.721-fidelite.log`).
+- `tools/tests/wincraft-cheats-test.py` rejoue en entier sur l'ISO 0.1.721 :
+  `WINCRAFT CHEATS TEST OK`, 29 PASS, 0 FAIL (`captures/wincraft-0.1.721-cheats.log`).
+- `tools/tests/wincraft-test.py` rejoue en entier sur l'ISO 0.1.721 apres
   fiabilisation du harnais (memes seuils et memes verifications) : le poseur
   balaie davantage de directions et avance d'un bloc (`place_at`, 5 angles,
   2 tours), les seaux balaient la visee pour retrouver une cellule d'air
@@ -1913,8 +1913,8 @@ l'icone de leur bloc.
   cap depuis le yaw de spawn) ; resultat et journal ci-dessous.
   Nouveaux controles : `ravines count=N` avec N > 0 (219 colonnes, graine
   2024) et les journaux `render lighting ...` / `render tonemap ...`.
-  **Resultat sur l'ISO 0.1.720 : `WINCRAFT TEST OK`, 140 PASS, 0 FAIL**
-  (`captures/wincraft-0.1.720-test.log`), glissade preparee `fast=1` et
+  **Resultat sur l'ISO 0.1.721 : `WINCRAFT TEST OK`, 140 PASS, 0 FAIL**
+  (`captures/wincraft-0.1.721-test.log`), glissade preparee `fast=1` et
   105 cellules d'eau traversees dans la nouvelle bande.
 - **Coordonnees locales et fenetre glissante** : les lignes `world spawn`,
   `test water` et `test lava` portent desormais `org x=.. z=..` (origine de
@@ -1924,8 +1924,10 @@ l'icone de leur bloc.
   ne rend plus les coordonnees perimees (echecs lave/réapparition observes
   quand la colonne d'eau tiree au hasard etait a moins de 40 blocs du bord).
 - Captures reelles (`tools/shots/wincraft-0707-shots.py`, QEMU sur l'ISO
-  0.1.720, graine 2024) : `captures/wincraft-65-ombres.png` (matin, soleil
+  0.1.721, graine 2024) : `captures/wincraft-65-ombres.png` (matin, soleil
   directionnel, ombres), `captures/wincraft-65-midi.png` (couleurs, ciel),
   `captures/wincraft-65-nuit.png` (nuit, etoiles), `captures/wincraft-65-eau.png`
   (eau translucide et reflets), `captures/wincraft-65-ssaa3.png` (SSAA 3x),
   `captures/wincraft-65-auto.png` (retour `/aa auto`).
+
+- `tools/tests/test-python.py` : marqueurs `PYTEST sysinfo` et `PYTEST wcinfo` mis a jour pour l'hote `WINDCLONE-PC` (le lot Applis Windows 0.1.719 a renomme l'hote par defaut ; le test expirait a 45 s avant les marqueurs java/rust/cxx, echec des deux essais de la release v0.1.720) et delai porte a 120 s pour les hotes QEMU TCG lents. Test local : `PYTHON TEST OK (59 script markers)`.

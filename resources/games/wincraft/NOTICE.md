@@ -197,7 +197,7 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   La torche (4 images) et les 7 icones d'objets restent 16x16.
 - Aucun fichier de Mojang, aucune texture ou code proprietaire.
 
-## Lot 0.1.720 : cinq tuiles 64x64 ambientCG en plus
+## Lot 0.1.721 : cinq tuiles 64x64 ambientCG en plus
 
 - `hires/bedrock.png` : **Rock023**, ambientCG (https://ambientcg.com),
   CC0 1.0 (`LICENCE-ambientCG.txt`).

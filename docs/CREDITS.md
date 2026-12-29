@@ -825,7 +825,7 @@ Sources tierces ajoutées (aucune source propriétaire) :
 
 Le reste du lot (pools CSS et DOM, rail de 34 px, espaces en ligne, repli DuckDuckGo pour Google, scripts et mémoire) est du code WindClone original sous MIT.
 
-## Lot WinCraft 0.1.720 (issue #158) — rendu enrichi, ravines, textures 64x64 en plus
+## Lot WinCraft 0.1.721 (issue #158) — rendu enrichi, ravines, textures 64x64 en plus
 
 - **Textures 64x64 supplementaires** : cartes de couleur 1K de materiaux
   **ambientCG** (https://ambientcg.com), licence **CC0 1.0 Universal**
@@ -846,4 +846,4 @@ Le reste du lot (pools CSS et DOM, rail de 34 px, espaces en ligne, repli DuckDu
   tonemap, SSAA 3x, ravines et correctifs de rendu/spawn : code original
   WindClone sous licence MIT.
 - Captures `captures/wincraft-65-*.png` : copies d'ecran reelles de QEMU sur
-  l'ISO WindClone 0.1.720 (`tools/shots/wincraft-0707-shots.py`).
+  l'ISO WindClone 0.1.721 (`tools/shots/wincraft-0707-shots.py`).
