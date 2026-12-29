@@ -104,18 +104,18 @@ serial logs:
 
 | Scenario | Script | Captures added in `captures/` |
 |---|---|---|
-| install | `tests/install-e2e.sh` (`tests/_install_flow.py`) | `installation-demarrage-cd.png` (entry `Installer WindClone`), `installation-langue.png`, `installation-clavier.png`, `installation-disque-cible.png`, `installation-partition.png`, `installation-utilisateur.png`, `installation-mot-de-passe.png`, `installation-resume.png`, `installation-progression.png`, `installation-termine.png`, `bureau-persistant.png`, `bureau-persistant-redemarrage.png` |
-| update | `tests/update-e2e.sh` (`tests/update_e2e.py`) | `mise-a-jour-447-avant.png`, `mise-a-jour-447-disponible.png`, `mise-a-jour-447-echec-verification.png`, `mise-a-jour-447-telechargee.png`, `mise-a-jour-447-apres-redemarrage.png`, `mise-a-jour-447-a-propos.png` (older `mise-a-jour-*.png` kept) |
-| fsck | `tests/fsck-e2e.sh` (`tests/fsck_e2e.py`) | `fsck-reparation.png`, `fsck-recuperation.png` |
+| install | `tools/tests/install-e2e.sh` (`tools/tests/_install_flow.py`) | `installation-demarrage-cd.png` (entry `Installer WindClone`), `installation-langue.png`, `installation-clavier.png`, `installation-disque-cible.png`, `installation-partition.png`, `installation-utilisateur.png`, `installation-mot-de-passe.png`, `installation-resume.png`, `installation-progression.png`, `installation-termine.png`, `bureau-persistant.png`, `bureau-persistant-redemarrage.png` |
+| update | `tools/tests/update-e2e.sh` (`tools/tests/update_e2e.py`) | `mise-a-jour-447-avant.png`, `mise-a-jour-447-disponible.png`, `mise-a-jour-447-echec-verification.png`, `mise-a-jour-447-telechargee.png`, `mise-a-jour-447-apres-redemarrage.png`, `mise-a-jour-447-a-propos.png` (older `mise-a-jour-*.png` kept) |
+| fsck | `tools/tests/fsck-e2e.sh` (`tools/tests/fsck_e2e.py`) | `fsck-reparation.png`, `fsck-recuperation.png` |
 | safemode | `python3 tools/qemu/qemu-desktop.py windclone.iso safemode` | `mode-sans-echec.png` |
-| update public | `tests/update-public-e2e.sh` (`tests/update_public_e2e.py`) | `mise-a-jour-canal-public.png`, `mise-a-jour-reseau-coupe.png` |
-| upgrade | `tests/upgrade-e2e.sh` (`tests/upgrade_e2e.py`) | `mise-a-niveau-avant.png`, `mise-a-niveau-paquet.png`, `mise-a-niveau-bureau.png`, `mise-a-niveau-a-propos.png` |
-| usb | `tests/usb-e2e.sh` (`tests/usb_e2e.py`) | `usb-demarrage.png`, `recovery-console.png`, `recovery-fsck.png`, `recovery-mbr.png`, `recovery-demarrage.png` |
-| autoinstall | `tests/autoinstall-e2e.sh` (`tests/autoinstall_e2e.py`) | `installation-automatique-progression.png`, `installation-automatique-termine.png`, `installation-automatique-bureau.png` |
+| update public | `tools/tests/update-public-e2e.sh` (`tools/tests/update_public_e2e.py`) | `mise-a-jour-canal-public.png`, `mise-a-jour-reseau-coupe.png` |
+| upgrade | `tools/tests/upgrade-e2e.sh` (`tools/tests/upgrade_e2e.py`) | `mise-a-niveau-avant.png`, `mise-a-niveau-paquet.png`, `mise-a-niveau-bureau.png`, `mise-a-niveau-a-propos.png` |
+| usb | `tools/tests/usb-e2e.sh` (`tools/tests/usb_e2e.py`) | `usb-demarrage.png`, `recovery-console.png`, `recovery-fsck.png`, `recovery-mbr.png`, `recovery-demarrage.png` |
+| autoinstall | `tools/tests/autoinstall-e2e.sh` (`tools/tests/autoinstall_e2e.py`) | `installation-automatique-progression.png`, `installation-automatique-termine.png`, `installation-automatique-bureau.png` |
 
 The existing `install` and `securedesktop` scenarios in `tools/qemu/qemu-desktop.py`
 still run against the same ISO; the update-package scenario is
-`tests/update-e2e.sh` (the older `updatepage` scenario covers the version
+`tools/tests/update-e2e.sh` (the older `updatepage` scenario covers the version
 check and the network-failure message).
 
 CI order and contracts:

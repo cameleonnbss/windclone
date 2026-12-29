@@ -1062,15 +1062,15 @@ build/apps/Solitaire.exe: tests/pe/solitaire.c build/libkernel32.a build/libuser
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
-test-pe: windclone.iso tests/test-pe.py
-	python3 tests/test-pe.py windclone.iso
+test-pe: windclone.iso tools/tests/test-pe.py
+	python3 tools/tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
 
 # SEH scenario (v0.1.692, etendu 0.1.702, 0.1.709): HelloSeh.exe /
 # HelloSehCrash.exe / HelloUnwind.exe / HelloPropagate.exe / HelloInput.exe,
 # captures pe-seh-01.png, pe-unwind-01.png, pe-prop-01.png, pe-input-01.png.
-test-pe-seh: windclone.iso tests/test-pe-seh.py
-	python3 tests/test-pe-seh.py windclone.iso
+test-pe-seh: windclone.iso tools/tests/test-pe-seh.py
+	python3 tools/tests/test-pe-seh.py windclone.iso
 
 build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
 	@mkdir -p build

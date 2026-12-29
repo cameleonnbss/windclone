@@ -10,7 +10,7 @@
  *   - GetDeviceData on the mouse (DIDEVICEOBJECTDATA for axes and buttons);
  *   - timeGetTime and GetTickCount64 must advance with millisecond
  *     resolution, not just once per 10 ms kernel tick.
- * Each step waits for the QEMU harness (tests/test-pe-seh.py section [5])
+ * Each step waits for the QEMU harness (tools/tests/test-pe-seh.py section [5])
  * to inject the matching input event, prints one `pe-input:` line per step,
  * and ends with `pe-input: OK input`.
  *

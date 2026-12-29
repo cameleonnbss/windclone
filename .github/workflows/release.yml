@@ -117,7 +117,7 @@ jobs:
           TIMEOUT: 90
         run: |
           set -o pipefail
-          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
+          ./tools/tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
 
       - name: Report installer e2e failure
         if: steps.installer.outcome == 'failure'

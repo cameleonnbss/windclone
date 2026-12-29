@@ -6,7 +6,7 @@
  * wide-character conversion, timers and clocks, window/cursor/capture input,
  * GDI shapes and DIB blits (CreateDIBSection/BitBlt/StretchDIBits) and the
  * winmm time/joystick calls. Every check writes one `pe-win32: ...` line to
- * the console, which tests/test-pe.py reads on the serial log.
+ * the console, which tools/tests/test-pe.py reads on the serial log.
  *
  * SPDX-License-Identifier: MIT
  */

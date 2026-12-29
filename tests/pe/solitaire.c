@@ -36,7 +36,7 @@
  *     StretchDIBits into a GDI window ("SOLITAIRE", 512x298); the HUD line
  *     (SCORE, MOVES, BEST) is drawn with TextOutA on top of the DIB.
  *
- * Serial log lines (`pe-sol: ...`) are what tests/test-pe-seh.py reads:
+ * Serial log lines (`pe-sol: ...`) are what tools/tests/test-pe-seh.py reads:
  *   pe-sol: start
  *   pe-sol: window 512x298
  *   pe-sol: scores file D:/scores.ini | none

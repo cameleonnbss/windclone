@@ -1004,7 +1004,7 @@ for sc in $WEB_SCENARIOS; do
 done
 
 echo '== multi-disk storage (FAT16 + FAT32 + MBR/FAT12) =='
-tests/disks-e2e.sh windclone.iso || fail "multi-disk storage end-to-end test failed"
+tools/tools/tests/disks-e2e.sh windclone.iso || fail "multi-disk storage end-to-end test failed"
 cp -f /tmp/wc-disks-explorer.png /tmp/wc-last-disks-explorer.png 2>/dev/null || true
 echo '    ok: multi-disk storage, cross-disk copy, save dialog and persistence'
 

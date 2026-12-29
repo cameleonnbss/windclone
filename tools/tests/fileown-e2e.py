@@ -9,7 +9,7 @@ a shell redirection (`echo > /tmp/own.txt`), a new file written by vi
 
 Needs QEMU and a built ISO; not part of the host CI.
 
-Usage: python3 tests/fileown-e2e.py [windclone.iso] [screenshot.png]
+Usage: python3 tools/tests/fileown-e2e.py [windclone.iso] [screenshot.png]
 SPDX-License-Identifier: MIT
 """
 import os
@@ -19,7 +19,7 @@ import sys
 ISO = sys.argv[1] if len(sys.argv) > 1 else "windclone.iso"
 SHOT = sys.argv[2] if len(sys.argv) > 2 else None
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 LOG = "/tmp/wc-fileown.log"
 WANT = ["shell: redirect '>' -> /tmp/own.txt", "hello from vi",
         "wm: notewin saved /tmp/sans_titre.txt", "deskfile"]

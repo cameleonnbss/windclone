@@ -37,15 +37,15 @@ jobs:
 
       - name: Scenario install (wizard, disk write, boot without CD, persistence)
         timeout-minutes: 12
-        run: ./tests/install-e2e.sh windclone.iso
+        run: ./tools/tests/install-e2e.sh windclone.iso
 
       - name: Scenario update (check, SHA-256 reject, download, apply at reboot)
         timeout-minutes: 12
-        run: ./tests/update-e2e.sh windclone.iso
+        run: ./tools/tests/update-e2e.sh windclone.iso
 
       - name: Scenario fsck (check, repair, resize, boot recovery)
         timeout-minutes: 12
-        run: ./tests/fsck-e2e.sh windclone.iso
+        run: ./tools/tests/fsck-e2e.sh windclone.iso
 
       - name: Scenario safemode (desktop, banner, solid background, no animations)
         timeout-minutes: 10
@@ -53,19 +53,19 @@ jobs:
 
       - name: Scenario update public (real GitHub releases API, SHA-256, network failure)
         timeout-minutes: 12
-        run: ./tests/update-public-e2e.sh windclone.iso
+        run: ./tools/tests/update-public-e2e.sh windclone.iso
 
       - name: Scenario upgrade (0.1.447 files/settings/cookies/screenshot, apply package, About shows new version)
         timeout-minutes: 14
-        run: ./tests/upgrade-e2e.sh windclone.iso
+        run: ./tools/tests/upgrade-e2e.sh windclone.iso
 
       - name: Scenario usb (make usb boot image, recovery console fsck/MBR/boot repair)
         timeout-minutes: 14
-        run: ./tests/usb-e2e.sh windclone.iso
+        run: ./tools/tests/usb-e2e.sh windclone.iso
 
       - name: Scenario autoinstall (answer file + cmdline, no key press)
         timeout-minutes: 10
-        run: ./tests/autoinstall-e2e.sh windclone.iso
+        run: ./tools/tests/autoinstall-e2e.sh windclone.iso
 
       - uses: actions/upload-artifact@v6
         if: always()

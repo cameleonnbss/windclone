@@ -24,7 +24,7 @@ Hotplug: `drop()` closes the current usbredir connection only (unplug); the
 server keeps listening and QEMU's chardev is started with `reconnect=1`, so
 QEMU connects again (plug) and the server sends hello + device_connect anew.
 
-Used from tests/test-pe-seh.py:
+Used from tools/tests/test-pe-seh.py:
 
     from usb_gamepad import GamepadServer
     pad = GamepadServer("/tmp/wc-usbpad.sock")

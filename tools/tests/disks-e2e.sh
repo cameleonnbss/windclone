@@ -9,9 +9,9 @@
 # reboots on the same images, and finally verifies every image from the host
 # with mtools.  Screenshot: /tmp/wc-disks-explorer.png
 #
-# Usage: tests/disks-e2e.sh [windclone.iso]
+# Usage: tools/tests/disks-e2e.sh [windclone.iso]
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 ISO=${1:-windclone.iso}
 WORK=${WC_DISKS_WORK:-/tmp/wc-disks-e2e}
@@ -61,7 +61,7 @@ with open(sys.argv[2], "wb") as f:
     f.write(part)
 PY
 
-python3 tests/disks-qemu.py "$ISO" "$WORK" all \
+python3 tools/tests/disks-qemu.py "$ISO" "$WORK" all \
     || { echo "FAIL: disks-e2e QEMU run" >&2; exit 1; }
 
 # Host-side proof: inspect the real images with mtools after both boots.

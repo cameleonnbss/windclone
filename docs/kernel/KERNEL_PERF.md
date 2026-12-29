@@ -767,7 +767,7 @@ puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
 - Le dernier run `build` rouge sur `main` (35c51cca, 0.1.683) datait d'avant
   le cache Mica : `noyau` echouait sur `multitask` (`mblock` affame) et `iso`
   sur `localplay` (462 images < 500). Le run 0.1.693/0.1.694 restait rouge
-  sur `noyau` a cause de `tests/test-pe.py`, qui attendait `type=1`
+  sur `noyau` a cause de `tools/tests/test-pe.py`, qui attendait `type=1`
   (`FILE_TYPE_DISK`) pour `GetFileType(STD_OUTPUT_HANDLE)` alors que le noyau
   repond `2` (`FILE_TYPE_CHAR`) depuis 0.1.685, comportement Win32 correct
   documente dans `docs/system/WIN32.md`. Le test attend maintenant `type=2`.

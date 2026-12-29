@@ -11,7 +11,7 @@ show the status row drawn at the bottom of the window (0.1.745).
 
 Needs QEMU and a built ISO; not part of the host CI.
 
-Usage: python3 tests/textkeys-e2e.py [windclone.iso] [screenshot.png]
+Usage: python3 tools/tests/textkeys-e2e.py [windclone.iso] [screenshot.png]
 SPDX-License-Identifier: MIT
 """
 import os
@@ -24,7 +24,7 @@ import zlib
 ISO = sys.argv[1] if len(sys.argv) > 1 else "windclone.iso"
 SHOT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/wc-textkeys.png"
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 LOG = "/tmp/wc-textkeys.log"
 WANT = ["shell: running 'vi' from the prompt", "GAMMA delta!",
         "shell: vi exited with 0", "shell: running 'less' from the prompt",

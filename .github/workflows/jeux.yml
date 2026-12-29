@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           rm -f /tmp/wc-pe-seh-disk.img
-          python3 -u tests/test-pe-seh.py windclone.iso 2>&1 | tee /tmp/pe-seh.log
+          python3 -u tools/tests/test-pe-seh.py windclone.iso 2>&1 | tee /tmp/pe-seh.log
 
       - uses: actions/upload-artifact@v4
         if: always()

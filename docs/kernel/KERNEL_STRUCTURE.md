@@ -122,7 +122,7 @@ régler les dates réelles, pas seulement par chemin :
 ## Contrat CI noyau : PE32+ et scenarios (0.1.702)
 
 - `make test-pe` (job `noyau`, etape `PE32+ loader and Win32 runtime`)
-  execute `tests/test-pe.py` sur l'ISO construite. Depuis 0.1.685,
+  execute `tools/tests/test-pe.py` sur l'ISO construite. Depuis 0.1.685,
   `GetFileType` suit Win32 : `FILE_TYPE_CHAR` (2) pour `STD_INPUT_HANDLE`,
   `STD_OUTPUT_HANDLE` et `STD_ERROR_HANDLE`, `FILE_TYPE_DISK` (1) pour un
   fichier ouvert, `FILE_TYPE_UNKNOWN` (0) sinon. Le test attend maintenant

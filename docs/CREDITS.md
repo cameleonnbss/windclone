@@ -931,7 +931,7 @@ tampon de fichier porte a 4 Mio, 262144 lignes) et les cas ajoutes a
 ## Base Unix : vi et less au clavier reel en QEMU (0.1.740)
 
 Aucun code tiers nouveau. Le scenario `textkeys` de
-`tools/qemu/qemu-desktop.py`, le lanceur `tests/textkeys-e2e.py` et les deux
+`tools/qemu/qemu-desktop.py`, le lanceur `tools/tests/textkeys-e2e.py` et les deux
 captures `docs/screenshots/unix-textkeys.png` et
 `docs/screenshots/unix-textkeys-less.png` sont ecrits pour ce depot (MIT) :
 frappe au clavier emule dans la fenetre du bureau, sans script ni tube.
@@ -943,7 +943,7 @@ Aucun code tiers nouveau. `src/kernel/fs/vfs.c` (`vfs_current_ids`),
 (`proc_session_ids`) sont modifies pour ce depot (MIT) : une redirection du
 shell ou un fichier enregistre depuis le bureau appartient au compte de la
 session (uid/gid 1000), plus a root. Le scenario `fileown` de
-`tools/qemu/qemu-desktop.py` et son lanceur `tests/fileown-e2e.py` sont
+`tools/qemu/qemu-desktop.py` et son lanceur `tools/tests/fileown-e2e.py` sont
 ajoutes pour ce depot (MIT).
 
 ## Base Unix : vi macros avec fleches, @ imbrique et bloc p/I/A (0.1.744)
@@ -959,7 +959,7 @@ Aucun code tiers nouveau. `src/user/less.c` remplit les lignes vides du
 corps d'un espace (le terminal ignore une ligne vide) et termine la ligne de
 statut par un saut de ligne (le terminal ne valide une ligne que sur `\n`),
 `tests/host/text_tests.sh` verifie ce saut de ligne et
-`tests/textkeys-e2e.py` decode la capture PNG de la fenetre less pour
+`tools/tests/textkeys-e2e.py` decode la capture PNG de la fenetre less pour
 verifier que la ligne de statut est dessinee en bas (code du depot, MIT).
 
 ## Lot navigateur fidelite de rendu 0.1.742

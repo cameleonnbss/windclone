@@ -40,7 +40,7 @@
  *     and GUID_SysMouse): W/S forward/back, A/D strafe, Left/Right arrows turn,
  *     relative mouse X turns, left mouse button fires, SPACE opens a door,
  *     F12 quits.
- * Serial log lines (`pe-doom: ...`) are what tests/test-pe-seh.py reads.
+ * Serial log lines (`pe-doom: ...`) are what tools/tests/test-pe-seh.py reads.
  *
  * No C runtime: small local string/memory helpers, no libm (own sine).
  * SPDX-License-Identifier: MIT

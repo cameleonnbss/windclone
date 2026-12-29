@@ -12,7 +12,7 @@ the four images on the host with mtools afterwards.
 """
 import os, sys, re, time, subprocess, importlib.util
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location("qd", os.path.join(ROOT, "tools", "qemu", "qemu-desktop.py"))
 qd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qd)

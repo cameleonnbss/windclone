@@ -14,8 +14,8 @@
  *   - v0.1.732: hotplug — when the pad is unplugged GetDeviceState returns
  *     DIERR_INPUTLOST (0x8007001E), then succeeds again once the kernel
  *     re-enumerates the pad (new report 3).
- * The QEMU harness (tests/test-pe-seh.py section [7]) drives the virtual USB
- * gamepad served by tests/usb_gamepad.py (QEMU usb-redir): the reports reach
+ * The QEMU harness (tools/tests/test-pe-seh.py section [7]) drives the virtual USB
+ * gamepad served by tools/tests/usb_gamepad.py (QEMU usb-redir): the reports reach
  * the guest through the real UHCI + USB HID driver of the kernel.
  *
  * SPDX-License-Identifier: MIT

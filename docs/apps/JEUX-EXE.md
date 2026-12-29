@@ -8,17 +8,17 @@ reelles pour le chargeur PE et le runtime Win32 (`docs/system/WIN32.md`).
 
 | Programme | Fichiers | Ce qu'il prouve | Scenario |
 | --- | --- | --- | --- |
-| `HelloSeh.exe` | `tests/pe/hello_seh.S`, `tests/pe/hello_seh.c` | Filtre vectorise, `__try`/`__except` (division par zero, acces invalide), `RaiseException(0xE0001234, 0, 2, args)`, filtre non gere, retrait du filtre | `tests/test-pe-seh.py` section 1, `captures/pe-seh-01.png` |
-| `HelloSehCrash.exe` | meme source, `-DSEH_CRASH` | Un filtre non gere qui refuse : fin propre `pe: exception unhandled`, puis `perun /apps/HelloConsole.exe` rend 7 (machine vivante) | `tests/test-pe-seh.py` section 2 |
-| `HelloUnwind.exe` | `tests/pe/hello_unwind.S`, `tests/pe/hello_unwind.c` | `__try`/`__finally` normal et exceptionnel (finally imbrique avant `__except`), `RtlUnwind` (2 trames), `RtlUnwindEx` (3 trames), `CONTINUE_EXECUTION` depuis un filtre (reprise sur le `div` fautif, 100/7 = 14), `RtlUnwindEx` lance **depuis le filtre** (0.1.716 : `__finally` `RUIN`/`RUMID` une seule fois, CONTEXT `RIP`/`RSP`/`RAX` verifie, `RDX` remplace, reprise a `ru_resume`, retour `0x999`) | `tests/test-pe-seh.py` section 3, `captures/pe-unwind-01.png` |
-| `HelloPropagate.exe` | `tests/pe/hello_propagate.S`, `tests/pe/hello_propagate.c` | Faute dans une fonction sans `__except` chercule dans les trames appelantes via `.pdata`/`.xdata`, `CONTINUE_SEARCH` propage, `__finally` des trames traversees dans l'ordre (`inner`, `mid`, `outer`), `__except` de l'appelant execute avec le CONTEXT de la faute (retour `0x777`) | `tests/test-pe-seh.py` section 4, `captures/pe-prop-01.png` |
-| `HelloInput.exe` | `tests/pe/hello_input.c` | `DirectInput8Create`, `CreateDevice` clavier + souris, `GetDeviceState` (touche W, mouvement, bouton, molette), `GetDeviceData` (axes + transitions de boutons), `timeGetTime`/`GetTickCount64` au milliseconde | `tests/test-pe-seh.py` section 5, `captures/pe-input-01.png` |
-| `HelloPad.exe` | `tests/pe/hello_pad.c` | `EnumDevices` avec callback de test (DIDEVICEINSTANCEA 560 octets, `DI8DEVTYPE_GAMEPAD`, `GUID_Joystick`, noms UTF-16), `CreateDevice(GUID_Joystick)`, `GetCapabilities` (6 axes, 12 boutons, 1 POV), `Acquire`, `GetDeviceState` (`DIJOYSTATE` 80 octets : axes, boutons et `rgdwPOV[0]`) alimente par de vrais rapports d'entree USB HID via le pilote noyau UHCI/HID et la manette virtuelle `tests/usb_gamepad.py` (QEMU `usb-redir`, `reconnect=1`) ; debranchement (`pad_srv.drop()`, `DIERR_INPUTLOST`, `usb: disconnect port 1`) puis rebranchement (re-enumeration noyau, `win32: dinput gamepad back`, rapport 3) ; sans force feedback | `tests/test-pe-seh.py` section 6, `captures/pe-pad-01.png` |
-| `DoomWad.exe` | `tests/pe/doomwad.c` | Petit moteur maison jouable : lit `/games/freedoom1.wad` (Freedoom1, 28 795 076 octets, 3163 lumps) avec `CreateFileA`/`ReadFile`, construit E1M1 (1196 sommets, 1175 linedefs, 1829 sidedefs, 182 secteurs), textures de murs 64x64 reelles composees depuis `TEXTURE1`/`PNAMES`/patches (77 textures reelles, 2 de repli) et sols/plafonds textures depuis les flats `F_START`..`F_END` (32 flats reels), raycaste 320x200 dans une fenetre GDI 480x300 (`StretchDIBits`, `TextOutA`) avec HUD GDI `HEALTH`/`AMMO`/`SCORE`/`HI` ; en 0.1.733 : 18 imps en billboards qui tirent des boules de feu (sante 100 -> -10 par touche), tir hitscan au clic gauche (25 degats, 3 tirs tuent un imp, +100 au score), 20 secteurs de porte ouverts avec Espace, sons du WAD (`DSPISTOL`, `DSFIRSHT`, `DSPODTH1`, `DSPLPAIN`, `DSDOROPN`, `DSDORCLS`, `DSITEMUP`) joues par winmm `PlaySoundA` sur le SB16 (deux sons peuvent se chevaucher, mixage 2 voix), meilleur score dans `D:/scores.ini` ; en 0.1.740 : les imps poursuivent le joueur (70 unites/s, arret aux murs), bloquent le passage au contact, laissent un cadavre ; mort reelle du joueur (ecran de mort `YOU DIED`, relance de la scene avec sante 100 et 50 munitions) ; munitions limitees (max 200) avec 3 chargeurs a ramasser (+10) ; portes a vraie hauteur de secteur (la feuille monte, on passe dessous des 56 unites, fermeture apres ~4 s) ; se deplace a W/S/A/D + fleches gauche/droite et a la souris via DirectInput8, F12 quitte et sauvegarde | `tests/test-pe-seh.py` sections 7 et 10c, `captures/pe-doom-01.png` a `pe-doom-07.png` |
-| `Tetris.exe` | `tests/pe/tetris.c` | Tetris jouable 10x20 en fenetre GDI 300x440 : 7 tetrominoes, rotation avec coin-kick, gravite 600 ms, chute douce (Bas), chute dure (Espace), lignes et score, suite deterministe (graine 12345, premiere piece `I x=3 y=0`), clavier DirectInput8 : fleches gauche/droite, haut = rotation, bas = chute douce, Espace = chute dure, R = nouvelle partie, F12 quitte ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `tetris`, HUD `BEST`) et position complete sauvee dans `D:/tetris.sav` a la sortie, reprise automatiquement au lancement suivant (y compris apres redemarrage) | `tests/test-pe-seh.py` section 8 et 10b, `captures/pe-tetris-01.png`, `pe-tetris-02.png` |
-| `Solitaire.exe` | `tests/pe/solitaire.c` | Klondike jouable en fenetre GDI 512x298 (repertoire 7 colonnes, pioche, defausse, 4 fondations) : souris (pointeur virtuel dans la fenetre, clic = selection puis clic = destination, clic sur la pioche = piocher) et clavier (Gauche/Droite = curseur de pile, Entree = agir, D = piocher, N = nouvelle donne, F12 quitte) ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `solitaire`, HUD `BEST`), ecrit des le nouveau record et relu au demarrage suivant (y compris apres redemarrage) ; 0.1.740 : la partie en cours est sauvegardee dans `D:/solitaire.sav` (magie `WCS1`) apres chaque coup et a la sortie, et reprise exactement au lancement suivant | `tests/test-pe-seh.py` sections 9, 9b et 10a, `captures/pe-sol-01.png` a `pe-sol-04.png` |
+| `HelloSeh.exe` | `tests/pe/hello_seh.S`, `tests/pe/hello_seh.c` | Filtre vectorise, `__try`/`__except` (division par zero, acces invalide), `RaiseException(0xE0001234, 0, 2, args)`, filtre non gere, retrait du filtre | `tools/tests/test-pe-seh.py` section 1, `captures/pe-seh-01.png` |
+| `HelloSehCrash.exe` | meme source, `-DSEH_CRASH` | Un filtre non gere qui refuse : fin propre `pe: exception unhandled`, puis `perun /apps/HelloConsole.exe` rend 7 (machine vivante) | `tools/tests/test-pe-seh.py` section 2 |
+| `HelloUnwind.exe` | `tests/pe/hello_unwind.S`, `tests/pe/hello_unwind.c` | `__try`/`__finally` normal et exceptionnel (finally imbrique avant `__except`), `RtlUnwind` (2 trames), `RtlUnwindEx` (3 trames), `CONTINUE_EXECUTION` depuis un filtre (reprise sur le `div` fautif, 100/7 = 14), `RtlUnwindEx` lance **depuis le filtre** (0.1.716 : `__finally` `RUIN`/`RUMID` une seule fois, CONTEXT `RIP`/`RSP`/`RAX` verifie, `RDX` remplace, reprise a `ru_resume`, retour `0x999`) | `tools/tests/test-pe-seh.py` section 3, `captures/pe-unwind-01.png` |
+| `HelloPropagate.exe` | `tests/pe/hello_propagate.S`, `tests/pe/hello_propagate.c` | Faute dans une fonction sans `__except` chercule dans les trames appelantes via `.pdata`/`.xdata`, `CONTINUE_SEARCH` propage, `__finally` des trames traversees dans l'ordre (`inner`, `mid`, `outer`), `__except` de l'appelant execute avec le CONTEXT de la faute (retour `0x777`) | `tools/tests/test-pe-seh.py` section 4, `captures/pe-prop-01.png` |
+| `HelloInput.exe` | `tests/pe/hello_input.c` | `DirectInput8Create`, `CreateDevice` clavier + souris, `GetDeviceState` (touche W, mouvement, bouton, molette), `GetDeviceData` (axes + transitions de boutons), `timeGetTime`/`GetTickCount64` au milliseconde | `tools/tests/test-pe-seh.py` section 5, `captures/pe-input-01.png` |
+| `HelloPad.exe` | `tests/pe/hello_pad.c` | `EnumDevices` avec callback de test (DIDEVICEINSTANCEA 560 octets, `DI8DEVTYPE_GAMEPAD`, `GUID_Joystick`, noms UTF-16), `CreateDevice(GUID_Joystick)`, `GetCapabilities` (6 axes, 12 boutons, 1 POV), `Acquire`, `GetDeviceState` (`DIJOYSTATE` 80 octets : axes, boutons et `rgdwPOV[0]`) alimente par de vrais rapports d'entree USB HID via le pilote noyau UHCI/HID et la manette virtuelle `tools/tests/usb_gamepad.py` (QEMU `usb-redir`, `reconnect=1`) ; debranchement (`pad_srv.drop()`, `DIERR_INPUTLOST`, `usb: disconnect port 1`) puis rebranchement (re-enumeration noyau, `win32: dinput gamepad back`, rapport 3) ; sans force feedback | `tools/tests/test-pe-seh.py` section 6, `captures/pe-pad-01.png` |
+| `DoomWad.exe` | `tests/pe/doomwad.c` | Petit moteur maison jouable : lit `/games/freedoom1.wad` (Freedoom1, 28 795 076 octets, 3163 lumps) avec `CreateFileA`/`ReadFile`, construit E1M1 (1196 sommets, 1175 linedefs, 1829 sidedefs, 182 secteurs), textures de murs 64x64 reelles composees depuis `TEXTURE1`/`PNAMES`/patches (77 textures reelles, 2 de repli) et sols/plafonds textures depuis les flats `F_START`..`F_END` (32 flats reels), raycaste 320x200 dans une fenetre GDI 480x300 (`StretchDIBits`, `TextOutA`) avec HUD GDI `HEALTH`/`AMMO`/`SCORE`/`HI` ; en 0.1.733 : 18 imps en billboards qui tirent des boules de feu (sante 100 -> -10 par touche), tir hitscan au clic gauche (25 degats, 3 tirs tuent un imp, +100 au score), 20 secteurs de porte ouverts avec Espace, sons du WAD (`DSPISTOL`, `DSFIRSHT`, `DSPODTH1`, `DSPLPAIN`, `DSDOROPN`, `DSDORCLS`, `DSITEMUP`) joues par winmm `PlaySoundA` sur le SB16 (deux sons peuvent se chevaucher, mixage 2 voix), meilleur score dans `D:/scores.ini` ; en 0.1.740 : les imps poursuivent le joueur (70 unites/s, arret aux murs), bloquent le passage au contact, laissent un cadavre ; mort reelle du joueur (ecran de mort `YOU DIED`, relance de la scene avec sante 100 et 50 munitions) ; munitions limitees (max 200) avec 3 chargeurs a ramasser (+10) ; portes a vraie hauteur de secteur (la feuille monte, on passe dessous des 56 unites, fermeture apres ~4 s) ; se deplace a W/S/A/D + fleches gauche/droite et a la souris via DirectInput8, F12 quitte et sauvegarde | `tools/tests/test-pe-seh.py` sections 7 et 10c, `captures/pe-doom-01.png` a `pe-doom-07.png` |
+| `Tetris.exe` | `tests/pe/tetris.c` | Tetris jouable 10x20 en fenetre GDI 300x440 : 7 tetrominoes, rotation avec coin-kick, gravite 600 ms, chute douce (Bas), chute dure (Espace), lignes et score, suite deterministe (graine 12345, premiere piece `I x=3 y=0`), clavier DirectInput8 : fleches gauche/droite, haut = rotation, bas = chute douce, Espace = chute dure, R = nouvelle partie, F12 quitte ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `tetris`, HUD `BEST`) et position complete sauvee dans `D:/tetris.sav` a la sortie, reprise automatiquement au lancement suivant (y compris apres redemarrage) | `tools/tests/test-pe-seh.py` section 8 et 10b, `captures/pe-tetris-01.png`, `pe-tetris-02.png` |
+| `Solitaire.exe` | `tests/pe/solitaire.c` | Klondike jouable en fenetre GDI 512x298 (repertoire 7 colonnes, pioche, defausse, 4 fondations) : souris (pointeur virtuel dans la fenetre, clic = selection puis clic = destination, clic sur la pioche = piocher) et clavier (Gauche/Droite = curseur de pile, Entree = agir, D = piocher, N = nouvelle donne, F12 quitte) ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `solitaire`, HUD `BEST`), ecrit des le nouveau record et relu au demarrage suivant (y compris apres redemarrage) ; 0.1.740 : la partie en cours est sauvegardee dans `D:/solitaire.sav` (magie `WCS1`) apres chaque coup et a la sortie, et reprise exactement au lancement suivant | `tools/tests/test-pe-seh.py` sections 9, 9b et 10a, `captures/pe-sol-01.png` a `pe-sol-04.png` |
 
-Commande : `make test-pe-seh` (ou `python3 tests/test-pe-seh.py windclone.iso`).
+Commande : `make test-pe-seh` (ou `python3 tools/tests/test-pe-seh.py windclone.iso`).
 
 ## HelloUnwind.exe en detail (lot 0.1.702, issue #152)
 
@@ -142,7 +142,7 @@ souris et un clavier utiles par programme.
    -1 (centre) ou 0..7 (N, NE, E, SE, S, SW, W, NW) et DirectInput ecrit
    `rgdwPOV[0]` = 0, 4500, 9000, ..., 31500 ou -1 ; `GetDeviceData` emet les
    transitions de POV a l'offset 32.
-4. Debranchement a chaud : le serveur `tests/usb_gamepad.py` ferme la
+4. Debranchement a chaud : le serveur `tools/tests/usb_gamepad.py` ferme la
    connexion usbredir (`pad_srv.drop()`) sans fermer son ecoute ; QEMU
    (`-chardev socket,...,reconnect=1`) detache le peripherique du port UHCI :
    le noyau voit `usb: disconnect port 1 addr=1`, libere le slot HID et son QH
@@ -288,7 +288,7 @@ sound ...`, `pe-doom: pos x=... y=... angle=... frame=...` (toutes les 5
 images), `pe-doom: scores saved doom=...`, `pe-doom: exit frames=... x=...
 y=... angle=...`.
 
-Scenario `tests/test-pe-seh.py` section 7 (disque FAT16 vierge attache en D:,
+Scenario `tools/tests/test-pe-seh.py` section 7 (disque FAT16 vierge attache en D:,
 QEMU `-device sb16`) : lance Doom, verifie textures, flats, portes, imps,
 chargeurs (`pickups clips=3`), `DSPISTOL` -> `win32: PlaySoundA memory ... ->
 ok` -> `audio: pcm start ... through SB16 DMA`, capture `captures/pe-doom-01.png`
@@ -386,7 +386,7 @@ frame=<n>` (toutes les 5 images), `pe-tetris: highscore new ...`, `pe-tetris:
 scores saved ...`, `pe-tetris: save ...`, `pe-tetris: resume ...`,
 `pe-tetris: OK tetris`, `pe-tetris: exit frames=<n> score=<n> lines=<n>`.
 
-Scenario `tests/test-pe-seh.py` section 8 : lance, verifie `scores file
+Scenario `tools/tests/test-pe-seh.py` section 8 : lance, verifie `scores file
 D:/scores.ini` (cree par Doom) et `scores loaded tetris=0`, la premiere piece,
 fleches gauche/droite (piece deplacee), haut (rotation), bas (chute douce),
 espace (chute dure + verrouillage), capture `captures/pe-tetris-01.png` apres
@@ -461,7 +461,7 @@ stock=<n> score=<s>`, `pe-sol: flip tableau<N>`, `pe-sol: highscore new
 score=<s>`, `pe-sol: scores saved solitaire=<s> file <chemin>`, `pe-sol: exit
 score=<s> moves=<m>`.
 
-Scenario `tests/test-pe-seh.py` section 9 : premiere partie sur disque vierge
+Scenario `tools/tests/test-pe-seh.py` section 9 : premiere partie sur disque vierge
 (`scores file D:/scores.ini` deja cree par Doom, `scores loaded
 solitaire=0`, donne deterministe et `save file D:/solitaire.sav`, `save
 score=0 moves=0 stock=24 waste=0`) : D x3 pour piocher 6C, 5C, 5H ; souris :
@@ -531,7 +531,7 @@ ni la selection en cours (reinitialises a la reprise).
   `MessageBeep` met un bip de 880 Hz 60 ms (`win32: MessageBeep
   queued|absent`). Le scenario ajoute `-device sb16` a QEMU : le noyau
   journalise `audio: SB16 DSP 4.5 ready at 0x220`.
-- **Scenario** : `tests/test-pe-seh.py` construit l'image FAT16 avant le
+- **Scenario** : `tools/tests/test-pe-seh.py` construit l'image FAT16 avant le
   premier QEMU, garde le meme chemin pour les deux demarrages et verifie a la
   fin, cote hote, que les octets `solitaire=8`, `tetris=`, `doom=100`, `WCT1`
   et `WCS1` sont bien presents dans l'image (`SECOND-BOOT OK`). Captures :
@@ -540,7 +540,7 @@ ni la selection en cours (reinitialises a la reprise).
 - **CI (0.1.740)** : le workflow `.github/workflows/build.yml` a un job `jeux`
   (`ubuntu-24.04`) qui installe la meme chaine d'outils que les autres jobs,
   construit l'ISO (`make -j"$(nproc)" windclone.iso`), lance `python3 -u
-  tests/test-pe-seh.py windclone.iso` (timeout 30 min ; l'image FAT16 est
+  tools/tests/test-pe-seh.py windclone.iso` (timeout 30 min ; l'image FAT16 est
   creee par le script lui-meme, QEMU est lance avec `-device sb16`) et
   archive toujours (`if: always()`) l'artefact `jeux-captures` contenant
   `captures/pe-*.png`, `/tmp/pe-seh.log` et les journaux serie

@@ -20,7 +20,7 @@ The assertions read the kernel's serial log, not a screenshot: every marker
 below is written by the PE loader, the Win32 runtime or the program's own
 WriteConsoleA output, so the test proves the image really ran in ring 3.
 
-Usage: python3 tests/test-pe.py [windclone.iso]
+Usage: python3 tools/tests/test-pe.py [windclone.iso]
 SPDX-License-Identifier: MIT
 """
 import os

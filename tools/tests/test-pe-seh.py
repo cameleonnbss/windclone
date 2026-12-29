@@ -31,7 +31,7 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     12 buttons, 1 POV), GetDeviceState (DIJOYSTATE axes, buttons and the
     D-pad hat) driven by real USB HID input reports from a virtual USB
     gamepad (QEMU usb-redir + the kernel's UHCI/HID driver, served by
-    tests/usb_gamepad.py); the pad is then unplugged (server drops the
+    tools/tests/usb_gamepad.py); the pad is then unplugged (server drops the
     usbredir connection, QEMU reconnects with reconnect=1), the game sees
     DIERR_INPUTLOST and the kernel re-enumerates the pad on replug.
   * /apps/DoomWad.exe (v0.1.732, monsters/doors/sounds/flats 0.1.733,
@@ -99,7 +99,7 @@ captures/pe-tetris-01.png, pe-tetris-02.png (resumed after reboot),
 captures/pe-sol-01.png, pe-sol-02.png (resumed game in the same boot) and
 pe-sol-04.png (resumed after reboot, BEST 8).
 
-Usage: python3 tests/test-pe-seh.py [windclone.iso]
+Usage: python3 tools/tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
 """
 import math
