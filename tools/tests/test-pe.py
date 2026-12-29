@@ -528,11 +528,86 @@ def main():
         require(r"pe-win32: timer hits=1", start=mark, what="SetTimer/KillTimer/WM_TIMER")
         require(r"pe-win32: done", start=mark, what="extended example finished")
 
+        # ---- 10. jeux/compat .exe (v0.1.764) ------------------------------
+        print("[10] perun /apps/HelloCompat.exe writer then reader")
+        mark = len(log_text())
+        mon.type_text("set WCENVTEST=compat\n")
+        require(r"shell: (?:[a-z]+ )?set WCENVTEST=compat", start=mark,
+                timeout=20.0, what="shell env WCENVTEST=compat")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe writer\n")
+        require(r"pe-compat: mode writer", start=mark, timeout=30.0,
+                what="HelloCompat writer mode")
+        require(r"ucrt: qsort compare", start=mark, what="qsort comparator upcalls")
+        require(r"pe-compat: qsort ok", start=mark, what="qsort sorted 9 ints")
+        require(r"ucrt: bsearch compare", start=mark,
+                what="bsearch comparator upcalls")
+        require(r"pe-compat: bsearch ok", start=mark,
+                what="bsearch found 19 and missed 77")
+        require(r"ucrt: _stat64 '/tmp' type dir", start=mark,
+                what="_stat64 on a directory")
+        require(r"pe-compat: stat dir ok", start=mark, what="_stat64 dir mode")
+        require(r"ucrt: _stat64 '/tmp/compat_stat\.txt' type file size 15",
+                start=mark, what="_stat64 on a file with real size")
+        require(r"pe-compat: stat file ok size=15", start=mark,
+                what="_stat64 file ok")
+        require(r"win32: GetEnvironmentStringsA \d+ entries", start=mark,
+                what="GetEnvironmentStringsA real environment")
+        require(r"pe-compat: envstrings ok entries=\d+", start=mark,
+                what="WCENVTEST=compat in the environment block")
+        require(r"win32: CreatePipe read 0x6a000000", start=mark,
+                what="CreatePipe anonymous pipe")
+        require(r"pe-compat: createpipe ok", start=mark,
+                what="WriteFile/ReadFile on the pipe")
+        require(r"ucrt: _popen 'echo popen-ro-764' mode 'r' exit 0 bytes",
+                start=mark, timeout=40.0,
+                what="_popen read ran /bin/sh -c and captured stdout")
+        require(r"pe-compat: popen read got 'popen-ro-764", start=mark,
+                what="_popen read data")
+        require(r"pe-compat: popen read ok", start=mark, what="_popen read ok")
+        require(r"ucrt: _pclose 'cat > /tmp/compat_popen_w\.txt' mode 'w' exit 0",
+                start=mark, timeout=40.0,
+                what="_popen write ran /bin/sh -c at _pclose")
+        require(r"pe-compat: popen write file 'popen-wr-764", start=mark,
+                what="_popen write fed the child stdin")
+        require(r"pe-compat: popen write ok", start=mark, what="_popen write ok")
+        require(r"win32: CreateFileMappingA 'WC_COMPAT_SHARE_764' pages 1",
+                start=mark, what="CreateFileMappingA named section")
+        require(r"win32: MapViewOfFile 'WC_COMPAT_SHARE_764' va 0x68000000",
+                start=mark, what="MapViewOfFile mapped the section")
+        require(r"win32: UnmapViewOfFile va 0x68000000", start=mark,
+                what="UnmapViewOfFile")
+        require(r"pe-compat: shm write ok", start=mark, what="shared memory written")
+        require(r"win32: CreateDIBSection 48x32 24 bpp", start=mark,
+                what="CreateDIBSection 48x32 24bpp")
+        require(r"pe-compat: dib draw lit=\d+", start=mark,
+                what="GDI drawing on the DIB surface")
+        require(r"pe-compat: dib surface ok", start=mark, what="DIB surface ok")
+        require(r"pe-compat: done", start=mark, what="HelloCompat writer done")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (HelloCompat writer)")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe reader\n")
+        require(r"pe-compat: mode reader", start=mark, timeout=30.0,
+                what="HelloCompat reader mode")
+        require(r"win32: CreateFileMappingA reopen 'WC_COMPAT_SHARE_764' pages 1",
+                start=mark, timeout=40.0,
+                what="second process reopened the named section")
+        require(r"pe-compat: shm read data 'shared-0\.1\.764'", start=mark,
+                what="second process read the shared memory")
+        require(r"pe-compat: shm read ok", start=mark, what="shm read ok")
+        require(r"pe-compat: done", start=mark, what="HelloCompat reader done")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (HelloCompat reader)")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
               "RX .text / RW+NX .data enforced, extended Win32 APIs "
-              "(files/vmem/TLS/GDI/DIB/input/timers/winmm), all through WIN32.DLL")
+              "(files/vmem/TLS/GDI/DIB/input/timers/winmm) and games/compat "
+              "(qsort/bsearch/_stat64/env/CreatePipe/_popen/shared memory/DIB "
+              "drawing), all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

@@ -14,6 +14,7 @@
 #include "serial.h"
 #include "state.h"
 #include "rtc.h"
+#include "desktop.h"
 #include "string.h"
 
 #define TODO_MAX 48
@@ -24,6 +25,8 @@ struct todo_task {
     int list;
     int done;
     char due[11];          /* YYYY-MM-DD */
+    char time[6];          /* HH:MM, vide si echeance sans heure */
+    int reminded;          /* rappel deja envoye (runtime) */
 };
 
 static struct todo_task tasks[TODO_MAX];
@@ -38,9 +41,10 @@ static int sort_due;          /* tri par echeance, persiste dans todo.ini */
 static int sort_loaded;
 static int due_edit;          /* saisie explicite AAAA-MM-JJ */
 static int due_edit_idx = -1;
-static char due_buf[12];
+static char due_buf[20];
 static int due_len;
 static int key_seq, key_num;
+static int tasks_loaded;
 
 static const char *const list_names[TODO_LISTS] = { "Aujourd'hui", "Travail", "Courses" };
 static const char *const list_short[TODO_LISTS] = { "today", "travail", "courses" };
@@ -84,6 +88,28 @@ static void today_ymd(int *y, int *m, int *d)
     int dd = 1, mm = 1, yy = 2026;
     rtc_today(&dd, &mm, &yy);
     *y = yy; *m = mm; *d = dd;
+}
+static void fmt_hm(char *out, int hh, int mm)
+{
+    out[0] = (char)('0' + (hh / 10) % 10);
+    out[1] = (char)('0' + hh % 10);
+    out[2] = ':';
+    out[3] = (char)('0' + (mm / 10) % 10);
+    out[4] = (char)('0' + mm % 10);
+    out[5] = '\0';
+}
+static int parse_hm(const char *s, int *hh, int *mm)
+{
+    if (!s || slen(s) != 5 || s[2] != ':') return 0;
+    for (int i = 0; i < 5; i++) {
+        if (i == 2) continue;
+        if (s[i] < '0' || s[i] > '9') return 0;
+    }
+    int h = (s[0] - '0') * 10 + (s[1] - '0');
+    int m = (s[3] - '0') * 10 + (s[4] - '0');
+    if (h > 23 || m > 59) return 0;
+    *hh = h; *mm = m;
+    return 1;
 }
 static void fmt_ymd(char *out, int y, int m, int d)
 {
@@ -143,6 +169,23 @@ static int str_eq(const char *a, const char *b)
     return *a == *b;
 }
 
+/* 1 si l'echeance date+heure est passee (ou la date seule est passee). */
+static int task_overdue(const struct todo_task *t,
+                        const char *today, const char *nowhm)
+{
+    if (t->done || !t->due[0]) return 0;
+    int c = 0;
+    while (t->due[c] && today[c] && t->due[c] == today[c]) c++;
+    if (t->due[c] < today[c]) return 1;
+    if (t->due[c] > today[c]) return 0;
+    if (!t->time[0]) return 0;
+    for (int i = 0; t->time[i] && nowhm[i]; i++) {
+        if (t->time[i] < nowhm[i]) return 1;
+        if (t->time[i] > nowhm[i]) return 0;
+    }
+    return 0;
+}
+
 static void due_label(const char *due, char *out, int cap)
 {
     int ty = 0, tm = 0, td = 0, y = 0, m = 0, d = 0;
@@ -171,6 +214,27 @@ static void due_label(const char *due, char *out, int cap)
 static void todo_path(char *out, int cap)
 {
     contacts_user_path(out, cap, "todo.txt");
+}
+
+static void due_cmp_tasks(const struct todo_task *a, const struct todo_task *b, int *r)
+{
+    const char *da = a->due, *db = b->due;
+    int ae = !da[0], be = !db[0];
+    if (ae && be) { *r = 0; return; }
+    if (ae) { *r = 1; return; }
+    if (be) { *r = -1; return; }
+    int i = 0;
+    while (da[i] || db[i]) {
+        unsigned char ca = (unsigned char)da[i], cb = (unsigned char)db[i];
+        if (ca != cb) { *r = ca < cb ? -1 : 1; return; }
+        i++;
+    }
+    const char *ta = a->time, *tb = b->time;
+    for (i = 0; ta[i] || tb[i]; i++) {
+        unsigned char ca = (unsigned char)ta[i], cb = (unsigned char)tb[i];
+        if (ca != cb) { *r = ca < cb ? -1 : 1; return; }
+    }
+    *r = 0;
 }
 
 static void todo_ini_load(void)
@@ -219,6 +283,8 @@ static void todo_save(void)
         if (o < 3060) buf[o++] = '|';
         for (int k = 0; tasks[i].due[k] && o < 3060; k++) buf[o++] = tasks[i].due[k];
         if (o < 3060) buf[o++] = '|';
+        for (int k = 0; tasks[i].time[k] && o < 3060; k++) buf[o++] = tasks[i].time[k];
+        if (o < 3060) buf[o++] = '|';
         for (int k = 0; tasks[i].title[k] && o < 3060; k++) buf[o++] = tasks[i].title[k];
         if (o < 3060) buf[o++] = '\n';
     }
@@ -243,6 +309,10 @@ static void todo_log_task(int i)
     serial_write(tasks[i].due);
     serial_write(" title=");
     serial_write(tasks[i].title);
+    if (tasks[i].time[0]) {
+        serial_write(" time=");
+        serial_write(tasks[i].time);
+    }
     serial_write("\n");
 }
 
@@ -270,12 +340,15 @@ static void todo_seed(void)
         tasks[i].list = defs[i].list;
         tasks[i].done = defs[i].done;
         scopy(tasks[i].due, (int)sizeof tasks[i].due, dues[i]);
+        tasks[i].time[0] = '\0';
+        tasks[i].reminded = 1;
     }
 }
 
 static void todo_load(void)
 {
     task_n = 0;
+    tasks_loaded = 1;
     char path[96];
     todo_path(path, (int)sizeof path);
     char buf[3072];
@@ -285,6 +358,8 @@ static void todo_load(void)
         while (i < n && task_n < TODO_MAX) {
             struct todo_task t;
             t.list = 0; t.done = 0; t.title[0] = '\0'; t.due[0] = '\0';
+            t.time[0] = '\0'; t.reminded = 1;
+            char f3[64], f4[64]; f3[0] = '\0'; f4[0] = '\0';
             int f = 0, o = 0;
             while (i <= n) {
                 char c = i < n ? buf[i] : '\n';
@@ -292,7 +367,8 @@ static void todo_load(void)
                     if (f == 0) t.list = o;
                     else if (f == 1) t.done = o ? 1 : 0;
                     else if (f == 2) t.due[o < 10 ? o : 10] = '\0';
-                    else if (f == 3) t.title[o < 63 ? o : 63] = '\0';
+                    else if (f == 3) f3[o < 63 ? o : 63] = '\0';
+                    else if (f == 4) f4[o < 63 ? o : 63] = '\0';
                     o = 0;
                     f++;
                     if (c == '\n') { i++; break; }
@@ -304,10 +380,32 @@ static void todo_load(void)
                     } else if (f == 2) {
                         if (o < 10) t.due[o++] = c;
                     } else if (f == 3) {
-                        if (o < 63) t.title[o++] = c;
+                        if (o < 63) f3[o++] = c;
+                    } else if (f == 4) {
+                        if (o < 63) f4[o++] = c;
                     }
                 }
                 i++;
+            }
+            if (f >= 5) {
+                scopy(t.time, (int)sizeof t.time, f3);
+                scopy(t.title, (int)sizeof t.title, f4);
+            } else {
+                scopy(t.title, (int)sizeof t.title, f3);
+            }
+            int th = 0, tm2 = 0;
+            if (t.time[0] && !parse_hm(t.time, &th, &tm2)) t.time[0] = '\0';
+            if (!t.done && t.due[0] && t.time[0]) {
+                int ty = 0, tm = 0, td = 0, nh = 0, nm = 0, ns = 0;
+                char today[11], nowhm[6];
+                today_ymd(&ty, &tm, &td);
+                rtc_now(&nh, &nm, &ns);
+                fmt_ymd(today, ty, tm, td);
+                fmt_hm(nowhm, nh, nm);
+                /* Au chargement, une echeance deja atteinte ne renotifie pas
+                 * (catch-up seulement pour une tache en cours de session). */
+                if (task_overdue(&t, today, nowhm)) t.reminded = 1;
+                else t.reminded = 0;
             }
             if (t.list < 0 || t.list >= TODO_LISTS) t.list = 0;
             if (t.title[0]) tasks[task_n++] = t;
@@ -369,19 +467,6 @@ static int list_done(int li)
     for (int i = 0; i < task_n; i++) if (tasks[i].list == li && tasks[i].done) n++;
     return n;
 }
-static int due_cmp(const char *a, const char *b)
-{
-    int ae = !a || !a[0], be = !b || !b[0];
-    if (ae && be) return 0;
-    if (ae) return 1;
-    if (be) return -1;
-    for (int i = 0; a[i] || b[i]; i++) {
-        unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
-        if (ca != cb) return ca < cb ? -1 : 1;
-    }
-    return 0;
-}
-
 static int task_at(int li, int k)
 {
     if (!sort_due) {
@@ -400,7 +485,10 @@ static int task_at(int li, int k)
         int best = -1;
         for (int i = 0; i < task_n; i++) {
             if (tasks[i].list != li || used[i]) continue;
-            if (best < 0 || due_cmp(tasks[i].due, tasks[best].due) < 0) best = i;
+            if (best < 0) { best = i; continue; }
+        int cr = 0;
+        due_cmp_tasks(&tasks[i], &tasks[best], &cr);
+        if (cr < 0) best = i;
         }
         if (best < 0) return -1;
         used[best] = 1;
@@ -426,6 +514,8 @@ static void todo_add(const char *title)
     int y = 0, m = 0, d = 0;
     today_ymd(&y, &m, &d);
     fmt_ymd(t->due, y, m, d);
+    t->time[0] = '\0';
+    t->reminded = 1;
     selected = task_n - 1;
     todo_save();
     serial_write("todo: added ");
@@ -455,11 +545,16 @@ static void todo_due_cycle(int i)
 {
     if (i < 0 || i >= task_n) return;
     due_advance(tasks[i].due, 1);
+    tasks[i].reminded = tasks[i].done ? 1 : 0;
     todo_save();
     serial_write("todo: due ");
     serial_write(tasks[i].title);
     serial_write(" ");
     serial_write(tasks[i].due);
+    if (tasks[i].time[0]) {
+        serial_write(" ");
+        serial_write(tasks[i].time);
+    }
     serial_write("\n");
 }
 
@@ -516,6 +611,10 @@ static void due_edit_start(int i)
     serial_write(tasks[i].title);
     serial_write(" current=");
     serial_write(tasks[i].due);
+    if (tasks[i].time[0]) {
+        serial_write(" ");
+        serial_write(tasks[i].time);
+    }
     serial_write("\n");
 }
 
@@ -532,21 +631,92 @@ static void due_edit_commit(void)
 {
     due_buf[due_len] = '\0';
     if (due_edit_idx < 0 || due_edit_idx >= task_n) { due_edit = 0; return; }
-    if (!valid_date_str(due_buf)) {
-        serial_write("todo: due invalid ");
-        serial_write(due_buf);
-        serial_write("\n");
-        return;
+    char ds[12];
+    while (due_len > 0 && due_buf[due_len - 1] == ' ') due_buf[--due_len] = '\0';
+    int sp = -1;
+    for (int i = 0; due_buf[i]; i++) if (due_buf[i] == ' ') { sp = i; break; }
+    if (sp >= 0) {
+        if (sp != 10 || slen(due_buf + sp + 1) != 5) {
+            serial_write("todo: due invalid ");
+            serial_write(due_buf);
+            serial_write("\n");
+            return;
+        }
+        for (int i = 0; i < 10; i++) ds[i] = due_buf[i];
+        ds[10] = '\0';
+        int hh = 0, mm = 0;
+        if (!parse_hm(due_buf + sp + 1, &hh, &mm)) {
+            serial_write("todo: due invalid ");
+            serial_write(due_buf);
+            serial_write("\n");
+            return;
+        }
+        if (!valid_date_str(ds)) {
+            serial_write("todo: due invalid ");
+            serial_write(due_buf);
+            serial_write("\n");
+            return;
+        }
+        scopy(tasks[due_edit_idx].due, (int)sizeof tasks[due_edit_idx].due, ds);
+        scopy(tasks[due_edit_idx].time, (int)sizeof tasks[due_edit_idx].time, due_buf + sp + 1);
+    } else {
+        if (!valid_date_str(due_buf)) {
+            serial_write("todo: due invalid ");
+            serial_write(due_buf);
+            serial_write("\n");
+            return;
+        }
+        scopy(tasks[due_edit_idx].due, (int)sizeof tasks[due_edit_idx].due, due_buf);
     }
-    scopy(tasks[due_edit_idx].due, (int)sizeof tasks[due_edit_idx].due, due_buf);
+    tasks[due_edit_idx].reminded = tasks[due_edit_idx].done ? 1 : 0;
     todo_save();
     serial_write("todo: due ");
     serial_write(tasks[due_edit_idx].title);
     serial_write(" ");
     serial_write(tasks[due_edit_idx].due);
+    if (tasks[due_edit_idx].time[0]) {
+        serial_write(" ");
+        serial_write(tasks[due_edit_idx].time);
+    }
     serial_write("\n");
     due_edit = 0;
     due_edit_idx = -1;
+}
+
+int todowin_tick(void)
+{
+    if (!tasks_loaded || task_n <= 0) return 0;
+    int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+    today_ymd(&y, &m, &d);
+    rtc_now(&hh, &mm, &ss);
+    char today[11], nowhm[6];
+    fmt_ymd(today, y, m, d);
+    fmt_hm(nowhm, hh, mm);
+    int fired = 0;
+    for (int i = 0; i < task_n; i++) {
+        struct todo_task *t = &tasks[i];
+        if (t->done || t->reminded || !t->due[0] || !t->time[0]) continue;
+        if (!task_overdue(t, today, nowhm)) continue;
+        t->reminded = 1;
+        serial_write("todo: reminder ");
+        serial_write(t->title);
+        serial_write(" ");
+        serial_write(t->due);
+        serial_write(" ");
+        serial_write(t->time);
+        serial_write("\n");
+        char msg[80]; int n = 0;
+        const char *pre = "Echeance ";
+        while (*pre && n < 70) msg[n++] = *pre++;
+        for (int k = 0; t->time[k] && n < 76; k++) msg[n++] = t->time[k];
+        const char *mid = " - ";
+        while (*mid && n < 77) msg[n++] = *mid++;
+        for (int k = 0; t->title[k] && n < 78; k++) msg[n++] = t->title[k];
+        msg[n] = '\0';
+        desktop_notify("To Do", msg, -1);
+        fired = 1;
+    }
+    return fired;
 }
 
 static void todo_focus_input(void)
@@ -660,12 +830,26 @@ void todowin_draw(int x, int y, int w, int h)
             txt(rx + 48, ry + 16, t->title, w11_muted());
         else
             gfx_text_ui_bold(rx + 48, ry + 16, t->title, w11_ink());
-        char dl[24];
+        char dl[32];
         due_label(t->due, dl, (int)sizeof dl);
+        if (t->time[0]) {
+            int l = slen(dl);
+            if (l < 26) dl[l++] = ' ';
+            for (int k = 0; t->time[k] && l < 30; k++) dl[l++] = t->time[k];
+            dl[l] = '\0';
+        }
+        char today_s[11], nowhm_s[6];
+        fmt_ymd(today_s, ty, tm, td);
+        int nh = 0, nm = 0, ns = 0;
+        rtc_now(&nh, &nm, &ns);
+        fmt_hm(nowhm_s, nh, nm);
+        int overdue = task_overdue(t, today_s, nowhm_s);
         int dw = gfx_text_ui_width(dl);
-        int dbx = rx + rw - 142, dby = ry + 13;
-        w11_box(dbx, dby, 98, 26, 6, t->done ? w11_layer() : w11_accent_soft(), w11_border());
-        txt(dbx + (98 - dw) / 2, dby + 6, dl, t->done ? w11_muted() : w11_accent());
+        int dbx = rx + rw - 172, dby = ry + 13;
+        w11_box(dbx, dby, 128, 26, 6, t->done ? w11_layer() : w11_accent_soft(),
+                overdue ? gfx_rgb(0xE8, 0x11, 0x23) : w11_border());
+        txt(dbx + (128 - dw) / 2, dby + 6, dl,
+            overdue ? gfx_rgb(0xC4, 0x2B, 0x1C) : (t->done ? w11_muted() : w11_accent()));
         w11_button(rx + rw - 34, ry + 12, 26, 28, "x", 0, 0, 1);
         shown++;
     }
@@ -675,10 +859,10 @@ void todowin_draw(int x, int y, int w, int h)
         int ey = gh_input_y(y, h) - 104;
         if (ey < y + 74) ey = y + 74;
         w11_panel(rx, ey, rw, 56, 8);
-        bold(rx + 14, ey + 8, "Échéance (AAAA-MM-JJ)", w11_ink());
-        w11_box(rx + 14, ey + 26, 140, 24, 5, w11_field(), w11_accent());
+        bold(rx + 14, ey + 8, "Échéance (AAAA-MM-JJ HH:MM)", w11_ink());
+        w11_box(rx + 14, ey + 26, 168, 24, 5, w11_field(), w11_accent());
         txt(rx + 22, ey + 31, due_buf[0] ? due_buf : "2026-12-31", due_buf[0] ? w11_ink() : w11_muted());
-        txt(rx + 166, ey + 31, "Entrée : valider   Échap : annuler", w11_muted());
+        txt(rx + 194, ey + 31, "Entrée : valider   Échap : annuler", w11_muted());
     }
 
     /* Champ d'ajout */
@@ -754,8 +938,8 @@ void todowin_click(int mx, int my, int x, int y, int w, int h)
             return;
         }
         /* Pastille d'échéance */
-        int dbx = rx + rw - 142;
-        if (mx >= dbx && mx < dbx + 98 && my >= ry + 10 && my < ry + 44) {
+        int dbx = rx + rw - 172;
+        if (mx >= dbx && mx < dbx + 128 && my >= ry + 10 && my < ry + 44) {
             todo_due_cycle(ti);
             return;
         }
@@ -802,7 +986,7 @@ void todowin_key(int ch)
             serial_write("todo: due cancel\n");
         } else if (ch == 8 || ch == 127) {
             if (due_len > 0) due_buf[--due_len] = '\0';
-        } else if (((ch >= '0' && ch <= '9') || ch == '-') && due_len < 10) {
+        } else if (((ch >= '0' && ch <= '9') || ch == '-' || ch == ' ' || ch == ':') && due_len < 16) {
             due_buf[due_len++] = (char)ch;
             due_buf[due_len] = '\0';
         }

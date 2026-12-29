@@ -539,6 +539,17 @@
 #define WIN32_API_DInputDevice_GetDeviceInfo  462 /* dinput8 */
 #define WIN32_API_DInputDevice_GetObjectInfo  463 /* dinput8 */
 
-#define WIN32_API_COUNT 463
+/* --- lot jeux/exe 0.1.764 : stubs restants (tri, tubes, IPC, GDI) ---- */
+#define WIN32_API_bsearch                  464 /* ucrt */
+#define WIN32_API__popen                   465 /* ucrt */
+#define WIN32_API__pclose                  466 /* ucrt */
+#define WIN32_API_CreatePipe               467 /* kernel32 */
+#define WIN32_API_CreateFileMappingA       468 /* kernel32 */
+#define WIN32_API_MapViewOfFile            469 /* kernel32 */
+#define WIN32_API_UnmapViewOfFile          470 /* kernel32 */
+#define WIN32_API_GetEnvironmentStringsA   471 /* kernel32 */
+#define WIN32_API_FreeEnvironmentStringsA  472 /* kernel32 */
+
+#define WIN32_API_COUNT 472
 
 #endif

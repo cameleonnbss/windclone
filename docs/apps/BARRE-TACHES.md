@@ -116,3 +116,19 @@ l'Explorateur. Captures : `captures/w11-748-taskbar-apercu.png`,
 `captures/w11-748-taskbar-notifications.png`,
 `captures/w11-748-taskbar-calendrier.png`. `taskbar682` reste vert sur l'ISO
 0.1.743.
+
+## Validation 0.1.766 (issue #201)
+
+Le scenario `taskbar766` couvre sur l'ISO 0.1.766 : fenetre Explorateur reduite
+au clic sur son bouton puis restauree (`wm: window restored from taskbar`),
+epinglage du Bloc-notes depuis le menu Demarrer relu et relance apres
+redemarrage (`wm: taskbar app restored note`, `wm: taskbar app launch note`),
+fuseau Europe/Paris applique a l'horloge (`wm: taskbar clock tz offset 60`,
+persiste), historique du centre de notifications restaure (`notif: restored N`,
+panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png`,
+`captures/w11-766-taskbar-restauree.png`,
+`captures/w11-766-taskbar-fuseau.png`,
+`captures/w11-766-taskbar-notifications.png`,
+`captures/w11-766-taskbar-historique.png`,
+`captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
+verts sur l'ISO 0.1.766.

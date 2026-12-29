@@ -911,7 +911,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloSehCrash.exe build/apps/HelloUnwind.exe \
                  build/apps/HelloPropagate.exe build/apps/HelloInput.exe \
                  build/apps/HelloPad.exe build/apps/DoomWad.exe \
-                 build/apps/Tetris.exe build/apps/Solitaire.exe
+                 build/apps/Tetris.exe build/apps/Solitaire.exe \
+                 build/apps/HelloCompat.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -995,6 +996,13 @@ build/apps/HelloNX.exe: tests/pe/hello_protect.c build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -DPROBE_EXEC -c tests/pe/hello_protect.c -o build/pe/hello_nx.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_nx.o build/libkernel32.a
+
+# Jeux/compat .exe example (v0.1.764): qsort/bsearch, _stat64, environment,
+# CreatePipe, _popen, shared memory sections, GDI drawing in a DIB section.
+build/apps/HelloCompat.exe: tests/pe/hello_compat.c build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwin32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_compat.c -o build/pe/hello_compat.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_compat.o build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwin32.a
 
 build/apps/HelloWin32.exe: tests/pe/hello_win32.c build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a
 	@mkdir -p build/apps build/pe

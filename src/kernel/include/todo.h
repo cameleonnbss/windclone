@@ -7,4 +7,5 @@ void todowin_close(void);
 void todowin_draw(int x, int y, int w, int h);
 void todowin_click(int mx, int my, int x, int y, int w, int h);
 void todowin_key(int ch);
+int  todowin_tick(void);
 #endif
