@@ -132,6 +132,34 @@ int main()
     wcl::BlockBox mbx = layout.block_box(0, 0, 800, 1000, f4.px, f4.pct, 0, 0, 0, 0, m);
     check("clamp width", mbx.bw, 250);
 
+    /* Viewport and character units in calc() / min() / max() / clamp(): vw,
+     * vh, vmin, vmax, ch, ex combine with px and %; they fail without a
+     * viewport context. */
+    wcl::CalcLen v1 = layout.calc_length_units("calc(50vw - 20px)", 0, 13, 13, 612, 500, 8, 6);
+    check("vw ok", v1.ok, 1);
+    check("vw px", v1.px, 286);
+    check("vw pct", v1.pct, 0);
+    check("vw no viewport", layout.calc_length_units("calc(50vw - 20px)", 0, 13, 13, 0, 500, 8, 6).ok, 0);
+    check("vw old call fails", layout.calc_length_ex("calc(50vw - 20px)", 0, 13, 13).ok, 0);
+    check("vw pct mix", layout.calc_length_units("calc(100% - 10vw)", 0, 13, 13, 600, 500, 8, 6).px, -60);
+    wcl::CalcLen v2 = layout.calc_length_units("calc(10vh + 4px)", 0, 13, 13, 612, 500, 8, 6);
+    check("vh px", v2.px, 54);
+    wcl::CalcLen v3 = layout.calc_length_units("calc(10vmin + 1px)", 0, 13, 13, 800, 500, 8, 6);
+    check("vmin px", v3.px, 51);
+    wcl::CalcLen v4 = layout.calc_length_units("calc(10vmax - 1px)", 0, 13, 13, 800, 500, 8, 6);
+    check("vmax px", v4.px, 79);
+    wcl::CalcLen v5 = layout.calc_length_units("calc(10ch + 2ex)", 0, 13, 13, 612, 500, 8, 6);
+    check("ch ex px", v5.px, 92);
+    wcl::CalcLen v6 = layout.calc_length_units("min(50vw, 300px)", 0, 13, 13, 800, 500, 8, 6);
+    check("min vw px", v6.px, 300);
+    wcl::CalcLen v7 = layout.calc_length_units("max(2rem, 10vw)", 0, 13, 13, 800, 500, 8, 6);
+    check("max vw px", v7.px, 80);
+    wcl::CalcLen v8 = layout.calc_length_units("clamp(100px, 20vw, 200px)", 0, 13, 13, 612, 500, 8, 6);
+    check("clamp vw px", v8.px, 122);
+    wcl::CalcLen v9 = layout.calc_length_units("min(20vw, 10vh)", 0, 13, 13, 612, 500, 8, 6);
+    check("min mixed units", v9.px, 50);
+    check("ch no font", layout.calc_length_units("1ch", 0, 0, 0, 612, 500, 0, 0).ok, 0);
+
     /* grid-template / grid shorthands: rows and columns split, auto-flow and
      * dense flags, quoted area rows kept apart, "none" resets. */
     struct wc_browser_grid_short gsh;
@@ -150,6 +178,16 @@ int main()
     check("short area rows", std::strcmp(gsh.rows, "100px 50px"), 0);
     check("short area cols", std::strcmp(gsh.cols, "1fr 1fr"), 0);
     check("short none", layout.grid_shorthand("none", 0, &gsh), 2);
+    check("grid short col ok", layout.grid_shorthand("auto-flow column / 100px", 1, &gsh), 1);
+    check("grid short col flow", gsh.col_flow, 1);
+    check("grid short col auto", gsh.auto_flow, 1);
+    check("grid short col dense off", gsh.dense, 0);
+    check("grid short col dense", layout.grid_shorthand("auto-flow column dense / 100px", 1, &gsh), 1);
+    check("grid short coldense col", gsh.col_flow, 1);
+    check("grid short coldense dense", gsh.dense, 1);
+    check("grid short row no col", layout.grid_shorthand("auto-flow row dense / 100px", 1, &gsh), 1);
+    check("grid short row col_flow", gsh.col_flow, 0);
+    check("grid short row dense", gsh.dense, 1);
 
     /* Explicit grid placement: grid-column: 2 / 4, grid-row: 1 / span 2,
      * areas resolved to lines by the caller, auto fill and collision. */
@@ -216,6 +254,37 @@ int main()
             int oy = ay < by + gdp[b].row_span && by < ay + gdp[a].row_span;
             check("dense no overlap", ox && oy, 0);
         }
+
+    /* grid-auto-flow: column [dense] with 2 template rows: auto items fill
+     * down the first column, then start a new (implicit) column. Column
+     * dense fills the hole an explicit item leaves. */
+    {
+        wcl::GridItemSpec ci[5];
+        wcl::GridPos cp[5];
+        std::memset(ci, 0, sizeof ci);
+        int cols = layout.grid_place_col(ci, 5, 2, 8, cp);
+        check("colflow cols", cols, 3);
+        check("colflow 0", cp[0].col * 10 + cp[0].row, 0);
+        check("colflow 1", cp[1].col * 10 + cp[1].row, 1);
+        check("colflow 2", cp[2].col * 10 + cp[2].row, 10);
+        check("colflow 3", cp[3].col * 10 + cp[3].row, 11);
+        check("colflow 4", cp[4].col * 10 + cp[4].row, 20);
+        /* explicit (c0,r1); a 2-row auto item cannot fit column 0, so it
+         * takes (c1,r0)-(c1,r1); a 1x1 auto item then starts column 2 in
+         * sparse mode, while column dense fills the hole (c0,r0). */
+        std::memset(ci, 0, sizeof ci);
+        ci[0].row_start = 2; ci[0].col_start = 1;
+        ci[1].row_span = 2;
+        cols = layout.grid_place_col(ci, 3, 2, 8, cp);
+        check("coldense sparse cols", cols, 3);
+        check("coldense explicit", cp[0].col * 10 + cp[0].row, 1);
+        check("coldense span", cp[1].col * 10 + cp[1].row, 10);
+        check("coldense sparse last", cp[2].col * 10 + cp[2].row, 20);
+        cols = layout.grid_place_col(ci, 3, 2, 8, cp, 1);
+        check("coldense dense cols", cols, 2);
+        check("coldense dense span", cp[1].col * 10 + cp[1].row, 10);
+        check("coldense dense hole", cp[2].col * 10 + cp[2].row, 0);
+    }
 
     /* Grid tracks: minmax(), fit-content(), repeat(auto-fill|auto-fit) and
      * auto-fit collapse of the repeated tracks no item uses. */
@@ -290,6 +359,31 @@ int main()
     check("pct ncol", tcol, 2);
     check("pct w0", colw[0], 100);
     check("pct mm w1", colw[1], 300);
+    /* fit-content(): the caller caps it with the measured content width, so
+     * the track hugs its content and never passes the declared cap; the fr
+     * track takes the rest. */
+    layout.tracks_parse("fit-content(180px) minmax(120px, 1fr)", &tr);
+    int cap1[8] = {90, -1, -1, -1, -1, -1, -1, -1};
+    tcol = layout.tracks_size(&tr, 600, 8, 0, 0, colw, live, cap1);
+    check("fitcap ncol", tcol, 2);
+    check("fitcap w0", colw[0], 90);
+    check("fitcap w1", colw[1], 600 - 8 - 90);
+    /* the cap never raises the track above fit-content(180px) */
+    int cap2[8] = {400, -1, -1, -1, -1, -1, -1, -1};
+    tcol = layout.tracks_size(&tr, 600, 8, 0, 0, colw, live, cap2);
+    check("fitcap clamped", colw[0], 180);
+    /* rows reuse the same model: auto-fill with 64px rows in 300px of
+     * height gives 4 rows, auto-fit collapses unused ones. */
+    layout.tracks_parse("repeat(auto-fill, 64px)", &tr);
+    check("rowfill ncol", layout.tracks_ncol(&tr, 300, 8), 4);
+    layout.tracks_parse("repeat(auto-fit, 64px)", &tr);
+    unsigned char rused[8] = {1, 0, 1, 0, 0, 0, 0, 0};
+    int trow = layout.tracks_size(&tr, 300, 8, 0, rused, colw, live);
+    check("rowfit nrow", trow, 4);
+    check("rowfit live0", live[0], 1);
+    check("rowfit live1", live[1], 0);
+    check("rowfit live2", live[2], 1);
+    check("rowfit live3", live[3], 0);
 
     check("border bottom", layout.border_bottom(10, 20, 3, 1), 24);
     check("border min", layout.border_bottom(10, 10, 0, 0), 12);

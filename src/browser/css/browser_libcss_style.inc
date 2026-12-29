@@ -460,13 +460,23 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     {
         uint8_t gt = css_computed_column_gap(cs, &v, &u);
         if (gt == CSS_COLUMN_GAP_SET) {
-            int px = lc_px(v, u);
-            if (px >= 0) { if (px > 120) px = 120; st->gap = (int16_t)px; }
+            if (u == CSS_UNIT_PCT) {
+                int pc = (int)((v + (1 << 9)) >> 10);
+                if (pc >= 0) { if (pc > 100) pc = 100; st->gap_pct = (int16_t)pc; st->gap = 0; }
+            } else {
+                int px = lc_px(v, u);
+                if (px >= 0) { if (px > 120) px = 120; st->gap = (int16_t)px; st->gap_pct = 0; }
+            }
         }
         gt = css_computed_row_gap(cs, &v, &u);
         if (gt == CSS_ROW_GAP_SET) {
-            int px = lc_px(v, u);
-            if (px >= 0) { if (px > 120) px = 120; st->row_gap = (int16_t)px; }
+            if (u == CSS_UNIT_PCT) {
+                int pc = (int)((v + (1 << 9)) >> 10);
+                if (pc >= 0) { if (pc > 100) pc = 100; st->row_gap_pct = (int16_t)pc; st->row_gap = 0; }
+            } else {
+                int px = lc_px(v, u);
+                if (px >= 0) { if (px > 120) px = 120; st->row_gap = (int16_t)px; st->row_gap_pct = 0; }
+            }
         }
     }
 

@@ -633,3 +633,47 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `pre-line`), `line-height` resout `CSS_LINE_HEIGHT_NUMBER` et le
   pourcentage en px de la police du noeud.
 
+## Mise en page, suite (0.1.721)
+
+- `grid-auto-flow: column [dense]` : `g_style.gflow_col` (et `col_flow` dans
+  `wc_browser_grid_short` pour `grid: auto-flow column`).
+  `wcl::BrowserLayout::grid_place_col(items, n, nrow, max_cols, out, dense)`
+  (C ABI `wc_browser_grid_place_col`) remplit une colonne de haut en bas
+  avant de passer a la suivante ; `column dense` balaie les colonnes puis
+  les lignes pour combler les trous. Les colonnes implicites recoivent des
+  pistes `1fr` par `tracks_size(force_ncol)` ; les lignes implicites gardent
+  la hauteur de leur contenu (un item a `row_span` agrandit la derniere
+  ligne de sa portee).
+- `grid-template-areas` imbriquees : le pool de noms par frame passe a 64
+  noms de 24 caracteres ; chaque `g_style` garde ses propres boites d'aires
+  (acces par le parent direct dans `g_style_for`), donc une grille dans une
+  grille resout `grid-area: nom` sur son propre modele, et la grille interne
+  elle-meme se place dans une aire de la grille externe.
+- `gap` en `%` : `g_style.gap_pct` / `row_gap_pct` (cascade maison et
+  `CSS_UNIT_PCT` de libcss). `g_gap_px(st, cw, row)` resout px + `cw * pct /
+  100` ; la grille l'utilise pour `gap` (colonnes) et `rgap` (lignes), le
+  flex pour l'axe principal et pour l'espace entre lignes repliees ; en
+  `flex-direction: column`, l'espace vertical vient de `row-gap`.
+- Unites de fenetre dans `calc()`/`min()`/`max()`/`clamp()` :
+  `CalcEnv` porte `vw`, `vh`, `ch_px`, `ex_px` ;
+  `BrowserLayout::calc_length_units(...)` (C ABI `wc_browser_calc_units`) les
+  accepte, `calc_length_ex` garde un contexte nul (les unites echouent).
+  `g_calc_val_ex()` passe `GFX_W`, `GFX_BODY_H`, `ch = 3/5 em` et
+  `ex = 1/2 em` (approximations documentees). `g_len_val()` reconnait aussi
+  `vmin`, `vmax`, `ch`, `ex` hors `calc()`.
+- Pistes en lignes : `g_layout_grid()` calcule le nombre de lignes du
+  modele avec `tracks_ncol(&grows, hauteur, rgap)` (hauteur explicite ou
+  `GFX_BODY_H` pour les `%`), appele `tracks_size(&grows, ...)` avec les
+  lignes occupees, replie les lignes `auto-fit` vides (hauteur 0, pas de
+  gap) et applique `fr` (partage de la hauteur explicite, sinon contenu),
+  `minmax()`, `px/%` et `fit-content()` (contenu plafonne).
+- `fit-content()` : `tracks_size(..., maxcap)` (C ABI
+  `wc_browser_tracks_size_cap`) plafonne une piste `fit` au contenu mesure ;
+  `g_layout_grid()` estime la largeur preferee d'une colonne avec
+  `g_measure_node()` (largeur du texte du sous-arbre, sans mise en page
+  multi-lignes) et passe ce plafond.
+- Journal : apres `bbox=` s'ajoutent `gcol= rowfit= gappct= vunits=`. Tests :
+  `browser_layout_test.cpp` passe a 222 controles ; scenario QEMU
+  `tools/tests/edge-layout2.py` (port 8083, captures `edge-layout2-<tag>-top`
+  et `-mid`).
+
