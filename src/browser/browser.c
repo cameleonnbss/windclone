@@ -4486,6 +4486,67 @@ static int body_is_html(const unsigned char *b, unsigned long n)
     return b[i] == '<';
 }
 
+/* Direct navigation to an image file. Supported raster formats keep the
+ * download path below; SVG (static subset), GIF (first frame only) and AVIF
+ * (not decoded) get a readable notice page instead of a blank page. */
+enum { BR_IMG_NONE = 0, BR_IMG_SVG, BR_IMG_GIF, BR_IMG_AVIF };
+
+static int image_body_kind(const unsigned char *b, unsigned long n)
+{
+    if (n >= 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' &&
+        (b[4] == '7' || b[4] == '9') && b[5] == 'a')
+        return BR_IMG_GIF;
+    if (n >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+        for (unsigned long o = 8; o + 4 <= n && o < 64; o += 4) {
+            const unsigned char *k = b + o;
+            if (k[0] == 'a' && k[1] == 'v' && k[2] == 'i' &&
+                (k[3] == 'f' || k[3] == 's'))
+                return BR_IMG_AVIF;
+        }
+        return BR_IMG_NONE;
+    }
+    unsigned long i = 0;
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) i = 3;
+    for (int pass = 0; pass < 4 && i < n; pass++) {
+        while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+        if (i + 5 < n && b[i] == '<' && b[i + 1] == '?' &&
+            (b[i + 2] == 'x' || b[i + 2] == 'X')) {
+            while (i + 1 < n && !(b[i] == '?' && b[i + 1] == '>')) i++;
+            if (i + 1 < n) i += 2;
+            continue;
+        }
+        if (i + 3 < n && b[i] == '<' && b[i + 1] == '!' && b[i + 2] == '-' && b[i + 3] == '-') {
+            i += 4;
+            while (i + 2 < n && !(b[i] == '-' && b[i + 1] == '-' && b[i + 2] == '>')) i++;
+            if (i + 2 < n) i += 3;
+            continue;
+        }
+        if (i + 8 < n && b[i] == '<' && b[i + 1] == '!' &&
+            (b[i + 2] == 'D' || b[i + 2] == 'd') && (b[i + 3] == 'O' || b[i + 3] == 'o')) {
+            int is_svg = 0;
+            while (i < n && b[i] != '>') {
+                if (i + 3 < n && (b[i] == 's' || b[i] == 'S') &&
+                    (b[i + 1] == 'v' || b[i + 1] == 'V') && (b[i + 2] == 'g' || b[i + 2] == 'G'))
+                    is_svg = 1;
+                i++;
+            }
+            if (i < n) i++;
+            if (is_svg) return BR_IMG_SVG;
+            return BR_IMG_NONE;   /* <!DOCTYPE html> and friends */
+        }
+        break;
+    }
+    while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+    if (i + 4 <= n && b[i] == '<' && (b[i + 1] == 's' || b[i + 1] == 'S') &&
+        (b[i + 2] == 'v' || b[i + 2] == 'V') && (b[i + 3] == 'g' || b[i + 3] == 'G')) {
+        unsigned long j = i + 4;
+        if (j == n || b[j] == '>' || b[j] == '/' || b[j] == ' ' || b[j] == '\t' ||
+            b[j] == '\n' || b[j] == '\r' || b[j] == ':')
+            return BR_IMG_SVG;
+    }
+    return BR_IMG_NONE;
+}
+
 static void dl_progress_text(char *out, int cap)
 {
     unsigned n = 0;
@@ -6427,6 +6488,51 @@ static void load_fetched(void)
             strip_default_port(net);
     }
     const char *display = nav_has_url ? nav_url : net;
+
+    /* Direct image navigation. SVG (static subset) and GIF (first frame) get
+     * a notice page that also shows the decoded image; AVIF is not decoded
+     * and gets a notice page explaining the format, with the file saved. */
+    if (!nav_youtube && nav_has_url && display[0] != '\0') {
+        int ik = image_body_kind((const unsigned char *)page, plen);
+        if (ik == BR_IMG_SVG || ik == BR_IMG_GIF || ik == BR_IMG_AVIF) {
+            if (ik == BR_IMG_AVIF)
+                save_fetched_to_dir(display, "/Telechargements/", 1);
+            unsigned o = 0;
+            if (ik == BR_IMG_SVG) {
+                o = h_app(htmlbuf, o, "<html><head><title>Image SVG - rendu statique</title></head><body>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<h1>Image SVG : rendu statique seulement</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Les formes, traits, chemins et couleurs de base du SVG sont affiches. Les animations, le texte &lt;text&gt;, clipPath, les filtres et le CSS interne ne sont pas pris en charge.</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<img src=\"", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, display, sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "\" alt=\"Apercu SVG\">", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
+                say_url("browser: image notice svg ", display);
+            } else if (ik == BR_IMG_GIF) {
+                o = h_app(htmlbuf, o, "<html><head><title>Image GIF - premiere image</title></head><body>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<h1>Image GIF : premiere image seulement</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Cette image est au format GIF : seule la premiere image est affichee, les images suivantes d'une animation ne sont pas lues.</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<img src=\"", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, display, sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "\" alt=\"Premiere image GIF\">", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
+                say_url("browser: image notice gif ", display);
+            } else {
+                o = h_app(htmlbuf, o, "<html><head><title>Image AVIF non prise en charge</title></head><body>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<h1>Image AVIF non prise en charge</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Le format AVIF (AV1 dans un conteneur ISO) n'est pas decode par ce navigateur. Le fichier a ete enregistre dans /Telechargements.</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p><a href=\"", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, display, sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "\">Adresse de l'image</a></p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
+                say_url("browser: image notice avif ", display);
+            }
+            if (o >= sizeof htmlbuf) o = sizeof htmlbuf - 1;
+            htmlbuf[o] = '\0';
+            plen = o;
+            for (unsigned z = 0; z < o; z++) page[z] = htmlbuf[z];
+            page[o] = '\0';
+        }
+    }
 
     /* Unknown extension: a non-HTML body fetched as a page is a file, so save
      * it in /Telechargements and keep the previous page and its address. */

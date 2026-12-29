@@ -861,3 +861,26 @@ persistants, formulaires POST, historique et favoris persistants dans
   `.late` style par feuille (`nodes=1104`, `items=5`, `arena=534736`, texte
   « bloc tardif » rendu) ; Wikipedia en QEMU : `css=libcss sheets=5
   nodes=3536 items=6481 h=13336`, molette `delta=30 down scroll=180`.
+
+## Images directes : message clair pour SVG, GIF et AVIF (0.1.729)
+
+- Naviguer directement vers un fichier image ne renvoie plus une page vide :
+  `image_body_kind()` classe le corps (magic GIF87a/GIF89a, marque `avif`/`avis`
+  du `ftyp` ISO-BMFF, `<svg>` apres BOM, declaration XML, commentaires et
+  `<!DOCTYPE svg>`).
+- SVG : page « Image SVG : rendu statique seulement » qui explique la limite
+  (formes, traits, chemins et couleurs de base affiches ; animations, texte
+  `<text>`, clipPath, filtres et CSS interne non pris en charge) et affiche
+  l'image via `<img src="URL">` (decodeur SVG statique existant).
+- GIF : page « Image GIF : premiere image » avec l'image via `<img>` ; seule la
+  premiere image est decodee, l'animation n'est pas jouee.
+- AVIF : page « Image AVIF non prise en charge » (AV1 dans un conteneur ISO
+  non decode), le fichier est enregistre dans `/Telechargements` et un lien
+  « Adresse de l'image » reste disponible. Les JPEG/PNG/BMP/GIF/WebP continues
+  gardent le telechargement existant.
+- Journal : `browser: image notice svg|gif|avif URL`, titre de page explicite,
+  puis `gfx: image ok 160x80` pour l'apercu SVG/GIF.
+- Verification QEMU sur trois URL locales (`/dessin.svg`, `/anim.gif`,
+  `/photo.avif`) : les trois pages s'affichent avec leur titre et leur texte
+  (captures `/tmp/pimg-svg.png`, `/tmp/pimg-avif.png`), l'apercu SVG 160x80 est
+  decode, l'AVIF est sauvegarde (88 octets).
