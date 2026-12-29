@@ -133,14 +133,33 @@ int tr_top_comma(const char *s, int a, int b)
     return -1;
 }
 
+/* Minimum size a track contributes before free space is shared. minmax(auto, Npx)
+ * keeps the fixed Npx maximum as its floor; auto/fr start at zero. */
+int tr_track_min(const struct wc_browser_track *t, int cw)
+{
+    if (t->mink == 0) return t->minv;
+    if (t->mink == 1) return cw * t->minv / 100;
+    if (t->mink == 3 && t->maxk == 0) return t->maxv;
+    return 0;
+}
+
+/* Number of auto-fill / auto-fit repetitions that fit next to the explicit
+ * tracks: the explicit tracks and their gaps are removed first, then each
+ * new track costs its minimum plus one gap. */
 int tr_repeat_count(const struct wc_browser_tracks *tr, int cw, int gap)
 {
     const struct wc_browser_track *r = &tr->rep;
-    int mn = 0;
-    if (r->mink == 0) mn = r->minv;
-    else if (r->mink == 1) mn = cw * r->minv / 100;
+    int mn = tr_track_min(r, cw);
     if (mn <= 0) return 1;
-    int count = (cw + gap) / (mn + gap);
+    int nfix = tr->n;
+    if (nfix < 0) nfix = 0;
+    if (nfix > 8) nfix = 8;
+    int fixed = 0;
+    for (int k = 0; k < nfix; k++) fixed += tr_track_min(&tr->t[k], cw);
+    if (nfix) fixed += gap * nfix;
+    int avail = cw - fixed;
+    if (avail < mn) return 1;
+    int count = (avail + gap) / (mn + gap);
     return count < 1 ? 1 : count;
 }
 

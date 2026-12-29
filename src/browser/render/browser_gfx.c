@@ -902,6 +902,7 @@ static struct g_keyframe g_kf[GKF_MAX];
 static int g_kf_n;
 static int g_n_anim, g_anim_running;
 static int g_n_float, g_n_clear, g_n_span, g_n_minmax, g_n_import, g_n_focusm, g_n_hoverm, g_n_scrollbox;
+static int g_n_align, g_n_fill, g_n_scrollkey, g_n_scrolldrag;
 /* @font-face descriptors: the family and URL are kept; gfx_pump_fonts()
  * fetches the file and records its container format. Glyphs still come from
  * the built-in bitmap fonts. */
@@ -1167,13 +1168,14 @@ static int g_supports_match(const char *cond, int clen)
     }
     tmp[n] = '\0';
     if (str_contains_ci(tmp, "backdrop-filter") || str_contains_ci(tmp, "container-type") ||
-        str_contains_ci(tmp, "subgrid") || str_contains_ci(tmp, "dvh") ||
-        str_contains_ci(tmp, "aspect-ratio"))
+        str_contains_ci(tmp, "subgrid") || str_contains_ci(tmp, "dvh"))
         have = 0;
     if (str_contains_ci(tmp, "display: grid") || str_contains_ci(tmp, "display:grid") ||
         str_contains_ci(tmp, "display: flex") || str_contains_ci(tmp, "display:flex") ||
         str_contains_ci(tmp, "gap") || str_contains_ci(tmp, "position: sticky") ||
-        str_contains_ci(tmp, "position:sticky") || str_contains_ci(tmp, "--"))
+        str_contains_ci(tmp, "position:sticky") || str_contains_ci(tmp, "--") ||
+        str_contains_ci(tmp, "align-items") || str_contains_ci(tmp, "justify-items") ||
+        str_contains_ci(tmp, "aspect-ratio"))
         have = 1;
     return neg ? !have : have;
 }
@@ -1462,6 +1464,8 @@ struct g_style {
     uint8_t area_r0[8], area_c0[8], area_r1[8], area_c1[8];
     uint8_t gflow_dense;          /* grid-auto-flow: row dense */
     uint8_t gflow_col;            /* grid-auto-flow: column */
+    uint8_t justify_items;        /* justify-items, GFA_* (default GFA_STRETCH) */
+    uint8_t justify_self;         /* justify-self, 0xFF = auto */
     int16_t width_expr, height_expr; /* 1 + offset in g_calc_expr: min()/max()/clamp() waiting for the container width */
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
@@ -2713,6 +2717,19 @@ static int g_bg_pos_y(const struct g_style *st, int box, int img)
     return st->bg_py + st->bg_oy;
 }
 
+/* One box-alignment keyword: 0 start, 1 center, 2 end, 3 stretch, 0xFF auto. */
+static int g_align_kw(const char *p, int n, int justify)
+{
+    if (n == 4 && gf_ci_eq_n(p, "auto", 4)) return 0xFF;
+    if (n == 6 && gf_ci_eq_n(p, "center", 6)) return GFA_CENTER;
+    if ((n == 3 && gf_ci_eq_n(p, "end", 3)) || (n == 8 && gf_ci_eq_n(p, "flex-end", 8)) ||
+        (n == 8 && gf_ci_eq_n(p, "self-end", 8)) || (n == 5 && gf_ci_eq_n(p, "right", 5)))
+        return GFA_END;
+    if (n == 7 && gf_ci_eq_n(p, "stretch", 7)) return GFA_STRETCH;
+    if (n == 6 && gf_ci_eq_n(p, "normal", 6)) return justify ? GFA_STRETCH : GFA_START;
+    return GFA_START;
+}
+
 static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
 {
     int i = 0;
@@ -3317,7 +3334,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                     int cx = 0, cp = 0;
                     if (g_calc_val_ex(tok, 0, st->fpx, g_root_fpx, &cx, &cp)) {
                         if (cx < 0) cx = 0;
-                        if (cx > 120) cx = 120;
+                        if (cx > 240) cx = 240;
                         if (cp < 0) cp = 0;
                         if (cp > 100) cp = 100;
                         gpx[ntok] = (int16_t)cx; gpc[ntok] = (int16_t)cp;
@@ -3329,7 +3346,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 int a = g_len_val(tok, st->fpx, &pct);
                 if (a < 0) a = 0;
                 if (pct) { if (a > 100) a = 100; gpx[ntok] = 0; gpc[ntok] = (int16_t)a; }
-                else { if (a > 120) a = 120; gpx[ntok] = (int16_t)a; gpc[ntok] = 0; }
+                else { if (a > 240) a = 240; gpx[ntok] = (int16_t)a; gpc[ntok] = 0; }
                 ntok++;
             }
             if (ntok <= 0) ntok = 1;
@@ -3357,14 +3374,39 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             else if (gf_ci_eq_n(v, "space-around", 12)) st->flex_just = GFJ_AROUND;
             else if (gf_ci_eq_n(v, "space-evenly", 12)) st->flex_just = GFJ_EVENLY;
             else st->flex_just = GFJ_START;
-        } else if (seq(prop, "align-items") || seq(prop, "align-self")) {
-            int a = GFA_START;
-            if (gf_ci_eq_n(v, "center", 6)) a = GFA_CENTER;
-            else if (gf_ci_eq_n(v, "flex-end", 8) || gf_ci_eq_n(v, "end", 3)) a = GFA_END;
-            else if (gf_ci_eq_n(v, "stretch", 7)) a = GFA_STRETCH;
-            else if (gf_ci_eq_n(v, "auto", 4)) a = 0xFF;
-            if (seq(prop, "align-items")) st->flex_align = (uint8_t)a;
-            else st->align_self = (uint8_t)a;
+        } else if (seq(prop, "align-items") || seq(prop, "align-self") ||
+                   seq(prop, "justify-items") || seq(prop, "justify-self") ||
+                   seq(prop, "place-items") || seq(prop, "place-self")) {
+            /* Box alignment: align-* is the block (cross) axis, justify-* the
+             * inline (main) axis. place-* takes the block axis first and the
+             * inline axis second; one value sets both. */
+            const char *ap = v;
+            int t1 = GFA_START, t2 = GFA_START, nt = 0;
+            while (*ap && nt < 2) {
+                while (*ap == ' ' || *ap == '\t') ap++;
+                if (!*ap) break;
+                const char *as = ap;
+                while (*ap && *ap != ' ' && *ap != '\t') ap++;
+                int tl = (int)(ap - as);
+                int just = seq(prop, "justify-items") || seq(prop, "justify-self") ||
+                           (nt == 1 && (seq(prop, "place-items") || seq(prop, "place-self")));
+                int k = g_align_kw(as, tl, just);
+                if (nt == 0) t1 = k; else t2 = k;
+                nt++;
+            }
+            if (nt <= 0) t1 = GFA_START;
+            if (nt >= 1 && nt < 2) t2 = t1;
+            if (seq(prop, "align-items")) st->flex_align = (uint8_t)t1;
+            else if (seq(prop, "align-self")) st->align_self = (uint8_t)t1;
+            else if (seq(prop, "justify-items")) st->justify_items = (uint8_t)t1;
+            else if (seq(prop, "justify-self")) st->justify_self = (uint8_t)t1;
+            else if (seq(prop, "place-items")) {
+                st->flex_align = (uint8_t)t1;
+                st->justify_items = (uint8_t)t2;
+            } else {
+                st->align_self = (uint8_t)t1;
+                st->justify_self = (uint8_t)t2;
+            }
         } else if (seq(prop, "flex") || seq(prop, "flex-grow") || seq(prop, "flex-basis")) {
             if (seq(prop, "flex-grow")) {
                 int g100 = g_num100(v);
@@ -3517,6 +3559,8 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->gc_span = 1;
     st->gr_span = 1;
     st->align_self = 0xFF;
+    st->justify_items = GFA_STRETCH;
+    st->justify_self = 0xFF;
 }
 
 static void g_style_ua(int ni, struct g_style *st)
@@ -4025,6 +4069,8 @@ static int g_clip_map(int clip, int psx, int psy, int *qx, int *qy)
     if (qy) *qy = psy + oys;
     return 1;
 }
+static int g_scroll_focus = -1;         /* overflow:auto box under the last click/wheel */
+static int g_sb_drag = -1, g_sb_grab = 0; /* scrollbar thumb being dragged */
 
 struct g_hover_rect {
     int16_t node, x, y, w, h;
@@ -4934,8 +4980,10 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         if (w > g_inl_width(in) && g_inl_width(in) > 40) { h = h * g_inl_width(in) / w; w = g_inl_width(in); }
     }
     if (st->width_pct > 0 && kind == BX_IMG) w = g_inl_width(in) * st->width_pct / 100;
-    if (kind == BX_IMG && st->ar_w > 0 && st->ar_h > 0 && st->height_px <= 0 && st->height_pct <= 0)
+    if (kind == BX_IMG && st->ar_w > 0 && st->ar_h > 0 && st->height_px <= 0 && st->height_pct <= 0) {
         h = w * st->ar_h / st->ar_w;
+        if (!g_dry) g_n_aspect++;
+    }
     if (kind == BX_IMG && w > g_inl_width(in) && g_inl_width(in) > 20) {
         h = h * g_inl_width(in) / w;
         w = g_inl_width(in);
@@ -5723,6 +5771,7 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
         its[n].st = cs;
         its[n].w = 0;
         its[n].h = 0;
+        if (!g_dry && (cs.align_self != 0xFF || cs.justify_self != 0xFF)) g_n_align++;
         n++;
     }
     if (n == 0) return cy;
@@ -5786,7 +5835,13 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
             int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
             if (al == GFA_CENTER) xoff = (cw - its[i].w) / 2;
             else if (al == GFA_END) xoff = cw - its[i].w;
-            g_layout_block(its[i].ni, cx + xoff, y, its[i].w, st, ctx, link, depth + 1);
+            int yy = y;
+            int ju = cs->justify_self != 0xFF ? cs->justify_self : 0;
+            if (ch > 0 && (ju == GFA_CENTER || ju == GFA_END)) {
+                int rem2 = ch - its[i].h;
+                if (rem2 > 0) yy = cy + (ju == GFA_CENTER ? rem2 / 2 : rem2);
+            }
+            g_layout_block(its[i].ni, cx + xoff, yy, its[i].w, st, ctx, link, depth + 1);
             y += its[i].h + spacing;
         }
         if (!g_dry) { g_n_flex++; g_n_flex_items += n; }
@@ -5870,7 +5925,13 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
             int yoff = 0;
             if (al == GFA_CENTER) yoff = (line_h - its[i].h) / 2;
             else if (al == GFA_END) yoff = line_h - its[i].h;
-            g_layout_block(its[i].ni, x, y + yoff, its[i].w, st, ctx, link, depth + 1);
+            int ju = cs->justify_self != 0xFF ? cs->justify_self : st->justify_items;
+            int ix = x;
+            if (ju == GFA_CENTER || ju == GFA_END) {
+                int free2 = cw - its[i].w;
+                if (free2 > 0) ix = cx + (ju == GFA_CENTER ? free2 / 2 : free2);
+            }
+            g_layout_block(its[i].ni, ix, y + yoff, its[i].w, st, ctx, link, depth + 1);
             x += its[i].w + spacing;
         }
         y += line_h + rgap;
@@ -5897,6 +5958,8 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
     int kids[GFL_MAX];
     struct wc_browser_grid_item spec[GFL_MAX];
     struct wc_browser_grid_pos pos[GFL_MAX];
+    int8_t galign[GFL_MAX], gjust[GFL_MAX];
+    int16_t gwpx[GFL_MAX];
     int nk = 0;
     for (int c = gd[ni].first; c >= 0 && nk < GFL_MAX; c = gd[c].next) {
         if (gd[c].type != 1) continue;
@@ -5914,6 +5977,12 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         spec[nk].col_span = cs.gc_span > 0 ? cs.gc_span : 1;
         spec[nk].row_start = cs.gr_start;
         spec[nk].row_span = cs.gr_span > 0 ? cs.gr_span : 1;
+        galign[nk] = (int8_t)(cs.align_self != 0xFF ? cs.align_self : st->flex_align);
+        gjust[nk] = (int8_t)(cs.justify_self != 0xFF ? cs.justify_self : st->justify_items);
+        gwpx[nk] = cs.width_px > 0 ? cs.width_px : 0;
+        if (!g_dry && (cs.align_self != 0xFF || cs.justify_self != 0xFF ||
+                       st->flex_align != GFA_START || st->justify_items != GFA_STRETCH))
+            g_n_align++;
         nk++;
     }
     if (nk == 0) return cy;
@@ -5984,7 +6053,7 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         for (int k = 0; k < st->gcols.n && k < 8; k++)
             if (st->gcols.t[k].mm) { mm = 1; break; }
         if (st->gcols.auto_mode) {
-            g_n_autofit++;
+            if (st->gcols.auto_mode == 1) g_n_fill++; else g_n_autofit++;
             if (st->gcols.rep.mm) mm = 1;
         }
         if (mm) g_n_tracks++;
@@ -6009,6 +6078,16 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         if (wsum <= 0) wsum = colw[c0] > 0 ? colw[c0] : 12;
         xs[k] = x0;
         ws[k] = wsum;
+        /* justify-items / justify-self: center or end gives the item its own
+         * width (measured or explicit) and moves it inside the cell. */
+        if ((gjust[k] == GFA_CENTER || gjust[k] == GFA_END) && wsum > 12) {
+            int need = gwpx[k] > 0 ? gwpx[k] : g_measure_node(kids[k], st, 0);
+            if (need < 8) need = 8;
+            if (need < wsum) {
+                ws[k] = need;
+                xs[k] = x0 + (gjust[k] == GFA_CENTER ? (wsum - need) / 2 : wsum - need);
+            }
+        }
         if (!g_dry && (spec[k].col_start || spec[k].row_start)) g_n_grid_placed++;
         g_dry++;
         int h = g_layout_block(kids[k], 0, 0, ws[k], st, ctx, link, depth + 1);
@@ -6094,7 +6173,17 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
     for (int k = 0; k < nk; k++) {
         int r0 = pos[k].row;
         if (r0 < 0 || r0 >= nrows) r0 = 0;
-        g_layout_block(kids[k], xs[k], ys[r0], ws[k], st, ctx, link, depth + 1);
+        int yoff = 0;
+        if (galign[k] == GFA_CENTER || galign[k] == GFA_END) {
+            int rs = pos[k].row_span > 0 ? pos[k].row_span : 1;
+            int span_h = rgap * (rs - 1);
+            int last = r0 + rs - 1;
+            if (last >= nrows) last = nrows - 1;
+            for (int r = r0; r <= last; r++) span_h += rowh[r];
+            int free2 = span_h - hs[k];
+            if (free2 > 0) yoff = galign[k] == GFA_CENTER ? free2 / 2 : free2;
+        }
+        g_layout_block(kids[k], xs[k], ys[r0] + yoff, ws[k], st, ctx, link, depth + 1);
     }
     if (!g_dry) { g_n_grid++; g_n_grid_items += nk; }
     return y;
@@ -6203,6 +6292,26 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (aspect_h < 8) aspect_h = 8;
         if (!g_dry) g_n_aspect++;
     }
+    /* Block-level <img> (display:block, or a grid/flex item): same image slot
+     * as the inline path, with aspect-ratio deriving the missing side. */
+    int img_w = 0, img_h = 0, img_sl = -1;
+    if (gd_tag_is(ni, "img")) {
+        const char *iu = 0;
+        aspect_h = 0;
+        g_image_dims(ni, &st, cw, &img_w, &img_h, &iu);
+        if (st.ar_w > 0 && st.ar_h > 0) {
+            if (hpx <= 0 && hpct <= 0) img_h = img_w * st.ar_h / st.ar_w;
+            else if (wpx <= 0 && wpct <= 0) img_w = img_h * st.ar_w / st.ar_h;
+            if (!g_dry) g_n_aspect++;
+        }
+        if (img_w > cw && cw > 16) { img_h = img_h * cw / img_w; img_w = cw; }
+        if (img_w < 8) img_w = 8;
+        if (img_h < 8) img_h = 8;
+        if (iu && iu[0]) {
+            img_sl = gfx_img_lookup(iu);
+            if (img_sl < 0 && !gfx_img_failed(iu) && !g_dry) gfx_img_pending_add(iu, img_w, img_h);
+        }
+    }
     if (!g_dry && st.box_sizing && (wpx > 0 || wpct > 0 || hpx > 0 || hpct > 0)) g_n_bbox++;
     /* min-width / max-width: clamp the box and recompute the content rect.
      * The result never grows wider than the containing width. */
@@ -6262,6 +6371,14 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         it.radius = (uint8_t)st.radius;
         it.field = 1;
         bg_idx = g_emit(it);
+    }
+    if (gd_tag_is(ni, "img") && !g_dry) {
+        struct g_item it = {0};
+        it.x = (int16_t)cx; it.y = (int16_t)cy;
+        it.w = (int16_t)img_w; it.h = (int16_t)img_h;
+        if (img_sl >= 0) { it.type = GI_IMG; it.field = (uint16_t)img_sl; }
+        else { it.type = GI_FILL; it.color = 0xe6e9ee; it.radius = 6; }
+        g_emit(it);
     }
     int bottom;
     /* list item marker */
@@ -6357,6 +6474,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (hh > 0 && bottom < cy + hh) bottom = cy + hh;
     }
     if (aspect_h > 0 && bottom < y0 + aspect_h) bottom = y0 + aspect_h;
+    if (img_h > 0 && bottom < cy + img_h) bottom = cy + img_h;
     if (fixed_h > 0) bottom = cy + fixed_h;
     int end_y = wc_browser_border_bottom(y0, bottom, pb, bb);
     if (!g_dry) {
@@ -6590,7 +6708,7 @@ static char *g_log_txt(char *p, const char *s)
 
 static void g_log_modern(void)
 {
-    char key[200];
+    char key[320];
     char *kp = key;
     const char *a = addr;
     int n = 0;
@@ -6612,10 +6730,13 @@ static void g_log_modern(void)
     kp = g_log_int(kp, GFX_W);
     *kp++ = 'x';
     kp = g_log_int(kp, GFX_H);
+    kp = g_log_int(kp, g_n_scrollkey);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_scrolldrag);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
-    char line[520];
+    char line[1024];
     char *p = line;
     p = g_log_txt(p, "browser: gfx modern flex=");
     p = g_log_int(p, g_n_flex);
@@ -6667,7 +6788,11 @@ static void g_log_modern(void)
     p = g_log_txt(p, " rowfit="); p = g_log_int(p, g_n_rowfit);
     p = g_log_txt(p, " gappct="); p = g_log_int(p, g_n_gap_pct);
     p = g_log_txt(p, " vunits="); p = g_log_int(p, g_n_vunits);
+    p = g_log_txt(p, " fill="); p = g_log_int(p, g_n_fill);
+    p = g_log_txt(p, " align="); p = g_log_int(p, g_n_align);
     p = g_log_txt(p, " anim="); p = g_log_int(p, g_n_anim);
+    p = g_log_txt(p, " scrollkey="); p = g_log_int(p, g_n_scrollkey);
+    p = g_log_txt(p, " scrolldrag="); p = g_log_int(p, g_n_scrolldrag);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -6698,6 +6823,7 @@ static void g_frame_reset(void)
     g_n_tracks = g_n_autofit = g_n_text = g_n_aspect = g_n_bbox = 0;
     g_n_anim = 0;
     g_kf_n = 0;
+    g_n_align = g_n_fill = 0;
     g_calc_expr_n = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
@@ -8548,12 +8674,49 @@ static void g_scroll_reset_page(void)
     g_scroll_cur = 0;
     g_wide_depth = 0;
     for (int i = 0; i < GSCROLL_MAX; i++) { g_scroll_sy[i] = 0; g_scroll_sx[i] = 0; }
+    g_scroll_focus = -1;
+    g_sb_drag = -1;
+    g_n_scrollkey = g_n_scrolldrag = 0;
 }
 
 static void gfx_new_page_reset(void)
 {
     g_forms_reset();
     g_scroll_reset_page();
+}
+
+/* One journal line per scroll movement: browser: scrollbox N scroll=S max=M
+ * [wheel|key|page|drag]. The base text stays the same for every input. */
+static void g_scrollbox_log(int sb, const char *why)
+{
+    if (sb < 0 || sb >= g_scrolls_n) return;
+    char wl[128];
+    unsigned wn = app(wl, 0, "browser: scrollbox ", sizeof wl);
+    wn = app_dec(wl, wn, (unsigned long)(sb + 1), sizeof wl);
+    wn = app(wl, wn, " scroll=", sizeof wl);
+    wn = app_dec(wl, wn, (unsigned long)g_scrolls[sb].sy, sizeof wl);
+    wn = app(wl, wn, " max=", sizeof wl);
+    int maxsy = g_scrolls[sb].content_h - g_scrolls[sb].h;
+    if (maxsy < 0) maxsy = 0;
+    wn = app_dec(wl, wn, (unsigned long)maxsy, sizeof wl);
+    if (why && why[0]) {
+        wn = app(wl, wn, " ", sizeof wl);
+        wn = app(wl, wn, why, sizeof wl);
+    }
+    wl[wn++] = '\n';
+    wc_write(STDOUT_FILENO, wl, wn);
+}
+
+static void g_scrollbox_set(int sb, int sy)
+{
+    if (sb < 0 || sb >= g_scrolls_n) return;
+    struct g_scroll_box *sc = &g_scrolls[sb];
+    int maxsy = sc->content_h - sc->h;
+    if (maxsy < 0) maxsy = 0;
+    if (sy < 0) sy = 0;
+    if (sy > maxsy) sy = maxsy;
+    sc->sy = sy;
+    g_scroll_sy[sb] = sy;
 }
 
 /* Scroll the innermost overflow box under (x,y): dx scrolls horizontally
@@ -8566,23 +8729,12 @@ static int gfx_scroll_at_xy(int x, int y, int dx, int dy, int sp)
     for (int sb = 0; sb < g_scrolls_n; sb++) {
         struct g_scroll_box *sc = &g_scrolls[sb];
         if (!g_clip_map(sb + 1, psx, psy, 0, 0)) continue;
+        g_scroll_focus = sb;
         if (dy && sc->bars_y) {
-            int maxsy = sc->content_h - sc->h;
             int sy = sc->sy - dy * 3;
-            if (sy < 0) sy = 0;
-            if (sy > maxsy) sy = maxsy;
             if (sy == sc->sy) return 1;
-            sc->sy = sy;
-            g_scroll_sy[sb] = sy;
-            char wl[96];
-            unsigned wn = app(wl, 0, "browser: scrollbox ", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)(sb + 1), sizeof wl);
-            wn = app(wl, wn, " scroll=", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)sy, sizeof wl);
-            wn = app(wl, wn, " max=", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)maxsy, sizeof wl);
-            wl[wn++] = '\n';
-            wc_write(STDOUT_FILENO, wl, wn);
+            g_scrollbox_set(sb, sy);
+            g_scrollbox_log(sb, 0);
             return 1;
         }
         if (dx && sc->bars_x) {

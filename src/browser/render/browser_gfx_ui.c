@@ -1965,6 +1965,95 @@ static int gfx_select_option_at(int x, int y)
     return 0;
 }
 
+/* Inner scrollbars of overflow:auto boxes: geometry, hit test, keyboard and
+ * drag. The thumb is drawn by gfx_draw_scrollboxes() with the same track and
+ * thumb math, so the pixels and the mouse agree. */
+static void gfx_scrollbox_geom(int sb, int *track, int *thumb)
+{
+    struct g_scroll_box *sc = &g_scrolls[sb];
+    int tr = sc->h - 4;
+    if (tr < 8) tr = 8;
+    int th = tr * sc->h / (sc->content_h > 0 ? sc->content_h : sc->h);
+    if (th < 18) th = 18;
+    if (th > tr) th = tr;
+    *track = tr; *thumb = th;
+}
+
+/* Keyboard scroll of the focused box: 0 up, 1 down, 2 page up, 3 page down,
+ * 4 home, 5 end. Returns 1 and journals the move when a box is focused. */
+static int gfx_scrollbox_key(int what)
+{
+    if (g_scroll_focus < 0 || g_scroll_focus >= g_scrolls_n) return 0;
+    int sb = g_scroll_focus;
+    struct g_scroll_box *sc = &g_scrolls[sb];
+    int maxsy = sc->content_h - sc->h;
+    if (maxsy < 0) maxsy = 0;
+    int sy = sc->sy;
+    int step = 22;
+    int page = sc->h > 32 ? sc->h - 24 : step;
+    if (what == 0) sy -= step;
+    else if (what == 1) sy += step;
+    else if (what == 2) sy -= page;
+    else if (what == 3) sy += page;
+    else if (what == 4) sy = 0;
+    else if (what == 5) sy = maxsy;
+    g_scrollbox_set(sb, sy);
+    g_n_scrollkey++;
+    g_scrollbox_log(sb, "key");
+    return 1;
+}
+
+static void gfx_scrollbox_drag_begin(int sb, int qy, int by)
+{
+    struct g_scroll_box *sc = &g_scrolls[sb];
+    int track, thumb;
+    gfx_scrollbox_geom(sb, &track, &thumb);
+    int maxsy = sc->content_h - sc->h;
+    if (maxsy < 0) maxsy = 0;
+    int pos = maxsy > 0 ? sc->sy * (track - thumb) / maxsy : 0;
+    int ty = qy - by - 2;
+    if (ty >= pos && ty < pos + thumb) {
+        g_sb_drag = sb;
+        g_sb_grab = ty - pos;
+    } else {
+        g_scrollbox_set(sb, sc->sy + (ty < pos ? -(sc->h / 2) : (sc->h / 2)));
+        g_scrollbox_log(sb, "page");
+    }
+}
+
+static void gfx_scrollbox_drag(int x, int y)
+{
+    (void)x;
+    if (g_sb_drag < 0 || g_sb_drag >= g_scrolls_n) { g_sb_drag = -1; return; }
+    if (!page_mode || img_mode || addr_edit) { g_sb_drag = -1; return; }
+    int sb = g_sb_drag;
+    struct g_scroll_box *sc = &g_scrolls[sb];
+    int track, thumb;
+    gfx_scrollbox_geom(sb, &track, &thumb);
+    int rx0, ry0, rx1, ry1, offx, offy;
+    if (!g_clip_geometry(sb + 1, &rx0, &ry0, &rx1, &ry1, &offx, &offy)) {
+        g_sb_drag = -1;
+        return;
+    }
+    (void)rx0; (void)ry0; (void)rx1; (void)ry1; (void)offx;
+    int sp = scroll * 11;
+    int ly = y - (GFX_BODY_Y - sp);
+    int by = sc->y - (offy - sc->sy);
+    int pos = ly - g_sb_grab - (by + 2);
+    if (pos < 0) pos = 0;
+    if (pos > track - thumb) pos = track - thumb;
+    int maxsy = sc->content_h - sc->h;
+    if (maxsy < 0) maxsy = 0;
+    int sy = track > thumb ? pos * maxsy / (track - thumb) : 0;
+    if (sy != sc->sy) {
+        g_scrollbox_set(sb, sy);
+        g_n_scrolldrag++;
+        g_scrollbox_log(sb, "drag");
+    }
+}
+
+static void gfx_scrollbox_drag_end(void) { g_sb_drag = -1; }
+
 static int gfx_click(int x, int y)
 {
     if (img_mode) return 0;
@@ -2025,27 +2114,12 @@ static int gfx_click(int x, int y)
     int scroll_clip = 0;
     for (int sb = 0; sb < g_scrolls_n; sb++) {
         struct g_scroll_box *sc = &g_scrolls[sb];
-        int mx, my;
-        if (!g_clip_map(sb + 1, x, qy, &mx, &my)) continue;
         int rx0, ry0, rx1, ry1, offx, offy;
         g_clip_geometry(sb + 1, &rx0, &ry0, &rx1, &ry1, &offx, &offy);
         int bx = sc->x - (offx - sc->sx), by = sc->y - (offy - sc->sy);
         if (sc->bars_y && x >= bx + sc->w - 8 && x < bx + sc->w && qy >= by && qy < by + sc->h) {
-            int maxsy = sc->content_h - sc->h;
-            int sy = sc->sy + (qy < by + sc->h / 2 ? -sc->h / 2 : sc->h / 2);
-            if (sy < 0) sy = 0;
-            if (sy > maxsy) sy = maxsy;
-            sc->sy = sy;
-            g_scroll_sy[sb] = sy;
-            char wl[96];
-            unsigned wn = app(wl, 0, "browser: scrollbox ", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)(sb + 1), sizeof wl);
-            wn = app(wl, wn, " scroll=", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)sy, sizeof wl);
-            wn = app(wl, wn, " max=", sizeof wl);
-            wn = app_dec(wl, wn, (unsigned long)maxsy, sizeof wl);
-            wl[wn++] = '\n';
-            wc_write(STDOUT_FILENO, wl, wn);
+            g_scroll_focus = sb;
+            gfx_scrollbox_drag_begin(sb, qy, by);
             render_screen();
             return 1;
         }
@@ -2068,6 +2142,9 @@ static int gfx_click(int x, int y)
             render_screen();
             return 1;
         }
+        int mx, my;
+        if (!g_clip_map(sb + 1, x, qy, &mx, &my)) continue;
+        g_scroll_focus = sb;
         qx = mx;
         qy = my;
         scroll_clip = sb + 1;

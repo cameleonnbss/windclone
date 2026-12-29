@@ -328,6 +328,23 @@ int main()
     check("fill w0", colw[0], (612 - 8) / 2);
     check("fill w1", colw[1], (612 - 8) / 2);
     check("fill live", live[0], 1);
+    /* auto-fill next to an explicit track: the explicit track and its gap are
+     * removed before counting (100 + 10 + 3*(100 + 10) = 440 fits in 500). */
+    layout.tracks_parse("100px repeat(auto-fill, minmax(100px, 1fr))", &tr);
+    check("fill explicit parse", tr.n, 1);
+    check("fill explicit ncol", layout.tracks_ncol(&tr, 500, 10), 4);
+    /* minmax(auto, 90px) keeps its 90 px maximum as the repetition floor. */
+    layout.tracks_parse("repeat(auto-fill, minmax(auto, 90px))", &tr);
+    check("fill auto max ncol", layout.tracks_ncol(&tr, 400, 10), 4);
+    /* auto-fill keeps every track live, even those no item occupies. */
+    layout.tracks_parse("repeat(auto-fill, minmax(150px, 1fr))", &tr);
+    unsigned char used2[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    tcol = layout.tracks_size(&tr, 578, 8, 0, used2, colw, live);
+    check("fill keep ncol", tcol, 3);
+    check("fill keep live0", live[0], 1);
+    check("fill keep live1", live[1], 1);
+    check("fill keep live2", live[2], 1);
+    check("fill keep w1", colw[1], (578 - 16) / 3);
     /* auto-fit: a repeated track with no item collapses; the others keep
      * the whole width minus the gap between the live tracks. */
     layout.tracks_parse("repeat(auto-fit, minmax(240px, 1fr))", &tr);

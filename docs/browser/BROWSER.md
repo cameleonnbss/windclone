@@ -738,9 +738,9 @@ persistants, formulaires POST, historique et favoris persistants dans
     s'appliquent pas aux marqueurs de liste ni aux champs de formulaire,
     `white-space: pre` replie encore les lignes trop longues (contrairement
     a CSS), `aspect-ratio` ne s'applique pas aux cellules de tableau,
-    `overflow-wrap: anywhere` vaut `break-word` ; `edge-blog.py` et les
-    captures avant/apres n'ont pas ete rejoues (pas de QEMU dans
-    l'environnement de redaction).
+    `overflow-wrap: anywhere` vaut `break-word` ; `edge-blog.py` et
+    `edge-layout2.py` ont ete rejoues sur l'ISO 0.1.746 (QEMU portable) et
+    les captures reelles sont dans `captures/`.
 
 ## Mise en page, suite (0.1.721)
 
@@ -922,3 +922,41 @@ persistants, formulaires POST, historique et favoris persistants dans
   13 318 px ; `tools/tests/edge-libcss.py` passe (styles, grilles, images et
   `.mono` conserves) ; ELF navigateur : `dec` 61 862 110 octets (bss
   59 297 728), soit encore ~4,7 Mio sous le plafond.
+
+## Mise en page, suite (0.1.746)
+
+- `repeat(auto-fill, minmax(...))` : `tr_repeat_count` deduit d'abord les
+  pistes explicites et les gaps de la largeur, puis compte les pistes
+  repetees jusqu'a 8 ; `tr_track_min` donne le plancher de `minmax(min, max)`
+  (un `minmax(auto, Npx)` utilise `Npx` comme minimum). Sous `auto-fill` les
+  pistes repetees restent en place meme sans element (contrairement a
+  `auto-fit` qui les replie) ; compteur `fill=` distinct de `autofit=`.
+- `align-items` / `justify-items` / `place-items` et `align-self` /
+  `justify-self` / `place-self` (`start`, `center`, `end`, `stretch`,
+  `normal`) sur les elements de grille et de flex : valeurs `GFA_*`
+  (`justify-items` par defaut `stretch`, `align-self` herite de
+  `align-items` du conteneur). En grille, `justify-self` fixe la largeur et
+  le decalage horizontal de la case, `align-self` le decalage vertical dans
+  la rangee ; en flex, `justify-self`/`justify-items` decalent l'element sur
+  l'axe principal (ligne ou colonne) et `align-self` sur l'axe transversal.
+  Compteur `align=`.
+- `gap`, `row-gap`, `column-gap` en `em` et `rem` (plafond porte a 240 px)
+  en plus de px et `%`, en grille et en flex, avec `row-gap` et `column-gap`
+  separes.
+- `aspect-ratio` sur les blocs et sur les `<img>` : un bloc de largeur
+  definie prend la hauteur `largeur / ratio` (padding et bordure compris) ;
+  une `<img>` de largeur explicite et sans hauteur prend
+  `largeur / ratio`, une image sans largeur ni hauteur est dimensionnee par
+  le ratio dans la largeur disponible. Compteur `aspect=`.
+- `overflow: auto` : barres de defilement internes dessinees dans les
+  boites (piste et pouce), molette sur la boite sous le pointeur, clic sur
+  la piste (page haut/bas), glisser du pouce, et clavier sur la derniere
+  boite touchee (Page haut/bas, fleches, Debut/Fin). Chaque mouvement ecrit
+  `browser: scrollbox N scroll=S max=M [key|page|drag]` ; les compteurs
+  `scrollkey=` et `scrolldrag=` sont joints a la ligne `gfx modern`.
+  Scenario QEMU `tools/tests/edge-css3.py` (port 8084, `scroll=2 fill=1
+  align=10 aspect=5`, captures `captures/edge-css3-{top,scroll,align,bottom}.png`).
+- Limites : `auto-fill`/`auto-fit` compte encore jusqu'a 8 pistes, pas de
+  pourcentage dans `row-gap` de flex colonne au-dela du comportement 0.1.721,
+  pas de defilement horizontal des boites `overflow: auto`, pas d'inertie
+  ni de barres de defilement pour les iframes.
