@@ -1377,31 +1377,44 @@ def run(proc):
     else:
         fail("a fall in creative mode deals no damage (missing 'wincraft: creative fall ignored')")
     time.sleep(0.6)
-    # Start from a known aim: a large downward move saturates the pitch
-    # clamp (straight down). That first cell is the player's feet, which
-    # refuses a solid block; each retry raises the view in a small step so
-    # the crosshair walks along the ground ahead until a free cell is found.
-    # Hold long enough for a slow frame to see the button.
-    m.move_rel(0, 200)
-    time.sleep(0.35)
-    m.move_rel(0, -19)               # first ring: the ground 0.5 to 1 block ahead
-    # a full ring sweep (see place_at), no hop: the player flies in creative
-    placed_c = bool(place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1))
+    # The shapes of the lot stand around the spawn cell: a well two blocks
+    # high (doors, a stair, water and lava poured at head level), so no ray
+    # from the spawn cell reaches a free cell. In creative the player climbs
+    # with space and steps forward with W (0.45 s of game time: about two
+    # blocks up and two ahead), then the hover comes down (2 blocks per
+    # second of game time) onto the block ahead; the ring sweep starts from
+    # there. Three tries: each one turns the player and lands two blocks
+    # further along a new direction (the first landing can be in water, where
+    # the ray passes the liquid and the cell refuses the block).
+    placed_c = False
+    for attempt in range(3):
+        if attempt:
+            m.move_rel(150, 0)
+        start = len(log_text())
+        m.qmp.key_event("spc", True)
+        m.qmp.key_event("w", True)
+        t0 = time.time()
+        while game_time(start) < 0.45 and time.time() - t0 < 15:
+            time.sleep(0.1)
+        m.qmp.key_event("w", False)
+        m.qmp.key_event("spc", False)
+        t0 = time.time()
+        while game_time(start) < 2.3 and time.time() - t0 < 45:
+            time.sleep(0.1)
+        m.move_rel(0, 200)           # pitch straight down (the clamp)
+        time.sleep(0.3)
+        m.move_rel(0, -19)           # first ring: the ground 0.5 to 1 block ahead
+        if place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1):
+            placed_c = True
+            break
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
-        second_ok = False
-        for attempt in range(12):
-            if attempt:
-                m.move_rel(40, -9)
-                time.sleep(0.35)
-            prev = len(log_text())
-            press_hold(m, "right", 0.2)
-            try:
-                wait_for(r"creative place \d+ count=3", 1.5, prev)
-                second_ok = True
-                break
-            except RuntimeError:
-                pass
+        # same ring sweep from the landing spot: the rays that hit the block
+        # just placed open nothing, the next free cell takes the planks again
+        m.move_rel(0, 200)
+        time.sleep(0.3)
+        m.move_rel(0, -19)
+        second_ok = bool(place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1))
         if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:
