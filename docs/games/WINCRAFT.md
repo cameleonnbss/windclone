@@ -1905,3 +1905,67 @@ un essai du harnais ; les essais precedents restent verts.
   (`pos=43,31,66`). Limites connues inchangees : escalier en haut de
   l'anneau du spawn, lave, un seau par case, pieds du lit, blocs casses
   ajoutes directement a l'inventaire, objets au sol non sauvegardes.
+
+## Lot 0.1.773 : fleches au clavier, objets au sol sauvegardes, recompense des blocs, cow frappee
+
+Quatre points demandes pour ce lot, chacun couvert par un essai du harnais ;
+les 147 essais precedents restent verts.
+
+### Fleches du clavier dans les ecrans a cases
+
+- `keyboard.c` envoie les fleches comme les trois octets `ESC [ A` (haut),
+  `B` (bas), `C` (droite), `D` (gauche). Dans les quatre ecrans a cases
+  (inventaire, etabli, coffre, four), `wincraft_key` garde l'`ESC` trois
+  ticks pour voir si une sequence suit : `ESC [ A` ou `ESC [ D` deplacent le
+  curseur de case vers la case precedente (comme `W`/`A`), `ESC [ B` ou
+  `ESC [ C` vers la suivante (comme `S`/`D`), avec la meme journalisation
+  `wincraft: key slot ...`. Un `ESC` seul ferme l'ecran comme avant (au plus
+  3 ticks de retard, ou des la touche suivante si elle n'est pas `[`).
+  L'aide en bas de l'ecran indique `Fleches/ZQSD : case`.
+- Limite : les autres touches etendues (`Origine`, `Fin`, `Suppr`,
+  `Page haut/bas`) sont avalees sans effet dans ces ecrans.
+
+### Objets au sol sauvegardes
+
+- La sauvegarde passe en version 9 : apres les blocs modifies, elle ecrit le
+  nombre d'objets au sol puis, pour chacun, sa position (Q16.16), son objet
+  et son nombre de 5 mots. Les lignes `wincraft: saved ...` et
+  `wincraft: loaded ...` donnent maintenant aussi `drops=<n>`.
+- Au chargement, chaque objet est recree a sa position, pose au sol
+  (`rested`, age 25), avec son icone ; les sauvegardes version 8 et
+  anterieures se chargent comme avant (pas d'objets au sol).
+- Limite : les mobs et les fleches ne sont toujours pas sauves.
+
+### Blocs casses : une vraie recompense au sol
+
+- En survie, casser un bloc ne l'ajoute plus directement a l'inventaire :
+  l'objet apparait au sol dans la case cassee
+  (`wincraft: block drop <id> count=1 at x,y,z`), s'y pose
+  (`wincraft: rest <id> count=1 at x,y,z`) puis se ramasse comme un objet
+  jete quand le joueur s'en approche (`wincraft: picked up ...`). En mode
+  creatif, rien ne tombe, comme avant. Porte et lit donnent toujours un seul
+  objet. Si la table des objets au sol est pleine (32), l'objet va dans
+  l'inventaire pour ne pas etre perdu.
+- Un essai du harnais casse un bloc en survie, lit la ligne `block drop`,
+  verifie qu'il reste au sol, le retrouve apres le rechargement et le
+  ramasse.
+
+### Mobs : cow passive qui marche et qu'elle se frappe
+
+- Les mobs passifs marchaient deja (`mob move <nom>`), les mobs hostiles
+  (zombie, creeper, squelette, araignee) aussi. Le lot ajoute le journal
+  `wincraft: mob hurt <nom> hp=<n>` a chaque coup qui ne tue pas, la touche
+  `V` en jeu qui journalise la vue (`wincraft: view x= y= z= yaw= pitch=`,
+  utile au harnais pour verifier son pointage), et l'essai : `/mob cow 3`
+  apparait devant le joueur, le harnais vise le centre du corps a la souris
+  en verifiant la vue apres chaque pas, frappe au clic gauche jusqu'a
+  `wincraft: mob killed cow`, puis une seconde cow est verifiee en marche
+  (`mob move cow`).
+- Limite : un mob tue ne donne pas d'objet au sol.
+
+### Tests
+
+- Harnais E2E (`tools/tests/wincraft-test.py`) : quatre nouveaux essais —
+  fleches dans la table 3x3, recompense d'un bloc casse au sol, objets au sol
+  sauvegardes et ramasses apres rechargement, cow frappee puis tuee a la
+  souris et cow passive qui marche.
