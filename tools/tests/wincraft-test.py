@@ -1728,34 +1728,50 @@ def run(proc):
     time.sleep(0.4)
 
     # ---- passive mob: a spawned cow walks and can be hit with the mouse --
-    p0 = len(log_text())
-    m.type_text("/mob cow 3\n")
-    try:
-        mc = wait_for(r"wincraft: mob spawn cow dist=3 x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 8, p0)
-        cow = [int(v) for v in mc.groups()[:3]]
+    def view():
+        """Current player cell and view from the V log line."""
+        pv = len(log_text())
+        m.type_text("v")
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 4, pv)
+        return tuple(int(v) for v in mv.groups())
 
-        def view():
-            """Current player cell and view from the V log line."""
-            pv = len(log_text())
-            m.type_text("v")
-            mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 4, pv)
-            return tuple(int(v) for v in mv.groups())
-
+    cow = None
+    for attempt in range(5):
+        pc = len(log_text())
+        m.type_text("/mob cow 2\n")
+        try:
+            mc = wait_for(r"wincraft: mob spawn cow dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 8, pc)
+        except RuntimeError:
+            break
+        c = [int(v) for v in mc.groups()[:6]]
+        # keep a cow that stands on about the player's own level, at most
+        # 3 cells away: a cow at the bottom of a cliff is out of reach
+        if abs(c[1] - c[4]) <= 1 and abs(c[0] - c[3]) <= 3 and abs(c[2] - c[5]) <= 3:
+            cow = c[:3]
+            break
+        m.move_rel(150, 0)         # turn and try another heading
+        time.sleep(0.4)
+    if cow is None:
+        fail("no cow spawned on flat ground near the player")
+    else:
         # aim the view at the centre of the cow's body (0.7 block above its
-        # feet); the mouse move is checked after each step with the V log line
-        for _ in range(6):
-            vx, vy, vz, yaw_v, pitch_v = view()
-            ddx = (cow[0] + 0.5) - (vx + 0.5); ddz = (cow[2] + 0.5) - (vz + 0.5)
-            ddy = (cow[1] + 0.7) - (vy + 1.62)
-            tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi)))
-            dyaw = (tyaw - yaw_v + 512) & 1023
-            if dyaw > 512: dyaw -= 1024
-            tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
-            dp = tpitch - pitch_v
-            if abs(dyaw) <= 10 and abs(dp) <= 10:
-                break
-            m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
-            time.sleep(0.35)
+        # feet); each mouse step is checked with the V log line
+        try:
+            for _ in range(8):
+                vx, vy, vz, yaw_v, pitch_v = view()
+                # a mob stands on the cell corner (m->x = x << 16)
+                ddx = cow[0] - (vx + 0.5); ddz = cow[2] - (vz + 0.5)
+                ddy = (cow[1] + 0.7) - (vy + 1.62)
+                tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi)))
+                dyaw = ((tyaw - yaw_v + 512) & 1023) - 512
+                tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
+                dp = tpitch - pitch_v
+                if abs(dyaw) <= 12 and abs(dp) <= 12:
+                    break
+                m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+                time.sleep(0.35)
+        except RuntimeError as e:
+            fail("V view log in the cow test: %s" % e)
         hits = 0
         killed = False
         for _ in range(6):
@@ -1775,8 +1791,6 @@ def run(proc):
         p2 = len(log_text())
         m.type_text("/mob cow 5\n")
         check(r"wincraft: mob move cow", "a passive mob walks around after spawning", 90, p2)
-    except RuntimeError as e:
-        fail("the cow spawn was not logged: %s" % e)
 
     # ---- night, hostile/passive mobs -----------------------------------
     pos = len(log_text())
