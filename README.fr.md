@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.svg">
+  <img src="docs/banner-dark.svg" alt="WindClone — système d'exploitation amateur de style Unix/POSIX avec un bureau inspiré de Windows 11" width="1280">
+</picture>
+
 # WindClone
 
 **Un système d'exploitation amateur de style Unix/POSIX pour x86_64, avec un bureau inspiré de Windows 11 et des applications Windows par-dessus.**

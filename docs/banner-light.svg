@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="title desc">
+  <title id="title">WindClone</title>
+  <desc id="desc">WindClone — a Unix/POSIX-style hobby operating system for x86_64 with a Windows 11-inspired desktop and Windows applications on top.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#fbf7f2"/>
+      <stop offset="1" stop-color="#f7e8e4"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.18" r="0.7">
+      <stop offset="0" stop-color="#b91c1c" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#7a2e29" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="medal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7a2e29"/>
+      <stop offset="1" stop-color="#4a1c19"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6e3a8"/>
+      <stop offset="0.5" stop-color="#e0bd55"/>
+      <stop offset="1" stop-color="#b08a24"/>
+    </linearGradient>
+    <pattern id="lines" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <line x1="0" y1="0" x2="0" y2="28" stroke="#7a2e29" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#lines)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#glow)"/>
+
+  <ellipse cx="1120" cy="70" rx="250" ry="150" fill="#7a2e29" opacity="0.10" filter="url(#soft)"/>
+  <ellipse cx="1020" cy="300" rx="300" ry="120" fill="#c9a227" opacity="0.08" filter="url(#soft)"/>
+
+  <rect x="1.5" y="1.5" width="1277" height="317" rx="18.5" fill="none" stroke="#b91c1c" stroke-opacity="0.45" stroke-width="3"/>
+  <rect x="12" y="12" width="1256" height="296" rx="12" fill="none" stroke="#c9a227" stroke-opacity="0.45" stroke-width="1"/>
+
+  <g transform="translate(104 160)">
+    <circle r="84" fill="#ffffff" opacity="0.65"/>
+    <circle r="78" fill="url(#medal)" stroke="url(#gold)" stroke-width="3"/>
+    <circle r="68" fill="none" stroke="#f3ead7" stroke-opacity="0.75" stroke-width="2"/>
+    <circle r="62" fill="none" stroke="#f3ead7" stroke-opacity="0.3" stroke-width="1"/>
+    <path d="M-58 -22 C-72 -42 -62 -56 -46 -52" fill="none" stroke="#f3ead7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M58 -22 C72 -42 62 -56 46 -52" fill="none" stroke="#f3ead7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M-58 22 C-72 42 -62 56 -46 52" fill="none" stroke="#f3ead7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M58 22 C72 42 62 56 46 52" fill="none" stroke="#f3ead7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <text x="0" y="26" text-anchor="middle" font-family="Georgia, DejaVu Serif, Times New Roman, serif" font-size="92" font-weight="700" fill="url(#gold)" letter-spacing="-2">W</text>
+  </g>
+
+  <text x="220" y="146" font-family="Georgia, DejaVu Serif, Times New Roman, serif" font-size="80" font-weight="700" fill="#1f2328" letter-spacing="0.5">WindClone</text>
+  <rect x="222" y="166" width="92" height="5" rx="2.5" fill="#b91c1c"/>
+  <rect x="322" y="166" width="26" height="5" rx="2.5" fill="#c9a227" opacity="0.9"/>
+
+  <text x="222" y="210" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="20" fill="#3d444d">Unix/POSIX-style hobby operating system for x86_64</text>
+  <text x="222" y="242" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="20" fill="#656d76">Windows 11-inspired desktop · Windows apps &amp; rules · C · C++ · Rust · asm</text>
+
+  <g transform="translate(1012 42)">
+    <rect width="218" height="40" rx="20" fill="#fdecec" stroke="#b91c1c" stroke-opacity="0.55"/>
+    <circle cx="26" cy="20" r="5" fill="#b91c1c"/>
+    <text x="44" y="26" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="15" font-weight="600" fill="#991b1b" letter-spacing="1.2">BETA · 0.1.781</text>
+  </g>
+
+  <text x="1222" y="286" text-anchor="end" font-family="Georgia, DejaVu Serif, Times New Roman, serif" font-style="italic" font-size="15" fill="#8a6a1e" opacity="0.9">from scratch. in the open.</text>
+</svg>
