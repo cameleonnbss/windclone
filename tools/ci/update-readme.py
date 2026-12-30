@@ -90,19 +90,28 @@ def replace_block(path, name, body):
         fh.write(text)
 
 
+def html_caption(cap):
+    cap = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", cap)
+    return re.sub(r"`(.+?)`", r"<code>\1</code>", cap)
+
+
 def capture_table(ver, lang):
-    rows = ["| | |", "|---|---|"]
+    out = ["<table>"]
     for i in range(0, len(SHOTS), 2):
-        cells = []
+        out.append("<tr>")
         for prefix, cap_en, cap_fr, alt_en, alt_fr in SHOTS[i:i + 2]:
             path = "docs/screenshots/%s-%s.png" % (prefix, ver)
             cap = cap_en if lang == "en" else cap_fr
             alt = alt_en if lang == "en" else alt_fr
-            cells.append("![%s](%s) %s" % (alt, path, cap))
-        while len(cells) < 2:
-            cells.append("")
-        rows.append("| " + " | ".join(cells) + " |")
-    return "\n".join(rows)
+            out.append(
+                '<td width="50%%" valign="top">'
+                '<img src="%s" alt="%s" width="100%%"><br>%s</td>'
+                % (path, alt, html_caption(cap)))
+        if len(SHOTS[i:i + 2]) == 1:
+            out.append('<td width="50%%" valign="top"></td>')
+        out.append("</tr>")
+    out.append("</table>")
+    return "\n".join(out)
 
 
 def screenshots_block(ver, date_en, commit):

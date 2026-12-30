@@ -57,13 +57,28 @@ keyboard input. The script is
 described in [docs/screenshots/README.md](docs/screenshots/README.md).
 
 <!-- readme:captures:start -->
-| | |
-|---|---|
-| ![WindClone desktop](docs/screenshots/desktop-0.1.809.png) **Desktop** — Windows 11-style wallpaper, icons and taskbar. | ![Start menu](docs/screenshots/start-menu-0.1.809.png) **Start menu** — pinned apps, search and power controls. |
-| ![File Explorer](docs/screenshots/explorer-0.1.809.png) **Explorer** — navigation pane, ribbon, address bar and files. | ![Browser on GitHub](docs/screenshots/browser-github-0.1.809.png) **Browser** — `github.com/cameleonnbss/windclone` over HTTPS. |
-| ![Browser on Wikipedia](docs/screenshots/browser-wikipedia-0.1.809.png) **Browser** — the French Wikipedia article on Windows 11. | ![WinCraft](docs/screenshots/wincraft-0.1.809.png) **WinCraft** — survival world with trees, water, a mob and the hotbar. |
-| ![DOOM](docs/screenshots/doom-0.1.809.png) **DOOM** — E1M1 with the Freedoom IWAD, pistol and status bar. | ![TinyNotebook.exe](docs/screenshots/win32-exe-0.1.809.png) **Windows `.exe`** — TinyNotebook, a real Win32 window, running over the terminal. |
-| ![Unix shell](docs/screenshots/unix-terminal-0.1.809.png) **Unix terminal** — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |  |
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/desktop-0.1.809.png" alt="WindClone desktop" width="100%"><br><b>Desktop</b> — Windows 11-style wallpaper, icons and taskbar.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/start-menu-0.1.809.png" alt="Start menu" width="100%"><br><b>Start menu</b> — pinned apps, search and power controls.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/explorer-0.1.809.png" alt="File Explorer" width="100%"><br><b>Explorer</b> — navigation pane, ribbon, address bar and files.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-github-0.1.809.png" alt="Browser on GitHub" width="100%"><br><b>Browser</b> — <code>github.com/cameleonnbss/windclone</code> over HTTPS.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-wikipedia-0.1.809.png" alt="Browser on Wikipedia" width="100%"><br><b>Browser</b> — the French Wikipedia article on Windows 11.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/wincraft-0.1.809.png" alt="WinCraft" width="100%"><br><b>WinCraft</b> — survival world with trees, water, a mob and the hotbar.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/doom-0.1.809.png" alt="DOOM" width="100%"><br><b>DOOM</b> — E1M1 with the Freedoom IWAD, pistol and status bar.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/win32-exe-0.1.809.png" alt="TinyNotebook.exe" width="100%"><br><b>Windows <code>.exe</code></b> — TinyNotebook, a real Win32 window, running over the terminal.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/unix-terminal-0.1.809.png" alt="Unix shell" width="100%"><br><b>Unix terminal</b> — POSIX <code>sh</code>: <code>uname</code>, <code>/etc/os-release</code>, root tree, <code>id</code> and <code>df -h</code>.</td>
+<td width="50%%" valign="top"></td>
+</tr>
+</table>
 <!-- readme:captures:end -->
 
 ## Beta status

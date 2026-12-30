@@ -9,7 +9,7 @@ monitor/QMP path as `tools/qemu/qemu-desktop.py`. They are not mock-ups.
 <!-- readme:captures:start -->
 ## README set — version 0.1.809
 
-Built from commit `73828709` (source version `0.1.809`) and captured with
+Built from commit `984beca2` (source version `0.1.809`) and captured with
 `python3 tools/shots/readme-shots.py all`. Screen size is 1024×768,
 default account `user`, local date 30 December 2026.
 
