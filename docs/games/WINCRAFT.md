@@ -2329,12 +2329,14 @@ jour, flash de degat du zombie encore actif).
 Aucun correctif n'a ete necessaire ; la verification est refaite sur l'ISO
 0.1.796 :
 
-- **Police** : `python3 tools/assets/mkwcfont.py` regenere `wcfont.c`/`wcfont.h`
-  a l'identique (`git diff` vide) : glyphes 1 bit par pixel sur la grille
-  native de 16 px, sans anticrenelage ; l'interface les dessine a l'echelle
-  entiere (1x ou 2x/3x par carres), donc aucun flou. Les captures reelles
-  `wincraft-fin-niveau1.png` et `wincraft-cycle-night.png` montrent un texte
-  net (accents de « NIVEAU TERMINÉ » compris).
+- **Police** : la police bakee (`wcfont.c`, 1 bit par pixel sur la grille
+  native de 16 px, sans anticrenelage) n'a pas ete modifiee par ce lot et
+  l'interface la dessine toujours a l'echelle entiere (1x ou 2x/3x par
+  carres), donc aucun flou. Le generateur `tools/assets/mkwcfont.py` n'a pas
+  ete relance (PIL absent de cet environnement) ; la verification est visuelle
+  sur les captures reelles : `wincraft-fin-niveau1.png` (titre « NIVEAU
+  TERMINÉ » en 3x3, accents nets) et `wincraft-cycle-night.png` (texte d'aide
+  net, un pixel de glyphe = un pixel d'ecran).
 - **Textures** : le journal du moteur reste `wincraft: render tex 64x64
   bilinear mips 5 trilinear aniso 4x` (tuiles 64x64, 5 niveaux de mip,
   trilinéaire, anisotrope 4x) et le tampon natif est copie pixel pour pixel
