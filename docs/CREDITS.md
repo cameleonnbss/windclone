@@ -5,6 +5,15 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Lot noyau 0.1.799
+
+- Aucun code libre tiers n'a ete recupere pour ce lot : `module_unload`,
+  `module_selftest`, le module de test `wctest.c`, le generateur de fixtures
+  malformees `mkwcm-bad.py`, `/bin/procstress`, le chemin court asm
+  `SYS_GETPPID` et les scenarios QEMU `modtest`/`procstress` sont du code
+  original WindClone sous licence MIT. Claude est credite comme co-auteur du
+  commit.
+
 ## Lot noyau 0.1.784 -> 0.1.787
 
 - Aucun code libre tiers n'a ete recupere pour ce lot : chemins courts asm,

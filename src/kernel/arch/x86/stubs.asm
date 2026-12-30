@@ -20,6 +20,7 @@ extern irq_handler      ; C: void irq_handler(struct regs *) — IRQ in regs->ve
 extern syscall_handler  ; C: void syscall_handler(struct syscall_frame *)
 extern wc_timer_ticks   ; timer.c: volatile uint64_t, read by the SYS_TICKS fast path
 extern wc_current_pid   ; proc.c: pid of the running process, read by the SYS_GETPID fast path
+extern wc_current_ppid  ; proc.c: parent pid of the running process, SYS_GETPPID fast path
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
 
 ; --- the 32 CPU exceptions -------------------------------------------
@@ -351,6 +352,8 @@ syscall_stub:
     je .fast_getpid
     cmp rax, 28             ; SYS_LANG -> i18n_lang (0 fr / 1 en)
     je .fast_lang
+    cmp rax, 12             ; SYS_GETPPID -> wc_current_ppid
+    je .fast_getppid
     jmp .slow
 .fast_ticks:
     mov rax, [rel wc_timer_ticks]
@@ -360,6 +363,9 @@ syscall_stub:
     iretq
 .fast_lang:
     mov eax, [rel i18n_lang]
+    iretq
+.fast_getppid:
+    mov rax, [rel wc_current_ppid]
     iretq
 .slow:
     push qword 0             ; no error code

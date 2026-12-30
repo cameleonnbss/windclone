@@ -148,13 +148,16 @@ int module_load(const char *path)
     const struct elf64_ehdr *eh = (const struct elf64_ehdr *)img;
     if (eh->e_ident[0] != 0x7f || eh->e_ident[1] != 'E' ||
         eh->e_ident[2] != 'L' || eh->e_ident[3] != 'F' ||
-        eh->e_type != ET_REL || eh->e_machine != EM_X86_64) {
+        eh->e_ident[4] != 2 || eh->e_ident[5] != 1 ||
+        eh->e_type != ET_REL || eh->e_machine != EM_X86_64 ||
+        eh->e_shentsize != sizeof(struct elf64_shdr)) {
         serial_write("module: bad ELF header ");
         serial_write(path);
         serial_write("\n");
         return -1;
     }
     if (eh->e_shnum == 0 || eh->e_shnum > 4096 ||
+        eh->e_shoff < sizeof(struct elf64_ehdr) ||
         eh->e_shoff > f->size ||
         (uint64_t)eh->e_shnum * sizeof(struct elf64_shdr) >
             f->size - eh->e_shoff ||
@@ -167,13 +170,35 @@ int module_load(const char *path)
     const struct elf64_shdr *sh = (const struct elf64_shdr *)(img + eh->e_shoff);
     uint32_t shnum = eh->e_shnum;
 
-    /* Every section that lives in the file must fit inside it. */
+    /* Every section that lives in the file must fit inside it, and every
+     * declared alignment must be a small power of two (the layout below
+     * rounds with a mask that only works for powers of two). */
     for (uint32_t i = 0; i < shnum; i++) {
+        uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
+        if (align > 4096 || (align & (align - 1)) != 0) {
+            serial_write("module: bad section alignment in ");
+            serial_write(path);
+            serial_write("\n");
+            return -1;
+        }
         if (sh[i].sh_type == SHT_NOBITS)
             continue;
         if (sh[i].sh_offset > f->size ||
             sh[i].sh_size > f->size - sh[i].sh_offset) {
             serial_write("module: section outside the file in ");
+            serial_write(path);
+            serial_write("\n");
+            return -1;
+        }
+        if ((sh[i].sh_type == SHT_SYMTAB &&
+             sh[i].sh_entsize != sizeof(struct elf64_sym)) ||
+            (sh[i].sh_type == SHT_SYMTAB &&
+             sh[i].sh_size % sizeof(struct elf64_sym) != 0) ||
+            (sh[i].sh_type == SHT_RELA &&
+             sh[i].sh_entsize != sizeof(struct elf64_rela)) ||
+            (sh[i].sh_type == SHT_RELA &&
+             sh[i].sh_size % sizeof(struct elf64_rela) != 0)) {
+            serial_write("module: bad section entry size in ");
             serial_write(path);
             serial_write("\n");
             return -1;
@@ -186,8 +211,6 @@ int module_load(const char *path)
         if (!(sh[i].sh_flags & SHF_ALLOC))
             continue;
         uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
-        if (align > 4096)
-            align = 4096;
         total = (total + align - 1) & ~(align - 1);
         if (sh[i].sh_size > 512 * 1024 - total) {
             total = 513 * 1024;
@@ -222,8 +245,6 @@ int module_load(const char *path)
         if (!(sh[i].sh_flags & SHF_ALLOC))
             continue;
         uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
-        if (align > 4096)
-            align = 4096;
         off = (off + align - 1) & ~(align - 1);
         if (off + sh[i].sh_size > total) {
             serial_write("module: section layout overflow in ");
@@ -307,8 +328,12 @@ int module_load(const char *path)
         for (uint32_t r = 0; r < nrel; r++) {
             uint32_t si = R_SYM(rel[r].r_info);
             uint32_t type = R_TYPE(rel[r].r_info);
-            if (si >= nsym)
-                continue;
+            if (si >= nsym) {
+                serial_write("module: bad relocation symbol index in ");
+                serial_write(path);
+                serial_write("\n");
+                goto fail;
+            }
             /* The relocation must fit inside the section it patches. */
             uint64_t width = (type == R_X86_64_64 || type == R_X86_64_PC64) ? 8 : 4;
             if (rel[r].r_offset > sh[target].sh_size ||
@@ -395,15 +420,29 @@ int module_load(const char *path)
     }
     if (meta != NULL && meta_size >= sizeof(struct wcm_meta) &&
         meta->magic == WCM_MAGIC) {
-        uint64_t base = (uint64_t)(uintptr_t)meta - (uint64_t)(uintptr_t)mem;
+        uint64_t lo = (uint64_t)(uintptr_t)mem;
+        uint64_t hi = lo + total;
         const char *mname = (const char *)(uintptr_t)meta->name;
         const char *mlic = (const char *)(uintptr_t)meta->license;
         if (!str_in_bounds((const char *)mem, total,
-                           (uint64_t)(uintptr_t)meta->name - (uint64_t)(uintptr_t)mem) ||
+                           (uint64_t)(uintptr_t)meta->name - lo) ||
             !str_in_bounds((const char *)mem, total,
-                           (uint64_t)(uintptr_t)meta->license - (uint64_t)(uintptr_t)mem)) {
-            (void)base; (void)mname; (void)mlic;
+                           (uint64_t)(uintptr_t)meta->license - lo)) {
+            (void)mname; (void)mlic;
             serial_write("module: bad metadata strings in ");
+            serial_write(path);
+            serial_write("\n");
+            goto fail;
+        }
+        /* init/exit must point inside the module image, never to an arbitrary
+         * kernel symbol a malformed .wcm could name. */
+        if ((meta->init != NULL &&
+             ((uint64_t)(uintptr_t)meta->init < lo ||
+              (uint64_t)(uintptr_t)meta->init >= hi)) ||
+            (meta->exit != NULL &&
+             ((uint64_t)(uintptr_t)meta->exit < lo ||
+              (uint64_t)(uintptr_t)meta->exit >= hi))) {
+            serial_write("module: bad init/exit pointer in ");
             serial_write(path);
             serial_write("\n");
             goto fail;
@@ -423,6 +462,7 @@ int module_load(const char *path)
         goto fail;
     }
 
+    m->exit = meta->exit;
     serial_write("module: loaded ");
     serial_write(path);
     serial_write(" name=");
@@ -453,6 +493,152 @@ fail:
     kfree(mem);
     memset(m, 0, sizeof *m);
     return -1;
+}
+
+int module_unload(const char *name)
+{
+    if (name == NULL || name[0] == '\0')
+        return -1;
+    int idx = -1;
+    for (int i = 0; i < n_mods; i++) {
+        if (mods[i].used && strcmp(mods[i].name, name) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0)
+        return -1;
+    struct wcm_module *m = &mods[idx];
+    if (m->initialized && m->exit != NULL)
+        m->exit();
+    serial_write("module: unloaded ");
+    serial_write(m->name);
+    serial_write(" size=");
+    serial_write_dec(m->size);
+    serial_write("\n");
+    kfree(m->image);
+    for (int i = idx; i + 1 < n_mods; i++)
+        mods[i] = mods[i + 1];
+    n_mods--;
+    memset(&mods[n_mods], 0, sizeof mods[n_mods]);
+    return 0;
+}
+
+/* Kernel self-test for the module loader (shell command `modtest`).
+ *
+ * 1. Load /modules/wctest.wcm and unload it 16 times. The first cycle warms
+ *    the heap (kmalloc may keep its page), then every later cycle must return
+ *    the exact same free-frame count. module_count and the exported symbol
+ *    must come and go each time.
+ * 2. Offer four malformed ELF files to module_load: bad header, bad section
+ *    table, relocation outside its section, and bad relocation symbol index.
+ *    Every one must return -1, leave module_count unchanged, keep the free
+ *    frame count unchanged, and leave the kernel running.
+ */
+int module_selftest(void)
+{
+    const char *good = "/modules/wctest.wcm";
+    const int cycles = 16;
+    int base = module_count();
+    uint64_t warm_free = 0;
+    int fail = 0;
+
+    for (int c = 0; c < cycles && !fail; c++) {
+        if (module_load(good) != 0) {
+            serial_write("modtest: FAIL load cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+            break;
+        }
+        if (module_count() != base + 1 ||
+            module_find_symbol("wctest", "wctest_ping") == NULL) {
+            serial_write("modtest: FAIL symbols cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+        }
+        if (!fail && module_unload("wctest") != 0) {
+            serial_write("modtest: FAIL unload cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+        }
+        if (!fail && (module_count() != base ||
+                      module_find_symbol("wctest", "wctest_ping") != NULL)) {
+            serial_write("modtest: FAIL after unload cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+        }
+        if (!fail) {
+            uint64_t fr = pmm_free_frames();
+            if (c == 0)
+                warm_free = fr;
+            else if (fr != warm_free) {
+                serial_write("modtest: FAIL leak cycle ");
+                serial_write_dec((uint64_t)c);
+                serial_write(" free ");
+                serial_write_dec(fr);
+                serial_write(" want ");
+                serial_write_dec(warm_free);
+                serial_write("\n");
+                fail = 1;
+            }
+        }
+    }
+
+    const char *bad[] = {
+        "/modules/bad_header.wcm",
+        "/modules/bad_sections.wcm",
+        "/modules/bad_reloc.wcm",
+        "/modules/bad_sym.wcm",
+        "/modules/bad_meta.wcm",
+    };
+    int bad_n = (int)(sizeof bad / sizeof bad[0]);
+    int bad_rejected = 0;
+    uint64_t free_before_bad = pmm_free_frames();
+    for (int i = 0; i < bad_n && !fail; i++) {
+        serial_write("modtest: try malformed ");
+        serial_write(bad[i]);
+        serial_write("\n");
+        int rc = module_load(bad[i]);
+        if (rc == 0) {
+            serial_write("modtest: FAIL malformed accepted ");
+            serial_write(bad[i]);
+            serial_write("\n");
+            fail = 1;
+            break;
+        }
+        if (module_count() != base) {
+            serial_write("modtest: FAIL malformed changed count\n");
+            fail = 1;
+            break;
+        }
+        uint64_t fr = pmm_free_frames();
+        if (fr != free_before_bad) {
+            serial_write("modtest: FAIL malformed leak ");
+            serial_write_dec(fr);
+            serial_write(" want ");
+            serial_write_dec(free_before_bad);
+            serial_write("\n");
+            fail = 1;
+            break;
+        }
+        bad_rejected++;
+    }
+    if (!fail) {
+        serial_write("modtest: PASS cycles=");
+        serial_write_dec((uint64_t)cycles);
+        serial_write(" bad_rejected=");
+        serial_write_dec((uint64_t)bad_rejected);
+        serial_write(" free_frames=");
+        serial_write_dec(warm_free);
+        serial_write(" modules=");
+        serial_write_dec((uint64_t)module_count());
+        serial_write("\n");
+    }
+    return fail ? -1 : 0;
 }
 
 void modules_init(void)

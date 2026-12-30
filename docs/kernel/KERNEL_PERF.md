@@ -963,3 +963,88 @@ cycles/appel sur le chemin C a environ 2 100-2 600 cycles/appel en asm.
   depassera quelques milliers.
 - Mesurer sur un hote dedie ou avec KVM pour reduire le bruit TCG sur le boot
   et le changement de contexte.
+
+
+## Noyau 0.1.799 : chargeur de modules, stabilite sous charge, SYS_GETPPID court
+
+### Chargeur de modules .wcm
+
+- `module_unload(nom)` : appelle le crochet `exit` du module s'il a ete
+  initialise, libere l'image `kmalloc`, compacte la table `mods[]` et remet
+  `module_count()` a sa valeur d'avant. `module_load` refuse maintenant aussi
+  un mauvais `e_shentsize`, une classe/endianness ELF autre que 64 bits petit
+  boutiste, un alignement de section non puissance de deux ou > 4096, un
+  `sh_entsize`/`sh_size` incoherent pour SYMTAB/RELA, un index de symbole de
+  relocation hors table, et un pointeur `init`/`exit` de `.wcm_meta` hors de
+  l'image du module (au lieu d'appeler un symbole noyau arbitraire).
+  Tous les echecs passent par `fail:` et liberent `sec_base` et `mem`.
+- Nouveau module de test `src/modules/wctest.c` -> `/modules/wctest.wcm` :
+  `init` et `exit` ecrivent sur la serie, `wctest_ping` est exporte.
+- `tools/build/mkwcm-bad.py` fabrique cinq ELF malformes a partir du module
+  reel : mauvais en-tete, table de sections hors fichier, relocation hors
+  section, index de symbole de relocation hors table, pointeur `init` de
+  `.wcm_meta` hors image. Ils sont installes sous `/modules/bad_*.wcm`.
+- Commande shell `modtest` (`module_selftest`) : 16 cycles
+  chargement/dechargement de `wctest.wcm` ; apres le premier cycle
+  d'echauffement du tas, chaque cycle doit rendre exactement le meme nombre de
+  cadres libres (`pmm_free_frames`), et le symbole exporte doit apparaitre
+  puis disparaitre. Les cinq ELF malformes doivent etre refuses avec le meme
+  nombre de modules et le meme nombre de cadres libres, sans panique.
+- Scenario QEMU `modtest` (vert) : `MODTEST OK: cycles=16 bad_rejected=5
+  free_frames=8526 modules=1`, 16 lignes `wctest: init ok`, 16 lignes
+  `wctest: exit ok`, 16 chargements et 16 dechargements, 5 refus.
+
+### Stabilite sous charge
+
+- Nouveau `/bin/procstress` : 64 forks (8 vagues de 8, attendus et reaps)
+  plus 24 spawn/exec de `/bin/true`. Chaque enfant fork ouvre `/etc/motd`, lit,
+  mappe 16 Kio anonyme, ecrit, demappe et sort sans fermer son descripteur
+  (le noyau doit liberer le fd et la memoire a sa mort). Le parent fait ensuite
+  1024 open/close et 256 paires de pipe, en verifiant que le numero de fd
+  reste le meme (pas de derive vers `WC_EMFILE`).
+- Scenario QEMU `procstress` (vert) : deux passages complets, avec `meminfo`
+  apres chacun. Resultat : `pmm_free=8526 procs=0 fds=0 udp=0` identiques
+  entre les deux passages ; les 2 lignes PASS sont presentes ; `echo alive`
+  repond ensuite. Aucun cadre, processus, descripteur VFS ni socket UDP ne
+  fuit.
+- Les tests existants restent verts : `make test-cxx`, `DOOM TEST`,
+  `WINCRAFT`, `GAMES`.
+
+### Vitesse : SYS_GETPPID sur chemin court asm
+
+- `src/kernel/arch/x86/stubs.asm` repond maintenant `SYS_GETPPID` (12)
+  directement depuis `wc_current_ppid`, sans sauver les 15 GPR ni entrer dans
+  la table C de `syscall.c`. Le global est mis a jour par
+  `proc_publish_current()` a chaque changement de tache, donc l'adoption d'un
+  orphelin reste visible des le prochain ordonnancement.
+- `src/user/asmbench.c` mesure `SYS_GETPPID` sur le chemin court.
+
+Mesures QEMU TCG (`python3 tools/ci/kernel-perf.py windclone.iso`), un releve
+avant 0.1.798 et un releve apres 0.1.799 ; l'hote est partage et les cycles
+bruts varient avec sa charge (dans les memes releves, `SYS_GETPID` et
+`SYS_TICKS` inchanges passent respectivement de 2425 a 1706 et de 3341 a
+1703 cycles/appel). Le rapport `getppid / getpid` elimine cette derive :
+
+| Mesure | Avant 0.1.798 | Apres 0.1.799 |
+|---|---:|---:|
+| `SYS_GETPPID` cycles/appel | 3898 (chemin C complet) | 1772 (chemin court asm) |
+| `SYS_GETPID` cycles/appel (temoin inchange) | 2425 | 1706 |
+| Rapport `getppid / getpid` | 1.61 | 1.04 |
+| Surcout relatif de `getppid` vs `getpid` | +61 % | +4 % |
+
+`SYS_GETPPID` rejoint `SYS_GETPID` et `SYS_LANG` sur le chemin court : environ
+-35 % de surcout relatif par rapport a `getpid` a conditions egales (et un
+rapport brut de 2.2x dans ce releve, dont une partie vient de la vitesse de
+l'hote). Aucune regression de boot n'est observee : `boot desktop` 190 ms
+avant / 201 ms apres, `boot total` 5265 ms / 4563 ms, `ctx_avg` 299155 /
+310736 cycles sur 83 commutations, dans le bruit TCG.
+
+### Reste
+
+- `module_load` ne refuse pas encore un doublon de nom : charger deux fois le
+  meme `.wcm` occupe deux emplacements jusqu'a `WCM_MAX`. Un compteur de
+  references par module serait la suite naturelle.
+- `procstress` couvre fork/spawn/open/pipe ; des tests de charge plus longs
+  (milliers de processus, pression memoire) pourraient etre ajoutes.
+- Mesurer sur un hote dedie ou KVM pour reduire le bruit TCG sur les cycles
+  bruts.

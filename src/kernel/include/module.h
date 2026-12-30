@@ -42,6 +42,7 @@ struct wcm_module {
     int      nsyms;
     struct wcm_symbol syms[WCM_SYMS];
     int      initialized;
+    void   (*exit)(void);     /* .wcm_meta exit hook, 0 when none          */
 };
 
 /* Charge les modules connus presents dans l'initrd. */
@@ -50,6 +51,10 @@ void modules_init(void);
 /* Charge un fichier .wcm par son chemin dans l'initrd. 0 = succes. */
 int  module_load(const char *path);
 
+/* Decharger le module porte par `name` (nom .wcm_meta) : appelle exit s'il
+ * est initialise, libere l'image et compacte la table. 0 = succes. */
+int  module_unload(const char *name);
+
 /* Cherche un symbole defini par un module charge. */
 void *module_find_symbol(const char *module, const char *name);
 
@@ -57,5 +62,9 @@ int  module_count(void);
 const struct wcm_module *module_at(int index);
 void modules_list(void);
 void module_driver_bind(void);
+
+/* Auto-test noyau (commande shell modtest) : cycles chargement/dechargement
+ * sans fuite + refus propre d'ELF malformes. Retourne 0 si tout est vert. */
+int  module_selftest(void);
 
 #endif

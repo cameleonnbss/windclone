@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent
+USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -254,6 +254,15 @@ MODCFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror \
 build/mouse.wcm: src/modules/mouse.c src/kernel/include/module.h src/kernel/include/mouse.h
 	@mkdir -p build
 	$(CC) $(MODCFLAGS) -c $< -o $@
+
+build/wctest.wcm: src/modules/wctest.c src/kernel/include/module.h src/kernel/include/serial.h
+	@mkdir -p build
+	$(CC) $(MODCFLAGS) -c $< -o $@
+
+# Elf malformes pour l'auto-test du chargeur (commande shell modtest).
+BAD_WCM := build/bad_header.wcm build/bad_sections.wcm build/bad_reloc.wcm build/bad_sym.wcm build/bad_meta.wcm
+$(BAD_WCM): build/wctest.wcm tools/build/mkwcm-bad.py
+	python3 tools/build/mkwcm-bad.py build/wctest.wcm $(BAD_WCM)
 
 # BearSSL (v0.1.641, MIT, vendor/bearssl/): TLS 1.2 client + X.509 minimal.
 # Built freestanding with the kernel flags; OS entropy/time hooks disabled and
@@ -1154,7 +1163,7 @@ test-pe: windclone.iso tools/tests/test-pe.py
 test-pe-seh: windclone.iso tools/tests/test-pe-seh.py
 	python3 tools/tests/test-pe-seh.py windclone.iso
 
-build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
+build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm build/wctest.wcm $(BAD_WCM) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
 	@mkdir -p build
 	./tools/build/mkinitrd.sh $(INITRD)
 

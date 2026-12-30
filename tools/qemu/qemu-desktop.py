@@ -8412,6 +8412,84 @@ def scenario_actions(sc, mon, W, H):
               "guard switches %d, frames %d -> %d"
               % (hi, lo, len(guards), before_frames, after_frames))
 
+    elif sc == "modtest":
+        # Module loader: 16 load/unload cycles with no free-frame drift, plus
+        # five malformed ELF files refused cleanly (v0.1.799).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("modtest\n")
+        end, _ = wait_serial_after(mark, r"shell: modtest done", timeout=90)
+        body = read_log()[mark:]
+        inits = len(re.findall(r"wctest: init ok", body))
+        exits = len(re.findall(r"wctest: exit ok", body))
+        loaded = len(re.findall(r"module: loaded /modules/wctest\.wcm", body))
+        unloaded = len(re.findall(r"module: unloaded wctest", body))
+        tried = len(re.findall(r"modtest: try malformed ", body))
+        if inits != 16 or exits != 16 or loaded != 16 or unloaded != 16:
+            raise SystemExit("modtest: hooks/counts wrong init=%d exit=%d "
+                             "loaded=%d unloaded=%d" % (inits, exits, loaded, unloaded))
+        m = re.search(r"modtest: PASS cycles=(\d+) bad_rejected=(\d+) "
+                      r"free_frames=(\d+) modules=(\d+)", body)
+        if not m:
+            raise SystemExit("modtest: no PASS line: %r" % body[-400:])
+        cycles, bad, free_frames, mods = map(int, m.groups())
+        if cycles != 16 or bad != 5 or tried != 5 or mods != 1:
+            raise SystemExit("modtest: bad PASS values cycles=%d bad=%d "
+                             "tried=%d modules=%d" % (cycles, bad, tried, mods))
+        if "modtest: FAIL" in body or "shell: modtest failed" in body:
+            raise SystemExit("modtest: FAIL marker in log")
+        print("MODTEST OK: cycles=%d bad_rejected=%d free_frames=%d modules=%d"
+              % (cycles, bad, free_frames, mods))
+
+    elif sc == "procstress":
+        # Stability under load: two procstress runs (64 forks + 24 spawns each,
+        # plus 1024 open/close and 256 pipe pairs). meminfo after the warm-up
+        # run and after the measured run must match exactly in pmm_free,
+        # procs, fds and udp (v0.1.800).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mre = re.compile(r"meminfo: pmm_free (\d+) procs (\d+) fds (\d+) udp (\d+)")
+
+        def run_meminfo(after):
+            mark = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, _ = wait_serial_after(mark, r"shell: meminfo done", timeout=30)
+            ms = mre.findall(read_log()[mark:])
+            if not ms:
+                raise SystemExit("procstress: no meminfo line")
+            return tuple(map(int, ms[-1]))
+
+        mark0 = len(read_log())
+        mon.type_fast("procstress\n")
+        wait_serial_after(mark0, r"\[procstress\] PASS forks=64 spawns=24",
+                          timeout=120)
+        wait_serial_after(mark0, r"shell: procstress exited with 0", timeout=20)
+        mid = run_meminfo("mid")
+
+        mark1 = len(read_log())
+        mon.type_fast("procstress\n")
+        wait_serial_after(mark1, r"\[procstress\] PASS forks=64 spawns=24",
+                          timeout=120)
+        wait_serial_after(mark1, r"shell: procstress exited with 0", timeout=20)
+        after = run_meminfo("after")
+
+        passes = len(re.findall(r"\[procstress\] PASS forks=64 spawns=24 "
+                                r"fd_opens=1024 pipes=256 first_fd=\d+",
+                                read_log()))
+        if passes != 2:
+            raise SystemExit("procstress: saw %d PASS lines, want 2" % passes)
+        if mid != after:
+            raise SystemExit("procstress: leak mid=%r after=%r" % (mid, after))
+        mark2 = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark2, r"shell: echo exited with 0", timeout=20)
+        print("PROCSTRESS OK: 2 runs x (64 forks + 24 spawns + 1024 fd opens + "
+              "256 pipes), meminfo pmm_free=%d procs=%d fds=%d udp=%d unchanged"
+              % after)
+
     elif sc == "bootfast":
         # Faster boot: the perf audit in the same boot log must put the desktop
         # up in under 300 ms, and repeated FAT directory reads must be served
@@ -12827,6 +12905,10 @@ MARKERS = {
     "kstability": ["[fault] writing to read-only .rodata",
                    "proc: pid ", "cowtest: PASS COW",
                    "proc: cow copy pid", "shell: echo exited with 0"],
+    "modtest":  ["modtest: PASS cycles=16 bad_rejected=5",
+                 "shell: modtest done"],
+    "procstress": ["[procstress] PASS forks=64 spawns=24",
+                   "shell: echo exited with 0"],
     "starvguard": ["proc: starvation guard switched to pid",
                    "[cpuhog] done pid", "shell: echo exited with 0"],
     "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
