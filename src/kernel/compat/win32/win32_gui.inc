@@ -2387,8 +2387,10 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         return 1;
     case WIN32_API_CreateMutexW: {
         char name[64];
-        u_wstr_ascii(a3, name, sizeof name);
-        uint64_t h = ws_create(WS_MUTEX, 1, 0, 0, 0);
+        name[0] = '\0';
+        if (a3 != 0)
+            u_wstr_ascii(a3, name, sizeof name);
+        uint64_t h = ws_create(WS_MUTEX, 1, 0, 0, a2 != 0 ? wt_oid() : 0, name);
         if (h == 0 && a1 != 0) *upcalled = *upcalled;
         return (int64_t)h;
     }
