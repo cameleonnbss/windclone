@@ -638,7 +638,12 @@ New Unix tools added by the Unix base:
   fichiers ou l'entree standard ; sans option, l'ancien mode cmd (lignes
   prefixees et ligne de synthese) reste disponible pour les scenarios existants.
 - `chmod` accepte les modes symboliques (`u+x`, `go-w`, `a=r`, combinaisons
-  par virgules, avec `-R`) en plus de l'octal.
+  par virgules, avec `-R`) en plus de l'octal ; depuis 0.1.790 `X` est
+  conditionnel (execute seulement si le chemin est un repertoire ou si un
+  bit execute est deja pose, ex. `a+X`, `u=rwX,g=rX,o=`).
+- `ls -l` (0.1.790) affiche les bits speciaux dans la colonne des droits :
+  setuid `s`/`S`, setgid `s`/`S` et sticky `t`/`T` (ex. `-rwsr-xr-x`,
+  `-rwSr--r--`, `drwxrwxrwt`).
 - `date +FORMAT` implemente `%Y %y %m %d %e %H %M %S %j %A %a %B %b %u %w
   %F %T %D %% %n %t`.
 - `find` (0.1.635) : mode POSIX complet `find CHEMIN... [predicats]` avec
@@ -871,6 +876,44 @@ New Unix tools added by the Unix base:
   symbolique et `-z` avec noms longs) ;
   le scenario QEMU `utimes` (`rootfs/tmp/utimestest.sh`) couvre les memes cas
   dans l'ISO.
+  Depuis 0.1.790, les operations d'archive se completent :
+  - `tar -r` / `--append` ajoute des entrees a une archive ustar existante
+    (ou en cree une si le fichier manque) : la fin de l'archive est cherchee
+    (premier bloc nul ou EOF), les nouvelles entrees sont ecrites a cet
+    emplacement, suivies de deux blocs nuls, puis le fichier est tronque a
+    la nouvelle fin ; les en-tetes ne sont pas modifies, seuls la fin et la
+    queue d'archive sont recalculees ;
+  - `tar --delete` retire les entrees nommees (operandes ou `-T`), en
+    reeecrivant l'archive en place dans un tampon de 1 Mio - 2 blocs (limite
+    documentee) : les en-tetes etendus pax/GNU restent attaches a leur
+    entree, les entrees gardees sont recopiees et deux blocs nuls terminent
+    l'archive ; une archive compressee (`-z`/`-j`/`-J`) est refusee (code 2)
+    pour `-r` comme pour `--delete` ;
+  - `--wildcards` interprete chaque ligne de `-T` comme un motif
+    (`*`, `?`, `[...]`, classes POSIX, `**`) ; un motif qui correspond a un
+    repertoire selectionne ses enfants ; `--no-wildcards` revient au nom
+    litteral (defaut) ;
+  - `--occurrence=N` ne traite que la N-ieme entree de chaque nom (listage,
+    extraction, suppression) ; les entrees sont comptees par nom exact et les
+    entrees hors selection ne comptent pas ;
+  - `--same-owner` / `--no-same-owner` reglent la restauration uid/gid :
+    par defaut elle n'est tentee que si l'appelant est root, `--same-owner`
+    la tente toujours (elle echoue silencieusement sans privilege) et
+    `--no-same-owner` ne touche jamais aux proprietaires ; les dossiers, les
+    fichiers, les liens durs et les liens symboliques (`wc_lchown`) suivent
+    la meme regle ;
+  - `ls -l` et `tar -tv` affichent `s`/`S` (setuid/setgid) et `t`/`T`
+    (sticky) dans la chaine de mode.
+  Preuve hote ajoutee : `tests/host/tar_tests.sh` (append, ajout sur archive
+  neuve, `--delete` par nom/`-T`/motif et archive vide resultante, refus des
+  archives compressees, archive relue par Python `tarfile`, `--wildcards`,
+  `--no-wildcards`, `--occurrence` en listage et extraction, dossiers
+  proprietaire restaure et options `--same-owner`/`--no-same-owner`) et
+  `tests/host/coreutils_tests.sh` (chmod `X`, `ls -l` setuid/setgid/sticky).
+  Limites : `--delete` tient l'archive en memoire (1 Mio - 2 blocs), `-r` et
+  `--delete` ne gerent pas les archives compressees ni `-f -`,
+  `--occurrence` suit au plus 64 noms distincts, `--same-owner` sans
+  privilege root echoue sans message.
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
