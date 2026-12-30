@@ -75,6 +75,21 @@ for lib in libwc.so libgnu.so libver.so ld-wc.so; do
     fi
 done
 
+# The Win32 Setup.exe installer and winget write to /var/lib/winget/installed.db
+# (the parent check of vfs_open_flags needs the directory to exist; the
+# initrd only keeps regular files, so a .keep marker holds the directory).
+mkdir -p "$STAGE/var/lib/winget"
+: > "$STAGE/var/lib/winget/.keep"
+
+# Lot 10 (0.1.801): the side DLL lives under /tests, not /apps, so a probe
+# copied to /tmp can prove the LoadLibrary search of the exe's own directory.
+if [ -d build/apps ]; then
+    mkdir -p "$STAGE/tests"
+    if [ -f build/apps/Lot10Side.dll ]; then
+        cp build/apps/Lot10Side.dll "$STAGE/tests/Lot10Side.dll"
+    fi
+fi
+
 # Minimal Win32 runtime DLL and the two PE example programs (v0.1.508).
 if [ -f build/win32.dll ]; then
     mkdir -p "$STAGE/win32"
@@ -84,7 +99,7 @@ else
 fi
 if [ -d build/apps ]; then
     mkdir -p "$STAGE/apps"
-    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
+    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe Lot10Child.exe Lot10Parent.exe Lot10DllProbe.exe Lot10MapProbe.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
         if [ -f "build/apps/$exe" ]; then
             cp "build/apps/$exe" "$STAGE/apps/$exe"
         elif [ -f "resources/freeware/$exe" ]; then

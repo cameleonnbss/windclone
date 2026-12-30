@@ -1359,3 +1359,44 @@ Base `main` 0.1.781, version finale 0.1.782.
   formatent via `swprintf`/`printf` UCRT echouent encore.
 - Programmes libres non integres : archive (7-Zip), lecteur PDF
   (SumatraPDF), visionneuse d'images (voir liste des restants).
+
+## Lot jeux et compatibilite .exe 0.1.812 : CreateProcess, DLL voisine, mapping ecrit sur disque
+
+- **CreateProcessA (734) / CreateProcessW (735)** : `CreateProcess` met un
+  travail dans la table globale `wprocs[4]` (handle `0x4000+i`, pid `1000+i`)
+  et rend tout de suite (`pe-proc: CreateProcessA/W ...`). Le nom nu est
+  cherche dans le dossier de l'exe (`pe_exe_path()`), puis `/apps`, puis le
+  repertoire courant ; `lpApplicationName` NULL lit le programme dans la ligne
+  de commande ; programme absent : `FALSE` et `GetLastError` = 2. Avec
+  `WaitForSingleObject(handle, ms != 0)`, l'enfant est execute de facon
+  imbriquee : espace d'adressage clone (`paging_clone_address_space`), pile
+  IRQ du noyau dediee (`gdt_set_irq_stack_top`), instantanes Win32 et
+  chargeur PE restaures au retour, code de sortie rendu par l'attente
+  (`win32: WaitForSingleObject process 0x4000 signalled exit N`). Sans attente,
+  la boucle de repos du noyau execute le travail (`win32_pending_run_one()`
+  dans `src/kernel/init/kernel.c`) et journalise `win32: child done '<exe>'
+  exit N`. **Limité** : un seul contexte ring 3, les enfants sont
+  cooperatifs (mis en file, executes a l'attente ou au repos), pas concurrents.
+- **GetExitCodeProcess (736)** : code de sortie de l'enfant, ou 259
+  (`STILL_ACTIVE`) tant qu'il n'a pas tourne ; `CloseHandle` sur un handle de
+  processus libere le creneau.
+- **LoadLibraryA/W** : un nom nu cherche d'abord la DLL a cote de l'exe
+  (`pe_exe_path()`), puis dans `/apps`, puis dans le repertoire courant. Export
+  par nom et par ordinal (`GetProcAddress`), export `NONAME` introuvable par
+  nom (127), `FreeLibrary` reel, erreurs 126 (`ERROR_MOD_NOT_FOUND`) et 127
+  (`ERROR_PROC_NOT_FOUND`).
+- **CreateFileMappingA / MapViewOfFile** : vue lecture/ecriture sur un
+  fichier ; les octets ecrits sont vides sur disque a la liberation de la vue
+  (`UnmapViewOfFile` -> `win32: flushed file mapping '<chemin>' N bytes`).
+  `CloseHandle` sur un handle de section decremente les handles, ferme le
+  fichier et libere la section anonyme quand plus aucune vue ni handle ne la
+  tient.
+- **Shell / Explorateur** : `start <prog.exe>` et le double-clic d'un `.exe`
+  dans l'Explorateur passent par `win32_spawn` (mise en file, execution par
+  la boucle de repos) ; le prompt rend la main tout de suite
+  (`shell: start queued <chemin>`).
+- **Preuves** : `tools/tests/test-pe-seh.py` section [11] avec
+  `Lot10Child.exe`, `Lot10Parent.exe`, `Lot10DllProbe.exe` +
+  `Lot10Side.dll` (copiee a cote de la sonde dans `/tmp`), `Lot10MapProbe.exe`
+  et `start /apps/Lot10Child.exe` ; E1M2 a trois monstres et sortie E1M2 ->
+  E1M3 dans [7b] (voir `docs/apps/JEUX-EXE.md`).

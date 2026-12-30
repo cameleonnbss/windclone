@@ -76,6 +76,7 @@
 #include "state.h"
 #include "mouse.h"
 #include "shell.h"
+#include "win32.h"
 #include "string.h"
 
 /* Boundaries of our own image, straight from the linker script. */
@@ -843,6 +844,13 @@ void kmain_c(void)
          * WAV track advances a 4 KiB block at a time while ring-3 programs run
          * and the compositor paints. No syscall ever waits for the card. */
         audio_pump();
+
+        /* Lot 10 (0.1.801): a Win32 program queued by CreateProcess, the
+         * shell's START or Explorer has no one waiting on it: it runs here,
+         * once the parent has returned to the idle loop, and the desktop
+         * keeps painting around it. */
+        if (win32_pending_run_one())
+            shell_clear_dirty();
 
         /* Input-driven redraw: the drivers only queue state, the idle loop
          * decides when to repaint. It has to happen on every wake-up, not

@@ -96,6 +96,25 @@ int64_t win32_syscall_ret(struct syscall_frame *f);
 int pe_win32_run(const char *path, int *exit_code, int argc,
                  const char *const *argv);
 
+/* Lot 10 (0.1.798): CreateProcess and real child programs. pe_exe_path()
+ * returns the VFS path of the exe currently running (empty when none), so a
+ * bare DLL name can be looked up next to the program first. */
+const char *pe_exe_path(void);
+
+/* Run a PE program while its parent is inside a Win32 call: the parent's
+ * Win32 runtime state and its loader bookkeeping are saved, the child gets
+ * its own private address space (cloned page table), and everything is put
+ * back after the child exits. Cooperative, one level per waiting parent. */
+int pe_win32_run_child(const char *path, int *exit_code, int argc,
+                       const char *const *argv);
+int win32_child_begin(void);
+void win32_child_end(void);
+
+/* Queue a Win32 program (CreateProcess / shell start / Explorer). The job runs
+ * from the kernel idle loop, or immediately when its parent waits on it. */
+int win32_spawn(const char *path, int argc, const char *const *argv);
+int win32_pending_run_one(void);
+
 /* Dynamic DLL loading (v0.1.547). A module handle is the image base where the
  * DLL was mapped. pe_load_dll maps, relocates, binds imports against
  * WIN32.DLL, keeps the export table and returns the handle (0 on refusal);
