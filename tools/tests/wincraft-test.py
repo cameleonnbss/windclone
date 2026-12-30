@@ -1209,8 +1209,10 @@ def run(proc):
         level of a candidate is measured with the game's own mob placement:
         `/mob cow 2` logs `mob spawn cow dist=2 x= y= z=` where y is the
         first air cell above a solid floor at the player's level or above.
-        The spot is kept when the cow lands at the player's level (+-1) and
-        no fall, splash, drown, burn or death line follows the teleport."""
+        The spot is kept when the cow lands exactly at the player's level
+        (same y, so the feet stand on the floor and are not buried) and
+        no fall, splash, drown, burn or death line follows the teleport.
+        A ravine or cave floor far below the spawn is refused."""
         bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost"
         ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         sx, sy, sz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
@@ -1238,9 +1240,14 @@ def run(proc):
                 except RuntimeError:
                     break
                 gy = int(mc.group(2))
-                if abs(gy - y) <= 1:
+                if gy < sy - 6:
+                    break               # ravine/cave floor: not the surface
+                if gy == y:
                     return "%d %d %d" % (x, y, z)
-                y = gy                      # move the guess to the floor level
+                # one block off means the feet are inside the ground (gy = y+1)
+                # or in the air (gy = y-1): teleport to the cow's floor and
+                # probe again before keeping the spot
+                y = gy
         tp_home()
         reaim()
         return None
