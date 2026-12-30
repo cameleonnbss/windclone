@@ -96,3 +96,12 @@ Captures reelles de QEMU (1024×768) sur l'ISO publiee v0.1.803.
 | `wincraft-0.1.803-squelette.png` | Skeleton spawned 3 blocks ahead (/mob skeleton 3). |
 | `wincraft-0.1.803-araignee.png` | Spider spawned 2 blocks ahead (/mob spider 2). |
 | `wincraft-0.1.803-nuit.png` | Night after /time set night: hostile mobs and night lighting. |
+
+## Jeux 0.1.804 : Doom a la souris, sauvegarde rapide, campagne E1M3 -> E1M5
+
+Captures reelles de QEMU (1024×768) sur l'ISO 0.1.802 (version 0.1.804 apres rebase sur main 0.1.803).
+
+| File | What it shows |
+|---|---|
+| `doom-e1m4.png` | DOOM in E1M4 after the E1M3 intermission (campaign continues past E1M3, real exit switch of E1M3). |
+| `doom-options-souris.png` | DOOM Options screen opened with a mouse left click in the pause menu (mouse in menus). |

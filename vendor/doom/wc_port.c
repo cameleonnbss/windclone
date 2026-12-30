@@ -19,16 +19,6 @@
 #include "m_fixed.h"
 #include "p_mobj.h"
 
-/* Debug hook for the level-transition test (F9 in doom_wc.c): it calls the
- * engine's own G_ExitLevel(), exactly what the E1M2 exit switch does, so the
- * test proves the real intermission -> G_WorldDone -> next map path. */
-void wc_doom_debug_exit(void)
-{
-    if (gamestate != GS_LEVEL) return;
-    printf("debug exit episode=%d map=%d\n", gameepisode, gamemap);
-    G_ExitLevel();
-}
-
 void wc_doom_report(void)
 {
     static int inited;

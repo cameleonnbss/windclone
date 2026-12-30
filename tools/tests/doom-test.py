@@ -165,8 +165,16 @@ def steer(m, target, timeout=90, stop_at=14):
     return False
 
 
+def release_all(m):
+    """Send key-ups for the movement keys: a key-up lost in a busy input
+    ring would leave the player walking or turning on its own."""
+    for k in ("up", "down", "left", "right", "shift"):
+        m.qmp.key_event(k, False)
+
+
 def face_to(m, target, timeout=12):
     """Turn in place until the player faces target degrees (0 east, 90 north)."""
+    release_all(m)
     deadline = time.time() + timeout
     while time.time() < deadline:
         pos = latest_pos()
@@ -179,6 +187,121 @@ def face_to(m, target, timeout=12):
         tap(m, "left" if err > 0 else "right", 0.05)
         time.sleep(0.05)
     return False
+
+
+def cheat_flags():
+    ms = re.findall(r"doom: cheats 0x[0-9a-f]+ -> (0x[0-9a-f]+)", log_text())
+    return int(ms[-1], 16) if ms else 0
+
+
+def set_cheats(m, noclip):
+    """IDDQD for god mode, then IDSPISPOPD only when noclip is not in the
+    wanted state (the cheat toggles the flag). Returns the flags read back."""
+    want = 2 | (1 if noclip else 0)
+    time.sleep(2.0)               # let the level wipe finish
+    for _ in range(5):
+        if not (cheat_flags() & 2):
+            for ch in "iddqd":
+                m.qmp.chord(ch)
+                time.sleep(0.12)
+            time.sleep(0.6)
+        if bool(cheat_flags() & 1) != noclip:
+            for ch in "idspispopd":
+                m.qmp.chord(ch)
+                time.sleep(0.12)
+            time.sleep(0.6)
+        if (cheat_flags() & 3) == want:
+            break
+        time.sleep(1.0)
+    return cheat_flags()
+
+
+def switch_point(sx_, sy_, sface):
+    """Point on the switch wall in front of the stand point (40 units in
+    front of it along the facing)."""
+    return (sx_ + 40.0 * math.cos(math.radians(sface)),
+            sy_ + 40.0 * math.sin(math.radians(sface)))
+
+
+def at_switch(p, sx_, sy_, sface):
+    """True when p is close enough to the switch wall point to use it: the
+    Doom use trace reaches 64 units, 58 leaves a margin."""
+    wx, wy = switch_point(sx_, sy_, sface)
+    return math.hypot(p[0] - wx, p[1] - wy) <= 62.0
+
+
+def aim_at_wall(m, wx, wy):
+    """Face the wall point from where the player stands: the use trace then
+    hits the switch linedef even with a sideways offset."""
+    p = latest_pos()
+    if not p:
+        return False
+    ang = math.degrees(math.atan2(wy - p[1], wx - p[0])) % 360.0
+    return face_to(m, ang)
+
+
+def exit_map(m, cur, nxt):
+    """Leave E1M<cur> through its real exit switch: the switch linedef is
+    read from the WAD (_doom_map.py), the player walks to it in noclip with
+    the arrow keys, leaves noclip, faces the wall and presses Space. The
+    intermission of the engine then loads E1M<nxt>."""
+    name = "E1M%d" % cur
+    dm = DoomMap(name)
+    line_no, sx_, sy_, sface = dm.exit_switch(name)
+    print("%s exit switch: linedef %d, stand at (%d, %d), face %d degrees"
+          % (name, line_no, sx_, sy_, sface))
+    flags = set_cheats(m, True)
+    if not (flags & 1):
+        fail("IDSPISPOPD did not set noclip for the %s walk (%r)" % (name, hex(flags)))
+    tx = sx_ + 14.0 * math.cos(math.radians(sface))
+    ty = sy_ + 14.0 * math.sin(math.radians(sface))
+    pos = len(log_text())
+    in_alcove = False
+    for _ in range(5):
+        if not steer(m, (tx, ty), timeout=70, stop_at=8):
+            break
+        p = latest_pos()
+        if p and at_switch(p, sx_, sy_, sface):
+            in_alcove = True
+            break
+    if in_alcove:
+        print("PASS: the player walked to the %s exit switch alcove (at %s)"
+              % (name, latest_pos()[:2]))
+    else:
+        fail("the player did not reach the %s exit switch alcove" % name)
+    set_cheats(m, False)          # leave noclip, face the switch wall, use it
+    release_all(m)
+    time.sleep(0.3)
+    p = latest_pos()
+    if not p or not at_switch(p, sx_, sy_, sface):
+        fail("the player slid out of the %s exit alcove (%s)" % (name, p))
+    WY = switch_point(sx_, sy_, sface)
+    if aim_at_wall(m, WY[0], WY[1]):
+        time.sleep(0.2)
+        for _ in range(12):
+            if re.search(r"doom: intermission episode=1 map=%d\b" % cur, log_text()[pos:]):
+                break
+            tap(m, "spc", 0.3)
+            time.sleep(0.35)
+    else:
+        fail("the player did not face the %s exit switch" % name)
+    check(r"doom: intermission episode=1 map=%d next=%d\b" % (cur, nxt),
+          "Space on the %s exit switch starts the intermission" % name, 8, pos)
+    time.sleep(2.5)
+    m.shot("/tmp/wc-b8-doom-intermission-e1m%d.ppm" % cur)
+    for _ in range(3):
+        m.qmp.key_event("spc", True)
+        time.sleep(0.3)
+        m.qmp.key_event("spc", False)
+        time.sleep(0.8)
+    check(r"doom: level start episode=1 map=%d\b" % nxt,
+          "the intermission loads E1M%d (doom: level start episode=1 map=%d)" % (nxt, nxt), 25, pos)
+    check(r"doom: level 1 %d\b" % nxt,
+          "E1M%d is the active level (doom: level 1 %d)" % (nxt, nxt), 12, pos)
+    check(r"doom: music e1m%d" % nxt,
+          "E1M%d starts its own music (doom: music e1m%d)" % (nxt, nxt), 12, pos)
+    time.sleep(2.5)
+    m.shot("/tmp/wc-b8-doom-e1m%d.ppm" % nxt)
 
 
 def stop_qemu():
@@ -439,13 +562,15 @@ def run(proc):
     line_no, sx_, sy_, sface = dm.exit_switch("E1M2")
     print("E1M2 exit switch: linedef %d, stand at (%d, %d), face %d degrees"
           % (line_no, sx_, sy_, sface))
+    tx = sx_ + 14.0 * math.cos(math.radians(sface))
+    ty = sy_ + 14.0 * math.sin(math.radians(sface))
     pos = len(log_text())
     in_alcove = False
     for _ in range(5):
-        if not steer(m, (sx_, sy_), timeout=70, stop_at=9):
+        if not steer(m, (tx, ty), timeout=70, stop_at=8):
             break
         p = latest_pos()
-        if p and math.hypot(p[0] - sx_, p[1] - sy_) <= 12:
+        if p and at_switch(p, sx_, sy_, sface):
             in_alcove = True
             break
     if in_alcove:
@@ -453,20 +578,29 @@ def run(proc):
               % (latest_pos()[:2],))
     else:
         fail("the player did not reach the E1M2 exit switch alcove")
-    # leave noclip, face the switch wall and use it with Space
+    # leave noclip, face the switch wall and use it with Space. The engine
+    # reads the typed cheat on its own tic: wait for the flag to drop before
+    # pressing Space (in noclip the use key does nothing).
     for ch in "idspispopd":
         m.qmp.chord(ch)
         time.sleep(0.1)
-    time.sleep(0.5)
-    p = latest_pos()
-    if not p or math.hypot(p[0] - sx_, p[1] - sy_) > 16:
-        fail("the player slid out of the exit alcove (%s)" % (p,))
-    if face_to(m, sface):
+    t0 = time.time()
+    while (cheat_flags() & 1) and time.time() - t0 < 8:
         time.sleep(0.2)
-        for _ in range(8):
+    if cheat_flags() & 1:
+        fail("noclip stayed on in E1M2")
+    time.sleep(0.4)
+    release_all(m)
+    p = latest_pos()
+    if not p or not at_switch(p, sx_, sy_, sface):
+        fail("the player slid out of the exit alcove (%s)" % (p,))
+    WY = switch_point(sx_, sy_, sface)
+    if aim_at_wall(m, WY[0], WY[1]):
+        time.sleep(0.2)
+        for _ in range(12):
             if re.search(r"doom: intermission episode=1 map=2", log_text()[pos:]):
                 break
-            tap(m, "spc", 0.15)      # use the real exit switch line
+            tap(m, "spc", 0.3)       # use the real exit switch line
             time.sleep(0.35)
     else:
         fail("the player did not face the E1M2 exit switch")
@@ -484,11 +618,70 @@ def run(proc):
         m.qmp.key_event("spc", False)
         time.sleep(0.8)
     check(r"doom: level start episode=1 map=3\b",
-          "the intermission loads E1M3 (doom: level start episode=1 map=3)", 15, pos)
-    check(r"doom: level 1 3\b", "E1M3 is the active level (doom: level 1 3)", 6, pos)
-    check(r"doom: music e1m3", "E1M3 starts its own music (doom: music e1m3)", 8, pos)
-    time.sleep(1.5)
+          "the intermission loads E1M3 (doom: level start episode=1 map=3)", 25, pos)
+    check(r"doom: level 1 3\b", "E1M3 is the active level (doom: level 1 3)", 12, pos)
+    check(r"doom: music e1m3", "E1M3 starts its own music (doom: music e1m3)", 12, pos)
+    time.sleep(2.5)
     m.shot("/tmp/wc-b8-doom-e1m3.ppm")
+
+    # ---- savegame: F6 (Quicksave), slot 1, a name, Enter; then F9 ------
+    # The save is written to the persistent disk (/Doom/.savegame/doomsav0.dsg:
+    # temp.dsg then rename) and read back by the engine's Quickload: the port
+    # logs the rename and the VFS read. F2 and F3 are global desktop hotkeys
+    # (rename, search), so the game's F6/F9 quick save/load keys are used.
+    pos = len(log_text())
+    tap(m, "f6", 0.15)           # first quicksave: pick a slot
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom-save.ppm")
+    tap(m, "ret", 0.15)          # slot 1: asks for the save name
+    time.sleep(0.8)
+    m.qmp.chord("s")             # one character in the name field
+    time.sleep(0.4)
+    tap(m, "ret", 0.15)          # confirm the name: M_DoSave(0)
+    check(r"doom: renamed /Doom/\.savegame/temp\.dsg -> /Doom/\.savegame/doomsav0\.dsg",
+          "F6 quicksave writes /Doom/.savegame/doomsav0.dsg on the persistent disk", 14, pos)
+    time.sleep(1.5)
+    pos = len(log_text())
+    tap(m, "f9", 0.15)           # Quickload: confirmation prompt
+    time.sleep(1.2)
+    m.shot("/tmp/wc-b8-doom-load.ppm")
+    m.qmp.chord("y")             # confirm: M_QuickLoadResponse loads the slot
+    check(r"doom: vfs read /Doom/\.savegame/doomsav0\.dsg bytes=\d+",
+          "F9 quickload reads the saved game back (doom: vfs read /Doom/.savegame/doomsav0.dsg)", 14, pos)
+    check(r"doom: pos -788 -216 90", "the loaded save resumes E1M3 at the saved position", 12, pos)
+    time.sleep(2.5)
+
+    # ---- mouse in the menu: Esc, pointer down moves the selection, left --
+    # button opens Options, pointer right changes an option, right button --
+    # goes back (doom_wc.c turns the relative mouse into menu key events). -
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    time.sleep(1.0)
+    m.move_rel(0, 20)            # one line down: Options
+    check(r"doom: menu mouse down", "mouse motion moves the menu selection (doom: menu mouse down)", 6, pos)
+    time.sleep(0.8)
+    m.shot("/tmp/wc-b8-doom-menu-mouse.ppm")
+    m.qmp.button("left", True)
+    time.sleep(0.15)
+    m.qmp.button("left", False)
+    check(r"doom: menu mouse select", "left click confirms the menu line (doom: menu mouse select)", 6, pos)
+    time.sleep(0.8)
+    m.move_rel(20, 0)            # change the value of the selected option
+    check(r"doom: menu mouse (right|down|select)", "mouse motion acts in the Options screen", 6, pos)
+    time.sleep(0.6)
+    m.shot("/tmp/wc-b8-doom-options-mouse.ppm")
+    m.qmp.button("right", True)
+    time.sleep(0.15)
+    m.qmp.button("right", False)
+    check(r"doom: menu mouse back", "right click goes back out of the Options screen (doom: menu mouse back)", 6, pos)
+    time.sleep(0.8)
+    m.shot("/tmp/wc-b8-doom-menu-mouse2.ppm")
+    m.qmp.chord("esc")            # close the pause menu, back in the game
+    time.sleep(1.0)
+
+    # ---- campaign after E1M3: real exit switches of E1M3 then E1M4 ------
+    exit_map(m, 3, 4)
+    exit_map(m, 4, 5)
 
     # ---- keyboard menu: Escape opens the menu, arrows move in it --------
     pos = len(log_text())
@@ -519,8 +712,12 @@ def run(proc):
     time.sleep(0.6)
     m.shot("/tmp/wc-b8-doom-endgame.ppm")   # "End Game" confirmation
     m.qmp.chord("y")
-    check(r"doom: back to menu", "End Game returns to the DOOM title/menu (doom: back to menu)", 10, pos)
-    check(r"doom: state 3\b", "the title/demo screen is active again (doom: state 3)", 6, pos)
+    # Vanilla Doom plays the title and then its attract demo: when the demo
+    # starts right away the screen is GS_LEVEL (doom: level 1 3) and the
+    # GS_DEMOSCREEN state is only brief, so any of the three lines proves
+    # that End Game left the level for the title.
+    check(r"doom: (back to menu|state 3\b|level 1 3\b)",
+          "End Game returns to the DOOM title (title screen or attract demo)", 10, pos)
     check(r"doom: music \w+", "the title screen restarts its music", 6, pos)
     time.sleep(1.0)
     m.shot("/tmp/wc-b8-doom-title-again.ppm")
