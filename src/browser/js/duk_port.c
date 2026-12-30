@@ -400,18 +400,37 @@ double wc_port_now(void)
     return (double)wc_ticks() * 10.0;
 }
 
+/* Duktape's fatal handler: an internal error (corrupted heap, failed assert)
+ * that no script try/catch can catch. It must not kill the browser: write the
+ * error to the console (stderr), count it, and return so the page shows what it
+ * can. The count is read by the page health chip as a JS error. */
+static unsigned long wc_fatal_count;
+
+unsigned long wc_port_fatal_count(void)
+{
+    return wc_fatal_count;
+}
+
+void wc_port_reset_fatal(void)
+{
+    wc_fatal_count = 0;
+}
+
 void wc_port_fatal(void *udata, const char *msg)
 {
     (void)udata;
-    static const char pfx[] = "js: fatal erreur interne: ";
-    wc_write(2, pfx, sizeof pfx - 1);
-    if (msg) {
-        unsigned long n = 0;
-        while (msg[n]) n++;
-        wc_write(2, msg, n);
+    wc_fatal_count++;
+    /* Do not flood the console if the heap keeps failing. */
+    if (wc_fatal_count <= 8) {
+        static const char pfx[] = "js: erreur fatale interne (le navigateur continue): ";
+        wc_write(2, pfx, sizeof pfx - 1);
+        if (msg) {
+            unsigned long n = 0;
+            while (msg[n]) n++;
+            wc_write(2, msg, n);
+        }
+        wc_write(2, "\n", 1);
     }
-    wc_write(2, "\n", 1);
-    wc_exit(1);
 }
 
 /* --- Math (SSE2 double, no libm) ---------------------------------------- */

@@ -4347,12 +4347,13 @@ int br_js_dom_truncated(void)
 
 int br_js_error_count(void)
 {
-    return js_err_total;
+    return js_err_total + (int)wc_port_fatal_count();
 }
 
 void br_js_reset_errors(void)
 {
     js_err_total = 0;
+    wc_port_reset_fatal();
 }
 
 unsigned br_js_take_navigation(char *out, unsigned cap)

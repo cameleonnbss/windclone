@@ -853,3 +853,33 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
   deja present).
 - `tests/cxx/browser_layout_test.cpp` : 99 controles ajoutes (329 au total)
   pour les huit helpers.
+
+
+## Trame partielle et robustesse navigateur (0.1.801)
+
+- `src/kernel/ui/desktop/shell.c` : etat `rhex[16]`, `rpart`, `rpx/rpy/rpw/rph`,
+  `rdmg[8][4]`, `rdmg_full` ; `raster_feed()` et le chemin bulk de
+  `surf_write()` lisent RS `'P'` (16 chiffres hex = x,y,w,h 16 bits, puis
+  RGB24 w*h) ; `raster_done_partial()` ajoute le rectangle a `rdmg` ;
+  `shell_program_damage_rects()` et `shell_program_map_rect()` exposent ces
+  rectangles au WM. Un surface avec raster n'est plus marque sale par son
+  texte (`surf_write`, `surf_row`) : seuls les records raster salissent.
+- `src/kernel/fs/vfs.c` : `serial_filtered()` reconnait `'P'` (16 chiffres)
+  et retire le payload w*h*3 de la sortie serie, comme pour `'R'` et `'S'`.
+- `src/kernel/ui/desktop/desktop.c` : dommage des fenetres programme par
+  rectangles ; composition unique ecretee sur la boite englobante
+  (`dmg_x0..dmg_y1`) et flip par rectangle ; journal `gfx: flip N rects, A px`.
+- `src/browser/render/browser_gfx_ui.c` : `gfx_emit_partial()` (RS `'P'`),
+  globals `g_part_*`, chemin rapide de `gfx_present()` (decalage du buffer,
+  peinture de la bande exposee, barre de defilement, 2 patches, journal
+  `browser: trame partielle dy=.. rects=.. sh=.. pt=.. em=..`).
+- `src/browser/browser.c` : `g_last_search_q`, `google_needs_js()` elargi,
+  repli `google_ddg_fallback()` (DDG -> Bing -> page locale),
+  `search_unavailable_page()`, capture de la requete pour un repli apres
+  redirection consentement.
+- `src/browser/js/duk_port.c` : `wc_port_fatal` journalise et compte les
+  fatals sans `wc_exit(1)` ; `src/browser/js/browser_js.c` les inclut dans
+  `br_js_error_count()`.
+- `src/browser/render/browser_gfx.c` : `g_image_dims()` ignore les URI
+  `data:`, `about:`, `blob:` avant `resolve_link()` ; `gfx_img_pending_add()`
+  les refuse aussi (fini les fausses images cassees `https://site/data:...`).
