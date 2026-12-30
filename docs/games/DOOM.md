@@ -303,10 +303,12 @@ maintenant atteint en marchant jusqu'a l'interrupteur reel de la carte.
   guide donc le joueur avec de vraies fleches (tourner, avancer, Maj pour
   courir) depuis son point courant jusqu'a l'alcove de sortie en noclip
   (`idspispopd`, triche standard de Doom 1, en plus de `iddqd`). Arrive, il
-  quitte le noclip, s'oriente vers le mur et appuie sur Espace : c'est la
-  ligne 737 elle-meme (special 11) qui declenche `G_ExitLevel()` dans le
-  moteur, sans aucun appel direct. Si l'interrupteur disparait ou ne se
-  declenche pas, le test echoue.
+  reste en noclip (Doom applique la poussee des degats avant son test de
+  mode dieu : un monstre proche pourrait sinon le repousser hors de
+  l'alcove), s'oriente vers le mur et appuie sur Espace : c'est la ligne 737
+  elle-meme (special 11) qui declenche `G_ExitLevel()` dans le moteur, sans
+  aucun appel direct (`P_UseLines` ne teste pas le noclip). Si
+  l'interrupteur disparait ou ne se declenche pas, le test echoue.
 - **Ecran de fin de niveau** : l'intermission du moteur (Freedoom
   « COMMUNICATIONS CENTER — FINISHED », tueurs/objets/secrets/temps) est
   maintenant capturee apres la transition :

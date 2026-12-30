@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.702)
+# Structure du noyau WindClone (0.1.813)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -227,3 +227,60 @@ régler les dates réelles, pas seulement par chemin :
   `MemAvailable = MemFree` et `delta=0 kB`. Les correctifs de fuite antérieurs
   (`gfx_alloc_*`, `kfree` sûr, compteur `min_free_frames`) restent couverts
   par leurs tests.
+
+## Chargeur, allocateur, reveil et demarrage (0.1.813)
+
+- **Correctif CI** : `src/user/env.c` passe `ENV_MAX` de 16 a 64 ; le test
+  `env_many` de `tests/host/coreutils_tests.sh` couvre 20 variables hotes et
+  une affectation apres l'ancien seuil. Le job noyau echouait sur
+  `FAIL env_set got "" want FOO=baz` parce que le runner exporte plus de 16
+  variables.
+- **Modules `.wcm`** : `module_load` valide les bornes des tables ELF
+  (en-tete, sections, symboles, relocations, chaines `.wcm_meta`), refuse un
+  nom deja charge (`module_name_loaded`) et libere `sec_base` et `mem` sur
+  tout chemin d'echec. `module_selftest` (commande `modtest`) fait 30 cycles
+  chargement/dechargement + 30 doublons refuses + 5 ELF malformes (dont un
+  pointeur `.wcm_meta` hors bornes) et affiche avant/apres les compteurs
+  `heap_get_stats()` : sur l'ISO 0.1.813 finale,
+  `free_frames 4606 -> 4606`, `heap_live 12771680 -> 12771680`,
+  `blocks 15 -> 15`, `modules=1`.
+- **Memoire** : `memload` (30 fenetres) rend `heap 12873728 -> 12873728` et
+  `free_frames 4606 -> 4606` ; `procstress` (2 x 64 forks + 24 spawns +
+  1024 fd + 256 tubes) rend `pmm_free=4606 procs=0 fds=0 udp=0` inchange ;
+  `mempressure` (60 tentatives, 6 ouvertes, 54 refusees) rend
+  `free_frames 4606 -> 4606`, `heap_live 12771680 -> 12771680`, `procs 0 ->
+  0` ; `cycle30` fait deux tours de 30 cycles modules + 30 spawn/wait avec
+  `meminfo pmm_free=4606 procs=0 fds=0 udp=0` inchange.
+- **Chemins courts asm** : `stubs.asm` garde les entrees rapides
+  `SYS_SCHED_YIELD`, `SYS_WRITE` et `SYS_READ` (sentinelle
+  `-2147483647` et repli `.slow` pour le reste) ; le scenario `sysbench`
+  lance `/bin/asmbench` comme enfant du shell et verifie les sept mesures
+  plus `asmbench: user selftest ok` (releve final : `ticks=1151 getpid=1217
+  lang=1198 getppid=1186 yield=1238 file_write=42176 file_read=51455`).
+- **Ordonnanceur et reactivite** : `struct proc` (`include/proc.h`) gagne
+  `wake_tsc` et `wake_boost` ; `sched/proc.c` estampille le TSC dans
+  `wake_mark()` sur chaque transition BLOCKED -> READY et l'additionne dans
+  `wake_account()` a la reprise (`sched_switch`, `proc_timer_preempt`,
+  `proc_sched_visit`, `proc_run_all`). `proc_wake_stats()` publie les
+  compteurs et `kernel/perf.c` imprime `perf: sched wake_count=...
+  wake_avg_cycles=... wake_max_cycles=... wake_avg_us=... wake_max_us=...`.
+  `wake_boost` contourne `sched_keep_current()` au tick suivant pour une
+  tache reveillee. Mesure sous charge (`/bin/wakebench`, scenario
+  `waketest`, 24 sommeils de 10 ms avec un enfant CPU) : moyenne 16 828 us
+  sans boost a 6 524 us avec boost (-61,2 %), max 67 578 us, `wake_count=49`.
+- **Demarrage** : dans `init/kernel.c`, la liste serie des fichiers initrd
+  est differee apres la premiere frame et `perf_calibrate()` /
+  `perf_report_boot()` passent apres `desktop_frame()` et
+  `perf_mark("desktop")`. `perf: boot desktop` passe de 137,9 ms (0.1.811)
+  a 115,1 ms au dernier releve (104,8 a 137,0 ms selon la charge TCG),
+  `initrd` de 37,3 ms a 18,2 ms (16,9 a 18,7 ms), et l'attente de
+  calibration de 50 ms ne retarde plus l'affichage. `bootfast` vert :
+  `BOOTFAST OK: boot desktop 134.2 ms (< 300)`.
+- **Harnais** : `tools/qemu/qemu-desktop.py` ajoute le scenario `waketest`
+  et parse les compteurs tas de `modtest` ; `/bin/wakebench` et
+  `/bin/cycle30` sont construits par le `Makefile` et inclus par
+  `tools/build/mkinitrd.sh`. Le harnais `test-pe.py` accepte le lancement
+  Explorer asynchrone de 0.1.812 (`win32: child done ... exit 7`) et
+  `doom-test.py` reste en noclip pour viser et utiliser les interrupteurs
+  de sortie (la poussee des degats s'applique avant le test de mode dieu).
+  Mesures et tableau avant/apres dans `docs/kernel/KERNEL_PERF.md`.

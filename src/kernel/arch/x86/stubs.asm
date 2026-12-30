@@ -21,7 +21,10 @@ extern syscall_handler  ; C: void syscall_handler(struct syscall_frame *)
 extern wc_timer_ticks   ; timer.c: volatile uint64_t, read by the SYS_TICKS fast path
 extern wc_current_pid   ; proc.c: pid of the running process, read by the SYS_GETPID fast path
 extern wc_current_ppid  ; proc.c: parent pid of the running process, SYS_GETPPID fast path
+extern wc_yield_other_ready ; proc.c: non-zero when another task is READY
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
+extern syscall_fast_write ; syscall.c: small tmpfs file write short path
+extern syscall_fast_read  ; syscall.c: small tmpfs file read short path
 
 ; --- the 32 CPU exceptions -------------------------------------------
 ; %1 = vector. ISR_NOERR adds a dummy error code so the stack layout
@@ -354,6 +357,12 @@ syscall_stub:
     je .fast_lang
     cmp rax, 12             ; SYS_GETPPID -> wc_current_ppid
     je .fast_getppid
+    cmp rax, 8              ; SYS_SCHED_YIELD -> 0 when no other task is READY
+    je .fast_yield
+    cmp rax, 1              ; SYS_WRITE -> small tmpfs file helper
+    je .fast_write
+    cmp rax, 4              ; SYS_READ -> small tmpfs file helper
+    je .fast_read
     jmp .slow
 .fast_ticks:
     mov rax, [rel wc_timer_ticks]
@@ -367,6 +376,74 @@ syscall_stub:
 .fast_getppid:
     mov rax, [rel wc_current_ppid]
     iretq
+.fast_yield:
+    cmp qword [rel wc_yield_other_ready], 0
+    jne .slow
+    xor eax, eax
+    iretq
+; Small file I/O (<= 256 bytes): save only the eight caller-saved registers
+; plus the syscall number, call the C helper, and restore them. The helper
+; returns WC_FAST_FALLBACK (-2147483647) for every non-tmpfs case (console,
+; pipe, boot demo, bad fd, invalid buffer), then we restore the original
+; registers and take the full .slow path. Callee-saved GPRs stay untouched
+; by the C call, as the SysV ABI promises.
+.fast_write:
+    cmp rdx, 256
+    ja .slow
+    test rdx, rdx
+    jz .slow
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    cld
+    call syscall_fast_write
+    jmp .fast_io_return
+.fast_read:
+    cmp rdx, 256
+    ja .slow
+    test rdx, rdx
+    jz .slow
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    cld
+    call syscall_fast_read
+.fast_io_return:
+    cmp rax, -2147483647
+    je .fast_io_slow
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    add rsp, 8              ; discard the saved syscall number, keep rax result
+    iretq
+.fast_io_slow:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    jmp .slow
 .slow:
     push qword 0             ; no error code
     push qword 0x80          ; vector

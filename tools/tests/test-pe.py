@@ -271,7 +271,12 @@ def main():
                 timeout=40.0, what="Explorer hands MZ file to PE loader")
         require(r"pe-console: ExitProcess\(7\)", start=mark, timeout=40.0,
                 what="console ran from Explorer path")
-        require(r"pe: exit=7", start=mark, what="Explorer-launched exit=7")
+        # Since 0.1.812 Explorer queues a real PE through win32_spawn (the
+        # idle loop runs it detached) instead of calling the shell perun
+        # path synchronously: the exit code is logged by the Win32 child
+        # reaper rather than by the shell 'pe: exit=' line.
+        require(r"(?:win32: child done '(?:/)?apps/HelloConsole\.exe' exit 7|pe: exit=7)",
+                start=mark, what="Explorer-launched exit=7")
 
         # ---- 4. dynamic DLL: LoadLibraryA / GetProcAddress / FreeLibrary --
         print("[4] run /apps/HelloDynamic.exe (LoadLibraryA HelloDll.dll)")

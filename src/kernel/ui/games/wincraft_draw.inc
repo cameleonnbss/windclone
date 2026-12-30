@@ -1340,7 +1340,7 @@ static const uint8_t mob_model_n[MOB_TYPES] = { 6, 6, 6, 10, 6, 6, 4, 6, 6 };
 
 /* One textured box of a mob model: 6 faces, back faces culled, depth-tested
  * in the same z-buffer as the world, lit by the cell light of the mob. */
-static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
+static void draw_mob_box(const uint32_t *tex, const uint32_t *btex, fix mx, fix my, fix mz,
                          fix x0, fix y0, fix z0, fix x1, fix y1, fix z1,
                          int cs, int sn, int light)
 {
@@ -1372,7 +1372,7 @@ static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
             in[k].u = (fix)c->u << 20;
             in[k].v = (fix)c->v << 20;
         }
-        r_tex = tex;
+        r_tex = (btex && dir != 4) ? btex : tex;   /* player: front tile on the front face only, skin back on the other faces */
         r_m = (bshade[dir] * light) >> 8;
         r_cut = 1;                     /* nearest texels, no mip chain */
         r_small = 1;                   /* 16x16 face tile */
@@ -1427,6 +1427,32 @@ static void draw_mob_shadow(struct mob *m)
     raster_poly(in);
 }
 
+/* Player model for the third-person camera: the same blocky layout as the
+ * humanoid mobs (legs, body, arms, head in 1/16 block units, 1.875 blocks
+ * tall), textured with the player's own skin (steve.png, WCMOB_PLAYER). */
+static const struct mobpart mm_player[] = {
+    { 2, -4, 0, -2, 0, 11, 2 },  { 2, 0, 0, -2, 4, 11, 2 },
+    { 1, -4, 11, -2, 4, 22, 2 },
+    { 3, -8, 11, -2, -4, 21, 2 }, { 3, 4, 11, -2, 8, 21, 2 },
+    { 0, -4, 22, -4, 4, 30, 4 },
+};
+static void draw_player_model(void)
+{
+    int cs = qcos(yaw), sn = qsin(yaw);
+    int lr, lg, lb;
+    light_sample(px >> 16, (py >> 16) + 1, pz >> 16, &lr, &lg, &lb);
+    int light = (lr * 2 + lg * 3 + lb) / 6;
+    if (light > 255) light = 255;
+    if (light < 24) light = 24;
+    for (int i = 0; i < 6; i++) {
+        const struct mobpart *p = &mm_player[i];
+        draw_mob_box(mob_tex[WCMOB_PLAYER][p->part], player_back_tex[p->part], px, py, pz,
+                     (fix)p->x0 << 12, (fix)p->y0 << 12, (fix)p->z0 << 12,
+                     (fix)p->x1 << 12, (fix)p->y1 << 12, (fix)p->z1 << 12,
+                     cs, sn, light);
+    }
+}
+
 static void draw_mob_model(struct mob *m)
 {
     int cs = qcos(m->yaw), sn = qsin(m->yaw);
@@ -1438,7 +1464,7 @@ static void draw_mob_model(struct mob *m)
     const struct mobpart *pp = mob_models[m->type];
     int n = mob_model_n[m->type];
     for (int i = 0; i < n; i++) {
-        draw_mob_box(mob_tex[m->type][pp[i].part], m->x, m->y, m->z,
+        draw_mob_box(mob_tex[m->type][pp[i].part], (const uint32_t *)0, m->x, m->y, m->z,
                      (fix)pp[i].x0 << 12, (fix)pp[i].y0 << 12, (fix)pp[i].z0 << 12,
                      (fix)pp[i].x1 << 12, (fix)pp[i].y1 << 12, (fix)pp[i].z1 << 12,
                      cs, sn, light);
@@ -1751,6 +1777,32 @@ static void render_world(int ww, int wh)
     fix vox = pano_mode ? pano_x : px;
     fix voy = (pano_mode ? pano_y : py) + EYE_HEIGHT;
     fix voz = pano_mode ? pano_z : pz;
+    /* third-person camera (lot 0.1.814): the eye stays the ray-cast origin,
+     * the camera moves 4 blocks back (mode 1) or 4 blocks in front and turns
+     * around to face the player (mode 2). The boom stops before a solid
+     * block so the camera never sits inside terrain. */
+    if (!pano_mode && cam_mode) {
+        int sy = qsin(yaw), cy = qcos(yaw), sp = qsin(pitch), cp = qcos(pitch);
+        fix fx = fmul(sy, cp), fy = sp, fz = -fmul(cy, cp);
+        fix dx = cam_mode == 1 ? -fx : fx;
+        fix dy = cam_mode == 1 ? -fy : fy;
+        fix dz = cam_mode == 1 ? -fz : fz;
+        fix dist = 4 * FQ;
+        fix ey = py + EYE_HEIGHT;
+        for (fix d = FQ / 4; d <= 4 * FQ; d += FQ / 8) {
+            int bx = (int)((px + fmul(dx, d)) >> 16);
+            int by = (int)((ey + fmul(dy, d)) >> 16);
+            int bz = (int)((pz + fmul(dz, d)) >> 16);
+            if (bx < 0 || bx >= WX || by < 0 || by >= WY || bz < 0 || bz >= WZ) { dist = d - FQ / 8; break; }
+            uint8_t b = world[widx(bx, by, bz)];
+            if (bdef[b].solid && !is_liquid(b) && !is_plant(b)) { dist = d - FQ / 8; break; }
+        }
+        if (dist < FQ / 4) dist = FQ / 4;
+        vox = px + fmul(dx, dist);
+        voy = ey + fmul(dy, dist);
+        voz = pz + fmul(dz, dist);
+        if (cam_mode == 2) { vyaw = (yaw + 512) & 1023; vpitch = -pitch; }
+    }
     {
         int sy = qsin(vyaw), cy = qcos(vyaw), sp = qsin(vpitch), cp = qcos(vpitch);
         cam_fx = fmul(sy, cp); cam_fy = sp; cam_fz = -fmul(cy, cp);
@@ -2020,7 +2072,8 @@ static void render_world(int ww, int wh)
             draw_mob_shadow(m);
             draw_mob_model(m);
         }
-        draw_arm_view();
+        if (cam_mode) draw_player_model();
+        if (cam_mode == 0) draw_arm_view();
         for (int i = 0; i < MAX_DROPS; i++)
             if (drops[i].alive) draw_drop(&drops[i]);
         for (int i = 0; i < MAX_ARROWS; i++) {

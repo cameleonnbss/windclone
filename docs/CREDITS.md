@@ -35,6 +35,27 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 - **Mise à jour** : `make readme-captures` enchaîne les captures puis
   `tools/ci/update-readme.py`, avec la date et la version de `version.h`.
 
+## Lot noyau 0.1.813
+
+- Aucun code libre tiers n'a ete recupere pour ce lot : le refus des doublons
+  de module (`module_name_loaded`, `module_selftest` a 30 cycles, 5 ELF
+  malformes dont un pointeur `.wcm_meta` hors bornes et compteurs tas
+  avant/apres), `/bin/cycle30`, `/bin/wakebench`, le scenario QEMU
+  `waketest`, les compteurs de latence de reveil et `wake_boost`
+  (`include/proc.h`, `sched/proc.c`, `kernel/perf.c`), le report de la liste
+  initrd et de la calibration apres la premiere frame (`init/kernel.c`), le
+  correctif `ENV_MAX 64` de `src/user/env.c` et son test `env_many`, les
+  scenarios QEMU `cycle30`/`modtest`/`waketest`, les chemins courts asm
+  `SYS_SCHED_YIELD`, `SYS_WRITE` et `SYS_READ` (`stubs.asm`,
+  `syscall_fast_write`, `syscall_fast_read`, garde `wc_yield_other_ready`),
+  le cache incremental des journaux et l'attente sur les frames `doom: pos`
+  des harnais `wincraft-test.py`/`doom-test.py`, les corrections des harnais
+  `test-pe.py` (lancement Explorer asynchrone) et `doom-test.py`
+  (interrupteurs utilises en noclip contre le recul des degats), ainsi que
+  les tests et les sections `docs/kernel/KERNEL_PERF.md` et
+  `docs/kernel/KERNEL_STRUCTURE.md` sont du code original WindClone sous
+  licence MIT. Claude est credite comme co-auteur du commit.
+
 ## Lot noyau 0.1.799
 
 - Aucun code libre tiers n'a ete recupere pour ce lot : `module_unload`,
@@ -658,7 +679,9 @@ ChaCha20 sont omis.
   droit (4×12 texels : manche bleue puis peau) est copiée dans `wchand_arm`
   (tuile 16×16, `wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée en
   deux quads 3D en espace caméra par `draw_arm_view()` de
-  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640).
+  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640). La même peau fournit
+  depuis 0.1.814 le modèle 3D du joueur en troisième personne (faces avant
+  dans `wcmob_tex[WCMOB_PLAYER]`, faces arrière dans `wcmob_player_back`).
 - Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)
@@ -1345,4 +1368,16 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   `bfh1_glass_hit_01.ogg`, `sfx100v2_*.ogg`, `item_stone_02.ogg`), convertis
   par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`, 37 sons).
 - Captures réelles QEMU sur l'ISO WindClone 0.1.811 listées dans
+  `docs/screenshots/README.md`.
+
+## Lot WinCraft 0.1.814 (caméra à la troisième personne, modèle 3D du joueur)
+
+- Aucun fichier tiers nouveau. Le modèle 3D du joueur en troisième personne
+  réutilise la peau CC0 1.0 `entity/steve.png` du pack Rosources déjà
+  créditée plus haut (`resources/games/wincraft/mobs/steve.png`) : les faces
+  avant (tête, corps, jambe, bras) dans `wcmob_tex[WCMOB_PLAYER]` et les
+  faces arrière et latérales (cheveux du dos de la tête, dos de la chemise,
+  jean, bras) dans `wcmob_player_back`, toutes copiées au plus proche voisin
+  par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), sans dessin à la main.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
   `docs/screenshots/README.md`.

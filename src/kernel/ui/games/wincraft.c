@@ -1688,20 +1688,25 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
 /* ---- mob face textures (16x16 per part, from the Rosources mob skins) --- */
 #define MOB_TYPES 9
 #include "wcmob_data.h"
-typedef char wc_mob_count_check[(WCMOB_TEX_COUNT == MOB_TYPES &&
+typedef char wc_mob_count_check[(WCMOB_TEX_COUNT == MOB_TYPES + 1 &&
+                                 WCMOB_PLAYER == MOB_TYPES &&
                                  WCMOB_PART_COUNT == 4 &&
                                  WCMOB_TEX_W == 16 && WCMOB_TEX_H == 16) ? 1 : -1];
-static uint32_t mob_tex[MOB_TYPES][4][256];
+static uint32_t mob_tex[WCMOB_TEX_COUNT][4][256];
+static uint32_t player_back_tex[4][256];   /* back faces of the player skin */
 
 /* The face textures are real faces of the pack's mob skins (head, body, leg,
  * arm) sampled by tools/assets/mkwcmobs.py; see wcmob_data.h. The mobs are
  * drawn as 3D boxes assembled from them (mob_models[] in wincraft_draw.inc). */
 static void gen_mob_sprites(void)
 {
-    for (int t = 0; t < MOB_TYPES; t++)
+    for (int t = 0; t < WCMOB_TEX_COUNT; t++)
         for (int p = 0; p < 4; p++)
             for (int i = 0; i < 256; i++)
                 mob_tex[t][p][i] = wcmob_tex[t][p][i];
+    for (int p = 0; p < 4; p++)
+        for (int i = 0; i < 256; i++)
+            player_back_tex[p][i] = wcmob_player_back[p][i];
 }
 
 /* ---- mobs -------------------------------------------------------------- */
@@ -1787,6 +1792,9 @@ static void pointer_release(void)
 static int g_quit;
 static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
+/* lot 0.1.814: camera view. 0 first person, 1 third person behind the
+ * player, 2 third person facing the player (C cycles, cheat /view sets it) */
+static int cam_mode;
 static int on_ground;
 static int creative;        /* 0 = survival, 1 = creative (G) */
 static int fly_was_up;      /* creative ascend edge for the fly log */
@@ -2256,6 +2264,7 @@ static void respawn_player(void)
     pvx = pvy = pvz = 0;
     yaw = spawn_yaw;
     pitch = -78;                            /* about 14 degrees down: ground and horizon */
+    cam_mode = 0;
     on_ground = 1; fall_peak = py;
     health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
     air_meter = WC_SURV_AIR_MAX; air_timer = 0; burn_ticks = 0; burn_timer = 0; was_in_water = 0;
@@ -4709,7 +4718,7 @@ void wincraft_draw(int x, int y, int w, int h)
     if (view_valid && g_state != WC_SC_TITLE)
         gfx_blit_surface(view_out, x, y, view_w, view_h, view_w);
     int show_cross = (g_state == WC_SC_PLAY);
-    if (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD)
+    if ((g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD) && cam_mode == 0)
         wincraft_draw_hand(x, y, w, h, wcui_selected_item());
     int air = 0;
     if (g_state == WC_SC_PLAY) {
@@ -5075,6 +5084,12 @@ void wincraft_key(int ch)
             fly_was_up = 0;
             fall_peak = py;
             wincraft_log(creative ? "gamemode creative" : "gamemode survival");
+        } else if (ch == 'c' || ch == 'C') {
+            /* camera: first person -> third person behind -> third person
+             * facing the player -> first person (Minecraft F5 cycle) */
+            cam_mode = (cam_mode + 1) % 3;
+            serial_write("wincraft: camera ");
+            serial_write(cam_mode == 0 ? "first\n" : cam_mode == 1 ? "third\n" : "front\n");
         } else if (ch >= '1' && ch <= '9') {
             wcui_select_slot(ch - '1');
         } else if (ch == 'q' || ch == 'Q') {

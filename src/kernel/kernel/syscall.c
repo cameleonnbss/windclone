@@ -565,6 +565,48 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
     return WC_EBADF;
 }
 
+/* --- chemins courts asm pour les petits fichiers (v0.1.807) -------------
+ * Appeles directement par stubs.asm pour SYS_WRITE/SYS_READ avec 1..256
+ * octets. Le stub ne sauve que les registres appelant et bascule sur le
+ * chemin complet si le helper rend WC_FAST_FALLBACK. On ne traite ici que
+ * les descripteurs PFD_VFS d'un vrai processus : console, tube, entree
+ * clavier et demos de boot gardent le chemin C complet. */
+#define WC_FAST_IO_MAX 256ULL
+#define WC_FAST_FALLBACK (-2147483647LL)
+
+int64_t syscall_fast_write(uint64_t fd, uint64_t buf, uint64_t len)
+{
+    if (len == 0 || len > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_FAST_FALLBACK;
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_FAST_FALLBACK;
+    if (!copy_from_user_buf(sys_bounce, buf, len))
+        return WC_EFAULT;
+    return vfs_write(pf->arg, sys_bounce, len);
+}
+
+int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
+{
+    if (len == 0 || len > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_FAST_FALLBACK;
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_FAST_FALLBACK;
+    if (!user_ptr_ok(buf, len, 1))
+        return WC_EFAULT;
+    int64_t n = vfs_read(pf->arg, sys_bounce, len);
+    if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+        return WC_EFAULT;
+    return n;
+}
+
 /* Install a VFS descriptor in the process's fd table. Legacy boot demos
  * (current < 0) keep the raw global VFS fd so their self-checks are unchanged. */
 static int64_t sys_open_resolved(const char *path, uint64_t masked)

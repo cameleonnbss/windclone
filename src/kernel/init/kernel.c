@@ -526,15 +526,6 @@ void kmain_c(void)
         serial_write_dec(initrd_count());
         serial_write(" files\n");
 
-        for (unsigned i = 0; i < initrd_count(); i++) {
-            const struct initrd_file *f = initrd_at(i);
-            serial_write("initrd: /");
-            serial_write(f->name);
-            serial_write(" (");
-            serial_write_dec(f->size);
-            serial_write(" bytes)\n");
-        }
-
         const struct initrd_file *motd = initrd_find("/etc/motd");
         if (motd != NULL) {
             serial_write("initrd: /etc/motd, straight out of the archive:\n");
@@ -724,10 +715,6 @@ void kmain_c(void)
     }
 
     serial_write("boot complete - CPU is in long mode, paging active\n");
-    if (gfx_up) {
-        perf_calibrate();
-        perf_report_boot();
-    }
     kprint("\nboot complete: interrupts + timer + heap + pci + kbd online.\n");
 
     /* The icons before the screen: every one of them is a real file from the
@@ -763,6 +750,10 @@ void kmain_c(void)
         }
         desktop_frame();
         perf_mark("desktop");
+        /* Calibrate after the first frame: the 50 ms wait no longer delays
+         * the desktop, and the marks before it are already on the screen. */
+        perf_calibrate();
+        perf_report_boot();
         if (boot_installer_mode) {
             if (boot_autoinstall)
                 installer_set_auto(wc_boot_cmdline(), boot_auto_cfg, boot_auto_cfg_len);
@@ -780,6 +771,19 @@ void kmain_c(void)
         klog("gfx: desktop up");
     } else {
         serial_write("gfx: no framebuffer - text console only\n");
+    }
+
+    /* The archive listing is diagnostic output, not work the desktop waits
+     * for: print it after the first frame so the boot-desktop milestone and
+     * the time to a usable screen no longer include hundreds of serial lines.
+     * Tests that need the names still read them from the log before typing. */
+    for (unsigned i = 0; i < initrd_count(); i++) {
+        const struct initrd_file *f = initrd_at(i);
+        serial_write("initrd: /");
+        serial_write(f->name);
+        serial_write(" (");
+        serial_write_dec(f->size);
+        serial_write(" bytes)\n");
     }
 
     /* The icon self-check, the NIC, audio, the network stack and the benchmark
