@@ -1,0 +1,10 @@
+wcpkg-v1
+name: sort-example
+version: 1.0.0
+description: Exemple wcpkg : trier des lignes
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/sort.sh 0755 56 820f1f5d0ebdc83fe8aaa3a8686ca5dbd5a5bf33c56cb916071245a878da5b7b
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHNvcnQKcHJpbnRmICdiXG5hXG4nIHwgc29ydAo=
+endfile
+endpkg

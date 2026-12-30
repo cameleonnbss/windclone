@@ -1,0 +1,10 @@
+wcpkg-v1
+name: env-example
+version: 1.0.0
+description: Exemple wcpkg : lancer avec un environnement vide
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/env.sh 0755 47 9bdc316d0dbf8d7902fe32eeb007a8fcd6a3e9ccd9cc2276603b276f66be186a
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IGVudgplbnYgLWkgQT0xIGVudgo=
+endfile
+endpkg

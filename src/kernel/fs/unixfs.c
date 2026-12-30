@@ -435,6 +435,13 @@ int unixfs_stat(const char *path, struct wc_stat *st)
         st->ctime = 0;
         return 0;
     }
+    if (path_eq(path, "/tmp")) {
+        st->mode = 01777;
+        st->type = WC_ENTRY_DIR;
+        st->uid = 0;
+        st->gid = 0;
+        return 0;
+    }
     if (path_eq(path, "/") || unixfs_is_std_dir(path)) {
         st->mode = 0040755;
         st->type = WC_ENTRY_DIR;

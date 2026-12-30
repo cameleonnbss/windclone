@@ -1913,6 +1913,53 @@ haut).
   `unixcronat` (+PERSIST), `unixmem` ; captures PNG réelles avec terminal
   lisible dans `captures/*-0.1.800.png`, journaux QEMU dans `/tmp/wc-*.log`.
 
+### Lot 0.1.806 — coreutils, shell POSIX, droits et paquets
+
+- **Coreutils** : `env -i` / `env -` / `--ignore-environment` (environnement
+  vide, affectations `A=1`, recherche de commande via le `PATH` fourni ; les
+  variables trop longues sont ignorees proprement), `SYS_SPAWN` du banc hote
+  implemente (`fork`+`execv`, code 127 si echec). `uniq`, `cut`, `tr`, `paste`,
+  `nl`, `od`, `xxd`, `base64`, `mktemp`, `timeout`, `xargs`, `nice`, `env`,
+  `sort` sont couverts par `tests/host/coreutils_tests.sh` (122/122, dont 21
+  nouveaux controles 0.1.806).
+- **Shell POSIX** : `[[ ]]` ajoute (`!`, `&&`, `||`, parentheses, `-n -z -e -f
+  -d -r -w -x -s -L -h -p`, `==`/`=`/`!=` avec motif, comparaisons entieres,
+  `<`/`>`), ici-documents `<<`, `<<\EOF`, `<<-` (tabulations), deux
+  ici-documents et pipeline testes ; `tests/host/sh_tests.sh` passe a 100/100
+  (11 nouveaux controles). Limites : pas de `=~` regex dans `[[ ]]` ; le cote
+  droit entre guillemets n'est pas distingue du motif non quote.
+- **Utilisateurs et droits** : `src/kernel/include/perm.h` ajoute
+  `perm_sticky_ok` ; `/tmp` est un repertoire sticky 1777 possede par root
+  (`stat /tmp` affiche `Mode: 01777`), les operations `unlink`, `rmdir` et
+  `rename` refusent la suppression par un autre utilisateur, tandis que le
+  proprietaire du fichier ou root peut supprimer. La creation de fichiers et
+  de repertoires applique l'`umask` (`0666 & ~umask`, `0777 & ~umask`). Regle
+  sudoers `alice ALL=(root) /bin/id` sans `NOPASSWD` : `sudo` demande le mot
+  de passe, refuse un mauvais mot de passe avec `1 incorrect password
+  attempt` ; `tests/cxx/users_test.c` 64/64 et scenario `unixusers` (48
+  controles + PERSIST 6).
+- **Paquets `.wcpkg`** : `wcpkg_version_conflict()` et refus `pkg: version
+  conflict: NOM (X installe, Y propose)` quand une autre version du meme nom
+  est deja installee (utiliser `pkg upgrade`). Avant remplacement, `pkg add`
+  et `pkg upgrade` sauvegardent les anciens fichiers dans `/tmp/.pkgbak_*` et
+  les restaurent si l'ecriture, la base installee ou l'enregistrement echoue
+  (`pkg: rolled back NOM`) ; les sauvegardes sont nettoyees en cas de succes.
+  `tools/packages/build-tool-packages.py` genere 14 paquets d'exemple
+  (`sort-example`, `cut-example`, `uniq-example`, `tr-example`,
+  `paste-example`, `nl-example`, `od-example`, `xxd-example`,
+  `base64-example`, `mktemp-example`, `timeout-example`, `xargs-example`,
+  `env-example`, `nice-example`), chacun installe un script de demonstration
+  dans `/usr/share/wcpkg-examples/<outil>.sh` ; l'index local passe de 5 a 19
+  entrees. Scenario `unixpkg2` : 97 controles (dont conflit de version, rollback
+  sur un paquet 3.0.0 corrompu qui laisse wapp 2.0.0 et libbase intacts,
+  installation/execution/suppression des paquets d'exemple) + PERSIST 18 ;
+  `wcpkg_host_test` 49/0. Limite : le rollback s'appuie sur des sauvegardes
+  temporaires dans `/tmp` (taille limitee par `PKG_BUF_MAX`) ; un `pkg add`
+  d'une autre version doit passer par `pkg upgrade`.
+- **Scenarios QEMU sur l'ISO 0.1.806** : `unixusers` (+PERSIST), `unixpkg2`
+  (+PERSIST), `unixsh2`, `unixcu2` ; captures reelles dans
+  `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

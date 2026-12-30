@@ -1,0 +1,12 @@
+wcpkg-v1
+name: paste-example
+version: 1.0.0
+description: Exemple wcpkg : coller deux fichiers
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/paste.sh 0755 151 a0b99e22ecedc0212c7b9dbb85c7c865c4dc994651d704bc9d35df5237749eee
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHBhc3RlCmE9L3RtcC93Y19wYXN0ZV9hLiQkOyBi
+PS90bXAvd2NfcGFzdGVfYi4kJDsgcHJpbnRmICcxXG4yXG4nID4gJGE7IHByaW50ZiAnYVxuYlxu
+JyA+ICRiOyBwYXN0ZSAtZDogJGEgJGI7IHJtIC1mICRhICRiCg==
+endfile
+endpkg

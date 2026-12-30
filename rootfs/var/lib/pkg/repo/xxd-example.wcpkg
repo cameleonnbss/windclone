@@ -1,0 +1,10 @@
+wcpkg-v1
+name: xxd-example
+version: 1.0.0
+description: Exemple wcpkg : afficher en hexadecimal
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/xxd.sh 0755 54 1a5ae4fb6b72de3f07a1ed2d68bfb1c82e602be25e6528fbe31fe735b3b5f766
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHh4ZApwcmludGYgJ0FCQycgfCB4eGQgLXAK
+endfile
+endpkg

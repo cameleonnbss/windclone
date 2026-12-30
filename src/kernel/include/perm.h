@@ -38,6 +38,21 @@ static inline int perm_check(uint32_t mode, uint32_t owner_uid,
     return (bits & (uint32_t)want) == (uint32_t)want;
 }
 
+/* Sticky directory (mode bit 01000, like /tmp): removing or renaming an
+ * entry is allowed for root, the directory owner, or the entry owner. */
+static inline int perm_sticky_ok(uint32_t dir_mode, uint32_t dir_uid,
+                                 uint32_t entry_uid, uint32_t uid,
+                                 int entry_exists)
+{
+    if ((dir_mode & 01000u) == 0)
+        return 1;
+    if (uid == 0 || uid == dir_uid)
+        return 1;
+    if (entry_exists && uid == entry_uid)
+        return 1;
+    return 0;
+}
+
 /* chmod: root or the file owner. */
 static inline int perm_can_chmod(uint32_t owner_uid, uint32_t uid)
 {

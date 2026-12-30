@@ -1,0 +1,10 @@
+wcpkg-v1
+name: timeout-example
+version: 1.0.0
+description: Exemple wcpkg : limiter la duree d'une commande
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/timeout.sh 0755 54 ec8215bce23630df0a73a878dd449075005e679da9baaf32fa7f0be1d9606601
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHRpbWVvdXQKdGltZW91dCAyIGVjaG8gb2sK
+endfile
+endpkg

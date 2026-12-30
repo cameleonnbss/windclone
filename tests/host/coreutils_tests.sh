@@ -199,5 +199,32 @@ chk stat_mode "$("$B/stat_host_bin" -c '%a' "$TMP/cu2.stat")" "640"
 chk stat_size2 "$("$B/stat_host_bin" -c '%s' "$TMP/cu2.stat")" "6"
 chk stat_type "$("$B/stat_host_bin" -c '%F' "$TMP/cu2.stat")" "regular file"
 
+# ---- base Unix next (0.1.804): uniq, od, xxd, base64, xargs, env -i ------
+printf 'a\na\nb\nb\nb\nc\n' > "$TMP/uq"
+chk uniq_basic "$(cu uniq "$TMP/uq" | tr '\n' ',')" "a,b,c,"
+chk uniq_c "$(cu uniq -c "$TMP/uq" | tr '\n' ',')" "2 a,3 b,1 c,"
+chk uniq_d "$(cu uniq -d "$TMP/uq" | tr '\n' ',')" "a,b,"
+chk uniq_u "$(cu uniq -u "$TMP/uq")" "c"
+printf 'ABC' > "$TMP/odf"
+chk od_hex "$(cu od -An -tx1 "$TMP/odf" | tr -s ' ' | sed 's/^ //;s/ $//')" "41 42 43"
+chk base64_enc "$(printf 'hello' | tb base64)" "aGVsbG8="
+chk base64_dec "$(printf 'aGVsbG8=' | tb base64 -d)" "hello"
+chk xxd_plain "$(printf 'ABC' | tb xxd -p)" "414243"
+chk xxd_prefix "$(printf 'ABC' | tb xxd | head -n 1 | cut -d' ' -f1)" "00000000:"
+chk xxd_hex "$(printf 'ABC' | tb xxd | head -n 1 | grep -c '414243')" "1"
+chk xargs_n1 "$(printf 'a b c\n' | cu xargs -n 1 echo | tr '\n' ',')" "a,b,c,"
+chk xargs_default "$(printf 'one two\n' | cu xargs | tr '\n' ',')" "one two,"
+chk xargs_I "$(printf 'a\nb\n' | cu xargs -I@ echo 'x=@' | tr '\n' ',')" "x=a,x=b,"
+chk xargs_0 "$(printf 'a b\0c d\0' | cu xargs -0 -n 1 echo | tr '\n' ',')" "a b,c d,"
+MD=$(cu mktemp -d "$TMP/md.XXXXXX")
+if [ -d "$MD" ]; then r=yes; else r=no; fi
+chk mktemp_dir "$r" "yes"
+chk timeout_zero "$(cu timeout 0 sleep 5 >/dev/null 2>&1; echo $?)" "124"
+chk nice19 "$(cu nice -n 19 /bin/echo hi)" "hi"
+chk env_i "$(FOO=bar "$B/env_host_bin" -i A=1 /usr/bin/env | sort | tr '\n' ',')" "A=1,"
+chk env_i_empty "$(FOO=bar "$B/env_host_bin" -i /usr/bin/env | wc -l)" "0"
+chk env_i_print "$(FOO=bar "$B/env_host_bin" -i A=1 B=2 | tr '\n' ',')" "A=1,B=2,"
+chk env_set "$(FOO=bar "$B/env_host_bin" FOO=baz /usr/bin/env | grep '^FOO=')" "FOO=baz"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

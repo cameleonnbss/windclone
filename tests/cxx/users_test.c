@@ -63,6 +63,14 @@ int main(void)
     ok(perm_can_chown(0), "root may chown");
     ok(perm_can_chown(1000) == 0, "normal user may not chown");
 
+    /* --- sticky directory (1777 /tmp) ---------------------------------- */
+    ok(perm_sticky_ok(041777, 0, 1000, 1000, 1), "sticky: owner removes own file");
+    ok(perm_sticky_ok(041777, 0, 1000, 1001, 1) == 0, "sticky: other user refused");
+    ok(perm_sticky_ok(041777, 0, 0, 0, 1), "sticky: root removes any file");
+    ok(perm_sticky_ok(041777, 1000, 0, 1000, 1), "sticky: directory owner removes");
+    ok(perm_sticky_ok(041777, 1000, 9999, 1000, 1), "sticky: dir owner removes other file");
+    ok(perm_sticky_ok(040755, 0, 0, 1001, 1), "non-sticky directory has no owner rule");
+
     /* --- passwd parsing and lookup ------------------------------------ */
     struct wp_user u;
     ok(wp_parse_user("user:x:1000:1000:user:/home/user:/bin/sh", &u) == 1, "parse user");

@@ -1,0 +1,11 @@
+wcpkg-v1
+name: cut-example
+version: 1.0.0
+description: Exemple wcpkg : couper des colonnes
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/cut.sh 0755 63 0360489953252bd49ea362e9dc35c0a8ee9881e0cc17c821b63d17c494d974a3
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IGN1dApwcmludGYgJ2E6YjpjXG4nIHwgY3V0IC1k
+OiAtZjIK
+endfile
+endpkg
