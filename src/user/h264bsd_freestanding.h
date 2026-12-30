@@ -7,7 +7,11 @@
 /* Provide malloc/free using a static heap with a free list so buffers reused
  * across decoded frames do not exhaust the heap. */
 #define H264BSD_HEAP_SIZE (4 * 1024 * 1024)
+#ifdef WC_BIG_VIDEO
+static unsigned char *h264bsd_heap;
+#else
 static unsigned char h264bsd_heap[H264BSD_HEAP_SIZE];
+#endif
 static unsigned long h264bsd_heap_pos = 0;
 struct h264bsd_blk { unsigned long size; struct h264bsd_blk *next; };
 static struct h264bsd_blk *h264bsd_free_list = 0;
@@ -36,6 +40,12 @@ static void *malloc(size_t size) {
         pp = &b->next;
     }
     unsigned long need = sizeof(struct h264bsd_blk) + size;
+#ifdef WC_BIG_VIDEO
+    if (!h264bsd_heap)
+        h264bsd_heap = (unsigned char *)wc_big_alloc((void **)&h264bsd_heap,
+                                                     H264BSD_HEAP_SIZE);
+    if (!h264bsd_heap) { h264bsd_malloc_fails++; return 0; }
+#endif
     if (h264bsd_heap_pos + need > H264BSD_HEAP_SIZE) { h264bsd_malloc_fails++; return 0; }
     struct h264bsd_blk *b =
         (struct h264bsd_blk *)(void *)(h264bsd_heap + h264bsd_heap_pos);

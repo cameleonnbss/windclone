@@ -28,7 +28,13 @@
 #define PNG_IDAT_MAX  65536
 
 static uint8_t png_dec_idat[PNG_IDAT_MAX];
-static uint8_t png_dec_raw[PNG_SRC_MAX_H * (1 + PNG_SRC_MAX_W * 4)];
+#define PNG_DEC_RAW_SIZE (PNG_SRC_MAX_H * (1 + PNG_SRC_MAX_W * 4))
+#ifdef WC_BIG_JPEG
+/* Browser: 1.2 MiB of inflate output mapped on demand (wcbig.h). */
+static uint8_t *png_dec_raw;
+#else
+static uint8_t png_dec_raw[PNG_DEC_RAW_SIZE];
+#endif
 static uint8_t png_dec_plte[256 * 3];
 static uint8_t png_dec_trns[256];
 static int     png_dec_plte_n;
@@ -133,6 +139,16 @@ static int png_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
 
     if (len < 8)
         return JPEG_ERR_FORMAT;
+#ifdef WC_BIG_JPEG
+    if (!png_dec_raw) {
+        void *p = wc_mmap(0, (unsigned long)PNG_DEC_RAW_SIZE,
+                          WC_PROT_READ | WC_PROT_WRITE,
+                          WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+        if (p == WC_MAP_FAILED || (long)p < 0)
+            return JPEG_ERR_CAP;
+        png_dec_raw = (uint8_t *)p;
+    }
+#endif
     for (int i = 0; i < 8; i++)
         if (data[i] != sig[i])
             return JPEG_ERR_FORMAT;
@@ -200,7 +216,7 @@ static int png_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
     bitspp = channels * depth;
     stride = ((unsigned long)w * (unsigned long)bitspp + 7UL) / 8UL;
     need = (unsigned long)h * (stride + 1UL);
-    if (need > sizeof png_dec_raw)
+    if (need > PNG_DEC_RAW_SIZE)
         return JPEG_ERR_BIG;
 
     if (idat_n < 6 || (png_dec_idat[0] & 0x0FU) != 8 ||
@@ -210,7 +226,7 @@ static int png_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
     {
         unsigned long produced = 0;
         int err = inflate_bytes(png_dec_idat + 2, idat_n - 6UL, png_dec_raw,
-                                sizeof png_dec_raw, &produced);
+                                PNG_DEC_RAW_SIZE, &produced);
         if (err != INFLATE_OK)
             return JPEG_ERR_TRUNC;
         if (produced < need)

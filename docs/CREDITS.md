@@ -1230,3 +1230,22 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/wincraft-fin-niveau3.png` (fin du niveau 3, 3/3) et
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
+
+## Lot navigateur 0.1.801 (issue #222)
+
+- Aucune nouvelle bibliotheque, police, image ou ressource tierce n'a ete
+  ajoutee pour ce lot. Les corrections memoire (`wc_mmap` via `wcbig.h`),
+  les ajustements de fidelite Edge, les tests et la documentation sont du
+  code original WindClone sous licence MIT.
+- Les composants tiers deja credites restent seuls embarques : libcss,
+  libparserutils, libwapcaplet (MIT, NetSurf), gumbo-parser (Apache-2.0),
+  Duktape (MIT), BearSSL (MIT), dav1d 1.5.0 (BSD-2-Clause), simplewebp
+  (BSD-3-Clause), Monocypher (BSD-2-Clause/CC0), les polices Selawik,
+  Crimson Text et JetBrains Mono (licences dans `resources/fonts/` et
+  `docs/CREDITS.md`) ; aucun code tiers n'a ete modifie pour ce lot.
+- Les captures du lot 0.1.801 (`captures/edge-v2-*.png`,
+  `captures/edge-v2-real-*.png`, `captures/edge-fidelite-*.png`,
+  `captures/navigateur-lot2-*.png`, `captures/navigateur-lot3-*.png` et les
+  copies `captures/edgechrome-0.1.801-*.png`) sont des captures d'ecran
+  reelles de QEMU sur l'ISO WindClone 0.1.801, encodees en PNG par
+  `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.

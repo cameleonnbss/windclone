@@ -168,9 +168,11 @@ persistants, formulaires POST, historique et favoris persistants dans
 
 ## Differences connues avec Edge
 
-- Le rendu reste un moteur HTML/CSS interne (pas Chromium) : pas de
-  `background-image: url(...)`, pas de police web telechargee (`@font-face`
-  reconnu mais police bitmap interne), `calc()` ne melange pas px et %.
+- Le rendu reste un moteur HTML/CSS interne (pas Chromium) : la liste exacte
+  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.801,
+  est en fin de document (section « Rendu exact : supporte et manquant ») ;
+  les limitations historiques des sections precedentes peuvent avoir ete
+  levees par les lots suivants.
 - Les URL longues en gras (titre h1) peuvent perdre une espace a cause du
   retour a la ligne du moteur ; les titres de page d'erreur sont gardes courts.
 - Le noyau ne mene qu'une requete reseau a la fois : le chargement des onglets
@@ -182,8 +184,8 @@ persistants, formulaires POST, historique et favoris persistants dans
   correspond au site courant ; les cookies sont stockes par le noyau dans
   `/Users/<user>/cookies.txt` et l'ecran passe par `SYS_COOKIE_CTL 109`.
   Cache : cache disque simple des pages HTTP GET hors YouTube, TTL 120 s,
-  pas de cache pour HTTPS ni pour les images. Telechargements : pas de
-  dossier ni de reprise de telechargement ; le bouton Supprimer efface le
+  pas de cache pour HTTPS ni pour les images. Telechargements : le dossier `/Telechargements` est cree a la demande depuis
+  0.1.801 ; pas de reprise de telechargement ; le bouton Supprimer efface le
   fichier. Restauration de session : l'onglet actif peut etre une page
   `about:` (`about:historique`, `about:cookies`), les onglets
   d'arriere-plan ne reprennent que les URL HTTP(S) ; pas d'etat de
@@ -1221,3 +1223,214 @@ Lecture :
   desormais comptes (`gfx: image echec illisible .../ip3/....ico`) et la
   pastille « N alertes » le signale sans bloquer.
 
+
+## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact
+
+- **Lancement sous la main 0.1.800** : sur l'ISO 0.1.800 construite avec la
+  carte memoire courante (~46 Mio utilisables en QEMU `-m 512`), le binaire
+  `browser` decomposait encore environ 33 Mio de bss et echouait au chargement
+  ELF (`out of physical frames`, puis `exceeds the per-process memory limit`).
+  Sans toucher au noyau ni aux autres lots, les grands tampons du navigateur
+  passent a la demande par `wc_mmap` (`src/user/wcbig.h`) : `page`,
+  `last_html`, `img_file` et `img_rgb` dans `src/browser/browser.c`
+  (`WC_BIG_JPEG`), `jpg_planes` dans `src/user/jpeg.h`, `png_dec_raw` dans
+  `src/user/png.h` ; `read_big()` touche les pages par morceaux avant de lire
+  `/net/fetched` (les copies noyau exigent des pages presentes). Les tampons
+  video, H.264 et PCM du lecteur integre (`annexb_buf`, `h264bsd_heap`, `rgb`,
+  `vp_scaled_pcm`, `vp_aac_pcm`, `pcm16_buf`) sont aussi des `wc_mmap` a la
+  demande sous `WC_BIG_VIDEO` (`src/user/vidplay_embed.c`,
+  `src/user/h264bsd_freestanding.h`, `src/browser/browser.c`) : le rendu d'une
+  page reelle HTTPS longue (Wikipedia, 400 913 octets) ne epuise plus les
+  ~46 Mio de RAM utilisables (avant ce deplacement : `OOM pmm_alloc_frame
+  exhausted (free 0 frames)` pendant le rendu). Taille finale mesuree : texte
+  2 957 022, donnees 44 952, bss 9 304 336, total `dec` 12 306 310 octets
+  (contre 36 231 606 avant). Les captures de cette section sont des PNG reels
+  produits par QEMU (`_shot_png`, en-tete PNG verifiee).
+- **Fidelite Edge corrigee** : l'onglet Nouvel onglet s'intitule « Nouvel
+  onglet » (et non « Accueil ») ; l'aide en bas du nouvel onglet est remontee
+  dans la fenetre et decalee apres le rail lateral ; la barre de defilement de page n'apparait plus sur une
+  page plus courte que la zone de contenu (`g_page_h` borne a `GFX_BODY_H`) ;
+  les menus trois points, sous-menus, suggestions de l'omnibox et menus
+  contextuels suivent le theme clair/sombre (blanc sous theme clair, sombre
+  sous theme sombre) ; une URL saisie dans la barre d'adresse qui designe un
+  fichier telechargeable (`.txt`, archive, document, sans etre une image ou
+  une video) lance le telechargement sans quitter la page, par le meme chemin
+  que les liens numerotes ; le dossier de destination est cree s'il manque
+  (`wc_mkdir`), journal `browser: download url ...`, `browser: download start
+  ...`, `browser: downloaded N bytes to /Telechargements/fichier.txt`.
+- **HTTP/2** : non implemente, justification technique de 0.1.780 conservee
+  et applicable telle quelle : « Le noyau a un TCP mono-flux et le client TLS
+  BearSSL est epingle TLS 1.2/HTTP/1.1 ; un vrai HTTP/2 exige ALPN, trames
+  binaires, HPACK, multiplexage et controle de flux, soit un nouveau transport
+  complet pour un gain nul sur les pages locales et le budget RAM de 72 Mio.
+  `curl --http2` continue donc a le dire clairement (`shell: curl http2
+  unsupported - using HTTP/1.1`) et sert la page en HTTP/1.1 ; le proxy HTTPS
+  CONNECT est livre a la place. » Le navigateur et `curl` restent donc en
+  HTTP/1.1 sur TLS 1.2/1.3 negocie par BearSSL.
+- **Preuves ISO 0.1.801** : ISO finale `windclone-0.1.801.iso` SHA-256
+  `b5491bf627dab2edb3ed95438eeb12ec5374a9545ab9c7e60e926e11c5fd1f8f`
+  (164 241 408 octets, build `make -j4` rc=0 ; la documentation n'entre pas
+  dans l'ISO). Les 13 scenarios navigateur rejoues sur cette ISO finale
+  donnent tous rc=0 : `edge-v2.py` (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py`
+  (`EDGE V2 REAL HTTPS OK`, 3 ok : example.com, github.com,
+  fr.wikipedia.org/wiki/Windows_11) ; `edgechrome` (1 ok, 0 echec) ;
+  `edgecss` (rc=0, `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6
+  fontface=1`, 66 items) ; `edge-fidelite` (`EDGE FIDELITE TEST OK`, 6 groupes
+  ok, 0 echec, Wikipedia 400 913 octets rendue et defilee) ; `browserjs`
+  (`scripts=3 ok=2 erreurs=1` attendu, `title JS WindClone`, gzip 12 150 ->
+  620 126 octets) ; `tls` (rc=0, TLS 1.2) ; `tlscert` (rc=0, certificat
+  auto-signe rejete) ; `browserhttps` (rc=0, `https: status 2`) ;
+  `https_real` (rc=0, example.com et github.com en TLS 1.2 valide) ;
+  `navigateur-lot2` (`NAVIGATEUR LOT2 TEST OK`, 7 ok) ; `navigateur-lot3`
+  (`NAVIGATEUR LOT3 TEST OK`, 5 ok) ; `dlprogress` (barre, pourcentage,
+  vitesse, Annuler supprime le partiel, telechargement normal termine).
+  `make test-cxx` rc=0 : users 58/0, wcpkg 46/0, win32_seh 43/0, tmpfs 266 ok,
+  sh_core 57/0, top 17/0, utime 38 ok, sh 89/0, text 244/0, coreutils 101/0,
+  toybox 72 ok, tar 261/0, utimes 33/0. `test-python.py` rc=0 :
+  `PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`.
+  Captures : 46 PNG modifies ou ajoutes verifies avec en-tete PNG
+  (`\x89PNG\r\n\x1a\n`), aucun PPM renomme ; captures cles ouvertes a l'oeil
+  (edgechrome newtab/menus, edge-v2 tabs, edge-v2-real Wikipedia,
+  edge-fidelite Wikipedia defilee) : pages ouvertes et lisibles.
+
+### Rendu exact : supporte et manquant
+
+Etat verifie par les scenarios de l'ISO 0.1.801 (les compteurs de chaque
+scenario sont donnes avec les preuves ci-dessus). Cette liste est la reference
+pour ce qui s'affiche ou non ; une fonction absente n'est pas simulee.
+
+#### HTML
+
+Supporte :
+- HTML5 via gumbo-parser 0.10.1 (repli analyseur maison), documents, titres,
+  paragraphes, blocs et lignes, listes, liens, tableaux (bordures, en-tetes,
+  `colspan`/`rowspan`), sauts et entites courantes.
+- Formulaires : `form` GET/POST `application/x-www-form-urlencoded`, `input`
+  texte/mot de passe/cache/case/radio/nombre/e-mail/envoye, `select` simple et
+  multiple (Ctrl+clic), `textarea`, `button`, `label`, `input type=file` avec
+  selecteur de fichier du VFS ; validation HTML5 de base (`required`, `email`,
+  `number` min/max, `pattern`, message d'erreur et `:invalid`).
+- Images `img` (`src`, `alt`, `srcset`), feuilles `<style>`, `<link>` et
+  `@import`, `meta http-equiv="refresh"` (2 sauts max, delai <= 5 s, schemas
+  `javascript:`/`data:` refuses), pages `about:` internes, lecture video
+  YouTube via lecteur integre.
+
+Manque :
+- `iframe`, `frame`, `object`/`embed`, `canvas`, `audio`/`video` HTML natifs,
+  SVG inline, MathML, `template`/Shadow DOM, composants web, `contenteditable`,
+  glisser-deposer, `details`/`summary` interactifs, `dialog`, Geolocation et
+  APIs d'application ; les balises inconnues sont rendues comme blocs/lignes
+  generiques sans comportement.
+
+#### CSS
+
+Supporte :
+- Cascade, styles en ligne, feuilles internes/externes/importees, libcss
+  (1 024 premiers elements selectionnes, repli maison au-dela), selecteurs
+  element/classe/id/descendants/groupe, `:hover`, `:focus`, `:link`/`:visited`
+  et attributs simples ; couleurs, fonds couleur et `background-image: url()`
+  avec `cover`/`contain`/`repeat`/position en pourcentage et coins arrondis
+  rognant l'image.
+- Boite : `margin`/`padding`/`border` par cote, `border-radius`, `box-shadow`,
+  largeurs/hauteurs en px/%/em/rem/vw/vh, `min/max-width/height`, `box-sizing`
+  content-box/border-box, `display` block/inline/inline-block/none/table/
+  flex/grid, `float`, `clear`, `vertical-align`, `overflow` visible/hidden et
+  `auto`/`scroll` vertical et horizontal des boites a taille fixe (barre
+  dessinee, molette, clavier, glisser du pouce).
+- Flex : lignes/colonnes, `wrap`, `grow`/`shrink`/`basis`, `justify-content`,
+  `align-items`, `align-content`, `gap` ; grille : colonnes fr/auto/px/%,
+  lignes px, `grid-template-areas`, placement explicite, `span`, `minmax`,
+  `gap`, `dense`, `auto-fill`/`auto-fit` (8 pistes max).
+- Positionnement : static, relative, absolute, fixed, sticky (top/left et
+  bornes du conteneur), `z-index` (tri, negatif ramene a 0), `visibility:
+  hidden/collapse`.
+- Texte et polices : familles embarquees et `@font-face`, tailles, gras,
+  italique, couleur, alignement, `line-height`, `list-style-type`,
+  `text-decoration`, `white-space` simple, `@keyframes`/`animation` et
+  `transform`/`transition` simples, `opacity`, `calc()` simple et mixte dans
+  les cas documentes, `min()`/`max()`/`clamp()` partiels, unites `vw`/`vh`/
+  `ch` hors `calc()`, `@media` (`min/max-width/height` en px/em/rem,
+  `orientation`, `prefers-*`, `hover`, `pointer`) reevalue au redimensionnement.
+
+Manque :
+- `calc()` avec unites melangees non documentees, `var()`/variables CSS,
+  `@supports`, `:checked` (les menus a case a cocher CSS ne s'ouvrent pas),
+  `:nth-child`/pseudo-elements avances, `content`, compteurs, filtres,
+  `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
+  complexes, transitions animees de proprietes non gerees, `position: sticky`
+  hors blocs/tableaux pris en charge, isolation des contextes d'empilement,
+  defilement horizontal de la page entiere, barres de defilement des iframes,
+  `select` avec recherche, validation HTML5 avancee (`setCustomValidity`,
+  `novalidate`), `background-attachment`, `background-clip`, mosaique fine
+  d'images de fond, `@page` et impression.
+
+#### JavaScript
+
+Supporte :
+- Duktape (MIT) : scripts inline et externes, exceptions sans tuer la page
+  (`js: scripts=... ok=... erreurs=...`), DOM JavaScript jusqu'a 8 192 noeuds
+  (arene de chaines 1,125 Mio), lecture/ecriture du DOM et evenements de base,
+  `XMLHttpRequest`, `fetch` asynchrone local (HTTP/HTTPS via le noyau), JSON,
+  transformations ES modules et `async`/`await` (tampon 2 Mio), reponse gzip/
+  deflate, minuterie/rendu apres script.
+
+Manque :
+- Pas de moteur ES2020+ complet : WebAssembly, Workers, SharedArrayBuffer,
+  modules natifs dynamiques, `Proxy`/`Reflect` complets, APIs navigateur
+  modernes (Canvas 2D/WebGL, IndexedDB, Service Worker, Geolocation,
+  Notifications, Shadow DOM, ResizeObserver/IntersectionObserver), chargeurs
+  de bundles type V8/Chromium. Les scripts au-dela de 7 Mio, modules au-dela
+  de 2 Mio et pages dont le script depasse ~5 s sont refuses/tronques ; les
+  sites qui exigent un bundle JS moderne (Google Search, applications SPA
+  lourdes) ne s'affichent pas et gardent le repli documente.
+
+#### Images
+
+Supporte :
+- JPEG (decodeur interne, orientations de base), PNG (RGBA/palette/transparence,
+  decodeur interne), GIF (palette, transparence, entrelacement, animation
+  multi-images horodatee), BMP 24/32 bits non compresse, WebP lossy/lossless
+  simple (arene 6 Mio, environ 480x300 et 64 Kio par image, 24 images par
+  page), SVG statique (sous-ensemble fixed-point : viewBox, groupes,
+  transformations, chemins M/L/H/V/C/S/Q/T/A/Z, rect arrondi, circle, ellipse,
+  polyline, polygon, line, remplissages, opacites, evenodd, degrades
+  approximants), AVIF 8 bits via dav1d 1.5.0 (conteneur ISOBMFF, flux AV1,
+  conversion YUV vers RGB), favicons `.ico` simples, `srcset`.
+
+Manque :
+- SVG dynamique : `<text>`, `clipPath`, filtres, CSS interne, animations SMIL
+  et scripts SVG ; GIF anime uniquement en sequence d'images (pas de
+  transparence dispose avancee), pas de WebP anime ni APNG ; JPEG progressif
+  ou 12 bits, JPEG 2000, JPEG XL, HEIC/HEIF, TIFF, PSD, RAW ; AVIF 10/12 bits,
+  sequences AVIF animees et alpha AVIF non garantis ; images de plus de
+  256 Kio, WebP au-dela de l'arene, plus de 24 images chargees par page ;
+  decodeurs `data:`/`about:` non geres pour les fonds.
+
+#### Polices
+
+Supporte :
+- Trois familles vectorielles embarquees (Selawik pour `sans-serif`/systeme,
+  Crimson Text pour `serif`, JetBrains Mono pour `monospace`) avec rasteriseur
+  TrueType interne (point fixe 16.16, courbes quadratiques, gras/italique
+  synthetiques ou faces reelles, cache de glyphes en `mmap` 16 Mio).
+- `@font-face` : telechargement TTF/OTF/WOFF/WOFF2, chargement vectoriel TTF
+  direct, conversion WOFF 1.0 en sfnt, journal `gfx: font ok ... vector`,
+  repli police bitmap/embarquee si absent ou invalide.
+
+Manque :
+- OTF/CFF non decode, WOFF2/Brotli non decompresse (repli documente), polices
+  variables, fontes couleur/emoji, kerning/ligatures avances, sous-ensemble
+  Unicode au-dela des tables `cmap` 4/12 lues, telechargement de polices
+  au-dela des 8 familles `@font-face` par page.
+
+#### Limites generales connues
+
+- Navigateur monotache, une seule requete reseau a la fois, pas de
+  parallelisme des ressources ; rendu moderne dimensionne pour une page de
+  ~400 Kio et un DOM de 12 288 noeuds (8 192 cote JS).
+- Pas de cache disque HTTPS, cache HTTP GET TTL 120 s, pas de reprise de
+  telechargement, pas de choix de dossier ; session restauree sans etat de
+  formulaire ni defilement.
+- Rendu non Chromium : pas de moteur de composition GPU, pas de composants
+  natifs Edge (Collections/PDF/lecteur PDF), pas de DRM, pas de synchronisation
+  de compte ; HTTP/2 non implemente (justification ci-dessus).
