@@ -1181,3 +1181,19 @@ SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
 - Captures `docs/screenshots/gui-tinycalc.png`,
   `docs/screenshots/gui-notebook.png`, `docs/screenshots/gui-shiyin.png` :
   copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.782.
+
+## Lot jeux 0.1.796
+
+- Aucune ressource tierce nouvelle n'a ete ajoutee : l'ecran de fin de niveau
+  WinCraft, l'objectif « minerai de diamant », le niveau suivant, le crochet
+  de test F9 de DOOM et les tests `wincraft-level-test.py` /
+  `wincraft-cycle-test.py` sont du code original WindClone sous licence MIT.
+  Claude est credite comme co-auteur des commits.
+- Les ressources deja credittees plus haut restent utilisees sans changement :
+  textures ambientCG et Rosources (CC0 1.0), police Minecraft-Font d'Idrees
+  Hassan (SIL OFL 1.1), sons OpenGameArt (CC0 1.0), moteur doomgeneric et
+  Freedoom phase 1 (GPL-2.0 / BSD modifiee).
+- Captures `docs/screenshots/wincraft-fin-niveau1.png`,
+  `wincraft-fin-niveau2.png`, `wincraft-cycle-night.png` et
+  `wincraft-cycle-day.png` : copies d'ecran reelles de QEMU sur l'ISO
+  WindClone 0.1.796.

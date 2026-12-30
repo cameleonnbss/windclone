@@ -495,6 +495,43 @@ static void draw_dead(int x, int y, int w, int h)
     button(bx, by + bh + gap, bw, bh, "Retour au titre", hit(g_mx, g_my, bx, by + bh + gap, bw, bh));
 }
 
+/* ---- end of level (0.1.796) ------------------------------------------- */
+/* WinCraft level N is complete when the player brings N diamond ores back
+ * to the inventory. The C engine fills the numbers, this screen shows the
+ * result: title, objective line, "Niveau suivant" and "Retour au titre". */
+static int g_win_level = 1, g_win_have = 0, g_win_need = 1;
+static void scat_int(char *b, int cap, int *n, int v)
+{
+    char t[12];
+    int k = 0;
+    if (v < 0) { scat(b, cap, n, "-"); v = -v; }
+    if (v == 0) t[k++] = '0';
+    while (v > 0) { t[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) { char c = t[--k]; if (*n < cap - 1) b[(*n)++] = c; }
+    b[*n] = 0;
+}
+
+static void draw_win(int x, int y, int w, int h)
+{
+    veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 192, 208);
+    const char *title = "NIVEAU TERMINÉ";
+    wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 150, title, gfx_rgb(0xFF, 0xFF, 0x55));
+    char sub[96];
+    int n = 0;
+    scat(sub, sizeof sub, &n, "Niveau ");
+    scat_int(sub, sizeof sub, &n, g_win_level);
+    scat(sub, sizeof sub, &n, "  Minerai de diamant : ");
+    scat_int(sub, sizeof sub, &n, g_win_have);
+    scat(sub, sizeof sub, &n, "/");
+    scat_int(sub, sizeof sub, &n, g_win_need);
+    int sw = wct_tw(sub);
+    wct(x + (w - sw) / 2, y + h / 2 - 96, sub, gfx_rgb(0xFF, 0xFF, 0xFF));
+    int bw = 400, bh = 40, gap = 8;
+    int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
+    button(bx, by, bw, bh, "Niveau suivant", hit(g_mx, g_my, bx, by, bw, bh));
+    button(bx, by + bh + gap, bw, bh, "Retour au titre", hit(g_mx, g_my, bx, by + bh + gap, bw, bh));
+}
+
 /* ---- recipe rows (36 px pitch, 32 px icon at exact 2x) ----------------- */
 /* ---- container screens: real slots, cursor stack, drag and drop -------- */
 enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT };
@@ -955,6 +992,13 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
 /* ---- public C surface -------------------------------------------------- */
 extern "C" {
 
+void wcui_win_info(int level, int need, int have)
+{
+    g_win_level = level;
+    g_win_need = need;
+    g_win_have = have;
+}
+
 void wcui_init(void)
 {
     if (g_inited) return;
@@ -1043,6 +1087,7 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
     case WC_SC_PAUSE: draw_pause(x, y, w, h); break;
     case WC_SC_DEAD: draw_dead(x, y, w, h); break;
+    case WC_SC_WIN: draw_win(x, y, w, h); break;
     case WC_SC_INV: g_screen = WC_SC_INV; draw_container(x, y, w, h); break;
     case WC_SC_CRAFT: g_screen = WC_SC_CRAFT; draw_container(x, y, w, h); break;
     case WC_SC_CHEST: g_screen = WC_SC_CHEST; draw_container(x, y, w, h); break;
@@ -1152,6 +1197,13 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
         if (hit(mx, my, bx, by, bw, bh)) return WC_ACT_DEAD_RESPAWN;
         if (hit(mx, my, bx, by + bh + gap, bw, bh)) return WC_ACT_DEAD_TITLE;
+        return WC_ACT_NONE;
+    }
+    if (g_screen == WC_SC_WIN) {
+        int bw = 400, bh = 40, gap = 8;
+        int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
+        if (hit(mx, my, bx, by, bw, bh)) return WC_ACT_WIN_NEXT;
+        if (hit(mx, my, bx, by + bh + gap, bw, bh)) return WC_ACT_WIN_TITLE;
         return WC_ACT_NONE;
     }
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT || g_screen == WC_SC_CHEST ||

@@ -33,6 +33,9 @@ void doomgeneric_Create(int argc, char **argv);
 void doomgeneric_Tick(void);
 /* vendor/doom/wc_port.c: player health/armor/ammo/weapons and state telemetry */
 extern void wc_doom_report(void);
+/* vendor/doom/wc_port.c: test hook that calls the engine's G_ExitLevel() */
+extern void wc_doom_debug_exit(void);
+extern int gamestate;                    /* gamestate_t: 0 = GS_LEVEL */
 
 /* ---- key queue ---------------------------------------------------------- */
 #define KEYQ_N 32
@@ -177,6 +180,12 @@ void doom_poll_keys(void)
     while ((ev = keyboard_take_raw()) >= 0) {
         int sc = ev & 0xFF;
         int down = (ev >> 8) & 1;
+        /* F9 in a level: test hook, leaves the level through G_ExitLevel()
+         * (the exit switch path); the engine never sees this key */
+        if ((sc & 0x7F) == 0x43 && gamestate == 0) {
+            if (!(sc & 0x80)) wc_doom_debug_exit();
+            continue;
+        }
         unsigned char k = (sc & 0x80) ? scan_to_doom_ext(sc & 0x7F)
                                       : scan_to_doom(sc);
         if (k) key_push(down, k);
@@ -189,7 +198,6 @@ void DG_Init(void) { }
 static unsigned doom_frames;
 static int doom_last_state = -1;
 static int doom_last_level = -1;
-extern int gamestate;                    /* gamestate_t: 0 = GS_LEVEL */
 extern int gameepisode, gamemap;
 
 void DG_DrawFrame(void)

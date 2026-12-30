@@ -15,6 +15,17 @@
 #include "doomstat.h"
 #include "doomdef.h"
 #include "d_player.h"
+#include "g_game.h"
+
+/* Debug hook for the level-transition test (F9 in doom_wc.c): it calls the
+ * engine's own G_ExitLevel(), exactly what the E1M2 exit switch does, so the
+ * test proves the real intermission -> G_WorldDone -> next map path. */
+void wc_doom_debug_exit(void)
+{
+    if (gamestate != GS_LEVEL) return;
+    printf("debug exit episode=%d map=%d\n", gameepisode, gamemap);
+    G_ExitLevel();
+}
 
 void wc_doom_report(void)
 {
@@ -26,7 +37,10 @@ void wc_doom_report(void)
 
     if (st != last_state) {
         if (st == GS_INTERMISSION) {
-            printf("intermission episode=%d map=%d\n", gameepisode, gamemap);
+            printf("intermission episode=%d map=%d next=%d\n",
+                   gameepisode, gamemap, gameepisode == 1 && gamemap == 8 ? 0 : gamemap + 1);
+        } else if (st == GS_LEVEL && (last_state == GS_INTERMISSION || last_state == GS_DEMOSCREEN)) {
+            printf("level start episode=%d map=%d\n", gameepisode, gamemap);
         } else if (st == GS_DEMOSCREEN &&
                    (last_state == GS_LEVEL || last_state == GS_INTERMISSION)) {
             printf("back to menu\n");

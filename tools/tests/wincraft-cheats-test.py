@@ -145,8 +145,8 @@ def run(proc):
     pos = len(log_text())
     m.type_text("t")
     check(r"wincraft: cheat open", "T opens the cheat prompt", 8, pos)
-    m.type_text("give diamond 5\n")
-    check(r"wincraft: cheat give 17 5\b", "/give diamond 5 adds 5 diamond ore", 8, pos)
+    m.type_text("give redstone 5\n")
+    check(r"wincraft: cheat give 18 5\b", "/give redstone 5 adds 5 redstone ore", 8, pos)
 
     # '/' starts the prompt with a slash.
     pos = len(log_text())

@@ -241,10 +241,7 @@ vérifiable par le test de bout en bout, sans modifier le gameplay :
   - Échap, Bas, Entrée (Options), Entrée (End Game), `y` → `doom: back to
     menu`, `doom: state 3`, musique du titre relancée ; captures
     `/tmp/wc-b8-doom-endgame.ppm` et `/tmp/wc-b8-doom-title-again.ppm` ;
-  - la fin de niveau elle-même (intermission) n'est pas déclenchée par le
-    test : pas de moyen déterministe de tuer tous les monstres d'E1M2 en
-    QEMU ; la télémétrie `doom: intermission` est en place pour un futur
-    scénario (démo dirigée ou route scriptée).
+  - le passage E1M2 -> E1M3 est testé depuis 0.1.796 (voir ci-dessous).
 
 Pour lancer : `python3 tools/tests/doom-test.py windclone.iso` (~4 min).
 Résultat sur l'ISO 0.1.783 : `DOOM TEST OK`, 0 FAIL.
@@ -252,3 +249,36 @@ Résultat sur l'ISO 0.1.783 : `DOOM TEST OK`, 0 FAIL.
 Crédit : la musique est constituée des pistes MIDI livrées dans
 `resources/games/freedoom1.wad` par le **projet Freedoom** (licence BSD
 modifiée, voir `docs/CREDITS.md` et `resources/games/FREEDOOM-LICENSE.md`).
+
+## Fin de niveau E1M2 -> E1M3 (lot 0.1.796)
+
+Le moteur (`vendor/doom/g_game.c`) suivait déjà le chemin normal de fin de
+niveau : `G_ExitLevel()` -> `ga_completed` -> `G_DoCompleted()` (état
+`GS_INTERMISSION`, `wminfo.next = gamemap`) -> `WI_Start()` -> `WI_End()` ->
+`G_WorldDone()` -> `G_DoWorldDone()` (`gamemap = wminfo.next + 1`,
+`G_DoLoadLevel()`). Ce chemin n'était jamais exercé par le test.
+
+- **Télémétrie** (`vendor/doom/wc_port.c`) : à l'entrée en intermission,
+  `doom: intermission episode=E map=M next=N` (N = carte suivante, 0 après
+  E1M8) ; au retour en `GS_LEVEL` depuis l'intermission ou l'écran titre,
+  `doom: level start episode=E map=M`. Les lignes existantes
+  `doom: level E M` et `doom: state N` restent inchangées.
+- **Crochet de test F9** (`doom_wc.c`) : dans un niveau (`gamestate == 0`),
+  la touche F9 n'est plus envoyée au moteur ; elle appelle
+  `wc_doom_debug_exit()` (`wc_port.c`) qui journalise
+  `doom: debug exit episode=E map=M` puis appelle `G_ExitLevel()`, exactement
+  comme l'interrupteur de sortie d'E1M2. Hors d'un niveau, F9 garde son rôle
+  de menu (chargement rapide).
+- **Test** (`tools/tests/doom-test.py`) : après l'arrivée en E1M2 par
+  `idclev12`, F9 -> `doom: debug exit episode=1 map=2`, puis
+  `doom: intermission episode=1 map=2 next=3` (capture
+  `/tmp/wc-b8-doom-intermission.ppm`), touche Espace/Entrée pour accélérer
+  l'écran, puis `doom: level start episode=1 map=3`, `doom: level 1 3` et
+  `doom: music e1m3` (capture `/tmp/wc-b8-doom-e1m3.ppm`). Le reste du test
+  (menu, End Game, retour au titre, fermeture, menu Démarrer) tourne ensuite
+  dans E1M3. Résultat sur l'ISO 0.1.796 : **DOOM TEST OK**, 40 PASS / 0 FAIL
+  (`/tmp/doom-792.out`), capture de l'arrivée en E1M3
+  `docs/screenshots/doom-e1m3.png`.
+- **Limite** : le test n'atteint pas l'interrupteur d'E1M2 en marchant ;
+  F9 entre par la même fonction moteur que l'interrupteur, mais le chemin
+  physique porte -> ligne de sortie n'est pas joué par le test.

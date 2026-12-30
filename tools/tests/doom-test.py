@@ -319,6 +319,35 @@ def run(proc):
         fail("monsters did not damage the player in E1M2 (missing 'doom: hurt')")
     m.shot("/tmp/wc-b8-doom-hurt.ppm")
 
+    # ---- end of level: E1M2 exit -> intermission -> E1M3 -----------------
+    # F9 in a level is the WindClone test hook (wc_port.c): it calls the
+    # engine's own G_ExitLevel(), the same path as the E1M2 exit switch.
+    # The engine then shows the intermission screen and G_WorldDone loads
+    # the next map of episode 1.
+    pos = len(log_text())
+    m.qmp.key_event("f9", True)
+    time.sleep(0.3)
+    m.qmp.key_event("f9", False)
+    check(r"doom: debug exit episode=1 map=2\b", "F9 triggers the level exit in E1M2", 8, pos)
+    check(r"doom: intermission episode=1 map=2 next=3\b",
+          "E1M2 reaches the intermission screen and announces E1M3", 8, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-doom-intermission.ppm")
+    # Space (BT_USE) accelerates the intermission: one press skips the
+    # stat count-up, a second one skips the "next location" screen. A short
+    # hold guarantees at least one game tic sees the button.
+    for _ in range(2):
+        m.qmp.key_event("spc", True)
+        time.sleep(0.3)
+        m.qmp.key_event("spc", False)
+        time.sleep(0.8)
+    check(r"doom: level start episode=1 map=3\b",
+          "the intermission loads E1M3 (doom: level start episode=1 map=3)", 15, pos)
+    check(r"doom: level 1 3\b", "E1M3 is the active level (doom: level 1 3)", 6, pos)
+    check(r"doom: music e1m3", "E1M3 starts its own music (doom: music e1m3)", 8, pos)
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom-e1m3.ppm")
+
     # ---- keyboard menu: Escape opens the menu, arrows move in it --------
     pos = len(log_text())
     m.qmp.chord("esc")

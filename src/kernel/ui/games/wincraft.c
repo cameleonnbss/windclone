@@ -85,6 +85,7 @@ extern int  wcui_inv_total(void);
 extern void wcui_inv_clear(void);
 extern int  wcui_chest_total(void);
 extern int  wcui_furnace_smelted(void);
+extern void wcui_win_info(int level, int need, int have);
 
 /* ---- logging helpers --------------------------------------------------- */
 void wincraft_log(const char *msg)
@@ -1682,6 +1683,19 @@ static int air_meter = WC_SURV_AIR_MAX, air_timer, burn_ticks, burn_timer, was_i
 static fix spawn_px, spawn_py, spawn_pz;
 static int spawn_yaw, spawn_set;
 static int day_time = 12000;     /* 0.20 of the 600 s cycle: morning */
+/* WinCraft level (0.1.796): level N ends when the player brings N diamond
+ * ores back to the inventory; the end-of-level screen offers the next
+ * level (new world, seed advanced) or the title screen. */
+static int wc_level = 1;
+static int level_need(void) { return wc_level < 1 ? 1 : wc_level; }
+static void log_level_start(void)
+{
+    serial_write("wincraft: level ");
+    serial_write_dec((uint64_t)wc_level);
+    serial_write(" start goal diamond=");
+    serial_write_dec((uint64_t)level_need());
+    serial_write("\n");
+}
 /* cheat commands (see wincraft_cheats.h); not saved in world.wcd */
 static char cheat_buf[96];
 static int cheat_len, cheat_open, cheat_god, cheat_fly, cheat_mode;
@@ -2182,10 +2196,11 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 9 = items on the ground saved */
-    save_words[k++] = 9;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 10 = level saved */
+    save_words[k++] = 10;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
+    save_words[k++] = wc_level;
     save_words[k++] = org_x; save_words[k++] = org_z;
     save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
     save_words[k++] = yaw; save_words[k++] = pitch;
@@ -2250,6 +2265,9 @@ static int load_world(void)
     int k = 2;
     world_seed = (uint32_t)save_words[k++];
     day_time = save_words[k++];
+    wc_level = 1;
+    if (sver >= 10) wc_level = save_words[k++];
+    if (wc_level < 1 || wc_level > 999) wc_level = 1;
     if (sver >= 7) {
         org_x = save_words[k++]; org_z = save_words[k++];
         /* keep the window origin a multiple of the slide step */
@@ -3570,6 +3588,28 @@ static void update_day(int ticks)
     }
 }
 
+/* End of level: N diamond ores in the inventory open the win screen. */
+static void level_check(void)
+{
+    if (g_state != WC_SC_PLAY) return;
+    int have = wcui_inv_count(WC_B_DIAMOND_ORE);
+    int need = level_need();
+    if (have < need) return;
+    pointer_release();
+    g_state = WC_SC_WIN;
+    wcui_set_screen(WC_SC_WIN);
+    wcui_win_info(wc_level, need, have);
+    sfx(SFX_CRAFT);
+    serial_write("wincraft: level complete ");
+    serial_write_dec((uint64_t)wc_level);
+    serial_write(" diamond=");
+    serial_write_dec((uint64_t)have);
+    serial_write(" need=");
+    serial_write_dec((uint64_t)need);
+    serial_write("\n");
+    wincraft_log("screen win");
+}
+
 static void update_arrows(fix dt)
 {
     for (int i = 0; i < MAX_ARROWS; i++) {
@@ -3850,6 +3890,7 @@ static void start_solo(void)
         wincraft_log("world loaded");
     } else {
         world_seed = (uint32_t)timer_ticks() * 2654435761u + 0x2545F491u;
+        wc_level = 1;
         edit_count = 0;
         day_time = 12000;
         org_x = 0; org_z = 0; spawn_ax = -1;
@@ -3908,6 +3949,7 @@ static void start_solo(void)
     hud_biome = -1;
     update_biome_hud();
     music_resume_tick = (int)timer_ticks() + 10;
+    log_level_start();
 }
 
 /* ---- public API -------------------------------------------------------- */
@@ -3942,7 +3984,7 @@ int wincraft_captures_mouse(void)
     return g_state == WC_SC_PLAY && pointer_locked;
 }
 int wincraft_take_quit(void) { int q = g_quit; g_quit = 0; return q; }
-int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS); }
+int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WIN); }
 
 void wincraft_close(void)
 {
@@ -4096,7 +4138,8 @@ void wincraft_draw(int x, int y, int w, int h)
     wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross, air);
     if (g_state == WC_SC_PLAY && !pointer_locked) wcui_pointer_hint(x, y, w, h);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
-    else if (g_state == WC_SC_DEAD) wcui_draw_screen(WC_SC_DEAD, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
+    else     if (g_state == WC_SC_DEAD) wcui_draw_screen(WC_SC_DEAD, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
+    else if (g_state == WC_SC_WIN) wcui_draw_screen(WC_SC_WIN, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_INV) wcui_draw_screen(WC_SC_INV, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CRAFT) wcui_draw_screen(WC_SC_CRAFT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
@@ -4115,7 +4158,7 @@ void wincraft_wheel(int delta)
 /* New world from a chosen seed (cheat "/seed <n>"): the steps of the Solo
  * button in start_solo(), with the world logs printed again, so a scenario
  * can pick a known seed (dense trees, coast, ...) instead of the random one. */
-static void regen_world_seed(uint32_t seed)
+static void start_level_world(uint32_t seed)
 {
     world_seed = seed;
     edit_count = 0;
@@ -4157,6 +4200,11 @@ static void regen_world_seed(uint32_t seed)
     spawn_timer = 50;
     view_valid = 0;
     compute_target();
+}
+
+static void regen_world_seed(uint32_t seed)
+{
+    start_level_world(seed);
 }
 
 /* Cheat "/liquid water|lava col|row <n>": a spring at every cell of the
@@ -4413,7 +4461,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         return;
     }
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
-        g_state == WC_SC_DEAD) {
+        g_state == WC_SC_DEAD || g_state == WC_SC_WIN) {
         int prev = g_state;
         int act = wcui_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         int arg = wcui_action_arg();
@@ -4481,6 +4529,25 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             break;
         }
         case WC_ACT_DEAD_TITLE:
+            save_world();
+            g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
+            start_panorama();
+            wincraft_log("title");
+            break;
+        case WC_ACT_WIN_NEXT:
+            /* next level: a fresh world with the seed advanced by one step,
+             * the level counter pushed before the world logs */
+            if (wc_level < 999) wc_level++;
+            sfx(SFX_CLICK);
+            start_level_world(world_seed * 1664525u + 1013904223u);
+            g_state = WC_SC_PLAY; need_recenter = 0; pointer_locked = 0;
+            wcui_set_screen(WC_SC_PLAY);
+            wcui_win_info(wc_level, level_need(), 0);
+            wincraft_log("level next");
+            log_level_start();
+            view_valid = 0;
+            break;
+        case WC_ACT_WIN_TITLE:
             save_world();
             g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
             start_panorama();
@@ -4947,7 +5014,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (cursor_lock) { cursor_lock = 0; wincraft_log("cursor lock off"); }
     layout_logged = 0;                  /* log the layout again on the next open */
     if (g_state != WC_SC_PLAY) {
-        return 0;
+        return g_state == WC_SC_WIN ? 1 : 0;   /* keep repainting the win screen */
     }
     uint64_t now = timer_ticks();
     if (now == last_frame_tick) return 0;
@@ -4987,6 +5054,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         wcui_furnace_tick(steps);
         update_biome_hud();
     }
+    if (g_state == WC_SC_PLAY) level_check();
     if (g_state == WC_SC_PLAY) world_stream_tick();
     if (g_state == WC_SC_PLAY) compute_target();
     if (!left) pointer_swallow_left = 0;

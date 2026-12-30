@@ -2266,3 +2266,77 @@ Journaux : `captures/wincraft-0.1.795-{test,test-qemu,cheats,cheats-qemu,fidelit
 Captures (PNG réels de QEMU, convertis du PPM par `tools/shots/wc-ppm2png.py`) :
 `captures/wincraft-66-{pluie,village,fumee,eau,feu}.png` et
 `captures/windclone-0.1.795-apropos.png`.
+
+## Lot jeux 0.1.796 : fin de niveau, niveau suivant, mobs et cycle testes
+
+### Ecran de fin de niveau (0.1.796)
+
+Avant ce lot, WinCraft n'avait aucun ecran de fin de niveau : la seule
+progression etait le monde sans fin, et rien ne se declenchait. Le lot ajoute
+un vrai objectif par niveau et son ecran :
+
+- **Objectif** : le niveau N se termine quand l'inventaire contient N minerais
+  de diamant (`WC_B_DIAMOND_ORE`, blocs 1 a 8 sous terre dans les grottes, ou
+  `/give diamond N`). Au demarrage d'un monde, le jeu ecrit
+  `wincraft: level <N> start goal diamond=<N>` ; niveau 1 au depart d'une
+  nouvelle partie, niveau suivant ensuite. La sauvegarde passe en version 10
+  (un mot `wc_level` apres `day_time` ; les sauvegardes 2 a 9 restent lues et
+  repartent au niveau 1).
+- **Declenchement** : a chaque image de jeu, `level_check()` lit le compteur
+  d'inventaire ; des que `have >= need`, le pointeur est relache, l'etat passe
+  a `WC_SC_WIN`, le journal ecrit `wincraft: level complete <N> diamond=<have>
+  need=<need>` puis `wincraft: screen win`, et le bruit `craft` joue.
+- **Ecran** (`wincraft_ui.cpp`, `draw_win`) : voile sombre, titre
+  « NIVEAU TERMINÉ » en 3x3, ligne « Niveau N  Minerai de diamant : have/need »
+  en police pixel, deux boutons image 400x40 : « Niveau suivant » et « Retour
+  au titre ». Meme disposition que l'ecran de mort ; `wincraft_wants_frame()`
+  reste vrai sur `WC_SC_WIN` pour que l'ecran se redessine en continu.
+- **Niveau suivant** (`WC_ACT_WIN_NEXT`) : `wc_level` est incremente (plafond
+  999) puis `start_level_world(world_seed * 1664525 + 1013904223)` genere un
+  nouveau monde (kit de depart, four et coffre vides, joueur au nouveau
+  point d'apparition), journal `wincraft: level next` puis
+  `wincraft: level <N+1> start goal diamond=<N+1>`. « Retour au titre »
+  sauvegarde et revient au titre comme sur l'ecran de mort.
+- **Preuve** : `tools/tests/wincraft-level-test.py` (ISO 0.1.796, QEMU, vrai
+  clavier/souris) : **16 PASS, 0 FAIL**, `WINCRAFT LEVEL TEST OK` : objectif
+  niveau 1 present et non complete au depart, `/give diamond 1` met le
+  minerai dans l'inventaire, `level complete 1 diamond=1 need=1` et
+  `screen win` se declenchent, clic sur « Niveau suivant » -> `level next`,
+  `level 2 start goal diamond=2`, monde neuf, `/give diamond 2` ->
+  `level complete 2 diamond=2 need=2`, clic sur « Retour au titre » ->
+  `wincraft: title`, puis Solo recharge la sauvegarde version 10
+  (`wincraft: loaded ...`, `level 2 start goal diamond=2`, niveau 2 complete
+  a nouveau par les deux minerais sauvegardes). Captures reelles :
+  `docs/screenshots/wincraft-fin-niveau1.png` et `wincraft-fin-niveau2.png`.
+
+### Mobs et cycle jour/nuit tests (0.1.796)
+
+Le jeu avait deja les 9 mobs (`mobdef`), leurs apparitions par distance, la
+nuit et le cycle de 600 s ; le lot ajoute un test court et cible
+`tools/tests/wincraft-cycle-test.py` (ISO 0.1.796, QEMU) : **21 PASS, 0 FAIL**,
+`WINCRAFT CYCLE TEST OK` : definitions `mobdef` (zombie 20 hp hostile, vache
+10 hp passive, creeper 20 hp hostile), demarrage de jour, `/mob cow 2` ->
+`mob spawn cow`, `mob move cow`, `sfx mob_cow`, `/time set night` ->
+`cheat time 13000 night=1` et `wincraft: night`, apparition spontanee de mobs
+hostiles (`mob spawn zombie|creeper|spider|skeleton`), `/mob zombie 2` ->
+`zombie hit`, `hurt`, `sfx mob_zombie`, puis `/time set day` ->
+`cheat time 1000 night=0` et `wincraft: day`. Captures : `docs/screenshots/
+wincraft-cycle-night.png` (vue de nuit) et `wincraft-cycle-day.png` (retour au
+jour, flash de degat du zombie encore actif).
+
+### Nettete des textures et de la police (verification 0.1.796)
+
+Aucun correctif n'a ete necessaire ; la verification est refaite sur l'ISO
+0.1.796 :
+
+- **Police** : `python3 tools/assets/mkwcfont.py` regenere `wcfont.c`/`wcfont.h`
+  a l'identique (`git diff` vide) : glyphes 1 bit par pixel sur la grille
+  native de 16 px, sans anticrenelage ; l'interface les dessine a l'echelle
+  entiere (1x ou 2x/3x par carres), donc aucun flou. Les captures reelles
+  `wincraft-fin-niveau1.png` et `wincraft-cycle-night.png` montrent un texte
+  net (accents de « NIVEAU TERMINÉ » compris).
+- **Textures** : le journal du moteur reste `wincraft: render tex 64x64
+  bilinear mips 5 trilinear aniso 4x` (tuiles 64x64, 5 niveaux de mip,
+  trilinéaire, anisotrope 4x) et le tampon natif est copie pixel pour pixel
+  (`gfx_blit_surface`) ; les captures de ce lot (monde, fin de niveau, nuit)
+  montrent des blocs nets et des textes sans bavure.

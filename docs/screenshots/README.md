@@ -60,3 +60,15 @@ Defauts visuels : scenarios `clock743`, `camera743` et `find` de
 The other PNG files in this folder are historical captures from earlier beta
 sets (games, icons, notification area, Unix tools, browser pages, installer and
 so on). They are kept for reference and are not used by the current README.
+
+## Jeux 0.1.796 : fin de niveau WinCraft, cycle jour/nuit
+
+Captures reelles de QEMU (1024×768) sur l'ISO 0.1.796.
+
+| File | What it shows |
+|---|---|
+| `wincraft-fin-niveau1.png` | WinCraft end-of-level screen, level 1: "NIVEAU TERMINÉ", "Niveau 1  Minerai de diamant : 1/1", buttons "Niveau suivant" and "Retour au titre". |
+| `wincraft-fin-niveau2.png` | WinCraft end-of-level screen, level 2, fresh world after "Niveau suivant": 2/2 diamond ores. |
+| `wincraft-cycle-night.png` | WinCraft at night after `/time set night`: night lighting, lava, sharp pixel text. |
+| `wincraft-cycle-day.png` | WinCraft back to day after `/time set day` (the zombie's hurt flash is still fading). |
+| `doom-e1m3.png` | DOOM in E1M3 after the E1M2 intermission (level transition test). |

@@ -134,7 +134,8 @@ enum {
     WC_SC_CHEST,
     WC_SC_FURNACE,
     WC_SC_PAUSE,
-    WC_SC_DEAD
+    WC_SC_DEAD,
+    WC_SC_WIN
 };
 
 /* Menu actions returned by wcui_click() to the C engine. */
@@ -160,7 +161,9 @@ enum {
     WC_ACT_HOTBAR,
     WC_ACT_INV_ITEM,
     WC_ACT_CRAFT_RECIPE,
-    WC_ACT_CLOSE
+    WC_ACT_CLOSE,
+    WC_ACT_WIN_NEXT,
+    WC_ACT_WIN_TITLE
 };
 
 #endif
