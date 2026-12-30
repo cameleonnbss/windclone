@@ -2511,3 +2511,55 @@ eteinte, porte en fer ouverte), `docs/screenshots/wincraft-0.1.803-redstone-off.
 
 Essais rejoues sur l'ISO publiee v0.1.803 (sha256 dans le rapport de lot) :
 voir les journaux `captures/wincraft-0.1.803-*.log` commites apres la release.
+
+## Lot jeux 0.1.809 : plus de niveaux, monde sans fin par graine, vraie boucle Minecraft et pioches par matière
+
+Decision du lot : WinCraft est Minecraft, pas un jeu a niveaux. Les niveaux 1
+a 3, l'objectif « N diamants », l'ecran « NIVEAU TERMINE » et le bouton
+« Niveau suivant » sont supprimes. Il ne reste qu'un seul monde, sans fin,
+genere par sa graine.
+
+- **Niveaux supprimes** (`wincraft.c`, `wincraft_ui.cpp`, `wincraft_items.h`) :
+  plus de `wc_level`, de `level_check`, de `WC_SC_WIN`, de `draw_win`, de
+  `wcui_win_info`, ni des actions `WC_ACT_WIN_NEXT` / `WC_ACT_WIN_TITLE`. Le
+  journal n'ecrit plus `level N start goal` ni `level complete`. La case du
+  compteur reste dans la sauvegarde (toujours 1), donc les sauvegardes
+  version 10 et 11 se relisent comme avant. `tools/tests/wincraft-level-test.py`
+  est supprime.
+- **Ecran titre** (`wincraft_ui.cpp`) : les quatre boutons sont maintenant
+  dans l'ordre Minecraft : Solo, Multijoueur, Options, Quitter.
+  « Multijoueur » ouvre la liste des mondes sauvegardes (meme ecran que
+  l'ancien bouton Mondes, memes journaux `wincraft: worlds ...`). Le panorama
+  et le texte jaune incline restent.
+- **Creation d'un monde avec nom et graine** : le formulaire a deux champs,
+  « Nouveau monde » (nom) et « Graine ». Un clic dans un champ le selectionne
+  (cadre blanc), Tab passe de l'un a l'autre. Graine vide = graine aleatoire ;
+  graine numerique = ce nombre ; texte = hachage FNV-1a stable. Journal
+  `wincraft: world create name=... path=... seed=N seedtext=...`, puis
+  `wincraft: world created seed=N` ; la graine est sauvegardee et relue
+  (`loaded ... seed=N`).
+- **Pioches par matiere** (`wincraft_items.h`, `wincraft_logic.hpp`,
+  `wincraft.c`, `wincraft_ui.cpp`, `tools/assets/mkwctex.py`) : quatre
+  materiaux de pioche : main (0), bois (1), pierre (2), fer (3), diamant (4).
+  Temps de minage des blocs durs (hard >= 8) : main x1, bois x3, pierre x5,
+  fer x8, diamant x12 (regle `mine_ticks`). Trois nouvelles recettes 3x3
+  (pierre = 3 cobblestone + 2 batons, fer = 3 lingots de fer + 2 batons,
+  diamant = 3 diamants + 2 batons), 59 recettes au total. Nouvel objet
+  « Diamant » (`WC_I_DIAMOND`), lache par le minerai de diamant. Regle de
+  l'outil (`mine_require`) : pierre, cobblestone, sandstone et charbon
+  exigent une pioche en bois ; fer et or exigent une pioche en pierre ;
+  diamant et redstone exigent une pioche en fer. Un outil trop faible casse
+  quand meme le bloc, lentement, sans rien faire tomber ; journal
+  `wincraft: block needs a stronger pickaxe <bloc> need=N tool=N`. Les
+  textures des pioches en pierre, fer et diamant sont l'artwork CC0
+  `wood_pickaxe` recolore sur la tete (outil `mkwctex.py`) ; l'icone de
+  diamant est generee par programme a partir des teintes cyan de
+  `diamond_ore` CC0. Aucune resource tierce nouvelle, `docs/CREDITS.md` inchangé.
+- **Deja en place et verifie avant ce lot** : chunks sans fin par graine avec
+  chargement/dechargement, biomes (plaines, foret, desert, ocean, montagne,
+  neige), grottes, minerais, eau, lave, arbres, ciel et brouillard par biome ;
+  inventaires creatif et survie, barre rapide, etabli 3x3, four, coffre,
+  faim, degats, mort et reapparition, cycle de 10 minutes, lits ; 9 mobs
+  (vache, cochon, mouton, poulet, villageois ; zombie, squelette, araignee,
+  creeper) ; sons libres ; Doom (souris dans les menus, F6/F9, campagne
+  E1M3 a E1M5).

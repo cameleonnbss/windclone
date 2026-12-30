@@ -74,6 +74,8 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "acacia_log", WC_B_ACACIA_LOG }, { "acacia_leaves", WC_B_ACACIA_LEAVES },
         { "door", WC_B_DOOR }, { "stick", WC_I_STICK },
         { "wood_pickaxe", WC_I_WOOD_PICKAXE }, { "pickaxe", WC_I_WOOD_PICKAXE },
+        { "stone_pickaxe", WC_I_STONE_PICKAXE }, { "iron_pickaxe", WC_I_IRON_PICKAXE },
+        { "diamond_pickaxe", WC_I_DIAMOND_PICKAXE }, { "diamond_item", WC_I_DIAMOND },
         { "wood_sword", WC_I_WOOD_SWORD }, { "sword", WC_I_WOOD_SWORD },
         { "bread", WC_I_BREAD }, { "coal", WC_I_COAL },
         { "iron_ingot", WC_I_IRON_INGOT }, { "gold_ingot", WC_I_GOLD_INGOT },

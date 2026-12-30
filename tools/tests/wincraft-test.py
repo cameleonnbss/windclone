@@ -220,7 +220,7 @@ def run(proc):
     m.shot("/tmp/wc-b8-title.ppm")
 
     # ---- options -------------------------------------------------------
-    click_hold(m, 512, 381)  # Options
+    click_hold(m, 512, 429)  # Options
     check(r"wincraft: options opened", "Options screen opens")
     click_hold(m, 825, 192)  # distance +
     check(r"wincraft: option distance=32", "render distance option changes")
@@ -2059,7 +2059,7 @@ def run(proc):
     except RuntimeError:
         fail("Retour au titre returns to the title screen")
     time.sleep(0.6)
-    click_hold(m, 512, 429)  # Quitter
+    click_hold(m, 512, 477)  # Quitter
     check(r"wm: window closed", "Quitter closes the WinCraft window", 20, pos)
     check(r"wincraft: closed", "WinCraft closes cleanly")
     check(r"wincraft: saved", "closing saves the world")

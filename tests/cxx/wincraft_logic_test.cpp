@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 56);
+    CHECK(c.n == 59);   /* 56 + stone, iron and diamond pickaxes (0.1.807) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -195,6 +195,24 @@ int main()
     CHECK(mine_ticks(1, 0) == 6 && mine_ticks(0, 0) == 4);     // floor of 4 ticks (0.04 s)
     CHECK(mine_tool_of(WC_I_WOOD_PICKAXE) == 1);
     CHECK(mine_tool_of(WC_B_STONE) == 0 && mine_tool_of(WC_I_STICK) == 0);
+    // lot 0.1.807: stone, iron and diamond pickaxes, Minecraft tool tiers
+    CHECK(mine_tool_of(WC_I_STONE_PICKAXE) == 2);
+    CHECK(mine_tool_of(WC_I_IRON_PICKAXE) == 3);
+    CHECK(mine_tool_of(WC_I_DIAMOND_PICKAXE) == 4);
+    CHECK(mine_ticks(15, 2) == 18 && mine_ticks(15, 3) == 11 && mine_ticks(15, 4) == 7);
+    CHECK(mine_ticks(6, 4) == 36);               // soft blocks: no tool bonus
+    CHECK(mine_require(WC_B_COAL_ORE) == 1 && mine_require(WC_B_STONE) == 1);
+    CHECK(mine_require(WC_B_IRON_ORE) == 2 && mine_require(WC_B_GOLD_ORE) == 2);
+    CHECK(mine_require(WC_B_DIAMOND_ORE) == 3 && mine_require(WC_B_REDSTONE_ORE) == 3);
+    CHECK(mine_require(WC_B_DIRT) == 0 && mine_require(WC_B_OAK_LOG) == 0);
+    { clear_grid(gid, gn);
+      int p9[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = p9[i]; gn[i] = p9[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_STONE_PICKAXE && on == 1);
+      for (int i = 0; i < 9; i++) gid[i] = p9[i] == WC_B_COBBLESTONE ? WC_I_DIAMOND : p9[i];
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_DIAMOND_PICKAXE && on == 1);
+      for (int i = 0; i < 9; i++) gid[i] = p9[i] == WC_B_COBBLESTONE ? WC_I_IRON_INGOT : p9[i];
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_IRON_PICKAXE && on == 1); }
 
     // ---- lot 0.1.669: planks per wood, slabs, stairs, doors, bed, bucket --
     clear_grid(gid, gn); gid[0] = WC_B_SPRUCE_LOG; gn[0] = 1;
@@ -255,7 +273,7 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 166);
+    CHECK((int)WC_ITEM_COUNT == 170);   /* + 4 items in lot 0.1.807 */
     CHECK((int)WC_BLOCK_COUNT == 156);
     // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
     // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
@@ -264,7 +282,7 @@ int main()
     CHECK((int)WC_B_BED_END - (int)WC_B_BED_BASE == 8);
     CHECK((int)WC_B_BIRCH_DOOR == (int)WC_B_DOOR + 95);
     CHECK((int)WC_B_PLANKS_BIRCH == (int)WC_B_TORCH_CEIL + 1);
-    CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 7);
+    CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 11);
     // lot 0.1.801: iron door takes the next four door states (wood index 4)
     CHECK((int)WC_B_IRON_DOOR == (int)WC_B_ACACIA_DOOR_UP_OPEN + 1);
     CHECK((int)WC_B_REDSTONE_TORCH == (int)WC_B_IRON_DOOR + 4);
@@ -335,7 +353,12 @@ int main()
         CHECK(wc_cheat_parse_line("/give lava_bucket", &c) == 0 && c.item == WC_I_LAVA_BUCKET);
         CHECK(wc_cheat_parse_line("/give 100 1", &c) == 0 && c.item == 100);
         CHECK(wc_cheat_parse_line("/give 165 1", &c) == 0 && c.item == 165);
-        CHECK(wc_cheat_parse_line("/give 166 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 169 1", &c) == 0 && c.item == 169);
+        CHECK(wc_cheat_parse_line("/give 170 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give stone_pickaxe", &c) == 0 && c.item == WC_I_STONE_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give iron_pickaxe", &c) == 0 && c.item == WC_I_IRON_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give diamond_pickaxe", &c) == 0 && c.item == WC_I_DIAMOND_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give diamond_item", &c) == 0 && c.item == WC_I_DIAMOND);
         CHECK(wc_cheat_parse_line("/give lever", &c) == 0 && c.item == WC_B_LEVER_OFF);
         CHECK(wc_cheat_parse_line("/give redstone_torch", &c) == 0 && c.item == WC_B_REDSTONE_TORCH);
         CHECK(wc_cheat_parse_line("/give iron_door", &c) == 0 && c.item == WC_B_IRON_DOOR);
