@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone FAT16 reboot proof (0.1.797): D: files written before the reboot
+# WindClone FAT16 reboot proof (0.1.800): D: files written before the reboot
 # are read back from the same disk image through a fresh kernel mount.
 ok=0
 bad=0
@@ -20,8 +20,8 @@ check_file() {
 }
 if [ -d D:/FS2/persist/keep ]; then r=yes; else r=no; fi
 check persist_dir "$r" yes
-check_file persist_flag D:/FS2/persist/flag.txt persist-0.1.797
-check_file persist_moved D:/FS2/persist/keep/moved.txt persist-0.1.797
+check_file persist_flag D:/FS2/persist/flag.txt persist-0.1.800
+check_file persist_moved D:/FS2/persist/keep/moved.txt persist-0.1.800
 check persist_copy_gone "$(if [ -e D:/FS2/persist/copy.txt ]; then echo present; else echo absent; fi)" absent
 check mount_d "$(grep -c 'D:/' /proc/mounts)" 1
 echo "unixfs2: after reboot flag=$(cat D:/FS2/persist/flag.txt)"

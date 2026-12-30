@@ -1827,12 +1827,12 @@ haut).
   `rootfs/tmp/coreutilstest.sh` dans QEMU : `paste join comm split nl fold fmt
   shuf timeout nice nohup stat realpath readlink mktemp seq expr test` (`nl`,
   `fold`, `fmt`, `shuf` via `/bin/tb`).
-- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.797) :
+- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.800) :
   le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
   type 0 (utilisable) 308 KiB + 47 480 KiB, soit 47 788 KiB (46,7 MiB) ;
   type 5 (bootloader récupérable) ~12,9 MiB ; type 6 (exécutable + modules)
   80 176 + 64 920 + 317 680 KiB = 462 776 KiB (noyau + `initrd.tar` +
-  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.797, `pmm: frames=12126
+  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.800, `pmm: frames=12126
   free=11870` et `/proc/meminfo` : `MemTotal=48504 kB MemFree=31276 kB
   MemUsed=17228 kB MemAvailable=31276 kB MemFreeLow=30412 kB` (47,4 Mio :
   l'initrd a encore grossi avec les ressources des lots suivants). Le chiffre
@@ -1870,7 +1870,7 @@ haut).
   `unixusers`, `unixcronat`, `texttools`, `pkgtop`, `find` rejouées sur
   l'ISO finale, journaux et captures dans `captures/*-0.1.770.*`.
 
-### Lot 0.1.797 — base et noyau Unix
+### Lot 0.1.800 — base et noyau Unix
 
 - **FS, permissions et partitions** : parseur MBR pur dans
   `src/kernel/include/part.h` (`wc_part_parse_mbr`, 4 entrées, bornes, types
@@ -1911,7 +1911,7 @@ haut).
   `unixfifo`, `unixpkgadd` (+PERSIST), `unixpkupgrade` (+PERSIST), `unixusers`
   (+PERSIST), `unixfat`, `texttools`, `pkgtop`, `shelltest`, `coreutils`,
   `unixcronat` (+PERSIST), `unixmem` ; captures PNG réelles avec terminal
-  lisible dans `captures/*-0.1.797.png`, journaux QEMU dans `/tmp/wc-*.log`.
+  lisible dans `captures/*-0.1.800.png`, journaux QEMU dans `/tmp/wc-*.log`.
 
 ## What remains
 

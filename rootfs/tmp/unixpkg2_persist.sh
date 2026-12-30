@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone offline package manager persistence check (0.1.797): second boot
+# WindClone offline package manager persistence check (0.1.800): second boot
 # on the same disk verifies installed wcpkg files and DB, then removes them.
 ok=0
 bad=0

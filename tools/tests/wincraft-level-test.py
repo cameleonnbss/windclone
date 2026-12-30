@@ -201,6 +201,42 @@ def run(proc):
     time.sleep(0.8)
     m.shot("/tmp/wc-b8-win-reload.ppm")
 
+    # Several levels in a row: level 2 -> level 3 from the win screen. The
+    # progression (level 3, fresh world) is saved as the button is clicked.
+    pos = len(log_text())
+    click(m, 512, 353)
+    check(r"wincraft: level next\b", "'Niveau suivant' moves from level 2 to level 3", 8, pos)
+    check(r"wincraft: saved /Users/user/WinCraft/world.wcd",
+          "advancing to the next level saves the progression", 6, pos)
+    check(r"wincraft: level 3 start goal diamond=3\b",
+          "level 3 starts with the third objective (goal diamond=3)", 8, pos)
+    check(r"wincraft: world created seed=\d+", "level 3 generates a fresh world", 20, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-level3.ppm")
+
+    pos = len(log_text())
+    m.type_text("/give diamond 3\n")
+    check(r"wincraft: level complete 3 diamond=3 need=3\b",
+          "level 3 completes with three diamond ores in the inventory", 8, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-win3.ppm")
+
+    # Return to title, then reload: the saved level 3 comes back complete.
+    pos = len(log_text())
+    click(m, 512, 401)
+    check(r"wincraft: title\n", "'Retour au titre' leaves level 3", 8, pos)
+    pos = len(log_text())
+    time.sleep(0.6)
+    click(m, 512, 333)
+    check(r"wincraft: loaded /Users/user/WinCraft/world.wcd",
+          "Solo reloads the saved level 3 world", 25, pos)
+    check(r"wincraft: level 3 start goal diamond=3\b",
+          "the saved level is restored (level 3, goal diamond=3)", 6, pos)
+    check(r"wincraft: level complete 3 diamond=3 need=3\b",
+          "the saved diamonds complete level 3 again after the reload", 8, pos)
+    time.sleep(0.8)
+    m.shot("/tmp/wc-b8-win3-reload.ppm")
+
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))

@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone unixcu2 (0.1.797): coreutils requested for the usable Unix base.
+# WindClone unixcu2 (0.1.800): coreutils requested for the usable Unix base.
 # Covers sed (-n, -e, -i, s///), sort (-k/-n/-r/-u), cut (-d/-f), tr, xargs
 # (-n/-I/-0), tee -a, diff -u, stat, du, df, chmod, chown, ln -s, date +format.
 ok=0

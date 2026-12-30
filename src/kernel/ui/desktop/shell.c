@@ -4244,6 +4244,7 @@ static void cmd_memfree(int argc, const char *const *argv);
 static void cmd_drivers(int argc, const char *const *argv);
 static void cmd_mounts(int argc, const char *const *argv);
 static void cmd_modules(int argc, const char *const *argv);
+static void cmd_modtest(int argc, const char *const *argv);
 static void cmd_sockets(int argc, const char *const *argv);
 static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
@@ -4732,6 +4733,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_mounts(argc, argv);
     else if (ci_equal(argv[0], "modules") || ci_equal(argv[0], "lsmod"))
         cmd_modules(argc, argv);
+    else if (ci_equal(argv[0], "modtest"))
+        cmd_modtest(argc, argv);
     else if (ci_equal(argv[0], "sockets"))
         cmd_sockets(argc, argv);
     else if (ci_equal(argv[0], "diskcache"))
@@ -9204,6 +9207,13 @@ static void cmd_modules(int argc, const char *const *argv)
     (void)argc; (void)argv;
     modules_list();
     serial_write("shell: modules done\n");
+}
+
+static void cmd_modtest(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    int rc = module_selftest();
+    serial_write(rc == 0 ? "shell: modtest done\n" : "shell: modtest failed\n");
 }
 
 static void cmd_mounts(int argc, const char *const *argv)

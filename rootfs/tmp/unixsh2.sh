@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone POSIX shell check (0.1.797): getopts, trap EXIT/INT, times,
+# WindClone POSIX shell check (0.1.800): getopts, trap EXIT/INT, times,
 # umask, ulimit, read -d/-r, export -p, LINENO and $? after &&/||/pipeline.
 ok=0
 bad=0

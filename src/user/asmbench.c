@@ -6,8 +6,9 @@
  *     answers it without pushing all 15 GPRs or calling C.
  *   - SYS_GETPID (7): pid of the running task, answered by the asm short path.
  *   - SYS_LANG (28): language id, also answered by the asm short path.
- *   - SYS_GETPPID (12): parent pid, still on the full C path (it reads the
- *     process table), so the fast and full paths stay comparable across builds.
+ *   - SYS_GETPPID (12): parent pid, now also on the asm short path (v0.1.801);
+ *     it changed while a parent can die (adoption), so the global is refreshed
+ *     on every schedule rather than at fork time only.
  *
  * Also checks the fast-path answer is sane (ticks never go backwards, the
  * language id is 0 or 1), then exits 0. No scheduler interaction: safe to
@@ -107,7 +108,7 @@ void _start(int argc, char **argv)
     for (int i = 0; i < N; i++)
         ppid += wc_getppid();
     t1 = rdtsc();
-    out_line("getppid", "(SYS_GETPPID, full C path)", N, t1 - t0);
+    out_line("getppid", "(SYS_GETPPID, asm fast path)", N, t1 - t0);
 
     if (pid0 < 0 || pidacc < 0 || (lang != 0 && lang != N) ||
         acc == 0x123456789ULL || (ppid < 0 && pid0 > 0)) {

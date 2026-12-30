@@ -75,6 +75,10 @@ def custom_glyph(cp):
 def glyph_bitmap(font, ch):
     """ROWS 32-bit rows per glyph: row r is line row r, bit 31 = leftmost."""
     cp = ord(ch)
+    if cp == 0xAD:
+        # soft hyphen: an invisible formatting hint, never drawn (Pillow 13
+        # rasterises it as a visible box; older versions returned nothing)
+        return [0] * ROWS, 0
     if cp in CUSTOM8:
         rows, xoff, _adv = custom_glyph(cp)
         return rows, xoff
@@ -180,7 +184,12 @@ def main():
     for cp in CPS:
         ch = chr(cp)
         rows, xoff = glyph_bitmap(font, ch)
-        adv = CUSTOM8[cp][0] * 2 if cp in CUSTOM8 else max(1, int(round(font.getlength(ch))))
+        if cp == 0xAD:
+            adv = 1                     # invisible soft hyphen, zero-width hint
+        elif cp in CUSTOM8:
+            adv = CUSTOM8[cp][0] * 2
+        else:
+            adv = max(1, int(round(font.getlength(ch))))
         glyphs.append((cp, adv, xoff, rows))
 
     # sanity: every glyph without a raised accent must match PIL's own mono

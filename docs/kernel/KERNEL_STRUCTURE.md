@@ -207,10 +207,10 @@ régler les dates réelles, pas seulement par chemin :
 
 - `src/kernel/mm/pmm.c` journalise au boot `pmm: memmap entries=16` et chaque
   entrée `pmm: map N type=... base=... len_kb=...` (Limine, QEMU `-m 512`).
-  Mesure sur l'ISO 0.1.797 : type 0 utilisable = 308 + 47 480 KiB (46,7 Mio),
+  Mesure sur l'ISO 0.1.800 : type 0 utilisable = 308 + 47 480 KiB (46,7 Mio),
   type 5 bootloader récupérable ~12,9 Mio, type 6 exécutable/modules =
   80 176 + 64 920 + 317 680 KiB (noyau, `initrd.tar`, `install.img`),
-  framebuffer 3 Mio. Le PMM gère donc 12 126 pages (47,4 Mio) sur l'ISO 0.1.797, dont 11 870
+  framebuffer 3 Mio. Le PMM gère donc 12 126 pages (47,4 Mio) sur l'ISO 0.1.800, dont 11 870
   libres après réservations ; le chiffre « 72 Mio de RAM utilisable » du lot
   navigateur reste la carte Limine réelle (512 Mio QEMU moins les modules
   Limine), pas une fuite.

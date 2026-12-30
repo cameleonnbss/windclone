@@ -72,3 +72,13 @@ Captures reelles de QEMU (1024×768) sur l'ISO 0.1.796.
 | `wincraft-cycle-night.png` | WinCraft at night after `/time set night`: night lighting, lava, sharp pixel text. |
 | `wincraft-cycle-day.png` | WinCraft back to day after `/time set day` (the zombie's hurt flash is still fading). |
 | `doom-e1m3.png` | DOOM in E1M3 after the E1M2 intermission (level transition test). |
+
+## Jeux 0.1.798 : sortie E1M2 en marche, flash de degat, niveau 3
+
+Captures reelles de QEMU (1024×768) sur l'ISO 0.1.798.
+
+| File | What it shows |
+|---|---|
+| `wincraft-cycle-day.png` | WinCraft back to day after `/time set day`, recapture: the zombie's red hurt flash is gone (it now fades in 0.3 s of real time and is drawn only in play/pause). |
+| `wincraft-fin-niveau3.png` | WinCraft end-of-level screen, level 3: "NIVEAU TERMINÉ", "Niveau 3  Minerai de diamant : 3/3", reached after level 1 -> 2 -> 3 and a saved reload. |
+| `doom-intermission.png` | DOOM's real end-of-level screen (Freedoom "COMMUNICATIONS CENTER — FINISHED", kills/items/secret/time) after walking to the E1M2 exit switch and pressing Space on it. |

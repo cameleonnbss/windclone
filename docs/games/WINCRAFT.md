@@ -2359,3 +2359,51 @@ Aucun correctif n'a ete necessaire ; la verification est refaite sur l'ISO
   trilinéaire, anisotrope 4x) et le tampon natif est copie pixel pour pixel
   (`gfx_blit_surface`) ; les captures de ce lot (monde, fin de niveau, nuit)
   montrent des blocs nets et des textes sans bavure.
+
+## Lot jeux 0.1.798 : flash de degat, police regeneree, progression multi-niveaux
+
+### Flash rouge de degat (rendu corrige)
+
+Le flash rouge plein ecran (`wcui_damage_flash`, tuile rouge) durait 18 images
+de jeu : sur un hote lent (QEMU TCG), il restait visible plusieurs secondes
+apres le coup, jusqu'a la capture « jour » du test de cycle. Le lot change sa
+duree et sa disparition :
+
+- `hurt_player()` pose `hurt_flash = 30` ; la valeur est en tics de l'horloge
+  noyau a 100 Hz, soit 0,3 s reelle.
+- `update_player()` retire le nombre de tics ecoules (`hurt_flash -= steps`),
+  au lieu d'une unite par image rendue : le flash ne depend plus de la
+  cadence d'affichage.
+- `wincraft_draw()` ne le dessine plus qu'en jeu et en pause, avec
+  `hurt_flash * 4` (force maximale 120 au lieu de 90, plus doux a la fin).
+
+Capture refaite sur l'ISO 0.1.798 : `docs/screenshots/wincraft-cycle-day.png`
+(retour au jour apres le coup du zombie, plus aucun voile rouge).
+
+### Police : generateur relance avec Pillow
+
+Pillow 13.0.0 installe dans le home (`pip install --user --break-system-packages Pillow`)
+et `tools/assets/mkwcfont.py` relance : `glyph check: 162 glyphs compared, 0
+mismatches`, 27 capitales accentuees reconstruites, `glyphs outside the cell:
+none`. Pillow 13 rastérise le trait d'union conditionnel U+00AD comme une
+boite visible (Pillow plus ancien : rien) : le generateur le fixe desormais a
+un glyphe vide d'avance 1, comme la police deja livree. `wcfont.c` et
+`wcfont.h` regeneres sont identiques octet pour octet a la version committee :
+la police du noyau est bien celle generee, sur la grille native de 16 px, 1
+bit par pixel, dessinee a l'echelle entiere (aucun flou, aucune pixelisation).
+
+### Plusieurs niveaux a la suite, progression sauvegardee
+
+- « Niveau suivant » (`WC_ACT_WIN_NEXT`) appelle maintenant `save_world()`
+  juste apres le demarrage du niveau N+1 : la progression est ecrite sur
+  disque (sauvegarde version 10, `wc_level`) et le journal affiche
+  `wincraft: saved ...` avant `wincraft: level next`.
+- `tools/tests/wincraft-level-test.py` enchaine niveau 1 -> 2 -> 3 :
+  apres le rechargement du niveau 2, « Niveau suivant » passe au niveau 3
+  (`level next`, `saved`, `level 3 start goal diamond=3`, nouveau monde),
+  `/give diamond 3` termine le niveau 3, « Retour au titre » sauvegarde, et
+  Solo recharge le niveau 3 deja complet (memes verifications que le niveau
+  2). Captures : `docs/screenshots/wincraft-fin-niveau3.png` (ecran de fin
+  du niveau 3, 3/3).
+
+Lot rebase sur main `0.1.798` (version `src/kernel/include/version.h`).

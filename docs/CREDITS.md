@@ -5,6 +5,15 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Lot noyau 0.1.799
+
+- Aucun code libre tiers n'a ete recupere pour ce lot : `module_unload`,
+  `module_selftest`, le module de test `wctest.c`, le generateur de fixtures
+  malformees `mkwcm-bad.py`, `/bin/procstress`, le chemin court asm
+  `SYS_GETPPID` et les scenarios QEMU `modtest`/`procstress` sont du code
+  original WindClone sous licence MIT. Claude est credite comme co-auteur du
+  commit.
+
 ## Lot noyau 0.1.784 -> 0.1.787
 
 - Aucun code libre tiers n'a ete recupere pour ce lot : chemins courts asm,
@@ -1198,8 +1207,26 @@ SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
   `wincraft-cycle-day.png` : copies d'ecran reelles de QEMU sur l'ISO
   WindClone 0.1.796.
 
-## Lot noyau et base Unix 0.1.797
+## Lot noyau et base Unix 0.1.800
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : les correctifs noyau,
 shell, coreutils et paquets sont ecrits dans le depot, avec les memes
 composants deja credits (Limine, Musl/compilateur croise, etc.).
+## Lot jeux 0.1.798
+
+- Aucune ressource tierce nouvelle n'a ete ajoutee : flash de degat,
+  sauvegarde sur « Niveau suivant », telemetrie de position/cartes/triches
+  de DOOM, `tools/tests/_doom_map.py`, `tools/tests/doom-test.py`,
+  `tools/tests/wincraft-level-test.py` et `tools/assets/mkwcfont.py` sont du
+  code original WindClone sous licence MIT. Claude est credite comme
+  co-auteur des commits.
+- Pillow (licence MIT-CMU, https://python-pillow.github.io) a servi d'outil de
+  generation hors ISO pour relancer `tools/assets/mkwcfont.py` ; il n'est ni
+  livre ni lie dans l'image. Le trait d'union conditionnel U+00AD est fixe
+  vide par le generateur ; la police generee est identique a celle deja
+  creditee (Minecraft-Font d'Idrees Hassan, SIL OFL 1.1).
+- Captures reelles de QEMU sur l'ISO 0.1.798 :
+  `docs/screenshots/wincraft-cycle-day.png` (refaite, sans flash rouge),
+  `docs/screenshots/wincraft-fin-niveau3.png` (fin du niveau 3, 3/3) et
+  `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
+  l'interrupteur de sortie d'E1M2).

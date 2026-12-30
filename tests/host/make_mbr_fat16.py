@@ -3,7 +3,7 @@
 
 Geometry is written in the MBR at LBA 0 and in the FAT16 boot sector at the
 start LBA (default 2048); nothing is placed at LBA 0's filesystem area.
-Host helper for the unixfs2 QEMU scenario (0.1.797).
+Host helper for the unixfs2 QEMU scenario (0.1.800).
 """
 import struct
 import sys

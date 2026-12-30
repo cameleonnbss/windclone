@@ -244,7 +244,7 @@ pkg remove NAME              (refuse si un autre paquet installé en dépend)
 pkg upgrade [NAME...]        (met à jour vers la version la plus haute du dépôt)
 ```
 
-Depuis 0.1.797, le dépôt local `/var/lib/pkg/repo/index` est un vrai index
+Depuis 0.1.800, le dépôt local `/var/lib/pkg/repo/index` est un vrai index
 `wcpkg-index-v1` (`repo: windclone-local`) qui déclare `libbase` 1.1.0,
 `wapp` 2.0.0, `editor` 1.0.0, `game` 1.0.0 et `tool` 1.0.0 avec taille,
 SHA-256 et dépendances ; `pkg list`, `pkg search`, `pkg info NOM` et

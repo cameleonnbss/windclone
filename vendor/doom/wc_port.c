@@ -16,6 +16,8 @@
 #include "doomdef.h"
 #include "d_player.h"
 #include "g_game.h"
+#include "m_fixed.h"
+#include "p_mobj.h"
 
 /* Debug hook for the level-transition test (F9 in doom_wc.c): it calls the
  * engine's own G_ExitLevel(), exactly what the E1M2 exit switch does, so the
@@ -32,6 +34,7 @@ void wc_doom_report(void)
     static int inited;
     static int last_health, last_armor, last_mask, last_ready;
     static int last_b, last_s, last_r, last_c;
+    static int last_cheats = -1, last_cards = -1;
     static int last_state = -1;
     int st = (int)gamestate;
 
@@ -59,6 +62,27 @@ void wc_doom_report(void)
         for (i = 0; i < NUMWEAPONS; i++)
             if (p->weaponowned[i])
                 mask |= 1 << i;
+        /* one position line per rendered frame: the harness steers the
+         * player with real arrow keys from these coordinates */
+        int rx = (int)(p->mo->x >> FRACBITS), ry = (int)(p->mo->y >> FRACBITS);
+        int rang = (int)(((uint64_t)p->mo->angle * 360u) >> 32) % 360;
+        printf("pos %d %d %d\n", rx, ry, rang);
+        /* keys (cards[6]: blue, yellow, red cards then skulls) and cheat
+         * flags: the harness proves the physical walk picks up the three
+         * E1M2 keys and that IDDQD/IDKFA reached the engine */
+        int cards = 0;
+        for (i = 0; i < NUMCARDS; i++)
+            if (p->cards[i])
+                cards |= 1 << i;
+        if (cards != last_cards) {
+            printf("keys 0x%x -> 0x%x\n", last_cards < 0 ? 0 : last_cards, cards);
+            last_cards = cards;
+        }
+        if ((int)p->cheats != last_cheats) {
+            if (last_cheats >= 0)
+                printf("cheats 0x%x -> 0x%x\n", last_cheats, (int)p->cheats);
+            last_cheats = (int)p->cheats;
+        }
         int b = p->ammo[0], s = p->ammo[1], c = p->ammo[2], r = p->ammo[3];
         if (!inited) {
             inited = 1;

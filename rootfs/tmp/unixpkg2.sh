@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone offline package manager self-test (0.1.797): wcpkg-index-v1 local
+# WindClone offline package manager self-test (0.1.800): wcpkg-index-v1 local
 # repository (index + archives) installed by name without network, pkg info,
 # pkg list, dependency-aware pkg remove. Prints markers for qemu-desktop.
 ok=0

@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone disk/FS proof (0.1.797): MBR partition table read by the kernel,
+# WindClone disk/FS proof (0.1.800): MBR partition table read by the kernel,
 # FAT16 D: at the table's start LBA, real mkdir/rm/mv/cp and POSIX errors,
 # and files left on D: for the reboot check in unixfs2_persist.sh.
 ok=0
@@ -135,14 +135,14 @@ check rm_r_d_copy_gone "$(absent D:/FS2/treecopy)" absent
 # --- leave data on D: for the reboot check --------------------------------
 mkdir D:/FS2/persist
 check persist_dir_rc "$?" 0
-printf 'persist-0.1.797' > D:/FS2/persist/flag.txt
+printf 'persist-0.1.800' > D:/FS2/persist/flag.txt
 check persist_write_rc "$?" 0
 cp D:/FS2/persist/flag.txt D:/FS2/persist/copy.txt
 check persist_cp_rc "$?" 0
 mkdir D:/FS2/persist/keep
 mv D:/FS2/persist/copy.txt D:/FS2/persist/keep/moved.txt
 check persist_mv_rc "$?" 0
-check_file persist_keep D:/FS2/persist/keep/moved.txt persist-0.1.797
+check_file persist_keep D:/FS2/persist/keep/moved.txt persist-0.1.800
 sync
 echo "unixfs2: persisted D:/FS2/persist/flag.txt and keep/moved.txt"
 if [ $bad = 0 ]; then

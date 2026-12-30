@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone per-process memory limit and MemTotal accounting proof (0.1.797).
+# WindClone per-process memory limit and MemTotal accounting proof (0.1.800).
 # 1) /proc/meminfo counters come from the PMM: MemFree + MemUsed == MemTotal.
 # 2) ulimit -v sets a real address-space limit: a 64 MiB mmap under an 8 MiB
 #    limit fails cleanly with ENOMEM and mmaptest reports it without a panic.
