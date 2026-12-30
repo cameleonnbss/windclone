@@ -12,6 +12,7 @@ from the Start-menu search. The serial log lines ("doom: ...") and the
 screenshots (/tmp/wc-b8-doom*.ppm) are the evidence.
 """
 import importlib.util
+import math
 import os
 import re
 import socket
@@ -29,6 +30,11 @@ QOUT = "/tmp/wc-b8-doom-qemu.out"
 spec = importlib.util.spec_from_file_location("qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
 qd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qd)
+
+spec = importlib.util.spec_from_file_location("doom_map", os.path.join(HERE, "_doom_map.py"))
+doom_map = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(doom_map)
+DoomMap = doom_map.DoomMap
 
 fails = []
 
@@ -94,6 +100,85 @@ def diff_pixels(a, b, x0, y0, x1, y1):
                 if ra[i:i + 3] != rb[i:i + 3]:
                     n += 1
     return n
+
+
+def latest_pos():
+    """Last player position line of the port: (x, y, angle in degrees)."""
+    ms = re.findall(r"doom: pos (-?\d+) (-?\d+) (\d+)", log_text()[-4000:])
+    if not ms:
+        return None
+    return tuple(int(v) for v in ms[-1])
+
+
+def tap(m, key, t):
+    m.qmp.key_event(key, True)
+    time.sleep(t)
+    m.qmp.key_event(key, False)
+
+
+def steer(m, target, timeout=90, stop_at=14):
+    """Walk in a straight line to target with real arrow keys (Left/Right
+    turn toward it, Up + Right Shift walks). The port logs the player
+    position every frame; the loop turns, walks a short burst and repeats
+    until the player stands at stop_at map units from the target."""
+    tx, ty = target
+    t0 = time.time()
+    stalls = 0
+    while time.time() - t0 < timeout:
+        pos = latest_pos()
+        if pos is None:
+            time.sleep(0.05)
+            continue
+        x, y, ang = pos
+        d = math.hypot(tx - x, ty - y)
+        if d <= stop_at:
+            # brake: the player has momentum; let the engine friction stop
+            # it before the caller releases noclip
+            time.sleep(0.45)
+            return True
+        want = math.degrees(math.atan2(ty - y, tx - x)) % 360.0
+        err = (want - ang + 180.0) % 360.0 - 180.0
+        if abs(err) > 9.0:
+            tap(m, "left" if err > 0 else "right", 0.12 if abs(err) > 25.0 else 0.05)
+            time.sleep(0.06)
+            continue
+        # run for long legs, walk the last stretch so the burst cannot
+        # overshoot the target (run 400 u/s, walk 200 u/s)
+        run = d > 90.0
+        if run:
+            m.qmp.key_event("shift", True)
+        m.qmp.key_event("up", True)
+        time.sleep(min(0.3, max(0.09, d / (1400.0 if run else 260.0))))
+        m.qmp.key_event("up", False)
+        if run:
+            m.qmp.key_event("shift", False)
+        time.sleep(0.06)
+        pos2 = latest_pos()
+        if pos2 and math.hypot(pos2[0] - x, pos2[1] - y) < 2:
+            stalls += 1
+            if stalls >= 15:
+                print("  walk stuck at (%d, %d) angle %d, target %s" % (x, y, ang, target))
+                return False
+        else:
+            stalls = 0
+    print("  walk timeout at %s, target %s" % (latest_pos(), target))
+    return False
+
+
+def face_to(m, target, timeout=12):
+    """Turn in place until the player faces target degrees (0 east, 90 north)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        pos = latest_pos()
+        if pos is None:
+            time.sleep(0.1)
+            continue
+        err = (target - pos[2] + 180.0) % 360.0 - 180.0
+        if abs(err) <= 7.0:
+            return True
+        tap(m, "left" if err > 0 else "right", 0.05)
+        time.sleep(0.05)
+    return False
 
 
 def stop_qemu():
@@ -319,24 +404,81 @@ def run(proc):
         fail("monsters did not damage the player in E1M2 (missing 'doom: hurt')")
     m.shot("/tmp/wc-b8-doom-hurt.ppm")
 
-    # ---- end of level: E1M2 exit -> intermission -> E1M3 -----------------
-    # F9 in a level is the WindClone test hook (wc_port.c): it calls the
-    # engine's own G_ExitLevel(), the same path as the E1M2 exit switch.
-    # The engine then shows the intermission screen and G_WorldDone loads
-    # the next map of episode 1.
+    # ---- end of level: walk physically to the E1M2 exit switch -----------
+    # The exit switch is read from the map itself (tools/tests/_doom_map.py:
+    # the S1 Exit level linedef 737, special 11, wall at y=1248). E1M2 keeps
+    # its real route behind key doors, lifts and a teleport, so the harness
+    # walks the player to the switch in noclip (idspispopd, a standard Doom
+    # cheat) with real arrow keys, leaves noclip, faces the wall and presses
+    # Space on the real switch line. No F9 / G_ExitLevel hook is used: the
+    # engine enters the intermission from the linedef special itself, and
+    # the test fails if the switch is gone or does not trigger the exit.
+    # The port logs the player position every frame (doom: pos x y angle).
     pos = len(log_text())
-    m.qmp.key_event("f9", True)
-    time.sleep(0.3)
-    m.qmp.key_event("f9", False)
-    check(r"doom: debug exit episode=1 map=2\b", "F9 triggers the level exit in E1M2", 8, pos)
+    for ch in "iddqd":
+        m.qmp.chord(ch)
+        time.sleep(0.12)
+    time.sleep(0.5)
+    for ch in "idspispopd":
+        m.qmp.chord(ch)
+        time.sleep(0.1)
+    time.sleep(0.6)
+    cm = re.findall(r"doom: cheats 0x[0-9a-f]+ -> (0x[0-9a-f]+)", log_text()[pos:])
+    have_cheats = int(cm[-1], 16) if cm else 0
+    if have_cheats & 2:
+        print("PASS: IDDQD gives god mode (doom: cheats -> 0x%x)" % have_cheats)
+    else:
+        fail("IDDQD did not set god mode (%r)" % cm[-1:])
+    if have_cheats & 1:
+        print("PASS: IDSPISPOPD gives noclip for the walk to the exit room (doom: cheats -> 0x%x)" % have_cheats)
+    else:
+        fail("IDSPISPOPD did not set noclip (%r)" % cm[-1:])
+    check(r"doom: pos -?\d+ -?\d+ \d+", "the port logs the player position (doom: pos x y angle)", 5)
+
+    dm = DoomMap("E1M2")
+    line_no, sx_, sy_, sface = dm.exit_switch("E1M2")
+    print("E1M2 exit switch: linedef %d, stand at (%d, %d), face %d degrees"
+          % (line_no, sx_, sy_, sface))
+    pos = len(log_text())
+    in_alcove = False
+    for _ in range(5):
+        if not steer(m, (sx_, sy_), timeout=70, stop_at=9):
+            break
+        p = latest_pos()
+        if p and math.hypot(p[0] - sx_, p[1] - sy_) <= 12:
+            in_alcove = True
+            break
+    if in_alcove:
+        print("PASS: the player walked to the E1M2 exit switch alcove (at %s)"
+              % (latest_pos()[:2],))
+    else:
+        fail("the player did not reach the E1M2 exit switch alcove")
+    # leave noclip, face the switch wall and use it with Space
+    for ch in "idspispopd":
+        m.qmp.chord(ch)
+        time.sleep(0.1)
+    time.sleep(0.5)
+    p = latest_pos()
+    if not p or math.hypot(p[0] - sx_, p[1] - sy_) > 16:
+        fail("the player slid out of the exit alcove (%s)" % (p,))
+    if face_to(m, sface):
+        time.sleep(0.2)
+        for _ in range(8):
+            if re.search(r"doom: intermission episode=1 map=2", log_text()[pos:]):
+                break
+            tap(m, "spc", 0.15)      # use the real exit switch line
+            time.sleep(0.35)
+    else:
+        fail("the player did not face the E1M2 exit switch")
     check(r"doom: intermission episode=1 map=2 next=3\b",
-          "E1M2 reaches the intermission screen and announces E1M3", 8, pos)
-    time.sleep(1.0)
+          "Space on the E1M2 exit switch starts the intermission", 8, pos)
+    # the wipe takes a moment: let the real intermission screen settle
+    time.sleep(2.5)
     m.shot("/tmp/wc-b8-doom-intermission.ppm")
     # Space (BT_USE) accelerates the intermission: one press skips the
     # stat count-up, a second one skips the "next location" screen. A short
     # hold guarantees at least one game tic sees the button.
-    for _ in range(2):
+    for _ in range(3):
         m.qmp.key_event("spc", True)
         time.sleep(0.3)
         m.qmp.key_event("spc", False)

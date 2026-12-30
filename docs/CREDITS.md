@@ -1197,3 +1197,22 @@ SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
   `wincraft-fin-niveau2.png`, `wincraft-cycle-night.png` et
   `wincraft-cycle-day.png` : copies d'ecran reelles de QEMU sur l'ISO
   WindClone 0.1.796.
+
+## Lot jeux 0.1.798
+
+- Aucune ressource tierce nouvelle n'a ete ajoutee : flash de degat,
+  sauvegarde sur « Niveau suivant », telemetrie de position/cartes/triches
+  de DOOM, `tools/tests/_doom_map.py`, `tools/tests/doom-test.py`,
+  `tools/tests/wincraft-level-test.py` et `tools/assets/mkwcfont.py` sont du
+  code original WindClone sous licence MIT. Claude est credite comme
+  co-auteur des commits.
+- Pillow (licence MIT-CMU, https://python-pillow.github.io) a servi d'outil de
+  generation hors ISO pour relancer `tools/assets/mkwcfont.py` ; il n'est ni
+  livre ni lie dans l'image. Le trait d'union conditionnel U+00AD est fixe
+  vide par le generateur ; la police generee est identique a celle deja
+  creditee (Minecraft-Font d'Idrees Hassan, SIL OFL 1.1).
+- Captures reelles de QEMU sur l'ISO 0.1.798 :
+  `docs/screenshots/wincraft-cycle-day.png` (refaite, sans flash rouge),
+  `docs/screenshots/wincraft-fin-niveau3.png` (fin du niveau 3, 3/3) et
+  `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
+  l'interrupteur de sortie d'E1M2).

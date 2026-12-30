@@ -1125,7 +1125,8 @@ void wcui_pointer_hint(int x, int y, int w, int h)
 
 /* Hurt flash: the red tile gui/redstone_block.png (Rosources CC0 1.0) tiled
  * in 16 px squares over the client area and blended with `strength` alpha
- * (0..255). The caller passes hurt_flash * 5 (max 90). */
+ * (0..255). The caller passes hurt_flash * 4 (max 120; the flash lasts
+ * 0.3 s of real time and fades with the 100 Hz tick). */
 void wcui_damage_flash(int x, int y, int w, int h, int strength)
 {
     if (strength <= 0) return;

@@ -282,3 +282,41 @@ niveau : `G_ExitLevel()` -> `ga_completed` -> `G_DoCompleted()` (état
 - **Limite** : le test n'atteint pas l'interrupteur d'E1M2 en marchant ;
   F9 entre par la même fonction moteur que l'interrupteur, mais le chemin
   physique porte -> ligne de sortie n'est pas joué par le test.
+
+## Interrupteur de sortie E1M2 joue en marche (lot 0.1.798)
+
+Le crochet F9 n'est plus utilise par le test : l'ecran de fin de niveau est
+maintenant atteint en marchant jusqu'a l'interrupteur reel de la carte.
+
+- **Telemetrie** (`vendor/doom/wc_port.c`) : `doom: pos x y angle` a chaque
+  image rendue (position et cap du joueur), `doom: keys 0x.. -> 0x..`
+  (cartes/skulls), `doom: cheats 0x.. -> 0x..` (drapeaux de triche, deja
+  presents pour IDKFA/IDDQD). Rien ne change dans les regles du moteur.
+- **Carte lue par le test** (`tools/tests/_doom_map.py`) : lit
+  `resources/games/freedoom1.wad`, trouve la ligne de sortie (special 11 S1
+  Exit level ou 52 W1 Exit level), calcule le point ou le joueur doit se
+  tenir (40 unites devant la face avant, portee de la touche utiliser : 64)
+  et le cap a prendre. Pour E1M2 : linedef 737, tenue en (1840, 1208), cap
+  90 (mur a y = 1248). Sans ligne de sortie, le test echoue.
+- **Chemin** : le vrai parcours d'E1M2 exige trois cartes (bleue, rouge,
+  jaune), des portes a cle, des ascenseurs et un teleporteur ; le harnais
+  guide donc le joueur avec de vraies fleches (tourner, avancer, Maj pour
+  courir) depuis son point courant jusqu'a l'alcove de sortie en noclip
+  (`idspispopd`, triche standard de Doom 1, en plus de `iddqd`). Arrive, il
+  quitte le noclip, s'oriente vers le mur et appuie sur Espace : c'est la
+  ligne 737 elle-meme (special 11) qui declenche `G_ExitLevel()` dans le
+  moteur, sans aucun appel direct. Si l'interrupteur disparait ou ne se
+  declenche pas, le test echoue.
+- **Ecran de fin de niveau** : l'intermission du moteur (Freedoom
+  « COMMUNICATIONS CENTER — FINISHED », tueurs/objets/secrets/temps) est
+  maintenant capturee apres la transition :
+  `docs/screenshots/doom-intermission.png`. Espace l'accelere, puis E1M3 se
+  charge (`doom: level start episode=1 map=3`, `doom: level 1 3`,
+  `doom: music e1m3`).
+- **Resultat** (ISO 0.1.798) : `DOOM TEST OK`, **43 PASS, 0 FAIL**
+  (`/tmp/doom-797.log`), dont `IDDQD` (0x2), `IDSPISPOPD` (noclip, 0x1),
+  `the player walked to the E1M2 exit switch alcove`, `Space on the E1M2
+  exit switch starts the intermission`, `the intermission loads E1M3`.
+- **Limite** : le trajet complet sans noclip (cartes, ascenseurs,
+  teleporteur) n'est pas scripte ; le hook F9 reste dans le moteur comme
+  outil de debogage manuel et n'est plus appele par le test.

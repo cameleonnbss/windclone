@@ -2697,7 +2697,7 @@ static void hurt_player(int dmg, const char *why)
     if (creative) return;           /* creative mode: no damage at all */
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
-    hurt_flash = 18;
+    hurt_flash = 30;                    /* 30 ticks of the 100 Hz PIT = 0.3 s */
     serial_write("wincraft: hurt ");
     serial_write(why);
     serial_write(" health=");
@@ -3452,7 +3452,12 @@ static void update_player(fix dt, int steps)
             if (g_state != WC_SC_PLAY) break;
         }
     }
-    if (hurt_flash > 0) hurt_flash--;
+    /* the red hurt flash fades in real time (100 Hz ticks), not in rendered
+     * frames: a slow host must not stretch it over several seconds */
+    if (hurt_flash > 0) {
+        hurt_flash -= steps;
+        if (hurt_flash < 0) hurt_flash = 0;
+    }
 }
 
 /* ---- particles (lot 0.1.764): torch smoke, lava embers, rain ----------- */
@@ -4144,7 +4149,8 @@ void wincraft_draw(int x, int y, int w, int h)
     else if (g_state == WC_SC_CRAFT) wcui_draw_screen(WC_SC_CRAFT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_FURNACE) wcui_draw_screen(WC_SC_FURNACE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
-    if (hurt_flash > 0) wcui_damage_flash(x, y, w, h, hurt_flash * 5);
+    if (hurt_flash > 0 && (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE))
+        wcui_damage_flash(x, y, w, h, hurt_flash * 4);
 }
 
 void wincraft_wheel(int delta)
@@ -4543,6 +4549,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             g_state = WC_SC_PLAY; need_recenter = 0; pointer_locked = 0;
             wcui_set_screen(WC_SC_PLAY);
             wcui_win_info(wc_level, level_need(), 0);
+            save_world();               /* progression saved on level next */
             wincraft_log("level next");
             log_level_start();
             view_valid = 0;
