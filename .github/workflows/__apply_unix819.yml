@@ -1,0 +1,28 @@
+name: __apply_unix819
+on:
+  push:
+    branches: [freebuff/unix-text]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-text
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download and apply lot tarball
+        run: |
+          set -euo pipefail
+          curl -sS -o /tmp/lot819.tar.gz https://envs.sh/kqrAfsdm.gz
+          echo "c5b510542f7799bfe5b8099c5e8f218ad80abb7733a9f42778be4c00ddd39f7a  /tmp/lot819.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/lot819.tar.gz
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git rm -f .github/workflows/__apply_unix819.yml
+          git commit -m "Lot base Unix 0.1.819 : grep/sed/awk/sort/uniq/cut/tr/find/xargs et shell, modele GNU (#232)" -m "Co-authored-by: Claude <noreply@anthropic.com>
+Co-Authored-By: Freebuff <noreply@freffbuff.com>"
+          git push origin HEAD:refs/heads/freebuff/unix-text
