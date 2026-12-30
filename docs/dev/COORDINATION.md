@@ -793,6 +793,25 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   navigateur par des `mmap` a la demande ; `build/browser` reste sous
   36 Mio (bss ~31,4 Mio) pour la limite de 72 Mio par processus.
 
+## Base Unix 0.1.790 : tar -r/--delete/--occurrence/--wildcards, chmod X, ls setuid
+
+- `src/user/tar.c` : `tar_find_end`/`tar_append` (`-r`, `--append`, archive
+  neuve ou existante, troncature apres les deux blocs nuls),
+  `tar_delete` (`--delete` par noms, `-T` ou motifs, reecriture en place,
+  en-tetes pax/GNU conserves avec leur entree), `tar_wild_match` et
+  `tar_selected` (`--wildcards`/`--no-wildcards` sur les lignes de `-T`),
+  `tar_occ_ok`/`tar_occ_reset` (`--occurrence=N` par nom exact),
+  `tar_want_owner`/`tar_own_uid`/`tar_own_gid` (`--same-owner`,
+  `--no-same-owner`, restauration uid/gid des dossiers, fichiers, liens durs
+  et symboliques).
+- `src/user/chmod.c` : `'X'` conditionnel dans `apply_clause` (execute si
+  repertoire ou bit execute deja pose).
+- `src/user/ls.c`, `src/user/tar_core.h` : `s`/`S`, `t`/`T` dans la chaine
+  de mode.
+- Tests : `tests/host/tar_tests.sh` 212 -> 257 controles,
+  `tests/host/coreutils_tests.sh` +14 controles (X, ls speciaux),
+  `tests/cxx/tar_test.c` 84 -> 91 controles. `make test-cxx` vert.
+
 ## Mise en page CSS des pages reelles (0.1.789)
 
 - `src/browser/layout/browser_layout_grid.cpp` : helpers purs ajoutes a
@@ -821,3 +840,4 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
 - `tests/cxx/browser_layout_test.cpp` : 99 controles ajoutes (329 au total)
   pour les huit helpers.
 | 2026-12-30 | Buffy (navigateur) | Issue #209 — lot navigateur 0.1.789 (base main 0.1.788, `4b1225dd`) : `flex-wrap` multi-lignes (row et column) + `align-content` (6 modes) via `wc_browser_flex_lines`/`wc_browser_align_content` ; `position: sticky` avec `top` et `left` (bornes du bloc conteneur corrigees : seuls les items du bloc, plus les freres suivants) et `z-index` ordonne par `wc_browser_stacking_cmp` (negatif ramene a 0) ; media queries `min-width`/`max-width`/`height` en px/em/rem evaluees par `wc_browser_media_eval`, blocs `@media` retires de libcss et re-appliques apres le pont, cascade triee par `wc_browser_cascade_cmp` (y compris regles dynamiques) ; `srcset` + `sizes` (`wc_browser_srcset_pick`, candidats `w` et `x`) et `object-fit` cover/contain/fill/scale-down/none sur `<img>` bloc et ligne (`wc_browser_fit_rect`) ; tableaux `table-layout: fixed`/`auto`, largeurs `px`/`%` et attribut HTML `width`, `colspan`/`rowspan` (`wc_browser_table_cols`) ; compteurs `flexline= aligncont= stickyleft= srcset= tablefix=` dans `gfx modern` ; `browser_layout` 329 controles verts (99 ajoutes), `make test-cxx` vert ; QEMU portable (ISO 0.1.789) : `edge-css4.py` vert (`media=1/2 flexline=2 aligncont=2 stickyleft=1 srcset=2 tablefix=1`, `objfit=3`, h=1802), captures reelles regardees `edge-css4-{top,css,fit,mid,bottom}.png` | `src/browser/layout/{browser_layout.hpp,browser_layout.h,browser_layout_grid.cpp,browser_layout_c.cpp}`, `src/browser/render/browser_gfx.c`, `src/browser/css/browser_libcss_style.inc`, `src/kernel/include/version.h`, `tests/cxx/browser_layout_test.cpp`, `tools/tests/edge-css4.py`, `captures/edge-css4-*.png`, `docs/browser/{BROWSER.md,ARCHITECTURE.md}`, `docs/dev/COORDINATION.md` | 0.1.789 | `freebuff/css-layout-v2` |
+| 2026-12-30 | Buffy (base Unix) | Issue #211 — lot base Unix 0.1.790 (base main 0.1.789, `0708bd5`) : `tar -r`/`--append` (ajout a une archive ustar existante ou neuve, fin cherchee puis deux blocs nuls et troncature) et `--delete` (noms, `-T` ou motifs, reecriture en place, en-tetes pax/GNU gardes avec leur entree, refus des archives compressees) ; `--wildcards`/`--no-wildcards` avec `-T` (motifs ligne par ligne, motif de repertoire selectionnant ses enfants) et `--occurrence=N` (N-ieme entree par nom exact en `-t`, `-x` et `--delete`) ; `--same-owner`/`--no-same-owner` et restauration uid/gid des dossiers (par defaut root seulement) ; `chmod` symbolique `X` conditionnel ; `ls -l` et `tar -tv` affichent setuid/setgid `s`/`S` et sticky `t`/`T` ; `tar_tests.sh` 212 -> 257 controles, `coreutils_tests.sh` 66 -> 80 (+14), `tar_test.c` 84 -> 91, `make test-cxx` vert ; QEMU non execute (absent du bac a sable) | `src/user/tar.c`, `src/user/tar_core.h`, `src/user/chmod.c`, `src/user/ls.c`, `src/kernel/include/version.h`, `tests/host/tar_tests.sh`, `tests/host/coreutils_tests.sh`, `tests/cxx/tar_test.c`, `docs/system/UNIX.md`, `docs/dev/COORDINATION.md` | 0.1.790 | `freebuff/unix-tar2` |

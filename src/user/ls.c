@@ -65,13 +65,22 @@ static void put_mode(unsigned mode)
            (mode & 0170000) == 0020000 ? 'c' : '-';
     m[1] = mode & 0400 ? 'r' : '-';
     m[2] = mode & 0200 ? 'w' : '-';
-    m[3] = mode & 0100 ? 'x' : '-';
+    if (mode & 04000)
+        m[3] = mode & 0100 ? 's' : 'S';
+    else
+        m[3] = mode & 0100 ? 'x' : '-';
     m[4] = mode & 040 ? 'r' : '-';
     m[5] = mode & 020 ? 'w' : '-';
-    m[6] = mode & 010 ? 'x' : '-';
+    if (mode & 02000)
+        m[6] = mode & 010 ? 's' : 'S';
+    else
+        m[6] = mode & 010 ? 'x' : '-';
     m[7] = mode & 04 ? 'r' : '-';
     m[8] = mode & 02 ? 'w' : '-';
-    m[9] = mode & 01 ? 'x' : '-';
+    if (mode & 01000)
+        m[9] = mode & 01 ? 't' : 'T';
+    else
+        m[9] = mode & 01 ? 'x' : '-';
     m[10] = ' ';
     wc_write(STDOUT_FILENO, m, 10);
 }

@@ -563,13 +563,22 @@ static inline void tar_mode_string(unsigned mode, char type, char out[11])
     out[0] = type == '5' ? 'd' : type == '2' ? 'l' : '-';
     out[1] = (mode & 0400u) ? 'r' : '-';
     out[2] = (mode & 0200u) ? 'w' : '-';
-    out[3] = (mode & 0100u) ? 'x' : '-';
+    if (mode & 04000u)
+        out[3] = (mode & 0100u) ? 's' : 'S';
+    else
+        out[3] = (mode & 0100u) ? 'x' : '-';
     out[4] = (mode & 0040u) ? 'r' : '-';
     out[5] = (mode & 0020u) ? 'w' : '-';
-    out[6] = (mode & 0010u) ? 'x' : '-';
+    if (mode & 02000u)
+        out[6] = (mode & 0010u) ? 's' : 'S';
+    else
+        out[6] = (mode & 0010u) ? 'x' : '-';
     out[7] = (mode & 0004u) ? 'r' : '-';
     out[8] = (mode & 0002u) ? 'w' : '-';
-    out[9] = (mode & 0001u) ? 'x' : '-';
+    if (mode & 01000u)
+        out[9] = (mode & 0001u) ? 't' : 'T';
+    else
+        out[9] = (mode & 0001u) ? 'x' : '-';
     out[10] = '\0';
 }
 

@@ -254,6 +254,22 @@ int main(void)
     tar_mode_string(0644, '1', ms);
     check(strcmp(ms, "-rw-r--r--") == 0, "mode-string-hardlink");
 
+    /* Setuid, setgid and sticky bits (0.1.790). */
+    tar_mode_string(04755, '0', ms);
+    check(strcmp(ms, "-rwsr-xr-x") == 0, "mode-string-setuid");
+    tar_mode_string(04644, '0', ms);
+    check(strcmp(ms, "-rwSr--r--") == 0, "mode-string-setuid-S");
+    tar_mode_string(02755, '0', ms);
+    check(strcmp(ms, "-rwxr-sr-x") == 0, "mode-string-setgid");
+    tar_mode_string(02644, '0', ms);
+    check(strcmp(ms, "-rw-r-Sr--") == 0, "mode-string-setgid-S");
+    tar_mode_string(06755, '0', ms);
+    check(strcmp(ms, "-rwsr-sr-x") == 0, "mode-string-both");
+    tar_mode_string(01777, '5', ms);
+    check(strcmp(ms, "drwxrwxrwt") == 0, "mode-string-sticky");
+    tar_mode_string(01756, '5', ms);
+    check(strcmp(ms, "drwxr-xrwT") == 0, "mode-string-sticky-T");
+
     if (failures == 0) {
         printf("tar_host_test: %d checks, 0 failures\n", checks);
         return 0;

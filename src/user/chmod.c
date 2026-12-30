@@ -18,8 +18,9 @@ static int parse_octal(const char *s, long *out)
     return 0;
 }
 
-/* Apply one symbolic clause such as u+x, go-w, a=r or +x to a mode. */
-static int apply_clause(long cur, const char *cl, long *out)
+/* Apply one symbolic clause such as u+x, go-w, a=r or +x to a mode.
+ * 'X' sets x only for a directory or when an execute bit is already set. */
+static int apply_clause(long cur, const char *cl, int is_dir, long *out)
 {
     int who = 0;
     int k = 0;
@@ -41,8 +42,11 @@ static int apply_clause(long cur, const char *cl, long *out)
         char c = cl[k++];
         if (c == 'r') bits |= 0444;
         else if (c == 'w') bits |= 0222;
-        else if (c == 'x' || c == 'X') bits |= 0111;
-        else return -1;
+        else if (c == 'x') bits |= 0111;
+        else if (c == 'X') {
+            if (is_dir || (cur & 0111))
+                bits |= 0111;
+        } else return -1;
     }
     long m = cur & 07777;
     if (op == '=') {
@@ -57,7 +61,7 @@ static int apply_clause(long cur, const char *cl, long *out)
     return 0;
 }
 
-static int parse_symbolic(const char *spec, long cur, long *out)
+static int parse_symbolic(const char *spec, long cur, int is_dir, long *out)
 {
     long m = cur & 07777;
     int start = 0;
@@ -70,7 +74,7 @@ static int parse_symbolic(const char *spec, long cur, long *out)
             for (int k = 0; k < n; k++)
                 clause[k] = spec[start + k];
             clause[n] = '\0';
-            if (apply_clause(m, clause, &m) != 0)
+            if (apply_clause(m, clause, is_dir, &m) != 0)
                 return -1;
             if (spec[i] == '\0')
                 break;
@@ -128,7 +132,7 @@ void _start(int argc, char **argv)
         i++;
     }
     if (argc - i < 2) {
-        wc_puts("usage: chmod [-R] MODE FILE...  (octal or symbolic u/g/o/a +-= rwx)\n");
+        wc_puts("usage: chmod [-R] MODE FILE...  (octal or symbolic u/g/o/a +-= rwxX)\n");
         wc_exit(2);
     }
     long mode = 0;
@@ -148,7 +152,9 @@ void _start(int argc, char **argv)
                 continue;
             }
             long nm = 0;
-            if (parse_symbolic(argv[i], (long)(st.mode & 07777), &nm) != 0) {
+            int is_dir = (st.mode & 0170000) == 0040000;
+            if (parse_symbolic(argv[i], (long)(st.mode & 07777), is_dir,
+                               &nm) != 0) {
                 ut_err2("chmod: invalid mode '", argv[i]);
                 wc_exit(2);
             }

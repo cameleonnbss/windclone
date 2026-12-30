@@ -723,6 +723,140 @@ chk pax_gzip_extract_rc "$?" "0"
 chk pax_gzip_content "$(cat "$TMP/ext/outz/$DEEP/file.txt" 2>/dev/null)" "deep pax"
 chk pax_gzip_link "$(readlink "$TMP/ext/outz/longlink")" "$DEEP/file.txt"
 
+# --- append/delete, wildcards/-T, --occurrence, owner dirs (0.1.790) ---
+rm -rf "$TMP/ap"
+mkdir -p "$TMP/ap/src" "$TMP/ap/out"
+printf 'one\n' > "$TMP/ap/src/a.txt"
+printf 'two\n' > "$TMP/ap/src/b.txt"
+printf 'three\n' > "$TMP/ap/src/c.txt"
+( cd "$TMP/ap/src" && "$TAR" -cf "$TMP/ap/a.tar" a.txt )
+( cd "$TMP/ap/src" && "$TAR" -rf "$TMP/ap/a.tar" b.txt )
+chk append_r_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk append_r_list "$out" "a.txt,b.txt,"
+( cd "$TMP/ap/src" && "$TAR" --append -f "$TMP/ap/a.tar" c.txt )
+chk append_long_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk append_long_list "$out" "a.txt,b.txt,c.txt,"
+chk append_trailer "$(python3 - "$TMP/ap/a.tar" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read()
+print("%d %d" % (len(d) % 512 == 0 and d[-1024:] == b"\0" * 1024, len(d) % 10240 == 0))
+PY
+)" "1 0"
+chk append_python_valid "$(python3 -c 'import tarfile,sys; print(",".join(tarfile.open(sys.argv[1]).getnames()))' "$TMP/ap/a.tar")" "a.txt,b.txt,c.txt"
+"$TAR" -xf "$TMP/ap/a.tar" -C "$TMP/ap/out"
+chk append_extract_rc "$?" "0"
+chk append_extract_b "$(cat "$TMP/ap/out/b.txt")" "two"
+chk append_extract_c "$(cat "$TMP/ap/out/c.txt")" "three"
+rm -f "$TMP/ap/new.tar"
+( cd "$TMP/ap/src" && "$TAR" -rf "$TMP/ap/new.tar" a.txt )
+chk append_new_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/new.tar" | tr '\n' ',')
+chk append_new_list "$out" "a.txt,"
+"$TAR" --delete -f "$TMP/ap/a.tar" b.txt
+chk delete_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk delete_list "$out" "a.txt,c.txt,"
+chk delete_python_valid "$(python3 -c 'import tarfile,sys; print(",".join(tarfile.open(sys.argv[1]).getnames()))' "$TMP/ap/a.tar")" "a.txt,c.txt"
+rm -rf "$TMP/ap/out2"
+mkdir -p "$TMP/ap/out2"
+"$TAR" -xf "$TMP/ap/a.tar" -C "$TMP/ap/out2"
+chk delete_extract_rc "$?" "0"
+chk delete_extract_c "$(cat "$TMP/ap/out2/c.txt")" "three"
+chk delete_b_absent "$([ -e "$TMP/ap/out2/b.txt" ] && echo present || echo absent)" "absent"
+"$TAR" --delete -f "$TMP/ap/a.tar" a.txt
+chk delete_first_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk delete_first_list "$out" "c.txt,"
+"$TAR" --delete -f "$TMP/ap/a.tar" missing.txt
+chk delete_missing_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk delete_missing_kept "$out" "c.txt,"
+( cd "$TMP/ap/src" && "$TAR" -rf "$TMP/ap/a.tar" a.txt b.txt )
+printf 'a.txt\nb.txt\n' > "$TMP/ap/dellist"
+"$TAR" --delete -f "$TMP/ap/a.tar" -T "$TMP/ap/dellist"
+chk delete_T_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk delete_T_list "$out" "c.txt,"
+printf '*.txt\n' > "$TMP/ap/allpat"
+"$TAR" --delete -f "$TMP/ap/a.tar" --wildcards -T "$TMP/ap/allpat"
+chk delete_wild_rc "$?" "0"
+out=$("$TAR" -tf "$TMP/ap/a.tar" | tr '\n' ',')
+chk delete_wild_empty "$out" ""
+chk delete_wild_python "$(python3 -c 'import tarfile,sys; print(len(tarfile.open(sys.argv[1]).getnames()))' "$TMP/ap/a.tar")" "0"
+( cd "$TMP/ap/src" && "$TAR" -czf "$TMP/ap/a.tgz" a.txt )
+( cd "$TMP/ap/src" && "$TAR" -rf "$TMP/ap/a.tgz" b.txt ) >/dev/null 2>&1
+chk append_compressed_refused "$?" "2"
+"$TAR" --delete -f "$TMP/ap/a.tgz" a.txt >/dev/null 2>&1
+chk delete_compressed_refused "$?" "2"
+
+# --wildcards with -T and --occurrence=N (duplicated names).
+python3 - "$TMP/ap/dup.tar" <<'PY'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as tf:
+    for name, data in [("keep.txt", b"keep\n"), ("foo1.txt", b"1\n"),
+                       ("dup.txt", b"first\n"), ("foo2.log", b"2\n"),
+                       ("dup.txt", b"second\n")]:
+        ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = 0o644
+        ti.mtime = 1577934245
+        tf.addfile(ti, io.BytesIO(data))
+PY
+printf '*.txt\n' > "$TMP/ap/txtlist"
+out=$("$TAR" -tf "$TMP/ap/dup.tar" -T "$TMP/ap/txtlist" | tr '\n' ',')
+chk T_literal_no_match "$out" ""
+out=$("$TAR" -tf "$TMP/ap/dup.tar" --wildcards -T "$TMP/ap/txtlist" | tr '\n' ',')
+chk wildcards_T "$out" "keep.txt,foo1.txt,dup.txt,dup.txt,"
+out=$("$TAR" -tf "$TMP/ap/dup.tar" --wildcards --no-wildcards -T "$TMP/ap/txtlist" | tr '\n' ',')
+chk no_wildcards_T "$out" ""
+printf 'dup.txt\n' > "$TMP/ap/duplist"
+out=$("$TAR" -tf "$TMP/ap/dup.tar" --occurrence=2 -T "$TMP/ap/duplist" | tr '\n' ',')
+chk occurrence_list2 "$out" "dup.txt,"
+rm -rf "$TMP/ap/occ1" "$TMP/ap/occ2"
+mkdir -p "$TMP/ap/occ1" "$TMP/ap/occ2"
+"$TAR" -xf "$TMP/ap/dup.tar" --occurrence=1 -T "$TMP/ap/duplist" -C "$TMP/ap/occ1"
+chk occurrence_x_rc "$?" "0"
+chk occurrence_x1 "$(cat "$TMP/ap/occ1/dup.txt")" "first"
+"$TAR" -xf "$TMP/ap/dup.tar" --occurrence=2 -T "$TMP/ap/duplist" -C "$TMP/ap/occ2"
+chk occurrence_x2 "$(cat "$TMP/ap/occ2/dup.txt")" "second"
+out=$("$TAR" -tf "$TMP/ap/dup.tar" --occurrence=3 -T "$TMP/ap/duplist" | tr '\n' ',')
+chk occurrence_none "$out" ""
+out=$("$TAR" -tf "$TMP/ap/dup.tar" --wildcards --occurrence=1 -T "$TMP/ap/txtlist" | tr '\n' ',')
+chk wildcards_occ "$out" "keep.txt,foo1.txt,dup.txt,"
+"$TAR" -tf "$TMP/ap/dup.tar" --occurrence=0 -T "$TMP/ap/duplist" >/dev/null 2>&1
+chk occurrence_zero_refused "$?" "2"
+
+# Directory owner restore and --same-owner/--no-same-owner.
+python3 - "$TMP/ap/own.tar" <<'PY'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as tf:
+    ti = tarfile.TarInfo("odir"); ti.type = tarfile.DIRTYPE; ti.mode = 0o755
+    ti.uid = 4242; ti.gid = 4343; ti.mtime = 1577934245
+    tf.addfile(ti)
+    data = b"in dir\n"
+    ti = tarfile.TarInfo("odir/f.txt"); ti.size = len(data); ti.mode = 0o644
+    ti.uid = 4242; ti.gid = 4343; ti.mtime = 1577934245
+    tf.addfile(ti, io.BytesIO(data))
+PY
+mkdir -p "$TMP/ap/o1" "$TMP/ap/o2"
+"$TAR" -xf "$TMP/ap/own.tar" -C "$TMP/ap/o1" --same-owner
+chk same_owner_rc "$?" "0"
+"$TAR" -xf "$TMP/ap/own.tar" -C "$TMP/ap/o2" --no-same-owner
+chk no_same_owner_rc "$?" "0"
+if [ "$(id -u)" = "0" ]; then
+    chk dir_owner_uid "$(stat -c %u "$TMP/ap/o1/odir")" "4242"
+    chk dir_owner_gid "$(stat -c %g "$TMP/ap/o1/odir")" "4343"
+    chk dir_file_owner_uid "$(stat -c %u "$TMP/ap/o1/odir/f.txt")" "4242"
+    chk no_same_owner_dir_uid "$(stat -c %u "$TMP/ap/o2/odir")" "0"
+    chk no_same_owner_file_uid "$(stat -c %u "$TMP/ap/o2/odir/f.txt")" "0"
+else
+    chk dir_owner_uid "$(stat -c %u "$TMP/ap/o1/odir")" "$(id -u)"
+    chk dir_owner_gid "$(stat -c %g "$TMP/ap/o1/odir")" "$(id -g)"
+    chk dir_file_owner_uid "$(stat -c %u "$TMP/ap/o1/odir/f.txt")" "$(id -u)"
+    chk no_same_owner_dir_uid "$(stat -c %u "$TMP/ap/o2/odir")" "$(id -u)"
+    chk no_same_owner_file_uid "$(stat -c %u "$TMP/ap/o2/odir/f.txt")" "$(id -u)"
+fi
+
 # --- no temporary files left behind ---
 chk no_tmp_left "$(ls /tmp/.tar-*.tmp 2>/dev/null | wc -l | tr -d ' ')" "0"
 
