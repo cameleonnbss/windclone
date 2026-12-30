@@ -1322,8 +1322,21 @@ static void gen_textures(void)
      * (cobblestone tile with a wooden handle, red knob when on) and the
      * 16x16 redstone torch sprite (stick with a red lit head or a dark unlit
      * head). All procedural, no new asset. */
-    tex_tint(T_IRON_DOOR_LOW, T_DOOR_LOW, 200, 205, 220);
-    tex_tint(T_IRON_DOOR_UP, T_DOOR_UP, 200, 205, 220);
+    /* iron door: desaturate the CC0 door artwork to a grey-blue metal (a
+     * multiply tint would keep the orange wood colour) */
+    for (int i = 0; i < TEX_TEXELS; i++) {
+        int srcs[2] = { T_DOOR_LOW, T_DOOR_UP };
+        int dsts[2] = { T_IRON_DOOR_LOW, T_IRON_DOOR_UP };
+        for (int q = 0; q < 2; q++) {
+            uint32_t c = tex_atlas[srcs[q]][i];
+            if (c == 0) { tex_atlas[dsts[q]][i] = 0; continue; }
+            int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+            int l = (r * 2 + g * 3 + b) / 6;
+            tex_atlas[dsts[q]][i] = ((uint32_t)clamp255(l * 210 >> 8) << 16) |
+                                    ((uint32_t)clamp255(l * 215 >> 8) << 8) |
+                                    (uint32_t)clamp255(l * 232 >> 8);
+        }
+    }
     for (int i = 0; i < TEX_TEXELS; i++) {
         tex_atlas[T_LEVER_OFF][i] = tex_atlas[T_COBBLE][i];
         tex_atlas[T_LEVER_ON][i] = tex_atlas[T_COBBLE][i];
@@ -4590,15 +4603,21 @@ static void cheat_liquid(int kind, int col, int n)
  * "wincraft: redstone rig torch=x,y,z lever=x,y,z door=x,y,z". */
 static void cheat_redstone(void)
 {
-    static const int8_t fdx[4] = { 1, -1, 0, 0 }, fdz[4] = { 0, 0, 1, -1 };
     int f = door_facing(yaw);
-    int fx = fdx[f], fz = fdz[f];
+    /* real heading: forward = (sin yaw, -cos yaw), right = (cos yaw, sin yaw) */
+    int sy = qsin(yaw), cy = qcos(yaw);
+    int fx, fz;
+    if ((sy < 0 ? -sy : sy) >= (cy < 0 ? -cy : cy)) {
+        fx = sy >= 0 ? 1 : -1; fz = 0;
+    } else {
+        fx = 0; fz = cy >= 0 ? -1 : 1;
+    }
     int rx = -fz, rz = fx;
     int fy = py >> 16;
     int bx = (px >> 16) + fx * 2, bz = (pz >> 16) + fz * 2;
-    int tx = bx, tz = bz;
-    int lx = bx + rx, lz = bz + rz;
-    int dx = bx + rx * 2, dz = bz + rz * 2;
+    int lx = bx, lz = bz;                    /* lever straight ahead, easy to hit */
+    int tx = bx - rx, tz = bz - rz;          /* torch to the left of the lever */
+    int dx = bx + rx, dz = bz + rz;          /* iron door to the right of the lever */
     if (fy < 2 || fy + 1 >= WY - 1) return;
     if (tx < 1 || tx >= WX - 1 || lx < 1 || lx >= WX - 1 || dx < 1 || dx >= WX - 1) return;
     if (tz < 1 || tz >= WZ - 1 || lz < 1 || lz >= WZ - 1 || dz < 1 || dz >= WZ - 1) return;

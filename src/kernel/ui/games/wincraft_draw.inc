@@ -1018,8 +1018,8 @@ static void draw_door(int bx, int by, int bz, int kind)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 2) & 3;
-    int wood = (kind >> 5) & 7;
+    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 5) & 3;
+    int wood = (kind >> 2) & 7;
     static const uint8_t dlo[5] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW, T_IRON_DOOR_LOW };
     static const uint8_t dup[5] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP, T_IRON_DOOR_UP };
     if (wood > 4) wood = 4;

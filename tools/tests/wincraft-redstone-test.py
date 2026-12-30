@@ -127,9 +127,9 @@ def click(m, x, y):
 def rclick(m):
     """Right click held long enough for a slow host frame, then settle."""
     m.qmp.button("right", True)
-    time.sleep(0.5)
+    time.sleep(0.45)
     m.qmp.button("right", False)
-    time.sleep(0.3)
+    time.sleep(0.15)
 
 
 def run(proc):
@@ -174,19 +174,21 @@ def run(proc):
 
     # Look for the lever with real right clicks: aim down, raise the view step
     # by step and sweep left and right until the lever toggles.
-    def find_lever(rx, timeout_each=0.45):
-        """Sweep the aim and right-click until the log matches rx."""
-        for pitch in range(40, 141, 10):
-            m.move_rel(0, 220)             # saturate the downward pitch clamp
-            m.move_rel(0, -pitch)          # raise by `pitch` mouse steps
+    def find_lever(rx):
+        """Sweep the aim and right-click until the log matches rx. The lever
+        is straight ahead at eye-to-ground angle: still sits at the screen
+        centre; only the pitch and a small yaw window are swept."""
+        for dpitch in range(40, 201, 10):
+            m.move_rel(0, 260)             # saturate the downward pitch clamp
+            m.move_rel(0, -dpitch)         # raise the view by `dpitch` mouse steps
             time.sleep(0.25)
-            m.move_rel(-80, 0)
-            for step in range(11):
+            for dyaw in (0, -40, 40, -80, 80, -120, 120, -160, 160, -200, 200, -240, 240):
+                m.move_rel(dyaw, 0)
                 p = len(log_text())
                 rclick(m)
                 if re.search(rx, log_text()[p:]):
                     return True
-                m.move_rel(16, 0)
+                m.move_rel(-dyaw, 0)
         return False
 
     on = find_lever(r"wincraft: redstone lever on at")

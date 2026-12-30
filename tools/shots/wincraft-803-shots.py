@@ -140,18 +140,18 @@ def run(proc):
     time.sleep(0.6)
     m.shot("/tmp/wc803-redstone-off.ppm")
     on = False
-    for pitch in range(40, 141, 10):
-        m.move_rel(0, 220)
-        m.move_rel(0, -pitch)
+    for dpitch in range(40, 201, 10):
+        m.move_rel(0, 260)
+        m.move_rel(0, -dpitch)
         time.sleep(0.25)
-        m.move_rel(-80, 0)
-        for step in range(11):
+        for dyaw in (0, -40, 40, -80, 80, -120, 120, -160, 160, -200, 200, -240, 240):
+            m.move_rel(dyaw, 0)
             p = len(log_text())
             rclick(m)
             if re.search(r"wincraft: redstone lever on at", log_text()[p:]):
                 on = True
                 break
-            m.move_rel(16, 0)
+            m.move_rel(-dyaw, 0)
         if on:
             break
     if not on:
