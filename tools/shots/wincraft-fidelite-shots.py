@@ -86,6 +86,9 @@ def main():
            "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
            "-serial", "file:" + LOG, "-monitor", "unix:" + MON + ",server,nowait",
            "-qmp", "unix:" + QMP + ",server,nowait"]
+    qdd = os.environ.get("QEMU_DATA_DIR", "")
+    if qdd:
+        cmd[1:1] = ["-L", qdd]
     qout = open(QOUT, "wb")
     proc = subprocess.Popen(cmd, stdout=qout, stderr=subprocess.STDOUT)
     try:
