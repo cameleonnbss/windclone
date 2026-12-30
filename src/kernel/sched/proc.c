@@ -2338,7 +2338,11 @@ int proc_timer_preempt(struct syscall_frame *f)
      * PROC_STARVE_TICKS ticks takes the CPU even if the current task is on a
      * higher level and still owns its quantum. Weighted-fair vruntime already
      * guarantees progress; this hard cap bounds the wait to 40 ms. */
-    if (starve >= 0 && (n < 0 || starve_wait > table[n].wait_ticks)) {
+    /* Only break a hold by the current task. When the normal policy already
+     * picked another READY task (n >= 0), weighted fairness (vruntime)
+     * decides; the guard overriding that choice skewed equal-priority tasks
+     * (scenario multitask: 10 vs 14 ticks over 80). */
+    if (starve >= 0 && n < 0) {
         n = starve;
         if (starve_reports < 8) {
             starve_reports++;
