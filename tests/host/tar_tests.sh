@@ -268,6 +268,43 @@ chk pax_extract_rc "$?" "0"
 chk pax_mtime_overrides_header "$(stat -c %Y "$TMP/sl/paxout/pax.txt")" "1577934245"
 chk pax_content "$(cat "$TMP/sl/paxout/pax.txt")" "pax dated"
 
+# --- pax path wins over the ustar name; pax size drives the payload (0.1.791) ---
+python3 - "$TMP/sl/pax2.tar" <<'PY'
+import sys, tarfile
+
+def rec(kv):
+    b = kv.encode() + b"\n"
+    n = len(b) + 2
+    while len(str(n)) + 1 + len(b) != n:
+        n = len(str(n)) + 1 + len(b)
+    return str(n).encode() + b" " + b
+
+def hdr(name, size, typeflag=b'0'):
+    ti = tarfile.TarInfo(name)
+    ti.size = size
+    ti.mode = 0o644
+    ti.mtime = 1000
+    ti.type = typeflag
+    return ti.tobuf(format=tarfile.USTAR_FORMAT)
+
+body = rec("path=real.txt") + rec("size=11")
+data = b"pax sized!\n"
+with open(sys.argv[1], "wb") as f:
+    f.write(hdr("PaxHeaders/real.txt", len(body), tarfile.XHDTYPE))
+    f.write(body + b"\0" * ((-len(body)) % 512))
+    f.write(hdr("wrong.txt", 0))
+    f.write(data + b"\0" * (512 - (len(data) % 512)))
+    f.write(b"\0" * 1024)
+PY
+mkdir -p "$TMP/sl/pax2out"
+out=$("$TAR" -tf "$TMP/sl/pax2.tar" | tr '\n' ',')
+chk pax_path_overrides_header "$out" "real.txt,"
+"$TAR" -xf "$TMP/sl/pax2.tar" -C "$TMP/sl/pax2out"
+chk pax_path_extract_rc "$?" "0"
+chk pax_size_content "$(cat "$TMP/sl/pax2out/real.txt")" "pax sized!"
+if [ -e "$TMP/sl/pax2out/wrong.txt" ]; then r=present; else r=absent; fi
+chk pax_header_name_unused "$r" absent
+
 # --- hard links (0.1.705): type '1' at creation, wc_link on extraction ---
 rm -rf "$TMP/hl"
 mkdir -p "$TMP/hl/src" "$TMP/hl/out"

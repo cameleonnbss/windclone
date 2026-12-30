@@ -54,6 +54,18 @@ static inline void tar_zero(char *blk, int len)
 static inline int tar_octal_parse(const char *f, int width,
                                   unsigned long long *out)
 {
+    /* GNU base-256 (first byte 0x80, big-endian): tar uses it above 8 GiB. */
+    if (width > 0 && ((unsigned char)f[0] & 0x80)) {
+        if ((unsigned char)f[0] != 0x80) {
+            *out = 0;
+            return -1;
+        }
+        unsigned long long b = 0;
+        for (int k = 1; k < width; k++)
+            b = (b << 8) | (unsigned long long)(unsigned char)f[k];
+        *out = b;
+        return 0;
+    }
     int i = 0;
     unsigned long long v = 0;
     int any = 0;

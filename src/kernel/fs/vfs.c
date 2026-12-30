@@ -57,6 +57,8 @@ struct open_file {
     char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
     char            open_path[TMPFS_NAME_MAX];
+    int             isdir;     /* 1 = directory descriptor (WC_O_DIRECTORY) */
+    char            dir_path[512]; /* absolute/drive path of a directory fd */
     struct wc_inode *inode;   /* inode du chemin (couche montages/inodes) */
 };
 
@@ -632,16 +634,38 @@ int64_t vfs_open(const char *path)
 /* Open a path on a mounted FAT volume. The whole file is loaded into the
  * descriptor's static buffer; writes land there and are written back through
  * fat_write_file() on close. */
-static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
+static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags,
+                            const char *full)
 {
     const uint64_t mode = flags & WC_O_ACCMODE;
     const int want_write = mode != WC_O_RDONLY;
     const int create = (flags & WC_O_CREAT) != 0;
     const int excl   = (flags & WC_O_EXCL) != 0;
     const int trunc  = (flags & WC_O_TRUNC) != 0;
+    const int dirflag = (flags & WC_O_DIRECTORY) != 0;
 
-    if (rel[0] == '\0')
+    if (rel[0] == '\0') {
+        if (dirflag && !want_write) {
+            struct open_file *df = reserve();
+            if (df == NULL)
+                return WC_EMFILE;
+            int dslot = (int)(df - slots);
+            df->refs = 1;
+            df->owner = vfs_owner();
+            df->tidx = -1;
+            df->fat_vol = fv;
+            df->isdir = 1;
+            size_t dn = strlen(full);
+            if (dn >= sizeof df->dir_path) {
+                df->used = 0; live--;
+                return WC_ENAMETOOLONG;
+            }
+            memcpy(df->dir_path, full, dn + 1);
+            set_open_path(df, "/");
+            return (int64_t)(3 + dslot);
+        }
         return want_write ? WC_EPERM : WC_EINVAL;
+    }
     if (strlen(rel) >= VFS_FAT_PATH_MAX)
         return WC_ENAMETOOLONG;
 
@@ -650,8 +674,34 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
     int exists = (sr == FAT_OK);
     if (sr != FAT_OK && sr != FAT_ENOENT)
         return sr;
-    if (exists && e.is_dir)
-        return want_write ? WC_EPERM : WC_EINVAL;
+    if (exists && e.is_dir) {
+        if (!dirflag)
+            return want_write ? WC_EPERM : WC_EINVAL;
+        if (want_write)
+            return WC_EISDIR;
+        if (create && excl)
+            return WC_EEXIST;
+        struct open_file *df = reserve();
+        if (df == NULL)
+            return WC_EMFILE;
+        int dslot = (int)(df - slots);
+        df->refs = 1;
+        df->owner = vfs_owner();
+        df->tidx = -1;
+        df->fat_vol = fv;
+        df->isdir = 1;
+        size_t dn = strlen(full);
+        if (dn >= sizeof df->dir_path) {
+            df->used = 0; live--;
+            return WC_ENAMETOOLONG;
+        }
+        memcpy(df->dir_path, full, dn + 1);
+        set_open_path(df, rel);
+        df->inode = inode_get(rel, WC_INODE_FILE);
+        return (int64_t)(3 + dslot);
+    }
+    if (dirflag)
+        return WC_ENOTDIR;
 
     struct open_file *f = reserve();
     if (f == NULL)
@@ -733,11 +783,18 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
+    char full_path[512];
+    size_t fp = 0;
+    while (path[fp] != '\0' && fp + 1 < sizeof full_path) {
+        full_path[fp] = path[fp];
+        fp++;
+    }
+    full_path[fp] = '\0';
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0)
         return rr;
     if (fatvol >= 0)
-        return fat_vfs_open(fatvol, rpath, flags);
+        return fat_vfs_open(fatvol, rpath, flags, full_path);
     path = rpath;
     if (path[0] == '\0')
         return WC_EINVAL;
@@ -811,9 +868,33 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         return (int64_t)(3 + (int)(f - slots));
     }
 
-    /* A directory is never a byte stream. */
-    if (unixfs_isdir(path) == 1)
-        return WC_EISDIR;
+    /* A directory is never a byte stream; with WC_O_DIRECTORY it becomes a
+     * descriptor usable as the dirfd of the *at calls (0.1.791). */
+    if (unixfs_isdir(path) == 1) {
+        if (!(flags & WC_O_DIRECTORY))
+            return WC_EISDIR;
+        if (want_write)
+            return WC_EISDIR;
+        if (create && excl)
+            return WC_EEXIST;
+        struct open_file *f = reserve();
+        if (f == NULL)
+            return WC_EMFILE;
+        f->refs = 1;
+        f->owner = vfs_owner();
+        f->tidx = -1;
+        f->fat_vol = -1;
+        f->isdir = 1;
+        size_t dn = strlen(path);
+        if (dn >= sizeof f->dir_path) {
+            f->used = 0; live--;
+            return WC_ENAMETOOLONG;
+        }
+        memcpy(f->dir_path, path, dn + 1);
+        set_open_path(f, path);
+        f->inode = inode_get(path, WC_INODE_FILE);
+        return (int64_t)(3 + (int)(f - slots));
+    }
 
     char name[TMPFS_NAME_MAX];
     const struct initrd_file *file = initrd_find(path);
@@ -822,6 +903,8 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
      * program cannot shadow /bin/ls by saving a file under that name, because
      * the name never gets as far as the writable store. */
     if (file != NULL) {
+        if (flags & WC_O_DIRECTORY)
+            return WC_ENOTDIR;
         if (create && excl)
             return WC_EEXIST;     /* Linux answers this way whatever the fd
                                    * would have been opened for */
@@ -855,8 +938,33 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     vfs_current_ids(&cuid, &cgid);
     int idx = tmpfs_lookup(name);
     int made_it = 0;
-    if (idx >= 0 && tmpfs_isdir(name) == 1)
-        return WC_EISDIR;
+    if (idx >= 0 && tmpfs_isdir(name) == 1) {
+        if (!(flags & WC_O_DIRECTORY))
+            return WC_EISDIR;
+        if (want_write)
+            return WC_EISDIR;
+        if (create && excl)
+            return WC_EEXIST;
+        struct open_file *f = reserve();
+        if (f == NULL)
+            return WC_EMFILE;
+        f->refs = 1;
+        f->owner = vfs_owner();
+        f->tidx = -1;
+        f->fat_vol = -1;
+        f->isdir = 1;
+        size_t dn = strlen(path);
+        if (dn >= sizeof f->dir_path) {
+            f->used = 0; live--;
+            return WC_ENAMETOOLONG;
+        }
+        memcpy(f->dir_path, path, dn + 1);
+        set_open_path(f, path);
+        f->inode = inode_get(path, WC_INODE_FILE);
+        return (int64_t)(3 + (int)(f - slots));
+    }
+    if (flags & WC_O_DIRECTORY)
+        return WC_ENOTDIR;
     if (idx < 0) {
         if (!create)
             return WC_ENOENT;
@@ -926,6 +1034,8 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
     const struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->isdir)
+        return WC_EISDIR;
     if (buf == NULL)
         return WC_EFAULT;
 
@@ -1406,6 +1516,8 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
     struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->isdir)
+        return WC_EISDIR;
     if (buf == NULL)
         return WC_EFAULT;
     if (f->procfs) {
@@ -1488,6 +1600,9 @@ int64_t vfs_close(int fd)
     f->dev = 0;
     f->append = 0;
     f->proc_path[0] = '\0';
+    f->isdir = 0;
+    f->fat_vol = -1;
+    f->dir_path[0] = '\0';
     live--;
     return result;
 }
@@ -1905,6 +2020,11 @@ int64_t vfs_fstatfs(int fd, struct wc_statfs *st)
     st->namelen = WC_NAME_MAX - 1;
     if (f->fat)
         return statfs_fat(f->fat_vol, st);
+    if (f->isdir) {
+        if (f->fat_vol >= 0)
+            return statfs_fat(f->fat_vol, st);
+        return vfs_statfs(f->dir_path, st);
+    }
     if (f->open_path[0] == '\0')
         return WC_EBADF;
     return vfs_statfs(f->open_path, st);
@@ -2124,6 +2244,8 @@ int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec)
         return WC_ENOSYS;
     if (f->dev || f->procfs)
         return WC_EPERM;
+    if (f->isdir)
+        return vfs_utimes(f->dir_path, spec);
     if (f->open_path[0] == '\0')
         return WC_EBADF;
     return vfs_utimes(f->open_path, spec);
@@ -2136,6 +2258,8 @@ int64_t vfs_fstat(int fd, struct wc_stat *st)
         return WC_EBADF;
     if (st == NULL)
         return WC_EINVAL;
+    if (f->isdir)
+        return vfs_lstat(f->dir_path, st);
     if (f->fat)
         return WC_ENOSYS;
     if (f->open_path[0] == '\0')
@@ -2152,6 +2276,8 @@ int64_t vfs_fchmod(int fd, uint32_t mode)
         return WC_EBADF;
     if (f->fat)
         return WC_ENOSYS;
+    if (f->isdir)
+        return vfs_chmod(f->dir_path, mode);
     if (f->open_path[0] == '\0')
         return WC_EBADF;
     return vfs_chmod(f->open_path, mode);
@@ -2164,9 +2290,29 @@ int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid)
         return WC_EBADF;
     if (f->fat)
         return WC_ENOSYS;
+    if (f->isdir)
+        return vfs_chown(f->dir_path, uid, gid);
     if (f->open_path[0] == '\0')
         return WC_EBADF;
     return vfs_chown(f->open_path, uid, gid);
+}
+
+/* Path behind a directory descriptor opened with WC_O_DIRECTORY (0.1.791).
+ * The *at calls use it as the base for a relative path. */
+int64_t vfs_fd_path(int fd, char *out, size_t cap)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (!f->isdir)
+        return WC_ENOTDIR;
+    if (out == NULL || cap == 0)
+        return WC_EINVAL;
+    size_t n = strlen(f->dir_path);
+    if (n >= cap)
+        return WC_ENAMETOOLONG;
+    memcpy(out, f->dir_path, n + 1);
+    return 0;
 }
 
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)

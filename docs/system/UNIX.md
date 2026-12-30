@@ -915,6 +915,23 @@ New Unix tools added by the Unix base:
   `--occurrence` suit au plus 64 noms distincts, `--same-owner` sans
   privilege root echoue sans message.
 
+- **Interface système (0.1.791)** : le parseur tar du noyau
+  (`src/kernel/include/wc_pax.h`, `initrd.c`) lit les en-têtes pax `x`/`g`
+  (`path` prioritaire sur l'en-tête, `size` réel pour les données et l'offset
+  suivant, `linkpath`, `mtime`, y compris `>8G`/base-256 GNU) ; `openat` 133,
+  `fstatat` 134, `fchmodat` 135, `fchownat` 136 s'ajoutent aux appels `*at`
+  et acceptent un descripteur de dossier ouvert avec `WC_O_DIRECTORY`
+  (`0x10000` ; `open` sur un dossier reste `EISDIR` sans ce drapeau), les
+  chemins relatifs étant résolus contre le chemin du dirfd ;
+  `AT_SYMLINK_NOFOLLOW` est honoré par `fchmodat` (`EOPNOTSUPP` sur un lien,
+  sans toucher la cible) et `fchownat`, `AT_EMPTY_PATH` passe par le
+  descripteur (`fstat`/`fchmod`/`fchown`) ; `statfs`/`fstatfs` donnent taille
+  de bloc, blocs totaux/libres, type (`fat12`/`fat16`/`fat32`/`tmpfs`/
+  `initrd`/...) et inodes libres pour tmpfs ; FAT n'a pas de table d'inodes
+  (`files`/`ffree` = 0 comme Linux vfat). Contrôles : `make test-cxx`
+  (`pax_core_test` 14 contrôles, `tar_tests.sh` 261), `systest` (`at calls
+  ok`), scénarios QEMU `datesfs` (FAT16) et `abi2`.
+
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
   compression and decompression use **miniz 3.0.2** (MIT, `vendor/miniz/`,

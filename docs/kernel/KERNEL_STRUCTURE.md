@@ -119,6 +119,45 @@ régler les dates réelles, pas seulement par chemin :
   `link_mv_mtime`, `file_mv_mtime`, `pax_mtime`), scenario `abi2`
   (marqueur `systest: dates fs ok`).
 
+## Interface système : pax noyau, appels *at, statfs (0.1.791, issue #213)
+
+- `src/kernel/include/wc_pax.h` (nouveau) : `wc_pax_parse` (enregistrements
+  pax `longueur clé=valeur`), `wc_tar_size_parse` (octal ou base-256 GNU) et
+  `wc_pax_resolve` (priorité pax local `x` > global `g` > en-tête ustar).
+  `src/kernel/fs/initrd.c` lit les blocs `x`/`g` avant l'entrée : `path`
+  remplace le nom, `size` devient la taille réelle des données et de
+  l'offset suivant, `linkpath` remplace le lien, `mtime` la date ; entrées
+  GNU `L`/`K` pour les noms longs. `initrd_pax_selftest()` est vérifié par
+  `kassert` au boot (`initrd: pax reader selftest ok`).
+- `wcabi.h` : `WC_O_DIRECTORY` (0x10000), `WC_AT_EMPTY_PATH` (0x1000),
+  `WC_EOPNOTSUPP` (-95), `SYS_OPENAT` 133, `SYS_FSTATAT` 134,
+  `SYS_FCHMODAT` 135, `SYS_FCHOWNAT` 136. Un dossier s'ouvre avec
+  `WC_O_DIRECTORY` (tmpfs et FAT, racine `D:/` comprise) : `open_file.isdir`
+  et `dir_path[512]` gardent son chemin ; `open` sans le drapeau sur un
+  dossier reste `EISDIR`, `WC_O_DIRECTORY` sur un fichier donne `ENOTDIR` ;
+  lire/écrire un dirfd donne `EISDIR` ; `vfs_fd_path` expose le chemin.
+- `syscall.c` : `copy_user_path_at`/`copy_user_path_at_flags` résolvent un
+  chemin relatif contre le `dir_path` du dirfd (`AT_FDCWD`, absolu et `X:/`
+  inchangés), `AT_EMPTY_PATH` accepte une chaîne vide et passe par le fd
+  (`vfs_fstat`/`vfs_fchmod`/`vfs_fchown`). `fchmodat(..., NOFOLLOW)` sur un
+  lien renvoie `WC_EOPNOTSUPP` sans toucher la cible ; `fchmodat` FAT et
+  `fchownat` FAT sont refusés comme les appels par chemin.
+- `statfs`/`fstatfs` (`vfs.c`) : FAT12/FAT16/FAT32 renvoient `bsize`,
+  `blocks`, `bfree`, `files`/`ffree` = 0 (pas de table d'inodes, comme Linux
+  vfat) et le type réel du volume (`fat12`/`fat16`/`fat32`) ; tmpfs donne
+  ses blocs et inodes libres ; `fstatfs` sur un dirfd retombe sur son
+  `dir_path`.
+- `src/user/systest.c` : `test_atcalls()` contrôle dirfd tmpfs et FAT
+  (`D:/`), `openat`, `fstatat` (dont `AT_EMPTY_PATH`),
+  `fchmodat`/`fchownat` (`NOFOLLOW`/`EMPTY_PATH`), `renameat`,
+  `linkat`, `unlinkat`, `mkdirat`, `readlinkat` relatifs, les erreurs
+  `EBADF`/`ENOTDIR`/`EINVAL`/`ENOENT`/`EOPNOTSUPP`, `statfs`/`fstatfs` et
+  le retour de `bfree`/`ffree` après suppression (marqueur `systest: at
+  calls ok`).
+- Preuves : `make test-cxx` (`pax_core_test`, `tar_test`, `tar_tests.sh`
+  261 contrôles) ; QEMU `datesfs` (FAT16 monté `D:/`) et `abi2` verts sur
+  l'ISO 0.1.791, captures `captures/zone-179-{datesfs,abi2}.png`.
+
 ## Contrat CI noyau : PE32+ et scenarios (0.1.702)
 
 - `make test-pe` (job `noyau`, etape `PE32+ loader and Win32 runtime`)

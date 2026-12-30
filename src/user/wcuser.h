@@ -466,6 +466,31 @@ static inline long wc_fstatfs(long fd, struct wc_statfs *out)
     return wc_call2(SYS_FSTATFS, fd, (long)out);
 }
 
+/* Directory-relative calls (0.1.791).  A dirfd is WC_AT_FDCWD or a directory
+ * descriptor opened with WC_O_DIRECTORY; relative paths resolve against it. */
+static inline long wc_openat(long dirfd, const char *path, long flags)
+{
+    return wc_call3(SYS_OPENAT, dirfd, (long)path, flags);
+}
+
+static inline long wc_fstatat(long dirfd, const char *path,
+                              struct wc_stat *out, long flags)
+{
+    return wc_call4(SYS_FSTATAT, dirfd, (long)path, (long)out, flags);
+}
+
+static inline long wc_fchmodat(long dirfd, const char *path, long mode,
+                               long flags)
+{
+    return wc_call4(SYS_FCHMODAT, dirfd, (long)path, mode, flags);
+}
+
+static inline long wc_fchownat(long dirfd, const char *path, long uid,
+                               long gid, long flags)
+{
+    return wc_call5(SYS_FCHOWNAT, dirfd, (long)path, uid, gid, flags);
+}
+
 static inline long wc_futimens(long fd, const struct wc_timespec *times)
 {
     return wc_call2(SYS_FUTIMENS, fd, (long)times);

@@ -29,7 +29,7 @@ static long neg_errno(void)
     return -errno;
 }
 
-static long host_open(const char *path, long flags)
+static long host_open_dir(int dirfd, const char *path, long flags)
 {
     int f = 0;
     long acc = flags & WC_O_ACCMODE;
@@ -40,7 +40,15 @@ static long host_open(const char *path, long flags)
     if (flags & WC_O_TRUNC) f |= O_TRUNC;
     if (flags & WC_O_EXCL) f |= O_EXCL;
     if (flags & WC_O_APPEND) f |= O_APPEND;
-    return open(path, f, 0644);
+    if (flags & WC_O_DIRECTORY) f |= O_DIRECTORY;
+    if (dirfd == WC_AT_FDCWD)
+        return open(path, f, 0644);
+    return openat((int)dirfd, path, f, 0644);
+}
+
+static long host_open(const char *path, long flags)
+{
+    return host_open_dir(WC_AT_FDCWD, path, flags);
 }
 
 static void host_store_stat(const struct stat *st, struct wc_stat *out)
@@ -192,6 +200,46 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return host_open((const char *)a0, 0);
     case SYS_OPEN2:
         return host_open((const char *)a0, a1);
+    case SYS_OPENAT:
+        return host_open_dir((int)a0, (const char *)a1, a2);
+    case SYS_FSTATAT: {
+        if ((a3 & ~(long)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+            return -EINVAL;
+        struct stat st;
+        int fl = 0;
+        if (a3 & WC_AT_SYMLINK_NOFOLLOW) fl |= AT_SYMLINK_NOFOLLOW;
+        if (a3 & WC_AT_EMPTY_PATH) fl |= AT_EMPTY_PATH;
+        if (fstatat((int)a0, (const char *)a1, &st, fl) < 0)
+            return neg_errno();
+        host_store_stat(&st, (struct wc_stat *)a2);
+        return 0;
+    }
+    case SYS_FCHMODAT: {
+        if ((a3 & ~(long)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+            return -EINVAL;
+        const char *path = (const char *)a1;
+        if ((a3 & WC_AT_EMPTY_PATH) && path != NULL && path[0] == '\0')
+            return fchmod((int)a0, (mode_t)a2) < 0 ? neg_errno() : 0;
+        if (a3 & WC_AT_SYMLINK_NOFOLLOW) {
+            struct stat st;
+            if (fstatat((int)a0, path, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISLNK(st.st_mode))
+                return -EOPNOTSUPP;
+        }
+        if (fchmodat((int)a0, path, (mode_t)a2, 0) < 0)
+            return neg_errno();
+        return 0;
+    }
+    case SYS_FCHOWNAT: {
+        if ((a4 & ~(long)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+            return -EINVAL;
+        int fl = 0;
+        if (a4 & WC_AT_SYMLINK_NOFOLLOW) fl |= AT_SYMLINK_NOFOLLOW;
+        if (a4 & WC_AT_EMPTY_PATH) fl |= AT_EMPTY_PATH;
+        if (fchownat((int)a0, (const char *)a1, (uid_t)a2, (gid_t)a3, fl) < 0)
+            return neg_errno();
+        return 0;
+    }
     case SYS_CLOSE:
         return close((int)a0) < 0 ? neg_errno() : 0;
     case SYS_GETPID:

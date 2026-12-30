@@ -946,6 +946,278 @@ static int test_datesfs(void)
     return 0;
 }
 
+/* Directory descriptors and the missing *at calls (0.1.791): openat with
+ * WC_O_DIRECTORY, fstatat, fchmodat/fchownat with AT_SYMLINK_NOFOLLOW and
+ * AT_EMPTY_PATH, relative paths through a dirfd for every *at call, invalid
+ * dirfd answers, and the same on a mounted FAT volume when D: is present. */
+static int test_atcalls(void)
+{
+    const char *dir = "/tmp/atcalls-dir";
+    struct wc_stat st;
+    struct wc_statfs pfs, ffs;
+    char lb[16];
+    long uid = wc_getuid(), gid = wc_getgid();
+
+    wc_unlink("/tmp/atcalls-dir/f");
+    wc_unlink("/tmp/atcalls-dir/f2");
+    wc_unlink("/tmp/atcalls-dir/l");
+    wc_unlink("/tmp/atcalls-dir/h");
+    wc_unlinkat(WC_AT_FDCWD, "/tmp/atcalls-dir/sub", WC_AT_REMOVEDIR);
+    wc_unlinkat(WC_AT_FDCWD, "/tmp/atcalls-rel", WC_AT_REMOVEDIR);
+    wc_unlinkat(WC_AT_FDCWD, dir, WC_AT_REMOVEDIR);
+
+    if (wc_mkdir(dir, 0755) != 0)
+        return 1;
+    long dfd = wc_openat(WC_AT_FDCWD, dir, WC_O_RDONLY | WC_O_DIRECTORY);
+    if (dfd < 0)
+        return 2;
+
+    long fd = wc_openat(dfd, "f", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        wc_close(dfd);
+        return 3;
+    }
+    if (wc_write(fd, "abc", 3) != 3) {
+        wc_close(fd); wc_close(dfd);
+        return 4;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0) != 0 || st.type != 0 ||
+        st.size != 3) {
+        wc_close(fd); wc_close(dfd);
+        return 5;
+    }
+    if (wc_fstatat(fd, "", &st, WC_AT_EMPTY_PATH) != 0 || st.size != 3) {
+        wc_close(fd); wc_close(dfd);
+        return 6;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0x400) != WC_EINVAL) {
+        wc_close(fd); wc_close(dfd);
+        return 7;
+    }
+    if (wc_fchmodat(dfd, "f", 0600, 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 8;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0) != 0 || (st.mode & 0777) != 0600) {
+        wc_close(fd); wc_close(dfd);
+        return 9;
+    }
+    if (wc_fchmodat(fd, "", 0640, WC_AT_EMPTY_PATH) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 10;
+    }
+    if (wc_fstat(fd, &st) != 0 || (st.mode & 0777) != 0640) {
+        wc_close(fd); wc_close(dfd);
+        return 11;
+    }
+    if (wc_fchmodat(dfd, "f", 0644, 0x400) != WC_EINVAL) {
+        wc_close(fd); wc_close(dfd);
+        return 12;
+    }
+    if (wc_fchownat(dfd, "nope", uid, gid, 0) != WC_ENOENT) {
+        wc_close(fd); wc_close(dfd);
+        return 13;
+    }
+    if (wc_symlinkat("f", dfd, "l") != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 14;
+    }
+    if (wc_fstatat(dfd, "l", &st, 0) != 0 || st.type == WC_ENTRY_LINK ||
+        st.size != 3) {
+        wc_close(fd); wc_close(dfd);
+        return 15;
+    }
+    if (wc_fstatat(dfd, "l", &st, WC_AT_SYMLINK_NOFOLLOW) != 0 ||
+        st.type != WC_ENTRY_LINK) {
+        wc_close(fd); wc_close(dfd);
+        return 16;
+    }
+    if (wc_fchmodat(dfd, "l", 0600, 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 17;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0) != 0 || (st.mode & 0777) != 0600) {
+        wc_close(fd); wc_close(dfd);
+        return 18;
+    }
+    /* NOFOLLOW chmod must not follow the link onto its target. */
+    if (wc_fchmodat(dfd, "l", 0444, WC_AT_SYMLINK_NOFOLLOW) !=
+        WC_EOPNOTSUPP) {
+        wc_close(fd); wc_close(dfd);
+        return 19;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0) != 0 || (st.mode & 0777) != 0600) {
+        wc_close(fd); wc_close(dfd);
+        return 20;
+    }
+    if (wc_fchownat(dfd, "f", uid, gid, 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 21;
+    }
+    if (wc_fchownat(fd, "", uid, gid, WC_AT_EMPTY_PATH) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 22;
+    }
+    /* WindClone refuses to rename an open file (EBUSY); close it first. */
+    wc_close(fd);
+    fd = -1;
+    if (wc_fchownat(dfd, "l", uid, gid, WC_AT_SYMLINK_NOFOLLOW) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 23;
+    }
+    if (wc_fchownat(dfd, "l", uid, gid, 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 24;
+    }
+    if (wc_renameat(dfd, "f", dfd, "f2") != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 25;
+    }
+    if (wc_fstatat(dfd, "f", &st, 0) != WC_ENOENT) {
+        wc_close(fd); wc_close(dfd);
+        return 26;
+    }
+    if (wc_fstatat(dfd, "f2", &st, 0) != 0 || st.size != 3) {
+        wc_close(fd); wc_close(dfd);
+        return 27;
+    }
+    lb[0] = '\0';
+    if (wc_readlinkat(dfd, "l", lb, (int)sizeof lb) <= 0 ||
+        !wc_streq(lb, "f")) {
+        wc_close(fd); wc_close(dfd);
+        return 28;
+    }
+    if (wc_linkat(dfd, "f2", dfd, "h", 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 29;
+    }
+    if (wc_unlinkat(dfd, "h", 0) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 30;
+    }
+    if (wc_openat(dfd, "f2", WC_O_RDONLY | WC_O_DIRECTORY) !=
+        WC_ENOTDIR) {
+        wc_close(fd); wc_close(dfd);
+        return 31;
+    }
+    if (wc_openat(999, "x", 0) != WC_EBADF ||
+        wc_fstatat(999, "x", &st, 0) != WC_EBADF ||
+        wc_fchmodat(999, "x", 0644, 0) != WC_EBADF ||
+        wc_fchownat(999, "x", uid, gid, 0) != WC_EBADF) {
+        wc_close(fd); wc_close(dfd);
+        return 32;
+    }
+    long xfd = wc_openat(dfd, "f2", WC_O_RDONLY);
+    if (xfd < 0)
+        return 33;
+    if (wc_mkdirat(xfd, "sub", 0755) != WC_ENOTDIR) {
+        wc_close(xfd); wc_close(dfd);
+        return 33;
+    }
+    wc_close(xfd);
+    if (wc_fstat(dfd, &st) != 0 || st.type != WC_ENTRY_DIR) {
+        wc_close(fd); wc_close(dfd);
+        return 34;
+    }
+    if (wc_statfs(dir, &pfs) != 0 || wc_fstatfs(dfd, &ffs) != 0 ||
+        !wc_streq(pfs.fstype, "tmpfs") || ffs.bsize != pfs.bsize ||
+        ffs.blocks != pfs.blocks || ffs.bfree != pfs.bfree ||
+        ffs.files != pfs.files || ffs.ffree != pfs.ffree) {
+        wc_close(fd); wc_close(dfd);
+        return 35;
+    }
+    if (wc_mkdirat(dfd, "sub", 0755) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 36;
+    }
+    if (wc_unlinkat(dfd, "sub", WC_AT_REMOVEDIR) != 0) {
+        wc_close(fd); wc_close(dfd);
+        return 37;
+    }
+    if (wc_unlinkat(dfd, "l", 0) != 0 || wc_unlinkat(dfd, "f2", 0) != 0) {
+        wc_close(dfd);
+        return 38;
+    }
+    wc_close(dfd);
+    if (wc_unlinkat(WC_AT_FDCWD, dir, WC_AT_REMOVEDIR) != 0)
+        return 39;
+
+    /* WC_AT_FDCWD plus a directory opened with "." still resolves relative
+     * names against the current directory. */
+    if (wc_chdir("/tmp") != 0)
+        return 40;
+    long cfd = wc_openat(WC_AT_FDCWD, ".", WC_O_RDONLY | WC_O_DIRECTORY);
+    if (cfd < 0) {
+        (void)wc_chdir("/");
+        return 41;
+    }
+    if (wc_fstatat(cfd, "", &st, WC_AT_EMPTY_PATH) != 0 ||
+        st.type != WC_ENTRY_DIR || wc_mkdirat(cfd, "atcalls-rel", 0755) != 0 ||
+        wc_unlinkat(cfd, "atcalls-rel", WC_AT_REMOVEDIR) != 0) {
+        wc_close(cfd);
+        (void)wc_chdir("/");
+        return 42;
+    }
+    wc_close(cfd);
+    (void)wc_chdir("/");
+
+    /* The same calls on the mounted FAT volume when the scenario has D:. */
+    if (wc_statfs("D:/", &pfs) == 0) {
+        long ddf = wc_openat(WC_AT_FDCWD, "D:/",
+                             WC_O_RDONLY | WC_O_DIRECTORY);
+        if (ddf < 0)
+            return 43;
+        if (wc_fstat(ddf, &st) != 0 || st.type != WC_ENTRY_DIR) {
+            wc_close(ddf);
+            return 44;
+        }
+        if (wc_fstatat(ddf, "", &st, WC_AT_EMPTY_PATH) != 0 ||
+            st.type != WC_ENTRY_DIR) {
+            wc_close(ddf);
+            return 45;
+        }
+        if (wc_fstatfs(ddf, &ffs) != 0 ||
+            !wc_streq(ffs.fstype, pfs.fstype) ||
+            ffs.blocks != pfs.blocks || ffs.bsize != pfs.bsize) {
+            wc_close(ddf);
+            return 46;
+        }
+        wc_unlink("D:/ATCALLS.TXT");
+        long ff = wc_openat(ddf, "ATCALLS.TXT",
+                            WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (ff < 0) {
+            wc_close(ddf);
+            return 47;
+        }
+        if (wc_write(ff, "fat", 3) != 3) {
+            wc_close(ff); wc_close(ddf);
+            return 48;
+        }
+        wc_close(ff);
+        if (wc_fstatat(ddf, "ATCALLS.TXT", &st, 0) != 0 || st.size != 3 ||
+            wc_fstatfs(ddf, &ffs) != 0 || ffs.bfree >= pfs.bfree) {
+            wc_close(ddf);
+            return 49;
+        }
+        if (wc_fchmodat(ddf, "ATCALLS.TXT", 0644, 0) == 0) {
+            wc_close(ddf);
+            return 50;
+        }
+        if (wc_unlinkat(ddf, "ATCALLS.TXT", 0) != 0) {
+            wc_close(ddf);
+            return 51;
+        }
+        if (wc_fstatfs(ddf, &ffs) != 0 || ffs.bfree != pfs.bfree) {
+            wc_close(ddf);
+            return 52;
+        }
+        wc_close(ddf);
+    }
+
+    out("systest: at calls ok\n");
+    return 0;
+}
+
 static int test_users(void)
 {
     long uid0 = wc_getuid();
@@ -1049,6 +1321,7 @@ void _start(int argc, char **argv)
     if ((r = test_statfs()) != 0) { out("systest: FAIL statfs\n"); wc_exit(r); }
     if ((r = test_fdmeta()) != 0) { out("systest: FAIL fd meta\n"); wc_exit(r); }
     if ((r = test_datesfs()) != 0) { out("systest: FAIL dates fs\n"); wc_exit(r); }
+    if ((r = test_atcalls()) != 0) { out("systest: FAIL at calls\n"); wc_exit(r); }
     if ((r = test_users()) != 0) { out("systest: FAIL users\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);

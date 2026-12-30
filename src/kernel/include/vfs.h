@@ -229,6 +229,9 @@ int64_t vfs_utimes_at(const char *path, const struct wc_utime_resolved *spec,
                       int nofollow);
 int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec);
 int64_t vfs_fstat(int fd, struct wc_stat *st);
+/* Path behind a directory descriptor (opened with WC_O_DIRECTORY): 0 ok,
+ * -WC_EBADF for an unknown fd, -WC_ENOTDIR when it is not a directory. */
+int64_t vfs_fd_path(int fd, char *out, size_t cap);
 int64_t vfs_fchmod(int fd, uint32_t mode);
 int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid);
 

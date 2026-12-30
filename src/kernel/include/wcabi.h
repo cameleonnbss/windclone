@@ -97,6 +97,7 @@
 #define WC_O_TRUNC    0x200   /* 01000: throw away what is already in it     */
 #define WC_O_EXCL     0x400   /* 04000: fail if O_CREAT finds it already there */
 #define WC_O_APPEND   0x800   /* 02000: every write goes to the current end    */
+#define WC_O_DIRECTORY 0x10000 /* open a directory; the fd is a base for *at    */
 
 /* net_addr(buf, len) — the fourteenth call, added with v0.1.31's browser. The
  * address bar of a browser must show the request the *machine* actually put on
@@ -335,8 +336,13 @@
 #define SYS_READLINKAT 128 /* (dirfd, path, buf, len) -> target length/-err  */
 #define SYS_MKDIRAT    129 /* (dirfd, path, mode) -> 0 or -err               */
 #define SYS_UNLINKAT   130 /* (dirfd, path, flags) -> 0 or -err              */
-#define SYS_MKFIFO     132 /* (path) -> 0 or -err; create a named pipe        */
 #define SYS_FSTATFS    131 /* (fd, struct wc_statfs *out) -> 0 or -err       */
+#define SYS_MKFIFO     132 /* (path) -> 0 or -err; create a named pipe        */
+/* --- directory-relative calls and *at metadata (0.1.791) ---------------- */
+#define SYS_OPENAT     133 /* (dirfd, path, flags) -> fd or -err              */
+#define SYS_FSTATAT    134 /* (dirfd, path, struct wc_stat *out, flags)       */
+#define SYS_FCHMODAT   135 /* (dirfd, path, mode, flags) -> 0 or -err         */
+#define SYS_FCHOWNAT   136 /* (dirfd, path, uid, gid, flags) -> 0 or -err     */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -434,6 +440,7 @@ struct wc_timespec {
 #define WC_AT_SYMLINK_NOFOLLOW 0x100         /* act on the link itself      */
 #define WC_AT_REMOVEDIR        0x200         /* unlinkat: remove a directory */
 #define WC_AT_FDCWD            (-100)        /* *at: resolve against cwd     */
+#define WC_AT_EMPTY_PATH       0x1000        /* fstatat/fchmodat/fchownat: empty path = fd */
 
 #define WC_F_OK 0
 #define WC_X_OK 1
@@ -670,6 +677,7 @@ struct wc_dirent {
 #define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
+#define WC_EOPNOTSUPP (-95)
 #define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)
 
