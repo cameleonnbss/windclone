@@ -535,6 +535,7 @@ static const entry_t table[] = {
     { "click_switch_close", "Clic: basculer  X: fermer", "Click: switch  X: close" },
     { "recent_files", "Fichiers récents", "Recent files" },
     { "close_window", "Fermer la fenêtre", "Close window" },
+    { "new_window", "Ouvrir une nouvelle fenêtre", "Open new window" },
     { "keyboard_layout", "Disposition du clavier", "Keyboard layout" },
     { "switch_user", "Changer d'utilisateur", "Switch user" },
     { "password_or_pin", "Mot de passe ou code PIN (4 chiffres)", "Password or PIN (4 digits)" },

@@ -134,6 +134,27 @@ Scénarios QEMU rejoués verts sur l'ISO réelle : `winfidelity` (journal
 `image.png` quand les icônes passent sur une deuxième colonne, et vérifie en
 plus Ctrl+Z/Ctrl+Y sur le renommage F2 du bureau.
 
+## Fidélité Windows 11 — 0.1.808
+
+- **Paint** : `Ctrl+X` coupe la sélection (copie dans le presse-papiers et
+  blanchit la zone, journal `paint: cut <L>x<H> at <x>,<y>`), `Ctrl+S`
+  enregistre directement le fichier courant ou ouvre la boîte « Enregistrer
+  sous » (`paint: shortcut Ctrl+S`), `Ctrl+Z` annule la dernière action
+  (`paint: undo remaining <n>`), en plus de `Ctrl+C` / `Ctrl+V` déjà présents.
+- **Confirmation de fermeture de Paint** : le bouton fermer (ou Alt+F4) d'un
+  dessin non enregistré affiche « Enregistrer les modifications ? »
+  (`Y` enregistrer, `N` ne pas enregistrer, `Échap` annuler ; journaux
+  `paint: close confirm`, `close save|discard|cancel`). Le Bloc-notes et
+  WordPad gardent leur confirmation existante. `O` enregistre puis ferme si
+  le choix Y ouvre la boîte de sauvegarde.
+- **Fenêtres** : double-clic sur la barre de titre pour maximiser/restaurer
+  (`wm: title double-click maximised|restored`), glisser le titre sur un bord
+  pour ancrer (`wm: snap preview <zone>`, `wm: snapped <zone>`), et animations
+  courtes d'ouverture (`wm: anim open ... done tick`) et de fermeture
+  (`wm: window closing ...` puis `wm: window closed`).
+- **Raccourcis vérifiés par `w11fid804`** : touche Win (ouvre/ferme Démarrer),
+  Win+E, Win+D, Win+L, Alt+F4, Alt+Tab et Ctrl+C/V/X/S/Z dans Paint.
+
 ## Étape 5 — « Ouvrir avec » d'un fichier du bureau (lot 47)
 
 Le menu contextuel d'un fichier du bureau propose maintenant, juste après

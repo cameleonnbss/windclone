@@ -5114,8 +5114,13 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
     }
     gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
-    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width(tr("Fermer"))) / 2,
-                py + ph - 36, tr("Fermer"), gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
+    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("OK")) / 2,
+                py + ph - 36, "OK", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_round_rect(px + pw - 204, py + ph - 44, 84, 28, 4, C_BTN_CHROME);
+    gfx_frame(px + pw - 204, py + ph - 44, 84, 28, C_BORDER_CHROME);
+    gfx_text_ui(px + pw - 204 + (84 - gfx_text_ui_width(tr("Annuler"))) / 2,
+                py + ph - 36, tr("Annuler"), C_INK_CHROME);
 }
 
 #define EX_THUMB 24
@@ -7203,6 +7208,20 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                 }
                 return 1;
             }
+        }
+        int by = py + ph - 44;
+        int okx = px + pw - 112, cx = px + pw - 204;
+        if (mx >= okx && mx < okx + 92 && my >= by && my < by + 28) {
+            ex_props = 0;
+            serial_write("wm: explorer properties ok\n");
+            serial_write("wm: explorer properties closed\n");
+            return 1;
+        }
+        if (mx >= cx && mx < cx + 84 && my >= by && my < by + 28) {
+            ex_props = 0;
+            serial_write("wm: explorer properties cancel\n");
+            serial_write("wm: explorer properties closed\n");
+            return 1;
         }
         ex_props = 0;
         serial_write("wm: explorer properties closed\n");

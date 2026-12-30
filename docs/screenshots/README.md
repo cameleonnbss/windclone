@@ -105,3 +105,17 @@ Captures reelles de QEMU (1024×768) sur l'ISO 0.1.802 (version 0.1.804 apres re
 |---|---|
 | `doom-e1m4.png` | DOOM in E1M4 after the E1M3 intermission (campaign continues past E1M3, real exit switch of E1M3). |
 | `doom-options-souris.png` | DOOM Options screen opened with a mouse left click in the pause menu (mouse in menus). |
+
+## Fidélité Windows 11 0.1.808 : menus, propriétés, barre des tâches, fenêtres, raccourcis
+
+Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.808, produites par le scénario `w11fid804` (`tools/qemu/qemu-desktop.py`).
+
+| File | What it shows |
+|---|---|
+| `w11-0.1.808-menu-contextuel-fichier.png` | Point 1 : menu contextuel d'un fichier du bureau avec les 8 entrées Ouvrir, Ouvrir avec, Renommer, Copier, Couper, Coller, Supprimer, Propriétés. |
+| `w11-0.1.808-proprietes-fichier.png` | Point 2 : propriétés de `fichier804.txt` (nom, type, emplacement, taille, date, attributs), onglets Général/Détails/Sécurité et boutons Annuler/OK ; le scénario vérifie ensuite Détails, OK puis Annuler. |
+| `w11-0.1.808-barre-taches.png` | Point 3 : clic droit sur l'icône Explorateur de la barre des tâches : Ouvrir une nouvelle fenêtre, Épingler, Fermer la fenêtre. |
+| `w11-0.1.808-barre-taches-apercu.png` | Point 3 : survol de l'icône Explorateur montrant l'aperçu réel de la fenêtre ; la 2e instance ouverte par « Ouvrir une nouvelle fenêtre » est derrière. |
+| `w11-0.1.808-barre-taches-calendrier.png` | Point 3 : clic sur l'horloge de la zone de notification ouvrant le panneau calendrier/notifications. |
+| `w11-0.1.808-fermeture-confirmation.png` | Point 4 : bouton fermer d'un document non enregistré (Bloc-notes) demandant confirmation Enregistrer/Ne pas enregistrer/Annuler, après double-clic maximiser/restaurer et snap au bord gauche. |
+| `w11-0.1.808-raccourcis-paint.png` | Point 5 : Paint après Ctrl+Z (annulation), Ctrl+C/X/V (copier/couper/coller la sélection) et Ctrl+S (enregistrement), avec le disque selectionne ; le scénario enchaine aussi Win, Win+E, Win+D, Win+L, Alt+F4, Alt+Tab et la confirmation de fermeture Paint. |

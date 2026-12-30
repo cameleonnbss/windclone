@@ -362,7 +362,7 @@ static int tb_ctx_height(void)
 {
     int rn = tb_ctx_recent_n();
     return TB_CTX_HDR + (tb_ctx_count > 1 ? tb_ctx_count * TB_CTX_ROW : 0) +
-           (rn > 0 ? (rn + 1) * TB_CTX_ROW : 0) + 2 * TB_CTX_ROW + 6;
+           (rn > 0 ? (rn + 1) * TB_CTX_ROW : 0) + 3 * TB_CTX_ROW + 6;
 }
 static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
 {
@@ -6636,6 +6636,18 @@ static int desk_props_click(int mx, int my, int W, int H)
     int px = (W - pw) / 2, py = (H - TASKBAR_H - ph) / 2;
     if (px < 4) px = 4;
     if (py < 4) py = 4;
+    int by = py + ph - 44;
+    int okx = px + pw - 112, cx = px + pw - 204;
+    if (mx >= okx && mx < okx + 92 && my >= by && my < by + 28) {
+        serial_write("wm: desktop properties ok\n");
+        desk_props_close();
+        return 1;
+    }
+    if (mx >= cx && mx < cx + 84 && my >= by && my < by + 28) {
+        serial_write("wm: desktop properties cancel\n");
+        desk_props_close();
+        return 1;
+    }
     if (mx >= px && mx < px + pw && my >= py && my < py + ph &&
         my >= py + 46 && my < py + 72 && mx >= px + 18 && mx < px + 18 + 3 * 122) {
         int tab = (mx - (px + 18)) / 122;
@@ -6736,8 +6748,12 @@ static void draw_desk_props(int W, int H)
         gfx_text_ui_ellipsis(px + 140, ry, desk_props_path, pw - 160, C_INK);
     }
     gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT);
-    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("Fermer")) / 2,
-                py + ph - 36, "Fermer", C_WHITE);
+    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("OK")) / 2,
+                py + ph - 36, "OK", C_WHITE);
+    gfx_round_rect(px + pw - 204, py + ph - 44, 84, 28, 4, C_BODY);
+    gfx_frame(px + pw - 204, py + ph - 44, 84, 28, C_CHROME_EDGE);
+    gfx_text_ui(px + pw - 204 + (84 - gfx_text_ui_width(tr("cancel"))) / 2,
+                py + ph - 36, tr("cancel"), C_INK);
 }
 
 /* --- the parts a right click reaches (v0.1.73) -------------------------
@@ -6788,7 +6804,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
-        return 7;
+        return 8;
     if (ctx_kind == CTX_DESKTOP)
         return 10;
     if (ctx_kind == CTX_TASKBAR)
@@ -6838,7 +6854,8 @@ static const char *ctx_label(int row)
         case 2: return tr("rename");
         case 3: return tr("copy");
         case 4: return tr("cut");
-        case 5: return tr("delete");
+        case 5: return tr("paste");
+        case 6: return tr("delete");
         default: return tr("proprietes");
         }
     }
@@ -6895,6 +6912,8 @@ static int ctx_open_windows_n(void)
 static int ctx_row_disabled(int row)
 {
     if (ctx_kind == CTX_DESKTOP)
+        return row == 5 && fileclip_count() <= 0;
+    if (ctx_kind == CTX_DESKTOP_FILE)
         return row == 5 && fileclip_count() <= 0;
     if (ctx_kind == CTX_ICON)
         return row == 2 && icons[ctx_icon].win == WIN_TRASH && trash_count() == 0;
@@ -7543,6 +7562,19 @@ static void ctx_act_legacy(int row, int W, int H)
             /* Couper */
             desk_fileclip_copy(1, idx);
         } else if (row == 5) {
+            /* Coller : dans le dossier cible, ou sur le Bureau pour un
+             * fichier, avec le meme moteur que l'Explorateur. */
+            if (fileclip_count() > 0) {
+                const char *dest = desktop_files[idx].is_dir ? path : "/Bureau";
+                if (fileclip_paste(dest, 0) == 0) {
+                    serial_write("wm: desktop file menu paste ");
+                    serial_write(desktop_files[idx].name);
+                    serial_write("\n");
+                    serial_write("desk: paste\n");
+                    painted_once = 0;
+                }
+            }
+        } else if (row == 6) {
             /* Supprimer : passe par la Corbeille, comme Windows, pour que
              * Ctrl+Z puisse remettre le fichier sur le bureau. Toute la
              * selection multiple part quand le clic droit etait dedans. */
@@ -8645,6 +8677,11 @@ static void handle_right_press(int mx, int my, int W, int H)
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
     if (ctx_kind == CTX_DESKTOP)
         serial_write("wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser terminal proprietes\n");
+    if (ctx_kind == CTX_DESKTOP_FILE) {
+        serial_write("wm: desktop file menu ");
+        serial_write(desktop_files[df_idx].name);
+        serial_write(" ouvrir ouvrir-avec renommer copier couper coller supprimer proprietes\n");
+    }
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -10375,6 +10412,9 @@ static void close_window(int id)
     if (w->kind == WIN_WORDPAD) {
         if (wordpad_request_close()) { painted_once = 0; return; }
     }
+    if (w->kind == WIN_PAINT) {
+        if (paint_request_close()) { painted_once = 0; return; }
+    }
     if (!ui_anim) {
         close_window_now(id);
         return;
@@ -11429,6 +11469,7 @@ void desktop_key(int ev)
             if (fk == WIN_SOLITAIRE) { solitaire_key(27); painted_once = 0; break; }
             if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
+            if (fk == WIN_PAINT) { paint_key(27); painted_once = 0; break; }
             if (fk == WIN_MEDIA) {
                 mediawin_key(27);
                 if (!mediawin_active()) close_window(fid); else painted_once = 0;
@@ -11705,6 +11746,65 @@ static void launch_program(const char *p)
     if (!vfs_exists(bpath)) shell_exec_line(p);
     else shell_launch(p);
     klog("wm: taskbar launched %s", p);
+}
+
+/* "Ouvrir une nouvelle fenetre" from a taskbar icon menu. Explorer gets a
+ * second real window (instance 1); the other programs relaunch through the
+ * shared launcher, which opens a fresh window when the program is closed. */
+static void taskbar_ctx_new_window(void)
+{
+    const char *prog = tb_ctx_app[0] ? tb_ctx_app : "";
+    char pbuf[32];
+    if (!prog[0] && tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
+        int tid = tb_ctx_id;
+        switch (wins[tid].kind) {
+        case WIN_EXPLORER: case WIN_EXPLORER2: prog = "explorer"; break;
+        case WIN_CALC: prog = "calc"; break;
+        case WIN_NOTE: prog = "note"; break;
+        case WIN_PAINT: prog = "paint"; break;
+        case WIN_TASKMGR: prog = "tasklist"; break;
+        case WIN_EVENTLOG: prog = "eventlog"; break;
+        case WIN_MEDIA: prog = "media"; break;
+        case WIN_PHOTOS: prog = "imgview"; break;
+        case WIN_WORDPAD: prog = "wordpad"; break;
+        case WIN_WEATHER: prog = "weather"; break;
+        case WIN_RECORDER: prog = "recorder"; break;
+        case WIN_CONTROL: prog = "control"; break;
+        case WIN_REGEDIT: prog = "regedit"; break;
+        case WIN_DEVMGR: prog = "devmgr"; break;
+        case WIN_SNIP: prog = "snip"; break;
+        case WIN_CALENDAR: prog = "calendar"; break;
+        case WIN_CLOCK: prog = "clock"; break;
+        case WIN_VIDEO: prog = "video"; break;
+        case WIN_CAMERA: prog = "camera"; break;
+        case WIN_CONTACTS: prog = "contacts"; break;
+        case WIN_PHONE: prog = "phone"; break;
+        case WIN_TODO: prog = "todo"; break;
+        case WIN_PROGRAM: prog = wins[tid].title ? wins[tid].title : ""; break;
+        default: break;
+        }
+        int n = 0;
+        while (prog[n] && n < 31) { pbuf[n] = prog[n]; n++; }
+        pbuf[n] = '\0';
+        prog = pbuf;
+    }
+    if (!prog || !prog[0]) return;
+    if (strcmp(prog, "explorer") == 0) {
+        int id = WIN_EXPLORER2;
+        if (!wins[id].open) {
+            explorer_reset_instance(1);
+            open_fixed(id);
+            explorer_open_at_inst(1, "docs");
+            serial_write("wm: explorer window new 2\n");
+            klog("wm: explorer window new 2");
+        } else {
+            if (wins[id].min) { wins[id].min = 0; wins[id].anim_min = 0; }
+            raise_window(id);
+        }
+        painted_once = 0;
+        return;
+    }
+    launch_program(prog);
 }
 
 static void perform_menu_action(int action)
@@ -12785,6 +12885,7 @@ static void handle_press(int mx, int my, int W, int H)
             }
             if (my >= ry && my < ry + TB_CTX_ROW) item = 0;
             else if (my >= ry + TB_CTX_ROW && my < ry + 2 * TB_CTX_ROW) item = 1;
+            else if (my >= ry + 2 * TB_CTX_ROW && my < ry + 3 * TB_CTX_ROW) item = 2;
         }
         if (member >= 0 && member < tb_ctx_count) {
             int mid = tb_ctx_ids[member];
@@ -12813,13 +12914,16 @@ static void handle_press(int mx, int my, int W, int H)
                 painted_once = 0;
             }
         } else if (item == 0) {
+            taskbar_ctx_new_window();
+            serial_write("wm: jumplist action new\n");
+        } else if (item == 1) {
             if (tb_ctx_app[0]) {
                 desktop_taskbar_app_pin(tb_ctx_app, !pinned);
             } else if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
                 desktop_taskbar_pin(tb_ctx_id, !pinned);
             }
             serial_write(pinned ? "wm: jumplist action unpin\n" : "wm: jumplist action pin\n");
-        } else if (item == 1) {
+        } else if (item == 2) {
             if (!tb_ctx_app[0] && tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
                 if (wins[tb_ctx_id].open) close_window(tb_ctx_id);
             }
@@ -17983,11 +18087,12 @@ void desktop_frame(void)
             ryy += rn * TB_CTX_ROW;
             gfx_fill(x + 6, ryy - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
         }
-        const char *items[2] = {
+        const char *items[3] = {
+            tr("new_window"),
             pinned ? tr("unpin_taskbar") : tr("pin_taskbar"),
             tr("close_window")
         };
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
             int ry = ryy + i * TB_CTX_ROW;
             int hot = mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW;
             if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);

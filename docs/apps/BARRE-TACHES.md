@@ -117,6 +117,21 @@ l'Explorateur. Captures : `captures/w11-748-taskbar-apercu.png`,
 `captures/w11-748-taskbar-calendrier.png`. `taskbar682` reste vert sur l'ISO
 0.1.743.
 
+## Fidélité Windows 11 — 0.1.808
+
+Le menu du clic droit sur une icône de la barre des tâches (application
+épinglée ou bouton de fenêtre) propose maintenant trois actions : **Ouvrir une
+nouvelle fenêtre**, **Épingler / Désépingler de la barre des tâches** et
+**Fermer la fenêtre**. La première ligne (`wm: jumplist action new`) ouvre une
+seconde fenêtre Explorateur réelle (`explorer window new 2`) pour Explorer, ou
+relance le programme via le lanceur partagé pour les autres applications. Les
+lignes Épingler et Fermer gardent leurs coordonnées et leurs journaux
+(`wm: jumplist action pin|unpin|close`). Le survol de l'icône montre toujours
+l'infobulle et l'aperçu réel de la fenêtre (`wm: tasktip show`,
+`wm: thumbnail preview win=`), le bouton Démarrer reste centré et l'horloge de
+la zone de notification ouvre toujours le calendrier (`wm: calendar opened`).
+Scénario QEMU `w11fid804` et captures `docs/screenshots/w11-0.1.808-*.png`.
+
 ## Validation 0.1.766 (issue #201)
 
 Le scenario `taskbar766` couvre sur l'ISO 0.1.766 : fenetre Explorateur reduite
