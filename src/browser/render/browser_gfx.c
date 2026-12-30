@@ -974,6 +974,21 @@ static int g_hover_trans_ms;
 #define G_HOVER_NODES 2048
 static uint8_t g_node_hover[G_HOVER_NODES];
 static int g_css_depth;
+static int g_css_trunc; /* current sheet is a 32 KiB truncated external sheet */
+/* Page health counters shown discreetly when the page is degraded. */
+static int g_css_err_n;
+static int g_img_fail_n;
+static int g_page_issues_logged;
+/* Last rebuild timings in ms (10 ms kernel ticks), logged by gfx_present. */
+static unsigned g_perf_dom_ms, g_perf_css_ms, g_perf_layout_ms, g_perf_build_ms;
+static int g_perf_rebuilt;
+
+static void gfx_page_issues_reset(void)
+{
+    g_css_err_n = 0;
+    g_img_fail_n = 0;
+    g_page_issues_logged = 0;
+}
 static int g_media_match(const char *cond, int clen);
 static int g_len_val(const char *v, int parent_px, int *is_pct);
 static int g_num100(const char *v);
@@ -1028,6 +1043,7 @@ static void g_css_trim(const char **s, int *len)
 
 static int g_sel_spec(const char *sel);
 static void g_css_parse(const char *css, int len, int order_base);
+static void g_css_parse_sheet(const char *css, int len, int order_base);
 static void g_keyframes_parse(const char *s, int len);
 
 static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen, int order)
@@ -1249,7 +1265,7 @@ static void g_css_fontface_parse(const char *d, int len)
 static void g_css_parse(const char *css, int len, int order_base)
 {
     (void)order_base;
-    if (g_css_depth > 4) return;
+    if (g_css_depth > 4) { g_css_err_n++; return; }
     g_css_depth++;
     int i = 0;
     while (i < len && g_rules_n < GR_MAX) {
@@ -1258,6 +1274,9 @@ static void g_css_parse(const char *css, int len, int order_base)
         if (css[i] == '/' && i + 1 < len && css[i + 1] == '*') {
             i += 2;
             while (i + 1 < len && !(css[i] == '*' && css[i + 1] == '/')) i++;
+            /* A 32 KiB external sheet is truncated on purpose (gfx_pump_css):
+             * its unfinished tail is not a page error. */
+            if (i + 1 >= len) { if (!g_css_trunc) g_css_err_n++; break; }
             i += 2;
             continue;
         }
@@ -1270,7 +1289,7 @@ static void g_css_parse(const char *css, int len, int order_base)
             while (j < len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\n' || css[j] == '\r')) j++;
             int cs = j, ce = j;
             while (ce < len && css[ce] != '{' && css[ce] != ';') ce++;
-            if (ce >= len) break;
+            if (ce >= len) { if (!g_css_trunc) g_css_err_n++; break; }
             if (css[ce] == ';') {
                 if (nl == 6 && gf_ci_eq_n(css + ns, "import", 6)) {
                     /* @import url(...) [media]; or @import "..." [media]; */
@@ -1324,7 +1343,7 @@ static void g_css_parse(const char *css, int len, int order_base)
                                 char save[BR_URL_MAX];
                                 scopy(save, sizeof save, g_css_base);
                                 scopy(g_css_base, sizeof g_css_base, url);
-                                g_css_parse(g_css_cache[found], g_css_cache_len[found], 0);
+                                g_css_parse_sheet(g_css_cache[found], g_css_cache_len[found], 0);
                                 scopy(g_css_base, sizeof g_css_base, save);
                             } else if (found < 0) {
                                 /* queue for download (gfx_pump_css fetches g_css_links) */
@@ -1348,6 +1367,7 @@ static void g_css_parse(const char *css, int len, int order_base)
                 else if (css[se2] == '}') depth--;
                 se2++;
             }
+            if (depth > 0 && !g_css_trunc) g_css_err_n++;
             int inner_s = ss2, inner_e = se2 > ss2 ? se2 - 1 : ss2;
             i = se2;
             if (nl == 5 && gf_ci_eq_n(css + ns, "media", 5)) {
@@ -1384,7 +1404,8 @@ static void g_css_parse(const char *css, int len, int order_base)
             i++;
         }
         int de = i;
-        if (i < len && css[i] == '}') i++;
+        if (i >= len) { if (!g_css_trunc) g_css_err_n++; }
+        else if (css[i] == '}') i++;
         const char *sel = css + ss;
         int slen = se - ss;
         g_css_trim(&sel, &slen);
@@ -1410,6 +1431,8 @@ static void g_css_parse(const char *css, int len, int order_base)
             p = q + 1;
         }
     }
+    /* The legacy rule table is capped at GR_MAX; libcss still gets the full
+     * sheet, so reaching the cap is not a page error and is not counted. */
     g_css_depth--;
 }
 
@@ -1694,6 +1717,16 @@ static int g_sel_match_complex(const char *sel, int len, int ni)
         part--;
     }
     return 1;
+}
+
+/* External cached sheets are cut at 32768 bytes on purpose: skip the
+ * end-of-input diagnostics for them (inline page CSS still counts). */
+static void g_css_parse_sheet(const char *css, int len, int order_base)
+{
+    int sv = g_css_trunc;
+    g_css_trunc = (len >= 32768);
+    g_css_parse(css, len, order_base);
+    g_css_trunc = sv;
 }
 
 static int g_sel_match(const char *sel, int slen, int ni, int *spec_out)
@@ -4298,8 +4331,8 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
 }
 
 /* --- images ----------------------------------------------------------- */
-#define GIMG_SLOTS 10
-#define GIMG_POOL (768 * 1024)
+#define GIMG_SLOTS 32
+#define GIMG_POOL (1024 * 1024)
 static uint8_t g_img_pool[GIMG_POOL];
 static unsigned g_img_pool_n;
 static unsigned char g_img_file[BR_IMG_FILE_MAX];
@@ -4463,6 +4496,23 @@ static void g_img_log_ok(int w, int h, const char *url)
     wc_write(STDOUT_FILENO, b, n);
 }
 
+static void gfx_img_mark_failed(const char *url, const char *why)
+{
+    int sl = gfx_img_slot_alloc();
+    g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
+    scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+    g_img_fail_n++;
+    char b[BR_URL_MAX + 48];
+    unsigned n = 0;
+    const char *pre = "gfx: image echec ";
+    while (*pre && n < sizeof b - 2) b[n++] = *pre++;
+    for (int i = 0; why[i] && n < sizeof b - 2; i++) b[n++] = why[i];
+    if (n < sizeof b - 2) b[n++] = ' ';
+    for (int i = 0; url[i] && n < sizeof b - 2; i++) b[n++] = url[i];
+    b[n++] = '\n';
+    wc_write(STDOUT_FILENO, b, n);
+}
+
 static int gfx_img_load(const char *url, int mw, int mh)
 {
     if (gfx_img_lookup(url) >= 0) return 1;
@@ -4473,16 +4523,12 @@ static int gfx_img_load(const char *url, int mw, int mh)
     if (mh > 300) mh = 300;
     int r = fetch_sync(url);
     if (r != 0) {
-        int sl = gfx_img_slot_alloc();
-        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
-        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        gfx_img_mark_failed(url, "reseau");
         return 0;
     }
     unsigned long fl = read_net_into(g_img_file, sizeof g_img_file);
     if (fl < 16) {
-        int sl = gfx_img_slot_alloc();
-        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
-        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        gfx_img_mark_failed(url, "vide");
         return 0;
     }
     unsigned long need = (unsigned long)mw * (unsigned long)mh * 3UL;
@@ -4533,9 +4579,7 @@ static int gfx_img_load(const char *url, int mw, int mh)
     int jr = jpeg_decode_ex(g_img_file, (int)fl, g_img_pool + off,
                             (int)(GIMG_POOL - off), mw, mh, &ow, &oh);
     if (jr != JPEG_OK || ow <= 0 || oh <= 0) {
-        int sl = gfx_img_slot_alloc();
-        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
-        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        gfx_img_mark_failed(url, "illisible");
         return 0;
     }
     g_img_pool_n = off + (unsigned long)ow * (unsigned long)oh * 3UL;
@@ -8289,6 +8333,7 @@ static void gfx_rebuild(void)
     char *s = last_html;
     if (fav_page && page_mode) { g_dirty = 0; return; }
     if (s[0] == '\0') { g_dirty = 0; return; }
+    unsigned long pf0 = wc_ticks(), pf1, pf2, pf3;
     g_frame_reset();
     g_lcss_frame_reset();
     scopy(g_css_base, sizeof g_css_base, current_url);
@@ -8303,6 +8348,7 @@ static void gfx_rebuild(void)
     g_build_dom(s, len);
     g_forms_build();
     gf_sync_legacy();
+    pf1 = wc_ticks();
     /* Apply downloaded external stylesheets after the page's own <style>
      * blocks; inline style attributes still take precedence. */
     for (int ci = 0; ci < g_css_links_n && g_rules_n < GR_MAX; ci++) {
@@ -8312,7 +8358,7 @@ static void gfx_rebuild(void)
                 char save[BR_URL_MAX];
                 scopy(save, sizeof save, g_css_base);
                 scopy(g_css_base, sizeof g_css_base, g_css_cache_url[cs]);
-                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                g_css_parse_sheet(g_css_cache[cs], g_css_cache_len[cs], 0);
                 scopy(g_css_base, sizeof g_css_base, save);
                 break;
             }
@@ -8329,10 +8375,18 @@ static void gfx_rebuild(void)
         scopy(g_hover_last_dom_addr, sizeof g_hover_last_dom_addr, addr);
     }
     g_lcss_build();
+    if (lcss_failed) g_css_err_n++;
     g_precompute_hover();
+    pf2 = wc_ticks();
     g_layout_page();
     g_sort_lists();
     g_anim_running = g_n_anim;
+    pf3 = wc_ticks();
+    g_perf_dom_ms = (unsigned)((pf1 - pf0) * 10);
+    g_perf_css_ms = (unsigned)((pf2 - pf1) * 10);
+    g_perf_layout_ms = (unsigned)((pf3 - pf2) * 10);
+    g_perf_build_ms = g_perf_dom_ms + g_perf_css_ms + g_perf_layout_ms;
+    g_perf_rebuilt = 1;
     g_log_modern();
     g_built_len = len;
     g_built_focus = field_focus;
@@ -8345,6 +8399,7 @@ static void gfx_pump_css(void)
     if (g_dry) return;
     if (!page_mode || fav_page || dl_open || addr_edit || img_mode) return;
     if (g_css_links_n <= 0) return;
+    int fetched = 0;
     for (int i = 0; i < g_css_links_n; i++) {
         const char *url = g_css_links[i];
         int slot = -1, loaded = 0;
@@ -8379,9 +8434,11 @@ static void gfx_pump_css(void)
             for (unsigned long k = 0; k < fl; k++) g_css_cache[slot][k] = (char)g_img_file[k];
             if (fl > 0) g_css_cache_len[slot] = (int)fl;
         }
+        fetched = 1;
+    }
+    if (fetched) {
         g_dirty = 1;
         render_screen();
-        return;
     }
 }
 
@@ -8802,6 +8859,15 @@ static void g_paint_items(int ox, int oy, int scroll_px)
     g_paint_find_ord = 0;
     for (int i = 0; i < g_items_n; i++) {
         struct g_item *it = &g_items[i];
+        /* Vertical/horizontal culling: items entirely outside the page
+         * viewport (with a margin for shadows and outlines) cost nothing.
+         * Fixed, sticky and clipped items keep their own paths. */
+        if (!it->clip && !it->fixed && !it->sticky) {
+            int iy = oy + it->y;
+            int ix = ox + it->x;
+            if (iy + it->h < GFX_BODY_Y - 64 || iy > GFX_H + 64) continue;
+            if (ix + it->w < -64 || ix > GFX_W + 64) continue;
+        }
         int yoff = oy;
         if (it->fixed) {
             yoff = GFX_BODY_Y;

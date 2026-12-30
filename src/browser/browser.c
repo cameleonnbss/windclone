@@ -6539,7 +6539,11 @@ static int google_search_query(const char *u, char *q, unsigned cap)
 static int google_needs_js(const char *page, unsigned n)
 {
     return html_find(page, n, "httpservice/retry/enablejs", 0) >= 0 ||
-           html_find(page, n, "enablejs", 0) >= 0;
+           html_find(page, n, "enablejs", 0) >= 0 ||
+           html_find(page, n, "/httpservice/retry/", 0) >= 0 ||
+           html_find(page, n, "Enable JavaScript to use search", 0) >= 0 ||
+           html_find(page, n, "Please click here if you are not redirected", 0) >= 0 ||
+           html_find(page, n, "Our systems have detected unusual traffic", 0) >= 0;
 }
 
 static void google_ddg_url(const char *q, char *out, unsigned cap)
@@ -6563,6 +6567,116 @@ static void google_ddg_url(const char *q, char *out, unsigned cap)
     out[o] = '\0';
 }
 
+static int ci_eq_n(const char *a, const char *b, unsigned n)
+{
+    for (unsigned i = 0; i < n; i++) {
+        char x = a[i], y = b[i];
+        if (!x) return 0;
+        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+        if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+        if (x != y) return 0;
+    }
+    return 1;
+}
+
+/* Extract the target of <meta http-equiv="refresh" content="0;url=...">.
+ * Returns 1 and fills out (still relative) for a delay <= 5 s redirect;
+ * javascript: and data: targets are filtered by the caller. */
+static int meta_refresh_target(const char *p, unsigned n, char *out, unsigned cap)
+{
+    unsigned pos = 0;
+    while (pos + 5 < n) {
+        int hp = html_find(p, n, "<meta", pos);
+        if (hp < 0) return 0;
+        unsigned i = (unsigned)hp + 5;
+        if (i < n) {
+            char c = p[i];
+            if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/')) { pos = i; continue; }
+        }
+        unsigned e = i;
+        while (e < n && p[e] != '>') e++;
+        if (e >= n) return 0;
+        pos = e + 1;
+        int is_refresh = 0;
+        char content[BR_URL_MAX];
+        content[0] = '\0';
+        unsigned k = i;
+        while (k < e) {
+            while (k < e && (p[k] == ' ' || p[k] == '\t' || p[k] == '\n' || p[k] == '\r' || p[k] == '/')) k++;
+            if (k >= e) break;
+            unsigned ns = k;
+            while (k < e && p[k] != '=' && p[k] != ' ' && p[k] != '\t' && p[k] != '\n' && p[k] != '\r') k++;
+            unsigned nl = k - ns;
+            while (k < e && (p[k] == ' ' || p[k] == '\t' || p[k] == '\n' || p[k] == '\r')) k++;
+            if (k >= e || p[k] != '=') { if (nl == 0) k++; continue; }
+            k++;
+            while (k < e && (p[k] == ' ' || p[k] == '\t')) k++;
+            char q = 0;
+            if (k < e && (p[k] == '"' || p[k] == '\'')) q = p[k++];
+            unsigned vs = k;
+            if (q) { while (k < e && p[k] != q) k++; }
+            else { while (k < e && p[k] != ' ' && p[k] != '\t' && p[k] != '\n' && p[k] != '\r') k++; }
+            unsigned vl = k - vs;
+            if (q && k < e) k++;
+            if (nl == 10 && ci_eq_n(p + ns, "http-equiv", 10) && vl == 7 && ci_eq_n(p + vs, "refresh", 7))
+                is_refresh = 1;
+            else if (nl == 7 && ci_eq_n(p + ns, "content", 7) && vl > 0) {
+                unsigned cpy = vl < sizeof content - 1 ? vl : (unsigned)sizeof content - 1;
+                for (unsigned z = 0; z < cpy; z++) content[z] = p[vs + z];
+                content[cpy] = '\0';
+            }
+        }
+        if (!is_refresh || !content[0]) continue;
+        char *s = content;
+        while (*s == ' ' || *s == '\t') s++;
+        if (!(*s >= '0' && *s <= '9')) continue;
+        int dv = 0;
+        while (*s >= '0' && *s <= '9' && dv < 100) dv = dv * 10 + (*s++ - '0');
+        if (dv > 5) continue;
+        char *u = 0;
+        for (char *q = s; *q; q++) {
+            if (ci_eq_n(q, "url=", 4) && (q == s || q[-1] == ';' || q[-1] == ' ' || q[-1] == '\t' || q[-1] == ',')) {
+                u = q + 4;
+                break;
+            }
+        }
+        if (!u) {
+            char *semi = s;
+            while (*semi && *semi != ';' && *semi != ',') semi++;
+            if (*semi) u = semi + 1;
+        }
+        if (!u) continue;
+        while (*u == ' ' || *u == '\t' || *u == '"' || *u == '\'') u++;
+        unsigned ul = 0;
+        while (*u && *u != '"' && *u != '\'' && *u != ';' && *u != ' ' && *u != '\t' && *u != ',' && ul + 1 < cap) {
+            out[ul++] = *u++;
+        }
+        while (ul > 0 && (out[ul - 1] == ' ' || out[ul - 1] == '\t')) ul--;
+        out[ul] = '\0';
+        if (ul > 0) return 1;
+    }
+    return 0;
+}
+
+/* Google search without JS: fetch DuckDuckGo HTML results into page/plen. */
+static int google_ddg_fallback(const char *q)
+{
+    char ddg[BR_URL_MAX];
+    google_ddg_url(q, ddg, sizeof ddg);
+    say_url("browser: google sans js -> ", ddg);
+    if (fetch_sync(ddg) != 0) return 0;
+    unsigned long dn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+    if (dn == 0) return 0;
+    page[dn] = '\0';
+    plen = (unsigned)dn;
+    scopy(nav_url, sizeof nav_url, ddg);
+    scopy(current_url, sizeof current_url, ddg);
+    current_secure = starts(ddg, "https://");
+    fetch_result();
+    log_str("browser: duckduckgo html results", "");
+    return 1;
+}
+
 static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 {
     int gh = html_find(s, n, "github.com/", 0) >= 0 ||
@@ -6577,6 +6691,8 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 
 static void load_fetched(void)
 {
+    gfx_page_issues_reset();
+    br_js_reset_errors();
     nav_loading = 0;
     edge_error_active = 0;
     github_clean_mode = 0;
@@ -6672,21 +6788,44 @@ static void load_fetched(void)
     }
     check_session(display[0] != '\0' ? display : addr);
 
+    char google_q[256];
+    google_q[0] = '\0';
+    if (!nav_youtube && nav_has_url && display[0] != '\0' &&
+        google_search_query(display, google_q, sizeof google_q) &&
+        google_needs_js(page, plen)) {
+        if (google_ddg_fallback(google_q))
+            display = nav_url;
+    }
+
+    /* <meta http-equiv="refresh" content="0;url=..."> redirects (HTTP header
+     * redirections are followed by the kernel). Up to two hops; if the target
+     * is Google's JavaScript wall again, use the DuckDuckGo fallback. */
     if (!nav_youtube && nav_has_url && display[0] != '\0') {
-        char gq[256];
-        if (google_search_query(display, gq, sizeof gq) && google_needs_js(page, plen)) {
-            char ddg[BR_URL_MAX];
-            google_ddg_url(gq, ddg, sizeof ddg);
-            say_url("browser: google sans js -> ", ddg);
-            if (fetch_sync(ddg) == 0) {
-                unsigned long dn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
-                if (dn > 0) {
-                    page[dn] = '\0';
-                    plen = (unsigned)dn;
-                    scopy(nav_url, sizeof nav_url, ddg);
+        for (int hop = 0; hop < 2; hop++) {
+            char mraw[BR_URL_MAX], murl[BR_URL_MAX];
+            if (!meta_refresh_target(page, plen, mraw, sizeof mraw)) break;
+            if (starts(mraw, "javascript:") || starts(mraw, "data:")) break;
+            if (starts(mraw, "http://") || starts(mraw, "https://"))
+                scopy(murl, sizeof murl, mraw);
+            else
+                resolve_link(mraw, murl);
+            if (murl[0] == '\0' || seq(murl, display)) break;
+            say_url("browser: meta refresh -> ", murl);
+            if (fetch_sync(murl) != 0) break;
+            unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+            if (rn == 0) break;
+            page[rn] = '\0';
+            plen = (unsigned)rn;
+            scopy(nav_url, sizeof nav_url, murl);
+            display = nav_url;
+            scopy(current_url, sizeof current_url, display);
+            current_secure = starts(display, "https://");
+            fetch_result();
+            log_str("browser: meta refresh suivi", "");
+            if (google_q[0] && google_needs_js(page, plen)) {
+                if (google_ddg_fallback(google_q))
                     display = nav_url;
-                    log_str("browser: duckduckgo html results", "");
-                }
+                break;
             }
         }
     }
@@ -7288,6 +7427,24 @@ static void cache_store(const char *url)
     say_url("browser: cache store ", url);
 }
 
+static int address_is_search(const char *s)
+{
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '\0') return 0;
+    if (starts(s, "http://") || starts(s, "https://") || starts(s, "about:") ||
+        starts(s, "file:") || starts(s, "ytq:")) return 0;
+    if (*s == '/') return 0;
+    int space = 0, dot = 0, colon = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == ' ') space = 1;
+        else if (*p == '.') dot = 1;
+        else if (*p == ':') colon = 1;
+    }
+    if (space) return 1;
+    if (dot || colon) return 0;
+    return 1;
+}
+
 static int fetch_url(const char *input, int kind)
 {
     if (starts(input, "about:favoris")) { fav_page_open(); return 0; }
@@ -7311,6 +7468,14 @@ static int fetch_url(const char *input, int kind)
             render_screen();
         }
         return 0;
+    }
+    /* Simple search: a bare word or a phrase with spaces is not a URL. A
+     * host with a dot/colon or a rooted path stays an address. */
+    char search_in[BR_URL_MAX];
+    if (address_is_search(input)) {
+        google_ddg_url(input, search_in, sizeof search_in);
+        say_url("browser: address search ", search_in);
+        input = search_in;
     }
     char full[BR_URL_MAX], path[BR_URL_MAX], req[BR_URL_MAX + 80];
     char prev_addr[BR_URL_MAX];

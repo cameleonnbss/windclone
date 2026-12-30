@@ -79,6 +79,8 @@ static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
 
 static struct js_script scripts[JS_SCRIPT_MAX];
 static int script_count;
+/* Errors seen on the current page: syntax, runtime, timeout, timers. */
+static int js_err_total;
 
 static char *netbuf;
 static char *xform_buf;
@@ -2743,6 +2745,7 @@ static duk_ret_t js_timer_error(duk_context *ctx)
     duk_size_t l = 0;
     const char *s = duk_safe_to_lstring(ctx, 0, &l);
     (void)l;
+    js_err_total++;
     js_log_line("js: erreur timer: ", s);
     return 0;
 }
@@ -3451,6 +3454,7 @@ static void install_globals(duk_context *ctx)
 
 static void log_js_error(int idx, const char *msg, const char *src, int line)
 {
+    js_err_total++;
     char linebuf[640];
     unsigned long n = 0;
     char num[16];
@@ -4130,6 +4134,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     js_str_used = 1;
     body_id = head_id = html_id = title_id = -1;
     script_count = 0;
+    br_js_reset_errors();
     dom_dirty = 0;
     dom_truncated = 0;
     base_url = url ? url : "";
@@ -4169,6 +4174,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         (duk_free_function)duk_port_free,
         0, 0);
     if (!ctx) {
+        js_err_total++;
         js_log_line("js: erreur ", "impossible de creer le moteur Duktape");
         return 0;
     }
@@ -4176,6 +4182,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     install_globals(ctx);
     if (duk_peval_string(ctx, js_prelude) != 0) {
         const char *msg = duk_safe_to_string(ctx, -1);
+        js_err_total++;
         js_log_line("js: erreur prelude: ", msg ? msg : "?");
         duk_pop(ctx);
         duk_destroy_heap(ctx);
@@ -4263,6 +4270,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     wc_port_set_deadline(page_deadline);
     if (duk_peval_string(ctx, "__wc_pump_timers()") != 0) {
         const char *msg = duk_safe_to_string(ctx, -1);
+        js_err_total++;
         js_log_line("js: erreur timer: ", msg ? msg : "?");
         duk_pop(ctx);
     } else {
@@ -4335,6 +4343,16 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
 int br_js_dom_truncated(void)
 {
     return dom_truncated;
+}
+
+int br_js_error_count(void)
+{
+    return js_err_total;
+}
+
+void br_js_reset_errors(void)
+{
+    js_err_total = 0;
 }
 
 unsigned br_js_take_navigation(char *out, unsigned cap)
@@ -4436,6 +4454,7 @@ unsigned br_js_live_pump(char *pagebuf, unsigned cap)
             ran = duk_get_int(g_ctx, -1);
         } else {
             const char *msg = duk_safe_to_string(g_ctx, -1);
+            js_err_total++;
             js_log_line("js: erreur live: ", msg ? msg : "?");
         }
     }

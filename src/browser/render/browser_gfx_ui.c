@@ -77,6 +77,8 @@ static void gfx_emit_frame(void)
     hdr[9] = gfx_hexd((unsigned)GFX_H);
     wc_write(STDOUT_FILENO, "\f", 1);
     wc_write(STDOUT_FILENO, hdr, sizeof hdr);
+    /* Keep small writes: the kernel program-output surface handles a 4 KiB
+     * write atomically, a 16 KiB one blocks the whole desktop. */
     char out[4095];
     unsigned on = 0;
     for (int yy = 0; yy < GFX_H; yy++) {
@@ -1713,7 +1715,9 @@ static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
     if (!gfx_win_ok()) return 0;
+    unsigned long pp0 = wc_ticks();
     gfx_build_if_needed();
+    unsigned long pp1 = wc_ticks();
     gfx_find_scan();
     gf_clip_reset();
     gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
@@ -1775,6 +1779,38 @@ static int gfx_present(void)
         gf_rrect_fill(bx, by, bw, 20, 4, 0xcf222e);
         gfx_text_clip(bx + 10, by + 4, g_form_error, 1, 0xffffff, bw - 20);
     }
+    /* Discreet page health note: a page that parsed with JS errors, rejected
+     * CSS rules or broken images shows what it can and carries a small amber
+     * chip at the bottom right; the detail goes to the serial log. */
+    if (page_mode && !fav_page && !dl_open && !img_mode && g_select_fi < 0) {
+        int issues = g_img_fail_n + g_css_err_n + br_js_error_count();
+        if (issues > 0) {
+            if (issues != g_page_issues_logged) {
+                char lb[96];
+                unsigned ln = 0;
+                ln = wc_app_str(lb, ln, "browser: page degradee js=");
+                ln = wc_app_dec(lb, ln, (unsigned long)br_js_error_count());
+                ln = wc_app_str(lb, ln, " css=");
+                ln = wc_app_dec(lb, ln, (unsigned long)g_css_err_n);
+                ln = wc_app_str(lb, ln, " img=");
+                ln = wc_app_dec(lb, ln, (unsigned long)g_img_fail_n);
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, ln);
+                g_page_issues_logged = issues;
+            }
+            char ib[24];
+            unsigned k = wc_app_dec(ib, 0, (unsigned long)issues);
+            k = wc_app_str(ib, k, issues > 1 ? " alertes" : " alerte");
+            ib[k] = '\0';
+            int tw = gf_text_w(ib, (int)k, 1, 1);
+            int bw = tw + 14;
+            int bx = GFX_W - bw - 8, by = GFX_H - 19;
+            gf_clip_set(0, 0, GFX_W, GFX_H);
+            gf_rrect_fill(bx, by, bw, 14, 7, 0x4a3208);
+            gf_rrect_border(bx, by, bw, 14, 7, 1, 0xb45309);
+            gfx_text_clip(bx + 7, by + 2, ib, 1, 0xfcd34d, bw - 14);
+        }
+    }
     if (ui_hover_url[0] && !menu_open && !popup_open && page_mode && !addr_edit) {
         char tip[72];
         int tn = 0;
@@ -1790,7 +1826,31 @@ static int gfx_present(void)
     if (menu_open) gfx_draw_menu();
     if (popup_open) gfx_draw_popup();
     gf_clip_set(0, 0, GFX_W, GFX_H);
+    unsigned long pp2 = wc_ticks();
     gfx_emit_frame();
+    unsigned long pp3 = wc_ticks();
+    if (g_perf_rebuilt) {
+        g_perf_rebuilt = 0;
+        /* wc_app_* caps a line at 56 bytes: log two short atomic lines. */
+        char lb[64];
+        unsigned ln = 0;
+        ln = wc_app_str(lb, 0, "browser: perf build dom=");
+        ln = wc_app_dec(lb, ln, (unsigned long)g_perf_dom_ms);
+        ln = wc_app_str(lb, ln, " css=");
+        ln = wc_app_dec(lb, ln, (unsigned long)g_perf_css_ms);
+        ln = wc_app_str(lb, ln, " layout=");
+        ln = wc_app_dec(lb, ln, (unsigned long)g_perf_layout_ms);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+        ln = wc_app_str(lb, 0, "browser: perf frame paint=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((pp2 - pp1) * 10));
+        ln = wc_app_str(lb, ln, " emit=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((pp3 - pp2) * 10));
+        ln = wc_app_str(lb, ln, " total=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((pp3 - pp0) * 10));
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
     return 1;
 }
 
@@ -2363,15 +2423,24 @@ static void gfx_pump_images(void)
     if (!page_mode || fav_page || dl_open || addr_edit) return;
     if (g_pending_n <= 0) return;
     if (g_img_loads >= 24) return;
-    struct g_pending_img p;
-    p = g_pending[0];
-    /* drop the pending entry before loading so a failure is not retried forever */
-    for (int i = 1; i < g_pending_n; i++) g_pending[i - 1] = g_pending[i];
-    g_pending_n--;
-    if (gfx_img_lookup(p.url) >= 0 || gfx_img_failed(p.url)) return;
-    gfx_img_load(p.url, p.maxw, p.maxh);
-    g_img_loads++;
-    g_dirty = 1;
-    render_screen();
+    /* Batch every pending image (within the 24-image budget) before the
+     * next rebuild: one rebuild per batch instead of one per image. */
+    int loaded = 0;
+    int fails_before = g_img_fail_n;
+    while (g_pending_n > 0 && g_img_loads < 24) {
+        struct g_pending_img p = g_pending[0];
+        /* drop the pending entry before loading so a failure is not retried forever */
+        for (int i = 1; i < g_pending_n; i++) g_pending[i - 1] = g_pending[i];
+        g_pending_n--;
+        g_img_loads++;
+        if (gfx_img_lookup(p.url) >= 0 || gfx_img_failed(p.url)) continue;
+        if (gfx_img_load(p.url, p.maxw, p.maxh)) loaded++;
+    }
+    if (loaded > 0) {
+        g_dirty = 1;
+        render_screen();
+    } else if (g_img_fail_n != fails_before) {
+        render_screen(); /* repaint so the health note and log update */
+    }
 }
 
