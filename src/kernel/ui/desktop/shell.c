@@ -159,11 +159,16 @@ struct surface {
     int      rwant;                      /* w*h: the record is done at rcnt     */
     int      rstage;                     /* 0 none, 1 saw RS, 3 reading hex
                                           * digits, 4 collecting pixel bytes    */
-    char     rhex[12];                   /* WW HH header, half-parsed           */
+    char     rhex[16];                   /* header (WW HH or X Y W H), half-parsed */
     int      rhn;                        /* hex digits collected so far         */
     int      rwide;                      /* 1 with 'S' (8 hex digits: 16-bit W,H) */
     uint8_t  rpix[3];                    /* an RGB24 pixel being assembled      */
     int      rpixn;                      /* bytes of rpix filled so far         */
+    int      rpart;                      /* 1 = record 'P': patch of a rect      */
+    int      rpx, rpy, rpw, rph;         /* patch rect inside the raster        */
+    int      rdmg_n;                     /* dirty raster rects (4 ints each)    */
+    int      rdmg_full;                  /* whole raster changed                */
+    int      rdmg[8][4];
     int      saw_image;                  /* 1 = a whole picture just landed; the
                                           * console router logs it once, the same
                                           * way it does a completed colour escape*/
@@ -491,6 +496,10 @@ static void surf_clear(struct surface *s)
     s->rinc_w = s->rinc_h = 0;
     s->rw = s->rh = s->rcnt = s->rwant = 0;
     s->rstage = s->rhn = s->rpixn = s->rwide = 0;
+    s->rpart = 0;
+    s->rpx = s->rpy = s->rpw = s->rph = 0;
+    s->rdmg_n = 0;
+    s->rdmg_full = 0;
     s->saw_image = 0;
 
     for (int r = 0; r < SHELL_ROWS_MAX; r++) {
@@ -542,7 +551,8 @@ static void surf_row(struct surface *s, const char *str, const uint8_t *attrs)
         if (off < n && s->sb_on)
             serial_write("shell: line wrapped\n");
     } while (off < n);
-    s->dirty = 1;
+    if (s->raster == NULL)
+        s->dirty = 1;
 }
 
 static void surf_put_line(struct surface *s, const char *str)
@@ -2256,6 +2266,55 @@ static int hexval(char c)
  * bytes are RGB24 and nothing else: a 0x0A in the middle of a pixel is a green
  * value, not a newline, so this branch runs before every other rule in
  * surf_write. */
+static int hex4(const char *h)
+{
+    return (((unsigned char)h[0] * 16 + (unsigned char)h[1]) * 16
+             + (unsigned char)h[2]) * 16 + (unsigned char)h[3];
+}
+
+static void surf_dirty_rect(struct surface *s, int x, int y, int w, int h)
+{
+    if (s->rdmg_full)
+        return;
+    if (s->rdmg_n < (int)(sizeof s->rdmg / sizeof s->rdmg[0])) {
+        s->rdmg[s->rdmg_n][0] = x;
+        s->rdmg[s->rdmg_n][1] = y;
+        s->rdmg[s->rdmg_n][2] = w;
+        s->rdmg[s->rdmg_n][3] = h;
+        s->rdmg_n++;
+    } else {
+        s->rdmg_full = 1;              /* too many boxes: repaint it all */
+        s->rdmg_n = 0;
+    }
+}
+
+static void raster_done_full(struct surface *s)
+{
+    if (s->rincoming != NULL) {
+        if (s->raster != NULL)
+            kfree(s->raster);
+        s->raster = s->rincoming;
+        s->rincoming = NULL;
+        s->rw = s->rinc_w;
+        s->rh = s->rinc_h;
+        s->rdmg_full = 1;
+        s->rdmg_n = 0;
+    }
+    s->rstage = 0;
+    s->rpart = 0;
+    s->saw_image = 1;
+    s->dirty = 1;
+}
+
+static void raster_done_partial(struct surface *s)
+{
+    if (s->raster != NULL && s->rpw > 0 && s->rph > 0)
+        surf_dirty_rect(s, s->rpx, s->rpy, s->rpw, s->rph);
+    s->rstage = 0;
+    s->rpart = 0;
+    s->dirty = 1;
+}
+
 static int raster_feed(struct surface *s, char c)
 {
     if (s->rstage == 4) {
@@ -2264,21 +2323,19 @@ static int raster_feed(struct surface *s, char c)
         s->rpix[s->rpixn++] = (uint8_t)c;
         if (s->rpixn == 3) {
             s->rpixn = 0;
-            if (s->rincoming != NULL && s->rcnt < s->rwant)
-                s->rincoming[s->rcnt++] =
-                    gfx_rgb(s->rpix[0], s->rpix[1], s->rpix[2]);
-            if (s->rcnt >= s->rwant) {
-                if (s->rincoming != NULL) {
-                    if (s->raster != NULL)
-                        kfree(s->raster);
-                    s->raster = s->rincoming;
-                    s->rincoming = NULL;
-                    s->rw = s->rinc_w;
-                    s->rh = s->rinc_h;
+            uint32_t rgb = gfx_rgb(s->rpix[0], s->rpix[1], s->rpix[2]);
+            if (s->rpart) {
+                if (s->raster != NULL && s->rcnt < s->rwant) {
+                    int row = s->rcnt / s->rpw, col = s->rcnt % s->rpw;
+                    s->raster[(s->rpy + row) * s->rw + s->rpx + col] = rgb;
                 }
-                s->rstage = 0;
-                s->saw_image = 1;
-                s->dirty = 1;
+                s->rcnt++;
+            } else if (s->rincoming != NULL && s->rcnt < s->rwant) {
+                s->rincoming[s->rcnt++] = rgb;
+            }
+            if (s->rcnt >= s->rwant) {
+                if (s->rpart) raster_done_partial(s);
+                else raster_done_full(s);
             }
         }
         return 1;
@@ -2288,21 +2345,37 @@ static int raster_feed(struct surface *s, char c)
         if (v < 0) {                       /* a broken header: drop the record */
             s->rstage = 0;
             s->rhn = 0;
+            s->rpart = 0;
             return 1;
         }
         s->rhex[s->rhn++] = (char)v;
-        if (s->rhn == (s->rwide ? 8 : 4)) {
+        int need = s->rpart ? 16 : (s->rwide ? 8 : 4);
+        if (s->rhn == need) {
+            s->rhn = 0;
+            if (s->rpart) {
+                int x = hex4(s->rhex), y = hex4(s->rhex + 4);
+                int w = hex4(s->rhex + 8), h = hex4(s->rhex + 12);
+                if (w < 1 || h < 1 || w > RASTER_MAX_W || h > RASTER_MAX_H ||
+                    s->raster == NULL || x + w > s->rw || y + h > s->rh) {
+                    s->rstage = 0;         /* no base or out of bounds: drop */
+                    s->rpart = 0;
+                    return 1;
+                }
+                s->rpx = x; s->rpy = y; s->rpw = w; s->rph = h;
+                s->rcnt = 0;
+                s->rwant = w * h;
+                s->rpixn = 0;
+                s->rstage = 4;
+                return 1;
+            }
             int w, h;
             if (s->rwide) {
-                w = (((unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1]) * 16
-                     + (unsigned char)s->rhex[2]) * 16 + (unsigned char)s->rhex[3];
-                h = (((unsigned char)s->rhex[4] * 16 + (unsigned char)s->rhex[5]) * 16
-                     + (unsigned char)s->rhex[6]) * 16 + (unsigned char)s->rhex[7];
+                w = hex4(s->rhex);
+                h = hex4(s->rhex + 4);
             } else {
                 w = (unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1];
                 h = (unsigned char)s->rhex[2] * 16 + (unsigned char)s->rhex[3];
             }
-            s->rhn = 0;
             if (w < 1 || h < 1 || w > RASTER_MAX_W || h > RASTER_MAX_H) {
                 s->rstage = 0;             /* empty or too big: refuse */
                 return 1;
@@ -2327,8 +2400,9 @@ static int raster_feed(struct surface *s, char c)
         return 1;
     }
     if (s->rstage == 1) {
-        if (c == 'S') { s->rwide = 1; s->rstage = 3; }
-        else if (c == 'R') { s->rwide = 0; s->rstage = 3; }
+        if (c == 'S') { s->rwide = 1; s->rpart = 0; s->rstage = 3; }
+        else if (c == 'R') { s->rwide = 0; s->rpart = 0; s->rstage = 3; }
+        else if (c == 'P') { s->rwide = 0; s->rpart = 1; s->rstage = 3; }
         else s->rstage = 0;
         return 1;                          /* RS and its follower are no glyphs */
     }
@@ -2349,24 +2423,29 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
          * triples straight from the write buffer instead of paying the text
          * state machine for every byte. This is what lets a 640x480 frame
          * arrive in one syscall without 900k parser steps. */
-        if (s->rstage == 4 && s->rpixn == 0 && s->rincoming != NULL) {
+        if (s->rstage == 4 && s->rpixn == 0 &&
+            (s->rincoming != NULL || (s->rpart && s->raster != NULL))) {
             const unsigned char *p = (const unsigned char *)data + i;
             uint64_t left = len - i;
-            while (left >= 3 && s->rcnt < s->rwant) {
-                s->rincoming[s->rcnt++] = ((uint32_t)p[0] << 16)
-                                        | ((uint32_t)p[1] << 8) | p[2];
-                p += 3; left -= 3;
+            if (s->rpart) {
+                while (left >= 3 && s->rcnt < s->rwant) {
+                    int row = s->rcnt / s->rpw, col = s->rcnt % s->rpw;
+                    s->raster[(s->rpy + row) * s->rw + s->rpx + col] =
+                        ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+                    s->rcnt++;
+                    p += 3; left -= 3;
+                }
+            } else {
+                while (left >= 3 && s->rcnt < s->rwant) {
+                    s->rincoming[s->rcnt++] = ((uint32_t)p[0] << 16)
+                                            | ((uint32_t)p[1] << 8) | p[2];
+                    p += 3; left -= 3;
+                }
             }
             i = len - left - 1;             /* loop ++ lands on the next byte */
             if (s->rcnt >= s->rwant) {
-                if (s->raster != NULL) kfree(s->raster);
-                s->raster = s->rincoming;
-                s->rincoming = NULL;
-                s->rw = s->rinc_w;
-                s->rh = s->rinc_h;
-                s->rstage = 0;
-                s->saw_image = 1;
-                s->dirty = 1;
+                if (s->rpart) raster_done_partial(s);
+                else raster_done_full(s);
             }
             if (left == 0) return;
             continue;
@@ -2419,7 +2498,12 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
         s->pending_attr[s->pending_len] = (uint8_t)s->fg;
         s->pending[s->pending_len++] = c;
     }
-    s->dirty = 1;
+    /* A surface that shows a raster picture ignores its text grid, so log
+     * lines written by a graphics program (browser, games) must not mark the
+     * window dirty: that would turn every small picture patch into a full
+     * window repaint. Text surfaces keep the old behaviour. */
+    if (s->raster == NULL)
+        s->dirty = 1;
 }
 
 /* The one console sink the kernel calls for a program's write(1)/write(2). It
@@ -2761,10 +2845,104 @@ int shell_program_dirty_slot(int slot)
     return prog[slot].s.dirty;
 }
 
+/* Dirty raster rectangles of this slot, in raster pixels (4 ints per rect:
+ * x, y, w, h). Returns the count, 0 when the change is not a picture patch
+ * (text output) and the caller must damage the whole window as before. */
+int shell_program_damage_rects(int slot, int *out, int max)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used || out == NULL || max < 1)
+        return 0;
+    struct surface *s = &prog[slot].s;
+    if (s->rdmg_full) {
+        if (s->rw <= 0 || s->rh <= 0)
+            return 0;
+        out[0] = 0; out[1] = 0; out[2] = s->rw; out[3] = s->rh;
+        return 1;
+    }
+    int n = s->rdmg_n;
+    if (n > max)
+        n = max;
+    for (int i = 0; i < n; i++) {
+        out[i * 4 + 0] = s->rdmg[i][0];
+        out[i * 4 + 1] = s->rdmg[i][1];
+        out[i * 4 + 2] = s->rdmg[i][2];
+        out[i * 4 + 3] = s->rdmg[i][3];
+    }
+    return n;
+}
+
+/* Map a raster rectangle to the screen rectangle surf_draw_ex() will paint it
+ * in, using the same geometry: fullscreen stretch or integer scale centred in
+ * the body. Returns 1 and fills ox/oy/ow/oh, 0 when there is nothing to map. */
+int shell_program_map_rect(int slot, int x, int y, int width, int height, int fill,
+                           int rx, int ry, int rw, int rh,
+                           int *ox, int *oy, int *ow, int *oh)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
+        return 0;
+    const struct surface *s = &prog[slot].s;
+    if (s->raster == NULL || s->rw <= 0 || s->rh <= 0)
+        return 0;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int last_row = -1;
+    for (int r = 0; r < rows; r++)
+        if (s->rows[r][0] != '\0')
+            last_row = r;
+    int text_h = (last_row + 1) * LINE_H + 4;
+    int avail_w = width > 0 ? width : s->rw;
+    int avail_h = height > 0 ? height - text_h : s->rh;
+    if (fill && last_row < 0 && height > 0)
+        avail_h = height;
+    if (avail_h < 8)
+        avail_h = s->rh;
+    if (fill && avail_w > 0 && avail_h > 0) {
+        int x0 = x + rx * avail_w / s->rw;
+        int y0 = y + ry * avail_h / s->rh;
+        int x1 = x + (rx + rw) * avail_w / s->rw;
+        int y1 = y + (ry + rh) * avail_h / s->rh;
+        if (x1 <= x0 || y1 <= y0)
+            return 0;
+        *ox = x0; *oy = y0; *ow = x1 - x0; *oh = y1 - y0;
+        return 1;
+    }
+    int sx = avail_w / s->rw;
+    int sy = avail_h / s->rh;
+    int scale = sx < sy ? sx : sy;
+    if (scale < 1)
+        scale = 1;
+    if (scale > 8)
+        scale = 8;
+    int dw = s->rw * scale, dh = s->rh * scale;
+    if (dw > avail_w) {
+        scale = avail_w / s->rw;
+        if (scale < 1) scale = 1;
+        dw = s->rw * scale; dh = s->rh * scale;
+    }
+    if (dh > avail_h && avail_h >= s->rh) {
+        scale = avail_h / s->rh;
+        if (scale < 1) scale = 1;
+        dw = s->rw * scale; dh = s->rh * scale;
+    }
+    int dx = x + (avail_w - dw) / 2;
+    int x0 = dx + rx * scale, y0 = y + ry * scale;
+    int x1 = x0 + rw * scale, y1 = y0 + rh * scale;
+    if (x0 < dx) x0 = dx;
+    if (y0 < y) y0 = y;
+    if (x1 > dx + dw) x1 = dx + dw;
+    if (y1 > y + dh) y1 = y + dh;
+    if (x1 <= x0 || y1 <= y0)
+        return 0;
+    *ox = x0; *oy = y0; *ow = x1 - x0; *oh = y1 - y0;
+    return 1;
+}
+
 void shell_program_clear_dirty_all(void)
 {
-    for (int i = 0; i < SHELL_PROG_MAX; i++)
+    for (int i = 0; i < SHELL_PROG_MAX; i++) {
         prog[i].s.dirty = 0;
+        prog[i].s.rdmg_n = 0;
+        prog[i].s.rdmg_full = 0;
+    }
 }
 
 int shell_win32_surface_open(const char *title)
