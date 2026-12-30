@@ -38,8 +38,8 @@ PASS: cow: 3D model from CC0 skin texels, 10 health, passive
 PASS: sheep: 3D model from CC0 skin texels, 8 health, passive
 PASS: zombie: 3D model from CC0 skin texels, 20 health, hostile
 PASS: soft music is requested
-fps samples: [1, 4, 4, 6, 6, 6, 7, 7, 6, 5, 5, 5, 5, 5, 5, 4, 5, 6, 5, 6, 6, 6, 6, 6, 4, 6, 5, 5, 5, 5, 6, 6, 6, 5, 6, 5, 6, 7, 5, 5, 6, 6, 5]
-PASS: frames rendered continuously (43 samples, median 5 fps on the shared VM)
+fps samples: [1, 0, 4, 4, 5, 7, 7, 7, 6, 6, 6, 6, 6, 6, 7, 6, 7, 7, 6, 6, 7, 6, 7, 7, 8, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 7, 8]
+PASS: frames rendered continuously (43 samples, median 7 fps on the shared VM)
 PASS: a click in the 3D view captures the pointer (pointer lock)
 PASS: holding left click breaks the targeted block
 PASS: block takes time to break (mining block logged before the break)
@@ -177,7 +177,6 @@ PASS: stairs face the look direction (block 94 after the turn, 97 before)
   sweep rnd 0 click -> -
   sweep rnd 0 click -> bed placed 129 at 41,32,65 head 40,65
 PASS: a bed takes two cells along the look direction (foot 129 at 41,32,65, head 40,65)
-  sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
@@ -442,10 +441,12 @@ PASS: G switches back to survival mode
 PASS: a passive mob can be hit with the mouse (cow hurt 2 times then killed)
 PASS: a passive mob walks around after spawning
 PASS: day/night cycle reaches night
-PASS: mobs spawned (chicken, cow, creeper, pig, skeleton, spider, villager, zombie)
-PASS: night frames rendered continuously (5 samples, median 7 fps on the shared VM)
-PASS: mobs move (chicken, cow, creeper, pig, skeleton, villager, zombie)
-PASS: per-mob sounds fire (mob_chicken, mob_cow, mob_creeper, mob_pig, mob_skeleton, mob_spider, mob_villager, mob_zombie)
+PASS: mobs spawned (chicken, cow, creeper, pig, sheep, skeleton, spider, zombie)
+PASS: night frames rendered continuously (6 samples, median 7 fps on the shared VM)
+PASS: mobs move (chicken, cow, creeper, pig, sheep, spider, zombie)
+PASS: hostile mob behaviour observed
+PASS: hurt sound fires when the player is hit
+PASS: per-mob sounds fire (mob_chicken, mob_cow, mob_creeper, mob_pig, mob_sheep, mob_skeleton, mob_spider, mob_zombie)
 PASS: Escape opens the pause screen
 PASS: Quitter closes the WinCraft window
 PASS: WinCraft closes cleanly

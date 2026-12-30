@@ -2250,11 +2250,14 @@ Défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
   CI officielle le construit) et tous les essais sont rejoués sur cette ISO.
 
 Le lot est rebasé sur main `0.1.790` (Base Unix : tar, chown, chmod, ls ;
-icônes, Doom, Solitaire, Setup.exe ; correctif ordonnanceur) et garde le
-numéro `0.1.795`.
+icônes, Doom, Solitaire, Setup.exe ; correctif ordonnanceur), puis sur main
+`0.1.791` (Interface système : pax, appels `*at`, `statfs` FAT) au moment
+de la fusion ; il garde le numéro `0.1.795`. Fusion directe dans main :
+`869d3746` (15 commits), étiquette `v0.1.795`, branche distante supprimée.
 
-Essais sur l'ISO finale `windclone-0.1.795.iso`
-(sha256 `ba6c885e5a6904457db976b0c968d57da0922248915af185b77919bb041f41fb`) :
+Essais sur l'ISO de travail `windclone-0.1.795.iso` (rebasée sur main
+`0.1.790`, `make clean`, sha256
+`ba6c885e5a6904457db976b0c968d57da0922248915af185b77919bb041f41fb`) :
 
 - `wincraft_logic_test` : OK (code 0) ; `wincraft_biomes_test` : 723 ok (code 0).
 - `tools/tests/test-python.py` : `PYTHON TEST OK (59 script markers)` (code 0).
@@ -2262,10 +2265,24 @@ Essais sur l'ISO finale `windclone-0.1.795.iso`
 - `tools/tests/wincraft-fidelite-test.py` : 59 PASS, 0 FAIL (`WINCRAFT FIDELITE TEST OK`).
 - `tools/tests/wincraft-test.py` : 165 PASS, 0 FAIL (`WINCRAFT TEST OK`).
 
-Journaux : `captures/wincraft-0.1.795-{test,test-qemu,cheats,cheats-qemu,fidelite,fidelite-qemu,test-python}.log`.
-Captures (PNG réels de QEMU, convertis du PPM par `tools/shots/wc-ppm2png.py`) :
-`captures/wincraft-66-{pluie,village,fumee,eau,feu}.png` et
-`captures/windclone-0.1.795-apropos.png`.
+Essais rejoués sur l'ISO publiée par la CI pour `v0.1.795`
+(`windclone-v0.1.795.iso`, 163 557 376 octets, sha256
+`d4acb30929c917ea9167f9a1c48823aba1a9d3718a04135bee21eb8009e88a89`) :
+
+- `wincraft_logic_test` : OK (code 0) ; `wincraft_biomes_test` : 723 ok (code 0).
+- `tools/tests/test-python.py` : `PYTHON TEST OK (59 script markers)` (code 0).
+- `tools/tests/wincraft-cheats-test.py` : 36 PASS, 0 FAIL (code 0).
+- `tools/tests/wincraft-fidelite-test.py` : 59 PASS, 0 FAIL (code 0).
+- `tools/tests/wincraft-test.py` : 167 PASS, 0 FAIL (`WINCRAFT TEST OK`, code 0).
+- `sha256sum -c SHA256SUMS` : `windclone-v0.1.795.iso: OK` ;
+  `sha256sum -c update.wcup.sha256` : `update.wcup: OK` ; `version.txt` :
+  `0.1.795`.
+
+Journaux (essais sur l'ISO publiée) :
+`captures/wincraft-0.1.795-{test,test-qemu,cheats,cheats-qemu,fidelite,fidelite-qemu,test-python}.log`.
+Captures (PNG réels de QEMU, convertis du PPM par `tools/shots/wc-ppm2png.py`,
+prises sur l'ISO de travail) : `captures/wincraft-66-{pluie,village,fumee,eau,feu}.png`
+et `captures/windclone-0.1.795-apropos.png`.
 
 ## Lot jeux 0.1.796 : fin de niveau, niveau suivant, mobs et cycle testes
 

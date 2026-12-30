@@ -9,31 +9,31 @@ WindClone serial console online (COM1)
 pmm: map 1 type=0 base=0x0x52000 len_kb=308
 pmm: map 2 type=1 base=0x0x9fc00 len_kb=1
 pmm: map 3 type=1 base=0x0xf0000 len_kb=64
-pmm: map 4 type=0 base=0x0x100000 len_kb=48236
-pmm: map 5 type=5 base=0x0x301b000 len_kb=524
-pmm: map 6 type=6 base=0x0x309e000 len_kb=79856
-pmm: map 7 type=5 base=0x0x7e9a000 len_kb=20
-pmm: map 8 type=6 base=0x0x7e9f000 len_kb=64612
-pmm: map 9 type=5 base=0x0xbdb8000 len_kb=76
-pmm: map 10 type=6 base=0x0xbdcb000 len_kb=317620
-pmm: map 11 type=5 base=0x0x1f3f8000 len_kb=12192
+pmm: map 4 type=0 base=0x0x100000 len_kb=48200
+pmm: map 5 type=5 base=0x0x3012000 len_kb=524
+pmm: map 6 type=6 base=0x0x3095000 len_kb=79864
+pmm: map 7 type=5 base=0x0x7e93000 len_kb=20
+pmm: map 8 type=6 base=0x0x7e98000 len_kb=64612
+pmm: map 9 type=5 base=0x0xbdb1000 len_kb=76
+pmm: map 10 type=6 base=0x0xbdc4000 len_kb=317640
+pmm: map 11 type=5 base=0x0x1f3f6000 len_kb=12200
 pmm: map 12 type=1 base=0x0x1ffe0000 len_kb=128
 pmm: map 13 type=7 base=0x0xfd000000 len_kb=3072
 pmm: map 14 type=1 base=0x0xfffc0000 len_kb=256
 pmm: map 15 type=1 base=0x0xfd00000000 len_kb=12582912
-pmm: frames=12315 free=12059 (bitmap covers 4096 MiB)
+pmm: frames=12306 free=12050 (bitmap covers 4096 MiB)
 step: pmm ok
 paging: own P4 live; vga window mapped at 0xB8000
 paging: self-checks passed (VGA translates, NULL page traps)
-mm: zones DMA total=4096 free=3840 | NORMAL total=8219 free=8215
-mm: buddy selftest ok free=12055 blocks o0=1 o3=0
+mm: zones DMA total=4096 free=3840 | NORMAL total=8210 free=8206
+mm: buddy selftest ok free=12046 blocks o0=0 o3=1
 step: paging ok
 gfx: framebuffer_count 1
 gfx: framebuffer 1024x768 bpp=32 pitch=4096 physical=0xfd000000
 gfx: no second display device
 vga: text console live (MMIO round-trip ok)
 kmalloc: heap live at 0x4000000000, 64 KiB mapped
-kmalloc selftest ok (heap 64 KiB mapped, free frames 12035)
+kmalloc selftest ok (heap 64 KiB mapped, free frames 12026)
 step: heap ok
 step: console ready
 step: memmap ok
@@ -42,7 +42,7 @@ WindClone serial console online (COM1)
 boot: windclone 0.1.795, firmware x86 BIOS, usable RAM 47 MiB
 boot: error journal armed (32 entries)
 gdt: our own table live, ring-3 selectors + TSS ready
-gdt: base=0xffffffff80bf3460 limit=0x37
+gdt: base=0xffffffff80bf5460 limit=0x37
 live selectors: cs=0x8 ds=0x10 ss=0x10
   gdt[0] access=0x0 (absent)
   gdt[1] access=0x9a (code)
@@ -74,431 +74,431 @@ WindClone serial console online (COM1)
 irq0: timer interrupt firing
 step: interrupts armed (PIT 100Hz + PS/2 keyboard)
 initrd: /boot/initrd.tar (66160640 bytes), 425 files
-initrd: /media/demo_hd.mp4 (57511 bytes)
-initrd: /media/demo30.mp4 (21649 bytes)
-initrd: /media/demo_h264.mp4 (47086 bytes)
-initrd: /media/demo.avi (61534 bytes)
-initrd: /media/demo.mjpeg (65318 bytes)
-initrd: /media/demo640.jpg (14222 bytes)
-initrd: /media/demo_fast.mp4 (21649 bytes)
-initrd: /media/demo_long.mp4 (2218189 bytes)
-initrd: /media/demo720.jpg (42457 bytes)
-initrd: /media/demo.mp4 (56116 bytes)
-initrd: /media/demo_p.mp4 (21347 bytes)
-initrd: /media/demo.jpg (2884 bytes)
-initrd: /System/ui/about.html (330 bytes)
-initrd: /System/ui/widgets.html (398 bytes)
-initrd: /System/ui/login.html (230 bytes)
-initrd: /root/.profile (51 bytes)
-initrd: /Bureau/image.png (328 bytes)
-initrd: /Bureau/notes.txt (52 bytes)
-initrd: /Bureau/script.bat (28 bytes)
 initrd: /Musique/bonjour.wav (22094 bytes)
-initrd: /tests/python/fib.py (335 bytes)
-initrd: /tests/python/fail.py (164 bytes)
-initrd: /tests/python/hello.py (184 bytes)
-initrd: /tests/python/imports.py (353 bytes)
-initrd: /tests/python/iofile.py (537 bytes)
-initrd: /tests/python/float.py (360 bytes)
-initrd: /tests/python/sort.py (262 bytes)
-initrd: /tests/python/dict.py (306 bytes)
-initrd: /tests/python/strings.py (230 bytes)
-initrd: /tests/python/slices.py (369 bytes)
-initrd: /tests/python/modtest.py (115 bytes)
-initrd: /modules/mouse.wcm (8712 bytes)
-initrd: /etc/apt/sources.list (32 bytes)
-initrd: /etc/hostname (10 bytes)
-initrd: /etc/sudoers (373 bytes)
-initrd: /etc/profile (179 bytes)
-initrd: /etc/theme.css (634 bytes)
-initrd: /etc/keyboard (2 bytes)
-initrd: /etc/os-release (270 bytes)
-initrd: /etc/hosts (48 bytes)
-initrd: /etc/passwd (71 bytes)
-initrd: /etc/motd (396 bytes)
-initrd: /etc/reglages.ini (136 bytes)
-initrd: /etc/fstab (232 bytes)
-initrd: /etc/group (23 bytes)
-initrd: /etc/wc-langues.json (115 bytes)
-initrd: /etc/issue (30 bytes)
-initrd: /win32/win32.dll (67284 bytes)
-initrd: /bin/imgview (18112 bytes)
-initrd: /bin/env (8648 bytes)
-initrd: /bin/hog (8576 bytes)
-initrd: /bin/tee (8688 bytes)
-initrd: /bin/atrm (8784 bytes)
-initrd: /bin/tsort (151992 bytes)
-initrd: /bin/asmbench (8832 bytes)
-initrd: /bin/crond (36736 bytes)
-initrd: /bin/groups (8720 bytes)
-initrd: /bin/mv (9048 bytes)
-initrd: /bin/od (59224 bytes)
-initrd: /bin/base32 (151992 bytes)
-initrd: /bin/killme (8600 bytes)
-initrd: /bin/nohup (59224 bytes)
-initrd: /bin/tty (59224 bytes)
-initrd: /bin/apt (31640 bytes)
-initrd: /bin/findpkg (3074 bytes)
-initrd: /bin/sync (59224 bytes)
-initrd: /bin/userdel (13280 bytes)
-initrd: /bin/gzip (42328 bytes)
-initrd: /bin/base64 (151992 bytes)
-initrd: /bin/sudo (17544 bytes)
-initrd: /bin/vi (45488 bytes)
-initrd: /bin/unzip (13616 bytes)
-initrd: /bin/join (59224 bytes)
-initrd: /bin/mkdir (14072 bytes)
-initrd: /bin/vptest (291328 bytes)
-initrd: /bin/stat (13696 bytes)
-initrd: /bin/cmp (151992 bytes)
-initrd: /bin/printf (59224 bytes)
-initrd: /bin/tick (8592 bytes)
-initrd: /bin/umount (8632 bytes)
-initrd: /bin/wcbackup (7713 bytes)
-initrd: /bin/hd (151992 bytes)
-initrd: /bin/expr (58976 bytes)
-initrd: /bin/hexdump (151992 bytes)
-initrd: /bin/hostname (59224 bytes)
-initrd: /bin/cp (9440 bytes)
-initrd: /bin/xargs (59224 bytes)
-initrd: /bin/uname (8808 bytes)
-initrd: /bin/find (21808 bytes)
-initrd: /bin/date (14760 bytes)
-initrd: /bin/vidplay (291328 bytes)
-initrd: /bin/mpy (156104 bytes)
-initrd: /bin/chmod (8712 bytes)
-initrd: /bin/fc (8904 bytes)
-initrd: /bin/cat (14120 bytes)
-initrd: /bin/login (8864 bytes)
-initrd: /bin/fault (8816 bytes)
-initrd: /bin/ps (8656 bytes)
-initrd: /bin/dd (59224 bytes)
-initrd: /bin/factor (151992 bytes)
-initrd: /bin/backup (7713 bytes)
-initrd: /bin/tr (59224 bytes)
-initrd: /bin/mount (8800 bytes)
-initrd: /bin/killall (59224 bytes)
-initrd: /bin/less (25016 bytes)
-initrd: /bin/dos2unix (151992 bytes)
-initrd: /bin/view (13736 bytes)
-initrd: /bin/which (8600 bytes)
-initrd: /bin/df (8800 bytes)
-initrd: /bin/diff (59224 bytes)
-initrd: /bin/ln (8760 bytes)
-initrd: /bin/uuencode (151992 bytes)
-initrd: /bin/umask (8576 bytes)
-initrd: /bin/findfile (3466 bytes)
-initrd: /bin/tail (8752 bytes)
-initrd: /bin/sleep (8608 bytes)
-initrd: /bin/seq (59224 bytes)
-initrd: /bin/wc (8712 bytes)
-initrd: /bin/getent (8696 bytes)
-initrd: /bin/split (59224 bytes)
-initrd: /bin/dirname (59224 bytes)
-initrd: /bin/rev (151992 bytes)
-initrd: /bin/browser (3002760 bytes)
-initrd: /bin/tar (146888 bytes)
-initrd: /bin/vanish (8616 bytes)
-initrd: /bin/comm (59224 bytes)
-initrd: /bin/certutil (9080 bytes)
-initrd: /bin/cksum (151992 bytes)
-initrd: /bin/realpath (59224 bytes)
-initrd: /bin/tac (151992 bytes)
-initrd: /bin/md5sum (59224 bytes)
-initrd: /bin/copy (8904 bytes)
-initrd: /bin/java (45744 bytes)
-initrd: /bin/mkfifo (59224 bytes)
-initrd: /bin/id (8672 bytes)
-initrd: /bin/expand (151992 bytes)
-initrd: /bin/sysinfo (1284 bytes)
-initrd: /bin/su (13240 bytes)
-initrd: /bin/badptr (8936 bytes)
-initrd: /bin/fmt (151992 bytes)
-initrd: /bin/uudecode (151992 bytes)
-initrd: /bin/mmaptest (8936 bytes)
-initrd: /bin/fold (151992 bytes)
-initrd: /bin/uptime (151992 bytes)
-initrd: /bin/uniq (59224 bytes)
-initrd: /bin/paste (59224 bytes)
-initrd: /bin/ls (12984 bytes)
-initrd: /bin/dltest (13136 bytes)
-initrd: /bin/[ (59224 bytes)
-initrd: /bin/top (12976 bytes)
-initrd: /bin/whoami (8680 bytes)
-initrd: /bin/chown (12864 bytes)
-initrd: /bin/deep (12712 bytes)
-initrd: /bin/procinfo (8712 bytes)
-initrd: /bin/keys (8704 bytes)
-initrd: /bin/make (72016 bytes)
-initrd: /bin/kill (8744 bytes)
-initrd: /bin/true (59224 bytes)
-initrd: /bin/pwd (59224 bytes)
-initrd: /bin/wcinfo (2039 bytes)
-initrd: /bin/mblock (8640 bytes)
-initrd: /bin/useradd (13352 bytes)
-initrd: /bin/passwd (13392 bytes)
-initrd: /bin/sha512sum (59224 bytes)
-initrd: /bin/atq (8648 bytes)
-initrd: /bin/motd (12720 bytes)
-initrd: /bin/sh (94648 bytes)
-initrd: /bin/orphan (8632 bytes)
-initrd: /bin/du (8648 bytes)
-initrd: /bin/atd (8792 bytes)
-initrd: /bin/texttest (14400 bytes)
-initrd: /bin/sort (13624 bytes)
-initrd: /bin/pietest (13368 bytes)
-initrd: /bin/where (8728 bytes)
-initrd: /bin/localedef (14080 bytes)
-initrd: /bin/js (359424 bytes)
-initrd: /bin/systest (27816 bytes)
-initrd: /bin/patch (151992 bytes)
-initrd: /bin/cut (59224 bytes)
-initrd: /bin/clear (151992 bytes)
-initrd: /bin/printenv (151992 bytes)
-initrd: /bin/touch (8840 bytes)
-initrd: /bin/cowtest (8888 bytes)
-initrd: /bin/truncate (151992 bytes)
-initrd: /bin/unexpand (151992 bytes)
-initrd: /bin/install (9312 bytes)
-initrd: /bin/strings (151992 bytes)
-initrd: /bin/crc32 (151992 bytes)
-initrd: /bin/nest (8600 bytes)
-initrd: /bin/bell (8600 bytes)
-initrd: /bin/cal (59224 bytes)
-initrd: /bin/tb (151992 bytes)
-initrd: /bin/note (31936 bytes)
-initrd: /bin/echo (8560 bytes)
-initrd: /bin/pkg (35448 bytes)
-initrd: /bin/unlink (151992 bytes)
-initrd: /bin/udptest (8840 bytes)
-initrd: /bin/head (8752 bytes)
-initrd: /bin/mktemp (59224 bytes)
-initrd: /bin/rmdir (8648 bytes)
-initrd: /bin/yes (59224 bytes)
-initrd: /bin/exit (8576 bytes)
-initrd: /bin/mtworker (8592 bytes)
-initrd: /bin/libtest (13488 bytes)
-initrd: /bin/xxd (151992 bytes)
-initrd: /bin/posixdemo (8800 bytes)
-initrd: /bin/spin (8600 bytes)
-initrd: /bin/locale (12904 bytes)
-initrd: /bin/pidof (151992 bytes)
-initrd: /bin/timeout (59224 bytes)
-initrd: /bin/unix2dos (151992 bytes)
-initrd: /bin/save (9112 bytes)
-initrd: /bin/awk (85712 bytes)
-initrd: /bin/winget (27264 bytes)
-initrd: /bin/sha1sum (59224 bytes)
-initrd: /bin/hello (8616 bytes)
-initrd: /bin/polltest (8824 bytes)
-initrd: /bin/vertest (13576 bytes)
-initrd: /bin/tlstest (13280 bytes)
-initrd: /bin/reaper (8744 bytes)
-initrd: /bin/grep (26136 bytes)
-initrd: /bin/file (59224 bytes)
-initrd: /bin/nice (59224 bytes)
-initrd: /bin/cpuhog (8600 bytes)
-initrd: /bin/nproc (59224 bytes)
-initrd: /bin/rm (13320 bytes)
-initrd: /bin/calc (14720 bytes)
-initrd: /bin/shuf (151992 bytes)
-initrd: /bin/nl (151992 bytes)
-initrd: /bin/interptest (13568 bytes)
-initrd: /bin/readlink (8616 bytes)
-initrd: /bin/free (151992 bytes)
-initrd: /bin/readelf (151992 bytes)
-initrd: /bin/gunzip (42328 bytes)
-initrd: /bin/hold (8600 bytes)
-initrd: /bin/at (13256 bytes)
-initrd: /bin/waiter (8664 bytes)
-initrd: /bin/chgrp (59224 bytes)
-initrd: /bin/usleep (151992 bytes)
-initrd: /bin/crontab (20232 bytes)
-initrd: /bin/audiotest (8776 bytes)
-initrd: /bin/false (59224 bytes)
-initrd: /bin/sigtest (8664 bytes)
-initrd: /bin/time (8768 bytes)
-initrd: /bin/test (59224 bytes)
-initrd: /bin/basename (59224 bytes)
-initrd: /bin/sha256sum (59224 bytes)
-initrd: /bin/sed (30256 bytes)
-initrd: /Users/user/.placeholder (0 bytes)
-initrd: /Users/user/readme.txt (18 bytes)
-initrd: /docs/donnees.csv (132 bytes)
-initrd: /docs/aide/index.html (609 bytes)
-initrd: /docs/aide/commandes.html (623 bytes)
-initrd: /docs/aide/interface.html (583 bytes)
-initrd: /docs/demo.pdf (1149 bytes)
-initrd: /docs/notes.md (341 bytes)
-initrd: /docs/commandes.txt (486 bytes)
-initrd: /docs/lisez-moi.txt (403 bytes)
-initrd: /var/log/messages (38 bytes)
-initrd: /var/lib/apt/repo/hello.wcpkg (11844 bytes)
-initrd: /var/lib/apt/repo/wtool.wcpkg (12388 bytes)
-initrd: /var/lib/apt/repo/index (291 bytes)
-initrd: /var/lib/pkg/repo/index (63 bytes)
-initrd: /var/lib/pkg/repo/wapp.wcpkg (320 bytes)
-initrd: /var/lib/pkg/repo/demo (34 bytes)
-initrd: /var/lib/pkg/repo/libbase.wcpkg (287 bytes)
-initrd: /var/lib/pkg/repo/hello (30 bytes)
-initrd: /var/lib/pkg/repo/libbase-1.1.0.wcpkg (271 bytes)
-initrd: /var/lib/pkg/repo/wapp-2.0.0.wcpkg (329 bytes)
-initrd: /apps/HelloCompat.exe (40670 bytes)
-initrd: /apps/HelloPad.exe (13399 bytes)
-initrd: /apps/fzf.exe (4522496 bytes)
-initrd: /apps/HelloDynamic.exe (17873 bytes)
-initrd: /apps/TinyNotebook.exe (26112 bytes)
-initrd: /apps/HelloProtect.exe (7960 bytes)
-initrd: /apps/HelloFwd.dll (7406 bytes)
-initrd: /apps/Setup.exe (19720 bytes)
-initrd: /apps/snake.exe (24664 bytes)
-initrd: /apps/DoomWad.exe (69755 bytes)
-initrd: /apps/snakeqr.exe (13935 bytes)
-initrd: /apps/HelloSehCrash.exe (10315 bytes)
-initrd: /apps/goawk-test.awk (20 bytes)
+initrd: /usr/share/doc/windclone/unix.txt (200 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Italic.ttf (110216 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Regular.ttf (107200 bytes)
+initrd: /usr/share/fonts/windclone/selawk.ttf (44224 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Bold.ttf (112796 bytes)
+initrd: /usr/share/fonts/windclone/JetBrainsMono-Regular.ttf (270224 bytes)
+initrd: /usr/share/locale/en_US/LC_MESSAGES/windclone.msg (973 bytes)
+initrd: /usr/share/locale/src/fr_FR.UTF-8.src (1054 bytes)
+initrd: /usr/share/locale/src/en_US.UTF-8.src (973 bytes)
+initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
+initrd: /home/user/.profile (71 bytes)
 initrd: /apps/HelloFwd.exe (8783 bytes)
-initrd: /apps/HelloWin32.exe (40381 bytes)
+initrd: /apps/HelloProtect.exe (7960 bytes)
+initrd: /apps/HelloDll.dll (8638 bytes)
+initrd: /apps/HelloDynamic.exe (17873 bytes)
+initrd: /apps/HelloInput.exe (13096 bytes)
+initrd: /apps/Tetris.exe (31920 bytes)
+initrd: /apps/HelloThreads.exe (21387 bytes)
+initrd: /apps/HelloFwd.dll (7406 bytes)
+initrd: /apps/Shiyin.exe (292531 bytes)
+initrd: /apps/DoomWad.exe (69755 bytes)
 initrd: /apps/shfmt.exe (3129856 bytes)
+initrd: /apps/HelloSehCrash.exe (10315 bytes)
+initrd: /apps/Solitaire.exe (39235 bytes)
 initrd: /apps/minigzip.exe (79232 bytes)
 initrd: /apps/pong.exe (19274 bytes)
-initrd: /apps/HelloResource.exe (11897 bytes)
-initrd: /apps/HelloUnwind.exe (15716 bytes)
-initrd: /apps/HelloInput.exe (13096 bytes)
-initrd: /apps/gron.exe (7050752 bytes)
-initrd: /apps/goawk.exe (2936320 bytes)
-initrd: /apps/Shiyin-demo.wav (9966 bytes)
-initrd: /apps/HelloThreads.exe (21387 bytes)
+initrd: /apps/HelloWin32.exe (40381 bytes)
+initrd: /apps/Setup.exe (19720 bytes)
+initrd: /apps/snakeqr.exe (13935 bytes)
+initrd: /apps/snake.exe (24664 bytes)
+initrd: /apps/HelloCompat.exe (40670 bytes)
 initrd: /apps/HelloNX.exe (7899 bytes)
-initrd: /apps/Tetris.exe (31920 bytes)
-initrd: /apps/HelloConsole.exe (11934 bytes)
-initrd: /apps/Solitaire.exe (39235 bytes)
+initrd: /apps/gron.exe (7050752 bytes)
 initrd: /apps/HelloSeh.exe (12761 bytes)
-initrd: /apps/Shiyin.exe (292531 bytes)
-initrd: /apps/HelloWindow.exe (11577 bytes)
-initrd: /apps/HelloDll.dll (8638 bytes)
-initrd: /apps/HelloDelay.exe (9544 bytes)
+initrd: /apps/fzf.exe (4522496 bytes)
+initrd: /apps/HelloConsole.exe (11934 bytes)
+initrd: /apps/TinyNotebook.exe (26112 bytes)
 initrd: /apps/jq.exe (985088 bytes)
+initrd: /apps/goawk.exe (2936320 bytes)
+initrd: /apps/HelloPad.exe (13399 bytes)
+initrd: /apps/HelloUnwind.exe (15716 bytes)
 initrd: /apps/TinyCalc.exe (49664 bytes)
+initrd: /apps/HelloDelay.exe (9544 bytes)
+initrd: /apps/HelloWindow.exe (11577 bytes)
 initrd: /apps/HelloPropagate.exe (11010 bytes)
-initrd: /usr/share/doc/windclone/unix.txt (200 bytes)
-initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
-initrd: /usr/share/locale/en_US/LC_MESSAGES/windclone.msg (973 bytes)
-initrd: /usr/share/locale/src/en_US.UTF-8.src (973 bytes)
-initrd: /usr/share/locale/src/fr_FR.UTF-8.src (1054 bytes)
-initrd: /usr/share/fonts/windclone/selawk.ttf (44224 bytes)
-initrd: /usr/share/fonts/windclone/JetBrainsMono-Regular.ttf (270224 bytes)
-initrd: /usr/share/fonts/windclone/CrimsonText-Italic.ttf (110216 bytes)
-initrd: /usr/share/fonts/windclone/CrimsonText-Bold.ttf (112796 bytes)
-initrd: /usr/share/fonts/windclone/CrimsonText-Regular.ttf (107200 bytes)
-initrd: /Images/coucher.png (1434 bytes)
-initrd: /Images/aube.png (34550 bytes)
-initrd: /Images/ocean.png (55613 bytes)
-initrd: /Images/foret.png (84621 bytes)
-initrd: /tmp/lot14e.bat (381 bytes)
-initrd: /tmp/lot1.bat (873 bytes)
-initrd: /tmp/utimestest.sh (12170 bytes)
-initrd: /tmp/unixmem.sh (3014 bytes)
-initrd: /tmp/input.txt (6 bytes)
-initrd: /tmp/lot2.bat (484 bytes)
-initrd: /tmp/shelltest.sh (9920 bytes)
-initrd: /tmp/lot8sub.bat (59 bytes)
-initrd: /tmp/backup.bat (286 bytes)
-initrd: /tmp/lot13b2.bat (218 bytes)
-initrd: /tmp/unixbasecmd.sh (3214 bytes)
-initrd: /tmp/lot15d.bat (857 bytes)
-initrd: /tmp/unixcronat_persist.sh (1347 bytes)
-initrd: /tmp/jqtest.json (25 bytes)
-initrd: /tmp/lot6b.bat (175 bytes)
-initrd: /tmp/unixcronat.sh (6119 bytes)
-initrd: /tmp/unixpkgadd.sh (3889 bytes)
-initrd: /tmp/lot15b.bat (2495 bytes)
-initrd: /tmp/lot14b.bat (1131 bytes)
-initrd: /tmp/toytest.sh (7386 bytes)
-initrd: /tmp/install.bat (348 bytes)
-initrd: /tmp/unixusers_persist.sh (971 bytes)
-initrd: /tmp/lot5.bat (2291 bytes)
-initrd: /tmp/lot16b.bat (168 bytes)
-initrd: /tmp/lot16e.bat (1020 bytes)
-initrd: /tmp/pkgmgr_persist.sh (2203 bytes)
-initrd: /tmp/demo.bat (138 bytes)
-initrd: /tmp/unixfat.sh (811 bytes)
-initrd: /tmp/lot16d.bat (2471 bytes)
-initrd: /tmp/lot14a.bat (369 bytes)
-initrd: /tmp/pkgmgr.sh (8228 bytes)
-initrd: /tmp/lot6.bat (194 bytes)
-initrd: /tmp/unixusers.sh (4336 bytes)
-initrd: /tmp/lot7.bat (798 bytes)
-initrd: /tmp/lot13a.bat (1816 bytes)
-initrd: /tmp/pkgupgrade_persist.sh (1485 bytes)
-initrd: /tmp/texttest.sh (5154 bytes)
-initrd: /tmp/pkgtop.sh (2666 bytes)
-initrd: /tmp/pax-mtime.tar (10240 bytes)
-initrd: /tmp/unixbgjobs.sh (3720 bytes)
-initrd: /tmp/unixpkgadd_persist.sh (1015 bytes)
-initrd: /tmp/coreutilstest.sh (9736 bytes)
-initrd: /tmp/lot17d.bat (2171 bytes)
-initrd: /tmp/lot8.bat (1043 bytes)
-initrd: /tmp/lot14d2.bat (242 bytes)
-initrd: /tmp/lot17a.bat (1325 bytes)
-initrd: /tmp/hello-src.txt (5312 bytes)
-initrd: /tmp/lot16c.bat (681 bytes)
-initrd: /tmp/lot3.bat (354 bytes)
-initrd: /tmp/lot11b.bat (184 bytes)
-initrd: /tmp/lot13d.bat (339 bytes)
-initrd: /tmp/menu.bat (451 bytes)
-initrd: /tmp/subparams.bat (277 bytes)
-initrd: /tmp/fifotest.sh (1741 bytes)
-initrd: /tmp/lot12b.bat (219 bytes)
-initrd: /tmp/lot9.bat (565 bytes)
-initrd: /tmp/lot11.bat (741 bytes)
-initrd: /tmp/lot12.bat (363 bytes)
-initrd: /tmp/lot13c.bat (570 bytes)
-initrd: /tmp/lot14d.bat (1115 bytes)
-initrd: /tmp/lot10.bat (1115 bytes)
-initrd: /tmp/lot16a.bat (1188 bytes)
-initrd: /tmp/lot15c.bat (1476 bytes)
-initrd: /tmp/lot17c.bat (175 bytes)
-initrd: /tmp/lot13b.bat (942 bytes)
-initrd: /tmp/lot15e.bat (1077 bytes)
-initrd: /tmp/pkgupgrade.sh (2569 bytes)
-initrd: /tmp/lot17f.bat (1616 bytes)
-initrd: /tmp/lot14c.bat (624 bytes)
-initrd: /tmp/lot15a.bat (1134 bytes)
-initrd: /tmp/lot17e.bat (1672 bytes)
-initrd: /tmp/lot5b.bat (266 bytes)
-initrd: /tmp/lot17b.bat (874 bytes)
-initrd: /tmp/obj.json (3 bytes)
+initrd: /apps/HelloResource.exe (11897 bytes)
+initrd: /apps/goawk-test.awk (20 bytes)
+initrd: /apps/Shiyin-demo.wav (9966 bytes)
+initrd: /System/ui/about.html (330 bytes)
+initrd: /System/ui/login.html (230 bytes)
+initrd: /System/ui/widgets.html (398 bytes)
 initrd: /src/pe42.exe (1024 bytes)
+initrd: /src/hello.c (1819 bytes)
 initrd: /src/logo.png (328 bytes)
-initrd: /src/blk.bat (136 bytes)
-initrd: /src/big.c (3275 bytes)
-initrd: /src/call.bat (125 bytes)
-initrd: /src/logo.bmp (4662 bytes)
 initrd: /src/sample.zip (1292 bytes)
+initrd: /src/hello.exe (2048 bytes)
 initrd: /src/photo.jpg (1400 bytes)
 initrd: /src/sub.bat (25 bytes)
-initrd: /src/hello.exe (2048 bytes)
-initrd: /src/hello.c (1819 bytes)
-initrd: /Vidéos/demo.srt (230 bytes)
-initrd: /Vidéos/demo.avi (61534 bytes)
-initrd: /home/user/.profile (71 bytes)
-initrd: /lib/ld-wc.so (12864 bytes)
-initrd: /lib/python/findfile.py (3466 bytes)
-initrd: /lib/python/wordcount.py (340 bytes)
-initrd: /lib/python/wcinfo.py (2039 bytes)
-initrd: /lib/python/findpkg.py (3074 bytes)
-initrd: /lib/python/wclib.py (185 bytes)
-initrd: /lib/python/backup.py (7713 bytes)
-initrd: /lib/python/sysinfo.py (1284 bytes)
-initrd: /lib/java/primecount.jar (1142 bytes)
-initrd: /lib/java/argsinfo.jar (1046 bytes)
-initrd: /lib/libgnu.so (13144 bytes)
-initrd: /lib/js/stats.js (574 bytes)
+initrd: /src/blk.bat (136 bytes)
+initrd: /src/logo.bmp (4662 bytes)
+initrd: /src/call.bat (125 bytes)
+initrd: /src/big.c (3275 bytes)
+initrd: /etc/passwd (71 bytes)
+initrd: /etc/reglages.ini (136 bytes)
+initrd: /etc/apt/sources.list (32 bytes)
+initrd: /etc/group (23 bytes)
+initrd: /etc/motd (396 bytes)
+initrd: /etc/hostname (10 bytes)
+initrd: /etc/keyboard (2 bytes)
+initrd: /etc/profile (179 bytes)
+initrd: /etc/os-release (270 bytes)
+initrd: /etc/fstab (232 bytes)
+initrd: /etc/issue (30 bytes)
+initrd: /etc/wc-langues.json (115 bytes)
+initrd: /etc/hosts (48 bytes)
+initrd: /etc/theme.css (634 bytes)
+initrd: /etc/sudoers (373 bytes)
+initrd: /var/lib/apt/repo/index (291 bytes)
+initrd: /var/lib/apt/repo/wtool.wcpkg (12388 bytes)
+initrd: /var/lib/apt/repo/hello.wcpkg (11844 bytes)
+initrd: /var/lib/pkg/repo/wapp-2.0.0.wcpkg (329 bytes)
+initrd: /var/lib/pkg/repo/wapp.wcpkg (320 bytes)
+initrd: /var/lib/pkg/repo/index (63 bytes)
+initrd: /var/lib/pkg/repo/demo (34 bytes)
+initrd: /var/lib/pkg/repo/libbase-1.1.0.wcpkg (271 bytes)
+initrd: /var/lib/pkg/repo/hello (30 bytes)
+initrd: /var/lib/pkg/repo/libbase.wcpkg (287 bytes)
+initrd: /var/log/messages (38 bytes)
+initrd: /media/demo_fast.mp4 (21649 bytes)
+initrd: /media/demo720.jpg (42457 bytes)
+initrd: /media/demo_hd.mp4 (57511 bytes)
+initrd: /media/demo30.mp4 (21649 bytes)
+initrd: /media/demo640.jpg (14222 bytes)
+initrd: /media/demo_long.mp4 (2218189 bytes)
+initrd: /media/demo.jpg (2884 bytes)
+initrd: /media/demo.mp4 (56116 bytes)
+initrd: /media/demo.mjpeg (65318 bytes)
+initrd: /media/demo_h264.mp4 (47086 bytes)
+initrd: /media/demo_p.mp4 (21347 bytes)
+initrd: /media/demo.avi (61534 bytes)
+initrd: /win32/win32.dll (67284 bytes)
+initrd: /root/.profile (51 bytes)
+initrd: /bin/rev (151992 bytes)
+initrd: /bin/passwd (13392 bytes)
+initrd: /bin/tac (151992 bytes)
+initrd: /bin/hd (151992 bytes)
+initrd: /bin/dd (59224 bytes)
+initrd: /bin/js (359424 bytes)
+initrd: /bin/vanish (8616 bytes)
+initrd: /bin/findfile (3466 bytes)
+initrd: /bin/sync (59224 bytes)
+initrd: /bin/backup (7713 bytes)
+initrd: /bin/less (25016 bytes)
+initrd: /bin/rmdir (8648 bytes)
+initrd: /bin/stat (13696 bytes)
+initrd: /bin/apt (31640 bytes)
+initrd: /bin/usleep (151992 bytes)
+initrd: /bin/printf (59224 bytes)
+initrd: /bin/ls (12984 bytes)
+initrd: /bin/vidplay (291328 bytes)
+initrd: /bin/libtest (13488 bytes)
+initrd: /bin/udptest (8840 bytes)
+initrd: /bin/mkfifo (59224 bytes)
+initrd: /bin/tick (8592 bytes)
+initrd: /bin/motd (12720 bytes)
+initrd: /bin/findpkg (3074 bytes)
+initrd: /bin/hostname (59224 bytes)
+initrd: /bin/killme (8600 bytes)
+initrd: /bin/unexpand (151992 bytes)
+initrd: /bin/winget (27264 bytes)
+initrd: /bin/dltest (13136 bytes)
+initrd: /bin/grep (26136 bytes)
+initrd: /bin/test (59224 bytes)
+initrd: /bin/ln (8760 bytes)
+initrd: /bin/make (72016 bytes)
+initrd: /bin/userdel (13280 bytes)
+initrd: /bin/sort (13624 bytes)
+initrd: /bin/realpath (59224 bytes)
+initrd: /bin/audiotest (8776 bytes)
+initrd: /bin/cp (9440 bytes)
+initrd: /bin/sh (94648 bytes)
+initrd: /bin/nl (151992 bytes)
+initrd: /bin/factor (151992 bytes)
+initrd: /bin/getent (8696 bytes)
+initrd: /bin/bell (8600 bytes)
+initrd: /bin/sha256sum (59224 bytes)
+initrd: /bin/file (59224 bytes)
+initrd: /bin/uniq (59224 bytes)
+initrd: /bin/tsort (151992 bytes)
+initrd: /bin/cmp (151992 bytes)
+initrd: /bin/pidof (151992 bytes)
+initrd: /bin/expr (58976 bytes)
+initrd: /bin/badptr (8936 bytes)
+initrd: /bin/sigtest (8664 bytes)
+initrd: /bin/timeout (59224 bytes)
+initrd: /bin/xargs (59224 bytes)
+initrd: /bin/readelf (151992 bytes)
+initrd: /bin/tee (8688 bytes)
+initrd: /bin/atrm (8784 bytes)
+initrd: /bin/asmbench (8832 bytes)
+initrd: /bin/basename (59224 bytes)
+initrd: /bin/expand (151992 bytes)
+initrd: /bin/ps (8656 bytes)
+initrd: /bin/time (8768 bytes)
+initrd: /bin/unzip (13616 bytes)
+initrd: /bin/deep (12712 bytes)
+initrd: /bin/cat (14120 bytes)
+initrd: /bin/clear (151992 bytes)
+initrd: /bin/cowtest (8888 bytes)
+initrd: /bin/uptime (151992 bytes)
+initrd: /bin/sha1sum (59224 bytes)
+initrd: /bin/umask (8576 bytes)
+initrd: /bin/su (13240 bytes)
+initrd: /bin/touch (8840 bytes)
+initrd: /bin/wcinfo (2039 bytes)
+initrd: /bin/tlstest (13280 bytes)
+initrd: /bin/interptest (13568 bytes)
+initrd: /bin/gunzip (42328 bytes)
+initrd: /bin/keys (8704 bytes)
+initrd: /bin/where (8728 bytes)
+initrd: /bin/strings (151992 bytes)
+initrd: /bin/note (31936 bytes)
+initrd: /bin/printenv (151992 bytes)
+initrd: /bin/uuencode (151992 bytes)
+initrd: /bin/comm (59224 bytes)
+initrd: /bin/texttest (14400 bytes)
+initrd: /bin/systest (28008 bytes)
+initrd: /bin/atd (8792 bytes)
+initrd: /bin/nest (8600 bytes)
+initrd: /bin/crond (36736 bytes)
+initrd: /bin/calc (14720 bytes)
+initrd: /bin/kill (8744 bytes)
+initrd: /bin/[ (59224 bytes)
+initrd: /bin/view (13736 bytes)
+initrd: /bin/tty (59224 bytes)
+initrd: /bin/mmaptest (8936 bytes)
+initrd: /bin/hold (8600 bytes)
+initrd: /bin/browser (3006840 bytes)
+initrd: /bin/nproc (59224 bytes)
+initrd: /bin/shuf (151992 bytes)
+initrd: /bin/id (8672 bytes)
+initrd: /bin/certutil (9080 bytes)
+initrd: /bin/atq (8648 bytes)
+initrd: /bin/sleep (8608 bytes)
+initrd: /bin/base32 (151992 bytes)
+initrd: /bin/truncate (151992 bytes)
+initrd: /bin/killall (59224 bytes)
+initrd: /bin/crontab (20232 bytes)
+initrd: /bin/crc32 (151992 bytes)
+initrd: /bin/imgview (18112 bytes)
+initrd: /bin/env (8648 bytes)
+initrd: /bin/pkg (35448 bytes)
+initrd: /bin/mount (8800 bytes)
+initrd: /bin/hello (8616 bytes)
+initrd: /bin/rm (13320 bytes)
+initrd: /bin/awk (85712 bytes)
+initrd: /bin/vptest (291328 bytes)
+initrd: /bin/df (8800 bytes)
+initrd: /bin/chmod (8712 bytes)
+initrd: /bin/pietest (13368 bytes)
+initrd: /bin/readlink (8616 bytes)
+initrd: /bin/gzip (42328 bytes)
+initrd: /bin/mktemp (59224 bytes)
+initrd: /bin/cpuhog (8600 bytes)
+initrd: /bin/at (13256 bytes)
+initrd: /bin/base64 (151992 bytes)
+initrd: /bin/echo (8560 bytes)
+initrd: /bin/polltest (8824 bytes)
+initrd: /bin/dos2unix (151992 bytes)
+initrd: /bin/top (12976 bytes)
+initrd: /bin/uudecode (151992 bytes)
+initrd: /bin/install (9312 bytes)
+initrd: /bin/java (45744 bytes)
+initrd: /bin/copy (8904 bytes)
+initrd: /bin/yes (59224 bytes)
+initrd: /bin/spin (8600 bytes)
+initrd: /bin/login (8864 bytes)
+initrd: /bin/true (59224 bytes)
+initrd: /bin/which (8600 bytes)
+initrd: /bin/wc (8712 bytes)
+initrd: /bin/vertest (13576 bytes)
+initrd: /bin/cut (59224 bytes)
+initrd: /bin/posixdemo (8800 bytes)
+initrd: /bin/orphan (8632 bytes)
+initrd: /bin/useradd (13352 bytes)
+initrd: /bin/groups (8720 bytes)
+initrd: /bin/paste (59224 bytes)
+initrd: /bin/hog (8576 bytes)
+initrd: /bin/xxd (151992 bytes)
+initrd: /bin/cal (59224 bytes)
+initrd: /bin/vi (45488 bytes)
+initrd: /bin/join (59224 bytes)
+initrd: /bin/whoami (8680 bytes)
+initrd: /bin/mtworker (8592 bytes)
+initrd: /bin/unix2dos (151992 bytes)
+initrd: /bin/pwd (59224 bytes)
+initrd: /bin/patch (151992 bytes)
+initrd: /bin/diff (59224 bytes)
+initrd: /bin/waiter (8664 bytes)
+initrd: /bin/sha512sum (59224 bytes)
+initrd: /bin/find (21808 bytes)
+initrd: /bin/hexdump (151992 bytes)
+initrd: /bin/umount (8632 bytes)
+initrd: /bin/unlink (151992 bytes)
+initrd: /bin/fold (151992 bytes)
+initrd: /bin/free (151992 bytes)
+initrd: /bin/mblock (8640 bytes)
+initrd: /bin/mv (9048 bytes)
+initrd: /bin/save (9112 bytes)
+initrd: /bin/nice (59224 bytes)
+initrd: /bin/nohup (59224 bytes)
+initrd: /bin/chgrp (59224 bytes)
+initrd: /bin/tail (8752 bytes)
+initrd: /bin/wcbackup (7713 bytes)
+initrd: /bin/du (8648 bytes)
+initrd: /bin/fmt (151992 bytes)
+initrd: /bin/fc (8904 bytes)
+initrd: /bin/sed (30256 bytes)
+initrd: /bin/tr (59224 bytes)
+initrd: /bin/false (59224 bytes)
+initrd: /bin/uname (8808 bytes)
+initrd: /bin/localedef (14080 bytes)
+initrd: /bin/tb (151992 bytes)
+initrd: /bin/sudo (17544 bytes)
+initrd: /bin/exit (8576 bytes)
+initrd: /bin/od (59224 bytes)
+initrd: /bin/tar (146888 bytes)
+initrd: /bin/seq (59224 bytes)
+initrd: /bin/split (59224 bytes)
+initrd: /bin/procinfo (8712 bytes)
+initrd: /bin/locale (12904 bytes)
+initrd: /bin/md5sum (59224 bytes)
+initrd: /bin/chown (12864 bytes)
+initrd: /bin/date (14760 bytes)
+initrd: /bin/sysinfo (1284 bytes)
+initrd: /bin/reaper (8744 bytes)
+initrd: /bin/fault (8816 bytes)
+initrd: /bin/mpy (156104 bytes)
+initrd: /bin/cksum (151992 bytes)
+initrd: /bin/dirname (59224 bytes)
+initrd: /bin/mkdir (14072 bytes)
+initrd: /bin/head (8752 bytes)
+initrd: /Bureau/notes.txt (52 bytes)
+initrd: /Bureau/script.bat (28 bytes)
+initrd: /Bureau/image.png (328 bytes)
+initrd: /tests/python/iofile.py (537 bytes)
+initrd: /tests/python/float.py (360 bytes)
+initrd: /tests/python/strings.py (230 bytes)
+initrd: /tests/python/dict.py (306 bytes)
+initrd: /tests/python/slices.py (369 bytes)
+initrd: /tests/python/imports.py (353 bytes)
+initrd: /tests/python/modtest.py (115 bytes)
+initrd: /tests/python/fib.py (335 bytes)
+initrd: /tests/python/hello.py (184 bytes)
+initrd: /tests/python/fail.py (164 bytes)
+initrd: /tests/python/sort.py (262 bytes)
+initrd: /Users/user/readme.txt (18 bytes)
+initrd: /Users/user/.placeholder (0 bytes)
+initrd: /games/freedoom1.wad (28795076 bytes)
+initrd: /modules/mouse.wcm (8712 bytes)
 initrd: /lib/js/findword.js (481 bytes)
 initrd: /lib/js/jsonfmt.js (360 bytes)
+initrd: /lib/js/stats.js (574 bytes)
 initrd: /lib/libver.so (13296 bytes)
+initrd: /lib/python/backup.py (7713 bytes)
+initrd: /lib/python/wcinfo.py (2039 bytes)
+initrd: /lib/python/findpkg.py (3074 bytes)
+initrd: /lib/python/findfile.py (3466 bytes)
+initrd: /lib/python/sysinfo.py (1284 bytes)
+initrd: /lib/python/wordcount.py (340 bytes)
+initrd: /lib/python/wclib.py (185 bytes)
+initrd: /lib/libgnu.so (13144 bytes)
 initrd: /lib/libwc.so (13640 bytes)
-initrd: /games/freedoom1.wad (28795076 bytes)
+initrd: /lib/java/argsinfo.jar (1046 bytes)
+initrd: /lib/java/primecount.jar (1142 bytes)
+initrd: /lib/ld-wc.so (12864 bytes)
+initrd: /tmp/lot8.bat (1043 bytes)
+initrd: /tmp/lot10.bat (1115 bytes)
+initrd: /tmp/unixmem.sh (3014 bytes)
+initrd: /tmp/lot13a.bat (1816 bytes)
+initrd: /tmp/lot17a.bat (1325 bytes)
+initrd: /tmp/subparams.bat (277 bytes)
+initrd: /tmp/lot6b.bat (175 bytes)
+initrd: /tmp/pax-mtime.tar (10240 bytes)
+initrd: /tmp/lot5b.bat (266 bytes)
+initrd: /tmp/lot17b.bat (874 bytes)
+initrd: /tmp/unixpkgadd.sh (3889 bytes)
+initrd: /tmp/jqtest.json (25 bytes)
+initrd: /tmp/lot16d.bat (2471 bytes)
+initrd: /tmp/lot14b.bat (1131 bytes)
+initrd: /tmp/lot13b2.bat (218 bytes)
+initrd: /tmp/utimestest.sh (12170 bytes)
+initrd: /tmp/demo.bat (138 bytes)
+initrd: /tmp/lot17f.bat (1616 bytes)
+initrd: /tmp/lot2.bat (484 bytes)
+initrd: /tmp/lot3.bat (354 bytes)
+initrd: /tmp/lot14c.bat (624 bytes)
+initrd: /tmp/lot8sub.bat (59 bytes)
+initrd: /tmp/shelltest.sh (9920 bytes)
+initrd: /tmp/menu.bat (451 bytes)
+initrd: /tmp/lot15b.bat (2495 bytes)
+initrd: /tmp/texttest.sh (5154 bytes)
+initrd: /tmp/unixpkgadd_persist.sh (1015 bytes)
+initrd: /tmp/backup.bat (286 bytes)
+initrd: /tmp/unixbasecmd.sh (3214 bytes)
+initrd: /tmp/pkgtop.sh (2666 bytes)
+initrd: /tmp/pkgmgr.sh (8228 bytes)
+initrd: /tmp/unixcronat_persist.sh (1347 bytes)
+initrd: /tmp/unixfat.sh (811 bytes)
+initrd: /tmp/toytest.sh (7386 bytes)
+initrd: /tmp/pkgmgr_persist.sh (2203 bytes)
+initrd: /tmp/input.txt (6 bytes)
+initrd: /tmp/lot1.bat (873 bytes)
+initrd: /tmp/lot14a.bat (369 bytes)
+initrd: /tmp/lot12.bat (363 bytes)
+initrd: /tmp/lot15a.bat (1134 bytes)
+initrd: /tmp/lot17c.bat (175 bytes)
+initrd: /tmp/lot9.bat (565 bytes)
+initrd: /tmp/lot17d.bat (2171 bytes)
+initrd: /tmp/coreutilstest.sh (9736 bytes)
+initrd: /tmp/pkgupgrade.sh (2569 bytes)
+initrd: /tmp/lot11b.bat (184 bytes)
+initrd: /tmp/lot11.bat (741 bytes)
+initrd: /tmp/fifotest.sh (1741 bytes)
+initrd: /tmp/lot14d.bat (1115 bytes)
+initrd: /tmp/unixusers.sh (4336 bytes)
+initrd: /tmp/lot5.bat (2291 bytes)
+initrd: /tmp/lot6.bat (194 bytes)
+initrd: /tmp/lot16b.bat (168 bytes)
+initrd: /tmp/lot16e.bat (1020 bytes)
+initrd: /tmp/lot17e.bat (1672 bytes)
+initrd: /tmp/lot15d.bat (857 bytes)
+initrd: /tmp/lot14e.bat (381 bytes)
+initrd: /tmp/lot15c.bat (1476 bytes)
+initrd: /tmp/lot7.bat (798 bytes)
+initrd: /tmp/lot15e.bat (1077 bytes)
+initrd: /tmp/lot13b.bat (942 bytes)
+initrd: /tmp/hello-src.txt (5312 bytes)
+initrd: /tmp/obj.json (3 bytes)
+initrd: /tmp/lot13c.bat (570 bytes)
+initrd: /tmp/lot14d2.bat (242 bytes)
+initrd: /tmp/lot16c.bat (681 bytes)
+initrd: /tmp/unixbgjobs.sh (3720 bytes)
+initrd: /tmp/unixcronat.sh (6119 bytes)
+initrd: /tmp/lot13d.bat (339 bytes)
+initrd: /tmp/unixusers_persist.sh (971 bytes)
+initrd: /tmp/pkgupgrade_persist.sh (1485 bytes)
+initrd: /tmp/lot12b.bat (219 bytes)
+initrd: /tmp/lot16a.bat (1188 bytes)
+initrd: /tmp/install.bat (348 bytes)
+initrd: /docs/notes.md (341 bytes)
+initrd: /docs/lisez-moi.txt (403 bytes)
+initrd: /docs/aide/commandes.html (623 bytes)
+initrd: /docs/aide/index.html (609 bytes)
+initrd: /docs/aide/interface.html (583 bytes)
+initrd: /docs/demo.pdf (1149 bytes)
+initrd: /docs/commandes.txt (486 bytes)
+initrd: /docs/donnees.csv (132 bytes)
+initrd: /Images/aube.png (34550 bytes)
+initrd: /Images/foret.png (84621 bytes)
+initrd: /Images/ocean.png (55613 bytes)
+initrd: /Images/coucher.png (1434 bytes)
+initrd: /Vidéos/demo.srt (230 bytes)
+initrd: /Vidéos/demo.avi (61534 bytes)
 initrd: /etc/motd, straight out of the archive:
 ---8<---
 Welcome to WindClone.
@@ -512,6 +512,7 @@ WindClone serial console online (COM1)
 filesystem, an ELF loader and the first ring-3 process.
 ---8<---
 initrd: missing path lookup returns NULL (ok)
+initrd: pax reader selftest ok
 initrd: 425 files from /boot/initrd.tar
 step: initrd ok
 vfs: mounts / (initrd, ro) + /tmp (tmpfs, rw)
@@ -564,17 +565,17 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 3273 kHz/1000 calibrated over 50 ms
-perf: boot pmm 5.299 ms (+5.299 ms)
-perf: boot paging 8.279 ms (+2.979 ms)
-perf: boot gfx 12.727 ms (+4.448 ms)
-perf: boot heap 15.015 ms (+2.287 ms)
-perf: boot interrupts 26.356 ms (+11.341 ms)
-perf: boot initrd 51.002 ms (+24.645 ms)
-perf: boot vfs 64.935 ms (+13.933 ms)
-perf: boot disk 69.486 ms (+4.551 ms)
-perf: boot total 76.774 ms
-rtc: hardware clock 05:37:33 24h bcd
+perf: tsc 3501 kHz/1000 calibrated over 50 ms
+perf: boot pmm 3.836 ms (+3.836 ms)
+perf: boot paging 5.988 ms (+2.152 ms)
+perf: boot gfx 9.020 ms (+3.032 ms)
+perf: boot heap 10.526 ms (+1.506 ms)
+perf: boot interrupts 20.448 ms (+9.921 ms)
+perf: boot initrd 63.615 ms (+43.167 ms)
+perf: boot vfs 82.638 ms (+19.022 ms)
+perf: boot disk 88.484 ms (+5.845 ms)
+perf: boot total 97.321 ms
+rtc: hardware clock 05:37:31 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -583,9 +584,9 @@ WindClone serial console online (COM1)
 proc: shell is pid 1, owner of every program it starts
 shell: term restore none
 gfx: back buffer 3145728 bytes
-wm: bureau file image.png at 108,28
-wm: bureau file notes.txt at 108,108
-wm: bureau file script.bat at 108,188
+wm: bureau file notes.txt at 108,28
+wm: bureau file script.bat at 108,108
+wm: bureau file image.png at 108,188
 wm: wallpaper cached 1024x768
 wm: wallpaper animated, 5 px/s
 wm: monitors count=1
@@ -620,7 +621,7 @@ WindClone serial console online (COM1)
 icons: 74 ids x 5 sizes, 370 arrays, 0 placeholders, real icons from the ISO
 e1000: found 82540EM at 00:03.0
 e1000: link up, mac 52:54:00:12:34:56
-e1000: rx ring 8 desc @0x253c000, tx ring 8 desc @0x253d000
+e1000: rx ring 8 desc @0x2545000, tx ring 8 desc @0x2546000
 e1000: tx probe 60 bytes, descriptor done
 audio: no Sound Blaster 16 at 0x220 - sound disabled
 net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000
@@ -644,9 +645,6 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
 wm: frame painted
 shell: cursor blink off
@@ -662,7 +660,7 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 clock: alarms saved 1
-uptime: 1s (ticks 103)
+uptime: 1s (ticks 102)
 user: starting /bin/hello from the initrd
 user: /bin/hello elf64, entry 0x400000, 2 segments, 2 pages (2 read-only), 103 bytes loaded, 0 zeroed, argv 1, entering ring 3
 hello from ring 3: this line was written by a user program
@@ -746,18 +744,18 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 4548 cycles/call
-asmbench: memcpy 64B x4096 = 190 cycles/call
-asmbench: memset 4096B x256 = 2425 cycles/call
-asmbench: strlen 255B x4096 = 655 cycles/call
-asmbench: ctxcopy 176B x4096 = 253 cycles/call
-asmbench: memmove 4096B x256 ref=44916 cycles/call asm=6476 cycles/call gain=85%
+asmbench: memcpy 4096B x128 = 7009 cycles/call
+asmbench: memcpy 64B x4096 = 178 cycles/call
+asmbench: memset 4096B x256 = 2315 cycles/call
+asmbench: strlen 255B x4096 = 471 cycles/call
+asmbench: ctxcopy 176B x4096 = 261 cycles/call
+asmbench: memmove 4096B x256 ref=54731 cycles/call asm=10249 cycles/call gain=81%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 1217 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 1973 cycles/call (SYS_TICKS, asm fast path)
-asmbench: getpid 20000 calls = 2098 cycles/call (SYS_GETPID, asm fast path)
-asmbench: lang 20000 calls = 1976 cycles/call (SYS_LANG, asm fast path)
-asmbench: getppid 20000 calls = 2809 cycles/call (SYS_GETPPID, full C path)
+asmbench: ticks 20000 calls = 2571 cycles/call (SYS_TICKS, asm fast path)
+asmbench: getpid 20000 calls = 2426 cycles/call (SYS_GETPID, asm fast path)
+asmbench: lang 20000 calls = 2396 cycles/call (SYS_LANG, asm fast path)
+asmbench: getppid 20000 calls = 3422 cycles/call (SYS_GETPPID, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
@@ -796,7 +794,6 @@ WindClone serial console online (COM1)
 PYTEST slice list: [0, 3, 6, 9] [9, 6, 3, 0] [8, 6, 4]
 user: exit(0) - back to ring 0
 user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
-keyboard: key decoded end-to-end
 PYTEST import: 8 42 modtest wclib 1 2.0
 PYTEST argv: True True True
 user: exit(0) - back to ring 0
@@ -816,100 +813,101 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 2, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 3 from 2
-proc: cow copy pid 2 va 0x7fc6000 old 0x27da000 new 0x2027000
-proc: cow copy pid 3 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 3 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 3 va 0x7fc5000 old 0x27db000 new 0x202a000
+proc: cow copy pid 2 va 0x7fc6000 old 0x27e3000 new 0x2030000
+proc: cow copy pid 3 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 3 va 0x463000 old 0x2703000 new 0x2032000
+proc: cow copy pid 3 va 0x7fc5000 old 0x27e4000 new 0x2033000
 PYTEST str: PYTHON yth hon mpython 2
 PYTEST split: ['a', 'b', 'c'] a-b-c
 proc: forked pid 4 from 2
-proc: cow copy pid 2 va 0x7fcc000 old 0x27d4000 new 0x2023000
-proc: cow copy pid 4 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 4 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 2 va 0x7fcc000 old 0x27dd000 new 0x2034000
+proc: cow copy pid 4 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 4 va 0x463000 old 0x2703000 new 0x2036000
 PYTEST sh: 42
 proc: forked pid 5 from 2
-proc: cow copy pid 2 va 0x7fd3000 old 0x27cd000 new 0x2025000
+proc: cow copy pid 2 va 0x7fd3000 old 0x27d6000 new 0x2032000
 proc: forked pid 6 from 2
-proc: cow copy pid 2 va 0x7fd3000 old 0x2025000 new 0x202e000
-proc: cow copy pid 5 va 0x45b000 old 0x26f2000 new 0x202f000
-proc: cow copy pid 5 va 0x7fd2000 old 0x27ce000 new 0x2030000
-proc: cow copy pid 5 va 0x7fd1000 old 0x27cf000 new 0x2031000
-proc: cow copy pid 5 va 0x7fd0000 old 0x27d0000 new 0x2032000
-proc: cow copy pid 5 va 0x7fcf000 old 0x27d1000 new 0x2033000
-proc: cow copy pid 5 va 0x7fce000 old 0x27d2000 new 0x2034000
-proc: cow copy pid 5 va 0x7fcd000 old 0x27d3000 new 0x2035000
-proc: cow copy pid 5 va 0x7fcc000 old 0x2023000 new 0x2036000
-proc: cow copy pid 5 va 0x425000 old 0x26bc000 new 0x2037000
-proc: cow copy pid 5 va 0x435000 old 0x26cc000 new 0x2038000
-proc: cow copy pid 5 va 0x432000 old 0x26c9000 new 0x2039000
-proc: cow copy pid 5 va 0x7fcb000 old 0x27d5000 new 0x203a000
-proc: cow copy pid 5 va 0x7fca000 old 0x27d6000 new 0x203b000
-proc: cow copy pid 6 va 0x45b000 old 0x26f2000 new 0x2024000
-proc: cow copy pid 6 va 0x7fd2000 old 0x27ce000 new 0x27d4000
-proc: cow copy pid 6 va 0x7fd1000 old 0x27cf000 new 0x2026000
-proc: cow copy pid 6 va 0x7fd0000 old 0x27d0000 new 0x2021000
-proc: cow copy pid 6 va 0x7fcf000 old 0x27d1000 new 0x27da000
-proc: cow copy pid 6 va 0x7fce000 old 0x27d2000 new 0x2022000
-proc: cow copy pid 6 va 0x7fcd000 old 0x27d3000 new 0x27cd000
-proc: cow copy pid 6 va 0x7fcc000 old 0x2023000 new 0x202f000
-proc: cow copy pid 6 va 0x425000 old 0x26bc000 new 0x2030000
-proc: cow copy pid 6 va 0x435000 old 0x26cc000 new 0x2031000
-proc: cow copy pid 6 va 0x432000 old 0x26c9000 new 0x2032000
+proc: cow copy pid 2 va 0x7fd3000 old 0x2032000 new 0x202f000
+proc: cow copy pid 5 va 0x45b000 old 0x26fb000 new 0x2038000
+proc: cow copy pid 5 va 0x7fd2000 old 0x27d7000 new 0x2039000
+proc: cow copy pid 5 va 0x7fd1000 old 0x27d8000 new 0x203a000
+proc: cow copy pid 5 va 0x7fd0000 old 0x27d9000 new 0x203b000
+proc: cow copy pid 5 va 0x7fcf000 old 0x27da000 new 0x203c000
+proc: cow copy pid 5 va 0x7fce000 old 0x27db000 new 0x203d000
+proc: cow copy pid 5 va 0x7fcd000 old 0x27dc000 new 0x203e000
+proc: cow copy pid 5 va 0x7fcc000 old 0x2034000 new 0x203f000
+proc: cow copy pid 5 va 0x425000 old 0x26c5000 new 0x2040000
+proc: cow copy pid 5 va 0x435000 old 0x26d5000 new 0x2041000
+proc: cow copy pid 5 va 0x432000 old 0x26d2000 new 0x2042000
+proc: cow copy pid 5 va 0x7fcb000 old 0x27de000 new 0x2043000
+proc: cow copy pid 5 va 0x7fca000 old 0x27df000 new 0x2044000
+proc: cow copy pid 6 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 6 va 0x7fd2000 old 0x27d7000 new 0x27dd000
+proc: cow copy pid 6 va 0x7fd1000 old 0x27d8000 new 0x27e3000
+proc: cow copy pid 6 va 0x7fd0000 old 0x27d9000 new 0x2031000
+proc: cow copy pid 6 va 0x7fcf000 old 0x27da000 new 0x27d6000
+proc: cow copy pid 6 va 0x7fce000 old 0x27db000 new 0x2036000
+proc: cow copy pid 6 va 0x7fcd000 old 0x27dc000 new 0x2037000
+proc: cow copy pid 6 va 0x7fcc000 old 0x2034000 new 0x2038000
+proc: cow copy pid 6 va 0x425000 old 0x26c5000 new 0x2039000
+proc: cow copy pid 6 va 0x435000 old 0x26d5000 new 0x203a000
+proc: cow copy pid 6 va 0x432000 old 0x26d2000 new 0x203b000
 proc: forked pid 7 from 6
-proc: cow copy pid 6 va 0x7fcc000 old 0x202f000 new 0x2039000
-proc: cow copy pid 7 va 0x45b000 old 0x2024000 new 0x203a000
-proc: cow copy pid 7 va 0x463000 old 0x26fa000 new 0x203b000
+proc: cow copy pid 6 va 0x7fcc000 old 0x2038000 new 0x2042000
+proc: cow copy pid 7 va 0x45b000 old 0x2035000 new 0x2043000
+proc: cow copy pid 7 va 0x463000 old 0x2703000 new 0x2044000
 PYTEST repl: 3.5
 proc: forked pid 8 from 2
-proc: cow copy pid 2 va 0x7fd9000 old 0x27c7000 new 0x202f000
-proc: cow copy pid 8 va 0x45b000 old 0x26f2000 new 0x202c000
-proc: cow copy pid 8 va 0x463000 old 0x26fa000 new 0x202d000
+proc: cow copy pid 2 va 0x7fd9000 old 0x27d0000 new 0x202c000
+proc: cow copy pid 8 va 0x45b000 old 0x26fb000 new 0x202d000
+proc: cow copy pid 8 va 0x463000 old 0x2703000 new 0x202a000
 WindClone system report
 hostname: WINDCLONE-PC
 kernel: Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-uptime: 1.99 s
-memory: 49260 kB total, 31300 kB free
+uptime: 2.06 s
+memory: 49224 kB total, 31264 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 1.99 version ok True
-PYTEST mem: 49260 kB 31300 kB
+PYTEST sysinfo: WINDCLONE-PC uptime 2.06 version ok True
+PYTEST mem: 49224 kB 31264 kB
 proc: forked pid 9 from 2
-proc: cow copy pid 2 va 0x7fdf000 old 0x27c1000 new 0x27c7000
-proc: cow copy pid 9 va 0x45b000 old 0x26f2000 new 0x2024000
-proc: cow copy pid 9 va 0x463000 old 0x26fa000 new 0x2025000
+proc: cow copy pid 2 va 0x7fdf000 old 0x27ca000 new 0x27d0000
+proc: cow copy pid 9 va 0x45b000 old 0x26fb000 new 0x202d000
+proc: cow copy pid 9 va 0x463000 old 0x2703000 new 0x2036000
+keyboard: key decoded end-to-end
 WindClone system report
 proc: forked pid 10 from 2
-proc: cow copy pid 2 va 0x7fe6000 old 0x27ba000 new 0x27c1000
-proc: cow copy pid 10 va 0x45b000 old 0x26f2000 new 0x202c000
-proc: cow copy pid 10 va 0x463000 old 0x26fa000 new 0x202d000
-proc: cow copy pid 10 va 0x7fe5000 old 0x27bb000 new 0x2024000
+proc: cow copy pid 2 va 0x7fe6000 old 0x27c3000 new 0x27ca000
+proc: cow copy pid 10 va 0x45b000 old 0x26fb000 new 0x202d000
+proc: cow copy pid 10 va 0x463000 old 0x2703000 new 0x202a000
+proc: cow copy pid 10 va 0x7fe5000 old 0x27c4000 new 0x202b000
 PYTEST wc: 9 74 396 /etc/motd
 proc: forked pid 11 from 2
-proc: cow copy pid 2 va 0x7fec000 old 0x27b4000 new 0x27ba000
-proc: cow copy pid 11 va 0x45b000 old 0x26f2000 new 0x2024000
-proc: cow copy pid 11 va 0x463000 old 0x26fa000 new 0x2025000
+proc: cow copy pid 2 va 0x7fec000 old 0x27bd000 new 0x27c3000
+proc: cow copy pid 11 va 0x45b000 old 0x26fb000 new 0x202d000
+proc: cow copy pid 11 va 0x463000 old 0x2703000 new 0x2036000
 backup: archived 11 files, 0 dirs, 3215 bytes -> /tmp/backup.tar
 PYTEST backup: python 11 3215
 proc: forked pid 12 from 2
-proc: cow copy pid 2 va 0x7ff3000 old 0x27ad000 new 0x27b4000
-proc: cow copy pid 12 va 0x45b000 old 0x26f2000 new 0x202c000
-proc: cow copy pid 12 va 0x7ff2000 old 0x27ae000 new 0x202d000
-proc: cow copy pid 12 va 0x463000 old 0x26fa000 new 0x2024000
+proc: cow copy pid 2 va 0x7ff3000 old 0x27b6000 new 0x27bd000
+proc: cow copy pid 12 va 0x45b000 old 0x26fb000 new 0x202d000
+proc: cow copy pid 12 va 0x7ff2000 old 0x27b7000 new 0x202a000
+proc: cow copy pid 12 va 0x463000 old 0x2703000 new 0x202b000
 PYTEST backup tar: True True True
 sched: all processes exited
 proc: spawned /bin/sh as pid 13, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 14 from 13
-proc: cow copy pid 13 va 0x7fec000 old 0x27b4000 new 0x2027000
-proc: cow copy pid 14 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 14 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 13 va 0x7fec000 old 0x27bd000 new 0x2030000
+proc: cow copy pid 14 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 14 va 0x463000 old 0x2703000 new 0x2032000
 /tests/python/fib.py
 findfile: 1 match(es) for fib.py in /tests/python
 PYTEST findfile: True 1
 proc: forked pid 15 from 13
-proc: cow copy pid 13 va 0x7ff3000 old 0x27ad000 new 0x2023000
-proc: cow copy pid 15 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 15 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 15 va 0x7ff2000 old 0x27ae000 new 0x202a000
+proc: cow copy pid 13 va 0x7ff3000 old 0x27b6000 new 0x2034000
+proc: cow copy pid 15 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 15 va 0x463000 old 0x2703000 new 0x2036000
+proc: cow copy pid 15 va 0x7ff2000 old 0x27b7000 new 0x2037000
 /tests/python/fib.py
 findfile: 1 match(es) for text 'PYTEST fib' in /tests/python
 PYTEST findfile: False 1
@@ -917,54 +915,54 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 16, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 17 from 16
-proc: cow copy pid 16 va 0x7fe6000 old 0x27ba000 new 0x2027000
-proc: cow copy pid 17 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 17 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 17 va 0x7fe5000 old 0x27bb000 new 0x202a000
+proc: cow copy pid 16 va 0x7fe6000 old 0x27c3000 new 0x2030000
+proc: cow copy pid 17 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 17 va 0x463000 old 0x2703000 new 0x2032000
+proc: cow copy pid 17 va 0x7fe5000 old 0x27c4000 new 0x2033000
 WindClone system information
 ----------------------------------------
 Host        : WINDCLONE-PC
 Kernel      : Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.25 s
+Uptime      : 2.30 s
 Processes   : 3
-Memory total: 49260 kB
-Memory free : 31300 kB
+Memory total: 49224 kB
+Memory free : 31264 kB
 Python libs : 7 modules in /lib/python
 wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
-PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 49260 kB procs True pkgs True
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 49224 kB procs True pkgs True
 proc: forked pid 18 from 16
-proc: cow copy pid 16 va 0x7fec000 old 0x27b4000 new 0x2023000
-proc: cow copy pid 18 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 18 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 16 va 0x7fec000 old 0x27bd000 new 0x2034000
+proc: cow copy pid 18 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 18 va 0x463000 old 0x2703000 new 0x2036000
 WindClone system information
 proc: forked pid 19 from 16
-proc: cow copy pid 16 va 0x7ff3000 old 0x27ad000 new 0x2025000
-proc: cow copy pid 19 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 19 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 19 va 0x7ff2000 old 0x27ae000 new 0x202a000
+proc: cow copy pid 16 va 0x7ff3000 old 0x27b6000 new 0x2032000
+proc: cow copy pid 19 va 0x45b000 old 0x26fb000 new 0x2033000
+proc: cow copy pid 19 va 0x463000 old 0x2703000 new 0x202a000
+proc: cow copy pid 19 va 0x7ff2000 old 0x27b7000 new 0x202b000
 wcbackup: restored 11 files, 1 dirs, 3215 bytes -> /tmp/restored
 PYTEST wcbackup restore: 11 3215 True
 sched: all processes exited
 proc: spawned /bin/sh as pid 20, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 21 from 20
-proc: cow copy pid 20 va 0x7fe6000 old 0x27ba000 new 0x2027000
-proc: cow copy pid 21 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 21 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 21 va 0x7fe5000 old 0x27bb000 new 0x202a000
+proc: cow copy pid 20 va 0x7fe6000 old 0x27c3000 new 0x2030000
+proc: cow copy pid 21 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 21 va 0x463000 old 0x2703000 new 0x2032000
+proc: cow copy pid 21 va 0x7fe5000 old 0x27c4000 new 0x2033000
 /tmp/restored/python/fib.py
 findfile: 1 match(es) for fib.py in /tmp/restored
 PYTEST findfile: True 1
 proc: forked pid 22 from 20
-proc: cow copy pid 20 va 0x7fec000 old 0x27b4000 new 0x2023000
-proc: cow copy pid 22 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 22 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 20 va 0x7fec000 old 0x27bd000 new 0x2034000
+proc: cow copy pid 22 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 22 va 0x463000 old 0x2703000 new 0x2036000
 PYTEST restored: True
 proc: forked pid 23 from 20
-proc: cow copy pid 20 va 0x7ff3000 old 0x27ad000 new 0x2025000
-proc: cow copy pid 23 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 23 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 23 va 0x7ff2000 old 0x27ae000 new 0x202a000
+proc: cow copy pid 20 va 0x7ff3000 old 0x27b6000 new 0x2032000
+proc: cow copy pid 23 va 0x45b000 old 0x26fb000 new 0x2033000
+proc: cow copy pid 23 va 0x463000 old 0x2703000 new 0x202a000
+proc: cow copy pid 23 va 0x7ff2000 old 0x27b7000 new 0x202b000
 /lib/python/wcinfo.py - !/bin/mpy
 /lib/python/wclib.py - WindClone embedded Python helper library (imported from /lib/python).
 findpkg: 2 match(es) for wc* in /lib/python
@@ -975,27 +973,27 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 24, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 25 from 24
-proc: cow copy pid 24 va 0x7fdf000 old 0x27c1000 new 0x2027000
-proc: cow copy pid 25 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 25 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 24 va 0x7fdf000 old 0x27ca000 new 0x2030000
+proc: cow copy pid 25 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 25 va 0x463000 old 0x2703000 new 0x2032000
 PYTEST js: 42
 proc: forked pid 26 from 24
-proc: cow copy pid 24 va 0x7fe6000 old 0x27ba000 new 0x2025000
-proc: cow copy pid 26 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 26 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 26 va 0x7fe5000 old 0x27bb000 new 0x202a000
+proc: cow copy pid 24 va 0x7fe6000 old 0x27c3000 new 0x2034000
+proc: cow copy pid 26 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 26 va 0x463000 old 0x2703000 new 0x2036000
+proc: cow copy pid 26 va 0x7fe5000 old 0x27c4000 new 0x2037000
 js stats: lines=9 words=74 bytes=396
 proc: forked pid 27 from 24
-proc: cow copy pid 24 va 0x7fec000 old 0x27b4000 new 0x2023000
-proc: cow copy pid 27 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 27 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 24 va 0x7fec000 old 0x27bd000 new 0x2032000
+proc: cow copy pid 27 va 0x45b000 old 0x26fb000 new 0x2033000
+proc: cow copy pid 27 va 0x463000 old 0x2703000 new 0x202a000
 1: Welcome to WindClone.
 js findword: 1
 proc: forked pid 28 from 24
-proc: cow copy pid 24 va 0x7ff3000 old 0x27ad000 new 0x2022000
-proc: cow copy pid 28 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 28 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 28 va 0x7ff2000 old 0x27ae000 new 0x202a000
+proc: cow copy pid 24 va 0x7ff3000 old 0x27b6000 new 0x202a000
+proc: cow copy pid 28 va 0x45b000 old 0x26fb000 new 0x202b000
+proc: cow copy pid 28 va 0x463000 old 0x2703000 new 0x2036000
+proc: cow copy pid 28 va 0x7ff2000 old 0x27b7000 new 0x2037000
 {
   "langages": [
     "C",
@@ -1016,15 +1014,15 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 29, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 30 from 29
-proc: cow copy pid 29 va 0x7fec000 old 0x27b4000 new 0x2027000
-proc: cow copy pid 30 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 30 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 29 va 0x7fec000 old 0x27bd000 new 0x2030000
+proc: cow copy pid 30 va 0x45b000 old 0x26fb000 new 0x2031000
+proc: cow copy pid 30 va 0x463000 old 0x2703000 new 0x2032000
 java primecount: 46
 proc: forked pid 31 from 29
-proc: cow copy pid 29 va 0x7ff3000 old 0x27ad000 new 0x2023000
-proc: cow copy pid 31 va 0x45b000 old 0x26f2000 new 0x2028000
-proc: cow copy pid 31 va 0x463000 old 0x26fa000 new 0x2029000
-proc: cow copy pid 31 va 0x7ff2000 old 0x27ae000 new 0x202a000
+proc: cow copy pid 29 va 0x7ff3000 old 0x27b6000 new 0x2034000
+proc: cow copy pid 31 va 0x45b000 old 0x26fb000 new 0x2035000
+proc: cow copy pid 31 va 0x463000 old 0x2703000 new 0x2036000
+proc: cow copy pid 31 va 0x7ff2000 old 0x27b7000 new 0x2037000
 java argsinfo: argc = 2
 arg: WindClone
 arg: Java
@@ -1091,6 +1089,7 @@ WindClone serial console online (COM1)
 [bell] round 1
 [bell] round 2
 [bell] round 3
+[bell] round 4
 proc: killed pid 41 (signal 9) by pid 39
 [reaper] kill 41 -> 0
 [reaper] reaped pid 41 code -9
@@ -1117,40 +1116,39 @@ WindClone serial console online (COM1)
 shell: reaped pid 43 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 5.299 ms (+5.299 ms)
-perf: boot paging 8.279 ms (+2.979 ms)
-perf: boot gfx 12.727 ms (+4.448 ms)
-perf: boot heap 15.015 ms (+2.287 ms)
-perf: boot interrupts 26.356 ms (+11.341 ms)
-perf: boot initrd 51.002 ms (+24.645 ms)
-perf: boot vfs 64.935 ms (+13.933 ms)
-perf: boot disk 69.486 ms (+4.551 ms)
-perf: boot rtc 77.143 ms (+7.656 ms)
-perf: boot mouse 78.454 ms (+1.310 ms)
-perf: boot shell-init 80.593 ms (+2.139 ms)
-perf: boot backbuffer 81.935 ms (+1.341 ms)
-perf: boot wallpaper 116.122 ms (+34.187 ms)
-perf: boot wallblit 122.951 ms (+6.828 ms)
-perf: boot winpaint 176.310 ms (+53.358 ms)
-perf: boot taskbar 188.924 ms (+12.614 ms)
-perf: boot compose 189.733 ms (+0.809 ms)
-perf: boot desktop 192.522 ms (+2.788 ms)
-perf: boot icons 199.120 ms (+6.597 ms)
-perf: boot e1000 204.980 ms (+5.860 ms)
-perf: boot audio 205.303 ms (+0.322 ms)
-perf: boot net 205.565 ms (+0.261 ms)
-perf: boot dns 205.609 ms (+0.044 ms)
-perf: boot rand 210.129 ms (+4.519 ms)
-perf: boot bench 253.448 ms (+43.319 ms)
-perf: boot demo 4636.334 ms (+4382.885 ms)
-perf: boot total 4637.946 ms
-perf: syscalls=21976 heap_live=12771680 heap_peak=12771680 heap_mapped=12873728 heap_used=12873728 heap_allocs=17 heap_frees=8 heap_blocks=15 ctx=83 ctx_avg=381148 cycles
-perf: pmm_free=8558 procs=0 frames=7 frame_avg=51 ms frame_max=74 ms
-perf: memfree free_kb=34232 total_kb=49260 min_free_kb=31192
-perf: bench text_ui=400 reps 21 ms text8=400 reps 17 ms flip=8x320x200 2 ms
+perf: boot pmm 3.836 ms (+3.836 ms)
+perf: boot paging 5.988 ms (+2.152 ms)
+perf: boot gfx 9.020 ms (+3.032 ms)
+perf: boot heap 10.526 ms (+1.506 ms)
+perf: boot interrupts 20.448 ms (+9.921 ms)
+perf: boot initrd 63.615 ms (+43.167 ms)
+perf: boot vfs 82.638 ms (+19.022 ms)
+perf: boot disk 88.484 ms (+5.845 ms)
+perf: boot rtc 97.666 ms (+9.182 ms)
+perf: boot mouse 98.760 ms (+1.094 ms)
+perf: boot shell-init 101.684 ms (+2.923 ms)
+perf: boot backbuffer 112.833 ms (+11.149 ms)
+perf: boot wallpaper 189.090 ms (+76.257 ms)
+perf: boot wallblit 211.048 ms (+21.957 ms)
+perf: boot winpaint 306.435 ms (+95.387 ms)
+perf: boot taskbar 331.648 ms (+25.213 ms)
+perf: boot compose 337.590 ms (+5.941 ms)
+perf: boot desktop 340.176 ms (+2.586 ms)
+perf: boot icons 347.218 ms (+7.041 ms)
+perf: boot e1000 355.617 ms (+8.399 ms)
+perf: boot audio 355.853 ms (+0.235 ms)
+perf: boot net 356.110 ms (+0.257 ms)
+perf: boot dns 356.152 ms (+0.041 ms)
+perf: boot rand 361.612 ms (+5.459 ms)
+perf: boot bench 403.925 ms (+42.313 ms)
+perf: boot demo 4611.669 ms (+4207.744 ms)
+perf: boot total 4613.269 ms
+perf: syscalls=21977 heap_live=12771680 heap_peak=12771680 heap_mapped=12873728 heap_used=12873728 heap_allocs=17 heap_frees=8 heap_blocks=15 ctx=83 ctx_avg=457066 cycles
+perf: pmm_free=8549 procs=0 frames=6 frame_avg=43 ms frame_max=64 ms
+perf: memfree free_kb=34196 total_kb=49224 min_free_kb=31156
+perf: bench text_ui=400 reps 25 ms text8=400 reps 15 ms flip=8x320x200 2 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
-shell: cursor blink off
 profile: /users/user
 profile: /users/user
 settings: saved
@@ -1165,21 +1163,18 @@ WindClone serial console online (COM1)
 wm: taskbar date lang=en
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 3s (ticks 390)
+uptime: 4s (ticks 413)
 icmp: echo request to 10.0.2.2 (seq 0)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
-dhcp: discover broadcast
-dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-dhcp: request 10.0.2.15 from 10.0.2.2
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 20
 wm: frame painted
+icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+dhcp: discover broadcast
+dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
+dhcp: request 10.0.2.15 from 10.0.2.2
 dhcp: ack 10.0.2.15 from 10.0.2.2 - lease bound 86400 s
 dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3
 tcp: connecting to 10.0.2.2:8080/ from the leased address
@@ -1187,9 +1182,6 @@ WindClone serial console online (COM1)
 tcp: seg flags=0x14 seq=0 ack=610804568 plen=0
 tcp: peer reset the connection
 net: fetch failed stage=tcp code=0 bytes=0 detail=connexion TCP impossible (pas de reponse ou refus)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
 wm: frame painted
@@ -1202,34 +1194,33 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
 wm: frame painted
-uptime: 4s (ticks 490)
-mouse: first packet decoded (dx/dy sign bits ok)
-wm: cursor resize 4
-gfx: flip 3 rects, 23184 px
-wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 251184 px
+gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
-wm: cursor resize 0
+uptime: 5s (ticks 513)
+log ring (most recent): dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent | tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection
+mouse: first packet decoded (dx/dy sign bits ok)
+wm: cursor resize 4
 gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
+wm: cursor resize 0
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
@@ -1243,16 +1234,13 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 5s (ticks 590)
-log ring (most recent): tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
-gfx: flip 2 rects, 384 px
-wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
 wm: frame painted
+uptime: 6s (ticks 613)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
@@ -1265,10 +1253,10 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
@@ -1282,9 +1270,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 6s (ticks 690)
-gfx: flip 2 rects, 384 px
-wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
@@ -1293,6 +1278,7 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
+uptime: 7s (ticks 714)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
@@ -1306,17 +1292,28 @@ WindClone serial console online (COM1)
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 7s (ticks 790)
+uptime: 8s (ticks 815)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
 wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x
 wincraft: render aa ssaa2x aniso on
 wincraft: render lighting sun directional shadow blocks+mobs
@@ -1344,7 +1341,6 @@ WindClone serial console online (COM1)
 wm: wincraft opened via shell
 wm: WinCraft opened from icon
 wm: window opened from icon
-shell: cursor blink on
 wm: mica offset x=100 y=60 dx=25 dy=15 blur=4 bg=8817297 w=820 h=620 mon=0 sig=15649189
 wm: caption follows theme light
 wm: start x 317
@@ -1352,371 +1348,130 @@ WindClone serial console online (COM1)
 wm: tray apps 2
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 9s (ticks 937)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 11s (ticks 1118)
+log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 8s (ticks 898)
+wm: cursor resize 1
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 10s (ticks 1065)
-log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 12s (ticks 1217)
+uptime: 12s (ticks 1297)
 wm: window raised pid 0
-wincraft: world created seed=477032416
-wincraft: biomes ocean=4968 beach=2049 plains=2590 forest=2991 desert=1245 snow=2541
-wincraft: caves air=68733 lava=27489
-wincraft: ores coal=9458 iron=3142 gold=335 diamond=93 redstone=703
-wincraft: trees oak=31 birch=31 spruce=27 acacia=15
-wincraft: ravines count=136
+wincraft: world created seed=1660444616
+wincraft: biomes ocean=2655 beach=929 plains=2690 forest=3452 desert=2117 snow=4541
+wincraft: caves air=72552 lava=26755
+wincraft: ores coal=11482 iron=3451 gold=360 diamond=91 redstone=686
+wincraft: trees oak=42 birch=26 spruce=42 acacia=11
+wincraft: ravines count=160
 wincraft: structures village count=1
-wincraft: structure village x=36 y=27 z=46 org x=0 z=0
-wincraft: view x=81 y=25 z=85 yaw=910 pitch=-78
-wincraft: world spawn x=81 y=25 z=85 yaw=910 org x=0 z=0
-wincraft: test water x=70 y=22 z=103 org x=0 z=0
-wincraft: test lava x=81 y=24 z=90 org x=0 z=0
-wincraft: hud biome desert
+wincraft: structure village x=44 y=25 z=93 org x=0 z=0
+wincraft: view x=80 y=33 z=78 yaw=888 pitch=-78
+wincraft: world spawn x=80 y=33 z=78 yaw=888 org x=0 z=0
+wincraft: test water x=55 y=22 z=103 org x=0 z=0
+wincraft: test lava x=80 y=30 z=83 org x=0 z=0
+wincraft: hud biome forest
+shell: cursor blink on
+wm: cursor resize 0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 14s (ticks 1423)
+uptime: 15s (ticks 1598)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
 wincraft: music enabled (SB16 absent)
 wincraft: render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)
 wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip
-wincraft: fps 0gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 15s (ticks 1537)
-log ring (most recent): wm: window opened from icon | key: '/' down (sc 0x35) | key: 'm' down (sc 0x32) | key: 'o' down (sc 0x18)
-wincraft: cheat open
-wincraft: fps 0shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 16s (ticks 1643)
-wincraft: fps 2shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
+shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
+wincraft: cheat open
+wincraft: fps 1shell: cursor blink on
 gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 17s (ticks 1717)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: fps 3gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 18s (ticks 1827)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: cheat cmd /mob cow 2
-wincraft: mob spawn cow dist=2 x=79 y=24 z=84 px=81 py=25 pz=85 yaw=910 pitch=-78
+wincraft: mob spawn cow dist=2 x=78 y=34 z=77 px=80 py=33 pz=78 yaw=888 pitch=-78
 wincraft: sfx mob_cow
 wincraft: cheat mob cow dist=2
-wincraft: mob move cow
 gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 17s (ticks 1750)
-shell: cursor blink off
-wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 18s (ticks 1854)
-shell: cursor blink off
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 19s (ticks 1961)
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 20s (ticks 2074)
-log ring (most recent): key: 'm' down (sc 0x32) | key: 'o' down (sc 0x18) | key: 'n' down (sc 0x31) | key: 'd' down (sc 0x20)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat cmd give diamond 5
-wincraft: cheat give 17 5
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 21s (ticks 2174)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 22s (ticks 2285)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 23s (ticks 2398)
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob spawn villager dist=24 x=99 y=6 z=68 px=81 py=25 pz=85 yaw=910 pitch=-78
-wincraft: sfx mob_villager
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move villager
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 24s (ticks 2498)
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: fps 7gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: cheat cmd /time set night
-wincraft: night
-wincraft: cheat time 13000 night=1
-wincraft: water flow 86,24,85
-wincraft: water flow 84,24,85
-wincraft: water flow 85,24,86
-wincraft: water flow 85,24,84
-wincraft: water flow 84,24,86
-wincraft: lava flow 81,24,91
-wincraft: lava flow 81,24,89
-wincraft: lava flow 80,24,91
-wincraft: mob spawn skeleton dist=25 x=69 y=23 z=109 px=81 py=25 pz=85 yaw=910 pitch=-78
-wincraft: sfx mob_skeleton
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 19s (ticks 1936)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 26s (ticks 2601)
-log ring (most recent): key: 't' down (sc 0x14) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'h' down (sc 0x23)
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: particles fire on
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat cmd /heal
-wincraft: cheat heal health=20 hunger=20
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 27s (ticks 2714)
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 28s (ticks 2819)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-wincraft: cheat cmd /seed
-wincraft: cheat seed 477032416
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
+wincraft: fps 8gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 29s (ticks 2933)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat cmd /god
-wincraft: cheat god on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 30s (ticks 3042)
-log ring (most recent): key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'g' down (sc 0x22) | key: 'o' down (sc 0x18)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: cheat cmd /god
-wincraft: cheat god off
-wincraft: water flow 84,24,84
-wincraft: water flow 83,24,85
-wincraft: lava flow 80,24,89
-wincraft: lava flow 81,24,88
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 31s (ticks 3142)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat cmd /fly
-wincraft: cheat fly on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 32s (ticks 3246)
-wincraft: cheat open
+uptime: 20s (ticks 2048)
+log ring (most recent): key: 'v' down (sc 0x2f) | key: 'e' down (sc 0x12) | key: ' ' down (sc 0x39) | key: 'd' down (sc 0x20)
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: mob move cow
+wincraft: fps 7gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 33s (ticks 3351)
+uptime: 21s (ticks 2152)
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -1724,73 +1479,7 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 34s (ticks 3452)
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat cmd /gamemode c
-wincraft: cheat gamemode creative
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 35s (ticks 3565)
-log ring (most recent): key: ' ' down (sc 0x39) | key: 'c' down (sc 0x2e) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 36s (ticks 3679)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 37s (ticks 3782)
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
@@ -1800,38 +1489,21 @@ WindClone serial console online (COM1)
 wincraft: fps 7gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 38s (ticks 3890)
+uptime: 22s (ticks 2264)
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd give diamond 5
+wincraft: cheat give 17 5
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 39s (ticks 3994)
-shell: cursor blink on
 gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: cheat cmd /gamemode survival
-wincraft: cheat gamemode survival
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: fps 6shell: cursor blink off
@@ -1839,48 +1511,100 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 23s (ticks 2376)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 40s (ticks 4098)
-log ring (most recent): key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 't' down (sc 0x14) | key: 'p' down (sc 0x19)
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: fps 5gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 42s (ticks 4211)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: mob spawn chicken dist=26 x=61 y=24 z=99 px=80 py=33 pz=78 yaw=888 pitch=-78
+wincraft: sfx mob_chicken
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: mob move chicken
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
+wincraft: fps 7gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 24s (ticks 2490)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 25s (ticks 2592)
+log ring (most recent): key: 't' down (sc 0x14) | key: ' ' down (sc 0x39) | key: 'n' down (sc 0x31) | key: 'i' down (sc 0x17)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 43s (ticks 4327)
-wincraft: cheat cmd /tp 64 42 64
-wincraft: cheat tp 64,42,64
-wincraft: hud biome plains
+wincraft: cheat cmd /time set night
+wincraft: night
+wincraft: cheat time 13000 night=1
+wincraft: lava flow 79,30,83
+wincraft: lava flow 80,30,84
+wincraft: lava flow 81,30,84
+wincraft: lava flow 79,30,84
+wincraft: lava flow 80,30,85
+wincraft: water flow 85,33,78
+wincraft: water flow 84,33,77
+wincraft: water flow 86,33,78
+wincraft: mob spawn zombie dist=19 x=63 y=35 z=90 px=80 py=33 pz=78 yaw=888 pitch=-78
+wincraft: sfx mob_zombie
+wincraft: fps 7shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 27s (ticks 2722)
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 28s (ticks 2825)
+wincraft: cheat cmd /heal
+wincraft: cheat heal health=20 hunger=20
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
@@ -1889,43 +1613,330 @@ WindClone serial console online (COM1)
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 7shell: cursor blink on
+gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 29s (ticks 2937)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd /seed
+wincraft: cheat seed 1660444616
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mob move cow
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 30s (ticks 3045)
+log ring (most recent): key: 'd' down (sc 0x20) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'g' down (sc 0x22)
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: cheat cmd /god
+wincraft: cheat god on
+wincraft: lava flow 78,30,83
+wincraft: water flow 85,33,77
+wincraft: water flow 85,33,79
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 31s (ticks 3158)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd /god
+wincraft: cheat god off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 32s (ticks 3259)
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: fps 7gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 33s (ticks 3359)
+wincraft: cheat cmd /fly
+wincraft: cheat fly on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: fps 7gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 34s (ticks 3473)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 35s (ticks 3581)
+log ring (most recent): key: 'm' down (sc 0x32) | key: 'o' down (sc 0x18) | key: 'd' down (sc 0x20) | key: 'e' down (sc 0x12)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: cheat cmd /gamemode c
+wincraft: cheat gamemode creative
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 36s (ticks 3691)
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 44s (ticks 4431)
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 38s (ticks 3800)
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 39s (ticks 3905)
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink off
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 40s (ticks 4020)
+log ring (most recent): key: 's' down (sc 0x1f) | key: 'u' down (sc 0x16) | key: 'r' down (sc 0x13) | key: 'v' down (sc 0x2f)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 41s (ticks 4128)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd /gamemode survival
+wincraft: cheat gamemode survival
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: fps 7gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 42s (ticks 4237)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 45s (ticks 4531)
-log ring (most recent): key: 'f' down (sc 0x21) | key: 'x' down (sc 0x2d) | key: 'a' down (sc 0x1e) | key: 'a' down (sc 0x1e)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 43s (ticks 4350)
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 44s (ticks 4460)
+shell: cursor blink off
+wincraft: cheat cmd /tp 64 42 64
+wincraft: cheat tp 64,42,64
+wincraft: sfx step_brick
+wincraft: hud biome desert
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+wincraft: fps 6shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 45s (ticks 4569)
+log ring (most recent): key: '/' down (sc 0x35) | key: 'a' down (sc 0x1e) | key: 'a' down (sc 0x1e) | key: ' ' down (sc 0x39)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: fps 5gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 46s (ticks 4671)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wincraft: cheat cmd /aa fxaa
 wincraft: cheat aa fxaa
 wincraft: render aa fxaa aniso on
@@ -1939,40 +1950,26 @@ WindClone serial console online (COM1)
 wincraft: render fog distance height
 wincraft: render water glass edges foam frame
 wincraft: render particles smoke fire rain
+shell: cursor blink on
 gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move villager
-wincraft: fps 7gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: cheat open
+wincraft: fps 4shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 48s (ticks 4808)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: fps 2shell: cursor blink off
 gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 46s (ticks 4642)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 47s (ticks 4744)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 49s (ticks 4917)
 wincraft: cheat cmd /aa ssaa
 wincraft: cheat aa ssaa
 wincraft: render aa ssaa2x aniso on
@@ -1986,30 +1983,14 @@ WindClone serial console online (COM1)
 wincraft: render fog distance height
 wincraft: render water glass edges foam frame
 wincraft: render particles smoke fire rain
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
 wincraft: cheat open
-wincraft: fps 5gfx: flip 1 rects, 786432 px
+wincraft: fps 1gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 48s (ticks 4861)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 49s (ticks 4973)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
+uptime: 50s (ticks 5080)
+log ring (most recent): key: 'a' down (sc 0x1e) | key: ' ' down (sc 0x39) | key: 's' down (sc 0x1f) | key: 's' down (sc 0x1f)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat cmd /aa ssaa3
@@ -2025,25 +2006,15 @@ WindClone serial console online (COM1)
 wincraft: render fog distance height
 wincraft: render water glass edges foam frame
 wincraft: render particles smoke fire rain
-wincraft: fps 3shell: cursor blink off
+wincraft: fps 1shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 50s (ticks 5081)
-log ring (most recent): key: '3' down (sc 0x04) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'a' down (sc 0x1e)
+uptime: 53s (ticks 5326)
 wincraft: cheat open
-shell: cursor blink on
+wincraft: fps 0shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 2shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 52s (ticks 5211)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
+uptime: 54s (ticks 5492)
 wincraft: cheat cmd /aa auto
 wincraft: cheat aa auto
 wincraft: render aa ssaa2x aniso on
@@ -2059,246 +2030,270 @@ WindClone serial console online (COM1)
 wincraft: render particles smoke fire rain
 wincraft: render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)
 wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip
-gfx: flip 1 rects, 786432 px
+wincraft: fps 0gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 55s (ticks 5594)
+log ring (most recent): key: '/' down (sc 0x35) | key: 'w' down (sc 0x11) | key: 'e' down (sc 0x12) | key: 'a' down (sc 0x1e)
 wincraft: cheat open
-wincraft: fps 2gfx: flip 1 rects, 786432 px
+wincraft: fps 0shell: cursor blink on
+gfx: flip 1 rects, 786432 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 56s (ticks 5697)
+wincraft: fps 2shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 58s (ticks 5808)
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 53s (ticks 5314)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 54s (ticks 5422)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 55s (ticks 5522)
-log ring (most recent): key: 'r' down (sc 0x13) | key: ' ' down (sc 0x39) | key: 'r' down (sc 0x13) | key: 'a' down (sc 0x1e)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat cmd /weather rain
 wincraft: weather rain
 wincraft: cheat weather rain
 wincraft: particles rain on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 59s (ticks 5920)
+wincraft: mob move chicken
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 60s (ticks 6022)
+log ring (most recent): key: 'a' down (sc 0x1e) | key: 'i' down (sc 0x17) | key: 'n' down (sc 0x31) | key: code 10 down (sc 0x1c)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 61s (ticks 6122)
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 62s (ticks 6228)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 63s (ticks 6333)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 64s (ticks 6444)
+wincraft: cheat cmd /weather clear
+wincraft: weather clear
+wincraft: cheat weather clear
+wincraft: fps 6shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 65s (ticks 6547)
+log ring (most recent): key: '/' down (sc 0x35) | key: 'w' down (sc 0x11) | key: 'e' down (sc 0x12) | key: 'a' down (sc 0x1e)
+wincraft: mob move cow
+wincraft: fps 6shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: mob spawn creeper dist=16 x=48 y=32 z=68 px=64 py=42 pz=64 yaw=888 pitch=-78
+wincraft: sfx mob_creeper
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 66s (ticks 6647)
+wincraft: fps 6shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 67s (ticks 6767)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd /weather storm
+wincraft: cheat bad args
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat open
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 68s (ticks 6879)
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 69s (ticks 6985)
+wincraft: cheat cmd /help
+wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 70s (ticks 7095)
+log ring (most recent): key: '/' down (sc 0x35) | key: 'g' down (sc 0x22) | key: 'i' down (sc 0x17) | key: 'v' down (sc 0x2f)
 wincraft: fps 6shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 56s (ticks 5632)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: fps 5gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 57s (ticks 5755)
-shell: cursor blink off
-wincraft: hurt fall health=12
-wincraft: sfx hurt
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: fps 3gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 58s (ticks 5864)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 59s (ticks 5968)
-wincraft: mob spawn zombie dist=13 x=58 y=23 z=77 px=64 py=28 pz=64 yaw=910 pitch=-78
-wincraft: sfx mob_zombie
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 60s (ticks 6073)
-log ring (most recent): key: 'h' down (sc 0x23) | key: 'e' down (sc 0x12) | key: 'r' down (sc 0x13) | key: ' ' down (sc 0x39)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 61s (ticks 6173)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat cmd /weather clear
-wincraft: weather clear
-wincraft: cheat weather clear
-wincraft: mob move cow
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-wincraft: fps 5shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 62s (ticks 6277)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 63s (ticks 6391)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: mob move villager
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 64s (ticks 6492)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 65s (ticks 6595)
-log ring (most recent): key: 'o' down (sc 0x18) | key: 'r' down (sc 0x13) | key: 'm' down (sc 0x32) | key: code 10 down (sc 0x1c)
-wincraft: cheat cmd /weather storm
-wincraft: cheat bad args
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 5gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 67s (ticks 6700)
-shell: cursor blink on
+uptime: 71s (ticks 7197)
+wincraft: fps 5shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
@@ -2306,141 +2301,74 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: cheat cmd /help
-wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 68s (ticks 6801)
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 69s (ticks 6914)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 70s (ticks 7018)
-log ring (most recent): key: 'n' down (sc 0x31) | key: 'o' down (sc 0x18) | key: 't' down (sc 0x14) | key: '_' down (sc 0x0c)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 71s (ticks 7130)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 73s (ticks 7304)
 shell: cursor blink on
 wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 72s (ticks 7238)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 74s (ticks 7406)
+shell: cursor blink on
+wincraft: fps 5gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
 wincraft: cheat cmd /give not_an_item 1
 wincraft: cheat unknown item
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 75s (ticks 7518)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '1' down (sc 0x02) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35)
 wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 wincraft: fps 6gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 73s (ticks 7344)
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: mob move cow
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
+uptime: 76s (ticks 7620)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
 wincraft: cheat cmd /nope
 wincraft: cheat unknown command
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 74s (ticks 7451)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 75s (ticks 7552)
-log ring (most recent): key: 'o' down (sc 0x18) | key: 'p' down (sc 0x19) | key: 'e' down (sc 0x12) | key: code 10 down (sc 0x1c)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
@@ -2453,129 +2381,59 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 77s (ticks 7730)
+wincraft: fps 8gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 76s (ticks 7653)
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
+uptime: 78s (ticks 7848)
 wincraft: fps 6shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 77s (ticks 7760)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-wincraft: fps 7gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 78s (ticks 7868)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 79s (ticks 7973)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: cheat cmd /time set day
-wincraft: day
-wincraft: cheat time 1000 night=0
-wincraft: mob despawn skeleton
-wincraft: mob spawn sheep dist=29 x=37 y=23 z=79 px=64 py=28 pz=64 yaw=910 pitch=-78
-wincraft: sfx mob_sheep
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move sheep
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 80s (ticks 8081)
-log ring (most recent): key: 'd' down (sc 0x20) | key: 'a' down (sc 0x1e) | key: 'y' down (sc 0x15) | key: code 10 down (sc 0x1c)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 81s (ticks 8185)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 82s (ticks 8288)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 79s (ticks 7959)
+wincraft: fps 7gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: mob move chicken
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
@@ -2583,68 +2441,158 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: mob move villager
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 80s (ticks 8068)
+log ring (most recent): key: 'm' down (sc 0x32) | key: 'e' down (sc 0x12) | key: ' ' down (sc 0x39) | key: 's' down (sc 0x1f)
+wincraft: fps 7gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 81s (ticks 8183)
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat cmd /time set day
+wincraft: day
+wincraft: cheat time 1000 night=0
+wincraft: mob spawn villager dist=29 x=85 y=29 z=42 px=64 py=42 pz=64 yaw=888 pitch=-78
+wincraft: sfx mob_villager
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mob move villager
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 82s (ticks 8297)
+wincraft: fps 6shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 84s (ticks 8401)
+shell: cursor blink on
+wincraft: fps 6gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 85s (ticks 8505)
+log ring (most recent): key: 'y' down (sc 0x15) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'k' down (sc 0x25)
+shell: cursor blink on
+wincraft: fps 6gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 86s (ticks 8615)
 wincraft: cheat cmd /kill
 wincraft: player died
 wincraft: cheat kill
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 83s (ticks 8391)
 wm: mica offset x=100 y=34 dx=25 dy=8 blur=4 bg=9869725 w=820 h=620 mon=0 sig=15649189
-wm: anim open 0 done tick 8402
+wm: anim open 0 done tick 8636
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 19
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
+wm: wallpaper phase 9
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 8
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 7
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 6
 wm: frame painted
-uptime: 84s (ticks 8491)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
+wm: wallpaper phase 5
+wm: frame painted
+uptime: 87s (ticks 8715)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: wallpaper phase 3
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
+wm: wallpaper phase 1
 wm: frame painted
-uptime: 85s (ticks 8591)
-log ring (most recent): key: 'i' down (sc 0x17) | key: 'l' down (sc 0x26) | key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+uptime: 88s (ticks 8816)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
 wm: frame painted
 
