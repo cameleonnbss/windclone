@@ -812,6 +812,47 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `tests/host/coreutils_tests.sh` +14 controles (X, ls speciaux),
   `tests/cxx/tar_test.c` 84 -> 91 controles. `make test-cxx` vert.
 
+## Fidélité Windows 11 usage quotidien 0.1.797
+
+- Base main 0.1.796 (`519c82b`), branche `freebuff/w11-quotidien`. Les
+  fonctions existaient pour l'essentiel ; le lot bouche les vrais manques.
+- `src/kernel/ui/desktop/desktop.c` : le redimensionnement par les bords, les
+  coins, la bande haute et le menu contextuel détache la fenêtre de son snap
+  (`snap_detach_for_resize`) ; le snap clavier et le retour depuis un snap
+  mémorisent la géométrie (`desktop_persist_windows`) ; le bouton
+  agrandir/restaurer et le double-clic mémorisent la position et la taille ;
+  `Win+D` ne cache que les fenêtres visibles (`sd_hidden`) et ne restaure que
+  celles-là, au lieu de rouvrir aussi les fenêtres déjà réduites ; journaux
+  `wm: window moved`, `wm: window raised id=`, `wm: title rect`, `resize end`
+  avec `x=`/`y=`.
+- `src/kernel/ui/desktop/startmenu.c` : la recherche porte sur toutes les
+  applis installées (`search_names`, remplies au scan, triées), plus seulement
+  les lignes visibles ; `matched_app()` sert aux résultats, au clic, au clic
+  droit, au lancement et à l'affichage. Les applis `/bin` cachées sont
+  trouvées et lancées.
+- `src/kernel/ui/apps/fileclip.c` : copie par morceaux de 4096 octets
+  (`fc_copy_chunk`, `vfs_open`/`read`/`write`, mtime conservée), état et
+  reprise par fichier, barre de progression pilotée par les octets avec
+  pourcentage, affichée dès un fichier ; journaux `wm: fileclip copy <dst>
+  <done>/<total>` et `wm: fileclip progress X/Y bytes=A/B` ; textes du dialogue
+  d'écrasement et de la progression via `tr()`.
+- `src/kernel/ui/desktop/i18n.c` : chaînes FR/EN du dialogue d'écrasement et
+  de la progression de copie/déplacement.
+- `tools/qemu/qemu-desktop.py` : scénario `quotidien` (fenêtres souris,
+  agrandir/restaurer et géométrie après redémarrage, snap + aperçu, snap
+  clavier, Alt+Tab avec titres, Win+D, recherche d'appli `/bin` cachée et de
+  fichier du Bureau, copie avec progression et confirmation d'écrasement,
+  déplacement) ; attentes `startsearch` mises à jour (recherche sur toutes
+  les applis, `cal` existe dans `/bin`).
+- Preuves : `make test-cxx` vert ; QEMU sur ISO 0.1.797 : `quotidien`,
+  `startsearch`, `snap`, `resize`, `snapkeys`, `alttab`, `showdesk`,
+  `windesk`, `fileclip`, `fileops` verts ; captures réelles regardées
+  `captures/w11-quotidien-{fenetres,snap-apercu,maximise,alt-tab,win-d,
+  recherche-appli,recherche-fichier,progression,ecrasement,restaure}.png`.
+- Limites : géométrie restaurée vérifiée en 1024x768 ; lancement d'appli
+  cachée testé avec `where` ; progression testée sur un fichier de 146888
+  octets (`/bin/tar`), un morceau de 4096 octets à la fois.
+
 ## Interface système 0.1.791 : pax noyau, appels *at, drapeaux, statfs FAT
 
 - `src/kernel/include/wc_pax.h` (nouveau) : parseur pax partage
@@ -1355,3 +1396,4 @@ correspondants (forme valide git : `Nom <email>` ou
 | 2026-12-29 | Buffy (WinCraft) | Issue #200 — lot WinCraft 0.1.780 (rebase sur main 0.1.767, numero pris au-dessus de la serie en cours pour rester stable pendant les tests) : particules (fumee des torches, braises de lave, pluie) et meteoire `weather_rain` (averse automatique en fin de cycle + cheat `/weather clear\|rain`, ciel assombri), ombres douces 4 rayons (`sun_occlusion`), brouillard de distance selon la hauteur, aretes eau (ecume de rivage) et verre (cadre clair) via `draw_edge_line`, villages simples generes (maisons 5x5 cobble/planches/verre/porte chene/torche sur grille absolue 64, hors spawn, journal `wincraft: structures village count=` et `wincraft: structure village x= y= z=`), biomes plus marques (cactus desert 24%, sapins neige 8%, teintes foret/desert/neige renforcees) ; harnais E2E et test logique etendus, captures `captures/wincraft-66-*.png`, journaux `captures/wincraft-0.1.764-*.log` | `src/kernel/ui/games/wincraft.c`, `src/kernel/ui/games/wincraft_draw.inc`, `src/kernel/include/wincraft_biomes.h`, `src/kernel/include/wincraft_cheats.h`, `src/kernel/include/version.h`, `tests/cxx/wincraft_logic_test.cpp`, `tools/tests/wincraft-test.py`, `tools/tests/wincraft-fidelite-test.py`, `tools/tests/wincraft-cheats-test.py`, `tools/shots/wincraft-66-shots.py`, `docs/games/WINCRAFT.md`, `captures/wincraft-66-*.png`, `captures/wincraft-0.1.764-*.log` | 0.1.764 | tests sur l'ISO 0.1.764 : `wincraft_logic_test` OK, `wincraft_biomes_test` 723 ok, `wincraft-fidelite-test.py` 58 PASS 0 FAIL, `wincraft-cheats-test.py` 36 PASS 0 FAIL ; harnais principal en cours de rapport |
 | 2026-12-29 | Buffy (WinCraft) | Issue #200 — lot WinCraft 0.1.795 (rebase sur main 0.1.781, numero pris au-dessus de la serie en cours pour rester stable pendant les tests) : particules (fumee des torches, braises de lave, pluie) et meteoire `weather_rain` (averse automatique en fin de cycle + cheat `/weather clear\|rain`, ciel assombri), ombres douces 4 rayons (`sun_occlusion`), brouillard de distance selon la hauteur, aretes eau (ecume de rivage) et verre (cadre clair) via `draw_edge_line`, villages simples generes (maisons 5x5 cobble/planches/verre/porte chene/torche sur grille absolue 64, hors spawn, journal `wincraft: structures village count=` et `wincraft: structure village x= y= z=`), biomes plus marques (cactus desert 24%, sapins neige 8%, teintes foret/desert/neige renforcees) ; harnais E2E et test logique etendus, captures `captures/wincraft-66-*.png`, journaux `captures/wincraft-0.1.764-*.log` | `src/kernel/ui/games/wincraft.c`, `src/kernel/ui/games/wincraft_draw.inc`, `src/kernel/include/wincraft_biomes.h`, `src/kernel/include/wincraft_cheats.h`, `src/kernel/include/version.h`, `tests/cxx/wincraft_logic_test.cpp`, `tools/tests/wincraft-test.py`, `tools/tests/wincraft-fidelite-test.py`, `tools/tests/wincraft-cheats-test.py`, `tools/shots/wincraft-66-shots.py`, `docs/games/WINCRAFT.md`, `captures/wincraft-66-*.png`, `captures/wincraft-0.1.764-*.log` | 0.1.764 | tests sur l'ISO 0.1.764 : `wincraft_logic_test` OK, `wincraft_biomes_test` 723 ok, `wincraft-fidelite-test.py` 58 PASS 0 FAIL, `wincraft-cheats-test.py` 36 PASS 0 FAIL ; harnais principal en cours de rapport |
 | 2026-12-30 | Buffy (jeux) | Lot jeux 0.1.796 (base main 0.1.795, `869d3746`) : WinCraft ecran de fin de niveau (objectif du niveau N : N minerais de diamant en inventaire, `wincraft: level N start goal diamond=N`, `wincraft: level complete N diamond=H need=N`, `wincraft: screen win`, ecran `WC_SC_WIN` avec « Niveau suivant » / « Retour au titre », niveau suivant = nouveau monde seed*1664525+1013904223, sauvegarde version 10 avec `wc_level`) ; Doom E1M2 -> E1M3 via F9 de test (`G_ExitLevel()`), telemetrie `doom: intermission episode=E map=M next=N` et `doom: level start episode=E map=M`, test `doom-test.py` (40 PASS) ; tests cibles WinCraft `wincraft-level-test.py` (16 PASS) et `wincraft-cycle-test.py` (21 PASS, mobs + nuit/jour), `wincraft-cheats-test.py` adapte (`/give redstone 5`), nettete police/textures verifiee | `src/kernel/include/{wincraft_items.h,version.h}`, `src/kernel/ui/games/{wincraft.c,wincraft_ui.cpp,doom_wc.c}`, `vendor/doom/wc_port.c`, `tools/tests/{wincraft-level-test.py,wincraft-cycle-test.py,wincraft-cheats-test.py,doom-test.py}`, `docs/games/{WINCRAFT.md,DOOM.md}`, `docs/CREDITS.md`, `docs/screenshots/README.md`, `docs/screenshots/{wincraft-fin-niveau1,wincraft-fin-niveau2,wincraft-cycle-night,wincraft-cycle-day,doom-e1m3}.png` | 0.1.796 | ISO 0.1.796 ; `WINCRAFT LEVEL TEST OK` 16/0, `WINCRAFT CYCLE TEST OK` 21/0, `WINCRAFT CHEATS TEST OK` 29/0, `DOOM TEST OK` 40/0, `GAMES TEST OK` 31/0, `make test-cxx` vert ; harnais complet `wincraft-test.py` non rejoue | freebuff/b8bcdc45406891d2e1dcaecb |
+| 2026-12-30 | Buffy (bureau Windows 11) | Issue #216 — lot fidélité Windows 11 usage quotidien 0.1.797 (base main 0.1.796, `519c82b`) : fenêtres à la souris (redimensionnement qui détache du snap, agrandir/restaurer avec géométrie mémorisée, clic au premier plan journalisé), snap Windows 11 (aperçu et demi-écran déjà présents, géométrie du snap clavier conservée), Alt+Tab avec titres et `Win+D` qui ne restaure que les fenêtres cachées par `Win+D`, recherche du menu Démarrer sur toutes les applis `/bin` installées (même hors lignes visibles) avec lancement au clic, Explorateur avec copie par morceaux de 4096 octets, barre de progression en octets et pourcentage, confirmation d'écrasement traduite FR/EN ; scénario QEMU `quotidien` + captures `captures/w11-quotidien-*.png`, `make test-cxx` et scénarios `quotidien`/`startsearch`/`snap`/`resize`/`snapkeys`/`alttab`/`showdesk`/`windesk`/`fileclip`/`fileops` verts | `src/kernel/ui/desktop/{desktop.c,startmenu.c,i18n.c}`, `src/kernel/ui/apps/fileclip.c`, `src/kernel/include/version.h`, `tools/qemu/qemu-desktop.py`, `docs/dev/COORDINATION.md`, `captures/w11-quotidien-*.png` | 0.1.797 | `freebuff/w11-quotidien` |

@@ -27340,6 +27340,300 @@ def run_stickynotes_scenario(iso, shot=None):
 
 
 
+def run_quotidien_scenario(iso, shot=None):
+    """Windows 11 daily use on one desktop: drag/resize/maximise/restore with
+    geometry remembered, snap preview + Win+arrows, Alt+Tab panel, Win+D,
+    Start search over /bin apps and desktop files with a clickable result, and
+    Explorer copy/move with a real byte progress bar and overwrite prompt."""
+    disk = _fresh_disk("quotidien")
+    log, monp, qmpp = ("/tmp/wc-quotidien.log", "/tmp/wc-quotidien-mon", "/tmp/wc-quotidien-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    work = H - TASKBAR_H
+
+    def cap(name):
+        out = os.path.join(ROOT, "captures", "w11-quotidien-%s.png" % name)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        _shot_png(mon, out)
+        return out
+
+    def start_open(logf):
+        # Closing a window moves the centred taskbar group and logs the new
+        # Start x on the next frame: let that line land before reading it.
+        time.sleep(0.35)
+        sx, sy = _wc_start_button(logf, H)
+        mark = _log_size(logf)
+        mon.click(sx, sy)
+        _settings_wait_after(logf, mark, r"wm: start menu opened", 20)
+
+    try:
+        # --- 1. mouse-managed windows -----------------------------------
+        # Click the status window body, then the terminal, then status again:
+        # each press raises the window and is logged with its id.
+        mark = _log_size(log)
+        mon.click(200, 200)
+        _settings_wait_after(log, mark, r"wm: window raised id=0", 20)
+        mark = _log_size(log)
+        mon.click(820, 520)
+        _settings_wait_after(log, mark, r"wm: window raised id=2", 20)
+        mark = _log_size(log)
+        mon.click(200, 200)
+        _settings_wait_after(log, mark, r"wm: window raised id=0", 20)
+
+        # Drag the title bar: (116,88,400,340) + (80,60) -> (196,148).
+        mark = _log_size(log)
+        mon.drag(250, 107, 80, 60)
+        _settings_wait_after(log, mark, r"wm: window moved x=196 y=148 w=400 h=340", 20)
+
+        # Resize from the bottom-right corner: +100x+50.
+        mark = _log_size(log)
+        mon.drag(595, 487, 101, 51)
+        _settings_wait_after(log, mark, r"wm: resize end w=500 h=390 x=196 y=148", 20)
+
+        # Drag the right edge only: +40 px of width.
+        mark = _log_size(log)
+        mon.drag(695, 300, 41, 0)
+        _settings_wait_after(log, mark, r"wm: resize end w=540 h=390 x=196 y=148", 20)
+        cap("fenetres")
+
+        # Maximise with the caption button, then restore it: the original
+        # position and size must come back exactly (196,148,540,390).
+        mark = _log_size(log)
+        mon.click(196 + 540 - 69, 148 + TITLE_H // 2)
+        _settings_wait_after(log, mark, r"wm: maximize screen 0 x=0 y=0 w=%d h=%d" % (W, work), 20)
+        time.sleep(0.4)
+        cap("maximise")
+        mark = _log_size(log)
+        mon.click(W - 69, TITLE_H // 2)
+        _settings_wait_after(log, mark, r"wm: window restored", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 196,148,540,390", 20)
+
+        # --- 2. snap: drag preview, drop, Win+arrow ----------------------
+        mark = _log_size(log)
+        mon.move_to(196 + 100, 148 + TITLE_H // 2)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(6 - (196 + 100), H // 2 - (148 + TITLE_H // 2))
+        _settings_wait_after(log, mark, r"wm: snap preview 1", 20)
+        time.sleep(0.3)
+        cap("snap-apercu")
+        mon.qmp.button("left", False)
+        mon.wait_frames(2)
+        _settings_wait_after(log, mark, r"wm: snapped 1 %dx%d at 0,0" % (W // 2, work), 20)
+        mark = _log_size(log)
+        mon.key("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: snapped 2 %dx%d at %d,0" % (W // 2, work, W // 2), 20)
+        mark = _log_size(log)
+        mon.key("meta_l-up")
+        _settings_wait_after(log, mark, r"wm: window maximised", 20)
+        mark = _log_size(log)
+        mon.key("meta_l-down")
+        _settings_wait_after(log, mark, r"wm: window restored", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 196,148,540,390", 20)
+
+        # --- 3. Alt+Tab panel and Win+D ---------------------------------
+        def keyev(qcode, down):
+            mon.qmp.cmd("input-send-event",
+                        events=[{"type": "key",
+                                 "data": {"down": bool(down),
+                                          "key": {"type": "qcode", "data": qcode}}}])
+            time.sleep(0.08)
+
+        mark = _log_size(log)
+        keyev("alt", True)
+        keyev("tab", True)
+        keyev("tab", False)
+        _settings_wait_after(log, mark, r"wm: switcher '", 20)
+        time.sleep(0.4)
+        cap("alt-tab")
+        keyev("alt", False)
+        _settings_wait_after(log, mark, r"wm: switched to '", 20)
+
+        mark = _log_size(log)
+        mon.key("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.5)
+        cap("win-d")
+        mark = _log_size(log)
+        mon.key("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+
+        # --- files for the search and Explorer steps --------------------
+        mark = _log_size(log)
+        mon.click(820, 520)
+        time.sleep(0.3)
+        mon.type_text("echo agenda > /Bureau/reunion.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /Bureau/reunion\.txt", 20)
+        mark = _log_size(log)
+        mon.type_text("md /tmp/lot\n")
+        _settings_wait_after(log, mark, r"shell: md tmp/lot", 20)
+        mark = _log_size(log)
+        mon.type_text("md /tmp/dest\n")
+        _settings_wait_after(log, mark, r"shell: md tmp/dest", 20)
+        mark = _log_size(log)
+        mon.type_text("copy /bin/tar /tmp/lot/gros.bin\n")
+        _settings_wait_after(log, mark, r"shell: copied /bin/tar -> /tmp/lot/gros\.bin \(\d+ bytes\)", 30)
+        big_total = int(re.search(r"shell: copied /bin/tar -> /tmp/lot/gros\.bin \((\d+) bytes\)", read_log()).group(1))
+        mark = _log_size(log)
+        mon.type_text("echo bonjour > /tmp/lot/note.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /tmp/lot/note\.txt", 20)
+
+        # --- 4. start menu search: hidden /bin app + desktop file --------
+        start_open(log)
+        mark = _log_size(log)
+        mon.type_text("where")
+        _settings_wait_after(log, mark, r"wm: start search where apps=1 files=\d+", 20)
+        txt = _settings_wait(log, r"wm: start results groups[^\n]*height=\d+", 20)
+        hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
+        content_h = int(hs[-1]) if hs else 26
+        mh = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
+        top = H - TASKBAR_H - mh - MENU_GAP
+        left = menu_x()
+        colw = (MENU_W - 20 - 4) // 2
+        rx = left + 10 + colw // 2
+        ry = top + MENU_HEADER_H + 34 + 10 + 8
+        time.sleep(0.4)
+        cap("recherche-appli")
+        mark = _log_size(log)
+        mon.click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start launched where", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'where' from the start menu", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: program window closed", 20)
+
+        start_open(log)
+        mark = _log_size(log)
+        mon.type_text("reunion")
+        _settings_wait_after(log, mark, r"wm: start search reunion apps=\d+ files=1", 20)
+        txt = _settings_wait(log, r"wm: start results groups[^\n]*files=1", 20)
+        hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
+        content_h = int(hs[-1]) if hs else 26
+        mh = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
+        top = H - TASKBAR_H - mh - MENU_GAP
+        time.sleep(0.4)
+        cap("recherche-fichier")
+        mark = _log_size(log)
+        mon.click(rx, top + MENU_HEADER_H + 34 + 10 + 8)
+        _settings_wait_after(log, mark, r"wm: start file /Bureau/reunion\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/reunion\.txt", 20)
+        time.sleep(0.4)
+
+        # --- 5. Explorer copy / move with progress and overwrite prompt --
+        mark = _log_size(log)
+        mon.key("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit", 20)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/lot")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address tmp/lot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        mon.key("ctrl-a")
+        _settings_wait(log, r"wm: explorer select all", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: explorer copy tmp/lot/gros\.bin", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy tmp/lot/note\.txt", 20)
+
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit", 20)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/dest")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address tmp/dest", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 0", 20)
+
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"wm: fileclip progress show 2 files", 20)
+        _settings_wait_after(log, mark, r"wm: fileclip copy tmp/dest/gros\.bin \d+/\d+", 20)
+        cap("progression")
+        _settings_wait_after(log, mark, r"wm: fileclip done 2 files, \d+ bytes", 60)
+        seg = read_log()[mark:]
+        mids = [int(a) for a, b in re.findall(r"wm: fileclip copy tmp/dest/gros\.bin (\d+)/(\d+)", seg)]
+        total = big_total
+        if not any(0 < v < total for v in mids):
+            raise SystemExit("quotidien: no intermediate byte progress for gros.bin (%r)" % mids[:5])
+
+        # Paste again: overwrite prompt, Replace for each file, done.
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        pos, m = wait_serial_after(mark, r"wm: fileclip conflict (tmp/lot/\S+) -> (tmp/dest/\S+)", 30)
+        time.sleep(0.3)
+        cap("ecrasement")
+        dst = m.group(2)
+        for i in range(2):
+            mon.click(326, 446)                 # Remplacer
+            pos, _ = wait_serial_after(pos, r"wm: fileclip conflict replace " + re.escape(dst), 30)
+            if i == 0:
+                pos, m = wait_serial_after(pos, r"wm: fileclip conflict (tmp/lot/\S+) -> (tmp/dest/\S+)", 30)
+                dst = m.group(2)
+        wait_serial_after(pos, r"wm: fileclip done 2 files, \d+ bytes", 60)
+
+        # Move (cut/paste) the two files back into dest with Replace.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit", 20)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/lot")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address tmp/lot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        mon.key("ctrl-a")
+        _settings_wait(log, r"wm: explorer select all", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: explorer cut tmp/lot/gros\.bin", 20)
+        _settings_wait_after(log, mark, r"wm: explorer cut tmp/lot/note\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit", 20)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/dest")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address tmp/dest", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        pos, m = wait_serial_after(mark, r"wm: fileclip conflict (tmp/lot/\S+) -> (tmp/dest/\S+)", 30)
+        dst = m.group(2)
+        for i in range(2):
+            mon.click(326, 446)
+            pos, _ = wait_serial_after(pos, r"wm: fileclip conflict replace " + re.escape(dst), 30)
+            if i == 0:
+                pos, m = wait_serial_after(pos, r"wm: fileclip conflict (tmp/lot/\S+) -> (tmp/dest/\S+)", 30)
+                dst = m.group(2)
+        wait_serial_after(pos, r"wm: fileclip done 2 files, \d+ bytes", 60)
+        wait_serial_after(pos, r"wm: fileclip cut source removed", 20)
+    finally:
+        _wc_close(proc, mon)
+
+    # Second boot: the moved/resized window geometry is restored from disk.
+    log2, mon2, qmp2 = ("/tmp/wc-quotidien-boot2.log",
+                        "/tmp/wc-quotidien-boot2-mon",
+                        "/tmp/wc-quotidien-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: window geometry restored id=0 screen=0 x=196 y=148 w=540 h=390", 30)
+        time.sleep(0.5)
+        out = os.path.join(ROOT, "captures", "w11-quotidien-restaure.png")
+        _shot_png(mon2, out)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: quotidien -> souris/redimension/maximise+restauration, snap+apercu+Win+fleches, Alt+Tab, Win+D, recherche /bin+Bureau cliquable, copie/deplacement avec progression reelle et confirmation d'ecrasement, geometrie restauree au reboot")
+
+
 def run_startsearch_scenario(iso, shot=None):
     """Start menu search: recent applications at the top, typed query filters
     apps and files, results are grouped, arrows move and Enter launches."""
@@ -27366,16 +27660,19 @@ def run_startsearch_scenario(iso, shot=None):
         # Query "cal" matches recent calc, apps calc and calendar, and file calendrier.txt.
         mark = _log_size(log)
         mon.type_text("cal")
-        _settings_wait_after(log, mark, r"wm: start search cal apps=1 files=2", 20)
-        _settings_wait_after(log, mark, r"wm: start results groups apps=1 files=2 settings=0 recent_apps=1 rows=4 height=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: start search cal apps=3 files=3", 20)
+        _settings_wait_after(log, mark, r"wm: start results groups apps=3 files=3 settings=0 recent_apps=1 rows=7 height=\d+", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-startsearch.png")
         if shot:
             mon.shot(shot)
-        # Down moves to the Applications group row (index 1), Enter launches calc.
+        # Recent calc is index 0; the Apps group lists cal then calc, so two
+        # Downs land on calc and Enter launches it.
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: menu select 1 ", 20)
+        _settings_wait_after(log, mark, r"wm: menu select 1 cal\n", 20)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: menu select 2 calc\n", 20)
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: menu enter calc", 20)
         _settings_wait_after(log, mark, r"wm: start launch calc", 20)
@@ -27386,7 +27683,7 @@ def run_startsearch_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(sx, sy)
         _settings_wait_after(log, mark, r"wm: start menu opened", 20)
-        mon.type_text("calendrier")
+        mon.type_text("calendrier.txt")
         _settings_wait_after(log, mark, r"wm: start results groups apps=0 files=1", 20)
         mark = _log_size(log)
         mon.key("ret")
@@ -34266,6 +34563,7 @@ def main():
             ("idlelock", run_idlelock_scenario),
             ("stickynotes", run_stickynotes_scenario),
             ("startsearch", run_startsearch_scenario),
+            ("quotidien", run_quotidien_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),

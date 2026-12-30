@@ -70,6 +70,11 @@ static const struct pin {
 
 static char menu_names[MENU_MAX][MENU_NAME_MAX];
 static int  menu_count, menu_hidden;
+/* Every installed app, including the rows the panel has no room to list.
+ * Search uses this list so a real /bin program is never invisible just
+ * because the pinned grid stopped at the room budget. */
+static char search_names[MENU_MAX][MENU_NAME_MAX];
+static int  search_app_n;
 /* On-demand application list: /bin is walked once, on the first menu open,
  * then kept here until an install/uninstall changes the settings generation.
  * The desktop no longer pays for the archive scan on every open. */
@@ -396,6 +401,11 @@ static void scan(int H)
                 for (int k = 0; k < MENU_NAME_MAX; k++) all_names[j][k] = t[k];
             }
 
+    search_app_n = all_n;
+    for (int i = 0; i < all_n; i++)
+        for (int k = 0; k < MENU_NAME_MAX; k++)
+            search_names[i][k] = all_names[i][k];
+
     for (int i = 0; i < all_n; i++) picked[i] = 0;
     int chosen = 0;
     for (int i = 0; i < all_n && chosen < room; i++)
@@ -499,6 +509,7 @@ static void scan_start_files(void)
 }
 
 static int match_at(int idx);
+static const char *matched_app(int idx);
 static void choose(int action, const char *text);
 
 static int result_count(void)
@@ -545,12 +556,13 @@ static int launch_result(int idx)
     if (idx < app_rows) {
         int which = match_at(idx);
         if (which < 0) return 0;
-        choose(SM_ACT_PROGRAM, menu_names[which]);
+        const char *an = matched_app(which);
+        choose(SM_ACT_PROGRAM, an);
         serial_write("wm: menu enter ");
-        serial_write(menu_names[which]);
+        serial_write(an);
         serial_write("\n");
         serial_write("wm: start launch ");
-        serial_write(menu_names[which]);
+        serial_write(an);
         serial_write("\n");
         return 1;
     }
@@ -591,13 +603,20 @@ static int launch_result(int idx)
     return 0;
 }
 
+static const char *matched_app(int idx)
+{
+    if (idx < 0 || idx >= MENU_MAX) return "";
+    return query_len > 0 ? search_names[idx] : menu_names[idx];
+}
+
+/* With a query, search every installed app, not just the visible rows. */
 static int count_matches(void)
 {
     if (query_len == 0)
         return menu_count;
     int n = 0;
-    for (int i = 0; i < menu_count; i++)
-        if (app_match(menu_names[i], query, query_len)) n++;
+    for (int i = 0; i < search_app_n; i++)
+        if (app_match(search_names[i], query, query_len)) n++;
     return n;
 }
 
@@ -606,8 +625,8 @@ static int match_at(int idx)
     if (query_len == 0)
         return idx;
     int n = 0;
-    for (int i = 0; i < menu_count; i++) {
-        if (app_match(menu_names[i], query, query_len) && n++ == idx)
+    for (int i = 0; i < search_app_n; i++) {
+        if (app_match(search_names[i], query, query_len) && n++ == idx)
             return i;
     }
     return -1;
@@ -1373,7 +1392,7 @@ int startmenu_right_click(int mx, int my, int W, int H)
                 if (which >= 0) {
                     ctx_action = SM_ACT_PROGRAM;
                     int j = 0;
-                    const char *nm = menu_names[which];
+                    const char *nm = matched_app(which);
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
                     int rj = 0;
@@ -1493,7 +1512,7 @@ int _unused(int mx, int my, int W, int H)
                 my >= ry && my < ry + MENU_ITEM_H) {
                 int which = match_at(i);
                 if (which >= 0) {
-                    const char *name = menu_names[which];
+                    const char *name = matched_app(which);
                     int idx = extra_pin_index(name);
                     if (idx >= 0) {
                         for (int k = idx; k < extra_pin_n - 1; k++)
@@ -1691,7 +1710,7 @@ int startmenu_click(int mx, int my, int W, int H)
                 } else if (glob < rec + apps) {
                     int which = match_at(glob - rec);
                     if (which >= 0) {
-                        choose(SM_ACT_PROGRAM, menu_names[which]);
+                        choose(SM_ACT_PROGRAM, matched_app(which));
                         return SM_ACT_PROGRAM;
                     }
                 } else if (glob < rec + apps + start_file_n) {
@@ -1737,7 +1756,7 @@ int startmenu_click(int mx, int my, int W, int H)
                 if (idx < app_rows) {
                     int which = match_at(idx);
                     if (which >= 0) {
-                        choose(SM_ACT_PROGRAM, menu_names[which]);
+                        choose(SM_ACT_PROGRAM, matched_app(which));
                         return SM_ACT_PROGRAM;
                     }
                 } else {
@@ -1872,8 +1891,9 @@ static void result_label(int idx, char *buf, int cap)
     if (idx < apps) {
         int which = match_at(idx);
         if (which >= 0) {
+            const char *an = matched_app(which);
             int k = 0;
-            while (menu_names[which][k] && k < cap - 1) { buf[k] = menu_names[which][k]; k++; }
+            while (an[k] && k < cap - 1) { buf[k] = an[k]; k++; }
             buf[k] = '\0';
         }
         return;
@@ -2172,8 +2192,9 @@ void startmenu_draw(int W, int H, int slide)
                 } else if (g->kind == 1) {
                     int which = match_at(i);
                     if (which >= 0) {
-                        ic = program_icon(menu_names[which]);
-                        label = display_name(menu_names[which], labelbuf, (int)sizeof labelbuf);
+                        const char *an = matched_app(which);
+                        ic = program_icon(an);
+                        label = display_name(an, labelbuf, (int)sizeof labelbuf);
                     }
                 } else if (g->kind == 2) {
                     if (i >= 0 && i < start_file_n) {

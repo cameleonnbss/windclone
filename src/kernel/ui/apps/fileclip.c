@@ -14,9 +14,11 @@
 #include "string.h"
 #include "explorer.h"
 #include "mouse.h"
+#include "wcabi.h"
 
 #define FC_PATH   160
 #define FC_MAX_TASK 128
+#define FC_CHUNK  4096
 
 struct fc_task {
     char src[FC_PATH];
@@ -53,9 +55,20 @@ static unsigned fc_done_files;
 static unsigned fc_total_tasks;
 static unsigned fc_done_tasks;
 static uint64_t fc_total_bytes;
+static uint64_t fc_plan_bytes;    /* total bytes the job will copy */
+static uint64_t fc_done_bytes;    /* bytes really written so far   */
 static int  fc_error;
 static int  fc_show_progress;
 static int  fc_need_refresh;
+
+/* One file is copied in chunks across desktop ticks, so a large file moves
+ * the progress bar while it is still being written instead of jumping from
+ * 0 to 100 at the end. */
+static int  fc_cur_open;
+static int  fc_cur_src_fd, fc_cur_dst_fd;
+static char fc_cur_dst[FC_PATH];
+static uint64_t fc_cur_total, fc_cur_done, fc_cur_mt;
+static unsigned char fc_chunk[FC_CHUNK];
 
 static struct fc_top fc_tops[FILECLIP_MAX];
 static int  fc_top_n;
@@ -216,15 +229,19 @@ int fileclip_set(const char *const *paths, int n, int cut)
 
 /* --- job state ----------------------------------------------------------- */
 
+static void fc_close_cur(void);
+
 static void fc_fail(int64_t r)
 {
     fc_error = 1;
     klog("wm: fileclip refused %d", (int)r);
     if (fc_job_explorer)
         klog("wm: explorer paste refused %d", (int)r);
+    if (fc_cur_open) fc_close_cur();
     fc_state = FC_IDLE;
     fc_tasks[0].src[0] = '\0';
     fc_task_n = fc_task_i = 0;
+    fc_show_progress = 0;
     fc_need_refresh = 1;
     if (fc_job_explorer)
         explorer_paste_result(0, fc_job_cut, 0);
@@ -239,8 +256,12 @@ static int fc_add_task(const char *src, const char *dst, int is_dir)
     fc_copy(t->dst, FC_PATH, dst);
     t->is_dir = is_dir;
     fc_total_tasks++;
-    if (!is_dir)
+    if (!is_dir) {
         fc_total_files++;
+        struct wc_stat st;
+        if (vfs_stat(src, &st) == 0 && st.size > 0)
+            fc_plan_bytes += st.size;
+    }
     return 0;
 }
 
@@ -352,7 +373,7 @@ static void fc_advance(void)
     if (fc_prep_i >= fc_clip_n) {
         fc_state = FC_RUNNING;
         fc_task_i = 0;
-        fc_show_progress = fc_total_files >= 3;
+        fc_show_progress = fc_total_files > 0;
         if (fc_show_progress)
             klog("wm: fileclip progress show %u files", fc_total_files);
         klog("wm: fileclip paste start %d items -> %s", fc_clip_n,
@@ -379,6 +400,9 @@ int fileclip_paste(const char *dest, int from_explorer)
     fc_total_files = fc_done_files = 0;
     fc_total_tasks = fc_done_tasks = 0;
     fc_total_bytes = 0;
+    fc_plan_bytes = 0;
+    fc_done_bytes = 0;
+    fc_cur_open = 0;
     fc_error = 0;
     fc_show_progress = 0;
     fc_state = FC_PREP;
@@ -420,6 +444,7 @@ static void fc_finish_ok(void)
         explorer_history_record_batch_commit();
     }
     disk_save();
+    if (fc_cur_open) fc_close_cur();
     fc_state = FC_IDLE;
     fc_task_n = fc_task_i = 0;
     fc_show_progress = 0;
@@ -428,16 +453,104 @@ static void fc_finish_ok(void)
         explorer_paste_result(del_fail ? 0 : 1, fc_job_cut, 0);
 }
 
-/* Execute one queued task. Returns 1 while the job keeps going. */
+static void fc_close_cur(void)
+{
+    if (fc_cur_src_fd >= 0) vfs_close(fc_cur_src_fd);
+    if (fc_cur_dst_fd >= 0) vfs_close(fc_cur_dst_fd);
+    fc_cur_src_fd = fc_cur_dst_fd = -1;
+    fc_cur_open = 0;
+}
+
+/* Copy one chunk of the current file. Returns 0 when the file is complete,
+ * 1 when more chunks remain, or a negative WC_E* on error. A copy of n bytes
+ * really writes n bytes (through vfs_read/vfs_write), so the progress bar is
+ * driven by the bytes that reached the destination. */
+static int fc_copy_chunk(void)
+{
+    if (!fc_cur_open)
+        return 0;
+    if (fc_cur_done < fc_cur_total) {
+        uint64_t rem = fc_cur_total - fc_cur_done;
+        uint64_t want = rem < FC_CHUNK ? rem : FC_CHUNK;
+        int64_t r = vfs_read(fc_cur_src_fd, fc_chunk, want);
+        if (r < 0) {
+            int err = (int)r;
+            fc_close_cur();
+            return err;
+        }
+        if (r == 0) {
+            fc_cur_total = fc_cur_done;    /* source shorter than stat said */
+        } else {
+            uint64_t off = 0;
+            while (off < (uint64_t)r) {
+                int64_t wr = vfs_write(fc_cur_dst_fd, fc_chunk + off,
+                                       (uint64_t)r - off);
+                if (wr <= 0) {
+                    fc_close_cur();
+                    return wr < 0 ? (int)wr : WC_ENOSPC;
+                }
+                off += (uint64_t)wr;
+            }
+            fc_cur_done += (uint64_t)r;
+            fc_done_bytes += (uint64_t)r;
+            klog("wm: fileclip copy %s %u/%u", fc_cur_dst,
+                 (unsigned)fc_cur_done, (unsigned)fc_cur_total);
+        }
+    }
+    if (fc_cur_done < fc_cur_total)
+        return 1;
+
+    /* The whole file is written: close, carry the date, report the same
+     * metadata line the Explorer tests compare. */
+    char dst[FC_PATH];
+    fc_copy(dst, (int)sizeof dst, fc_cur_dst);
+    uint64_t src_mt = fc_cur_mt;
+    unsigned bytes = (unsigned)fc_cur_total;
+    fc_close_cur();
+    if (src_mt != 0) vfs_set_mtime(dst, src_mt);
+    uint64_t dst_mt = vfs_mtime(dst);
+    fc_done_tasks++;
+    fc_done_files++;
+    fc_total_bytes += bytes;
+    klog("wm: fileclip meta %s %u %u %u", dst, bytes,
+         (unsigned)src_mt, (unsigned)dst_mt);
+    if (fc_show_progress) {
+        if (fc_plan_bytes > 0)
+            klog("wm: fileclip progress %u/%u bytes=%u/%u", fc_done_files,
+                 fc_total_files, (unsigned)fc_done_bytes,
+                 (unsigned)fc_plan_bytes);
+        else
+            klog("wm: fileclip progress %u/%u", fc_done_files, fc_total_files);
+    }
+    fc_task_i++;
+    return 0;
+}
+
+/* Execute one chunk, or queue the next task. Returns 1 while the job keeps
+ * going. */
 static int fc_step(void)
 {
     if (fc_state != FC_RUNNING)
         return 0;
+    if (fc_cur_open) {
+        int r = fc_copy_chunk();
+        if (r < 0) {
+            fc_fail(r);
+            return 0;
+        }
+        if (fc_cur_open)
+            return 1;              /* more chunks of this file next tick */
+        if (fc_task_i >= fc_task_n) {
+            fc_finish_ok();
+            return 0;
+        }
+        return 1;
+    }
     if (fc_task_i >= fc_task_n) {
         fc_finish_ok();
         return 0;
     }
-    struct fc_task *t = &fc_tasks[fc_task_i++];
+    struct fc_task *t = &fc_tasks[fc_task_i];
     if (t->is_dir) {
         int64_t r = vfs_mkdir(t->dst);
         if (r < 0 && r != WC_EEXIST) {
@@ -447,27 +560,39 @@ static int fc_step(void)
         uint64_t mt = vfs_mtime(t->src);
         if (mt != 0) vfs_set_mtime(t->dst, mt);
         fc_done_tasks++;
-    } else {
-        uint64_t src_mt = vfs_mtime(t->src);
-        unsigned files = 0;
-        uint64_t bytes = 0;
-        int64_t r = vfs_copy_path(t->src, t->dst, &files, &bytes);
-        if (r < 0) {
-            fc_fail(r);
+        fc_task_i++;
+        if (fc_task_i >= fc_task_n) {
+            fc_finish_ok();
             return 0;
         }
-        /* One file copied: vfs_copy_path carries the date; double-check by
-         * reading it back, because the metadata line below is what CI turns
-         * into a comparison instead of a promise. */
-        uint64_t dst_mt = vfs_mtime(t->dst);
-        fc_done_tasks++;
-        fc_done_files++;
-        fc_total_bytes += bytes;
-        klog("wm: fileclip meta %s %u %u %u", t->dst, (unsigned)bytes,
-             (unsigned)src_mt, (unsigned)dst_mt);
-        if (fc_show_progress)
-            klog("wm: fileclip progress %u/%u", fc_done_files, fc_total_files);
+        return 1;
     }
+    int64_t sfd = vfs_open(t->src);
+    if (sfd < 0) {
+        fc_fail((int)sfd);
+        return 0;
+    }
+    int64_t dfd = vfs_open_flags(t->dst, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (dfd < 0) {
+        vfs_close(sfd);
+        fc_fail((int)dfd);
+        return 0;
+    }
+    int64_t sz = vfs_size(sfd);
+    fc_cur_src_fd = (int)sfd;
+    fc_cur_dst_fd = (int)dfd;
+    fc_cur_total = sz > 0 ? (uint64_t)sz : 0;
+    fc_cur_done = 0;
+    fc_cur_mt = vfs_mtime(t->src);
+    fc_copy(fc_cur_dst, (int)sizeof fc_cur_dst, t->dst);
+    fc_cur_open = 1;
+    int r = fc_copy_chunk();
+    if (r < 0) {
+        fc_fail(r);
+        return 0;
+    }
+    if (fc_cur_open)
+        return 1;
     if (fc_task_i >= fc_task_n) {
         fc_finish_ok();
         return 0;
@@ -614,16 +739,16 @@ void fileclip_draw(int W, int H)
         gfx_round_rect(px + 1, py + 1, FC_PROMPT_W - 2, FC_PROMPT_H - 2, 7,
                        gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_text_ui_bold(px + 20, py + 18,
-                         "Un element existe deja a la destination",
+                         tr("fileclip_conflict_title"),
                          gfx_rgb(0x1A, 0x1A, 0x1A));
         gfx_text_ui_ellipsis(px + 20, py + 48, fc_conflict_dst,
                              FC_PROMPT_W - 40, gfx_rgb(0x00, 0x78, 0xD4));
         gfx_text_ui(px + 20, py + 76,
-                    fc_conflict_dir ? "Voulez-vous remplacer ce dossier ?"
-                                    : "Voulez-vous remplacer ce fichier ?",
+                    tr(fc_conflict_dir ? "fileclip_conflict_folder"
+                                       : "fileclip_conflict_file"),
                     gfx_rgb(0x5C, 0x5C, 0x5C));
         gfx_text_ui(px + 20, py + 100,
-                    "Conserver les deux ajoute le suffixe \" - Copie\".",
+                    tr("fileclip_conflict_keep_hint"),
                     gfx_rgb(0x5C, 0x5C, 0x5C));
         int by = py + FC_BTN_Y;
         int bx0 = px + 24;
@@ -640,19 +765,31 @@ void fileclip_draw(int W, int H)
         gfx_round_rect(px, py, pw, ph, 8, gfx_rgb(0xE0, 0xE0, 0xE0));
         gfx_round_rect(px + 1, py + 1, pw - 2, ph - 2, 7, gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_text_ui_bold(px + 18, py + 16,
-                         fc_job_cut ? "Deplacement en cours" : "Copie en cours",
+                         tr(fc_job_cut ? "fileclip_moving" : "fileclip_copying"),
                          gfx_rgb(0x1A, 0x1A, 0x1A));
         char ratio[48];
         fc_ratio(ratio, (int)sizeof ratio, fc_done_files, fc_total_files);
         gfx_text_ui(px + 18, py + 46, ratio, gfx_rgb(0x5C, 0x5C, 0x5C));
         int barx = px + 18, bary = py + 78, barw = pw - 36, barh = 14;
         gfx_round_rect(barx, bary, barw, barh, 4, gfx_rgb(0xE6, 0xE6, 0xE6));
-        unsigned num = fc_done_files * (unsigned)(barw - 4);
-        unsigned fillw = fc_total_files > 0 ? num / fc_total_files : 0;
+        /* Real progress: bytes written against the whole job when the job
+         * has bytes, file count otherwise (empty files or folders only). */
+        unsigned pct = 0;
+        if (fc_plan_bytes > 0)
+            pct = (unsigned)(fc_done_bytes * 100 / fc_plan_bytes);
+        else if (fc_total_files > 0)
+            pct = fc_done_files * 100 / fc_total_files;
+        if (pct > 100) pct = 100;
+        unsigned fillw = pct * (unsigned)(barw - 4) / 100;
         if (fillw > 0)
             gfx_round_rect(barx + 2, bary + 2, (int)fillw, barh - 4, 3,
                            gfx_rgb(0x00, 0x78, 0xD4));
-        gfx_text_ui(px + 18, py + 102, "Veuillez patienter...",
+        char pbuf[16];
+        fc_num(pbuf, 12, pct);
+        fc_append(pbuf, (int)sizeof pbuf, " %");
+        gfx_text_ui(px + pw - 18 - gfx_text_ui_width(pbuf), py + 46, pbuf,
+                    gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(px + 18, py + 102, tr("fileclip_wait"),
                     gfx_rgb(0x5C, 0x5C, 0x5C));
     }
 }
