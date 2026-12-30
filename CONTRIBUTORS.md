@@ -11,14 +11,13 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Auteur / projet | Origine dans WindClone | Trailer `Co-authored-by` |
 | --- | --- | --- |
 | doomgeneric / ozkl (id Software, Chocolate Doom) | Moteur DOOM `vendor/doom/` (GPL-2.0) | `Co-authored-by: ozkl (doomgeneric) <ozkl@users.noreply.github.com>` |
-| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` et icône DOOM `resources/icons/free/freedoom/` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | Richie Bendall (Rosources) | Textures 16×16 de WinCraft `resources/games/wincraft/textures/` (CC0 1.0) | `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>` |
 | rubberduck (OpenGameArt) | Bruitages de WinCraft `resources/games/wincraft/sounds/*.ogg` (CC0 1.0) | `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>` |
 | wolfgang (OpenGameArt) | Ambiance de WinCraft `resources/games/wincraft/sounds/crickets_1.mp3` (CC0 1.0) | `Co-authored-by: wolfgang (OpenGameArt) <wolfgang@opengameart.org>` |
 | HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (49 fichiers ICO) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
-| yeyushengfan258 (Win11-icon-theme) | Icônes libres `resources/icons/free/win11-theme/` (WinCraft, DOOM ; GPL-3.0, thème dérivé entre autres de yaru-icon-theme) | `Co-authored-by: yeyushengfan258 <yeyushengfan258@users.noreply.github.com>` |
-| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (MIT) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
+| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (Tetris, WinCraft ; MIT) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
 | DejaVu (Bitstream/Vera) | Police `resources/fonts/DejaVuSansMono.ttf` | `Co-authored-by: DejaVu <dejavu-fonts@users.noreply.github.com>` |
 | JetBrains Mono | Police `resources/fonts/JetBrainsMono-Regular.ttf` | `Co-authored-by: JetBrains <JetBrains@users.noreply.github.com>` |
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |

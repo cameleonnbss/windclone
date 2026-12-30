@@ -53,37 +53,42 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### Win11-icon-theme - WinCraft and DOOM (`resources/icons/free/win11-theme/`)
+### Freedoom - DOOM (`resources/icons/free/freedoom/`)
 
-Two free recreations of Windows 11 style icons from
-https://github.com/yeyushengfan258/Win11-icon-theme, released under GPL-3.0:
-the licence is copied in the folder as `COPYING` and the project AUTHORS file
-as `AUTHORS` (it credits yaru-icon-theme, https://github.com/ubuntu/yaru,
-among its sources). The original SVG files are committed in `sources/`:
+The official Freedoom project favicon, a 25×25 pixel-art face of the free
+Doom-compatible game, from https://github.com/freedoom/freedoom.github.io
+(`favicon.png`, commit `0e7f8ca9d75b11ba7d7840a6658e98e6ffd8422f`, 2025-05-21,
+"Add new, more appropriate favicon image"). It is distributed under the
+Freedoom BSD 3-Clause modified licence, © 2001-2024 Contributors to the
+Freedoom project; the full text is copied as `COPYING.adoc` and the source
+provenance is in `SOURCES.md`. The original PNG is committed unchanged in
+`sources/favicon.png`:
 
-| ICO | Original SVG (path in the theme repository) | Icon drawn |
+| ICO | Original file | Icon drawn |
 |---|---|---|
-| `wincraft.ico` | `alternative/devices/scalable/input-gamepad.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
-| `doom.ico` | `src/apps/scalable/doom.svg` (commit `af5b3d6d289ddefb675cf8214a9fa25d5bb2236a`, 2025-03-14) | DOOM logo for the free DOOM port (`WC_ICON_DOOM_APP`) |
+| `doom.ico` | `sources/favicon.png` (`favicon.png` of freedoom.github.io) | Freedoom face for the free DOOM port (`WC_ICON_DOOM_APP`) |
 
-The DOOM icon is the theme's free recreation of the game logo. No id Software
-resource or artwork is used.
+No id Software resource or artwork is used. The same Freedoom project
+provides the game data in `resources/games/freedoom1.wad`.
 
-### Fluent UI System Icons - Tetris (`resources/icons/free/fluentui/`)
+### Fluent UI System Icons - Tetris and WinCraft (`resources/icons/free/fluentui/`)
 
-One icon from Microsoft's open-source Fluent UI System Icons:
+Two icons from Microsoft's open-source Fluent UI System Icons:
 https://github.com/microsoft/fluentui-system-icons (commit
 acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331), MIT licence (copyright 2020
-Microsoft Corporation; `LICENSE` copied in the folder). The original SVG is
+Microsoft Corporation; `LICENSE` copied in the folder). The original SVGs are
 committed in `sources/`:
 
 | ICO | Original SVG (path in the Fluent repository) | Icon drawn |
 |---|---|---|
 | `tetris.ico` | `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` | Falling tetrominoes for Tetris (`WC_ICON_TETRIS_APP`) |
+| `wincraft.ico` | `assets/Games/SVG/ic_fluent_games_48_filled.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
 
-Only the fill colour of the SVG is changed, from the original `#212121` to
-the Windows accent blue `#0078D4`, so the icon stays readable on the dark
-taskbar. The drawing itself is unchanged.
+Only the fill colour of each SVG is changed, from the original `#212121` to
+the Windows accent blue `#0078D4`, so the icons stay readable on the dark
+taskbar. The drawing itself is unchanged. `tools/assets/mkfreeicons.py`
+renders every ICO frame from the SVG at that exact size (16, 24, 32, 48, 64
+and 256 px), so no size is a resample of another.
 
 ## Rights
 

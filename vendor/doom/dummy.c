@@ -2,7 +2,6 @@
  * dummy.c
  *
  *  Created on: 16.02.2015
- *      Author: Florian
  */
 
 

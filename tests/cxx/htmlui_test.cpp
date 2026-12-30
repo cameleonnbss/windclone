@@ -155,7 +155,7 @@ int main()
     check("nodes", doc.node_count() > 8);
     check("css", doc.css_length() > 100);
     const char *names[2] = { "version", "user" };
-    const char *vals[2] = { "0.1.642", "Florian" };
+    const char *vals[2] = { "0.1.642", "Camille" };
     Rec rec;
     wcl::HtmlCanvas cv = { t_rect, t_text, t_measure };
     int h = doc.layout(10, 20, 320, cv, &rec, names, vals, 2);
@@ -166,7 +166,7 @@ int main()
     bool saw_version = false, saw_user = false, saw_bold = false, saw_code = false;
     for (auto &t : rec.texts) {
         if (t.find("0.1.642") != std::string::npos) saw_version = true;
-        if (t.find("Florian") != std::string::npos) saw_user = true;
+        if (t.find("Camille") != std::string::npos) saw_user = true;
         if (t == "gras") saw_bold = true;
         if (t == "code") saw_code = true;
     }

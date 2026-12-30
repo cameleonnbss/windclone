@@ -2,7 +2,6 @@
  * doom.h
  *
  *  Created on: 18.02.2015
- *      Author: Florian
  */
 
 

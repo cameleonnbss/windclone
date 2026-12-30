@@ -4,11 +4,14 @@
 The original files downloaded from GitHub live beside the output, under
 resources/icons/free/<set>/sources/. This script renders each SVG (resvg) or
 reads each PNG and writes a multi-frame ICO (16, 24, 32, 48, 64 and 256 px)
-at the root of the same set. tools/assets/mkicons.py then turns those ICO
-frames into the kernel tables named by ICONS.md.
+at the root of the same set. Every frame is rendered from the source at that
+exact size (an SVG is rasterised at 16, 24, 32, 48, 64 and 256 px; a PNG is
+reduced with Lanczos and upscaled with nearest neighbour to keep pixel art
+sharp), so no frame is a blurry resample of another. tools/assets/mkicons.py
+then turns those ICO frames into the kernel tables named by ICONS.md.
 
 Sets and rights (full text in resources/icons/NOTICE.md):
-  win11-theme  - yeyushengfan258/Win11-icon-theme, GPL-3.0 (COPYING, AUTHORS)
+  freedoom     - freedoom/freedoom.github.io favicon, BSD-3-Clause modified (COPYING.adoc)
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
 
 Run: PYTHONPATH=/path/to/pillow:/path/to/resvg-py python3 tools/assets/mkfreeicons.py
@@ -28,27 +31,28 @@ SIZES = (16, 24, 32, 48, 64, 256)
 
 # set -> [(output name, source file in sources/)]
 ICONS = {
-    "win11-theme": [
-        ("doom", "doom.svg"),
-        ("wincraft", "wincraft.svg"),
+    "freedoom": [
+        ("doom", "favicon.png"),
     ],
     "fluentui": [
         ("tetris", "tetris.svg"),
+        ("wincraft", "games.svg"),
     ],
 }
 
 
-def render(path):
-    """The artwork as a 256x256 RGBA image, transparent where the source is."""
+def render(path, size):
+    """The artwork at exactly size x size RGBA, transparent where the source is."""
     if path.endswith(".svg"):
-        png = resvg_py.svg_to_bytes(svg_path=path, width=256, height=256)
+        png = resvg_py.svg_to_bytes(svg_path=path, width=size, height=size)
         im = Image.open(io.BytesIO(png))
     else:
         im = Image.open(path)
-    im = im.convert("RGBA")
-    if im.size != (256, 256):
-        im = im.resize((256, 256), Image.LANCZOS)
-    return im
+        if im.size != (size, size):
+            upscale = size > max(im.size)
+            im = im.resize((size, size),
+                           Image.NEAREST if upscale else Image.LANCZOS)
+    return im.convert("RGBA")
 
 
 def main():
@@ -58,9 +62,11 @@ def main():
             path = os.path.join(base, "sources", src)
             if not os.path.exists(path):
                 sys.exit("missing icon source: " + path)
-            im = render(path)
+            frames = {size: render(path, size) for size in SIZES}
             out = os.path.join(base, name + ".ico")
-            im.save(out, format="ICO", sizes=[(s, s) for s in SIZES])
+            frames[256].save(out, format="ICO",
+                             sizes=[(s, s) for s in SIZES],
+                             append_images=[frames[s] for s in SIZES if s != 256])
             print("%s -> %s" % (os.path.relpath(path, ROOT), os.path.relpath(out, ROOT)))
 
 
