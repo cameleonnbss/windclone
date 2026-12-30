@@ -3135,7 +3135,16 @@ static int launch(int argc, const char *const *argv,
 
     track_child(pid, argv[0]);
 
-    int slot = shell_program_open(argv[0], pid);
+    /* cmd's text filters (find, sort, fc) are console verbs: like on Windows
+     * they print in the console that launched them and never open a window of
+     * their own. A window per invocation cascaded identical "find" windows
+     * across the desktop and filled the six-window pool. With no slot the
+     * console router sends their stdout/stderr to the terminal (or to the
+     * redirect file), exactly as it already does for a pipeline tail. */
+    int console_filter = (strcmp(argv[0], "find") == 0 ||
+                          strcmp(argv[0], "sort") == 0 ||
+                          strcmp(argv[0], "fc") == 0);
+    int slot = console_filter ? -1 : shell_program_open(argv[0], pid);
     if (slot >= 0) {
         if (redir_fd >= 0) {
             /* The file becomes the program's stdout: no window is opened, and
@@ -3156,6 +3165,10 @@ static int launch(int argc, const char *const *argv,
             serial_write_dec((uint64_t)pid);
             serial_write("\n");
         }
+    } else if (console_filter) {
+        serial_write("wm: console tool '");
+        serial_write(argv[0]);
+        serial_write("' prints in the terminal\n");
     } else {
         /* All six windows are still open on finished programs. The launch is not
          * refused for that — the process runs and its output falls back to the
