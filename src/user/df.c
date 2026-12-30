@@ -166,6 +166,14 @@ void _start(int argc, char **argv)
         header();
         for (; i < argc; i++) {
             struct wc_statfs st;
+            struct wc_stat pst;
+            if (wc_stat(argv[i], &pst) != 0) {
+                ut_err("df: ");
+                ut_err(argv[i]);
+                ut_err(": No such file or directory\n");
+                rc = 1;
+                continue;
+            }
             if (wc_statfs(argv[i], &st) != 0) {
                 ut_err("df: cannot statfs '");
                 ut_err(argv[i]);

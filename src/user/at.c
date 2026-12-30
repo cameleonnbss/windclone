@@ -205,6 +205,7 @@ void _start(int argc, char **argv)
         ut_err("at: write error on job file\n");
         wc_exit(1);
     }
+    (void)wc_chown(path, (long)u.uid, (long)u.gid);
     (void)wc_chmod(path, 0600);
     wc_disk_sync();
 

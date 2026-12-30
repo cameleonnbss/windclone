@@ -1827,28 +1827,26 @@ haut).
   `rootfs/tmp/coreutilstest.sh` dans QEMU : `paste join comm split nl fold fmt
   shuf timeout nice nohup stat realpath readlink mktemp seq expr test` (`nl`,
   `fold`, `fmt`, `shuf` via `/bin/tb`).
-- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.770) :
+- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.797) :
   le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
-  type 0 (utilisable) 308 KiB + 72 140 KiB, soit 70,45 MiB ; type 5
-  (bootloader récupérable) ~12,6 MiB ; type 6 (exécutable + modules)
-  69 096 + 53 980 + 315 280 KiB = 438 356 KiB (noyau + `initrd.tar` +
-  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.770, `pmm: frames=16781
-  free=16525` puis `perf: memfree total_kb=67124 free_kb=52096` et
-  `/proc/meminfo` : `MemTotal=67124 kB MemFree=49916 kB MemUsed=17208 kB
-  MemAvailable=55652 kB MemFreeLow=45896 kB` (65,6 Mio : l'initrd a grossi
-  depuis avec les ressources freeware de main 0.1.769). Le chiffre « 72 Mio
-  de RAM utilisable » du lot navigateur est donc réel : il vient de la carte
-  Limine (512 Mio QEMU moins le noyau, l'initrd et l'image d'installation
-  chargés en modules), pas d'une fuite ; `src/kernel/mm/pmm.c` affiche
-  désormais cette carte au boot.
+  type 0 (utilisable) 308 KiB + 47 480 KiB, soit 47 788 KiB (46,7 MiB) ;
+  type 5 (bootloader récupérable) ~12,9 MiB ; type 6 (exécutable + modules)
+  80 176 + 64 920 + 317 680 KiB = 462 776 KiB (noyau + `initrd.tar` +
+  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.797, `pmm: frames=12126
+  free=11870` et `/proc/meminfo` : `MemTotal=48504 kB MemFree=31276 kB
+  MemUsed=17228 kB MemAvailable=31276 kB MemFreeLow=30412 kB` (47,4 Mio :
+  l'initrd a encore grossi avec les ressources des lots suivants). Le chiffre
+  « 72 Mio de RAM utilisable » du lot navigateur reste la carte Limine réelle
+  (512 Mio QEMU moins le noyau, l'initrd et l'image d'installation chargés en
+  modules), pas une fuite ; `src/kernel/mm/pmm.c` affiche cette carte au boot.
   Côté fuites : `rootfs/tmp/unixmem.sh` vérifie les compteurs, `mounts`,
   puis 20 fork/exec, `mmaptest` et 8 écritures/suppressions tmpfs avec
-  `fork_delta=0 kB` et `mmap_churn_delta=0 kB` (tolérance 128 KiB et jusqu'à 4
-  essais pour ignorer le tampon transitoire 2×3 Mio du fond d'écran) ; les correctifs de fuites
-  noyau existants (surface `gfx`, `kfree` sûr, `min_free_frames`) restent en
-  place. Limites : les 12,6 Mio récupérables et les pages de modules ne sont
-  pas remis au PMM après le boot ; le pool tmpfs de 64 Mio est réservé dans le
-  `.bss` du noyau, hors des 70 Mio de PMM.
+  `fork_delta=0 kB` et `mmap_churn_delta=0 kB` ; le nouveau scénario
+  `unixmem2` (14 contrôles) vérifie en plus le plafond mémoire par processus
+  (`SYS_MEM_LIMIT 137`, refus mmap propre, remise à zéro) et
+  `MemAvailable == MemFree` avec `delta=0 kB`. Limites : les régions type 5 et
+  les pages de modules ne sont pas remises au PMM après le boot ; le pool
+  tmpfs de 64 Mio est réservé dans le `.bss` du noyau, hors des 47,8 Mio de PMM.
 - **FAT16 réel sur disque** : en plus des tmpfs, une image FAT16 de 16 Mio
   (`make_fat16_blank`) est montée `D:/` (FAT16 rw) ; `vfs_stat` sait
   maintenant répondre pour un chemin FAT (taille, mode, type), `rootfs/tmp/
@@ -1871,6 +1869,49 @@ haut).
   `shelltest`, `coreutils`, `unixbasecmd`, `unixbgjobs`, `unixpkgadd`,
   `unixusers`, `unixcronat`, `texttools`, `pkgtop`, `find` rejouées sur
   l'ISO finale, journaux et captures dans `captures/*-0.1.770.*`.
+
+### Lot 0.1.797 — base et noyau Unix
+
+- **FS, permissions et partitions** : parseur MBR pur dans
+  `src/kernel/include/part.h` (`wc_part_parse_mbr`, 4 entrées, bornes, types
+  FAT), journalisation `part: mbr` / `part: fat` dans `/var/log/mount.log`,
+  `fat_rmdir` avec refus `FAT_ENOTEMPTY` et lecture de répertoire FAT par
+  `fat_list_dir`. Le tmpfs vérifie les droits du répertoire parent
+  (`EACCES`/`ENOENT`/`ENOTDIR`) et le point de montage garde son propriétaire
+  et son mode ; `mkdir`, `rm`, `rmdir`, `mv`, `cp` et `df` affichent le vrai
+  motif d'erreur (`df` renvoie 1 sur chemin absent). `crontab`, `at`, `atq` et
+  `atrm` sont setuid-root et leurs fichiers de spool appartiennent au bon
+  utilisateur. Scénario `unixfs2` : image MBR réelle (entrée 0 type 0x06,
+  LBA 2048, 28 672 secteurs, FAT16) montée `D:`, écriture/lecture/stat,
+  persistance après redémarrage et vérification des octets dans l'image hôte
+  (`unixfs2: ALL OK (57 checks)` + `PERSIST OK (5 checks)`), plus
+  `tests/cxx/part_test.c` 13/13.
+- **Mémoire par processus** : `SYS_MEM_LIMIT 137`, champ `proc.mem_limit`,
+  application du plafond aux segments ELF, pile, TLS, `mmap`, défauts de page
+  et fork avec erreur propre et rollback ; `ulimit -v KB` dans le shell
+  transmet les octets, `unlimited` remet le défaut ; `/proc/meminfo` corrigé
+  (`MemAvailable = MemFree`, `MemFreeLow` issu du PMM). Scénario `unixmem2`
+  (`ALL OK (14 checks)`) : limite 2048 KiB, refus mmap, reset, `mmaptest`,
+  delta mémoire 0.
+- **Shell POSIX** : `getopts`, `times`, `ulimit`, `read -d`, `export -p`,
+  `$LINENO`, trap `EXIT`/`INT` et statut `$?` après pipeline ; tests hôte
+  `sh_tests.sh` 89/89 et scénario `unixsh2` (`ALL OK (34 checks)`).
+- **Coreutils** : `diff -u`, `xargs -n/-I/-0`, échappements octaux de
+  `printf`, `sort -k/-n/-h/-r/-u`, `date %I %p %C %s %Z %z` ; tests hôte
+  `coreutils_tests.sh` 101/101, `text_tests.sh` 244/244 ; scénario `unixcu2`
+  (`ALL OK (55 checks)`) et ancien `coreutils` (`ALL OK (99 checks)`).
+- **Paquets hors ligne** : index local `wcpkg-index-v1` `windclone-local`
+  (`libbase` 1.1.0, `wapp` 2.0.0, `editor` 1.0.0, `game` 1.0.0, `tool`
+  1.0.0), commandes `pkg info NOM` et `pkg install NOM` avec vérification
+  taille/SHA-256/dépendances depuis les `.wcpkg` du dépôt ; scénario
+  `unixpkg2` (`ALL OK (81 checks)` + `PERSIST OK (18 checks)`) et
+  `wcpkg_host_test` 46/0.
+- **Scénarios QEMU rejoués sur l'ISO finale** : `unixfs2`, `unixsh2`,
+  `unixcu2`, `unixmem2`, `unixpkg2` (+PERSIST), `unixbasecmd`, `unixbgjobs`,
+  `unixfifo`, `unixpkgadd` (+PERSIST), `unixpkupgrade` (+PERSIST), `unixusers`
+  (+PERSIST), `unixfat`, `texttools`, `pkgtop`, `shelltest`, `coreutils`,
+  `unixcronat` (+PERSIST), `unixmem` ; captures PNG réelles avec terminal
+  lisible dans `captures/*-0.1.797.png`, journaux QEMU dans `/tmp/wc-*.log`.
 
 ## What remains
 

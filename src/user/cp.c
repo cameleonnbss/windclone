@@ -4,6 +4,7 @@
  * (utimensat since 0.1.699) and the directory permission bits; -a implies
  * -r -p.  SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "locale_user.h"
 
 static void cp_set_times(const char *dst, const struct wc_stat *st)
 {
@@ -19,8 +20,13 @@ static int copy_any(const char *src, const char *dst, int recursive,
                     int preserve)
 {
     struct wc_stat st;
-    if (wc_stat(src, &st) < 0) {
-        ut_err2("cp: cannot stat '", src);
+    long sr = wc_stat(src, &st);
+    if (sr < 0) {
+        ut_err3("cp: cannot stat '", src, "': ");
+        char msg[LOC_VAL_MAX];
+        loc_strerror(sr, msg, (int)sizeof msg);
+        ut_err(msg);
+        ut_err("\n");
         return 1;
     }
     if (st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) != 0) {
@@ -28,8 +34,13 @@ static int copy_any(const char *src, const char *dst, int recursive,
             ut_err2("cp: -r not specified; omitting directory '", src);
             return 1;
         }
-        if (wc_mkdir(dst, 0777) != 0 && !ut_is_dir(dst)) {
-            ut_err2("cp: cannot create directory '", dst);
+        long mk = wc_mkdir(dst, 0777);
+        if (mk != 0 && !ut_is_dir(dst)) {
+            ut_err3("cp: cannot create directory '", dst, "': ");
+            char msg[LOC_VAL_MAX];
+            loc_strerror(mk, msg, (int)sizeof msg);
+            ut_err(msg);
+            ut_err("\n");
             return 1;
         }
         int rc = 0;
@@ -55,10 +66,15 @@ static int copy_any(const char *src, const char *dst, int recursive,
     }
     int cr = ut_copy_file(src, dst, 0);
     if (cr != 0) {
-        ut_err3("cp: cannot copy '", src, "'");
-        ut_err("cp: ");
-        ut_err(ut_err_text(cr));
-        ut_err("\n");
+        ut_err3("cp: cannot copy '", src, "' to '");
+        ut_err(dst);
+        ut_err("': ");
+        if (cr == WC_ENOTEMPTY)
+            ut_err("Directory not empty\n");
+        else {
+            ut_err(ut_err_text(cr));
+            ut_err("\n");
+        }
         return 1;
     }
     if (preserve)

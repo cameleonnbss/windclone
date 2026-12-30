@@ -24,6 +24,7 @@
 #define FAT_EIO      (-5)
 #define FAT_EBUSY    (-16)
 #define FAT_EEXIST   (-17)
+#define FAT_ENOTEMPTY (-39)
 #define FAT_ENOTDIR  (-20)
 #define FAT_EISDIR   (-21)
 #define FAT_EINVAL   (-22)
@@ -94,6 +95,7 @@ int  fat_write_file(int vidx, const char *path, const void *data, uint32_t size)
 int  fat_mkdir(int vidx, const char *path);
 int  fat_mkdir_p(int vidx, const char *path);
 int  fat_delete(int vidx, const char *path);
+int  fat_rmdir(int vidx, const char *path);
 int  fat_delete_tree(int vidx, const char *path);
 int  fat_rename(int vidx, const char *from, const char *to);
 int  fat_is_dir(int vidx, const char *path);

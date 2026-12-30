@@ -34,6 +34,54 @@ void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
 extern void unix_fcntl_abort_pid(int pid);
 
+/* --- per-process memory accounting (0.1.797) ---------------------------- */
+uint64_t proc_mem_used_bytes(const struct proc *p)
+{
+    if (p == NULL)
+        return 0;
+    return ((uint64_t)p->npages + (uint64_t)p->ntables) * 4096ULL;
+}
+
+int proc_mem_within_limit(const struct proc *p, uint64_t extra_frames)
+{
+    if (p == NULL || p->mem_limit == 0)
+        return 1;
+    uint64_t used = (uint64_t)p->npages + (uint64_t)p->ntables;
+    uint64_t lim = p->mem_limit / 4096ULL;
+    if (lim < used)
+        return 0;
+    return extra_frames <= lim - used;
+}
+
+/* Largest ELF image page count that leaves room for the fixed 512 KiB stack,
+ * the TLS anchor and worst-case page-table branches inside mem_limit.  With no
+ * explicit limit the historical static cap is unchanged. */
+static unsigned proc_image_cap(const struct proc *p)
+{
+    unsigned cap = PROC_MEM_LIMIT_PAGES;
+    if (p == NULL || p->mem_limit == 0)
+        return cap;
+    uint64_t total = p->mem_limit / 4096ULL;
+    uint64_t used = (uint64_t)p->npages + (uint64_t)p->ntables;
+    if (used >= total)
+        return 0;
+    uint64_t avail = total - used;
+    uint64_t stack = (USER_STACK_SIZE / 4096ULL) + 1ULL; /* stack + TLS anchor */
+    uint64_t tables_reserve = 6ULL;
+    if (avail <= stack + tables_reserve)
+        return 0;
+    uint64_t room = avail - stack - tables_reserve;
+    /* A fresh 2 MiB branch can add one page table per 512 image pages, plus
+     * one for the 2 Bitmap memory regions at the top of the image. */
+    uint64_t img_tables = (room + 511ULL) / 512ULL + 2ULL;
+    if (room <= img_tables)
+        return 0;
+    uint64_t img = room - img_tables;
+    if (img < cap)
+        cap = (unsigned)img;
+    return cap;
+}
+
 /* The privilege handover, provided by stubs.asm. usermode_enter() stashes the
  * kernel's rsp/rbp and iretq's into ring 3; user_exit_to_kernel() restores them
  * so a syscall can unwind back to whoever entered — the mechanism proc_run_all()
@@ -293,15 +341,22 @@ static int proc_setup_stack(struct proc *p, int argc,
      * owned by this process, freed with the rest of p->pages on exit. */
     uint64_t tls_phys = paging_translate(USER_TLS_ADDR);
     if (tls_phys == 0) {
-        if (p->npages >= PROC_MEM_LIMIT_PAGES)
+        if (p->npages >= PROC_MEM_LIMIT_PAGES ||
+            !proc_mem_within_limit(p, 2)) {
+            serial_write("proc: per-process memory limit reached building the stack\n");
             return -1;
+        }
         tls_phys = pmm_alloc_frame();
         if (tls_phys == 0) {
             serial_write("proc: out of frames while building the stack\n");
             return -1;
         }
         memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
-        paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
+        if (paging_map_page(USER_TLS_ADDR, tls_phys,
+                            PTE_WRITE | PTE_USER | PTE_NX) != 0) {
+            pmm_free_frame(tls_phys);
+            return -1;
+        }
         p->pages[p->npages].va = USER_TLS_ADDR;
         p->pages[p->npages].phys = tls_phys;
         p->pages[p->npages].writable = 1;
@@ -342,8 +397,11 @@ static int proc_setup_stack(struct proc *p, int argc,
     uint64_t pages = USER_STACK_SIZE / 4096;
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t va = USER_STACK_TOP - (i + 1) * 4096;
-        if (p->npages >= PROC_MEM_LIMIT_PAGES)
+        if (p->npages >= PROC_MEM_LIMIT_PAGES ||
+            !proc_mem_within_limit(p, 2)) {
+            serial_write("proc: per-process memory limit reached building the stack\n");
             return -1;
+        }
         uint64_t phys = pmm_alloc_frame();
         if (phys == 0) {
             serial_write("proc: out of frames while building the stack\n");
@@ -352,7 +410,10 @@ static int proc_setup_stack(struct proc *p, int argc,
         /* A fresh frame can hold a dead task's leftovers; zero every stack
          * page before a single argument byte is written. */
         memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
-        paging_map_page(va, phys, PTE_WRITE | PTE_USER | PTE_NX);
+        if (paging_map_page(va, phys, PTE_WRITE | PTE_USER | PTE_NX) != 0) {
+            pmm_free_frame(phys);
+            return -1;
+        }
         p->pages[p->npages].va = va;
         p->pages[p->npages].phys = phys;
         p->pages[p->npages].writable = 1;
@@ -746,6 +807,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
         p->uid = spawner->uid;
         p->gid = spawner->gid;
         p->ruid = spawner->ruid;
+        p->mem_limit = spawner->mem_limit;
     } else {
         fds_init(p->fds);
         env_default(p);
@@ -764,6 +826,18 @@ int proc_create(const char *path, int argc, const char *const *argv,
     paging_set_table_sink(p->tables, &p->ntables, PROC_TABLES_MAX);
 
     uint64_t cr3 = paging_clone_address_space();
+    if (cr3 == 0) {
+        paging_set_table_sink(NULL, NULL, 0);
+        paging_set_working(old_working);
+        paging_free_table_frames(p->tables, p->ntables);
+        p->ntables = 0;
+        vfs_close((int)fd);
+        fds_release_all(p->fds);
+        serial_write("proc: out of frames building an address space for ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
     p->cr3 = cr3;
     p->p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
@@ -772,8 +846,9 @@ int proc_create(const char *path, int argc, const char *const *argv,
     struct elf_report rep;
     uint64_t rsp = 0, auxv = 0;
     int rc = -1;
-    if (elf_load_pages((int)fd, &rep, p->pages, PROC_MEM_LIMIT_PAGES,
-                       &p->npages) == 0 &&
+    unsigned cap = proc_image_cap(p);
+    if (cap > 0 &&
+        elf_load_pages((int)fd, &rep, p->pages, cap, &p->npages) == 0 &&
         proc_setup_stack(p, argc, argv, &rep, &auxv, &rsp) == 0) {
         rc = 0;
     }
@@ -785,11 +860,13 @@ int proc_create(const char *path, int argc, const char *const *argv,
     if (rc != 0) {
         /* A partial build owns nothing yet worth keeping: give back every frame
          * the failed load allocated and free the slot. */
+        uint64_t lim_kb = p->mem_limit ? p->mem_limit / 1024ULL
+                                       : (uint64_t)PROC_MEM_LIMIT_PAGES * 4ULL;
         proc_free_space(p);
         serial_write("proc: ");
         serial_write(path);
         serial_write(" exceeds the per-process memory limit (");
-        serial_write_dec((uint64_t)PROC_MEM_LIMIT_PAGES * 4);
+        serial_write_dec(lim_kb);
         serial_write(" KiB) or is not a valid ELF\n");
         serial_write("proc: failed to build ");
         serial_write(path);
@@ -1089,6 +1166,8 @@ int proc_fork(struct syscall_frame *f)
     if (slot < 0)
         return WC_EAGAIN;
 
+    if (par->mem_limit && proc_mem_used_bytes(par) > par->mem_limit)
+        return WC_ENOMEM;
     struct proc *ch = &table[slot];
     memset(ch, 0, sizeof *ch);
     ch->state = PROC_FREE;
@@ -1103,6 +1182,7 @@ int proc_fork(struct syscall_frame *f)
     ch->gid = par->gid;
     ch->ruid = par->ruid;
     ch->mmap_next = par->mmap_next;
+    ch->mem_limit = par->mem_limit;
     ch->pgid = par->pgid;
     proc_mmap_fork_copy(ch, par);
     memcpy(ch->sig_handler, par->sig_handler, sizeof ch->sig_handler);
@@ -1137,6 +1217,8 @@ int proc_fork(struct syscall_frame *f)
     for (unsigned i = 0; i < par->npages; i++) {
         if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
         if (par->pages[i].phys == 0) { ok = 0; break; }
+        /* Child maps only page-table frames for COW pages; one branch at a time. */
+        if (!proc_mem_within_limit(ch, 1)) { ok = 0; break; }
         uint64_t phys = par->pages[i].phys;
         uint64_t flags;
         int cow = 0;
@@ -1151,7 +1233,16 @@ int proc_fork(struct syscall_frame *f)
             flags = PTE_USER | (par->pages[i].writable ? PTE_COW : 0) |
                     (par->pages[i].exec ? 0 : PTE_NX);
         }
-        paging_map_page(par->pages[i].va, phys, flags);
+        if (paging_map_page(par->pages[i].va, phys, flags) != 0) {
+            if (par->pages[i].shared)
+                unix_mmap_release_frame(phys, 1);
+            else {
+                proc_cow_release(phys);
+                par->pages[i].cow = 0;
+            }
+            ok = 0;
+            break;
+        }
         ch->pages[ch->npages].va = par->pages[i].va;
         ch->pages[ch->npages].phys = phys;
         ch->pages[ch->npages].writable = par->pages[i].writable;
@@ -1215,6 +1306,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     static struct proc tmp;
     memset(&tmp, 0, sizeof tmp);
     tmp.pipe_id = -1;
+    tmp.mem_limit = table[current].mem_limit;
     env_default(&tmp);
     if (envp != NULL) {
         memset(tmp.env, 0, sizeof tmp.env);
@@ -1259,16 +1351,22 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     struct elf_report rep;
     memset(&rep, 0, sizeof rep);
     uint64_t rsp = 0, auxv = 0;
-    int rc = elf_load_pages((int)fd, &rep, tmp.pages, PROC_MEM_LIMIT_PAGES,
-                            &tmp.npages);
+    unsigned cap = proc_image_cap(&tmp);
+    int rc = -1;
+    if (cap > 0)
+        rc = elf_load_pages((int)fd, &rep, tmp.pages, cap, &tmp.npages);
     if (rc == 0)
         rc = proc_setup_stack(&tmp, argc, argv, &rep, &auxv, &rsp);
+    int exec_err = WC_ENOEXEC;
+    if (rc != 0 && tmp.mem_limit &&
+        (cap == 0 || proc_mem_used_bytes(&tmp) + 4ULL * 4096ULL > tmp.mem_limit))
+        exec_err = WC_ENOMEM;
     vfs_close((int)fd);
     paging_set_table_sink(NULL, NULL, 0);
     if (rc != 0) {
         paging_set_working(old_working);
         proc_free_mem(&tmp);
-        return WC_ENOEXEC;
+        return exec_err;
     }
 
     /* Commit: switch to the fresh address space, then release the old one. */
@@ -3100,7 +3198,8 @@ int proc_get_info(int pid, struct wc_proc_info *out)
     out->priority = p->priority;
     out->kstack_peak = p->kstack_peak;
     out->pages = p->npages;
-    out->pages_limit = PROC_MEM_LIMIT_PAGES;
+    out->pages_limit = p->mem_limit ? p->mem_limit / 4096ULL
+                                    : (uint64_t)PROC_MEM_LIMIT_PAGES;
     out->cpu_ticks = p->cpu_ticks;
     out->cpu_limit = PROC_CPU_LIMIT_TICKS;
     out->kstack_size = PROC_KSTACK_SIZE;

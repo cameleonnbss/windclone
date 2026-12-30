@@ -292,6 +292,48 @@ static long split_lines(unsigned long len)
     return (long)n;
 }
 
+/* Start of whitespace-separated field `field` (1-based); field 1 is the
+ * start of the line with leading blanks skipped, as POSIX sort -k does. */
+static const char *psort_field(const char *s, int field)
+{
+    while (*s == ' ' || *s == '\t')
+        s++;
+    for (int f = 1; f < field && *s; f++) {
+        while (*s && *s != ' ' && *s != '\t')
+            s++;
+        while (*s == ' ' || *s == '\t')
+            s++;
+    }
+    return s;
+}
+
+/* Compare the sort keys of two lines in ascending order (without -r).
+ * Supports -k N, -n (signed numeric prefix), -h (human size suffix) and
+ * plain byte compare.  Returns <0, 0 or >0. */
+static int psort_cmp(const char *x, const char *y, int pn, int pk, int ph)
+{
+    if (pk > 0) {
+        x = psort_field(x, pk);
+        y = psort_field(y, pk);
+    }
+    if (ph) {
+        long xv = cub_human_key(x), yv = cub_human_key(y);
+        return xv < yv ? -1 : xv > yv ? 1 : 0;
+    }
+    if (pn) {
+        long xv = 0, yv = 0;
+        int xs = 1, ys = 1;
+        if (*x == '-') { xs = -1; x++; }
+        if (*y == '-') { ys = -1; y++; }
+        while (*x >= '0' && *x <= '9') { xv = xv * 10 + (*x - '0'); x++; }
+        while (*y >= '0' && *y <= '9') { yv = yv * 10 + (*y - '0'); y++; }
+        xv *= xs; yv *= ys;
+        return xv < yv ? -1 : xv > yv ? 1 : 0;
+    }
+    while (*x && *x == *y) { x++; y++; }
+    return (int)(unsigned char)*x - (int)(unsigned char)*y;
+}
+
 void _start(int argc, char **argv)
 {
     /* POSIX mode when any option or a non-absolute operand is given:
@@ -323,6 +365,12 @@ void _start(int argc, char **argv)
                             while (argv[a][k + 1] >= '0' && argv[a][k + 1] <= '9') {
                                 v = v * 10 + (argv[a][k + 1] - '0');
                                 k++;
+                            }
+                            /* Accept GNU's -kN[,M] by ignoring the end field. */
+                            if (argv[a][k + 1] == ',') {
+                                k++;
+                                while (argv[a][k + 1] >= '0' && argv[a][k + 1] <= '9')
+                                    k++;
                             }
                             if (v > 0) pk = v;
                         } else if (a + 1 < argc) {
@@ -384,35 +432,7 @@ void _start(int argc, char **argv)
             for (int i = 1; i < nl; i++) {
                 int key = idx[i], j = i - 1;
                 while (j >= 0) {
-                    const char *x = slines[idx[j]];
-                    const char *y = slines[key];
-                    int c = 0;
-                    if (pk > 0) {
-                        int f = 1;
-                        while (f < pk && *x && *y) {
-                            while (*x && *x != ' ' && *x != '\t') x++;
-                            while (*y && *y != ' ' && *y != '\t') y++;
-                            while (*x == ' ' || *x == '\t') x++;
-                            while (*y == ' ' || *y == '\t') y++;
-                            f++;
-                        }
-                    }
-                    if (ph) {
-                        long xv = cub_human_key(x), yv = cub_human_key(y);
-                        c = xv < yv ? -1 : xv > yv ? 1 : 0;
-                    } else if (pn) {
-                        long xv = 0, yv = 0;
-                        int xs = 1, ys = 1;
-                        if (*x == '-') { xs = -1; x++; }
-                        if (*y == '-') { ys = -1; y++; }
-                        while (*x >= '0' && *x <= '9') { xv = xv * 10 + (*x - '0'); x++; }
-                        while (*y >= '0' && *y <= '9') { yv = yv * 10 + (*y - '0'); y++; }
-                        xv *= xs; yv *= ys;
-                        c = xv < yv ? -1 : xv > yv ? 1 : 0;
-                    } else {
-                        while (*x && *x == *y) { x++; y++; }
-                        c = (int)(unsigned char)*x - (int)(unsigned char)*y;
-                    }
+                    int c = psort_cmp(slines[idx[j]], slines[key], pn, pk, ph);
                     if (pr) c = -c;
                     if (c > 0) { idx[j + 1] = idx[j]; j--; }
                     else break;
@@ -421,13 +441,9 @@ void _start(int argc, char **argv)
             }
             for (int i = 0; i < nl; i++) {
                 int li = idx[i];
-                if (pu && i > 0 && slen[li] == slen[idx[i - 1]]) {
-                    int eq = 1;
-                    for (int q = 0; q < slen[li]; q++)
-                        if (slines[li][q] != slines[idx[i - 1]][q]) { eq = 0; break; }
-                    if (eq)
-                        continue;
-                }
+                if (pu && i > 0 &&
+                    psort_cmp(slines[idx[i - 1]], slines[li], pn, pk, ph) == 0)
+                    continue;
                 wc_write(STDOUT_FILENO, slines[li], (unsigned long)slen[li]);
                 wc_write(STDOUT_FILENO, "\n", 1);
             }

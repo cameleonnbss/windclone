@@ -1186,17 +1186,132 @@ static int t_od(int argc, char **argv)
 /* ---- diff ------------------------------------------------------------- */
 
 #define DIFF_MAX 200
+
+struct diff_op {
+    char kind;                  /* ' ' context, '-' delete, '+' insert */
+    const char *text;
+    int oldno, newno;           /* 1-based line numbers at this position */
+};
+
+static void diff_putn(const char *s)
+{
+    out(s);
+    out("\n");
+}
+
+/* Emit a unified hunk (3 context lines) from the edit script ops[0..n). */
+static void diff_unified(const char *name1, const char *name2,
+                         struct diff_op *ops, int n, int context)
+{
+    int chg[DIFF_MAX * 2 + 2];
+    int nchg = 0;
+    for (int i = 0; i < n; i++)
+        if (ops[i].kind != ' ')
+            chg[nchg++] = i;
+    if (nchg == 0)
+        return;
+    out("--- ");
+    diff_putn(name1);
+    out("+++ ");
+    diff_putn(name2);
+    int c = 0;
+    while (c < nchg) {
+        int first = chg[c];
+        int lastchg = first;
+        c++;
+        while (c < nchg) {
+            int gap = chg[c] - lastchg - 1;
+            if (gap <= context * 2) {
+                lastchg = chg[c];
+                c++;
+            } else {
+                break;
+            }
+        }
+        int hs = first - context;
+        if (hs < 0) hs = 0;
+        int he = lastchg + context;
+        if (he >= n) he = n - 1;
+        int old_start = 0, new_start = 0, old_count = 0, new_count = 0;
+        for (int i = hs; i <= he; i++) {
+            char k = ops[i].kind;
+            if (k != '+') {
+                if (old_count == 0) old_start = ops[i].oldno;
+                old_count++;
+            }
+            if (k != '-') {
+                if (new_count == 0) new_start = ops[i].newno;
+                new_count++;
+            }
+        }
+        if (old_count == 0)
+            old_start = ops[hs].oldno - 1;
+        if (new_count == 0)
+            new_start = ops[hs].newno - 1;
+        char hdr[96];
+        unsigned hn = 0;
+        hn = wc_app_str(hdr, hn, "@@ -");
+        hn = wc_app_dec(hdr, hn, (unsigned long)old_start);
+        if (old_count != 1) {
+            hn = wc_app_str(hdr, hn, ",");
+            hn = wc_app_dec(hdr, hn, (unsigned long)old_count);
+        }
+        hn = wc_app_str(hdr, hn, " +");
+        hn = wc_app_dec(hdr, hn, (unsigned long)new_start);
+        if (new_count != 1) {
+            hn = wc_app_str(hdr, hn, ",");
+            hn = wc_app_dec(hdr, hn, (unsigned long)new_count);
+        }
+        hn = wc_app_str(hdr, hn, " @@");
+        outn(hdr, (int)hn);
+        out("\n");
+        for (int i = hs; i <= he; i++) {
+            out_ch(ops[i].kind);
+            out(ops[i].text);
+            out("\n");
+        }
+    }
+}
+
 static int t_diff(int argc, char **argv)
 {
+    int unified = 0, context = 3;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
         if (wc_streq(argv[i], "-q")) { i++; continue; }
-        err("diff: only plain two-file diff is supported\n");
+        if (wc_streq(argv[i], "-u") || wc_streq(argv[i], "--unified")) {
+            unified = 1;
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-U")) {
+            if (i + 1 >= argc) { err("diff: -U needs a number\n"); return 2; }
+            int v = (int)cub_atol(argv[++i]);
+            context = v < 0 ? 0 : v > 20 ? 20 : v;
+            unified = 1;
+            i++;
+            continue;
+        }
+        if (argv[i][1] == 'U' && argv[i][2] != '\0') {
+            int v = (int)cub_atol(argv[i] + 2);
+            context = v < 0 ? 0 : v > 20 ? 20 : v;
+            unified = 1;
+            i++;
+            continue;
+        }
+        err("diff: only plain two-file diff and -u are supported\n");
         return 2;
     }
-    if (argc - i < 2) { err("usage: diff FILE1 FILE2\n"); return 2; }
-    long f1 = open_in(argv[i]), f2 = open_in(argv[i + 1]);
-    if (f1 < 0 || f2 < 0) { err("diff: cannot open input\n"); return 2; }
+    if (argc - i < 2) { err("usage: diff [-u] FILE1 FILE2\n"); return 2; }
+    const char *name1 = argv[i], *name2 = argv[i + 1];
+    long f1 = open_in(name1), f2 = open_in(name2);
+    if (f1 < 0 || f2 < 0) {
+        err("diff: cannot open input\n");
+        if (f1 > 2) wc_close(f1);
+        if (f2 > 2) wc_close(f2);
+        return 2;
+    }
     static char a[DIFF_MAX][UT_LINE_MAX];
     static char b[DIFF_MAX][UT_LINE_MAX];
     struct ut_reader r;
@@ -1214,12 +1329,43 @@ static int t_diff(int argc, char **argv)
             else if (wc_streq(a[x], b[y])) dp[x][y] = (unsigned short)(dp[x + 1][y + 1] + 1);
             else dp[x][y] = dp[x + 1][y] >= dp[x][y + 1] ? dp[x + 1][y] : dp[x][y + 1];
         }
-    if (dp[0][0] == (unsigned short)(na < nb ? na : nb) && na == nb) {
-        int same = 1;
-        for (int x = 0; x < na; x++) if (!wc_streq(a[x], b[x])) same = 0;
-        if (same) return 0;
-    }
+    int same = na == nb;
+    if (same)
+        for (int x = 0; x < na; x++)
+            if (!wc_streq(a[x], b[x])) { same = 0; break; }
+    if (same)
+        return 0;
     int x = 0, y = 0;
+    if (unified) {
+        static struct diff_op ops[DIFF_MAX * 2 + 2];
+        int nops = 0;
+        while (x < na || y < nb) {
+            if (x < na && y < nb && wc_streq(a[x], b[y])) {
+                ops[nops].kind = ' ';
+                ops[nops].text = a[x];
+                ops[nops].oldno = x + 1;
+                ops[nops].newno = y + 1;
+                nops++;
+                x++; y++;
+            } else if (x < na && (y >= nb || dp[x + 1][y] >= dp[x][y + 1])) {
+                ops[nops].kind = '-';
+                ops[nops].text = a[x];
+                ops[nops].oldno = x + 1;
+                ops[nops].newno = y + 1;
+                nops++;
+                x++;
+            } else {
+                ops[nops].kind = '+';
+                ops[nops].text = b[y];
+                ops[nops].oldno = x + 1;
+                ops[nops].newno = y + 1;
+                nops++;
+                y++;
+            }
+        }
+        diff_unified(name1, name2, ops, nops, context);
+        return 1;
+    }
     int oldn = 0, newn = 0;
     while (x < na || y < nb) {
         int op = 0; /* 0=equal 1=del 2=ins */
@@ -1329,78 +1475,245 @@ static int t_timeout(int argc, char **argv)
 }
 
 #define XARGS_TOK 128
-static int t_xargs(int argc, char **argv)
+#define XARGS_ARG 128
+
+/* Split input for xargs.  In NUL mode every byte except '\0' is literal and
+ * each token is an argv word as-is.  Otherwise whitespace separates words,
+ * quotes group them and backslash escapes the next byte (POSIX xargs rules).
+ * Returns the number of tokens stored in toks (bounded by XARGS_TOK). */
+static int xargs_tokenize(const char *input, long n, int nul,
+                          char toks[XARGS_TOK][XARGS_ARG])
 {
-    int max_args = 64;
-    int i = 1;
-    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
-        if (wc_streq(argv[i], "-n") && i + 1 < argc) { max_args = (int)cub_atol(argv[++i]); i++; continue; }
-        if (wc_streq(argv[i], "--")) { i++; break; }
-        err("xargs: invalid option\n");
-        return 2;
-    }
-    if (max_args < 1) max_args = 1;
-    if (max_args > XARGS_TOK) max_args = XARGS_TOK;
-    static char input[32768];
-    long n = read_all_path(NULL, input, (int)sizeof input - 1);
-    if (n < 0) { err("xargs: read error\n"); return 1; }
-    input[n] = '\0';
-    static char toks[XARGS_TOK][128];
     int nt = 0;
-    int p = 0;
-    while (input[p] != '\0' && nt < XARGS_TOK) {
-        while (input[p] == ' ' || input[p] == '\t' || input[p] == '\n' || input[p] == '\r')
+    long p = 0;
+    if (nul) {
+        while (p < n && nt < XARGS_TOK) {
+            long e = p;
+            while (e < n && input[e] != '\0') e++;
+            if (e > p) {
+                int k = 0;
+                for (long q = p; q < e && k < XARGS_ARG - 1; q++)
+                    toks[nt][k++] = input[q];
+                toks[nt][k] = '\0';
+                nt++;
+            }
+            p = e < n ? e + 1 : n;
+        }
+        return nt;
+    }
+    while (p < n && nt < XARGS_TOK) {
+        while (p < n && (input[p] == ' ' || input[p] == '\t' ||
+                         input[p] == '\n' || input[p] == '\r'))
             p++;
-        if (input[p] == '\0')
+        if (p >= n)
             break;
         int k = 0;
         char quote = 0;
-        while (input[p] != '\0') {
+        while (p < n) {
             char c = input[p];
             if (quote) {
                 if (c == quote) { quote = 0; p++; continue; }
-                if (c == '\\' && quote == '"' && input[p + 1] != '\0') { p++; c = input[p]; }
+                if (c == '\\' && quote == '"' && p + 1 < n) { p++; c = input[p]; }
             } else {
                 if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
                     break;
                 if (c == '\'' || c == '"') { quote = c; p++; continue; }
-                if (c == '\\' && input[p + 1] != '\0') { p++; c = input[p]; }
+                if (c == '\\' && p + 1 < n) { p++; c = input[p]; }
             }
-            if (k < 127) toks[nt][k++] = c;
+            if (k < XARGS_ARG - 1) toks[nt][k++] = c;
             p++;
         }
         toks[nt][k] = '\0';
         nt++;
     }
+    return nt;
+}
+
+/* Read whole stdin; NUL bytes are data in -0 mode, so return the byte count
+ * through *out_len and always NUL-terminate one byte past the data. */
+static long xargs_read_input(char *buf, int cap, long *out_len)
+{
+    long total = 0;
+    for (;;) {
+        if (total >= cap - 1)
+            break;
+        long r = wc_read(STDIN_FILENO, buf + total, (unsigned long)(cap - 1 - total));
+        if (r < 0)
+            return -1;
+        if (r == 0)
+            break;
+        total += r;
+    }
+    buf[total] = '\0';
+    *out_len = total;
+    return 0;
+}
+
+/* Replace every occurrence of needle in src with repl (or keep src if no
+ * occurrence).  The result is bounded to cap-1 bytes. */
+static void xargs_subst(const char *src, const char *needle, const char *repl,
+                        char *dst, int cap)
+{
+    int o = 0;
+    int nl = 0, rl = 0;
+    while (needle[nl] != '\0') nl++;
+    while (repl[rl] != '\0') rl++;
+    if (nl <= 0) {
+        for (int i = 0; src[i] && o < cap - 1; i++) dst[o++] = src[i];
+        dst[o] = '\0';
+        return;
+    }
+    int i = 0;
+    while (src[i] != '\0') {
+        int hit = 0;
+        if (src[i] == needle[0]) {
+            int k = 0;
+            while (k < nl && src[i + k] == needle[k]) k++;
+            if (k == nl) hit = 1;
+        }
+        if (hit) {
+            for (int k = 0; k < rl && o < cap - 1; k++) dst[o++] = repl[k];
+            i += nl;
+        } else {
+            if (o < cap - 1) dst[o++] = src[i];
+            i++;
+        }
+    }
+    dst[o] = '\0';
+}
+
+static int xargs_run(const char *cpath, char *cmd, char **av, int ac)
+{
+    av[ac] = 0;
+    (void)cmd;
+    long pid = wc_spawn_args(cpath, ac, av);
+    if (pid < 0) {
+        err("xargs: cannot run command\n");
+        return 127;
+    }
+    int code = 0;
+    wc_waitpid(pid, &code, 0);
+    return code;
+}
+
+static int t_xargs(int argc, char **argv)
+{
+    int max_args = 64;
+    int nul = 0;
+    const char *repl = NULL;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        if (wc_streq(argv[i], "-0")) { nul = 1; i++; continue; }
+        if (wc_streq(argv[i], "-n") && i + 1 < argc) {
+            max_args = (int)cub_atol(argv[++i]);
+            i++;
+            continue;
+        }
+        if (argv[i][1] == 'n' && argv[i][2] != '\0') {
+            max_args = (int)cub_atol(argv[i] + 2);
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-I") && i + 1 < argc) {
+            repl = argv[++i];
+            i++;
+            continue;
+        }
+        if (argv[i][1] == 'I' && argv[i][2] != '\0') {
+            repl = argv[i] + 2;
+            i++;
+            continue;
+        }
+        err("xargs: invalid option\n");
+        return 2;
+    }
+    if (repl != NULL && repl[0] == '\0') {
+        err("xargs: -I needs a non-empty replacement string\n");
+        return 2;
+    }
+    if (max_args < 1) max_args = 1;
+    if (max_args > XARGS_TOK) max_args = XARGS_TOK;
+    static char input[32768];
+    static char toks[XARGS_TOK][XARGS_ARG];
+    long n = 0;
+    if (xargs_read_input(input, (int)sizeof input, &n) != 0) {
+        err("xargs: read error\n");
+        return 1;
+    }
+    int nt = xargs_tokenize(input, n, nul, toks);
     char cpath[UT_PATH_MAX];
     const char *cmd = i < argc ? argv[i] : "echo";
     resolve_cmd(cmd, cpath, (int)sizeof cpath);
     int base = i < argc ? i + 1 : argc;
     int rc = 0;
     if (nt == 0) {
-        char *av[4];
+        char *av[XARGS_TOK + 32];
         int ac = 0;
         av[ac++] = (char *)cmd;
-        for (int k = base; k < argc && ac < 3; k++) av[ac++] = argv[k];
-        av[ac] = 0;
-        long pid = wc_spawn_args(cpath, ac, av);
-        if (pid < 0) { err("xargs: cannot run command\n"); return 127; }
-        int code = 0;
-        wc_waitpid(pid, &code, 0);
-        return code;
+        for (int k = base; k < argc && ac < XARGS_TOK + 31; k++) av[ac++] = argv[k];
+        return xargs_run(cpath, (char *)cmd, av, ac);
+    }
+    if (repl != NULL) {
+        /* -I: one logical input line per invocation.  In NUL mode the token
+         * is already the whole record; otherwise re-split by newline only so
+         * spaces inside a line stay part of the replacement value. */
+        static char lines[XARGS_TOK][XARGS_ARG];
+        int nl = 0;
+        if (nul) {
+            for (int k = 0; k < nt; k++) {
+                int m = 0;
+                while (toks[k][m] && m < XARGS_ARG - 1) {
+                    lines[nl][m] = toks[k][m];
+                    m++;
+                }
+                lines[nl][m] = '\0';
+                nl++;
+            }
+        } else {
+            long p = 0;
+            while (p < n && nl < XARGS_TOK) {
+                long e = p;
+                while (e < n && input[e] != '\n') e++;
+                long s0 = p, e0 = e;
+                while (s0 < e0 && (input[s0] == ' ' || input[s0] == '\t')) s0++;
+                if (e0 > s0 && input[e0 - 1] == '\r') e0--;
+                while (e0 > s0 && (input[e0 - 1] == ' ' || input[e0 - 1] == '\t')) e0--;
+                if (e0 > s0) {
+                    int m = 0;
+                    for (long q = s0; q < e0 && m < XARGS_ARG - 1; q++)
+                        lines[nl][m++] = input[q];
+                    lines[nl][m] = '\0';
+                    nl++;
+                }
+                p = e < n ? e + 1 : n;
+            }
+        }
+        for (int k = 0; k < nl; k++) {
+            char *av[XARGS_TOK + 32];
+            static char subargs[XARGS_TOK + 32][XARGS_ARG * 2];
+            int ac = 0;
+            av[ac++] = (char *)cmd;
+            for (int k2 = base; k2 < argc && ac < XARGS_TOK + 31; k2++) {
+                xargs_subst(argv[k2], repl, lines[k], subargs[ac],
+                            (int)sizeof subargs[ac]);
+                av[ac] = subargs[ac];
+                ac++;
+            }
+            int code = xargs_run(cpath, (char *)cmd, av, ac);
+            if (code != 0) rc = code;
+            if (code == 127) break;
+        }
+        return rc;
     }
     for (int pos = 0; pos < nt; pos += max_args) {
         char *av[XARGS_TOK + 32];
         int ac = 0;
         av[ac++] = (char *)cmd;
-        for (int k = base; k < argc; k++) av[ac++] = argv[k];
+        for (int k = base; k < argc && ac < XARGS_TOK + 31; k++) av[ac++] = argv[k];
         int end = pos + max_args < nt ? pos + max_args : nt;
         for (int k = pos; k < end; k++) av[ac++] = toks[k];
-        av[ac] = 0;
-        long pid = wc_spawn_args(cpath, ac, av);
-        if (pid < 0) { err("xargs: cannot run command\n"); return 127; }
-        int code = 0;
-        wc_waitpid(pid, &code, 0);
+        int code = xargs_run(cpath, (char *)cmd, av, ac);
         if (code != 0) rc = code;
         if (code == 127) break;
     }

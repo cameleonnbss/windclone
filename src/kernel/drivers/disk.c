@@ -2,6 +2,7 @@
 #include "disk.h"
 #include "ata.h"
 #include "fat.h"
+#include "part.h"
 #include "tmpfs.h"
 #include "vfs.h"
 #include "serial.h"
@@ -40,6 +41,61 @@ static void mput_num(uint64_t v)
     while (v > 0 && n < 23) { t[n++] = (char)('0' + v % 10); v /= 10; }
     while (n > 0 && mount_log_n < (int)sizeof mount_log - 2)
         mount_log[mount_log_n++] = t[--n];
+}
+
+static void mput_hex2(uint8_t v)
+{
+    static const char hx[] = "0123456789abcdef";
+    if (mount_log_n < (int)sizeof mount_log - 3) {
+        mount_log[mount_log_n++] = '0';
+        mount_log[mount_log_n++] = 'x';
+        mount_log[mount_log_n++] = hx[(v >> 4) & 15];
+        mount_log[mount_log_n++] = hx[v & 15];
+    }
+}
+
+static void serial_hex2(uint8_t v)
+{
+    static const char hx[] = "0123456789abcdef";
+    char t[5] = { '0', 'x', hx[(v >> 4) & 15], hx[v & 15], 0 };
+    serial_write(t);
+}
+
+static void print_u64(uint64_t v);
+
+static void part_log(int slot, const char *kind, int entry, uint8_t type,
+                     uint32_t start, uint32_t sectors)
+{
+    serial_write("part: ");
+    serial_write(kind);
+    serial_write(" ata=");
+    print_u64((uint64_t)slot);
+    if (entry >= 0) {
+        serial_write(" entry=");
+        print_u64((uint64_t)entry);
+    }
+    serial_write(" type=");
+    serial_hex2(type);
+    serial_write(" start=");
+    print_u64((uint64_t)start);
+    serial_write(" sectors=");
+    print_u64((uint64_t)sectors);
+    serial_write("\n");
+    mput("part: ");
+    mput(kind);
+    mput(" ata=");
+    mput_num((uint64_t)slot);
+    if (entry >= 0) {
+        mput(" entry=");
+        mput_num((uint64_t)entry);
+    }
+    mput(" type=");
+    mput_hex2(type);
+    mput(" start=");
+    mput_num((uint64_t)start);
+    mput(" sectors=");
+    mput_num((uint64_t)sectors);
+    mput("\n");
 }
 
 static void mount_log_flush(void)
@@ -94,19 +150,6 @@ static void copy_str(char *dst, int cap, const char *src)
     dst[i] = '\0';
 }
 
-static int sector_has_mbr(const uint8_t *s)
-{
-    if (s[510] != 0x55 || s[511] != 0xAA) return 0;
-    for (int i = 0; i < 4; i++) {
-        const uint8_t *p = s + 446 + i * 16;
-        uint8_t type = p[4];
-        uint32_t start = get_u32(p + 8);
-        uint32_t count = get_u32(p + 12);
-        if (type != 0 && start != 0 && count != 0)
-            return 1;
-    }
-    return 0;
-}
 
 static void probe_slot(int slot)
 {
@@ -116,48 +159,68 @@ static void probe_slot(int slot)
     if (ata_dev_read(slot, 0, 1, sec) != 0) return;
 
     int mounted_any = 0;
-    /* Superfloppy (filesystem directly at LBA 0). */
+    int has_mbr_sig = (sec[510] == 0x55 && sec[511] == 0xAA);
+    /* Superfloppy (filesystem directly at LBA 0): validated by the FAT
+     * boot-sector checks, so an MBR sector cannot pass for one. */
     int r = fat_mount(slot, 0, (uint32_t)nsectors);
     if (r >= 0) {
         mounted_any = 1;
-    } else if (sector_has_mbr(sec)) {
-        for (int i = 0; i < 4; i++) {
-            const uint8_t *p = sec + 446 + i * 16;
-            uint8_t type = p[4];
-            uint32_t start = get_u32(p + 8);
-            uint32_t count = get_u32(p + 12);
-            if (type == 0 || type == 0xEE || start == 0 || count == 0) continue;
-            if ((uint64_t)start + count > nsectors) continue;
-            if (type == 0x99) {
-                /* WindClone data partition carrying the persistent store. */
-                uint8_t psec[512];
-                has_data_partition = 1;
-                if (ata_dev_read(slot, start, 1, psec) == 0 &&
-                    memcmp(psec, DISK_MAGIC, 14) == 0) {
-                    if (data_slot < 0) {
-                        data_slot = slot;
-                        store_base = start;
-                        store_sectors = count;
+        struct fat_vol *v = fat_volume_at(r);
+        part_log(slot, "superfloppy", -1, 0,
+                 0, v ? (uint32_t)v->total_sectors : (uint32_t)nsectors);
+    } else {
+        struct wc_part_entry parts[4];
+        int np = wc_part_parse_mbr(sec, nsectors, parts);
+        if (np > 0) {
+            for (int i = 0; i < np; i++) {
+                const struct wc_part_entry *p = &parts[i];
+                part_log(slot, "mbr", (int)p->index, p->type,
+                         p->start, p->sectors);
+                if (p->type == 0x99) {
+                    /* WindClone data partition carrying the persistent store. */
+                    uint8_t psec[512];
+                    has_data_partition = 1;
+                    if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
+                        memcmp(psec, DISK_MAGIC, 14) == 0) {
+                        if (data_slot < 0) {
+                            data_slot = slot;
+                            store_base = p->start;
+                            store_sectors = p->sectors;
+                        }
+                    } else if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
+                               sector_is_zero(psec, 512)) {
+                        if (data_slot < 0) {
+                            data_slot = slot;
+                            store_base = p->start;
+                            store_sectors = p->sectors;
+                        }
+                    } else {
+                        if (data_slot < 0) {
+                            data_slot = slot;
+                            store_base = p->start;
+                            store_sectors = p->sectors;
+                            disk_corrupt = 1;
+                        }
                     }
-                } else if (ata_dev_read(slot, start, 1, psec) == 0 &&
-                           sector_is_zero(psec, 512)) {
-                    if (data_slot < 0) {
-                        data_slot = slot;
-                        store_base = start;
-                        store_sectors = count;
-                    }
-                } else {
-                    if (data_slot < 0) {
-                        data_slot = slot;
-                        store_base = start;
-                        store_sectors = count;
-                        disk_corrupt = 1;
+                    continue;
+                }
+                if (wc_part_is_fat(p->type)) {
+                    int fr = fat_mount(slot, p->start, p->sectors);
+                    if (fr >= 0) {
+                        mounted_any = 1;
+                        struct fat_vol *fv = fat_volume_at(fr);
+                        part_log(slot, "fat", (int)p->index, p->type,
+                                 p->start, fv ? (uint32_t)fv->total_sectors : p->sectors);
+                    } else {
+                        part_log(slot, "fat-probe-failed", (int)p->index, p->type,
+                                 p->start, p->sectors);
                     }
                 }
-                continue;
             }
-            if (fat_mount(slot, start, count) >= 0)
-                mounted_any = 1;
+        } else if (np == 0 && has_mbr_sig) {
+            /* Signature present but no usable entry inside the disk: do not
+             * treat the disk as a blank one, leave it untouched. */
+            part_log(slot, "empty-mbr", -1, 0, 0, 0);
         }
     }
 
@@ -167,7 +230,7 @@ static void probe_slot(int slot)
             store_base = 0;
             store_sectors = nsectors;
         }
-    } else if (!mounted_any && !sector_has_mbr(sec) && sector_is_zero(sec, 512)) {
+    } else if (!mounted_any && !has_mbr_sig && sector_is_zero(sec, 512)) {
         if (blank_slot < 0) blank_slot = slot;
     }
 }
@@ -213,6 +276,7 @@ void disk_init(void)
     has_data_partition = 0;
     disk_corrupt = 0;
     disk_msg[0] = '\0';
+    mount_log_n = 0;
 
     ata_init();
     fat_init();
@@ -234,8 +298,8 @@ void disk_init(void)
     assign_letters();
 
     /* Mount report: every writable FAT volume has a letter (D:, E:, ...) and
-     * a clear boot message when no FAT disk is attached for D:. */
-    mount_log_n = 0;
+     * a clear boot message when no FAT disk is attached for D:.  The part:
+     * rows emitted by probe_slot() stay at the top of the same log. */
     mput("[boot] mount: C: WindClone store ");
     mput(data_slot >= 0 ? "mounted read-write\n" : "RAM only (persistence disabled)\n");
     {
@@ -298,6 +362,10 @@ void disk_init(void)
         print_u64(freeb);
         serial_write(" bytes, ata=");
         print_u64((uint64_t)v->ata_slot);
+        serial_write(" part_lba=");
+        print_u64((uint64_t)v->part_lba);
+        serial_write(" part_sectors=");
+        print_u64((uint64_t)v->part_sectors);
         serial_write("\n");
     }
     {

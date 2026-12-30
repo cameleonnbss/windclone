@@ -1197,3 +1197,9 @@ SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
   `wincraft-fin-niveau2.png`, `wincraft-cycle-night.png` et
   `wincraft-cycle-day.png` : copies d'ecran reelles de QEMU sur l'ISO
   WindClone 0.1.796.
+
+## Lot noyau et base Unix 0.1.797
+
+Aucun code tiers nouveau n'est ajoute dans ce lot : les correctifs noyau,
+shell, coreutils et paquets sont ecrits dans le depot, avec les memes
+composants deja credits (Limine, Musl/compilateur croise, etc.).

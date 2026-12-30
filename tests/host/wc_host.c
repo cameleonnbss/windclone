@@ -497,6 +497,37 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return 0;
     case SYS_TICKS:
         return (long)(time(NULL) * 1000);
+    case SYS_MEM_LIMIT: {
+        static long host_limit;
+        long old = host_limit;
+        if (a0 == 0)
+            return host_limit;
+        if (a0 < 0) {
+            host_limit = 0;
+            return old;
+        }
+        if (a0 < 4096)
+            return -EINVAL;
+        host_limit = a0;
+        return old;
+    }
+    case SYS_PROC_INFO: {
+        if (a0 != 0 && a0 != (long)getpid())
+            return -ESRCH;
+        struct wc_proc_info *pi = (struct wc_proc_info *)a1;
+        if (pi == NULL)
+            return -EFAULT;
+        memset(pi, 0, sizeof *pi);
+        pi->pid = getpid();
+        pi->ppid = getppid();
+        pi->state = 2;
+        pi->cpu_ticks = (uint64_t)((long double)clock() * 100.0L /
+                                   (long double)CLOCKS_PER_SEC);
+        pi->pages_limit = 16384ULL * 4096ULL;
+        pi->cpu_limit = 6000;
+        pi->kstack_size = 16 * 1024;
+        return 0;
+    }
     default:
         return -38; /* ENOSYS, as the kernel would answer */
     }

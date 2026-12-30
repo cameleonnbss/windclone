@@ -844,11 +844,21 @@ static inline long wc_umask(long mask)
     return wc_call1(SYS_UMASK, mask);
 }
 
+/* Per-process address-space limit in bytes: 0 queries, -1 resets the default
+ * (unlimited), a positive value sets a new ceiling. Returns the previous
+ * value (or the current value for a query), negative -WC_* on error. */
+static inline long wc_mem_limit(long bytes)
+{
+    return wc_call1(SYS_MEM_LIMIT, bytes);
+}
+
 static inline void *wc_mmap(void *addr, unsigned long len, long prot,
                             long flags, long fd, unsigned long offset)
 {
     long r = wc_call6(SYS_MMAP, (long)addr, (long)len, prot, flags, fd,
                       (long)offset);
+    if (r < 0)
+        return WC_MAP_FAILED;
     return (void *)r;
 }
 

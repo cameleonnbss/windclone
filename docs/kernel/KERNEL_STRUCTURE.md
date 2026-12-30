@@ -207,12 +207,12 @@ régler les dates réelles, pas seulement par chemin :
 
 - `src/kernel/mm/pmm.c` journalise au boot `pmm: memmap entries=16` et chaque
   entrée `pmm: map N type=... base=... len_kb=...` (Limine, QEMU `-m 512`).
-  Mesure sur l'ISO 0.1.770 : type 0 utilisable = 308 + 72 140 KiB (70,45 Mio),
-  type 5 bootloader récupérable ~12,6 Mio, type 6 exécutable/modules =
-  69 096 + 53 980 + 315 280 KiB (noyau, `initrd.tar`, `install.img`),
-  framebuffer 3 Mio. Le PMM gère donc 16 781 pages (65,6 Mio) sur l'ISO 0.1.770, dont 16 525
+  Mesure sur l'ISO 0.1.797 : type 0 utilisable = 308 + 47 480 KiB (46,7 Mio),
+  type 5 bootloader récupérable ~12,9 Mio, type 6 exécutable/modules =
+  80 176 + 64 920 + 317 680 KiB (noyau, `initrd.tar`, `install.img`),
+  framebuffer 3 Mio. Le PMM gère donc 12 126 pages (47,4 Mio) sur l'ISO 0.1.797, dont 11 870
   libres après réservations ; le chiffre « 72 Mio de RAM utilisable » du lot
-  navigateur est confirmé et expliqué (mémoire QEMU 512 Mio moins les modules
+  navigateur reste la carte Limine réelle (512 Mio QEMU moins les modules
   Limine), pas une fuite.
 - Limites documentées : les régions type 5 et les pages des modules ne sont
   pas rendues au PMM après le boot ; le pool tmpfs de 64 Mio est dans le
@@ -222,5 +222,8 @@ régler les dates réelles, pas seulement par chemin :
 - Vérification anti-fuite : scénario `unixmem` (`rootfs/tmp/unixmem.sh`) :
   cohérence `MemFree + MemUsed = MemTotal`, `MemFreeLow`, montages tmpfs,
   20 fork/exec et `mmaptest` + churn tmpfs -> `fork_delta=0 kB`,
-  `mmap_churn_delta=0 kB`. Les correctifs de fuite antérieurs (`gfx_alloc_*`,
-  `kfree` sûr, compteur `min_free_frames`) restent couverts par leurs tests.
+  `mmap_churn_delta=0 kB`. Le scénario `unixmem2` vérifie en plus
+  `SYS_MEM_LIMIT 137` (limite par processus, refus mmap propre, reset),
+  `MemAvailable = MemFree` et `delta=0 kB`. Les correctifs de fuite antérieurs
+  (`gfx_alloc_*`, `kfree` sûr, compteur `min_free_frames`) restent couverts
+  par leurs tests.

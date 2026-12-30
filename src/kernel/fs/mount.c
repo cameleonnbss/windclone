@@ -124,8 +124,10 @@ int mount_store_of_name(const char *flat)
                 best_store = mounts[i].store;
             continue;
         }
-        if (strncmp(flat, mp, ml) == 0 &&
-            (flat[ml] == '\0' || flat[ml] == '/')) {
+        /* The mount point itself stays in the store that holds the directory
+         * being covered, so its ownership and mode remain visible; only names
+         * strictly below it live in the mounted store. */
+        if (strncmp(flat, mp, ml) == 0 && flat[ml] == '/') {
             if (ml > best_len) {
                 best_len = ml;
                 best_store = mounts[i].store;

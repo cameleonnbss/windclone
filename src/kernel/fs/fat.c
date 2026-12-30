@@ -1284,6 +1284,17 @@ static int find_first_child(struct fat_vol *v, uint32_t dir_first,
     return 0;
 }
 
+int fat_rmdir(int vidx, const char *path)
+{
+    if (vidx < 0 || vidx >= nvols || !vols[vidx].used || !path)
+        return FAT_EINVAL;
+    struct fat_entry e;
+    int r = fat_stat(vidx, path, &e);
+    if (r != FAT_OK) return r;
+    if (!e.is_dir) return FAT_ENOTDIR;
+    return fat_delete(vidx, path);
+}
+
 int fat_delete(int vidx, const char *path)
 {
     if (vidx < 0 || vidx >= nvols || !vols[vidx].used || !path)
@@ -1305,7 +1316,7 @@ int fat_delete(int vidx, const char *path)
     if (r != FAT_OK) return r;
     if (e.is_dir) {
         if (e.first_cluster < 2) return FAT_EINVAL;
-        if (!dir_is_empty(v, e.first_cluster)) return FAT_EBUSY;
+        if (!dir_is_empty(v, e.first_cluster)) return FAT_ENOTEMPTY;
     }
     if (e.first_cluster >= 2) {
         r = free_chain(v, e.first_cluster);

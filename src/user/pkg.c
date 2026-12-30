@@ -209,8 +209,155 @@ static void pkg_print_db(int mark)
     }
 }
 
+static void pkg_say_num(unsigned long v)
+{
+    char d[24];
+    int n = 0;
+    if (v == 0) d[n++] = '0';
+    while (v > 0 && n < (int)sizeof d) { d[n++] = (char)('0' + (v % 10)); v /= 10; }
+    while (n > 0) {
+        char c = d[--n];
+        wc_write(STDOUT_FILENO, &c, 1);
+    }
+}
+
+/* --- local offline repository index (/var/lib/pkg/repo/index) ---------- */
+static struct wcpkg_index pkg_repo_idx;
+static int pkg_repo_idx_state = -1;   /* -1 unread, 0 bad, 1 valid */
+static int pkg_use_index_deps = 0;    /* resolve deps from the v1 index   */
+
+static long pkg_read_text(const char *path, char *buf, long cap)
+{
+    long fd = wc_open(path);
+    long n = 0;
+    if (fd < 0)
+        return -1;
+    while (n < cap) {
+        long r = wc_read(fd, buf + n, (unsigned long)(cap - n));
+        if (r <= 0) break;
+        n += r;
+    }
+    if (fd > 2) wc_close(fd);
+    buf[n] = '\0';
+    return n;
+}
+
+static int pkg_repo_index_load(void)
+{
+    if (pkg_repo_idx_state >= 0)
+        return pkg_repo_idx_state;
+    static char ibuf[4096];
+    long n = pkg_read_text(PKG_REPO_DIR "/index", ibuf, (long)sizeof ibuf - 1);
+    char why[96];
+    if (n <= 0 ||
+        wcpkg_index_parse(ibuf, (size_t)n, &pkg_repo_idx, why, sizeof why) != 0) {
+        pkg_repo_idx.count = 0;
+        pkg_repo_idx_state = 0;
+        return 0;
+    }
+    pkg_repo_idx_state = 1;
+    return 1;
+}
+
+static const struct wcpkg_index_entry *pkg_repo_find(const char *name)
+{
+    if (!pkg_repo_index_load())
+        return NULL;
+    for (int i = 0; i < pkg_repo_idx.count; i++)
+        if (wc_streq(pkg_repo_idx.pkg[i].name, name))
+            return &pkg_repo_idx.pkg[i];
+    return NULL;
+}
+
+static int pkg_repo_entry_path(const struct wcpkg_index_entry *e, char *out, int cap)
+{
+    return ut_join(out, cap, PKG_REPO_DIR, e->filename);
+}
+
+/* Verify an archive read from the repository against the index entry that
+ * names its file. Returns 1 when there is no matching entry (archive added
+ * directly with `pkg add`); 0/1 result otherwise. */
+static int pkg_verify_indexed(const char *path, const char *data, long n,
+                              char *why, int whycap)
+{
+    const char *base = ut_base(path);
+    if (!pkg_repo_index_load())
+        return 1;
+    for (int i = 0; i < pkg_repo_idx.count; i++) {
+        const struct wcpkg_index_entry *e = &pkg_repo_idx.pkg[i];
+        if (!wc_streq(e->filename, base))
+            continue;
+        if ((unsigned long)n != e->size) {
+            if (why && whycap > 0) {
+                int o = 0;
+                const char *a = "size mismatch for ";
+                while (*a && o + 1 < whycap) why[o++] = *a++;
+                const char *b = e->name;
+                while (*b && o + 1 < whycap) why[o++] = *b++;
+                why[o] = '\0';
+            }
+            return 0;
+        }
+        char hex[WCPKG_SHA_HEX];
+        wcpkg_sha256_hex(data, (size_t)n, hex);
+        if (!wc_streq(hex, e->sha256)) {
+            if (why && whycap > 0) {
+                int o = 0;
+                const char *a = "sha256 mismatch for ";
+                while (*a && o + 1 < whycap) why[o++] = *a++;
+                const char *b = e->name;
+                while (*b && o + 1 < whycap) why[o++] = *b++;
+                why[o] = '\0';
+            }
+            return 0;
+        }
+        return 1;
+    }
+    return 1;
+}
+
+static void pkg_print_index_line(const struct wcpkg_index_entry *e)
+{
+    pkg_say(e->name);
+    pkg_say(" ");
+    pkg_say(e->version);
+    if (e->description[0]) {
+        pkg_say(" ");
+        pkg_say(e->description);
+    }
+    pkg_say("\n");
+}
+
+static void pkg_print_index(void)
+{
+    if (!pkg_repo_index_load())
+        return;
+    for (int i = 0; i < pkg_repo_idx.count; i++)
+        pkg_print_index_line(&pkg_repo_idx.pkg[i]);
+}
+
+static int pkg_text_contains(const char *hay, long hlen, const char *needle)
+{
+    long nl = (long)wc_strlen(needle);
+    if (nl == 0) return 1;
+    for (long q = 0; q + nl <= hlen; q++) {
+        long k = 0;
+        while (k < nl && hay[q + k] == needle[k]) k++;
+        if (k == nl) return 1;
+    }
+    return 0;
+}
+
 static int pkg_dep_path(const char *from, const char *dep, char *out, int cap)
 {
+    if (pkg_use_index_deps) {
+        const struct wcpkg_index_entry *e = pkg_repo_find(dep);
+        if (e != NULL) {
+            pkg_repo_entry_path(e, out, cap);
+            if (ut_exists(out))
+                return 1;
+        }
+    }
     char dir[160];
     int d = 0;
     for (int i = 0; from[i]; i++) {
@@ -264,6 +411,10 @@ static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
     }
     pkg_fbuf[n] = '\0';
     char why[160];
+    if (!pkg_verify_indexed(path, pkg_fbuf, n, why, (int)sizeof why)) {
+        ut_err2("pkg: archive rejected: ", why);
+        return 1;
+    }
     struct wcpkg_pkg pkg;
     if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
         ut_err("pkg: invalid package: ");
@@ -744,25 +895,183 @@ static int pkg_cmd_remove(const char *name)
     return bad ? 1 : 0;
 }
 
+/* Install NAME from the local offline repository index. Returns -1 when the
+ * name is not in the v1 index (legacy payload fallback), 0/1 otherwise. */
+static int pkg_cmd_install_named(const char *name)
+{
+    const struct wcpkg_index_entry *e = pkg_repo_find(name);
+    if (e == NULL)
+        return -1;
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    char path[200];
+    pkg_repo_entry_path(e, path, (int)sizeof path);
+    if (!ut_exists(path)) {
+        ut_err2("pkg: repository archive missing: ", path);
+        return 1;
+    }
+    char stack[9][WCPKG_NAME_MAX];
+    pkg_use_index_deps = 1;
+    int rc = pkg_install_one(path, &db, 0, stack, 0);
+    pkg_use_index_deps = 0;
+    return rc == 0 ? 0 : 1;
+}
+
+static void pkg_info_installed(const char *name, int idx)
+{
+    if (idx >= 0) {
+        pkg_say("Installed: yes\n");
+    } else {
+        (void)name;
+        pkg_say("Installed: no\n");
+    }
+}
+
+static int pkg_cmd_info(const char *name)
+{
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    int di = wcpkg_db_find(&db, name);
+    const struct wcpkg_index_entry *e = pkg_repo_find(name);
+    if (e != NULL) {
+        pkg_say("Package: "); pkg_say(e->name); pkg_say("\n");
+        pkg_say("Version: "); pkg_say(e->version); pkg_say("\n");
+        pkg_say("Filename: "); pkg_say(e->filename); pkg_say("\n");
+        pkg_say("Size: "); pkg_say_num(e->size); pkg_say("\n");
+        pkg_say("SHA256: "); pkg_say(e->sha256); pkg_say("\n");
+        if (pkg_repo_idx.repo[0]) {
+            pkg_say("Repository: "); pkg_say(pkg_repo_idx.repo); pkg_say("\n");
+        }
+        if (e->description[0]) {
+            pkg_say("Description: "); pkg_say(e->description); pkg_say("\n");
+        }
+        char path[200];
+        pkg_repo_entry_path(e, path, (int)sizeof path);
+        char why[160];
+        struct wcpkg_pkg pkg;
+        long n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+        if (n <= 0) {
+            ut_err2("pkg: archive missing or unreadable: ", path);
+            return 1;
+        }
+        if (!pkg_verify_indexed(path, pkg_fbuf, n, why, (int)sizeof why)) {
+            ut_err2("pkg: archive rejected: ", why);
+            return 1;
+        }
+        pkg_fbuf[n] = '\0';
+        if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
+            ut_err("pkg: invalid archive: ");
+            ut_err(why);
+            ut_err("\n");
+            return 1;
+        }
+        if (!e->description[0] && pkg.description[0]) {
+            pkg_say("Description: "); pkg_say(pkg.description); pkg_say("\n");
+        }
+        if (pkg.ndeps == 0) {
+            pkg_say("Dependencies: none\n");
+        } else {
+            pkg_say("Dependencies: ");
+            for (int d = 0; d < pkg.ndeps; d++) {
+                if (d > 0) pkg_say(", ");
+                pkg_say(pkg.deps[d]);
+            }
+            pkg_say("\n");
+        }
+        for (int f = 0; f < pkg.nfiles; f++) {
+            pkg_say("File: ");
+            pkg_say(pkg.files[f].path);
+            pkg_say(" ");
+            pkg_say_num((unsigned long)pkg.files[f].size);
+            pkg_say(" bytes\n");
+        }
+        pkg_info_installed(name, di);
+        return 0;
+    }
+    if (di >= 0) {
+        pkg_say("Package: "); pkg_say(db.rec[di].name); pkg_say("\n");
+        pkg_say("Version: "); pkg_say(db.rec[di].version); pkg_say("\n");
+        pkg_say("Installed: yes\n");
+        pkg_say("Files:");
+        for (int f = 0; f < db.rec[di].nfiles; f++) {
+            pkg_say(" "); pkg_say(db.rec[di].files[f]);
+        }
+        pkg_say("\nDependencies: ");
+        if (db.rec[di].ndeps == 0) pkg_say("none");
+        for (int d = 0; d < db.rec[di].ndeps; d++) {
+            if (d > 0) pkg_say(", ");
+            pkg_say(db.rec[di].deps[d]);
+        }
+        pkg_say("\n");
+        return 0;
+    }
+    /* Legacy payload index entries (hello, demo). */
+    static char lbuf[4096];
+    long ln = pkg_read_text(PKG_REPO_DIR "/legacy.index", lbuf, (long)sizeof lbuf - 1);
+    if (ln > 0) {
+        long p = 0;
+        while (p < ln) {
+            long eol = p;
+            while (eol < ln && lbuf[eol] != '\n') eol++;
+            long ll = eol - p;
+            long k = 0;
+            while (k < ll && lbuf[p + k] != ' ' && lbuf[p + k] != '\t') k++;
+            if (k == (long)wc_strlen(name)) {
+                int same = 1;
+                for (long q = 0; q < k; q++)
+                    if (lbuf[p + q] != name[q]) { same = 0; break; }
+                if (same) {
+                    pkg_say("Package: "); pkg_say(name); pkg_say("\n");
+                    long q = p + k;
+                    while (q < ll && (lbuf[q] == ' ' || lbuf[q] == '\t')) q++;
+                    long vs = q;
+                    while (q < ll && lbuf[q] != ' ' && lbuf[q] != '\t') q++;
+                    pkg_say("Version: ");
+                    for (long z = vs; z < q; z++) {
+                        char c = lbuf[p + z];
+                        wc_write(STDOUT_FILENO, &c, 1);
+                    }
+                    pkg_say("\nRepository: legacy payload\nDescription: ");
+                    while (q < ll && (lbuf[q] == ' ' || lbuf[q] == '\t')) q++;
+                    for (long z = q; z < ll; z++) {
+                        char c = lbuf[p + z];
+                        wc_write(STDOUT_FILENO, &c, 1);
+                    }
+                    pkg_say("\n");
+                    pkg_info_installed(name, -1);
+                    return 0;
+                }
+            }
+            p = eol < ln ? eol + 1 : ln;
+        }
+    }
+    ut_err2("pkg: package not found: ", name);
+    return 1;
+}
+
 void _start(int argc, char **argv)
 {
     /* CLI package manager over the local VFS repository (/var/lib/pkg/repo):
      *   pkg add FILE.wcpkg... | list [--installed] | search WORD |
-     *   installed | install NAME | remove NAME
-     * With no argument the original /net/fetched window mode runs unchanged. */
+     *   info NAME | installed | install NAME | remove NAME | upgrade [NAME...]
+     * /var/lib/pkg/repo/index is a wcpkg-index-v1 offline repository (archives
+     * in the same directory); legacy.index keeps the original hello/demo
+     * payload entries for pkgtop/add compatibility. With no argument the
+     * original /net/fetched window mode runs unchanged. */
     if (argc > 1) {
         const char *cmd = argv[1];
-        const char *idx_path = "/var/lib/pkg/repo/index";
         char ibuf[4096];
-        long fd = wc_open(idx_path);
-        long ilen = 0;
-        if (fd >= 0) {
-            long got;
-            while (ilen < (long)sizeof ibuf - 1 &&
-                   (got = wc_read(fd, ibuf + ilen, (unsigned long)(sizeof ibuf - 1 - (unsigned long)ilen))) > 0)
-                ilen += got;
-            if (fd > 2) wc_close(fd);
+        long ilen = pkg_read_text(PKG_REPO_DIR "/legacy.index", ibuf,
+                                  (long)sizeof ibuf - 1);
+        if (ilen < 0) {
+            ilen = pkg_read_text(PKG_REPO_DIR "/index", ibuf,
+                                 (long)sizeof ibuf - 1);
+            if (ilen > 0 && ilen >= 15 && ibuf[0] == 'w' && ibuf[1] == 'c' &&
+                ibuf[2] == 'p' && ibuf[3] == 'k' && ibuf[4] == 'g' &&
+                ibuf[5] == '-')
+                ilen = 0;           /* never treat the v1 index as legacy */
         }
+        if (ilen < 0) ilen = 0;
         ibuf[ilen] = 0;
         if (wc_streq(cmd, "add")) {
             wc_exit(pkg_cmd_add(argc, argv));
@@ -781,43 +1090,75 @@ void _start(int argc, char **argv)
             pkg_print_db(1);
             wc_exit(0);
         }
-        if (wc_streq(cmd, "list") || wc_streq(cmd, "search") || wc_streq(cmd, "install")) {
-            if (wc_streq(cmd, "list") && ilen == 0) {
-                pkg_print_db(1);
-                wc_exit(0);
+        if (wc_streq(cmd, "info")) {
+            if (argc < 3) {
+                wc_write(STDOUT_FILENO, "usage: pkg info NAME\n",
+                         wc_strlen("usage: pkg info NAME\n"));
+                wc_exit(2);
             }
-            if (ilen == 0) {
-                wc_write(STDOUT_FILENO, "pkg: no repository index at /var/lib/pkg/repo/index\n", wc_strlen("pkg: no repository index at /var/lib/pkg/repo/index\n"));
-                wc_exit(1);
+            wc_exit(pkg_cmd_info(argv[2]));
+        }
+        if (wc_streq(cmd, "remove")) {
+            if (argc < 3) {
+                wc_write(STDOUT_FILENO, "usage: pkg remove NAME\n",
+                         wc_strlen("usage: pkg remove NAME\n"));
+                wc_exit(2);
             }
-            if (wc_streq(cmd, "list")) {
+            wc_exit(pkg_cmd_remove(argv[2]));
+        }
+        if (wc_streq(cmd, "upgrade")) {
+            wc_exit(pkg_cmd_upgrade(argc, argv));
+        }
+        if (wc_streq(cmd, "list")) {
+            if (ilen > 0) {
                 wc_write(STDOUT_FILENO, ibuf, (unsigned long)ilen);
-                pkg_print_db(1);
-                wc_exit(0);
+                if (ibuf[ilen - 1] != '\n')
+                    wc_write(STDOUT_FILENO, "\n", 1);
             }
-            if (wc_streq(cmd, "search")) {
-                if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg search WORD\n", wc_strlen("usage: pkg search WORD\n")); wc_exit(2); }
-                const char *w = argv[2];
-                long p = 0;
-                while (p < ilen) {
-                    long e = p;
-                    while (e < ilen && ibuf[e] != '\n') e++;
-                    int hit = 0;
-                    for (long q = p; q + (long)wc_strlen(w) <= e; q++) {
-                        int k = 0;
-                        while (w[k] && ibuf[q + k] == w[k]) k++;
-                        if (w[k] == 0) { hit = 1; break; }
-                    }
-                    if (hit) {
-                        wc_write(STDOUT_FILENO, ibuf + p, (unsigned long)(e - p));
-                        wc_write(STDOUT_FILENO, "\n", wc_strlen("\n"));
-                    }
-                    p = e < ilen ? e + 1 : ilen;
+            pkg_print_index();
+            pkg_print_db(1);
+            wc_exit(0);
+        }
+        if (wc_streq(cmd, "search")) {
+            if (argc < 3) {
+                wc_write(STDOUT_FILENO, "usage: pkg search WORD\n",
+                         wc_strlen("usage: pkg search WORD\n"));
+                wc_exit(2);
+            }
+            const char *w = argv[2];
+            long p = 0;
+            while (p < ilen) {
+                long e = p;
+                while (e < ilen && ibuf[e] != '\n') e++;
+                if (pkg_text_contains(ibuf + p, e - p, w)) {
+                    wc_write(STDOUT_FILENO, ibuf + p, (unsigned long)(e - p));
+                    wc_write(STDOUT_FILENO, "\n", 1);
                 }
-                wc_exit(0);
+                p = e < ilen ? e + 1 : ilen;
             }
-            if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg install NAME\n", wc_strlen("usage: pkg install NAME\n")); wc_exit(2); }
+            if (pkg_repo_index_load()) {
+                for (int i = 0; i < pkg_repo_idx.count; i++) {
+                    const struct wcpkg_index_entry *e = &pkg_repo_idx.pkg[i];
+                    long nl = (long)wc_strlen(e->name);
+                    if (pkg_text_contains(e->name, nl, w) ||
+                        pkg_text_contains(e->description,
+                                          (long)wc_strlen(e->description), w))
+                        pkg_print_index_line(e);
+                }
+            }
+            wc_exit(0);
+        }
+        if (wc_streq(cmd, "install")) {
+            if (argc < 3) {
+                wc_write(STDOUT_FILENO, "usage: pkg install NAME\n",
+                         wc_strlen("usage: pkg install NAME\n"));
+                wc_exit(2);
+            }
             const char *name = argv[2];
+            int irc = pkg_cmd_install_named(name);
+            if (irc >= 0)
+                wc_exit(irc);
+            /* Legacy payload entry (hello/demo): copy to /tmp/pkg/bin. */
             int found = 0;
             long p = 0;
             while (p < ilen) {
@@ -835,7 +1176,7 @@ void _start(int argc, char **argv)
             wc_mkdir("/tmp/pkg", 0755);
             wc_mkdir("/tmp/pkg/bin", 0755);
             char src[128], dst[160];
-            ut_join(src, sizeof src, "/var/lib/pkg/repo", name);
+            ut_join(src, sizeof src, PKG_REPO_DIR, name);
             ut_join(dst, sizeof dst, "/tmp/pkg/bin", name);
             long in = wc_open(src);
             if (in < 0) {
@@ -854,8 +1195,8 @@ void _start(int argc, char **argv)
             wc_close(in);
             wc_close(out);
             wc_chmod(dst, 0755);
-            /* record in /tmp/pkg/installed */
-                        long dfd = wc_open_flags("/tmp/pkg/installed", WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
+            long dfd = wc_open_flags("/tmp/pkg/installed",
+                                     WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
             if (dfd >= 0) {
                 wc_write(dfd, name, wc_strlen(name));
                 wc_write(dfd, "\n", 1);
@@ -880,14 +1221,9 @@ void _start(int argc, char **argv)
             pkg_print_db(0);
             wc_exit(0);
         }
-        if (wc_streq(cmd, "upgrade")) {
-            wc_exit(pkg_cmd_upgrade(argc, argv));
-        }
-        if (wc_streq(cmd, "remove")) {
-            if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg remove NAME\n", wc_strlen("usage: pkg remove NAME\n")); wc_exit(2); }
-            wc_exit(pkg_cmd_remove(argv[2]));
-        }
-        wc_write(STDOUT_FILENO, "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME|upgrade [NAME...]]\n", wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME|upgrade [NAME...]]\n"));
+        wc_write(STDOUT_FILENO,
+                 "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|info NAME|installed|install NAME|remove NAME|upgrade [NAME...]]\n",
+                 wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|info NAME|installed|install NAME|remove NAME|upgrade [NAME...]]\n"));
         wc_exit(2);
     }
 

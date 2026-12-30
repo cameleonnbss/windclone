@@ -47,7 +47,7 @@ static uint64_t *next_table(uint64_t *slot, int level, uint64_t flags)
     }
     uint64_t phys = pmm_alloc_frame();
     if (phys == 0)
-        panic("paging: out of frames while building page tables");
+        return NULL;                 /* caller fails cleanly, no panic */
     sink_add(phys);                  /* private node: whoever is building owns it */
     uint64_t *tbl = pmm_phys_to_virt(phys);
     memset(tbl, 0, FRAME_SIZE);
@@ -56,17 +56,21 @@ static uint64_t *next_table(uint64_t *slot, int level, uint64_t flags)
     return tbl;
 }
 
-void paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags)
+int paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags)
 {
     virt &= ~0xFFFULL;
     phys &= PTE_ADDR_MASK;
 
     uint64_t *tbl = p4;
     tbl = next_table(&tbl[idx(virt, 4)], 4, flags);
+    if (tbl == NULL) return -1;
     tbl = next_table(&tbl[idx(virt, 3)], 3, flags);
+    if (tbl == NULL) return -1;
     tbl = next_table(&tbl[idx(virt, 2)], 2, flags);
+    if (tbl == NULL) return -1;
     tbl[idx(virt, 1)] = phys | flags | PTE_PRESENT;
     __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+    return 0;
 }
 
 void paging_unmap_page(uint64_t virt)
@@ -235,7 +239,7 @@ uint64_t paging_clone_address_space(void)
 {
     uint64_t p4_phys = pmm_alloc_frame();
     if (p4_phys == 0)
-        panic("paging: no frame for a process address space");
+        return 0;                    /* caller frees any sunk tables, no panic */
     uint64_t *np = pmm_phys_to_virt(p4_phys);
     memcpy(np, p4_kernel, FRAME_SIZE);
     sink_add(p4_phys);
@@ -245,7 +249,7 @@ uint64_t paging_clone_address_space(void)
      * another's pages. Split it - copy the PDPT, keep it writable for ring 3. */
     uint64_t l3_phys = pmm_alloc_frame();
     if (l3_phys == 0)
-        panic("paging: no frame for a process PDPT");
+        return 0;
     uint64_t *l3 = pmm_phys_to_virt(l3_phys);
     memcpy(l3, pmm_phys_to_virt(p4_kernel[0] & PTE_ADDR_MASK), FRAME_SIZE);
     np[0] = l3_phys | PTE_PRESENT | PTE_WRITE | PTE_USER;
@@ -257,7 +261,7 @@ uint64_t paging_clone_address_space(void)
     if (l3[0] & PTE_PRESENT) {
         uint64_t l2_phys = pmm_alloc_frame();
         if (l2_phys == 0)
-            panic("paging: no frame for a process page directory");
+            return 0;
         uint64_t *l2 = pmm_phys_to_virt(l2_phys);
         memcpy(l2, pmm_phys_to_virt(l3[0] & PTE_ADDR_MASK), FRAME_SIZE);
         for (uint64_t i = (USER_BASE >> 21); i < 512; i++)

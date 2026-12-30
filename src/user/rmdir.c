@@ -1,6 +1,32 @@
 /* WindClone — /bin/rmdir: remove empty directories.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "locale_user.h"
+
+static void rmdir_error(const char *path, long err)
+{
+    ut_err3("rmdir: failed to remove '", path, "': ");
+    if (err == WC_ENOTEMPTY) {
+        ut_err("Directory not empty\n");
+        return;
+    }
+    if (err == WC_ENOENT) {
+        ut_err("No such file or directory\n");
+        return;
+    }
+    if (err == WC_ENOTDIR) {
+        ut_err("Not a directory\n");
+        return;
+    }
+    if (err == WC_EACCES || err == WC_EPERM) {
+        ut_err("Permission denied\n");
+        return;
+    }
+    char msg[LOC_VAL_MAX];
+    loc_strerror(err, msg, (int)sizeof msg);
+    ut_err(msg);
+    ut_err("\n");
+}
 
 void _start(int argc, char **argv)
 {
@@ -13,9 +39,9 @@ void _start(int argc, char **argv)
     }
     int rc = 0;
     for (; i < argc; i++) {
-        if (wc_rmdir(argv[i]) != 0) {
-            ut_err2("rmdir: failed to remove '", argv[i]);
-            ut_err("rmdir: Directory not empty or missing\n");
+        long r = wc_rmdir(argv[i]);
+        if (r != 0) {
+            rmdir_error(argv[i], r);
             rc = 1;
         }
     }

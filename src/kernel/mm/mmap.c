@@ -224,6 +224,44 @@ static int mprot_ok(uint64_t prot)
     return (prot & ~(uint64_t)(WC_PROT_READ | WC_PROT_WRITE | WC_PROT_EXEC)) == 0;
 }
 
+/* Address-space budget (0.1.797): a process with an explicit mem_limit is
+ * charged leaf frames + page-table frames (proc_mem_used_bytes) plus every
+ * virtual page reserved by a VMA, whether materialised or not.  This is the
+ * same quantity ulimit -v names, so a 64 MiB mmap under a small limit fails at
+ * mmap() with -WC_ENOMEM instead of faulting later. */
+static int proc_page_in_vma(const struct proc *p, uint64_t va)
+{
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        const struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        if (va >= v->start && va < v->start + v->pages * 0x1000ULL)
+            return 1;
+    }
+    return 0;
+}
+
+static int proc_mem_virtual_fits(const struct proc *p, uint64_t add_pages)
+{
+    if (p == NULL || p->mem_limit == 0)
+        return 1;
+    uint64_t vma_pages = 0;
+    for (int i = 0; i < PROC_VMA_MAX; i++)
+        if (p->vma[i].used)
+            vma_pages += p->vma[i].pages;
+    uint64_t resident_vma = 0;
+    for (unsigned i = 0; i < p->npages; i++)
+        if (proc_page_in_vma(p, p->pages[i].va))
+            resident_vma++;
+    uint64_t non_vma = p->npages > resident_vma ? (uint64_t)p->npages - resident_vma : 0;
+    uint64_t used = vma_pages + non_vma + p->ntables;
+    /* Upper bound for fresh 2 MiB page-table branches the new range needs. */
+    uint64_t add = add_pages + (add_pages + 511) / 512 + 3;
+    if (used > UINT64_MAX - add)
+        return 0;
+    return (used + add) <= p->mem_limit / 0x1000ULL;
+}
+
 void unix_mmap_release_frame(uint64_t phys, int shared)
 {
     if (phys == 0)
@@ -334,6 +372,9 @@ int proc_page_fault_demand(uint64_t addr, int write)
         return 0;
     if (paging_flags(va) & PTE_PRESENT)
         return 0;
+    /* One leaf frame plus one page-table frame for a fresh 2 MiB branch. */
+    if (!proc_mem_within_limit(p, 2))
+        return 0;
 
     uint64_t idx = (va - v->start) / 0x1000ULL;
     uint64_t phys = 0;
@@ -357,7 +398,15 @@ int proc_page_fault_demand(uint64_t addr, int write)
     paging_set_table_sink(p->tables, &p->ntables, PROC_TABLES_MAX);
     uint64_t pte = PTE_USER | ((v->prot & WC_PROT_WRITE) ? PTE_WRITE : 0) |
                    ((v->prot & WC_PROT_EXEC) ? 0 : PTE_NX);
-    paging_map_page(va, phys, pte);
+    if (paging_map_page(va, phys, pte) != 0) {
+        paging_set_table_sink(NULL, NULL, 0);
+        paging_set_working(old);
+        if (shared)
+            unix_mmap_release_frame(phys, 1);
+        else
+            pmm_free_frame(phys);
+        return 0;
+    }
     paging_set_table_sink(NULL, NULL, 0);
     paging_set_working(old);
 
@@ -382,6 +431,8 @@ int64_t proc_mmap_region(struct proc *p, uint64_t addr, uint64_t len,
         return WC_EINVAL;
     uint64_t pages = (len + 0xFFFULL) / 0x1000ULL;
     if (pages == 0 || pages > (PROC_MMAP_LIMIT - PROC_MMAP_BASE) / 0x1000ULL)
+        return WC_ENOMEM;
+    if (!proc_mem_virtual_fits(p, pages))
         return WC_ENOMEM;
 
     int anon = (flags & WC_MAP_ANONYMOUS) != 0;

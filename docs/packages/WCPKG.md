@@ -244,6 +244,15 @@ pkg remove NAME              (refuse si un autre paquet installé en dépend)
 pkg upgrade [NAME...]        (met à jour vers la version la plus haute du dépôt)
 ```
 
+Depuis 0.1.797, le dépôt local `/var/lib/pkg/repo/index` est un vrai index
+`wcpkg-index-v1` (`repo: windclone-local`) qui déclare `libbase` 1.1.0,
+`wapp` 2.0.0, `editor` 1.0.0, `game` 1.0.0 et `tool` 1.0.0 avec taille,
+SHA-256 et dépendances ; `pkg list`, `pkg search`, `pkg info NOM` et
+`pkg install NOM` (hors ligne, vérification taille/SHA-256/dépôts) le lisent.
+L'ancien dépôt `hello`/`demo` reste dans `legacy.index`. Le scénario
+`unixpkg2` (`ALL OK (81 checks)` + `PERSIST OK (18 checks)`) couvre
+`pkg info`, l'installation hors ligne, les dépendances et la persistance.
+
 `pkg upgrade` sans nom parcourt les paquets installés, choisit pour chacun la
 version X.Y.Z la plus haute parmi les `.wcpkg` du dépôt, met les dépendances à
 jour d'abord puis le paquet, remplace ses anciens fichiers, met à jour

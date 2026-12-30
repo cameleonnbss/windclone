@@ -53,7 +53,7 @@ for prog in js hello motd ls cat echo tick spin exit waiter bell reaper vanish w
 done
 # Setuid-root helpers: the kernel elevates them at exec and keeps the caller
 # uid in ruid (SYS_RUID) so su/sudo/passwd still know who called them.
-for prog in su sudo passwd; do
+for prog in su sudo passwd crontab at atq atrm; do
     if [ -f "$STAGE/bin/$prog" ]; then
         chmod 4755 "$STAGE/bin/$prog"
     fi

@@ -775,6 +775,46 @@ static struct open_file *reserve(void)
     return NULL;
 }
 
+/* Check write/execute permission on the parent directory of a normalised
+ * tmpfs name ("tmp/ro/file" -> parent "tmp/ro").  Root has no parent entry to
+ * check; standard/archive directories keep their historical writable-overlay
+ * behaviour.  FAT has no POSIX permission bits and is not routed here. */
+static int64_t vfs_parent_perm(const char *name, int need)
+{
+    int cut = -1;
+    for (int i = 0; name[i] != '\0'; i++)
+        if (name[i] == '/') cut = i;
+    if (cut <= 0)
+        return 0;
+    if (cut >= TMPFS_NAME_MAX)
+        return WC_ENAMETOOLONG;
+    char parent[TMPFS_NAME_MAX];
+    for (int i = 0; i < cut; i++) parent[i] = name[i];
+    parent[cut] = '\0';
+    int pidx = tmpfs_lookup(parent);
+    if (pidx >= 0) {
+        if (tmpfs_isdir(parent) != 1)
+            return WC_ENOTDIR;
+        uint32_t cuid = 0, cgid = 0;
+        vfs_current_ids(&cuid, &cgid);
+        if (!perm_check(tmpfs_mode(pidx), tmpfs_uid(pidx), tmpfs_gid(pidx),
+                        cuid, cgid, need))
+            return WC_EACCES;
+        return 0;
+    }
+    char slash_parent[TMPFS_NAME_MAX + 2];
+    slash_parent[0] = '/';
+    for (int i = 0; i <= cut; i++) slash_parent[i + 1] = parent[i];
+    if (unixfs_is_std_dir(slash_parent))
+        return 0;
+    int d = unixfs_isdir(slash_parent);
+    if (d == 1)
+        return 0;
+    if (d == 0)
+        return WC_ENOTDIR;
+    return WC_ENOENT;
+}
+
 int64_t vfs_open_flags(const char *path, uint64_t flags)
 {
     if (path == NULL || path[0] == '\0')
@@ -968,6 +1008,9 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     if (idx < 0) {
         if (!create)
             return WC_ENOENT;
+        int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
         idx = tmpfs_create(name);
         if (idx < 0)
             return idx;           /* WC_ENOSPC or WC_EINVAL */
@@ -1719,6 +1762,11 @@ int64_t vfs_remove(const char *path)
             return WC_EPERM;          /* archive directory stays read-only */
         return WC_ENOENT;
     }
+    {
+        int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+    }
     if (holds_file(idx))
         return WC_EBUSY;
     if (tmpfs_isdir(name) == 1 && tmpfs_has_children(name))
@@ -1744,7 +1792,11 @@ int64_t vfs_rmdir(const char *path)
     int fatvol = -1;
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0) return rr;
-    if (fatvol >= 0 || unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+    if (fatvol >= 0) {
+        if (rpath[0] == '\0') return WC_EPERM;
+        return fat_rmdir(fatvol, rpath);
+    }
+    if (unixfs_is_std_dir(rpath) || procfs_exists(rpath))
         return WC_EPERM;
     char lp[512];
     if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
@@ -1760,6 +1812,11 @@ int64_t vfs_rmdir(const char *path)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
     if (tmpfs_isdir(name) != 1)
         return WC_ENOTDIR;
+    {
+        int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+    }
     if (tmpfs_has_children(name))
         return WC_ENOTEMPTY;
     if (holds_file(idx))
@@ -1792,6 +1849,11 @@ int64_t vfs_mkdir(const char *path)
     int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
         return r;
+    {
+        int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+    }
     /* tmpfs returns the slot index; the VFS contract is 0 on success, like
      * every other mutation here. Explorer tested `r == 0`, so the first folder
      * worked and every later one created a directory but showed an error. */
@@ -2324,8 +2386,25 @@ int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
     int fatvol = -1;
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0) return rr;
-    if (fatvol >= 0)
-        return WC_ENOTDIR;
+    if (fatvol >= 0) {
+        static struct fat_entry ents[256];
+        int n = fat_list_dir(fatvol, rpath, ents, 256);
+        if (n < 0)
+            return n;
+        if (index >= (uint64_t)n)
+            return WC_ENOENT;
+        memcpy(out, &(struct wc_dirent){0}, sizeof *out);
+        const char *nm = ents[index].name;
+        size_t l = strlen(nm);
+        if (l >= WC_NAME_MAX)
+            l = WC_NAME_MAX - 1;
+        memcpy(out->name, nm, l);
+        out->name[l] = '\0';
+        out->namelen = l;
+        out->size = ents[index].size;
+        out->flags = ents[index].is_dir ? WC_ENTRY_DIR : 0;
+        return 0;
+    }
     char lp[512];
     if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
         rpath = lp;
@@ -2784,6 +2863,14 @@ int64_t vfs_rename(const char *from, const char *to)
     int idx = tmpfs_lookup(a);
     if (idx < 0)
         return WC_ENOENT;
+    {
+        int64_t pe = vfs_parent_perm(a, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+        pe = vfs_parent_perm(b, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+    }
     /* A directory is a prefix, so its rename moves the directory and every
      * child name in one checked pass; tmpfs refuses before editing if any new
      * name is taken. The store is flat, so this is the whole subtree. */

@@ -52,7 +52,8 @@ static void ct_path_for(const char *user, char *out, int cap)
     out[o] = '\0';
 }
 
-static int ct_install(const char *path, const char *dst, unsigned mode)
+static int ct_install(const char *path, const char *dst, unsigned mode,
+                      long uid, long gid)
 {
     int from_stdin = wc_streq(path, "-");
     long n;
@@ -99,6 +100,7 @@ static int ct_install(const char *path, const char *dst, unsigned mode)
         ct_err("write error on ", dst);
         return -1;
     }
+    (void)wc_chown(dst, uid, gid);
     (void)wc_chmod(dst, (long)mode);
     wc_disk_sync();
     return 0;
@@ -109,7 +111,7 @@ static const char *ct_default_editor(void)
     return "/bin/vi";
 }
 
-static int ct_edit(const char *dst, unsigned mode)
+static int ct_edit(const char *dst, unsigned mode, long uid, long gid)
 {
     char ed[128];
     ed[0] = '\0';
@@ -174,7 +176,7 @@ static int ct_edit(const char *dst, unsigned mode)
         wc_unlink(tmp);
         return -1;
     }
-    int rc = ct_install(tmp, dst, mode);
+    int rc = ct_install(tmp, dst, mode, uid, gid);
     wc_unlink(tmp);
     return rc;
 }
@@ -265,7 +267,7 @@ void _start(int argc, char **argv)
         if (argc > 3 && argc > 2) {
             /* -e plus extra args already checked above */
         }
-        wc_exit(ct_edit(dst, mode) == 0 ? 0 : 1);
+        wc_exit(ct_edit(dst, mode, (long)tu.uid, (long)tu.gid) == 0 ? 0 : 1);
     }
-    wc_exit(ct_install(op, dst, mode) == 0 ? 0 : 1);
+    wc_exit(ct_install(op, dst, mode, (long)tu.uid, (long)tu.gid) == 0 ? 0 : 1);
 }

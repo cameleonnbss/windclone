@@ -73,6 +73,7 @@ enum {
 struct sh_token {
     int type;
     int quoted;
+    int line;
     char raw[SH_WORD_MAX];
 };
 
@@ -87,6 +88,7 @@ struct node {
     int type;
     int a, b, c, d;
     int next;
+    int line;
 };
 
 struct scmd {
@@ -140,6 +142,7 @@ static char *env_ptrs[VAR_MAX + 1];
 static char filebuf[SH_SCRIPT_MAX + 1];
 
 static int last_status;
+static int current_lineno = 1;
 static int shell_exit_flag;
 static int shell_exit_code;
 static int in_child_process;
@@ -732,10 +735,20 @@ static void copy_dquote(struct lexer *lx, struct sh_token *t, int *o)
     }
 }
 
+static int count_newlines_to(const char *s, int end)
+{
+    int n = 0;
+    for (int i = 0; i < end && s[i] != '\0'; i++)
+        if (s[i] == '\n')
+            n++;
+    return n;
+}
+
 static void lex_token(struct lexer *lx, struct sh_token *t)
 {
     t->type = T_EOF;
     t->quoted = 0;
+    t->line = 1;
     t->raw[0] = '\0';
     for (;;) {
         char c = lx->s[lx->i];
@@ -750,6 +763,7 @@ static void lex_token(struct lexer *lx, struct sh_token *t)
         }
         break;
     }
+    t->line = 1 + count_newlines_to(lx->s, lx->i);
     char c = lx->s[lx->i];
     if (c == '\0')
         return;
@@ -892,6 +906,7 @@ static int node_new(int type, int a, int b, int c)
     nodes[i].c = c;
     nodes[i].d = 0;
     nodes[i].next = 0;
+    nodes[i].line = 0;
     return i;
 }
 
@@ -984,6 +999,7 @@ static int parse_simple(struct parser *p)
     c->nw = 0;
     c->nr = 0;
     c->roff = 0;
+    int start_line = p->cur.line;
     int rstart = 0, rcount = 0;
     while (p->cur.type == T_WORD || is_redir_token(p->cur.type)) {
         if (p->cur.type == T_WORD) {
@@ -1017,6 +1033,7 @@ static int parse_simple(struct parser *p)
         par_err(p, "too complex");
         return -1;
     }
+    nodes[ni].line = start_line;
     return ni;
 }
 
@@ -1816,9 +1833,16 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     }
     const char *val;
     int is_set;
+    char lineno_buf[24];
     if (posnum >= 0) {
         val = param_get(posnum);
         is_set = (posnum == 0) || (posnum >= 1 && posnum <= npos);
+    } else if (wc_streq(name, "LINENO")) {
+        int lo = 0;
+        app_num(lineno_buf, &lo, sizeof lineno_buf, current_lineno);
+        lineno_buf[lo] = '\0';
+        val = lineno_buf;
+        is_set = 1;
     } else {
         val = var_get(name);
         is_set = val != 0;
@@ -2290,7 +2314,15 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
     nm[k] = '\0';
     e->i = q;
     e->started = 1;
-    append_value(e, x, b, var_get(nm) != 0 ? var_get(nm) : "");
+    if (wc_streq(nm, "LINENO")) {
+        char nb[24];
+        int no = 0;
+        app_num(nb, &no, sizeof nb, current_lineno);
+        nb[no] = '\0';
+        append_value(e, x, b, nb);
+    } else {
+        append_value(e, x, b, var_get(nm) != 0 ? var_get(nm) : "");
+    }
 }
 
 static const char *backtick_body(const char *s, int *ip, char *out, int cap)
@@ -3261,6 +3293,8 @@ static int builtin_pwd(void)
 
 static int builtin_export(int argc, char **argv)
 {
+    if (argc > 1 && wc_streq(argv[1], "-p"))
+        argc = 1;
     if (argc <= 1) {
         for (int i = 0; i < VAR_MAX; i++) {
             if (!vars[i].used || !vars[i].exported)
@@ -3320,11 +3354,35 @@ static int builtin_echo(int argc, char **argv)
 static int builtin_read(int argc, char **argv)
 {
     int raw = 0;
+    int delim = '\n';
     int a = 1;
     while (a < argc && argv[a][0] == '-' && argv[a][1] != '\0') {
-        for (int k = 1; argv[a][k] != '\0'; k++)
-            if (argv[a][k] == 'r') raw = 1;
-        a++;
+        const char *opt = argv[a];
+        if (wc_streq(opt, "--")) {
+            a++;
+            break;
+        }
+        if (wc_streq(opt, "-r")) {
+            raw = 1;
+            a++;
+            continue;
+        }
+        if (wc_streq(opt, "-d")) {
+            if (a + 1 >= argc) {
+                err_str("sh: read: -d requires an argument\n");
+                return 2;
+            }
+            delim = (unsigned char)argv[a + 1][0];
+            a += 2;
+            continue;
+        }
+        if (opt[1] == 'd' && opt[2] != '\0') {
+            delim = (unsigned char)opt[2];
+            a++;
+            continue;
+        }
+        err_str("sh: read: invalid option\n");
+        return 2;
     }
     char line[SH_LINE_MAX];
     int n = 0;
@@ -3335,13 +3393,13 @@ static int builtin_read(int argc, char **argv)
         if (r <= 0)
             break;
         got = 1;
-        if (ch == '\n')
+        if ((unsigned char)ch == (unsigned char)delim)
             break;
         if (!raw && ch == '\\') {
             long r2 = wc_read(STDIN_FILENO, &ch, 1);
             if (r2 <= 0)
                 break;
-            if (ch == '\n')
+            if ((unsigned char)ch == (unsigned char)'\n')
                 continue;
             if (n + 1 < SH_LINE_MAX) line[n++] = ch;
             continue;
@@ -3846,6 +3904,264 @@ static int builtin_umask(int argc, char **argv)
     return 0;
 }
 
+/* --- getopts (0.1.797) ------------------------------------------------ */
+static int go_explicit;
+static const char **go_args;
+static int go_nargs;
+static long go_last_ind = -1;
+static unsigned long go_hash;
+static int go_off;
+
+static const char *go_arg_at(int idx)
+{
+    if (go_explicit)
+        return (idx >= 1 && idx <= go_nargs) ? go_args[idx - 1] : 0;
+    return (idx >= 1 && idx <= npos) ? pos_params[idx - 1] : 0;
+}
+
+static void go_set_optind(long v)
+{
+    char nb[24];
+    int o = 0;
+    app_num(nb, &o, sizeof nb, v);
+    nb[o] = '\0';
+    var_set("OPTIND", nb, 0);
+}
+
+static int builtin_getopts(int argc, char **argv)
+{
+    if (argc < 3) {
+        err_str("sh: getopts: usage: getopts optstring name [arg...]\n");
+        return 2;
+    }
+    const char *optstr = argv[1];
+    const char *name = argv[2];
+    if (!valid_name(name)) {
+        err2("sh: getopts: ", name, ": invalid variable name");
+        return 2;
+    }
+    int silent = (optstr[0] == ':');
+    const char *opts = silent ? optstr + 1 : optstr;
+    go_explicit = (argc > 3);
+    if (go_explicit) {
+        go_args = (const char **)&argv[3];
+        go_nargs = argc - 3;
+    } else {
+        go_args = 0;
+        go_nargs = npos;
+    }
+    unsigned long h = 1469598103934665603UL;
+    h ^= go_explicit ? 0x11UL : 0x22UL;
+    h *= 1099511628211UL;
+    for (int i = 1; i <= go_nargs; i++) {
+        const char *a = go_arg_at(i);
+        if (a == 0)
+            break;
+        for (const unsigned char *q = (const unsigned char *)a; *q != 0; q++) {
+            h ^= (unsigned long)*q;
+            h *= 1099511628211UL;
+        }
+        h ^= 0xFFUL;
+        h *= 1099511628211UL;
+    }
+    long optind = 1;
+    const char *oi = var_get("OPTIND");
+    if (oi != 0 && oi[0] != '\0')
+        optind = parse_long(oi);
+    if (optind < 1)
+        optind = 1;
+    if (optind != go_last_ind || h != go_hash)
+        go_off = 0;
+    const char *arg = go_arg_at((int)optind);
+    if (arg == 0 || arg[0] != '-' || arg[1] == '\0') {
+        var_set(name, "?", 0);
+        go_last_ind = optind;
+        go_hash = h;
+        go_set_optind(optind);
+        return 1;
+    }
+    if (arg[1] == '-' && arg[2] == '\0') {
+        optind++;
+        go_off = 0;
+        var_set(name, "?", 0);
+        go_last_ind = optind;
+        go_hash = h;
+        go_set_optind(optind);
+        return 1;
+    }
+    if (go_off == 0)
+        go_off = 1;
+    char oc = arg[go_off++];
+    const char *rest = 0;
+    if (arg[go_off] == '\0') {
+        optind++;
+        go_off = 0;
+    } else {
+        rest = arg + go_off;
+    }
+    char ocs[2];
+    ocs[0] = oc;
+    ocs[1] = '\0';
+    const char *q = opts;
+    while (*q != '\0' && *q != oc)
+        q++;
+    if (*q == '\0') {
+        var_set(name, "?", 0);
+        var_set("OPTARG", ocs, 0);
+        if (!silent)
+            err2("sh: getopts: illegal option -- ", ocs, "");
+        go_last_ind = optind;
+        go_hash = h;
+        go_set_optind(optind);
+        return 0;
+    }
+    if (q[1] == ':') {
+        const char *val = 0;
+        if (rest != 0) {
+            val = rest;
+            optind++;
+            go_off = 0;
+        } else {
+            const char *next = go_arg_at((int)optind);
+            if (next != 0) {
+                val = next;
+                optind++;
+            }
+        }
+        if (val == 0) {
+            if (silent) {
+                var_set(name, ":", 0);
+                var_set("OPTARG", ocs, 0);
+            } else {
+                var_set(name, "?", 0);
+                err2("sh: getopts: option requires an argument -- ", ocs, "");
+            }
+        } else {
+            var_set(name, ocs, 0);
+            var_set("OPTARG", val, 0);
+        }
+    } else {
+        var_set(name, ocs, 0);
+        var_unset("OPTARG");
+    }
+    go_last_ind = optind;
+    go_hash = h;
+    go_set_optind(optind);
+    return 0;
+}
+
+/* --- times / ulimit (0.1.797) ----------------------------------------- */
+static void fmt_time_ticks(long ticks, char *out, int cap)
+{
+    if (ticks < 0)
+        ticks = 0;
+    long ms = ticks * 10;
+    long sec = ms / 1000;
+    long m = sec / 60;
+    long s = sec % 60;
+    long f = ms % 1000;
+    int o = 0;
+    app_num(out, &o, cap, m);
+    app_ch(out, &o, cap, 'm');
+    app_num(out, &o, cap, s);
+    app_ch(out, &o, cap, '.');
+    if (f < 100) app_ch(out, &o, cap, '0');
+    if (f < 10) app_ch(out, &o, cap, '0');
+    app_num(out, &o, cap, f);
+    app_ch(out, &o, cap, 's');
+    out[o < cap ? o : cap - 1] = '\0';
+}
+
+static int builtin_times(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct wc_proc_info pi;
+    long ticks = 0;
+    if (wc_proc_info(0, &pi) == 0)
+        ticks = (long)pi.cpu_ticks;
+    char a[40], b[40];
+    fmt_time_ticks(ticks, a, (int)sizeof a);
+    fmt_time_ticks(0, b, (int)sizeof b);
+    out_str(STDOUT_FILENO, a);
+    out_str(STDOUT_FILENO, " ");
+    out_str(STDOUT_FILENO, b);
+    out_str(STDOUT_FILENO, "\n");
+    out_str(STDOUT_FILENO, b);
+    out_str(STDOUT_FILENO, " ");
+    out_str(STDOUT_FILENO, b);
+    out_str(STDOUT_FILENO, "\n");
+    return 0;
+}
+
+static int builtin_ulimit(int argc, char **argv)
+{
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-v")) {
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--")) {
+            i++;
+            break;
+        }
+        err2("sh: ulimit: unsupported option: ", argv[i], "");
+        return 2;
+    }
+    if (i >= argc) {
+        long r = wc_mem_limit(0);
+        if (r < 0) {
+            err_str("sh: ulimit: cannot read limit\n");
+            return 1;
+        }
+        if (r == 0) {
+            out_str(STDOUT_FILENO, "unlimited\n");
+        } else {
+            wc_put_dec(STDOUT_FILENO, (unsigned long)(r / 1024));
+            out_str(STDOUT_FILENO, "\n");
+        }
+        return 0;
+    }
+    if (i + 1 < argc) {
+        err_str("sh: ulimit: too many arguments\n");
+        return 2;
+    }
+    const char *arg = argv[i];
+    long bytes;
+    if (wc_streq(arg, "unlimited")) {
+        bytes = -1;
+    } else {
+        if (arg[0] == '\0') {
+            err2("sh: ulimit: ", arg, ": invalid limit");
+            return 1;
+        }
+        long kb = 0;
+        for (int k = 0; arg[k] != '\0'; k++) {
+            if (arg[k] < '0' || arg[k] > '9') {
+                err2("sh: ulimit: ", arg, ": invalid limit");
+                return 1;
+            }
+            kb = kb * 10 + (arg[k] - '0');
+            if (kb > 1048576L) {
+                err2("sh: ulimit: ", arg, ": limit too large");
+                return 1;
+            }
+        }
+        if (kb <= 0) {
+            err2("sh: ulimit: ", arg, ": invalid limit");
+            return 1;
+        }
+        bytes = kb * 1024;
+    }
+    long r = wc_mem_limit(bytes);
+    if (r < 0) {
+        err2("sh: ulimit: ", arg, ": cannot set limit");
+        return 1;
+    }
+    return 0;
+}
+
 static int builtin_exit(int argc, char **argv)
 {
     int code = last_status;
@@ -4160,7 +4476,9 @@ static int is_builtin(const char *name)
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
            wc_streq(name, "export") || wc_streq(name, "echo") ||
            wc_streq(name, "exit") || wc_streq(name, "unset") ||
-           wc_streq(name, "umask") || wc_streq(name, "jobs") ||
+           wc_streq(name, "umask") || wc_streq(name, "ulimit") ||
+           wc_streq(name, "getopts") || wc_streq(name, "times") ||
+           wc_streq(name, "jobs") ||
            wc_streq(name, "fg") || wc_streq(name, "bg") || wc_streq(name, "read") ||
            wc_streq(name, "true") || wc_streq(name, "false") ||
            wc_streq(name, ":") || wc_streq(name, "local") ||
@@ -4190,6 +4508,9 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "exit")) return builtin_exit(argc, argv);
     if (wc_streq(n, "unset")) return builtin_unset(argc, argv);
     if (wc_streq(n, "umask")) return builtin_umask(argc, argv);
+    if (wc_streq(n, "ulimit")) return builtin_ulimit(argc, argv);
+    if (wc_streq(n, "getopts")) return builtin_getopts(argc, argv);
+    if (wc_streq(n, "times")) return builtin_times(argc, argv);
     if (wc_streq(n, "jobs")) return builtin_jobs(argc, argv);
     if (wc_streq(n, "fg")) return builtin_fg(argc, argv);
     if (wc_streq(n, "bg")) return builtin_bg(argc, argv);
@@ -4978,6 +5299,8 @@ static int exec_node(int ni, int cond_mode)
     if (ni <= 0 || ni >= nnodes)
         return 0;
     struct node *n = &nodes[ni];
+    if (n->line > 0)
+        current_lineno = n->line;
     switch (n->type) {
     case N_SIMPLE:
         return exec_simple(n->a, cond_mode);

@@ -170,6 +170,49 @@ run select_two 0 'got=one
 got=two' 'printf "1\n2\n" > '"$TMP"'/selin; select x in one two; do echo "got=$x"; if [ "$x" = two ]; then break; fi; done < '"$TMP"'/selin'
 run select_break_status 0 'loop=b' 'select x in a b; do break; done <<< 2; echo "loop=$x"'
 
+# Lot base Unix 0.1.797: getopts, trap, times, umask, ulimit, read -d/-r,
+# export -p, LINENO, $? after &&/||/pipeline.
+run getopts_basic 0 'a:|b:val|c:|5' 'set -- -a -b val -c; r=; while getopts "ab:c" o; do r="$r$o:$OPTARG|"; done; echo "$r$OPTIND"'
+run getopts_explicit_silent 0 'x:|b:val|?:q|5' 'r=; while getopts ":xb:" o -x -b val -q; do r="$r$o:$OPTARG|"; done; echo "$r$OPTIND"'
+run getopts_cluster 0 'a:|b:val|c:|3' 'set -- -abval -c; r=; while getopts "ab:c" o; do r="$r$o:$OPTARG|"; done; echo "$r$OPTIND"'
+run getopts_end 0 'b/val/3' 'OPTIND=1; getopts "b:" o -b val; echo "$o/$OPTARG/$OPTIND"'
+run getopts_missing_arg 0 '?/0/2' 'OPTIND=1; getopts "b:" o -b; x=$?; echo "$o/$x/$OPTIND"'
+run trap_exit_code 3 'bye' 'trap "echo bye" EXIT; exit 3'
+run trap_int 0 'caught
+after' 'trap "echo caught" INT; kill -INT $$; echo after'
+run umask_get 0 '0027' 'umask 027; umask'
+run ulimit_query_set 0 'unlimited
+512
+unlimited' 'ulimit -v; ulimit -v 512; ulimit -v; ulimit -v unlimited; ulimit -v'
+run ulimit_bad 0 'rc=1' 'ulimit -v abc; echo rc=$?'
+run read_delim 0 '[alpha]' 'printf "alpha:beta" > '"$TMP"'/rd; read -d : x < '"$TMP"'/rd; echo "[$x]"'
+run read_delim_newline 0 '2' 'printf "one\ntwo:three" > '"$TMP"'/rd2; read -d : x < '"$TMP"'/rd2; echo "$x" > '"$TMP"'/rd2.out; wc -l < '"$TMP"'/rd2.out'
+run read_raw 0 '[a\b c]' 'echo '\''a\b c'\'' > '"$TMP"'/bs; read -r x < '"$TMP"'/bs; echo "[$x]"'
+run read_no_raw 0 '[ab c]' 'echo '\''a\b c'\'' > '"$TMP"'/bs; read x < '"$TMP"'/bs; echo "[$x]"'
+run export_p 0 '1' 'FOO=bar; export FOO; export -p > '"$TMP"'/exp; grep -c "^export FOO=bar$" '"$TMP"'/exp'
+run lineno_lines 0 '1
+2' 'echo $LINENO
+echo ${LINENO}'
+run lineno_func 0 '2' 'f() {
+ echo $LINENO
+}
+f'
+run status_andor_pipe 0 '1
+0
+0
+1
+1' 'false && echo x; echo $?; true || echo y; echo $?; false | true; echo $?; true | false; echo $?; false | false; echo $?'
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'times' </dev/null 2>"$TMP/err")
+st=$?
+n=$(printf '%s\n' "$out" | wc -l)
+if [ "$st" = 0 ] && [ "$n" = 2 ] && printf '%s\n' "$out" | grep -q 'm[0-9]*\.[0-9][0-9][0-9]s [0-9]*m[0-9]*\.[0-9][0-9][0-9]s'; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL times: status=$st lines=$n out=[$out]"
+fi
+
 # interactive-style stdin: script on stdin
 out=$(printf 'echo stdin-ok\nexit 0\n' | PATH=/usr/bin:/bin "$SH" 2>"$TMP/err")
 st=$?

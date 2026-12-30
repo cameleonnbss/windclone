@@ -34,16 +34,12 @@ void _start(int argc, char **argv)
         } else {
             long mr = wc_mkdir(argv[i], 0777);
             if (mr != 0) {
-                if (loc_is_legacy_c()) {
-                    ut_err2("mkdir: cannot create directory '", argv[i]);
-                } else {
-                    char msg[LOC_VAL_MAX];
-                    loc_strerror(mr, msg, (int)sizeof msg);
-                    ut_err3("mkdir: cannot create directory '", argv[i],
-                            "': ");
-                    ut_err(msg);
-                    ut_err("\n");
-                }
+                char msg[LOC_VAL_MAX];
+                loc_strerror(mr, msg, (int)sizeof msg);
+                ut_err3("mkdir: cannot create directory '", argv[i],
+                        "': ");
+                ut_err(msg);
+                ut_err("\n");
                 rc = 1;
             }
         }

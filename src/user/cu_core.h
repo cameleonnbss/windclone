@@ -265,7 +265,17 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
             }
             p++;
             char c = e;
-            if (e == 'n') c = '\n';
+            if (e >= '0' && e <= '7') {
+                /* POSIX printf octal escape: 1 to 3 digits, including \0. */
+                int v = e - '0';
+                int digits = 1;
+                while (digits < 3 && p[1] >= '0' && p[1] <= '7') {
+                    v = v * 8 + (p[1] - '0');
+                    p++;
+                    digits++;
+                }
+                c = (char)(v & 0xff);
+            } else if (e == 'n') c = '\n';
             else if (e == 't') c = '\t';
             else if (e == 'r') c = '\r';
             else if (e == 'a') c = '\a';

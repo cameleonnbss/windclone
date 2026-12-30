@@ -6,6 +6,7 @@
  * accepted for scripts that ask for it explicitly: mv always keeps dates.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "locale_user.h"
 
 static void mv_set_times(const char *dst, const struct wc_stat *st)
 {
@@ -59,8 +60,13 @@ void _start(int argc, char **argv)
     int rc = 0;
     for (int k = i; k < argc - 1; k++) {
         struct wc_stat st;
-        if (wc_stat(argv[k], &st) < 0) {
-            ut_err2("mv: cannot stat '", argv[k]);
+        long sr = wc_stat(argv[k], &st);
+        if (sr < 0) {
+            ut_err3("mv: cannot stat '", argv[k], "': ");
+            char msg[LOC_VAL_MAX];
+            loc_strerror(sr, msg, (int)sizeof msg);
+            ut_err(msg);
+            ut_err("\n");
             rc = 1;
             continue;
         }
@@ -81,11 +87,16 @@ void _start(int argc, char **argv)
                 mv_set_times(target, &st);
                 wc_unlink(argv[k]);
             } else {
-                ut_err2("mv: cannot move '", argv[k]);
+                ut_err3("mv: cannot move '", argv[k], "': ");
                 if (!is_dir) {
-                    ut_err("mv: ");
-                    ut_err(ut_err_text(cr));
-                    ut_err("\n");
+                    if (cr == WC_ENOTEMPTY)
+                        ut_err("Directory not empty\n");
+                    else
+                        ut_err(ut_err_text(cr));
+                    if (cr != WC_ENOTEMPTY)
+                        ut_err("\n");
+                } else {
+                    ut_err("cannot move directory across mounts\n");
                 }
                 rc = 1;
             }

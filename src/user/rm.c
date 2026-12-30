@@ -34,51 +34,58 @@ void _start(int argc, char **argv)
     int rc = 0;
     for (; i < argc; i++) {
         struct wc_stat lst;
-        if (wc_lstat(argv[i], &lst) != 0) {
+        long er = wc_lstat(argv[i], &lst);
+        if (er != 0) {
             if (!force) {
-                ut_err2("rm: cannot remove '", argv[i]);
-                if (loc_is_legacy_c()) {
-                    ut_err("rm: No such file or directory\n");
-                } else {
-                    char msg[LOC_VAL_MAX];
-                    loc_strerror(WC_ENOENT, msg, (int)sizeof msg);
-                    ut_err("rm: ");
-                    ut_err(msg);
-                    ut_err("\n");
-                }
+                ut_err3("rm: cannot remove '", argv[i], "': ");
+                char msg[LOC_VAL_MAX];
+                loc_strerror(er, msg, (int)sizeof msg);
+                ut_err(msg);
+                ut_err("\n");
                 rc = 1;
             }
             continue;
         }
         if (lst.type == WC_ENTRY_LINK || (lst.mode & WC_S_IFLNK) == WC_S_IFLNK) {
-            if (wc_unlink(argv[i]) != 0) {
-                ut_err2("rm: cannot remove '", argv[i]);
+            long ur = wc_unlink(argv[i]);
+            if (ur != 0) {
+                ut_err3("rm: cannot remove '", argv[i], "': ");
+                char msg[LOC_VAL_MAX];
+                loc_strerror(ur, msg, (int)sizeof msg);
+                ut_err(msg);
+                ut_err("\n");
                 rc = 1;
             }
             continue;
         }
         if (ut_is_dir(argv[i])) {
             if (!recursive) {
-                ut_err2("rm: cannot remove '", argv[i]);
-                if (loc_is_legacy_c()) {
-                    ut_err("rm: Is a directory\n");
-                } else {
-                    char msg[LOC_VAL_MAX];
-                    loc_strerror(WC_EISDIR, msg, (int)sizeof msg);
-                    ut_err("rm: ");
-                    ut_err(msg);
-                    ut_err("\n");
-                }
+                ut_err3("rm: cannot remove '", argv[i], "': ");
+                char msg[LOC_VAL_MAX];
+                loc_strerror(WC_EISDIR, msg, (int)sizeof msg);
+                ut_err(msg);
+                ut_err("\n");
                 rc = 1;
                 continue;
             }
             if (ut_remove_tree(argv[i]) != 0) {
-                ut_err2("rm: cannot remove '", argv[i]);
+                ut_err3("rm: cannot remove '", argv[i], "': ");
+                char msg[LOC_VAL_MAX];
+                loc_strerror(WC_EACCES, msg, (int)sizeof msg);
+                ut_err(msg);
+                ut_err("\n");
                 rc = 1;
             }
-        } else if (wc_unlink(argv[i]) != 0) {
-            ut_err2("rm: cannot remove '", argv[i]);
-            rc = 1;
+        } else {
+            long ur = wc_unlink(argv[i]);
+            if (ur != 0) {
+                ut_err3("rm: cannot remove '", argv[i], "': ");
+                char msg[LOC_VAL_MAX];
+                loc_strerror(ur, msg, (int)sizeof msg);
+                ut_err(msg);
+                ut_err("\n");
+                rc = 1;
+            }
         }
     }
     wc_exit(rc);

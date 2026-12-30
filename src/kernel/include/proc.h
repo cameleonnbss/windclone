@@ -219,6 +219,7 @@ struct proc {
     uint32_t gid;                /* primary Unix group id                   */
     uint32_t ruid;               /* real uid saved across a setuid exec     */
     uint64_t mmap_next;          /* next free address for mmap()           */
+    uint64_t mem_limit;          /* per-process address-space bytes, 0 = default static caps */
     struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
@@ -253,6 +254,17 @@ struct proc {
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
+
+/* Address-space accounting for the per-process limit (0.1.797): leaf frames
+ * recorded in pages[] plus private page-table frames in tables[].  COW frames
+ * shared with a parent are counted once per process because each address space
+ * maps that page; the parent's original owner was already charged.  Virtual
+ * VMA reservations are charged by mmap.c on top of this when a mapping is
+ * created. */
+uint64_t proc_mem_used_bytes(const struct proc *p);
+/* 1 when charging extra_frames more 4 KiB frames keeps p inside its mem_limit
+ * (or when no explicit limit is set). */
+int  proc_mem_within_limit(const struct proc *p, uint64_t extra_frames);
 
 /* Load `path` into a fresh address space, set up its stack and command line,
  * and make it runnable. argc/argv follow the usermode_run() convention: NULL

@@ -2828,6 +2828,40 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_MEM_LIMIT: {
+        /* Per-process address-space limit in bytes: 0 queries, -1 restores
+         * the default (no explicit limit), a positive value rounds up to a
+         * page.  Returns the previous/current limit in bytes. */
+        struct proc *mp = proc_current_proc();
+        if (mp == NULL) {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+            break;
+        }
+        uint64_t old = mp->mem_limit;
+        uint64_t arg = f->rdi;
+        if (arg == 0) {
+            f->rax = old;
+            break;
+        }
+        if (arg == (uint64_t)-1) {
+            mp->mem_limit = 0;
+            f->rax = old;
+            break;
+        }
+        if (arg < 4096ULL || arg > (1ULL << 30)) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        mp->mem_limit = (arg + 4095ULL) & ~4095ULL;
+        serial_write("mem_limit: pid ");
+        serial_write_dec((uint64_t)mp->pid);
+        serial_write(" bytes ");
+        serial_write_dec(mp->mem_limit);
+        serial_write("\n");
+        f->rax = old;
+        break;
+    }
+
     case SYS_WIN32:
         f->rax = (uint64_t)win32_syscall(f);
         break;

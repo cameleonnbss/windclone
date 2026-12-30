@@ -171,6 +171,19 @@ static void df_num(char *out, int *n, int v, int width)
     while (k > 0 && *n < 140) out[(*n)++] = b[--k];
 }
 
+/* Seconds since 1970-01-01 00:00:00 for the RTC fields, interpreted as UTC.
+ * Civil-from-days arithmetic (Howard Hinnant's public-domain algorithm). */
+static long date_epoch(int year, int month, int day, int hh, int mm, int ss)
+{
+    int y = year - (month <= 2 ? 1 : 0);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (unsigned)((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1);
+    unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    long days = (long)era * 146097L + (long)doe - 719468L;
+    return days * 86400L + (long)hh * 3600L + (long)mm * 60L + (long)ss;
+}
+
 static void print_format(const struct wc_rtc *r, const char *fmt)
 {
     static const char *dn[] = {"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
@@ -209,6 +222,12 @@ static void print_format(const struct wc_rtc *r, const char *fmt)
         case 'w': df_num(out, &n, wd, 1); break;
         case 'F': df_num(out, &n, year, 4); out[n++] = '-'; df_num(out, &n, mo, 2); out[n++] = '-'; df_num(out, &n, day, 2); break;
         case 'T': df_num(out, &n, r->hour, 2); out[n++] = ':'; df_num(out, &n, r->minute, 2); out[n++] = ':'; df_num(out, &n, r->second, 2); break;
+        case 'I': { int h12 = r->hour % 12; if (h12 == 0) h12 = 12; df_num(out, &n, h12, 2); break; }
+        case 'p': df_append(out, &n, r->hour < 12 ? "AM" : "PM"); break;
+        case 'C': df_num(out, &n, year / 100, 2); break;
+        case 's': { long ep = date_epoch(year, mo, day, r->hour, r->minute, r->second); char eb[24]; int el = 0; if (ep < 0) { out[n++] = '-'; ep = -ep; } df_num(eb, &el, (int)(ep % 1000000000L), 1); for (int q = 0; q < el && n < 140; q++) out[n++] = eb[q]; break; }
+        case 'Z': df_append(out, &n, "UTC"); break;
+        case 'z': df_append(out, &n, "+0000"); break;
         case 'D': df_num(out, &n, mo, 2); out[n++] = '/'; df_num(out, &n, day, 2); out[n++] = '/'; df_num(out, &n, year % 100, 2); break;
         case '%': out[n++] = '%'; break;
         case 'n': out[n++] = '\n'; break;

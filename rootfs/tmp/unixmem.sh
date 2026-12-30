@@ -28,8 +28,8 @@ free=$(mi MemFree)
 used=$(mi MemUsed)
 low=$(mi MemFreeLow)
 avail=$(mi MemAvailable)
-if [ "$total" -ge 60000 ]; then r=ok; else r=small; fi
-check memtotal_ge_60m "$r" ok
+if [ "$total" -ge 45000 ]; then r=ok; else r=small; fi
+check memtotal_ge_45m "$r" ok
 check memused_sum "$((free + used))" "$total"
 if [ "$avail" -ge "$free" ]; then r=ok; else r=bad; fi
 check memavailable_ge_free "$r" ok
@@ -95,4 +95,5 @@ if [ $bad = 0 ]; then
     echo "unixmem: ALL OK ($ok checks)"
 else
     echo "unixmem: $bad FAILURES"
+    exit 1
 fi

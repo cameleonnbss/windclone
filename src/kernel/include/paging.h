@@ -29,9 +29,10 @@
  * text window, and load the new CR3. Requires pmm_init() first. */
 void paging_init(void);
 
-/* Map one 4 KiB page. Allocates intermediate tables on demand.
- * Panics if a huge page blocks the path (would need splitting). */
-void paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+/* Map one 4 KiB page. Allocates intermediate tables on demand. Returns 0 on
+ * success, -1 when a table frame cannot be allocated (the caller may free the
+ * leaf and fail cleanly) or when a huge page blocks the path. */
+int paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 
 /* Remove a mapping (leaf cleared + TLB slot flushed). */
 void paging_unmap_page(uint64_t virt);

@@ -343,6 +343,7 @@
 #define SYS_FSTATAT    134 /* (dirfd, path, struct wc_stat *out, flags)       */
 #define SYS_FCHMODAT   135 /* (dirfd, path, mode, flags) -> 0 or -err         */
 #define SYS_FCHOWNAT   136 /* (dirfd, path, uid, gid, flags) -> 0 or -err     */
+#define SYS_MEM_LIMIT  137 /* (bytes, 0 = query) -> current/old limit bytes or -err; per-process address-space limit */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */

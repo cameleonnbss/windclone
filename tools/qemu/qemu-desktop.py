@@ -15683,7 +15683,8 @@ def run_texttools_scenario(iso, shot=None):
                        "/tmp/wc-texttools-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
-        _wc_clean_desktop(mon, W, H)
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -15975,7 +15976,8 @@ def run_pkgtop_scenario(iso, shot=None):
                        "/tmp/wc-pkgtop-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
-        _wc_clean_desktop(mon, W, H)
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -16110,7 +16112,8 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
         LOG = log
         proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
         try:
-            _wc_clean_desktop(mon, W, H)
+            mon.click(493, 104)                     # close About, keep terminal
+            time.sleep(0.35)
             tw = min(TERM_W, W - 40)
             tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
             mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -16133,7 +16136,8 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
             proc, mon, W, H = _wc_boot(iso, disk, log2, monp2, qmpp2,
                                        real_rtc=True)
             try:
-                _wc_clean_desktop(mon, W, H)
+                mon.click(493, 104)                     # close About, keep terminal
+                time.sleep(0.35)
                 tw = min(TERM_W, W - 40)
                 tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
                 mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -16160,7 +16164,8 @@ def run_unixfat_scenario(iso, shot=None):
                        "/tmp/wc-unixfat-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True)
     try:
-        _wc_clean_desktop(mon, W, H)
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -16178,6 +16183,62 @@ def run_unixfat_scenario(iso, shot=None):
         if b"unixfat-proof" not in fh.read():
             raise SystemExit("unixfat: FAT16 image on host lacks unixfat-proof")
     print("    ok: unixfat -> sh /tmp/unixfat.sh (ALL OK), FAT16 image holds unixfat-proof")
+
+
+def run_unix797_fs_scenario(iso, shot=None):
+    """Real MBR-partitioned FAT16 proof (0.1.797): the disk image has an MBR
+    entry 0 type 0x06 at LBA 2048 (tests/host/make_mbr_fat16.py); the kernel
+    must read that table, mount D: and persist files across a reboot."""
+    global LOG
+    log0 = LOG
+    disk = "/tmp/wc-unixfs2.img"
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    mk = os.path.join(root, "tests", "host", "make_mbr_fat16.py")
+    subprocess.run([sys.executable, mk, disk], check=True)
+    log, monp, qmpp = ("/tmp/wc-unixfs2.log", "/tmp/wc-unixfs2-mon",
+                       "/tmp/wc-unixfs2-qmp")
+    LOG = log
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True)
+    try:
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/unixfs2.sh\n")
+        mark, _ = wait_serial_after(mark, r"unixfs2: ALL OK", 120)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    with open(disk, "rb") as fh:
+        if b"persist-0.1.797" not in fh.read():
+            raise SystemExit("unixfs2: FAT16 image on host lacks persist-0.1.797")
+    log2, monp2, qmpp2 = ("/tmp/wc-unixfs2-persist.log",
+                          "/tmp/wc-unixfs2-persist-mon",
+                          "/tmp/wc-unixfs2-persist-qmp")
+    LOG = log2
+    proc, mon, W, H = _wc_boot(iso, disk, log2, monp2, qmpp2, boot_cd=True,
+                               real_rtc=True)
+    try:
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/unixfs2_persist.sh\n")
+        mark, _ = wait_serial_after(mark, r"unixfs2: PERSIST OK", 120)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+    finally:
+        _wc_close(proc, mon)
+        LOG = log0
+    print("    ok: unixfs2 -> MBR entry 0 type 0x06 LBA 2048 mounted D:, FAT16 persist OK")
 
 
 def run_unixshots_scenario(iso, shot=None):
@@ -33928,6 +33989,27 @@ def main():
     if sc == "unixfat":
         run_unixfat_scenario(iso, shot)
         return
+    if sc == "unixsh2":
+        run_unix770_scenario(iso, shot, sc, "unixsh2.sh",
+                             r"unixsh2: ALL OK", 120)
+        return
+    if sc == "unixcu2":
+        run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
+                             r"unixcu2: ALL OK", 120)
+        return
+    if sc == "unixmem2":
+        run_unix770_scenario(iso, shot, sc, "unixmem2.sh",
+                             r"unixmem2: ALL OK", 180)
+        return
+    if sc == "unixpkg2":
+        run_unix770_scenario(iso, shot, sc, "unixpkg2.sh",
+                             r"unixpkg2: ALL OK", 120,
+                             "unixpkg2_persist.sh",
+                             r"unixpkg2: PERSIST OK", 120)
+        return
+    if sc == "unixfs2":
+        run_unix797_fs_scenario(iso, shot)
+        return
 
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
@@ -34162,6 +34244,11 @@ def main():
             ("unixpkupgrade", lambda i, s=None: run_unix770_scenario(i, s, "unixpkupgrade", "pkgupgrade.sh", r"pkgupgrade: ALL OK", 120, "pkgupgrade_persist.sh", r"pkgupgrade: PERSIST OK", 120)),
             ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
+            ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
+            ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
+            ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
+            ("unixpkg2", lambda i, s=None: run_unix770_scenario(i, s, "unixpkg2", "unixpkg2.sh", r"unixpkg2: ALL OK", 120, "unixpkg2_persist.sh", r"unixpkg2: PERSIST OK", 120)),
+            ("unixfs2", lambda i, s=None: run_unix797_fs_scenario(i, s)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

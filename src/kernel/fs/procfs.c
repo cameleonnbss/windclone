@@ -775,16 +775,22 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         return b.n;
     }
     if (eq(path, "proc/meminfo")) {
-        uint64_t total = pmm_total_frames() * 4;
-        uint64_t freek = pmm_free_frames() * 4;
+        /* All five headline figures come straight from the PMM counters: no
+         * page-cache fiction here, because this kernel has no reclaimable
+         * file cache.  MemTotal is the managed frame span (the same number
+         * the boot line prints as frames=), MemFree is the live buddy count,
+         * MemUsed is their difference, MemAvailable equals MemFree, and
+         * MemFreeLow is the lowest free count seen since boot. */
+        uint64_t total = pmm_total_bytes() / 1024ULL;
+        uint64_t freek = pmm_free_bytes() / 1024ULL;
         uint64_t used = total > freek ? total - freek : 0;
-        uint64_t cached = used / 3;
-        uint64_t buffers = used / 10;
-        uint64_t avail = freek + cached;
+        uint64_t cached = 0;
+        uint64_t buffers = 0;
+        uint64_t avail = freek;
         if (avail > total) avail = total;
         sj(&b, "MemTotal:       "); sd(&b, total); sj(&b, " kB\n");
         sj(&b, "MemFree:        "); sd(&b, freek); sj(&b, " kB\n");
-        sj(&b, "MemFreeLow:     "); sd(&b, pmm_min_free_frames() * 4); sj(&b, " kB\n");
+        sj(&b, "MemFreeLow:     "); sd(&b, pmm_min_free_bytes() / 1024ULL); sj(&b, " kB\n");
         sj(&b, "MemAvailable:   "); sd(&b, avail); sj(&b, " kB\n");
         sj(&b, "MemUsed:        "); sd(&b, used); sj(&b, " kB\n");
         sj(&b, "Buffers:        "); sd(&b, buffers); sj(&b, " kB\n");
