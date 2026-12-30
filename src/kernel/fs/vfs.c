@@ -802,6 +802,15 @@ static int64_t vfs_parent_perm(const char *name, int need)
             return WC_EACCES;
         return 0;
     }
+    /* /tmp is the shared sticky directory: mode 1777 owned by root.  Now
+     * that tmpfs does not carry a "tmp" entry, its mode is applied here. */
+    if (strcmp(parent, "tmp") == 0) {
+        uint32_t cuid = 0, cgid = 0;
+        vfs_current_ids(&cuid, &cgid);
+        if (!perm_check(041777u, 0, 0, cuid, cgid, need))
+            return WC_EACCES;
+        return 0;
+    }
     char slash_parent[TMPFS_NAME_MAX + 2];
     slash_parent[0] = '/';
     for (int i = 0; i <= cut; i++) slash_parent[i + 1] = parent[i];
@@ -813,6 +822,46 @@ static int64_t vfs_parent_perm(const char *name, int need)
     if (d == 0)
         return WC_ENOTDIR;
     return WC_ENOENT;
+}
+
+/* Sticky-bit removal rule for names in tmpfs or in /tmp.  A missing child
+ * is allowed (creation); an existing child is checked against the owner of
+ * the sticky directory and the owner of the entry itself. */
+static int64_t vfs_sticky_check(const char *name)
+{
+    int cut = -1;
+    for (int i = 0; name[i] != '\0'; i++)
+        if (name[i] == '/')
+            cut = i;
+    if (cut <= 0 || cut >= TMPFS_NAME_MAX)
+        return 0;
+    char parent[TMPFS_NAME_MAX];
+    for (int i = 0; i < cut; i++)
+        parent[i] = name[i];
+    parent[cut] = '\0';
+    uint32_t pmode = 0, puid = 0;
+    int pidx = tmpfs_lookup(parent);
+    if (pidx >= 0) {
+        pmode = tmpfs_mode(pidx);
+        puid = tmpfs_uid(pidx);
+    } else if (strcmp(parent, "tmp") == 0) {
+        pmode = 041777u;
+        puid = 0;
+    } else {
+        return 0;
+    }
+    if ((pmode & 01000u) == 0)
+        return 0;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (perm_sticky_ok(pmode, puid, 0, cuid, 0))
+        return 0;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return 0;
+    if (perm_sticky_ok(pmode, puid, tmpfs_uid(idx), cuid, 1))
+        return 0;
+    return WC_EACCES;
 }
 
 int64_t vfs_open_flags(const char *path, uint64_t flags)
@@ -1021,11 +1070,11 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     }
     if (made_it) {
         /* A new file belongs to its creator, with the process umask applied
-         * to the default 0644. */
+         * to the default 0666. */
         struct proc *cp = proc_current_proc();
         uint32_t um = cp ? (cp->umask & 0777u) : 0u;
         tmpfs_set_uidgid(idx, cuid, cgid);
-        tmpfs_set_mode(idx, 0100644u & ~um);
+        tmpfs_set_mode(idx, 0100666u & ~um);
     } else {
         /* Owner / group / other check on the low nine bits; root bypasses. */
         int need = mode == WC_O_RDONLY ? PERM_R
@@ -1809,6 +1858,9 @@ int64_t vfs_remove(const char *path)
         int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
         if (pe < 0)
             return pe;
+        pe = vfs_sticky_check(name);
+        if (pe < 0)
+            return pe;
     }
     if (holds_file(idx))
         return WC_EBUSY;
@@ -1859,6 +1911,9 @@ int64_t vfs_rmdir(const char *path)
         int64_t pe = vfs_parent_perm(name, PERM_W | PERM_X);
         if (pe < 0)
             return pe;
+        pe = vfs_sticky_check(name);
+        if (pe < 0)
+            return pe;
     }
     if (tmpfs_has_children(name))
         return WC_ENOTEMPTY;
@@ -1905,7 +1960,10 @@ int64_t vfs_mkdir(const char *path)
         return made;
     uint32_t cuid = 0, cgid = 0;
     vfs_current_ids(&cuid, &cgid);
+    struct proc *cp = proc_current_proc();
+    uint32_t um = cp ? (cp->umask & 0777u) : 0u;
     tmpfs_set_uidgid(made, cuid, cgid);
+    tmpfs_set_mode(made, 0040777u & ~um);
     return 0;
 }
 
@@ -2911,6 +2969,12 @@ int64_t vfs_rename(const char *from, const char *to)
         if (pe < 0)
             return pe;
         pe = vfs_parent_perm(b, PERM_W | PERM_X);
+        if (pe < 0)
+            return pe;
+        pe = vfs_sticky_check(a);
+        if (pe < 0)
+            return pe;
+        pe = vfs_sticky_check(b);
         if (pe < 0)
             return pe;
     }

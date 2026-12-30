@@ -5,6 +5,36 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## README, bannière et image de partage (0.1.809)
+
+- **Logo Windows 11** : `docs/windows-logo.svg`, repris tel quel de
+  `Windows_logo_-_2021.svg` sur Wikimedia Commons
+  (https://upload.wikimedia.org/wikipedia/commons/8/87/Windows_logo_-_2021.svg).
+  Quatre carrés bleus `#0078d4`, géométrie simple du domaine public ; le logo
+  et le nom Windows sont des marques de Microsoft, utilisées ici comme
+  référence visuelle dans un projet amateur non affilié ni approuvé par
+  Microsoft. Le logo remplace l'ancien médaillon « W » dessiné à la main dans
+  `docs/banner-light.svg`, `docs/banner-dark.svg`, `docs/social-preview.svg` et
+  `docs/social-preview.png`. Le générateur est `tools/ci/readme-assets.py`.
+- **Police des titres** : Crimson Text (The Crimson Text Project Authors,
+  Sebastian Kosch / Google Fonts, SIL OFL 1.1,
+  `resources/fonts/CRIMSONTEXT-OFL.txt`), fichiers `CrimsonText-Bold.ttf` et
+  `CrimsonText-Italic.ttf` déjà présents dans `resources/fonts/`. Elle est
+  intégrée en base64 dans les bannières, l'image de partage et les SVG du
+  README, et reste la police serif du moteur du navigateur et des thèmes UI
+  concernés (`tools/build/mkinitrd.sh`).
+- **Police des libellés** : Selawik (Microsoft, SIL OFL 1.1,
+  `resources/fonts/SELAWIK-LICENSE.txt`), fichier `resources/fonts/selawk.ttf`
+  déjà utilisé par l'interface et le navigateur, intégré de la même façon dans
+  les bannières, l'image de partage et les graphiques d'activité.
+- **Captures README** : `docs/screenshots/*-0.1.809.png`, copies d'écran réelles
+  de QEMU (1024×768, entrée PS/2) sur l'ISO 0.1.809, produites par
+  `tools/shots/readme-shots.py` ; le harnais TinyNotebook.exe s'appuie sur le
+  logiciel libre TinyNotebook (Isaac Hronopoulos, MIT, déjà crédité pour
+  0.1.782).
+- **Mise à jour** : `make readme-captures` enchaîne les captures puis
+  `tools/ci/update-readme.py`, avec la date et la version de `version.h`.
+
 ## Lot noyau 0.1.799
 
 - Aucun code libre tiers n'a ete recupere pour ce lot : `module_unload`,
@@ -1231,6 +1261,24 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
 
+## Lot navigateur 0.1.801 (issue #222, integre dans 0.1.807)
+
+- Aucune nouvelle bibliotheque, police, image ou ressource tierce n'a ete
+  ajoutee pour ce lot. Les corrections memoire (`wc_mmap` via `wcbig.h`),
+  les ajustements de fidelite Edge, les tests et la documentation sont du
+  code original WindClone sous licence MIT.
+- Les composants tiers deja credites restent seuls embarques : libcss,
+  libparserutils, libwapcaplet (MIT, NetSurf), gumbo-parser (Apache-2.0),
+  Duktape (MIT), BearSSL (MIT), dav1d 1.5.0 (BSD-2-Clause), simplewebp
+  (BSD-3-Clause), Monocypher (BSD-2-Clause/CC0), les polices Selawik,
+  Crimson Text et JetBrains Mono (licences dans `resources/fonts/` et
+  `docs/CREDITS.md`) ; aucun code tiers n'a ete modifie pour ce lot.
+- Les captures du lot 0.1.801 (`captures/edge-v2-*.png`,
+  `captures/edge-v2-real-*.png`, `captures/edge-fidelite-*.png`,
+  `captures/navigateur-lot2-*.png`, `captures/navigateur-lot3-*.png` et les
+  copies `captures/edgechrome-0.1.801-*.png`) sont des captures d'ecran
+  reelles de QEMU sur l'ISO WindClone 0.1.807, encodees en PNG par
+  `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
 
 ## Lot cmd 18 (0.1.802)
 
@@ -1240,7 +1288,7 @@ WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
 BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
 reseau du noyau deja presents. Aucune nouvelle licence tierce.
 
-## Lot cmd 19 (0.1.805)
+## Lot cmd 19 (0.1.810)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : le client HTTP/2
 (`src/kernel/net/tls.c`), l'encodeur/decodeur HPACK
@@ -1252,7 +1300,7 @@ tables de donnees normatives de la RFC 7541 (Appendix A et B, IETF, editee
 par R. Peon et H. Ruellan, 2015) recopiees comme constantes du protocole ;
 aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
 `vendor/bearssl/`, deja credite ci-dessus). Aucune nouvelle licence tierce.
-## Lot jeux 0.1.805
+## Lot jeux 0.1.810
 
 - Aucune ressource tierce nouvelle : levier, torche de redstone et porte en
   fer utilisent des textures procedurales derivees des tuiles CC0 deja
@@ -1261,5 +1309,19 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   `wincraft-worlds-test.py`, `wincraft-cycle-test.py` (complete) et
   `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
   licence MIT.
-- Captures reelles de QEMU sur l'ISO publiee 0.1.805 :
-  `docs/screenshots/wincraft-0.1.805-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.810 :
+  `docs/screenshots/wincraft-0.1.810-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
+  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+
+## Lot Unix 0.1.806
+
+- Aucun code tiers nouveau : les ajouts `env -i`, `[[ ]]`, ici-documents
+  testes, sticky bit `/tmp`, `umask`, conflit de version et rollback `.wcpkg`,
+  le generateur `tools/packages/build-tool-packages.py` et les 14 paquets
+  d'exemple sont du code original WindClone sous licence MIT. Claude est
+  credite comme co-auteur des commits.
+- Captures reelles de QEMU sur l'ISO 0.1.806 :
+  `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
+- Outils de construction utilises hors ISO (non livres) : NASM, xorriso,
+  QEMU/SeaBIOS/OVMF et la chaine mingw-w64, paquets Ubuntu standards.

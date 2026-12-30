@@ -120,8 +120,10 @@ def main():
 
 
 # Window geometry: WinCraft client at (101, 72), 818 x 581 (see desktop.c).
-CLICK_WORLDS = (512, 477)       # title, 4th button "Mondes"
-CLICK_CREATE = (740, 476)       # Creer button on the Mondes screen
+CLICK_WORLDS = (512, 381)       # title, 2nd button "Multijoueur"
+CLICK_SEED = (528, 526)         # seed field on the Mondes screen
+CLICK_NAME = (528, 476)         # name field on the Mondes screen
+CLICK_CREATE = (740, 526)       # Creer button on the Mondes screen
 CLICK_BACK = (510, 577)         # Retour on the Mondes screen
 CLICK_ROW0 = (436, 202)         # first world name button
 CLICK_DEL0 = (714, 202)         # its Supprimer button
@@ -154,6 +156,7 @@ def run(proc):
     check(r"wincraft: opened", "WinCraft opens from the desktop icon")
     check(r"wincraft: title ready", "title screen ready")
     time.sleep(0.8)
+    m.shot("/tmp/wc-worlds-title.ppm")
 
     # ---- open the Mondes screen from the title ---------------------------
     pos = len(log_text())
@@ -172,11 +175,15 @@ def run(proc):
         time.sleep(0.15)
     m.type_text("alpha")
     time.sleep(0.4)
+    # lot 0.1.807: click the seed field and type the seed 4242
+    click(m, *CLICK_SEED)
+    m.type_text("4242")
+    time.sleep(0.4)
     m.shot("/tmp/wc-worlds-name.ppm")
     click(m, *CLICK_CREATE)
-    check(r"wincraft: world create name=alpha path=/Users/user/WinCraft/worlds/alpha\.wcd",
-          "the Creer button creates the world named alpha in worlds/", 8, pos)
-    check(r"wincraft: world created seed=\d+", "the new named world is generated", 25, pos)
+    check(r"wincraft: world create name=alpha path=/Users/user/WinCraft/worlds/alpha\.wcd seed=4242 seedtext=4242",
+          "the Creer button creates the world named alpha with the typed seed 4242", 8, pos)
+    check(r"wincraft: world created seed=4242\b", "the named world is generated from seed 4242", 25, pos)
     check(r"wincraft: saved /Users/user/WinCraft/worlds/alpha\.wcd edits=\d+.* name=alpha",
           "the named world is saved with its name (version 11)", 8, pos)
 
@@ -200,6 +207,9 @@ def run(proc):
     click(m, *CLICK_ROW0)
     check(r"wincraft: world load name=alpha path=/Users/user/WinCraft/worlds/alpha\.wcd",
           "clicking the world row loads alpha", 6, pos)
+    check(r"wincraft: loaded /Users/user/WinCraft/worlds/alpha\.wcd edits=\d+.* name=alpha",
+          "the named world is reloaded from disk with its name", 25, pos)
+    check(r"seed=4242\b", "the reloaded world keeps its seed 4242", 2, pos)
     check(r"wincraft: loaded /Users/user/WinCraft/worlds/alpha\.wcd edits=\d+.* name=alpha",
           "the save is read back with its saved name (nom sauvegardé)", 8, pos)
     check(r"wincraft: world loaded", "the world loaded event is logged", 4, pos)

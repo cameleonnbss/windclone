@@ -1,0 +1,11 @@
+wcpkg-v1
+name: tr-example
+version: 1.0.0
+description: Exemple wcpkg : transformer des caracteres
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/tr.sh 0755 59 c92f8e55eb54d2d43b87400397635e5272f4c6b4e531d15b74a0af9a61f94c17
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHRyCnByaW50ZiAnYWJjXG4nIHwgdHIgYS16IEEt
+Wgo=
+endfile
+endpkg

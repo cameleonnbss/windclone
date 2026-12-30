@@ -69,7 +69,24 @@ static uint16_t jpg_qt[4][64];
 static uint8_t  jpg_qtok[4];
 static struct jpg_huff jpg_hdc[4], jpg_hac[4];
 static uint8_t  jpg_hdc_ok[4], jpg_hac_ok[4];
+#ifdef WC_BIG_JPEG
+/* Browser: 2.7 MiB of working planes mapped on demand (wcbig.h). */
+static uint8_t (*jpg_planes)[JPEG_SRC_MAX_W * JPEG_SRC_MAX_H];
+static int jpg_planes_ensure(void)
+{
+    if (jpg_planes)
+        return 1;
+    unsigned long bytes = 3UL * JPEG_SRC_MAX_W * JPEG_SRC_MAX_H;
+    void *p = wc_mmap(0, bytes, WC_PROT_READ | WC_PROT_WRITE,
+                      WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+    if (p == WC_MAP_FAILED || (long)p < 0)
+        return 0;
+    jpg_planes = (uint8_t (*)[JPEG_SRC_MAX_W * JPEG_SRC_MAX_H])p;
+    return 1;
+}
+#else
 static uint8_t  jpg_planes[3][JPEG_SRC_MAX_W * JPEG_SRC_MAX_H];
+#endif
 
 static int jpg_ncomp, jpg_w, jpg_h, jpg_maxh, jpg_maxv;
 static int jpg_mcu_w, jpg_mcu_h, jpg_mcu_cols, jpg_mcu_rows;
@@ -517,6 +534,10 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
     if (oh) *oh = 0;
     if (data == NULL || len < 4 || out == NULL)
         return JPEG_ERR_FORMAT;
+#ifdef WC_BIG_JPEG
+    if (!jpg_planes_ensure())
+        return JPEG_ERR_CAP;
+#endif
     if (len >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' &&
         data[3] == 'G' && data[4] == 0x0D && data[5] == 0x0A &&
         data[6] == 0x1A && data[7] == 0x0A)

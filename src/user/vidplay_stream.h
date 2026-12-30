@@ -436,7 +436,7 @@ static int sp_video_decode_front(int *pts_out)
     }
     int w = 0, h = 0;
     int r = h264_decode_frame(sbuf, (int)d->size, h264_nal_len, rgb,
-                              (int)sizeof rgb, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
+                              (int)VP_RGB_BYTES, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
     if (r != JPEG_OK) {
         unsigned n = app_str(logline, 0, "vidplay: stream decode failed code ", sizeof logline);
         n = sp_put_u64(logline, n, (unsigned long long)(r < 0 ? -r : r), sizeof logline);

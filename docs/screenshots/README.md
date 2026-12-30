@@ -6,32 +6,36 @@ real PS/2 mouse and keyboard input through
 [`tools/shots/readme-shots.py`](../../tools/shots/readme-shots.py), the same
 monitor/QMP path as `tools/qemu/qemu-desktop.py`. They are not mock-ups.
 
-## README set — version 0.1.781
+<!-- readme:captures:start -->
+## README set — version 0.1.809
 
-Built from commit `a45474bd` (source version `0.1.781`) and captured with
-`python3 tools/shots/readme-shots.py all`. Screen size is 1024×768, default
-account `user`, local date 29/12/2026.
+Built from commit `984beca2` (source version `0.1.809`) and captured with
+`python3 tools/shots/readme-shots.py all`. Screen size is 1024×768,
+default account `user`, local date 30 December 2026.
 
 | File | What it shows |
 |---|---|
-| `desktop-0.1.781.png` | Windows 11-style desktop: Bloom wallpaper, desktop icons (This PC, Documents, Settings, Browser, Recycle Bin, Installer WindClone, apps and games) and the taskbar. |
-| `start-menu-0.1.781.png` | Start menu open on the pinned apps grid, with search, user and power controls. |
-| `explorer-0.1.781.png` | File Explorer open on the user folders, with the navigation pane, address bar, ribbons and file list. |
-| `settings-0.1.781.png` | Settings, Personalization page: wallpaper, accent colour, icon size, effects, light/dark theme, interface size and additional images. |
-| `powershell-0.1.781.png` | Windows Terminal with a second tab in the PowerShell profile: `Write-Output "WindClone PowerShell"` and `Get-Process` output. |
-| `browser-github-0.1.781.png` | Browser showing `https://github.com/cameleonnbss/windclone` over HTTPS with a verified certificate (TLS 1.2, 15 roots). |
-| `browser-wikipedia-0.1.781.png` | Browser showing `https://fr.wikipedia.org/wiki/Windows_11` over HTTPS, scrolled into the table of contents and article header. |
-| `wincraft-0.1.781.png` | WinCraft in a Solo world: 3D terrain, crosshair, hotbar, hearts, hunger and XP bar. |
-| `doom-0.1.781.png` | DOOM (doomgeneric with the Freedoom IWAD) in E1M1: first-person view, pistol and status bar (health, ammo, armor). |
+| `desktop-0.1.809.png` | Desktop — Windows 11-style wallpaper, icons and taskbar. |
+| `start-menu-0.1.809.png` | Start menu — pinned apps, search and power controls. |
+| `explorer-0.1.809.png` | Explorer — navigation pane, ribbon, address bar and files. |
+| `browser-github-0.1.809.png` | Browser — `github.com/cameleonnbss/windclone` over HTTPS. |
+| `browser-wikipedia-0.1.809.png` | Browser — the French Wikipedia article on Windows 11. |
+| `wincraft-0.1.809.png` | WinCraft — survival world with trees, water, a mob and the hotbar. |
+| `doom-0.1.809.png` | DOOM — E1M1 with the Freedoom IWAD, pistol and status bar. |
+| `win32-exe-0.1.809.png` | Windows `.exe` — TinyNotebook, a real Win32 window, running over the terminal. |
+| `unix-terminal-0.1.809.png` | Unix terminal — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |
 
 The capture script needs a built ISO (`make`) and QEMU:
 
 ```bash
-python3 tools/shots/readme-shots.py all
+make readme-captures
 ```
 
-Choose one session with `a` (desktop, Start menu, Explorer, Settings,
-PowerShell), `b` (browser), `c` (WinCraft) or `d` (DOOM).
+This builds the ISO if needed, takes the captures, then runs
+`tools/ci/update-readme.py` to update both READMEs, this page, the banners,
+the social preview and the activity graphs. Choose one session with
+`python3 tools/shots/readme-shots.py a|b|c|d|e [iso]`.
+<!-- readme:captures:end -->
 
 ## Jeux et correctifs visuels (0.1.783)
 
@@ -105,3 +109,27 @@ Captures reelles de QEMU (1024×768) sur l'ISO 0.1.802 (version 0.1.804 apres re
 |---|---|
 | `doom-e1m4.png` | DOOM in E1M4 after the E1M3 intermission (campaign continues past E1M3, real exit switch of E1M3). |
 | `doom-options-souris.png` | DOOM Options screen opened with a mouse left click in the pause menu (mouse in menus). |
+
+## Fidélité Windows 11 0.1.808 : menus, propriétés, barre des tâches, fenêtres, raccourcis
+
+Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.808, produites par le scénario `w11fid804` (`tools/qemu/qemu-desktop.py`).
+
+| File | What it shows |
+|---|---|
+| `w11-0.1.808-menu-contextuel-fichier.png` | Point 1 : menu contextuel d'un fichier du bureau avec les 8 entrées Ouvrir, Ouvrir avec, Renommer, Copier, Couper, Coller, Supprimer, Propriétés. |
+| `w11-0.1.808-proprietes-fichier.png` | Point 2 : propriétés de `fichier804.txt` (nom, type, emplacement, taille, date, attributs), onglets Général/Détails/Sécurité et boutons Annuler/OK ; le scénario vérifie ensuite Détails, OK puis Annuler. |
+| `w11-0.1.808-barre-taches.png` | Point 3 : clic droit sur l'icône Explorateur de la barre des tâches : Ouvrir une nouvelle fenêtre, Épingler, Fermer la fenêtre. |
+| `w11-0.1.808-barre-taches-apercu.png` | Point 3 : survol de l'icône Explorateur montrant l'aperçu réel de la fenêtre ; la 2e instance ouverte par « Ouvrir une nouvelle fenêtre » est derrière. |
+| `w11-0.1.808-barre-taches-calendrier.png` | Point 3 : clic sur l'horloge de la zone de notification ouvrant le panneau calendrier/notifications. |
+| `w11-0.1.808-fermeture-confirmation.png` | Point 4 : bouton fermer d'un document non enregistré (Bloc-notes) demandant confirmation Enregistrer/Ne pas enregistrer/Annuler, après double-clic maximiser/restaurer et snap au bord gauche. |
+| `w11-0.1.808-raccourcis-paint.png` | Point 5 : Paint après Ctrl+Z (annulation), Ctrl+C/X/V (copier/couper/coller la sélection) et Ctrl+S (enregistrement), avec le disque selectionne ; le scénario enchaine aussi Win, Win+E, Win+D, Win+L, Alt+F4, Alt+Tab et la confirmation de fermeture Paint. |
+
+## Jeux 0.1.809 : WinCraft sans niveaux, titre Minecraft, monde par graine, pioches
+
+Captures reelles QEMU sur l'ISO 0.1.809 de travail, essai `wincraft-worlds-test.py` 22 PASS / 0 FAIL.
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.809-titre.png` | Title screen: scrolling panorama, tilted yellow splash, buttons Solo / Multijoueur / Options / Quitter (Minecraft order). |
+| `wincraft-0.1.809-monde-graine.png` | "Mondes" screen with the new-world form: name "alpha", seed field "4242" focused (white frame), Creer, Retour. |
+| `wincraft-0.1.809-mondes.png` | Saved worlds list after the seeded world is created. |

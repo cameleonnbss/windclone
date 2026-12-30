@@ -63,6 +63,7 @@ enum {
 enum {
     N_SIMPLE = 1, N_PIPE, N_AND, N_OR, N_LIST, N_BG, N_IF, N_WHILE,
     N_FOR, N_SELECT, N_CASE, N_FUNC, N_BRACE, N_SUBSHELL, N_REDIR, N_NOT,
+    N_DBRACKET,
 };
 
 /* redirection kinds */
@@ -131,6 +132,12 @@ static struct wlist wlists[SH_MAX_WLISTS];
 static int nwlists;
 static struct citem citems[SH_MAX_CITEMS];
 static int ncitems;
+
+#define SH_DB_EXPR_MAX 64
+#define SH_DB_TOK_MAX  32
+struct sh_dbexpr { int n; int off[SH_DB_TOK_MAX]; };
+static struct sh_dbexpr dbexprs[SH_DB_EXPR_MAX];
+static int ndbexprs;
 static struct gredir gredirs[SH_MAX_GREDIRS];
 static int ngredirs;
 static char spool[SH_SPOOL_SIZE];
@@ -938,6 +945,7 @@ static void par_err(struct parser *p, const char *what)
 
 static int parse_list(struct parser *p, const char *const *stops, int nstops);
 static int parse_command(struct parser *p);
+static int parse_dbracket(struct parser *p);
 
 static int is_redir_token(int type)
 {
@@ -1387,6 +1395,11 @@ static int parse_command(struct parser *p)
     }
     p->depth++;
     int result = -1;
+    if (tok_is_word(&p->cur, "[[")) {
+        result = parse_dbracket(p);
+        p->depth--;
+        return result;
+    }
     if (p->cur.type == T_LPAREN || tok_is_word(&p->cur, "if") ||
         tok_is_word(&p->cur, "for") || tok_is_word(&p->cur, "while") ||
         tok_is_word(&p->cur, "until") || tok_is_word(&p->cur, "case") ||
@@ -1554,6 +1567,59 @@ static int parse_list(struct parser *p, const char *const *stops, int nstops)
         return -1;
     }
     return n;
+}
+
+/* `[[ expr ]]`: collect the raw tokens up to `]]` into a dbexpr. Each token
+ * keeps its quoting so expansion can strip it at run time. */
+static int parse_dbracket(struct parser *p)
+{
+    par_advance(p);                         /* [[ */
+    if (ndbexprs >= SH_DB_EXPR_MAX) {
+        par_err(p, "too many [[ ]]");
+        return -1;
+    }
+    int ei = ndbexprs++;
+    dbexprs[ei].n = 0;
+    for (;;) {
+        if (p->cur.type == T_EOF) {
+            par_err(p, "]]");
+            return -1;
+        }
+        if (tok_is_word(&p->cur, "]]"))
+            break;
+        const char *raw = 0;
+        if (p->cur.type == T_WORD)
+            raw = p->cur.raw;
+        else if (p->cur.type == T_AND)
+            raw = "&&";
+        else if (p->cur.type == T_OR)
+            raw = "||";
+        else if (p->cur.type == T_LT)
+            raw = "<";
+        else if (p->cur.type == T_GT)
+            raw = ">";
+        else if (p->cur.type == T_LPAREN)
+            raw = "(";
+        else if (p->cur.type == T_RPAREN)
+            raw = ")";
+        else {
+            par_err(p, "]]");
+            return -1;
+        }
+        if (dbexprs[ei].n >= SH_DB_TOK_MAX) {
+            par_err(p, "[[ ]] too long");
+            return -1;
+        }
+        int off = spool_add(raw, -1);
+        if (off < 0) {
+            par_err(p, "script too long");
+            return -1;
+        }
+        dbexprs[ei].off[dbexprs[ei].n++] = off;
+        par_advance(p);
+    }
+    par_advance(p);                         /* ]] */
+    return node_new(N_DBRACKET, ei, 0, 0);
 }
 
 static int parse_script_text(const char *text)
@@ -5294,6 +5360,157 @@ static int exec_case(int ni, int cond_mode)
     return 0;
 }
 
+/* --- [[ expr ]]: recursive descent on the collected tokens ------------- */
+struct dbctx { int ei; int pos; int bad; };
+
+static const char *db_raw(struct dbctx *c, int k)
+{
+    if (k < 0 || k >= dbexprs[c->ei].n)
+        return 0;
+    return spool_get(dbexprs[c->ei].off[k]);
+}
+
+static int db_is(struct dbctx *c, const char *s)
+{
+    const char *t = db_raw(c, c->pos);
+    return t != 0 && wc_streq(t, s);
+}
+
+static int db_word(struct dbctx *c, char *out, int cap)
+{
+    const char *t = db_raw(c, c->pos);
+    if (t == 0) { c->bad = 1; return 0; }
+    c->pos++;
+    expand_single(t, out, cap);
+    return 1;
+}
+
+static int db_or(struct dbctx *c);
+
+static int db_primary(struct dbctx *c)
+{
+    char lhs[SH_FIELD_MAX], rhs[SH_FIELD_MAX];
+    if (db_is(c, "(")) {
+        c->pos++;
+        int v = db_or(c);
+        if (!db_is(c, ")")) { c->bad = 1; return 0; }
+        c->pos++;
+        return v;
+    }
+    if (db_is(c, "-n") || db_is(c, "-z") || db_is(c, "-e") ||
+        db_is(c, "-f") || db_is(c, "-d") || db_is(c, "-r") ||
+        db_is(c, "-w") || db_is(c, "-x") || db_is(c, "-s") ||
+        db_is(c, "-L") || db_is(c, "-h") || db_is(c, "-p")) {
+        char op[8];
+        for (int k = 0; db_raw(c, c->pos)[k] != '\0' && k < 7; k++)
+            op[k] = db_raw(c, c->pos)[k];
+        int ol = 0;
+        while (db_raw(c, c->pos)[ol] != '\0' && ol < 7) ol++;
+        op[ol] = '\0';
+        c->pos++;
+        if (!db_word(c, lhs, (int)sizeof lhs)) return 0;
+        struct wc_stat st;
+        int have = wc_stat(lhs, &st) == 0;
+        if (wc_streq(op, "-n")) return lhs[0] != '\0';
+        if (wc_streq(op, "-z")) return lhs[0] == '\0';
+        if (wc_streq(op, "-e")) return have;
+        if (wc_streq(op, "-f")) return have && st.type != WC_ENTRY_DIR &&
+                                       st.type != WC_ENTRY_LINK;
+        if (wc_streq(op, "-d")) return have && st.type == WC_ENTRY_DIR;
+        if (wc_streq(op, "-r")) return wc_access(lhs, WC_R_OK) == 0;
+        if (wc_streq(op, "-w")) return wc_access(lhs, WC_W_OK) == 0;
+        if (wc_streq(op, "-x")) return wc_access(lhs, WC_X_OK) == 0;
+        if (wc_streq(op, "-s")) return have && st.size > 0;
+        if (wc_streq(op, "-L") || wc_streq(op, "-h"))
+            return have && st.type == WC_ENTRY_LINK;
+        if (wc_streq(op, "-p")) return have && (st.mode & 0170000u) == 0010000u;
+        return 0;
+    }
+    if (!db_word(c, lhs, (int)sizeof lhs)) return 0;
+    if (db_is(c, "==") || db_is(c, "=") || db_is(c, "!=")) {
+        int ne = db_is(c, "!=");
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        int m = shc_wild_match(rhs, lhs);
+        return ne ? !m : m;
+    }
+    if (db_is(c, "-eq") || db_is(c, "-ne") || db_is(c, "-lt") ||
+        db_is(c, "-le") || db_is(c, "-gt") || db_is(c, "-ge")) {
+        char op[8];
+        int ol = 0;
+        while (db_raw(c, c->pos)[ol] != '\0' && ol < 7) { op[ol] = db_raw(c, c->pos)[ol]; ol++; }
+        op[ol] = '\0';
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        long a = parse_long(lhs), b = parse_long(rhs);
+        if (wc_streq(op, "-eq")) return a == b;
+        if (wc_streq(op, "-ne")) return a != b;
+        if (wc_streq(op, "-lt")) return a < b;
+        if (wc_streq(op, "-le")) return a <= b;
+        if (wc_streq(op, "-gt")) return a > b;
+        return a >= b;
+    }
+    if (db_is(c, "<") || db_is(c, ">")) {
+        int gt = db_is(c, ">");
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        int i = 0;
+        while (lhs[i] != '\0' && lhs[i] == rhs[i]) i++;
+        int cmp = (unsigned char)lhs[i] - (unsigned char)rhs[i];
+        return gt ? cmp > 0 : cmp < 0;
+    }
+    return lhs[0] != '\0';
+}
+
+static int db_not(struct dbctx *c)
+{
+    if (db_is(c, "!")) {
+        c->pos++;
+        return !db_not(c);
+    }
+    return db_primary(c);
+}
+
+static int db_and(struct dbctx *c)
+{
+    int v = db_not(c);
+    while (db_is(c, "&&")) {
+        c->pos++;
+        int r = db_not(c);
+        v = v && r;
+    }
+    return v;
+}
+
+static int db_or(struct dbctx *c)
+{
+    int v = db_and(c);
+    while (db_is(c, "||")) {
+        c->pos++;
+        int r = db_and(c);
+        v = v || r;
+    }
+    return v;
+}
+
+static int exec_dbracket(int ni)
+{
+    struct dbctx c;
+    c.ei = nodes[ni].a;
+    c.pos = 0;
+    c.bad = 0;
+    int v = db_or(&c);
+    if (c.pos != dbexprs[c.ei].n) {
+        err_str("sh: [[: unexpected operand\n");
+        return 2;
+    }
+    if (c.bad) {
+        err_str("sh: [[: missing operand\n");
+        return 2;
+    }
+    return v ? 0 : 1;
+}
+
 static int exec_node(int ni, int cond_mode)
 {
     if (ni <= 0 || ni >= nnodes)
@@ -5304,6 +5521,8 @@ static int exec_node(int ni, int cond_mode)
     switch (n->type) {
     case N_SIMPLE:
         return exec_simple(n->a, cond_mode);
+    case N_DBRACKET:
+        return exec_dbracket(ni);
     case N_LIST:
         return exec_list(n->a, cond_mode);
     case N_PIPE:
@@ -5406,6 +5625,7 @@ static int run_script_text(const char *text)
     int saved_nlsts = nlsts;
     int saved_nwlists = nwlists;
     int saved_ncitems = ncitems;
+    int saved_ndb = ndbexprs;
     int saved_ngredirs = ngredirs;
     int saved_nspool = nspool;
     int saved_hd = hd_count;
@@ -5423,6 +5643,7 @@ static int run_script_text(const char *text)
         nlsts = saved_nlsts;
         nwlists = saved_nwlists;
         ncitems = saved_ncitems;
+        ndbexprs = saved_ndb;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
         for (int h = saved_hd; h < hd_count; h++) {
@@ -5445,6 +5666,7 @@ static int run_script_text(const char *text)
         nlsts = saved_nlsts;
         nwlists = saved_nwlists;
         ncitems = saved_ncitems;
+        ndbexprs = saved_ndb;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
     }

@@ -20,6 +20,12 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "wcbig.h"
+/* Large page/image/site buffers are demand-paged mmap regions (wcbig.h):
+ * the kernel marks ~300 MiB of its own BSS as reserved, so the browser ELF
+ * must keep only a small static image to load inside the 46 MiB that remain
+ * with QEMU -m 512. Only pages actually written consume a physical frame. */
+#define WC_BIG_JPEG 1
 #define JPEG_WITH_WEBP 1
 #define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
@@ -28,6 +34,7 @@
  * browser image keeps its size and only downloaded video touches RAM. */
 #define VIDBUF_HDR_CAP   (1 << 22)
 #define VIDBUF_RING_CAP  (1 << 19)
+#define WC_BIG_VIDEO 1
 #include "vidplay_embed.c"
 #include "js/browser_js.h"
 
@@ -78,7 +85,7 @@ struct css_rule {
     int ink, bg, align, margin, bold, italic;
 };
 
-static char page[BR_PAGE_MAX + 1];
+static char *page;
 static unsigned plen;
 static unsigned tags;
 static unsigned long digest;
@@ -114,7 +121,7 @@ static int field_n = 0;
 static int field_focus = 0;
 static int field_active = 0;
 static int fetched_is_page = 0;
-static char last_html[BR_LAST_MAX + 1];
+static char *last_html;
 static int reader_chunk, reader_chunks;
 static int reader_mode;
 static int menu_open;
@@ -308,8 +315,8 @@ static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
 static char htmlbuf[4096];
 static int github_clean_mode, google_login_mode;
-static unsigned char img_file[BR_IMG_FILE_MAX];
-static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
+static unsigned char *img_file;
+static unsigned char *img_rgb;
 static int img_w, img_h, img_loaded, img_mode;
 static char img_src[BR_URL_MAX];
 static int img_count;
@@ -2975,18 +2982,35 @@ static void zoom_step(int dir)
 
 /* --- fetch and load --------------------------------------------------- */
 
+/* Kernel syscall copies require PTE_PRESENT, so a demand-paged mmap buffer
+ * must be touched page by page before read(); only the pages actually read
+ * get a physical frame. Returns bytes read or -1 on read error. */
+static long read_big(int fd, unsigned char *buf, unsigned long cap)
+{
+    unsigned long n = 0;
+    while (n < cap) {
+        unsigned long chunk = 4096UL - (n & 4095UL);
+        if (chunk > cap - n)
+            chunk = cap - n;
+        buf[n] = 0;
+        long got = wc_read(fd, buf + n, chunk);
+        if (got < 0)
+            return -1;
+        if (got == 0)
+            break;
+        n += (unsigned long)got;
+    }
+    return (long)n;
+}
+
 static int read_fetched(void)
 {
     long fd = wc_open(fetched_src);
     if (fd < 0)
         return -1;
-    plen = 0;
-    while (plen < BR_PAGE_MAX) {
-        long got = wc_read(fd, page + plen, BR_PAGE_MAX - plen);
-        if (got < 0) { wc_close(fd); return -2; }
-        if (got == 0) break;
-        plen += (unsigned)got;
-    }
+    long got = read_big(fd, (unsigned char *)page, BR_PAGE_MAX);
+    if (got < 0) { wc_close(fd); return -2; }
+    plen = (unsigned)got;
     wc_close(fd);
     if (cache_reading) {
         unsigned k = 0;
@@ -3344,15 +3368,9 @@ static unsigned long read_net_into(unsigned char *buf, unsigned long cap)
     long fd = wc_open("/net/fetched");
     if (fd < 0)
         return 0;
-    unsigned long n = 0;
-    while (n < cap) {
-        long got = wc_read(fd, buf + n, cap - n);
-        if (got <= 0)
-            break;
-        n += (unsigned long)got;
-    }
+    long got = read_big(fd, buf, cap);
     wc_close(fd);
-    return n;
+    return got > 0 ? (unsigned long)got : 0;
 }
 
 /* Read a JSON string field such as "title" or "author_name". */
@@ -4377,9 +4395,9 @@ static void image_toggle(void)
         return;
     }
     fetched_is_page = 0;
-    unsigned long fl = read_net_into(img_file, sizeof img_file);
+    unsigned long fl = read_net_into(img_file, BR_IMG_FILE_MAX);
     int w = 0, h = 0;
-    int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+    int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)(JPEG_MAX_W * JPEG_MAX_H * 3), &w, &h);
     if (jr != JPEG_OK) {
         scopy(status, sizeof status, "DECODAGE JPEG IMPOSSIBLE");
         render_screen();
@@ -4443,6 +4461,7 @@ static void download_notify(const char *name, unsigned long total)
 static unsigned long save_fetched_to_dir(const char *url, const char *dir, int notify)
 {
     char name[48], path[96];
+    const char *d0 = dir;
     make_dl_name(url, name, sizeof name);
     unsigned pn = 0;
     while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
@@ -4450,6 +4469,16 @@ static unsigned long save_fetched_to_dir(const char *url, const char *dir, int n
     path[pn] = '\0';
     long in = wc_open("/net/fetched");
     if (in < 0) return 0;
+    /* The download folder may not exist on a fresh system image. */
+    {
+        char dirc[96];
+        unsigned dn = 0;
+        while (*d0 && dn < sizeof dirc - 1) dirc[dn++] = *d0++;
+        while (dn > 1 && dirc[dn - 1] == '/') dn--;
+        dirc[dn] = '\0';
+        if (dn > 0)
+            wc_mkdir(dirc, 0755);
+    }
     long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (out < 0) {
         wc_close(in);
@@ -4698,6 +4727,7 @@ static void dl_poll_cancel(void)
 static int fetch_download(const char *url, const char *dir, int notify)
 {
     char name[48], path[96];
+    const char *d0 = dir;
     make_dl_name(url, name, sizeof name);
     unsigned pn = 0;
     while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
@@ -4705,17 +4735,30 @@ static int fetch_download(const char *url, const char *dir, int notify)
     path[pn] = '\0';
 
     if (!wait_net_idle(200000)) {
+        say_url("browser: download busy ", name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         return 0;
     }
     long r = wc_fetch(url, starts(url, "https://"));
     if (r < 0) {
+        say_url("browser: download fetch refused ", name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         render_screen();
         return 0;
     }
+    /* The download folder may not exist on a fresh system image. */
+    {
+        char dirc[96];
+        unsigned dn = 0;
+        while (*d0 && dn < sizeof dirc - 1) dirc[dn++] = *d0++;
+        while (dn > 1 && dirc[dn - 1] == '/') dn--;
+        dirc[dn] = '\0';
+        if (dn > 0)
+            wc_mkdir(dirc, 0755);
+    }
     long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (out < 0) {
+        say_url("browser: download open refused ", path);
         wc_net_cancel();
         scopy(status, sizeof status, "ENREGISTREMENT IMPOSSIBLE");
         render_screen();
@@ -6970,9 +7013,9 @@ static void load_fetched(void)
             int r = fetch_sync(first_img_url);
             if (r == 0) {
                 fetched_is_page = 0;
-                unsigned long fl = read_net_into(img_file, sizeof img_file);
+                unsigned long fl = read_net_into(img_file, BR_IMG_FILE_MAX);
                 int w = 0, h = 0;
-                int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+                int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)(JPEG_MAX_W * JPEG_MAX_H * 3), &w, &h);
                 if (jr == 0) {
                     img_w = w; img_h = h; img_loaded = 1;
                     scopy(img_src, sizeof img_src, first_img_url);
@@ -7578,6 +7621,21 @@ static int fetch_url(const char *input, int kind)
     if (m != 0) {
         error_page("Adresse vide");
         return -1;
+    }
+    /* A typed URL that names a downloadable file (and not a page or a media
+     * file the image/video viewers handle) starts a transfer like Edge and
+     * leaves the current page in place. Numbered links use the same rule. */
+    {
+        static const char *const media_exts[] = {
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico",
+            ".mp4", ".mjpeg", ".mjpg", ".avi"
+        };
+        if (has_download_ext(full) && !has_video_ext(full) && !has_image_ext(full) &&
+            !url_has_ext(full, media_exts, (int)(sizeof media_exts / sizeof media_exts[0]))) {
+            say_url("browser: download url ", full);
+            download_url(full);
+            return 0;
+        }
     }
 
     if (google_search_query(full, g_last_search_q, sizeof g_last_search_q)) {
@@ -9914,7 +9972,7 @@ static void home_page(void)
     tab_url[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
-    scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
+    scopy(tab_title[tab_idx], BR_TITLE_MAX, "Nouvel onglet");
     tab_loading[tab_idx] = 0;
     scopy(status, sizeof status, "NOUVEL ONGLET - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
@@ -9979,6 +10037,28 @@ static void browser_js_live_poll(void)
 
 void _start(int argc, char **argv)
 {
+    page = (char *)wc_big_alloc((void **)(void *)&page, BR_PAGE_MAX + 1);
+    last_html = (char *)wc_big_alloc((void **)(void *)&last_html, BR_LAST_MAX + 1);
+    img_file = (unsigned char *)wc_big_alloc((void **)(void *)&img_file, BR_IMG_FILE_MAX);
+    img_rgb = (unsigned char *)wc_big_alloc((void **)(void *)&img_rgb,
+                                            JPEG_MAX_W * JPEG_MAX_H * 3);
+#ifdef WC_BIG_VIDEO
+    /* Video and PCM work buffers stay untouched unless a video is played. */
+    rgb = (unsigned char *)wc_big_alloc((void **)(void *)&rgb, VP_RGB_BYTES);
+    vp_aac_pcm = (int16_t *)wc_big_alloc((void **)(void *)&vp_aac_pcm,
+                                         (1 << 17) * sizeof(int16_t));
+    annexb_buf = (unsigned char *)wc_big_alloc((void **)(void *)&annexb_buf,
+                                               VP_ANNEXB_BYTES);
+    vp_scaled_pcm = (int16_t *)wc_big_alloc((void **)(void *)&vp_scaled_pcm,
+                                            524288 * sizeof(int16_t));
+    pcm16_buf = (int16_t *)wc_big_alloc((void **)(void *)&pcm16_buf,
+                                        524288 * sizeof(int16_t));
+#endif
+    if (!page || !last_html || !img_file || !img_rgb) {
+        static const char msg[] = "browser: memory buffers unavailable\n";
+        wc_write(STDOUT_FILENO, msg, sizeof msg - 1);
+        return;
+    }
     page[0] = '\0';
     yt_id[0] = '\0';
     addr[0] = '\0';

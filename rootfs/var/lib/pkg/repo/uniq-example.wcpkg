@@ -1,0 +1,11 @@
+wcpkg-v1
+name: uniq-example
+version: 1.0.0
+description: Exemple wcpkg : compter les doublons
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/uniq.sh 0755 62 ca48ae7e2e1a60820c3b281a76223d66b840c017eb67a55635bdaa86cd49ef3e
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHVuaXEKcHJpbnRmICdhXG5hXG5iXG4nIHwgdW5p
+cSAtYwo=
+endfile
+endpkg

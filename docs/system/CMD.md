@@ -703,7 +703,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   anciennes captures PPM P6 renommées de `captures/` ont été converties en
   vrais PNG dans ce lot.
 
-## Lot 19 — cmd.exe/batch : HTTP/2 réel (ALPN h2, HPACK, trames, flux, multiplexage), blocs `for` sans limite, `dir /o:d` à la seconde, `tree /f` cachés/système, `schtasks /tr` complet, `pushd`/`popd`, modificateurs, `%random%`/`%time%`/`%date%`, `vol`, `verify`, `pause` en script (0.1.805)
+## Lot 19 — cmd.exe/batch : HTTP/2 réel (ALPN h2, HPACK, trames, flux, multiplexage), blocs `for` sans limite, `dir /o:d` à la seconde, `tree /f` cachés/système, `schtasks /tr` complet, `pushd`/`popd`, modificateurs, `%random%`/`%time%`/`%date%`, `vol`, `verify`, `pause` en script (0.1.810)
 
 - HTTP/2 réel sur TLS : ALPN BearSSL `{"h2","http/1.1"}`, sélection `h2`
   journalisée `tls: alpn selected h2` puis `http2: alpn=h2 negotiated` ; repli
@@ -749,7 +749,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   qui précède jusqu'à `LOT19-TERMINE` ; scripts `lot19h2.bat` (HTTP/2 simple)
   et `lot19mux.bat` (multiplexage deux flux).
 - Preuves : scénarios QEMU `lot19h2`, `lot19`, `lot19mux` verts sur l'ISO
-  0.1.805 ; captures PNG réelles `captures/cmd-lot19h2.png`,
+  0.1.810 ; captures PNG réelles `captures/cmd-lot19h2.png`,
   `captures/cmd-lot19.png`, `captures/cmd-lot19mux.png` vérifiées à l'œil,
   journaux `captures/cmd-lot19*.log` et `captures/cmd-lot19-server.log` ;
   régressions lots 13 à 18 rejouées sur la même ISO avec `tar_tests`,

@@ -156,6 +156,13 @@ public:
           add_shaped("Torche", WC_B_TORCH, 4, p); }
         { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
           add_shaped("Pioche en bois", WC_I_WOOD_PICKAXE, 1, p); }
+        /* lot 0.1.807: the three better pickaxes, same shape, Minecraft tiers */
+        { int p[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+          add_shaped("Pioche en pierre", WC_I_STONE_PICKAXE, 1, p); }
+        { int p[9] = { WC_I_IRON_INGOT, WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+          add_shaped("Pioche en fer", WC_I_IRON_PICKAXE, 1, p); }
+        { int p[9] = { WC_I_DIAMOND, WC_I_DIAMOND, WC_I_DIAMOND, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+          add_shaped("Pioche en diamant", WC_I_DIAMOND_PICKAXE, 1, p); }
         { int p[9] = { WC_B_PLANKS, 0, 0, 0, WC_B_PLANKS, 0, 0, 0, WC_I_STICK };
           add_shaped("Épée en bois", WC_I_WOOD_SWORD, 1, p); }
         { int p[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE,
@@ -462,16 +469,44 @@ public:
     }
 };
 
-/* Mining rules: hard = block hardness, tool 0 = hand, 1 = wood pickaxe.
- * A hard block (>= 8) is dug 3x faster with the pickaxe; soft blocks keep
- * the hand speed. Result is in 100 Hz ticks, -1 for unbreakable blocks. */
-inline int mine_tool_of(int item) { return item == WC_I_WOOD_PICKAXE ? 1 : 0; }
+/* Mining rules (lot 0.1.807): hard = block hardness, tool 0 = hand,
+ * 1 = wood, 2 = stone, 3 = iron, 4 = diamond pickaxe. A hard block (>= 8)
+ * is dug faster with a pickaxe (wood x3, stone x5, iron x8, diamond x12,
+ * Minecraft ratios); soft blocks keep the hand speed. Result is in 100 Hz
+ * ticks, -1 for unbreakable blocks. */
+inline int mine_tool_of(int item) {
+    switch (item) {
+    case WC_I_WOOD_PICKAXE: return 1;
+    case WC_I_STONE_PICKAXE: return 2;
+    case WC_I_IRON_PICKAXE: return 3;
+    case WC_I_DIAMOND_PICKAXE: return 4;
+    default: return 0;
+    }
+}
 inline int mine_ticks(int hard, int tool) {
     if (hard < 0) return -1;
     int t = hard * 6;
-    if (tool == 1 && hard >= 8) t = t / 3;
+    if (hard >= 8 && tool > 0) {
+        int div = tool == 1 ? 3 : tool == 2 ? 5 : tool == 3 ? 8 : 12;
+        t = t / div;
+    }
     if (t < 4) t = 4;
     return t;
+}
+/* Pickaxe tier a block needs to drop its item (Minecraft rule): 0 none,
+ * 1 wood pickaxe, 2 stone pickaxe, 3 iron pickaxe. A weaker tool still
+ * breaks the block, slowly, but nothing drops. */
+inline int mine_require(int block) {
+    switch (block) {
+    case WC_B_STONE: case WC_B_COBBLESTONE: case WC_B_COAL_ORE: case WC_B_SANDSTONE:
+        return 1;
+    case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
+        return 2;
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE:
+        return 3;
+    default:
+        return 0;
+    }
 }
 
 struct Options {

@@ -1,0 +1,11 @@
+wcpkg-v1
+name: xargs-example
+version: 1.0.0
+description: Exemple wcpkg : construire une commande
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/xargs.sh 0755 69 056bffd15701a4239dac94a056e79494daf8439a6885eee245791fcd6007bcf6
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IHhhcmdzCnByaW50ZiAnYSBiIGNcbicgfCB4YXJn
+cyAtbiAxIGVjaG8K
+endfile
+endpkg

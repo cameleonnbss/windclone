@@ -7600,8 +7600,8 @@ static void g_layout_page(void)
     } else {
         bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_PAGE_W - 16, rp, &ctx, -1, 0);
     }
-    if (bottom < GFX_H) bottom = GFX_H;
     g_page_h = bottom + 12;
+    if (g_page_h < GFX_BODY_H) g_page_h = GFX_BODY_H;
 }
 
 static void gf_text_collect(int ni, char *out, int *on, int cap, int depth)

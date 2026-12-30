@@ -159,6 +159,26 @@ Captures réelles : `captures/menu-clavier.png`,
   verts (le motif du journal du menu bureau et le nom de la Corbeille selon
   la langue sont mis à jour dans `qemu-desktop.py`).
 
+## Fidélité Windows 11 — 0.1.808
+
+- **Menu d'un fichier ou dossier du bureau** : huit entrées dans l'ordre
+  `Ouvrir`, `Ouvrir avec`, `Renommer`, `Copier`, `Couper`, `Coller`,
+  `Supprimer`, `Propriétés`. `Coller` est grisé si le presse-papiers est vide ;
+  avec des fichiers, il les colle dans le dossier ciblé (ou dans `/Bureau`
+  pour un fichier). Journal : `wm: desktop file menu <nom> ouvrir ouvrir-avec
+  renommer copier couper coller supprimer proprietes`, puis
+  `wm: desktop file menu paste <dossier>` et `desk: paste`.
+- **Propriétés d'un fichier ou dossier** : le dialogue garde les onglets
+  `Général`, `Détails`, `Sécurité` et les valeurs nom, type, emplacement,
+  taille, date, attributs. Il expose maintenant les boutons **OK** et
+  **Annuler** (en plus d'Échap) ; journaux `wm: desktop properties ok` /
+  `cancel` et `wm: explorer properties ok` / `cancel`, suivis de
+  `... properties closed`. Un clic dans le corps du dialogue le ferme encore
+  comme avant pour les anciens scénarios.
+- **Scénario QEMU `w11fid804`** : menu fichier du bureau (8 entrées, capture),
+  `Copier` puis `Coller` dans `Dossier804`, propriétés avec onglets puis OK et
+  Annuler, et menu de la barre des tâches avec la nouvelle action.
+
 ## #84 (terminal) : livré en 0.1.701
 
 Le terminal a reçu son tampon d'écran avec historique (anneau de 400 lignes

@@ -248,6 +248,18 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return (long)getppid();
     case SYS_FORK:
         return (long)fork();
+    case SYS_SPAWN: {
+        const char *spath = (const char *)a0;
+        char **sargv = (char **)a2;
+        long spid = (long)fork();
+        if (spid < 0)
+            return neg_errno();
+        if (spid == 0) {
+            execv(spath, sargv);
+            _exit(127);
+        }
+        return spid;
+    }
     case SYS_EXEC: {
         const char *path = (const char *)a0;
         char **argv = (char **)a2;
