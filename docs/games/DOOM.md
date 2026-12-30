@@ -320,3 +320,49 @@ maintenant atteint en marchant jusqu'a l'interrupteur reel de la carte.
 - **Limite** : le trajet complet sans noclip (cartes, ascenseurs,
   teleporteur) n'est pas scripte ; le hook F9 reste dans le moteur comme
   outil de debogage manuel et n'est plus appele par le test.
+
+## Lot jeux 0.1.802 : souris dans les menus, sauvegarde rapide, campagne E1M3 -> E1M4 -> E1M5
+
+- **Souris dans les menus et les options** (`src/kernel/ui/games/doom_wc.c`) :
+  hors d'un niveau (`menuactive` ou `gamestate != GS_LEVEL`) la souris relative
+  ne va plus au moteur mais pilote les memes touches que le clavier : 14 px de
+  mouvement = une ligne (haut/bas) ou une valeur d'option (gauche/droite), le
+  bouton gauche confirme (`Entree`), le bouton droit revient en arriere
+  (`Retour arriere`, le `key_menu_back` de Doom : Options -> menu pause). Le
+  moteur (`vendor/doom`) n'est pas modifie. Journaux : `doom: menu mouse
+  down|up|left|right|select|back`. Dans un niveau, la souris relative reste la
+  visee (`doom: mouse dx= dy= btn=`).
+- **F9 rendu au moteur** : le crochet de test F9 qui appelait `G_ExitLevel()`
+  (`wc_doom_debug_exit`, `vendor/doom/wc_port.c`) est supprime ; F9 est de
+  nouveau le chargement rapide de Doom (`M_QuickLoad`), et le test n'utilisait
+  deja plus ce crochet depuis 0.1.798. La file de touches du port passe de 32
+  a 128 entrees (`KEYQ_N`), pour ne pas perdre de touches quand l'hote est
+  lent.
+- **Sauvegarde de partie testee** : dans E1M3, F6 (sauvegarde rapide) -> liste
+  des emplacements -> Entree -> un caractere -> Entree : le moteur ecrit
+  `temp.dsg` puis le renomme en `/Doom/.savegame/doomsav0.dsg` (journal
+  `doom: saved /Doom/.savegame/temp.dsg bytes=...` puis `doom: renamed ... ->
+  /Doom/.savegame/doomsav0.dsg`). F9 -> confirmation -> `y` : le moteur relit
+  le fichier (`doom: vfs read /Doom/.savegame/doomsav0.dsg bytes=...) et le
+  joueur reprend a la position sauvegardee. F2 et F3 sont des raccourcis
+  globaux du bureau (renommer, recherche) ; ce sont donc F6/F9, les touches de
+  sauvegarde rapide de Doom, qui servent ici.
+- **Campagne apres E1M3** : le harnais marche (noclip `idspispopd` + fleches
+  reelles) jusqu'aux interrupteurs reels de E1M3 puis de E1M4, lus dans le WAD
+  par `tools/tests/_doom_map.py` (E1M3 : ligne 1367, E1M4 : ligne 1996),
+  quitte le noclip, vise le mur et appuie sur Espace. Chaque intermission
+  charge la carte suivante : E1M3 -> E1M4 -> E1M5, avec musique propre
+  (`doom: music e1m4`, `e1m5`). Captures : `docs/screenshots/doom-e1m4.png`
+  (E1M4 apres l'intermission de E1M3) et `docs/screenshots/doom-options-souris.png`
+  (ecran Options de Doom ouvert par un clic gauche de la souris dans le menu
+  pause).
+- **Sons et musique** : deja ceux de Freedoom (WAD phase 1, BSD modifiee,
+  musique MIDI et effets DMX synthetises et credites dans `docs/CREDITS.md`),
+  rien de nouveau.
+- **Etat des essais sur l'ISO 0.1.802** : `tools/tests/doom-test.py` couvre
+  maintenant ces points (59 PASS observes sur le deroulement complet, 0 echec
+  fonctionnel ; les derniers echecs vus portaient sur deux attentes du harnais
+  elles-memes, corrigees : l'ecran de titre cede vite la place a la demo
+  d'attraction, et la marge de portee de l'interrupteur). Le pilotage par
+  fleches en noclip reste sensible a la vitesse de l'hote : selon les
+  executions, une etape de marche peut echouer et faire echouer le test.
