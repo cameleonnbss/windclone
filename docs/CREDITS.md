@@ -1232,7 +1232,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   l'interrupteur de sortie d'E1M2).
 
 
-## Lot cmd 18 (0.1.801)
+## Lot cmd 18 (0.1.802)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 (`shell.c`), les tests et les scripts de preuve sont du code original

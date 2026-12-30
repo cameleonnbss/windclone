@@ -621,7 +621,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `%iface`.
 
 
-## Lot 18 — cmd.exe/batch : curl CONNECT réel + limite HTTP/2 exacte, `for` combinés et blocs, `!var!`/`%cmdcmdline%`/setlocal imbriqué, `call`/`cmd /c`/`/k`/`exit /b`, commandes natives (0.1.801)
+## Lot 18 — cmd.exe/batch : curl CONNECT réel + limite HTTP/2 exacte, `for` combinés et blocs, `!var!`/`%cmdcmdline%`/setlocal imbriqué, `call`/`cmd /c`/`/k`/`exit /b`, commandes natives (0.1.802)
 
 - `curl` HTTPS par proxy HTTP : le tunnel `CONNECT hote:port HTTP/1.1` est
   réellement établi par `src/kernel/net/tls.c` (état `TLS_CONNECT`, réponse
@@ -696,7 +696,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
     guillemets dans cette version).
 - Preuves : scripts `rootfs/tmp/lot18a.bat`, `lot18b.bat`, `l18sub.bat`,
   `l18exit.bat`, `lot18c.bat`, `lot18d.bat`, `lot18f.bat` ; scénarios QEMU
-  `lot18a`, `lot18b`, `lot18c`, `lot18d`, `lot18f` verts sur l'ISO 0.1.801 ;
+  `lot18a`, `lot18b`, `lot18c`, `lot18d`, `lot18f` verts sur l'ISO 0.1.802 ;
   captures PNG réelles (vraies en-têtes PNG, pas des PPM renommés)
   `captures/cmd-lot18a.png` à `captures/cmd-lot18d.png` et
   `captures/cmd-lot18f.png`, journaux `captures/cmd-lot18*.log` ; les 71
