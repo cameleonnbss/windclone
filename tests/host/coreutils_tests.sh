@@ -273,5 +273,109 @@ chk find_maxdepth "$("$B/find_host_bin" "$TMP/findp" -maxdepth 1 -type f | sed "
 chk find_mtime "$("$B/find_host_bin" "$TMP/findp" -type f -mtime 0 | wc -l | tr -d ' ')" "3"
 chk find_exec "$("$B/find_host_bin" "$TMP/findp" -name 'five.bin' -exec echo FOUND '{}' ';' | sed "s#$TMP/##")" "FOUND findp/five.bin"
 
+# ---- 0.1.822 : empreintes, base64, head/tail, split/csplit, dd, wc, du/df, id ------
+printf 'abc' > "$TMP/h1"
+printf 'bin\000\377data\n' > "$TMP/h2"
+: > "$TMP/h3"
+head -c 1200000 /dev/zero | tr '\0' a > "$TMP/hbig"
+for algo in md5sum sha1sum sha256sum; do
+    for f in h1 h2 h3 hbig; do
+        sys=$(/usr/bin/$algo "$TMP/$f" | cut -d' ' -f1)
+        chk ${algo}_$f "$(cu $algo "$TMP/$f" | cut -d' ' -f1)" "$sys"
+    done
+    /usr/bin/$algo "$TMP/h1" "$TMP/h2" > "$TMP/$algo.sums"
+    chk ${algo}_check "$(cu $algo -c "$TMP/$algo.sums" | tr '\n' ',')" "$TMP/h1: OK,$TMP/h2: OK,"
+    chk ${algo}_quiet "$(cu $algo -c --quiet "$TMP/$algo.sums" | wc -l | tr -d ' ')" "0"
+    cp "$TMP/$algo.sums" "$TMP/$algo.bad"
+    sed 's/^./0/' "$TMP/$algo.sums" > "$TMP/$algo.bad"
+    chk ${algo}_check_bad "$(cu $algo -c "$TMP/$algo.bad" >/dev/null 2>&1; echo $?)" "1"
+done
+chk hash_format "$(cu sha256sum "$TMP/h1")" "$(/usr/bin/sha256sum "$TMP/h1")"
+chk sha1_stdin "$(printf 'abc' | cu sha1sum | cut -d' ' -f1)" "$(printf 'abc' | /usr/bin/sha1sum | cut -d' ' -f1)"
+
+# base64 : -w 0, -d, '-' stdin
+chk b64_w0 "$(printf 'hello' | tb base64 -w 0 | od -An -tx1 | tr -d ' \n')" "614756736247383d"
+chk b64_w0_long "$(head -c 200 /dev/zero | tr '\0' a | tb base64 -w 0 | wc -l | tr -d ' ')" "0"
+chk b64_dash "$(printf 'hello' | tb base64 - | tr -d '\n')" "aGVsbG8="
+chk b64_enc "$(printf 'hello' | tb base64 | tr -d '\n')" "aGVsbG8="
+chk b64_dec "$(printf 'aGVsbG8=' | tb base64 -d)" "hello"
+chk b64_roundtrip "$(head -c 300 /dev/zero | tr '\0' z | tb base64 -w 0 | tb base64 -d -w 0 | wc -c | tr -d ' ')" "300"
+
+# head/tail -q -v et tail -f
+chk head_default_one "$("$B/head_host_bin" -n 1 "$TMP/lines")" "a"
+chk head_v_one "$("$B/head_host_bin" -v -n 1 "$TMP/lines" | tr '\n' ',')" "==> $TMP/lines <==,a,"
+chk head_q_multi "$("$B/head_host_bin" -q -n 1 "$TMP/lines" "$TMP/lines" | tr '\n' ',')" "a,a,"
+chk tail_v_one "$("$B/tail_host_bin" -v -n 1 "$TMP/lines" | tr '\n' ',')" "==> $TMP/lines <==,d,"
+chk tail_q_multi "$("$B/tail_host_bin" -q -n 1 "$TMP/lines" "$TMP/lines" | tr '\n' ',')" "d,d,"
+printf 'first\n' > "$TMP/grow"
+"$B/tail_host_bin" -f "$TMP/grow" > "$TMP/grow.out" &
+tpid=$!
+sleep 0.2
+printf 'second\n' >> "$TMP/grow"
+sleep 0.4
+kill "$tpid" 2>/dev/null
+wait "$tpid" 2>/dev/null
+chk tail_f "$(cat "$TMP/grow.out" | tr '\n' ',')" "first,second,"
+
+# split -n/-d et csplit /re/ {N}
+mkdir -p "$TMP/sp2" "$TMP/cs"
+printf 'abcdefghij' > "$TMP/sp2/in"
+(cd "$TMP/sp2" && cu split -n 3 in part)
+chk split_n_count "$(ls "$TMP/sp2" | grep -c '^part')" "3"
+chk split_n_cat "$(cat "$TMP/sp2/partaa" "$TMP/sp2/partab" "$TMP/sp2/partac")" "abcdefghij"
+(cd "$TMP/sp2" && printf 'a\nb\nc\nd\n' | cu split -l 2 -d - num)
+chk split_d_num "$(ls "$TMP/sp2" | grep '^num' | tr '\n' ',')" "num00,num01,"
+chk split_d_cat "$(cat "$TMP/sp2/num00" "$TMP/sp2/num01" | tr '\n' ',')" "a,b,c,d,"
+printf 'aa\nbb\ncc\ndd\nee\n' > "$TMP/cs/in"
+(cd "$TMP/cs" && cu csplit in '/^[bc]/' '{1}')
+chk csplit_files "$(ls "$TMP/cs" | grep '^xx' | tr '\n' ',')" "xx00,xx01,xx02,"
+chk csplit_xx00 "$(cat "$TMP/cs/xx00" | tr '\n' ',')" "aa,"
+chk csplit_xx01 "$(cat "$TMP/cs/xx01" | tr '\n' ',')" "bb,"
+chk csplit_xx02 "$(cat "$TMP/cs/xx02" | tr '\n' ',')" "cc,dd,ee,"
+
+# dd bs/count/skip/conv=notrunc
+printf 'abcdefgh' > "$TMP/dd.in"
+chk dd_bs_count "$(cu dd if="$TMP/dd.in" bs=3 count=2 status=none)" "abcdef"
+chk dd_skip "$(cu dd if="$TMP/dd.in" bs=3 skip=1 count=1 status=none)" "def"
+printf 'abcdef' > "$TMP/dd.out"
+printf 'XY' > "$TMP/dd.two"
+cu dd if="$TMP/dd.two" of="$TMP/dd.out" bs=2 count=1 conv=notrunc status=none
+chk dd_notrunc "$(cat "$TMP/dd.out")" "XYcdef"
+
+# wc -l -w -c -m et total
+printf 'a b\nc\n' > "$TMP/w1"
+printf '\303\251x\n' > "$TMP/w2"
+chk wc_l "$("$B/wc_host_bin" -l "$TMP/w1" | awk '{print $1}')" "2"
+chk wc_w "$("$B/wc_host_bin" -w "$TMP/w1" | awk '{print $1}')" "3"
+chk wc_c "$("$B/wc_host_bin" -c "$TMP/w2" | awk '{print $1}')" "4"
+chk wc_m "$("$B/wc_host_bin" -m "$TMP/w2" | awk '{print $1}')" "3"
+chk wc_total "$("$B/wc_host_bin" -l -c "$TMP/w1" "$TMP/w2" | tail -n 1 | awk '{print $1, $2}')" "3 10"
+
+# tee -a, du -s -h, df -h
+printf 'one\n' | "$B/tee_host_bin" "$TMP/tee.out" >/dev/null
+printf 'two\n' | "$B/tee_host_bin" -a "$TMP/tee.out" >/dev/null
+chk tee_append "$(cat "$TMP/tee.out" | tr '\n' ',')" "one,two,"
+mkdir -p "$TMP/dud"
+head -c 2048 /dev/zero | tr '\0' a > "$TMP/dud/f"
+chk du_s "$("$B/du_host_bin" -s "$TMP/dud" | wc -l | tr -d ' ')" "1"
+chk du_h "$("$B/du_host_bin" -s -h "$TMP/dud" | cut -f1)" "2.0K"
+chk df_h "$("$B/df_host_bin" -h | head -n 1 | grep -c '%')" "1"
+
+# env, printenv, id, whoami, uname -a, sleep fractions
+chk env_cmd "$("$B/env_host_bin" FOO=envtest /usr/bin/env | grep '^FOO=')" "FOO=envtest"
+chk printenv "$(FOO=printtest tb printenv FOO)" "printtest"
+chk id_uid "$("$B/id_host_bin" -u)" "$(id -u)"
+chk id_fmt "$("$B/id_host_bin" | grep -c 'uid=')" "1"
+chk whoami_last "$("$B/whoami_host_bin" | tail -n 1 | wc -l | tr -d ' ')" "1"
+chk uname_a "$("$B/uname_host_bin" -a | cut -d' ' -f1)" "Linux"
+chk uname_r "$("$B/uname_host_bin" -r)" "0.1.822"
+t0=$(date +%s%N)
+"$B/sleep_host_bin" 0.15
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+if [ "$ms" -ge 100 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL sleep_frac ms=$ms"; fi
+
+# 0.1.822 : base64 -w 0 garde le saut final par defaut et -d accepte stdin.
+chk b64_default_wrap "$(printf 'hello' | tb base64 | wc -l | tr -d ' ')" "1"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]
