@@ -250,6 +250,75 @@ def run(proc):
     else:
         fail("Space use never reached the engine")
 
+    # ---- weapons and ammo: the classic IDKFA cheat typed on the keyboard --
+    # gives every weapon and full ammo; the port logs the player stats.
+    pos = len(log_text())
+    for ch in "idkfa":
+        m.qmp.chord(ch)
+        time.sleep(0.12)
+    time.sleep(1.5)
+    wtxt = log_text()[pos:]
+    am = re.search(r"doom: ammo bullets=(\d+) shells=(\d+) rockets=(\d+) cells=(\d+)", wtxt)
+    if am and [int(v) for v in am.groups()] == [200, 50, 50, 300]:
+        print("PASS: IDKFA gives real ammo (bullets=%s shells=%s rockets=%s cells=%s)"
+              % am.groups())
+    else:
+        fail("IDKFA did not fill the ammo counters (%r)" % (str(am.groups()) if am else "no line"))
+    if re.search(r"doom: weapons 0x[0-9a-f]+ -> 0x1ff\b", wtxt):
+        print("PASS: IDKFA gives every weapon (doom: weapons 0x... -> 0x1ff)")
+    else:
+        fail("IDKFA did not give every weapon (missing 'doom: weapons ... -> 0x1ff')")
+    if re.search(r"doom: armor \d+ -> \d+", wtxt):
+        print("PASS: IDKFA gives armor (doom: armor ...)")
+    else:
+        fail("IDKFA gave no armor")
+
+    # ---- weapon switch with the number keys and a second weapon sound -----
+    # The weapon keys and fire are read on the game tic (gamekeydown): hold
+    # them for a few tics (0.3 s) instead of an instant chord, which can fall
+    # between two tics and be lost.
+    def hold(qcode, t=0.3):
+        m.qmp.key_event(qcode, True)
+        time.sleep(t)
+        m.qmp.key_event(qcode, False)
+        time.sleep(0.1)
+    pos = len(log_text())
+    hold("3")                              # shotgun (wp_shotgun = 2)
+    check(r"doom: weapon ready \d+ -> 2\b", "key 3 raises the shotgun (ready weapon 2)", 8, pos)
+    # Firing the shotgun spends real shells (the "doom: sfx <name>" line is
+    # only logged the first time a sound plays per boot, so another monster
+    # may already have logged shotgn; the ammo counter cannot be faked).
+    pos = len(log_text())
+    hold("ctrl")
+    check(r"doom: ammo bullets=200 shells=49\b",
+          "the shotgun fires a real shell (ammo shells 50 -> 49)", 6, pos)
+    pos = len(log_text())
+    hold("2")                              # back to the pistol (ready weapon 1)
+    check(r"doom: weapon ready \d+ -> 1\b", "key 2 switches back to the pistol (ready weapon 1)", 8, pos)
+
+    # ---- warp to E1M2 with IDCLEV12: next level loads and plays its music -
+    pos = len(log_text())
+    for ch in "idclev12":
+        m.qmp.chord(ch)
+        time.sleep(0.12)
+    check(r"doom: level 1 2\b", "IDCLEV12 loads E1M2 (doom: level 1 2)", 10, pos)
+    check(r"doom: music e1m2", "E1M2 starts its own music (doom: music e1m2)", 8, pos)
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom-e1m2.ppm")
+
+    # ---- damage: walk into the level and let the monsters attack ---------
+    pos = len(log_text())
+    m.qmp.key_event("up", True)
+    time.sleep(2.5)
+    m.qmp.key_event("up", False)
+    try:
+        wait_for(r"doom: hurt \d+ -> \d+", 18, pos)
+        hm = re.search(r"doom: hurt (\d+) -> (\d+)", log_text()[pos:])
+        print("PASS: monsters hurt the player (doom: hurt %s -> %s)" % hm.groups())
+    except RuntimeError:
+        fail("monsters did not damage the player in E1M2 (missing 'doom: hurt')")
+    m.shot("/tmp/wc-b8-doom-hurt.ppm")
+
     # ---- keyboard menu: Escape opens the menu, arrows move in it --------
     pos = len(log_text())
     m.qmp.chord("esc")
@@ -263,6 +332,27 @@ def run(proc):
     m.qmp.chord("esc")
     time.sleep(0.8)
     m.shot("/tmp/wc-b8-doom10.ppm")         # back in the game
+
+    # ---- return to the menu: Escape, down to Options, Enter, Enter on End
+    # Game, then y: M_EndGameResponse calls D_StartTitle (title/demo screen).
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    time.sleep(0.7)
+    m.qmp.key_event("down", True)
+    time.sleep(0.15)
+    m.qmp.key_event("down", False)
+    time.sleep(0.4)
+    m.qmp.chord("ret")                      # Options
+    time.sleep(0.6)
+    m.qmp.chord("ret")                      # End Game -> confirmation message
+    time.sleep(0.6)
+    m.shot("/tmp/wc-b8-doom-endgame.ppm")   # "End Game" confirmation
+    m.qmp.chord("y")
+    check(r"doom: back to menu", "End Game returns to the DOOM title/menu (doom: back to menu)", 10, pos)
+    check(r"doom: state 3\b", "the title/demo screen is active again (doom: state 3)", 6, pos)
+    check(r"doom: music \w+", "the title screen restarts its music", 6, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-doom-title-again.ppm")
 
     # ---- close with Alt+F4: the game holds the mouse capture, so the title
     # bar X is unreachable while DOOM has focus (real Windows behaviour).

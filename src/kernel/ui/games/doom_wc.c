@@ -31,6 +31,8 @@ static int doom_want_quit;
 
 void doomgeneric_Create(int argc, char **argv);
 void doomgeneric_Tick(void);
+/* vendor/doom/wc_port.c: player health/armor/ammo/weapons and state telemetry */
+extern void wc_doom_report(void);
 
 /* ---- key queue ---------------------------------------------------------- */
 #define KEYQ_N 32
@@ -194,6 +196,7 @@ void DG_DrawFrame(void)
 {
     /* DG_ScreenBuffer already holds the 640x400 frame; the desktop blits it */
     doom_sound_tick();
+    wc_doom_report();
     doom_frames++;
     if (doom_frames % 60 == 0) {
         serial_write("doom: frames ");
