@@ -1240,8 +1240,8 @@ def run(proc):
                 except RuntimeError:
                     break
                 gy = int(mc.group(2))
-                if gy < sy - 6:
-                    break               # ravine/cave floor: not the surface
+                if gy < sy - 4 or gy > sy + 4:
+                    break               # ravine, cave floor or overhang: not the surface
                 if gy == y:
                     return "%d %d %d" % (x, y, z)
                 # one block off means the feet are inside the ground (gy = y+1)
@@ -1686,7 +1686,7 @@ def run(proc):
     time.sleep(0.5)
 
     # ---- creative mode: G, flight, infinite blocks, no damage ----------
-    clean_spot()                    # dry, uncluttered ground: the spawn ring is full
+    cspot = clean_spot()            # dry, uncluttered ground: the spawn ring is full
     m.move_rel(0, 200)
     pos = len(log_text())
     # the keyboard crafting test used the planks up and a broken block now
@@ -1715,12 +1715,26 @@ def run(proc):
     check(r"wincraft: gamemode creative", "G switches the game to creative mode", 4, pos)
     m.qmp.key_event("spc", True)
     check(r"wincraft: creative fly up", "space flies up in creative mode", 5, pos)
-    # Rise more than the 4 free-fall blocks, then release and wait for the
-    # landing: the log line only appears when the drop would have caused
-    # damage. On a slow host, or when the spawn sits under a tree/overhang,
-    # the climb can be short, so a second try backs up while climbing.
+    m.qmp.key_event("spc", False)
+    time.sleep(0.4)
+    # Rise more than the 4 free-fall blocks, then wait for the landing: the
+    # log line only appears when the drop would have caused damage. First a
+    # clean teleport 10 blocks above the dry spot (the hover of the creative
+    # mode comes down at 2 blocks per second and lands on the same floor);
+    # then, if the spot is unknown or a ceiling stops the fall, the keyboard
+    # climb with space and release, with a second try backing up.
     fall_ok = False
-    for attempt in range(2):
+    if cspot:
+        sp = [int(v) for v in cspot.split()]
+        p0 = len(log_text())
+        m.type_text("/tp %d %d %d\n" % (sp[0], sp[1] + 10, sp[2]))
+        try:
+            wait_for(r"wincraft: cheat tp %d,%d,%d\b" % (sp[0], sp[1] + 10, sp[2]), 10, p0)
+            wait_for(r"wincraft: creative fall ignored", 90, p0)
+            fall_ok = True
+        except RuntimeError:
+            pass
+    for attempt in range(0 if fall_ok else 2):
         start = len(log_text())
         if attempt:
             m.qmp.key_event("s", True)
