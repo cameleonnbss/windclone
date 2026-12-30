@@ -1353,6 +1353,11 @@ class Monitor:
                 self.key(KEYMAP.get(ch, ch))
 
     def shot(self, path):
+        # A .png destination is always encoded as a real PNG: QEMU writes
+        # Netpbm PPM P6, which must never be renamed to .png in captures/.
+        if path.lower().endswith(".png"):
+            _shot_png(self, path)
+            return
         self.cmd("screendump %s" % path)
         time.sleep(1.5)
 
@@ -11898,6 +11903,8 @@ def scenario_actions(sc, mon, W, H):
 
 
 MARKERS = {
+    "about801": ["version: runtime 0.1.801", "wm: about version 0.1.801",
+                 "update: stale /etc/version 0.1.742 ignored compiled=0.1.801"],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -18860,13 +18867,13 @@ def run_trashsort_scenario(iso, shot=None):
             _settings_wait(log, r"wm: explorer select " + re.escape(name), 15)
             mark = _log_size(log)
             mon.click(667, 138)
-            _settings_wait_after(log, mark, r"wm: explorer recycle docs/ts/" + sub + "/" + re.escape(name) + r" -> Corbeille/" + re.escape(name), 15)
+            _settings_wait_after(log, mark, r"wm: explorer recycle docs/ts/" + sub + "/" + re.escape(name) + r" -> (?:Corbeille|Recycle Bin)/" + re.escape(name), 15)
             _settings_wait_after(log, mark, r"trash: count %d" % (i + 1), 15)
             if i < 2:
                 time.sleep(1.3)
         mark = _log_size(log)
         mon.click(142, 391)                    # Corbeille sidebar
-        _settings_wait_after(log, mark, r"wm: explorer address Corbeille", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address (?:Corbeille|Recycle Bin)", 15)
         _settings_wait_after(log, mark, r"wm: explorer rows 3", 15)
         time.sleep(0.4)
         mon.shot("/tmp/wc-trashsort.png")
@@ -18905,8 +18912,8 @@ def run_trashsort_scenario(iso, shot=None):
         mon.click(798, 138)                    # Restaurer
         _settings_wait_after(log, mark, r"wm: explorer restore btn", 15)
         _settings_wait_after(log, mark, r"trash: restore selected ok=2 failed=0", 20)
-        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/alpha\.txt -> docs/ts/b/alpha\.txt", 15)
-        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/zeta\.txt -> docs/ts/a/zeta\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer restore (?:Corbeille|Recycle Bin)/alpha\.txt -> docs/ts/b/alpha\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer restore (?:Corbeille|Recycle Bin)/zeta\.txt -> docs/ts/a/zeta\.txt", 15)
         _settings_wait_after(log, mark, r"trash: count 1", 15)
         time.sleep(0.4)
         mon.shot("/tmp/wc-trashsort-restauration.png")
@@ -25470,7 +25477,10 @@ def run_startpin_scenario(iso, shot=None):
         # Search calc and pin it back from the all-apps result menu (item 1).
         mon.type_text("calc")
         _settings_wait(log1, r"wm: start search calc apps=1", 20)
-        mh = MENU_HEADER_H + 34 + MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+        txt = open(log1, errors="replace").read()
+        hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
+        content_h = int(hs[-1]) if hs else MENU_ITEM_H
+        mh = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
         top2 = H - TASKBAR_H - mh - MENU_GAP
         rx = left + 10 + MENU_W // 4
         ry = top2 + MENU_HEADER_H + 34 + MENU_ITEM_H // 2
@@ -31899,7 +31909,7 @@ def run_w11fid2_scenario(iso, shot=None):
         body_y = 56 + TITLE_H
         def side(idx, key):
             mark = _log_size(log)
-            mon.click(191, body_y + 104 + idx * 33 + 17)
+            mon.click(191, body_y + 120 + idx * 33 + 17)
             _settings_wait_after(log, mark, r"settings: page " + key, 20)
             time.sleep(0.3)
         side(0, r"system")
@@ -32043,22 +32053,22 @@ def run_w11fid_scenario(iso, shot=None):
             if pat not in txt:
                 raise SystemExit("w11fid: missing %s" % pat)
         mx, my = W - 70, H // 3
-        # Desktop context menu: row 8 Proprietes opens the desktop folder properties.
+        # Desktop context menu: row 9 Proprietes opens the desktop folder properties.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 9 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
+        time.sleep(0.25)
+        mon.key("esc")
+        time.sleep(0.25)
+        # Row 8 Ouvrir dans le Terminal opens/focuses the terminal window.
         mark = _log_size(log)
         mon.right_click(mx, my)
         _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
         time.sleep(0.2)
         mon.click(W - 100, my + 4 + 8 * 22 + 11)
-        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
-        time.sleep(0.25)
-        mon.key("esc")
-        time.sleep(0.25)
-        # Row 7 Ouvrir dans le Terminal opens/focuses the terminal window.
-        mark = _log_size(log)
-        mon.right_click(mx, my)
-        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
-        time.sleep(0.2)
-        mon.click(W - 100, my + 4 + 7 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop open terminal", 20)
         _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
         time.sleep(0.3)
@@ -33290,6 +33300,72 @@ def run_taskbar766_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
 
 
+def run_about801_scenario(iso, shot=None):
+    """About reports the current WC_VERSION and a stale persistent
+    /etc/version from an older release is ignored after reboot. Captures
+    are checked as real PNG files."""
+    cur = "0.1.801"
+    disk = _fresh_disk("about801")
+    log1, mon1, qmp1 = ("/tmp/wc-about801-1.log", "/tmp/wc-about801-1-mon", "/tmp/wc-about801-1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _settings_wait(log1, r"version: runtime " + re.escape(cur), 30)
+        _settings_wait(log1, r"wm: about version " + re.escape(cur), 20)
+        time.sleep(0.4)
+        png1 = "/tmp/wc-about801-fresh.png"
+        _shot_png(mon, png1)
+        with open(png1, "rb") as fh:
+            head = fh.read(24)
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+            raise SystemExit("about801: fresh capture is not a real PNG")
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "echo 0.1.742 > /etc/version\n")
+        _settings_wait_after(log1, mark, r"shell: redirect closed fd \d+", 30)
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "reboot\n")
+        _settings_wait_after(log1, mark, r"power: reboot requested", 20)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("about801: reboot command did not reset the machine")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # A file created from the session shell is owned by the user and hidden
+    # from the boot-time kernel context. Real update files are shared
+    # (owner ""), so clear the owner field of etc/version in the store to
+    # make the stale-version fixture identical to a previously installed one.
+    with open(disk, "r+b") as fh:
+        img = bytearray(fh.read(4096))
+        if img[:14] == b"WINDCLONE-DISK":
+            count = struct.unpack_from("<I", img, 20)[0]
+            for i in range(count):
+                off = 512 + i * 128
+                name = bytes(img[off:off + 64]).split(b"\x00", 1)[0]
+                if name == b"etc/version":
+                    fh.seek(off + 84)
+                    fh.write(b"\x00" * 32)
+    log2, mon2p, qmp2p = ("/tmp/wc-about801-2.log", "/tmp/wc-about801-2-mon", "/tmp/wc-about801-2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2p, qmp2p)
+    try:
+        _settings_wait(log2, r"update: stale /etc/version 0\.1\.742 ignored compiled=" + re.escape(cur), 30)
+        _settings_wait(log2, r"version: runtime " + re.escape(cur), 30)
+        _settings_wait(log2, r"wm: about version " + re.escape(cur), 20)
+        txt = open(log2, errors="replace").read()
+        if "wm: about version 0.1.742" in txt or "version: runtime 0.1.742" in txt:
+            raise SystemExit("about801: stale 0.1.742 still displayed by About")
+        time.sleep(0.4)
+        png2 = "/tmp/wc-about801-stale.png"
+        _shot_png(mon2, png2)
+        with open(png2, "rb") as fh:
+            head = fh.read(24)
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+            raise SystemExit("about801: stale capture is not a real PNG")
+        print("ABOUT801 OK: About shows " + cur + " on fresh boot and ignores stale /etc/version 0.1.742, captures real PNG")
+    finally:
+        _wc_close(proc2, mon2)
+
+
 def run_lang_en_scenario(iso, shot=None):
     """Lot fin de l'anglais et notifications : libelles du bureau et menu
     contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
@@ -34464,6 +34540,10 @@ def main():
 
     if sc == "w11desktop":
         run_w11desktop_scenario(iso, shot)
+        return
+
+    if sc == "about801":
+        run_about801_scenario(iso, shot)
         return
 
     if sc == "lang-en":

@@ -4563,7 +4563,9 @@ static void upd_build_pkg_url(const char *ver_url, const char *remote, int githu
 static void upd_stage_result(int sha_checked, const char *pver)
 {
     /* Persist the verified package in the store; update_boot applies it on
-     * the next boot. */
+     * the next boot. A fresh ISO has no empty /update directory in the
+     * initrd, so create it before staging the package. */
+    if (!vfs_exists("/update")) vfs_mkdir("/update");
     int64_t sf = vfs_open_flags("/update/staged.pkg", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     int wrote = 0;
     if (sf >= 0) {
