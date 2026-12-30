@@ -11903,8 +11903,9 @@ def scenario_actions(sc, mon, W, H):
 
 
 MARKERS = {
-    "about801": ["version: runtime 0.1.801", "wm: about version 0.1.801",
-                 "update: stale /etc/version 0.1.742 ignored compiled=0.1.801"],
+    "about801": ["version: runtime " + wc_version(),
+                 "wm: about version " + wc_version(),
+                 "update: stale /etc/version 0.1.742 ignored compiled=" + wc_version()],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -33304,7 +33305,7 @@ def run_about801_scenario(iso, shot=None):
     """About reports the current WC_VERSION and a stale persistent
     /etc/version from an older release is ignored after reboot. Captures
     are checked as real PNG files."""
-    cur = "0.1.801"
+    cur = wc_version()
     disk = _fresh_disk("about801")
     log1, mon1, qmp1 = ("/tmp/wc-about801-1.log", "/tmp/wc-about801-1-mon", "/tmp/wc-about801-1-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)

@@ -1221,3 +1221,92 @@ Lecture :
   desormais comptes (`gfx: image echec illisible .../ip3/....ico`) et la
   pastille « N alertes » le signale sans bloquer.
 
+
+
+## Lot 0.1.801 : trame partielle, repli Google confirme, Duktape non bloquant, sites reels
+
+### 1. Defilement : trame partielle noyau/WM/navigateur
+
+- Protocole raster : nouveau record RS `'P'` (0x1E `'P'` + 16 chiffres hex :
+  x, y, w, h sur 16 bits chacun, puis RGB24 pour w*h pixels). Le noyau
+  (`src/kernel/ui/desktop/shell.c`) ecrit le patch dans le raster existant,
+  memorise ses rectangles sales (`rdmg`, 8 max, repli plein si debordement)
+  et expose `shell_program_damage_rects()` / `shell_program_map_rect()`
+  (`src/kernel/include/shell.h`). Le filtre serie (`src/kernel/fs/vfs.c`)
+  reconnait aussi `'P'` et retire le payload de la sortie serie (sinon
+  124 Kio de pixels par cran etaient recopies vers l'UART et le journal,
+  ce qui coutait ~200 ms par cran sous TCG).
+- WM (`src/kernel/ui/desktop/desktop.c`) : les fenetres `WIN_PROGRAM`
+  endommagent les rectangles du patch (repli fenetre entiere si aucun).
+  Une seule composition de scene par trame, ecretee sur la boite englobante
+  des dommages, puis un flip par rectangle de dommage (`gfx: flip N rects,
+  A px`). Rejouer la scene par rectangle coutait plus que les pixels gagnes.
+- Navigateur (`src/browser/render/browser_gfx_ui.c`) : chemin rapide dans
+  `gfx_present()` quand la page est simple (pas d'overlay, de champ actif,
+  de menu, de sticky/fixed, d'alerte, meme page et meme digest). Le buffer
+  est decale de `dpx` lignes, la bande exposee est peinte dans un clip, la
+  barre de defilement est redessinee, puis 2 patches `'P'` sont emis
+  (`browser: trame partielle dy=66 rects=2 sh=0 pt=0 em=0`). Un surface qui
+  affiche un raster n'est plus marque sale par ses lignes de journal texte
+  (sinon chaque log du navigateur redeclenchait une fenetre entiere).
+
+Mesures (QEMU TCG, `-m 1024`, meme sonde, 12 crans de molette de suite,
+page locale longue `long.html` : 37 376 o, 5 924 items, h=11 276 px,
+fenetre 612x368, pas de 66 px par cran) :
+
+| Mesure | 0.1.791 (trame pleine) | 0.1.801 (trame partielle) |
+|---|---|---|
+| Latence par cran (moyenne 12 crans, envoi HMP sans attente) | 72,2 ms | 46,1 ms |
+| Images par seconde (1000 / latence) | 13,9 i/s | 21,7 i/s |
+| Gain | - | x1,57 (+56 %) |
+| Surface recomposee / flippee par cran | 225 600 px (fenetre entiere, 3 rects) | 41 432 px (bande + barre + horloge, 4 rects) |
+| Travail navigateur par cran (horloge `wc_ticks`) | peinture + emission pleine | sh=0..10 ms, pt=0..10 ms, em=0..10 ms |
+| Octets de pixels envoyes par cran | 676 800 o (S) | 124 296 o (2 P) |
+
+Lecture : le plafond de ~120 ms des mesures precedentes venait de l'attente
+de 0,12 s du moniteur HMP, pas du rendu ; en envoyant la molette sans cette
+attente, la trame partielle divise la surface flippee par 5,4 et le temps
+par cran par 1,57. Les chiffres restent ceux de QEMU TCG (pas un CPU natif).
+Reste : le chemin rapide exige une page simple sans sticky/fixed/alerte ;
+les pages degradees ou avec overlays gardent la trame pleine.
+
+### 2. Recherche Google
+
+- Cause reelle (confirmee en 0.1.801) : `https://www.google.com/search?q=...`
+  redirige maintenant vers `https://consent.google.com/ml?continue=...`
+  (consentement), puis vers la page « Enable JavaScript to use search » ;
+  aucun resultat HTML sans JavaScript moderne. `google_needs_js()` reconnait
+  deja `consent.google.com`, « Avant d'acc », « Before you continue to
+  Google », `enablejs`, `/httpservice/retry/`, etc.
+- Repli propre verifie en QEMU : Ctrl+L puis
+  `https://www.google.com/search?q=windclone` donne
+  `browser: navigate ...` -> `browser: session absente
+  url=https://consent.google.com/ml?...` ->
+  `browser: google sans js -> https://html.duckduckgo.com/html/?q=windclone`
+  -> titre « windclone at DuckDuckGo », statut `code=200 bytes=32411
+  duration=600ms cert=TLS 1.2 AES-128-GCM CN=*.duckduckgo.com - CERT VALIDE`,
+  5 images ok. Si DuckDuckGo est bloque (challenge anti-robot), repli
+  secondaire Bing puis page locale `search_unavailable_page()`.
+
+### 3. Duktape : `wc_port_fatal` ne tue plus le navigateur
+
+- `src/browser/js/duk_port.c` : `wc_port_fatal` journalise
+  `duktape: fatal: <message>` sur stderr (8 fois max), incremente
+  `wc_port_fatal_count()`, puis revient sans `wc_exit(1)` ; le contexte JS
+  garde la main.
+- `src/browser/js/browser_js.c` : `br_js_error_count()` inclut le compteur
+  fatal, donc la pastille sante le signale ; remis a zero avec les autres
+  erreurs JS. Compile et `make test-cxx` / `make test-rust` verts ; aucun
+  test existant ne declenche ce chemin, il n'a donc pas ete vu en QEMU.
+
+### 4. Sites reels testes en 0.1.801 (QEMU, RTC reelle)
+
+| Site | Resultat | Ce qui casse / note |
+|---|---|---|
+| GitHub `https://github.com/` | rendu custom GH home, titre « GitHub - Change is constant... », code 200, 532 382 o, 830 ms, TLS 1.2 CHACHA20 CN=github.com | 9 erreurs JS (bundles modernes : SyntaxError, `landing-pages` 2,35 Mo > limite 4 Mio) -> pastille « 9 alertes » ; mise en page correcte (capture verifiee) |
+| Wikipedia `fr.wikipedia.org/wiki/Windows_11` | 400 914 o, 6 130 ms, gfx 6 738 items, h=21 971, 2 builds, 10 images ok (logo, wordmark SVG, WebP/PNG), 0 echec | rien de casse ; layout libcss ~790 ms |
+| YouTube `https://www.youtube.com/` | 957 846 o, 980 ms, gfx 6 276 items, h=15 059, 9 vignettes 160x120 ok | aucune erreur bloquante ; JS moderne ignore |
+| Franceinfo `https://www.franceinfo.fr/` | 1 426 143 o, 500 ms, gfx 1 049 items, h=10 406, 46 erreurs JS, 1-2 erreurs CSS | avant : 3 alertes `gfx: image echec illisible https://www.franceinfo.fr/data:image/svg+xml,...` ; corrige : les URI `data:`, `about:`, `blob:` sont ignorees avant `resolve_link()` et `gfx_img_pending_add()` (`src/browser/render/browser_gfx.c`), re-test : img=0, 0 echec, plus de requete bidon ; reste : mise en page CSS moderne tres degradee (en-tete et liens, pas de grille de cartes) |
+| Google Search | repli DDG propre (voir section 2) | pas de resultats Google natifs sans JS moderne |
+
+- Aucune ressource tierce ajoutee ce lot : `docs/CREDITS.md` inchange.

@@ -17497,7 +17497,8 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion || login_active || magnify_zoom > 100;
+    int full = !painted_once || structural || motion || login_active || magnify_zoom > 100 ||
+               uac_open || install_active;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -17596,8 +17597,28 @@ void desktop_frame(void)
          * click, which repaints full), and a maximized one damages the desktop. */
         for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
             struct window *w = &wins[i];
-            if (w->open && !w->min && w->kind == WIN_PROGRAM &&
-                shell_program_dirty_slot(w->slot))
+            if (!w->open || w->min || w->kind != WIN_PROGRAM ||
+                !shell_program_dirty_slot(w->slot))
+                continue;
+            /* A picture patch (browser scroll, video) damages only the
+             * rectangles the program actually changed, mapped from raster
+             * pixels to the window body. Text output has no rectangles and
+             * still damages the whole window, as before. */
+            int dr[8 * 4];
+            int nr = shell_program_damage_rects(w->slot, dr, 8);
+            int cx, cy, cw, ch;
+            program_content_rect(w, &cx, &cy, &cw, &ch);
+            int added = 0;
+            for (int k = 0; k < nr; k++) {
+                int ox, oy, ow, oh;
+                if (shell_program_map_rect(w->slot, cx, cy, cw, ch, w->fullscreen,
+                                           dr[k * 4], dr[k * 4 + 1], dr[k * 4 + 2], dr[k * 4 + 3],
+                                           &ox, &oy, &ow, &oh)) {
+                    dmg_add(W, H, ox, oy, ow, oh);
+                    added = 1;
+                }
+            }
+            if (!added)
                 dmg_add(W, H, w->x, w->y, w->w, w->h);
         }
         /* WinCraft redraws its own window every frame: damage just that rect,
@@ -17613,11 +17634,30 @@ void desktop_frame(void)
             }
         }
 
-        gfx_set_clip(dmg_x0, dmg_y0, dmg_x1 - dmg_x0, dmg_y1 - dmg_y0);
+        gfx_reset_clip();
     } else {
         gfx_reset_clip();
     }
 
+    /* Recompose the whole layer stack, clipped per damage rectangle: the
+     * primitives only write pixels inside the current box, so a small patch
+     * (browser scroll strip, cursor band) recomposes and flips only that box
+     * instead of the union of every rectangle. A full frame or an overflow
+     * box is one pass over the whole screen. */
+    int partial_comp = !full;
+    /* One scene pass per frame, clipped to the damage box. Replaying the whole
+     * layer stack once per damage rect cost more fixed work than the pixels it
+     * saved (a scroll writes a thin strip plus the scrollbar, several boxes);
+     * the flip below still pushes each rectangle on its own. */
+    int ncomp = 1;
+    uint64_t area = 0;
+    int n = 0;
+    for (int ci = 0; ci < ncomp; ci++) {
+        if (!partial_comp) {
+            gfx_reset_clip();
+        } else {
+            gfx_set_clip(dmg_x0, dmg_y0, dmg_x1 - dmg_x0, dmg_y1 - dmg_y0);
+        }
     /* Recompose the whole layer stack, but clipped: the primitives only write
      * pixels inside the box above, so this is cheap for a cursor move and exact
      * for a full repaint, and it recomputes the scene *over* wherever the cursor
@@ -18264,6 +18304,19 @@ void desktop_frame(void)
     draw_system_banner(W);
     if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
     dnd_draw_cursor_badge(mx, my);
+        if (!partial_comp) {
+            area = gfx_flip();
+            n = 1;
+        } else if (dmg_overflow) {
+            area += gfx_flip_rect(dmg_x0, dmg_y0, dmg_x1 - dmg_x0, dmg_y1 - dmg_y0);
+            n++;
+        } else {
+            for (int di = 0; di < dmg_n; di++) {
+                area += gfx_flip_rect(dmg[di].x, dmg[di].y, dmg[di].w, dmg[di].h);
+                n++;
+            }
+        }
+    }
 
     /* Retire the transitions that have played their last tick, after the frame
      * that shows their final position has been composed. Only a motion frame
@@ -18314,20 +18367,6 @@ void desktop_frame(void)
             compose_marked = 1;
             perf_mark("compose");
         }
-    }
-    uint64_t area;
-    int n;
-    if (full) {
-        area = gfx_flip();
-        n = 1;
-    } else if (dmg_overflow) {
-        area = gfx_flip_rect(dmg_x0, dmg_y0, dmg_x1 - dmg_x0, dmg_y1 - dmg_y0);
-        n = 1;
-    } else {
-        area = 0;
-        n = dmg_n;
-        for (int i = 0; i < dmg_n; i++)
-            area += gfx_flip_rect(dmg[i].x, dmg[i].y, dmg[i].w, dmg[i].h);
     }
     gfx_reset_clip();
 

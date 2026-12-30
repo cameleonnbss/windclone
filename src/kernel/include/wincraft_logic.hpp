@@ -217,6 +217,16 @@ public:
           add_shaped("Lit", WC_B_BED_BASE, 1, p); }
         { int p[9] = { WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, 0, 0, 0 };
           add_shaped("Seau", WC_I_BUCKET, 1, p); }
+        /* lot 0.1.801: redstone. Stick over cobblestone gives a lever,
+         * stick under redstone gives a redstone torch, six iron ingots in two
+         * columns give three iron doors (like Minecraft). */
+        { int p[9] = { 0, WC_I_STICK, 0, 0, WC_B_COBBLESTONE, 0, 0, 0, 0 };
+          add_shaped("Levier", WC_B_LEVER_OFF, 1, p); }
+        { int p[9] = { 0, WC_B_REDSTONE_ORE, 0, 0, WC_I_STICK, 0, 0, 0, 0 };
+          add_shaped("Torche de redstone", WC_B_REDSTONE_TORCH, 1, p); }
+        { int p[9] = { WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0,
+                       WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0 };
+          add_shaped("Porte en fer", WC_B_IRON_DOOR, 3, p); }
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;

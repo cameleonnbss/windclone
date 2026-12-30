@@ -567,8 +567,9 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `--proxy URL`/`-x URL` ou variables `HTTP_PROXY`/`ALL_PROXY` ; la requête est
   envoyée au proxy avec une ligne absolue `GET http://hote:port/chemin` et un
   en-tête `Host` d'origine (`hote:port` hors port 80), journal
-  `proxy=hote:port`. Proxy HTTPS (`CONNECT`) refusé explicitement (errorlevel
-  1, `shell: curl refused - https proxy unsupported exit=1`). `--http2` est
+  `proxy=hote:port`. Proxy HTTPS : refusé au lot 17 (errorlevel 1, `shell: curl refused - https proxy
+  unsupported exit=1`), désormais réel par tunnel CONNECT depuis le lot 18
+  (voir ci-dessous). `--http2` est
   reconnu mais non pris en charge par le client HTTP/1.1 embarqué : message
   `CURL: HTTP/2 NON PRIS EN CHARGE (HTTP/1.1).`, journal
   `shell: curl http2 unsupported - using HTTP/1.1`, puis requête HTTP/1.1
@@ -610,11 +611,94 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 
 - `set /a` : opérateurs logiques binaires et `%VAR%` restent ceux du lot 16 ;
   pas de débordement de décalage (compteur `& 63`).
-- `curl` : HTTP/2 non supporté (HTTP/1.1 seulement), proxy HTTPS CONNECT non
-  supporté, corps d'envoi plafonné à 4095 octets par les tampons noyau ;
-  `Host` n'ajoute le port que hors port 80.
+- `curl` : HTTP/2 non supporté (HTTP/1.1 seulement ; raison exacte au lot 18),
+  corps d'envoi plafonné à 4095 octets par les tampons noyau ; proxy HTTPS
+  CONNECT traité par le lot 18 ; `Host` n'ajoute le port que hors port 80.
 - `more` : pas de recherche dans le fichier.
 - `tar` : la création xz n'utilise pas de compresseur LZMA2 (tranches non
   compressées valides) ; bzip2 compresse réellement.
 - `ping -6` : pas de NDP hors lien, pas de résolution DNS IPv6 ni de zone
   `%iface`.
+
+
+## Lot 18 — cmd.exe/batch : curl CONNECT réel + limite HTTP/2 exacte, `for` combinés et blocs, `!var!`/`%cmdcmdline%`/setlocal imbriqué, `call`/`cmd /c`/`/k`/`exit /b`, commandes natives (0.1.802)
+
+- `curl` HTTPS par proxy HTTP : le tunnel `CONNECT hote:port HTTP/1.1` est
+  réellement établi par `src/kernel/net/tls.c` (état `TLS_CONNECT`, réponse
+  `200`, journal `tls: proxy CONNECT 10.0.2.2:8443` puis
+  `tls: proxy CONNECT established 200`), puis la poignée de main TLS BearSSL
+  et la requête HTTPS passent dans le tunnel. Preuve `lot18d.bat` :
+  `curl -s -k --proxy http://10.0.2.2:8888 https://10.0.2.2:8443/secure`
+  renvoie le corps `secure-lot16` (code 0, `secure=1`, `proxy=10.0.2.2:8888`) ;
+  sans `-k`, le certificat auto-signé est refusé (`exit=60`, message
+  `CERTIFICAT REJETE: CERTIFICAT AUTO-SIGNE: RACINE ABSENTE DE LA TABLE`).
+- `curl --http2` : **non implémenté**. Raison technique exacte : le client
+  HTTPS du noyau utilise BearSSL en TLS 1.2 sans négociation ALPN `h2` ; le
+  client HTTP (`src/kernel/net/http.c`) est un parseur linéaire de réponse
+  HTTP/1.1 vers un fichier VFS, sans HPACK (table d'index statique/dynamique
+  et décodage Huffman absents), sans couche de trames binaires HTTP/2
+  (`HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`, `RST_STREAM`, `PING`,
+  `GOAWAY`), sans multiplexage ni contrôle de flux, et avec un corps bufferisé
+  de taille statique. `--http2` se replie donc sur HTTP/1.1 : message
+  `CURL: HTTP/2 NON PRIS EN CHARGE (HTTP/1.1).`, journal
+  `shell: curl http2 unsupported - using HTTP/1.1`, champ `http2=0` ; preuve
+  `lot18d.bat` avec `http://10.0.2.2:8080/file` et corps `file-body-lot16`.
+- `for` : `/d`, `/r`, `/l` et `/f` avec `usebackq`, `delims`, `tokens`,
+  `skip`, `eol` combinés dans un même script (`lot18a.bat`), plus les blocs
+  multi-lignes `for ... do (` ... `)` : le lecteur de script collecte les
+  lignes jusqu'à `)` et `batch_for_body` rejoue chaque ligne avec la variable
+  de boucle substituée (journal `shell: batch for /f file=tmp/l18/data.txt
+  lines=4 delims=, tokens=1,3 usebackq=1 skip=1`, lignes `ROW=alpha-rouge`,
+  `beta-vert`, `gamma-bleu`). Un bloc trop long (> `BAT_LINE_MAX` 256 octets
+  une fois joint) est refusé (`shell: batch for block refused - too long`).
+- Variables et scopes : `!var!` est développé à l'exécution dans un bloc `if`
+  et dans une boucle `for /l` (`set V=iter-%%i` puis `echo LOOP=!V!`), sans
+  expansion hâtive ; `setlocal enabledelayedexpansion` imbriqué avec
+  `setlocal disabledelayedexpansion` / `endlocal` restaure la valeur et l'état
+  de délai (`INNER=!V!` littéral, `OUTER=iter-3`, `NESTED=niveau2`,
+  `BACK=iter-3`) ; `%cmdcmdline%` vaut
+  `C:\Windows\system32\cmd.exe /c C:\tmp\lot18b.bat` dans un script et
+  `C:\Windows\system32\cmd.exe` au prompt.
+- Scripts : `call l18sub un deux` entre deux `.bat` transmet les arguments et
+  le code retour 7 (`SURC=7`, `SUBRES=un-deux`), `call l18sub seul` retourne 3
+  (`SURC2=3`) ; `cmd /c echo ...`, `cmd /c exit /b 5` (code propagé 5),
+  `cmd /k echo CMDK-OK`, `cmd /c l18exit` (code 9 via `exit /b`) ; `exit /b`
+  dans un script appelé propage le code au parent. `lot18f.bat` enchaîne
+  `for /f` + `call :label` + délai, `cmd /c` avec redirection et `exit /b`,
+  `start /wait`, `comp`, `fc /b` et `call l18sub`.
+- Commandes natives : `dir` trie `/o:n`, `/o:s`, `/o:d` (et inverse), filtre
+  `/a:d`, `/a:-d`, `/a:h` et journalise
+  `shell: dir order opts=... path=... names=...` ; `del /s /q` supprime
+  récursivement plusieurs fichiers (compteur `deleted=2`) ; `start /wait`
+  exécute synchroniquement et propage le code (`shell: start /wait 'exit'`,
+  `shell: start /wait done pid N errorlevel=7`) ; `tasklist` et
+  `taskkill /IM sleep /F` tuent un processus par nom ; `reg query/export/
+  import` (ruche `/registry-hkcu.hive`) ; `net user` et `net localgroup`
+  (ruche `/net.hive`) ; `systeminfo` (version, processus, mémoire libre,
+  disque, réseau, hôte `WINDCLONE-PC`) ; `sc query` ; `schtasks
+  /create/query/run/delete` ; `choice /c AB /t 1 /d B` avec délai réel
+  (`default=B picked=B errorlevel=2`) ; `timeout /t` réel ; `where /r` ;
+  `xcopy /E /H /Y` et `robocopy /MIR` (copie récursive, fichiers cachés,
+  écrasement, journal `e=1 mir=... h=...`) ; `comp` et `fc /b` natif
+  (comparaison octet par octet, codes 0/1/2, jusqu'à 8 écarts) ; `tree /f`.
+- Limites restantes du lot 18 :
+  - HTTP/2 absent (raison ci-dessus) ; le corps d'envoi `curl` reste plafonné
+    à 4095 octets.
+  - Les blocs `for ... do (` multi-lignes sont limités à 256 octets joints et
+    ne gèrent pas de parenthèses imbriquées dans le corps ; les options `/o:`
+    multiples gardent la première clé (`/o:n`, `/o:s`, `/o:d`, `/o:e`).
+  - `dir /o:d` utilise la mtime du tmpfs à la seconde près (RTC) : deux
+    fichiers écrits dans la même seconde sont départagés par leur nom.
+  - `tree /f` n'affiche pas les fichiers cachés (sans option dédiée) ;
+    `xcopy`/`robocopy` couvrent les options listées, pas les filtres `/EXCLUDE`
+    ni les journaux `/LOG`.
+  - `schtasks /tr` prend un seul mot (pas d'argument avec espaces entre
+    guillemets dans cette version).
+- Preuves : scripts `rootfs/tmp/lot18a.bat`, `lot18b.bat`, `l18sub.bat`,
+  `l18exit.bat`, `lot18c.bat`, `lot18d.bat`, `lot18f.bat` ; scénarios QEMU
+  `lot18a`, `lot18b`, `lot18c`, `lot18d`, `lot18f` verts sur l'ISO 0.1.802 ;
+  captures PNG réelles (vraies en-têtes PNG, pas des PPM renommés)
+  `captures/cmd-lot18a.png` à `captures/cmd-lot18d.png` et
+  `captures/cmd-lot18f.png`, journaux `captures/cmd-lot18*.log` ; les 71
+  anciennes captures PPM P6 renommées de `captures/` ont été converties en
+  vrais PNG dans ce lot.
