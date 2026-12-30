@@ -11,6 +11,9 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
 /* 1 when the page did not fit in the JS DOM (JS_NODE_MAX nodes): the
  * serialized DOM is then only the start of the document. */
 int br_js_dom_truncated(void);
+/* Number of JS errors logged for the current page (reset by br_js_run_page). */
+int br_js_error_count(void);
+void br_js_reset_errors(void);
 
 /* URL requested by the page (location.href / location.assign / form.submit).
  * Returns its length, or 0. The pending request is cleared. */

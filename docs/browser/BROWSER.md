@@ -1069,3 +1069,155 @@ persistants, formulaires POST, historique et favoris persistants dans
   top/left, z-index, srcset, object-fit, tableaux ; journal attendu
   `media=1/2 flexline=2 aligncont=2 stickyleft=1 srcset=2 tablefix=1` et
   `objfit=3`. Captures : `captures/edge-css4-{top,css,fit,mid,bottom}.png`.
+## Lot navigateur 0.1.791 : solidite, navigation, fluidite, Google
+
+### 1. Solidite : page degradee, navigateur vivant
+
+- Compteurs de sante de page dans le moteur gfx (`browser_gfx.c`) :
+  `g_css_err_n` (profondeur `@media`/`@supports` depassee, commentaire ou
+  bloc non ferme hors fin d'une feuille externe tronquee a 32 Kio, echec
+  libcss), `g_img_fail_n` (reseau, corps vide, decodeur
+  en echec) et `br_js_error_count()` (erreur de syntaxe, exception, recursion,
+  boucle infinie coupee par le delai de page, erreurs de timer/live).
+  Reinitialises a chaque `load_fetched()`.
+- Journal : `gfx: image echec <reseau|vide|illisible> <url>` (une ligne par
+  image en echec) et `browser: page degradee js=N css=N img=N` (une ligne a
+  chaque changement du total).
+- Note discrete : petite pastille ambre « N alerte(s) » en bas a droite de
+  la zone de page (dessinee dans `gfx_present`). Le texte et les images
+  valides restent affiches ; rien d'autre ne bouge.
+- Sondes QEMU (ISO 0.1.791, serveur local) :
+  - `jsbad.html` (throw, recursion infinie, boucle infinie, erreur de
+    syntaxe) : titre « Page JS cassee », `js: scripts=4 ok=0 erreurs=4
+    time=8110ms`, `browser: page degradee js=4 css=0 img=0`, pastille
+    « 4 alertes » ; la navigation suivante (`page1.html`) aboutit.
+  - `cssbad.html` (`@media` imbriques et non fermes, commentaire ouvert,
+    4 000 regles tronquees) : titre « CSS absurde »,
+    `browser: page degradee js=0 css=2 img=0`, pastille « 2 alertes »,
+    texte lisible.
+  - `imgbad.html` (404 + faux PNG) : `gfx: image echec vide .../absente.png`,
+    `gfx: image echec illisible .../notimage.png`,
+    `browser: page degradee js=0 css=0 img=2`, pastille   « 2 alertes »,
+    texte apres les images affiche.
+- WebP : l'arene `WEBP_ARENA` passe de 4 a 6 Mio (`src/user/webp.h`).
+  Avec le `srcset` de 0.1.789, Wikipedia choisit la vignette 960x600
+  (3,3 Mio pour le decodeur + 1,7 Mio pour la copie RGB24) ; a 4 Mio elle
+  etait marquee `illisible`, a 6 Mio elle s'affiche (20 images ok, 0 echec
+  sur Wikipedia en 0.1.791).
+- Limite : un `wc_port_fatal` interne de Duktape (etat de tas corrompu)
+  appelle encore `wc_exit(1)` ; aucun des cas ci-dessus ne le declenche, les
+  scripts etant encadres par `duk_pcall` et le delai de page.
+
+### 2. Onglets et navigation
+
+- Onglets, historique et rechargement existaient deja ; verifies en QEMU sur
+  0.1.791 : fleche gauche -> `browser: back .../page2.html`, fleche droite ->
+  `browser: forward .../page3.html`, `r` -> `browser: reload .../page3.html`,
+  `Ctrl+T` -> `browser: tab new 2/2`, `Ctrl+Tab` -> `tab switch 1/2` puis
+  `2/2`, `Ctrl+W` -> `browser: tab close`.
+- Barre d'adresse : `10.0.2.2:8080/page2.html` (sans `http://`) donne
+  `browser: navigate http://10.0.2.2:8080/page2.html`.
+- Recherche simple : `address_is_search()` dans `browser.c` reconnait un mot
+  ou une phrase (espace, pas de schema, pas de point/colonnes, pas de chemin
+  commencant par `/`) ; `google_ddg_url()` (deja present) construit
+  `https://html.duckduckgo.com/html/?q=...` ; journal
+  `browser: address search <url>`. Sonde : taper `windclone navigateur`
+  donne `browser: address search https://html.duckduckgo.com/html/?q=windclone+navigateur`,
+  titre « windclone navigateur at DuckDuckGo », statut `code=200 bytes=31418
+  duration=690ms cert=TLS 1.2 AES-128-GCM CN=*.duckduckgo.com`.
+
+### 3. Fluidite : mesures avant/apres
+
+Protocole : QEMU TCG (`-m 1024`), ISO 0.1.788 (avant) et 0.1.791 (apres),
+memes sondes, serveur local pour les pages lourdes. Temps mesures par
+l'horloge hote sur le journal serie et par `wc_ticks()` (10 ms) dans le
+navigateur.
+
+Changements :
+- Instrumentation : `gfx_rebuild()` chronometre DOM, CSS/libcss et layout
+  (`browser: perf build dom=.. css=.. layout=..`) ; `gfx_present()` chronometre
+  peinture, emission et total (`browser: perf frame paint=.. emit=.. total=..`).
+- Images : `gfx_pump_images()` charge tout le lot en attente (budget 24) puis
+  ne fait qu'un rebuild, au lieu d'une image par tour de boucle et un rebuild
+  complet par image ; 32 emplacements d'images et cache 1 Mio (contre 10 et
+  768 Kio) pour ne plus perdre les logos quand une page depasse 10 images.
+- Feuilles externes : `gfx_pump_css()` telecharge toutes les feuilles en
+  attente avant son unique rebuild (au lieu d'une feuille = un rebuild).
+- Peinture : ecretage vertical/horizontal dans `g_paint_items()` ; les items
+  entierement hors zone visible, sans `fixed`/`sticky` ni `overflow` rogne,
+  ne sont plus peints.
+- Tentative ecartee : buffer d'emission de 16 Kio ; un `write(1)` de 16 Kio
+  fige le bureau (le noyau traite 4 Kio de facon atomique), retour a 4 Kio.
+
+Mesures :
+
+| Mesure | 0.1.788 | 0.1.791 |
+|---|---|---|
+| Wikipedia `fr.wikipedia.org/wiki/Windows_11` (400 914 o, 6 738 items, h=22 169) : 1er rendu apres Entree | 14,63 s (layout ~1,8 s apres lecture) | 15,50 s : JS 1 510 ms, build dom=430 css=10 layout=1 610 ms, frame paint=0 emit=50 total=2 110 ms |
+| Wikipedia : rendu complet (images + CSS externes) | 12 builds au total : 1er a 14,6 s puis 11 rebuilds (un par image/feuille), dernier a 101,5 s ; 8 a 10 s par rebuild | 3 a 4 builds au total selon l'arrivee des feuilles : lot d'images au 2e build a 29,5 s (dom=300 layout=1 240, total 1 550 ms ; 10 ok, 0 echec), puis build(s) CSS (6 feuilles, media=23/45, 6 276 items, h=15 263) ; plus aucun rebuild par image, aucune alerte sur la page finale |
+| Page locale lourde (11 471 items, h=85 784) : build | ~1,7 s (lecture -> `gfx modern`) | dom=830 css=10 layout=1 510 ms ; frame paint=50 emit=10 total=2 410 ms |
+| GitHub depot : Entree -> titre affiche | 12,34 s (statut 1 150 ms), rendu custom | 11,98 s (statut 770 ms), rendu custom |
+| Molette, page lourde locale : latence par cran (8 crans) | 122,5 ms (max 126,1) | 121,6 ms (max 123,2) |
+| Molette, GitHub (8 crans) | non mesure | 122,4 ms |
+| Molette, Wikipedia | non mesure (rebuilds en cours) | 120,6 a 120,9 ms par cran une fois posee ; 593 a 7 751 ms pendant le chargement des images |
+
+Lecture :
+- Le rendu initial ne bouge pas : le layout libcss reste le cout principal
+  (0,9 a 1,6 s par rebuild sous QEMU TCG). Le gain est sur le rendu complet
+  des pages a images : 12 builds -> 3 ou 4, dernier vers 40-45 s au lieu de
+  101,5 s (Wikipedia), les 10 images sont conservees et la page finale ne
+  declenche aucune alerte (les feuilles externes coupees a 32 Kio ne sont
+  pas comptees comme erreurs CSS).
+- Le defilement est domine par la chaine de trame (675 648 octets par
+  image 612x368, 165 ecritures de 4 Kio, copie noyau, composition WM et
+  aller-retour PS/2 sous TCG) : la meme latence de ~120 ms sur GitHub (peu
+  d'items, rendu custom) et sur la page lourde, alors que `perf frame` mesure
+  peinture + emission a 10-60 ms, montre que l'ecretage ne change presque
+  rien cote navigateur (122,5 -> 121,6 ms). La pastille de sante ajoute un
+  coût negligeable. Piste restante : trame partielle cote noyau/WM.
+- Les chiffres viennent de QEMU TCG, pas d'un CPU natif ; ils servent a
+  comparer avant/apres dans le meme environnement.
+
+### 4. Google : cause exacte et corrections
+
+- Reproduction (0.1.788 et 0.1.791, QEMU) :
+  `https://www.google.com/search?q=windclone` -> TLS 1.2
+  CHACHA20-POLY1305, `certificat CN=www.google.com` valide (BearSSL, 15
+  racines), cookies Google stockes (`__Secure-STRP`, `AEC`, `NID`), HTTP 200,
+  93 766 o. La page contient
+  `<meta http-equiv="refresh" content="0;url=/httpservice/retry/enablejs?sei=...">`
+  et aucun resultat.
+- En suivant la redirection (curl, cookies inclus) : « Enable JavaScript to
+  use search », 17 Ko, aucun resultat. Avec un UA Chrome Android ou iPhone :
+  meme page enablejs ; avec un vieux UA (Lynx, Nokia) : « Update your
+  browser » (2 416 o) ou HTTP 403. Conclusion : depuis 2026, Google Search
+  n'envoie plus de HTML de resultats sans JavaScript ; ce n'est ni TLS, ni
+  cookies, ni redirections, ni en-tetes (meme resultat avec curl et tous les
+  UA testes). Duktape ne peut pas executer le bundle JS moderne de Google et
+  le plafond de 5 s par page l'empecherait aussi.
+- Corrige ce tour :
+  - `google_needs_js()` reconnait aussi `Enable JavaScript to use search`,
+    `/httpservice/retry/`, `Please click here if you are not redirected`,
+    `Our systems have detected unusual traffic`.
+  - Repli DuckDuckGo existant conserve et corrige : apres le fetch DDG,
+    `fetch_result()` rafraichit le statut (avant, la ligne `browser: status`
+    montrait encore le certificat et les octets de Google) ; journal
+    `browser: status url=https://html.duckduckgo.com/html/?q=windclone
+    code=200 bytes=32411 duration=700ms cert=TLS 1.2 AES-128-GCM
+    CN=*.duckduckgo.com - CERT VALIDE`.
+  - Redirections `<meta http-equiv="refresh" content="0;url=...">` suivies
+    (2 sauts max, delai <= 5 s, `javascript:`/`data:` refuses, resolution
+    relative par `resolve_link()`), journaux `browser: meta refresh -> URL`
+    et `browser: meta refresh suivi`. Test local : `/refresh.html` mene a
+    `page2.html` (titre « Page Deux »). Pour une recherche Google, le repli
+    DuckDuckGo reste prioritaire.
+  - Accueil `https://www.google.com/` : la page statique s'affiche (titre
+    « Google », logo, liens Gmail/Images/Sign in, champ de recherche, 19
+    items, h=613) ; le formulaire poste vers `/search`, donc vers le repli
+    DuckDuckGo.
+- Ce qui reste : pas de resultats Google natifs (impossible sans moteur JS
+  moderne et sans contourner la detection) ; le repli DuckDuckGo HTML reste
+  la solution. Les favicons `.ico` non decodables de DuckDuckGo sont
+  desormais comptes (`gfx: image echec illisible .../ip3/....ico`) et la
+  pastille « N alertes » le signale sans bloquer.
+

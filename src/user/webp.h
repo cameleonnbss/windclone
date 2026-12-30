@@ -54,9 +54,11 @@ static int swebp_abs(int x) { return x < 0 ? -x : x; }
 #undef memcmp
 #undef abs
 
-/* 4 MiB, mapped on demand with mmap: the arena only costs the pages a
- * decoded picture actually touches, and does not grow the ELF image. */
-#define WEBP_ARENA (4u * 1024u * 1024u)
+/* 6 MiB, mapped on demand with mmap: the arena only costs the pages a
+ * decoded picture actually touches, and does not grow the ELF image.
+ * 960x600 (srcset picks it on Wikipedia) needs ~3.3 MiB for the decoder
+ * plus 1.7 MiB for the RGB24 copy, so 4 MiB was too tight. */
+#define WEBP_ARENA (6u * 1024u * 1024u)
 static uint8_t *webp_arena;
 static size_t webp_arena_used;
 

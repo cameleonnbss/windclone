@@ -201,15 +201,48 @@ Mise a jour : lot 0.1.711-0.1.713 (decodeurs SVG/GIF/BMP, plafonds d'image leves
 
 `src/browser/browser.c` : `google_search_query()` reconnait une URL
 `google.<tld>/search?q=...`, `google_needs_js()` cherche
-`httpservice/retry/enablejs` (ou `enablejs`) dans la page, `google_ddg_url()`
-construit `https://html.duckduckgo.com/html/?q=<requete>` (espaces en `+`,
-octets non surs en `%XX`). Dans `load_fetched()`, apres la detection de
-session, si la page Google exige JavaScript et que la requete existe, le
-navigateur refait `fetch_sync()` vers DuckDuckGo HTML, garde la reponse dans
-`page` (94 592 octets sur `windclone`), met a jour `nav_url` et journalise
-`browser: google sans js -> ...` puis `browser: duckduckgo html results`.
-La page affichee est « windclone at DuckDuckGo » avec 10 liens
-`result__a` (capture `docs/screenshots/web-google-recherche.png`).
+`httpservice/retry/enablejs`, `enablejs`, `/httpservice/retry/`,
+`Enable JavaScript to use search`, `Please click here if you are not
+redirected` ou `Our systems have detected unusual traffic`, et
+`google_ddg_url()` construit `https://html.duckduckgo.com/html/?q=<requete>`
+(espaces en `+`, octets non surs en `%XX`). Dans `load_fetched()`, apres la
+detection de session, si la page Google exige JavaScript et que la requete
+existe, `google_ddg_fallback()` refait `fetch_sync()` vers DuckDuckGo HTML,
+garde la reponse dans `page`, met a jour `nav_url`/`current_url`, appelle
+`fetch_result()` (statut, octets et certificat DuckDuckGo, pas ceux de
+Google) et journalise `browser: google sans js -> ...` puis
+`browser: duckduckgo html results`. La page affichee est « windclone at
+DuckDuckGo » avec 10 liens `result__a` (capture
+`docs/screenshots/web-google-recherche.png`).
+
+Redirections HTML : `meta_refresh_target()` extrait la cible de
+`<meta http-equiv="refresh" content="0;url=...">` (delai <= 5 s,
+`javascript:`/`data:` refuses) ; `load_fetched()` la suit jusqu'a deux sauts
+avec `fetch_sync()` et `resolve_link()`, journalise `browser: meta refresh ->
+URL` et `browser: meta refresh suivi`, puis reessaie le repli Google si la
+cible est encore le mur JavaScript. Les redirections HTTP 3xx restent
+suivies par le noyau (`follow_redirect`, 5 sauts).
+
+## Solidite de page et fluidite (0.1.791)
+
+- `browser_gfx.c` compte les erreurs CSS (`g_css_err_n`), les images en
+  echec (`g_img_fail_n`, journal `gfx: image echec <raison> <url>`) ;
+  `br_js_error_count()` (browser_js.c) compte les erreurs JS, timers et live
+  de la page courante. `gfx_present()` affiche une pastille ambre
+  « N alerte(s) » en bas a droite et journalise
+  `browser: page degradee js=N css=N img=N` quand un compteur change.
+- `gfx_pump_images()` charge un lot d'images (budget 24) avant un seul
+  rebuild ; `gfx_pump_css()` telecharge toutes les feuilles en attente avant
+  son rebuild. `GIMG_SLOTS` vaut 32 et `GIMG_POOL` 1 Mio.
+- `gfx_rebuild()` et `gfx_present()` journalisent
+  `browser: perf build dom=.. css=.. layout=..` et
+  `browser: perf frame paint=.. emit=.. total=..` (ticks noyau de 10 ms).
+- `g_paint_items()` ecarte les items hors viewport (sauf `fixed`, `sticky`
+  et `overflow` rogne). Mesures avant/apres dans `docs/browser/BROWSER.md`
+  (lot 0.1.791).
+- `WEBP_ARENA` (`src/user/webp.h`) passe de 4 a 6 Mio : le `srcset` de
+  0.1.789 choisit la vignette Wikipedia 960x600 (3,3 Mio decodeur + 1,7 Mio
+  RGB24) ; a 4 Mio elle echouait en `illisible`.
 
 ## Brique integree : BearSSL (TLS libre)
 
