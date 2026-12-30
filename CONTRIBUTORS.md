@@ -11,7 +11,8 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Auteur / projet | Origine dans WindClone | Trailer `Co-authored-by` |
 | --- | --- | --- |
 | doomgeneric / ozkl (id Software, Chocolate Doom) | Moteur DOOM `vendor/doom/` (GPL-2.0) | `Co-authored-by: ozkl (doomgeneric) <ozkl@users.noreply.github.com>` |
-| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` et icône DOOM `resources/icons/free/freedoom/` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée ; l'icône DOOM utilise désormais le logo Wikimedia Commons ci-dessous) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| id Software ; Bethesda Softworks, LLC | Icône DOOM `resources/icons/free/doom/` : wordmark `Doom – Game's logo.svg` de Wikimedia Commons (domaine public `PD-textlogo`, marque déposée), `doom.ico` et `doom_logo.png` | `Co-authored-by: id Software <idsoftware@users.noreply.github.com>` / `Co-authored-by: Bethesda Softworks <bethsoft@users.noreply.github.com>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | Richie Bendall (Rosources) | Textures 16×16 de WinCraft `resources/games/wincraft/textures/` (CC0 1.0) | `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>` |
 | rubberduck (OpenGameArt) | Bruitages de WinCraft `resources/games/wincraft/sounds/*.ogg` (CC0 1.0) | `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>` |

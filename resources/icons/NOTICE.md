@@ -56,23 +56,28 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### Freedoom - DOOM (`resources/icons/free/freedoom/`)
+### DOOM wordmark (`resources/icons/free/doom/`)
 
-The official Freedoom project favicon, a 25×25 pixel-art face of the free
-Doom-compatible game, from https://github.com/freedoom/freedoom.github.io
-(`favicon.png`, commit `0e7f8ca9d75b11ba7d7840a6658e98e6ffd8422f`, 2025-05-21,
-"Add new, more appropriate favicon image"). It is distributed under the
-Freedoom BSD 3-Clause modified licence, © 2001-2024 Contributors to the
-Freedoom project; the full text is copied as `COPYING.adoc` and the source
-provenance is in `SOURCES.md`. The original PNG is committed unchanged in
-`sources/favicon.png`:
+The real DOOM logo, from Wikimedia Commons:
+https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg
+(`Doom – Game's logo.svg`, uploaded 2016-05-07; authors id Software and
+Bethesda Softworks, LLC). Wikimedia Commons marks it **public domain**
+(`PD-textlogo`): it consists only of simple geometric shapes and text and does
+not meet the threshold of originality. The DOOM wordmark is a trademark of
+its owner; the public-domain copyright status grants no trademark rights.
+The notice is copied as `LICENSE-PUBLIC-DOMAIN.txt` and the provenance is in
+`SOURCES.md`. The committed source `sources/doom_logo.svg` is the Commons SVG
+with its fill changed from `#000000` to Doom red `#E03A3E` (the drawing is
+unchanged):
 
-| ICO | Original file | Icon drawn |
+| File | Original | Icon drawn |
 |---|---|---|
-| `doom.ico` | `sources/favicon.png` (`favicon.png` of freedoom.github.io) | Freedoom face for the free DOOM port (`WC_ICON_DOOM_APP`) |
+| `doom.ico`, `doom_logo.png` | `sources/doom_logo.svg` (Commons `Doom – Game's logo.svg`) | DOOM wordmark for the DOOM application (`WC_ICON_DOOM_APP`) |
 
-No id Software resource or artwork is used. The same Freedoom project
-provides the game data in `resources/games/freedoom1.wad`.
+The 1680x869 wordmark is centred on a transparent square at every size
+(16, 24, 32, 48, 64 and 256 px); `doom_logo.png` is the 256x256 PNG. No
+Freedoom favicon or id Software game artwork is used; the game data in
+`resources/games/freedoom1.wad` still comes from the Freedoom project.
 
 ### Fluent UI System Icons - Tetris and PDF viewer (`resources/icons/free/fluentui/`)
 

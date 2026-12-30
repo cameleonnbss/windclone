@@ -14,7 +14,9 @@ tools/assets/mkicons.py then turns those ICO frames into the kernel tables
 named by ICONS.md.
 
 Sets and rights (full text in resources/icons/NOTICE.md):
-  freedoom     - freedoom/freedoom.github.io favicon, BSD-3-Clause modified (COPYING.adoc)
+  doom         - Doom wordmark, Wikimedia Commons, public domain PD-textlogo
+                 (LICENSE-PUBLIC-DOMAIN.txt) ; the wide SVG is centred on a
+                 transparent square and the 256 px PNG is written beside the ICO
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
   wincraft     - ambientCG Grass001 + Ground037 textures, CC0 1.0 (LICENCE-ambientCG.txt)
 
@@ -36,8 +38,8 @@ SIZES = (16, 24, 32, 48, 64, 256)
 # set -> [(output name, source file in sources/)]
 # A None source marks an icon built from several files by a renderer below.
 ICONS = {
-    "freedoom": [
-        ("doom", "favicon.png"),
+    "doom": [
+        ("doom", "doom_logo.svg"),
     ],
     "fluentui": [
         ("tetris", "tetris.svg"),
@@ -48,18 +50,32 @@ ICONS = {
     ],
 }
 
+# Sets that also keep a square PNG copy of their 256 px frame beside the ICO.
+PNGS = {
+    "doom": "doom_logo.png",
+}
+
 
 def render(path, size):
-    """The artwork at exactly size x size RGBA, transparent where the source is."""
+    """The artwork at exactly size x size RGBA, transparent where the source is.
+
+    A wide SVG (the DOOM wordmark, 1680x869) keeps its aspect ratio when resvg
+    renders it into a size x size box; it is then centred on a transparent
+    square so every ICO frame is square."""
     if path.endswith(".svg"):
         png = resvg_py.svg_to_bytes(svg_path=path, width=size, height=size)
-        im = Image.open(io.BytesIO(png))
-    else:
-        im = Image.open(path)
+        im = Image.open(io.BytesIO(png)).convert("RGBA")
         if im.size != (size, size):
-            upscale = size > max(im.size)
-            im = im.resize((size, size),
-                           Image.NEAREST if upscale else Image.LANCZOS)
+            sq = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            sq.alpha_composite(im, ((size - im.width) // 2,
+                                    (size - im.height) // 2))
+            im = sq
+        return im
+    im = Image.open(path)
+    if im.size != (size, size):
+        upscale = size > max(im.size)
+        im = im.resize((size, size),
+                       Image.NEAREST if upscale else Image.LANCZOS)
     return im.convert("RGBA")
 
 
@@ -134,6 +150,10 @@ def main():
                              sizes=[(s, s) for s in SIZES],
                              append_images=[frames[s] for s in SIZES if s != 256])
             print("%s -> %s" % (label, os.path.relpath(out, ROOT)))
+            if set_name in PNGS:
+                png_out = os.path.join(base, PNGS[set_name])
+                frames[256].save(png_out, format="PNG")
+                print("%s -> %s" % (label, os.path.relpath(png_out, ROOT)))
 
 
 if __name__ == "__main__":

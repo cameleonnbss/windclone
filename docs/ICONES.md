@@ -5,12 +5,13 @@ Ce document accompagne `docs/ICONS.md` (inventaire généré par
 chaque icône, ce qu'elle était avant le chantier icônes (0.1.788) et ce
 qu'elle est devenue, puis ce que le lot 0.1.805 a changé.
 
-Résultat (0.1.805) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
+Résultat (0.1.820) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
 64 px). Chaque application, jeu, dossier et élément système a sa vraie icône :
 soit une icône Windows du pack HaydenReeve/WindowsIcons (63), soit une icône
 libre créditée (4 : Tetris et Visionneuse PDF en Fluent UI MIT, WinCraft en
-textures CC0 ambientCG, DOOM en favicon Freedoom BSD modifiée), soit un
-symbole réel de la police Segoe Fluent Icons (22, symboles de coque seulement).
+textures CC0 ambientCG, DOOM en logo Doom de Wikimedia Commons, domaine public
+`PD-textlogo`, marque déposée), soit un symbole réel de la police Segoe Fluent
+Icons (22, symboles de coque seulement).
 Aucune icône d'application, de jeu, de dossier ou d'élément système n'est un
 dessin maison ni un glyphe Segoe Fluent de remplacement.
 
@@ -21,7 +22,7 @@ dessin maison ni un glyphe Segoe Fluent de remplacement.
 | Pack HaydenReeve/WindowsIcons, **521 ICO au complet**, 63 utilisés | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Fluent UI System Icons (Microsoft) : Tetris, Visionneuse PDF | `resources/icons/free/fluentui/` (ICO, `sources/tetris.svg`, `sources/document_pdf.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | WinCraft : bloc de terre herbe, textures 64×64 ambientCG Grass001 + Ground037 | `resources/icons/free/wincraft/` (ICO, `sources/grass_top.png`, `sources/grass_side.png`, `LICENCE-ambientCG.txt`, `SOURCES.md`) | CC0 1.0 Universal | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Favicon du projet Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.adoc`, `SOURCES.md`) | BSD 3-Clause modifiée, © 2001-2024 Contributors to the Freedoom project | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Logo DOOM : Wikimedia Commons `Doom – Game's logo.svg` (auteurs id Software ; Bethesda Softworks) | `resources/icons/free/doom/` (`doom.ico`, `doom_logo.png`, `sources/doom_logo.svg`, `LICENSE-PUBLIC-DOMAIN.txt`, `SOURCES.md`) | domaine public `PD-textlogo`, marque déposée | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Segoe Fluent Icons (Microsoft) : symboles de coque | `resources/fonts/Segoe Fluent Icons.ttf` | EULA Microsoft copié à côté | `docs/CREDITS.md`, `resources/icons/NOTICE.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub, ou pour
@@ -30,8 +31,10 @@ WinCraft les deux PNG 64×64 CC0 du jeu) sont committés à côté des ICO.
 48, 64 et 256 px) depuis sa source :
 
 - un SVG Fluent UI est rendu au vecteur à chaque taille exacte ;
-- le favicon pixel art de Freedoom est réduit par Lanczos pour 16 à 64 px et
-  agrandi au plus proche voisin pour la trame 256 px ;
+- le wordmark DOOM (SVG large 1680×869 de Wikimedia Commons, remplissage
+  d'origine `#000000` remplacé par le rouge DOOM `#E03A3E`, tracé inchangé) est
+  rendu à chaque taille par resvg puis centré sur un carré transparent ; la
+  trame 256 px est aussi enregistrée en PNG `doom_logo.png` ;
 - le bloc WinCraft est projeté depuis `grass_top.png` et `grass_side.png` sur
   le cube isométrique du jeu (sommet haut `(0.5, 0.02)`, droite `(0.98, 0.26)`,
   avant `(0.5, 0.50)`, gauche `(0.02, 0.26)`, bas `(0.5, 0.98)`, faces
@@ -60,7 +63,7 @@ noir.
 | `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (0.1.788) |
 | `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (0.1.788) ; trame 64 px issue de la trame 48 px transparente |
 | `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT) | Remplacée (0.1.788), chaque trame rendue du SVG |
-| `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/freedoom/doom.ico` (favicon du projet Freedoom, BSD 3-Clause modifiée) | Remplacée (0.1.788) ; visage pixel art, aucune ressource id Software |
+| `WC_ICON_DOOM_APP` | Favicon du projet Freedoom (BSD 3-Clause modifiée, 0.1.788) | `resources/icons/free/doom/doom.ico` (logo DOOM, Wikimedia Commons, domaine public) | **Remplacée (0.1.820)** par le vrai logo DOOM libre de Wikimedia Commons (`Doom – Game's logo.svg`, auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, marque déposée signalée), rouge DOOM `#E03A3E`, centré sur carré transparent ; `doom_logo.png` 256×256 et `doom.ico` 16 à 256 px depuis le même SVG ; le favicon Freedoom (0.1.788) et le logo GPL Win11-icon-theme (avant 0.1.788) sont retirés |
 | `WC_ICON_WINCRAFT_APP` | Manette Fluent UI Games (MIT, 0.1.788) | `resources/icons/free/wincraft/wincraft.ico` (textures CC0 ambientCG) | **Remplacée (0.1.805)** : bloc de terre herbe isométrique projeté depuis les deux vraies textures 64×64 du jeu ; icône de style Minecraft libre, sans fichier Mojang |
 | `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (0.1.788) |
 | `WC_ICON_WEATHER_APP` | Glyphe Segoe Fluent `U+E774` (globe réseau) | `resources/icons/windows/applications/weather.ico` (vraie icône Windows) | **Remplacée (0.1.805)** ; le globe `WC_ICON_NETWORK_GLOBE` reste pour le réseau |
@@ -149,7 +152,7 @@ stockées (16, 24, 32, 48 et 64 px, plus les trames 256 px des ICO) :
 | Pack Windows HaydenReeve/WindowsIcons | 63 | Vraies icônes Windows/documents/dossiers/symboles ; trames natives 16, 24, 32, 48, 64 et 256 px dans les ICO (sauf `tasks.ico` sans trame 24 px, obtenue par Lanczos depuis la trame 32 px) ; nettes, non vides, non déformées ; aucune dessinée à la main. Le pack complet (521 ICO) est committé |
 | Fluent UI System Icons (Microsoft, MIT) : Tetris, Visionneuse PDF | 2 | SVG officiels avec chaque trame rendue à sa taille exacte par `mkfreeicons.py` (16, 24, 32, 48, 64, 256 px), remplis en `#0078D4` ; nets aux cinq tailles |
 | WinCraft (textures CC0 ambientCG) | 1 | Bloc de terre herbe isométrique projeté depuis `grass_top.png`/`grass_side.png` 64×64 aux six tailles ; net à 16 px (cube lisible) et 256 px ; aucune texture Mojang |
-| Favicon du projet Freedoom (BSD 3-Clause modifiée) : DOOM | 1 | PNG pixel art officiel 200×200 ; trames 16 à 64 px réduites par Lanczos, trame 256 px au plus proche voisin ; net, reconnaissable à 16 px |
+| Logo DOOM (Wikimedia Commons, domaine public `PD-textlogo`) | 1 | SVG officiel 1680×869 rendu par resvg aux six tailles puis centré sur un carré transparent ; rouge DOOM `#E03A3E` ; net du 16 au 256 px, lisible « DOOM » dès 24 px |
 | Glyphes Segoe Fluent Icons (Microsoft) | 22 | Symboles réels de la police Windows 11 (Wi-Fi, volume, batterie, chevrons, boutons de fenêtre…), rendus par la police à chaque taille ; ce ne sont pas des icônes d'application |
 
 Icônes remplacées, ajoutées ou améliorées dans ce lot (0.1.805) :
@@ -164,7 +167,14 @@ Icônes remplacées, ajoutées ou améliorées dans ce lot (0.1.805) :
 - `WC_ICON_WINCRAFT_APP` : la manette Fluent UI Games est remplacée par le
   bloc de terre herbe isométrique de WinCraft, projeté depuis ses vraies
   textures CC0. Le dossier GPL-3.0 `resources/icons/free/win11-theme/` reste
-  supprimé : toutes les icônes libres sont MIT, CC0 ou BSD.
+  supprimé : toutes les icônes libres sont MIT, CC0, domaine public ou BSD.
+- `WC_ICON_DOOM_APP` (étape 0.1.820) : le favicon du projet Freedoom est
+  remplacé par le vrai logo DOOM de Wikimedia Commons (domaine public
+  `PD-textlogo`, auteurs id Software et Bethesda Softworks, marque déposée
+  signalée) : `resources/icons/free/doom/doom.ico` et `doom_logo.png`, source
+  `sources/doom_logo.svg` en rouge DOOM `#E03A3E`. Le dossier
+  `resources/icons/free/freedoom/` est supprimé ; le WAD reste sous licence
+  Freedoom BSD modifiée.
 
 ## Vérification
 
@@ -177,25 +187,27 @@ make test-cxx
 `check-icons.py` exige que chaque `WC_ICON_*` de l'interface existe, ait des
 pixels réels aux cinq tailles, ne soit pas un aplat ni un doublon, que chaque
 ICO cité soit présent et que `docs/ICONS.md` corresponde aux sources. Avec ce
-lot : **89 identifiants, 445 tableaux** (16/24/32/48/64 px), aucun placeholder,
-aucun doublon, chaque appel couvert.
+lot (0.1.820) : **89 identifiants, 445 tableaux** (16/24/32/48/64 px), aucun
+placeholder, aucun doublon, chaque appel couvert, chaque ICO cité présent
+(63 ICO du pack Windows, `free/doom/doom.ico`, `free/fluentui/tetris.ico`,
+`free/fluentui/pdf.ico`, `free/wincraft/wincraft.ico`).
 
 `make test-cxx` était rouge sur `main` 0.1.804 : `tests/cxx/wincraft_caves_test.cpp`
 n'excluait pas la torche de redstone (ajoutée en 0.1.803, lumière 7) de sa
 boucle « seuls la torche et la lave émettent de la lumière ». L'assertion est
-corrigée (la torche de redstone émet 7, vérifié explicitement) ; depuis,
-`make test-cxx` est vert de bout en bout.
+corrigée (la torche de redstone émet 7, vérifié explicitement ; `main` 0.1.817
+l'a reprise de son côté) ; `make test-cxx` est vert de bout en bout.
 
 ## Vérification réelle (QEMU, 1024×768)
 
 Captures réelles produites par `python3 tools/shots/icons-shots.py all` sur
-l'ISO 0.1.805 et relues une à une :
+l'ISO 0.1.820 et relues une à une :
 
 | Capture (`docs/screenshots/`) | Ce qu'elle montre |
 | --- | --- |
-| `icones-bureau.png` | Bureau complet : tuiles Navigateur (Edge), Installer WindClone (paquet, plus de page blanche), WinCraft (bloc de terre herbe), Solitaire, DOOM, Tetris, Paint, Outil Capture, Caméra, Contacts, Téléphone, To Do ; icônes du pack Windows (Ce PC, Documents, Paramètres, Corbeille, Calculatrice, dossiers et fichiers) |
+| `icones-bureau.png` | Bureau complet : tuiles Navigateur (Edge), Installer WindClone (paquet, plus de page blanche), WinCraft (bloc de terre herbe), Solitaire, DOOM (logo DOOM rouge), Tetris, Paint, Outil Capture, Caméra, Contacts, Téléphone, To Do ; icônes du pack Windows (Ce PC, Documents, Paramètres, Corbeille, Calculatrice, dossiers et fichiers) |
 | `icones-menu-demarrer.png` | Menu Démarrer, vue épinglée (12 tuiles) : Calculatrice, Explorateur, Paramètres, Lecteur multimédia (groove), Magnétophone (voice), Bloc-notes, Navigateur, Photos, Gestionnaire des tâches (taskmanager), WordPad (document Word), Météo (weather), Paint |
-| `icones-menu-recherche-doom.png` | Recherche `doom` : résultat DOOM à 16 px avec son icône et les fichiers trouvés |
+| `icones-menu-recherche-doom.png` | Recherche `doom` : résultat DOOM à 16 px avec le logo DOOM rouge et les fichiers trouvés |
 | `icones-menu-recherche-pdf.png` | Recherche `pdf` : résultat « PDF Viewer » à 16 px avec l'icône Fluent UI Document PDF et le fichier `/docs/demo.pdf` |
 | `icones-menu-applis.png` | « Toutes les applications » (60 entrées, 3 colonnes de 20) : Event Viewer, Device Manager, Sticky Notes, PDF Viewer, WindClone Setup, Control Panel, Registry Editor, Video Player, Voice Recorder, Weather, Media Player, Task Manager, WordPad y figurent à 16 px avec leur icône |
 | `icones-explorateur.png` | Explorateur : icônes de la barre d'outils, du volet rapide (dont les vrais dossiers Musique et Vidéos), dossiers, documents, PDF, CSV et lecteur |
@@ -208,8 +220,8 @@ Relu en détail :
 
 - **Bureau** : Navigateur affiche l'icône Edge et Install WindClone l'icône
   de paquet (le bug de la page blanche est corrigé) ; WinCraft montre le bloc
-  de terre herbe isométrique, net aux 44 px ; DOOM le visage Freedoom ; Tetris
-  les blocs bleus ; Solitaire les cartes.
+  de terre herbe isométrique, net aux 44 px ; DOOM le logo DOOM rouge de
+  Wikimedia Commons ; Tetris les blocs bleus ; Solitaire les cartes.
 - **Menu Démarrer** : les 12 tuiles épinglées ont leur icône réelle ; Météo
   (soleil et nuage), Magnétophone (micro), Gestionnaire des tâches (courbe),
   WordPad (document Word) et Lecteur multimédia (disque groove) remplacent
