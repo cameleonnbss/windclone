@@ -701,9 +701,13 @@ static int t_tr(int argc, char **argv)
     int del = 0, squeeze = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
-        if (wc_streq(argv[i], "-d")) del = 1;
-        else if (wc_streq(argv[i], "-s")) squeeze = 1;
-        else { err("tr: invalid option\n"); return 2; }
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        for (int k = 1; argv[i][k] != '\0'; k++) {
+            char c = argv[i][k];
+            if (c == 'd') del = 1;
+            else if (c == 's') squeeze = 1;
+            else { err("tr: invalid option\n"); return 2; }
+        }
         i++;
     }
     if (i >= argc) { err("usage: tr [-d] [-s] SET1 [SET2]\n"); return 2; }

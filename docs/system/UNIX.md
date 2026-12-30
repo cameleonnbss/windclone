@@ -1985,3 +1985,30 @@ haut).
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the
   `x86_64-unknown-none` target; only one Rust program is included.
+
+## Base Unix 0.1.819 : outils de texte et shell, modele GNU (issue #232)
+
+- `grep` : `-m N` limite les lignes correspondantes par fichier ; `-A N`,
+  `-B N`, `-C N` ajoutent des lignes de contexte (prefixe `-` pour le
+  contexte, `:` pour une correspondance, `--` entre groupes non
+  contigus) ; `--color=auto|always|never` et `--colour` sont acceptes et
+  ignores sans sequence d'echappement. `-o`, `-w`, `-x`, `-c` combine a
+  `-r`, `-E`, `-F`, `-P` restent disponibles.
+- `sed` : adresses a pas `N~M` (`1~2` = lignes 1, 3, 5 ; `0~2` = lignes 2,
+  4), en plus des plages `N,M`, `$`, de la negation `!`, de `-n` avec `p`,
+  de `d`, de `s///` avec `g`, `I`, `\1` et `&`, de `a`/`i` et de `q`.
+- `sort` : `-t DELIM` choisit le separateur de champs (blancs par defaut),
+  `-k F[.C][,F[.C]]` prend une borne de debut et de fin en champs et
+  caracteres (fin de ligne ou fin de champ si omise), avec `-n` (entiers
+  signes et fractions), `-r`, `-u` et `-h`.
+- `uniq -c -d -u`, `cut -d -f` (listes et intervalles, ordre d'entree),
+  `tr -d -s` (options groupees) et classes `[:upper:] [:lower:] [:digit:]
+  [:alpha:] [:alnum:] [:space:]`, `find` (`-name`, `-path`, `-type`,
+  `-size`, `-mtime`, `-maxdepth`, `-exec {} \;`) et `xargs -n N -I MOTIF`
+  sont verifies par les tests hotes.
+- Shell : `$?`, `$#`, `$@`, `$0`, `for x in ...`, `while read` sur un
+  fichier ou un pipe, `case`, `&&`/`||` dans `if`, `>>`, `2>&1` et tubes
+  entre plusieurs commandes.
+- Preuves : `tests/host/text_tests.sh` 244 -> 279 controles,
+  `tests/host/coreutils_tests.sh` 125 -> 152, `tests/host/sh_tests.sh`
+  100 -> 108 ; `make test-cxx` vert.
