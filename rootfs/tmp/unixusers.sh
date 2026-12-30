@@ -42,6 +42,15 @@ sudo cat /etc/passwd > /tmp/u_deny.out 2> /tmp/u_deny.err
 check sudo_denied_rc "$?" 1
 check sudo_denied_msg "$(grep -c 'not allowed' /tmp/u_deny.err)" 1
 
+# sudo rule without NOPASSWD: alice must give her password (0.1.804).
+printf 'secret\n' | su alice -c 'echo secret | sudo /bin/id' > /tmp/u_spw.out 2> /tmp/u_spw.err
+check sudo_pw_rc "$?" 0
+check sudo_pw_uid "$(head -n 1 /tmp/u_spw.out | cut -d' ' -f1)" "uid=0(root)"
+printf 'secret\n' | su alice -c 'echo wrong | sudo /bin/id' > /tmp/u_spwbad.out 2> /tmp/u_spwbad.err
+check sudo_pwbad_rc "$?" 1
+check sudo_pwbad_msg "$(grep -c '1 incorrect password attempt' /tmp/u_spwbad.err)" 1
+check sudo_pwbad_kept "$(head -n 1 /tmp/u_spwbad.out | wc -c)" 0
+
 touch /tmp/u2f
 chmod 600 /tmp/u2f
 stat /tmp/u2f > /tmp/u_stat2.out
@@ -64,6 +73,21 @@ check perm_denied_rc "$?" 1
 check perm_denied_content "$(cat /tmp/u_perm)" root-owned
 echo secret | su alice -c 'cat /tmp/u_perm' > /tmp/u_perm.out 2>/dev/null
 check perm_read_ok "$(cat /tmp/u_perm.out)" root-owned
+
+# /tmp is sticky 1777: alice cannot remove a file owned by the session user.
+check tmp_sticky_mode "$(stat /tmp | grep -c 'Mode: 01777')" 1
+printf 'mine\n' > /tmp/stickyf
+chmod 644 /tmp/stickyf
+echo secret | su alice -c 'rm /tmp/stickyf' > /tmp/u_sticky.out 2> /tmp/u_sticky.err
+check sticky_rm_rc "$?" 1
+check sticky_rm_kept "$(test -f /tmp/stickyf && echo yes || echo no)" yes
+echo secret | su alice -c 'touch /tmp/alice_sticky && rm /tmp/alice_sticky' > /dev/null 2>&1
+check sticky_own_rm "$?" 0
+
+# umask applies to new files and directories.
+(umask 077; echo x > /tmp/umaskf; mkdir /tmp/umaskd)
+check umask_file_mode "$(stat /tmp/umaskf | grep -c 'Mode: 0600')" 1
+check umask_dir_mode "$(stat /tmp/umaskd | grep -c 'Mode: 0700')" 1
 
 sudo passwd -l alice > /tmp/u_lock.out 2> /tmp/u_lock.err
 check passwd_lock_rc "$?" 0
@@ -92,7 +116,9 @@ check overlay_passwd "$(grep -c '^alice:' /var/lib/users/passwd)" 1
 /bin/rm -f /tmp/u_badsu.out /tmp/u_badsu.err /tmp/u_deny.out /tmp/u_deny.err
 /bin/rm -f /tmp/u_deny_stat.out /tmp/u_lock.out /tmp/u_lock.err /tmp/u_locksu.out /tmp/u_locksu.err
 /bin/rm -f /tmp/u_perm /tmp/u_perm.out /tmp/u_perm.err /tmp/u_stat.out /tmp/u_stat2.out /tmp/u_stat3.out
-/bin/rm -f /tmp/u_bob_add.out /tmp/u_bob_add.err /tmp/u_bob_del.out
+/bin/rm -f /tmp/u_bob_add.out /tmp/u_bob_add.err /tmp/u_bob_del.out /tmp/u_sticky.out /tmp/u_sticky.err /tmp/stickyf
+/bin/rm -f /tmp/umaskf /tmp/u_spw.out /tmp/u_spw.err /tmp/u_spwbad.out /tmp/u_spwbad.err
+/bin/rmdir /tmp/umaskd 2>/dev/null
 /bin/sync
 # Keep alice and her password for the persistence check in unixusers_persist.
 if [ $bad = 0 ]; then

@@ -1268,3 +1268,15 @@ reseau du noyau deja presents. Aucune nouvelle licence tierce.
   licence MIT.
 - Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
   `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+
+## Lot Unix 0.1.806
+
+- Aucun code tiers nouveau : les ajouts `env -i`, `[[ ]]`, ici-documents
+  testes, sticky bit `/tmp`, `umask`, conflit de version et rollback `.wcpkg`,
+  le generateur `tools/packages/build-tool-packages.py` et les 14 paquets
+  d'exemple sont du code original WindClone sous licence MIT. Claude est
+  credite comme co-auteur des commits.
+- Captures reelles de QEMU sur l'ISO 0.1.806 :
+  `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
+- Outils de construction utilises hors ISO (non livres) : NASM, xorriso,
+  QEMU/SeaBIOS/OVMF et la chaine mingw-w64, paquets Ubuntu standards.

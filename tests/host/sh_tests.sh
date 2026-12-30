@@ -203,6 +203,45 @@ run status_andor_pipe 0 '1
 1
 1' 'false && echo x; echo $?; true || echo y; echo $?; false | true; echo $?; true | false; echo $?; false | false; echo $?'
 
+# Lot base Unix next (0.1.804): here-documents and [[ ]].
+run heredoc_basic 0 'hello
+world' 'cat <<EOF
+hello
+world
+EOF'
+run heredoc_expand 0 'val!' 'x=val; cat <<EOF
+$x!
+EOF'
+run heredoc_quoted 0 '$x!' 'x=val; cat <<\EOF
+$x!
+EOF'
+run heredoc_strip 0 'a
+b' 'cat <<-EOF
+	a
+	b
+	EOF'
+run heredoc_two 0 'one
+two' 'cat <<A; cat <<B
+one
+A
+two
+B'
+run heredoc_stdin 0 '3' 'cat <<EOF | wc -l
+l1
+l2
+l3
+EOF'
+run dbracket_pattern 0 'yes
+no' 'x=abc; if [[ $x == a* ]]; then echo yes; fi; if [[ $x == "z*" ]]; then echo yes; else echo no; fi'
+run dbracket_logic 0 'both
+not' 'x=5; if [[ $x -eq 5 && -n "$x" ]]; then echo both; fi; if [[ ! ( $x -lt 3 || $x -gt 9 ) ]]; then echo not; fi'
+run dbracket_ne 0 'diff' '[[ abc != def ]] && echo diff'
+run dbracket_unary 0 'file
+empty' 'f=/tmp/wc_db_$$; printf x > "$f"; [[ -f "$f" && -s "$f" ]] && echo file; rm -f "$f"; e=; [[ -z "$e" ]] && echo empty'
+run dbracket_status 0 '1
+0
+2' '[[ 1 -eq 2 ]]; echo $?; [[ 1 -eq 1 ]]; echo $?; [[ a -bogus c ]]; echo $?'
+
 out=$(PATH=/usr/bin:/bin "$SH" -c 'times' </dev/null 2>"$TMP/err")
 st=$?
 n=$(printf '%s\n' "$out" | wc -l)

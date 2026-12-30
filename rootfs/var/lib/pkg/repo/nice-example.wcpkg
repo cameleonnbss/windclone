@@ -1,0 +1,10 @@
+wcpkg-v1
+name: nice-example
+version: 1.0.0
+description: Exemple wcpkg : lancer avec une niceness
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/nice.sh 0755 53 cdfb6e2d4e94a906949f48e2da85b02eb0f9ad0a3547d8a9fd03c4cd80bc487a
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IG5pY2UKbmljZSAtbiA1IGVjaG8gbmljZQo=
+endfile
+endpkg

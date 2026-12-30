@@ -146,7 +146,38 @@ pkg install tool > /tmp/pk_keep2.out 2>&1
 check keep_tool_rc "$?" 0
 check keep_db "$(pkg list --installed | wc -l)" 3
 
-/bin/rm -f /tmp/pk_info.out /tmp/pk_info.err /tmp/pk_edinfo.out /tmp/pk_noinfo.out /tmp/pk_noinfo.err /tmp/pk_noarg.out /tmp/pk_noarg.err /tmp/pk_legacyinfo.out /tmp/pk_list.out /tmp/pk_inst.out /tmp/pk_inst.err /tmp/pk_edinst.out /tmp/pk_edinst.err /tmp/pk_toolinst.out /tmp/pk_gameinst.out /tmp/pk_reinst.out /tmp/pk_instbad.out /tmp/pk_instbad.err /tmp/pk_rmdep.out /tmp/pk_rmdep.err /tmp/pk_rmed.out /tmp/pk_rmgame.out /tmp/pk_rmtool.out /tmp/pk_rmwapp.out /tmp/pk_rmbase.out /tmp/pk_rmnone.out /tmp/pk_rmnone.err /tmp/pk_keep1.out /tmp/pk_keep2.out
+# Version conflict: installing another version over wapp 2.0.0 is refused.
+pkg add /var/lib/pkg/repo/wapp.wcpkg > /tmp/pk_conf.out 2> /tmp/pk_conf.err
+check conflict_rc "$?" 1
+check conflict_msg "$(grep -c 'version conflict: wapp' /tmp/pk_conf.err)" 1
+check conflict_kept "$(sh /usr/bin/wapp | tail -n 1)" wapp-2.0-ok
+
+# Rollback: a bad 3.0.0 candidate in the repo fails during upgrade; the
+# installed 2.0.0 files and database record must stay intact.
+sed -e 's/^version: 2.0.0$/version: 3.0.0/' -e 's/^IyEv/JyEv/' /var/lib/pkg/repo/wapp-2.0.0.wcpkg > /var/lib/pkg/repo/wapp-bad.wcpkg
+pkg upgrade wapp > /tmp/pk_bad.out 2> /tmp/pk_bad.err
+check rollback_rc "$?" 1
+check rollback_msg "$(grep -c 'rolled back wapp' /tmp/pk_bad.err)" 1
+check rollback_wapp "$(sh /usr/bin/wapp | tail -n 1)" wapp-2.0-ok
+check rollback_dep "$(sh /usr/lib/libbase/hello.sh)" libbase-1.1-ok
+check rollback_db "$(grep -c '^wapp 2.0.0 ' /var/lib/pkg/installed.db)" 1
+printf 'removed\n' > /var/lib/pkg/repo/wapp-bad.wcpkg
+
+# Example package for each tool added in this step (kind of a sample tool).
+pkg install cut-example > /tmp/pk_exinst.out 2>&1
+check example_rc "$?" 0
+check example_file "$(test -f /usr/share/wcpkg-examples/cut.sh && echo yes || echo no)" yes
+check example_run "$(sh /usr/share/wcpkg-examples/cut.sh)" b
+pkg install xxd-example > /tmp/pk_exinst2.out 2>&1
+check example_xxd_rc "$?" 0
+check example_xxd_run "$(sh /usr/share/wcpkg-examples/xxd.sh)" 414243
+pkg remove cut-example > /tmp/pk_exrm.out 2>&1
+check example_rm_rc "$?" 0
+check example_rm_gone "$(test -f /usr/share/wcpkg-examples/cut.sh && echo still || echo gone)" gone
+pkg remove xxd-example > /tmp/pk_exrm2.out 2>&1
+check example_rm2_rc "$?" 0
+
+rm -f /tmp/pk_info.out /tmp/pk_info.err /tmp/pk_edinfo.out /tmp/pk_noinfo.out /tmp/pk_noinfo.err /tmp/pk_noarg.out /tmp/pk_noarg.err /tmp/pk_legacyinfo.out /tmp/pk_list.out /tmp/pk_inst.out /tmp/pk_inst.err /tmp/pk_edinst.out /tmp/pk_edinst.err /tmp/pk_toolinst.out /tmp/pk_gameinst.out /tmp/pk_reinst.out /tmp/pk_instbad.out /tmp/pk_instbad.err /tmp/pk_rmdep.out /tmp/pk_rmdep.err /tmp/pk_rmed.out /tmp/pk_rmgame.out /tmp/pk_rmtool.out /tmp/pk_rmwapp.out /tmp/pk_rmbase.out /tmp/pk_rmnone.out /tmp/pk_rmnone.err /tmp/pk_keep1.out /tmp/pk_keep2.out /tmp/pk_conf.out /tmp/pk_conf.err /tmp/pk_bad.out /tmp/pk_bad.err /tmp/pk_exinst.out /tmp/pk_exinst2.out /tmp/pk_exrm.out /tmp/pk_exrm2.out
 /bin/sync
 if [ $bad = 0 ]; then
     echo "unixpkg2: ALL OK ($ok checks)"

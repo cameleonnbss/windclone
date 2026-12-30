@@ -393,6 +393,95 @@ static int pkg_dep_path(const char *from, const char *dep, char *out, int cap)
     return ut_exists(out) ? 1 : 0;
 }
 
+#define PKG_BAK_MAX WCPKG_FILES_MAX
+struct pkg_backup {
+    int n;
+    char tmp[PKG_BAK_MAX][72];
+    char full[PKG_BAK_MAX][WCPKG_PATH_MAX + 4];
+    unsigned mode[PKG_BAK_MAX];
+};
+
+static void pkg_bak_cleanup(struct pkg_backup *b)
+{
+    for (int i = 0; i < b->n; i++)
+        wc_unlink(b->tmp[i]);
+    b->n = 0;
+}
+
+/* Save the old files of a package to /tmp before replacing them, so a failed
+ * install or upgrade can put them back (rollback). */
+static void pkg_bak_save(struct wcpkg_db *db, int old, struct pkg_backup *b)
+{
+    b->n = 0;
+    if (old < 0)
+        return;
+    for (int f = 0; f < db->rec[old].nfiles && b->n < PKG_BAK_MAX; f++) {
+        char full[WCPKG_PATH_MAX + 4];
+        if (wcpkg_full_path(db->rec[old].files[f], full, sizeof full) != 0)
+            continue;
+        long n = ut_read_file(full, pkg_sbuf, (int)sizeof pkg_sbuf);
+        if (n < 0)
+            continue;
+        struct wc_stat st;
+        unsigned mode = wc_stat(full, &st) == 0 ? (st.mode & 07777u) : 0644u;
+        char tmp[72];
+        int o = 0;
+        const char *pre = "/tmp/.pkgbak_";
+        while (pre[o] != '\0' && o < 60) { tmp[o] = pre[o]; o++; }
+        long pid = wc_getpid();
+        char num[16]; int nn = 0;
+        if (pid == 0) num[nn++] = '0';
+        while (pid > 0 && nn < 15) { num[nn++] = (char)('0' + pid % 10); pid /= 10; }
+        while (nn > 0 && o < 70) tmp[o++] = num[--nn];
+        if (o < 70) tmp[o++] = '_';
+        char fn[8]; int fnn = 0;
+        int v = f;
+        if (v == 0) fn[fnn++] = '0';
+        while (v > 0 && fnn < 7) { fn[fnn++] = (char)('0' + v % 10); v /= 10; }
+        while (fnn > 0 && o < 71) tmp[o++] = fn[--fnn];
+        tmp[o] = '\0';
+        long fd = wc_open_flags(tmp, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            continue;
+        long off = 0;
+        int bad = 0;
+        while (off < n) {
+            long w = wc_write(fd, pkg_sbuf + off, (unsigned long)(n - off));
+            if (w <= 0) { bad = 1; break; }
+            off += w;
+        }
+        wc_close(fd);
+        if (bad) { wc_unlink(tmp); continue; }
+        (void)wc_chmod(tmp, 0600);
+        int k = b->n++;
+        for (int q = 0; tmp[q] != '\0' && q < 71; q++) b->tmp[k][q] = tmp[q];
+        int tq = 0; while (tmp[tq] != '\0' && tq < 71) tq++; b->tmp[k][tq] = '\0';
+        int q = 0; for (; full[q] != '\0' && q < WCPKG_PATH_MAX + 3; q++) b->full[k][q] = full[q];
+        b->full[k][q] = '\0';
+        b->mode[k] = mode;
+    }
+}
+
+static int pkg_bak_restore(struct pkg_backup *b)
+{
+    int ok = 1;
+    for (int i = 0; i < b->n; i++) {
+        long n = ut_read_file(b->tmp[i], pkg_sbuf, (int)sizeof pkg_sbuf);
+        if (n < 0) { ok = 0; continue; }
+        long fd = wc_open_flags(b->full[i], WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0) { ok = 0; continue; }
+        long off = 0;
+        while (off < n) {
+            long w = wc_write(fd, pkg_sbuf + off, (unsigned long)(n - off));
+            if (w <= 0) { ok = 0; break; }
+            off += w;
+        }
+        wc_close(fd);
+        (void)wc_chmod(b->full[i], (long)b->mode[i]);
+    }
+    return ok;
+}
+
 static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
                            char stack[][WCPKG_NAME_MAX], int nstack)
 {
@@ -435,6 +524,16 @@ static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
         pkg_say(" is already installed\n");
         return 0;
     }
+    if (old >= 0 && wcpkg_version_conflict(1, db->rec[old].version, pkg.version)) {
+        ut_err("pkg: version conflict: ");
+        ut_err(pkg.name);
+        ut_err(" (");
+        ut_err(db->rec[old].version);
+        ut_err(" installed, ");
+        ut_err(pkg.version);
+        ut_err(" offered)\n");
+        return 1;
+    }
     for (int d = 0; d < pkg.ndeps; d++) {
         if (wcpkg_db_find(db, pkg.deps[d]) >= 0)
             continue;
@@ -471,6 +570,8 @@ static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
         ut_err("\n");
         return 1;
     }
+    struct pkg_backup bak;
+    pkg_bak_save(db, old, &bak);
     if (old >= 0) {
         for (int f = 0; f < db->rec[old].nfiles; f++)
             (void)wcpkg_vfs_remove(0, db->rec[old].files[f]);
@@ -479,18 +580,35 @@ static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
     wcpkg_vfs_target(&t);
     if (wcpkg_pkg_install_buf(&pkg, pkg_fbuf, (size_t)n, (uint8_t *)pkg_sbuf,
                               sizeof pkg_sbuf, &t, why, sizeof why) != 0) {
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
         ut_err2("pkg: install failed: ", why);
         return 1;
     }
     if (wcpkg_db_set(db, pkg.name, pkg.version, &pkg) != 0) {
-        ut_err("pkg: cannot update installed database");
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
+        ut_err("pkg: cannot update installed database\n");
         return 1;
     }
     (void)ut_mkdir_p("/var/lib/pkg");
     if (wcpkg_db_save(PKG_DB, db) != 0) {
-        ut_err("pkg: cannot save installed database");
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            wcpkg_db_load(PKG_DB, db);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
+        ut_err("pkg: cannot save installed database\n");
         return 1;
     }
+    pkg_bak_cleanup(&bak);
     wc_disk_sync();
     pkg_say("pkg: added ");
     pkg_say(pkg.name);
@@ -731,6 +849,8 @@ static int pkg_upgrade_one(const char *path, struct wcpkg_db *db, int depth,
         return 1;
     }
     old = wcpkg_db_find(db, pkg.name);
+    struct pkg_backup bak;
+    pkg_bak_save(db, old, &bak);
     if (old >= 0) {
         for (int f = 0; f < db->rec[old].nfiles; f++)
             (void)wcpkg_vfs_remove(0, db->rec[old].files[f]);
@@ -739,18 +859,35 @@ static int pkg_upgrade_one(const char *path, struct wcpkg_db *db, int depth,
     wcpkg_vfs_target(&t);
     if (wcpkg_pkg_install_buf(&pkg, pkg_fbuf, (size_t)n, (uint8_t *)pkg_sbuf,
                               sizeof pkg_sbuf, &t, why, sizeof why) != 0) {
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
         ut_err2("pkg: install failed: ", why);
         return 1;
     }
     if (wcpkg_db_set(db, pkg.name, pkg.version, &pkg) != 0) {
-        ut_err("pkg: cannot update installed database");
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
+        ut_err("pkg: cannot update installed database\n");
         return 1;
     }
     (void)ut_mkdir_p("/var/lib/pkg");
     if (wcpkg_db_save(PKG_DB, db) != 0) {
-        ut_err("pkg: cannot save installed database");
+        if (old >= 0) {
+            (void)pkg_bak_restore(&bak);
+            wcpkg_db_load(PKG_DB, db);
+            ut_err2("pkg: rolled back ", pkg.name);
+        }
+        pkg_bak_cleanup(&bak);
+        ut_err("pkg: cannot save installed database\n");
         return 1;
     }
+    pkg_bak_cleanup(&bak);
     wc_disk_sync();
     pkg_say("pkg: upgraded ");
     pkg_say(pkg.name);

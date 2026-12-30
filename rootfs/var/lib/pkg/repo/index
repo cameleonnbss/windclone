@@ -5,3 +5,17 @@ wapp 2.0.0 329 2297b81afa4412758add98b844e3f9157dce7d593d00370b941b8ed289a43dee 
 editor 1.0.0 12422 65b0f315aa988c028d569c216b1d4c949bc109fc8866cbc4c012b9c5f4eae3ab wed.wcpkg Editeur de texte Windle (wed)
 game 1.0.0 12037 09b07d25a165eecec3a9b437d21fc8e7fa9135d1e94a06147748ff19d4b7c733 wguess.wcpkg Jeu de devinette Windle (wguess)
 tool 1.0.0 12391 20d62d3df25582396e3e4e2dbed1a3c5c547c3e49b82a2c40d0fb1f55940aa01 wtool.wcpkg Outil empreinte SHA-256 et comptage (wtool)
+sort-example 1.0.0 328 cc68169298e215379fc4c0f8f7f9ebca3c206d03d7ddf98dfba84965cee2f879 sort-example.wcpkg Exemple wcpkg : trier des lignes
+cut-example 1.0.0 338 28b0b63e5a48234eec6c05003485c89f039f922c3ae8d4d32a3c642cb8c5aa53 cut-example.wcpkg Exemple wcpkg : couper des colonnes
+uniq-example 1.0.0 341 ac34a0cb69d2417f96c7c3202423db6c9e7a217d23b1e3c50816efe338e4b3e5 uniq-example.wcpkg Exemple wcpkg : compter les doublons
+tr-example 1.0.0 339 a13c47ec0eea237c599ddd797fdff3a1f7656234809bb3140325b28318dbbaa7 tr-example.wcpkg Exemple wcpkg : transformer des caracteres
+paste-example 1.0.0 465 6b5dba77f59998d716409379d4a343046d2bf9cd2df621720e9d29295d7d00d9 paste-example.wcpkg Exemple wcpkg : coller deux fichiers
+nl-example 1.0.0 324 2eae582f40dff3f9163cb3fdbd094c4783b1086586cd60772ce2488614c45474 nl-example.wcpkg Exemple wcpkg : numeroter des lignes
+od-example 1.0.0 336 89ee430c797028f161abc02417b31794dc8f168858657d62dd118ad77ba00aa8 od-example.wcpkg Exemple wcpkg : afficher en hexadecimal
+xxd-example 1.0.0 329 bd12d8fe3ac83e7c0ac8274799e59bacacc33c05c6d3ea1bb2506c3e947c9fbe xxd-example.wcpkg Exemple wcpkg : afficher en hexadecimal
+base64-example 1.0.0 338 641d40c9849b476912173b9a73c577920e3082f92526b06e319649e006bd3536 base64-example.wcpkg Exemple wcpkg : encoder en base64
+mktemp-example 1.0.0 392 4726424370d8e2a18366d3d7883ebbb7c3821a5870e7ebe8f4a97de614dfb988 mktemp-example.wcpkg Exemple wcpkg : creer un fichier temporaire
+timeout-example 1.0.0 345 68c85c727ea761ef76b3acbc50ddf285ea40db217031e07cc5915fda69fec16d timeout-example.wcpkg Exemple wcpkg : limiter la duree d'une commande
+xargs-example 1.0.0 354 949c7014a62618296dcfdb4e20800ccf6e62e3f7cebcc5f09e7f07bf8c070222 xargs-example.wcpkg Exemple wcpkg : construire une commande
+env-example 1.0.0 331 a3bc8271415ca030067e0e8663c017fa7f7aad9db1ead32452f80957388180e0 env-example.wcpkg Exemple wcpkg : lancer avec un environnement vide
+nice-example 1.0.0 332 40027bc84864f48cebe8cfffdd632cdbf68e5a9c23ae64c1f395cafd8e170da5 nice-example.wcpkg Exemple wcpkg : lancer avec une niceness

@@ -1,0 +1,11 @@
+wcpkg-v1
+name: base64-example
+version: 1.0.0
+description: Exemple wcpkg : encoder en base64
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/base64.sh 0755 59 b783bced442234ce6b008793e2a559f7e92548bc38962579f8e89211cbf0f72e
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IGJhc2U2NApwcmludGYgJ2hlbGxvJyB8IGJhc2U2
+NAo=
+endfile
+endpkg

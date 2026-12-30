@@ -166,6 +166,9 @@ int main(void)
     ok(wcpkg_name_ok("editor") && !wcpkg_name_ok("../x") && !wcpkg_name_ok("-x"),
        "package name rules");
     ok(wcpkg_ver_ok("1.0.0") && !wcpkg_ver_ok("bad version"), "version rules");
+    ok(!wcpkg_version_conflict(0, "1.0.0", "2.0.0"), "no conflict when not installed");
+    ok(!wcpkg_version_conflict(1, "2.0.0", "2.0.0"), "same version is not a conflict");
+    ok(wcpkg_version_conflict(1, "2.0.0", "1.0.0"), "other version is a conflict");
 
     char u[256];
     ok(wcpkg_resolve_url("https://h/p/index", "wed.wcpkg", u, sizeof u) == 0 &&

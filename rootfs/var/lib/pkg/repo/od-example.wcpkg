@@ -1,0 +1,11 @@
+wcpkg-v1
+name: od-example
+version: 1.0.0
+description: Exemple wcpkg : afficher en hexadecimal
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/od.sh 0755 58 c26d9936aac21845505f7cd10def493927535ef31dc270b464bc134c3770c7f2
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IG9kCnByaW50ZiAnQUJDJyB8IG9kIC1BbiAtdHgx
+Cg==
+endfile
+endpkg
