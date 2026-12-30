@@ -1201,25 +1201,40 @@ def run(proc):
         """Dry cell on the real surface, away from the spawn ring, for the
         tests that need room (creative flight and fall, window slides, cow):
         the shape tests fill the ring around the spawn cell, the water bucket
-        floods it, and the world window slides under the player (fixed
-        coordinates put the player underground once the terrain moved).
+        floods it, and the world window slides under the player.
 
-        The candidates are taken around the world spawn read from the log
-        ('world spawn'/'spawn' lines, in window coordinates). The ground
-        level of a candidate is measured with the game's own mob placement:
-        `/mob cow 2` logs `mob spawn cow dist=2 x= y= z=` where y is the
-        first air cell above a solid floor at the player's level or above.
-        The spot is kept when the cow lands exactly at the player's level
-        (same y, so the feet stand on the floor and are not buried) and
-        no fall, splash, drown, burn or death line follows the teleport.
-        A ravine or cave floor far below the spawn is refused."""
+        The search works in absolute coordinates: the world spawn is read
+        from the 'world spawn ... org x= z=' line and the window origin is
+        read again before every teleport, because each slide moves the local
+        coordinates by 16 (a candidate picked with a stale origin landed on
+        the spawn cell and the mining test broke the bed kept for the reload
+        check). The ground level of a candidate is measured with the game's
+        own mob placement: `/mob cow 2` logs `mob spawn cow dist=2 x= y= z=`
+        where y is the floor cell found near the player. The spot is kept
+        only when the cow lands exactly at the player's level (same y, so the
+        feet stand on the floor and are not buried), when the floor is within
+        4 blocks of the spawn height (a ravine, cave floor or tree top is
+        refused) and when no fall, splash, drown, burn or death line follows
+        the teleport. The offset (0, 0) is never a candidate: the bed of the
+        shape tests sits on the spawn cell."""
         bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost"
-        ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
-        sx, sy, sz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
-        offs = ((4, 4), (4, -4), (-4, 4), (-4, -4), (5, 1), (1, 5), (-5, -1), (-1, -5), (0, 0))
+        ws = re.findall(r"wincraft: world spawn x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=-?\d+ org x=(-?\d+) z=(-?\d+)", log_text())
+        if ws:
+            wx, wy, wz, ox0, oz0 = [int(v) for v in ws[-1]]
+            sax, sy, saz = wx + ox0, wy, wz + oz0
+        else:
+            sax, sy, saz = 42, 31, 65
+        def org_now():
+            ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text())
+            return (int(ms[-1][0]), int(ms[-1][1])) if ms else (ox0, oz0)
+        offs = ((4, 4), (4, -4), (-4, 4), (-4, -4), (5, 1), (1, 5), (-5, -1), (-1, -5),
+                (6, 0), (0, 6), (-6, 0), (0, -6), (6, 6), (-6, 6), (6, -6), (-6, -6),
+                (-7, 3), (3, -7), (7, -3), (-3, 7))
         for dx, dz in offs:
-            x, z, y = sx + dx, sz + dz, sy
+            ax, az, y = sax + dx, saz + dz, sy
             for _ in range(3):
+                ox, oz = org_now()
+                x, z = ax - ox, az - oz
                 p0 = len(log_text())
                 m.type_text("/tp %d %d %d\n" % (x, y, z))
                 try:
@@ -1241,9 +1256,10 @@ def run(proc):
                     break
                 gy = int(mc.group(2))
                 if gy < sy - 4 or gy > sy + 4:
-                    break               # ravine, cave floor or overhang: not the surface
+                    break               # ravine, cave floor or tree top: not the surface
                 if gy == y:
-                    return "%d %d %d" % (x, y, z)
+                    ox, oz = org_now()
+                    return "%d %d %d" % (ax - ox, y, az - oz)
                 # one block off means the feet are inside the ground (gy = y+1)
                 # or in the air (gy = y-1): teleport to the cow's floor and
                 # probe again before keeping the spot
