@@ -1017,3 +1017,55 @@ persistants, formulaires POST, historique et favoris persistants dans
   rendu moderne garde ses pools DOM/CSS dimensionnes pour une page de
   ~400 Kio.
 
+## Mise en page CSS des pages reelles (0.1.789)
+
+- `flex-wrap: wrap` reel : les elements sont repartis sur plusieurs lignes
+  (ou plusieurs colonnes avec `flex-direction: column` et une hauteur fixe)
+  par `wc_browser_flex_lines` ; `flex-grow` s'applique ligne par ligne.
+- `align-content` (`flex-start`, `flex-end`, `center`, `space-between`,
+  `space-around`, `space-evenly`, `stretch`) repartit l'espace libre en
+  travers sur les lignes par `wc_browser_align_content`. Compteurs
+  `flexline=` et `aligncont=` dans le journal `gfx modern`.
+- `position: sticky` : decalage `top` et decalage `left` (l'element colle au
+  bord gauche de la page ou de la boite a defilement, et s'arrete au bord
+  droit de son bloc conteneur). La boite conteneur (bloc parent ou tableau)
+  borne le sticky en bas et a droite ; un frere suivant ne coupe plus le
+  conteneur. Compteur `stickyleft=` et `sticky=` existant.
+- `z-index` : les elements positionnes (`relative`, `absolute`, `fixed`,
+  `sticky`) sont tries par `wc_browser_stacking_cmp` (z-index puis ordre du
+  document). Un z-index negatif est ramene a 0 : la couche reste au-dessus
+  du fond de page et derriere les elements positionnes suivants.
+- Media queries : `min-width`/`max-width`/`width`, `min-height`/`max-height`/
+  `height` en `px`, `em` et `rem` (base = police racine du document), plus
+  `orientation`, `prefers-*`, `hover`/`pointer`, listes avec virgules,
+  `and`, `not`. Les regles `@media` sont evaluees par le parseur maison
+  (`wc_browser_media_eval`, teste dans `browser_layout`) ; elles sont
+  retirees des feuilles libcss (qui appliquait les blocs sans regarder le
+  viewport) puis re-appliquees apres le pont libcss, avant le style inline.
+- Cascade : a specificite egale la derniere regle gagne
+  (`wc_browser_cascade_cmp`), y compris pour les regles dynamiques
+  (`:valid`, `:invalid`, `:required`, `:optional`) qui sont desormais triees
+  comme les autres.
+- `srcset` + `sizes` : `wc_browser_srcset_pick` evalue `sizes` (conditions
+  media et longueurs `vw`/`px`/`em`), puis choisit le plus petit candidat
+  `w` qui couvre la largeur d'emplacement (ou le plus grand), ou le
+  candidat `x` adapte. `sizes` est optionnel (`100vw` par defaut) ; `src`
+  reste le repli. Compteur `srcset=`.
+- `object-fit` : `fill`, `cover` (recadrage centre dans la boucle de
+  peinture), `contain`, `scale-down`, `none`, sur `<img>` en ligne et en
+  bloc, via `wc_browser_fit_rect`. Compteur `objfit=`.
+- Tableaux : `table-layout: fixed` (largeurs explicites `px`/`%` des
+  cellules ou attribut HTML `width`, le reste partage a egalite),
+  `colspan`/`rowspan` conserves, `table-layout: auto` repartit selon le
+  poids du contenu (`wc_browser_table_cols`). Compteur `tablefix=`.
+- Limites : les contextes d'empilement ne sont pas isoles (un enfant avec
+  z-index ne depasse pas le z-index de son parent positionne) ; le
+  `z-index` negatif est traite comme 0 ; `sticky` ne s'applique qu'au `top`
+  et au `left` (pas de `bottom`/`right`) ; `srcset` ne fait pas de rechargement
+  sur redimensionnement de fenetre ; `table-layout: fixed` ne lit pas
+  `<colgroup>`.
+- Test `tools/tests/edge-css4.py` (QEMU, port 8085) : page `css4.html` avec
+  wrap + space-between, wrap en colonne, cascade, media px/em, sticky
+  top/left, z-index, srcset, object-fit, tableaux ; journal attendu
+  `media=1/2 flexline=2 aligncont=2 stickyleft=1 srcset=2 tablefix=1` et
+  `objfit=3`. Captures : `captures/edge-css4-{top,css,fit,mid,bottom}.png`.

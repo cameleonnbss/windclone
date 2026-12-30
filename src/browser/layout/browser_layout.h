@@ -83,6 +83,23 @@ int wc_browser_grid_place_col(const struct wc_browser_grid_item *items, int n, i
 int wc_browser_grid_shorthand(const char *v, int is_grid, struct wc_browser_grid_short *out);
 
 #ifdef __cplusplus
+#endif
+
+int wc_browser_flex_lines(const int *main_sz, int n, int avail_main, int gap, int wrap,
+                          int *line_start, int *line_cnt, int cap);
+int wc_browser_align_content(int mode, int nlines, int free_cross,
+                             int *off, int *extra, int *gap_add);
+int wc_browser_media_eval(const char *cond, int vw, int vh, int root_px);
+int wc_browser_cascade_cmp(int spec_a, int order_a, int spec_b, int order_b);
+int wc_browser_stacking_cmp(int z_a, int order_a, int z_b, int order_b);
+int wc_browser_srcset_pick(const char *srcset, const char *sizes, int vw, int vh,
+                           int root_px, int *out_start, int *out_len);
+void wc_browser_fit_rect(int fit, int bw, int bh, int nw, int nh,
+                         int *dx, int *dy, int *dw, int *dh);
+int wc_browser_table_cols(int ncol, int table_w, int fixed, const int *px,
+                          const int *pct, const int *weight, int *out_w);
+
+#ifdef __cplusplus
 }
 #endif
 

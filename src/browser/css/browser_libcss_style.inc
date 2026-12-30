@@ -39,15 +39,38 @@ static void g_lcss_src_add(const char *css, int len, int ua)
 {
     if (!css || len <= 0) return;
     if (lcss_failed) return;
-    if (lcss_nblk >= LCSS_BLKS || lcss_pool_n + len > LCSS_POOL_CAP) {
+    if (lcss_nblk >= LCSS_BLKS || lcss_pool_n + len + 1 > LCSS_POOL_CAP) {
         lcss_failed = 1;
         return;
     }
-    int off = lcss_pool_n;
-    memcpy(lcss_pool + off, css, (size_t)len);
-    lcss_pool_n += len;
+    int off = lcss_pool_n, n = 0, k = 0;
+    while (k < len) {
+        /* libcss applies author @media blocks whatever the viewport: they are
+         * evaluated by g_media_match in browser_gfx.c and re-applied after the
+         * libcss bridge, so keep them out of the libcss sheets. */
+        if (css[k] == '@' && k + 6 <= len && gf_ci_eq_n(css + k + 1, "media", 5) &&
+            (css[k + 6] == ' ' || css[k + 6] == '\t' || css[k + 6] == '(' || css[k + 6] == '\n')) {
+            int q = k + 6;
+            while (q < len && css[q] != '{' && css[q] != ';') q++;
+            if (q < len && css[q] == '{') {
+                int d = 1;
+                q++;
+                while (q < len && d > 0) {
+                    if (css[q] == '{') d++;
+                    else if (css[q] == '}') d--;
+                    q++;
+                }
+            } else if (q < len) {
+                q++;
+            }
+            k = q;
+            continue;
+        }
+        lcss_pool[off + n++] = css[k++];
+    }
+    lcss_pool_n += n;
     lcss_blk[lcss_nblk].off = off;
-    lcss_blk[lcss_nblk].len = len;
+    lcss_blk[lcss_nblk].len = n;
     lcss_blk[lcss_nblk].ua = ua;
     lcss_nblk++;
 }

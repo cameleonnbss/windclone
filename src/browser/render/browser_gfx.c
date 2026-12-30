@@ -865,11 +865,12 @@ struct g_rule {
     uint32_t sel_off, decl_off;
     uint16_t sel_len, decl_len;
     uint8_t spec;
-    uint8_t pad;
+    uint8_t media;   /* rule came from a matched @media block */
     uint16_t order;
 };
 static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
+static int g_css_media_depth;
 static char g_sel_pool[GR_SEL_POOL];
 static char g_decl_pool[GR_DECL_POOL];
 static unsigned g_sel_n = 1, g_decl_n = 1;
@@ -903,6 +904,7 @@ static int g_kf_n;
 static int g_n_anim, g_anim_running;
 static int g_n_float, g_n_clear, g_n_span, g_n_minmax, g_n_import, g_n_focusm, g_n_hoverm, g_n_scrollbox;
 static int g_n_align, g_n_fill, g_n_scrollkey, g_n_scrolldrag;
+static int g_n_flexline, g_n_aligncont, g_n_stickyleft, g_n_srcset, g_n_tablefix;
 /* @font-face descriptors: the family and URL are kept; gfx_pump_fonts()
  * fetches the file and records its container format. Glyphs still come from
  * the built-in bitmap fonts. */
@@ -1045,11 +1047,13 @@ static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen
     for (int i = 0; i < dlen; i++) g_decl_pool[g_decl_n++] = decl[i];
     g_decl_pool[g_decl_n++] = '\0';
     r->spec = (uint8_t)g_sel_spec(&g_sel_pool[r->sel_off]);
+    r->media = (uint8_t)(g_css_media_depth > 0);
     r->order = (uint16_t)order;
 }
 static const char *g_rule_sel(const struct g_rule *r) { return &g_sel_pool[r->sel_off]; }
 static const char *g_rule_decl(const struct g_rule *r) { return &g_decl_pool[r->decl_off]; }
 
+static int g_root_fpx;
 static int g_media_px(const char *v, int len)
 {
     g_css_trim(&v, &len);
@@ -1058,7 +1062,7 @@ static int g_media_px(const char *v, int len)
     for (int k = 0; k < len; k++) tmp[k] = v[k];
     tmp[len] = '\0';
     int pct = 0;
-    return g_len_val(tmp, 13, &pct);
+    return g_len_val(tmp, g_root_fpx > 0 ? g_root_fpx : 13, &pct);
 }
 
 static int g_media_feature(const char *s, int len)
@@ -1350,7 +1354,9 @@ static void g_css_parse(const char *css, int len, int order_base)
                 g_n_media++;
                 if (g_media_match(css + cs, ce - cs)) {
                     g_n_media_match++;
+                    g_css_media_depth++;
                     g_css_parse(css + inner_s, inner_e - inner_s, 0);
+                    g_css_media_depth--;
                 }
             } else if (nl == 8 && gf_ci_eq_n(css + ns, "supports", 8)) {
                 if (g_supports_match(css + cs, ce - cs)) {
@@ -1469,6 +1475,8 @@ struct g_style {
     int16_t width_expr, height_expr; /* 1 + offset in g_calc_expr: min()/max()/clamp() waiting for the container width */
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
+    uint8_t align_content;        /* align-content: 0..6, see wc_browser_align_content */
+    uint8_t table_fixed;          /* table-layout: fixed */
     uint8_t opacity, has_shadow, has_grad, tr_scale;
     uint8_t object_fit; /* 0 contain legacy, 1 fill, 2 cover, 3 contain, 4 scale-down, 5 none */
     int16_t bg_img; /* CSS background-image: url(...): index+1 in g_bgurls, 0 = none */
@@ -3234,7 +3242,10 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             while (*p >= '0' && *p <= '9') { z = z * 10 + (*p - '0'); p++; }
             if (neg) z = -z;
             if (z > 20) z = 20;
-            if (z < -10) z = -10;
+            /* Negative z-index layers stay above the page background: clamp
+             * to 0 so document order places them behind later positioned
+             * siblings but never under the body fill. */
+            if (z < 0) z = 0;
             st->z_index = (int8_t)z;
         } else if (seq(prop, "opacity")) {
             int o = 255;
@@ -3367,6 +3378,16 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         } else if (seq(prop, "flex-wrap")) {
             if (gf_ci_eq_n(v, "wrap", 4) || gf_ci_eq_n(v, "wrap-reverse", 12)) st->flex_wrap = 1;
             else st->flex_wrap = 0;
+        } else if (seq(prop, "align-content")) {
+            if (gf_ci_eq_n(v, "flex-end", 8) || gf_ci_eq_n(v, "end", 3)) st->align_content = 1;
+            else if (gf_ci_eq_n(v, "center", 6)) st->align_content = 2;
+            else if (gf_ci_eq_n(v, "space-between", 13)) st->align_content = 3;
+            else if (gf_ci_eq_n(v, "space-around", 12)) st->align_content = 4;
+            else if (gf_ci_eq_n(v, "stretch", 7) || gf_ci_eq_n(v, "normal", 6)) st->align_content = 5;
+            else if (gf_ci_eq_n(v, "space-evenly", 12)) st->align_content = 6;
+            else st->align_content = 0;
+        } else if (seq(prop, "table-layout")) {
+            st->table_fixed = (uint8_t)(gf_ci_eq_n(v, "fixed", 5) != 0);
         } else if (seq(prop, "justify-content")) {
             if (gf_ci_eq_n(v, "center", 6)) st->flex_just = GFJ_CENTER;
             else if (gf_ci_eq_n(v, "flex-end", 8) || gf_ci_eq_n(v, "end", 3) || gf_ci_eq_n(v, "right", 5)) st->flex_just = GFJ_END;
@@ -3783,12 +3804,16 @@ static void g_style_attrs(int ni, struct g_style *st)
 
 static int g_style_for(int ni, const struct g_style *parent, struct g_style *out);
 
-static void g_apply_rules(int ni, struct g_style *st, const struct g_style *parent)
+/* Apply the matching rules sorted by (specificity, source order). mode: -1
+ * all rules, 1 only rules from matched @media blocks (re-applied after the
+ * libcss bridge so the viewport condition of our parser wins). */
+static void g_apply_rules_ex(int ni, struct g_style *st, const struct g_style *parent, int mode)
 {
     int matches[24];
     int specs[24];
     int nm = 0;
     for (int r = 0; r < g_rules_n && nm < 24; r++) {
+        if (mode >= 0 && g_rules[r].media != (uint8_t)mode) continue;
         int sp = 0;
         if (g_sel_match(g_rule_sel(&g_rules[r]), g_rules[r].sel_len, ni, &sp)) {
             matches[nm] = r; specs[nm] = sp; nm++;
@@ -3798,8 +3823,8 @@ static void g_apply_rules(int ni, struct g_style *st, const struct g_style *pare
     for (int a = 1; a < nm; a++) {
         int mr = matches[a], ms = specs[a];
         int b = a - 1;
-        while (b >= 0 && (specs[b] > ms ||
-                          (specs[b] == ms && g_rules[matches[b]].order > g_rules[mr].order))) {
+        while (b >= 0 && wc_browser_cascade_cmp(specs[b], g_rules[matches[b]].order,
+                                                ms, g_rules[mr].order) > 0) {
             matches[b + 1] = matches[b]; specs[b + 1] = specs[b]; b--;
         }
         matches[b + 1] = mr; specs[b + 1] = ms;
@@ -3813,18 +3838,24 @@ static void g_apply_rules(int ni, struct g_style *st, const struct g_style *pare
         }
         g_apply_decl(st, g_rule_decl(r), r->decl_len);
     }
-    if (gd[ni].style_off) {
+    if (mode < 0 && gd[ni].style_off) {
         const char *inl = gd_attr_s(ni, gd[ni].style_off);
         g_apply_decl(st, inl, slen(inl));
     }
     (void)parent;
 }
 
+static void g_apply_rules(int ni, struct g_style *st, const struct g_style *parent)
+{
+    g_apply_rules_ex(ni, st, parent, -1);
+}
+
 /* Re-apply the style rules that use validation pseudo-classes after libcss,
  * because libcss drops selectors it does not understand. */
 static void g_apply_dyn_rules(int ni, struct g_style *st, const struct g_style *parent)
 {
-    for (int r = 0; r < g_rules_n; r++) {
+    int dm[24], ds[24], dn = 0;
+    for (int r = 0; r < g_rules_n && dn < 24; r++) {
         const char *rs = g_rule_sel(&g_rules[r]);
         int dyn = 0;
         for (const char *q = rs; *q; q++)
@@ -3832,9 +3863,18 @@ static void g_apply_dyn_rules(int ni, struct g_style *st, const struct g_style *
                               gf_ci_eq_n(q + 1, "required", 8) || gf_ci_eq_n(q + 1, "optional", 8))) dyn = 1;
         if (!dyn) continue;
         int sp = 0;
-        if (g_sel_match(rs, g_rules[r].sel_len, ni, &sp))
-            g_apply_decl(st, g_rule_decl(&g_rules[r]), g_rules[r].decl_len);
+        if (g_sel_match(rs, g_rules[r].sel_len, ni, &sp)) { dm[dn] = r; ds[dn] = sp; dn++; }
     }
+    for (int a = 1; a < dn; a++) {
+        int mr = dm[a], ms = ds[a], b = a - 1;
+        while (b >= 0 && wc_browser_cascade_cmp(ds[b], g_rules[dm[b]].order,
+                                                ms, g_rules[mr].order) > 0) {
+            dm[b + 1] = dm[b]; ds[b + 1] = ds[b]; b--;
+        }
+        dm[b + 1] = mr; ds[b + 1] = ms;
+    }
+    for (int a = 0; a < dn; a++)
+        g_apply_decl(st, g_rule_decl(&g_rules[dm[a]]), g_rules[dm[a]].decl_len);
 }
 
 static int g_style_for(int ni, const struct g_style *parent, struct g_style *out)
@@ -3863,7 +3903,11 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     }
     g_style_attrs(ni, out);
     g_apply_rules(ni, out, parent);
+    if (out->align_content == 0) out->align_content = 5; /* normal = stretch */
     if (lcss_active) g_lcss_apply(ni, parent, out);
+    /* @media rules were kept out of the libcss sheets: apply the matching
+     * ones now, after the bridge, before the inline style. */
+    g_apply_rules_ex(ni, out, parent, 1);
     /* libcss does not see the inline style attribute (css_select_style gets
      * no inline sheet): re-apply it after the bridge so an inline
      * display:none or visibility:hidden keeps precedence over the computed
@@ -3974,8 +4018,11 @@ struct g_item {
     uint16_t field;
     int8_t z;
     uint8_t alpha, grad, fixed, sticky;
+    uint8_t sticky_ls;  /* sticky left offset set */
     int16_t sticky_top;
     int16_t sticky_bot; /* bottom of the containing block (page y), 0 = viewport */
+    int16_t sticky_l;
+    int16_t sticky_r;   /* right of the containing block (page x), 0 = viewport */
     uint8_t clip; /* index+1 of an overflow scroll box, 0 = none */
 };
 
@@ -3984,8 +4031,11 @@ struct g_hit {
     uint8_t link;
     int8_t z;
     uint8_t fixed, sticky;
+    uint8_t sticky_ls;
     int16_t sticky_top;
     int16_t sticky_bot;
+    int16_t sticky_l;
+    int16_t sticky_r;
     uint8_t clip;
 };
 static int g_page_scroll; /* page scroll in pixels, for sticky hit tests */
@@ -4117,7 +4167,7 @@ static void g_hit_add(int x, int y, int w, int h, int link)
     struct g_hit *hh = &g_hits[g_hits_n++];
     hh->x = (int16_t)x; hh->y = (int16_t)y; hh->w = (int16_t)w;
     hh->h = (int16_t)h; hh->link = (uint8_t)link;
-    hh->z = 0; hh->fixed = 0; hh->sticky = 0; hh->sticky_top = -1;
+    hh->z = 0; hh->fixed = 0; hh->sticky = 0; hh->sticky_top = -1; hh->sticky_ls = 0; hh->sticky_l = 0; hh->sticky_r = 0;
     hh->sticky_bot = 0;
     hh->clip = 0;
 }
@@ -4516,13 +4566,38 @@ struct g_ctx {
 static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst,
                           struct g_ctx *ctx, int link, int depth);
 
+/* Image URL for a node: srcset + sizes win when present, src is the
+ * fallback. Fills out (raw URL, relative allowed) and returns it. */
+static const char *g_img_pick_url(int ni, char *out, int cap)
+{
+    out[0] = '\0';
+    char ss[BR_URL_MAX];
+    if (gd_get_attr(ni, "srcset", ss, sizeof ss) && ss[0]) {
+        char sz[128];
+        sz[0] = '\0';
+        gd_get_attr(ni, "sizes", sz, sizeof sz);
+        int st0 = 0, ln = 0;
+        int idx = wc_browser_srcset_pick(ss, sz[0] ? sz : 0, GFX_W, GFX_BODY_H,
+                                         g_root_fpx, &st0, &ln);
+        if (idx >= 0 && ln > 0 && ln < cap) {
+            for (int k = 0; k < ln; k++) out[k] = ss[st0 + k];
+            out[ln] = '\0';
+            if (!g_dry) g_n_srcset++;
+            return out;
+        }
+    }
+    if (!gd_get_attr(ni, "src", out, cap)) out[0] = '\0';
+    return out;
+}
+
 static void g_image_dims(int ni, const struct g_style *st, int cw, int *ow, int *oh,
                          const char **url_out)
 {
     static char url[BR_URL_MAX];
     static char tmp[BR_URL_MAX];
     url[0] = '\0';
-    if (gd_get_attr(ni, "src", tmp, sizeof tmp)) {
+    g_img_pick_url(ni, tmp, sizeof tmp);
+    if (tmp[0]) {
         /* resolve relative to the current page */
         char res[BR_URL_MAX];
         resolve_link(tmp, res);
@@ -4999,9 +5074,10 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
 
     struct g_item it = {0};
     if (kind == BX_IMG) {
-        const char *us = gd_attr_s(ni, gd[ni].src_off);
+        char us[BR_URL_MAX];
         char res[BR_URL_MAX];
         res[0] = '\0';
+        g_img_pick_url(ni, us, sizeof us);
         if (us[0]) { resolve_link(us, res); }
         int sl = res[0] ? gfx_img_lookup(res) : -1;
         it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
@@ -5014,21 +5090,15 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
             int fit = st->object_fit;
             int dw = w, dh = h, ix = x, iy = y;
             int sw = g_img_slots[sl].w, sh = g_img_slots[sl].h;
-            if (fit == 1) {
-                /* fill: the box itself */
-            } else if (fit == 2) {
-                it.flags |= 0x10;
-            } else if (fit == 5) {
-                dw = sw > 0 ? sw : w;
-                dh = sh > 0 ? sh : h;
-                ix = x + (w - dw) / 2;
-                iy = y + (h - dh) / 2;
-            } else if (sw > 0 && sh > 0) {
-                if (dw * sh > dh * sw) { dw = dh * sw / sh; }
-                else { dh = dw * sh / sw; }
-                if (fit == 4 && dw > sw) { dw = sw; dh = sh; }
-                ix = x + (w - dw) / 2;
-                iy = y + (h - dh) / 2;
+            if (fit == 2) {
+                it.flags |= 0x10;   /* cover: full box, crop source in paint */
+            } else if (fit) {
+                int rdx = 0, rdy = 0, rdw = w, rdh = h;
+                wc_browser_fit_rect(fit, w, h, sw, sh, &rdx, &rdy, &rdw, &rdh);
+                ix = x + rdx;
+                iy = y + rdy;
+                dw = rdw;
+                dh = rdh;
             }
             it.x = (int16_t)ix;
             it.y = (int16_t)iy;
@@ -5399,7 +5469,7 @@ static int g_layout_contents(int ni, int cx, int cy, int cw, const struct g_styl
 }
 
 static void g_set_z(int item0, int hit0, int z);
-static void g_set_sticky(int item0, int hit0, int top);
+static void g_set_sticky(int item0, int hit0, int top, int left);
 
 static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst,
                           struct g_ctx *ctx, int depth)
@@ -5501,40 +5571,72 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     if (ncols == 0) ncols = 1;
     if (ncols > GT_MAXC) ncols = GT_MAXC;
     int col_w[GT_MAXC];
-    for (int k = 0; k < GT_MAXC; k++) col_w[k] = 0;
-    /* single-column cells size the columns */
+    int cpx[GT_MAXC], cpct[GT_MAXC], cwt[GT_MAXC];
+    for (int k = 0; k < GT_MAXC; k++) { col_w[k] = 0; cpx[k] = 0; cpct[k] = 0; cwt[k] = 0; }
+    /* Column widths: explicit widths (CSS or HTML width attr on the cells)
+     * feed table-layout: fixed; auto layout weighs columns by their content. */
     for (int r = 0; r < nr; r++) {
         for (int c = 0; c < GT_MAXC; c++) {
             if (grid[r][c] < 0) continue;
             if (cspan[r][c] != 1) continue;
-            int cwid = g_measure_node(grid[r][c], &st, 0) + 14;
+            int cell = grid[r][c];
+            struct g_style cst;
+            g_style_for(cell, &st, &cst);
+            int wpx = cst.width_px > 0 ? cst.width_px : 0;
+            int wpct = cst.width_pct > 0 ? cst.width_pct : 0;
+            char av[16];
+            if (wpx <= 0 && wpct <= 0 && gd_get_attr(cell, "width", av, sizeof av)) {
+                int n = 0, pc = 0;
+                for (const char *q = av; *q >= '0' && *q <= '9'; q++) n = n * 10 + (*q - '0');
+                for (const char *q = av; *q; q++) if (*q == '%') pc = 1;
+                if (pc) wpct = n; else wpx = n;
+            }
+            if (wpct > cpx[c] && cpx[c] <= 0) cpct[c] = wpct;
+            else if (wpx > cpx[c]) cpx[c] = wpx;
+            int cwid = g_measure_node(cell, &st, 0) + 14;
             if (cwid < 40) cwid = 40;
             if (cwid > 240) cwid = 240;
-            if (cwid > col_w[c]) col_w[c] = cwid;
+            if (cwt[c] <= 0) cwt[c] = 1;
+            if (cwid > cwt[c]) cwt[c] = cwid;
         }
     }
-    for (int c = 0; c < ncols; c++) if (col_w[c] < 40) col_w[c] = 40;
-    /* spanning cells widen their columns if needed */
-    for (int r = 0; r < nr; r++) {
-        for (int c = 0; c < GT_MAXC; c++) {
-            int cs = cspan[r][c];
-            if (grid[r][c] < 0 || cs <= 1) continue;
-            int need = g_measure_node(grid[r][c], &st, 0) + 14;
-            int have = 0;
-            for (int k = c; k < c + cs && k < GT_MAXC; k++) have += col_w[k];
-            if (need > have) {
-                int add = (need - have) / cs + 1;
-                for (int k = c; k < c + cs && k < GT_MAXC; k++) col_w[k] += add;
+    for (int c = 0; c < ncols; c++) if (cwt[c] <= 0) cwt[c] = 40;
+    if (st.table_fixed) {
+        if (!g_dry) g_n_tablefix++;
+    } else {
+        /* an explicit column width is a preferred width in auto layout */
+        for (int c = 0; c < ncols; c++) {
+            if (cpx[c] > cwt[c]) cwt[c] = cpx[c];
+            if (cpct[c] > 0) {
+                int w = cw * cpct[c] / 100;
+                if (w > cwt[c]) cwt[c] = w;
             }
         }
     }
-    int total = 0;
-    for (int k = 0; k < ncols; k++) total += col_w[k];
-    if (total > cw) {
-        for (int k = 0; k < ncols; k++) col_w[k] = col_w[k] * cw / total;
-    } else if (total > 0) {
-        int extra = cw - total;
-        for (int k = 0; k < ncols; k++) col_w[k] += extra / ncols;
+    wc_browser_table_cols(ncols, cw, st.table_fixed ? 1 : 0, cpx, cpct, cwt, col_w);
+    /* spanning cells widen their columns if needed (auto layout only) */
+    if (!st.table_fixed) {
+        for (int r = 0; r < nr; r++) {
+            for (int c = 0; c < GT_MAXC; c++) {
+                int cs = cspan[r][c];
+                if (grid[r][c] < 0 || cs <= 1) continue;
+                int need = g_measure_node(grid[r][c], &st, 0) + 14;
+                int have = 0;
+                for (int k = c; k < c + cs && k < GT_MAXC; k++) have += col_w[k];
+                if (need > have) {
+                    int add = (need - have) / cs + 1;
+                    for (int k = c; k < c + cs && k < GT_MAXC; k++) col_w[k] += add;
+                }
+            }
+        }
+        int total = 0;
+        for (int k = 0; k < ncols; k++) total += col_w[k];
+        if (total > 0 && total != cw) {
+            for (int k = 0; k < ncols; k++) col_w[k] = col_w[k] * cw / total;
+            int sum2 = 0;
+            for (int k = 0; k < ncols; k++) sum2 += col_w[k];
+            col_w[ncols - 1] += cw - sum2;
+        }
     }
     int row_h[48];
     for (int r = 0; r < nr; r++) row_h[r] = 20;
@@ -5630,7 +5732,8 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             if (!g_dry && cst.pos == GP_STICKY) {
                 int stop = cst.has_top ? cst.pos_top : 0;
                 if (cst.z_index) g_set_z(cell_item0, cell_hit0, cst.z_index);
-                g_set_sticky(cell_item0, cell_hit0, stop);
+                g_set_sticky(cell_item0, cell_hit0, stop,
+                             cst.has_left ? cst.pos_left : -1);
                 g_n_sticky++;
             }
             xx += cwid;
@@ -5641,12 +5744,18 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     if (!g_dry) {
         /* A sticky box stops at the bottom of its containing block (the
          * table for a sticky header row, the parent block for a section). */
-        for (int i = tbl_item0; i < g_items_n; i++)
+        for (int i = tbl_item0; i < g_items_n; i++) {
             if (g_items[i].sticky && g_items[i].sticky_bot == 0)
                 g_items[i].sticky_bot = (int16_t)end_y;
-        for (int i = tbl_hit0; i < g_hits_n; i++)
+            if (g_items[i].sticky && g_items[i].sticky_ls && g_items[i].sticky_r == 0)
+                g_items[i].sticky_r = (int16_t)(x0 + avail);
+        }
+        for (int i = tbl_hit0; i < g_hits_n; i++) {
             if (g_hits[i].sticky && g_hits[i].sticky_bot == 0)
                 g_hits[i].sticky_bot = (int16_t)end_y;
+            if (g_hits[i].sticky && g_hits[i].sticky_ls && g_hits[i].sticky_r == 0)
+                g_hits[i].sticky_r = (int16_t)(x0 + avail);
+        }
     }
     if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, end_y - y0, &st);
     if (!g_dry && st.has_border && bw > 0) g_emit_borders(x0, y0, avail, end_y - y0, &st);
@@ -5671,18 +5780,21 @@ static void g_set_z(int item0, int hit0, int z)
     for (int i = hit0; i < g_hits_n; i++) g_hits[i].z = (int8_t)z;
 }
 
-static void g_set_sticky(int item0, int hit0, int top)
+static void g_set_sticky(int item0, int hit0, int top, int left)
 {
     for (int i = item0; i < g_items_n; i++) {
         g_items[i].sticky = 1;
         g_items[i].sticky_top = (int16_t)top;
         g_items[i].sticky_bot = 0;
+        if (left >= 0) { g_items[i].sticky_ls = 1; g_items[i].sticky_l = (int16_t)left; }
     }
     for (int i = hit0; i < g_hits_n; i++) {
         g_hits[i].sticky = 1;
         g_hits[i].sticky_top = (int16_t)top;
         g_hits[i].sticky_bot = 0;
+        if (left >= 0) { g_hits[i].sticky_ls = 1; g_hits[i].sticky_l = (int16_t)left; }
     }
+    if (left >= 0 && !g_dry) g_n_stickyleft++;
 }
 
 static int g_layout_out_of_flow(int ni, int parent_x, int parent_y, int parent_w,
@@ -5783,21 +5895,35 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
     int gap = g_gap_px(st, cw, 0);
     int rgap = g_gap_px(st, cw, 1);
     if (!g_dry && (st->gap_pct || st->row_gap_pct)) g_n_gap_pct++;
-    if (!row) {
-        int ch = st->height_px > 0 ? st->height_px :
-                 (st->height_pct > 0 ? GFX_BODY_H * st->height_pct / 100 : 0);
-        int total = 0;
-        for (int i = 0; i < n; i++) {
-            struct g_style *cs = &its[i].st;
+    int ch = st->height_px > 0 ? st->height_px :
+             (st->height_pct > 0 ? GFX_BODY_H * st->height_pct / 100 : 0);
+    int main_gap = row ? gap : rgap;
+    int cross_gap = row ? rgap : gap;
+    int avail_main = row ? cw : ch;
+    int msz[GFL_MAX];   /* main-axis size of each item */
+
+    /* Main sizes: row uses width/basis/content, column uses height. */
+    for (int i = 0; i < n; i++) {
+        struct g_style *cs = &its[i].st;
+        if (row) {
+            int m = -1;
+            if (cs->width_px > 0) m = cs->width_px;
+            else if (cs->width_pct > 0) m = cw * cs->width_pct / 100;
+            else if (cs->has_basis && cs->flex_basis >= 0) m = cs->flex_basis;
+            else if (cs->flex_grow > 0 && !cs->has_basis) m = 0;
+            if (m < 0) m = g_measure_node(its[i].ni, st, 0) + 14;
+            if (m < 8) m = 8;
+            if (m > cw) m = cw;
+            its[i].w = m;
+            msz[i] = m;
+        } else {
             int explicit_w = cs->width_px > 0 || cs->width_pct > 0;
             int w = cs->width_px > 0 ? cs->width_px : (cs->width_pct > 0 ? cw * cs->width_pct / 100 : 0);
             int aw = cw - cs->ml - cs->mr;
             int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
-            if (!explicit_w && (al == GFA_STRETCH || al == GFA_START || al == GFA_CENTER || al == GFA_END)) {
-                if (al == GFA_STRETCH || al == GFA_START) w = aw;
-                else w = cw / 2;
-            }
-            if (!explicit_w && al == GFA_CENTER) w = cw * 2 / 3;
+            if (!explicit_w && (al == GFA_STRETCH || al == GFA_START)) w = aw;
+            else if (!explicit_w && al == GFA_CENTER) w = cw * 2 / 3;
+            else if (!explicit_w && al == GFA_END) w = cw / 2;
             if (w > aw) w = aw;
             if (w < 8) w = 8;
             its[i].w = w;
@@ -5805,143 +5931,146 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
             int h = g_layout_block(its[i].ni, cx, cy, w, st, ctx, link, depth + 1) - cy;
             g_dry--;
             its[i].h = h > 0 ? h : 0;
-            total += its[i].h;
+            int m = its[i].h;
+            if (cs->has_basis && cs->flex_basis >= 0) m = cs->flex_basis;
+            if (m < 8) m = 8;
+            if (ch > 0 && m > ch) m = ch;
+            msz[i] = m;
         }
-        if (n > 1) total += rgap * (n - 1);
-        if (ch > 0) {
-            int free = ch - total;
-            if (free > 0) {
-                int gsum = 0;
-                for (int i = 0; i < n; i++) gsum += its[i].st.flex_grow;
-                if (gsum > 0) {
-                    for (int i = 0; i < n; i++) its[i].h += free * its[i].st.flex_grow / gsum;
-                    total = ch;
-                }
-            }
-        }
-        int y = cy;
-        int spacing = rgap;
-        if (ch > 0) {
-            int rem = ch - total;
-            if (rem > 0) {
-                if (st->flex_just == GFJ_CENTER) y += rem / 2;
-                else if (st->flex_just == GFJ_END) y += rem;
-                else if (st->flex_just == GFJ_BETWEEN && n > 1) spacing += rem / (n - 1);
-                else if (st->flex_just == GFJ_AROUND && n > 0) { spacing += rem / n; y += rem / n / 2; }
-                else if (st->flex_just == GFJ_EVENLY && n > 0) { spacing += rem / n; y += rem / (2 * n); }
-            }
-        }
-        for (int k = 0; k < n; k++) {
-            int i = rev ? n - 1 - k : k;
-            struct g_style *cs = &its[i].st;
-            int xoff = 0;
-            int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
-            if (al == GFA_CENTER) xoff = (cw - its[i].w) / 2;
-            else if (al == GFA_END) xoff = cw - its[i].w;
-            int yy = y;
-            int ju = cs->justify_self != 0xFF ? cs->justify_self : 0;
-            if (ch > 0 && (ju == GFA_CENTER || ju == GFA_END)) {
-                int rem2 = ch - its[i].h;
-                if (rem2 > 0) yy = cy + (ju == GFA_CENTER ? rem2 / 2 : rem2);
-            }
-            g_layout_block(its[i].ni, cx + xoff, yy, its[i].w, st, ctx, link, depth + 1);
-            y += its[i].h + spacing;
-        }
-        if (!g_dry) { g_n_flex++; g_n_flex_items += n; }
-        return cy + (ch > 0 ? ch : total);
     }
-    /* row direction, with optional wrapping */
-    for (int i = 0; i < n; i++) {
-        struct g_style *cs = &its[i].st;
-        int b = -1;
-        if (cs->width_px > 0) b = cs->width_px;
-        else if (cs->width_pct > 0) b = cw * cs->width_pct / 100;
-        else if (cs->has_basis && cs->flex_basis >= 0) b = cs->flex_basis;
-        else if (cs->flex_grow > 0 && !cs->has_basis) b = 0;
-        if (b < 0) b = g_measure_node(its[i].ni, st, 0) + 14;
-        if (b < 8) b = 8;
-        if (b > cw) b = cw;
-        its[i].w = b;
-    }
-    int line_start = 0;
-    int y = cy;
-    while (line_start < n) {
-        int line_end = line_start + 1;
-        int line_w = 0;
-        if (st->flex_wrap) {
-            int used = its[line_start].w;
-            while (line_end < n) {
-                int nw = its[line_end].w + gap;
-                if (used + nw > cw) break;
-                used += nw;
-                line_w += nw;
-                line_end++;
+
+    /* Flex lines: wrap splits the items into several lines (rows, or
+     * columns when flex-direction is column and the container has a height). */
+    int lstart[GFL_MAX], lcnt[GFL_MAX];
+    int wrap = st->flex_wrap && avail_main > 0;
+    int nlines = wc_browser_flex_lines(msz, n, avail_main > 0 ? avail_main : cw, main_gap,
+                                       wrap, lstart, lcnt, GFL_MAX);
+    if (nlines < 1) nlines = 1;
+    if (nlines > GFL_MAX) nlines = GFL_MAX;
+    if (!g_dry && nlines > 1) g_n_flexline++;
+
+    /* Per line: flex-grow within the free main space, then cross size. */
+    int line_cross[GFL_MAX];
+    for (int l = 0; l < nlines; l++) {
+        int s0 = lstart[l], cnt = lcnt[l];
+        int sum = 0;
+        for (int k = 0; k < cnt; k++) sum += row ? its[s0 + k].w : msz[s0 + k];
+        int used_gap = main_gap * (cnt > 1 ? cnt - 1 : 0);
+        int main_total = row ? cw : ch;
+        int free_main = main_total - sum - used_gap;
+        if (free_main < 0 && !st->flex_wrap && row) {
+            int over = -free_main;
+            for (int k = 0; k < cnt && over > 0; k++) {
+                int cut = over / (cnt - s0 + k > 0 ? cnt - k : 1);
+                if (cut > its[s0 + k].w - 8) cut = its[s0 + k].w - 8;
+                if (cut > 0) { its[s0 + k].w -= cut; msz[s0 + k] -= cut; over -= cut; }
             }
-        } else {
-            line_end = n;
+            sum = 0;
+            for (int k = 0; k < cnt; k++) sum += its[s0 + k].w;
+            free_main = main_total - sum - used_gap;
         }
-        int cnt = line_end - line_start;
-        line_w = 0;
-        for (int i = line_start; i < line_end; i++) line_w += its[i].w;
-        int avail = cw - line_w - gap * (cnt > 1 ? cnt - 1 : 0);
-        if (avail > 0) {
+        if (free_main > 0) {
             int gsum = 0;
-            for (int i = line_start; i < line_end; i++) gsum += its[i].st.flex_grow;
+            for (int k = 0; k < cnt; k++) gsum += its[s0 + k].st.flex_grow;
             if (gsum > 0) {
-                for (int i = line_start; i < line_end; i++)
-                    its[i].w += avail * its[i].st.flex_grow / gsum;
-                line_w = cw - gap * (cnt > 1 ? cnt - 1 : 0);
-                avail = 0;
+                int added = 0;
+                for (int k = 0; k < cnt; k++) {
+                    int add = free_main * its[s0 + k].st.flex_grow / gsum;
+                    if (row) its[s0 + k].w += add; else msz[s0 + k] += add;
+                    added += add;
+                }
+                if (row) its[s0].w += free_main - added; else msz[s0] += free_main - added;
             }
-        } else if (avail < 0 && !st->flex_wrap) {
-            int over = -avail;
-            for (int i = line_start; i < line_end && over > 0; i++) {
-                int cut = over / (line_end - line_start);
-                if (cut > its[i].w - 8) cut = its[i].w - 8;
-                if (cut > 0) its[i].w -= cut;
-            }
-            line_w = 0;
-            for (int i = line_start; i < line_end; i++) line_w += its[i].w;
-            avail = cw - line_w - gap * (cnt > 1 ? cnt - 1 : 0);
         }
-        int spacing = gap;
-        int x = cx;
+        int lc = 0;
+        for (int k = 0; k < cnt; k++) {
+            int i = s0 + k;
+            if (row) {
+                g_dry++;
+                int hh = g_layout_block(its[i].ni, 0, 0, its[i].w, st, ctx, link, depth + 1);
+                g_dry--;
+                its[i].h = hh > 0 ? hh : 0;
+                if (its[i].h > lc) lc = its[i].h;
+            } else if (its[i].w > lc) {
+                lc = its[i].w;
+            }
+        }
+        line_cross[l] = lc;
+    }
+
+    /* align-content: distribute the free cross space over the lines. */
+    int cross_size = row ? ch : cw;
+    int total_cross = 0;
+    for (int l = 0; l < nlines; l++) total_cross += line_cross[l];
+    total_cross += cross_gap * (nlines > 1 ? nlines - 1 : 0);
+    int free_cross = cross_size > 0 ? cross_size - total_cross : 0;
+    if (free_cross < 0) free_cross = 0;
+    int coff[GFL_MAX], cextra[GFL_MAX], cgapadd = 0;
+    wc_browser_align_content(st->align_content, nlines, free_cross, coff, cextra, &cgapadd);
+    if (!g_dry && st->align_content != 0 && cross_size > 0) g_n_aligncont++;
+    int cross_gap_eff = cross_gap + cgapadd;
+
+    int cursor = row ? cy : cx;
+    int bottom = cy;
+    for (int l = 0; l < nlines; l++) {
+        int s0 = lstart[l], cnt = lcnt[l];
+        int lc = line_cross[l] + cextra[l];
+        int cross_pos = cursor + coff[l];
+        int sum_main = 0;
+        for (int k = 0; k < cnt; k++) sum_main += row ? its[s0 + k].w : msz[s0 + k];
+        int used_gap = main_gap * (cnt > 1 ? cnt - 1 : 0);
+        int main_size = row ? cw : ch;
+        int avail = main_size - sum_main - used_gap;
+        int spacing = main_gap;
+        int mpos = row ? cx : cy;
         if (avail > 0) {
-            if (st->flex_just == GFJ_CENTER) x += avail / 2;
-            else if (st->flex_just == GFJ_END) x += avail;
+            if (st->flex_just == GFJ_CENTER) mpos += avail / 2;
+            else if (st->flex_just == GFJ_END) mpos += avail;
             else if (st->flex_just == GFJ_BETWEEN && cnt > 1) spacing += avail / (cnt - 1);
-            else if (st->flex_just == GFJ_AROUND && cnt > 0) { spacing += avail / cnt; x += avail / cnt / 2; }
-            else if (st->flex_just == GFJ_EVENLY && cnt > 0) { spacing += avail / cnt; x += avail / (2 * cnt); }
-        }
-        int line_h = 0;
-        for (int i = line_start; i < line_end; i++) {
-            g_dry++;
-            int hh = g_layout_block(its[i].ni, 0, 0, its[i].w, st, ctx, link, depth + 1);
-            g_dry--;
-            its[i].h = hh > 0 ? hh : 0;
-            if (its[i].h > line_h) line_h = its[i].h;
+            else if (st->flex_just == GFJ_AROUND && cnt > 0) { spacing += avail / cnt; mpos += avail / cnt / 2; }
+            else if (st->flex_just == GFJ_EVENLY && cnt > 0) { spacing += avail / cnt; mpos += avail / (cnt + 1); }
         }
         for (int k = 0; k < cnt; k++) {
-            int i = rev ? line_end - 1 - k : line_start + k;
+            int i = rev ? s0 + cnt - 1 - k : s0 + k;
             struct g_style *cs = &its[i].st;
             int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
-            int yoff = 0;
-            if (al == GFA_CENTER) yoff = (line_h - its[i].h) / 2;
-            else if (al == GFA_END) yoff = line_h - its[i].h;
+            int item_cross = row ? its[i].h : its[i].w;
+            int cross_off = 0;
+            if (al == GFA_CENTER) cross_off = (lc - item_cross) / 2;
+            else if (al == GFA_END) cross_off = lc - item_cross;
+            if (cross_off < 0) cross_off = 0;
             int ju = cs->justify_self != 0xFF ? cs->justify_self : st->justify_items;
-            int ix = x;
-            if (ju == GFA_CENTER || ju == GFA_END) {
-                int free2 = cw - its[i].w;
-                if (free2 > 0) ix = cx + (ju == GFA_CENTER ? free2 / 2 : free2);
+            if (row) {
+                int ix = mpos;
+                if (ju == GFA_CENTER || ju == GFA_END) {
+                    int free2 = cw - its[i].w;
+                    if (free2 > 0) ix = cx + (ju == GFA_CENTER ? free2 / 2 : free2);
+                }
+                g_layout_block(its[i].ni, ix, cross_pos + cross_off, its[i].w, st, ctx, link, depth + 1);
+                mpos += its[i].w + spacing;
+            } else {
+                int juc = cs->justify_self != 0xFF ? cs->justify_self : 0;
+                int yy = mpos;
+                if (ch > 0 && (juc == GFA_CENTER || juc == GFA_END)) {
+                    int rem2 = ch - msz[i];
+                    if (rem2 > 0) yy = cy + (juc == GFA_CENTER ? rem2 / 2 : rem2);
+                }
+                g_layout_block(its[i].ni, cross_pos + cross_off, yy, its[i].w, st, ctx, link, depth + 1);
+                int b = yy + msz[i];
+                if (b > bottom) bottom = b;
+                mpos += msz[i] + spacing;
             }
-            g_layout_block(its[i].ni, ix, y + yoff, its[i].w, st, ctx, link, depth + 1);
-            x += its[i].w + spacing;
         }
-        y += line_h + rgap;
-        line_start = line_end;
+        cursor += lc + cross_gap_eff;
     }
     if (!g_dry) { g_n_flex++; g_n_flex_items += n; }
-    return y - (rgap ? rgap : 0);
+    if (row) {
+        int endy = cursor - cross_gap_eff;
+        if (ch > 0 && cy + ch > endy) endy = cy + ch;
+        return endy;
+    }
+    if (ch > 0 && cy + ch > bottom) bottom = cy + ch;
+    return bottom;
 }
 
 static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *st,
@@ -6379,8 +6508,24 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         struct g_item it = {0};
         it.x = (int16_t)cx; it.y = (int16_t)cy;
         it.w = (int16_t)img_w; it.h = (int16_t)img_h;
-        if (img_sl >= 0) { it.type = GI_IMG; it.field = (uint16_t)img_sl; }
-        else { it.type = GI_FILL; it.color = 0xe6e9ee; it.radius = 6; }
+        if (img_sl >= 0) {
+            it.type = GI_IMG; it.field = (uint16_t)img_sl;
+            int fit = st.object_fit;
+            int sw = g_img_slots[img_sl].w, sh = g_img_slots[img_sl].h;
+            if (fit == 2) {
+                /* cover: full box, the paint loop crops the source */
+                it.flags |= 0x10;
+                g_n_objectfit++;
+            } else if (fit) {
+                int rdx = 0, rdy = 0, rdw = img_w, rdh = img_h;
+                wc_browser_fit_rect(fit, img_w, img_h, sw, sh, &rdx, &rdy, &rdw, &rdh);
+                it.x = (int16_t)(cx + rdx); it.y = (int16_t)(cy + rdy);
+                it.w = (int16_t)rdw; it.h = (int16_t)rdh;
+                g_n_objectfit++;
+            }
+        } else {
+            it.type = GI_FILL; it.color = 0xe6e9ee; it.radius = 6;
+        }
         g_emit(it);
     }
     int bottom;
@@ -6481,13 +6626,21 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     if (fixed_h > 0) bottom = cy + fixed_h;
     int end_y = wc_browser_border_bottom(y0, bottom, pb, bb);
     if (!g_dry) {
-        /* Sticky descendants stop at the bottom of this containing block. */
-        for (int i = 0; i < g_items_n; i++)
+        /* Sticky descendants stop at the bottom/right of this containing
+         * block: only the items emitted by this block (item0..) count, a
+         * later sibling must not cut the containing block short. */
+        for (int i = item0; i < g_items_n; i++) {
             if (g_items[i].sticky && g_items[i].sticky_bot == 0)
                 g_items[i].sticky_bot = (int16_t)end_y;
-        for (int i = 0; i < g_hits_n; i++)
+            if (g_items[i].sticky && g_items[i].sticky_ls && g_items[i].sticky_r == 0)
+                g_items[i].sticky_r = (int16_t)(x0 + bw);
+        }
+        for (int i = hit0; i < g_hits_n; i++) {
             if (g_hits[i].sticky && g_hits[i].sticky_bot == 0)
                 g_hits[i].sticky_bot = (int16_t)end_y;
+            if (g_hits[i].sticky && g_hits[i].sticky_ls && g_hits[i].sticky_r == 0)
+                g_hits[i].sticky_r = (int16_t)(x0 + bw);
+        }
     }
     if (g_wide_depth && st.over_x) g_wide_depth--;
     int scroll_idx = -1;
@@ -6548,7 +6701,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         } else if (st.pos == GP_STICKY) {
             int top = st.has_top ? st.pos_top : 0;
             if (st.z_index) g_set_z(item0, hit0, st.z_index);
-            g_set_sticky(item0, hit0, top);
+            g_set_sticky(item0, hit0, top, st.has_left ? st.pos_left : -1);
             g_n_sticky++;
         }
         if (st.tr_x || st.tr_y || st.tr_xp || st.tr_yp) {
@@ -6669,7 +6822,7 @@ static void g_sort_lists(void)
             struct g_item it = g_items[i];
             if (!it.z && g_items[i - 1].z <= 0) continue;
             int j = i - 1;
-            while (j >= 0 && g_items[j].z > it.z) {
+            while (j >= 0 && wc_browser_stacking_cmp(g_items[j].z, 0, it.z, 0) > 0) {
                 g_items[j + 1] = g_items[j];
                 j--;
             }
@@ -6683,7 +6836,7 @@ static void g_sort_lists(void)
             struct g_hit ht = g_hits[i];
             if (!ht.z && g_hits[i - 1].z <= 0) continue;
             int j = i - 1;
-            while (j >= 0 && g_hits[j].z > ht.z) {
+            while (j >= 0 && wc_browser_stacking_cmp(g_hits[j].z, 0, ht.z, 0) > 0) {
                 g_hits[j + 1] = g_hits[j];
                 j--;
             }
@@ -6736,6 +6889,12 @@ static void g_log_modern(void)
     kp = g_log_int(kp, g_n_scrollkey);
     *kp++ = '/';
     kp = g_log_int(kp, g_n_scrolldrag);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_flexline);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_aligncont);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_srcset);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
@@ -6796,6 +6955,11 @@ static void g_log_modern(void)
     p = g_log_txt(p, " anim="); p = g_log_int(p, g_n_anim);
     p = g_log_txt(p, " scrollkey="); p = g_log_int(p, g_n_scrollkey);
     p = g_log_txt(p, " scrolldrag="); p = g_log_int(p, g_n_scrolldrag);
+    p = g_log_txt(p, " flexline="); p = g_log_int(p, g_n_flexline);
+    p = g_log_txt(p, " aligncont="); p = g_log_int(p, g_n_aligncont);
+    p = g_log_txt(p, " stickyleft="); p = g_log_int(p, g_n_stickyleft);
+    p = g_log_txt(p, " srcset="); p = g_log_int(p, g_n_srcset);
+    p = g_log_txt(p, " tablefix="); p = g_log_int(p, g_n_tablefix);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -6811,6 +6975,7 @@ static void g_frame_reset(void)
     g_page_h = 0;
     g_page_bg = 0xffffff;
     g_rules_n = 0;
+    g_css_media_depth = 0;
     g_css_order = 0;
     g_hover_rects_n = 0;
     g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
@@ -6827,6 +6992,7 @@ static void g_frame_reset(void)
     g_n_anim = 0;
     g_kf_n = 0;
     g_n_align = g_n_fill = 0;
+    g_n_flexline = g_n_aligncont = g_n_stickyleft = g_n_srcset = g_n_tablefix = 0;
     g_calc_expr_n = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
@@ -8652,6 +8818,22 @@ static void g_paint_items(int ox, int oy, int scroll_px)
                 yoff += dy;
             }
         }
+        int xoff = ox;
+        if (!it->fixed && it->sticky && it->sticky_ls) {
+            /* position: sticky left: stick to the viewport left (page rail)
+             * plus the left offset, stop at the containing block right. */
+            int sx = ox + it->x;
+            int minx = GFX_PAGE_X + it->sticky_l;
+            if (sx < minx) {
+                int dx = minx - sx;
+                if (it->sticky_r > 0) {
+                    int maxdx = (ox + it->sticky_r) - (sx + it->w);
+                    if (dx > maxdx) dx = maxdx;
+                    if (dx < 0) dx = 0;
+                }
+                xoff += dx;
+            }
+        }
         if (it->clip) {
             int rx0, ry0, rx1, ry1, offx, offy;
             if (!g_clip_geometry(it->clip, &rx0, &ry0, &rx1, &ry1, &offx, &offy)) continue;
@@ -8665,7 +8847,7 @@ static void g_paint_items(int ox, int oy, int scroll_px)
             int ocx0 = gfx_cx0, ocy0 = gfx_cy0, ocx1 = gfx_cx1, ocy1 = gfx_cy1;
             gfx_cx0 = sx0; gfx_cy0 = sy0; gfx_cx1 = sx1; gfx_cy1 = sy1;
             struct g_item tmp = *it;
-            tmp.x = (int16_t)(it->x - offx);
+            int txx = it->x - offx;
             int ty = it->y - offy;
             if (it->sticky && it->sticky_top >= 0) {
                 /* Sticky inside an overflow box: stick to the visible top of
@@ -8685,12 +8867,26 @@ static void g_paint_items(int ox, int oy, int scroll_px)
                     ty += dy;
                 }
             }
+            if (it->sticky && it->sticky_ls) {
+                int sx = ox + txx;
+                int minx = ox + rx0 + it->sticky_l;
+                if (sx < minx) {
+                    int dx = minx - sx;
+                    if (it->sticky_r > 0) {
+                        int maxdx = (ox + it->sticky_r - offx) - (sx + it->w);
+                        if (dx > maxdx) dx = maxdx;
+                        if (dx < 0) dx = 0;
+                    }
+                    txx += dx;
+                }
+            }
+            tmp.x = (int16_t)txx;
             tmp.y = (int16_t)ty;
             g_paint_item(&tmp, ox, oy);
             gfx_cx0 = ocx0; gfx_cy0 = ocy0; gfx_cx1 = ocx1; gfx_cy1 = ocy1;
             continue;
         }
-        g_paint_item(it, ox, yoff);
+        g_paint_item(it, xoff, yoff);
     }
 }
 

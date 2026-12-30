@@ -793,3 +793,30 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   navigateur par des `mmap` a la demande ; `build/browser` reste sous
   36 Mio (bss ~31,4 Mio) pour la limite de 72 Mio par processus.
 
+## Mise en page CSS des pages reelles (0.1.789)
+
+- `src/browser/layout/browser_layout_grid.cpp` : helpers purs ajoutes a
+  `wcl::BrowserLayout` (exposes en C dans `browser_layout.h`) :
+  `flex_lines` (decoupage en lignes/colonnes), `align_content` (modes 0..6),
+  `media_eval`/`media_feature` (px/em/rem/vw/vh, `not`, `only`, virgules),
+  `cascade_cmp` (specificite puis ordre), `stacking_cmp` (z-index puis ordre),
+  `srcset_pick` (evaluation de `sizes`, candidats `w` et `x`), `fit_rect`
+  (fill/cover/contain/scale-down/none), `table_cols` (fixed et auto).
+- `src/browser/render/browser_gfx.c` : `g_layout_flex` reecrit autour des
+  lignes (`wc_browser_flex_lines`) et de `align-content`
+  (`wc_browser_align_content`) pour les directions row et column ;
+  `g_style` gagne `align_content`, `table_fixed`, `sticky_ls/sticky_l/sticky_r`
+  sur les items et les zones cliquables ; `g_apply_rules_ex` separe les regles
+  normales et les regles `@media` (re-appliquees apres `g_lcss_apply`) ;
+  `g_apply_dyn_rules` trie par `wc_browser_cascade_cmp` ; `g_lcss_src_add`
+  retire les blocs `@media` avant libcss ; `g_img_pick_url` utilise
+  `wc_browser_srcset_pick` ; le chemin `<img>` bloc utilise
+  `wc_browser_fit_rect` ; `g_layout_table` utilise `wc_browser_table_cols` ;
+  `g_sort_lists` utilise `wc_browser_stacking_cmp` ; `g_paint_items` applique
+  le sticky horizontal et les bornes `sticky_bot`/`sticky_r` limitees aux
+  items du bloc conteneur (`item0..`).
+- Journal `gfx modern` : `flexline= aligncont= stickyleft= srcset= tablefix=`
+  ajoutes en fin de ligne et dans la cle de journalisation (avec `objfit=`
+  deja present).
+- `tests/cxx/browser_layout_test.cpp` : 99 controles ajoutes (329 au total)
+  pour les huit helpers.

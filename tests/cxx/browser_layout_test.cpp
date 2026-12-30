@@ -430,6 +430,184 @@ int main()
     check("stack y2", ys[2], 100);
     check("stack end", end, 110);
 
+
+    /* flex-wrap lines: items wrap into lines when their main sizes plus the
+     * gap no longer fit; without wrap all items stay on one line. */
+    {
+        int sz[5] = {120, 120, 120, 120, 120};
+        int ls[5], lc[5];
+        check("flines nowrap", layout.flex_lines(sz, 5, 320, 10, 0, ls, lc, 5), 1);
+        check("flines nowrap n", lc[0], 5);
+        check("flines wrap", layout.flex_lines(sz, 4, 320, 10, 1, ls, lc, 5), 2);
+        check("flines l0 start", ls[0], 0);
+        check("flines l0 cnt", lc[0], 2);
+        check("flines l1 start", ls[1], 2);
+        check("flines l1 cnt", lc[1], 2);
+        check("flines wrap5", layout.flex_lines(sz, 5, 320, 10, 1, ls, lc, 5), 3);
+        check("flines wrap5 l2", lc[2], 1);
+        /* one oversized item still gets its own line */
+        int big[2] = {500, 50};
+        check("flines big", layout.flex_lines(big, 2, 320, 10, 1, ls, lc, 5), 2);
+        check("flines big l0", lc[0], 1);
+        check("flines empty", layout.flex_lines(sz, 0, 320, 10, 1, ls, lc, 5), 0);
+    }
+
+    /* align-content: free cross space goes to the lines according to the
+     * mode; stretch grows each line. */
+    {
+        int off[4], extra[4], gap = 0;
+        check("ac ok", layout.align_content(0, 2, 40, off, extra, &gap), 1);
+        check("ac start off", off[0] + off[1], 0);
+        check("ac start gap", gap, 0);
+        layout.align_content(1, 2, 40, off, extra, &gap);
+        check("ac end", off[0], 40);
+        check("ac end gap", gap, 0);
+        layout.align_content(2, 2, 40, off, extra, &gap);
+        check("ac center", off[1], 20);
+        layout.align_content(3, 3, 40, off, extra, &gap);
+        check("ac between", gap, 20);
+        check("ac between off", off[0], 0);
+        layout.align_content(4, 2, 40, off, extra, &gap);
+        check("ac around gap", gap, 20);
+        check("ac around off", off[0], 10);
+        layout.align_content(5, 2, 40, off, extra, &gap);
+        check("ac stretch e0", extra[0], 20);
+        check("ac stretch e1", extra[1], 20);
+        layout.align_content(5, 3, 41, off, extra, &gap);
+        check("ac stretch rem0", extra[0], 14);
+        check("ac stretch rem2", extra[2], 13);
+        layout.align_content(6, 2, 30, off, extra, &gap);
+        check("ac evenly gap", gap, 10);
+        check("ac evenly off", off[0], 10);
+        layout.align_content(2, 2, -15, off, extra, &gap);
+        check("ac negative free", off[0], 0);
+        check("ac no lines", layout.align_content(2, 0, 40, off, extra, &gap), 0);
+    }
+
+    /* Media queries: min/max-width in px, em and rem, combined features,
+     * media types, "not" and comma lists. root_px resolves em/rem. */
+    check("mq min px yes", layout.media_eval("(min-width: 600px)", 612, 400, 16), 1);
+    check("mq min px no", layout.media_eval("(min-width: 700px)", 612, 400, 16), 0);
+    check("mq max px yes", layout.media_eval("(max-width: 612px)", 612, 400, 16), 1);
+    check("mq max px no", layout.media_eval("(max-width: 600px)", 612, 400, 16), 0);
+    check("mq min em yes", layout.media_eval("(min-width: 40em)", 640, 400, 16), 1);
+    check("mq min em no", layout.media_eval("(min-width: 40em)", 639, 400, 16), 0);
+    check("mq em uses root", layout.media_eval("(min-width: 40em)", 520, 400, 13), 1);
+    check("mq max rem", layout.media_eval("(max-width: 30rem)", 480, 400, 16), 1);
+    check("mq max rem no", layout.media_eval("(max-width: 30rem)", 481, 400, 16), 0);
+    check("mq and", layout.media_eval("screen and (min-width: 400px) and (max-width: 800px)", 612, 400, 16), 1);
+    check("mq and fail", layout.media_eval("screen and (min-width: 400px) and (max-width: 500px)", 612, 400, 16), 0);
+    check("mq print no", layout.media_eval("print", 612, 400, 16), 0);
+    check("mq screen yes", layout.media_eval("screen", 612, 400, 16), 1);
+    check("mq not", layout.media_eval("not print", 612, 400, 16), 1);
+    check("mq comma", layout.media_eval("print, (max-width: 600px)", 500, 400, 16), 1);
+    check("mq comma no", layout.media_eval("print, (max-width: 400px)", 500, 400, 16), 0);
+    check("mq height", layout.media_eval("(min-height: 20em)", 612, 400, 16), 1);
+    check("mq orientation", layout.media_eval("(orientation: landscape)", 612, 400, 16), 1);
+    check("mq empty", layout.media_eval("", 612, 400, 16), 1);
+
+    /* Cascade: higher specificity wins, equal specificity is decided by
+     * source order (the later rule wins). */
+    check("cascade later wins", layout.cascade_cmp(1, 5, 1, 3) > 0, 1);
+    check("cascade earlier loses", layout.cascade_cmp(1, 3, 1, 5) > 0, 0);
+    check("cascade spec wins", layout.cascade_cmp(2, 1, 1, 9) > 0, 1);
+    check("cascade spec inline", layout.cascade_cmp(3, 0, 2, 99) > 0, 1);
+    check("cascade same", layout.cascade_cmp(1, 4, 1, 4), 0);
+
+    /* Stacking order: z-index orders positioned boxes; equal z keeps the
+     * document order (the later element paints above). */
+    check("stack positive above", layout.stacking_cmp(2, 0, 0, 9) > 0, 1);
+    check("stack negative below", layout.stacking_cmp(-1, 9, 0, 0) > 0, 0);
+    check("stack z beats order", layout.stacking_cmp(5, 1, 3, 8) > 0, 1);
+    check("stack order tie", layout.stacking_cmp(2, 7, 2, 4) > 0, 1);
+    check("stack order tie low", layout.stacking_cmp(2, 4, 2, 7) > 0, 0);
+
+    /* srcset + sizes: the browser picks the smallest candidate that covers
+     * the slot width; x descriptors pick by pixel ratio. */
+    {
+        const char *ss = "a.jpg 320w, b.jpg 640w, c.jpg 1280w";
+        int st0 = 0, ln = 0;
+        int idx = layout.srcset_pick(ss, "(max-width: 600px) 100vw, 50vw", 800, 400, 16, &st0, &ln);
+        check("srcset idx 800", idx, 1);
+        check("srcset url len", ln, 5);
+        check("srcset url", std::strncmp(ss + st0, "b.jpg", 5), 0);
+        idx = layout.srcset_pick(ss, "(max-width: 600px) 100vw, 50vw", 500, 400, 16, &st0, &ln);
+        check("srcset idx 500", idx, 1);
+        idx = layout.srcset_pick(ss, "70vw", 1000, 400, 16, &st0, &ln);
+        check("srcset idx 70vw", idx, 2);
+        idx = layout.srcset_pick(ss, "100vw", 1200, 400, 16, &st0, &ln);
+        check("srcset idx largest", idx, 2);
+        idx = layout.srcset_pick(ss, "10vw", 800, 400, 16, &st0, &ln);
+        check("srcset idx smallest", idx, 0);
+        const char *sx = "lo.png 1x, hi.png 2x";
+        idx = layout.srcset_pick(sx, "", 612, 400, 16, &st0, &ln);
+        check("srcset x 1x", idx, 0);
+        check("srcset x len", ln, 6);
+        idx = layout.srcset_pick("mid.png 1.5x, hi.png 3x", "", 612, 400, 16, &st0, &ln);
+        check("srcset x 1.5", idx, 0);
+        check("srcset none", layout.srcset_pick("", "", 612, 400, 16, &st0, &ln), -1);
+    }
+
+    /* object-fit: fill stretches, contain fits inside, cover fills and
+     * overflows (centred crop), none keeps the natural size. */
+    {
+        int dx, dy, dw, dh;
+        layout.fit_rect(1, 200, 100, 400, 400, &dx, &dy, &dw, &dh);
+        check("fit fill w", dw, 200);
+        check("fit fill h", dh, 100);
+        layout.fit_rect(3, 200, 100, 400, 200, &dx, &dy, &dw, &dh);
+        check("fit contain w", dw, 200);
+        check("fit contain h", dh, 100);
+        check("fit contain x", dx, 0);
+        layout.fit_rect(3, 200, 200, 400, 200, &dx, &dy, &dw, &dh);
+        check("fit contain boxw", dw, 200);
+        check("fit contain boxh", dh, 100);
+        check("fit contain y", dy, 50);
+        layout.fit_rect(2, 200, 100, 100, 100, &dx, &dy, &dw, &dh);
+        check("fit cover w", dw, 200);
+        check("fit cover h", dh, 200);
+        check("fit cover y", dy, -50);
+        layout.fit_rect(5, 200, 100, 50, 40, &dx, &dy, &dw, &dh);
+        check("fit none w", dw, 50);
+        check("fit none x", dx, 75);
+        layout.fit_rect(4, 60, 60, 100, 100, &dx, &dy, &dw, &dh);
+        check("fit scale-down w", dw, 60);
+        /* real browser page: 460x120 box, 300x120 natural image, contain */
+        layout.fit_rect(3, 460, 120, 300, 120, &dx, &dy, &dw, &dh);
+        check("fit contain wide w", dw, 300);
+        check("fit contain wide x", dx, 80);
+    }
+
+    /* Table columns: table-layout fixed keeps explicit px/% widths and
+     * shares the rest; auto layout shares by content weight. */
+    {
+        int out[4];
+        int px[3] = {100, 0, 0};
+        int pct[3] = {0, 25, 0};
+        int tot = layout.table_cols(3, 500, 1, px, pct, 0, out);
+        check("tbl fixed total", tot, 500);
+        check("tbl fixed px", out[0], 100);
+        check("tbl fixed pct", out[1], 125);
+        check("tbl fixed rest", out[2], 275);
+        int px2[2] = {80, 0};
+        layout.table_cols(2, 300, 1, px2, 0, 0, out);
+        check("tbl fixed eq0", out[0], 80);
+        check("tbl fixed eq1", out[1], 220);
+        layout.table_cols(3, 300, 1, 0, 0, 0, out);
+        check("tbl fixed plain", out[0] + out[1] + out[2], 300);
+        check("tbl fixed plain0", out[0], 100);
+        layout.table_cols(3, 300, 1, 0, 0, 0, out);
+        int wt[3] = {50, 150, 100};
+        tot = layout.table_cols(3, 400, 0, 0, 0, wt, out);
+        check("tbl auto total", tot, 400);
+        check("tbl auto w0", out[0], 67);
+        check("tbl auto w1", out[1], 200);
+        check("tbl auto w2", out[2], 133);
+        int wt0[3] = {0, 0, 0};
+        layout.table_cols(3, 300, 0, 0, 0, wt0, out);
+        check("tbl auto equal", out[1], 100);
+    }
+
     if (fails) {
         std::printf("browser_layout: %d/%d checks failed\n", fails, checks);
         return 1;
