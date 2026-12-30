@@ -87,6 +87,10 @@ static uint8_t kstacks[PROC_MAX][PROC_KSTACK_SIZE] __attribute__((aligned(4096))
 #define VRUN_SCALE 1024ULL
 static int next_pid = 1;
 static int current = -1;    /* index into table of the running process */
+/* Exported for the assembly SYS_GETPID short path (stubs.asm): the pid of the
+ * task whose context is live, 0 when the scheduler is idle. Kept in step with
+ * every assignment to `current` below. */
+volatile uint64_t wc_current_pid;
 static int rr;              /* round-robin cursor: next index to try */
 static int sched_active;    /* non-zero while proc_run_all drives the CPU */
 static int shell_pid;       /* the shell's own slot, 0 until it is claimed */
@@ -2101,6 +2105,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         if (mode == SWITCH_EXIT)
             proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
+        wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
         q->state = PROC_RUNNING;
         q->slice_left = proc_quantum_ticks(q->priority);
         rr = (n + 1) % PROC_MAX;
@@ -2183,6 +2188,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         proc_free_space(&table[c]);
     perf_count_ctx(perf_rdtsc() - sw_t0);
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     user_exit_to_kernel();
 }
@@ -2286,6 +2292,7 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     struct proc *q = &table[n];
     current = n;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     q->state = PROC_RUNNING;
     q->slice_left = proc_quantum_ticks(q->priority);
     rr = (n + 1) % PROC_MAX;
@@ -3140,6 +3147,7 @@ void proc_run_all(void)
     serial_write("sched: round-robin over the process table\n");
     sched_active = 1;
     current = first;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     table[first].state = PROC_RUNNING;
     rr = (first + 1) % PROC_MAX;
 
@@ -3157,6 +3165,7 @@ void proc_run_all(void)
     /* Reached only when the last process exited and unwound here. */
     sched_active = 0;
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_table_sweep();
@@ -3193,6 +3202,7 @@ static void sched_unwind_to_idle(int free_idx)
         table[current].fx_valid = 1;
     }
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     if (free_idx >= 0)
@@ -3372,6 +3382,7 @@ void proc_sched_visit(void)
     visit_slices = 0;
 
     current = first;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     struct proc *p = &table[first];
     p->state = PROC_RUNNING;
     p->slice_left = proc_quantum_ticks(p->priority);
@@ -3404,6 +3415,7 @@ void proc_sched_visit(void)
     sched_active = 0;
     sched_idle_driven = 0;
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_reap_live();
