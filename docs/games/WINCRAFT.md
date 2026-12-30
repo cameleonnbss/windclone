@@ -2507,8 +2507,7 @@ eteinte, porte en fer ouverte), `docs/screenshots/wincraft-0.1.803-redstone-off.
 (levier eteint, torche allumee, porte fermee),
 `docs/screenshots/wincraft-0.1.803-squelette.png`,
 `docs/screenshots/wincraft-0.1.803-araignee.png`,
-`docs/screenshots/wincraft-0.1.803-nuit.png` et la fenetre « A propos » avec
-la version 0.1.803 (`docs/screenshots/windclone-0.1.803-apropos.png`).
+`docs/screenshots/wincraft-0.1.803-nuit.png`.
 
 Essais rejoues sur l'ISO publiee v0.1.803 (sha256 dans le rapport de lot) :
 voir les journaux `captures/wincraft-0.1.803-*.log` commites apres la release.

@@ -96,4 +96,3 @@ Captures reelles de QEMU (1024×768) sur l'ISO publiee v0.1.803.
 | `wincraft-0.1.803-squelette.png` | Skeleton spawned 3 blocks ahead (/mob skeleton 3). |
 | `wincraft-0.1.803-araignee.png` | Spider spawned 2 blocks ahead (/mob spider 2). |
 | `wincraft-0.1.803-nuit.png` | Night after /time set night: hostile mobs and night lighting. |
-| `windclone-0.1.803-apropos.png` | About window showing Version 0.1.803 with the terminal open. |

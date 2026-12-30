@@ -1249,5 +1249,4 @@ reseau du noyau deja presents. Aucune nouvelle licence tierce.
   `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
   licence MIT.
 - Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
-  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`
-  et `docs/screenshots/windclone-0.1.803-apropos.png`.
+  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
