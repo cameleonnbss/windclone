@@ -2287,7 +2287,7 @@ def run_lot18c(iso, shot=None):
                 r"shell: net localgroup add group=Users user=alice hive=/net\.hive",
                 r"shell: net localgroup query group=Users members=1 hive=/net\.hive",
                 r"shell: net user delete name=alice hive=/net\.hive",
-                r"shell: systeminfo version=0\.1\.803 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
+                r"shell: systeminfo version=0\.1\.805 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
                 r"shell: sc query WindCloneFS state=(RUNNING|STOPPED) real=1",
                 r"shell: schtasks create task=Lot18Task cmd=echo hive=/schtasks\.hive",
                 r"shell: schtasks query task=Lot18Task cmd=echo hive=/schtasks\.hive",

@@ -37,6 +37,10 @@ void wincraft_draw_gui_bg(int x, int y, int w, int h);
 void wincraft_draw_logo(int cx, int top, int lw);
 int  wincraft_logo_h(int lw);
 void wincraft_log(const char *msg);
+/* lot 0.1.801: world list and world name entry (wincraft.c) */
+int  wc_world_count(void);
+const char *wc_world_name_at(int i);
+const char *wc_world_edit_name(void);
 }
 
 using namespace wc;
@@ -194,6 +198,9 @@ static const char *item_name(int id)
         return sn[(id - WC_B_STAIRS_BASE) / 8];
     }
     if (id >= WC_B_BED_BASE && id < WC_B_BED_END) return "Lit";
+    if (id >= WC_B_IRON_DOOR && id <= WC_B_IRON_DOOR_UP_OPEN) return "Porte en fer";
+    if (id == WC_B_REDSTONE_TORCH || id == WC_B_REDSTONE_TORCH_OFF) return "Torche de redstone";
+    if (id == WC_B_LEVER_OFF || id == WC_B_LEVER_ON) return "Levier";
     if (id >= WC_B_BIRCH_DOOR && id <= WC_B_SPRUCE_DOOR_UP_OPEN)
         return id < WC_B_SPRUCE_DOOR ? "Porte en bouleau" : "Porte en sapin";
     if (id >= WC_B_ACACIA_DOOR && id <= WC_B_ACACIA_DOOR_UP_OPEN) return "Porte en acacia";
@@ -419,14 +426,53 @@ static void draw_title(int x, int y, int w, int h)
     int bw = 400, bh = 40, gap = 8;
     int bx = x + (w - bw) / 2;
     int by = y + h / 4 + 96;
-    const char *labels[3] = { "Solo", "Options", "Quitter" };
-    for (int i = 0; i < 3; i++) {
+    const char *labels[4] = { "Solo", "Options", "Quitter", "Mondes" };
+    for (int i = 0; i < 4; i++) {
         int yy = by + i * (bh + gap);
         button(bx, yy, bw, bh, labels[i], hit(g_mx, g_my, bx, yy, bw, bh));
     }
     const char *foot = "ZQSD : bouger  Espace : sauter  Maj : courir  Clic G : casser  Clic D : placer";
     wct(x + (w - wct_tw(foot)) / 2, y + h - 56, foot, gfx_rgb(0xE0, 0xE0, 0xE0));
     wct(x + 10, y + h - 26, "WinCraft " WC_VERSION, gfx_rgb(0xFF, 0xFF, 0xFF));
+}
+
+/* ---- world selection (lot 0.1.801) ------------------------------------ */
+/* "Mondes": the saved worlds listed with a Supprimer button each, a name field
+ * for a new world and the Creer button, Retour at the bottom. Same 400x40
+ * buttons as the other menus; the typed name goes into the field. */
+static void draw_worlds(int x, int y, int w, int h)
+{
+    wincraft_draw_title_bg(x, y, w, h);
+    veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 150, 190);
+    const char *title = "Mondes";
+    wct_big(x + (w - wct_bigw(title)) / 2, y + 24, title, gfx_rgb(0xFF, 0xFF, 0xFF));
+    int n = wc_world_count();
+    int bw = 400, dbw = 140, gap = 8, bh = 40, pitch = 52;
+    int total = bw + gap + dbw;
+    int bx = x + (w - total) / 2;
+    int by = y + 110;
+    int maxn = 5;
+    if (n > maxn) n = maxn;
+    for (int i = 0; i < n; i++) {
+        int yy = by + i * pitch;
+        button(bx, yy, bw, bh, wc_world_name_at(i), hit(g_mx, g_my, bx, yy, bw, bh));
+        button(bx + bw + gap, yy, dbw, bh, "Supprimer", hit(g_mx, g_my, bx + bw + gap, yy, dbw, bh));
+    }
+    if (n == 0) {
+        const char *empty = "Aucun monde sauvegardé";
+        wct(x + (w - wct_tw(empty)) / 2, by + 8, empty, gfx_rgb(0xC0, 0xC0, 0xC0));
+    }
+    int ey = by + maxn * pitch + 14;
+    const char *lab = "Nouveau monde :";
+    int lx = x + (w - 600) / 2;
+    wct(lx, ey + 11, lab, gfx_rgb(0xFF, 0xFF, 0xFF));
+    int fx = lx + 188;
+    gfx_fill(fx, ey, 260, 40, gfx_rgb(0x20, 0x20, 0x20));
+    gfx_frame(fx, ey, 260, 40, gfx_rgb(0xA0, 0xA0, 0xA0));
+    wct(fx + 10, ey + 11, wc_world_edit_name(), gfx_rgb(0xFF, 0xFF, 0xFF));
+    button(fx + 272, ey, 140, 40, "Créer", hit(g_mx, g_my, fx + 272, ey, 140, 40));
+    int rx = x + (w - 400) / 2, ry = y + h - 96;
+    button(rx, ry, 400, 40, "Retour", hit(g_mx, g_my, rx, ry, 400, 40));
 }
 
 /* ---- options ----------------------------------------------------------- */
@@ -1084,6 +1130,7 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     g_mx += x; g_my += y;
     switch (screen) {
     case WC_SC_TITLE: draw_title(x, y, w, h); break;
+    case WC_SC_WORLDS: draw_worlds(x, y, w, h); break;
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
     case WC_SC_PAUSE: draw_pause(x, y, w, h); break;
     case WC_SC_DEAD: draw_dead(x, y, w, h); break;
@@ -1152,9 +1199,28 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         int bw = 400, bh = 40, gap = 8;
         int bx = x + (w - bw) / 2;
         int by = y + h / 4 + 96;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             if (hit(mx, my, bx, by + i * (bh + gap), bw, bh))
-                return i == 0 ? WC_ACT_TITLE_SOLO : (i == 1 ? WC_ACT_TITLE_OPTIONS : WC_ACT_TITLE_QUIT);
+                return i == 0 ? WC_ACT_TITLE_SOLO : i == 1 ? WC_ACT_TITLE_OPTIONS :
+                       i == 2 ? WC_ACT_TITLE_QUIT : WC_ACT_TITLE_WORLDS;
+        return WC_ACT_NONE;
+    }
+    if (g_screen == WC_SC_WORLDS) {
+        int n = wc_world_count();
+        int bw = 400, dbw = 140, gap = 8, bh = 40, pitch = 52;
+        int total = bw + gap + dbw;
+        int bx = x + (w - total) / 2;
+        int by = y + 110;
+        if (n > 5) n = 5;
+        for (int i = 0; i < n; i++) {
+            int yy = by + i * pitch;
+            if (hit(mx, my, bx, yy, bw, bh)) { g_act_arg = i; return WC_ACT_WORLDS_LOAD; }
+            if (hit(mx, my, bx + bw + gap, yy, dbw, bh)) { g_act_arg = i; return WC_ACT_WORLDS_DELETE; }
+        }
+        int ey = by + 5 * pitch + 14;
+        int lx = x + (w - 600) / 2;
+        if (hit(mx, my, lx + 188 + 272, ey, 140, 40)) return WC_ACT_WORLDS_CREATE;
+        if (hit(mx, my, x + (w - 400) / 2, y + h - 96, 400, 40)) return WC_ACT_WORLDS_BACK;
         return WC_ACT_NONE;
     }
     if (g_screen == WC_SC_OPTIONS) {

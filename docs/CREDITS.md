@@ -1240,7 +1240,7 @@ WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
 BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
 reseau du noyau deja presents. Aucune nouvelle licence tierce.
 
-## Lot cmd 19 (0.1.803)
+## Lot cmd 19 (0.1.805)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : le client HTTP/2
 (`src/kernel/net/tls.c`), l'encodeur/decodeur HPACK
@@ -1252,3 +1252,14 @@ tables de donnees normatives de la RFC 7541 (Appendix A et B, IETF, editee
 par R. Peon et H. Ruellan, 2015) recopiees comme constantes du protocole ;
 aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
 `vendor/bearssl/`, deja credite ci-dessus). Aucune nouvelle licence tierce.
+## Lot jeux 0.1.805
+
+- Aucune ressource tierce nouvelle : levier, torche de redstone et porte en
+  fer utilisent des textures procedurales derivees des tuiles CC0 deja
+  creditees (Rosources, voir NOTICE.md) ou dessinees par le code ; le banc de
+  test `/redstone`, les tests `wincraft-redstone-test.py`,
+  `wincraft-worlds-test.py`, `wincraft-cycle-test.py` (complete) et
+  `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
+  licence MIT.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.805 :
+  `docs/screenshots/wincraft-0.1.805-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.

@@ -144,7 +144,8 @@ static void fill_chunk(int cx, int cz)
                      * +z, -z, 5 hangs from the ceiling head down */
                     int tk = blk == WC_B_TORCH ? 0 : blk == WC_B_TORCH_PX ? 1 :
                              blk == WC_B_TORCH_NX ? 2 : blk == WC_B_TORCH_PZ ? 3 :
-                             blk == WC_B_TORCH_NZ ? 4 : 5;
+                             blk == WC_B_TORCH_NZ ? 4 : blk == WC_B_TORCH_CEIL ? 5 :
+                             blk == WC_B_REDSTONE_TORCH ? 6 : 7;
                     if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
                         chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (tk << 12));
                     if (y < ymin) ymin = y;
@@ -154,7 +155,7 @@ static void fill_chunk(int cx, int cz)
                 if (is_door(blk)) {
                     /* no cube face: a door is one flat quad (draw_door) */
                     int kind = door_state(blk) | (door_wood(blk) << 2) |
-                               ((int)door_dir[x + z * WX] << 4);
+                               ((int)door_dir[x + z * WX] << 5);
                     if (chunk_ndoor[ci] < DOOR_PER_CHUNK)
                         chunk_door[ci][chunk_ndoor[ci]++] = (uint32_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
                     if (y < ymin) ymin = y;
@@ -1017,10 +1018,11 @@ static void draw_door(int bx, int by, int bz, int kind)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 2) & 3;
-    int wood = (kind >> 4) & 3;
-    static const uint8_t dlo[4] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW };
-    static const uint8_t dup[4] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP };
+    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 5) & 3;
+    int wood = (kind >> 2) & 7;
+    static const uint8_t dlo[5] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW, T_IRON_DOOR_LOW };
+    static const uint8_t dup[5] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP, T_IRON_DOOR_UP };
+    if (wood > 4) wood = 4;
     r_tile = upper ? dup[wood] : dlo[wood];
     r_tex = tex_atlas[r_tile];
     /* the door cell itself blocks light: take the brightest of the cell and
@@ -1891,13 +1893,16 @@ static void render_world(int ww, int wh)
         int nt = chunk_ntorch[ci];
         for (int i = 0; i < nt; i++) {
             uint16_t t = chunk_torch[ci][i];
-            draw_torch(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7),
-                       (int)((t >> 12) & 7), ttex);
+            {
+                int tk = (int)((t >> 12) & 7);
+                const uint32_t *tt = tk == 6 ? rt_torch_tex[0] : tk == 7 ? rt_torch_tex[1] : ttex;
+                draw_torch(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), tk, tt);
+            }
         }
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {
             uint32_t t = chunk_door[ci][i];
-            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 63));
+            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 127));
         }
         int nb = chunk_nbox[ci];
         for (int i = 0; i < nb; i++) {
