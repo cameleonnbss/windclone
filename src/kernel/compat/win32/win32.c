@@ -943,6 +943,30 @@ static int win32_normalize_path(const char *raw, char *path, unsigned cap)
     for (unsigned i = 0; raw[i] && o + 2 < cap; i++)
         path[o++] = raw[i] == '\\' ? '/' : raw[i];
     path[o] = '\0';
+    /* v0.1.778: "/Program Files/..." is the Windows name of /bin (Program
+     * Files in Explorer); Setup.exe installs there with that path. */
+    if (!drive) {
+        const char *pf = path;
+        if (*pf == '/') pf++;
+        static const char pfx[] = "program files";
+        int k = 0;
+        while (k < 13 && pf[k]) {
+            char c = pf[k];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            if (c != pfx[k]) break;
+            k++;
+        }
+        if (k == 13 && pf[13] == '/' && pf[14] != '\0' && (unsigned)(o + 6) < cap) {
+            char alias[128];
+            unsigned an = 0;
+            alias[an++] = '/'; alias[an++] = 'b'; alias[an++] = 'i'; alias[an++] = 'n'; alias[an++] = '/';
+            for (const char *q = pf + 14; *q && an + 1 < sizeof alias; q++)
+                alias[an++] = *q;
+            alias[an] = '\0';
+            memcpy(path, alias, an + 1);
+            o = an;
+        }
+    }
     if (!drive && path[0] != '/') {
         char tmp[128];
         if (cap > sizeof tmp)
@@ -1007,6 +1031,12 @@ static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
             st.files[i].used = 1;
             st.files[i].fd = (int)fd;
             copy_str(st.files[i].path, sizeof st.files[i].path, path);
+            /* v0.1.778: a new file in /Bureau (a .lnk shortcut made by an
+             * installer) shows on the desktop at once. */
+            if (path[0] == '/' && path[1] == 'B' && path[2] == 'u' &&
+                path[3] == 'r' && path[4] == 'e' && path[5] == 'a' &&
+                path[6] == 'u' && path[7] == '/')
+                desktop_files_changed();
             return 0x100 + i;
         }
     }
@@ -4224,6 +4254,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 0;                      /* FILE_TYPE_UNKNOWN */
     }
     case WIN32_API_FlushFileBuffers:
+        /* Flush the writable store to the data disk (or the FAT volumes when
+         * the machine boots without one): Setup.exe calls this after copying
+         * an application and writing its uninstall entry so they persist. */
+        disk_save();
         return 1;
     case WIN32_API_SetEndOfFile: {
         struct win32_file *fh = file_for(a1);

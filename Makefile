@@ -939,7 +939,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloPad.exe build/apps/DoomWad.exe \
                  build/apps/Tetris.exe build/apps/Solitaire.exe \
                  build/apps/HelloCompat.exe build/apps/HelloResource.exe \
-                 build/apps/HelloFwd.dll build/apps/HelloFwd.exe
+                 build/apps/HelloFwd.dll build/apps/HelloFwd.exe \
+                 build/apps/Setup.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1108,6 +1109,15 @@ build/apps/Solitaire.exe: tests/pe/solitaire.c build/libkernel32.a build/libuser
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/solitaire.c -o build/pe/solitaire.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/solitaire.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Installateur .exe du lot 9 (0.1.782): /Program Files, desinstallation,
+# entree de desinstallation dans /var/lib/winget/installed.db et raccourci
+# /Bureau/Tetris.lnk. Perdu a la resolution du conflit Makefile lors de la
+# fusion de main ; remis ici tel qu'il etait sur 7b8e14c1.
+build/apps/Setup.exe: tests/pe/setup.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/setup.c -o build/pe/setup.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/setup.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 # Resource and forwarded/ordinal export examples (v0.1.769).
 build/apps/HelloResource.exe: tests/pe/hello_resource.c tests/pe/hello_resource.rc tests/pe/hello_rsrc.txt tests/pe/hello_rsrc2.txt build/libkernel32.a

@@ -1,4 +1,4 @@
-/* WindClone — mini DOOM (WAD reader + textured raycaster) example (v0.1.733).
+/* WindClone — mini DOOM (WAD reader + textured raycaster) example (v0.1.778).
  *
  * DoomWad.exe is a small, real playable game built with mingw-w64 against the
  * Win32 runtime of WindClone:
@@ -34,13 +34,24 @@
  *     the three ammo clip things (THINGS type 2007) give +10 when walked
  *     over; the high score lives in D:/scores.ini (or E:/, F:,
  *     /tmp/scores.ini) and is reloaded at startup;
+ *   - health and armor pickups from the real THINGS list: medikits (+25),
+ *     stimpacks (+10), green armor (100), armor bonuses (+1 up to 200); green
+ *     armor absorbs one third of every hit; the HUD shows HEALTH, ARMOR,
+ *     AMMO, SHELLS, SCORE, HI and the active weapon;
+ *   - the shotgun (THINGS type 2001) is a second weapon with its own shells
+ *     (types 2008 / 2049, +4 / +20, max 50): 7 pellets in a +-10 degree fan,
+ *     8 damage each; keys 1 (pistol) and 2 (shotgun) switch both ways;
+ *   - the real E1M1 exit switch (linedef special 11, or walk-over 52/124) is
+ *     used with SPACE: the game loads the next map (E1M2, E1M3 ...) from the
+ *     WAD with its own geometry, textures, flats, doors, imps and pickups
+ *     while keeping health, armor, ammo, shells, shotgun and score;
  *   - WAD sounds (DSPISTOL, DSDOROPN, DSDORCLS, DSFIRSHT, DSPODTH1, DSPLPAIN,
  *     DSITEMUP) are played as in-memory WAV files through winmm PlaySoundA;
  *   - reads the keyboard and the mouse through DirectInput8 (GUID_SysKeyboard
  *     and GUID_SysMouse): W/S forward/back, A/D strafe, Left/Right arrows turn,
  *     relative mouse X turns, left mouse button fires, SPACE opens a door,
  *     F12 quits.
- * Serial log lines (`pe-doom: ...`) are what tools/tests/test-pe-seh.py reads.
+ * Serial log lines (`pe-doom: ...`) are what tests/test-pe-seh.py reads.
  *
  * No C runtime: small local string/memory helpers, no libm (own sine).
  * SPDX-License-Identifier: MIT
@@ -57,6 +68,17 @@ int WINAPI WinMainCRTStartup(void);
 
 /* One absolute pointer keeps a .reloc directory in the image. */
 void *doom_reloc_anchor = (void *)&WinMainCRTStartup;
+
+static int has_flag(const char *s, const char *f)
+{
+    for (const char *p = s; p && *p; p++) {
+        const char *a = p, *b = f;
+        while (*a && *b && *a == *b) { a++; b++; }
+        if (!*b)
+            return 1;
+    }
+    return 0;
+}
 
 /* --- tiny stdlib replacements ----------------------------------------- */
 void *memset(void *d, int c, size_t n)
@@ -356,7 +378,7 @@ static int g_start_x, g_start_y, g_start_a;
 static const unsigned char g_none_tex[8] = { '-', 0, 0, 0, 0, 0, 0, 0 };
 
 /* --- wall textures (TEXTURE1/TEXTURE2 + PNAMES + patches) ---------------- */
-#define MAX_TEX 128
+#define MAX_TEX 192
 #define TEX_W 64
 #define TEX_H 64
 #define TBUF_W 256
@@ -574,12 +596,20 @@ static int tex_for_name(HANDLE h, const struct wad_dir *dir, unsigned nlump,
     return (int)id;
 }
 
-/* Load the texture lumps, build every sidedef's pattern, log counts. */
-static void build_textures(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+/* Load the texture lumps, build every sidedef's pattern, log counts.
+ * The cache is per level: each level load resets it (MAX_TEX holds one map). */
+static void build_textures(HANDLE h, const struct wad_dir *dir, unsigned nlump,
+                           int quiet)
 {
-    g_tex1 = load_tex_lump(h, dir, nlump, "TEXTURE1", 131072, &g_tex1_size);
-    g_tex2 = load_tex_lump(h, dir, nlump, "TEXTURE2", 65536, &g_tex2_size);
-    g_pnames = load_tex_lump(h, dir, nlump, "PNAMES", 16384, &g_pnames_size);
+    if (g_pnames == 0) {
+        g_tex1 = load_tex_lump(h, dir, nlump, "TEXTURE1", 131072, &g_tex1_size);
+        g_tex2 = load_tex_lump(h, dir, nlump, "TEXTURE2", 65536, &g_tex2_size);
+        g_pnames = load_tex_lump(h, dir, nlump, "PNAMES", 16384, &g_pnames_size);
+    }
+    g_ntex = 0;
+    g_stat_patches = 0;
+    g_stat_real = 0;
+    g_stat_fallback = 0;
     for (unsigned i = 0; i < MAX_SIDE; i++)
         g_side_tex[i] = 255;
     for (unsigned i = 0; i < nside; i++) {
@@ -588,6 +618,8 @@ static void build_textures(HANDLE h, const struct wad_dir *dir, unsigned nlump)
             wt = g_none_tex;
         g_side_tex[i] = (unsigned char)tex_for_name(h, dir, nlump, wt);
     }
+    if (quiet)
+        return;
     say("pe-doom: textures patches=");
     say_dec((long long)g_stat_patches);
     say(" real=");
@@ -611,13 +643,28 @@ static void build_shpal(void)
 
 /* --- shared game state -------------------------------------------------- */
 static int g_health = 100;
-static int g_ammo = 50;
+/* Test-only flag: --test-invulnerable floors health at 20 so a scripted
+ * run never dies. Never set by default; the rest of the game is normal. */
+static int g_test_invulnerable;
+static int g_test_inv_after;  /* active after the first restart only */
+static int g_armor;             /* green armor + armor bonuses, 0..200 */
+static int g_ammo = 50;         /* pistol bullets, 0..200 */
+static int g_shells;            /* shotgun shells, 0..50 */
+static int g_weapon;            /* 0 = pistol, 1 = shotgun */
+static int g_shotgun_owned;
 static int g_quit;
 static int g_score, g_hi, g_hi_start;
 static int g_dead;              /* death screen until the scene restarts */
 static float g_dead_t;
 static float g_block_log_t;     /* rate limit for the "blocked imp" line */
 static float g_imp_log_t;       /* nearest living imp trace every 0.5 s */
+
+/* WAD handle + directory, kept for level changes (E1M1 -> E1M2 ...). */
+static HANDLE g_wad_h;
+static const struct wad_dir *g_dir;
+static unsigned g_nlump;
+static unsigned g_map_idx;
+static char g_map_name[9];      /* "E1M1" */
 
 /* --- WAD sounds (DMX lumps -> in-memory WAV -> winmm PlaySoundA) --------- */
 #define WAV_PCM_MAX 12000
@@ -691,7 +738,7 @@ static void play_sound(const char *name)
 }
 
 /* --- flats (F_START..F_END, 64x64 palette indices) --------------------- */
-#define MAX_FLAT 32
+#define MAX_FLAT 96
 #define FLAT_N 4096
 static unsigned char g_flatbits[MAX_FLAT][FLAT_N];
 static unsigned char g_flatname[MAX_FLAT][8];
@@ -735,7 +782,8 @@ static int flat_for_name(HANDLE h, const struct wad_dir *dir, unsigned nlump,
     return (int)id;
 }
 
-static void build_flats(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+static void build_flats(HANDLE h, const struct wad_dir *dir, unsigned nlump,
+                        int quiet)
 {
     unsigned fstart = nlump, fend = nlump;
     for (unsigned i = 0; i < nlump; i++) {
@@ -744,6 +792,9 @@ static void build_flats(HANDLE h, const struct wad_dir *dir, unsigned nlump)
     for (unsigned i = fstart + 1; i < nlump; i++) {
         if (nm8_eq(dir[i].name, "F_END")) { fend = i; break; }
     }
+    g_nflat = 0;
+    g_flat_real = 0;
+    g_flat_fallback = 0;
     for (unsigned i = 0; i < MAX_SECT; i++) {
         g_sect_flat[i][0] = 255;
         g_sect_flat[i][1] = 255;
@@ -758,6 +809,8 @@ static void build_flats(HANDLE h, const struct wad_dir *dir, unsigned nlump)
                 g_sect_flat[s][ce] = (unsigned char)id;
         }
     }
+    if (quiet)
+        return;
     say("pe-doom: flats real=");
     say_dec((long long)g_flat_real);
     say(" fallback=");
@@ -932,26 +985,38 @@ static void save_scores(void)
     }
 }
 
-/* --- monsters (imps type 3001), fireballs, corpses and ammo clips ------ */
+/* --- monsters (imps type 3001), fireballs, corpses and pickups --------- */
 #define MAX_MON 64
 #define MAX_BALL 64
-#define MAX_PICK 16
+#define MAX_PICK 256
 struct mon { float x, y; int hp; int alive; int corpse; float t_attack; };
 static struct mon g_mon[MAX_MON];
 static int g_nmon;
 struct fball { float x, y, vx, vy, ttl; int alive; };
 static struct fball g_ball[MAX_BALL];
-struct pickup { float x, y; int got; };
+enum {
+    PICK_CLIP,          /* 2007: +10 bullets (max 200) */
+    PICK_SHELLS,        /* 2008: +4 shells (max 50) */
+    PICK_SHELLBOX,      /* 2049: +20 shells (max 50) */
+    PICK_MEDIKIT,       /* 2012: +25 health (max 100) */
+    PICK_STIMPACK,      /* 2011: +10 health (max 100) */
+    PICK_GREENARMOR,    /* 2018: armor to 100 when below */
+    PICK_ARMORBONUS,    /* 2015: +1 armor (max 200) */
+    PICK_SHOTGUN        /* 2001: the shotgun weapon */
+};
+struct pickup { float x, y; int got; int kind; };
 static struct pickup g_pick[MAX_PICK];
 static int g_npick;
+static int g_cnt_clip, g_cnt_medikit, g_cnt_stimpack, g_cnt_armor;
+static int g_cnt_shotgun, g_cnt_shells;
 
 static int iround(float v)
 {
     return (int)(v < 0 ? v - 0.5f : v + 0.5f);
 }
 
-/* (Re)spawn the 18 E1M1 imps and the ammo clips (THINGS type 2007) at their
- * map positions; used at start and after the death screen. */
+/* (Re)spawn the imps and the pickups of the current map at their THINGS
+ * positions; used at start, after the death screen and on a new level. */
 static void actors_reset(void)
 {
     g_nmon = 0;
@@ -968,13 +1033,26 @@ static void actors_reset(void)
         g_nmon++;
     }
     g_npick = 0;
+    g_cnt_clip = g_cnt_medikit = g_cnt_stimpack = g_cnt_armor = 0;
+    g_cnt_shotgun = g_cnt_shells = 0;
     for (unsigned i = 0; i < nthing && g_npick < MAX_PICK; i++) {
         const unsigned char *t = wad_thing + i * 10;
-        if (rd16(t + 6) != 2007)        /* ammo clip: +10 bullets */
+        int type = (int)rd16(t + 6);
+        int kind = -1;
+        if (type == 2007) { kind = PICK_CLIP; g_cnt_clip++; }
+        else if (type == 2008) { kind = PICK_SHELLS; g_cnt_shells++; }
+        else if (2049 == type) { kind = PICK_SHELLBOX; g_cnt_shells++; }
+        else if (type == 2012) { kind = PICK_MEDIKIT; g_cnt_medikit++; }
+        else if (type == 2011) { kind = PICK_STIMPACK; g_cnt_stimpack++; }
+        else if (type == 2018) { kind = PICK_GREENARMOR; g_cnt_armor++; }
+        else if (type == 2015) { kind = PICK_ARMORBONUS; g_cnt_armor++; }
+        else if (type == 2001) { kind = PICK_SHOTGUN; g_cnt_shotgun++; }
+        if (kind < 0)
             continue;
         g_pick[g_npick].x = (float)rd16s(t);
         g_pick[g_npick].y = (float)rd16s(t + 2);
         g_pick[g_npick].got = 0;
+        g_pick[g_npick].kind = kind;
         g_npick++;
     }
     for (int b = 0; b < MAX_BALL; b++)
@@ -988,7 +1066,17 @@ static void init_monsters(void)
     say_dec((long long)g_nmon);
     say("\r\n");
     say("pe-doom: pickups clips=");
-    say_dec((long long)g_npick);
+    say_dec((long long)g_cnt_clip);
+    say(" medikits=");
+    say_dec((long long)g_cnt_medikit);
+    say(" stimpacks=");
+    say_dec((long long)g_cnt_stimpack);
+    say(" armors=");
+    say_dec((long long)g_cnt_armor);
+    say(" shotguns=");
+    say_dec((long long)g_cnt_shotgun);
+    say(" shells=");
+    say_dec((long long)g_cnt_shells);
     say("\r\n");
 }
 
@@ -1042,7 +1130,8 @@ static int door_occupied(int g)
     return 0;
 }
 
-static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump,
+                       int quiet)
 {
     for (unsigned i = 0; i < MAX_LINE; i++)
         g_line_door[i] = -1;
@@ -1086,6 +1175,8 @@ static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump)
         }
         g_line_door[i] = g;
     }
+    if (quiet)
+        return;
     say("pe-doom: doors n=");
     say_dec(g_ndoor);
     say("\r\n");
@@ -1122,6 +1213,222 @@ static void door_use(void)
     say_dec(g_door_tag[g]);
     say("\r\n");
     play_sound("DSDOROPN");
+}
+
+/* --- level exit: E1M1 exit switch -> next map (E1M2 ...) ---------------- */
+static void hud_log(void);      /* defined with the HUD below */
+
+static int line_exit_special(unsigned i)
+{
+    unsigned spc = rd16(wad_line + i * 14 + 6);
+    return spc == 11 || spc == 52 || spc == 124;   /* S1 / W1 / W1 secret */
+}
+
+/* Load the ten lumps of map `mapi` into the global wad_* buffers. */
+static int load_map_lumps(unsigned mapi)
+{
+    unsigned after = mapi + 1;
+    if (load_lump(g_wad_h, g_dir, g_nlump, after, "THINGS", wad_thing,
+                  sizeof wad_thing, 0, 0) != 0)
+        return -1;
+    if (load_lump(g_wad_h, g_dir, g_nlump, after, "LINEDEFS", wad_line,
+                  sizeof wad_line, 0, 0) != 0)
+        return -1;
+    if (load_lump(g_wad_h, g_dir, g_nlump, after, "SIDEDEFS", wad_side,
+                  sizeof wad_side, 0, 0) != 0)
+        return -1;
+    if (load_lump(g_wad_h, g_dir, g_nlump, after, "VERTEXES", wad_vert,
+                  sizeof wad_vert, 0, 0) != 0)
+        return -1;
+    if (load_lump(g_wad_h, g_dir, g_nlump, after, "SECTORS", wad_sect,
+                  sizeof wad_sect, 0, 0) != 0)
+        return -1;
+    g_map_idx = mapi;
+    for (int k = 0; k < 8; k++)
+        g_map_name[k] = g_dir[mapi].name[k];
+    g_map_name[8] = '\0';
+    nthing = nline = nside = nvert = nsect = 0;
+    for (unsigned i = after; i < g_nlump && i < after + 8; i++) {
+        if (g_dir[i].name[0] == 'T' && g_dir[i].name[1] == 'H')
+            nthing = g_dir[i].size / 10;
+        if (g_dir[i].name[0] == 'L' && g_dir[i].name[1] == 'I')
+            nline = g_dir[i].size / 14;
+        if (g_dir[i].name[0] == 'S' && g_dir[i].name[1] == 'I')
+            nside = g_dir[i].size / 30;
+        if (g_dir[i].name[0] == 'V' && g_dir[i].name[1] == 'E')
+            nvert = g_dir[i].size / 4;
+        if (g_dir[i].name[0] == 'S' && g_dir[i].name[1] == 'E')
+            nsect = g_dir[i].size / 26;
+    }
+    if (nvert == 0 || nline == 0 || nside == 0 || nsect == 0 || nthing == 0)
+        return -1;
+    return 0;
+}
+
+/* Load a whole level by name (E1M2, ...): geometry, textures, flats, doors,
+ * actors and the player start. Returns 0 on success. */
+static int load_level(const char *name)
+{
+    unsigned mapi = g_nlump;
+    for (unsigned i = 0; i < g_nlump; i++) {
+        if (nm8_eq(g_dir[i].name, name) && g_dir[i].size == 0) {
+            mapi = i;
+            break;
+        }
+    }
+    if (mapi == g_nlump)
+        return -1;
+    if (load_map_lumps(mapi) != 0)
+        return -2;
+    build_textures(g_wad_h, g_dir, g_nlump, 1);
+    build_flats(g_wad_h, g_dir, g_nlump, 1);
+    init_doors(g_wad_h, g_dir, g_nlump, 1);
+    actors_reset();
+    g_start_x = 0;
+    g_start_y = 0;
+    g_start_a = 0;
+    for (unsigned i = 0; i < nthing; i++) {
+        const unsigned char *t = wad_thing + i * 10;
+        if (rd16(t + 6) == 1) {
+            g_start_x = rd16s(t);
+            g_start_y = rd16s(t + 2);
+            g_start_a = rd16s(t + 4);
+            break;
+        }
+    }
+    g_x = (float)g_start_x;
+    g_y = (float)g_start_y;
+    g_angle = (float)g_start_a * PI / 180.0f;
+    g_imp_log_t = 0.0f;
+    g_block_log_t = 0.0f;
+    return 0;
+}
+
+static void say_map_name(const char *s)
+{
+    char b[9];
+    int k = 0;
+    for (; k < 8 && s[k]; k++)
+        b[k] = s[k];
+    b[k] = '\0';
+    say(b);
+}
+
+/* The exit switch was used (or a walk-over exit line crossed): move to the
+ * next map of the episode (E1M1 -> E1M2 -> ...), keeping health, armor,
+ * ammo, shells, shotgun and score. */
+static void trigger_exit(void)
+{
+    char next[9];
+    int ok = 0;
+    for (int k = 0; k < 8; k++)
+        next[k] = g_map_name[k];
+    next[8] = '\0';
+    if (next[0] == 'E' && next[1] == '1' && next[2] == 'M' &&
+        next[3] >= '1' && next[3] <= '7') {
+        next[3] = (char)(next[3] + 1);
+        for (unsigned i = 0; i < g_nlump; i++)
+            if (nm8_eq(g_dir[i].name, next) && g_dir[i].size == 0) {
+                ok = 1;
+                break;
+            }
+    }
+    say("pe-doom: exit ");
+    say_map_name(g_map_name);
+    if (!ok) {
+        say(" -> none\r\n");
+        return;
+    }
+    say(" -> ");
+    say_map_name(next);
+    say("\r\n");
+    if (load_level(next) != 0) {
+        say("pe-doom: exit failed -> none\r\n");
+        return;
+    }
+    say("pe-doom: level ");
+    say_map_name(g_map_name);
+    say(" verts=");
+    say_dec((long long)nvert);
+    say(" lines=");
+    say_dec((long long)nline);
+    say(" sectors=");
+    say_dec((long long)nsect);
+    say(" start=");
+    say_dec(g_start_x);
+    say(",");
+    say_dec(g_start_y);
+    say(",");
+    say_dec(g_start_a);
+    say("\r\n");
+    say("pe-doom: level ");
+    say_map_name(g_map_name);
+    say(" textures real=");
+    say_dec((long long)g_stat_real);
+    say(" fallback=");
+    say_dec((long long)g_stat_fallback);
+    say("\r\n");
+    say("pe-doom: level ");
+    say_map_name(g_map_name);
+    say(" flats real=");
+    say_dec((long long)g_flat_real);
+    say(" fallback=");
+    say_dec((long long)g_flat_fallback);
+    say("\r\n");
+    say("pe-doom: level ");
+    say_map_name(g_map_name);
+    say(" ready imps=");
+    say_dec((long long)g_nmon);
+    say(" clips=");
+    say_dec((long long)g_cnt_clip);
+    say(" doors=");
+    say_dec((long long)g_ndoor);
+    say("\r\n");
+    if (g_hwnd) {
+        char title[24];
+        int n = 0;
+        const char *pre = "DOOM - ";
+        for (int k = 0; pre[k]; k++)
+            title[n++] = pre[k];
+        for (int k = 0; k < 8 && g_map_name[k]; k++)
+            title[n++] = g_map_name[k];
+        title[n] = '\0';
+        SetWindowTextA(g_hwnd, title);
+    }
+    hud_log();
+}
+
+/* Space near an exit linedef (special 11/52/124 within 80 units). */
+static int exit_use(void)
+{
+    for (unsigned i = 0; i < nline && i < MAX_LINE; i++) {
+        if (!line_exit_special(i))
+            continue;
+        unsigned a = line_v1(i), b = line_v2(i);
+        float mx = ((float)vx(a) + (float)vx(b)) * 0.5f;
+        float my = ((float)vy(a) + (float)vy(b)) * 0.5f;
+        float dx = mx - g_x, dy = my - g_y;
+        if (dx * dx + dy * dy <= 80.0f * 80.0f) {
+            trigger_exit();
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Walk-over exits (special 52 / 124): crossing within 24 units triggers. */
+static int exit_walk(void)
+{
+    for (unsigned i = 0; i < nline && i < MAX_LINE; i++) {
+        unsigned spc = rd16(wad_line + i * 14 + 6);
+        if (spc != 52 && spc != 124)
+            continue;
+        if (point_seg_dist(g_x, g_y, i) <= 24.0f) {
+            trigger_exit();
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* A line blocks rays and movement when it is one-sided, or a door leaf whose
@@ -1206,6 +1513,34 @@ static void score_changed(void)
     say("\r\n");
 }
 
+/* Apply `dmg` to imp `best`; a corpse is left when its 60 hp reach 0. */
+static void imp_damage(int best, int dmg)
+{
+    if (best < 0)
+        return;
+    g_mon[best].hp -= dmg;
+    if (g_mon[best].hp <= 0) {
+        g_mon[best].hp = 0;
+        g_mon[best].alive = 0;
+        g_mon[best].corpse = 1;
+        g_score += 100;
+        say("pe-doom: kill imp score=");
+        say_dec(g_score);
+        say("\r\n");
+        say("pe-doom: corpse x=");
+        say_dec(iround(g_mon[best].x));
+        say(" y=");
+        say_dec(iround(g_mon[best].y));
+        say("\r\n");
+        score_changed();
+        play_sound("DSPODTH1");
+    } else {
+        say("pe-doom: hit imp hp=");
+        say_dec(g_mon[best].hp);
+        say("\r\n");
+    }
+}
+
 /* Hitscan along the view direction: nearest alive imp in a 6 degree cone. */
 static void player_fire(void)
 {
@@ -1227,28 +1562,45 @@ static void player_fire(void)
         if (dist < bd) { bd = dist; best = i; }
     }
     play_sound("DSPISTOL");
-    if (best < 0)
-        return;
-    g_mon[best].hp -= 25;
-    if (g_mon[best].hp <= 0) {
-        g_mon[best].hp = 0;
-        g_mon[best].alive = 0;
-        g_mon[best].corpse = 1;
-        g_score += 100;
-        say("pe-doom: kill imp score=");
-        say_dec(g_score);
-        say("\r\n");
-        say("pe-doom: corpse x=");
-        say_dec(iround(g_mon[best].x));
-        say(" y=");
-        say_dec(iround(g_mon[best].y));
-        say("\r\n");
-        score_changed();
-        play_sound("DSPODTH1");
-    } else {
-        say("pe-doom: hit imp hp=");
-        say_dec(g_mon[best].hp);
-        say("\r\n");
+    imp_damage(best, 25);
+}
+
+/* One shotgun pellet: nearest alive imp along the ray (lateral tolerance
+ * 14 units, range 8..600, no wall in between). */
+static int pellet_hit(float dx, float dy)
+{
+    int best = -1;
+    float bd = 1e30f;
+    for (int i = 0; i < g_nmon; i++) {
+        if (!g_mon[i].alive)
+            continue;
+        float rx = g_mon[i].x - g_x, ry = g_mon[i].y - g_y;
+        float depth = rx * dx + ry * dy;
+        if (depth < 8.0f || depth > 600.0f)
+            continue;
+        float lat = rx * dy - ry * dx;
+        if (lat < 0)
+            lat = -lat;
+        if (lat > 14.0f)
+            continue;
+        float dist = fsqrt_(rx * rx + ry * ry);
+        if (dist < bd && clear_line(g_x, g_y, g_mon[i].x, g_mon[i].y)) {
+            bd = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* A shotgun shot: 7 pellets in a +-10 degree fan, 8 damage each. */
+static void shotgun_fire(void)
+{
+    static const int offs[7] = { -10, -7, -3, 0, 3, 7, 10 };
+    play_sound("DSPISTOL");
+    for (int k = 0; k < 7; k++) {
+        float a = g_angle + (float)offs[k] * (PI / 180.0f);
+        int hit = pellet_hit(fcos(a), fsin(a));
+        imp_damage(hit, 8);
     }
 }
 
@@ -1337,7 +1689,8 @@ static int door_hides(int x, int y, float depth)
     return depth >= g_doort[x] && y <= g_doory[x];
 }
 
-/* 10x8 ammo clip pickup: G dark box, Y bullets, W highlight, . transparent */
+/* Pickup sprites (ASCII, one char per pixel, '.' transparent). */
+/* 10x8 ammo clip pickup: G dark box, Y bullets, W highlight */
 static const char *g_clip_sprite[8] = {
     "..GGGGGG..",
     ".GGGGGGGG.",
@@ -1348,10 +1701,110 @@ static const char *g_clip_sprite[8] = {
     ".GGGGGGGG.",
     "..GGGGGG..",
 };
+/* 10x8 shells: R red hulls, W brass tips */
+static const char *g_shells_sprite[8] = {
+    "..RRRRRR..",
+    ".RRRRRRRR.",
+    "RWRWRWRWRR",
+    "RWRWRWRWRR",
+    "RWRWRWRWRR",
+    "RRRRRRRRRR",
+    ".RRRRRRRR.",
+    "..RRRRRR..",
+};
+/* 12x8 medikit: W white box, R red cross */
+static const char *g_medikit_sprite[8] = {
+    ".WWWWWWWWWW.",
+    "WWWWWRRWWWWW",
+    "WWWWWRRWWWWW",
+    "WWRRRRRRRRWW",
+    "WWRRRRRRRRWW",
+    "WWWWWRRWWWWW",
+    "WWWWWRRWWWWW",
+    ".WWWWWWWWWW.",
+};
+/* 8x6 stimpack: W white, B blue */
+static const char *g_stimpack_sprite[6] = {
+    ".WWWWWW.",
+    "WWWBBWWW",
+    "WWBBBBWW",
+    "WWWBBWWW",
+    "WWWBBWWW",
+    ".WWWWWW.",
+};
+/* 10x10 green armor vest: N green, D dark green */
+static const char *g_armor_sprite[10] = {
+    "...NNNN...",
+    "..NNNNNN..",
+    ".NNNNNNNN.",
+    "NNNDNNNDNN",
+    "NNNDNNNDNN",
+    "NNNNNNNNNN",
+    "NNNDDDDNNN",
+    "NNNNDDNNNN",
+    ".NNNNNNNN.",
+    "..NN..NN..",
+};
+/* 8x8 armor bonus shield: N green, D dark green */
+static const char *g_armorbonus_sprite[8] = {
+    ".NNNNNN.",
+    "NNNNNNNN",
+    "NNNDDNNN",
+    "NNNDDNNN",
+    ".NNDDNN.",
+    "..NNNN..",
+    "...NN...",
+    "........",
+};
+/* 16x6 shotgun: b brown stock, S grey barrel, K dark */
+static const char *g_shotgun_sprite[6] = {
+    "................",
+    "...bbbbbbbbb....",
+    "..bSSSSSSSSbbb..",
+    ".bSbbbbbbSSSbb..",
+    "..bb......bb....",
+    "................",
+};
+
+static unsigned long pickup_colour(char c)
+{
+    if (c == 'W') return 0xF0F0F0ul;
+    if (c == 'G') return 0x404040ul;
+    if (c == 'Y') return 0xD8C040ul;
+    if (c == 'R') return 0xC02020ul;
+    if (c == 'B') return 0x3050C0ul;
+    if (c == 'N') return 0x30A040ul;
+    if (c == 'D') return 0x186020ul;
+    if (c == 'S') return 0x909090ul;
+    if (c == 'b') return 0x8A5A2Aul;
+    if (c == 'K') return 0x101010ul;
+    return 0x808080ul;
+}
+
+static void pickup_pattern(int kind, const char *const **rows, int *w, int *h)
+{
+    switch (kind) {
+    case PICK_SHELLS:
+    case PICK_SHELLBOX:
+        *rows = g_shells_sprite; *w = 10; *h = 8; break;
+    case PICK_MEDIKIT:
+        *rows = g_medikit_sprite; *w = 12; *h = 8; break;
+    case PICK_STIMPACK:
+        *rows = g_stimpack_sprite; *w = 8; *h = 6; break;
+    case PICK_GREENARMOR:
+        *rows = g_armor_sprite; *w = 10; *h = 10; break;
+    case PICK_ARMORBONUS:
+        *rows = g_armorbonus_sprite; *w = 8; *h = 8; break;
+    case PICK_SHOTGUN:
+        *rows = g_shotgun_sprite; *w = 16; *h = 6; break;
+    default:
+        *rows = g_clip_sprite; *w = 10; *h = 8; break;
+    }
+}
 
 static void draw_sprites(float dirx, float diry, float planex, float planey)
 {
-    struct sprite_draw sp[MAX_MON * 2 + MAX_BALL + MAX_PICK];
+    static struct sprite_draw sp[MAX_MON + MAX_BALL + MAX_PICK];
     int n = 0;
     const float fov = 0.66f;
     for (int i = 0; i < g_nmon; i++) {
@@ -1450,9 +1903,13 @@ static void draw_sprites(float dirx, float diry, float planex, float planey)
             continue;
         }
         if (sp[s].kind == 3) {
-            /* ammo clip pickup: small box on the floor */
-            float hpx = 12.0f * 320.0f / depth;
-            float wpx = 16.0f * 320.0f / depth;
+            /* pickup on the floor: ammo clip, shells, medikit, stimpack,
+             * armor, armor bonus or shotgun (pattern depends on its kind) */
+            const char *const *rows;
+            int cols, nrows;
+            pickup_pattern(g_pick[sp[s].idx].kind, &rows, &cols, &nrows);
+            float hpx = (float)nrows * 1.5f * 320.0f / depth;
+            float wpx = (float)cols * 1.6f * 320.0f / depth;
             if (wpx < 2.0f) wpx = 2.0f;
             int sh = 256 - (int)(depth * 0.10f);
             if (sh < 120) sh = 120;
@@ -1468,23 +1925,19 @@ static void draw_sprites(float dirx, float diry, float planex, float planey)
             for (int x = x0; x <= x1; x++) {
                 if (depth >= g_zbuf[x])
                     continue;
-                int u = (int)(((float)x - (cx - wpx * 0.5f)) * 10.0f / wpx);
-                if (u < 0 || u > 9)
+                int u = (int)(((float)x - (cx - wpx * 0.5f)) * (float)cols / wpx);
+                if (u < 0 || u >= cols)
                     continue;
                 for (int y = ya; y <= yb; y++) {
                     if (door_hides(x, y, depth))
                         continue;
-                    int v = (int)(((float)y - topY) * 8.0f / hpx);
-                    if (v < 0 || v > 7)
+                    int v = (int)(((float)y - topY) * (float)nrows / hpx);
+                    if (v < 0 || v >= nrows)
                         continue;
-                    char c = g_clip_sprite[v][u];
+                    char c = rows[v][u];
                     if (c == '.' || c == 0)
                         continue;
-                    unsigned long rgb;
-                    if (c == 'G') rgb = 0x55551Aul;
-                    else if (c == 'W') rgb = 0xE8E070ul;
-                    else rgb = 0xB0A030ul;
-                    g_fb[y * FB_W + x] = shade_rgb(rgb, sh);
+                    g_fb[y * FB_W + x] = shade_rgb(pickup_colour(c), sh);
                 }
             }
             continue;
@@ -1857,11 +2310,12 @@ struct mouse_state { long x, y, z; unsigned char btn[4]; };
 static const int DIK_W = 0x11, DIK_A = 0x1E, DIK_S = 0x1F, DIK_D = 0x20;
 static const int DIK_F12 = 0x58, DIK_LEFT = 0xCB, DIK_RIGHT = 0xCD;
 static const int DIK_SPACE = 0x39;
+static const int DIK_1 = 0x02, DIK_2 = 0x03;
 
 static struct { const char *name; int dik; int down; } g_keys[] = {
     { "W", 0x11, 0 }, { "S", 0x1F, 0 }, { "A", 0x1E, 0 }, { "D", 0x20, 0 },
     { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "F12", 0x58, 0 },
-    { "SPACE", 0x39, 0 },
+    { "SPACE", 0x39, 0 }, { "1", 0x02, 0 }, { "2", 0x03, 0 },
 };
 #define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
 
@@ -1869,6 +2323,8 @@ static int g_ok = 1;
 static int g_fire_down;
 static int g_first_frame;
 static int g_space_prev;
+static int g_w1_prev, g_w2_prev;
+static int key_down(int dik);
 
 static void fail_line(const char *what)
 {
@@ -1888,6 +2344,30 @@ static void key_event(int k, int now)
     say(now ? " down\r\n" : " up\r\n");
 }
 
+/* Keyboard weapon switch: 1 = pistol, 2 = shotgun (when picked up). */
+static void weapon_select(int w)
+{
+    if (g_dead)
+        return;
+    if (w == 1) {
+        if (!g_shotgun_owned) {
+            say("pe-doom: weapon none\r\n");
+            return;
+        }
+        if (g_weapon != 1) {
+            g_weapon = 1;
+            say("pe-doom: weapon shotgun\r\n");
+            hud_log();
+        }
+        return;
+    }
+    if (g_weapon != 0) {
+        g_weapon = 0;
+        say("pe-doom: weapon pistol\r\n");
+        hud_log();
+    }
+}
+
 static void poll_input(void)
 {
     unsigned char ks[256];
@@ -1899,6 +2379,13 @@ static void poll_input(void)
         dev_state(g_kb, sizeof ks, ks);
         for (int i = 0; i < NKEYS; i++)
             key_event(i, (ks[g_keys[i].dik] & 0x80) ? 1 : 0);
+        int k1 = key_down(DIK_1), k2 = key_down(DIK_2);
+        if (k1 && !g_w1_prev)
+            weapon_select(0);
+        if (k2 && !g_w2_prev)
+            weapon_select(1);
+        g_w1_prev = k1;
+        g_w2_prev = k2;
     }
     if (g_mouse) {
         dev_poll(g_mouse);
@@ -1911,16 +2398,23 @@ static void poll_input(void)
         }
         int fire = (ms.btn[0] & 0x80) ? 1 : 0;
         if (fire && !g_fire_down) {
-            if (g_ammo > 0) {
+            if (g_weapon == 1) {
+                if (g_shells > 0) {
+                    g_shells--;
+                    say("pe-doom: fire shotgun shells=");
+                    say_dec(g_shells);
+                    say("\r\n");
+                    hud_log();
+                    shotgun_fire();
+                } else {
+                    say("pe-doom: fire empty\r\n");
+                }
+            } else if (g_ammo > 0) {
                 g_ammo--;
                 say("pe-doom: fire ammo=");
                 say_dec(g_ammo);
                 say("\r\n");
-                say("pe-doom: hud health=");
-                say_dec(g_health);
-                say(" ammo=");
-                say_dec(g_ammo);
-                say("\r\n");
+                hud_log();
                 player_fire();
             } else {
                 say("pe-doom: fire empty\r\n");
@@ -1954,12 +2448,20 @@ static void restart_scene(void)
     g_y = (float)g_start_y;
     g_angle = (float)g_start_a * PI / 180.0f;
     g_health = 100;
+    g_armor = 0;
     g_ammo = 50;
+    g_shells = 0;
+    g_weapon = 0;
+    g_shotgun_owned = 0;
     g_score = 0;
     g_dead = 0;
     g_dead_t = 0.0f;
+    if (g_test_invulnerable)
+        g_test_inv_after = 1;
     g_imp_log_t = 0.0f;
     g_block_log_t = 0.0f;
+    g_w1_prev = 0;
+    g_w2_prev = 0;
     actors_reset();
     for (int g = 0; g < g_ndoor; g++) {
         g_door_h[g] = 0.0f;
@@ -1967,7 +2469,7 @@ static void restart_scene(void)
         g_door_hold[g] = 0.0f;
     }
     say("pe-doom: restart health=100 ammo=50\r\n");
-    say("pe-doom: hud health=100 ammo=50\r\n");
+    hud_log();
 }
 
 /* 1 when a living imp stands within 32 units of (px, py): blocks the player. */
@@ -2126,27 +2628,91 @@ static void update(float dt)
             say("\r\n");
         }
     }
-    /* ammo clips: walk over them for +10 bullets (max 200) */
+    /* pickups: walk over them (24 units). A full player leaves medikits,
+     * stimpacks, armor and ammo where they are. */
     for (int i = 0; i < g_npick; i++) {
         if (g_pick[i].got)
             continue;
         float dx = g_pick[i].x - g_x, dy = g_pick[i].y - g_y;
         if (dx * dx + dy * dy > 24.0f * 24.0f)
             continue;
+        int kind = g_pick[i].kind;
+        int took = 1;
+        if (kind == PICK_CLIP) {
+            if (g_ammo >= 200)
+                took = 0;
+            else {
+                g_ammo += 10;
+                if (g_ammo > 200)
+                    g_ammo = 200;
+                say("pe-doom: pickup clip ammo=");
+                say_dec(g_ammo);
+                say("\r\n");
+            }
+        } else if (kind == PICK_SHELLS || kind == PICK_SHELLBOX) {
+            if (g_shells >= 50)
+                took = 0;
+            else {
+                g_shells += (kind == PICK_SHELLBOX) ? 20 : 4;
+                if (g_shells > 50)
+                    g_shells = 50;
+                say("pe-doom: pickup shells shells=");
+                say_dec(g_shells);
+                say("\r\n");
+            }
+        } else if (kind == PICK_MEDIKIT) {
+            if (g_health >= 100)
+                took = 0;
+            else {
+                g_health += 25;
+                if (g_health > 100)
+                    g_health = 100;
+                say("pe-doom: pickup medikit health=");
+                say_dec(g_health);
+                say("\r\n");
+            }
+        } else if (kind == PICK_STIMPACK) {
+            if (g_health >= 100)
+                took = 0;
+            else {
+                g_health += 10;
+                if (g_health > 100)
+                    g_health = 100;
+                say("pe-doom: pickup stimpack health=");
+                say_dec(g_health);
+                say("\r\n");
+            }
+        } else if (kind == PICK_GREENARMOR) {
+            if (g_armor >= 100)
+                took = 0;
+            else {
+                g_armor = 100;
+                say("pe-doom: pickup armor armor=");
+                say_dec(g_armor);
+                say("\r\n");
+            }
+        } else if (kind == PICK_ARMORBONUS) {
+            if (g_armor >= 200)
+                took = 0;
+            else {
+                g_armor += 1;
+                say("pe-doom: pickup armor bonus armor=");
+                say_dec(g_armor);
+                say("\r\n");
+            }
+        } else if (kind == PICK_SHOTGUN) {
+            g_shotgun_owned = 1;
+            say("pe-doom: pickup shotgun\r\n");
+        }
+        if (!took)
+            continue;
         g_pick[i].got = 1;
-        g_ammo += 10;
-        if (g_ammo > 200)
-            g_ammo = 200;
-        say("pe-doom: pickup clip ammo=");
-        say_dec(g_ammo);
-        say("\r\n");
-        say("pe-doom: hud health=");
-        say_dec(g_health);
-        say(" ammo=");
-        say_dec(g_ammo);
-        say("\r\n");
+        hud_log();
         play_sound("DSITEMUP");
     }
+    /* walk-over exits (special 52 / 124) */
+    if (exit_walk())
+        return;
     /* fireballs: move, die on walls, hurt the player within 16 units */
     for (int b = 0; b < MAX_BALL; b++) {
         struct fball *fb = &g_ball[b];
@@ -2162,17 +2728,23 @@ static void update(float dt)
         float bx = fb->x - g_x, by = fb->y - g_y;
         if (bx * bx + by * by < 16.0f * 16.0f) {
             fb->alive = 0;
-            g_health -= 10;
+            /* green armor absorbs one third of each hit (10 -> 3 armor,
+             * 7 health) while it lasts. */
+            int absorb = 10 / 3;
+            if (absorb > g_armor)
+                absorb = g_armor;
+            g_armor -= absorb;
+            g_health -= 10 - absorb;
             if (g_health < 0)
                 g_health = 0;
+            if (g_test_invulnerable && g_test_inv_after && g_health < 20)
+                g_health = 20;
             say("pe-doom: hurt dmg=10 health=");
             say_dec(g_health);
+            say(" armor=");
+            say_dec(g_armor);
             say("\r\n");
-            say("pe-doom: hud health=");
-            say_dec(g_health);
-            say(" ammo=");
-            say_dec(g_ammo);
-            say("\r\n");
+            hud_log();
             if (g_health <= 0) {
                 say("pe-doom: dead score=");
                 say_dec(g_score);
@@ -2228,13 +2800,34 @@ static void update(float dt)
 }
 
 /* --- window ------------------------------------------------------------- */
-static char g_hud[96];
+static char g_hud[128];
 static const char g_help[] =
-    "W/S/A/D move  mouse turn  click fire  SPACE door  F12 quit";
+    "WASD move  mouse turn  click fire  SPACE use  1/2 weapon  F12 quit";
+
+/* Serial copy of the HUD counters: health, armor, ammo, shells, the active
+ * weapon, score and high score, printed whenever one of them changes. */
+static void hud_log(void)
+{
+    say("pe-doom: hud health=");
+    say_dec(g_health);
+    say(" armor=");
+    say_dec(g_armor);
+    say(" ammo=");
+    say_dec(g_ammo);
+    say(" shells=");
+    say_dec(g_shells);
+    say(" weapon=");
+    say(g_weapon == 1 ? "shotgun" : "pistol");
+    say(" score=");
+    say_dec(g_score);
+    say(" hi=");
+    say_dec(g_hi);
+    say("\r\n");
+}
 
 static void hud_str(int *n, const char *s)
 {
-    for (int i = 0; s[i] && *n < 92; i++)
+    for (int i = 0; s[i] && *n < 124; i++)
         g_hud[(*n)++] = s[i];
 }
 
@@ -2248,7 +2841,7 @@ static void hud_num(int *n, int v)
         b[k++] = (char)('0' + (v % 10));
         v /= 10;
     }
-    while (k > 0 && *n < 92)
+    while (k > 0 && *n < 124)
         g_hud[(*n)++] = b[--k];
 }
 
@@ -2257,12 +2850,17 @@ static void hud_text(void)
     int n = 0;
     hud_str(&n, "HEALTH ");
     hud_num(&n, g_health);
+    hud_str(&n, "  ARMOR ");
+    hud_num(&n, g_armor);
     hud_str(&n, "  AMMO ");
     hud_num(&n, g_ammo);
+    hud_str(&n, "  SHELLS ");
+    hud_num(&n, g_shells);
     hud_str(&n, "  SCORE ");
     hud_num(&n, g_score);
     hud_str(&n, "  HI ");
     hud_num(&n, g_hi);
+    hud_str(&n, g_weapon == 1 ? "  SHOTGUN" : "  PISTOL");
     g_hud[n] = '\0';
 }
 
@@ -2292,7 +2890,20 @@ static void draw_screen(HDC dc)
 {
     StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb, &g_bmi,
                   DIB_RGB_COLORS, SRCCOPY);
-    TextOutA(dc, 8, 6, "DOOM E1M1 - FREEDOOM", 20);
+    {
+        char head[40];
+        int n = 0;
+        const char *pre = "DOOM ";
+        for (int k = 0; pre[k]; k++)
+            head[n++] = pre[k];
+        for (int k = 0; k < 8 && g_map_name[k]; k++)
+            head[n++] = g_map_name[k];
+        const char *post = " - FREEDOOM";
+        for (int k = 0; post[k]; k++)
+            head[n++] = post[k];
+        head[n] = '\0';
+        TextOutA(dc, 8, 6, head, n);
+    }
     hud_text();
     TextOutA(dc, 8, WIN_H - 34, g_hud, slen(g_hud));
     TextOutA(dc, 8, WIN_H - 18, g_help, slen(g_help));
@@ -2353,6 +2964,10 @@ int WINAPI WinMainCRTStartup(void)
 {
     g_out = GetStdHandle(STD_OUTPUT_HANDLE);
     say("pe-doom: start\r\n");
+    if (GetCommandLineA() && has_flag(GetCommandLineA(), "--test-invulnerable")) {
+        g_test_invulnerable = 1;
+        say("pe-doom: test-invulnerable\r\n");
+    }
 
     HANDLE h = CreateFileA("C:/games/freedoom1.wad", GENERIC_READ, 0, 0,
                            OPEN_EXISTING, 0, 0);
@@ -2405,10 +3020,14 @@ int WINAPI WinMainCRTStartup(void)
             dir[i].name[k] = (char)e[8 + k];
         dir[i].name[8] = '\0';
     }
+    g_wad_h = h;
+    g_dir = dir;
+    g_nlump = nlump;
     unsigned mapi = nlump;
     for (unsigned i = 0; i < nlump; i++)
         if (dir[i].name[0] == 'E' && dir[i].name[1] == '1' &&
-            dir[i].name[2] == 'M' && dir[i].name[3] == '1') {
+            dir[i].name[2] == 'M' && dir[i].name[3] == '1' &&
+            dir[i].size == 0) {
             mapi = i;
             break;
         }
@@ -2416,37 +3035,9 @@ int WINAPI WinMainCRTStartup(void)
         fail_line("map E1M1 missing");
         return 1;
     }
-    unsigned after = mapi + 1;
-    if (load_lump(h, dir, nlump, after, "THINGS", wad_thing, sizeof wad_thing,
-                  0, 0) != 0) { fail_line("lump THINGS"); return 1; }
-    if (load_lump(h, dir, nlump, after, "LINEDEFS", wad_line, sizeof wad_line,
-                  0, 0) != 0) { fail_line("lump LINEDEFS"); return 1; }
-    if (load_lump(h, dir, nlump, after, "SIDEDEFS", wad_side, sizeof wad_side,
-                  0, 0) != 0) { fail_line("lump SIDEDEFS"); return 1; }
-    if (load_lump(h, dir, nlump, after, "VERTEXES", wad_vert, sizeof wad_vert,
-                  0, 0) != 0) { fail_line("lump VERTEXES"); return 1; }
-    if (load_lump(h, dir, nlump, after, "SECTORS", wad_sect, sizeof wad_sect,
-                  0, 0) != 0) { fail_line("lump SECTORS"); return 1; }
     if (load_lump(h, dir, nlump, 0, "PLAYPAL", wad_pal, sizeof wad_pal,
                   0, 0) != 0) { fail_line("lump PLAYPAL"); return 1; }
-    /* Recover the counts from the directory entries (the helper above only
-     * needs them for the THINGS size). */
-    for (unsigned i = after; i < nlump && i < after + 8; i++) {
-        if (dir[i].name[0] == 'T' && dir[i].name[1] == 'H')
-            nthing = dir[i].size / 10;
-        if (dir[i].name[0] == 'L' && dir[i].name[1] == 'I')
-            nline = dir[i].size / 14;
-        if (dir[i].name[0] == 'S' && dir[i].name[1] == 'I')
-            nside = dir[i].size / 30;
-        if (dir[i].name[0] == 'V' && dir[i].name[1] == 'E')
-            nvert = dir[i].size / 4;
-        if (dir[i].name[0] == 'S' && dir[i].name[1] == 'E')
-            nsect = dir[i].size / 26;
-    }
-    if (nvert == 0 || nline == 0 || nside == 0 || nsect == 0 || nthing == 0) {
-        fail_line("lump counts");
-        return 1;
-    }
+    if (load_map_lumps(mapi) != 0) { fail_line("lump counts"); return 1; }
 
     /* Palette: keep the indices whose colour is visible on screen. */
     g_ngood = 0;
@@ -2460,9 +3051,9 @@ int WINAPI WinMainCRTStartup(void)
     g_sdir = dir;
     g_snlump = nlump;
     build_shpal();
-    build_textures(h, dir, nlump);
-    build_flats(h, dir, nlump);
-    init_doors(h, dir, nlump);
+    build_textures(h, dir, nlump, 0);
+    build_flats(h, dir, nlump, 0);
+    init_doors(h, dir, nlump, 0);
     init_monsters();
     load_scores();
 
@@ -2558,11 +3149,7 @@ int WINAPI WinMainCRTStartup(void)
     present();
     frames++;
     say("pe-doom: OK doom\r\n");
-    say("pe-doom: hud health=");
-    say_dec(g_health);
-    say(" ammo=");
-    say_dec(g_ammo);
-    say("\r\n");
+    hud_log();
     g_first_frame = 1;
 
     while (!g_quit) {
@@ -2577,8 +3164,10 @@ int WINAPI WinMainCRTStartup(void)
         if (g_quit)
             break;
         poll_input();
-        if (key_down(DIK_SPACE) && !g_space_prev)
-            door_use();
+        if (key_down(DIK_SPACE) && !g_space_prev) {
+            if (!exit_use())
+                door_use();
+        }
         g_space_prev = key_down(DIK_SPACE);
         if (key_down(DIK_F12)) {
             g_quit = 1;
