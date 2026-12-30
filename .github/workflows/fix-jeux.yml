@@ -1,0 +1,14 @@
+name: fix-jeux
+on: push
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/freebuff/jeux-0.1.816'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: run script
+        run: bash tools/fixjeux.sh
