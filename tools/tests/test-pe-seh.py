@@ -2220,7 +2220,9 @@ def main():
         if int(huds[-1][4]) != sc or int(huds[-1][5]) != hi:
             raise SystemExit("test-pe-seh: HUD shows score=%s hi=%s, expected %d/%d"
                              % (huds[-1][4], huds[-1][5], sc, hi))
-        SAVED["doom_hi"] = hi
+        # The disk still holds the previous best (100 from the first boot);
+        # DoomWad writes this run record only at the final F12 exit.
+        SAVED["doom_hi_run"] = hi
         print("  ok  E1M1 run: %d pistol round(s) and %d shotgun blast(s) fired, "
               "%d imp(s) killed, ammo %d shells %d, score %d hi %d"
               % (state["pistol"], state["shells"], kills - 1 - (1 if ok else 0),
