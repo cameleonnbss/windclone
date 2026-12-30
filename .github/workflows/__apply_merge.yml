@@ -26,7 +26,12 @@ jobs:
           Co-authored-by: Claude <noreply@anthropic.com>
           Co-Authored-By: Freebuff <noreply@freebuff.com>
           EOF
-          git merge -s ours --no-edit origin/main -m "Merge origin/main dans freebuff/interface-sys (base a jour) [skip ci]" -m "Co-authored-by: Claude <noreply@anthropic.com>
-Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git merge -s ours --no-commit origin/main
+          git commit -q -F - <<'EOF'
+          Merge origin/main dans freebuff/interface-sys (base a jour) [skip ci]
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          EOF
           git log --oneline --graph -5
           git push origin HEAD:freebuff/interface-sys
