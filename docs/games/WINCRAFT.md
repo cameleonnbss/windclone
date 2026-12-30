@@ -2115,3 +2115,29 @@ du jeu) :
 - Dernier essai complet (harnais de `de61464a`) : **159 PASS, 0 FAIL**
   (`WINCRAFT TEST OK`). Journal : `/tmp/wc-e2e.out`, ISO :
   `/tmp/wc-e2e-778h.iso`.
+
+## Verification 0.1.782 et captures (0.1.783)
+
+Le harnais complet `tools/tests/wincraft-test.py` a ete relance sur l'ISO
+0.1.782 de main (avant tout correctif de ce lot) : **161 PASS, 0 FAIL**
+(`WINCRAFT TEST OK`), journal `/tmp/wc-e2e-782a.out`. Rien n'etait casse par
+les lots recents : menu, options, monde 3D, physique (casser/poser, eau, lave,
+dalles, escaliers, lits, portes), fabrication 2x2 et etabli 3x3, four, coffre,
+sauvegarde/rechargement, fleches, cycle jour/nuit, mobs, sons et musiques
+passent tous.
+
+Captures reelles prises dans QEMU sur cette ISO, rangees dans
+`docs/screenshots/` :
+
+| Fichier | Contenu |
+| --- | --- |
+| `wincraft-menu-titre.png` | Ecran titre WinCraft (logo, Solo / Options / Quitter) devant le panorama 3D |
+| `wincraft-monde-3d.png` | Monde en 3D en Solo : terrain, arbres, malle, minerai, eau, viseur, cœurs, faim, barre d'objets |
+| `wincraft-inventaire.png` | Inventaire ouvert (grille 2x2, stockage, barre d'objets, planches et batons fabriques) |
+| `wincraft-etabli-crafting.png` | Ecran de l'etabli 3x3 pose dans le monde (grille, case resultat, stockage) |
+| `wincraft-four.png` | Ecran du four (entree, combustible, sortie) |
+| `wincraft-coffre.png` | Ecran du coffre (27 cases) |
+
+Elles sont refaites sur l'ISO finale 0.1.783 par
+`python3 tools/shots/wincraft-docs-shots.py windclone.iso` (captures PPM dans
+`/tmp/wc-docs-*.ppm`, converties en PNG avec `_ppm_to_png`).
