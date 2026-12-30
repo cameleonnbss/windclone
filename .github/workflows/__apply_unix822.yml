@@ -1,0 +1,27 @@
+name: Apply lot unix 0.1.822
+on:
+  push:
+    branches:
+      - freebuff/unix-compress
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-compress
+          fetch-depth: 0
+      - name: Download and apply tarball
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/lot822.tar.gz https://envs.sh/qIwXlzvx.gz
+          echo "47dd3cb920f1f8f8a6eb85e381b54227db81e2d34133ba65b9861b59e254db55  /tmp/lot822.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/lot822.tar.gz
+          git rm -f .github/workflows/__apply_unix822.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Lot base Unix 0.1.822 : compression, empreintes et outils de fichiers" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:refs/heads/freebuff/unix-compress
