@@ -5,6 +5,14 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Lot noyau 0.1.784 -> 0.1.787
+
+- Aucun code libre tiers n'a ete recupere pour ce lot : chemins courts asm,
+  copy-on-write (`PTE_COW`, table de references), garde anti-famine, tests
+  `cowtest`/`fault ro`, scenarios QEMU `kstability`/`starvguard` et la section
+  `docs/kernel/KERNEL_PERF.md` sont du code original WindClone sous licence
+  MIT. Claude est credite comme co-auteur des commits.
+
 ## Lot Windows 11 0.1.661 (issue #102)
 
 - Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot. Le flou pleine surface, la bascule de panneau, l'interrupteur cookies et le scenario QEMU `w11fid2` sont du code original WindClone sous licence MIT.

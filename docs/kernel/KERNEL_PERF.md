@@ -879,3 +879,87 @@ regression n'est observee sur `bootfast` (247.7 ms < 300 ms sous charge),
 `localplay` (557 images >= 500, `audio_ms=20030`, `drift_ms=0`), `kerr`
 (`kerrtest: PASS`) et `memisol` (PMM 14442 -> 14442). `make test-cxx` et
 `make test-rust` sont verts.
+
+
+## Noyau 0.1.784 -> 0.1.787 : appels systeme rapides, COW, anti-famine
+
+### Ce qui a change
+
+- **0.1.784 — chemins courts asm.** `SYS_GETPID` (7) et `SYS_LANG` (28)
+  repondent directement dans `src/kernel/arch/x86/stubs.asm` a partir de
+  `wc_current_pid` (mis a jour aux changements de `current`) et `i18n_lang`,
+  sans sauver/restaurer le cadre complet ni passer par la table C de
+  `syscall.c`. `SYS_GETPPID` reste sur le chemin C complet et sert de
+  reference. `/bin/asmbench` mesure les quatre appels (20 000 appels chacun).
+- **0.1.785 — copy-on-write et protection des pages.** Bit logiciel
+  `PTE_COW` (0x200) + compteur de references par cadre (table ouverte de
+  16 384 entrees dans `mm/mmap.c`). `proc_fork` partage les pages privees
+  au lieu de les copier : pages inscriptibles en lecture seule + `PTE_COW`,
+  pages en lecture seule partagees sans COW, pages `MAP_SHARED` inchangees.
+  Le premier acces en ecriture (defaut `#PF` ou bord d'appel systeme via
+  `user_ptr_ok`/`user_write_ok`) copie le cadre si `refs > 1`, sinon retire
+  seulement `PTE_COW`. `munmap`, `mprotect` et `proc_free_mem` passent par le
+  compteur. `/bin/fault ro` ecrit dans `.rodata` ; `/bin/cowtest` verifie
+  l'isolation donnees/pile apres `fork` et `wait`.
+- **0.1.786 — garde anti-famine.** `struct proc` gagne `wait_ticks` : chaque
+  tache PRETE compte ses ticks d'attente, le compteur est remis a zero quand
+  elle court ou se bloque. Si une tache PRETE atteint `PROC_STARVE_TICKS`
+  (4 ticks = 40 ms), `proc_timer_preempt` la choisit meme si la tache
+  courante est d'un niveau superieur et garde son quantum ; journal
+  `proc: starvation guard switched to pid N waited M ticks` (8 lignes max).
+  Le partage equitable pondere (`vruntime`, poids 13..1) reste la politique
+  normale ; la garde borne le pire cas.
+- **0.1.787 — documentation et chiffres.**
+
+### Stabilite et tests
+
+- `fault` (vert) : faute ring 3 (`.rodata` en ecriture, division par zero)
+  tue seulement le programme (`-11`, `-8`), le noyau et le shell restent
+  vivants.
+- `stacks` (vert) : debordement de pile utilisateur et de pile noyau detectes,
+  tache tuee, machine vivante.
+- `kstability` (vert, nouveau) : `fault ro` tue pid 44 seule, `cowtest`
+  PASS, copies COW journalisees pour le fils et le parent, PMM
+  8599 -> 8599 cadres libres, 0 processus restant, shell vivant.
+- `starvguard` (vert, nouveau) : `cpuhog` infini a -5 contre `cpuhog 20` a
+  +7 ; le second finit, 7 bascules de la garde vers son pid, bureau vivant
+  (images 58 -> 68), puis `taskkill` du cpuhog -5.
+- Le scenario existant `schedfair` (renice/taskmgr) est conserve.
+
+### Mesures
+
+QEMU TCG (512 Mio, `python3 tools/ci/kernel-perf.py windclone.iso`), hote
+partage : les temps TCG varient de +/-20 a 40 % selon la charge. Avant =
+ISO 0.1.783 (3 executions), apres = ISO 0.1.786 (4 executions, dont le releve
+0.1.784). Les medianes sont donnees avec le minimum (moins sensible aux pics).
+
+| Mesure | Avant 0.1.783 mediane (min) | Apres 0.1.786 mediane (min) | Ecart mediane |
+|---|---:|---:|---:|
+| `perf: boot desktop` | 258.6 ms (223.2 ms) | 334.4 ms (209.4 ms) | bruit TCG |
+| `perf: boot total` | 4321.9 ms (4160.9 ms) | 5038.7 ms (4059.6 ms) | bruit TCG |
+| Changement de contexte (`ctx_avg`, 83 ctx) | 367633 cycles (291603) | 348776 cycles (289027) | -5 % (bruit) |
+| Appels systeme comptes (`syscalls=`) | ~21986 | ~21978 | meme ordre |
+| `SYS_TICKS` chemin court asm | 1851 cycles/appel (1796) | 1864 cycles/appel (1812) | stable |
+| `SYS_LANG` | 4531 cycles/appel (2877), chemin C complet | 2625 cycles/appel (1882), chemin court asm | -42 % |
+| `SYS_GETPID` | non mesure ; reference `SYS_GETPPID` 3562 cycles/appel (2701), chemin C | 2141 cycles/appel (1793), chemin court asm | -40 % vs GETPPID C |
+| `perf: bench flip` 8 x 320x200 | 4 ms (1) | 2 ms (2) | bruit |
+| `perf: bench text_ui` x400 | 39 ms (25) | 32.5 ms (30) | bruit |
+| `perf: bench text8` x400 | 31 ms (12) | 27 ms (22) | bruit |
+
+Le boot et le changement de contexte ne montrent pas de regression nette :
+les ecarts de mediane suivent la charge de l'hote, les minima sont dans le
+meme intervalle (boot total min 4160.9 -> 4059.6 ms, ctx_avg min
+291603 -> 289027 cycles). Le gain net et reproductible est le cout des appels
+systeme courts : `SYS_LANG` et `SYS_GETPID` passent d'environ 3 500-4 500
+cycles/appel sur le chemin C a environ 2 100-2 600 cycles/appel en asm.
+`SYS_TICKS`, deja en asm, reste a ~1 850 cycles/appel.
+
+### Reste
+
+- `SYS_GETPPID` et les autres appels pourraient recevoir le meme chemin court
+  asm si le besoin se confirme.
+- Le COW pourrait etre etendu aux pages `MAP_SHARED` privees et un compteur
+  par cadre remplace la table ouverte quand le nombre de cadres partages
+  depassera quelques milliers.
+- Mesurer sur un hote dedie ou avec KVM pour reduire le bruit TCG sur le boot
+  et le changement de contexte.
