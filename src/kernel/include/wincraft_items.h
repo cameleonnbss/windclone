@@ -108,6 +108,8 @@ enum {
      * grass), wheat grows through four stages (0 planted .. 3 ripe). */
     WC_B_FARMLAND,
     WC_B_WHEAT_0, WC_B_WHEAT_1, WC_B_WHEAT_2, WC_B_WHEAT_3,
+    /* lot 0.1.818: obsidian (a lava source that touches water) */
+    WC_B_OBSIDIAN,
     WC_BLOCK_COUNT
 };
 

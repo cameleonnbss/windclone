@@ -173,3 +173,12 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.814, harnais `wincraft-3d-test.
 | `wincraft-0.1.814-tiers.png` | Caméra troisième personne derrière le joueur (touche C) : le joueur Steve est dessiné dans le monde en boîtes 3D texturées (dos : cheveux, chemise, jean), vu de derrière au-dessus de l'épaule ; réticule, HUD et barre rapide. |
 | `wincraft-0.1.814-face.png` | Caméra troisième personne face au joueur : Steve de face (visage, yeux, chemise, bras), dans un vallon avec arbre, cascade de lave et collines. |
 | `wincraft-0.1.814-cible.png` | En troisième personne, un bloc de terre vient d'être posé par clic droit sur le sol visé (rayon parti de l'œil du joueur) et encadré de blanc par le surlignage ; il est cassé au clic gauche maintenu. |
+
+## Jeux 0.1.828 : graine reproductible, eau et lave façon Minecraft
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.828, harnais `wincraft-world-test.py` (16 PASS / 0 FAIL).
+
+| Capture | Contenu |
+| --- | --- |
+| `wincraft-0.1.828-eau-flux.png` | Plateforme de pierre du banc `/flowtest water` : l'eau partie d'une source s'est étalée sur 7 blocs (101 cellules, arrêt strict à 7) ; arbres et colline du monde graine 2024 derrière. |
+| `wincraft-0.1.828-contact.png` | Plateforme après le banc `/flowtest contact` : eau visible à gauche ; l'essai a produit une obsidienne (eau contre source de lave) et un cobblestone (lave courante contre eau), hors du champ de la caméra. |

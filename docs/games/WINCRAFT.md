@@ -2668,3 +2668,68 @@ comme F5 dans Minecraft.
   (derrière le joueur, modèle 3D dos cheveux), `wincraft-0.1.814-face.png`
   (caméra face au joueur), `wincraft-0.1.814-cible.png` (bloc posé et encadré
   de blanc en troisième personne).
+
+## Lot jeux 0.1.828 : graine unique et reproductible, eau et lave façon Minecraft
+
+- **Graine unique et reproductible** : tout le monde dépend d'une seule graine
+  32 bits (`world_seed`) réglable au lancement — le champ « graine » du
+  formulaire de nouveau monde (0.1.807 : chiffres = ce nombre, autre texte =
+  hachage FNV-1a stable, vide = tirage aléatoire) et la commande `/seed <n>`.
+  Terrain, biomes, climat, grottes, ravines, minerais, arbres (essence et
+  forme), villages, herbes, fleurs, cactus, gravier et glace dérivent de cette
+  graine par des bruits et des hachages calculés sur les coordonnées absolues :
+  une colonne donnée est la même où que soit la fenêtre. Le monde reste sans
+  fin, sans bord et sans niveau : la fenêtre 128×64×128 glisse par bandes de
+  16 blocs générées à la demande (`window_slide`, `gen_box`).
+- **Preuve reproductible** : nouvelle commande de test `/digest <x> <z>` qui
+  déplace la fenêtre à la colonne absolue (x, z), régénère le monde avec le
+  vrai générateur, calcule un hachage FNV de la colonne 16×16×64 (blocs +
+  biomes) puis remet la fenêtre en place. Journal :
+  `wincraft: seed digest seed=S x=X z=Z hash=H blocks=N`. Même graine et mêmes
+  coordonnées → même H ; autre graine → autre H.
+- **Écoulement** (`flow_tick` prenant le liquide, `seam_flow`) : règles
+  Minecraft — l'eau se propage jusqu'à 7 blocs d'une source (niveaux 1 à 7),
+  la lave jusqu'à 3 blocs en surface (niveaux 1 à 3), au lieu de 2 pas pour
+  les deux. Une cellule tombe d'abord dans l'air en dessous, sinon s'étend
+  latéralement sur un sol solide. Cadence : eau toutes les 5 ticks de jeu
+  (0,25 s), lave toutes les 30 ticks (1,5 s). Chaque cellule journalise son
+  niveau : `wincraft: water flow x,y,z lv=N`, `wincraft: lava flow x,y,z lv=N`.
+- **Sources** : une cellule d'eau courante (niveau > 0) avec au moins deux
+  voisins horizontaux qui sont des sources d'eau et un bloc solide (ou une
+  source) en dessous devient une source à son tour (`wincraft: water source
+  x,y,z`) : source d'eau infinie comme dans Minecraft. Un seau vide ne prend
+  toujours qu'une source (niveau 0).
+- **Contact eau/lave** : une cellule de lave qui touche de l'eau devient de
+  l'**obsidienne** si c'est une source, du **cobblestone** si c'est de la lave
+  courante (`wincraft: water lava contact obsidian|cobblestone x,y,z`). Nouveau
+  bloc `WC_B_OBSIDIAN` (162 blocs), tuile dérivée par `gen_textures()` du
+  cobblestone CC0 teinté violet foncé, dureté 30, pioche en fer ou diamant
+  exigée (`mine_require`), nom « Obsidienne », alias `/give obsidian`.
+- **Gravité, nage et chute** : dans l'eau, vitesse horizontale divisée par 2
+  (environ 2,15 blocs/s à pied contre 4,3 sur terre, 5,6 en sprint), gravité
+  divisée par ~3 (descente plafonnée à 2 blocs/s), Espace nage vers le haut
+  (3 blocs/s). Dans la lave, déplacement à 35 % (environ 1,5 bloc/s), gravité
+  réduite, Espace remonte lentement (2 blocs/s), descente plafonnée à
+  1 bloc/s, brûlure comme avant. Une chute qui se termine dans l'eau ou la
+  lave ne fait aucun dégât (`wincraft: fall into liquid`) ; hors liquide la
+  règle reste 1 point par bloc au-delà de 4 (`wincraft_survival.h`).
+- **Harnais** `tools/tests/wincraft-world-test.py` (16 contrôles, QEMU réel) :
+  graine 2024 générée deux fois → même hachage de la colonne lointaine
+  (32000, −24000), graine 2025 → hachage différent, retour à 2024 → même
+  hachage, colonne à un million de blocs de l'origine générée ; l'eau s'arrête
+  à 7 blocs, la lave à 3, jamais au-delà ; deux sources d'eau transforment
+  l'écart en source ; l'eau contre une source de lave donne l'obsidienne, la
+  lave courante contre l'eau donne le cobblestone ; une chute de 8 blocs dans
+  l'eau ne blesse pas. Résultat : `WINCRAFT WORLD TEST OK` 16/0. Les harnais
+  existants restent verts sur la même ISO : `WINCRAFT 3D TEST OK`,
+  `WINCRAFT TOOLS TEST OK` 19/0, `DOOM TEST OK`, `wincraft_logic_test`,
+  `wincraft_survival_test`, `mkwcmobs.py --check`.
+- **Limites** : l'eau courante ne recule pas encore quand la source est
+  retirée (une cellule d'eau courante persiste) ; pas de tick de lave dans le
+  Nether (3 blocs en surface seulement) ; l'obsidienne n'a pas de recette ni
+  de butin (casse à la pioche en fer/diamant seulement) ; le harnais complet
+  `wincraft-test.py` (environ 35 min TCG) n'est pas rejoué dans ce lot.
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.828-eau-flux.png`
+  (l'eau étalée sur la plateforme de test du harnais) et
+  `wincraft-0.1.828-contact.png` (plateforme après l'essai de contact
+  eau/lave, eau visible à gauche).

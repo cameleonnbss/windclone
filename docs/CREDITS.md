@@ -1454,3 +1454,17 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   et contributeurs, J-M Bell) et gumbo-parser 0.10.1 (Apache-2.0, Google
   Inc. et contributeurs). Leurs auteurs sont credites comme co-auteurs du
   commit (`Co-authored-by:`), avec Claude.
+## Lot WinCraft 0.1.828 (graine reproductible, eau et lave façon Minecraft)
+
+- Aucun fichier tiers nouveau n'a été ajouté. La tuile de l'obsidienne (bloc
+  `WC_B_OBSIDIAN`) est le cobblestone CC0 1.0 du pack **Rosources** (auteur
+  Richie Bendall, GitHub `bshuler`, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité plus haut dans
+  `resources/games/wincraft/textures/cobblestone.png`) teinté en violet foncé
+  par `gen_textures()` dans `src/kernel/ui/games/wincraft.c` ; aucun dessin à
+  la main. Le script de test `tools/tests/wincraft-world-test.py` et la
+  commande de test `/digest` sont du code original WindClone sous licence MIT.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
+  `docs/screenshots/README.md`.
