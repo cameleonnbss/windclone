@@ -38,8 +38,8 @@ PASS: cow: 3D model from CC0 skin texels, 10 health, passive
 PASS: sheep: 3D model from CC0 skin texels, 8 health, passive
 PASS: zombie: 3D model from CC0 skin texels, 20 health, hostile
 PASS: soft music is requested
-fps samples: [1, 2, 5, 4, 2, 5, 5, 5, 6, 6, 5, 5, 5, 6, 6, 6, 4, 6, 5, 5, 5, 5, 5, 5, 6, 6, 5, 5, 5, 6, 5, 5, 6, 7, 6, 6, 5, 6, 6, 7, 5]
-PASS: frames rendered continuously (41 samples, median 5 fps on the shared VM)
+fps samples: [1, 4, 2, 5, 6, 7, 7, 6, 5, 5, 5, 5, 5, 4, 5, 4, 5, 5, 5, 6, 5, 4, 5, 5, 5, 4, 6, 4, 5, 4, 4, 5, 6, 6, 5, 6, 5, 6, 5, 3, 4, 5]
+PASS: frames rendered continuously (42 samples, median 5 fps on the shared VM)
 PASS: a click in the 3D view captures the pointer (pointer lock)
 PASS: holding left click breaks the targeted block
 PASS: block takes time to break (mining block logged before the break)
@@ -204,9 +204,10 @@ PASS: a bed takes two cells along the look direction (foot 129 at 41,32,65, head
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
+  sweep rnd 0 click -> -
+  sweep rnd 0 click -> -
   sweep rnd 0 click -> door opened
   sweep rnd 0 click -> door closed
-  sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
@@ -259,7 +260,7 @@ PASS: closing the birch door plays the door sound
   sweep rnd 0 click -> -
   sweep rnd 0 click -> door opened
   sweep rnd 0 click -> door closed
-  sweep rnd 0 click -> -
+  sweep rnd 0 click -> door opened
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
@@ -306,9 +307,9 @@ PASS: right click places a Porte en sapin door (blocks 140/141)
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
+  sweep rnd 0 click -> door closed
   sweep rnd 0 click -> door opened
   sweep rnd 0 click -> door closed
-  sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
@@ -383,6 +384,7 @@ PASS: right click places a Porte en acacia door (blocks 144/145)
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
+  sweep rnd 0 click -> -
   sweep rnd 0 click -> bucket placed water at 42,32,64
 PASS: a Seau d'eau pours a water source (wincraft: bucket placed water at 42,32,64)
 PASS: the empty bucket takes the water source back (wincraft: bucket filled water at 42,32,64)
@@ -396,24 +398,25 @@ PASS: after taking the water source back the hand holds the wincraft: bucket fil
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
   sweep rnd 0 click -> -
-  sweep rnd 0 click -> bucket placed lava at 44,30,65
-PASS: a Seau de lave pours a lava source (wincraft: bucket placed lava at 44,30,65)
-PASS: the empty bucket takes the lava source back (wincraft: bucket filled lava at 44,30,65)
+  sweep rnd 0 click -> -
+  sweep rnd 0 click -> bucket placed lava at 45,28,65
+PASS: a Seau de lave pours a lava source (wincraft: bucket placed lava at 45,28,65)
+PASS: the empty bucket takes the lava source back (wincraft: bucket filled lava at 45,28,65)
 PASS: bucket use plays the splash sound
-PASS: after taking the lava source back the hand holds the wincraft: bucket filled lava at 44,30,65 again (wincraft: bucket placed lava at 45,28,65)
+PASS: after taking the lava source back the hand holds the wincraft: bucket filled lava at 45,28,65 again (wincraft: bucket placed lava at 45,28,66)
 PASS: Q throws the held item on the ground (item 155 at 43,31,66)
 PASS: the dropped item goes back to the inventory when the player is close
-PASS: a broken block gives its item on the ground (item 2 at 44,39,66)
+PASS: a broken block gives its item on the ground (item 2 at 59,28,71)
 PASS: Escape opens the pause screen
 PASS: Escape releases the pointer (pointer lock off)
 PASS: pause saves the full world state in /Users/user/WinCraft
-saved: {'edits': 50, 'inv': 19, 'chest': 2, 'smelted': 2, 'drops': 4, 'pos': 47} ('47', '39', '66')
+saved: {'edits': 49, 'inv': 18, 'chest': 2, 'smelted': 2, 'drops': 4, 'pos': 59} ('59', '27', '70')
 PASS: save holds blocks, inventory, chest and furnace
 PASS: back to the title screen
 PASS: Solo reloads the saved world
-loaded: {'edits': 50, 'inv': 19, 'chest': 2, 'smelted': 2, 'drops': 4, 'seed': 2024, 'pos': 47} ('47', '39', '66')
+loaded: {'edits': 49, 'inv': 18, 'chest': 2, 'smelted': 2, 'drops': 4, 'seed': 2024, 'pos': 59} ('59', '27', '70')
 PASS: reload restores the exact blocks, inventory, chest and furnace
-PASS: reload restores the player position (47,39,66)
+PASS: reload restores the player position (59,27,70)
 PASS: reload restores the items lying on the ground (drops=4)
 PASS: saved world restored
 PASS: a click in the 3D view captures the pointer again after a reload
@@ -434,20 +437,18 @@ PASS: water curtain placed on edge col 127
 PASS: water curtain placed on edge col 0
 PASS: water curtain placed on edge row 127
 PASS: water curtain placed on edge row 0
-PASS: moving far slides the seeded world window (3 slides, last org -32,-48)
+PASS: moving far slides the seeded world window (3 slides, last org -64,0)
 PASS: the window slid several times
 PASS: the next strip was prepared ahead (fast slide)
-PASS: water flows across the seam into the new strip (71 seam cells, e.g. water 11,23,17)
+PASS: water flows across the seam into the new strip (180 seam cells, e.g. water 14,23,95)
 PASS: G switches back to survival mode
 PASS: a passive mob can be hit with the mouse (cow hurt 2 times then killed)
 PASS: a passive mob walks around after spawning
 PASS: day/night cycle reaches night
-PASS: mobs spawned (cow, creeper, pig, sheep, skeleton, spider, villager, zombie)
-PASS: night frames rendered continuously (6 samples, median 4 fps on the shared VM)
-PASS: mobs move (cow, creeper, pig, sheep, skeleton, spider, villager, zombie)
-PASS: hostile mob behaviour observed
-PASS: hurt sound fires when the player is hit
-PASS: per-mob sounds fire (mob_cow, mob_creeper, mob_pig, mob_sheep, mob_skeleton, mob_spider, mob_villager, mob_zombie)
+PASS: mobs spawned (chicken, cow, creeper, pig, sheep, spider, villager, zombie)
+PASS: night frames rendered continuously (6 samples, median 5 fps on the shared VM)
+PASS: mobs move (chicken, cow, creeper, pig, sheep, spider, villager, zombie)
+PASS: per-mob sounds fire (mob_chicken, mob_cow, mob_creeper, mob_pig, mob_sheep, mob_spider, mob_villager, mob_zombie)
 PASS: Escape opens the pause screen
 PASS: Quitter closes the WinCraft window
 PASS: WinCraft closes cleanly

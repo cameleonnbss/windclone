@@ -2212,3 +2212,49 @@ crédit à ajouter).
   araignées et comportement jour/nuit (0.1.621), coffres et four à cases,
   fabrication guidée (0.1.621), sons de pas et de blocs CC0 (0.1.623/0.1.640),
   menus pause/options et HUD (0.1.621).
+
+### Correctifs et essais sur l'ISO finale
+
+Trois défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
+
+- **Objets au sol effacés au chargement** (jeu, `wincraft.c`) :
+  `start_solo()` remettait `drops[i].alive = 0` après `load_world()`. Le
+  journal annonçait `drops=4` mais rien n'était ramassable après un
+  rechargement. La remise à zéro ne se fait plus que dans la branche
+  « nouveau monde » ; l'essai « after the reload the block item on the
+  ground goes back to the inventory » passe.
+- **Version de la fenêtre À propos** : des objets compilés avant le
+  changement de `version.h` (`build/kernel/sysinfo.o`,
+  `build/init/kernel.o`) gardaient `0.1.719` dans `runtime_version` : la
+  fenêtre « À propos de WindClone » affichait une autre version que le
+  noyau. Objets reconstruits : le noyau ne contient plus que `0.1.795`
+  (capture `captures/windclone-0.1.795-apropos.png`).
+- **Harnais principal** (`tools/tests/wincraft-test.py`) : `clean_spot()`
+  travaille en coordonnées absolues (origine relue avant chaque `/tp`,
+  cercle de candidats jusqu'à 7 blocs, `(0, 0)` exclu, sol refusé hors
+  spawn ±4) : un glissement de fenêtre faisait téléporter un candidat sur
+  la case du spawn et l'essai de minage cassait le lit gardé pour le
+  rechargement. La chute en créatif se fait par `/tp` 10 blocs au-dessus
+  du spot sec (la montée clavier reste en repli). `in lava` est traité
+  comme une case dangereuse dans les remises au spawn.
+- **Harnais fidélité** (`tools/tests/wincraft-fidelite-test.py`) : graine
+  `2024` fixe après la création du monde (un monde tiré de l'horloge peut
+  naître sur un sol haut et sec sans colonne d'eau, `test water none`) ;
+  spawn, eau et lave sont relus depuis le dernier `world created seed=2024`.
+
+Le lot est rebasé sur main `0.1.782` (programmes Windows graphiques libres)
+et garde le numéro `0.1.795`.
+
+Essais sur l'ISO finale `windclone-0.1.795.iso`
+(sha256 `ac9a0c212ad93adb8089e3bbb45b368dd8b19ff471377f447ac754022aabe468`) :
+
+- `wincraft_logic_test` : OK (code 0) ; `wincraft_biomes_test` : 723 ok (code 0).
+- `tools/tests/test-python.py` : `PYTHON TEST OK (59 script markers)` (code 0).
+- `tools/tests/wincraft-cheats-test.py` : 36 PASS, 0 FAIL (`WINCRAFT CHEATS TEST OK`).
+- `tools/tests/wincraft-fidelite-test.py` : 59 PASS, 0 FAIL (`WINCRAFT FIDELITE TEST OK`).
+- `tools/tests/wincraft-test.py` : 165 PASS, 0 FAIL (`WINCRAFT TEST OK`).
+
+Journaux : `captures/wincraft-0.1.795-{test,test-qemu,cheats,cheats-qemu,fidelite,fidelite-qemu,test-python}.log`.
+Captures (PNG réels de QEMU, convertis du PPM par `tools/shots/wc-ppm2png.py`) :
+`captures/wincraft-66-{pluie,village,fumee,eau,feu}.png` et
+`captures/windclone-0.1.795-apropos.png`.
