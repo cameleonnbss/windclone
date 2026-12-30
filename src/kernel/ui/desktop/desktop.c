@@ -3875,6 +3875,18 @@ static void draw_system_banner(int W)
 
 static void draw_status_content(const struct window *w)
 {
+    static char about_logged[24];
+    if (strcmp(about_logged, wc_version()) != 0) {
+        int i = 0;
+        while (wc_version()[i] && i < (int)sizeof about_logged - 1) {
+            about_logged[i] = wc_version()[i];
+            i++;
+        }
+        about_logged[i] = '\0';
+        serial_write("wm: about version ");
+        serial_write(wc_version());
+        serial_write("\n");
+    }
     int tx = w->x + 24;
     int ty = w->y + TITLE_H + 18;
 
