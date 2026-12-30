@@ -159,11 +159,16 @@ struct surface {
     int      rwant;                      /* w*h: the record is done at rcnt     */
     int      rstage;                     /* 0 none, 1 saw RS, 3 reading hex
                                           * digits, 4 collecting pixel bytes    */
-    char     rhex[12];                   /* WW HH header, half-parsed           */
+    char     rhex[16];                   /* header (WW HH or X Y W H), half-parsed */
     int      rhn;                        /* hex digits collected so far         */
     int      rwide;                      /* 1 with 'S' (8 hex digits: 16-bit W,H) */
     uint8_t  rpix[3];                    /* an RGB24 pixel being assembled      */
     int      rpixn;                      /* bytes of rpix filled so far         */
+    int      rpart;                      /* 1 = record 'P': patch of a rect      */
+    int      rpx, rpy, rpw, rph;         /* patch rect inside the raster        */
+    int      rdmg_n;                     /* dirty raster rects (4 ints each)    */
+    int      rdmg_full;                  /* whole raster changed                */
+    int      rdmg[8][4];
     int      saw_image;                  /* 1 = a whole picture just landed; the
                                           * console router logs it once, the same
                                           * way it does a completed colour escape*/
@@ -491,6 +496,10 @@ static void surf_clear(struct surface *s)
     s->rinc_w = s->rinc_h = 0;
     s->rw = s->rh = s->rcnt = s->rwant = 0;
     s->rstage = s->rhn = s->rpixn = s->rwide = 0;
+    s->rpart = 0;
+    s->rpx = s->rpy = s->rpw = s->rph = 0;
+    s->rdmg_n = 0;
+    s->rdmg_full = 0;
     s->saw_image = 0;
 
     for (int r = 0; r < SHELL_ROWS_MAX; r++) {
@@ -542,7 +551,8 @@ static void surf_row(struct surface *s, const char *str, const uint8_t *attrs)
         if (off < n && s->sb_on)
             serial_write("shell: line wrapped\n");
     } while (off < n);
-    s->dirty = 1;
+    if (s->raster == NULL)
+        s->dirty = 1;
 }
 
 static void surf_put_line(struct surface *s, const char *str)
@@ -2256,6 +2266,55 @@ static int hexval(char c)
  * bytes are RGB24 and nothing else: a 0x0A in the middle of a pixel is a green
  * value, not a newline, so this branch runs before every other rule in
  * surf_write. */
+static int hex4(const char *h)
+{
+    return (((unsigned char)h[0] * 16 + (unsigned char)h[1]) * 16
+             + (unsigned char)h[2]) * 16 + (unsigned char)h[3];
+}
+
+static void surf_dirty_rect(struct surface *s, int x, int y, int w, int h)
+{
+    if (s->rdmg_full)
+        return;
+    if (s->rdmg_n < (int)(sizeof s->rdmg / sizeof s->rdmg[0])) {
+        s->rdmg[s->rdmg_n][0] = x;
+        s->rdmg[s->rdmg_n][1] = y;
+        s->rdmg[s->rdmg_n][2] = w;
+        s->rdmg[s->rdmg_n][3] = h;
+        s->rdmg_n++;
+    } else {
+        s->rdmg_full = 1;              /* too many boxes: repaint it all */
+        s->rdmg_n = 0;
+    }
+}
+
+static void raster_done_full(struct surface *s)
+{
+    if (s->rincoming != NULL) {
+        if (s->raster != NULL)
+            kfree(s->raster);
+        s->raster = s->rincoming;
+        s->rincoming = NULL;
+        s->rw = s->rinc_w;
+        s->rh = s->rinc_h;
+        s->rdmg_full = 1;
+        s->rdmg_n = 0;
+    }
+    s->rstage = 0;
+    s->rpart = 0;
+    s->saw_image = 1;
+    s->dirty = 1;
+}
+
+static void raster_done_partial(struct surface *s)
+{
+    if (s->raster != NULL && s->rpw > 0 && s->rph > 0)
+        surf_dirty_rect(s, s->rpx, s->rpy, s->rpw, s->rph);
+    s->rstage = 0;
+    s->rpart = 0;
+    s->dirty = 1;
+}
+
 static int raster_feed(struct surface *s, char c)
 {
     if (s->rstage == 4) {
@@ -2264,21 +2323,19 @@ static int raster_feed(struct surface *s, char c)
         s->rpix[s->rpixn++] = (uint8_t)c;
         if (s->rpixn == 3) {
             s->rpixn = 0;
-            if (s->rincoming != NULL && s->rcnt < s->rwant)
-                s->rincoming[s->rcnt++] =
-                    gfx_rgb(s->rpix[0], s->rpix[1], s->rpix[2]);
-            if (s->rcnt >= s->rwant) {
-                if (s->rincoming != NULL) {
-                    if (s->raster != NULL)
-                        kfree(s->raster);
-                    s->raster = s->rincoming;
-                    s->rincoming = NULL;
-                    s->rw = s->rinc_w;
-                    s->rh = s->rinc_h;
+            uint32_t rgb = gfx_rgb(s->rpix[0], s->rpix[1], s->rpix[2]);
+            if (s->rpart) {
+                if (s->raster != NULL && s->rcnt < s->rwant) {
+                    int row = s->rcnt / s->rpw, col = s->rcnt % s->rpw;
+                    s->raster[(s->rpy + row) * s->rw + s->rpx + col] = rgb;
                 }
-                s->rstage = 0;
-                s->saw_image = 1;
-                s->dirty = 1;
+                s->rcnt++;
+            } else if (s->rincoming != NULL && s->rcnt < s->rwant) {
+                s->rincoming[s->rcnt++] = rgb;
+            }
+            if (s->rcnt >= s->rwant) {
+                if (s->rpart) raster_done_partial(s);
+                else raster_done_full(s);
             }
         }
         return 1;
@@ -2288,21 +2345,37 @@ static int raster_feed(struct surface *s, char c)
         if (v < 0) {                       /* a broken header: drop the record */
             s->rstage = 0;
             s->rhn = 0;
+            s->rpart = 0;
             return 1;
         }
         s->rhex[s->rhn++] = (char)v;
-        if (s->rhn == (s->rwide ? 8 : 4)) {
+        int need = s->rpart ? 16 : (s->rwide ? 8 : 4);
+        if (s->rhn == need) {
+            s->rhn = 0;
+            if (s->rpart) {
+                int x = hex4(s->rhex), y = hex4(s->rhex + 4);
+                int w = hex4(s->rhex + 8), h = hex4(s->rhex + 12);
+                if (w < 1 || h < 1 || w > RASTER_MAX_W || h > RASTER_MAX_H ||
+                    s->raster == NULL || x + w > s->rw || y + h > s->rh) {
+                    s->rstage = 0;         /* no base or out of bounds: drop */
+                    s->rpart = 0;
+                    return 1;
+                }
+                s->rpx = x; s->rpy = y; s->rpw = w; s->rph = h;
+                s->rcnt = 0;
+                s->rwant = w * h;
+                s->rpixn = 0;
+                s->rstage = 4;
+                return 1;
+            }
             int w, h;
             if (s->rwide) {
-                w = (((unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1]) * 16
-                     + (unsigned char)s->rhex[2]) * 16 + (unsigned char)s->rhex[3];
-                h = (((unsigned char)s->rhex[4] * 16 + (unsigned char)s->rhex[5]) * 16
-                     + (unsigned char)s->rhex[6]) * 16 + (unsigned char)s->rhex[7];
+                w = hex4(s->rhex);
+                h = hex4(s->rhex + 4);
             } else {
                 w = (unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1];
                 h = (unsigned char)s->rhex[2] * 16 + (unsigned char)s->rhex[3];
             }
-            s->rhn = 0;
             if (w < 1 || h < 1 || w > RASTER_MAX_W || h > RASTER_MAX_H) {
                 s->rstage = 0;             /* empty or too big: refuse */
                 return 1;
@@ -2327,8 +2400,9 @@ static int raster_feed(struct surface *s, char c)
         return 1;
     }
     if (s->rstage == 1) {
-        if (c == 'S') { s->rwide = 1; s->rstage = 3; }
-        else if (c == 'R') { s->rwide = 0; s->rstage = 3; }
+        if (c == 'S') { s->rwide = 1; s->rpart = 0; s->rstage = 3; }
+        else if (c == 'R') { s->rwide = 0; s->rpart = 0; s->rstage = 3; }
+        else if (c == 'P') { s->rwide = 0; s->rpart = 1; s->rstage = 3; }
         else s->rstage = 0;
         return 1;                          /* RS and its follower are no glyphs */
     }
@@ -2349,24 +2423,29 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
          * triples straight from the write buffer instead of paying the text
          * state machine for every byte. This is what lets a 640x480 frame
          * arrive in one syscall without 900k parser steps. */
-        if (s->rstage == 4 && s->rpixn == 0 && s->rincoming != NULL) {
+        if (s->rstage == 4 && s->rpixn == 0 &&
+            (s->rincoming != NULL || (s->rpart && s->raster != NULL))) {
             const unsigned char *p = (const unsigned char *)data + i;
             uint64_t left = len - i;
-            while (left >= 3 && s->rcnt < s->rwant) {
-                s->rincoming[s->rcnt++] = ((uint32_t)p[0] << 16)
-                                        | ((uint32_t)p[1] << 8) | p[2];
-                p += 3; left -= 3;
+            if (s->rpart) {
+                while (left >= 3 && s->rcnt < s->rwant) {
+                    int row = s->rcnt / s->rpw, col = s->rcnt % s->rpw;
+                    s->raster[(s->rpy + row) * s->rw + s->rpx + col] =
+                        ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+                    s->rcnt++;
+                    p += 3; left -= 3;
+                }
+            } else {
+                while (left >= 3 && s->rcnt < s->rwant) {
+                    s->rincoming[s->rcnt++] = ((uint32_t)p[0] << 16)
+                                            | ((uint32_t)p[1] << 8) | p[2];
+                    p += 3; left -= 3;
+                }
             }
             i = len - left - 1;             /* loop ++ lands on the next byte */
             if (s->rcnt >= s->rwant) {
-                if (s->raster != NULL) kfree(s->raster);
-                s->raster = s->rincoming;
-                s->rincoming = NULL;
-                s->rw = s->rinc_w;
-                s->rh = s->rinc_h;
-                s->rstage = 0;
-                s->saw_image = 1;
-                s->dirty = 1;
+                if (s->rpart) raster_done_partial(s);
+                else raster_done_full(s);
             }
             if (left == 0) return;
             continue;
@@ -2419,7 +2498,12 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
         s->pending_attr[s->pending_len] = (uint8_t)s->fg;
         s->pending[s->pending_len++] = c;
     }
-    s->dirty = 1;
+    /* A surface that shows a raster picture ignores its text grid, so log
+     * lines written by a graphics program (browser, games) must not mark the
+     * window dirty: that would turn every small picture patch into a full
+     * window repaint. Text surfaces keep the old behaviour. */
+    if (s->raster == NULL)
+        s->dirty = 1;
 }
 
 /* The one console sink the kernel calls for a program's write(1)/write(2). It
@@ -2761,10 +2845,104 @@ int shell_program_dirty_slot(int slot)
     return prog[slot].s.dirty;
 }
 
+/* Dirty raster rectangles of this slot, in raster pixels (4 ints per rect:
+ * x, y, w, h). Returns the count, 0 when the change is not a picture patch
+ * (text output) and the caller must damage the whole window as before. */
+int shell_program_damage_rects(int slot, int *out, int max)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used || out == NULL || max < 1)
+        return 0;
+    struct surface *s = &prog[slot].s;
+    if (s->rdmg_full) {
+        if (s->rw <= 0 || s->rh <= 0)
+            return 0;
+        out[0] = 0; out[1] = 0; out[2] = s->rw; out[3] = s->rh;
+        return 1;
+    }
+    int n = s->rdmg_n;
+    if (n > max)
+        n = max;
+    for (int i = 0; i < n; i++) {
+        out[i * 4 + 0] = s->rdmg[i][0];
+        out[i * 4 + 1] = s->rdmg[i][1];
+        out[i * 4 + 2] = s->rdmg[i][2];
+        out[i * 4 + 3] = s->rdmg[i][3];
+    }
+    return n;
+}
+
+/* Map a raster rectangle to the screen rectangle surf_draw_ex() will paint it
+ * in, using the same geometry: fullscreen stretch or integer scale centred in
+ * the body. Returns 1 and fills ox/oy/ow/oh, 0 when there is nothing to map. */
+int shell_program_map_rect(int slot, int x, int y, int width, int height, int fill,
+                           int rx, int ry, int rw, int rh,
+                           int *ox, int *oy, int *ow, int *oh)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
+        return 0;
+    const struct surface *s = &prog[slot].s;
+    if (s->raster == NULL || s->rw <= 0 || s->rh <= 0)
+        return 0;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int last_row = -1;
+    for (int r = 0; r < rows; r++)
+        if (s->rows[r][0] != '\0')
+            last_row = r;
+    int text_h = (last_row + 1) * LINE_H + 4;
+    int avail_w = width > 0 ? width : s->rw;
+    int avail_h = height > 0 ? height - text_h : s->rh;
+    if (fill && last_row < 0 && height > 0)
+        avail_h = height;
+    if (avail_h < 8)
+        avail_h = s->rh;
+    if (fill && avail_w > 0 && avail_h > 0) {
+        int x0 = x + rx * avail_w / s->rw;
+        int y0 = y + ry * avail_h / s->rh;
+        int x1 = x + (rx + rw) * avail_w / s->rw;
+        int y1 = y + (ry + rh) * avail_h / s->rh;
+        if (x1 <= x0 || y1 <= y0)
+            return 0;
+        *ox = x0; *oy = y0; *ow = x1 - x0; *oh = y1 - y0;
+        return 1;
+    }
+    int sx = avail_w / s->rw;
+    int sy = avail_h / s->rh;
+    int scale = sx < sy ? sx : sy;
+    if (scale < 1)
+        scale = 1;
+    if (scale > 8)
+        scale = 8;
+    int dw = s->rw * scale, dh = s->rh * scale;
+    if (dw > avail_w) {
+        scale = avail_w / s->rw;
+        if (scale < 1) scale = 1;
+        dw = s->rw * scale; dh = s->rh * scale;
+    }
+    if (dh > avail_h && avail_h >= s->rh) {
+        scale = avail_h / s->rh;
+        if (scale < 1) scale = 1;
+        dw = s->rw * scale; dh = s->rh * scale;
+    }
+    int dx = x + (avail_w - dw) / 2;
+    int x0 = dx + rx * scale, y0 = y + ry * scale;
+    int x1 = x0 + rw * scale, y1 = y0 + rh * scale;
+    if (x0 < dx) x0 = dx;
+    if (y0 < y) y0 = y;
+    if (x1 > dx + dw) x1 = dx + dw;
+    if (y1 > y + dh) y1 = y + dh;
+    if (x1 <= x0 || y1 <= y0)
+        return 0;
+    *ox = x0; *oy = y0; *ow = x1 - x0; *oh = y1 - y0;
+    return 1;
+}
+
 void shell_program_clear_dirty_all(void)
 {
-    for (int i = 0; i < SHELL_PROG_MAX; i++)
+    for (int i = 0; i < SHELL_PROG_MAX; i++) {
         prog[i].s.dirty = 0;
+        prog[i].s.rdmg_n = 0;
+        prog[i].s.rdmg_full = 0;
+    }
 }
 
 int shell_win32_surface_open(const char *title)
@@ -3498,11 +3676,65 @@ static void shell_fat_dir_list(const char *path)
  * bare DIR keeps the historical whole-store listing the smoke tests already
  * count. A path that names a file lists just that file. */
 /* v0.1.460: real DIR switches /b (bare names), /a (all, hidden included)
- * and /w (wide columns), combinable and case-insensitive. */
-static int dir_is_opt(const char *a, int *b, int *all, int *w)
+ * and /w (wide columns), combinable and case-insensitive. Lot 18 adds
+ * /o:n|s|d|e (with leading - for reverse) and /a:d|h|s|r|a with optional -
+ * negation and combinations, like cmd's attribute filters. */
+struct dir_opts {
+    int bare, all, wide;
+    int sort_key;            /* 0 name, 1 size, 2 date, 3 extension */
+    int sort_rev;
+    int sort_set;
+    int filter_on;
+    int want_dir;            /* 1 dirs only, -1 files only, 0 any */
+    int want_hidden, want_sys, want_ro, want_arch;
+};
+
+static int dir_is_opt(const char *a, struct dir_opts *o)
 {
     if (!a || a[0] != '/' || a[1] == '\0' || a[1] == '/') return 0;
-    int nb = *b, na = *all, nw = *w;
+    char c1 = a[1];
+    if (c1 >= 'A' && c1 <= 'Z') c1 = (char)(c1 - 'A' + 'a');
+    if (c1 == 'o') {
+        if (a[2] == '\0') { o->sort_key = 0; o->sort_rev = 0; o->sort_set = 1; return 1; }
+        if (a[2] != ':') return 0;
+        int rev = 0, key = -1;
+        for (int i = 3; a[i]; i++) {
+            char c = a[i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            if (c == '-') { rev = !rev; continue; }
+            if (key < 0) {
+                if (c == 'n') key = 0;
+                else if (c == 's') key = 1;
+                else if (c == 'd') key = 2;
+                else if (c == 'e') key = 3;
+                else return 0;
+            } else if (c != 'n' && c != 's' && c != 'd' && c != 'e') return 0;
+            rev = 0;
+        }
+        if (key < 0) return 0;
+        o->sort_key = key; o->sort_rev = rev; o->sort_set = 1;
+        return 1;
+    }
+    if (c1 == 'a') {
+        if (a[2] == '\0') { o->all = 1; return 1; }
+        if (a[2] != ':') return 0;
+        int neg = 0, any = 0;
+        for (int i = 3; a[i]; i++) {
+            char c = a[i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            if (c == '-') { neg = 1; continue; }
+            int v = neg ? -1 : 1;
+            if (c == 'd') o->want_dir = v;
+            else if (c == 'h') o->want_hidden = v;
+            else if (c == 's') o->want_sys = v;
+            else if (c == 'r') o->want_ro = v;
+            else if (c == 'a') o->want_arch = v;
+            else return 0;
+            neg = 0; any = 1; o->filter_on = 1;
+        }
+        return any;
+    }
+    int nb = o->bare, na = o->all, nw = o->wide;
     for (int i = 1; a[i]; i++) {
         char c = a[i];
         if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
@@ -3511,16 +3743,45 @@ static int dir_is_opt(const char *a, int *b, int *all, int *w)
         else if (c == 'w') nw = 1;
         else return 0;
     }
-    *b = nb; *all = na; *w = nw;
+    o->bare = nb; o->all = na; o->wide = nw;
     return 1;
 }
 
-static void dir_opts_text(char *out, int cap, int b, int all, int w)
+static void dir_cat(char *out, int *n, int cap, const char *s)
+{
+    for (int i = 0; s[i] && *n < cap - 1; i++) out[(*n)++] = s[i];
+    out[*n] = '\0';
+}
+
+static void dir_opts_text(char *out, int cap, const struct dir_opts *o)
 {
     int n = 0;
-    if (b && n < cap - 4) { out[n++] = '/'; out[n++] = 'b'; out[n++] = ' '; }
-    if (all && n < cap - 4) { out[n++] = '/'; out[n++] = 'a'; out[n++] = ' '; }
-    if (w && n < cap - 4) { out[n++] = '/'; out[n++] = 'w'; out[n++] = ' '; }
+    out[0] = '\0';
+    if (o->bare) dir_cat(out, &n, cap, "/b ");
+    if (o->all) dir_cat(out, &n, cap, "/a ");
+    if (o->wide) dir_cat(out, &n, cap, "/w ");
+    if (o->sort_set) {
+        char k = o->sort_key == 1 ? 's' : o->sort_key == 2 ? 'd' : o->sort_key == 3 ? 'e' : 'n';
+        if (o->sort_rev) dir_cat(out, &n, cap, "/o:-");
+        else dir_cat(out, &n, cap, "/o:");
+        char ks[2]; ks[0] = k; ks[1] = '\0';
+        dir_cat(out, &n, cap, ks);
+        dir_cat(out, &n, cap, " ");
+    }
+    if (o->filter_on) {
+        dir_cat(out, &n, cap, "/a:");
+        if (o->want_dir == 1) dir_cat(out, &n, cap, "d");
+        else if (o->want_dir == -1) dir_cat(out, &n, cap, "-d");
+        if (o->want_hidden == 1) dir_cat(out, &n, cap, "h");
+        else if (o->want_hidden == -1) dir_cat(out, &n, cap, "-h");
+        if (o->want_sys == 1) dir_cat(out, &n, cap, "s");
+        else if (o->want_sys == -1) dir_cat(out, &n, cap, "-s");
+        if (o->want_ro == 1) dir_cat(out, &n, cap, "r");
+        else if (o->want_ro == -1) dir_cat(out, &n, cap, "-r");
+        if (o->want_arch == 1) dir_cat(out, &n, cap, "a");
+        else if (o->want_arch == -1) dir_cat(out, &n, cap, "-a");
+        dir_cat(out, &n, cap, " ");
+    }
     out[n] = '\0';
 }
 
@@ -3536,7 +3797,114 @@ struct dir_ent {
     char name[64];
     unsigned long size;
     int isdir;
+    uint64_t mtime;
+    unsigned int attrs;             /* 1 dir, 2 hidden, 4 system, 8 ro, 16 archive */
 };
+
+static unsigned int dir_attrs_for(const char *full, int isdir)
+{
+    unsigned int f = isdir ? 1u : 0u;
+    if (vfs_is_hidden(full)) f |= 2u;
+    if (vfs_is_system(full)) f |= 4u;
+    if (vfs_is_readonly(full)) f |= 8u;
+    if (vfs_is_archive(full)) f |= 16u;
+    return f;
+}
+
+static void dir_note_meta(struct dir_ent *e, const char *full)
+{
+    char p2[200];
+    int n = 0;
+    if (full[0] != '/' && n < 198) p2[n++] = '/';
+    for (int i = 0; full[i] && n < 198; i++) p2[n++] = full[i];
+    p2[n] = '\0';
+    e->attrs = dir_attrs_for(p2, e->isdir);
+    e->mtime = vfs_mtime(p2);
+}
+
+static int dir_entry_pass(const struct dir_opts *o, const struct dir_ent *e)
+{
+    if (!o->filter_on) return 1;
+    if (o->want_dir == 1 && !e->isdir) return 0;
+    if (o->want_dir == -1 && e->isdir) return 0;
+    if (o->want_hidden == 1 && !(e->attrs & 2u)) return 0;
+    if (o->want_hidden == -1 && (e->attrs & 2u)) return 0;
+    if (o->want_sys == 1 && !(e->attrs & 4u)) return 0;
+    if (o->want_sys == -1 && (e->attrs & 4u)) return 0;
+    if (o->want_ro == 1 && !(e->attrs & 8u)) return 0;
+    if (o->want_ro == -1 && (e->attrs & 8u)) return 0;
+    if (o->want_arch == 1 && !(e->attrs & 16u)) return 0;
+    if (o->want_arch == -1 && (e->attrs & 16u)) return 0;
+    return 1;
+}
+
+static int dir_cmp_ci(const char *a, const char *b)
+{
+    for (int i = 0; ; i++) {
+        int x = upper(a[i]), y = upper(b[i]);
+        if (x != y) return x < y ? -1 : 1;
+        if (x == 0) return 0;
+    }
+}
+
+static int dir_cmp(const struct dir_ent *a, const struct dir_ent *b, int key)
+{
+    int c = 0;
+    if (key == 1) {
+        if (a->size != b->size) c = a->size < b->size ? -1 : 1;
+    } else if (key == 2) {
+        if (a->mtime != b->mtime) c = a->mtime < b->mtime ? -1 : 1;
+    } else if (key == 3) {
+        const char *ea = a->name, *eb = b->name;
+        for (const char *q = a->name; *q; q++) if (*q == '.') ea = q + 1;
+        for (const char *q = b->name; *q; q++) if (*q == '.') eb = q + 1;
+        c = dir_cmp_ci(ea, eb);
+    }
+    if (c == 0) c = dir_cmp_ci(a->name, b->name);
+    return c;
+}
+
+static void dir_sort_ents(struct dir_ent *e, int n, const struct dir_opts *o)
+{
+    if (!o->sort_set && !o->filter_on) return;
+    for (int i = 1; i < n; i++) {
+        struct dir_ent key = e[i];
+        int j = i - 1;
+        while (j >= 0) {
+            int c = dir_cmp(&e[j], &key, o->sort_key);
+            if (o->sort_rev) c = -c;
+            if (c <= 0) break;
+            e[j + 1] = e[j];
+            j--;
+        }
+        e[j + 1] = key;
+    }
+}
+
+static int dir_filter_ents(struct dir_ent *e, int n, const struct dir_opts *o)
+{
+    if (!o->filter_on) return n;
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        if (dir_entry_pass(o, &e[i])) e[w++] = e[i];
+    return w;
+}
+
+static void dir_log_order(const struct dir_opts *o, struct dir_ent *ents, int n,
+                          const char *path, const char *optbuf)
+{
+    if (!o->sort_set && !o->filter_on) return;
+    serial_write("shell: dir order opts=");
+    serial_write(optbuf);
+    serial_write("path=");
+    serial_write(path);
+    serial_write(" names=");
+    for (int i = 0; i < n && i < 12; i++) {
+        if (i) serial_write(",");
+        serial_write(ents[i].name);
+    }
+    serial_write("\n");
+}
 
 /* Dynamic directory rows: the store has no 128-entry ceiling, so a listing
  * must not stop counting or printing when it passes one. */
@@ -3565,6 +3933,8 @@ static int dir_add(struct dir_ent **ents, int *n, int *cap, const char *name,
     e->name[k] = '\0';
     e->size = size;
     e->isdir = isdir;
+    e->mtime = 0;
+    e->attrs = isdir ? 1u : 0u;
     (*n)++;
     return 0;
 }
@@ -3630,15 +4000,18 @@ static void dir_total_line(int n, unsigned long bytes)
 
 static void cmd_dir2(int argc, const char *const *argv)
 {
-    int bare = 0, all = 0, wide = 0;
+    struct dir_opts o;
+    memset(&o, 0, sizeof o);
     const char *arg = NULL;
     for (int i = 1; i < argc; i++) {
-        if (!arg && dir_is_opt(argv[i], &bare, &all, &wide)) continue;
+        if (!arg && dir_is_opt(argv[i], &o)) continue;
         if (!arg) arg = argv[i];
     }
-    int has_opts = bare || all || wide;
-    char optbuf[16];
-    dir_opts_text(optbuf, sizeof optbuf, bare, all, wide);
+    int bare = o.bare, all = o.all, wide = o.wide;
+    int has_opts = bare || all || wide || o.sort_set || o.filter_on;
+    char optbuf[48];
+    dir_opts_text(optbuf, sizeof optbuf, &o);
+    int show_hidden = all || o.want_hidden != 0;
 
     struct dir_ent *ents = NULL;
     int cap = 0;
@@ -3659,13 +4032,18 @@ static void cmd_dir2(int argc, const char *const *argv)
                 struct wc_dirent de;
                 if (vfs_dirent(i, &de) != 0) break;
                 if (de.namelen == 0) continue;
-                if (!all && (de.flags & WC_ENTRY_HIDDEN)) continue;
+                if (!show_hidden && (de.flags & WC_ENTRY_HIDDEN)) continue;
                 if (dir_add(&ents, &n, &cap, de.name, (int)de.namelen,
                             (unsigned long)de.size,
                             (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
                     break;
-                bytes += (unsigned long)de.size;
+                dir_note_meta(&ents[n - 1], de.name);
             }
+            n = dir_filter_ents(ents, n, &o);
+            dir_sort_ents(ents, n, &o);
+            bytes = 0;
+            for (int i = 0; i < n; i++) bytes += ents[i].size;
+            dir_log_order(&o, ents, n, "(root)", optbuf);
             if (!bare) put_line("FICHIERS - STOCKAGE TEMPORAIRE PUIS ARCHIVE:");
             dir_print_rows(ents, n, bare, wide, !bare);
             if (!bare) dir_total_line(n, bytes);
@@ -3724,14 +4102,15 @@ static void cmd_dir2(int argc, const char *const *argv)
     if (!isdir) {
         for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
             if (strcmp(de.name, path) != 0) continue;
-            if (!all && (de.flags & WC_ENTRY_HIDDEN)) break;
+            if (!show_hidden && (de.flags & WC_ENTRY_HIDDEN)) break;
             if (dir_add(&ents, &n, &cap, de.name, (int)de.namelen,
                         (unsigned long)de.size,
                         (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
                 break;
-            bytes = (unsigned long)de.size;
+            dir_note_meta(&ents[n - 1], de.name);
             break;
         }
+        n = dir_filter_ents(ents, n, &o);
         if (n == 0) {
             if (ents != NULL) kfree(ents);
             put_line("FICHIER INTROUVABLE.");
@@ -3741,6 +4120,8 @@ static void cmd_dir2(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
+        dir_sort_ents(ents, n, &o);
+        bytes = ents[0].size;
     } else {
         for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
             const char *rest;
@@ -3757,13 +4138,22 @@ static void cmd_dir2(int argc, const char *const *argv)
             int nested = 0;
             for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
             if (nested) continue;
-            if (!all && (de.flags & WC_ENTRY_HIDDEN)) continue;
+            if (!show_hidden && (de.flags & WC_ENTRY_HIDDEN)) continue;
             if (dir_add(&ents, &n, &cap, rest, -1, (unsigned long)de.size,
                         (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
                 break;
-            bytes += (unsigned long)de.size;
+            char fullp[192]; int fl = 0;
+            for (int k = 0; k <= plen && fl < 190; k++) fullp[fl++] = prefix[k];
+            for (int k = 0; rest[k] && fl < 190; k++) fullp[fl++] = rest[k];
+            fullp[fl] = '\0';
+            dir_note_meta(&ents[n - 1], fullp);
         }
+        n = dir_filter_ents(ents, n, &o);
+        dir_sort_ents(ents, n, &o);
+        bytes = 0;
+        for (int i = 0; i < n; i++) bytes += ents[i].size;
     }
+    dir_log_order(&o, ents, n, path, optbuf);
     if (!bare) put_line("REPERTOIRE:");
     dir_print_rows(ents, n, bare, wide, 0);
     if (!bare) dir_total_line(n, bytes);
@@ -3792,6 +4182,7 @@ static void cmd_dir2(int argc, const char *const *argv)
 #include "shell_findstr16.inc"
 
 static int for_wild_match(const char *pat, const char *s);
+static unsigned long shell_ulong(const char *s);
 
 static int shell_read_key_sync(void)
 {
@@ -3815,11 +4206,17 @@ static void cmd_choice(int argc, const char *const *argv)
 {
     const char *src = "YN";
     const char *msg = NULL;
-    int no_prompt = 0;
+    int no_prompt = 0, timeout_s = 0, has_def = 0;
+    char defch = 0;
     for (int i = 1; i < argc; i++) {
         if (ci_equal(argv[i], "/c") && i + 1 < argc) src = argv[++i];
         else if (ci_equal(argv[i], "/n")) no_prompt = 1;
         else if (ci_equal(argv[i], "/m") && i + 1 < argc) msg = argv[++i];
+        else if (ci_equal(argv[i], "/t") && i + 1 < argc) timeout_s = (int)shell_ulong(argv[++i]);
+        else if (ci_equal(argv[i], "/d") && i + 1 < argc) {
+            const char *d = argv[++i];
+            if (d[0] != '\0') { defch = upper(d[0]); has_def = 1; }
+        }
     }
     char choices[16];
     int cn = 0;
@@ -3834,22 +4231,74 @@ static void cmd_choice(int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     }
+    int def_idx = -1;
+    if (has_def) {
+        for (int i = 0; i < cn; i++) if (choices[i] == defch) { def_idx = i; break; }
+        if (def_idx < 0) {
+            put_line("CHOICE: CHOIX PAR DEFAUT INVALIDE.");
+            serial_write("shell: choice refused - bad default\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+    }
     if (!no_prompt) {
         if (msg != NULL) put_line(msg);
         put_line("CHOIX ?");
     }
     serial_write("shell: choice prompt c=");
     serial_write(choices);
+    if (timeout_s > 0) {
+        serial_write(" timeout=");
+        serial_write_dec((uint64_t)timeout_s);
+    }
     serial_write("\n");
     int idx = -1;
+    uint64_t deadline = timer_ticks() + (uint64_t)(timeout_s > 0 ? timeout_s : 0) * 100u;
     for (;;) {
-        int c = shell_read_key_sync();
+        int c;
+        if (timeout_s > 0) {
+            if (shell_input_bound()) {
+                c = shell_read_key_sync();
+            } else {
+                c = keyboard_take_char();
+                if (c < 0) {
+                    if (timer_ticks() >= deadline) {
+                        if (has_def && def_idx >= 0) {
+                            char dk[2]; dk[0] = choices[def_idx]; dk[1] = '\0';
+                            put_line("DELAI EXPIRE - CHOIX PAR DEFAUT.");
+                            put_line("CHOIX RETENU.");
+                            serial_write("shell: choice timeout default=");
+                            serial_write(dk);
+                            serial_write(" picked=");
+                            serial_write(dk);
+                            serial_write(" errorlevel=");
+                            serial_write_dec((uint64_t)(def_idx + 1));
+                            serial_write("\n");
+                            shell_set_errorlevel(def_idx + 1);
+                            return;
+                        }
+                        put_line("DELAI EXPIRE - AUCUN CHOIX.");
+                        serial_write("shell: choice timeout errorlevel=0\n");
+                        shell_set_errorlevel(0);
+                        return;
+                    }
+                    __asm__ volatile("sti; hlt");
+                    continue;
+                }
+            }
+        } else {
+            c = shell_read_key_sync();
+        }
         if (c < 0) continue;
         char ch = upper((char)c);
         if (ch == '\r' || ch == '\n') continue;
         for (int i = 0; i < cn; i++)
             if (choices[i] == ch) { idx = i; break; }
         if (idx >= 0) break;
+        if (timeout_s > 0 && timer_ticks() >= deadline) {
+            /* L'essai fatal est traite en tete de boucle au tour suivant. */
+            continue;
+        }
     }
     char pk[2]; pk[0] = choices[idx]; pk[1] = '\0';
     put_line("CHOIX RETENU.");
@@ -4013,21 +4462,21 @@ static void cmd_del(int argc, const char *const *argv)
         }
         int deleted = 0;
         struct wc_dirent de;
-        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
-            if (vfs_isdir(de.name) == 1) continue;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; ) {
+            if (vfs_isdir(de.name) == 1) { i++; continue; }
             const char *rest = de.name;
             if (dir[0] != '\0') {
                 int k = 0;
                 while (dir[k] && de.name[k] == dir[k]) k++;
-                if (dir[k] != '\0' || de.name[k] != '/')
-                    continue;
+                if (dir[k] != '\0' || de.name[k] != '/') { i++; continue; }
                 rest = de.name + k + 1;
             }
-            if (rest[0] == '\0') continue;
+            if (rest[0] == '\0') { i++; continue; }
             const char *base = rest;
             for (const char *q = rest; *q; q++) if (*q == '/') base = q + 1;
-            if (!for_wild_match(pat, base)) continue;
-            if (vfs_remove(de.name) == 0) deleted++;
+            if (!for_wild_match(pat, base)) { i++; continue; }
+            if (vfs_remove(de.name) == 0) { deleted++; continue; }
+            i++;
         }
         if (deleted > 0) disk_save();
         put_line(deleted > 0 ? "FICHIERS SUPPRIMES" : "AUCUN FICHIER CORRESPONDANT.");
@@ -4275,6 +4724,11 @@ static void cmd_curl(int argc, const char *const *argv);
 static void cmd_findstr(int argc, const char *const *argv);
 static void cmd_where(int argc, const char *const *argv);
 static void cmd_comp(int argc, const char *const *argv);
+static void cmd_fcb(int argc, const char *const *argv);
+static int tl_add(char *row, int n, const char *s, int cap);
+static int tl_dec(char *row, int n, unsigned long v, int cap);
+static void cmd_systeminfo(void);
+static void cmd_cmd_raw(const char *rest);
 static void cmd_timeout(int argc, const char *const *argv);
 static int  do_assoc(const char *work, const char *who);
 static int  do_ftype(const char *work, const char *who);
@@ -4516,6 +4970,14 @@ static void run_line(char *line, int len, const char *origin)
 {
     if (sh_try_raw(line, len, origin))
         return;
+    if (is_word(line, "cmd")) {
+        cmd_cmd_raw(line + 3);
+        return;
+    }
+    if (is_word(line, "cmd.exe")) {
+        cmd_cmd_raw(line + 7);
+        return;
+    }
     if (is_word(line, "curl")) {
         cmd_curl_raw(line + 4);
         return;
@@ -4715,6 +5177,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_explorer(argc, argv);
     else if (ci_equal(argv[0], "tasklist") || ci_equal(argv[0], "ps"))
         cmd_tasklist();
+    else if (ci_equal(argv[0], "systeminfo"))
+        cmd_systeminfo();
     else if (ci_equal(argv[0], "renice") || ci_equal(argv[0], "prio"))
         cmd_renice(argc, argv);
     else if (ci_equal(argv[0], "launchprio"))
@@ -4754,6 +5218,10 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "choice"))
         cmd_choice(argc, argv);
     else if (ci_equal(argv[0], "find") || ci_equal(argv[0], "sort") || ci_equal(argv[0], "fc")) {
+        if (ci_equal(argv[0], "fc")) {
+            for (int k = 1; k < argc; k++)
+                if (ci_equal(argv[k], "/b")) { cmd_fcb(argc, argv); return; }
+        }
         /* The /bin tools require leading-slash paths; resolve relative names
          * against the current directory before launching them. */
         const char *wargv[USER_ARG_MAX];
@@ -7192,13 +7660,15 @@ static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs
 static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
 {
     const char *src = NULL, *dst = NULL;
-    int opt_e = 0, opt_s = 0, opt_mir = 0, date_mode = 0;
+    int opt_e = 0, opt_s = 0, opt_mir = 0, date_mode = 0, opt_h = 0;
     int only_archive = 0, clear_archive = 0;
     long long date_min = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (ci_equal(a, "/e")) { opt_e = 1; opt_s = 1; continue; }
         if (ci_equal(a, "/s")) { opt_s = 1; continue; }
+        if (ci_equal(a, "/h")) { opt_h = 1; continue; }
+        if (ci_equal(a, "/y") || ci_equal(a, "/q") || ci_equal(a, "/i") || ci_equal(a, "/c")) continue;
         if (ci_equal(a, "/mir")) { opt_mir = 1; opt_e = 1; opt_s = 1; continue; }
         if (ci_equal(a, "/a")) { only_archive = 1; continue; }
         if (ci_equal(a, "/m")) { only_archive = 1; clear_archive = 1; continue; }
@@ -7216,8 +7686,6 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
             continue;
         }
         if (a[0] == '-') continue;
-        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/y")) continue;
-        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/q")) continue;
         if (src == NULL) src = a;
         else if (dst == NULL) { dst = a; break; }
     }
@@ -7306,6 +7774,8 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
     serial_write_dec((uint64_t)only_archive);
     serial_write(" m=");
     serial_write_dec((uint64_t)clear_archive);
+    serial_write(" h=");
+    serial_write_dec((uint64_t)opt_h);
     serial_write("\n");
     put_line(cmd[0] == 'x' ? "XCOPY TERMINE." : "ROBOCOPY TERMINE.");
     disk_save();
@@ -7348,12 +7818,14 @@ static void cmd_explorer(int argc, const char *const *argv)
 
 static void cmd_start(int argc, const char *const *argv)
 {
-    int a = 1;
+    int a = 1, wait_mode = 0;
     while (a < argc && (argv[a][0] == '/' || argv[a][0] == '\0' ||
-                        (argv[a][0] == '"' && argv[a][1] == '"')))
+                        (argv[a][0] == '"' && argv[a][1] == '"'))) {
+        if (ci_equal(argv[a], "/wait")) wait_mode = 1;
         a++;                         /* switches and start's empty title */
+    }
     if (a >= argc) {
-        put_line("USAGE: START <PROGRAMME>");
+        put_line("USAGE: START [/WAIT] <PROGRAMME> [ARGS]");
         shell_set_errorlevel(1);
         return;
     }
@@ -7367,7 +7839,7 @@ static void cmd_start(int argc, const char *const *argv)
         name[nn++] = *src++;
     name[nn] = '\0';
     if (nn == 0) {
-        put_line("USAGE: START <PROGRAMME>");
+        put_line("USAGE: START [/WAIT] <PROGRAMME> [ARGS]");
         shell_set_errorlevel(1);
         return;
     }
@@ -7391,10 +7863,8 @@ static void cmd_start(int argc, const char *const *argv)
         return;
     }
 
-    const char *one[1];
-    one[0] = name;
+    char bin[96];
     if (!vfs_exists(path) && !vfs_exists(name)) {
-        char bin[96];
         int n = 0;
         const char *pre = "bin/";
         for (; *pre != '\0'; pre++)
@@ -7408,8 +7878,46 @@ static void cmd_start(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
+    } else {
+        int n = 0;
+        const char *pre = "/bin/";
+        for (; *pre != '\0'; pre++) bin[n++] = *pre;
+        for (int i = 0; name[i] != '\0' && n < 95; i++) bin[n++] = name[i];
+        bin[n] = '\0';
     }
-    launch(1, one, "running", "from start");
+
+    const char *sargv[USER_ARG_MAX];
+    int sc = 0;
+    sargv[sc++] = name;
+    for (int k = a + 1; k < argc && sc < USER_ARG_MAX; k++) sargv[sc++] = argv[k];
+
+    if (wait_mode) {
+        keep_errorlevel = 0;
+        serial_write("shell: start /wait '");
+        serial_write(name);
+        serial_write("'\n");
+        int pid = 0, prio = launch_priority;
+        launch_priority = PROC_PRIO_DEFAULT;
+        if (proc_spawn_async_prio(bin, sc, sargv, &pid, prio) == -1) {
+            put_line("IMPOSSIBLE DE LANCER CE PROGRAMME");
+            serial_write("shell: start /wait failed\n");
+            shell_set_errorlevel(8);
+            return;
+        }
+        serial_write("shell: start /wait pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write("\n");
+        int guard = 0;
+        while (proc_pid_live(pid) && guard++ < 2000000)
+            proc_sched_visit();
+        serial_write("shell: start /wait done pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" errorlevel=");
+        serial_write_dec((uint64_t)(last_errorlevel < 0 ? -last_errorlevel : last_errorlevel));
+        serial_write("\n");
+        return;
+    }
+    launch(sc, sargv, "running", "from start");
     shell_set_errorlevel(0);
 }
 
@@ -8076,9 +8584,17 @@ static void cmd_where(int argc, const char *const *argv)
             serial_write("shell: where exited with 1\n");
             return;
         }
+        char wpre[170]; int wp = 0;
+        for (int k = 0; rp[k] && wp < 166; k++) wpre[wp++] = rp[k];
+        if (wp > 0 && wpre[wp - 1] != '/') wpre[wp++] = '/';
+        wpre[wp] = '\0';
         struct wc_dirent de;
         for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
             if (vfs_isdir(de.name) == 1) continue;
+            int hit = 1;
+            for (int k = 0; k < wp; k++)
+                if (de.name[k] != wpre[k]) { hit = 0; break; }
+            if (!hit || de.name[wp] == '\0') continue;
             const char *base = shell_base(de.name);
             if (!for_wild_match(pat, base)) continue;
             char rel[220];
@@ -8192,6 +8708,134 @@ static void cmd_comp(int argc, const char *const *argv)
         serial_write("\n");
         shell_set_errorlevel(1);
     }
+}
+
+static void cmd_fcb(int argc, const char *const *argv)
+{
+    const char *fa = NULL, *fb = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] == '/' && argv[i][1] != '\0' && argv[i][2] == '\0') continue;
+        if (fa == NULL) fa = argv[i];
+        else if (fb == NULL) fb = argv[i];
+    }
+    if (fa == NULL || fb == NULL) {
+        put_line("USAGE: FC /B <FICHIER1> <FICHIER2>");
+        serial_write("shell: fc /b refused - usage\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    char pa[160], pb[160];
+    if (shell_path(fa, pa, sizeof pa) != 0 || shell_path(fb, pb, sizeof pb) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        serial_write("shell: fc /b refused - bad path\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    static char ba[4096], bb[4096];
+    int la = shell_file_read(pa, ba, sizeof ba);
+    int lb = shell_file_read(pb, bb, sizeof bb);
+    if (la < 0 || lb < 0) {
+        put_line("FC: FICHIER INTROUVABLE.");
+        serial_write("shell: fc /b missing a=");
+        serial_write(la < 0 ? "1" : "0");
+        serial_write(" b=");
+        serial_write(lb < 0 ? "1" : "0");
+        serial_write("\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    int min = la < lb ? la : lb;
+    int diffs = 0, first = -1, shown = 0;
+    for (int i = 0; i < min; i++) {
+        if (ba[i] != bb[i]) {
+            diffs++;
+            if (first < 0) first = i;
+            if (shown < 8) {
+                char row[SHELL_COLS + 1]; int r = 0;
+                const char *pre = "ECART A L'OCTET ";
+                for (int k = 0; pre[k] && r < 30; k++) row[r++] = pre[k];
+                dir_put_dec(row, &r, (unsigned long)(i + 1), SHELL_COLS);
+                const char *mid = " : ";
+                for (int k = 0; mid[k] && r < SHELL_COLS - 6; k++) row[r++] = mid[k];
+                const char *hx = "0123456789ABCDEF";
+                unsigned char ua = (unsigned char)ba[i], ub = (unsigned char)bb[i];
+                row[r++] = hx[ua >> 4]; row[r++] = hx[ua & 15];
+                row[r++] = ' ';
+                row[r++] = hx[ub >> 4]; row[r++] = hx[ub & 15];
+                row[r] = '\0';
+                put_line(row);
+                shown++;
+            }
+        }
+    }
+    if (diffs == 0 && la != lb) { diffs = 1; if (first < 0) first = min; }
+    if (diffs == 0) {
+        put_line("FC /B: FICHIERS IDENTIQUES.");
+        serial_write("shell: fc /b a=");
+        serial_write(pa);
+        serial_write(" b=");
+        serial_write(pb);
+        serial_write(" identical=1 bytes=");
+        serial_write_dec((uint64_t)la);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line("FC /B: ECARTS TROUVES.");
+        serial_write("shell: fc /b a=");
+        serial_write(pa);
+        serial_write(" b=");
+        serial_write(pb);
+        serial_write(" identical=0 diffs=");
+        serial_write_dec((uint64_t)diffs);
+        serial_write(" first=");
+        serial_write_dec((uint64_t)(first + 1));
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
+static void cmd_systeminfo(void)
+{
+    char row[SHELL_COLS + 1];
+    put_line("WindClone system information");
+    put_line("----------------------------");
+    int n;
+    n = tl_add(row, 0, "Hote: WINDCLONE-PC", (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Version: ", (int)sizeof row);
+    tl_add(row, n, wc_version(), (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Architecture: x86_64", (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Processeurs: 1", (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Memoire totale (Ko): ", (int)sizeof row);
+    n = tl_dec(row, n, (unsigned long)(pmm_total_bytes() / 1024), (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Memoire libre (Ko): ", (int)sizeof row);
+    n = tl_dec(row, n, (unsigned long)(pmm_free_bytes() / 1024), (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Processus actifs: ", (int)sizeof row);
+    n = tl_dec(row, n, (unsigned long)proc_live_count(), (int)sizeof row); put_line(row);
+    n = tl_add(row, 0, "Disque: ", (int)sizeof row);
+    tl_add(row, n, disk_present() ? "present" : "absent", (int)sizeof row); put_line(row);
+    int netup = net_lease_valid();
+    if (netup) {
+        char ip[16];
+        net_ip_str(net_lease_ip(), ip);
+        n = tl_add(row, 0, "Reseau: bail DHCP ", (int)sizeof row);
+        tl_add(row, n, ip, (int)sizeof row); put_line(row);
+    } else {
+        n = tl_add(row, 0, "Reseau: non configure", (int)sizeof row); put_line(row);
+    }
+    n = tl_add(row, 0, "Duree de fonctionnement (s): ", (int)sizeof row);
+    tl_dec(row, n, (unsigned long)(timer_ticks() / 100u), (int)sizeof row); put_line(row);
+    serial_write("shell: systeminfo version=");
+    serial_write(wc_version());
+    serial_write(" procs=");
+    serial_write_dec((uint64_t)proc_live_count());
+    serial_write(" mem_free_kb=");
+    serial_write_dec(pmm_free_bytes() / 1024);
+    serial_write(" disk=");
+    serial_write_dec(disk_present() ? 1 : 0);
+    serial_write(" net=");
+    serial_write_dec((uint64_t)netup);
+    serial_write("\n");
+    shell_set_errorlevel(0);
 }
 
 static void cmd_timeout(int argc, const char *const *argv)
@@ -14748,6 +15392,34 @@ static int batch_one(char *work, int len)
 
 static int batch_for_body(char *line, int len)
 {
+    char *s = line;
+    int n = len;
+    while (n > 0 && (*s == ' ' || *s == '\t')) { s++; n--; }
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+    if (n >= 2 && s[0] == '(' && s[n - 1] == ')') {
+        s++;
+        n -= 2;
+        int total = 0, pos = 0;
+        while (pos < n) {
+            while (pos < n && (s[pos] == '\n' || s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r')) pos++;
+            if (pos >= n) break;
+            int st = pos;
+            while (pos < n && s[pos] != '\n') pos++;
+            int en = pos;
+            while (en > st && (s[en - 1] == '\r' || s[en - 1] == ' ' || s[en - 1] == '\t')) en--;
+            if (en > st) {
+                char seg[BAT_LINE_MAX];
+                int sl = en - st;
+                if (sl > BAT_LINE_MAX - 1) sl = BAT_LINE_MAX - 1;
+                for (int k = 0; k < sl; k++) seg[k] = s[st + k];
+                seg[sl] = '\0';
+                total += batch_run(seg, sl);
+                if (bat_goto_req[0] != '\0') break;
+            }
+            if (pos < n && s[pos] == '\n') pos++;
+        }
+        return total;
+    }
     return batch_run(line, len);
 }
 
@@ -14823,6 +15495,147 @@ static int batch_run(char *work, int len)
     if (chain_has(work, len) && !set_a_line(work))
         return chain_run(work, len, 1);
     return batch_one(work, len);
+}
+
+/* CMD /C et CMD /K (lot 18) : l'interpreteur est deja dans le shell, donc
+ * /c execute la commande de facon synchrone par le meme chemin batch (sans
+ * fenetre pour les programmes) et laisse le code dans ERRORLEVEL ; /k fait
+ * de meme et laisse le invite actif. Un .bat/.cmd passe par cmd_bat(). */
+static void cmd_cmd_raw(const char *rest)
+{
+    while (*rest == ' ' || *rest == '\t') rest++;
+    int keep = 0, mode = 0;
+    if (rest[0] == '/' && (upper(rest[1]) == 'C' || upper(rest[1]) == 'K')) {
+        char after = rest[2];
+        if (after == ' ' || after == '\t' || after == '"' || after == '\0') {
+            keep = upper(rest[1]) == 'K';
+            mode = 1;
+            rest += 2;
+            while (*rest == ' ' || *rest == '\t') rest++;
+        }
+    }
+    if (!mode) {
+        if (*rest == '\0') {
+            serial_write("shell: cmd interactive already at prompt\n");
+            put_line("CMD: INTERPRETEUR DEJA ACTIF.");
+            shell_set_errorlevel(0);
+            return;
+        }
+        put_line("CMD: UTILISER CMD /C COMMANDE OU CMD /K COMMANDE.");
+        serial_write("shell: cmd refused - expected /c or /k\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    char buf[BAT_LINE_MAX];
+    int bl = 0;
+    while (rest[bl] && bl < BAT_LINE_MAX - 1) { buf[bl] = rest[bl]; bl++; }
+    buf[bl] = '\0';
+    while (bl > 0 && (buf[bl - 1] == ' ' || buf[bl - 1] == '\t' || buf[bl - 1] == '\r')) buf[--bl] = '\0';
+    if (bl >= 2 && buf[0] == '"' && buf[bl - 1] == '"') {
+        int q2 = 0;
+        for (int i = 1; i < bl - 1; i++) if (buf[i] == '"') { q2 = 1; break; }
+        if (!q2) {
+            for (int i = 1; i < bl - 1; i++) buf[i - 1] = buf[i];
+            bl -= 2;
+            buf[bl] = '\0';
+        }
+    }
+    serial_write("shell: cmd /");
+    serial_write(keep ? "k" : "c");
+    serial_write(" '");
+    serial_write(buf);
+    serial_write("'\n");
+    if (bl == 0) { shell_set_errorlevel(0); return; }
+    if (is_word(buf, "exit")) {
+        const char *q = buf + 4;
+        while (*q == ' ' || *q == '\t') q++;
+        if (q[0] == '/' && (upper(q[1]) == 'B')) { q += 2; while (*q == ' ' || *q == '\t') q++; }
+        int code = 0, sign = 1;
+        if (*q == '-') { sign = -1; q++; }
+        while (*q >= '0' && *q <= '9') { code = code * 10 + (*q - '0'); q++; }
+        code *= sign;
+        shell_set_errorlevel(code);
+        serial_write("shell: cmd /");
+        serial_write(keep ? "k" : "c");
+        serial_write(" exit code=");
+        serial_write_dec((uint64_t)(code < 0 ? -code : code));
+        serial_write("\n");
+        return;
+    }
+    int i = 0, tn = 0;
+    char tok[160];
+    while (buf[i] == ' ' || buf[i] == '\t') i++;
+    if (buf[i] == '"') {
+        i++;
+        while (buf[i] && buf[i] != '"' && tn < 159) tok[tn++] = buf[i++];
+        if (buf[i] == '"') i++;
+    } else {
+        while (buf[i] && buf[i] != ' ' && buf[i] != '\t' && tn < 159) tok[tn++] = buf[i++];
+    }
+    tok[tn] = '\0';
+    const char *sargv[BAT_ARGS];
+    int sac = 0;
+    sargv[sac++] = "cmd";
+    while (sac < BAT_ARGS - 1 && buf[i]) {
+        while (buf[i] == ' ' || buf[i] == '\t') i++;
+        if (!buf[i]) break;
+        if (buf[i] == '"') {
+            i++;
+            sargv[sac] = &buf[i];
+            while (buf[i] && buf[i] != '"') i++;
+            if (buf[i] == '"') { buf[i] = '\0'; i++; }
+            sac++;
+        } else {
+            sargv[sac] = &buf[i];
+            while (buf[i] && buf[i] != ' ' && buf[i] != '\t') i++;
+            if (buf[i]) { buf[i] = '\0'; i++; }
+            sac++;
+        }
+    }
+    char base[64];
+    int bn = 0;
+    for (int k = 0; tok[k]; k++) {
+        char c = tok[k];
+        if (c == '/' || c == '\\') bn = 0;
+        else if (bn < 60) base[bn++] = c;
+    }
+    base[bn] = '\0';
+    int end = bn, isbat = 0;
+    if (end > 4 && base[end - 4] == '.' &&
+        ((upper(base[end - 3]) == 'B' && upper(base[end - 2]) == 'A' && upper(base[end - 1]) == 'T') ||
+         (upper(base[end - 3]) == 'C' && upper(base[end - 2]) == 'M' && upper(base[end - 1]) == 'D'))) {
+        isbat = 1;
+        end -= 4;
+    }
+    char nm[36];
+    int nn = 0;
+    for (int k = 0; k < end && nn < 32; k++) nm[nn++] = base[k];
+    nm[nn] = '\0';
+    if (!isbat && nn > 0) {
+        char bp[BAT_PATH_MAX];
+        if (bat_path(nm, bp, sizeof bp) > 0 && vfs_exists(bp)) isbat = 1;
+    }
+    if (isbat) {
+        const char *sargs[BAT_ARGS - 1];
+        int sn = 0;
+        for (int k = 1; k < sac && sn < BAT_ARGS - 1; k++) sargs[sn++] = sargv[k];
+        bat_call_script(nm, sn, sargs);
+        return;
+    }
+    int saved_active = bat_active;
+    int saved_held = keep_errorlevel;
+    keep_errorlevel = 0;
+    bat_active = 1;
+    char work[BAT_LINE_MAX];
+    for (int k = 0; k <= bl && k < BAT_LINE_MAX; k++) work[k] = buf[k];
+    batch_run(work, bl);
+    bat_active = saved_active;
+    keep_errorlevel = saved_held;
+    serial_write("shell: cmd /");
+    serial_write(keep ? "k" : "c");
+    serial_write(" done errorlevel=");
+    serial_write_dec((uint64_t)(last_errorlevel < 0 ? -last_errorlevel : last_errorlevel));
+    serial_write("\n");
 }
 
 
@@ -15417,6 +16230,50 @@ static void bat_run_text(const char *path, char *text, const char *name,
         if (*p == '\n')
             p++;
         line[l] = '\0';
+
+        /* Lot 18 : FOR ... DO ( bloc multi-lignes ). Les lignes du bloc sont
+         * recoltees jusqu'a ')', jointes par '\n' dans la ligne FOR, puis
+         * batch_for_body les rejoue une par une pour chaque element. */
+        if (is_word(line, "for")) {
+            int e = l;
+            while (e > 0 && (line[e - 1] == ' ' || line[e - 1] == '\t')) e--;
+            if (e > 0 && line[e - 1] == '(') {
+                int k = e - 1;
+                while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t')) k--;
+                int w = k;
+                while (w > 0 && line[w - 1] != ' ' && line[w - 1] != '\t') w--;
+                if (k - w == 2 && upper(line[w]) == 'D' && upper(line[w + 1]) == 'O') {
+                    int blen = l;
+                    while (*p != '\0') {
+                        const char *ls = p;
+                        const char *le = p;
+                        while (*le != '\0' && *le != '\n') le++;
+                        const char *q = le;
+                        if (*q == '\n') q++;
+                        int a = 0;
+                        while (ls + a < le && (ls[a] == ' ' || ls[a] == '\t')) a++;
+                        int b = (int)(le - ls);
+                        while (b > a && (ls[b - 1] == '\r' || ls[b - 1] == ' ' || ls[b - 1] == '\t')) b--;
+                        p = q;
+                        if (b - a == 1 && ls[a] == ')') {
+                            if (blen < BAT_LINE_MAX - 1) line[blen++] = ')';
+                            break;
+                        }
+                        if (b > a) {
+                            if (blen + (b - a) + 2 >= BAT_LINE_MAX) {
+                                serial_write("shell: batch for block refused - too long\n");
+                                put_line("BLOC FOR TROP LONG.");
+                                break;
+                            }
+                            line[blen++] = '\n';
+                            for (int x = a; x < b; x++) line[blen++] = ls[x];
+                        }
+                    }
+                    line[blen] = '\0';
+                    l = blen;
+                }
+            }
+        }
 
         if (l == 0)
             continue;                 /* a blank line is not a command */

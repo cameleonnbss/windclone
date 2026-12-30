@@ -1152,10 +1152,11 @@ int64_t vfs_read(int fd, void *buf, uint64_t len)
  * pixels into the log and slow the UART path down. This stateful filter
  * recognises RS 'R' + four hex digits (small pictures) and RS 'S' + eight hex
  * digits (the 640x480 window rasters, including the browser's 612x368 page
- * frames) and drops the W*H*3 bytes that follow, while the console sink still
- * receives every original byte. */
+ * frames), and RS 'P' + sixteen hex digits (a picture patch: x, y, w, h) and
+ * drops the W*H*3 bytes that follow, while the console sink still receives
+ * every original byte. */
 static int ser_stage, ser_hdrn, ser_rem, ser_kind;
-static unsigned char ser_hex[8];
+static unsigned char ser_hex[16];
 
 static void serial_filtered(const char *buf, size_t len)
 {
@@ -1181,7 +1182,7 @@ static void serial_filtered(const char *buf, size_t len)
             if (c == 0x1E) ser_stage = 1;
             else out[on++] = (char)c;
         } else if (ser_stage == 1) {
-            if (c == 'R' || c == 'S') { ser_kind = c; ser_stage = 2; ser_hdrn = 0; }
+            if (c == 'R' || c == 'S' || c == 'P') { ser_kind = c; ser_stage = 2; ser_hdrn = 0; }
             else if (c == 0x1E) { /* stay */ }
             else { ser_stage = 0; out[on++] = (char)c; }
         } else if (ser_stage == 2) {
@@ -1191,13 +1192,19 @@ static void serial_filtered(const char *buf, size_t len)
             else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
             if (v < 0) { ser_stage = 0; continue; }
             ser_hex[ser_hdrn++] = (unsigned char)v;
-            int want = ser_kind == 'R' ? 4 : 8;
+            int want = ser_kind == 'R' ? 4 : (ser_kind == 'P' ? 16 : 8);
             if (ser_hdrn == want) {
                 int w, h, okmax;
                 if (ser_kind == 'R') {
                     w = ser_hex[0] * 16 + ser_hex[1];
                     h = ser_hex[2] * 16 + ser_hex[3];
                     okmax = w <= 192 && h <= 128;
+                } else if (ser_kind == 'P') {
+                    w = (ser_hex[8] << 12) | (ser_hex[9] << 8) |
+                        (ser_hex[10] << 4) | ser_hex[11];
+                    h = (ser_hex[12] << 12) | (ser_hex[13] << 8) |
+                        (ser_hex[14] << 4) | ser_hex[15];
+                    okmax = w <= 640 && h <= 480;
                 } else {
                     w = (ser_hex[0] << 12) | (ser_hex[1] << 8) |
                         (ser_hex[2] << 4) | ser_hex[3];

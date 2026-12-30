@@ -5,5 +5,8 @@
 void *duk_port_alloc(void *udata, unsigned long size);
 void *duk_port_realloc(void *udata, void *ptr, unsigned long size);
 void  duk_port_free(void *udata, void *ptr);
+/* Duktape internal fatal errors: logged, counted, never kill the process. */
+unsigned long wc_port_fatal_count(void);
+void wc_port_reset_fatal(void);
 
 #endif

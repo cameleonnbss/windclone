@@ -6,7 +6,7 @@
  *   /heal                        /tp <x> <y> <z>
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
- *   /mob <name> [dist]           /kill
+ *   /mob <name> [dist]           /kill       /redstone
  *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
  *   /weather clear|rain          /help
  *                                (springs along a column or row of the window)
@@ -34,7 +34,8 @@ enum {
     WC_CHEAT_KILL,
     WC_CHEAT_LIQUID,
     WC_CHEAT_WEATHER,
-    WC_CHEAT_HELP
+    WC_CHEAT_HELP,
+    WC_CHEAT_REDSTONE   /* lot 0.1.801: redstone test rig in front of the player */
 };
 
 struct wc_cheat {
@@ -96,6 +97,9 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "acacia_door", WC_B_ACACIA_DOOR },
         { "bucket", WC_I_BUCKET }, { "water_bucket", WC_I_WATER_BUCKET },
         { "lava_bucket", WC_I_LAVA_BUCKET },
+        /* lot 0.1.801: redstone items */
+        { "lever", WC_B_LEVER_OFF }, { "redstone_torch", WC_B_REDSTONE_TORCH },
+        { "iron_door", WC_B_IRON_DOOR },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;
@@ -297,6 +301,11 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else if (t1[0] == 'c' && t1[1] == 'l' && t1[2] == 'e' && t1[3] == 'a' &&
                  t1[4] == 'r' && t1[5] == 0) out->a = 0;
         else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'd' && cmd[3] == 's' && cmd[4] == 't' &&
+        cmd[5] == 'o' && cmd[6] == 'n' && cmd[7] == 'e' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_REDSTONE;
         return 0;
     }
     if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'l' && cmd[3] == 'p' && cmd[4] == 0) {

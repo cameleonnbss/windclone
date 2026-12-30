@@ -169,7 +169,7 @@ persistants, formulaires POST, historique et favoris persistants dans
 ## Differences connues avec Edge
 
 - Le rendu reste un moteur HTML/CSS interne (pas Chromium) : la liste exacte
-  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.801,
+  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.805,
   est en fin de document (section « Rendu exact : supporte et manquant ») ;
   les limitations historiques des sections precedentes peuvent avoir ete
   levees par les lots suivants.
@@ -1224,7 +1224,7 @@ Lecture :
   pastille « N alertes » le signale sans bloquer.
 
 
-## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact
+## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact (integre sur main 0.1.805)
 
 - **Lancement sous la main 0.1.800** : sur l'ISO 0.1.800 construite avec la
   carte memoire courante (~46 Mio utilisables en QEMU `-m 512`), le binaire
@@ -1267,9 +1267,12 @@ Lecture :
   unsupported - using HTTP/1.1`) et sert la page en HTTP/1.1 ; le proxy HTTPS
   CONNECT est livre a la place. » Le navigateur et `curl` restent donc en
   HTTP/1.1 sur TLS 1.2/1.3 negocie par BearSSL.
-- **Preuves ISO 0.1.801** : ISO finale `windclone-0.1.801.iso` SHA-256
-  `b5491bf627dab2edb3ed95438eeb12ec5374a9545ab9c7e60e926e11c5fd1f8f`
-  (164 241 408 octets, build `make -j4` rc=0 ; la documentation n'entre pas
+- **Preuves ISO 0.1.805** : main avait avance a 0.1.804 (`4334e8e0`,
+  autres lots) pendant le lot ; `origin/main` a ete fusionne dans la branche
+  sans reecriture, puis `WC_VERSION` passe a 0.1.805. ISO finale
+  `windclone-0.1.805.iso` SHA-256
+  `8fb7f28599368d5e73c42f0647535f51cc2abc9a6f978d459be7254f3617b0d6`
+  (164 347 904 octets, build `make -j4` rc=0 ; la documentation n'entre pas
   dans l'ISO). Les 13 scenarios navigateur rejoues sur cette ISO finale
   donnent tous rc=0 : `edge-v2.py` (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py`
   (`EDGE V2 REAL HTTPS OK`, 3 ok : example.com, github.com,
@@ -1277,25 +1280,33 @@ Lecture :
   `edgecss` (rc=0, `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6
   fontface=1`, 66 items) ; `edge-fidelite` (`EDGE FIDELITE TEST OK`, 6 groupes
   ok, 0 echec, Wikipedia 400 913 octets rendue et defilee) ; `browserjs`
-  (`scripts=3 ok=2 erreurs=1` attendu, `title JS WindClone`, gzip 12 150 ->
-  620 126 octets) ; `tls` (rc=0, TLS 1.2) ; `tlscert` (rc=0, certificat
-  auto-signe rejete) ; `browserhttps` (rc=0, `https: status 2`) ;
-  `https_real` (rc=0, example.com et github.com en TLS 1.2 valide) ;
-  `navigateur-lot2` (`NAVIGATEUR LOT2 TEST OK`, 7 ok) ; `navigateur-lot3`
-  (`NAVIGATEUR LOT3 TEST OK`, 5 ok) ; `dlprogress` (barre, pourcentage,
-  vitesse, Annuler supprime le partiel, telechargement normal termine).
-  `make test-cxx` rc=0 : users 58/0, wcpkg 46/0, win32_seh 43/0, tmpfs 266 ok,
-  sh_core 57/0, top 17/0, utime 38 ok, sh 89/0, text 244/0, coreutils 101/0,
-  toybox 72 ok, tar 261/0, utimes 33/0. `test-python.py` rc=0 :
-  `PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`.
-  Captures : 46 PNG modifies ou ajoutes verifies avec en-tete PNG
-  (`\x89PNG\r\n\x1a\n`), aucun PPM renomme ; captures cles ouvertes a l'oeil
+  (`scripts=3 ok=2 erreurs=1` attendu, `title JS WindClone`) ; `tls` (rc=0,
+  TLS 1.2) ; `tlscert` (rc=0, certificat auto-signe rejete) ; `browserhttps`
+  (rc=0, `https: status 2`) ; `https_real` (rc=0, example.com et github.com en
+  TLS 1.2 valide) ; `navigateur-lot2` (`NAVIGATEUR LOT2 TEST OK`, 7 ok) ;
+  `navigateur-lot3` (`NAVIGATEUR LOT3 TEST OK`, 5 ok) ; `dlprogress` (barre,
+  pourcentage, vitesse, Annuler supprime le partiel, telechargement normal
+  termine). `test-python.py` rc=0 : `PYTHON TEST OK (59 script markers,
+  MicroPython via /bin/sh)`.
+  `make test-cxx` rc=2 : un seul echec, preexistant de l'autre lot jeux, dans
+  `wincraft_caves_test` (194 checks, 1 failure, `only torch and lava emit
+  light`, car `wc_light_emit(WC_B_REDSTONE_TORCH) == 7` ; fichier wincraft non
+  touche par ce lot) ; tous les autres tests passent : pax 14/0, part 13/0,
+  htmlui/expr/explorer nat/filter/detail/notewin OK, browser_layout 329 ok,
+  taskmgr 23 ok, wincraft_logic OK, wincraft_survival OK, awk 91/0, tar 94/0,
+  make 189/189, cron 299/299, dfdu 47/0, locale 143/143, wincraft_biomes 723
+  ok, cu 39/0, users 58/0, wcpkg 46/0, win32_seh 43/0, tmpfs 266 ok, sh_core
+  57/0, top 17/0, utime 38 ok, sh 89/0, text 244/0, coreutils 101/0, toybox
+  72 ok, tar 261/0, utimes 33/0.
+  Captures : 46 PNG du lot modifies ou ajoutes par rapport a `origin/main`,
+  et les 394 PNG de `captures/` scannes, ont tous un en-tete PNG valide
+  (`\x89PNG\r\n\x1a\n`) ; aucun PPM renomme. Captures cles ouvertes a l'oeil
   (edgechrome newtab/menus, edge-v2 tabs, edge-v2-real Wikipedia,
   edge-fidelite Wikipedia defilee) : pages ouvertes et lisibles.
 
 ### Rendu exact : supporte et manquant
 
-Etat verifie par les scenarios de l'ISO 0.1.801 (les compteurs de chaque
+Etat verifie par les scenarios de l'ISO 0.1.805 (les compteurs de chaque
 scenario sont donnes avec les preuves ci-dessus). Cette liste est la reference
 pour ce qui s'affiche ou non ; une fonction absente n'est pas simulee.
 
@@ -1434,3 +1445,91 @@ Manque :
 - Rendu non Chromium : pas de moteur de composition GPU, pas de composants
   natifs Edge (Collections/PDF/lecteur PDF), pas de DRM, pas de synchronisation
   de compte ; HTTP/2 non implemente (justification ci-dessus).
+
+## Lot 0.1.801 : trame partielle, repli Google confirme, Duktape non bloquant, sites reels
+
+### 1. Defilement : trame partielle noyau/WM/navigateur
+
+- Protocole raster : nouveau record RS `'P'` (0x1E `'P'` + 16 chiffres hex :
+  x, y, w, h sur 16 bits chacun, puis RGB24 pour w*h pixels). Le noyau
+  (`src/kernel/ui/desktop/shell.c`) ecrit le patch dans le raster existant,
+  memorise ses rectangles sales (`rdmg`, 8 max, repli plein si debordement)
+  et expose `shell_program_damage_rects()` / `shell_program_map_rect()`
+  (`src/kernel/include/shell.h`). Le filtre serie (`src/kernel/fs/vfs.c`)
+  reconnait aussi `'P'` et retire le payload de la sortie serie (sinon
+  124 Kio de pixels par cran etaient recopies vers l'UART et le journal,
+  ce qui coutait ~200 ms par cran sous TCG).
+- WM (`src/kernel/ui/desktop/desktop.c`) : les fenetres `WIN_PROGRAM`
+  endommagent les rectangles du patch (repli fenetre entiere si aucun).
+  Une seule composition de scene par trame, ecretee sur la boite englobante
+  des dommages, puis un flip par rectangle de dommage (`gfx: flip N rects,
+  A px`). Rejouer la scene par rectangle coutait plus que les pixels gagnes.
+- Navigateur (`src/browser/render/browser_gfx_ui.c`) : chemin rapide dans
+  `gfx_present()` quand la page est simple (pas d'overlay, de champ actif,
+  de menu, de sticky/fixed, d'alerte, meme page et meme digest). Le buffer
+  est decale de `dpx` lignes, la bande exposee est peinte dans un clip, la
+  barre de defilement est redessinee, puis 2 patches `'P'` sont emis
+  (`browser: trame partielle dy=66 rects=2 sh=0 pt=0 em=0`). Un surface qui
+  affiche un raster n'est plus marque sale par ses lignes de journal texte
+  (sinon chaque log du navigateur redeclenchait une fenetre entiere).
+
+Mesures (QEMU TCG, `-m 1024`, meme sonde, 12 crans de molette de suite,
+page locale longue `long.html` : 37 376 o, 5 924 items, h=11 276 px,
+fenetre 612x368, pas de 66 px par cran) :
+
+| Mesure | 0.1.791 (trame pleine) | 0.1.801 (trame partielle) |
+|---|---|---|
+| Latence par cran (moyenne 12 crans, envoi HMP sans attente) | 72,2 ms | 46,1 ms |
+| Images par seconde (1000 / latence) | 13,9 i/s | 21,7 i/s |
+| Gain | - | x1,57 (+56 %) |
+| Surface recomposee / flippee par cran | 225 600 px (fenetre entiere, 3 rects) | 41 432 px (bande + barre + horloge, 4 rects) |
+| Travail navigateur par cran (horloge `wc_ticks`) | peinture + emission pleine | sh=0..10 ms, pt=0..10 ms, em=0..10 ms |
+| Octets de pixels envoyes par cran | 676 800 o (S) | 124 296 o (2 P) |
+
+Lecture : le plafond de ~120 ms des mesures precedentes venait de l'attente
+de 0,12 s du moniteur HMP, pas du rendu ; en envoyant la molette sans cette
+attente, la trame partielle divise la surface flippee par 5,4 et le temps
+par cran par 1,57. Les chiffres restent ceux de QEMU TCG (pas un CPU natif).
+Reste : le chemin rapide exige une page simple sans sticky/fixed/alerte ;
+les pages degradees ou avec overlays gardent la trame pleine.
+
+### 2. Recherche Google
+
+- Cause reelle (confirmee en 0.1.801) : `https://www.google.com/search?q=...`
+  redirige maintenant vers `https://consent.google.com/ml?continue=...`
+  (consentement), puis vers la page « Enable JavaScript to use search » ;
+  aucun resultat HTML sans JavaScript moderne. `google_needs_js()` reconnait
+  deja `consent.google.com`, « Avant d'acc », « Before you continue to
+  Google », `enablejs`, `/httpservice/retry/`, etc.
+- Repli propre verifie en QEMU : Ctrl+L puis
+  `https://www.google.com/search?q=windclone` donne
+  `browser: navigate ...` -> `browser: session absente
+  url=https://consent.google.com/ml?...` ->
+  `browser: google sans js -> https://html.duckduckgo.com/html/?q=windclone`
+  -> titre « windclone at DuckDuckGo », statut `code=200 bytes=32411
+  duration=600ms cert=TLS 1.2 AES-128-GCM CN=*.duckduckgo.com - CERT VALIDE`,
+  5 images ok. Si DuckDuckGo est bloque (challenge anti-robot), repli
+  secondaire Bing puis page locale `search_unavailable_page()`.
+
+### 3. Duktape : `wc_port_fatal` ne tue plus le navigateur
+
+- `src/browser/js/duk_port.c` : `wc_port_fatal` journalise
+  `duktape: fatal: <message>` sur stderr (8 fois max), incremente
+  `wc_port_fatal_count()`, puis revient sans `wc_exit(1)` ; le contexte JS
+  garde la main.
+- `src/browser/js/browser_js.c` : `br_js_error_count()` inclut le compteur
+  fatal, donc la pastille sante le signale ; remis a zero avec les autres
+  erreurs JS. Compile et `make test-cxx` / `make test-rust` verts ; aucun
+  test existant ne declenche ce chemin, il n'a donc pas ete vu en QEMU.
+
+### 4. Sites reels testes en 0.1.801 (QEMU, RTC reelle)
+
+| Site | Resultat | Ce qui casse / note |
+|---|---|---|
+| GitHub `https://github.com/` | rendu custom GH home, titre « GitHub - Change is constant... », code 200, 532 382 o, 830 ms, TLS 1.2 CHACHA20 CN=github.com | 9 erreurs JS (bundles modernes : SyntaxError, `landing-pages` 2,35 Mo > limite 4 Mio) -> pastille « 9 alertes » ; mise en page correcte (capture verifiee) |
+| Wikipedia `fr.wikipedia.org/wiki/Windows_11` | 400 914 o, 6 130 ms, gfx 6 738 items, h=21 971, 2 builds, 10 images ok (logo, wordmark SVG, WebP/PNG), 0 echec | rien de casse ; layout libcss ~790 ms |
+| YouTube `https://www.youtube.com/` | 957 846 o, 980 ms, gfx 6 276 items, h=15 059, 9 vignettes 160x120 ok | aucune erreur bloquante ; JS moderne ignore |
+| Franceinfo `https://www.franceinfo.fr/` | 1 426 143 o, 500 ms, gfx 1 049 items, h=10 406, 46 erreurs JS, 1-2 erreurs CSS | avant : 3 alertes `gfx: image echec illisible https://www.franceinfo.fr/data:image/svg+xml,...` ; corrige : les URI `data:`, `about:`, `blob:` sont ignorees avant `resolve_link()` et `gfx_img_pending_add()` (`src/browser/render/browser_gfx.c`), re-test : img=0, 0 echec, plus de requete bidon ; reste : mise en page CSS moderne tres degradee (en-tete et liens, pas de grille de cartes) |
+| Google Search | repli DDG propre (voir section 2) | pas de resultats Google natifs sans JS moderne |
+
+- Aucune ressource tierce ajoutee ce lot : `docs/CREDITS.md` inchange.

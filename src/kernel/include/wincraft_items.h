@@ -96,6 +96,14 @@ enum {
     WC_B_BIRCH_DOOR, WC_B_BIRCH_DOOR_UP, WC_B_BIRCH_DOOR_OPEN, WC_B_BIRCH_DOOR_UP_OPEN,
     WC_B_SPRUCE_DOOR, WC_B_SPRUCE_DOOR_UP, WC_B_SPRUCE_DOOR_OPEN, WC_B_SPRUCE_DOOR_UP_OPEN,
     WC_B_ACACIA_DOOR, WC_B_ACACIA_DOOR_UP, WC_B_ACACIA_DOOR_OPEN, WC_B_ACACIA_DOOR_UP_OPEN,
+    /* lot 0.1.801: redstone. Iron door: same four states as the wood doors,
+     * wood index 4 in door_wood(); the door never opens by hand. Lever:
+     * off/on, right click toggles it and it powers its six neighbours. Redstone
+     * torch: lit by default, turns off when a lit lever touches it; a lit
+     * lever or lit redstone torch opens an adjacent iron door. */
+    WC_B_IRON_DOOR, WC_B_IRON_DOOR_UP, WC_B_IRON_DOOR_OPEN, WC_B_IRON_DOOR_UP_OPEN,
+    WC_B_REDSTONE_TORCH, WC_B_REDSTONE_TORCH_OFF,
+    WC_B_LEVER_OFF, WC_B_LEVER_ON,
     WC_BLOCK_COUNT
 };
 
@@ -135,7 +143,8 @@ enum {
     WC_SC_FURNACE,
     WC_SC_PAUSE,
     WC_SC_DEAD,
-    WC_SC_WIN
+    WC_SC_WIN,
+    WC_SC_WORLDS
 };
 
 /* Menu actions returned by wcui_click() to the C engine. */
@@ -163,7 +172,13 @@ enum {
     WC_ACT_CRAFT_RECIPE,
     WC_ACT_CLOSE,
     WC_ACT_WIN_NEXT,
-    WC_ACT_WIN_TITLE
+    WC_ACT_WIN_TITLE,
+    /* lot 0.1.801: world selection (Solo keeps the quick play path) */
+    WC_ACT_TITLE_WORLDS,
+    WC_ACT_WORLDS_CREATE,
+    WC_ACT_WORLDS_LOAD,
+    WC_ACT_WORLDS_DELETE,
+    WC_ACT_WORLDS_BACK
 };
 
 #endif

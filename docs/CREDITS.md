@@ -1231,7 +1231,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
 
-## Lot navigateur 0.1.801 (issue #222)
+## Lot navigateur 0.1.801 (issue #222, integre dans 0.1.805)
 
 - Aucune nouvelle bibliotheque, police, image ou ressource tierce n'a ete
   ajoutee pour ce lot. Les corrections memoire (`wc_mmap` via `wcbig.h`),
@@ -1247,5 +1247,24 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `captures/edge-v2-real-*.png`, `captures/edge-fidelite-*.png`,
   `captures/navigateur-lot2-*.png`, `captures/navigateur-lot3-*.png` et les
   copies `captures/edgechrome-0.1.801-*.png`) sont des captures d'ecran
-  reelles de QEMU sur l'ISO WindClone 0.1.801, encodees en PNG par
+  reelles de QEMU sur l'ISO WindClone 0.1.805, encodees en PNG par
   `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
+
+## Lot cmd 18 (0.1.802)
+
+Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
+(`shell.c`), les tests et les scripts de preuve sont du code original
+WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
+BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
+reseau du noyau deja presents. Aucune nouvelle licence tierce.
+## Lot jeux 0.1.803
+
+- Aucune ressource tierce nouvelle : levier, torche de redstone et porte en
+  fer utilisent des textures procedurales derivees des tuiles CC0 deja
+  creditees (Rosources, voir NOTICE.md) ou dessinees par le code ; le banc de
+  test `/redstone`, les tests `wincraft-redstone-test.py`,
+  `wincraft-worlds-test.py`, `wincraft-cycle-test.py` (complete) et
+  `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
+  licence MIT.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
+  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.

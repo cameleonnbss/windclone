@@ -4376,6 +4376,8 @@ static int gfx_img_failed(const char *url)
 
 static void gfx_img_pending_add(const char *url, int mw, int mh)
 {
+    if (gf_ci_eq_n(url, "data:", 5) || gf_ci_eq_n(url, "about:", 6))
+        return;
     for (int i = 0; i < g_pending_n; i++)
         if (seq(g_pending[i].url, url)) {
             if (mw > g_pending[i].maxw) g_pending[i].maxw = (int16_t)mw;
@@ -4641,6 +4643,12 @@ static void g_image_dims(int ni, const struct g_style *st, int cw, int *ow, int 
     static char tmp[BR_URL_MAX];
     url[0] = '\0';
     g_img_pick_url(ni, tmp, sizeof tmp);
+    /* Inline SVG/data images (logos, placeholders, sprites) are not files the
+     * engine can decode: drop them before resolve_link() turns them into a
+     * bogus https://site/data:... request counted as a broken image. */
+    if (gf_ci_eq_n(tmp, "data:", 5) || gf_ci_eq_n(tmp, "about:", 6) ||
+        gf_ci_eq_n(tmp, "blob:", 5))
+        tmp[0] = '\0';
     if (tmp[0]) {
         /* resolve relative to the current page */
         char res[BR_URL_MAX];

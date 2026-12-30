@@ -33,12 +33,11 @@ void doomgeneric_Create(int argc, char **argv);
 void doomgeneric_Tick(void);
 /* vendor/doom/wc_port.c: player health/armor/ammo/weapons and state telemetry */
 extern void wc_doom_report(void);
-/* vendor/doom/wc_port.c: test hook that calls the engine's G_ExitLevel() */
-extern void wc_doom_debug_exit(void);
 extern int gamestate;                    /* gamestate_t: 0 = GS_LEVEL */
+extern int menuactive;                   /* in-game menu is on screen */
 
 /* ---- key queue ---------------------------------------------------------- */
-#define KEYQ_N 32
+#define KEYQ_N 128
 static struct { unsigned char pressed, key; } keyq[KEYQ_N];
 static int keyq_head, keyq_tail;
 static unsigned char key_held[256];
@@ -67,6 +66,23 @@ static int mouse_buttons(void)
            (mouse_middle() ? 4 : 0);
 }
 
+/* 0.1.802: mouse in the DOOM menus and options. Outside a level the engine
+ * does not read ev_mouse, so the pointer drives the same key events as the
+ * keyboard: 14 px of motion move one line (up/down) or change one option
+ * value (left/right), the left button confirms (Enter) and the right button
+ * goes back (Escape). Nothing changes in the engine (vendor/doom). */
+#define MENU_MOUSE_STEP 14
+static int menu_mx, menu_my;
+
+static void menu_mouse_key(unsigned char key, const char *what)
+{
+    key_push(1, key);
+    key_push(0, key);
+    serial_write("doom: menu mouse ");
+    serial_write(what);
+    serial_write("\n");
+}
+
 static void mouse_poll(void)
 {
     int dx = 0, dy = 0;
@@ -74,7 +90,22 @@ static void mouse_poll(void)
     int buttons = mouse_buttons();
     if (dx == 0 && dy == 0 && buttons == mouse_last_buttons)
         return;
+    int pressed = buttons & ~mouse_last_buttons;
     mouse_last_buttons = buttons;
+    /* the in-game menu keeps gamestate at GS_LEVEL and raises menuactive */
+    if (menuactive || gamestate != 0) {
+        menu_mx += dx;
+        menu_my += dy;
+        while (menu_my >= MENU_MOUSE_STEP) { menu_my -= MENU_MOUSE_STEP; menu_mouse_key(KEY_DOWNARROW, "down"); }
+        while (menu_my <= -MENU_MOUSE_STEP) { menu_my += MENU_MOUSE_STEP; menu_mouse_key(KEY_UPARROW, "up"); }
+        while (menu_mx >= MENU_MOUSE_STEP) { menu_mx -= MENU_MOUSE_STEP; menu_mouse_key(KEY_RIGHTARROW, "right"); }
+        while (menu_mx <= -MENU_MOUSE_STEP) { menu_mx += MENU_MOUSE_STEP; menu_mouse_key(KEY_LEFTARROW, "left"); }
+        if (pressed & 1) menu_mouse_key(KEY_ENTER, "select");
+        if (pressed & 2) menu_mouse_key(KEY_BACKSPACE, "back");
+        return;
+    }
+    menu_mx = 0;
+    menu_my = 0;
     int next = (mq_head + 1) % MQ_N;
     if (next != mq_tail) {
         mq[mq_head].dx = dx;
@@ -180,12 +211,6 @@ void doom_poll_keys(void)
     while ((ev = keyboard_take_raw()) >= 0) {
         int sc = ev & 0xFF;
         int down = (ev >> 8) & 1;
-        /* F9 in a level: test hook, leaves the level through G_ExitLevel()
-         * (the exit switch path); the engine never sees this key */
-        if ((sc & 0x7F) == 0x43 && gamestate == 0) {
-            if (!(sc & 0x80)) wc_doom_debug_exit();
-            continue;
-        }
         unsigned char k = (sc & 0x80) ? scan_to_doom_ext(sc & 0x7F)
                                       : scan_to_doom(sc);
         if (k) key_push(down, k);
@@ -275,6 +300,7 @@ void doom_open(void)
     keyq_head = keyq_tail = 0;
     mq_head = mq_tail = 0;
     mouse_last_buttons = 0;
+    menu_mx = menu_my = 0;
     memset(key_held, 0, sizeof key_held);
     usemouse = 1;
     while (keyboard_take_raw() >= 0) { }   /* drop keys typed before DOOM */
@@ -356,6 +382,7 @@ void doom_focus_lost(void)
     while (keyboard_take_raw() >= 0) { }
     mq_head = mq_tail = 0;
     mouse_last_buttons = 0;
+    menu_mx = menu_my = 0;
     mouse_capture(0);
     doom_log("focus lost");
 }

@@ -138,6 +138,8 @@ def run(proc):
     check(r"wincraft: mobdef zombie hp=20 hostile=1", "mobdef: zombie is hostile with 20 hp", 5, 0)
     check(r"wincraft: mobdef cow hp=10 hostile=0", "mobdef: cow is passive with 10 hp", 5, 0)
     check(r"wincraft: mobdef creeper hp=20 hostile=1", "mobdef: creeper is hostile with 20 hp", 5, 0)
+    check(r"wincraft: mobdef skeleton hp=20 hostile=1", "mobdef: skeleton is hostile with 20 hp", 5, 0)
+    check(r"wincraft: mobdef spider hp=16 hostile=1", "mobdef: spider is hostile with 16 hp", 5, 0)
     time.sleep(0.8)
     m.click(512, 333)                 # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
@@ -155,6 +157,22 @@ def run(proc):
             print("PASS: the cow plays its own sound (sfx mob_cow)")
         else:
             fail("no sfx mob_cow when the cow spawned")
+
+    # ---- lot 0.1.803: skeleton and spider, their models and own sounds ----
+    pos = len(log_text())
+    m.type_text("/mob skeleton 3\n")
+    check(r"wincraft: cheat mob skeleton dist=3", "/mob skeleton 3 puts a skeleton 3 blocks ahead", 8, pos)
+    check(r"wincraft: mob spawn skeleton dist=3", "the skeleton spawn is logged", 5, pos)
+    check(r"wincraft: sfx mob_skeleton", "the skeleton plays its own sound (sfx mob_skeleton)", 3, pos)
+    time.sleep(0.6)
+    m.shot("/tmp/wc-b8-cycle-skeleton.ppm")
+    pos = len(log_text())
+    m.type_text("/mob spider 2\n")
+    check(r"wincraft: cheat mob spider dist=2", "/mob spider 2 puts a spider 2 blocks ahead", 8, pos)
+    check(r"wincraft: mob spawn spider dist=2", "the spider spawn is logged", 5, pos)
+    check(r"wincraft: sfx mob_spider", "the spider plays its own sound (sfx mob_spider)", 3, pos)
+    time.sleep(0.6)
+    m.shot("/tmp/wc-b8-cycle-spider.ppm")
 
     # ---- night: /time set night logs night and hostile mobs spawn --------
     pos = len(log_text())

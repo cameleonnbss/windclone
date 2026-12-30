@@ -135,6 +135,13 @@ void shell_program_clear_dirty_all(void);
 /* Non-zero when *this* slot's surface changed since it was last painted, so the
  * compositor can damage only the window whose text moved (0 for a free slot). */
 int  shell_program_dirty_slot(int slot);
+/* Dirty raster rectangles (x,y,w,h in raster pixels) of a slot's picture, so
+ * the compositor damages and recomposes only the patched region. */
+int  shell_program_damage_rects(int slot, int *out, int max);
+/* Map a raster rect to the screen rect the window painter draws it in. */
+int  shell_program_map_rect(int slot, int x, int y, int width, int height, int fill,
+                            int rx, int ry, int rw, int rh,
+                            int *ox, int *oy, int *ow, int *oh);
 
 /* The user closed the window: free its slot. Does not touch the process. */
 void shell_program_close(int slot);

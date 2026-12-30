@@ -98,6 +98,52 @@ static void gfx_emit_frame(void)
     if (on > 0) wc_write(STDOUT_FILENO, out, on);
 }
 
+/* Send one rectangle of the canvas as an RS 'P' patch record: 16 hex digits
+ * (x, y, w, h, 16-bit each) then RGB24 pixels for that box only. The kernel
+ * writes them into the existing raster and damages just that box, so a scroll
+ * does not resend the whole 612x368 frame. */
+static void gfx_emit_partial(int px, int py, int pw, int ph)
+{
+    if (px < 0 || py < 0 || pw <= 0 || ph <= 0) return;
+    if (px + pw > GFX_W || py + ph > GFX_H) return;
+    char hdr[18];
+    hdr[0] = 0x1E;
+    hdr[1] = 'P';
+    hdr[2] = gfx_hexd((unsigned)px >> 12);
+    hdr[3] = gfx_hexd((unsigned)px >> 8);
+    hdr[4] = gfx_hexd((unsigned)px >> 4);
+    hdr[5] = gfx_hexd((unsigned)px);
+    hdr[6] = gfx_hexd((unsigned)py >> 12);
+    hdr[7] = gfx_hexd((unsigned)py >> 8);
+    hdr[8] = gfx_hexd((unsigned)py >> 4);
+    hdr[9] = gfx_hexd((unsigned)py);
+    hdr[10] = gfx_hexd((unsigned)pw >> 12);
+    hdr[11] = gfx_hexd((unsigned)pw >> 8);
+    hdr[12] = gfx_hexd((unsigned)pw >> 4);
+    hdr[13] = gfx_hexd((unsigned)pw);
+    hdr[14] = gfx_hexd((unsigned)ph >> 12);
+    hdr[15] = gfx_hexd((unsigned)ph >> 8);
+    hdr[16] = gfx_hexd((unsigned)ph >> 4);
+    hdr[17] = gfx_hexd((unsigned)ph);
+    wc_write(STDOUT_FILENO, hdr, sizeof hdr);
+    char out[4095];
+    unsigned on = 0;
+    for (int yy = py; yy < py + ph; yy++) {
+        for (int xx = px; xx < px + pw; xx++) {
+            uint32_t c = gfx_fb[yy * GFX_MAX_W + xx];
+            out[on++] = (char)((c >> 16) & 255);
+            out[on++] = (char)((c >> 8) & 255);
+            out[on++] = (char)(c & 255);
+            if (on >= sizeof out - 3) {
+                long w = wc_write(STDOUT_FILENO, out, on);
+                if (w <= 0) return;
+                on = 0;
+            }
+        }
+    }
+    if (on > 0) wc_write(STDOUT_FILENO, out, on);
+}
+
 /* Follow the window content area: the logical viewport shrinks with the window
  * (down to a 360x240 floor) and never grows past the 612x368 canvas, which the
  * desktop scales up as before. A change marks the page dirty so the layout and
@@ -1740,17 +1786,22 @@ static void gfx_draw_select(void)
     }
 }
 
+/* Partial frame state: the last full frame is a valid base when it was a
+ * plain scrolled page with no overlay, and the next frame is the same page
+ * moved by a small vertical offset. Then only the exposed strip and the
+ * scrollbar are painted and sent as RS 'P' patches. */
+static int g_part_valid, g_part_sp, g_part_w, g_part_h, g_part_page_h, g_part_len;
+static unsigned long g_part_digest;
+
 static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
     if (!gfx_win_ok()) return 0;
     unsigned long pp0 = wc_ticks();
+    int was_dirty = g_dirty;
     gfx_build_if_needed();
     unsigned long pp1 = wc_ticks();
     gfx_find_scan();
-    gf_clip_reset();
-    gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
-    gfx_draw_chrome();
     int sp = scroll * 11;
     if (page_mode && !fav_page && !dl_open) {
         int maxs = g_page_h - GFX_BODY_H;
@@ -1758,7 +1809,83 @@ static int gfx_present(void)
         if (sp > maxs) sp = maxs;
         if (sp < 0) sp = 0;
     }
+    int plain = page_mode && !fav_page && !dl_open && !ui_newtab && !img_mode &&
+                !addr_edit && !field_active && !g_site_kind && g_select_fi < 0 &&
+                g_file_pick_fi < 0 && !menu_open && !popup_open && !find_open &&
+                !ui_hover_url[0] && g_hover_node < 0 && g_form_error[0] == '\0' &&
+                g_scrolls_n == 0 && g_n_sticky == 0 && g_n_fixed == 0 &&
+                (g_img_fail_n + g_css_err_n + br_js_error_count()) == 0;
+    int dpx = sp - g_part_sp;
+    if (g_part_valid && plain && !was_dirty && !g_dirty && dpx != 0 &&
+        dpx > -GFX_BODY_H && dpx < GFX_BODY_H &&
+        g_part_w == GFX_W && g_part_h == GFX_H && g_part_page_h == g_page_h &&
+        g_part_len == g_built_len && g_part_digest == digest) {
+        unsigned long c0 = wc_ticks();
+        int strip_y0, strip_h;
+        if (dpx > 0) {
+            /* Content moved up: new row y holds the old row y+dpx. */
+            strip_y0 = GFX_H - dpx;
+            strip_h = dpx;
+            for (int yy = GFX_BODY_Y; yy < GFX_H - dpx; yy++) {
+                uint32_t *d = &gfx_fb[yy * GFX_MAX_W];
+                uint32_t *s = &gfx_fb[(yy + dpx) * GFX_MAX_W];
+                for (int xx = GFX_PAGE_X; xx < GFX_W; xx++) d[xx] = s[xx];
+            }
+        } else {
+            /* Content moved down: new row y holds the old row y-|dpx|. */
+            int ad = -dpx;
+            strip_y0 = GFX_BODY_Y;
+            strip_h = ad;
+            for (int yy = GFX_H - 1; yy >= GFX_BODY_Y + ad; yy--) {
+                uint32_t *d = &gfx_fb[yy * GFX_MAX_W];
+                uint32_t *s = &gfx_fb[(yy - ad) * GFX_MAX_W];
+                for (int xx = GFX_PAGE_X; xx < GFX_W; xx++) d[xx] = s[xx];
+            }
+        }
+        unsigned long cS = wc_ticks();
+        /* Paint only the newly exposed strip of the page. */
+        gf_clip_set(GFX_PAGE_X, strip_y0, GFX_W, strip_y0 + strip_h);
+        gf_ox = 0;
+        gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, g_page_bg);
+        g_paint_items(GFX_PAGE_X, GFX_BODY_Y - sp, sp);
+        if (g_page_h > GFX_BODY_H) {
+            gf_clip_set(GFX_W - 10, GFX_BODY_Y, GFX_W, GFX_H);
+            gf_fill(GFX_W - 10, GFX_BODY_Y, 10, GFX_BODY_H, g_page_bg);
+            gfx_draw_scrollbar();
+        }
+        gf_clip_reset();
+        g_page_scroll = sp;
+        g_part_sp = sp;
+        unsigned long cP = wc_ticks();
+        gfx_emit_partial(GFX_PAGE_X, strip_y0, GFX_W - GFX_PAGE_X, strip_h);
+        int nrect = 1;
+        if (g_page_h > GFX_BODY_H) {
+            gfx_emit_partial(GFX_W - 10, GFX_BODY_Y, 10, GFX_BODY_H);
+            nrect++;
+        }
+        unsigned long c1 = wc_ticks();
+        char lb[72];
+        unsigned ln = 0;
+        ln = wc_app_str(lb, 0, "browser: trame partielle dy=");
+        ln = wc_app_dec(lb, ln, (unsigned long)(dpx < 0 ? -dpx : dpx));
+        ln = wc_app_str(lb, ln, " rects=");
+        ln = wc_app_dec(lb, ln, (unsigned long)nrect);
+        ln = wc_app_str(lb, ln, " sh=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((cS - c0) * 10));
+        ln = wc_app_str(lb, ln, " pt=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((cP - cS) * 10));
+        ln = wc_app_str(lb, ln, " em=");
+        ln = wc_app_dec(lb, ln, (unsigned long)((c1 - cP) * 10));
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+        (void)pp1;
+        return 1;
+    }
+    g_part_valid = 0;
     g_page_scroll = sp;
+    gf_clip_reset();
+    gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
+    gfx_draw_chrome();
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
     if (ui_newtab && !img_mode && !dl_open && !fav_page) {
         gfx_draw_newtab();
@@ -1858,6 +1985,13 @@ static int gfx_present(void)
     unsigned long pp2 = wc_ticks();
     gfx_emit_frame();
     unsigned long pp3 = wc_ticks();
+    g_part_valid = plain;
+    g_part_sp = sp;
+    g_part_w = GFX_W;
+    g_part_h = GFX_H;
+    g_part_page_h = g_page_h;
+    g_part_len = g_built_len;
+    g_part_digest = digest;
     if (g_perf_rebuilt) {
         g_perf_rebuilt = 0;
         /* wc_app_* caps a line at 56 bytes: log two short atomic lines. */

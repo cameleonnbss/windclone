@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 53);
+    CHECK(c.n == 56);
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -237,6 +237,16 @@ int main()
     gid[4] = WC_I_IRON_INGOT; gn[4] = 1;
     CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
     CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BUCKET && on == 1);
+    // lot 0.1.801 redstone: lever (stick over cobblestone), redstone torch
+    // (redstone over stick), iron door (2x3 iron ingots -> 3 doors)
+    clear_grid(gid, gn); gid[1] = WC_I_STICK; gn[1] = 1; gid[4] = WC_B_COBBLESTONE; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_LEVER_OFF && on == 1);
+    clear_grid(gid, gn); gid[1] = WC_B_REDSTONE_ORE; gn[1] = 1; gid[4] = WC_I_STICK; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_REDSTONE_TORCH && on == 1);
+    clear_grid(gid, gn);
+    for (int i = 0; i < 6; i++) { gid[(i / 2) * 3 + (i % 2)] = WC_I_IRON_INGOT; gn[(i / 2) * 3 + (i % 2)] = 1; }
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_IRON_DOOR && on == 3);
 
     // Options defaults and bounds.
     Options o;
@@ -245,8 +255,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 158);
-    CHECK((int)WC_BLOCK_COUNT == 148);
+    CHECK((int)WC_ITEM_COUNT == 166);
+    CHECK((int)WC_BLOCK_COUNT == 156);
     // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
     // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
     CHECK((int)WC_B_SLAB_END - (int)WC_B_SLAB_BASE == 16);
@@ -255,6 +265,11 @@ int main()
     CHECK((int)WC_B_BIRCH_DOOR == (int)WC_B_DOOR + 95);
     CHECK((int)WC_B_PLANKS_BIRCH == (int)WC_B_TORCH_CEIL + 1);
     CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 7);
+    // lot 0.1.801: iron door takes the next four door states (wood index 4)
+    CHECK((int)WC_B_IRON_DOOR == (int)WC_B_ACACIA_DOOR_UP_OPEN + 1);
+    CHECK((int)WC_B_REDSTONE_TORCH == (int)WC_B_IRON_DOOR + 4);
+    CHECK((int)WC_B_LEVER_OFF == (int)WC_B_REDSTONE_TORCH + 2);
+    CHECK((int)WC_B_LEVER_ON == (int)WC_B_LEVER_OFF + 1);
     // four wall torches (+x, -x, +z, -z neighbour) then the ceiling torch
     CHECK((int)WC_B_TORCH_NZ == (int)WC_B_TORCH_PX + 3);
     CHECK((int)WC_B_TORCH_CEIL == (int)WC_B_TORCH_NZ + 1);
@@ -319,8 +334,11 @@ int main()
         CHECK(wc_cheat_parse_line("/give water_bucket", &c) == 0 && c.item == WC_I_WATER_BUCKET);
         CHECK(wc_cheat_parse_line("/give lava_bucket", &c) == 0 && c.item == WC_I_LAVA_BUCKET);
         CHECK(wc_cheat_parse_line("/give 100 1", &c) == 0 && c.item == 100);
-        CHECK(wc_cheat_parse_line("/give 157 1", &c) == 0 && c.item == 157);
-        CHECK(wc_cheat_parse_line("/give 158 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 165 1", &c) == 0 && c.item == 165);
+        CHECK(wc_cheat_parse_line("/give 166 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give lever", &c) == 0 && c.item == WC_B_LEVER_OFF);
+        CHECK(wc_cheat_parse_line("/give redstone_torch", &c) == 0 && c.item == WC_B_REDSTONE_TORCH);
+        CHECK(wc_cheat_parse_line("/give iron_door", &c) == 0 && c.item == WC_B_IRON_DOOR);
         CHECK(wc_cheat_parse_line("/nope", &c) == 1);
         CHECK(wc_cheat_parse_line("", &c) == 1);
     }

@@ -82,3 +82,26 @@ Captures reelles de QEMU (1024×768) sur l'ISO 0.1.798.
 | `wincraft-cycle-day.png` | WinCraft back to day after `/time set day`, recapture: the zombie's red hurt flash is gone (it now fades in 0.3 s of real time and is drawn only in play/pause). |
 | `wincraft-fin-niveau3.png` | WinCraft end-of-level screen, level 3: "NIVEAU TERMINÉ", "Niveau 3  Minerai de diamant : 3/3", reached after level 1 -> 2 -> 3 and a saved reload. |
 | `doom-intermission.png` | DOOM's real end-of-level screen (Freedoom "COMMUNICATIONS CENTER — FINISHED", kills/items/secret/time) after walking to the E1M2 exit switch and pressing Space on it. |
+
+## Jeux 0.1.803 : redstone, selection de monde, squelettes et araignees
+
+Captures reelles de QEMU (1024×768) sur l'ISO publiee v0.1.803.
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.803-titre.png` | Title screen with the new "Mondes" button under Quitter. |
+| `wincraft-0.1.803-mondes.png` | World selection screen: saved world "demo" listed with its Supprimer button, name field and Creer / Retour buttons. |
+| `wincraft-0.1.803-redstone.png` | Redstone rig with the lever ON: redstone torch unlit, iron door open. |
+| `wincraft-0.1.803-redstone-off.png` | Same rig with the lever OFF: redstone torch lit (red head), iron door closed. |
+| `wincraft-0.1.803-squelette.png` | Skeleton spawned 3 blocks ahead (/mob skeleton 3). |
+| `wincraft-0.1.803-araignee.png` | Spider spawned 2 blocks ahead (/mob spider 2). |
+| `wincraft-0.1.803-nuit.png` | Night after /time set night: hostile mobs and night lighting. |
+
+## Jeux 0.1.804 : Doom a la souris, sauvegarde rapide, campagne E1M3 -> E1M5
+
+Captures reelles de QEMU (1024×768) sur l'ISO 0.1.802 (version 0.1.804 apres rebase sur main 0.1.803).
+
+| File | What it shows |
+|---|---|
+| `doom-e1m4.png` | DOOM in E1M4 after the E1M3 intermission (campaign continues past E1M3, real exit switch of E1M3). |
+| `doom-options-souris.png` | DOOM Options screen opened with a mouse left click in the pause menu (mouse in menus). |

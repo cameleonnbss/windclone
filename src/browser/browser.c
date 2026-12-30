@@ -6579,6 +6579,10 @@ static int google_search_query(const char *u, char *q, unsigned cap)
     return n > 0;
 }
 
+/* Query of the last Google search URL typed or clicked, kept so the fallback
+ * still knows the words after an HTTP redirect to a consent or JS wall. */
+static char g_last_search_q[256];
+
 static int google_needs_js(const char *page, unsigned n)
 {
     return html_find(page, n, "httpservice/retry/enablejs", 0) >= 0 ||
@@ -6586,12 +6590,28 @@ static int google_needs_js(const char *page, unsigned n)
            html_find(page, n, "/httpservice/retry/", 0) >= 0 ||
            html_find(page, n, "Enable JavaScript to use search", 0) >= 0 ||
            html_find(page, n, "Please click here if you are not redirected", 0) >= 0 ||
-           html_find(page, n, "Our systems have detected unusual traffic", 0) >= 0;
+           html_find(page, n, "Our systems have detected unusual traffic", 0) >= 0 ||
+           html_find(page, n, "consent.google.com", 0) >= 0 ||
+           html_find(page, n, "Avant d'acc", 0) >= 0 ||
+           html_find(page, n, "Before you continue to Google", 0) >= 0;
 }
 
-static void google_ddg_url(const char *q, char *out, unsigned cap)
+static int search_result_html(const char *p, unsigned n)
 {
-    const char *pre = "https://html.duckduckgo.com/html/?q=";
+    return html_find(p, n, "result__a", 0) >= 0 ||
+           html_find(p, n, "uddg=", 0) >= 0 ||
+           html_find(p, n, "b_algo", 0) >= 0;
+}
+
+static int ddg_challenged(const char *p, unsigned n)
+{
+    return html_find(p, n, "anomaly.js", 0) >= 0 ||
+           html_find(p, n, "Unfortunately, bots use DuckDuckGo", 0) >= 0 ||
+           html_find(p, n, "challenge-form", 0) >= 0;
+}
+
+static void search_url_with(const char *pre, const char *q, char *out, unsigned cap)
+{
     unsigned o = 0;
     for (const char *p = pre; *p && o + 1 < cap; p++) out[o++] = *p;
     static const char hex[] = "0123456789ABCDEF";
@@ -6608,6 +6628,11 @@ static void google_ddg_url(const char *q, char *out, unsigned cap)
         }
     }
     out[o] = '\0';
+}
+
+static void google_ddg_url(const char *q, char *out, unsigned cap)
+{
+    search_url_with("https://html.duckduckgo.com/html/?q=", q, out, cap);
 }
 
 static int ci_eq_n(const char *a, const char *b, unsigned n)
@@ -6701,22 +6726,74 @@ static int meta_refresh_target(const char *p, unsigned n, char *out, unsigned ca
     return 0;
 }
 
-/* Google search without JS: fetch DuckDuckGo HTML results into page/plen. */
+/* A clean local page when Google wants JS and the search repli failed. */
+static void search_unavailable_page(const char *q)
+{
+    unsigned o = 0;
+    o = h_app(page, o, "<html><head><title>Recherche indisponible</title></head><body>", BR_PAGE_MAX);
+    o = h_app(page, o, "<h1>Google demande JavaScript</h1>", BR_PAGE_MAX);
+    o = h_app(page, o, "<p>Les resultats de Google ne sont pas lisibles sans JavaScript. Le repli DuckDuckGo a ete refuse (verification anti-robot) et Bing n'a pas repondu. Reessayez plus tard.</p>", BR_PAGE_MAX);
+    o = h_app(page, o, "<p>Requete : ", BR_PAGE_MAX);
+    o = h_app_esc(page, o, q, BR_PAGE_MAX);
+    o = h_app(page, o, "</p>", BR_PAGE_MAX);
+    char ddg[BR_URL_MAX];
+    google_ddg_url(q, ddg, sizeof ddg);
+    o = h_app(page, o, "<p><a href=\"", BR_PAGE_MAX);
+    o = h_app(page, o, ddg, BR_PAGE_MAX);
+    o = h_app(page, o, "\">DuckDuckGo HTML</a></p>", BR_PAGE_MAX);
+    o = h_app(page, o, "</body></html>", BR_PAGE_MAX);
+    if (o >= BR_PAGE_MAX) o = BR_PAGE_MAX - 1;
+    page[o] = '\0';
+    plen = o;
+    log_str("browser: recherche repli indisponible", "");
+}
+
+/* Google search without JS: DuckDuckGo HTML first, Bing static HTML as the
+ * second repli (DDG answers 202 with a bot challenge on some hosts). */
 static int google_ddg_fallback(const char *q)
 {
     char ddg[BR_URL_MAX];
     google_ddg_url(q, ddg, sizeof ddg);
     say_url("browser: google sans js -> ", ddg);
-    if (fetch_sync(ddg) != 0) return 0;
-    unsigned long dn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
-    if (dn == 0) return 0;
-    page[dn] = '\0';
-    plen = (unsigned)dn;
-    scopy(nav_url, sizeof nav_url, ddg);
-    scopy(current_url, sizeof current_url, ddg);
-    current_secure = starts(ddg, "https://");
+    if (fetch_sync(ddg) == 0) {
+        unsigned long dn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+        if (dn > 0) {
+            page[dn] = '\0';
+            if (search_result_html(page, (unsigned)dn) && !ddg_challenged(page, (unsigned)dn)) {
+                plen = (unsigned)dn;
+                scopy(nav_url, sizeof nav_url, ddg);
+                scopy(current_url, sizeof current_url, ddg);
+                current_secure = starts(ddg, "https://");
+                fetch_result();
+                log_str("browser: duckduckgo html results", "");
+                return 1;
+            }
+            if (ddg_challenged(page, (unsigned)dn))
+                log_str("browser: duckduckgo challenge anti-robot", "");
+            else
+                log_str("browser: duckduckgo sans resultat", "");
+        }
+    }
+    char bing[BR_URL_MAX];
+    search_url_with("https://www.bing.com/search?q=", q, bing, sizeof bing);
+    say_url("browser: recherche repli -> ", bing);
+    if (fetch_sync(bing) == 0) {
+        unsigned long bn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+        if (bn > 0) {
+            page[bn] = '\0';
+            if (search_result_html(page, (unsigned)bn)) {
+                plen = (unsigned)bn;
+                scopy(nav_url, sizeof nav_url, bing);
+                scopy(current_url, sizeof current_url, bing);
+                current_secure = starts(bing, "https://");
+                fetch_result();
+                log_str("browser: bing html results", "");
+                return 1;
+            }
+        }
+    }
+    search_unavailable_page(q);
     fetch_result();
-    log_str("browser: duckduckgo html results", "");
     return 1;
 }
 
@@ -6833,11 +6910,13 @@ static void load_fetched(void)
 
     char google_q[256];
     google_q[0] = '\0';
-    if (!nav_youtube && nav_has_url && display[0] != '\0' &&
-        google_search_query(display, google_q, sizeof google_q) &&
-        google_needs_js(page, plen)) {
-        if (google_ddg_fallback(google_q))
-            display = nav_url;
+    if (!nav_youtube && nav_has_url && display[0] != '\0') {
+        if (!google_search_query(display, google_q, sizeof google_q))
+            scopy(google_q, sizeof google_q, g_last_search_q);
+        if (google_q[0] && google_needs_js(page, plen)) {
+            if (google_ddg_fallback(google_q))
+                display = nav_url;
+        }
     }
 
     /* <meta http-equiv="refresh" content="0;url=..."> redirects (HTTP header
@@ -6865,7 +6944,8 @@ static void load_fetched(void)
             current_secure = starts(display, "https://");
             fetch_result();
             log_str("browser: meta refresh suivi", "");
-            if (google_q[0] && google_needs_js(page, plen)) {
+            if (google_q[0] && (google_needs_js(page, plen) ||
+                                starts(display, "https://consent.google.com/"))) {
                 if (google_ddg_fallback(google_q))
                     display = nav_url;
                 break;
@@ -7558,6 +7638,11 @@ static int fetch_url(const char *input, int kind)
         }
     }
 
+    if (google_search_query(full, g_last_search_q, sizeof g_last_search_q)) {
+        /* kept for the fallback after an HTTP redirect */
+    } else {
+        g_last_search_q[0] = '\0';
+    }
     int is_yt = yt_extract(full);
     const char *target = full;
     int req_secure = secure;
