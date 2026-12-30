@@ -1,0 +1,36 @@
+name: __apply_jeux_lot9
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge main into freebuff/jeux-lot9 and resolve conflicts
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          git fetch origin main freebuff/jeux-lot9
+          git checkout -B freebuff/jeux-lot9 origin/freebuff/jeux-lot9
+          git merge --no-edit origin/main || true
+          git checkout --theirs -- src/kernel/include/version.h tools/build/mkinitrd.sh
+          python3 - <<'PY'
+import re
+p = 'tools/build/mkinitrd.sh'
+s = open(p).read()
+assert 'Setup.exe' not in s
+old = 'gron.exe TinyCalc.exe'
+assert old in s
+s = s.replace(old, 'gron.exe Setup.exe TinyCalc.exe', 1)
+open(p, 'w').write(s)
+PY
+          git add src/kernel/include/version.h tools/build/mkinitrd.sh
+          git commit --no-edit
+          git push --force origin HEAD:refs/heads/freebuff/jeux-lot9
