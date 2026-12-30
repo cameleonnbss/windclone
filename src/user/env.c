@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 
-#define ENV_MAX 16
+#define ENV_MAX 64
 #define ENV_LINE 158
 #define ENV_SCAN 128
 static char envbuf[ENV_MAX][ENV_LINE];

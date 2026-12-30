@@ -229,5 +229,11 @@ chk env_set "$(FOO=bar "$B/env_host_bin" FOO=baz /usr/bin/env | grep '^FOO=')" "
 chk env_set_late "$(env D1=1 D2=2 D3=3 D4=4 D5=5 D6=6 D7=7 D8=8 D9=9 D10=10 D11=11 D12=12 D13=13 D14=14 D15=15 D16=16 D17=17 D18=18 D19=19 D20=20 FOO=bar "$B/env_host_bin" FOO=baz /usr/bin/env | grep '^FOO=')" "FOO=baz"
 chk env_set_late2 "$(env D1=1 D2=2 D3=3 D4=4 D5=5 D6=6 D7=7 D8=8 D9=9 D10=10 D11=11 D12=12 D13=13 D14=14 D15=15 D16=16 D17=17 D18=18 D19=19 D20=20 FOO=bar "$B/env_host_bin" FOO=baz | grep '^FOO=')" "FOO=baz"
 
+# Regression for the CI runner with more than 16 exported variables.
+chk env_many "$(env -i a01=1 a02=2 a03=3 a04=4 a05=5 a06=6 a07=7 a08=8 \
+    a09=9 a10=10 a11=11 a12=12 a13=13 a14=14 a15=15 a16=16 \
+    a17=17 a18=18 a19=19 a20=20 \
+    "$B/env_host_bin" a20=changed /usr/bin/env | grep '^a20=')" "a20=changed"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]
