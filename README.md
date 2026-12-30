@@ -11,7 +11,7 @@
 [![Build](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml)
 [![ISO / Distro](https://github.com/cameleonnbss/windclone/actions/workflows/distro.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/distro.yml)
 [![Games](https://github.com/cameleonnbss/windclone/actions/workflows/jeux.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/jeux.yml)
-[![Release](https://github.com/cameleonnbss/windclone/releases/latest/badge.svg)](https://github.com/cameleonnbss/windclone/releases)
+[![Release](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0b2545&color=0078d4)](https://github.com/cameleonnbss/windclone/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0078d4?style=flat-square&labelColor=0b2545)](LICENSE)
 
 [![C / C++ / Rust / assembly](https://img.shields.io/badge/C%20%2F%20C%2B%2B%20%2F%20Rust%20%2F%20asm-kernel%20%26%20apps-0078d4?style=flat-square&labelColor=0b2545)](src)
