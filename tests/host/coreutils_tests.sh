@@ -225,6 +225,13 @@ chk env_i "$(FOO=bar "$B/env_host_bin" -i A=1 /usr/bin/env | sort | tr '\n' ',')
 chk env_i_empty "$(FOO=bar "$B/env_host_bin" -i /usr/bin/env | wc -l)" "0"
 chk env_i_print "$(FOO=bar "$B/env_host_bin" -i A=1 B=2 | tr '\n' ',')" "A=1,B=2,"
 chk env_set "$(FOO=bar "$B/env_host_bin" FOO=baz /usr/bin/env | grep '^FOO=')" "FOO=baz"
+# Regression for the CI runner with more than 16 exported variables: the
+# environment must not truncate at the old ENV_MAX 16, and assignments must
+# survive after a full page of host variables.
+chk env_many "$(env -i a01=1 a02=2 a03=3 a04=4 a05=5 a06=6 a07=7 a08=8 \
+    a09=9 a10=10 a11=11 a12=12 a13=13 a14=14 a15=15 a16=16 \
+    a17=17 a18=18 a19=19 a20=20 \
+    "$B/env_host_bin" a20=changed /usr/bin/env | grep '^a20=')" "a20=changed"
 
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

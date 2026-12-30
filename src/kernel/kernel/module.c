@@ -133,6 +133,18 @@ void *module_find_symbol(const char *module, const char *name)
     return NULL;
 }
 
+/* Un module porte un nom unique dans .wcm_meta. Un second chargement du
+ * meme nom doit etre refuse avant tout appel a init et sans fuite : le
+ * chemin fail libere sec_base et mem et laisse la table inchangee. */
+static int module_name_loaded(const char *name)
+{
+    for (int i = 0; i < n_mods; i++) {
+        if (mods[i].used && strcmp(mods[i].name, name) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 int module_load(const char *path)
 {
     const struct initrd_file *f = initrd_find(path);
@@ -462,6 +474,15 @@ int module_load(const char *path)
         goto fail;
     }
 
+    if (module_name_loaded(m->name)) {
+        serial_write("module: already loaded ");
+        serial_write(m->name);
+        serial_write(" path=");
+        serial_write(path);
+        serial_write("\n");
+        goto fail;
+    }
+
     m->exit = meta->exit;
     serial_write("module: loaded ");
     serial_write(path);
@@ -526,21 +547,32 @@ int module_unload(const char *name)
 
 /* Kernel self-test for the module loader (shell command `modtest`).
  *
- * 1. Load /modules/wctest.wcm and unload it 16 times. The first cycle warms
- *    the heap (kmalloc may keep its page), then every later cycle must return
- *    the exact same free-frame count. module_count and the exported symbol
- *    must come and go each time.
- * 2. Offer four malformed ELF files to module_load: bad header, bad section
- *    table, relocation outside its section, and bad relocation symbol index.
- *    Every one must return -1, leave module_count unchanged, keep the free
- *    frame count unchanged, and leave the kernel running.
+ * 1. Load /modules/wctest.wcm and unload it 30 times. Every cycle also asks
+ *    for the same module a second time: the duplicate name must be refused
+ *    with module_count, the exported symbol and the free-frame count
+ *    unchanged, and init must not run again. The first cycle warms the heap
+ *    (kmalloc may keep its page), then every later cycle must return the exact
+ *    same free-frame count after unload.
+ * 2. Offer five malformed ELF files to module_load: bad header, bad section
+ *    table, relocation outside its section, bad relocation symbol index and
+ *    bad metadata pointer. Every one must return -1, leave module_count
+ *    unchanged, keep the free-frame count unchanged, and leave the kernel
+ *    running.
  */
 int module_selftest(void)
 {
     const char *good = "/modules/wctest.wcm";
-    const int cycles = 16;
+    const int cycles = 30;
     int base = module_count();
     uint64_t warm_free = 0;
+    uint64_t warm_heap_live = 0;
+    uint64_t warm_heap_blocks = 0;
+    struct heap_stats hs_start;
+    heap_get_stats(&hs_start);
+    uint64_t free_start = pmm_free_frames();
+    uint64_t heap_live_start = hs_start.live_bytes;
+    uint64_t heap_blocks_start = hs_start.blocks;
+    int dup_rejected = 0;
     int fail = 0;
 
     for (int c = 0; c < cycles && !fail; c++) {
@@ -558,6 +590,26 @@ int module_selftest(void)
             serial_write("\n");
             fail = 1;
         }
+        if (!fail) {
+            uint64_t dup_free = pmm_free_frames();
+            int drc = module_load(good);
+            if (drc == 0 || module_count() != base + 1 ||
+                module_find_symbol("wctest", "wctest_ping") == NULL ||
+                pmm_free_frames() != dup_free) {
+                serial_write("modtest: FAIL duplicate cycle ");
+                serial_write_dec((uint64_t)c);
+                serial_write(" rc=");
+                serial_write_signed((int64_t)drc);
+                serial_write(" free=");
+                serial_write_dec(pmm_free_frames());
+                serial_write(" want=");
+                serial_write_dec(dup_free);
+                serial_write("\n");
+                fail = 1;
+            } else {
+                dup_rejected++;
+            }
+        }
         if (!fail && module_unload("wctest") != 0) {
             serial_write("modtest: FAIL unload cycle ");
             serial_write_dec((uint64_t)c);
@@ -572,16 +624,29 @@ int module_selftest(void)
             fail = 1;
         }
         if (!fail) {
+            struct heap_stats hs;
+            heap_get_stats(&hs);
             uint64_t fr = pmm_free_frames();
-            if (c == 0)
+            if (c == 0) {
                 warm_free = fr;
-            else if (fr != warm_free) {
+                warm_heap_live = hs.live_bytes;
+                warm_heap_blocks = hs.blocks;
+            } else if (fr != warm_free || hs.live_bytes != warm_heap_live ||
+                       hs.blocks != warm_heap_blocks) {
                 serial_write("modtest: FAIL leak cycle ");
                 serial_write_dec((uint64_t)c);
                 serial_write(" free ");
                 serial_write_dec(fr);
                 serial_write(" want ");
                 serial_write_dec(warm_free);
+                serial_write(" heap_live ");
+                serial_write_dec(hs.live_bytes);
+                serial_write(" want ");
+                serial_write_dec(warm_heap_live);
+                serial_write(" heap_blocks ");
+                serial_write_dec(hs.blocks);
+                serial_write(" want ");
+                serial_write_dec(warm_heap_blocks);
                 serial_write("\n");
                 fail = 1;
             }
@@ -598,6 +663,10 @@ int module_selftest(void)
     int bad_n = (int)(sizeof bad / sizeof bad[0]);
     int bad_rejected = 0;
     uint64_t free_before_bad = pmm_free_frames();
+    struct heap_stats hs_bad0;
+    heap_get_stats(&hs_bad0);
+    uint64_t heap_before_bad = hs_bad0.live_bytes;
+    uint64_t blocks_before_bad = hs_bad0.blocks;
     for (int i = 0; i < bad_n && !fail; i++) {
         serial_write("modtest: try malformed ");
         serial_write(bad[i]);
@@ -615,25 +684,61 @@ int module_selftest(void)
             fail = 1;
             break;
         }
+        struct heap_stats hs_bad;
+        heap_get_stats(&hs_bad);
         uint64_t fr = pmm_free_frames();
-        if (fr != free_before_bad) {
+        if (fr != free_before_bad || hs_bad.live_bytes != heap_before_bad ||
+            hs_bad.blocks != blocks_before_bad) {
             serial_write("modtest: FAIL malformed leak ");
             serial_write_dec(fr);
             serial_write(" want ");
             serial_write_dec(free_before_bad);
+            serial_write(" heap_live ");
+            serial_write_dec(hs_bad.live_bytes);
+            serial_write(" want ");
+            serial_write_dec(heap_before_bad);
+            serial_write(" heap_blocks ");
+            serial_write_dec(hs_bad.blocks);
+            serial_write(" want ");
+            serial_write_dec(blocks_before_bad);
             serial_write("\n");
             fail = 1;
             break;
         }
         bad_rejected++;
     }
+    if (!fail && (warm_heap_live != heap_live_start ||
+                  warm_heap_blocks != heap_blocks_start)) {
+        serial_write("modtest: FAIL heap changed before/after cycles live=");
+        serial_write_dec(warm_heap_live);
+        serial_write(" before=");
+        serial_write_dec(heap_live_start);
+        serial_write(" blocks=");
+        serial_write_dec(warm_heap_blocks);
+        serial_write(" before=");
+        serial_write_dec(heap_blocks_start);
+        serial_write("\n");
+        fail = 1;
+    }
     if (!fail) {
         serial_write("modtest: PASS cycles=");
         serial_write_dec((uint64_t)cycles);
+        serial_write(" dup_rejected=");
+        serial_write_dec((uint64_t)dup_rejected);
         serial_write(" bad_rejected=");
         serial_write_dec((uint64_t)bad_rejected);
+        serial_write(" free_frames_before=");
+        serial_write_dec(free_start);
         serial_write(" free_frames=");
         serial_write_dec(warm_free);
+        serial_write(" heap_before=");
+        serial_write_dec(heap_live_start);
+        serial_write(" heap_live=");
+        serial_write_dec(warm_heap_live);
+        serial_write(" blocks_before=");
+        serial_write_dec(heap_blocks_start);
+        serial_write(" heap_blocks=");
+        serial_write_dec(warm_heap_blocks);
         serial_write(" modules=");
         serial_write_dec((uint64_t)module_count());
         serial_write("\n");

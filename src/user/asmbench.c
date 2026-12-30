@@ -1,18 +1,21 @@
 /* WindClone — /bin/asmbench: ring-3 benchmark for the syscall entry path.
  *
- * Measures two syscalls with RDTSC from user space before and after the
- * assembly fast path in src/kernel/stubs.asm:
+ * Measures syscalls with RDTSC from user space before and after their assembly
+ * short path in src/kernel/arch/x86/stubs.asm:
  *   - SYS_TICKS (23): reads the kernel's 100 Hz tick counter; the asm entry
  *     answers it without pushing all 15 GPRs or calling C.
  *   - SYS_GETPID (7): pid of the running task, answered by the asm short path.
  *   - SYS_LANG (28): language id, also answered by the asm short path.
- *   - SYS_GETPPID (12): parent pid, now also on the asm short path (v0.1.801);
- *     it changed while a parent can die (adoption), so the global is refreshed
- *     on every schedule rather than at fork time only.
+ *   - SYS_GETPPID (12): parent pid, also on the asm short path (v0.1.799).
+ *   - SYS_SCHED_YIELD (8): cooperative yield, short path when no other task
+ *     is READY (v0.1.804).
+ *   - SYS_WRITE (1) and SYS_READ (4) on a 64-byte tmpfs file: small-file
+ *     read/write short path (v0.1.804).
  *
- * Also checks the fast-path answer is sane (ticks never go backwards, the
- * language id is 0 or 1), then exits 0. No scheduler interaction: safe to
- * run from the boot self-test as well as from /bin/sh.
+ * Also checks the answers are sane (ticks never go backwards, the language id
+ * is 0 or 1, the 64-byte file reads back what was written), then exits 0. No
+ * scheduler interaction: safe to run from the boot self-test as well as from
+ * /bin/sh.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -65,6 +68,7 @@ static void out_line(const char *name, const char *what, uint64_t calls,
 }
 
 #define N 20000
+#define IO_SIZE 64
 
 void _start(int argc, char **argv)
 {
@@ -110,8 +114,56 @@ void _start(int argc, char **argv)
     t1 = rdtsc();
     out_line("getppid", "(SYS_GETPPID, asm fast path)", N, t1 - t0);
 
+    t0 = rdtsc();
+    long yacc = 0;
+    for (int i = 0; i < N; i++)
+        yacc += wc_sched_yield();
+    t1 = rdtsc();
+    out_line("yield", "(SYS_SCHED_YIELD)", N, t1 - t0);
+
+    char wbuf[IO_SIZE];
+    char rbuf[IO_SIZE];
+    for (int i = 0; i < IO_SIZE; i++)
+        wbuf[i] = (char)('A' + (i % 26));
+    long fd = wc_open_flags("/tmp/asmbench.io",
+                            WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    long wtot = -1, rtot = -1;
+    int same = 1;
+    if (fd >= 0) {
+        /* Warm the file's first block and the descriptor path outside the
+         * measured loop, then rewind so the timed writes cover 1.28 MiB in
+         * 64-byte calls (under the 4 MiB per-file cap). */
+        wc_write(fd, wbuf, IO_SIZE);
+        wc_lseek(fd, 0, WC_SEEK_SET);
+
+        t0 = rdtsc();
+        wtot = 0;
+        for (int i = 0; i < N; i++)
+            wtot += wc_write(fd, wbuf, IO_SIZE);
+        t1 = rdtsc();
+        out_line("file_write", "(SYS_WRITE 64 B tmpfs file)", N, t1 - t0);
+
+        wc_lseek(fd, 0, WC_SEEK_SET);
+        t0 = rdtsc();
+        rtot = 0;
+        for (int i = 0; i < N; i++)
+            rtot += wc_read(fd, rbuf, IO_SIZE);
+        t1 = rdtsc();
+        out_line("file_read", "(SYS_READ 64 B tmpfs file)", N, t1 - t0);
+        same = 1;
+        for (int i = 0; i < IO_SIZE; i++)
+            if (rbuf[i] != wbuf[i])
+                same = 0;
+        wc_close(fd);
+        wc_unlink("/tmp/asmbench.io");
+    } else {
+        wc_write(STDOUT_FILENO, "asmbench: file open failed\n", 27);
+    }
+
     if (pid0 < 0 || pidacc < 0 || (lang != 0 && lang != N) ||
-        acc == 0x123456789ULL || (ppid < 0 && pid0 > 0)) {
+        acc == 0x123456789ULL || (ppid < 0 && pid0 > 0) ||
+        yacc != 0 || wtot != (long)N * IO_SIZE ||
+        rtot != (long)N * IO_SIZE || !same) {
         wc_write(STDOUT_FILENO, "asmbench: syscall selftest failed\n", 34);
         wc_exit(1);
     }

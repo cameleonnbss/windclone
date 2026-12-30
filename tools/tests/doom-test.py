@@ -11,6 +11,7 @@ while walking, closes the window with its X button and launches DOOM again
 from the Start-menu search. The serial log lines ("doom: ...") and the
 screenshots (/tmp/wc-b8-doom*.ppm) are the evidence.
 """
+import codecs
 import importlib.util
 import math
 import os
@@ -38,6 +39,23 @@ DoomMap = doom_map.DoomMap
 
 fails = []
 
+# Incremental log cache: the serial log grows to several MB on a slow TCG
+# boot and the test loop reads it several times per second. Re-reading the
+# whole file each time made steering lag behind the game; now each call only
+# reads the bytes added since the last one.
+_log_cache = ""
+_log_pos = 0
+_log_dec = codecs.getincrementaldecoder("utf-8")("replace")
+_pos_count = 0
+
+
+def reset_log_cache():
+    global _log_cache, _log_pos, _log_dec, _pos_count
+    _log_cache = ""
+    _log_pos = 0
+    _log_dec = codecs.getincrementaldecoder("utf-8")("replace")
+    _pos_count = 0
+
 
 def fail(msg):
     print("FAIL:", msg)
@@ -45,11 +63,28 @@ def fail(msg):
 
 
 def log_text():
+    global _log_cache, _log_pos, _pos_count
     try:
-        with open(LOG, errors="replace") as fh:
-            return fh.read()
+        size = os.path.getsize(LOG)
     except OSError:
-        return ""
+        return _log_cache
+    if size < _log_pos:
+        reset_log_cache()
+    if size > _log_pos:
+        try:
+            with open(LOG, "rb") as fh:
+                fh.seek(_log_pos)
+                data = fh.read()
+            if data:
+                old_len = len(_log_cache)
+                _log_cache += _log_dec.decode(data)
+                _log_pos += len(data)
+                s = max(0, old_len - 10)
+                _pos_count += (_log_cache.count("doom: pos ", s, len(_log_cache)) -
+                               _log_cache.count("doom: pos ", s, old_len))
+        except OSError:
+            pass
+    return _log_cache
 
 
 def wait_for(pattern, timeout=20.0, start=0):
@@ -116,14 +151,51 @@ def tap(m, key, t):
     m.qmp.key_event(key, False)
 
 
+def wait_pos_lines(n=1, timeout=2.0):
+    """Wait until at least n new `doom: pos` frame lines arrived."""
+    target = _pos_count + n
+    deadline = time.time() + timeout
+    while time.time() < deadline and _pos_count < target:
+        time.sleep(0.03)
+        log_text()
+    return _pos_count >= target
+
+
+def wait_stopped_frames(need=2, max_wait=6.0):
+    """Wait until two consecutive NEW position frames show the same point.
+    Wall-clock sleeps were fooled by a 1-2 fps guest (two lines 0.7 s apart);
+    counting frames proves the engine really rendered a still player."""
+    deadline = time.time() + max_wait
+    last = latest_pos()
+    c = _pos_count
+    same = 0
+    while time.time() < deadline:
+        log_text()
+        if _pos_count > c:
+            c = _pos_count
+            p = latest_pos()
+            if p and last and math.hypot(p[0] - last[0], p[1] - last[1]) <= 1.0:
+                same += 1
+            else:
+                same = 0
+            last = p
+            if same >= need:
+                return p
+        time.sleep(0.03)
+    return latest_pos()
+
+
 def steer(m, target, timeout=90, stop_at=14):
     """Walk in a straight line to target with real arrow keys (Left/Right
-    turn toward it, Up + Right Shift walks). The port logs the player
-    position every frame; the loop turns, walks a short burst and repeats
-    until the player stands at stop_at map units from the target."""
+    turn toward it, Up walks, Up + Right Shift runs the long legs). The
+    port logs the player position every rendered frame; on a slow TCG host
+    one frame can last more than 0.7 s, so near the switch the player stops
+    in short taps and the loop waits for real frame telemetry before each
+    distance check, instead of guessing with wall-clock sleeps."""
     tx, ty = target
     t0 = time.time()
     stalls = 0
+    pulse = 0.03
     while time.time() - t0 < timeout:
         pos = latest_pos()
         if pos is None:
@@ -132,35 +204,75 @@ def steer(m, target, timeout=90, stop_at=14):
         x, y, ang = pos
         d = math.hypot(tx - x, ty - y)
         if d <= stop_at:
-            # brake: the player has momentum; let the engine friction stop
-            # it before the caller releases noclip
-            time.sleep(0.45)
-            return True
+            # Confirm on the frame log that the player is really still
+            # before the caller leaves noclip (a slow frame hides a slide).
+            p = wait_stopped_frames(2, 4.0)
+            if p and math.hypot(tx - p[0], ty - p[1]) <= max(stop_at * 1.75, 14.0):
+                return True
+            continue
         want = math.degrees(math.atan2(ty - y, tx - x)) % 360.0
         err = (want - ang + 180.0) % 360.0 - 180.0
         if abs(err) > 9.0:
-            tap(m, "left" if err > 0 else "right", 0.12 if abs(err) > 25.0 else 0.05)
-            time.sleep(0.06)
+            if d > 250.0:
+                m.qmp.key_event("shift", False)
+                m.qmp.key_event("up", False)
+                wait_stopped_frames(1, 3.0)
+            if abs(err) > 60.0:
+                turn = 0.22
+            elif abs(err) > 25.0:
+                turn = 0.13
+            else:
+                turn = 0.06
+            c = _pos_count
+            tap(m, "left" if err > 0 else "right", turn)
+            wait_pos_lines(1, 0.8)   # let the new angle reach the frame log
+            if _pos_count == c:
+                time.sleep(0.05)
             continue
-        # run for long legs, walk the last stretch so the burst cannot
-        # overshoot the target (run 400 u/s, walk 200 u/s)
-        run = d > 90.0
-        if run:
+        if d > 250.0:
+            # Run the long legs, then release and let the momentum die once
+            # before the final walk so a slow frame cannot slide through the
+            # switch wall.
             m.qmp.key_event("shift", True)
-        m.qmp.key_event("up", True)
-        time.sleep(min(0.3, max(0.09, d / (1400.0 if run else 260.0))))
-        m.qmp.key_event("up", False)
-        if run:
+            m.qmp.key_event("up", True)
+            time.sleep(min(0.16, max(0.05, (d - 100.0) / 2000.0)))
+            m.qmp.key_event("up", False)
             m.qmp.key_event("shift", False)
-        time.sleep(0.06)
-        pos2 = latest_pos()
-        if pos2 and math.hypot(pos2[0] - x, pos2[1] - y) < 2:
+            time.sleep(0.04)
+            pos2 = latest_pos()
+            if pos2 and math.hypot(pos2[0] - x, pos2[1] - y) < 2:
+                stalls += 1
+                if stalls >= 20:
+                    print("  walk stuck at (%d, %d) angle %d, target %s" % (x, y, ang, target))
+                    return False
+            else:
+                stalls = 0
+            continue
+        # Near the switch: one very short walk tap from a stopped player,
+        # then wait for two real still frames and measure again. The tap
+        # length grows only if a slow frame missed the key entirely.
+        p0 = wait_stopped_frames(2, 5.0)
+        if p0 is None:
+            continue
+        d = math.hypot(tx - p0[0], ty - p0[1])
+        if d <= stop_at:
+            return True
+        x, y, ang = p0
+        want = math.degrees(math.atan2(ty - y, tx - x)) % 360.0
+        err = (want - ang + 180.0) % 360.0 - 180.0
+        if abs(err) > 9.0:
+            continue
+        tap(m, "up", pulse)
+        p1 = wait_stopped_frames(2, 5.0)
+        if p1 and math.hypot(p1[0] - x, p1[1] - y) < 1.0:
             stalls += 1
+            pulse = min(0.2, pulse * 1.7)
             if stalls >= 15:
                 print("  walk stuck at (%d, %d) angle %d, target %s" % (x, y, ang, target))
                 return False
         else:
             stalls = 0
+            pulse = 0.03
     print("  walk timeout at %s, target %s" % (latest_pos(), target))
     return False
 
@@ -258,7 +370,7 @@ def exit_map(m, cur, nxt):
     pos = len(log_text())
     in_alcove = False
     for _ in range(5):
-        if not steer(m, (tx, ty), timeout=70, stop_at=8):
+        if not steer(m, (tx, ty), timeout=90, stop_at=8):
             break
         p = latest_pos()
         if p and at_switch(p, sx_, sy_, sface):
@@ -269,9 +381,12 @@ def exit_map(m, cur, nxt):
               % (name, latest_pos()[:2]))
     else:
         fail("the player did not reach the %s exit switch alcove" % name)
-    set_cheats(m, False)          # leave noclip, face the switch wall, use it
+    # Stay in noclip for the aimed use: vanilla Doom adds damage thrust
+    # before its god-mode check, so a nearby monster can knock the player
+    # out of the alcove after leaving noclip. P_UseLines has no noclip
+    # check, so Space on the real exit linedef still starts the intermission.
     release_all(m)
-    time.sleep(0.3)
+    wait_stopped_frames(2, 5.0)
     p = latest_pos()
     if not p or not at_switch(p, sx_, sy_, sface):
         fail("the player slid out of the %s exit alcove (%s)" % (name, p))
@@ -326,6 +441,7 @@ def main():
             os.remove(f)
         except FileNotFoundError:
             pass
+    reset_log_cache()
     cmd = ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
            "-no-reboot", "-accel", "tcg,thread=multi",
            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
@@ -567,7 +683,7 @@ def run(proc):
     pos = len(log_text())
     in_alcove = False
     for _ in range(5):
-        if not steer(m, (tx, ty), timeout=70, stop_at=8):
+        if not steer(m, (tx, ty), timeout=90, stop_at=8):
             break
         p = latest_pos()
         if p and at_switch(p, sx_, sy_, sface):
@@ -578,19 +694,12 @@ def run(proc):
               % (latest_pos()[:2],))
     else:
         fail("the player did not reach the E1M2 exit switch alcove")
-    # leave noclip, face the switch wall and use it with Space. The engine
-    # reads the typed cheat on its own tic: wait for the flag to drop before
-    # pressing Space (in noclip the use key does nothing).
-    for ch in "idspispopd":
-        m.qmp.chord(ch)
-        time.sleep(0.1)
-    t0 = time.time()
-    while (cheat_flags() & 1) and time.time() - t0 < 8:
-        time.sleep(0.2)
-    if cheat_flags() & 1:
-        fail("noclip stayed on in E1M2")
-    time.sleep(0.4)
+    # Stay in noclip for the aimed use: vanilla Doom adds damage thrust
+    # before its god-mode check, so a nearby monster can knock the player
+    # out of the alcove after leaving noclip. P_UseLines has no noclip
+    # check, so Space on the real exit linedef still starts the intermission.
     release_all(m)
+    wait_stopped_frames(2, 5.0)
     p = latest_pos()
     if not p or not at_switch(p, sx_, sy_, sface):
         fail("the player slid out of the exit alcove (%s)" % (p,))

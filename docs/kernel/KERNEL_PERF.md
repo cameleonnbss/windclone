@@ -1048,3 +1048,284 @@ avant / 201 ms apres, `boot total` 5265 ms / 4563 ms, `ctx_avg` 299155 /
   (milliers de processus, pression memoire) pourraient etre ajoutes.
 - Mesurer sur un hote dedie ou KVM pour reduire le bruit TCG sur les cycles
   bruts.
+
+
+## Noyau 0.1.813 : chargeur, chemins courts asm, memoire, reveil, demarrage et harnais
+
+### Chargeur de modules : refus d'un nom deja charge
+
+- `module_load` verifie maintenant qu'aucun module charge de la table `mods[]`
+  ne porte deja le nom lu dans `.wcm_meta` (`module_name_loaded`). Le refus a
+  lieu apres la lecture et la validation du fichier, avant le journal
+  `module: loaded`, avant l'enregistrement du module et avant `meta->init()` :
+  il ecrit `module: already loaded <nom> path=<chemin>` et passe par `fail:`,
+  qui libere `sec_base` et `mem` et laisse la table et le symbole existants
+  inchanges.
+- `module_selftest` (commande shell `modtest`) fait maintenant 30 cycles
+  chargement/dechargement de `wctest.wcm`. Chaque cycle demande une seconde
+  fois le meme module : le second chargement doit rendre -1, ne pas rappeler
+  `init`, ne pas changer `module_count()` ni `wctest_ping`, et rendre le meme
+  nombre de cadres libres qu'avant la tentative. Le compteur `dup_rejected`
+  est imprime dans la ligne PASS.
+- Scenario QEMU `modtest` vert : `MODTEST OK: cycles=30 dup_rejected=30
+  bad_rejected=5 free_frames=4606->4606 heap_live=12771680->12771680
+  blocks=15->15 modules=1`. Le journal contient 30 `init ok`, 30 `exit ok`,
+  30 chargements, 30 dechargements, 30 `already loaded`, et les 5 ELF
+  malformes sont refuses.
+
+### Stabilisation des harnais sur QEMU TCG lent
+
+- `tools/tests/wincraft-test.py` et `tools/tests/doom-test.py` gardent un cache
+  incrementiel du journal serie : `reset_log_cache()` au demarrage, puis
+  lectures binaires `seek(_log_pos)` et decodeur UTF-8 incremental (`codecs`).
+  Le journal WinCraft depasse 1 Mo et etait relu en entier plusieurs fois par
+  clic ; la boucle de clic du balayage passait plusieurs secondes par clic sur
+  TCG et paraissait bloquee. Les attentes fixes de `place_expect` et
+  `place_solid` sont aussi ramenees de 0,10-0,12 s a 0,04-0,05 s, le temps
+  restant mesure sur les lignes `gfx: flip` et `wincraft: fps`.
+- `steer()` de `doom-test.py` attend maintenant la telemetrie de frames
+  `doom: pos` : `wait_stopped_frames()` exige deux nouvelles frames
+  consecutives a la meme position, car un sommeil de 0,7 s real est trompe
+  par un client a 1-2 fps (deux lignes peuvent etre espacees de plus de
+  0,7 s). Les longues etapes (> 250 unites) courent avec Shift puis
+  relachent et attendent l'arret ; la derniere approche fait des tapes `up`
+  de 0,03 s depuis l'arret, suivies de `wait_stopped_frames()`, avec
+  allongement du tape si une frame lente a manque la touche. Le joueur est
+  donc vraiment immobile avant que le harnais coupe le noclip, et les
+  rotations attendent une nouvelle ligne avant de relire l'angle. Delai par
+  carte porte a 90 s.
+- Le test `tests/cxx/wincraft_caves_test.cpp` de la main est aligne sur le
+  bloc `WC_B_REDSTONE_TORCH` ajoute par 0.1.803 (lumiere 7) ; ce lot le laisse
+  tel quel et `make test-cxx` passe avec 195 checks / 0 echec.
+- Resultats sur l'ISO 0.1.813 finale (main 0.1.812 + lot) : `make test-cxx`
+  vert (dont le test WinCraft caves, 195 checks / 0 echec), `make test-rust`
+  vert (4 tests), `make test-python` vert (59 marqueurs), `make test-pe` vert
+  (apres alignement sur le lancement Explorer asynchrone de 0.1.812),
+  `DOOM TEST OK` 59 PASS / 0 FAIL (E1M2 a E1M5, sauvegarde F6/F9 et souris,
+  interrupteurs quittes en restant en noclip), `WINCRAFT TEST OK` 167 PASS /
+  0 FAIL (releve du lot precedent sur l'ISO 0.1.812 avant le rebasage final,
+  33 min sur TCG).
+
+### 30 cycles de modules et de processus sans fuite
+
+- Nouveau `/bin/cycle30` : 30 cycles `wc_spawn_args("/bin/true")` +
+  `wc_waitpid`, verifie le pid et le code de sortie, imprime
+  `[cycle30] PASS cycles=30 spawns=30`.
+- Scenario QEMU `cycle30` : deux tours complets, chacun avec `modtest`
+  (30 cycles chargement/dechargement + 30 doublons refuses) puis `cycle30`
+  (30 creations de processus), et un `meminfo` apres chaque tour plus un
+  dernier a la fin. Echauffement, mesure et final donnent exactement
+  `pmm_free=4606 procs=0 fds=0 udp=0` ; `echo alive` repond ensuite. Aucun
+  cadre de page, processus, descripteur ni socket UDP ne fuit.
+
+### Vitesse : SYS_SCHED_YIELD, SYS_READ et SYS_WRITE sur chemins courts asm
+
+- `SYS_SCHED_YIELD` (8) : `stubs.asm` rend 0 sans sauver les GPR ni entrer
+  dans le C quand le global `wc_yield_other_ready` vaut 0. Ce global de
+  `proc.c` est recalcule par `PROC_SET_STATE` apres chaque transition d'etat
+  d'un processus (toutes les affectations directes de `table[].state` sont
+  passees par cette macro) ; s'il existe une autre tache READY, le stub
+  repart sur `.slow` et `proc_yield()` fait la commutation complete.
+- `SYS_WRITE` (1) et `SYS_READ` (4) : pour une longueur de 1 a 256 octets, le
+  stub sauve `rax, rcx, rdx, rsi, rdi, r8-r11`, appelle
+  `syscall_fast_write`/`syscall_fast_read`, puis restaure tous les registres
+  (ABI user inchangee, seul `rax` porte le resultat). Le helper C ne traite
+  que les descripteurs `PFD_VFS` d'un vrai processus : copie par `sys_bounce`
+  et `vfs_write`/`vfs_read`, avec les memes validations de pointeur. Pour tout
+  le reste (console, tube, clavier, demo de boot pid 0, `len` hors bornes,
+  mauvais fd, pointeur invalide) il rend la sentinelle `-2147483647` ; le stub
+  restaure les registres et bascule sur `.slow`, qui garde le comportement
+  complet.
+- `/bin/asmbench` mesure aussi `SYS_SCHED_YIELD`, puis 20 000 ecritures et
+  20 000 lectures de 64 octets sur `/tmp/asmbench.io` (1,28 Mo au total, relu
+  et supprime apres). Le scenario QEMU `sysbench` lance `/bin/asmbench` comme
+  enfant du shell (pid != 0), pour mesurer le vrai chemin processus pour les
+  fichiers et le rendu ; la ligne de boot hors scheduler ne suffit pas pour
+  ces deux appels.
+
+Mesures QEMU TCG, meme hote partage, 20 000 appels par ligne, deux releves
+avant sur l'ISO 0.1.803 (asmbench seul, sans les chemins courts) et deux
+releves apres sur l'ISO 0.1.813 construite avec ce lot ; le tableau donne la
+moyenne des deux releves
+(les deux valeurs sont dans le texte) :
+
+| Mesure (scenario `sysbench`) | Avant 0.1.803 | Apres 0.1.813 | Variation |
+|---|---:|---:|---:|
+| `SYS_TICKS` cycles/appel (temoin inchange) | 1967 | 1922 | -2,3 % |
+| `SYS_GETPID` cycles/appel (temoin inchange) | 1964 | 1954 | -0,5 % |
+| `SYS_LANG` cycles/appel (temoin inchange) | 1991 | 1981 | -0,5 % |
+| `SYS_GETPPID` cycles/appel (temoin inchange) | 2221 | 1995 | -10,2 % |
+| `SYS_SCHED_YIELD` cycles/appel | 11 139 597 | 1 825 | -99,98 % |
+| `SYS_WRITE` 64 octets cycles/appel | 103 468 | 90 714 | -12,3 % |
+| `SYS_READ` 64 octets cycles/appel | 103 376 | 88 431 | -14,5 % |
+
+- `SYS_SCHED_YIELD` : 11 265 601 / 11 013 593 avant, 1 782 / 1 867 apres,
+  soit un facteur d'environ 6 100. Le cas courant sans autre tache READY ne
+  sauve plus de contexte ni ne passe par l'idle ; la moyenne apres inclut
+  encore quelques commutations reelles declenchees par les taches de fond (le
+  chemin court seul coute environ le meme prix qu'un `SYS_GETPID`).
+- `SYS_WRITE` de 64 octets : 114 668 / 92 268 avant, 99 842 / 81 586 apres.
+  `SYS_READ` : 92 743 / 114 009 avant, 70 884 / 105 977 apres. Le reste du
+  temps est domine par le VFS et l'horodatage RTC tmpfs, commun aux deux
+  chemins. Sur cette paire de releves les temoins ne derivent que de -0,5 %
+  (`SYS_GETPID`) a -2,3 % (`SYS_TICKS`) ; rapporte a `SYS_GETPID`, le gain
+  normalise est d'environ -12 % en ecriture et -14 % en lecture (ou -10 % et
+  -12 % rapportes a `SYS_TICKS`). La lecture varie de 70 884 a 105 977 selon
+  l'hote partage ; la tendance reste un gain net sur les deux appels.
+- Aucune regression de boot : les scenarios `sysbench`, `modtest` et `cycle30`
+  sont verts sur l'ISO 0.1.813.
+- `SYS_GETPID` et les autres appels deja courts servent de temoins : leur code
+  n'a pas change dans ce lot, seule la charge de l'hote fait varier leurs
+  cycles.
+
+### Correctif du job noyau (ENV_MAX)
+
+- Cause de l'echec `coreutils host tests` du job noyau : `src/user/env.c`
+  declarait `ENV_MAX 16` et `collect_env()` s'arretait au 16e environnement.
+  Le runner GitHub exporte plus de 16 variables ; `/bin/env` (et
+  `build/env_host_bin`) perdait `FOO=bar` situe apres l'index 16, puis
+  `env_set` echouait avec `FAIL env_set got "" want FOO=baz`. Reproduit
+  localement avec 20 variables exportees avant correctif.
+- Correctif : `ENV_MAX 64` dans `src/user/env.c` (collecte, affectations et
+  tableau `envp`). Test de regression `env_many` dans
+  `tests/host/coreutils_tests.sh` : 20 variables hotes plus `a20=changed`,
+  verifie `a20=changed`. `make test-cxx` vert avec plus de 16 variables :
+  `coreutils host tests: 123 passed, 0 failed` ; `make test-rust` vert
+  (4 tests).
+
+### Chargeur de modules et allocateur
+
+- La validation des bornes des tables ELF (en-tete, sections, symboles,
+  relocations, chaines `.wcm_meta` et pointeurs `init`/`exit`), le refus d'un
+  nom deja charge, la liberation de `sec_base`/`mem` sur le chemin `fail:` et
+  les chemins courts asm (`SYS_SCHED_YIELD`, `SYS_WRITE`, `SYS_READ`) restent
+  en place. `module_selftest` ajoute un 5e ELF malforme (pointeur `.wcm_meta`
+  hors bornes) et expose les compteurs du tas avant et apres les cycles via
+  `heap_get_stats()`.
+- `modtest` (30 chargements/dechargements + 30 doublons refuses + 5 ELF
+  malformes) :
+  `MODTEST OK: cycles=30 dup_rejected=30 bad_rejected=5 free_frames=4606->4606 heap_live=12771680->12771680 blocks=15->15 modules=1`.
+  Les 30 `init ok`, 30 `exit ok`, 30 chargements, 30 dechargements et 30
+  `already loaded` sont comptes ; aucun cadre PMM, octet vivant ni bloc du
+  tas ne change. Les 5 ELF malformes rendent -1 sans modification des
+  compteurs.
+- `cycle30` : 2 tours x (30 cycles modules + 30 spawn/wait), `meminfo`
+  identique a chaque tour (`pmm_free=4606 procs=0 fds=0 udp=0`).
+- `memload` : 30 ouvertures/fermetures de fenetres, `heap` 12873728 ->
+  12873728 octets, `free_frames` 4606 -> 4606.
+- `procstress` : 2 x (64 forks + 24 spawns + 1024 fd + 256 tubes), meminfo
+  `pmm_free=4606 procs=0 fds=0 udp=0` inchange.
+- `mempressure` : 60 tentatives, 6 ouvertes, 54 refusees proprement,
+  `free_frames` 4606 -> 4606, `heap_live` 12771680 -> 12771680, procs 0 -> 0.
+- Verification `sysbench` (chemins courts asm) : OK sur l'ISO 0.1.813 finale,
+  `ticks=1151 getpid=1217 lang=1198 getppid=1186 yield=1238
+  file_write=42176 file_read=51455` cycles/appel (releve unique sur hote
+  partage ; les valeurs brutes varient avec TCG, les chemins courts restent
+  actifs et le test de boot utilisateur passe).
+
+### Ordonnanceur et interruptions : latence de reveil
+
+- `struct proc` porte `wake_tsc` et `wake_boost`. `wake_mark()` estampille le
+  TSC quand une tache bloquee passe READY (sommeil, poll, tube, attente
+  parent, clavier, signal) ; `wake_account()` calcule la latence au moment
+  ou le scheduler la reprend (`sched_switch`, `proc_timer_preempt`,
+  `proc_sched_visit`, `proc_run_all`). `proc_wake_stats()` expose le nombre,
+  la moyenne et le maximum ; `perf_report()` imprime
+  `perf: sched wake_count=... wake_avg_cycles=... wake_max_cycles=...
+  wake_avg_us=... wake_max_us=...`.
+- `wake_boost` : une tache reveillee n'est plus retenue par
+  `sched_keep_current()` au tick suivant ; elle prend le CPU au lieu
+  d'attendre la fin du quantum d'une tache limitee au calcul.
+- Nouveau `/bin/wakebench` : 24 `wc_sleep(10)` ; en mode `load`, un enfant
+  `fork` tourne en boucle CPU. Scenario QEMU `waketest` : lance
+  `wakebench load`, attend `[wakebench] PASS cycles=24 mode=load`, puis
+  `perf` et lit les compteurs (seuil de garde : moyenne < 30 000 us).
+
+Mesures sur le meme code noyau du lot (avant rebasage de version, drapeau
+`WC_WAKE_BOOST` a 0 puis a 1), QEMU TCG sur hote partage :
+
+| Mesure (`waketest`, 24 reveils sous charge) | Sans boost | Avec `wake_boost` (ISO finale) | Variation |
+|---|---:|---:|---:|
+| `wake_count` | 49 | 49 | identique |
+| `wake_avg_cycles` | 54 675 687 | 22 455 975 | -58,9 % |
+| `wake_avg_us` | 16 828 us | 6 524 us | -61,2 % |
+| `wake_max_us` | 71 986 us | 67 578 us | max TCG (peinture de frame) |
+
+- Un releve anterieur du meme lot donnait 6 235 us de moyenne et 75 223 us
+  de maximum ; les deux relevés confirment la baisse de la moyenne d'environ
+  60 % et un maximum domine par la peinture de frame sur TCG.
+- Au boot (hors charge, `kernel-perf.py`) : 25 reveils, moyenne 140 puis
+  169 us, maximum 1,5 a 1,9 ms sur les deux derniers relevés de l'ISO
+  finale (le maximum suit la charge de l'hote TCG) ; les compteurs restent
+  disponibles via la commande shell `perf`.
+- Comportement sous charge : `procstress` vert (2 x 64 forks + 24 spawns +
+  1024 fd + 256 tubes, `pmm_free=4606`, meminfo inchange), `schedprio` vert
+  (ordre hi/mid/lo 46/45/44, frames 98 -> 104), `multitask` vert (partage CPU
+  cpuhog 44=28 ticks, 45=32 ticks sur 80), `mempressure` vert.
+
+### Temps de demarrage
+
+- `src/kernel/init/kernel.c` : la liste `initrd: /...` de 418 fichiers est
+  differee apres la premiere frame (diagnostic seulement ; les tests lisent
+  toujours les noms avant de taper). `perf_calibrate()` et
+  `perf_report_boot()` passent apres `desktop_frame()` et
+  `perf_mark("desktop")` : l'attente de calibration de 50 ms ne retarde plus
+  l'affichage du bureau.
+- Mesures `python3 tools/ci/kernel-perf.py` sur QEMU TCG, ISO 0.1.811 de la
+  main initiale avant le lot puis ISO 0.1.813 finale apres rebase sur main
+  0.1.812 (qui n'ajoute qu'un crochet Win32 dans la boucle idle) :
+
+| Repere de boot | 0.1.811 | 0.1.813 (dernier releve) | Variation |
+|---|---:|---:|---:|
+| `initrd` (analyse tar) | 37,3 ms (+22,3) | 18,2 ms (+4,6) | -19,1 ms (-51,3 %) |
+| `desktop` (premiere frame) | 137,9 ms | 115,1 ms | -22,8 ms (-16,5 %) |
+| `wallpaper` | 80,2 ms (+19,8) | 59,8 ms (+19,4) | -20,4 ms |
+| `wallblit` | 85,5 ms (+5,3) | 64,8 ms (+5,0) | -20,7 ms |
+| `winpaint` | 125,0 ms (+39,6) | 103,1 ms (+38,4) | -21,9 ms |
+| `boot total` (demo inclus) | 3353,5 ms | 4061,4 ms | demo synchrone variable |
+
+- La charge de l'hote TCG fait varier `desktop` : les releves de l'ISO
+  finale donnent 104,8 ms (releve peu charge), 115,1 ms (dernier releve) et
+  137,0 ms (releve charge), avec `initrd` entre 16,9 et 18,7 ms. Le gain
+  structurel de la liste initrd differee est net sur tous les releves
+  (37,3 ms -> 16,9-18,7 ms, environ -50 %). La calibration deplacee apres
+  la frame retire 50 ms d'attente reelle avant le bureau ; le `boot total`
+  est domine par le demo synchrone (~4,06 s sur le dernier releve contre
+  ~3,17-3,24 s, variation de l'hote).
+- `bootfast` vert : `BOOTFAST OK: boot desktop 134.2 ms (< 300)` sur le
+  dernier passage de l'ISO 0.1.813 ; les releves `kernel-perf.py` donnent
+  `perf: boot desktop 115.060 ms`, `perf: boot initrd 18.155 ms` au dernier
+  passage.
+
+### Harnais et tests
+
+- Vert sur l'ISO 0.1.813 finale : `make test-cxx` (123 checks coreutils
+  dont `env_many`, 195 checks WinCraft caves), `make test-rust` (4),
+  `make test-python` (59 marqueurs MicroPython via `/bin/sh`), `make test-pe`
+  (console/GUI/Explorer/DLL/threads, y compris `boot-check` BIOS).
+- QEMU : `typing`, `memload`, `kerneltask`, `kerr`, `kpanic`, `fault`,
+  `stacks`, `multitask`, `procinfo`, `schedprio`, `memisol`, `killclean`,
+  `bootfast`, `mempressure`, `procstress`, `cycle30`, `sysbench`, `modtest`,
+  `waketest` et `kernel-perf.py` verts sur l'ISO finale.
+- `DOOM TEST OK` (59 PASS / 0 FAIL) sur l'ISO finale (E1M2 a E1M5,
+  sauvegarde F6/F9, souris, fermeture Alt+F4, relance par le menu Demarrer).
+  Deux corrections de harnais : `doom-test.py` reste en noclip pour viser et
+  utiliser l'interrupteur de sortie, car Doom applique la poussee des degats
+  avant son test de mode dieu (un monstre proche pouvait repousser le joueur
+  hors de l'alcove) ; `test-pe.py` accepte la ligne `win32: child done
+  'apps/HelloConsole.exe' exit 7` du lancement Explorer asynchrone ajoute par
+  la main 0.1.812.
+- `WINCRAFT TEST OK` (167 PASS / 0 FAIL) est le releve du lot precedent sur
+  l'ISO 0.1.812 avant le rebasage final ; il n'a pas ete rejoue apres le
+  rebasage (33 min sur TCG).
+
+### Reste
+
+- `module_load` refuse un doublon par nom ; un compteur de references par
+  module et le chargement de plusieurs instances du meme nom resteraient a
+  faire si le besoin apparait.
+- Les fichiers de plus de 256 octets et les tubes/console gardent le chemin C
+  complet ; elargir le seuil demande de mesurer le cout de sauvegarde des
+  registres et des copies.
+- Mesurer sur un hote dedie ou KVM pour reduire le bruit TCG sur les cycles
+  bruts et les temps de boot.

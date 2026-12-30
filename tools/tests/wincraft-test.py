@@ -9,6 +9,7 @@ crafting table 3x3 recipes, chest deposit), save + reload, day/night with mob
 spawns, F11 fullscreen, quit, and the Start-menu launch. The log lines the
 kernel writes are the evidence; screenshots are kept as /tmp/wc-b8-*.ppm.
 """
+import codecs
 import importlib.util
 import os
 import re
@@ -33,6 +34,21 @@ spec.loader.exec_module(qd)
 
 fails = []
 
+# Incremental log cache. The serial log reaches >1 MB during a WinCraft run
+# and the sweep loop calls log_text() several times per click; re-reading the
+# whole file each time cost ~4 s per click on a slow TCG host and made the
+# sweep look stuck. Each call now reads only the new bytes.
+_log_cache = ""
+_log_pos = 0
+_log_dec = codecs.getincrementaldecoder("utf-8")("replace")
+
+
+def reset_log_cache():
+    global _log_cache, _log_pos, _log_dec
+    _log_cache = ""
+    _log_pos = 0
+    _log_dec = codecs.getincrementaldecoder("utf-8")("replace")
+
 
 def fail(msg):
     print("FAIL:", msg)
@@ -40,11 +56,24 @@ def fail(msg):
 
 
 def log_text():
+    global _log_cache, _log_pos
     try:
-        with open(LOG, errors="replace") as fh:
-            return fh.read()
+        size = os.path.getsize(LOG)
     except OSError:
-        return ""
+        return _log_cache
+    if size < _log_pos:
+        reset_log_cache()
+    if size > _log_pos:
+        try:
+            with open(LOG, "rb") as fh:
+                fh.seek(_log_pos)
+                data = fh.read()
+            if data:
+                _log_cache += _log_dec.decode(data)
+                _log_pos += len(data)
+        except OSError:
+            pass
+    return _log_cache
 
 
 def game_time(pos=0):
@@ -170,6 +199,7 @@ def main():
             os.remove(f)
         except FileNotFoundError:
             pass
+    reset_log_cache()
     cmd = ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
            "-no-reboot", "-accel", "tcg,thread=multi",
            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
@@ -706,7 +736,7 @@ def run(proc):
                 prev = len(log_text())
                 press_hold(m, "right", 0.2)
                 wait_frames(1)
-                time.sleep(0.12)           # a slow host flushes the log late
+                time.sleep(0.04)           # a slow host flushes the log late
                 # a placement logged after its click still counts: the line is
                 # looked up from the start of the sweep, not only the last click
                 if "block placed" in log_text()[sweep_start:]:
@@ -1167,7 +1197,7 @@ def run(proc):
             for j in range(tries):
                 press_hold(m, "right", 0.2)
                 wait_frames(1)          # the click is handled on a frame, not before
-                time.sleep(0.1)
+                time.sleep(0.05)
                 txt = log_text()
                 fresh = txt[p:]         # what happened since the previous click
                 p = len(txt)
@@ -1183,7 +1213,7 @@ def run(proc):
                 if "opened" in fresh:
                     close_overlay(m)
                     m.move_rel(3, 0)
-                    time.sleep(0.25)
+                    time.sleep(0.12)
                 if sweep:
                     m.move_rel(25, -10 if (j % 16) == 15 else 0)
                     wait_frames(1)

@@ -200,6 +200,8 @@ struct proc {
     uint64_t vruntime;           /* weighted fair-scheduler virtual time   */
     int      slice_left;         /* ticks left in this priority quantum     */
     uint32_t wait_ticks;         /* ticks spent READY since last scheduled   */
+    uint64_t wake_tsc;           /* RDTSC at wake-up, 0 while not waiting    */
+    uint8_t  wake_boost;         /* 1 = take CPU at the next timer tick      */
     uint32_t kstack_peak;        /* high-water mark, bytes below top        */
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
@@ -534,6 +536,9 @@ struct proc_info {
 int  proc_list(struct proc_info *out, int cap);
 
 int  proc_live_count(void);
+
+/* Wake latency counters (RDTSC from BLOCKED -> READY to the resume switch). */
+void proc_wake_stats(uint64_t *count, uint64_t *avg_cycles, uint64_t *max_cycles);
 
 /* Timer-driven preemption. Called from the IRQ0 path with the interrupted
  * frame after the tick is accounted and EOI'd. Returns non-zero only when it

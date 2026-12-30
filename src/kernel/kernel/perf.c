@@ -210,6 +210,25 @@ void perf_report(void)
     serial_write_dec(ctx_count ? ctx_tsc_total / ctx_count : 0);
     serial_write(" cycles\n");
 
+    uint64_t wake_count = 0, wake_avg_cycles = 0, wake_max_cycles = 0;
+    proc_wake_stats(&wake_count, &wake_avg_cycles, &wake_max_cycles);
+    uint64_t wake_avg_us = 0, wake_max_us = 0;
+    if (tsc_per_ms) {
+        wake_avg_us = wake_avg_cycles * 1000ULL / tsc_per_ms;
+        wake_max_us = wake_max_cycles * 1000ULL / tsc_per_ms;
+    }
+    serial_write("perf: sched wake_count=");
+    serial_write_dec(wake_count);
+    serial_write(" wake_avg_cycles=");
+    serial_write_dec(wake_avg_cycles);
+    serial_write(" wake_max_cycles=");
+    serial_write_dec(wake_max_cycles);
+    serial_write(" wake_avg_us=");
+    serial_write_dec(wake_avg_us);
+    serial_write(" wake_max_us=");
+    serial_write_dec(wake_max_us);
+    serial_write("\n");
+
     uint64_t free_frames = pmm_free_frames();
     serial_write("perf: pmm_free=");
     serial_write_dec(free_frames);

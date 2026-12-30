@@ -8417,36 +8417,144 @@ def scenario_actions(sc, mon, W, H):
               "guard switches %d, frames %d -> %d"
               % (hi, lo, len(guards), before_frames, after_frames))
 
+    elif sc == "sysbench":
+        # Syscall short-path benchmark launched as a real child of the shell
+        # (current pid != 0), so SYS_SCHED_YIELD and small-file IO take the
+        # same path as ordinary programs. Prints the raw cycles/call for the
+        # before/after table in docs/kernel/KERNEL_PERF.md (v0.1.807).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("asmbench\n")
+        wait_serial_after(mark, r"shell: asmbench exited with 0", timeout=120)
+        body = read_log()[mark:]
+        need = ["asmbench: ticks ", "asmbench: getpid ", "asmbench: lang ",
+                "asmbench: getppid ", "asmbench: yield ",
+                "asmbench: file_write ", "asmbench: file_read ",
+                "asmbench: user selftest ok"]
+        missing = [n for n in need if n not in body]
+        if missing:
+            raise SystemExit("sysbench: missing markers %r in %r"
+                             % (missing, body[-500:]))
+        rows = re.findall(r"asmbench: (\w+) \d+ calls = (\d+) cycles/call", body)
+        if len(rows) < 7:
+            raise SystemExit("sysbench: short benchmark output: %r" % (rows,))
+        print("SYSBENCH OK: " + " ".join("%s=%s" % r for r in rows[:7]))
+
     elif sc == "modtest":
-        # Module loader: 16 load/unload cycles with no free-frame drift, plus
-        # five malformed ELF files refused cleanly (v0.1.799).
+        # Module loader: 30 load/unload cycles, each with a duplicate-name load
+        # refused cleanly (init not run, module table and free frames unchanged),
+        # plus five malformed ELF files refused cleanly (v0.1.807).
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark = len(read_log())
         mon.type_fast("modtest\n")
-        end, _ = wait_serial_after(mark, r"shell: modtest done", timeout=90)
+        end, _ = wait_serial_after(mark, r"shell: modtest done", timeout=120)
         body = read_log()[mark:]
         inits = len(re.findall(r"wctest: init ok", body))
         exits = len(re.findall(r"wctest: exit ok", body))
         loaded = len(re.findall(r"module: loaded /modules/wctest\.wcm", body))
         unloaded = len(re.findall(r"module: unloaded wctest", body))
+        dups = len(re.findall(r"module: already loaded wctest", body))
         tried = len(re.findall(r"modtest: try malformed ", body))
-        if inits != 16 or exits != 16 or loaded != 16 or unloaded != 16:
+        if (inits != 30 or exits != 30 or loaded != 30 or unloaded != 30
+                or dups != 30):
             raise SystemExit("modtest: hooks/counts wrong init=%d exit=%d "
-                             "loaded=%d unloaded=%d" % (inits, exits, loaded, unloaded))
-        m = re.search(r"modtest: PASS cycles=(\d+) bad_rejected=(\d+) "
-                      r"free_frames=(\d+) modules=(\d+)", body)
+                             "loaded=%d unloaded=%d dups=%d"
+                             % (inits, exits, loaded, unloaded, dups))
+        m = re.search(r"modtest: PASS cycles=(\d+) dup_rejected=(\d+) "
+                      r"bad_rejected=(\d+) free_frames_before=(\d+) "
+                      r"free_frames=(\d+) heap_before=(\d+) heap_live=(\d+) "
+                      r"blocks_before=(\d+) heap_blocks=(\d+) modules=(\d+)", body)
         if not m:
             raise SystemExit("modtest: no PASS line: %r" % body[-400:])
-        cycles, bad, free_frames, mods = map(int, m.groups())
-        if cycles != 16 or bad != 5 or tried != 5 or mods != 1:
-            raise SystemExit("modtest: bad PASS values cycles=%d bad=%d "
-                             "tried=%d modules=%d" % (cycles, bad, tried, mods))
+        (cycles, dup, bad, free_before, free_frames, heap_before,
+         heap_live, blocks_before, heap_blocks, mods) = map(int, m.groups())
+        if (cycles != 30 or dup != 30 or bad != 5 or tried != 5 or mods != 1
+                or heap_live == 0 or heap_blocks == 0
+                or heap_before != heap_live or blocks_before != heap_blocks):
+            raise SystemExit("modtest: bad PASS values cycles=%d dup=%d bad=%d "
+                             "tried=%d heap %d->%d blocks %d->%d modules=%d"
+                             % (cycles, dup, bad, tried, heap_before, heap_live,
+                                blocks_before, heap_blocks, mods))
         if "modtest: FAIL" in body or "shell: modtest failed" in body:
             raise SystemExit("modtest: FAIL marker in log")
-        print("MODTEST OK: cycles=%d bad_rejected=%d free_frames=%d modules=%d"
-              % (cycles, bad, free_frames, mods))
+        print("MODTEST OK: cycles=%d dup_rejected=%d bad_rejected=%d "
+              "free_frames=%d->%d heap_live=%d->%d blocks=%d->%d modules=%d"
+              % (cycles, dup, bad, free_before, free_frames,
+                 heap_before, heap_live, blocks_before, heap_blocks, mods))
+
+    elif sc == "waketest":
+        # Wake-up latency under a CPU-bound sibling (v0.1.812): /bin/wakebench
+        # sleeps 24 times with a forked spinner alive, then the shell `perf`
+        # command reports the kernel's wake counters. The average must stay
+        # under one 10 ms tick plus scheduling overhead.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("wakebench load\n")
+        wait_serial_after(mark, r"\[wakebench\] PASS cycles=24 mode=load", timeout=30)
+        wait_serial_after(mark, r"shell: wakebench exited with 0", timeout=20)
+        mark2 = len(read_log())
+        mon.type_fast("perf\n")
+        _, m = wait_serial_after(
+            mark2,
+            r"perf: sched wake_count=(\d+) wake_avg_cycles=(\d+) "
+            r"wake_max_cycles=(\d+) wake_avg_us=(\d+) wake_max_us=(\d+)",
+            timeout=20)
+        wcount, avgc, maxc, avgu, maxu = (int(x) for x in m.groups())
+        if wcount < 24:
+            raise SystemExit("waketest: only %d wakes accounted" % wcount)
+        if avgu > 30000:
+            raise SystemExit("waketest: wake average %d us over 30000 us" % avgu)
+        print("WAKETEST OK: wakes=%d avg=%d cycles/%d us max=%d us"
+              % (wcount, avgc, avgu, maxu))
+
+    elif sc == "cycle30":
+        # Combined leak check (v0.1.807): 30 module load/unload cycles with a
+        # duplicate load refused each time (`modtest`), then 30 process
+        # spawn/wait cycles (`/bin/cycle30`). Two identical rounds run after a
+        # warm-up and meminfo (pmm_free, procs, fds, udp) must match exactly.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mre = re.compile(r"meminfo: pmm_free (\d+) procs (\d+) fds (\d+) udp (\d+)")
+
+        def run_meminfo():
+            mark = len(read_log())
+            mon.type_fast("meminfo\n")
+            wait_serial_after(mark, r"shell: meminfo done", timeout=30)
+            ms = mre.findall(read_log()[mark:])
+            if not ms:
+                raise SystemExit("cycle30: no meminfo line")
+            return tuple(map(int, ms[-1]))
+
+        def run_round(tag):
+            mark = len(read_log())
+            mon.type_fast("modtest\n")
+            wait_serial_after(mark, r"modtest: PASS cycles=30 dup_rejected=30 ", timeout=120)
+            wait_serial_after(mark, r"shell: modtest done", timeout=30)
+            m2 = len(read_log())
+            mon.type_fast("cycle30\n")
+            wait_serial_after(m2, r"\[cycle30\] PASS cycles=30 spawns=30", timeout=120)
+            wait_serial_after(m2, r"shell: cycle30 exited with 0", timeout=30)
+            return run_meminfo()
+
+        warm = run_round("warm")
+        before = run_round("measured")
+        after = run_meminfo()
+        if before != after:
+            raise SystemExit("cycle30: leak before=%r after=%r" % (before, after))
+        if warm != after:
+            raise SystemExit("cycle30: drift warm=%r final=%r" % (warm, after))
+        mark2 = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark2, r"shell: echo exited with 0", timeout=20)
+        print("CYCLE30 OK: 2 rounds x (30 module cycles + 30 spawn/wait), "
+              "meminfo pmm_free=%d procs=%d fds=%d udp=%d unchanged" % after)
 
     elif sc == "procstress":
         # Stability under load: two procstress runs (64 forks + 24 spawns each,
@@ -12913,8 +13021,16 @@ MARKERS = {
     "kstability": ["[fault] writing to read-only .rodata",
                    "proc: pid ", "cowtest: PASS COW",
                    "proc: cow copy pid", "shell: echo exited with 0"],
-    "modtest":  ["modtest: PASS cycles=16 bad_rejected=5",
+    "sysbench": ["asmbench: yield ", "asmbench: file_write ",
+                 "asmbench: file_read ", "asmbench: user selftest ok",
+                 "shell: asmbench exited with 0"],
+    "modtest":  ["modtest: PASS cycles=30 dup_rejected=30 bad_rejected=5",
                  "shell: modtest done"],
+    "waketest": ["[wakebench] PASS cycles=24 mode=load",
+                 "perf: sched wake_count="],
+    "cycle30": ["[cycle30] PASS cycles=30 spawns=30",
+                "modtest: PASS cycles=30 dup_rejected=30 ",
+                "shell: modtest done", "shell: echo exited with 0"],
     "procstress": ["[procstress] PASS forks=64 spawns=24",
                    "shell: echo exited with 0"],
     "starvguard": ["proc: starvation guard switched to pid",
