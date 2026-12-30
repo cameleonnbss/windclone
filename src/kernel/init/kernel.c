@@ -545,6 +545,9 @@ void kmain_c(void)
         /* Negative lookup: a miss must be a NULL, never a wild pointer. */
         kassert(initrd_find("/no/such/file") == NULL);
         serial_write("initrd: missing path lookup returns NULL (ok)\n");
+        /* 0.1.791: pax path/linkpath/size (above 8 GiB) and base-256 size. */
+        kassert(initrd_pax_selftest() == 0);
+        serial_write("initrd: pax reader selftest ok\n");
 
         kprint("initrd: ");
         kprint_dec(initrd_count());

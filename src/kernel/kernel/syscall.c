@@ -344,10 +344,25 @@ static int64_t copy_user_path_resolved(uint64_t upath, char *out, size_t cap)
     return (int64_t)strlen(out);
 }
 
-/* Resolve (dirfd, path) for the *at calls (0.1.724).  WC_AT_FDCWD and an
- * absolute or drive-qualified path resolve normally.  WindClone cannot open
- * a directory, so any other descriptor is either unknown (EBADF) or names a
- * non-directory object (ENOTDIR), never a usable directory base. */
+/* Path behind a directory descriptor opened with WC_O_DIRECTORY, used as the
+ * base of a relative path in the *at calls (0.1.791). */
+static int64_t sys_dirfd_path(uint64_t udirfd, char *out, size_t cap)
+{
+    int dirfd = (int)(int32_t)udirfd;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EBADF;
+    struct pfd *pf = (dirfd >= 0 && dirfd < PROC_FD_MAX)
+                   ? fds_get(cur->fds, dirfd) : NULL;
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_EBADF;
+    return vfs_fd_path(pf->arg, out, cap);
+}
+
+/* Resolve (dirfd, path) for the *at calls.  WC_AT_FDCWD and an absolute or
+ * drive-qualified path resolve normally.  A relative name with any other
+ * dirfd resolves against the directory behind that descriptor
+ * (WC_O_DIRECTORY): unknown fd -> EBADF, non-directory -> ENOTDIR. */
 static int64_t copy_user_path_at(uint64_t udirfd, uint64_t upath, char *out,
                                  size_t cap)
 {
@@ -356,22 +371,33 @@ static int64_t copy_user_path_at(uint64_t udirfd, uint64_t upath, char *out,
     if (n < 0)
         return n;
     int dirfd = (int)(int32_t)udirfd;
-    if (dirfd != WC_AT_FDCWD && raw[0] != '/' &&
-        !(raw[0] != '\0' && raw[1] == ':')) {
-        struct proc *cur = proc_current_proc();
-        if (cur == NULL)
-            return WC_EBADF;
-        struct pfd *pf = (dirfd >= 0 && dirfd < PROC_FD_MAX)
-                       ? fds_get(cur->fds, dirfd) : NULL;
-        if (pf == NULL)
-            return WC_EBADF;
-        return WC_ENOTDIR;
-    }
     if (raw[0] != '\0' && raw[1] == ':') {
         if ((size_t)n + 1 > cap)
             return WC_ENAMETOOLONG;
         memcpy(out, raw, (size_t)n + 1);
         return n;
+    }
+    if (raw[0] != '/' && dirfd != WC_AT_FDCWD) {
+        char base[USER_PATH_MAX];
+        int64_t br = sys_dirfd_path(udirfd, base, sizeof base);
+        if (br < 0)
+            return br;
+        if (base[0] != '\0' && base[1] == ':') {
+            size_t bl = strlen(base), rl = strlen(raw);
+            int slash = (bl > 0 && base[bl - 1] != '/' && base[bl - 1] != ':');
+            if (bl + (slash ? 1 : 0) + rl + 1 > cap)
+                return WC_ENAMETOOLONG;
+            memcpy(out, base, bl);
+            size_t o = bl;
+            if (slash)
+                out[o++] = '/';
+            memcpy(out + o, raw, rl + 1);
+            return (int64_t)(o + rl);
+        }
+        int r = unixfs_resolve(raw, base, out, (unsigned)cap);
+        if (r < 0)
+            return r;
+        return (int64_t)strlen(out);
     }
     const char *cwd = "/";
     if (proc_current_proc() != NULL)
@@ -380,6 +406,36 @@ static int64_t copy_user_path_at(uint64_t udirfd, uint64_t upath, char *out,
     if (r < 0)
         return r;
     return (int64_t)strlen(out);
+}
+
+/* Same, with AT_EMPTY_PATH: an empty path names the referenced object itself.
+ * For an fd we leave out empty (callers use the descriptor directly); for
+ * WC_AT_FDCWD it names the current directory. */
+static int64_t copy_user_path_at_flags(uint64_t udirfd, uint64_t upath,
+                                       char *out, size_t cap, int empty_ok)
+{
+    if (empty_ok) {
+        char raw[8];
+        int64_t n = copy_user_cstr(upath, raw, sizeof raw, 1);
+        if (n < 0)
+            return n;
+        if (raw[0] == '\0') {
+            int dirfd = (int)(int32_t)udirfd;
+            if (dirfd != WC_AT_FDCWD) {
+                out[0] = '\0';
+                return 0;
+            }
+            const char *cwd = "/";
+            if (proc_current_proc() != NULL)
+                cwd = proc_getcwd();
+            size_t cl = strlen(cwd);
+            if (cl + 1 > cap)
+                return WC_ENAMETOOLONG;
+            memcpy(out, cwd, cl + 1);
+            return (int64_t)cl;
+        }
+    }
+    return copy_user_path_at(udirfd, upath, out, cap);
 }
 
 /* write(fd, buf, len) */
@@ -511,23 +567,11 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
 
 /* Install a VFS descriptor in the process's fd table. Legacy boot demos
  * (current < 0) keep the raw global VFS fd so their self-checks are unchanged. */
-static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
+static int64_t sys_open_resolved(const char *path, uint64_t masked)
 {
-    char path[USER_PATH_MAX];
-    uint64_t masked = has_flags
-        ? (flags & (WC_O_ACCMODE | WC_O_CREAT | WC_O_TRUNC | WC_O_EXCL |
-                    WC_O_APPEND))
-        : WC_O_RDONLY;
     struct proc *cur = proc_current_proc();
-    if (cur == NULL) {
-        int64_t n = copy_user_path(upath, path, sizeof path);
-        if (n < 0)
-            return n;
-        return has_flags ? vfs_open_flags(path, masked) : vfs_open(path);
-    }
-    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
-    if (n < 0)
-        return n;
+    if (cur == NULL)
+        return vfs_open_flags(path, masked);
     struct wc_stat pre;
     int existed = (vfs_lstat(path, &pre) == 0);
     if (existed && pre.type == WC_ENTRY_FIFO) {
@@ -563,6 +607,112 @@ static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
         return fd;
     }
     return fd;
+}
+
+static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
+{
+    char path[USER_PATH_MAX];
+    uint64_t masked = has_flags
+        ? (flags & (WC_O_ACCMODE | WC_O_CREAT | WC_O_TRUNC | WC_O_EXCL |
+                    WC_O_APPEND | WC_O_DIRECTORY))
+        : WC_O_RDONLY;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL) {
+        int64_t n = copy_user_path(upath, path, sizeof path);
+        if (n < 0)
+            return n;
+        return has_flags ? vfs_open_flags(path, masked) : vfs_open(path);
+    }
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return sys_open_resolved(path, masked);
+}
+
+/* openat(dirfd, path, flags) (0.1.791): opens a file or, with WC_O_DIRECTORY,
+ * a directory whose descriptor becomes the base of later *at calls. */
+static int64_t sys_openat_sys(uint64_t udirfd, uint64_t upath, uint64_t flags)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_at(udirfd, upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    uint64_t masked = flags & (WC_O_ACCMODE | WC_O_CREAT | WC_O_TRUNC |
+                               WC_O_EXCL | WC_O_APPEND | WC_O_DIRECTORY);
+    return sys_open_resolved(path, masked);
+}
+
+static int64_t sys_fstatat_sys(uint64_t udirfd, uint64_t upath, uint64_t uout,
+                               uint64_t flags)
+{
+    if ((flags & ~(uint64_t)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+        return WC_EINVAL;
+    if (!user_ptr_ok(uout, sizeof(struct wc_stat), 1))
+        return WC_EFAULT;
+    char path[USER_PATH_MAX];
+    int64_t er = copy_user_path_at_flags(udirfd, upath, path, sizeof path,
+                                         (flags & WC_AT_EMPTY_PATH) != 0);
+    if (er < 0)
+        return er;
+    struct wc_stat st;
+    if (path[0] == '\0') {
+        int64_t vfd = sys_vfs_fd((uint64_t)(uint32_t)(int32_t)udirfd);
+        if (vfd < 0)
+            return vfd;
+        er = vfs_fstat((int)vfd, &st);
+    } else if (flags & WC_AT_SYMLINK_NOFOLLOW) {
+        er = vfs_lstat(path, &st);
+    } else {
+        er = vfs_stat(path, &st);
+    }
+    if (er < 0)
+        return er;
+    return copy_to_user_buf(uout, &st, sizeof st) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_fchmodat_sys(uint64_t udirfd, uint64_t upath,
+                                uint64_t mode, uint64_t flags)
+{
+    if ((flags & ~(uint64_t)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+        return WC_EINVAL;
+    char path[USER_PATH_MAX];
+    int64_t er = copy_user_path_at_flags(udirfd, upath, path, sizeof path,
+                                         (flags & WC_AT_EMPTY_PATH) != 0);
+    if (er < 0)
+        return er;
+    if (path[0] == '\0') {
+        int64_t vfd = sys_vfs_fd((uint64_t)(uint32_t)(int32_t)udirfd);
+        if (vfd < 0)
+            return vfd;
+        return vfs_fchmod((int)vfd, (uint32_t)(mode & 07777u));
+    }
+    if (flags & WC_AT_SYMLINK_NOFOLLOW) {
+        struct wc_stat st;
+        if (vfs_lstat(path, &st) == 0 && st.type == WC_ENTRY_LINK)
+            return WC_EOPNOTSUPP;     /* Linux: a link has no mode of its own */
+    }
+    return vfs_chmod(path, (uint32_t)(mode & 07777u));
+}
+
+static int64_t sys_fchownat_sys(uint64_t udirfd, uint64_t upath, uint64_t uid,
+                                uint64_t gid, uint64_t flags)
+{
+    if ((flags & ~(uint64_t)(WC_AT_SYMLINK_NOFOLLOW | WC_AT_EMPTY_PATH)) != 0)
+        return WC_EINVAL;
+    char path[USER_PATH_MAX];
+    int64_t er = copy_user_path_at_flags(udirfd, upath, path, sizeof path,
+                                         (flags & WC_AT_EMPTY_PATH) != 0);
+    if (er < 0)
+        return er;
+    if (path[0] == '\0') {
+        int64_t vfd = sys_vfs_fd((uint64_t)(uint32_t)(int32_t)udirfd);
+        if (vfd < 0)
+            return vfd;
+        return vfs_fchown((int)vfd, (uint32_t)uid, (uint32_t)gid);
+    }
+    if (flags & WC_AT_SYMLINK_NOFOLLOW)
+        return vfs_lchown(path, (uint32_t)uid, (uint32_t)gid);
+    return vfs_chown(path, (uint32_t)uid, (uint32_t)gid);
 }
 
 static int64_t sys_open(uint64_t upath)
@@ -1960,6 +2110,23 @@ void syscall_handler(struct syscall_frame *f)
          * means "O_CREAT" would be a file appearing in someone else's
          * filesystem. */
         f->rax = (uint64_t)sys_open2(f->rdi, f->rsi);
+        break;
+
+    case SYS_OPENAT:
+        f->rax = (uint64_t)sys_openat_sys(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_FSTATAT:
+        f->rax = (uint64_t)sys_fstatat_sys(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_FCHMODAT:
+        f->rax = (uint64_t)sys_fchmodat_sys(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_FCHOWNAT:
+        f->rax = (uint64_t)sys_fchownat_sys(f->rdi, f->rsi, f->rdx, f->r10,
+                                            f->r8);
         break;
 
     case SYS_CLOSE:

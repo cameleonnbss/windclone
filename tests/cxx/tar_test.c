@@ -231,6 +231,24 @@ int main(void)
         pn = pax_make(pf_buf, (int)sizeof pf_buf, "comment=ignored");
         check(tar_pax_parse(pf_buf, pn, &pf) == 0, "pax-parse-other-key");
 
+        /* pax size above 8 GiB keeps its full 64-bit value (0.1.791). */
+        pn = pax_make(pf_buf, (int)sizeof pf_buf, "size=8589934593");
+        check(tar_pax_parse(pf_buf, pn, &pf) == 1 && pf.has_size &&
+              pf.size == 8589934593ULL, "pax-parse-size-above-8g");
+
+        /* GNU base-256 size field above 8 GiB in a ustar header. */
+        check(tar_make_header(blk, "big.bin", 0, 0644, '0', NULL, 42,
+                              0, 0) == 0, "make-big-header");
+        blk[124] = (char)0x80;
+        for (int k = 125; k < 136; k++)
+            blk[k] = 0;
+        blk[131] = 0x02;
+        blk[135] = 0x01;
+        tar_put_octal(blk + 148, 7, tar_checksum(blk));
+        blk[155] = ' ';
+        check(tar_parse_header(blk, &e) == 0 &&
+              e.size == 0x200000001ULL, "parse-base256-size-above-8g");
+
         /* Header core accepts long names up to TAR_PATH_MAX (512). */
         char toolong2[TAR_PATH_MAX];
         for (int i = 0; i < TAR_PATH_MAX - 1; i++)

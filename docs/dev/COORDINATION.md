@@ -812,6 +812,34 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `tests/host/coreutils_tests.sh` +14 controles (X, ls speciaux),
   `tests/cxx/tar_test.c` 84 -> 91 controles. `make test-cxx` vert.
 
+## Interface système 0.1.791 : pax noyau, appels *at, drapeaux, statfs FAT
+
+- `src/kernel/include/wc_pax.h` (nouveau) : parseur pax partage
+  (`wc_pax_parse`, `wc_tar_size_parse` octal/base-256 GNU,
+  `wc_pax_resolve` local `x` > global `g` > en-tete) ; `src/kernel/fs/initrd.c`
+  lit `path` (prioritaire sur l'en-tete), `size` (donnees et offset suivant,
+  y compris >8G), `linkpath`, `mtime`, plus GNU `L`/`K` ;
+  `initrd_pax_selftest()` verifie par `kassert` au boot.
+- `src/kernel/include/wcabi.h` : `WC_O_DIRECTORY` (0x10000),
+  `WC_AT_EMPTY_PATH` (0x1000), `WC_EOPNOTSUPP` (-95), `SYS_OPENAT` 133,
+  `SYS_FSTATAT` 134, `SYS_FCHMODAT` 135, `SYS_FCHOWNAT` 136.
+- `src/kernel/fs/vfs.c`, `src/kernel/kernel/syscall.c` : ouverture de dossier
+  avec `WC_O_DIRECTORY` (tmpfs et FAT, `D:/` compris), `vfs_fd_path`,
+  resolution des chemins relatifs contre le dirfd, `openat`/`fstatat`/
+  `fchmodat`/`fchownat`, `AT_SYMLINK_NOFOLLOW` (`EOPNOTSUPP` sur un lien)
+  et `AT_EMPTY_PATH` par le fd ; `statfs`/`fstatfs` FAT12/16/32 avec type
+  reel et blocs coherents (`files`/`ffree` = 0, pas d'inodes FAT).
+- `src/user/wcuser.h`, `src/user/systest.c` : wrappers `wc_openat`,
+  `wc_fstatat`, `wc_fchmodat`, `wc_fchownat` ; `test_atcalls()` (marqueur
+  `systest: at calls ok`) couvre dirfd tmpfs et FAT, erreurs et compteurs.
+- Tar : `src/user/tar_core.h` (`tar_octal_parse` base-256 >8G),
+  `tests/cxx/pax_core_test.c` (14 controles, cible `test-cxx`),
+  `tests/cxx/tar_test.c` (pax `size` et en-tete base-256) et
+  `tests/host/tar_tests.sh` (archive pax `path`+`size`, 261 controles).
+- Preuves : `make test-cxx` vert ; QEMU `datesfs` (FAT16) et `abi2` verts
+  sur l'ISO 0.1.791 (`systest: ALL OK`, `initrd: pax reader selftest ok`),
+  captures `captures/zone-179-{datesfs,abi2}.png`. `version.h` 0.1.791.
+
 ## Mise en page CSS des pages reelles (0.1.789)
 
 - `src/browser/layout/browser_layout_grid.cpp` : helpers purs ajoutes a
@@ -841,6 +869,7 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   pour les huit helpers.
 | 2026-12-30 | Buffy (navigateur) | Issue #209 — lot navigateur 0.1.789 (base main 0.1.788, `4b1225dd`) : `flex-wrap` multi-lignes (row et column) + `align-content` (6 modes) via `wc_browser_flex_lines`/`wc_browser_align_content` ; `position: sticky` avec `top` et `left` (bornes du bloc conteneur corrigees : seuls les items du bloc, plus les freres suivants) et `z-index` ordonne par `wc_browser_stacking_cmp` (negatif ramene a 0) ; media queries `min-width`/`max-width`/`height` en px/em/rem evaluees par `wc_browser_media_eval`, blocs `@media` retires de libcss et re-appliques apres le pont, cascade triee par `wc_browser_cascade_cmp` (y compris regles dynamiques) ; `srcset` + `sizes` (`wc_browser_srcset_pick`, candidats `w` et `x`) et `object-fit` cover/contain/fill/scale-down/none sur `<img>` bloc et ligne (`wc_browser_fit_rect`) ; tableaux `table-layout: fixed`/`auto`, largeurs `px`/`%` et attribut HTML `width`, `colspan`/`rowspan` (`wc_browser_table_cols`) ; compteurs `flexline= aligncont= stickyleft= srcset= tablefix=` dans `gfx modern` ; `browser_layout` 329 controles verts (99 ajoutes), `make test-cxx` vert ; QEMU portable (ISO 0.1.789) : `edge-css4.py` vert (`media=1/2 flexline=2 aligncont=2 stickyleft=1 srcset=2 tablefix=1`, `objfit=3`, h=1802), captures reelles regardees `edge-css4-{top,css,fit,mid,bottom}.png` | `src/browser/layout/{browser_layout.hpp,browser_layout.h,browser_layout_grid.cpp,browser_layout_c.cpp}`, `src/browser/render/browser_gfx.c`, `src/browser/css/browser_libcss_style.inc`, `src/kernel/include/version.h`, `tests/cxx/browser_layout_test.cpp`, `tools/tests/edge-css4.py`, `captures/edge-css4-*.png`, `docs/browser/{BROWSER.md,ARCHITECTURE.md}`, `docs/dev/COORDINATION.md` | 0.1.789 | `freebuff/css-layout-v2` |
 | 2026-12-30 | Buffy (base Unix) | Issue #211 — lot base Unix 0.1.790 (base main 0.1.789, `0708bd5`) : `tar -r`/`--append` (ajout a une archive ustar existante ou neuve, fin cherchee puis deux blocs nuls et troncature) et `--delete` (noms, `-T` ou motifs, reecriture en place, en-tetes pax/GNU gardes avec leur entree, refus des archives compressees) ; `--wildcards`/`--no-wildcards` avec `-T` (motifs ligne par ligne, motif de repertoire selectionnant ses enfants) et `--occurrence=N` (N-ieme entree par nom exact en `-t`, `-x` et `--delete`) ; `--same-owner`/`--no-same-owner` et restauration uid/gid des dossiers (par defaut root seulement) ; `chmod` symbolique `X` conditionnel ; `ls -l` et `tar -tv` affichent setuid/setgid `s`/`S` et sticky `t`/`T` ; `tar_tests.sh` 212 -> 257 controles, `coreutils_tests.sh` 66 -> 80 (+14), `tar_test.c` 84 -> 91, `make test-cxx` vert ; QEMU non execute (absent du bac a sable) | `src/user/tar.c`, `src/user/tar_core.h`, `src/user/chmod.c`, `src/user/ls.c`, `src/kernel/include/version.h`, `tests/host/tar_tests.sh`, `tests/host/coreutils_tests.sh`, `tests/cxx/tar_test.c`, `docs/system/UNIX.md`, `docs/dev/COORDINATION.md` | 0.1.790 | `freebuff/unix-tar2` |
+| 2026-12-30 | Buffy (base Unix) | Issue #213 — lot interface système 0.1.791 (base main 0.1.790, `9e71afa3`) : pax noyau complet (`path`/`size`/`linkpath`/`mtime`, >8G/base-256 GNU, priorité `path`, taille réelle pour données et offset) via `wc_pax.h` et `initrd.c`, selftest au boot ; appels `*at` avec dirfd (`openat` 133, `fstatat` 134, `fchmodat` 135, `fchownat` 136) et dossiers ouverts par `WC_O_DIRECTORY`, résolution relative au fd ; `AT_SYMLINK_NOFOLLOW`/`AT_EMPTY_PATH` appliqués ; `statfs`/`fstatfs` FAT16/FAT32 complets (blocs, blocs libres, type réel, `files`/`ffree` = 0 sur FAT) ; `pax_core_test` 14 contrôles, `tar_tests.sh` 261, `systest: at calls ok`, QEMU `datesfs`+`abi2` verts (captures `zone-179-*`) | `src/kernel/include/wc_pax.h`, `src/kernel/fs/initrd.c`, `src/kernel/fs/vfs.c`, `src/kernel/kernel/syscall.c`, `src/kernel/include/{wcabi.h,vfs.h,initrd.h,version.h}`, `src/kernel/init/kernel.c`, `src/user/{wcuser.h,systest.c,tar_core.h}`, `tests/host/{wc_host.c,tar_tests.sh}`, `tests/cxx/{pax_core_test.c,tar_test.c}`, `Makefile`, `tools/qemu/qemu-desktop.py`, `docs/{system/UNIX.md,kernel/KERNEL_STRUCTURE.md,dev/COORDINATION.md}`, `captures/zone-179-{datesfs,abi2}.png` | 0.1.791 | `freebuff/interface-sys` |
 # Coordination des lots WindClone
 
 Tableau partagé entre agents : un lot = une issue ouverte = une branche

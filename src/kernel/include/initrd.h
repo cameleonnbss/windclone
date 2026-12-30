@@ -46,6 +46,9 @@ const struct initrd_file *initrd_find(const char *path);  /* "/etc/motd" or "etc
 const char *initrd_module_path(void);
 uint64_t    initrd_module_size(void);
 
+/* Boot self-test for the kernel-side pax reader (0.1.791). 0 = all checks ok. */
+int initrd_pax_selftest(void);
+
 /* Raw base-system image for the installer (boot():/boot/install.img). */
 const uint8_t *initrd_install_image(uint64_t *size_out);
 

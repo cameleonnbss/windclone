@@ -13,8 +13,13 @@
  * all-zero blocks end the archive.
  *
  * What we skip on purpose: typeflags other than '0'/'\0' (directories,
- * symlinks, pax headers), hard links, and multi-module "overlay" mounts.
- * Phase 4 only needs "give me the bytes of this path".
+ * symlinks), hard links, and multi-module "overlay" mounts.  Pax headers
+ * (type 'x' local, 'g' global) and GNU long names ('L'/'K') are read and
+ * applied to the next real entry (0.1.791): `path` overrides the header
+ * name, `size` overrides the header size for the payload and the next
+ * offset, `linkpath` overrides the header link name, and GNU base-256 size
+ * fields cover archives above 8 GiB.  Phase 4 only needs "give me the bytes
+ * of this path".
  *
  * SPDX-License-Identifier: MIT
  */
@@ -23,6 +28,7 @@
 #include <limine.h>
 
 #include "initrd.h"
+#include "wc_pax.h"
 #include "kmalloc.h"
 #include "string.h"
 #include "serial.h"
@@ -171,6 +177,17 @@ static void entry_name(const struct tar_header *h, char *out, size_t cap)
     out[n] = '\0';
 }
 
+/* Apply the same normalization to a pax path: no leading '/' or './'. */
+static void normalize_entry_name(const char *in, char *out, size_t cap)
+{
+    size_t p = 0, n = 0;
+    while (in[p] == '/') p++;
+    while (in[p] == '.' && in[p + 1] == '/') { p += 2; while (in[p] == '/') p++; }
+    while (in[p] != '\0' && n + 1 < cap)
+        out[n++] = in[p++];
+    out[n] = '\0';
+}
+
 int initrd_init(void)
 {
     file_count = 0;
@@ -197,6 +214,9 @@ int initrd_init(void)
 
     const uint8_t *base = (const uint8_t *)mod->address;
     uint64_t off = 0;
+    struct wc_pax_fields gpax, lpax;
+    memset(&gpax, 0, sizeof gpax);
+    memset(&lpax, 0, sizeof lpax);
 
     while (off + TAR_BLOCK <= module_bytes) {
         const struct tar_header *h =
@@ -217,30 +237,134 @@ int initrd_init(void)
             break;
         }
 
-        uint64_t size;
-        if (parse_octal(h->size, sizeof h->size, &size) != 0)
+        unsigned long long hsize = 0;
+        if (wc_tar_size_parse(h->size, (int)sizeof h->size, &hsize) != 0)
             break;
 
         const uint64_t data_off = off + TAR_BLOCK;
+        if (hsize > module_bytes - data_off) {
+            serial_write("initrd: entry runs past the module, stopping\n");
+            break;
+        }
+        const uint64_t hpadded =
+            (hsize + TAR_BLOCK - 1) & ~(uint64_t)(TAR_BLOCK - 1);
+        if (hpadded > module_bytes - data_off)
+            break;
+
+        /* Extended metadata entries apply to the next real entry; the 'x'
+         * local record is cleared after that entry, the 'g' global one stays. */
+        if (h->typeflag == 'x' || h->typeflag == 'g') {
+            if (hsize <= 0x7FFFFFFFULL) {
+                struct wc_pax_fields tmp;
+                wc_pax_parse((const char *)(base + data_off), (int)hsize,
+                             &tmp);
+                struct wc_pax_fields *dst = (h->typeflag == 'g') ? &gpax : &lpax;
+                if (h->typeflag == 'x')
+                    memset(&lpax, 0, sizeof lpax);
+                if (tmp.has_path) {
+                    size_t k = 0;
+                    while (tmp.path[k] != '\0' && k + 1 < sizeof dst->path) {
+                        dst->path[k] = tmp.path[k];
+                        k++;
+                    }
+                    dst->path[k] = '\0';
+                    dst->has_path = dst->path[0] != '\0';
+                }
+                if (tmp.has_linkpath) {
+                    size_t k = 0;
+                    while (tmp.linkpath[k] != '\0' &&
+                           k + 1 < sizeof dst->linkpath) {
+                        dst->linkpath[k] = tmp.linkpath[k];
+                        k++;
+                    }
+                    dst->linkpath[k] = '\0';
+                    dst->has_linkpath = 1;
+                }
+                if (tmp.has_size) {
+                    dst->size = tmp.size;
+                    dst->has_size = 1;
+                }
+                if (tmp.has_mtime) {
+                    dst->mtime = tmp.mtime;
+                    dst->has_mtime = 1;
+                }
+            }
+            off = data_off + hpadded;
+            continue;
+        }
+        if (h->typeflag == 'L' || h->typeflag == 'K') {
+            size_t k = 0;
+            const char *src = (const char *)(base + data_off);
+            if (h->typeflag == 'L') {
+                while (k < hsize && k + 1 < sizeof lpax.path) {
+                    lpax.path[k] = src[k];
+                    k++;
+                }
+                lpax.path[k] = '\0';
+                lpax.has_path = lpax.path[0] != '\0';
+            } else {
+                while (k < hsize && k + 1 < sizeof lpax.linkpath) {
+                    lpax.linkpath[k] = src[k];
+                    k++;
+                }
+                lpax.linkpath[k] = '\0';
+                lpax.has_linkpath = 1;
+            }
+            off = data_off + hpadded;
+            continue;
+        }
+
+        /* Effective name, link target and size: local pax > global pax >
+         * ustar header.  The real size drives both the bytes kept and the
+         * offset of the next header. */
+        char hdr_name[INITRD_NAME_MAX];
+        char hdr_link[INITRD_NAME_MAX];
+        entry_name(h, hdr_name, sizeof hdr_name);
+        size_t hl = 0;
+        while (hl < sizeof h->linkname && h->linkname[hl] &&
+               hl + 1 < sizeof hdr_link) {
+            hdr_link[hl] = h->linkname[hl];
+            hl++;
+        }
+        hdr_link[hl] = '\0';
+        char eff_name[WC_PAX_PATH_MAX];
+        char eff_link[WC_PAX_LINK_MAX];
+        unsigned long long size = wc_pax_resolve(&lpax, &gpax, hdr_name, hdr_link,
+                                       eff_name, sizeof eff_name,
+                                       eff_link, sizeof eff_link, hsize);
+        char name[INITRD_NAME_MAX];
+        normalize_entry_name(eff_name, name, sizeof name);
+
         if (size > module_bytes - data_off) {
             serial_write("initrd: entry runs past the module, stopping\n");
             break;
         }
 
-        /* Only regular files are addressable; directories and metadata
-         * entries still have to be stepped over to reach the next one. */
+        /* Only regular files are addressable; directories, symlinks and
+         * other metadata entries still have to be stepped over to reach the
+         * next one. */
         if (h->typeflag == '0' || h->typeflag == '\0') {
             if (file_count == INITRD_MAX_FILES) {
                 serial_write("initrd: file table full, ignoring the rest\n");
                 break;
             }
             struct initrd_file *f = &files[file_count];
-            entry_name(h, f->name, sizeof f->name);
+            size_t n = 0;
+            while (name[n] != '\0' && n + 1 < sizeof f->name) {
+                f->name[n] = name[n];
+                n++;
+            }
+            f->name[n] = '\0';
             if (f->name[0] != '\0') {
                 f->data = base + data_off;
                 f->size = size;
                 uint64_t mt = 0;
-                if (parse_octal(h->mtime, sizeof h->mtime, &mt) != 0) mt = 0;
+                if (lpax.has_mtime)
+                    mt = lpax.mtime;
+                else if (gpax.has_mtime)
+                    mt = gpax.mtime;
+                else if (parse_octal(h->mtime, sizeof h->mtime, &mt) != 0)
+                    mt = 0;
                 f->mtime = mt;
                 uint64_t md = 0, ud = 0, gd = 0;
                 if (parse_octal(h->mode, sizeof h->mode, &md) != 0) md = 0;
@@ -252,8 +376,11 @@ int initrd_init(void)
                 file_count++;
             }
         }
+        (void)eff_link;
+        memset(&lpax, 0, sizeof lpax);
 
-        const uint64_t padded = (size + TAR_BLOCK - 1) & ~(uint64_t)(TAR_BLOCK - 1);
+        const uint64_t padded =
+            (size + TAR_BLOCK - 1) & ~(uint64_t)(TAR_BLOCK - 1);
         if (padded > module_bytes - data_off)
             break;
         off = data_off + padded;
@@ -304,6 +431,66 @@ const struct initrd_file *initrd_find(const char *path)
             return &files[i];
 
     return NULL;
+}
+
+/* Boot self-test for the kernel-side pax reader (0.1.791): path, linkpath,
+ * size above 8 GiB, local-over-global-over-header precedence and a GNU
+ * base-256 size field.  Returns 0 when every check passes. */
+int initrd_pax_selftest(void)
+{
+    static const char payload[] =
+        "9 path=x\n"
+        "19 size=8589934593\n"
+        "16 linkpath=tgt\n";
+    struct wc_pax_fields f;
+    int n = wc_pax_parse(payload, (int)sizeof payload - 1, &f);
+    if (n != 3 || !f.has_path || f.path[0] != 'x' || f.path[1] != '\0')
+        return 1;
+    if (!f.has_size || f.size != 8589934593ULL)
+        return 2;
+    if (!f.has_linkpath || f.linkpath[0] != 't' ||
+        f.linkpath[1] != 'g' || f.linkpath[2] != 't' || f.linkpath[3] != '\0')
+        return 3;
+
+    struct wc_pax_fields local, global;
+    memset(&local, 0, sizeof local);
+    memset(&global, 0, sizeof global);
+    local.path[0] = 'l'; local.path[1] = '\0'; local.has_path = 1;
+    global.path[0] = 'g'; global.path[1] = '\0'; global.has_path = 1;
+    global.size = 4294967296ULL;
+    global.has_size = 1;
+    local.size = 8589934593ULL;
+    local.has_size = 1;
+    char name[16], link[16];
+    unsigned long long sz = wc_pax_resolve(&local, &global, "h", "hl",
+                                           name, sizeof name, link,
+                                           sizeof link, 5);
+    if (name[0] != 'l' || name[1] != '\0' || sz != 8589934593ULL)
+        return 4;
+    memset(&local, 0, sizeof local);
+    sz = wc_pax_resolve(&local, &global, "h", "hl", name, sizeof name,
+                        link, sizeof link, 5);
+    if (name[0] != 'g' || name[1] != '\0' || sz != 4294967296ULL ||
+        link[0] != 'h' || link[1] != 'l' || link[2] != '\0')
+        return 5;
+    sz = wc_pax_resolve(NULL, NULL, "hdr", "lnk", name, sizeof name,
+                        link, sizeof link, 7);
+    if (name[0] != 'h' || name[2] != 'r' || name[3] != '\0' ||
+        link[0] != 'l' || link[2] != 'k' || link[3] != '\0' || sz != 7)
+        return 6;
+
+    char bin[12];
+    memset(bin, 0, sizeof bin);
+    bin[0] = (char)0x80;
+    bin[7] = 0x02;
+    bin[11] = 0x01;
+    unsigned long long bv = 0;
+    if (wc_tar_size_parse(bin, (int)sizeof bin, &bv) != 0 ||
+        bv != 0x200000001ULL)
+        return 7;
+    if (wc_tar_size_parse("00000000123", 11, &bv) != 0 || bv != 0123ULL)
+        return 8;
+    return 0;
 }
 
 const char *initrd_module_path(void)
