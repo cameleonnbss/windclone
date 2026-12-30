@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Capture the 0.1.821 WinCraft proof screenshots inside QEMU.
+"""Capture the 0.1.825 WinCraft proof screenshots inside QEMU.
 
     python3 tools/shots/wincraft-803-shots.py [iso]
 
 Boots the ISO, opens WinCraft from its desktop icon and writes full-screen PPM
-dumps to /tmp/wc821-*.ppm (convert with tools/shots/wc-ppm2png.py):
+dumps to /tmp/wc825-*.ppm (convert with tools/shots/wc-ppm2png.py):
 
   titre        title screen (pixel font menu, panorama)
   jeu          Solo world: 16x16 block tiles, HUD, first-person hand
@@ -25,10 +25,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-LOG = "/tmp/wc821-cap.log"
-MON = "/tmp/wc821-cap-mon"
-QMP = "/tmp/wc821-cap-qmp"
-QOUT = "/tmp/wc821-cap-qemu.out"
+LOG = "/tmp/wc825-cap.log"
+MON = "/tmp/wc825-cap-mon"
+QMP = "/tmp/wc825-cap-qmp"
+QOUT = "/tmp/wc825-cap-qemu.out"
 
 spec = importlib.util.spec_from_file_location("qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
 qd = importlib.util.module_from_spec(spec)
@@ -99,7 +99,7 @@ def run(proc):
     wait_for(r"wincraft: opened", 20)
     wait_for(r"wincraft: title ready", 20)
     time.sleep(0.8)
-    m.shot("/tmp/wc821-titre.ppm")
+    m.shot("/tmp/wc825-titre.ppm")
 
     # Solo world: capture the pointer and let the first frames settle
     click(m, 512, 333)
@@ -110,20 +110,20 @@ def run(proc):
     click(m, 500, 300)
     wait_for(r"wincraft: pointer captured", 8)
     time.sleep(2.5)
-    m.shot("/tmp/wc821-jeu.ppm")
+    m.shot("/tmp/wc825-jeu.ppm")
 
     # cow close up: 16x16 mob skin on the 3D box model
     p = len(log_text())
     m.type_text("/mob cow 2\n")
     wait_for(r"wincraft: mob spawn cow dist=2", 8, p)
     time.sleep(1.5)
-    m.shot("/tmp/wc821-vache.ppm")
+    m.shot("/tmp/wc825-vache.ppm")
 
     # redstone rig: lever on (torch off, door open) then off again
     m.type_text("/redstone\n")
     wait_for(r"wincraft: redstone rig", 8)
     time.sleep(0.6)
-    m.shot("/tmp/wc821-redstone-off.ppm")
+    m.shot("/tmp/wc825-redstone-off.ppm")
     on = False
     for dpitch in range(40, 201, 10):
         m.move_rel(0, 260)
@@ -143,18 +143,18 @@ def run(proc):
         raise SystemExit("lever never toggled on")
     wait_for(r"wincraft: redstone door open at", 4)
     time.sleep(0.8)
-    m.shot("/tmp/wc821-redstone.ppm")
+    m.shot("/tmp/wc825-redstone.ppm")
     rclick(m)
     wait_for(r"wincraft: redstone door close at", 6)
     time.sleep(0.6)
-    m.shot("/tmp/wc821-redstone-off2.ppm")
+    m.shot("/tmp/wc825-redstone-off2.ppm")
 
     # inventory: 16x16 item icons, crafting grid, hotbar
     p = len(log_text())
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory opened", 8, p)
     time.sleep(1.0)
-    m.shot("/tmp/wc821-inventaire.ppm")
+    m.shot("/tmp/wc825-inventaire.ppm")
     m.qmp.chord("e")
     time.sleep(0.6)
 
@@ -163,7 +163,7 @@ def run(proc):
     m.type_text("/time set night\n")
     wait_for(r"wincraft: night\b", 8, p)
     time.sleep(1.2)
-    m.shot("/tmp/wc821-nuit.ppm")
+    m.shot("/tmp/wc825-nuit.ppm")
 
 
 def main():
@@ -194,7 +194,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 821 SHOTS OK")
+    print("WINCRAFT 825 SHOTS OK")
 
 
 if __name__ == "__main__":
