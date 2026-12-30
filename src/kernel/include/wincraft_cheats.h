@@ -35,7 +35,8 @@ enum {
     WC_CHEAT_LIQUID,
     WC_CHEAT_WEATHER,
     WC_CHEAT_HELP,
-    WC_CHEAT_REDSTONE   /* lot 0.1.801: redstone test rig in front of the player */
+    WC_CHEAT_REDSTONE,  /* lot 0.1.801: redstone test rig in front of the player */
+    WC_CHEAT_HOLD       /* lot 0.1.810: give an item and hold it in the hotbar */
 };
 
 struct wc_cheat {
@@ -77,6 +78,26 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "stone_pickaxe", WC_I_STONE_PICKAXE }, { "iron_pickaxe", WC_I_IRON_PICKAXE },
         { "diamond_pickaxe", WC_I_DIAMOND_PICKAXE }, { "diamond_item", WC_I_DIAMOND },
         { "wood_sword", WC_I_WOOD_SWORD }, { "sword", WC_I_WOOD_SWORD },
+        /* lot 0.1.810: all tools, agriculture and food */
+        { "gold_pickaxe", WC_I_GOLD_PICKAXE },
+        { "stone_sword", WC_I_STONE_SWORD }, { "iron_sword", WC_I_IRON_SWORD },
+        { "gold_sword", WC_I_GOLD_SWORD }, { "diamond_sword", WC_I_DIAMOND_SWORD },
+        { "wood_axe", WC_I_WOOD_AXE }, { "axe", WC_I_WOOD_AXE },
+        { "stone_axe", WC_I_STONE_AXE }, { "iron_axe", WC_I_IRON_AXE },
+        { "gold_axe", WC_I_GOLD_AXE }, { "diamond_axe", WC_I_DIAMOND_AXE },
+        { "wood_shovel", WC_I_WOOD_SHOVEL }, { "shovel", WC_I_WOOD_SHOVEL },
+        { "stone_shovel", WC_I_STONE_SHOVEL }, { "iron_shovel", WC_I_IRON_SHOVEL },
+        { "gold_shovel", WC_I_GOLD_SHOVEL }, { "diamond_shovel", WC_I_DIAMOND_SHOVEL },
+        { "wood_hoe", WC_I_WOOD_HOE }, { "hoe", WC_I_WOOD_HOE },
+        { "stone_hoe", WC_I_STONE_HOE }, { "iron_hoe", WC_I_IRON_HOE },
+        { "gold_hoe", WC_I_GOLD_HOE }, { "diamond_hoe", WC_I_DIAMOND_HOE },
+        { "wheat", WC_I_WHEAT }, { "seeds", WC_I_WHEAT_SEEDS },
+        { "wheat_seeds", WC_I_WHEAT_SEEDS },
+        { "raw_beef", WC_I_RAW_BEEF }, { "cooked_beef", WC_I_COOKED_BEEF },
+        { "raw_pork", WC_I_RAW_PORK }, { "cooked_pork", WC_I_COOKED_PORK },
+        { "raw_chicken", WC_I_RAW_CHICKEN }, { "cooked_chicken", WC_I_COOKED_CHICKEN },
+        { "farmland", WC_B_FARMLAND },
+        { "wheat_crop", WC_B_WHEAT_0 }, { "wheat_ripe", WC_B_WHEAT_3 },
         { "bread", WC_I_BREAD }, { "coal", WC_I_COAL },
         { "iron_ingot", WC_I_IRON_INGOT }, { "gold_ingot", WC_I_GOLD_INGOT },
         /* lot 0.1.669: planks per wood, slabs, stairs, bed, doors, buckets */
@@ -186,6 +207,18 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     /* strcmp-like equality by bounded copy */
     if (cmd[0] == 'g' && cmd[1] == 'i' && cmd[2] == 'v' && cmd[3] == 'e' && cmd[4] == 0) {
         out->kind = WC_CHEAT_GIVE;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int isnum = 0;
+        out->item = wc_cheat_item(t1, &isnum);
+        if (out->item < 0) return 3;
+        out->count = 1;
+        if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
+            if (!wc_cheat_int(t2, &out->count) || out->count < 1 || out->count > 64) return 2;
+        }
+        return 0;
+    }
+    if (cmd[0] == 'h' && cmd[1] == 'o' && cmd[2] == 'l' && cmd[3] == 'd' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_HOLD;
         if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
         int isnum = 0;
         out->item = wc_cheat_item(t1, &isnum);

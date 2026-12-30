@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 64
+#define WC_RECIPE_N 96
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -40,22 +40,85 @@ inline int stack_max(int id) {
     return (id == WC_I_BUCKET || id == WC_I_WATER_BUCKET || id == WC_I_LAVA_BUCKET) ? 1 : WC_STACK_MAX;
 }
 
+/* Tools (lot 0.1.810): kind 1 pickaxe, 2 axe, 3 shovel, 4 sword, 5 hoe;
+ * material 1 wood, 2 stone, 3 iron, 4 gold, 5 diamond. Durability is the
+ * Minecraft count per material (gold breaks fast, diamond lasts). */
+inline int tool_kind(int id) {
+    switch (id) {
+    case WC_I_WOOD_PICKAXE: case WC_I_STONE_PICKAXE: case WC_I_IRON_PICKAXE:
+    case WC_I_GOLD_PICKAXE: case WC_I_DIAMOND_PICKAXE: return 1;
+    case WC_I_WOOD_AXE: case WC_I_STONE_AXE: case WC_I_IRON_AXE: case WC_I_GOLD_AXE:
+    case WC_I_DIAMOND_AXE: return 2;
+    case WC_I_WOOD_SHOVEL: case WC_I_STONE_SHOVEL: case WC_I_IRON_SHOVEL: case WC_I_GOLD_SHOVEL:
+    case WC_I_DIAMOND_SHOVEL: return 3;
+    case WC_I_WOOD_SWORD: case WC_I_STONE_SWORD: case WC_I_IRON_SWORD: case WC_I_GOLD_SWORD:
+    case WC_I_DIAMOND_SWORD: return 4;
+    case WC_I_WOOD_HOE: case WC_I_STONE_HOE: case WC_I_IRON_HOE: case WC_I_GOLD_HOE:
+    case WC_I_DIAMOND_HOE: return 5;
+    default: return 0;
+    }
+}
+inline int tool_mat(int id) {
+    switch (id) {
+    case WC_I_WOOD_PICKAXE: case WC_I_WOOD_AXE: case WC_I_WOOD_SHOVEL:
+    case WC_I_WOOD_SWORD: case WC_I_WOOD_HOE: return 1;
+    case WC_I_STONE_PICKAXE: case WC_I_STONE_AXE: case WC_I_STONE_SHOVEL:
+    case WC_I_STONE_SWORD: case WC_I_STONE_HOE: return 2;
+    case WC_I_IRON_PICKAXE: case WC_I_IRON_AXE: case WC_I_IRON_SHOVEL:
+    case WC_I_IRON_SWORD: case WC_I_IRON_HOE: return 3;
+    case WC_I_GOLD_PICKAXE: case WC_I_GOLD_AXE: case WC_I_GOLD_SHOVEL:
+    case WC_I_GOLD_SWORD: case WC_I_GOLD_HOE: return 4;
+    case WC_I_DIAMOND_PICKAXE: case WC_I_DIAMOND_AXE: case WC_I_DIAMOND_SHOVEL:
+    case WC_I_DIAMOND_SWORD: case WC_I_DIAMOND_HOE: return 5;
+    default: return 0;
+    }
+}
+inline int is_tool(int id) { return tool_kind(id) != 0; }
+inline int tool_durability(int id) {
+    static const int d[6] = { 0, 60, 132, 251, 33, 1562 };
+    return d[tool_mat(id)];
+}
+/* Attack damage per hit (same scale as the hand = 4 of earlier lots). */
+inline int tool_damage(int id) {
+    int k = tool_kind(id), m = tool_mat(id);
+    if (k == 4) { static const int s[6] = { 4, 6, 7, 8, 6, 9 }; return s[m]; }
+    if (k == 2) { static const int a[6] = { 4, 7, 9, 9, 7, 9 }; return a[m]; }
+    if (k == 1) { static const int p[6] = { 4, 4, 5, 6, 4, 7 }; return p[m]; }
+    if (k == 3) { static const int sp[6] = { 4, 3, 4, 5, 3, 6 }; return sp[m]; }
+    if (k == 5) { static const int h[6] = { 4, 3, 4, 5, 3, 6 }; return h[m]; }
+    return 4;
+}
+/* Hunger restored by eating an item (0 = not food). */
+inline int food_value(int id) {
+    switch (id) {
+    case WC_I_BREAD: return 5;
+    case WC_I_RAW_BEEF: case WC_I_RAW_PORK: return 3;
+    case WC_I_COOKED_BEEF: case WC_I_COOKED_PORK: return 8;
+    case WC_I_RAW_CHICKEN: return 2;
+    case WC_I_COOKED_CHICKEN: return 6;
+    default: return 0;
+    }
+}
+
 /* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
- * of id/count per slot. `sel` is the selected hotbar slot (0..8). */
+ * of id/count per slot, plus the remaining durability of tool stacks (0 for
+ * every other item). `sel` is the selected hotbar slot (0..8). */
 class Inventory {
 public:
     int sid[WC_INV_SLOTS];
     int sn[WC_INV_SLOTS];
+    int sdur[WC_INV_SLOTS];
     int sel;
 
     void clear() {
-        for (int i = 0; i < WC_INV_SLOTS; i++) { sid[i] = 0; sn[i] = 0; }
+        for (int i = 0; i < WC_INV_SLOTS; i++) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; }
         sel = 0;
     }
     void set_slot(int i, int id, int n) {
         if (i < 0 || i >= WC_INV_SLOTS) return;
-        if (id <= 0 || n <= 0) { sid[i] = 0; sn[i] = 0; return; }
+        if (id <= 0 || n <= 0) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; return; }
         sid[i] = id; sn[i] = n;
+        sdur[i] = is_tool(id) ? tool_durability(id) : 0;
     }
     void give_kit() {
         clear();
@@ -98,6 +161,7 @@ public:
             if (sid[i] == 0 || sn[i] == 0) {
                 int put = n > cap ? cap : n;
                 sid[i] = id; sn[i] = put; n -= put;
+                sdur[i] = is_tool(id) ? tool_durability(id) : 0;
             }
         }
         return n;
@@ -108,15 +172,28 @@ public:
             if (sid[i] != id || sn[i] <= 0) continue;
             int take_n = sn[i] < n ? sn[i] : n;
             sn[i] -= take_n; n -= take_n;
-            if (sn[i] == 0) { sid[i] = 0; }
+            if (sn[i] == 0) { sid[i] = 0; sdur[i] = 0; }
         }
         return true;
     }
     bool take_slot(int i, int n) {
         if (i < 0 || i >= WC_INV_SLOTS || n <= 0 || sn[i] < n) return false;
         sn[i] -= n;
-        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; }
+        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; sdur[i] = 0; }
         return true;
+    }
+    /* wear the selected tool by n points; returns 1 when it breaks and the
+     * stack is removed */
+    int wear_selected(int n) {
+        int i = 27 + sel;
+        if (!is_tool(sid[i])) return 0;
+        if (sdur[i] <= 0) sdur[i] = tool_durability(sid[i]);
+        sdur[i] -= n;
+        if (sdur[i] > 0) return 0;
+        sn[i]--;
+        sdur[i] = sn[i] > 0 ? tool_durability(sid[i]) : 0;
+        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; }
+        return 1;
     }
     int hotbar_item(int i) const { return (i >= 0 && i < 9) ? sid[27 + i] : 0; }
     int hotbar_count(int i) const { return (i >= 0 && i < 9) ? sn[27 + i] : 0; }
@@ -165,6 +242,48 @@ public:
           add_shaped("Pioche en diamant", WC_I_DIAMOND_PICKAXE, 1, p); }
         { int p[9] = { WC_B_PLANKS, 0, 0, 0, WC_B_PLANKS, 0, 0, 0, WC_I_STICK };
           add_shaped("Épée en bois", WC_I_WOOD_SWORD, 1, p); }
+        /* lot 0.1.810: all Minecraft tools. For every material: sword (two
+         * diagonal ingots and a stick), axe (two on top, one left, two
+         * sticks), shovel (one on top, two sticks), hoe (two on top, two
+         * sticks), gold pickaxe; bread from three wheat. */
+        {
+            static const int tmat[5] = { WC_B_PLANKS, WC_B_COBBLESTONE, WC_I_IRON_INGOT,
+                                         WC_I_GOLD_INGOT, WC_I_DIAMOND };
+            static const int sword[5] = { 0, WC_I_STONE_SWORD, WC_I_IRON_SWORD,
+                                          WC_I_GOLD_SWORD, WC_I_DIAMOND_SWORD };
+            static const int axe[5] = { WC_I_WOOD_AXE, WC_I_STONE_AXE, WC_I_IRON_AXE,
+                                        WC_I_GOLD_AXE, WC_I_DIAMOND_AXE };
+            static const int shovel[5] = { WC_I_WOOD_SHOVEL, WC_I_STONE_SHOVEL, WC_I_IRON_SHOVEL,
+                                           WC_I_GOLD_SHOVEL, WC_I_DIAMOND_SHOVEL };
+            static const int hoe[5] = { WC_I_WOOD_HOE, WC_I_STONE_HOE, WC_I_IRON_HOE,
+                                        WC_I_GOLD_HOE, WC_I_DIAMOND_HOE };
+            static const char *const mn[5] = { "bois", "pierre", "fer", "or", "diamant" };
+            static const char *const sn[4] = { "Épée en pierre", "Épée en fer",
+                                               "Épée en or", "Épée en diamant" };
+            static const char *const an[5] = { "Hache en bois", "Hache en pierre", "Hache en fer",
+                                               "Hache en or", "Hache en diamant" };
+            static const char *const pn[5] = { "Pelle en bois", "Pelle en pierre", "Pelle en fer",
+                                               "Pelle en or", "Pelle en diamant" };
+            static const char *const hn[5] = { "Houe en bois", "Houe en pierre", "Houe en fer",
+                                               "Houe en or", "Houe en diamant" };
+            for (int m = 0; m < 5; m++) {
+                int M = tmat[m];
+                int p[9] = { M, 0, 0, 0, M, 0, 0, 0, WC_I_STICK };
+                if (sword[m]) add_shaped(sn[m - 1], sword[m], 1, p);
+                int p2[9] = { M, M, 0, M, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+                add_shaped(an[m], axe[m], 1, p2);
+                int p3[9] = { 0, M, 0, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+                add_shaped(pn[m], shovel[m], 1, p3);
+                int p4[9] = { M, M, 0, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+                add_shaped(hn[m], hoe[m], 1, p4);
+                (void)mn;
+            }
+            { int p[9] = { WC_I_GOLD_INGOT, WC_I_GOLD_INGOT, WC_I_GOLD_INGOT,
+                          0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+              add_shaped("Pioche en or", WC_I_GOLD_PICKAXE, 1, p); }
+            { int p[9] = { WC_I_WHEAT, WC_I_WHEAT, WC_I_WHEAT, 0, 0, 0, 0, 0, 0 };
+              add_shaped("Pain", WC_I_BREAD, 1, p); }
+        }
         { int p[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE,
                        WC_B_COBBLESTONE, 0, WC_B_COBBLESTONE,
                        WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE };
@@ -426,6 +545,9 @@ public:
         case WC_B_GOLD_ORE: return WC_I_GOLD_INGOT;
         case WC_B_SAND: return WC_B_GLASS;
         case WC_B_COBBLESTONE: return WC_B_STONE;
+        case WC_I_RAW_BEEF: return WC_I_COOKED_BEEF;
+        case WC_I_RAW_PORK: return WC_I_COOKED_PORK;
+        case WC_I_RAW_CHICKEN: return WC_I_COOKED_CHICKEN;
         default: return 0;
         }
     }
@@ -475,11 +597,12 @@ public:
  * Minecraft ratios); soft blocks keep the hand speed. Result is in 100 Hz
  * ticks, -1 for unbreakable blocks. */
 inline int mine_tool_of(int item) {
-    switch (item) {
-    case WC_I_WOOD_PICKAXE: return 1;
-    case WC_I_STONE_PICKAXE: return 2;
-    case WC_I_IRON_PICKAXE: return 3;
-    case WC_I_DIAMOND_PICKAXE: return 4;
+    if (tool_kind(item) != 1) return 0;
+    switch (tool_mat(item)) {
+    case 1: case 4: return 1;      /* wood and gold mine at harvest level 1 */
+    case 2: return 2;
+    case 3: return 3;
+    case 5: return 4;
     default: return 0;
     }
 }
@@ -489,6 +612,55 @@ inline int mine_ticks(int hard, int tool) {
     if (hard >= 8 && tool > 0) {
         int div = tool == 1 ? 3 : tool == 2 ? 5 : tool == 3 ? 8 : 12;
         t = t / div;
+    }
+    if (t < 4) t = 4;
+    return t;
+}
+/* Block family for tool speed (lot 0.1.810): 2 wood (axe), 3 ground
+ * (shovel: dirt, grass, sand, gravel, snow, farmland), 4 leaves and crops
+ * (sword). 0 = no bonus beyond the pickaxe rule. */
+inline int block_mine_class(int b) {
+    switch (b) {
+    case WC_B_OAK_LOG: case WC_B_BIRCH_LOG: case WC_B_SPRUCE_LOG: case WC_B_ACACIA_LOG:
+    case WC_B_PLANKS: case WC_B_PLANKS_BIRCH: case WC_B_PLANKS_SPRUCE: case WC_B_PLANKS_ACACIA:
+    case WC_B_CRAFTING_TABLE: case WC_B_CHEST: case WC_B_BOOKSHELF:
+    case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN:
+    case WC_B_BIRCH_DOOR: case WC_B_BIRCH_DOOR_UP: case WC_B_BIRCH_DOOR_OPEN: case WC_B_BIRCH_DOOR_UP_OPEN:
+    case WC_B_SPRUCE_DOOR: case WC_B_SPRUCE_DOOR_UP: case WC_B_SPRUCE_DOOR_OPEN: case WC_B_SPRUCE_DOOR_UP_OPEN:
+    case WC_B_ACACIA_DOOR: case WC_B_ACACIA_DOOR_UP: case WC_B_ACACIA_DOOR_OPEN: case WC_B_ACACIA_DOOR_UP_OPEN:
+    case WC_B_BED_BASE: case WC_B_BED_BASE + 1: case WC_B_BED_BASE + 2: case WC_B_BED_BASE + 3:
+    case WC_B_BED_BASE + 4: case WC_B_BED_BASE + 5: case WC_B_BED_BASE + 6: case WC_B_BED_BASE + 7:
+        return 2;
+    case WC_B_GRASS: case WC_B_DIRT: case WC_B_SAND: case WC_B_GRAVEL:
+    case WC_B_SNOW: case WC_B_FARMLAND:
+        return 3;
+    case WC_B_OAK_LEAVES: case WC_B_BIRCH_LEAVES: case WC_B_SPRUCE_LEAVES: case WC_B_ACACIA_LEAVES:
+    case WC_B_TALL_GRASS: case WC_B_FLOWER:
+    case WC_B_WHEAT_0: case WC_B_WHEAT_1: case WC_B_WHEAT_2: case WC_B_WHEAT_3:
+        return 4;
+    default:
+        return 0;
+    }
+}
+/* Mining time in 100 Hz ticks with the held item: pickaxe on hard blocks,
+ * axe on wood, shovel on ground, sword on leaves and crops (Minecraft
+ * ratios per material). Gold is fast but weak, diamond fast and strong. */
+inline int mine_ticks_item(int block, int hard, int item) {
+    if (hard < 0) return -1;
+    int t = hard * 6;
+    int kind = tool_kind(item), mat = tool_mat(item);
+    int cls = block_mine_class(block);
+    if (kind == 1 && hard >= 8) {
+        static const int div[6] = { 1, 3, 5, 8, 12, 12 };
+        t = t / div[mat];
+    } else if (kind == 2 && cls == 2) {
+        static const int div[6] = { 1, 2, 4, 6, 12, 8 };
+        t = t / div[mat];
+    } else if (kind == 3 && cls == 3) {
+        static const int div[6] = { 1, 2, 3, 4, 8, 6 };
+        t = t / div[mat];
+    } else if (kind == 4 && cls == 4) {
+        t = t / 2;
     }
     if (t < 4) t = 4;
     return t;

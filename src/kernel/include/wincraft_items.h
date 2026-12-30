@@ -104,6 +104,10 @@ enum {
     WC_B_IRON_DOOR, WC_B_IRON_DOOR_UP, WC_B_IRON_DOOR_OPEN, WC_B_IRON_DOOR_UP_OPEN,
     WC_B_REDSTONE_TORCH, WC_B_REDSTONE_TORCH_OFF,
     WC_B_LEVER_OFF, WC_B_LEVER_ON,
+    /* lot 0.1.810: agriculture. Farmland is the tilled soil (a hoe on dirt or
+     * grass), wheat grows through four stages (0 planted .. 3 ripe). */
+    WC_B_FARMLAND,
+    WC_B_WHEAT_0, WC_B_WHEAT_1, WC_B_WHEAT_2, WC_B_WHEAT_3,
     WC_BLOCK_COUNT
 };
 
@@ -121,6 +125,18 @@ enum {
     WC_I_IRON_PICKAXE,
     WC_I_DIAMOND_PICKAXE,
     WC_I_DIAMOND,
+    /* lot 0.1.810: all Minecraft tools. Pickaxes are above; here the gold
+     * pickaxe, then swords, axes, shovels and hoes in wood, stone, iron, gold
+     * and diamond order. */
+    WC_I_GOLD_PICKAXE,
+    WC_I_STONE_SWORD, WC_I_IRON_SWORD, WC_I_GOLD_SWORD, WC_I_DIAMOND_SWORD,
+    WC_I_WOOD_AXE, WC_I_STONE_AXE, WC_I_IRON_AXE, WC_I_GOLD_AXE, WC_I_DIAMOND_AXE,
+    WC_I_WOOD_SHOVEL, WC_I_STONE_SHOVEL, WC_I_IRON_SHOVEL, WC_I_GOLD_SHOVEL, WC_I_DIAMOND_SHOVEL,
+    WC_I_WOOD_HOE, WC_I_STONE_HOE, WC_I_IRON_HOE, WC_I_GOLD_HOE, WC_I_DIAMOND_HOE,
+    /* agriculture and food: wheat and seeds, raw and cooked meats */
+    WC_I_WHEAT, WC_I_WHEAT_SEEDS,
+    WC_I_RAW_BEEF, WC_I_COOKED_BEEF, WC_I_RAW_PORK, WC_I_COOKED_PORK,
+    WC_I_RAW_CHICKEN, WC_I_COOKED_CHICKEN,
     /* lot 0.1.669: buckets (empty, water, lava) */
     WC_I_BUCKET,
     WC_I_WATER_BUCKET,

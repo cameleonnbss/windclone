@@ -67,9 +67,14 @@ extern int  wcui_chest_count(int id);
 extern void wcui_chest_clear(void);
 extern int  wcui_furnace_tick(int steps);
 extern void wcui_furnace_clear(void);
-extern int  wcui_mine_ticks(int hard);
+extern int  wcui_mine_ticks(int block, int hard);
 extern int  wcui_mine_tool(void);
 extern int  wcui_mine_require(int block);
+extern int  wcui_attack_damage(void);
+extern int  wcui_tool_use(void);
+extern int  wcui_selected_tool_kind(void);
+extern int  wcui_is_food(int id);
+extern int  wcui_is_tool(int id);
 extern int  wcui_opt_distance(void);
 extern int  wcui_opt_sound(void);
 extern int  wcui_opt_sensitivity(void);
@@ -196,6 +201,8 @@ enum {
     /* lot 0.1.803: redstone tiles (iron door, lever, redstone torch) */
     T_IRON_DOOR_LOW, T_IRON_DOOR_UP, T_LEVER_OFF, T_LEVER_ON,
     T_RTORCH_ON, T_RTORCH_OFF,
+    /* lot 0.1.810: agriculture tiles (derived from dirt and tall grass) */
+    T_FARMLAND, T_WHEAT_0, T_WHEAT_1, T_WHEAT_2, T_WHEAT_3,
     TEX_COUNT
 };
 
@@ -317,6 +324,13 @@ static void init_bdef(void)
     bdef[WC_B_REDSTONE_TORCH_OFF] = (struct blockdef){ T_RTORCH_OFF, T_RTORCH_OFF, T_RTORCH_OFF, 0, 1 };
     bdef[WC_B_LEVER_OFF] = (struct blockdef){ T_LEVER_OFF, T_LEVER_OFF, T_LEVER_OFF, 1, 2 };
     bdef[WC_B_LEVER_ON]  = (struct blockdef){ T_LEVER_ON, T_LEVER_ON, T_LEVER_ON, 1, 2 };
+    /* lot 0.1.810: tilled soil (cube) and the four wheat plant stages
+     * (non-solid crossed quads, like tall grass) */
+    bdef[WC_B_FARMLAND] = (struct blockdef){ T_FARMLAND, T_FARMLAND, T_DIRT, 1, 5 };
+    bdef[WC_B_WHEAT_0]  = (struct blockdef){ T_WHEAT_0, T_WHEAT_0, T_WHEAT_0, 0, 1 };
+    bdef[WC_B_WHEAT_1]  = (struct blockdef){ T_WHEAT_1, T_WHEAT_1, T_WHEAT_1, 0, 1 };
+    bdef[WC_B_WHEAT_2]  = (struct blockdef){ T_WHEAT_2, T_WHEAT_2, T_WHEAT_2, 0, 1 };
+    bdef[WC_B_WHEAT_3]  = (struct blockdef){ T_WHEAT_3, T_WHEAT_3, T_WHEAT_3, 0, 1 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -1158,7 +1172,7 @@ static uint32_t torch_anim[4][256];    /* torch sprite 16x16, 4 flame frames (0 
 static uint32_t rt_torch_tex[2][256];  /* redstone torch sprite 16x16: 0 lit, 1 unlit */
 static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
-static uint32_t item_tex[16][256];     /* 16x16 item icons, 0 = transparent */
+static uint32_t item_tex[48][256];     /* 16x16 item icons, 0 = transparent */
 static uint32_t title_bg[256 * 256];
 /* Title panorama: the four side faces of the Rosources panorama, joined into
  * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
@@ -1179,7 +1193,8 @@ static uint32_t title_bg[256 * 256];
 #include "wcsel_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_BUCKET - WC_I_STICK &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 14) ? 1 : -1];
+                                  WCTEX_ITEM_COUNT <= 48 &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 42) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 64x64 tile: level 1 is 32x32, level 2 16x16, level 3
@@ -1303,9 +1318,32 @@ static void gen_textures(void)
         tex_atlas[T_LAVA][i] = lava_anim[0][i];
     }
     for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
-    for (int it = 0; it < WC_ITEM_COUNT - WC_BLOCK_COUNT && it < 16; it++)
+    for (int it = 0; it < WC_ITEM_COUNT - WC_BLOCK_COUNT && it < 48; it++)
         for (int i = 0; i < 256; i++)
             item_tex[it][i] = it < WCTEX_ITEM_COUNT ? wctex_items[it][i] : 0;
+    /* lot 0.1.810: farmland (dark tilled dirt) and the four wheat stages
+     * tinted from the CC0 dirt and tall grass tiles: young green to ripe
+     * golden. No new artwork, only colour shifts of existing CC0 tiles. */
+    for (int i = 0; i < TEX_TEXELS; i++) {
+        uint32_t c = tex_atlas[T_DIRT][i];
+        int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+        tex_atlas[T_FARMLAND][i] = ((uint32_t)clamp255(r * 150 >> 8) << 16) |
+                                   ((uint32_t)clamp255(g * 120 >> 8) << 8) |
+                                   (uint32_t)clamp255(b * 95 >> 8);
+    }
+    for (int st = 0; st < 4; st++) {
+        int tr = st == 3 ? 255 : 120 + st * 35;
+        int tg = st == 3 ? 225 : 220;
+        int tb = st == 3 ? 110 : 120;
+        for (int i = 0; i < TEX_TEXELS; i++) {
+            uint32_t c = tex_atlas[T_TALL_GRASS][i];
+            if (c == 0) { tex_atlas[T_WHEAT_0 + st][i] = 0; continue; }
+            int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+            tex_atlas[T_WHEAT_0 + st][i] = ((uint32_t)clamp255(r * tr >> 8) << 16) |
+                                           ((uint32_t)clamp255(g * tg >> 8) << 8) |
+                                           (uint32_t)clamp255(b * tb >> 8);
+        }
+    }
 
     /* lot 0.1.669: planks and doors of the other woods (tints of the CC0
      * planks and door tiles), bed blanket, pillow and side, bucket icons */
@@ -1537,6 +1575,7 @@ static int block_is_cube(int item)
     if (item <= 0 || item >= WC_BLOCK_COUNT) return 0;
     if (item == WC_B_TORCH || item == WC_B_REDSTONE_TORCH || item == WC_B_REDSTONE_TORCH_OFF ||
         item == WC_B_TALL_GRASS || item == WC_B_FLOWER ||
+        (item >= WC_B_WHEAT_0 && item <= WC_B_WHEAT_3) ||
         item == WC_B_WATER || item == WC_B_LAVA || is_door(item))
         return 0;
     return 1;
@@ -1682,7 +1721,8 @@ struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
 #define MAX_DROPS 32
 struct drop { int alive, item, count, age, on_ground, rested; fix x, y, z, vx, vy, vz; uint32_t tex[256]; };
 static void make_drop_tex(struct drop *d);
-static void spawn_block_drop(int bx, int by, int bz, int id);
+static void spawn_item_drop(int bx, int by, int bz, int id, int count);
+static void spawn_item_drop_at(fix x, fix y, fix z, int item, int count, const char *what);
 static struct mob mobs[MAX_MOBS];
 static struct arrow arrows[MAX_ARROWS];
 static struct drop drops[MAX_DROPS];
@@ -1840,6 +1880,7 @@ static inline int is_iron_door(int b)
 static inline int is_slab(int b) { return b >= WC_B_SLAB_BASE && b < WC_B_SLAB_END; }
 static inline int is_stairs(int b) { return b >= WC_B_STAIRS_BASE && b < WC_B_STAIRS_END; }
 static inline int is_bed(int b) { return b >= WC_B_BED_BASE && b < WC_B_BED_END; }
+static inline int is_crop(int b) { return b >= WC_B_WHEAT_0 && b <= WC_B_WHEAT_3; }
 static inline int wc_shape(int b) { return is_slab(b) ? 1 : is_stairs(b) ? 2 : is_bed(b) ? 3 : 0; }
 static inline int wc_partial(int b) { return wc_shape(b) != 0; }
 
@@ -2636,6 +2677,10 @@ static int music_tried, music_playing, music_resume_tick, music_announced;
 enum {
     SFX_BREAK, SFX_PLACE, SFX_HURT, SFX_EXPLODE, SFX_CRAFT, SFX_CLICK, SFX_MOB, SFX_EAT, SFX_ARROW,
     SFX_DOOR_OPEN, SFX_DOOR_CLOSE, SFX_CHEST_OPEN, SFX_CHEST_CLOSE,
+    /* lot 0.1.810: per-material break and place sounds (wood, stone, dirt,
+     * glass, sand, metal), all from the same CC0 banks as the footsteps */
+    SFX_BREAK_WOOD, SFX_BREAK_STONE, SFX_BREAK_DIRT, SFX_BREAK_GLASS, SFX_BREAK_SAND, SFX_BREAK_METAL,
+    SFX_PLACE_WOOD, SFX_PLACE_STONE, SFX_PLACE_DIRT, SFX_PLACE_GLASS, SFX_PLACE_SAND, SFX_PLACE_METAL,
     SFX_STEP_GRASS, SFX_STEP_STONE, SFX_STEP_SAND, SFX_STEP_GRAVEL, SFX_STEP_WOOD,
     SFX_STEP_SNOW, SFX_STEP_WOOL,
     SFX_STEP_PLANKS, SFX_STEP_BRICK, SFX_STEP_GLASS, SFX_STEP_DIRT,
@@ -2657,6 +2702,18 @@ static const struct sfxdef sfx_defs[SFX_KIND_COUNT] = {
     { "door_close", 95, 160, 5 },
     { "chest_open", 180, 220, 4 },
     { "chest_close", 80, 150, 5 },
+    { "break_wood", 260, 90, 5 },
+    { "break_stone", 900, 70, 1 },
+    { "break_dirt", 170, 100, 1 },
+    { "break_glass", 1750, 35, 0 },
+    { "break_sand", 320, 100, 1 },
+    { "break_metal", 520, 70, 1 },
+    { "place_wood", 330, 60, 5 },
+    { "place_stone", 900, 50, 1 },
+    { "place_dirt", 200, 80, 1 },
+    { "place_glass", 1600, 30, 0 },
+    { "place_sand", 380, 80, 1 },
+    { "place_metal", 660, 55, 1 },
     { "step_grass", 420, 110, 1 },
     { "step_stone", 900, 60, 1 },
     { "step_sand", 320, 120, 1 },
@@ -2705,6 +2762,7 @@ static int step_sound(uint8_t b)
 {
     switch (b) {
     case WC_B_GRASS: case WC_B_TALL_GRASS: case WC_B_FLOWER:
+    case WC_B_WHEAT_0: case WC_B_WHEAT_1: case WC_B_WHEAT_2: case WC_B_WHEAT_3:
     case WC_B_OAK_LEAVES: case WC_B_BIRCH_LEAVES: case WC_B_SPRUCE_LEAVES: case WC_B_ACACIA_LEAVES:
         return SFX_STEP_GRASS;
     case WC_B_STONE: case WC_B_COBBLESTONE: case WC_B_BEDROCK: case WC_B_COAL_ORE:
@@ -2714,7 +2772,7 @@ static int step_sound(uint8_t b)
     case WC_B_BRICK: case WC_B_SANDSTONE: return SFX_STEP_BRICK;
     case WC_B_GLASS: case WC_B_ICE: return SFX_STEP_GLASS;
     case WC_B_SAND: return SFX_STEP_SAND;
-    case WC_B_DIRT: return SFX_STEP_DIRT;
+    case WC_B_DIRT: case WC_B_FARMLAND: return SFX_STEP_DIRT;
     case WC_B_GRAVEL: return SFX_STEP_GRAVEL;
     case WC_B_SNOW: return SFX_STEP_SNOW;
     case WC_B_WHITE_WOOL: case WC_B_CACTUS: return SFX_STEP_WOOL;
@@ -2727,6 +2785,42 @@ static int step_sound(uint8_t b)
     default: return SFX_STEP_GRASS;
     }
 }
+
+/* Block material sound class: 0 wood, 1 stone, 2 dirt, 3 glass, 4 sand,
+ * 5 metal. Drives the per-material break and place sounds. */
+static int block_sound_mat(uint8_t b)
+{
+    switch (b) {
+    case WC_B_OAK_LOG: case WC_B_BIRCH_LOG: case WC_B_SPRUCE_LOG: case WC_B_ACACIA_LOG:
+    case WC_B_PLANKS: case WC_B_PLANKS_BIRCH: case WC_B_PLANKS_SPRUCE: case WC_B_PLANKS_ACACIA:
+    case WC_B_CRAFTING_TABLE: case WC_B_CHEST: case WC_B_BOOKSHELF:
+    case WC_B_TNT: case WC_B_PUMPKIN:
+    case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN:
+    case WC_B_BIRCH_DOOR: case WC_B_BIRCH_DOOR_UP: case WC_B_BIRCH_DOOR_OPEN: case WC_B_BIRCH_DOOR_UP_OPEN:
+    case WC_B_SPRUCE_DOOR: case WC_B_SPRUCE_DOOR_UP: case WC_B_SPRUCE_DOOR_OPEN: case WC_B_SPRUCE_DOOR_UP_OPEN:
+    case WC_B_ACACIA_DOOR: case WC_B_ACACIA_DOOR_UP: case WC_B_ACACIA_DOOR_OPEN: case WC_B_ACACIA_DOOR_UP_OPEN:
+    case WC_B_BED_BASE: case WC_B_BED_BASE + 1: case WC_B_BED_BASE + 2: case WC_B_BED_BASE + 3:
+    case WC_B_BED_BASE + 4: case WC_B_BED_BASE + 5: case WC_B_BED_BASE + 6: case WC_B_BED_BASE + 7:
+        return 0;
+    case WC_B_GRASS: case WC_B_DIRT: case WC_B_FARMLAND: case WC_B_GRAVEL:
+    case WC_B_OAK_LEAVES: case WC_B_BIRCH_LEAVES: case WC_B_SPRUCE_LEAVES: case WC_B_ACACIA_LEAVES:
+    case WC_B_TALL_GRASS: case WC_B_FLOWER:
+    case WC_B_WHEAT_0: case WC_B_WHEAT_1: case WC_B_WHEAT_2: case WC_B_WHEAT_3:
+    case WC_B_WHITE_WOOL: case WC_B_CACTUS: case WC_B_SNOW:
+        return 2;
+    case WC_B_GLASS: case WC_B_ICE:
+        return 3;
+    case WC_B_SAND:
+        return 4;
+    case WC_B_IRON_DOOR: case WC_B_IRON_DOOR_UP: case WC_B_IRON_DOOR_OPEN: case WC_B_IRON_DOOR_UP_OPEN:
+    case WC_B_LEVER_OFF: case WC_B_LEVER_ON: case WC_B_REDSTONE_TORCH: case WC_B_REDSTONE_TORCH_OFF:
+        return 5;
+    default:
+        return 1;
+    }
+}
+static void sfx_break(uint8_t b) { sfx(SFX_BREAK_WOOD + block_sound_mat(b)); }
+static void sfx_place(uint8_t b) { sfx(SFX_PLACE_WOOD + block_sound_mat(b)); }
 
 /* one voice per mob type: pitch and length differ so each mob reads apart */
 static const char *const mob_sfx_names[] = { "mob_creeper", "mob_zombie", "mob_skeleton",
@@ -3020,6 +3114,17 @@ static int damage_mob(int i, int dmg)
         m->alive = 0;
         wincraft_log("mob killed");
         log_mob("mob killed", m->type);
+        /* loot on the ground (lot 0.1.810): meat, wool, skeleton stick */
+        int li = 0, ln = 0;
+        switch (m->type) {
+        case 2: li = WC_I_STICK; ln = 1; break;
+        case 4: li = WC_I_RAW_BEEF; ln = 2; break;
+        case 5: li = WC_I_RAW_PORK; ln = 2; break;
+        case 6: li = WC_I_RAW_CHICKEN; ln = 1; break;
+        case 7: li = WC_B_WHITE_WOOL; ln = 1; break;
+        default: break;
+        }
+        if (li) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, ln, "mob drop");
         return 1;
     }
     serial_write("wincraft: mob hurt ");
@@ -3130,6 +3235,9 @@ static uint8_t drop_of(uint8_t b)
 {
     switch (b) {
     case WC_B_GRASS: return WC_B_DIRT;
+    case WC_B_FARMLAND: return WC_B_DIRT;
+    case WC_B_TALL_GRASS: return WC_I_WHEAT_SEEDS;
+    case WC_B_WHEAT_0: case WC_B_WHEAT_1: case WC_B_WHEAT_2: return WC_I_WHEAT_SEEDS;
     case WC_B_STONE: return WC_B_COBBLESTONE;
     case WC_B_COAL_ORE: return WC_I_COAL;
     case WC_B_DIAMOND_ORE: return WC_I_DIAMOND;
@@ -3182,6 +3290,7 @@ static void break_target(int bx, int by, int bz)
     }
     rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
+    int drop_n = 1;
     /* lot 0.1.807: Minecraft tool rule. A block that needs a pickaxe tier
      * (mine_require: stone, coal ore, iron/gold ore, diamond/redstone ore)
      * drops nothing when the held tool is weaker; the block still breaks. */
@@ -3196,7 +3305,12 @@ static void break_target(int bx, int by, int bz)
         serial_write_dec((uint64_t)wcui_mine_tool());
         serial_write("\n");
     }
-    if (drop != WC_B_AIR && !creative) spawn_block_drop(bx, by, bz, drop);
+    if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
+    if (drop != WC_B_AIR && !creative) {
+        spawn_item_drop(bx, by, bz, drop, drop_n);
+        if (b == WC_B_WHEAT_3) spawn_item_drop(bx, by, bz, WC_I_WHEAT_SEEDS, 1);
+    }
+    if (!creative) wcui_tool_use();
     serial_write("wincraft: block broken ");
     serial_write_dec((uint64_t)b);
     serial_write(" at ");
@@ -3204,7 +3318,7 @@ static void break_target(int bx, int by, int bz)
     serial_write_dec((uint64_t)by); serial_write(",");
     serial_write_dec((uint64_t)bz);
     serial_write("\n");
-    sfx(SFX_BREAK);
+    sfx_break(b);
     light_update_at(bx, bz);
     redstone_update_around(bx, by, bz);   /* a broken lever or torch releases its power */
     mine_prog = 0;
@@ -3219,7 +3333,7 @@ static void update_mining(int left, int steps)
     if (!left) { mine_prog = 0; return; }
     if (!target_valid || mob_target_valid) { mine_prog = 0; return; }
     uint8_t b = get_block(tx_b, ty_b, tz_b);
-    int need = wcui_mine_ticks((int)bdef[b].hard);
+    int need = wcui_mine_ticks((int)b, (int)bdef[b].hard);
     if (need <= 0) { mine_prog = 0; return; }
     if (mine_prog > 0 && mine_x == tx_b && mine_y == ty_b && mine_z == tz_b) {
         mine_prog += steps;
@@ -3352,12 +3466,61 @@ static void redstone_update_around(int cx, int cy, int cz)
 static void key_place_or_use(void)
 {
     int sel = wcui_selected_item();
-    if (sel == WC_I_BREAD) {
-        if (wcui_eat_selected()) {
-            hunger = wc_surv_eat(hunger, 5);
-            wincraft_log("ate bread");
+    /* food: bread, cooked and raw meats (food_value in wincraft_logic.hpp) */
+    if (wcui_is_food(sel) > 0) {
+        char lb[64]; int n = 0;
+        const char *s = "ate ";
+        while (*s) lb[n++] = *s++;
+        const char *nm = wcui_item_name(sel);
+        while (nm && *nm && n < 56) lb[n++] = *nm++;
+        lb[n] = 0;
+        int fv = wcui_eat_selected();
+        if (fv > 0) {
+            hunger = wc_surv_eat(hunger, fv);
+            wincraft_log(lb);
             sfx(SFX_EAT);
         }
+        return;
+    }
+    /* hoe: till grass or dirt into farmland (lot 0.1.810) */
+    if (wcui_selected_tool_kind() == 5 && target_valid) {
+        uint8_t hb = get_block(tx_b, ty_b, tz_b);
+        if ((hb == WC_B_GRASS || hb == WC_B_DIRT) && get_block(tx_b, ty_b + 1, tz_b) == WC_B_AIR) {
+            set_block_raw(tx_b, ty_b, tz_b, WC_B_FARMLAND);
+            record_edit(tx_b, ty_b, tz_b, WC_B_FARMLAND);
+            rebuild_faces_around(tx_b, tz_b);
+            light_update_at(tx_b, tz_b);
+            if (!creative) wcui_tool_use();
+            sfx_place(WC_B_FARMLAND);
+            serial_write("wincraft: farmland tilled at ");
+            serial_write_dec((uint64_t)tx_b); serial_write(",");
+            serial_write_dec((uint64_t)ty_b); serial_write(",");
+            serial_write_dec((uint64_t)tz_b); serial_write("\n");
+            view_valid = 0;
+            compute_target();
+            return;
+        }
+    }
+    /* wheat seeds: plant on farmland (the cell above the tilled soil) */
+    if (sel == WC_I_WHEAT_SEEDS) {
+        if (!target_valid) return;
+        int pxb = tx_b, pyb = ty_b, pzb = tz_b;
+        if (get_block(pxb, pyb, pzb) == WC_B_FARMLAND) pyb++;
+        if (get_block(pxb, pyb - 1, pzb) != WC_B_FARMLAND) return;
+        if (get_block(pxb, pyb, pzb) != WC_B_AIR) return;
+        if (pyb >= WY) return;
+        set_block_raw(pxb, pyb, pzb, WC_B_WHEAT_0);
+        record_edit(pxb, pyb, pzb, WC_B_WHEAT_0);
+        rebuild_faces_around(pxb, pzb);
+        light_update_at(pxb, pzb);
+        if (!creative) wcui_inv_take(sel, 1);
+        sfx_place(WC_B_FARMLAND);
+        serial_write("wincraft: wheat planted at ");
+        serial_write_dec((uint64_t)pxb); serial_write(",");
+        serial_write_dec((uint64_t)pyb); serial_write(",");
+        serial_write_dec((uint64_t)pzb); serial_write("\n");
+        view_valid = 0;
+        compute_target();
         return;
     }
     /* buckets: an empty bucket takes a source cell (flow level 0) and gives
@@ -3480,7 +3643,7 @@ static void key_place_or_use(void)
             serial_write_dec((uint64_t)ty_b); serial_write(",");
             serial_write_dec((uint64_t)tz_b);
             serial_write("\n");
-            sfx(SFX_PLACE);
+            sfx_place(full);
             view_valid = 0;
             compute_target();
             return;
@@ -3519,7 +3682,7 @@ static void key_place_or_use(void)
             serial_write_dec((uint64_t)hx); serial_write(",");
             serial_write_dec((uint64_t)hz);
             serial_write("\n");
-            sfx(SFX_PLACE);
+            sfx_place(WC_B_BED_BASE);
             view_valid = 0;
             compute_target();
             return;
@@ -3550,7 +3713,7 @@ static void key_place_or_use(void)
     if (nx < 0 || nx >= WX || ny < 0 || ny >= WY || nz < 0 || nz >= WZ) return;
     uint8_t cur = get_block(nx, ny, nz);
     if (cur != WC_B_AIR && cur != WC_B_WATER && cur != WC_B_LAVA &&
-        cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;   /* plants are replaced */
+        cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER && !is_crop(cur)) return;   /* plants are replaced */
     /* do not place a solid block inside the player */
     if (bdef[sel].solid && cell_hits_player(nx, ny, nz)) return;
     if (sel == WC_B_REDSTONE_TORCH && tny != 1) return;   /* stands on a solid floor */
@@ -3559,7 +3722,7 @@ static void key_place_or_use(void)
         /* a door takes two cells: the lower half here, the upper half above */
         if (ny + 1 >= WY) return;
         uint8_t above = get_block(nx, ny + 1, nz);
-        if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER) return;
+        if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER && !is_crop(above)) return;
         if (cell_hits_player(nx, ny, nz) || cell_hits_player(nx, ny + 1, nz)) return;
         int df = door_facing(yaw);
         int db = door_base(door_wood(sel));
@@ -3581,7 +3744,7 @@ static void key_place_or_use(void)
         serial_write_dec((uint64_t)ny); serial_write(",");
         serial_write_dec((uint64_t)nz);
         serial_write("\n");
-        sfx(SFX_PLACE);
+        sfx_place(sel);
         light_update_at(nx, nz);
         redstone_update_around(nx, ny, nz);
         view_valid = 0;
@@ -3624,7 +3787,7 @@ static void key_place_or_use(void)
     serial_write_dec((uint64_t)ny); serial_write(",");
     serial_write_dec((uint64_t)nz);
     serial_write("\n");
-    sfx(SFX_PLACE);
+    sfx_place(place);
     light_update_at(nx, nz);
     redstone_update_around(nx, ny, nz);
     if (sel == WC_B_REDSTONE_TORCH) {
@@ -3813,9 +3976,11 @@ static void update_player(fix dt, int steps)
         int drown_logged = 0, lava_logged = 0;
         if (steps < 1) steps = 1;
         if (steps > 10) steps = 10;
+        /* effort: walking costs hunger faster, sprinting fastest */
+        int effort = (f || s) ? (run ? 2 : 1) : 0;
         for (int t = 0; t < steps; t++) {
             int regen = 0;
-            int starve = wc_surv_step(&health, &hunger, &hunger_timer, &regen_timer, &regen);
+            int starve = wc_surv_step_ex(&health, &hunger, &hunger_timer, &regen_timer, &regen, effort);
             if (starve) hurt_player(starve, "hunger");
             int dd = wc_surv_air_step(&air_meter, &air_timer, submerged);
             if (dd > 0) {
@@ -4004,7 +4169,7 @@ static void make_drop_tex(struct drop *d)
                 d->tex[y * 16 + x] = src[(y * 4 + 1) * TEX_SIZE + (x * 4 + 1)];
     } else {
         int k = id - WC_I_STICK;
-        if (k >= 0 && k < 10)
+        if (k >= 0 && k < WC_ITEM_COUNT - WC_BLOCK_COUNT && k < 48)
             for (int i = 0; i < 256; i++) d->tex[i] = item_tex[k][i];
     }
 }
@@ -4024,21 +4189,29 @@ static void log_dropped(const char *what, struct drop *d, int n)
     serial_write("\n");
 }
 
-/* a broken block gives its item on the ground, in the cell it broke in; the
- * player picks it up like a thrown item (no direct inventory add) */
-static void spawn_block_drop(int bx, int by, int bz, int id)
+/* an item stack on the ground at world cell bx,by,bz; the player picks it up
+ * by walking over it (no direct inventory add), so block loot and mob loot
+ * behave the same */
+static void spawn_item_drop_at(fix x, fix y, fix z, int item, int count, const char *what)
 {
+    if (item <= 0 || count <= 0) return;
     int slot = -1;
     for (int i = 0; i < MAX_DROPS; i++) if (!drops[i].alive) { slot = i; break; }
-    if (slot < 0) { wcui_inv_add(id, 1); return; }     /* no free drop: keep it */
+    if (slot < 0) { wcui_inv_add(item, count); return; }     /* no free drop: keep it */
     struct drop *d = &drops[slot];
-    d->alive = 1; d->item = id; d->count = 1; d->age = 25; d->on_ground = 0; d->rested = 0;
-    d->x = (fix)((bx << 16) + 32768);
-    d->y = (fix)(by << 16);
-    d->z = (fix)((bz << 16) + 32768);
-    d->vx = 0; d->vy = 0; d->vz = 0;
+    d->alive = 1; d->item = item; d->count = count; d->age = 0; d->on_ground = 0; d->rested = 0;
+    d->x = x; d->y = y; d->z = z;
+    uint32_t r = hash_u32((uint32_t)(x >> 16), (uint32_t)(z >> 16), (uint32_t)timer_ticks(), world_seed);
+    d->vx = (fix)((int)(r & 0xffff) - 32768) * 3 / 8;
+    d->vz = (fix)((int)((r >> 16) & 0xffff) - 32768) * 3 / 8;
+    d->vy = 2 * FQ;
     make_drop_tex(d);
-    log_dropped("block drop", d, 1);
+    log_dropped(what, d, count);
+}
+static void spawn_item_drop(int bx, int by, int bz, int id, int count)
+{
+    spawn_item_drop_at((fix)((bx << 16) + 32768), (fix)((by << 16) + FQ / 4),
+                       (fix)((bz << 16) + 32768), id, count, "block drop");
 }
 
 /* Q in play mode: one item leaves the selected hotbar stack and lands in
@@ -4071,9 +4244,11 @@ static void update_drops(fix dt, int steps)
         if (!d->on_ground) d->vy -= fmul(28 * FQ, dt);
         move_entity(&d->x, &d->y, &d->z, &d->vx, &d->vy, &d->vz, dt,
                     FQ / 8, FQ / 4, &d->on_ground);
-        if (d->on_ground) { d->vx = 0; d->vz = 0; }
+        if (d->on_ground) { d->vx = fmul(d->vx, 26214); d->vz = fmul(d->vz, 26214);
+                            if (d->vx > -512 && d->vx < 512) d->vx = 0;
+                            if (d->vz > -512 && d->vz < 512) d->vz = 0; }
         if (d->y < 0) { d->y = 0; d->vy = 0; d->on_ground = 1; }
-        if (d->on_ground && !d->rested) {  /* log where the item came to rest */
+        if (d->on_ground && !d->rested && d->vx == 0 && d->vz == 0) {  /* log where the item came to rest */
             d->rested = 1;
             log_dropped("rest", d, d->count);
         }
@@ -4083,12 +4258,52 @@ static void update_drops(fix dt, int steps)
         if (dz < 0) dz = -dz;
         if (dy < 0) dy = -dy;
         if ((int64_t)dx * dx + (int64_t)dz * dz < (int64_t)FQ * FQ && dy < 2 * FQ) {
-            if (wcui_inv_room(d->item) < 1) continue;
-            wcui_inv_add(d->item, 1);
-            d->count--;
-            log_dropped("picked up", d, 1);
+            int room = wcui_inv_room(d->item);
+            if (room < 1) continue;
+            int take = d->count < room ? d->count : room;
+            wcui_inv_add(d->item, take);
+            d->count -= take;
+            log_dropped("picked up", d, take);
             if (d->count <= 0) d->alive = 0;
         }
+    }
+}
+
+/* Agriculture tick (lot 0.1.810): every 100 ticks each wheat within 32
+ * blocks of the player may climb one stage (hash roll, farmland below). The
+ * edit record is updated so a save and reload keeps the growth. */
+static void farm_tick(int steps)
+{
+    static int acc;
+    if (steps < 1) steps = 1;
+    acc += steps;
+    if (acc < 100) return;
+    acc -= 100;
+    if (acc > 100) acc = 0;
+    int pcx = px >> 16, pcz = pz >> 16;
+    uint32_t t = (uint32_t)timer_ticks();
+    for (int i = 0; i < edit_count; i++) {
+        uint8_t b = edits[i].b;
+        if (b < WC_B_WHEAT_0 || b >= WC_B_WHEAT_3) continue;
+        int lx = edits[i].x - org_x, lz = edits[i].z - org_z;
+        int y = edits[i].y;
+        if (lx < 1 || lx >= WX - 1 || lz < 1 || lz >= WZ - 1 || y < 1 || y >= WY - 1) continue;
+        int dx = lx - pcx, dz = lz - pcz;
+        if (dx < -32 || dx > 32 || dz < -32 || dz > 32) continue;
+        if (world[widx(lx, y - 1, lz)] != WC_B_FARMLAND) continue;
+        uint32_t r = hash_u32((uint32_t)lx, (uint32_t)y, (uint32_t)lz, t ^ world_seed);
+        if ((r & 7) != 0) continue;
+        uint8_t nb = (uint8_t)(b + 1);
+        edits[i].b = nb;
+        world[widx(lx, y, lz)] = nb;
+        rebuild_faces_around(lx, lz);
+        serial_write("wincraft: wheat grew stage=");
+        serial_write_dec((uint64_t)(nb - WC_B_WHEAT_0));
+        serial_write(" at ");
+        serial_write_int(edits[i].x); serial_write(",");
+        serial_write_int(y); serial_write(",");
+        serial_write_int(edits[i].z);
+        serial_write("\n");
     }
 }
 
@@ -4686,6 +4901,9 @@ static void apply_cheat_line(const char *line)
     switch (c.kind) {
     case WC_CHEAT_GIVE:
         wcui_inv_add(c.item, c.count);
+        /* a given tool goes straight to the held hotbar slot (lot 0.1.810),
+         * so a mining test can switch pickaxe with one /give */
+        if (wcui_is_tool(c.item)) wcui_select_item_for_slot(c.item);
         serial_write("wincraft: cheat give ");
         serial_write_dec((uint64_t)c.item);
         serial_write(" ");
@@ -4783,6 +5001,16 @@ static void apply_cheat_line(const char *line)
     case WC_CHEAT_REDSTONE:
         cheat_redstone();
         serial_write("wincraft: cheat redstone\n");
+        break;
+    case WC_CHEAT_HOLD:
+        /* give an item and put it in the held hotbar slot (test helper) */
+        wcui_inv_add(c.item, c.count);
+        wcui_select_item_for_slot(c.item);
+        serial_write("wincraft: cheat hold ");
+        serial_write_dec((uint64_t)c.item);
+        serial_write(" ");
+        serial_write_dec((uint64_t)c.count);
+        serial_write("\n");
         break;
     case WC_CHEAT_HELP:
         serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone\n");
@@ -5126,8 +5354,9 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         } else if (button == 1) {
             compute_target();
             if (mob_target_valid) {
-                int dmg = (wcui_selected_item() == WC_I_WOOD_SWORD) ? 6 : 4;
+                int dmg = wcui_attack_damage();
                 damage_mob(mob_target, dmg);
+                if (!creative) wcui_tool_use();
             }
             /* blocks are broken by holding the button: see update_mining() */
         }
@@ -5417,9 +5646,15 @@ static void window_slide(int dx, int dz)
             for (int x = 0; x < WX; x++) light_compute_sky_top(x, z);
         light_region(0, WX - 1, 0, WY - 1, s0 - 16, s1 + 15);
     }
-    /* player, mobs, arrows and the local spawn follow the window */
+    /* player, mobs, arrows, drops and the local spawn follow the window */
     px -= (fix)(dx << 16); pz -= (fix)(dz << 16);
     spawn_px -= (fix)(dx << 16); spawn_pz -= (fix)(dz << 16);
+    for (int i = 0; i < MAX_DROPS; i++) {
+        if (!drops[i].alive) continue;
+        drops[i].x -= (fix)(dx << 16); drops[i].z -= (fix)(dz << 16);
+        int ddx = drops[i].x >> 16, ddz = drops[i].z >> 16;
+        if (ddx < 0 || ddx >= WX || ddz < 0 || ddz >= WZ) drops[i].alive = 0;
+    }
     for (int i = 0; i < MAX_MOBS; i++) {
         struct mob *m = &mobs[i];
         if (!m->alive) continue;
@@ -5593,6 +5828,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         update_drops(dt, steps);
         update_particles(dt, steps);
         wcui_furnace_tick(steps);
+        farm_tick(steps);
         update_biome_hud();
     }
     /* lot 0.1.807: no level check any more (endless world). */

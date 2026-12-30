@@ -201,6 +201,8 @@ static const char *item_name(int id)
         return sn[(id - WC_B_STAIRS_BASE) / 8];
     }
     if (id >= WC_B_BED_BASE && id < WC_B_BED_END) return "Lit";
+    if (id == WC_B_FARMLAND) return "Terre labourée";
+    if (id >= WC_B_WHEAT_0 && id <= WC_B_WHEAT_3) return "Blé";
     if (id >= WC_B_IRON_DOOR && id <= WC_B_IRON_DOOR_UP_OPEN) return "Porte en fer";
     if (id == WC_B_REDSTONE_TORCH || id == WC_B_REDSTONE_TORCH_OFF) return "Torche de redstone";
     if (id == WC_B_LEVER_OFF || id == WC_B_LEVER_ON) return "Levier";
@@ -242,6 +244,34 @@ static const char *item_name(int id)
     case WC_I_DIAMOND_PICKAXE: return "Pioche en diamant";
     case WC_I_DIAMOND: return "Diamant";
     case WC_I_WOOD_SWORD: return "Épée en bois"; case WC_I_BREAD: return "Pain";
+    case WC_I_GOLD_PICKAXE: return "Pioche en or";
+    case WC_I_STONE_SWORD: return "Épée en pierre";
+    case WC_I_IRON_SWORD: return "Épée en fer";
+    case WC_I_GOLD_SWORD: return "Épée en or";
+    case WC_I_DIAMOND_SWORD: return "Épée en diamant";
+    case WC_I_WOOD_AXE: return "Hache en bois";
+    case WC_I_STONE_AXE: return "Hache en pierre";
+    case WC_I_IRON_AXE: return "Hache en fer";
+    case WC_I_GOLD_AXE: return "Hache en or";
+    case WC_I_DIAMOND_AXE: return "Hache en diamant";
+    case WC_I_WOOD_SHOVEL: return "Pelle en bois";
+    case WC_I_STONE_SHOVEL: return "Pelle en pierre";
+    case WC_I_IRON_SHOVEL: return "Pelle en fer";
+    case WC_I_GOLD_SHOVEL: return "Pelle en or";
+    case WC_I_DIAMOND_SHOVEL: return "Pelle en diamant";
+    case WC_I_WOOD_HOE: return "Houe en bois";
+    case WC_I_STONE_HOE: return "Houe en pierre";
+    case WC_I_IRON_HOE: return "Houe en fer";
+    case WC_I_GOLD_HOE: return "Houe en or";
+    case WC_I_DIAMOND_HOE: return "Houe en diamant";
+    case WC_I_WHEAT: return "Blé";
+    case WC_I_WHEAT_SEEDS: return "Graines de blé";
+    case WC_I_RAW_BEEF: return "Bœuf cru";
+    case WC_I_COOKED_BEEF: return "Steak";
+    case WC_I_RAW_PORK: return "Porc cru";
+    case WC_I_COOKED_PORK: return "Porc cuit";
+    case WC_I_RAW_CHICKEN: return "Poulet cru";
+    case WC_I_COOKED_CHICKEN: return "Poulet cuit";
     case WC_I_COAL: return "Charbon";
     case WC_I_IRON_INGOT: return "Lingot de fer"; case WC_I_GOLD_INGOT: return "Lingot d'or";
     default: return "Objet";
@@ -569,6 +599,7 @@ static UiSlot g_slots[MAX_UI_SLOTS];
 static int g_nslots;
 static int g_grid_id[9], g_grid_n[9];
 static int g_cur_id = 0, g_cur_n = 0;   /* stack held by the mouse */
+static int g_cur_dur = 0;               /* durability of a tool held by the mouse */
 static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
 static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
 static int g_kb = -1;                   /* slot under the keyboard cursor */
@@ -672,7 +703,14 @@ static void slot_set(const UiSlot *s, int id, int n)
     if (!s) return;
     if (id <= 0 || n <= 0) { id = 0; n = 0; }
     switch (s->kind) {
-    case SK_INV: g_inv.sid[s->idx] = id; g_inv.sn[s->idx] = n; break;
+    case SK_INV: {
+        int old = g_inv.sid[s->idx], od = g_inv.sdur[s->idx];
+        g_inv.sid[s->idx] = id; g_inv.sn[s->idx] = n;
+        if (!is_tool(id)) g_inv.sdur[s->idx] = 0;
+        else if (id == old && od > 0) g_inv.sdur[s->idx] = od;
+        else { g_inv.sdur[s->idx] = g_cur_dur > 0 ? g_cur_dur : tool_durability(id); g_cur_dur = 0; }
+        break;
+    }
     case SK_GRID: g_grid_id[s->idx] = id; g_grid_n[s->idx] = n; break;
     case SK_CHEST: g_chest.sid[s->idx] = id; g_chest.sn[s->idx] = n; break;
     case SK_FIN: g_furnace.in_id = id; g_furnace.in_n = n; break;
@@ -764,6 +802,7 @@ static int act_slot(const UiSlot *s, int right)
     slot_get(s, &id, &n);
     if (g_cur_id == 0) {
         if (id <= 0 || n <= 0) return 0;
+        g_cur_dur = (s->kind == SK_INV && is_tool(id)) ? g_inv.sdur[s->idx] : 0;
         take_from_stack(&id, &n, right);
         slot_set(s, id, n);
         if (s->kind == SK_CHEST) slog_item("chest withdraw ", g_cur_id);
@@ -1333,19 +1372,48 @@ void wcui_select_item_for_slot(int item)
     if (g_inv.sid[dst] == item) return;
     for (int i = 0; i < WC_INV_SLOTS; i++)
         if (g_inv.sid[i] == item) {
-            int ti = g_inv.sid[dst], tn = g_inv.sn[dst];
+            int ti = g_inv.sid[dst], tn = g_inv.sn[dst], td = g_inv.sdur[dst];
             g_inv.sid[dst] = g_inv.sid[i]; g_inv.sn[dst] = g_inv.sn[i];
-            g_inv.sid[i] = ti; g_inv.sn[i] = tn;
+            g_inv.sdur[dst] = g_inv.sdur[i];
+            g_inv.sid[i] = ti; g_inv.sn[i] = tn; g_inv.sdur[i] = td;
+            if (is_tool(g_inv.sid[dst]) && g_inv.sdur[dst] <= 0)
+                g_inv.sdur[dst] = tool_durability(g_inv.sid[dst]);
+            if (is_tool(g_inv.sid[i]) && g_inv.sdur[i] <= 0 && g_inv.sn[i] > 0)
+                g_inv.sdur[i] = tool_durability(g_inv.sid[i]);
             return;
         }
 }
+/* Eat one item of the selected hotbar stack when it is food; returns the
+ * hunger it restores (0 = not food, nothing taken). */
 int wcui_eat_selected(void)
 {
     int id = g_inv.selected_item();
-    if (id != WC_I_BREAD || g_inv.count(id) <= 0) return 0;
+    int fv = food_value(id);
+    if (fv <= 0 || g_inv.count(id) <= 0) return 0;
     g_inv.take(id, 1);
-    return 1;
+    return fv;
 }
+int wcui_attack_damage(void) { return tool_damage(g_inv.selected_item()); }
+/* One use of the held tool: wear its durability, break it at zero. Returns
+ * 1 when the tool broke. */
+int wcui_tool_use(void)
+{
+    int id = g_inv.selected_item();
+    if (!is_tool(id)) return 0;
+    if (g_inv.wear_selected(1)) {
+        slog_item("tool broke ", id);
+        return 1;
+    }
+    return 0;
+}
+int wcui_selected_durability(void)
+{
+    int id = g_inv.selected_item();
+    return is_tool(id) ? g_inv.sdur[27 + g_inv.sel] : 0;
+}
+int wcui_selected_tool_kind(void) { return tool_kind(g_inv.selected_item()); }
+int wcui_is_tool(int id) { return is_tool(id); }
+int wcui_is_food(int id) { return food_value(id); }
 const char *wcui_item_name(int id) { return item_name(id); }
 int wcui_chest_count(int id) { return g_chest.count(id); }
 void wcui_chest_clear(void) { g_chest.clear(); }
@@ -1361,7 +1429,7 @@ int wcui_furnace_tick(int steps)
 }
 void wcui_furnace_clear(void) { g_furnace.clear(); }
 int wcui_furnace_progress(void) { return g_furnace.progress; }
-int wcui_mine_ticks(int hard) { return mine_ticks(hard, mine_tool_of(g_inv.selected_item())); }
+int wcui_mine_ticks(int block, int hard) { return mine_ticks_item(block, hard, g_inv.selected_item()); }
 int wcui_mine_tool(void) { return mine_tool_of(g_inv.selected_item()); }
 int wcui_mine_require(int block) { return mine_require(block); }
 
@@ -1382,10 +1450,13 @@ void wcui_opt_set_sound(int on) { g_opt.sound = on ? 1 : 0; }
  * version, 36 inventory slots (id,count), selected hotbar slot, 9 grid slots
  * (id,count), cursor stack (id,count), 27 chest slots (id,count), furnace
  * (in_id,in_n,fuel,progress,smelted,out_id,out_n), options (4). */
+int wcui_export_size(void);
 static int ui_blob_write(int *dst, int k)
 {
-    dst[k++] = 5;
-    for (int i = 0; i < WC_INV_SLOTS; i++) { dst[k++] = g_inv.sid[i]; dst[k++] = g_inv.sn[i]; }
+    dst[k++] = 6;
+    for (int i = 0; i < WC_INV_SLOTS; i++) {
+        dst[k++] = g_inv.sid[i]; dst[k++] = g_inv.sn[i]; dst[k++] = g_inv.sdur[i];
+    }
     dst[k++] = g_inv.sel;
     for (int i = 0; i < 9; i++) { dst[k++] = g_grid_id[i]; dst[k++] = g_grid_n[i]; }
     dst[k++] = g_cur_id; dst[k++] = g_cur_n;
@@ -1400,7 +1471,7 @@ static int ui_blob_write(int *dst, int k)
 static int ui_valid_item(int id) { return id > 0 && id < WC_ITEM_COUNT; }
 int wcui_export(int *dst, int cap)
 {
-    int need = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
+    int need = wcui_export_size();
     if (cap < need || !dst) return 0;
     return ui_blob_write(dst, 0);
 }
@@ -1408,8 +1479,12 @@ static void ui_fix_state(void)
 {
     if (g_inv.sel < 0 || g_inv.sel >= WC_HOTBAR_N) g_inv.sel = 0;
     for (int i = 0; i < WC_INV_SLOTS; i++) {
-        if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; }
+        if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; g_inv.sdur[i] = 0; }
         if (g_inv.sn[i] > stack_max(g_inv.sid[i])) g_inv.sn[i] = stack_max(g_inv.sid[i]);
+        if (is_tool(g_inv.sid[i])) {
+            int mx = tool_durability(g_inv.sid[i]);
+            if (g_inv.sdur[i] <= 0 || g_inv.sdur[i] > mx) g_inv.sdur[i] = mx;
+        } else g_inv.sdur[i] = 0;
     }
     for (int i = 0; i < 9; i++) {
         if (g_grid_id[i] <= 0 || g_grid_n[i] <= 0) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
@@ -1465,10 +1540,13 @@ int wcui_import(const int *src, int n)
 {
     if (!src) return 0;
     int old_need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
-    int need = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
-    if (n >= need && src[0] == 5) {
+    int need6 = wcui_export_size();
+    int need5 = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
+    if (n >= need6 && src[0] == 6) {
         int k = 1;
-        for (int i = 0; i < WC_INV_SLOTS; i++) { g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; }
+        for (int i = 0; i < WC_INV_SLOTS; i++) {
+            g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; g_inv.sdur[i] = src[k++];
+        }
         g_inv.sel = src[k++];
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
         g_cur_id = src[k++]; g_cur_n = src[k++];
@@ -1479,7 +1557,25 @@ int wcui_import(const int *src, int n)
         int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
         wcui_opt_set(d, so, se, f);
         ui_fix_state();
-        return need;
+        return need6;
+    }
+    if (n >= need5 && src[0] == 5) {
+        int k = 1;
+        for (int i = 0; i < WC_INV_SLOTS; i++) {
+            g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++];
+            g_inv.sdur[i] = is_tool(g_inv.sid[i]) ? tool_durability(g_inv.sid[i]) : 0;
+        }
+        g_inv.sel = src[k++];
+        for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
+        g_cur_id = src[k++]; g_cur_n = src[k++];
+        for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
+        g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
+        g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
+        int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+        wcui_opt_set(d, so, se, f);
+        ui_fix_state();
+        return need5;
     }
     if (n < old_need) return 0;
     /* legacy aggregate blob (save version 4) */
@@ -1514,7 +1610,7 @@ int wcui_import(const int *src, int n)
     ui_fix_state();
     return old_need;
 }
-int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4; }
+int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 3 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4; }
 
 /* Save version 3 blob: 45 blocks then the seven non-block items, so every
  * item id from 45 up is four lower than version 4 (four wall torch blocks

@@ -89,14 +89,94 @@ TILES = [
 # Same order as WC_I_STICK .. WC_I_DIAMOND in wincraft_items.h.
 ITEMS = ["stick", "wood_pickaxe", "wood_sword", "bread", "coal",
          "iron_ingot", "gold_ingot", "stone_pickaxe", "iron_pickaxe",
-         "diamond_pickaxe", "diamond"]
+         "diamond_pickaxe", "diamond",
+         # lot 0.1.810: every Minecraft tool, agriculture and food. All of
+         # them are derived by program from the CC0 Rosources 16x16 art
+         # (wood_pickaxe, wood_sword, stick, bread, tallgrass), never drawn.
+         "gold_pickaxe",
+         "stone_sword", "iron_sword", "gold_sword", "diamond_sword",
+         "wood_axe", "stone_axe", "iron_axe", "gold_axe", "diamond_axe",
+         "wood_shovel", "stone_shovel", "iron_shovel", "gold_shovel", "diamond_shovel",
+         "wood_hoe", "stone_hoe", "iron_hoe", "gold_hoe", "diamond_hoe",
+         "wheat", "wheat_seeds",
+         "raw_beef", "cooked_beef", "raw_pork", "cooked_pork",
+         "raw_chicken", "cooked_chicken"]
 
 # lot 0.1.807: stone, iron and diamond pickaxes are the CC0 wood_pickaxe
 # artwork with the metal head re-coloured (the head is the top arc, rows
 # 0..4, and the right-hand prong, columns 11..15); the handle stays wood.
 # The diamond item icon comes from the cyan specks of the CC0 diamond_ore tile.
 PICK_TINT = {"stone_pickaxe": (128, 128, 128), "iron_pickaxe": (216, 216, 216),
-             "diamond_pickaxe": (74, 235, 217)}
+             "diamond_pickaxe": (74, 235, 217), "gold_pickaxe": (255, 214, 70)}
+# Material head colours for the other tools (sampled from the CC0 ingots,
+# diamond and stone tiles).
+MAT_TINT = {"wood": (170, 125, 72), "stone": (128, 128, 128),
+            "iron": (216, 216, 216), "gold": (255, 214, 70),
+            "diamond": (74, 235, 217)}
+TOOL_TINT = {}
+for _m in ("stone", "iron", "gold", "diamond"):
+    TOOL_TINT["%s_sword" % _m] = MAT_TINT[_m]
+for _k in ("axe", "shovel", "hoe"):
+    for _m in ("wood", "stone", "iron", "gold", "diamond"):
+        TOOL_TINT["%s_%s" % (_m, _k)] = MAT_TINT[_m]
+# Food tints: the CC0 bread artwork recoloured per meat (raw and cooked).
+FOOD_TINT = {"raw_beef": (190, 78, 68), "cooked_beef": (150, 95, 55),
+             "raw_pork": (240, 160, 150), "cooked_pork": (208, 165, 112),
+             "raw_chicken": (246, 202, 190), "cooked_chicken": (230, 176, 96)}
+
+
+def recolor(im, tr, tg, tb):
+    im = im.copy()
+    for y in range(16):
+        for x in range(16):
+            r, g, b, a = im.getpixel((x, y))
+            if a < 128:
+                continue
+            f = 0.45 + 0.75 * ((r + g + b) / (3.0 * 137.0))
+            im.putpixel((x, y), (min(255, int(tr * f)), min(255, int(tg * f)),
+                                 min(255, int(tb * f)), 255))
+    return im
+
+
+def tool_icon(name):
+    """Axe, shovel and hoe: CC0 stick handle plus a CC0 pickaxe head piece
+    * (axe arc, hoe bar) or a rounded blade pixel block, tinted per material."""
+    mat, kind = name.split("_", 1)
+    tr, tg, tb = MAT_TINT[mat]
+    im = load_16("stick").copy()
+    pick = load_16("wood_pickaxe")
+    if kind == "axe":
+        for y in range(2, 6):
+            for x in range(5, 11):
+                if pick.getpixel((x, y))[3] >= 128:
+                    im.putpixel((x, y), (tr, tg, tb, 255))
+    elif kind == "hoe":
+        for y in range(2, 4):
+            for x in range(4, 11):
+                if pick.getpixel((x, y))[3] >= 128:
+                    im.putpixel((x, y), (tr, tg, tb, 255))
+    else:  # shovel: rounded blade at the top-left end of the handle
+        for y in range(1, 7):
+            for x in range(1, 7):
+                if (x - 4) ** 2 + (y - 4) ** 2 <= 9:
+                    sh = 1.0 if (x + y) % 3 else 0.82
+                    im.putpixel((x, y), (min(255, int(tr * sh)), min(255, int(tg * sh)),
+                                         min(255, int(tb * sh)), 255))
+    return im
+
+
+def wheat_icon():
+    return recolor(load_16("tallgrass"), 255, 222, 105)
+
+
+def seeds_icon():
+    src = load_16("tallgrass")
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    for y in range(16):
+        for x in range(16):
+            if src.getpixel((x, y))[3] >= 128 and (x + y) % 6 == 0:
+                im.putpixel((x, y), (168, 196, 84, 255))
+    return im
 
 
 def pickaxe(name):
@@ -134,6 +214,18 @@ def item_img(n):
         return pickaxe(n)
     if n == "diamond":
         return diamond_icon()
+    if n in TOOL_TINT:
+        tr, tg, tb = TOOL_TINT[n]
+        if n.endswith("_sword"):
+            return recolor(load_16("wood_sword"), tr, tg, tb)
+        return tool_icon(n)
+    if n in FOOD_TINT:
+        tr, tg, tb = FOOD_TINT[n]
+        return recolor(load_16("bread"), tr, tg, tb)
+    if n == "wheat":
+        return wheat_icon()
+    if n == "wheat_seeds":
+        return seeds_icon()
     return load_16(n)
 
 

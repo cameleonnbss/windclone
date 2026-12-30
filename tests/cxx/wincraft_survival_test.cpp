@@ -34,6 +34,18 @@ int main()
     for (int i = 0; i < 2500 * 4; i++) wc_surv_step(&health, &hunger, &ht, &rt, &regen);
     CHECK(hunger == 15);
 
+    /* Walking costs hunger faster, sprinting fastest (lot 0.1.810). */
+    health = 20; hunger = 20; ht = 0; rt = 0;
+    for (int i = 0; i < 833; i++) wc_surv_step_ex(&health, &hunger, &ht, &rt, &regen, 1);
+    CHECK(hunger == 20);
+    wc_surv_step_ex(&health, &hunger, &ht, &rt, &regen, 1);
+    CHECK(hunger == 19);
+    ht = 0; hunger = 20;
+    for (int i = 0; i < 499; i++) wc_surv_step_ex(&health, &hunger, &ht, &rt, &regen, 2);
+    CHECK(hunger == 20);
+    wc_surv_step_ex(&health, &hunger, &ht, &rt, &regen, 2);
+    CHECK(hunger == 19);
+
     /* Well fed (hunger >= 16): a hurt player regenerates 1 point per 400 ticks. */
     health = 10; hunger = 20; ht = 0; rt = 0;
     for (int i = 0; i < 399; i++) { CHECK(wc_surv_step(&health, &hunger, &ht, &rt, &regen) == 0); CHECK(regen == 0); }

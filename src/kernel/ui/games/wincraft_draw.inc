@@ -70,7 +70,8 @@ static int r_blend;
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
 {
-    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || is_torch(b);
+    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER ||
+           (b >= WC_B_WHEAT_0 && b <= WC_B_WHEAT_3) || is_torch(b);
 }
 
 /* is_door() comes from wincraft.c (also used by the ray cast) */
@@ -1455,7 +1456,13 @@ static void draw_drop(struct drop *d)
     if (dx * dx + dy * dy + dz * dz > md * md) return;
     fix bob = (fix)(((timer_ticks() >> 1) & 15) << 11);
     fix cx = d->x, cy = d->y + (fix)(FQ / 6) + bob, cz = d->z;
-    fix hw = FQ / 8, hh = FQ / 4;
+    /* spin around the vertical axis: the billboard width follows |cos| and
+     * the texture mirrors past the half turn, like a turning Minecraft item */
+    int ang = (int)((timer_ticks() * 4) & 1023);
+    fix cs = qcos(ang);
+    fix wsc = cs < 0 ? -cs : cs;
+    fix hw = fmul(FQ / 8, wsc), hh = FQ / 4;
+    int flip = cs < 0;
     int lr, lg, lb;
     light_sample(bx, by + 1, bz, &lr, &lg, &lb);
     int l = (lr * 2 + lg * 3 + lb) / 6;
@@ -1473,10 +1480,11 @@ static void draw_drop(struct drop *d)
     fix hx = fmul(cam_rx, hw), hz = fmul(cam_rz, hw);
     const fix T16 = 16 * FQ;
     struct cpoly in[4];
-    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
-    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
-    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
-    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    fix u0 = flip ? T16 : 0, u1 = flip ? 0 : T16;
+    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = u0; in[0].v = T16;
+    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = u1; in[1].v = T16;
+    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = u1; in[2].v = 0;
+    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = u0; in[3].v = 0;
     for (int k = 0; k < 4; k++) {
         fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
         fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);

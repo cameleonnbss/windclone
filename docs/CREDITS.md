@@ -1325,3 +1325,24 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
 - Outils de construction utilises hors ISO (non livres) : NASM, xorriso,
   QEMU/SeaBIOS/OVMF et la chaine mingw-w64, paquets Ubuntu standards.
+
+## Lot WinCraft 0.1.811 (outils complets, butins, agriculture, faim, sons par matière)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Les 28 icônes 16×16 des
+  nouveaux objets (pioche en or, épées, haches, pelles et houes des cinq
+  matières, blé, graines, six viandes) sont produites par programme dans
+  `tools/assets/mkwctex.py` à partir des artworks 16×16 CC0 1.0 Rosources
+  déjà présents dans `resources/games/wincraft/textures/` (`wood_pickaxe`,
+  `wood_sword`, `stick`, `bread`, `tallgrass`), par recoloration ou
+  combinaison de pixels, sans dessin à la main. Les tuiles de terre labourée
+  et de blé (4 stades) dérivent dans `gen_textures()` des tuiles CC0 terre
+  et herbes hautes déjà chargées.
+- Les sons `break_wood`, `break_stone`, `break_dirt`, `break_glass`,
+  `break_sand`, `break_metal`, `place_wood`, `place_stone`, `place_dirt`,
+  `place_glass`, `place_sand`, `place_metal` réutilisent les enregistrements
+  CC0 1.0 des banques OpenGameArt de rubberduck déjà créditées plus haut
+  (`wood_close_01.ogg`, `bfh1_rock_breaking_01.ogg`, `bfh1_rock_hit_01.ogg`,
+  `bfh1_glass_hit_01.ogg`, `sfx100v2_*.ogg`, `item_stone_02.ogg`), convertis
+  par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`, 37 sons).
+- Captures réelles QEMU sur l'ISO WindClone 0.1.811 listées dans
+  `docs/screenshots/README.md`.

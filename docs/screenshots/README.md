@@ -133,3 +133,14 @@ Captures reelles QEMU sur l'ISO 0.1.809 de travail, essai `wincraft-worlds-test.
 | `wincraft-0.1.809-titre.png` | Title screen: scrolling panorama, tilted yellow splash, buttons Solo / Multijoueur / Options / Quitter (Minecraft order). |
 | `wincraft-0.1.809-monde-graine.png` | "Mondes" screen with the new-world form: name "alpha", seed field "4242" focused (white frame), Creer, Retour. |
 | `wincraft-0.1.809-mondes.png` | Saved worlds list after the seeded world is created. |
+
+## Jeux 0.1.811 : outils complets, butins au sol, agriculture
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.811, essai `wincraft-tools-test.py` (20 PASS / 0 FAIL).
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.811-minage-pioche.png` | Minage au clic maintenu avec la pioche en diamant tenue en main (pioche cyan au premier plan, bloc visé encadré de blanc, HUD cœurs/faim/barre rapide), dans un biome désert du monde aléatoire Solo. |
+| `wincraft-0.1.811-inventaire-outils.png` | Inventaire ouvert : la rangée des nouveaux outils (épées, pioches, haches, pelles, houes, pioche en or) et les planches dans les cases, pile tenue par la souris. |
+| `wincraft-0.1.811-agriculture-ble.png` | Terre labourée à la houe (bloc brun, contour blanc) sur laquelle le blé vient d'être planté ; graines de blé restantes dans la barre rapide (journaux `wheat planted` puis `wheat grew`). |
+| `wincraft-0.1.811-butin-vache.png` | Après la mort de la vache tuée à l'épée en diamant (épée tenue en main, faim entamée) : le butin repose au sol devant le joueur, puis il est ramassé en marchant dessus (journal `picked up`). |

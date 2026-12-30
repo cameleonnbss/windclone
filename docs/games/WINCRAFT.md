@@ -2563,3 +2563,58 @@ genere par sa graine.
   (vache, cochon, mouton, poulet, villageois ; zombie, squelette, araignee,
   creeper) ; sons libres ; Doom (souris dans les menus, F6/F9, campagne
   E1M3 a E1M5).
+
+## Lot jeux 0.1.811 : outils complets, butins au sol, agriculture, faim et sons par matière
+
+- **Butins au sol** (`wincraft.c`, `wincraft_draw.inc`) : un bloc cassé ou un
+  mob tué laisse son ou ses objets au sol (position, vitesse initiale
+  dispersée, chute et repos). L'item flotte (bobbing), tourne sur son axe
+  vertical (largeur × |cos|, texture retournée après le demi-tour) et se
+  ramasse en marchant dessus (`wincraft: picked up`). Les butins sont
+  sauvegardés et relus (`drops=N`, version 9+), suivent la fenêtre glissante.
+  Butins des mobs : vache → 2 bœufs crus, cochon → 2 porcs crus, poulet → 1
+  poulet cru, mouton → 1 laine blanche, squelette → 1 bâton ;
+  journal `wincraft: mob drop <item> count=N`. Blé mûr → 1 blé + 1 graine,
+  blé jeune → graine, herbes hautes → graine, terre labourée → terre.
+- **Tous les outils Minecraft** (`wincraft_items.h`, `wincraft_logic.hpp`) :
+  épée, hache, pelle et pioche en bois, pierre, fer, or et diamant, plus la
+  houe dans les cinq matières (pioche en or comprise). Chaque outil a un
+  type (`tool_kind`), une matière (`tool_mat`), des dégâts (`tool_damage` :
+  main 4, épée 6/7/8/6/9, hache 7/9/9/7/9, pioche 4/5/6/4/7, pelle 3/4/5/3/6)
+  et une durabilité (`tool_durability` : 60, 132, 251, 33, 1562). La
+  durabilité est stockée par case (`Inventory::sdur`), usée à chaque bloc
+  cassé et chaque coup porté, sauvegardée dans le blob d'inventaire (version
+  6, les versions 5 et antérieures restent relues) ; à zéro l'outil casse
+  (`wincraft: tool broke <nom>`). Temps de minage par matière
+  (`mine_ticks_item`) : pioche sur bloc dur (3/5/8/12/12), hache sur bois
+  (2/4/6/12/8), pelle sur terre/sable/gravier/neige/terre labourée
+  (2/3/4/8/6), épée sur feuilles et cultures (÷2). La règle du bon outil
+  (`mine_require`) reste : seul un outil du bon type et du bon palier fait
+  tomber le butin. 21 nouvelles recettes (80 au total) : épées, haches,
+  pelles, houes des cinq matières, pioche en or, pain (3 blés à l'établi). `/give <outil>` place l'outil dans la case tenue.
+- **Faim et agriculture** : la faim baisse plus vite en marchant et plus
+  encore en courant (`wc_surv_step_ex`, effort 0/1/2 dans
+  `wincraft_survival.h`) ; manger restaure selon l'aliment (`food_value` :
+  pain 5, bœuf/porc cru 3, cuit 8, poulet cru 2, cuit 6). Houe sur herbe ou
+  terre → terre labourée (`wincraft: farmland tilled at x,y,z`) ; graines
+  sur terre labourée → blé stade 0 (`wincraft: wheat planted at x,y,z`) ;
+  le blé pousse en 4 stades (`wincraft: wheat grew stage=N at x,y,z`) sur
+  terre labourée ; four : bœuf/porc/poulet crus → cuits. Nouveaux blocs
+  `WC_B_FARMLAND`, `WC_B_WHEAT_0..3` (icônes et tuiles dérivées par
+  `gen_textures` de la terre et des herbes hautes CC0) ; nouveaux objets
+  blé, graines, six viandes.
+- **Sons par matière** (`wincraft.c`, `tools/assets/mkwcsfx.py`) : casser et
+  poser un bloc jouent le son de sa matière — bois, pierre, terre, verre,
+  sable, métal — (`break_wood` … `place_metal`, 37 sons), tous depuis les
+  mêmes banques CC0 (OpenGameArt, rubberduck) déjà créditées.
+- **Textures 16×16 libres** : les 28 nouvelles icônes sont produites par
+  programme dans `tools/assets/mkwctex.py` depuis l'art CC0 Rosources déjà
+  présent (pioches et épées recolorées, têtes de hache/houe/pelle depuis
+  `stick` + `wood_pickaxe`, viandes depuis `bread`, blé/graines depuis
+  `tallgrass`) ; `wctex_data.h` régénéré (39 objets). Rien n'est dessiné à
+  la main, aucune ressource propriétaire.
+- **Harnais** : `tools/tests/wincraft-tools-test.py` vérifie sous QEMU le
+  minage avec chaque pioche, le butin et le ramassage, le labour, le blé qui
+  pousse, le butin de la vache, les sons par matière et la pose, plus la
+  commande de test `/hold <objet> [n]` (donne et tient l'objet en main).
+  Les harnais WinCraft et Doom existants sont rejoués sur l'ISO reconstruite.
