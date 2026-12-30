@@ -264,6 +264,27 @@ static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
     return 1;
 }
 
+/* Validate a whole user buffer page by page without copying it. The fast
+ * file path uses it to hand the user pointer straight to the VFS/tmpfs, which
+ * copies directly between the user page and the 4 KiB tmpfs blocks. */
+static int user_buf_ok(uint64_t uaddr, uint64_t len, int writable)
+{
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, writable))
+            return 0;
+        done += chunk;
+    }
+    return 1;
+}
+
 static int copy_to_user_buf(uint64_t uaddr, const void *src, uint64_t len)
 {
     const uint8_t *s = (const uint8_t *)src;
@@ -565,13 +586,20 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
     return WC_EBADF;
 }
 
-/* --- chemins courts asm pour les petits fichiers (v0.1.807) -------------
- * Appeles directement par stubs.asm pour SYS_WRITE/SYS_READ avec 1..256
- * octets. Le stub ne sauve que les registres appelant et bascule sur le
- * chemin complet si le helper rend WC_FAST_FALLBACK. On ne traite ici que
+/* --- chemin rapide des fichiers (v0.1.807, etendu 0.1.815) -------------
+ * Appeles directement par stubs.asm pour SYS_WRITE/SYS_READ avec 1..4096
+ * octets (un appel utilisateur complet ; USER_BUF_MAX reste la borne des
+ * autres appels). Le stub ne sauve que les registres appelant et bascule sur
+ * le chemin complet si le helper rend WC_FAST_FALLBACK. On ne traite ici que
  * les descripteurs PFD_VFS d'un vrai processus : console, tube, entree
- * clavier et demos de boot gardent le chemin C complet. */
-#define WC_FAST_IO_MAX 256ULL
+ * clavier et demos de boot gardent le chemin C complet.
+ *
+ * Au-dela de 256 octets l'ancien chemin passait par sys_bounce (copie
+ * intermediaire) puis par une seconde copie vers les blocs tmpfs. Le buffer
+ * utilisateur est ici valide page par page (user_buf_ok) puis transmis
+ * directement au VFS : tmpfs_read/tmpfs_write copient entre la page ring 3 et
+ * les blocs de 4 KiB sans buffer intermediaire. */
+#define WC_FAST_IO_MAX 4096ULL
 #define WC_FAST_FALLBACK (-2147483647LL)
 
 int64_t syscall_fast_write(uint64_t fd, uint64_t buf, uint64_t len)
@@ -584,9 +612,9 @@ int64_t syscall_fast_write(uint64_t fd, uint64_t buf, uint64_t len)
     struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
     if (pf == NULL || pf->kind != PFD_VFS)
         return WC_FAST_FALLBACK;
-    if (!copy_from_user_buf(sys_bounce, buf, len))
+    if (!user_buf_ok(buf, len, 0))
         return WC_EFAULT;
-    return vfs_write(pf->arg, sys_bounce, len);
+    return vfs_write(pf->arg, (const void *)(uintptr_t)buf, len);
 }
 
 int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
@@ -599,12 +627,9 @@ int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
     struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
     if (pf == NULL || pf->kind != PFD_VFS)
         return WC_FAST_FALLBACK;
-    if (!user_ptr_ok(buf, len, 1))
+    if (!user_buf_ok(buf, len, 1))
         return WC_EFAULT;
-    int64_t n = vfs_read(pf->arg, sys_bounce, len);
-    if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
-        return WC_EFAULT;
-    return n;
+    return vfs_read(pf->arg, (void *)(uintptr_t)buf, len);
 }
 
 /* Install a VFS descriptor in the process's fd table. Legacy boot demos

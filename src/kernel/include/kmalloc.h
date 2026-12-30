@@ -38,6 +38,8 @@ struct heap_stats {
     uint64_t free_calls;
     uint64_t blocks;       /* total blocks in the free list          */
     uint64_t free_blocks;
+    uint64_t free_bytes;   /* payload bytes in free blocks           */
+    uint64_t largest_free; /* payload bytes of the largest free block */
 };
 
 void heap_get_stats(struct heap_stats *out);

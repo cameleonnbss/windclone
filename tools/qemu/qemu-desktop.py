@@ -8432,20 +8432,24 @@ def scenario_actions(sc, mon, W, H):
         need = ["asmbench: ticks ", "asmbench: getpid ", "asmbench: lang ",
                 "asmbench: getppid ", "asmbench: yield ",
                 "asmbench: file_write ", "asmbench: file_read ",
+                "asmbench: file_write_big ", "asmbench: file_read_big ",
                 "asmbench: user selftest ok"]
         missing = [n for n in need if n not in body]
         if missing:
             raise SystemExit("sysbench: missing markers %r in %r"
                              % (missing, body[-500:]))
         rows = re.findall(r"asmbench: (\w+) \d+ calls = (\d+) cycles/call", body)
-        if len(rows) < 7:
+        if len(rows) < 9:
             raise SystemExit("sysbench: short benchmark output: %r" % (rows,))
-        print("SYSBENCH OK: " + " ".join("%s=%s" % r for r in rows[:7]))
+        print("SYSBENCH OK: " + " ".join("%s=%s" % r for r in rows[:9]))
 
     elif sc == "modtest":
-        # Module loader: 30 load/unload cycles, each with a duplicate-name load
-        # refused cleanly (init not run, module table and free frames unchanged),
-        # plus five malformed ELF files refused cleanly (v0.1.807).
+        # Module loader: 30 cycles, each loading the same module twice (the
+        # second load only takes a reference: init runs once), unloading twice
+        # (the first unload releases the reference, the second frees the
+        # module), plus five malformed ELF files refused cleanly. Heap and PMM
+        # arena snapshots (fragmentation, zones, buddy orders) must match
+        # before and after (v0.1.815).
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -8458,33 +8462,60 @@ def scenario_actions(sc, mon, W, H):
         loaded = len(re.findall(r"module: loaded /modules/wctest\.wcm", body))
         unloaded = len(re.findall(r"module: unloaded wctest", body))
         dups = len(re.findall(r"module: already loaded wctest", body))
+        released = len(re.findall(r"module: released wctest refs=1", body))
         tried = len(re.findall(r"modtest: try malformed ", body))
         if (inits != 30 or exits != 30 or loaded != 30 or unloaded != 30
-                or dups != 30):
+                or dups != 30 or released != 30):
             raise SystemExit("modtest: hooks/counts wrong init=%d exit=%d "
-                             "loaded=%d unloaded=%d dups=%d"
-                             % (inits, exits, loaded, unloaded, dups))
-        m = re.search(r"modtest: PASS cycles=(\d+) dup_rejected=(\d+) "
+                             "loaded=%d unloaded=%d dups=%d released=%d"
+                             % (inits, exits, loaded, unloaded, dups, released))
+        m = re.search(r"modtest: PASS cycles=(\d+) dup_refs=(\d+) "
                       r"bad_rejected=(\d+) free_frames_before=(\d+) "
                       r"free_frames=(\d+) heap_before=(\d+) heap_live=(\d+) "
-                      r"blocks_before=(\d+) heap_blocks=(\d+) modules=(\d+)", body)
+                      r"blocks_before=(\d+) heap_blocks=(\d+) "
+                      r"free_blocks_before=(\d+) free_blocks=(\d+) "
+                      r"free_bytes_before=(\d+) free_bytes=(\d+) "
+                      r"largest_before=(\d+) largest=(\d+) dma_before=(\d+) "
+                      r"dma=(\d+) normal_before=(\d+) normal=(\d+) "
+                      r"modules=(\d+)", body)
         if not m:
             raise SystemExit("modtest: no PASS line: %r" % body[-400:])
         (cycles, dup, bad, free_before, free_frames, heap_before,
-         heap_live, blocks_before, heap_blocks, mods) = map(int, m.groups())
+         heap_live, blocks_before, heap_blocks, fblocks_before, fblocks,
+         fbytes_before, fbytes, largest_before, largest, dma_before, dma,
+         normal_before, normal, mods) = map(int, m.groups())
         if (cycles != 30 or dup != 30 or bad != 5 or tried != 5 or mods != 1
                 or heap_live == 0 or heap_blocks == 0
-                or heap_before != heap_live or blocks_before != heap_blocks):
+                or heap_before != heap_live or blocks_before != heap_blocks
+                or fblocks_before != fblocks or fblocks == 0
+                or fbytes_before != fbytes or fbytes == 0
+                or largest_before != largest or largest == 0
+                or largest > fbytes or dma_before != dma or normal_before != normal):
             raise SystemExit("modtest: bad PASS values cycles=%d dup=%d bad=%d "
-                             "tried=%d heap %d->%d blocks %d->%d modules=%d"
+                             "tried=%d heap %d->%d blocks %d->%d fblocks %d->%d "
+                             "fbytes %d->%d largest %d->%d dma %d->%d normal "
+                             "%d->%d modules=%d"
                              % (cycles, dup, bad, tried, heap_before, heap_live,
-                                blocks_before, heap_blocks, mods))
+                                blocks_before, heap_blocks, fblocks_before,
+                                fblocks, fbytes_before, fbytes, largest_before,
+                                largest, dma_before, dma, normal_before, normal,
+                                mods))
+        fr = re.search(r"modtest: frag blocks=(\d+) free_blocks=(\d+) "
+                       r"free_bytes=(\d+) largest_free=(\d+) frag_pct=(\d+)", body)
+        if not fr:
+            raise SystemExit("modtest: no frag line: %r" % body[-400:])
+        frag_pct = int(fr.group(5))
+        if frag_pct > 50:
+            raise SystemExit("modtest: heap fragmentation %d%% too high" % frag_pct)
         if "modtest: FAIL" in body or "shell: modtest failed" in body:
             raise SystemExit("modtest: FAIL marker in log")
-        print("MODTEST OK: cycles=%d dup_rejected=%d bad_rejected=%d "
-              "free_frames=%d->%d heap_live=%d->%d blocks=%d->%d modules=%d"
+        print("MODTEST OK: cycles=%d dup_refs=%d bad_rejected=%d "
+              "free_frames=%d->%d heap_live=%d->%d blocks=%d->%d "
+              "free_blocks=%d free_bytes=%d->%d largest=%d frag=%d%% "
+              "modules=%d"
               % (cycles, dup, bad, free_before, free_frames,
-                 heap_before, heap_live, blocks_before, heap_blocks, mods))
+                 heap_before, heap_live, blocks_before, heap_blocks,
+                 fblocks, fbytes_before, fbytes, largest, frag_pct, mods))
 
     elif sc == "waketest":
         # Wake-up latency under a CPU-bound sibling (v0.1.812): /bin/wakebench
@@ -8513,6 +8544,37 @@ def scenario_actions(sc, mon, W, H):
         print("WAKETEST OK: wakes=%d avg=%d cycles/%d us max=%d us"
               % (wcount, avgc, avgu, maxu))
 
+    elif sc == "schedtest":
+        # Context-switch latency (v0.1.815): /bin/schedbench forks a child and
+        # both yield 1000 times, then `perf` reports the kernel's own ctx
+        # counters (cycles and microseconds per switch, average and max).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("schedbench\n")
+        _, mu = wait_serial_after(
+            mark,
+            r"\[schedbench\] PASS yields=1000 switches=2000 "
+            r"cycles_per_switch=(\d+)", timeout=60)
+        per_user = int(mu.group(1))
+        wait_serial_after(mark, r"shell: schedbench exited with 0", timeout=20)
+        mark2 = len(read_log())
+        mon.type_fast("perf\n")
+        _, m = wait_serial_after(
+            mark2,
+            r"perf: syscalls=\d+ .*?ctx=(\d+) ctx_avg=(\d+) cycles "
+            r"ctx_max=(\d+) ctx_avg_us=(\d+) ctx_max_us=(\d+)", timeout=20)
+        ccount, avgc, maxc, avgu, maxu = (int(x) for x in m.groups())
+        if ccount < 1000:
+            raise SystemExit("schedtest: only %d context switches accounted" % ccount)
+        if avgc == 0 or avgu == 0 or avgu > 5000 or per_user == 0:
+            raise SystemExit("schedtest: bad latency avg=%d cycles/%d us "
+                             "max=%d us user=%d" % (avgc, avgu, maxu, per_user))
+        print("SCHEDTEST OK: ctx=%d avg=%d cycles/%d us max=%d us "
+              "user_cycles_per_switch=%d"
+              % (ccount, avgc, avgu, maxu, per_user))
+
     elif sc == "cycle30":
         # Combined leak check (v0.1.807): 30 module load/unload cycles with a
         # duplicate load refused each time (`modtest`), then 30 process
@@ -8535,7 +8597,7 @@ def scenario_actions(sc, mon, W, H):
         def run_round(tag):
             mark = len(read_log())
             mon.type_fast("modtest\n")
-            wait_serial_after(mark, r"modtest: PASS cycles=30 dup_rejected=30 ", timeout=120)
+            wait_serial_after(mark, r"modtest: PASS cycles=30 dup_refs=30 ", timeout=120)
             wait_serial_after(mark, r"shell: modtest done", timeout=30)
             m2 = len(read_log())
             mon.type_fast("cycle30\n")
@@ -13022,14 +13084,17 @@ MARKERS = {
                    "proc: pid ", "cowtest: PASS COW",
                    "proc: cow copy pid", "shell: echo exited with 0"],
     "sysbench": ["asmbench: yield ", "asmbench: file_write ",
-                 "asmbench: file_read ", "asmbench: user selftest ok",
+                 "asmbench: file_read ", "asmbench: file_write_big ",
+                 "asmbench: file_read_big ", "asmbench: user selftest ok",
                  "shell: asmbench exited with 0"],
-    "modtest":  ["modtest: PASS cycles=30 dup_rejected=30 bad_rejected=5",
-                 "shell: modtest done"],
+    "modtest":  ["modtest: PASS cycles=30 dup_refs=30 bad_rejected=5",
+                 "modtest: frag blocks=", "shell: modtest done"],
     "waketest": ["[wakebench] PASS cycles=24 mode=load",
                  "perf: sched wake_count="],
+    "schedtest": ["[schedbench] PASS yields=1000 switches=2000",
+                  "cycles ctx_max=", "shell: schedbench exited with 0"],
     "cycle30": ["[cycle30] PASS cycles=30 spawns=30",
-                "modtest: PASS cycles=30 dup_rejected=30 ",
+                "modtest: PASS cycles=30 dup_refs=30 ",
                 "shell: modtest done", "shell: echo exited with 0"],
     "procstress": ["[procstress] PASS forks=64 spawns=24",
                    "shell: echo exited with 0"],

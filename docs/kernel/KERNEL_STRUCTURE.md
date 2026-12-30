@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.813)
+# Structure du noyau WindClone (0.1.817)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -284,3 +284,54 @@ régler les dates réelles, pas seulement par chemin :
   `doom-test.py` reste en noclip pour viser et utiliser les interrupteurs
   de sortie (la poussee des degats s'applique avant le test de mode dieu).
   Mesures et tableau avant/apres dans `docs/kernel/KERNEL_PERF.md`.
+
+## Modules a compteur de references, fichiers rapides, fragmentation et commutation (0.1.817)
+
+- **Compteur de references par module** : `struct wcm_module` (`include/module.h`)
+  porte `refs` et `module_refs(nom)` expose le compteur. Un second `module_load()`
+  du meme nom valide le fichier, libere ses tampons temporaires (`sec_base`, image)
+  et incremente `refs` sans rappeler `init` ni changer la table ; `module_unload()`
+  decremente `refs` et journalise `module: released <nom> refs=N`. Le dernier
+  dechargement (`refs == 1`) appelle `exit`, libere l'image et compacte la table
+  (`module: unloaded <nom> size=...`). `modules` affiche `refs=N`.
+- **Auto-test `modtest`** : 30 cycles, chacun avec deux chargements (le second
+  doit rendre 0, `refs=2`, meme nombre de cadres libres et meme tas) puis deux
+  dechargements (le premier laisse le module charge avec `refs=1` et son symbole,
+  le second libere). Cinq ELF malformes restent refuses proprement. Le test
+  capture avant/apres un instantane complet des arenes (`struct mod_arena` :
+  `heap_stats`, zones DMA/NORMAL et blocs buddy par ordre) et exige l'egalite
+  exacte apres chaque cycle et a la fin : sur l'ISO 0.1.817,
+  `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=4564->4564
+  heap_live=12771680->12771680 blocks=15->15 free_blocks=6
+  free_bytes=101568->101568 largest=69568 frag=31% modules=1` ; zones
+  `dma=2772 normal=1792` et ordres buddy inchanges. La ligne
+  `modtest: frag ... frag_pct=31 dma_free=2772 normal_free=1792 buddy_o0=2 o1=1
+  o2=0 o3=0 o4=1 ...` documente la forme de l'arene : 6 blocs libres, plus gros
+  bloc libre 69 568 octets, fragmentation identique avant et apres les cycles
+  (pas de derive).
+- **Tas** : `struct heap_stats` (`include/kmalloc.h`) expose `free_bytes` (somme
+  des blocs libres) et `largest_free` (plus gros bloc libre), calcules par
+  `heap_get_stats()`. `module_selftest` s'en sert pour prouver que 30 cycles de
+  charge/decharge ne changent ni le nombre de blocs, ni les octets libres, ni le
+  plus gros bloc libre (donc aucune fragmentation nouvelle).
+- **Chemin rapide des fichiers** : `stubs.asm` envoie `SYS_WRITE`/`SYS_READ`
+  jusqu'a 4096 octets (un appel utilisateur complet, `USER_BUF_MAX`) vers
+  `syscall_fast_write`/`syscall_fast_read`. Le helper valide la zone utilisateur
+  page par page (`user_buf_ok`) puis transmet le pointeur directement au VFS :
+  `tmpfs_read`/`tmpfs_write` copient entre la page ring 3 et les blocs tmpfs de
+  4 KiB sans `sys_bounce` ni copie intermediaire. Console, tubes, clavier, pid 0
+  et tailles hors bornes gardent le chemin C complet (`WC_FAST_FALLBACK`).
+- **Ordonnanceur** : `perf.c` publie aussi `ctx_max`, `ctx_avg_us` et `ctx_max_us`
+  dans la ligne `perf: syscalls=... ctx=N ctx_avg=X cycles ctx_max=Y
+  ctx_avg_us=Z ctx_max_us=W`. Nouveau `/bin/schedbench` : `fork` d'un enfant,
+  1000 `wc_sched_yield()` par processus (2000 commutations ping-pong), mesure
+  RDTSC cote ring 3 ; scenario QEMU `schedtest` (ajoute au job noyau CI). Mesures
+  dans `docs/kernel/KERNEL_PERF.md`.
+- **Harnais** : `tools/qemu/qemu-desktop.py` parse les nouveaux champs de
+  `modtest`, exige `dup_refs=30`, les instantanes d'arenes identiques et une
+  fragmentation <= 50 %, lance `asmbench` avec les lignes `file_write_big` /
+  `file_read_big` (512 appels de 4096 octets, 2 MiB relus identiques) et ajoute
+  le scenario `schedtest`. `.github/workflows/build.yml` execute `schedtest`
+  dans la boucle des scenarios noyau. `tools/tests/wincraft-tools-test.py`
+  attend la pousse du ble jusqu'a 120 s (au lieu de 45 s) : sous TCG charge,
+  la ligne `wincraft: wheat grew` arrive parfois apres l'ancienne fenetre.

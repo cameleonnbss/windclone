@@ -23,8 +23,8 @@ extern wc_current_pid   ; proc.c: pid of the running process, read by the SYS_GE
 extern wc_current_ppid  ; proc.c: parent pid of the running process, SYS_GETPPID fast path
 extern wc_yield_other_ready ; proc.c: non-zero when another task is READY
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
-extern syscall_fast_write ; syscall.c: small tmpfs file write short path
-extern syscall_fast_read  ; syscall.c: small tmpfs file read short path
+extern syscall_fast_write ; syscall.c: tmpfs file write fast path (<= 4096 B)
+extern syscall_fast_read  ; syscall.c: tmpfs file read fast path (<= 4096 B)
 
 ; --- the 32 CPU exceptions -------------------------------------------
 ; %1 = vector. ISR_NOERR adds a dummy error code so the stack layout
@@ -359,9 +359,9 @@ syscall_stub:
     je .fast_getppid
     cmp rax, 8              ; SYS_SCHED_YIELD -> 0 when no other task is READY
     je .fast_yield
-    cmp rax, 1              ; SYS_WRITE -> small tmpfs file helper
+    cmp rax, 1              ; SYS_WRITE -> tmpfs file helper
     je .fast_write
-    cmp rax, 4              ; SYS_READ -> small tmpfs file helper
+    cmp rax, 4              ; SYS_READ -> tmpfs file helper
     je .fast_read
     jmp .slow
 .fast_ticks:
@@ -381,14 +381,14 @@ syscall_stub:
     jne .slow
     xor eax, eax
     iretq
-; Small file I/O (<= 256 bytes): save only the eight caller-saved registers
-; plus the syscall number, call the C helper, and restore them. The helper
-; returns WC_FAST_FALLBACK (-2147483647) for every non-tmpfs case (console,
-; pipe, boot demo, bad fd, invalid buffer), then we restore the original
-; registers and take the full .slow path. Callee-saved GPRs stay untouched
-; by the C call, as the SysV ABI promises.
+; File I/O (<= 4096 bytes, one full USER_BUF_MAX call): save only the eight
+; caller-saved registers plus the syscall number, call the C helper, and
+; restore them. The helper returns WC_FAST_FALLBACK (-2147483647) for every
+; non-tmpfs case (console, pipe, boot demo, bad fd, invalid buffer), then we
+; restore the original registers and take the full .slow path. Callee-saved
+; GPRs stay untouched by the C call, as the SysV ABI promises.
 .fast_write:
-    cmp rdx, 256
+    cmp rdx, 4096
     ja .slow
     test rdx, rdx
     jz .slow
@@ -405,7 +405,7 @@ syscall_stub:
     call syscall_fast_write
     jmp .fast_io_return
 .fast_read:
-    cmp rdx, 256
+    cmp rdx, 4096
     ja .slow
     test rdx, rdx
     jz .slow

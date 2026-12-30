@@ -11,6 +11,8 @@
  *     is READY (v0.1.804).
  *   - SYS_WRITE (1) and SYS_READ (4) on a 64-byte tmpfs file: small-file
  *     read/write short path (v0.1.804).
+ *   - SYS_WRITE (1) and SYS_READ (4) on a 4096-byte tmpfs file: fast path
+ *     above 256 bytes, direct copy without the bounce buffer (v0.1.815).
  *
  * Also checks the answers are sane (ticks never go backwards, the language id
  * is 0 or 1, the 64-byte file reads back what was written), then exits 0. No
@@ -69,6 +71,11 @@ static void out_line(const char *name, const char *what, uint64_t calls,
 
 #define N 20000
 #define IO_SIZE 64
+#define BIG_SIZE 4096
+#define BIG_N 512
+
+static char bigw[BIG_SIZE];
+static char bigr[BIG_SIZE];
 
 void _start(int argc, char **argv)
 {
@@ -160,10 +167,58 @@ void _start(int argc, char **argv)
         wc_write(STDOUT_FILENO, "asmbench: file open failed\n", 27);
     }
 
+    /* Large-file fast path (> 256 bytes): 512 writes and reads of 4096 bytes,
+     * 2 MiB in total, direct between the ring-3 buffer and the tmpfs blocks. */
+    for (int i = 0; i < BIG_SIZE; i++)
+        bigw[i] = (char)((i * 31 + 7) & 0xFF);
+    long bfd = wc_open_flags("/tmp/asmbench.big",
+                             WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    long wbig = -1, rbig = -1;
+    int big_same = 1;
+    if (bfd >= 0) {
+        wc_write(bfd, bigw, BIG_SIZE);
+        wc_lseek(bfd, 0, WC_SEEK_SET);
+        t0 = rdtsc();
+        wbig = 0;
+        for (int i = 0; i < BIG_N; i++)
+            wbig += wc_write(bfd, bigw, BIG_SIZE);
+        t1 = rdtsc();
+        out_line("file_write_big", "(SYS_WRITE 4096 B tmpfs file)", BIG_N, t1 - t0);
+
+        wc_lseek(bfd, 0, WC_SEEK_SET);
+        t0 = rdtsc();
+        rbig = 0;
+        for (int i = 0; i < BIG_N; i++)
+            rbig += wc_read(bfd, bigr, BIG_SIZE);
+        t1 = rdtsc();
+        out_line("file_read_big", "(SYS_READ 4096 B tmpfs file)", BIG_N, t1 - t0);
+
+        /* Verify the whole 2 MiB content outside the timed loop. */
+        wc_lseek(bfd, 0, WC_SEEK_SET);
+        for (int i = 0; i < BIG_N; i++) {
+            long got = wc_read(bfd, bigr, BIG_SIZE);
+            if (got != BIG_SIZE) {
+                big_same = 0;
+                break;
+            }
+            for (int k = 0; k < BIG_SIZE; k++)
+                if (bigr[k] != bigw[k]) {
+                    big_same = 0;
+                    break;
+                }
+        }
+        wc_close(bfd);
+        wc_unlink("/tmp/asmbench.big");
+    } else {
+        wc_write(STDOUT_FILENO, "asmbench: big file open failed\n", 30);
+    }
+
     if (pid0 < 0 || pidacc < 0 || (lang != 0 && lang != N) ||
         acc == 0x123456789ULL || (ppid < 0 && pid0 > 0) ||
         yacc != 0 || wtot != (long)N * IO_SIZE ||
-        rtot != (long)N * IO_SIZE || !same) {
+        rtot != (long)N * IO_SIZE || !same ||
+        wbig != (long)BIG_N * BIG_SIZE || rbig != (long)BIG_N * BIG_SIZE ||
+        !big_same) {
         wc_write(STDOUT_FILENO, "asmbench: syscall selftest failed\n", 34);
         wc_exit(1);
     }

@@ -230,7 +230,7 @@ def run(proc):
         planted = check(r"wincraft: wheat planted at \d+,\d+,\d+", "seeds plant wheat on farmland", 6, ps)
         if planted:
             m.shot("/tmp/wc-tools-ble.ppm")
-            if check(r"wincraft: wheat grew stage=[123] at \d+,\d+,\d+", "planted wheat grows over time", 45, ps):
+            if check(r"wincraft: wheat grew stage=[123] at \d+,\d+,\d+", "planted wheat grows over time", 120, ps):
                 print("PASS: wheat growth logged")
 
     # ---- each pickaxe mines, the tool tier is logged ---------------------

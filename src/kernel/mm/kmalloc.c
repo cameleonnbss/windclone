@@ -268,7 +268,11 @@ void heap_get_stats(struct heap_stats *out)
     out->free_calls = heap_free_calls;
     for (struct block *b = list_head; b != NULL; b = b->next) {
         out->blocks++;
-        if (!b->used)
+        if (!b->used) {
             out->free_blocks++;
+            out->free_bytes += b->size;
+            if (b->size > out->largest_free)
+                out->largest_free = b->size;
+        }
     }
 }
