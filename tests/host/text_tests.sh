@@ -397,6 +397,30 @@ run awk_NFNR '0' '1:2:one
 2:2:two
 3:2:three' "$AWK" '{ print NR ":" NF ":" $1 }' "$TMP/a1"
 
+# ---- 0.1.821 : grep -e/-f/-L, sed hold space, awk getline ----
+printf 'foo\nbar\nbaz\n' > "$TMP/np"
+printf 'foo\nbar\n' > "$TMP/npat"
+run grep_F_multi '0' 'foo
+bar' "$GREP" -F -e foo -e bar "$TMP/np"
+printf 'foobar\nbaz\n' > "$TMP/npat2"
+run grep_E_multi '0' 'foobar
+baz' "$GREP" -E -e 'foo+' -e 'ba.' "$TMP/npat2"
+run grep_f_file '0' 'foo
+bar' "$GREP" -f "$TMP/npat" "$TMP/np"
+run grep_L_nomatch '0' "$TMP/np" "$GREP" -L zzz "$TMP/np"
+run sed_hold_g '0' 'a' "$SED" -n '1h;2g;2p' "$TMP/sr"
+printf 'a\nb\n' > "$TMP/two"
+run sed_hold_xG '0' 'a
+b' "$SED" -n '1h;2H;2x;$p' "$TMP/two"
+printf 'a\nb\nc\n' > "$TMP/gl"
+run awk_getline_main '0' 'got b
+2:b
+3:c' "$AWK" 'NR==1 { getline; print "got " $0 } { print NR ":" $0 }' "$TMP/gl"
+run awk_getline_file '0' '3' "$AWK" 'BEGIN { while ((getline line < "'"$TMP"'/np") > 0) n++; print n }'
+run awk_getline_var '0' '2:a' "$AWK" 'NR==1 { getline x; print NR ":" $0 }' "$TMP/gl"
+run awk_close_reopen '0' 'foo
+foo' "$AWK" 'BEGIN { getline x < "'"$TMP"'/np"; print x; close("'"$TMP"'/np"); getline y < "'"$TMP"'/np"; print y }'
+
 # ---- less / vi (0.1.724) ----
 contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
 check_has() { if contains "$2" "$3"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: missing [$3]"; fi; }

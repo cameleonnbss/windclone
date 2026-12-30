@@ -368,7 +368,7 @@ chk id_uid "$("$B/id_host_bin" -u)" "$(id -u)"
 chk id_fmt "$("$B/id_host_bin" | grep -c 'uid=')" "1"
 chk whoami_last "$("$B/whoami_host_bin" | tail -n 1 | wc -l | tr -d ' ')" "1"
 chk uname_a "$("$B/uname_host_bin" -a | cut -d' ' -f1)" "Linux"
-chk uname_r "$("$B/uname_host_bin" -r)" "0.1.822"
+chk uname_r "$("$B/uname_host_bin" -r)" "0.1.823"
 t0=$(date +%s%N)
 "$B/sleep_host_bin" 0.15
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -376,6 +376,30 @@ if [ "$ms" -ge 100 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FA
 
 # 0.1.822 : base64 -w 0 garde le saut final par defaut et -d accepte stdin.
 chk b64_default_wrap "$(printf 'hello' | tb base64 | wc -l | tr -d ' ')" "1"
+# ---- 0.1.823 : sort -f/-c/long lines, tr -c, uniq -i/-f, xargs -r, find -delete ----
+printf 'b\nA\nc\na\n' > "$TMP/sf"
+chk sort_fold "$("$B/sort_host_bin" -f "$TMP/sf" | tr '\n' '|')" "A|a|b|c|"
+printf 'a\nb\nc\n' > "$TMP/sok"
+chk sort_check_ok "$("$B/sort_host_bin" -c "$TMP/sok" 2>/dev/null; echo $?)" "0"
+chk sort_check_bad "$("$B/sort_host_bin" -c "$TMP/sf" 2>/dev/null; echo $?)" "1"
+python3 -c "print('x'*300); print('a'*300)" > "$TMP/slong" 2>/dev/null || {
+    printf '%0300d\n%0300d\n' 0 0 > "$TMP/slong"
+}
+chk sort_long_lines "$("$B/sort_host_bin" "$TMP/slong" | wc -l | tr -d ' ')" "2"
+chk sort_long_head "$("$B/sort_host_bin" "$TMP/slong" | head -n 1 | wc -c | tr -d ' ')" "301"
+chk tr_complement "$(printf 'a1b2c3\n' | cu tr -cd '[:digit:]')" "123"
+chk tr_comp_squeeze "$(printf 'hello world\n' | cu tr -cs 'a-z' '\n' | tr '\n' '|')" "hello|world|"
+printf 'a\nA\nb\n' > "$TMP/ucase"
+chk uniq_ignore_case "$(cu uniq -i "$TMP/ucase" | tr '\n' '|')" "a|b|"
+printf '1 x\n2 x\n3 y\n' > "$TMP/ufield"
+chk uniq_skip_field "$(cu uniq -f1 "$TMP/ufield" | tr '\n' '|')" "1 x|3 y|"
+chk xargs_no_run_empty "$(printf '' | cu xargs -r echo | wc -l | tr -d ' ')" "0"
+mkdir -p "$TMP/fdel/sub/deep"
+printf 'x' > "$TMP/fdel/sub/deep/f"
+printf 'y' > "$TMP/fdel/sub/g"
+"$B/find_host_bin" "$TMP/fdel" -delete </dev/null 2>"$TMP/err"
+chk find_delete_rc "$?" "0"
+if [ -e "$TMP/fdel" ]; then chk find_delete_gone "exists" "gone"; else pass=$((pass + 1)); fi
 
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

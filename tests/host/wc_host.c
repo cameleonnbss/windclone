@@ -506,7 +506,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         memset(u, 0, sizeof *u);
         snprintf(u->sysname, sizeof u->sysname, "Linux");
         snprintf(u->nodename, sizeof u->nodename, "windclone");
-        snprintf(u->release, sizeof u->release, "0.1.822");
+        snprintf(u->release, sizeof u->release, "0.1.823");
         snprintf(u->version, sizeof u->version, "WindClone Unix #1");
         snprintf(u->machine, sizeof u->machine, "x86_64");
         return 0;

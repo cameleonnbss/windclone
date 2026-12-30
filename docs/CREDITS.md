@@ -1391,6 +1391,20 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
 - Outils de construction utilises hors ISO (non livres) : NASM, xorriso,
   QEMU/SeaBIOS/OVMF et la chaine mingw-w64, paquets Ubuntu standards.
 
+## Lot base Unix 0.1.823
+
+- Aucun code libre tiers ni fichier de ressource tiers n'a ete repris pour ce
+  lot : les corrections et ajouts a `grep`, `sort`, `tr`, `uniq`, `xargs`,
+  `find`, `sed`, `awk` et au shell (`[[ =~ ]]`) sont du code original
+  WindClone sous licence MIT, ecrit pour ce depot. Le comportement suit les
+  specifications POSIX et GNU coreutils comme reference, sans ligne copiee de
+  ces projets. Claude est credite comme co-auteur du commit
+  (`Co-authored-by: Claude <noreply@anthropic.com>`).
+- Aucune nouvelle capture : les tests de ce lot sont les bancs hotes
+  `tests/host/text_tests.sh`, `tests/host/coreutils_tests.sh`,
+  `tests/host/sh_tests.sh` et `tests/cxx/awk_test.c` (pas de QEMU ni d'ISO
+  dans l'environnement de verification).
+
 ## Lot WinCraft 0.1.811 (outils complets, butins, agriculture, faim, sons par matière)
 
 - Aucun fichier tiers nouveau n'a été ajouté. Les 28 icônes 16×16 des

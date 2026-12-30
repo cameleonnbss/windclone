@@ -17,6 +17,151 @@
 #define AWK_MAX_ASSIGN 16
 
 static struct aw_engine g_awk;
+static void awk_err(const char *a, const char *b, const char *c);
+static void awk_die(const char *msg);
+
+/* ---- input sources and getline bridge ---------------------------------- */
+#define AWK_IN_FILES 8
+struct awk_in_file {
+    char name[UT_PATH_MAX];
+    long fd;
+    struct ut_reader r;
+    int used;
+};
+struct awk_in_state {
+    int argc;
+    char **argv;
+    int argi;                 /* next argv operand to open */
+    int stdin_only;
+    long fd;
+    int have_reader;
+    struct ut_reader r;
+    const char *name;
+    int first;
+    struct awk_in_file files[AWK_IN_FILES];
+};
+static struct awk_in_state g_in;
+static int awk_had_input;
+
+/* Open the next main input operand; returns 1 when a reader is ready, 0 at
+ * end of operands, -1 on an open error (message already written to stderr). */
+static int awk_open_next(struct awk_in_state *st)
+{
+    if (st->have_reader)
+        return 1;
+    if (st->stdin_only) {
+        if (st->argi)
+            return 0;
+        st->argi = 1;
+        if (!wc_stdin_piped())
+            return 0;
+        st->fd = STDIN_FILENO;
+        st->name = "-";
+    } else {
+        if (st->argi >= st->argc)
+            return 0;
+        st->name = st->argv[st->argi++];
+        if (wc_streq(st->name, "-")) {
+            if (!wc_stdin_piped()) {
+                awk_err("- is stdin, and stdin here is the keyboard", NULL, NULL);
+                return -1;
+            }
+            st->fd = STDIN_FILENO;
+        } else {
+            st->fd = wc_open(st->name);
+            if (st->fd < 0) {
+                awk_err("cannot open '", st->name, "'");
+                return -1;
+            }
+        }
+    }
+    ut_reader_init(&st->r, st->fd);
+    st->first = 1;
+    st->have_reader = 1;
+    return 1;
+}
+
+static int awk_next_line(struct awk_in_state *st, char *buf, int cap,
+                         int *first, const char **name)
+{
+    for (;;) {
+        int r = awk_open_next(st);
+        if (r <= 0)
+            return r;
+        if (ut_getline(&st->r, buf, cap)) {
+            *first = st->first;
+            st->first = 0;
+            *name = st->name;
+            awk_had_input = 1;
+            return 1;
+        }
+        if (st->fd != STDIN_FILENO)
+            wc_close(st->fd);
+        st->have_reader = 0;
+    }
+}
+
+static int awk_cb_getline(void *ctx, const char *file, char *buf, int cap,
+                          int *first, const char **name)
+{
+    struct awk_in_state *st = (struct awk_in_state *)ctx;
+    if (file == NULL) {
+        int r = awk_next_line(st, buf, cap, first, name);
+        if (r < 0)
+            wc_exit(2);
+        return r;
+    }
+    if (file[0] == '\0')
+        return -1;
+    struct awk_in_file *fe = NULL;
+    for (int k = 0; k < AWK_IN_FILES; k++) {
+        if (st->files[k].used && wc_streq(st->files[k].name, file)) {
+            fe = &st->files[k];
+            break;
+        }
+    }
+    if (fe == NULL) {
+        for (int k = 0; k < AWK_IN_FILES; k++) {
+            if (!st->files[k].used) {
+                fe = &st->files[k];
+                break;
+            }
+        }
+        if (fe == NULL)
+            return -1;
+        long fd = wc_open(file);
+        if (fd < 0)
+            return -1;
+        int n = 0;
+        for (; file[n] != '\0' && n < UT_PATH_MAX - 1; n++)
+            fe->name[n] = file[n];
+        fe->name[n] = '\0';
+        fe->fd = fd;
+        fe->used = 1;
+        ut_reader_init(&fe->r, fd);
+    }
+    if (ut_getline(&fe->r, buf, cap)) {
+        *first = 0;
+        if (name != NULL)
+            *name = fe->name;
+        return 1;
+    }
+    return 0;
+}
+
+static int awk_cb_close(void *ctx, const char *file)
+{
+    struct awk_in_state *st = (struct awk_in_state *)ctx;
+    for (int k = 0; k < AWK_IN_FILES; k++) {
+        if (st->files[k].used && wc_streq(st->files[k].name, file)) {
+            if (st->files[k].fd > 2)
+                wc_close(st->files[k].fd);
+            st->files[k].used = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
 
 static void awk_out(void *ctx, const char *s, int len)
 {
@@ -208,6 +353,16 @@ void _start(int argc, char **argv)
         awk_err("syntax error: ", g_awk.err, NULL);
         wc_exit(2);
     }
+    g_in.argc = argc;
+    g_in.argv = argv;
+    g_in.argi = i;
+    g_in.stdin_only = (argc - i <= 0);
+    g_in.have_reader = 0;
+    g_in.fd = -1;
+    g_in.first = 1;
+    g_awk.getline_ctx = &g_in;
+    g_awk.getline_fn = awk_cb_getline;
+    g_awk.close_fn = awk_cb_close;
     if (aw_run_begin(&g_awk) < 0) {
         awk_err(g_awk.err, NULL, NULL);
         wc_exit(2);
@@ -215,58 +370,21 @@ void _start(int argc, char **argv)
 
     if (!g_awk.exiting) {
         int files = argc - i;
-        if (files <= 0) {
-            if (!wc_stdin_piped()) {
-                awk_die("no input files, and stdin here is the keyboard");
-            }
-            int first = 1;
-            struct ut_reader r;
-            char line[AW_LINE];
-            ut_reader_init(&r, STDIN_FILENO);
-            while (ut_getline(&r, line, (int)sizeof line)) {
-                if (aw_run_record(&g_awk, line, "-", first) < 0) {
-                    awk_err(g_awk.err, NULL, NULL);
-                    wc_exit(2);
-                }
-                first = 0;
-                if (g_awk.exiting)
-                    break;
-            }
-        } else {
-            for (int fi = i; fi < argc && !g_awk.exiting; fi++) {
-                long fd;
-                const char *name = argv[fi];
-                if (wc_streq(name, "-")) {
-                    if (!wc_stdin_piped()) {
-                        awk_die("- is stdin, and stdin here is the keyboard");
-                    }
-                    fd = STDIN_FILENO;
-                } else {
-                    fd = wc_open(name);
-                    if (fd < 0) {
-                        awk_err("cannot open '", name, "'");
-                        wc_exit(2);
-                    }
-                }
-                int first = 1;
-                struct ut_reader r;
-                char line[AW_LINE];
-                ut_reader_init(&r, fd);
-                while (ut_getline(&r, line, (int)sizeof line)) {
-                    if (aw_run_record(&g_awk, line, name, first) < 0) {
-                        if (fd != STDIN_FILENO)
-                            wc_close(fd);
-                        awk_err(g_awk.err, NULL, NULL);
-                        wc_exit(2);
-                    }
-                    first = 0;
-                    if (g_awk.exiting)
-                        break;
-                }
-                if (fd != STDIN_FILENO)
-                    wc_close(fd);
+        if (files <= 0 && !wc_stdin_piped())
+            awk_die("no input files, and stdin here is the keyboard");
+        char line[AW_LINE];
+        int first = 0;
+        const char *name = NULL;
+        int r;
+        while (!g_awk.exiting &&
+               (r = awk_next_line(&g_in, line, (int)sizeof line, &first, &name)) == 1) {
+            if (aw_run_record(&g_awk, line, name, first) < 0) {
+                awk_err(g_awk.err, NULL, NULL);
+                wc_exit(2);
             }
         }
+        if (r < 0)
+            wc_exit(2);
     }
     awk_finish();
 }

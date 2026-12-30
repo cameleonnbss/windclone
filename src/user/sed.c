@@ -255,7 +255,8 @@ static int parse_one(const char **sp, struct sed_cmd *c)
     }
     char op = **sp;
     if (op == 'd' || op == 'p' || op == 'q' || op == 'Q' || op == '=' ||
-        op == 'l' || op == 'z' || op == 'F') {
+        op == 'l' || op == 'z' || op == 'F' || op == 'h' || op == 'H' ||
+        op == 'g' || op == 'G' || op == 'x') {
         c->op = op;
         (*sp)++;
         return 0;
@@ -601,6 +602,8 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet, const char *name)
     struct ut_reader r;
     static char cur[SED_LINE_MAX], next[SED_LINE_MAX], work[SED_LINE_MAX];
     static char out[SED_LINE_MAX * 2];
+    static char hold[SED_LINE_MAX];
+    hold[0] = '\0';
     ut_reader_init(&r, fd);
     int have = ut_getline(&r, cur, sizeof cur);
     int lineno = 0;
@@ -660,6 +663,49 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet, const char *name)
             if (c->op == 'F') {
                 const char *fn = name ? name : "-";
                 put_line(fn);
+                continue;
+            }
+            if (c->op == 'h' || c->op == 'H') {
+                int hl = (int)wc_strlen(hold);
+                int wl = (int)wc_strlen(work);
+                if (c->op == 'h') {
+                    hl = 0;
+                } else if (hl < SED_LINE_MAX - 1) {
+                    hold[hl++] = '\n';
+                }
+                if (hl + wl > SED_LINE_MAX - 1)
+                    wl = SED_LINE_MAX - 1 - hl;
+                for (int k = 0; k < wl; k++)
+                    hold[hl + k] = work[k];
+                hold[hl + wl] = '\0';
+                continue;
+            }
+            if (c->op == 'g' || c->op == 'G') {
+                int hl = (int)wc_strlen(hold);
+                int wl = (int)wc_strlen(work);
+                if (c->op == 'g') {
+                    wl = 0;
+                } else if (wl < SED_LINE_MAX - 1) {
+                    work[wl++] = '\n';
+                }
+                if (wl + hl > SED_LINE_MAX - 1)
+                    hl = SED_LINE_MAX - 1 - wl;
+                for (int k = 0; k < hl; k++)
+                    work[wl + k] = hold[k];
+                work[wl + hl] = '\0';
+                continue;
+            }
+            if (c->op == 'x') {
+                int wl = (int)wc_strlen(work);
+                int hl = (int)wc_strlen(hold);
+                for (int k = 0; k <= hl && k < SED_LINE_MAX; k++)
+                    out[k] = hold[k];
+                for (int k = 0; k <= wl && k < SED_LINE_MAX; k++)
+                    hold[k] = work[k];
+                for (int k = 0; k <= hl && k < SED_LINE_MAX; k++)
+                    work[k] = out[k];
+                work[hl] = '\0';
+                hold[wl] = '\0';
                 continue;
             }
             if (c->op == 'i') {

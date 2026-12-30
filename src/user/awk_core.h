@@ -50,13 +50,14 @@ enum aw_tok_kind {
     T_MATCH, T_NMATCH, T_INC, T_DEC,
     T_BEGIN, T_END, T_IF, T_ELSE, T_WHILE, T_FOR, T_IN,
     T_BREAK, T_CONTINUE, T_NEXT, T_EXIT, T_PRINT, T_PRINTF, T_DELETE,
-    T_FUNCTION, T_RETURN
+    T_GETLINE, T_FUNCTION, T_RETURN
 };
 
 /* AST node kinds. */
 enum aw_node_kind {
     NK_NUM = 0, NK_STR, NK_VAR, NK_FIELD, NK_ARR, NK_REGEX, NK_BIN, NK_UN,
-    NK_ASSIGN, NK_PRE, NK_POST, NK_TERN, NK_CALL, NK_LIST, NK_CAT, NK_IN
+    NK_ASSIGN, NK_PRE, NK_POST, NK_TERN, NK_CALL, NK_LIST, NK_CAT, NK_IN,
+    NK_GETLINE
 };
 
 /* Statement kinds. */
@@ -151,6 +152,12 @@ struct aw_engine {
     int french;               /* fr_FR.UTF-8 collation */
     void (*out)(void *ctx, const char *s, int len);
     void *out_ctx;
+    /* getline/close bridge supplied by the command wrapper (awk.c).  The
+     * engine itself stays syscall-free for the host test. */
+    int (*getline_fn)(void *ctx, const char *file, char *buf, int cap,
+                      int *first, const char **name);
+    int (*close_fn)(void *ctx, const char *file);
+    void *getline_ctx;
 };
 
 struct aw_val {
@@ -804,6 +811,7 @@ static inline int aw_keyword(const char *s)
     if (aw_streq(s, "print")) return T_PRINT;
     if (aw_streq(s, "printf")) return T_PRINTF;
     if (aw_streq(s, "delete")) return T_DELETE;
+    if (aw_streq(s, "getline")) return T_GETLINE;
     if (aw_streq(s, "function") || aw_streq(s, "func")) return T_FUNCTION;
     if (aw_streq(s, "return")) return T_RETURN;
     return 0;
@@ -1148,7 +1156,7 @@ static inline int aw_starts_expr(int kind)
     return kind == T_NUM || kind == T_STR || kind == T_IDENT ||
            kind == T_REGEX || kind == T_DOLLAR || kind == T_LPAREN ||
            kind == T_NOT || kind == T_MINUS || kind == T_PLUS ||
-           kind == T_INC || kind == T_DEC;
+           kind == T_INC || kind == T_DEC || kind == T_GETLINE;
 }
 
 static inline int aw_starts_concat(int kind)
@@ -1169,11 +1177,36 @@ static inline int aw_bin_node(struct aw_engine *e, int op, int a, int b)
 }
 
 static inline int aw_parse_or(struct aw_engine *e);
+static inline int aw_parse_unary(struct aw_engine *e);
 
 static inline int aw_parse_primary(struct aw_engine *e)
 {
     int kind = aw_cur(e);
 
+    if (kind == T_GETLINE) {
+        aw_advance(e);
+        int var = -1;
+        if (aw_cur(e) == T_IDENT) {
+            var = aw_new_node(e, NK_VAR);
+            if (var < 0)
+                return -1;
+            aw_copy(e->nodes[var].text, AW_STR, e->toks[e->pos].text);
+            aw_advance(e);
+        }
+        int file = -1;
+        if (aw_cur(e) == T_LT) {
+            aw_advance(e);
+            file = aw_parse_unary(e);
+            if (file < 0)
+                return -1;
+        }
+        int n = aw_new_node(e, NK_GETLINE);
+        if (n < 0)
+            return -1;
+        e->nodes[n].a = var;
+        e->nodes[n].b = file;
+        return n;
+    }
     if (kind == T_NUM) {
         int n = aw_new_node(e, NK_NUM);
         if (n < 0)
@@ -2513,6 +2546,14 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
         aw_val_set(out, buf);
         return 0;
     }
+    if (aw_streq(fn, "close")) {
+        struct aw_val fv;
+        if (aw_arg_get(e, args, 0, &fv) < 0)
+            return -1;
+        int r = e->close_fn ? e->close_fn(e->getline_ctx, fv.s) : 0;
+        aw_long_str(out->s, r);
+        return 0;
+    }
     for (int fi = 0; fi < AW_FUNCS; fi++) {
         struct aw_func *f = &e->funcs[fi];
         if (!f->used || !aw_streq(f->name, fn))
@@ -2800,6 +2841,44 @@ static inline int aw_eval(struct aw_engine *e, int node, struct aw_val *out)
     }
     case NK_CALL:
         return aw_eval_call(e, n, out);
+    case NK_GETLINE: {
+        if (e->getline_fn == NULL)
+            return aw_errcpy(e, "getline not available");
+        char fbuf[AW_STR];
+        const char *file = NULL;
+        if (n->b >= 0) {
+            struct aw_val fv;
+            if (aw_eval(e, n->b, &fv) < 0)
+                return -1;
+            aw_copy(fbuf, AW_STR, fv.s);
+            file = fbuf;
+        }
+        char line[AW_LINE];
+        int first = 0;
+        const char *name = NULL;
+        int r = e->getline_fn(e->getline_ctx, file, line, (int)sizeof line,
+                              &first, &name);
+        if (r > 0) {
+            if (file == NULL) {
+                if (first)
+                    aw_var_set_num_raw(e, "FNR", 0);
+                aw_var_set_num_raw(e, "FNR",
+                    aw_num_prefix(aw_var_get(e, "FNR")) + 1);
+                aw_var_set_num_raw(e, "NR",
+                    aw_num_prefix(aw_var_get(e, "NR")) + 1);
+                if (name != NULL)
+                    aw_var_set_raw(e, "FILENAME", name);
+            }
+            if (n->a >= 0) {
+                aw_var_set_raw(e, e->nodes[n->a].text, line);
+            } else {
+                aw_copy(e->rec, AW_LINE, line);
+                aw_split_record(e);
+            }
+        }
+        aw_long_str(out->s, r < 0 ? -1 : r);
+        return 0;
+    }
     default:
         return aw_errcpy(e, "bad expression node");
     }

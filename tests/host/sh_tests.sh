@@ -257,6 +257,11 @@ run for_and_case 0 'one:A
 two:B' 'for w in one two; do case $w in one) echo "$w:A";; *) echo "$w:B";; esac; done'
 run positional_at 0 '2|a b|c|' 'f() { echo "$#|$1|$2|$3"; }; f "a b" c'
 
+run dbracket_regex 0 'yes
+no
+lit
+re' 'if [[ abc123 =~ ^[a-z]+[0-9]+$ ]]; then echo yes; fi; if [[ abc =~ ^[0-9]+$ ]]; then echo bad; else echo no; fi; if [[ "a.c" =~ "a.c" ]]; then echo lit; fi; if [[ abc =~ a.c ]]; then echo re; fi'
+
 out=$(PATH=/usr/bin:/bin "$SH" -c 'times' </dev/null 2>"$TMP/err")
 st=$?
 n=$(printf '%s\n' "$out" | wc -l)

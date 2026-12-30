@@ -294,6 +294,7 @@ static long split_lines(unsigned long len)
 
 /* ---- POSIX sort keys (0.1.819): -t DELIM and -k F[.C][,F[.C]] ---- */
 #define SORT_MAXK 8
+#define PSORT_LINES 4096
 struct skey { int sf, sc, ef, ec; };
 
 static int sk_digits(const char **sp)
@@ -398,12 +399,22 @@ static void sk_span(const char *line, int len, const struct skey *k, int delim,
     *slen = ef - start;
 }
 
-static int sk_byte_cmp(const char *a, int alen, const char *b, int blen)
+static int sk_fold_ch(unsigned char c, int fold)
+{
+    if (fold && c >= 'A' && c <= 'Z')
+        c = (unsigned char)(c + ('a' - 'A'));
+    return c;
+}
+
+static int sk_byte_cmp(const char *a, int alen, const char *b, int blen,
+                       int fold)
 {
     int m = alen < blen ? alen : blen;
     for (int i = 0; i < m; i++) {
-        if (a[i] != b[i])
-            return (int)(unsigned char)a[i] - (int)(unsigned char)b[i];
+        int ca = sk_fold_ch((unsigned char)a[i], fold);
+        int cb = sk_fold_ch((unsigned char)b[i], fold);
+        if (ca != cb)
+            return ca - cb;
     }
     return alen - blen;
 }
@@ -480,12 +491,12 @@ static int sk_human_cmp(const char *a, int alen, const char *b, int blen)
 /* Compare the sort keys of two lines in ascending order (without -r). */
 static int psort_cmp(const char *x, int xlen, const char *y, int ylen,
                      const struct skey *keys, int nk, int pn, int ph,
-                     int delim)
+                     int pfold, int delim)
 {
     if (nk == 0) {
         if (ph) return sk_human_cmp(x, xlen, y, ylen);
         if (pn) return sk_num_cmp(x, xlen, y, ylen);
-        return sk_byte_cmp(x, xlen, y, ylen);
+        return sk_byte_cmp(x, xlen, y, ylen, pfold);
     }
     for (int k = 0; k < nk; k++) {
         const char *xa, *ya;
@@ -494,7 +505,7 @@ static int psort_cmp(const char *x, int xlen, const char *y, int ylen,
         sk_span(y, ylen, &keys[k], delim, &ya, &yl);
         if (ph) c = sk_human_cmp(xa, xl, ya, yl);
         else if (pn) c = sk_num_cmp(xa, xl, ya, yl);
-        else c = sk_byte_cmp(xa, xl, ya, yl);
+        else c = sk_byte_cmp(xa, xl, ya, yl, pfold);
         if (c)
             return c;
     }
@@ -504,20 +515,23 @@ static int psort_cmp(const char *x, int xlen, const char *y, int ylen,
 void _start(int argc, char **argv)
 {
     /* POSIX mode when any option or a non-absolute operand is given:
-     * sort [-n] [-r] [-u] [-k N] [FILE...] over lines up to 160 bytes. */
+     * sort [-n] [-r] [-u] [-h] [-f] [-c] [-t DELIM] [-k KEY] [FILE...].
+     * Lines are stored as offsets into one byte buffer, so a long line is
+     * never truncated; an input larger than the buffer or with more lines
+     * than PSORT_LINES is refused with an error instead of a partial sort. */
     {
-        int posix = 0, pn = 0, pr = 0, pu = 0, ph = 0;
+        int posix = 0, pn = 0, pr = 0, pu = 0, ph = 0, pfold = 0, pcheck = 0;
         int delim = 0, nk = 0;
         struct skey keys[SORT_MAXK];
         for (int q = 0; q < SORT_MAXK; q++) keys[q].sf = 0;
-        for (int a = 1; a < argc; a++) {
-            if (argv[a][0] == '-' && argv[a][1] != '\0') posix = 1;
-            else if (argv[a][0] != '/') posix = 1;
-        }
+        /* POSIX sort is the default, including plain absolute operands.
+         * Only cmd's `/r` switch keeps the old Windows SORT mode below. */
+        posix = 1;
+        if (argc > 1 && (wc_streq(argv[1], "/r") || wc_streq(argv[1], "/R")))
+            posix = 0;
         if (posix) {
             static char sbuf[65536];
-            static char slines[512][160];
-            int slen[512];
+            static int starts[PSORT_LINES], lens[PSORT_LINES], idx[PSORT_LINES];
             int nl = 0;
             int a = 1;
             while (a < argc && argv[a][0] == '-' && argv[a][1] != '\0') {
@@ -528,6 +542,8 @@ void _start(int argc, char **argv)
                     else if (c == 'r') pr = 1;
                     else if (c == 'u') pu = 1;
                     else if (c == 'h') ph = 1;
+                    else if (c == 'f') pfold = 1;
+                    else if (c == 'c') pcheck = 1;
                     else if (c == 't') {
                         const char *val;
                         if (argv[a][k + 1]) {
@@ -571,6 +587,7 @@ void _start(int argc, char **argv)
                             else if (*p == 'r') pr = 1;
                             else if (*p == 'u') pu = 1;
                             else if (*p == 'h') ph = 1;
+                            else if (*p == 'f') pfold = 1;
                             else {
                                 ut_err2("sort: invalid key '", spec);
                                 wc_exit(2);
@@ -596,58 +613,80 @@ void _start(int argc, char **argv)
                 char tmp[512];
                 long got;
                 while ((got = wc_read(fd, tmp, sizeof tmp)) > 0) {
-                    for (long q = 0; q < got && total < (long)sizeof sbuf; q++)
+                    if (got > (long)sizeof sbuf - total) {
+                        ut_err("sort: input too large\n");
+                        wc_exit(2);
+                    }
+                    for (long q = 0; q < got; q++)
                         sbuf[total++] = tmp[q];
                 }
                 if (fd > 0) wc_close(fd);
             }
             if (!have_file) {
                 if (!wc_stdin_piped()) {
-                    ut_err("sort: usage sort [-n] [-r] [-u] [-k N] [FILE...]\n");
+                    ut_err("sort: usage sort [-n] [-r] [-u] [-h] [-f] [-c] [-t D] [-k KEY] [FILE...]\n");
                     wc_exit(2);
                 }
                 char tmp[512];
                 long got;
-                while ((got = wc_read(0, tmp, sizeof tmp)) > 0)
-                    for (long q = 0; q < got && total < (long)sizeof sbuf; q++)
+                while ((got = wc_read(0, tmp, sizeof tmp)) > 0) {
+                    if (got > (long)sizeof sbuf - total) {
+                        ut_err("sort: input too large\n");
+                        wc_exit(2);
+                    }
+                    for (long q = 0; q < got; q++)
                         sbuf[total++] = tmp[q];
+                }
             }
             long p = 0;
-            while (p < total && nl < 512) {
+            while (p < total) {
                 long e = p;
                 while (e < total && sbuf[e] != '\n') e++;
                 long len = e - p;
                 if (len > 0 && sbuf[e - 1] == '\r') len--;
-                if (len > 159) len = 159;
-                for (long q = 0; q < len; q++) slines[nl][q] = sbuf[p + q];
-                slines[nl][len] = '\0';
-                slen[nl] = (int)len;
+                if (nl >= PSORT_LINES) {
+                    ut_err("sort: too many lines\n");
+                    wc_exit(2);
+                }
+                starts[nl] = (int)p;
+                lens[nl] = (int)len;
                 nl++;
                 p = e < total ? e + 1 : total;
             }
-            /* insertion sort of line indices */
-            static int idx[512];
-            for (int i = 0; i < nl; i++) idx[i] = i;
-            for (int i = 1; i < nl; i++) {
-                int key = idx[i], j = i - 1;
+            if (pcheck) {
+                for (int q = 1; q < nl; q++) {
+                    int c = psort_cmp(sbuf + starts[q - 1], lens[q - 1],
+                                      sbuf + starts[q], lens[q], keys, nk,
+                                      pn, ph, pfold, delim);
+                    if (pr) c = -c;
+                    if (c > 0) {
+                        ut_err("sort: disorder: input is not sorted\n");
+                        wc_exit(1);
+                    }
+                }
+                wc_exit(0);
+            }
+            for (int q = 0; q < nl; q++) idx[q] = q;
+            for (int q = 1; q < nl; q++) {
+                int key = idx[q], j = q - 1;
                 while (j >= 0) {
-                    int c = psort_cmp(slines[idx[j]], slen[idx[j]],
-                                      slines[key], slen[key], keys, nk,
-                                      pn, ph, delim);
+                    int c = psort_cmp(sbuf + starts[idx[j]], lens[idx[j]],
+                                      sbuf + starts[key], lens[key], keys, nk,
+                                      pn, ph, pfold, delim);
                     if (pr) c = -c;
                     if (c > 0) { idx[j + 1] = idx[j]; j--; }
                     else break;
                 }
                 idx[j + 1] = key;
             }
-            for (int i = 0; i < nl; i++) {
-                int li = idx[i];
-                if (pu && i > 0 &&
-                    psort_cmp(slines[idx[i - 1]], slen[idx[i - 1]],
-                              slines[li], slen[li], keys, nk, pn, ph,
-                              delim) == 0)
+            for (int q = 0; q < nl; q++) {
+                int li = idx[q];
+                if (pu && q > 0 &&
+                    psort_cmp(sbuf + starts[idx[q - 1]], lens[idx[q - 1]],
+                              sbuf + starts[li], lens[li], keys, nk, pn, ph,
+                              pfold, delim) == 0)
                     continue;
-                wc_write(STDOUT_FILENO, slines[li], (unsigned long)slen[li]);
+                wc_write(STDOUT_FILENO, sbuf + starts[li], (unsigned long)lens[li]);
                 wc_write(STDOUT_FILENO, "\n", 1);
             }
             wc_exit(0);

@@ -2045,3 +2045,45 @@ haut).
   `tests/host/coreutils_tests.sh` 152 -> 216 controles ; `make -j1 test-cxx`
   vert ; les builds freestanding des outils modifies sont verts. QEMU,
   xorriso et nasm ne sont pas disponibles dans le bac a sable.
+
+## Suite base Unix 0.1.823 : finitions des outils de texte et du shell
+
+- `grep` : les motifs multiples `-e` sont cherches separement et le motif le
+  plus a gauche gagne (le cas `-F -e A -e B` qui joignait `A\|B` en texte
+  fixe est corrige) ; `-E -e A -e B` convertit chaque motif avant de les
+  combiner ; `-f FICHIER` lit un motif par ligne (`-f -` lit l'entree
+  standard) ; `-L` liste les fichiers sans correspondance ; `-a` accepte.
+- `sort` : le tri POSIX s'applique aussi a un chemin absolu sans option
+  (seul le commutateur cmd `/r` garde l'ancien mode) ; `-f` ignore la casse
+  (y compris dans les cles `-k`), `-c` verifie que l'entree est deja triee
+  (code 0 si oui, 1 avec `sort: disorder` sinon). Les lignes sont stockees
+  comme positions dans un tampon de 64 Kio : une ligne longue n'est plus
+  coupee a 159 caracteres et 4096 lignes sont acceptees ; un fichier plus
+  grand ou avec plus de lignes est refuse avec une erreur au lieu d'un tri
+  partiel silencieux.
+- `tr` : `-c`/`-C` (complement de SET1, ex. `tr -cd '[:digit:]'`,
+  `tr -cs 'a-z' '\n'`) ; lecture et ecriture par blocs de 4 Kio, donc les
+  entrees de plus de 64 Kio ne sont plus tronquees.
+- `uniq` : `-i` (comparaison sans tenir compte de la casse) et `-f N`
+  (ignorer les N premiers champs separes par des blancs).
+- `xargs` : `-r` n'execute pas la commande si l'entree ne produit aucun
+  argument ; une entree plus grande que le tampon ou plus de 128 jetons est
+  signalee par une erreur au lieu d'etre coupee.
+- `find` : `-delete` supprime fichiers et repertoires vides en parcours
+  post-ordre (les enfants avant le repertoire parent).
+- `sed` : espace de reserve `h`, `H`, `g`, `G`, `x`.
+- `awk` : `getline [var] [< FICHIER]` avec mise a jour de `NR`, `FNR`,
+  `FILENAME`, `$0`/`NF` (sans variable) ou de la seule variable, et
+  `close(FICHIER)` ; jusqu'a 8 fichiers ouverts par `getline`.
+- Shell : `[[ chaine =~ ERE ]]` (moteur d'expressions regulieres etendues
+  partage avec grep/sed/awk) ; un motif entierement quote a droite compare
+  la chaine litteralement, un motif non quote est une ERE.
+- Preuves : `tests/host/text_tests.sh` 279 -> 289 controles,
+  `tests/host/coreutils_tests.sh` 216 -> 228, `tests/host/sh_tests.sh`
+  108 -> 109 ; `awk_host_test` 91/0 ; builds freestanding `grep`, `sed`,
+  `sort`, `cu`, `find`, `awk`, `sh` verts.
+- Limites restantes : `sed` n'a pas l'espace multi-lignes (`n`, `N`, `D`,
+  `P`) ni les blocs `{}` ; `grep` n'a pas `--include`/`--exclude` ;
+  `awk` reste en entiers, sans `system()` ni redirections de `print` ;
+  `getline` ne lit pas les commandes `"cmd" | getline` ; le shell accepte
+  `set -u` sans encore le faire appliquer.

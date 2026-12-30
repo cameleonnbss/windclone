@@ -526,17 +526,53 @@ static int t_test(int argc, char **argv)
 
 /* ---- uniq / cut / tr -------------------------------------------------- */
 
+/* Compare two lines for uniq: skip N blank-separated fields, then compare
+ * the rest (ASCII case folded with -i). */
+static int uniq_same(const char *a, const char *b, int skip_fields, int icase)
+{
+    const char *p = a, *q = b;
+    for (int f = 0; f < skip_fields; f++) {
+        while (*p == ' ' || *p == '\t') p++;
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+        while (*q == ' ' || *q == '\t') q++;
+        while (*q != '\0' && *q != ' ' && *q != '\t') q++;
+    }
+    while (*p != '\0' && *q != '\0') {
+        unsigned char ca = (unsigned char)*p++;
+        unsigned char cb = (unsigned char)*q++;
+        if (icase) {
+            if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+            if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+        }
+        if (ca != cb)
+            return 0;
+    }
+    return *p == *q;
+}
+
 static int t_uniq(int argc, char **argv)
 {
-    int opt_c = 0, opt_d = 0, opt_u = 0;
+    int opt_c = 0, opt_d = 0, opt_u = 0, opt_i = 0, skip_fields = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) { i++; break; }
+        if (argv[i][1] == 'f') {
+            const char *v = argv[i][2] != '\0' ? argv[i] + 2 : NULL;
+            if (v == NULL) {
+                if (i + 1 >= argc) { err("uniq: option -f needs a number\n"); return 1; }
+                v = argv[++i];
+            }
+            skip_fields = (int)cub_atol(v);
+            if (skip_fields < 0) skip_fields = 0;
+            i++;
+            continue;
+        }
         for (int k = 1; argv[i][k] != '\0'; k++) {
             char c = argv[i][k];
             if (c == 'c') opt_c = 1;
             else if (c == 'd') opt_d = 1;
             else if (c == 'u') opt_u = 1;
+            else if (c == 'i') opt_i = 1;
             else { err("uniq: invalid option\n"); return 1; }
         }
         i++;
@@ -561,7 +597,7 @@ static int t_uniq(int argc, char **argv)
         int got = ut_getline(&r, line, (int)sizeof line);
         if (!got)
             break;
-        if (have && wc_streq(line, prev)) {
+        if (have && uniq_same(line, prev, skip_fields, opt_i)) {
             count++;
             continue;
         }
@@ -699,7 +735,7 @@ static int t_cut(int argc, char **argv)
 
 static int t_tr(int argc, char **argv)
 {
-    int del = 0, squeeze = 0;
+    int del = 0, squeeze = 0, comp = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) { i++; break; }
@@ -707,44 +743,68 @@ static int t_tr(int argc, char **argv)
             char c = argv[i][k];
             if (c == 'd') del = 1;
             else if (c == 's') squeeze = 1;
+            else if (c == 'c' || c == 'C') comp = 1;
             else { err("tr: invalid option\n"); return 2; }
         }
         i++;
     }
-    if (i >= argc) { err("usage: tr [-d] [-s] SET1 [SET2]\n"); return 2; }
-    unsigned char s1[256], s2[256];
-    int n1 = cub_tr_expand(argv[i], s1, 256);
+    if (i >= argc) { err("usage: tr [-d] [-s] [-c] SET1 [SET2]\n"); return 2; }
+    unsigned char s1[256], s2[256], tmp[256];
+    int n1 = cub_tr_expand(argv[i], tmp, 256);
+    if (n1 < 0) { err("tr: bad set\n"); return 1; }
+    if (comp) {
+        if (n1 > 256) n1 = 256;
+        unsigned char seen[256];
+        for (int k = 0; k < 256; k++) seen[k] = 0;
+        for (int k = 0; k < n1; k++) seen[tmp[k]] = 1;
+        n1 = 0;
+        for (int k = 0; k < 256; k++)
+            if (!seen[k]) s1[n1++] = (unsigned char)k;
+    } else {
+        for (int k = 0; k < n1; k++) s1[k] = tmp[k];
+    }
     int n2 = 0;
-    if (i + 1 < argc) n2 = cub_tr_expand(argv[i + 1], s2, 256);
-    if (n1 < 0 || (i + 1 < argc && n2 < 0)) { err("tr: bad set\n"); return 1; }
-    static char inbuf[65536], outbuf[131072];
-    long n = read_all_path(i + 2 < argc ? argv[i + 2] : NULL, inbuf, (int)sizeof inbuf);
-    if (n < 0) { err("tr: read error\n"); return 1; }
+    if (i + 1 < argc) {
+        n2 = cub_tr_expand(argv[i + 1], s2, 256);
+        if (n2 < 0) { err("tr: bad set\n"); return 1; }
+    }
+    long fd = open_in(i + 2 < argc ? argv[i + 2] : NULL);
+    if (fd < 0) { err("tr: cannot open input\n"); return 1; }
+    static char inbuf[4096], outbuf[4096];
     int o = 0;
     int last_src = -1;
-    for (long k = 0; k < n; k++) {
-        unsigned char c = (unsigned char)inbuf[k];
-        int map = -1;
-        for (int q = 0; q < n1; q++)
-            if (s1[q] == c) { map = q; break; }
-        if (del && map >= 0)
-            continue;
-        unsigned char oc = c;
-        if (!del && map >= 0 && n2 > 0)
-            oc = s2[map < n2 ? map : n2 - 1];
-        if (squeeze) {
-            int in_sq = 0;
-            for (int q = 0; q < (n2 > 0 ? n2 : n1); q++)
-                if ((n2 > 0 ? s2[q] : s1[q]) == oc) { in_sq = 1; break; }
-            if (in_sq && (int)oc == last_src)
+    for (;;) {
+        long n = wc_read(fd, inbuf, sizeof inbuf);
+        if (n < 0) { close_in(fd); err("tr: read error\n"); return 1; }
+        if (n == 0) break;
+        for (long k = 0; k < n; k++) {
+            unsigned char c = (unsigned char)inbuf[k];
+            int map = -1;
+            for (int q = 0; q < n1; q++)
+                if (s1[q] == c) { map = q; break; }
+            if (del && map >= 0)
                 continue;
-        }
-        if (o < (int)sizeof outbuf)
+            unsigned char oc = c;
+            if (!del && map >= 0 && n2 > 0)
+                oc = s2[map < n2 ? map : n2 - 1];
+            if (squeeze) {
+                int in_sq = 0;
+                for (int q = 0; q < (n2 > 0 ? n2 : n1); q++)
+                    if ((n2 > 0 ? s2[q] : s1[q]) == oc) { in_sq = 1; break; }
+                if (in_sq && (int)oc == last_src)
+                    continue;
+            }
+            if (o >= (int)sizeof outbuf) {
+                wc_write(STDOUT_FILENO, outbuf, (unsigned long)o);
+                o = 0;
+            }
             outbuf[o++] = (char)oc;
-        last_src = oc;
+            last_src = oc;
+        }
     }
     if (o > 0)
         wc_write(STDOUT_FILENO, outbuf, (unsigned long)o);
+    close_in(fd);
     return 0;
 }
 
@@ -1622,15 +1682,17 @@ static int t_timeout(int argc, char **argv)
  * quotes group them and backslash escapes the next byte (POSIX xargs rules).
  * Returns the number of tokens stored in toks (bounded by XARGS_TOK). */
 static int xargs_tokenize(const char *input, long n, int nul,
-                          char toks[XARGS_TOK][XARGS_ARG])
+                          char toks[XARGS_TOK][XARGS_ARG], int *overflow)
 {
     int nt = 0;
     long p = 0;
+    *overflow = 0;
     if (nul) {
-        while (p < n && nt < XARGS_TOK) {
+        while (p < n) {
             long e = p;
             while (e < n && input[e] != '\0') e++;
             if (e > p) {
+                if (nt >= XARGS_TOK) { *overflow = 1; break; }
                 int k = 0;
                 for (long q = p; q < e && k < XARGS_ARG - 1; q++)
                     toks[nt][k++] = input[q];
@@ -1641,12 +1703,13 @@ static int xargs_tokenize(const char *input, long n, int nul,
         }
         return nt;
     }
-    while (p < n && nt < XARGS_TOK) {
+    while (p < n) {
         while (p < n && (input[p] == ' ' || input[p] == '\t' ||
                          input[p] == '\n' || input[p] == '\r'))
             p++;
         if (p >= n)
             break;
+        if (nt >= XARGS_TOK) { *overflow = 1; break; }
         int k = 0;
         char quote = 0;
         while (p < n) {
@@ -1675,8 +1738,16 @@ static long xargs_read_input(char *buf, int cap, long *out_len)
 {
     long total = 0;
     for (;;) {
-        if (total >= cap - 1)
+        if (total >= cap - 1) {
+            /* Probe for one more byte so a long input is refused, not cut. */
+            char extra;
+            long r = wc_read(STDIN_FILENO, &extra, 1);
+            if (r < 0)
+                return -1;
+            if (r > 0)
+                return -2;
             break;
+        }
         long r = wc_read(STDIN_FILENO, buf + total, (unsigned long)(cap - 1 - total));
         if (r < 0)
             return -1;
@@ -1739,12 +1810,13 @@ static int xargs_run(const char *cpath, char *cmd, char **av, int ac)
 static int t_xargs(int argc, char **argv)
 {
     int max_args = 64;
-    int nul = 0;
+    int nul = 0, no_run_empty = 0;
     const char *repl = NULL;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) { i++; break; }
         if (wc_streq(argv[i], "-0")) { nul = 1; i++; continue; }
+        if (wc_streq(argv[i], "-r")) { no_run_empty = 1; i++; continue; }
         if (wc_streq(argv[i], "-n") && i + 1 < argc) {
             max_args = (int)cub_atol(argv[++i]);
             i++;
@@ -1777,17 +1849,20 @@ static int t_xargs(int argc, char **argv)
     static char input[32768];
     static char toks[XARGS_TOK][XARGS_ARG];
     long n = 0;
-    if (xargs_read_input(input, (int)sizeof input, &n) != 0) {
-        err("xargs: read error\n");
-        return 1;
-    }
-    int nt = xargs_tokenize(input, n, nul, toks);
+    long xr = xargs_read_input(input, (int)sizeof input, &n);
+    if (xr == -2) { err("xargs: input too long\n"); return 1; }
+    if (xr != 0) { err("xargs: read error\n"); return 1; }
+    int overflow = 0;
+    int nt = xargs_tokenize(input, n, nul, toks, &overflow);
+    if (overflow) { err("xargs: too many arguments\n"); return 1; }
     char cpath[UT_PATH_MAX];
     const char *cmd = i < argc ? argv[i] : "echo";
     resolve_cmd(cmd, cpath, (int)sizeof cpath);
     int base = i < argc ? i + 1 : argc;
     int rc = 0;
     if (nt == 0) {
+        if (no_run_empty)
+            return 0;
         char *av[XARGS_TOK + 32];
         int ac = 0;
         av[ac++] = (char *)cmd;
