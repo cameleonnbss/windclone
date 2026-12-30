@@ -137,6 +137,49 @@ public:
     int layout_blocks(int y, const int *outer_heights, int count,
                       int *out_y) const;
 
+    /* --- CSS layout helpers for real pages --- */
+    /* Split flex items into lines (wrap = 0: one line). main_sz holds each
+     * item's main size. Fills line_start/line_cnt (cap entries), returns the
+     * line count. */
+    int flex_lines(const int *main_sz, int n, int avail_main, int gap, int wrap,
+                   int *line_start, int *line_cnt, int cap) const;
+
+    /* align-content: mode 0 flex-start, 1 flex-end, 2 center, 3 space-between,
+     * 4 space-around, 5 stretch, 6 space-evenly. free_cross is the space left
+     * after the lines and the base gap. Fills off[i] (offset of line i),
+     * extra[i] (cross growth, stretch only) and *gap_add (extra gap). */
+    int align_content(int mode, int nlines, int free_cross, int *off,
+                      int *extra, int *gap_add) const;
+
+    /* Media query condition: comma (or) list, "not"/"only", media types and
+     * (feature: value) with px/em/rem/vw/vh. root_px resolves em/rem. */
+    int media_feature(const char *s, int len, int vw, int vh, int root_px) const;
+    int media_eval(const char *cond, int vw, int vh, int root_px) const;
+
+    /* Cascade: positive when declaration a (spec, order) wins over b. */
+    int cascade_cmp(int spec_a, int order_a, int spec_b, int order_b) const;
+
+    /* Paint order key: positive when element a paints above b. z-index first
+     * (negative below normal flow, positive above), document order breaks
+     * ties so later positioned elements sit on top. */
+    int stacking_cmp(int z_a, int order_a, int z_b, int order_b) const;
+
+    /* srcset + sizes: choose the best candidate for viewport vw x vh, with
+     * root_px for em in sizes. Returns the candidate index and the URL span
+     * (out_start/out_len) inside srcset, -1 when none. */
+    int srcset_pick(const char *srcset, const char *sizes, int vw, int vh,
+                    int root_px, int *out_start, int *out_len) const;
+
+    /* object-fit: fit 1 fill, 2 cover, 3 contain, 4 scale-down, 5 none.
+     * Gives the drawn rectangle (dx, dy, dw, dh) inside the box. */
+    void fit_rect(int fit, int bw, int bh, int nw, int nh,
+                  int *dx, int *dy, int *dw, int *dh) const;
+
+    /* Table column widths: px/pct are explicit column widths, weight the
+     * content width for auto layout. Fills out_w[ncol], returns the total. */
+    int table_cols(int ncol, int table_w, int fixed, const int *px,
+                   const int *pct, const int *weight, int *out_w) const;
+
 private:
     MeasureFn measure_;
 };

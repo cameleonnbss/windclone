@@ -155,3 +155,48 @@ int wc_browser_grid_place_col(const struct wc_browser_grid_item *items, int n, i
     }
     return cols;
 }
+
+int wc_browser_flex_lines(const int *main_sz, int n, int avail_main, int gap, int wrap,
+                          int *line_start, int *line_cnt, int cap)
+{
+    return g_layout.flex_lines(main_sz, n, avail_main, gap, wrap, line_start, line_cnt, cap);
+}
+
+int wc_browser_align_content(int mode, int nlines, int free_cross,
+                             int *off, int *extra, int *gap_add)
+{
+    return g_layout.align_content(mode, nlines, free_cross, off, extra, gap_add);
+}
+
+int wc_browser_media_eval(const char *cond, int vw, int vh, int root_px)
+{
+    return g_layout.media_eval(cond, vw, vh, root_px);
+}
+
+int wc_browser_cascade_cmp(int spec_a, int order_a, int spec_b, int order_b)
+{
+    return g_layout.cascade_cmp(spec_a, order_a, spec_b, order_b);
+}
+
+int wc_browser_stacking_cmp(int z_a, int order_a, int z_b, int order_b)
+{
+    return g_layout.stacking_cmp(z_a, order_a, z_b, order_b);
+}
+
+int wc_browser_srcset_pick(const char *srcset, const char *sizes, int vw, int vh,
+                           int root_px, int *out_start, int *out_len)
+{
+    return g_layout.srcset_pick(srcset, sizes, vw, vh, root_px, out_start, out_len);
+}
+
+void wc_browser_fit_rect(int fit, int bw, int bh, int nw, int nh,
+                         int *dx, int *dy, int *dw, int *dh)
+{
+    g_layout.fit_rect(fit, bw, bh, nw, nh, dx, dy, dw, dh);
+}
+
+int wc_browser_table_cols(int ncol, int table_w, int fixed, const int *px,
+                          const int *pct, const int *weight, int *out_w)
+{
+    return g_layout.table_cols(ncol, table_w, fixed, px, pct, weight, out_w);
+}
