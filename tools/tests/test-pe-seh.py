@@ -1842,14 +1842,32 @@ def main():
         doom_goto(832, 256, what="hallway toward the door")
         doom_turn(90)
         doom_goto(832, 455, stop=14.0, what="at the closed main door")
-        zs = len(log_text())
-        mon.qmp.key_event("spc", True)
-        require(r"pe-doom: key SPACE down", start=zs, timeout=10.0,
-                what="SPACE at the main door (lot 9 run)")
-        require(r"pe-doom: door open tag=0", start=zs, timeout=10.0,
-                what="main door opened")
-        mon.qmp.key_event("spc", False)
-        require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
+        def doom_door(tag_pat, name, pts, tries=3):
+            """SPACE on a door; if the game says none is in range, step closer
+            and retry (up to `tries`), logging each attempt."""
+            for k in range(tries):
+                zs = len(log_text())
+                mon.qmp.key_event("spc", True)
+                require(r"pe-doom: key SPACE down", start=zs, timeout=10.0,
+                        what="SPACE at %s (try %d)" % (name, k + 1))
+                mon.qmp.key_event("spc", False)
+                require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
+                end = time.time() + 4.0
+                while time.time() < end:
+                    t = log_text()[zs:]
+                    if re.search(r"pe-doom: door open tag=" + tag_pat, t):
+                        print("  ok  %s opened (try %d)" % (name, k + 1))
+                        return zs
+                    if re.search(r"pe-doom: door none", t):
+                        break
+                    time.sleep(0.1)
+                if k + 1 < tries:
+                    nx, ny = pts[k + 1]
+                    print("  note: %s not in range on try %d, stepping to (%d,%d)"
+                          % (name, k + 1, nx, ny))
+                    doom_goto(nx, ny, stop=4.0, what="closer to %s" % name)
+            raise SystemExit("test-pe-seh: %s did not open after %d tries" % (name, tries))
+        zs = doom_door(r"0", "the main door", [(832, 455), (832, 462), (832, 468)])
         time.sleep(0.35)               # leaf high enough to walk under
         doom_fetch_run(816, 624, r"pe-doom: pickup shotgun", pmark,
                        "the shotgun at (816,624) past the door")
@@ -1859,14 +1877,7 @@ def main():
         # 3. Armor door 48 (midpoints (560,712)/(544,712)): the green armor
         # (516,712) sets armor to 100, the shell box (472,712) gives 20 shells.
         doom_run(600, 728, "in front of the armor door", stop=10.0)
-        zs = len(log_text())
-        mon.qmp.key_event("spc", True)
-        require(r"pe-doom: key SPACE down", start=zs, timeout=10.0,
-                what="SPACE at the armor door")
-        require(r"pe-doom: door open tag=\d+", start=zs, timeout=10.0,
-                what="SPACE opened the armor door (door 48)")
-        mon.qmp.key_event("spc", False)
-        require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
+        zs = doom_door(r"\d+", "the armor door", [(600, 728), (584, 720), (570, 714)])
         time.sleep(0.40)
         # No line of sight from the door to the imp at (544,804): the room is
         # cleaned from inside, with the shotgun (step 6), never with the
