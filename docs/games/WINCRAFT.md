@@ -52,7 +52,10 @@ loin et le z-buffer 1/z rejette les pixels cachés.
 
 La main du joueur et l'objet tenu sont dessinés en bas à droite par-dessus la
 vue 3D : un bras en blocs avec manche, et pour un bloc un cube isométrique
-texturé (sinon l'icône de l'objet).
+texturé (sinon l'icône de l'objet). La touche `C` passe en troisième
+personne : la caméra recule de 4 blocs derrière le joueur (ou se place devant
+et se retourne) et le joueur lui-même est dessiné dans le monde en boîtes 3D
+texturées (lot 0.1.814, voir plus bas).
 
 Le rendu se fait à la résolution native de la fenêtre : le tampon interne fait
 exactement la taille de la zone cliente (818×581 pour la fenêtre 820×620,
@@ -446,6 +449,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 | Clic gauche | Casser le bloc visé / frapper un mob |
 | Clic droit | Poser le bloc sélectionné, ouvrir une table ou un coffre, manger du pain |
 | Molette, touches 1 à 9 | Changer de case de la barre rapide (dans un conteneur : 1 à 9 envoient la pile tenue dans la case de barre rapide) |
+| C | Caméra : première personne → troisième personne derrière → troisième personne face au joueur → première personne |
 | Clic gauche dans une case | Prendre, poser, fusionner ou échanger la pile tenue |
 | Clic droit dans une case | Poser 1 objet (ou prendre la moitié d'une pile avec la main vide) |
 | Glisser-déposer | Prendre une pile et la lâcher sur une autre case |
@@ -2618,3 +2622,48 @@ genere par sa graine.
   pousse, le butin de la vache, les sons par matière et la pose, plus la
   commande de test `/hold <objet> [n]` (donne et tient l'objet en main).
   Les harnais WinCraft et Doom existants sont rejoués sur l'ISO reconstruite.
+
+## Lot jeux 0.1.814 : caméra 3D à la troisième personne, modèle 3D du joueur, harnais 3D
+
+Le monde était déjà rastérisé en vraie perspective (champ de vision 70°,
+projection perspective Q16.16, z-buffer 1/z, faces texturées, lumière par
+face, bloc visé encadré, casser et poser dans les trois dimensions) ; ce lot
+ajoute la vue à la troisième personne et le modèle du joueur dans le monde,
+comme F5 dans Minecraft.
+
+- **Caméra à la troisième personne** (`wincraft.c`, `wincraft_draw.inc`) : la
+  touche `C` fait tourner la caméra — première personne, troisième personne
+  derrière le joueur, troisième personne face au joueur, puis retour
+  (`wincraft: camera first|third|front`). L'œil reste l'origine du rayon de
+  visée (`compute_target`) dans les trois modes : le surlignage du bloc visé,
+  le minage et la pose restent ceux du réticule. En troisième personne, la
+  caméra recule de 4 blocs le long du regard ; si un bloc solide est sur le
+  trajet, la perche s'arrête juste avant lui (jamais dans le terrain). La vue
+  de face retourne la caméra (`yaw+512`, `pitch` inversé). La main de première
+  personne est masquée dans ces deux modes.
+- **Modèle 3D du joueur** (`wincraft_draw.inc`, `wcmob_data.h`,
+  `tools/assets/mkwcmobs.py`) : en troisième personne, le joueur est dessiné
+  dans le monde par six boîtes texturées (jambes, corps, bras, tête, même
+  gabarit que les mobs humanoïdes, 1,875 bloc), éclairées par la lumière de
+  la case et testées au z-buffer comme les mobs. Les tuiles viennent de la
+  peau CC0 `steve.png` du pack Rosources : `WCMOB_PLAYER` (10e entrée de
+  `wcmob_tex`, 4 parties) pour les faces avant, et le nouveau tableau
+  `wcmob_player_back` (4 parties) pour le dos et les côtés (cheveux au dos et
+  sur les côtés de la tête, dos de la chemise, jean). `draw_mob_box()` reçoit
+  une tuile de dos optionnelle ; les mobs gardent leurs quatre tuiles
+  d'origine. `mkwcmobs.py` émet les deux tableaux dans `wcmob_data.h`.
+- **Performances** : le coût d'une image ne change pas en première personne ;
+  en troisième personne, six boîtes de plus (36 quads) passent dans le même
+  rastériseur. Relevé dans le harnais sous QEMU TCG : 7 à 10 images par
+  seconde, avec la baisse automatique d'anti-aliasing déjà en place.
+- **Harnais** `tools/tests/wincraft-3d-test.py` (13 contrôles, vraie souris et
+  vrai clavier PS/2) : ouverture et monde Solo, capture de la souris, butées
+  de regard haut et bas (pitch ±185), cycle `C` complet (third, front,
+  first), cadence d'images ≥ 2 ips, pose puis casse d'un bloc en vue
+  troisième personne. Résultat sur l'ISO 0.1.814 : `WINCRAFT 3D TEST OK`.
+  Les harnais existants sont rejoués sur la même ISO : `WINCRAFT TOOLS TEST
+  OK` 19/0 et `DOOM TEST OK` 59/0 (Doom inchangé).
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.814-tiers.png`
+  (derrière le joueur, modèle 3D dos cheveux), `wincraft-0.1.814-face.png`
+  (caméra face au joueur), `wincraft-0.1.814-cible.png` (bloc posé et encadré
+  de blanc en troisième personne).

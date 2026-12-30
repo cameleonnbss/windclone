@@ -144,3 +144,13 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.811, essai `wincraft-tools-test
 | `wincraft-0.1.811-inventaire-outils.png` | Inventaire ouvert : la rangée des nouveaux outils (épées, pioches, haches, pelles, houes, pioche en or) et les planches dans les cases, pile tenue par la souris. |
 | `wincraft-0.1.811-agriculture-ble.png` | Terre labourée à la houe (bloc brun, contour blanc) sur laquelle le blé vient d'être planté ; graines de blé restantes dans la barre rapide (journaux `wheat planted` puis `wheat grew`). |
 | `wincraft-0.1.811-butin-vache.png` | Après la mort de la vache tuée à l'épée en diamant (épée tenue en main, faim entamée) : le butin repose au sol devant le joueur, puis il est ramassé en marchant dessus (journal `picked up`). |
+
+## Jeux 0.1.814 : caméra à la troisième personne et modèle 3D du joueur
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.814, harnais `wincraft-3d-test.py` (13 PASS / 0 FAIL).
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.814-tiers.png` | Caméra troisième personne derrière le joueur (touche C) : le joueur Steve est dessiné dans le monde en boîtes 3D texturées (dos : cheveux, chemise, jean), vu de derrière au-dessus de l'épaule ; réticule, HUD et barre rapide. |
+| `wincraft-0.1.814-face.png` | Caméra troisième personne face au joueur : Steve de face (visage, yeux, chemise, bras), dans un vallon avec arbre, cascade de lave et collines. |
+| `wincraft-0.1.814-cible.png` | En troisième personne, un bloc de terre vient d'être posé par clic droit sur le sol visé (rayon parti de l'œil du joueur) et encadré de blanc par le surlignage ; il est cassé au clic gauche maintenu. |

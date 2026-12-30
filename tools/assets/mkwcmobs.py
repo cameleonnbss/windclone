@@ -8,8 +8,10 @@ src/kernel/ui/games/wcmob_data.h.
 Each mob has four 16x16 face textures (head, body, leg, arm) sampled texel
 for texel from the real front face of that part in the mob's skin sheet,
 nearest neighbour: nothing is redrawn. wincraft_draw.inc assembles them into
-3D boxes (mob_models[] in wincraft_draw.inc). The player arm tile (16x16) is
-the 4x12 front face of the right arm of steve.png, sleeve rows first.
+3D boxes (mob_models[] in wincraft_draw.inc). The last entry, WCMOB_PLAYER,
+is the player's own skin (steve.png) for the third-person model. The player
+arm tile (16x16) is the 4x12 front face of the right arm of steve.png,
+sleeve rows first.
 
 Usage: python3 tools/assets/mkwcmobs.py [--check]
 """
@@ -44,6 +46,13 @@ MOBS = [
 # Front face of the right arm of steve.png, 4x12 texels (sleeve on the first
 # four rows, skin below): the first-person arm in draw_arm_view().
 HAND = ("steve.png", (44, 20, 4, 12))
+
+# Player skin for the third-person model (lot 0.1.814): same 64x64 sheet as
+# the other skins, head/body/leg/arm front faces.
+PLAYER = ("player", "steve.png", (8, 8, 8, 8), (20, 20, 8, 12), (4, 20, 4, 12), (44, 20, 4, 12))
+# Back faces of the same skin (hair at the back of the head, shirt back, jeans
+# back, arm back), sampled from the standard 64x64 sheet layout.
+PLAYER_BACK = ((24, 8, 8, 8), (32, 20, 8, 12), (12, 20, 4, 12), (52, 20, 4, 12))
 
 
 def texel(px):
@@ -98,20 +107,30 @@ def main():
     lines.append("#ifndef WINCRAFT_WCMOB_DATA_H")
     lines.append("#define WINCRAFT_WCMOB_DATA_H")
     lines.append("")
-    lines.append("#define WCMOB_TEX_COUNT %d" % len(MOBS))
+    lines.append("#define WCMOB_TEX_COUNT %d" % (len(MOBS) + 1))
+    lines.append("#define WCMOB_PLAYER %d" % len(MOBS))
     lines.append("#define WCMOB_PART_COUNT %d" % NPART)
     lines.append("#define WCMOB_TEX_W %d" % TW)
     lines.append("#define WCMOB_TEX_H %d" % TH)
     lines.append("")
     lines.append("/* [mob][part: head, body, leg, arm][16x16] */")
     lines.append("static const uint32_t wcmob_tex[WCMOB_TEX_COUNT][WCMOB_PART_COUNT][WCMOB_TEX_W * WCMOB_TEX_H] = {")
-    for name, f, head, body, leg, arm in MOBS:
+    for name, f, head, body, leg, arm in MOBS + [PLAYER]:
         lines.append("    {  /* %s: %s */" % (name, f))
         for tile in build_mob(f, head, body, leg, arm):
             lines.append("    {")
             emit_tile(lines, tile)
             lines.append("    },")
         lines.append("    },")
+    lines.append("};")
+    lines.append("")
+    src = Image.open(os.path.join(SRC, PLAYER[1])).convert("RGBA")
+    lines.append("/* Player back faces (head, body, leg, arm) for the third-person model */")
+    lines.append("static const uint32_t wcmob_player_back[WCMOB_PART_COUNT][WCMOB_TEX_W * WCMOB_TEX_H] = {")
+    for rect in PLAYER_BACK:
+        lines.append("{")
+        emit_tile(lines, part_tile(src, rect))
+        lines.append("},")
     lines.append("};")
     lines.append("")
     arm = build_arm()

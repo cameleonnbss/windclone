@@ -679,7 +679,9 @@ ChaCha20 sont omis.
   droit (4×12 texels : manche bleue puis peau) est copiée dans `wchand_arm`
   (tuile 16×16, `wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée en
   deux quads 3D en espace caméra par `draw_arm_view()` de
-  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640).
+  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640). La même peau fournit
+  depuis 0.1.814 le modèle 3D du joueur en troisième personne (faces avant
+  dans `wcmob_tex[WCMOB_PLAYER]`, faces arrière dans `wcmob_player_back`).
 - Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)
@@ -1366,4 +1368,16 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   `bfh1_glass_hit_01.ogg`, `sfx100v2_*.ogg`, `item_stone_02.ogg`), convertis
   par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`, 37 sons).
 - Captures réelles QEMU sur l'ISO WindClone 0.1.811 listées dans
+  `docs/screenshots/README.md`.
+
+## Lot WinCraft 0.1.814 (caméra à la troisième personne, modèle 3D du joueur)
+
+- Aucun fichier tiers nouveau. Le modèle 3D du joueur en troisième personne
+  réutilise la peau CC0 1.0 `entity/steve.png` du pack Rosources déjà
+  créditée plus haut (`resources/games/wincraft/mobs/steve.png`) : les faces
+  avant (tête, corps, jambe, bras) dans `wcmob_tex[WCMOB_PLAYER]` et les
+  faces arrière et latérales (cheveux du dos de la tête, dos de la chemise,
+  jean, bras) dans `wcmob_player_back`, toutes copiées au plus proche voisin
+  par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), sans dessin à la main.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
   `docs/screenshots/README.md`.
