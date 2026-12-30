@@ -87,6 +87,11 @@
 #define PROC_MMAP_BASE  0x10000000ULL   /* 256 MiB, below the 2 GiB user window */
 #define PROC_MMAP_LIMIT 0x18000000ULL   /* 384 MiB                              */
 #define PROC_CPU_LIMIT_TICKS  6000
+/* A READY task that waits this many 100 Hz ticks is scheduled by the starvation
+ * guard even if the running task is on a higher priority level and still has
+ * quantum left. 4 ticks = 40 ms; the weighted-fair vruntime rule already
+ * bounds the wait, this cap makes the bound explicit and testable. */
+#define PROC_STARVE_TICKS     4
 
 enum proc_state {
     PROC_FREE = 0,    /* slot unused                                       */
@@ -194,6 +199,7 @@ struct proc {
     uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task        */
     uint64_t vruntime;           /* weighted fair-scheduler virtual time   */
     int      slice_left;         /* ticks left in this priority quantum     */
+    uint32_t wait_ticks;         /* ticks spent READY since last scheduled   */
     uint32_t kstack_peak;        /* high-water mark, bytes below top        */
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */

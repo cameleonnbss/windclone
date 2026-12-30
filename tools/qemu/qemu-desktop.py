@@ -8350,6 +8350,68 @@ def scenario_actions(sc, mon, W, H):
         print("SCHEDPRIO OK: hi %d, mid %d, lo %d, order %r, frames %d -> %d"
               % (hi, mid, lo, order, before_frames, after_frames))
 
+    elif sc == "starvguard":
+        # Starvation guard (v0.1.786): an infinite high-priority cpuhog (-5,
+        # level 0, weight 13) must not starve a low-priority finite cpuhog (+7,
+        # level 4, weight 1). The low hog finishes while the high hog is still
+        # running, the guard log names the starving pid, and the shell/desktop
+        # stay responsive.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        mark = len(read_log())
+        mon.type_fast("launchprio -5 cpuhog\n")
+        mark, hm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+),[^\r\n]*prio -5",
+            timeout=20)
+        hi = hm.group(1)
+        wait_serial_after(mark, r"\[cpuhog\] start pid %s" % hi, timeout=15)
+
+        mark = len(read_log())
+        mon.type_fast("launchprio 7 cpuhog 20\n")
+        mark, lm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+),[^\r\n]*prio 7",
+            timeout=20)
+        lo = lm.group(1)
+        if lo == hi:
+            raise SystemExit("schedfair: high and low hog got the same pid")
+        wait_serial_after(mark, r"\[cpuhog\] start pid %s" % lo, timeout=15)
+        before_frames = count_serial("wm: frame painted")
+
+        # Low-priority finite hog must complete despite the high-priority spin.
+        end, _ = wait_serial_after(
+            mark, r"\[cpuhog\] done pid %s loops 20" % lo, timeout=60)
+        wait_serial_after(end, r"shell: cpuhog exited with 0", timeout=15)
+        if "[cpuhog] done pid %s" % hi in read_log():
+            raise SystemExit("schedfair: infinite high hog ended unexpectedly")
+
+        # The guard must have forced at least one switch to the low hog.
+        guards = re.findall(
+            r"proc: starvation guard switched to pid (\d+) waited (\d+) ticks",
+            read_log())
+        if not any(g[0] == lo for g in guards):
+            raise SystemExit(
+                "schedfair: starvation guard never switched to low pid %s: %r"
+                % (lo, guards))
+
+        # Shell and desktop remain live while the high hog still spins.
+        mark2 = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark2, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("schedfair: desktop froze under the high hog "
+                             "(frames %d -> %d)" % (before_frames, after_frames))
+
+        mark2 = len(read_log())
+        mon.type_fast("taskkill /pid %s\n" % hi)
+        wait_serial_after(mark2, r"shell: taskkill killed pid %s" % hi,
+                          timeout=15)
+        print("SCHEDFAIR OK: high pid %s starved nobody, low pid %s finished, "
+              "guard switches %d, frames %d -> %d"
+              % (hi, lo, len(guards), before_frames, after_frames))
+
     elif sc == "bootfast":
         # Faster boot: the perf audit in the same boot log must put the desktop
         # up in under 300 ms, and repeated FAT directory reads must be served
@@ -12765,6 +12827,8 @@ MARKERS = {
     "kstability": ["[fault] writing to read-only .rodata",
                    "proc: pid ", "cowtest: PASS COW",
                    "proc: cow copy pid", "shell: echo exited with 0"],
+    "starvguard": ["proc: starvation guard switched to pid",
+                   "[cpuhog] done pid", "shell: echo exited with 0"],
     "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
                   "faulted at 0x1007fff4e",
                   "the fault belongs to one program - the machine keeps running",

@@ -91,6 +91,7 @@ static int current = -1;    /* index into table of the running process */
  * task whose context is live, 0 when the scheduler is idle. Kept in step with
  * every assignment to `current` below. */
 volatile uint64_t wc_current_pid;
+static unsigned starve_reports;
 static int rr;              /* round-robin cursor: next index to try */
 static int sched_active;    /* non-zero while proc_run_all drives the CPU */
 static int shell_pid;       /* the shell's own slot, 0 until it is claimed */
@@ -2087,6 +2088,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
 {
     uint64_t sw_t0 = perf_rdtsc();
     int c = current;
+    table[c].wait_ticks = 0;
     ctx_copy_asm(&table[c].ctx, f);
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
@@ -2145,6 +2147,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
         q->state = PROC_RUNNING;
         q->slice_left = proc_quantum_ticks(q->priority);
+        q->wait_ticks = 0;
         rr = (n + 1) % PROC_MAX;
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -2266,6 +2269,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
     table[c].state = PROC_READY;
+    table[c].wait_ticks = 0;
     table[c].cpu_ticks++;
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
 
@@ -2310,12 +2314,40 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     if (table[c].slice_left > 0)
         table[c].slice_left--;
+    int starve = -1;
+    uint32_t starve_wait = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (i == c || p->state != PROC_READY)
+            continue;
+        if (p->wait_ticks < 0xFFFFFFFFu)
+            p->wait_ticks++;
+        if (p->wait_ticks >= PROC_STARVE_TICKS && p->wait_ticks > starve_wait) {
+            starve = i;
+            starve_wait = p->wait_ticks;
+        }
+    }
     int n = pick_ready_excluding(rr, c);
     if (n >= 0) {
         int cur_level = sched_level(table[c].priority);
         int new_level = sched_level(table[n].priority);
         if (sched_keep_current(cur_level, new_level, table[c].slice_left))
             n = -1;                 /* current keeps the CPU for its quantum */
+    }
+    /* Starvation guard (v0.1.786): a READY task that has waited
+     * PROC_STARVE_TICKS ticks takes the CPU even if the current task is on a
+     * higher level and still owns its quantum. Weighted-fair vruntime already
+     * guarantees progress; this hard cap bounds the wait to 40 ms. */
+    if (starve >= 0 && (n < 0 || starve_wait > table[n].wait_ticks)) {
+        n = starve;
+        if (starve_reports < 8) {
+            starve_reports++;
+            serial_write("proc: starvation guard switched to pid ");
+            serial_write_dec((uint64_t)table[n].pid);
+            serial_write(" waited ");
+            serial_write_dec((uint64_t)starve_wait);
+            serial_write(" ticks\n");
+        }
     }
     if (n < 0) {
         /* Nobody else to run (or the quantum still holds): give c its RUNNING
@@ -2332,6 +2364,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     q->state = PROC_RUNNING;
     q->slice_left = proc_quantum_ticks(q->priority);
+    q->wait_ticks = 0;
     rr = (n + 1) % PROC_MAX;
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -3423,6 +3456,7 @@ void proc_sched_visit(void)
     struct proc *p = &table[first];
     p->state = PROC_RUNNING;
     p->slice_left = proc_quantum_ticks(p->priority);
+    p->wait_ticks = 0;
     rr = (first + 1) % PROC_MAX;
 
     gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
