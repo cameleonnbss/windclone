@@ -61,3 +61,7 @@ dont le code ou les ressources sont réellement touchés), et ajouter toujours
 Note : l'historique déjà poussé n'est pas réécrit pour l'instant (le
 propriétaire n'a pas répondu sur ce point). Les anciens commits restent tels
 quels ; la règle s'applique aux nouveaux commits.
+
+| TinyCalc | Binaire et source `resources/freeware/TinyCalc*` (logiciel libre, auteur non nomme) | `Co-authored-by: TinyCalc <tinycalc@users.noreply.github.com>` |
+| Isaac Hronopoulos (TinyNotebook) | Source, licence MIT et binaire reconstruit `resources/freeware/TinyNotebook*` | `Co-authored-by: Isaac Hronopoulos (TinyNotebook) <iSaaacH@users.noreply.github.com>` |
+| zuihaodmianhua (Shiyin) | Source, licence MPL-2.0 et binaire reconstruit `resources/freeware/Shiyin*` | `Co-authored-by: zuihaodmianhua (Shiyin) <zuihaodmianhua@users.noreply.github.com>` |

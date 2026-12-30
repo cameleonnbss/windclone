@@ -13,6 +13,8 @@
  *                  the shape of the fault is the shape that was observed
  *     fault div    divide by zero (vector 0, SIGFPE)
  *     fault ud     execute ud2 (vector 6, SIGILL)
+ *     fault ro     write to a .rodata string: the ELF loader mapped the
+ *                  segment read-only, so the protection must hold (vector 14)
  *
  * Every run must end with the kernel saying which pid faulted, which signal
  * ended it and that the machine kept running. The line after the fault must
@@ -40,6 +42,12 @@ void _start(int argc, char **argv)
     } else if (argc > 1 && argv[1][0] == 'u') {
         wc_puts("[fault] executing an invalid opcode\n");
         __asm__ volatile("ud2");
+    } else if (argc > 1 && argv[1][0] == 'r') {
+        wc_puts("[fault] writing to read-only .rodata\n");
+        static const char rodata[] = "RODATA-PROTECTED";
+        volatile char *p = (volatile char *)(uintptr_t)rodata;
+        __asm__ volatile("" : "+r"(p));
+        *p = 'X';                       /* #PF: PTE_USER without PTE_WRITE */
     } else {
         wc_puts("[fault] writing to 0x1007fff4e\n");
         volatile unsigned char *bad = (volatile unsigned char *)0x1007fff4eULL;

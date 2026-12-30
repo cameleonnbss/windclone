@@ -7675,6 +7675,78 @@ def scenario_actions(sc, mon, W, H):
         except Exception as e:
             dump_diag("exception")
             raise SystemExit("https_real: %s" % e)
+    elif sc == "kstability":
+        # Kernel stability and memory protection (v0.1.785):
+        #   * fault ro writes to the ELF loader's read-only .rodata -> #PF ring 3,
+        #     only that pid dies with -11, shell stays usable;
+        #   * cowtest forks, the child changes data/stack, the parent keeps its
+        #     values; the kernel logs real COW copies for both pids;
+        #   * PMM free frames and live process count return to the baseline.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def kstab_meminfo():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+)", timeout=15)
+            end, _ = wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            return int(m.group(1)), int(m.group(2))
+
+        pmm0, procs0 = kstab_meminfo()
+
+        # 1) Protection of read-only ELF pages.
+        mark = len(read_log())
+        mon.type_text("fault ro\n")
+        mark, _ = wait_serial_after(
+            mark, r"CPU EXCEPTION: page fault \(ring 3\)", timeout=15)
+        mark, f = wait_serial_after(
+            mark, r"proc: pid (\d+) /bin/fault faulted at 0x[0-9a-f]+, rip "
+                  r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)", timeout=15)
+        ro_pid = f.group(1)
+        wait_serial_after(mark, r"shell: fault exited with -11", timeout=15)
+        if "[fault] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("kstability: fault ro survived its write")
+
+        # 2) Copy-on-write fork isolation.
+        mark = len(read_log())
+        mon.type_text("cowtest\n")
+        mark, wm = wait_serial_after(
+            mark, r"proc: forked pid (\d+) from (\d+)", timeout=20)
+        child_pid, parent_pid = wm.group(1), wm.group(2)
+        mark, _ = wait_serial_after(
+            mark, r"\[cowtest\] child: private copy modified", timeout=20)
+        mark, _ = wait_serial_after(
+            mark, r"cowtest: PASS COW child/parent isolated", timeout=20)
+        mark, _ = wait_serial_after(
+            mark, r"shell: cowtest exited with 0", timeout=20)
+        # Rescan the whole log for every COW copy by pid.
+        copies = re.findall(
+            r"proc: cow copy pid (\d+) va 0x[0-9a-f]+ old 0x[0-9a-f]+ new 0x[0-9a-f]+",
+            read_log())
+        if child_pid not in copies or parent_pid not in copies:
+            raise SystemExit(
+                "kstability: missing COW copies (child %s, parent %s, seen %r)"
+                % (child_pid, parent_pid, copies[-8:]))
+        if len(copies) < 2:
+            raise SystemExit("kstability: expected at least 2 COW copies")
+
+        # 3) Nothing leaked: same free frames and live processes as before.
+        pmm1, procs1 = kstab_meminfo()
+        if pmm1 != pmm0 or procs1 != procs0:
+            raise SystemExit(
+                "kstability: leak pmm_free %d->%d procs %d->%d"
+                % (pmm0, pmm1, procs0, procs1))
+
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        print("KSTABILITY OK: ro fault pid %s, COW copies %d (child %s, parent %s), "
+              "PMM %d -> %d, procs %d -> %d"
+              % (ro_pid, len(copies), child_pid, parent_pid, pmm0, pmm1,
+                 procs0, procs1))
+
     elif sc == "fault":
         # v0.1.68: a program's bad pointer is the program's problem. Before this
         # release any CPU exception halted the kernel, so one wrong address in
@@ -8277,6 +8349,68 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("schedprio: finish order not hi/mid/lo: %r" % order)
         print("SCHEDPRIO OK: hi %d, mid %d, lo %d, order %r, frames %d -> %d"
               % (hi, mid, lo, order, before_frames, after_frames))
+
+    elif sc == "starvguard":
+        # Starvation guard (v0.1.786): an infinite high-priority cpuhog (-5,
+        # level 0, weight 13) must not starve a low-priority finite cpuhog (+7,
+        # level 4, weight 1). The low hog finishes while the high hog is still
+        # running, the guard log names the starving pid, and the shell/desktop
+        # stay responsive.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        mark = len(read_log())
+        mon.type_fast("launchprio -5 cpuhog\n")
+        mark, hm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+),[^\r\n]*prio -5",
+            timeout=20)
+        hi = hm.group(1)
+        wait_serial_after(mark, r"\[cpuhog\] start pid %s" % hi, timeout=15)
+
+        mark = len(read_log())
+        mon.type_fast("launchprio 7 cpuhog 20\n")
+        mark, lm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+),[^\r\n]*prio 7",
+            timeout=20)
+        lo = lm.group(1)
+        if lo == hi:
+            raise SystemExit("schedfair: high and low hog got the same pid")
+        wait_serial_after(mark, r"\[cpuhog\] start pid %s" % lo, timeout=15)
+        before_frames = count_serial("wm: frame painted")
+
+        # Low-priority finite hog must complete despite the high-priority spin.
+        end, _ = wait_serial_after(
+            mark, r"\[cpuhog\] done pid %s loops 20" % lo, timeout=60)
+        wait_serial_after(end, r"shell: cpuhog exited with 0", timeout=15)
+        if "[cpuhog] done pid %s" % hi in read_log():
+            raise SystemExit("schedfair: infinite high hog ended unexpectedly")
+
+        # The guard must have forced at least one switch to the low hog.
+        guards = re.findall(
+            r"proc: starvation guard switched to pid (\d+) waited (\d+) ticks",
+            read_log())
+        if not any(g[0] == lo for g in guards):
+            raise SystemExit(
+                "schedfair: starvation guard never switched to low pid %s: %r"
+                % (lo, guards))
+
+        # Shell and desktop remain live while the high hog still spins.
+        mark2 = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark2, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("schedfair: desktop froze under the high hog "
+                             "(frames %d -> %d)" % (before_frames, after_frames))
+
+        mark2 = len(read_log())
+        mon.type_fast("taskkill /pid %s\n" % hi)
+        wait_serial_after(mark2, r"shell: taskkill killed pid %s" % hi,
+                          timeout=15)
+        print("SCHEDFAIR OK: high pid %s starved nobody, low pid %s finished, "
+              "guard switches %d, frames %d -> %d"
+              % (hi, lo, len(guards), before_frames, after_frames))
 
     elif sc == "bootfast":
         # Faster boot: the perf audit in the same boot log must put the desktop
@@ -12690,6 +12824,11 @@ MARKERS = {
     "killclean": ["killme: armed pid", "shell: ctrl-c killed pid",
                   "vfs: released", "udp: socket",
                   "wm: program window pid", "shell: meminfo done"],
+    "kstability": ["[fault] writing to read-only .rodata",
+                   "proc: pid ", "cowtest: PASS COW",
+                   "proc: cow copy pid", "shell: echo exited with 0"],
+    "starvguard": ["proc: starvation guard switched to pid",
+                   "[cpuhog] done pid", "shell: echo exited with 0"],
     "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
                   "faulted at 0x1007fff4e",
                   "the fault belongs to one program - the machine keeps running",

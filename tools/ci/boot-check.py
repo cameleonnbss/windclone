@@ -22,8 +22,8 @@ iso = sys.argv[1]
 timeout = int(sys.argv[2])
 uefi = len(sys.argv) > 3 and sys.argv[3] == "uefi"
 
-log_path = "/tmp/wc-boot.log"
-mon_path = "/tmp/wc-bootmon"
+log_path = os.environ.get("WC_BOOT_LOG", "/tmp/wc-boot.log")
+mon_path = os.environ.get("WC_BOOT_MON", "/tmp/wc-bootmon")
 
 # Clean up
 for f in (log_path, mon_path):

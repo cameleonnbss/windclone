@@ -1715,13 +1715,17 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
     gfx_blur_buffer_gauss(low, lw, lh, lr);
 
     for (int row = 0; row < h; row++) {
-        int fy = ((row + 8) & 3) << 6;
+        /* The two low cells are 4 px apart: the fractional position inside a
+         * cell is ((row + 8) & 3) / 4, in 1/64 units (0, 16, 32, 48). Shifting
+         * it by 6 overflowed the 0..64 weights and turned the underflow into
+         * coloured noise, most visible in the Mica title strip. */
+        int fy = ((row + 8) & 3) << 4;
         int ry = (row + 8) >> 2;
         const uint32_t *r0 = low + (uint32_t)ry * (uint32_t)lw;
         const uint32_t *r1 = r0 + lw;
         uint32_t *drow = dst + (uint32_t)row * (uint32_t)dst_stride;
         for (int col = 0; col < w; col++) {
-            int fx = ((col + 8) & 3) << 6;
+            int fx = ((col + 8) & 3) << 4;
             int cx = (col + 8) >> 2;
             uint32_t a = r0[cx], b = r0[cx + 1];
             uint32_t c = r1[cx], d = r1[cx + 1];

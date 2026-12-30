@@ -58,6 +58,7 @@ struct wc_pointer_info;
 /* Copy the pointer snapshot for `pid`'s program window into `out`. 0 on
  * success, -WC_ENOENT when no live window is bound to that pid. */
 int desktop_pointer_info(int pid, struct wc_pointer_info *out);
+int desktop_win32_pointer(int slot, struct wc_pointer_info *out);
 
 /* Consume the wheel delta accumulated for the program window owned by pid.
  * Positive is up. Returns 0 when no wheel event is pending for that pid. */

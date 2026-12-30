@@ -759,6 +759,9 @@ extern int64_t win32_math_call(unsigned id, uint64_t a1, uint64_t a2, uint64_t a
 extern int64_t win32_qsort_call(struct syscall_frame *f, uint64_t base, uint64_t num, uint64_t width, uint64_t cmp, int *upcalled);
 extern uint64_t win32_math_frexp(uint64_t bits, int32_t *exp_out);
 extern uint64_t win32_math_modf(uint64_t bits, uint64_t *ip_out);
+extern uint64_t win32_math_wcstod(const uint16_t *chars, int maxc, int *used);
+extern void win32_math_sincos_bits(uint64_t xb, uint64_t *sb, uint64_t *cb);
+extern void win32_math_set_xmm0(uint64_t bits);
 
 static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
                              uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
@@ -857,6 +860,7 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
                 st.classes[i].used = 1;
                 st.classes[i].proc = proc;
                 st.classes[i].brush = brush;
+                st.classes[i].is_wide = 0;
                 copy_str(st.classes[i].name, sizeof st.classes[i].name, name);
                 serial_write("win32: RegisterClassExA ");
                 serial_write(name);

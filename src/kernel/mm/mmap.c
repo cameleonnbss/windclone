@@ -9,7 +9,173 @@
 #include "pmm.h"
 #include "vfs.h"
 #include "string.h"
+#include "serial.h"
 #include "wcabi.h"
+
+
+/* --- copy-on-write frame pool (v0.1.785) --------------------------------
+ * A fork shares every private frame between parent and child instead of
+ * copying it. Shared frames are counted here; writable pages are mapped
+ * read-only with PTE_COW in both address spaces. A write fault breaks the
+ * sharing: one copy when refs > 1, or just clearing the software bit when the
+ * frame is already private. The table is open-addressed with tombstones. */
+#define COW_TAB_SIZE 16384u
+#define COW_TOMBSTONE 1ULL
+struct cow_slot { uint64_t phys; uint32_t refs; };
+static struct cow_slot cow_tab[COW_TAB_SIZE];
+
+static unsigned cow_hash(uint64_t phys)
+{
+    uint64_t x = (phys >> 12) * 0x9E3779B97F4A7C15ULL;
+    return (unsigned)((x ^ (x >> 32)) & (COW_TAB_SIZE - 1));
+}
+
+static struct cow_slot *cow_find(uint64_t phys)
+{
+    unsigned i = cow_hash(phys);
+    for (unsigned n = 0; n < COW_TAB_SIZE; n++, i = (i + 1) & (COW_TAB_SIZE - 1)) {
+        if (cow_tab[i].phys == 0)
+            return NULL;
+        if (cow_tab[i].phys == phys)
+            return &cow_tab[i];
+    }
+    return NULL;
+}
+
+static struct cow_slot *cow_slot_new(uint64_t phys)
+{
+    unsigned i = cow_hash(phys), first_tomb = COW_TAB_SIZE;
+    for (unsigned n = 0; n < COW_TAB_SIZE; n++, i = (i + 1) & (COW_TAB_SIZE - 1)) {
+        if (cow_tab[i].phys == phys)
+            return &cow_tab[i];
+        if (cow_tab[i].phys == COW_TOMBSTONE && first_tomb == COW_TAB_SIZE)
+            first_tomb = i;
+        if (cow_tab[i].phys == 0) {
+            unsigned at = first_tomb != COW_TAB_SIZE ? first_tomb : i;
+            cow_tab[at].phys = phys;
+            cow_tab[at].refs = 0;
+            return &cow_tab[at];
+        }
+    }
+    return NULL;
+}
+
+/* Add one owner to `phys`. First share records both existing owner and the
+ * newcomer (refs = 2); later forks just increment. */
+int proc_cow_addref(uint64_t phys)
+{
+    if (phys == 0)
+        return 0;
+    struct cow_slot *s = cow_find(phys);
+    if (s != NULL) {
+        if (s->refs == 0xFFFFFFFFu)
+            return 0;
+        s->refs++;
+        return 1;
+    }
+    s = cow_slot_new(phys);
+    if (s == NULL)
+        return 0;
+    s->refs = 2;
+    return 1;
+}
+
+static void cow_drop_slot(uint64_t phys)
+{
+    struct cow_slot *s = cow_find(phys);
+    if (s != NULL) {
+        s->phys = COW_TOMBSTONE;
+        s->refs = 0;
+    }
+}
+
+/* Drop one owner; the last owner returns the frame to the PMM. */
+void proc_cow_release(uint64_t phys)
+{
+    if (phys == 0)
+        return;
+    struct cow_slot *s = cow_find(phys);
+    if (s == NULL) {
+        pmm_free_frame(phys);
+        return;
+    }
+    if (s->refs > 1) {
+        s->refs--;
+        return;
+    }
+    s->phys = COW_TOMBSTONE;
+    s->refs = 0;
+    pmm_free_frame(phys);
+}
+
+/* Break COW for one tracked page. The working table must be p->p4. */
+static int cow_break_page(struct proc *p, unsigned idx)
+{
+    uint64_t va = p->pages[idx].va;
+    uint64_t phys = p->pages[idx].phys;
+    uint64_t flags = PTE_USER | PTE_WRITE |
+                     (p->pages[idx].exec ? 0 : PTE_NX);
+    struct cow_slot *s = cow_find(phys);
+    if (s != NULL && s->refs > 1) {
+        uint64_t np = pmm_alloc_frame();
+        if (np == 0)
+            return 0;
+        memcpy(pmm_phys_to_virt(np), pmm_phys_to_virt(phys), 0x1000);
+        proc_cow_release(phys);
+        paging_map_page(va, np, flags);
+        p->pages[idx].phys = np;
+        p->pages[idx].cow = 0;
+        serial_write("proc: cow copy pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write(" va ");
+        serial_write_hex(va);
+        serial_write(" old ");
+        serial_write_hex(phys);
+        serial_write(" new ");
+        serial_write_hex(np);
+        serial_write("\n");
+    } else {
+        cow_drop_slot(phys);
+        paging_map_page(va, phys, flags);
+        p->pages[idx].cow = 0;
+    }
+    return 1;
+}
+
+int proc_cow_break_addr(uint64_t addr)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL)
+        return 0;
+    uint64_t va = addr & ~0xFFFULL;
+    unsigned idx = p->npages;
+    for (unsigned i = 0; i < p->npages; i++)
+        if (p->pages[i].va == va) { idx = i; break; }
+    if (idx >= p->npages || !p->pages[idx].cow)
+        return 0;
+    uint64_t *old = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
+    uint64_t f = paging_flags(va);
+    int ok = 0;
+    if ((f & PTE_PRESENT) && (f & PTE_USER) && (f & PTE_COW))
+        ok = cow_break_page(p, idx);
+    paging_set_working(old);
+    return ok;
+}
+
+int proc_page_fault_cow(uint64_t addr)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL)
+        return 0;
+    uint64_t va = addr & ~0xFFFULL;
+    for (unsigned i = 0; i < p->npages; i++) {
+        if (p->pages[i].va != va || !p->pages[i].cow)
+            continue;
+        return proc_cow_break_addr(va);
+    }
+    return 0;
+}
 
 #define MMAP_SHARED_MAX 8192
 struct mmap_shared_slot {
@@ -199,6 +365,7 @@ int proc_page_fault_demand(uint64_t addr, int write)
     p->pages[p->npages].phys = phys;
     p->pages[p->npages].writable = (v->prot & WC_PROT_WRITE) ? 1 : 0;
     p->pages[p->npages].shared = shared;
+    p->pages[p->npages].cow = 0;
     p->pages[p->npages].exec = (v->prot & WC_PROT_EXEC) ? 1 : 0;
     p->npages++;
     return 1;
@@ -305,11 +472,16 @@ static int proc_page_remove(struct proc *p, uint64_t va)
             continue;
         uint64_t phys = p->pages[i].phys;
         int shared = p->pages[i].shared;
+        int cow = p->pages[i].cow;
         for (unsigned j = i + 1; j < p->npages; j++)
             p->pages[j - 1] = p->pages[j];
         p->npages--;
-        if (phys != 0)
-            unix_mmap_release_frame(phys, shared);
+        if (phys != 0) {
+            if (cow)
+                proc_cow_release(phys);
+            else
+                unix_mmap_release_frame(phys, shared);
+        }
         return 1;
     }
     return 0;
@@ -440,6 +612,26 @@ int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
         if (phys == 0) {
             paging_set_working(old);
             return WC_ENOMEM;
+        }
+        if (p->pages[i].cow) {
+            if (prot & WC_PROT_WRITE) {
+                if (!cow_break_page(p, i)) {
+                    paging_set_working(old);
+                    return WC_ENOMEM;
+                }
+                p->pages[i].writable = 1;
+                p->pages[i].exec = (prot & WC_PROT_EXEC) ? 1 : 0;
+                changed++;
+                continue;
+            }
+            /* Remains shared read-only: clear PTE_WRITE and PTE_COW, keep the
+             * refcount so the frame is freed once the last owner exits. */
+            uint64_t ro = PTE_USER | ((prot & WC_PROT_EXEC) ? 0 : PTE_NX);
+            paging_map_page(va, phys, ro);
+            p->pages[i].writable = 0;
+            p->pages[i].exec = (prot & WC_PROT_EXEC) ? 1 : 0;
+            changed++;
+            continue;
         }
         uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0) |
                        ((prot & WC_PROT_EXEC) ? 0 : PTE_NX);

@@ -44,6 +44,14 @@ static int tdown[7];               /* face-down cards at the bottom of a column 
 static int sel_kind;               /* 0 none, 1 waste, 2..8 tableau column + 2 */
 static int sel_idx;
 static int won;
+/* Keyboard cursor (Windows Solitaire style): kb_kind 0 = stock, 1 = waste,
+ * 2..5 = foundation 0..3, 6..12 = tableau column 0..6. kb_idx selects a
+ * face-up card inside a column (31 = the empty slot). */
+static int kb_on, kb_kind, kb_idx;
+static int csi, csi_tick;
+static uint32_t last_click_tick;
+static int last_click_kind, last_click_idx;
+#define DBLCLICK_TICKS 30             /* 300 ms at 100 Hz */
 static uint32_t rng;
 static int score, best_score;       /* persisted in /solitaire.save */
 static int games, wins;
@@ -199,6 +207,8 @@ static void deal(void)
     sel_kind = 0;
     sel_idx = 0;
     won = 0;
+    kb_on = 1; kb_kind = 0; kb_idx = 31;
+    csi = 0;
     serial_write("solitaire: dealt stock=");
     serial_write_dec((uint64_t)stock_n);
     serial_write("\n");
@@ -210,6 +220,143 @@ static void after_remove(int c)
     if (tn[c] == 0) tdown[c] = 0;
     else if (tdown[c] > tn[c]) tdown[c] = tn[c];
     else if (tdown[c] == tn[c]) tdown[c]--;
+}
+
+/* ---- keyboard cursor ---------------------------------------------------- */
+static void draw_from_stock(void);
+static int can_drop_col(int kind, int idx, int c);
+static int can_drop_foundation(int kind, int idx);
+static void move_to_col(int c);
+static void move_to_foundation(void);
+
+static int col_top_idx(int c)
+{
+    return tn[c] > 0 ? tn[c] - 1 : 31;
+}
+
+static void kb_enter_col(int c)
+{
+    if (c < 0) c = 0;
+    if (c > 6) c = 6;
+    kb_kind = 6 + c;
+    kb_idx = col_top_idx(c);
+}
+
+/* Left/right in the top row walks stock, waste, then the four foundations. */
+static int top_next(int kind, int dir)
+{
+    static const int order[6] = { 0, 1, 2, 3, 4, 5 };
+    int p = 0;
+    for (int i = 0; i < 6; i++) if (order[i] == kind) p = i;
+    p += dir;
+    if (p < 0) p = 0;
+    if (p > 5) p = 5;
+    return order[p];
+}
+
+static void kb_move(int dir)
+{
+    kb_on = 1;
+    if (kb_kind < 6) {
+        if (dir == 'C') { kb_kind = top_next(kb_kind, 1); return; }
+        if (dir == 'D') { kb_kind = top_next(kb_kind, -1); return; }
+        if (dir == 'B') {                    /* down: same screen column */
+            if (kb_kind == 0) kb_enter_col(0);
+            else if (kb_kind == 1) kb_enter_col(1);
+            else kb_enter_col(kb_kind + 1);  /* foundation 0..3 -> col 3..6 */
+        }
+        return;
+    }
+    {
+        int c = kb_kind - 6;
+        if (dir == 'C') { kb_enter_col(c + 1); return; }
+        if (dir == 'D') { kb_enter_col(c - 1); return; }
+        if (dir == 'A') {                    /* up: card above, then top row */
+            if (tn[c] > 0 && kb_idx > tdown[c] && kb_idx > 0) {
+                kb_idx--;
+                return;
+            }
+            if (c == 0) kb_kind = 0;
+            else if (c == 1) kb_kind = 1;
+            else if (c >= 3) kb_kind = c - 1;   /* col 3..6 -> foundation 2..5 */
+            return;
+        }
+        if (dir == 'B') {                    /* down: next face-up card */
+            if (tn[c] > 0 && kb_idx < tn[c] - 1) { kb_idx++; return; }
+            return;
+        }
+    }
+}
+
+/* Enter/Space: does what a mouse click on the highlighted target does. */
+static void kb_activate(void)
+{
+    if (!kb_on) { kb_on = 1; return; }
+    if (kb_kind == 0) {
+        draw_from_stock();
+        sel_kind = 0;
+        return;
+    }
+    if (kb_kind == 1) {
+        if (waste_n <= 0) return;
+        if (sel_kind == 1) { sel_kind = 0; slog("deselect"); }
+        else { sel_kind = 1; sel_idx = waste_n - 1; slog("select waste"); }
+        return;
+    }
+    if (kb_kind >= 2 && kb_kind <= 5) {
+        if (sel_kind && can_drop_foundation(sel_kind, sel_idx)) { move_to_foundation(); return; }
+        if (sel_kind) { sel_kind = 0; slog("deselect"); }
+        return;
+    }
+    {
+        int c = kb_kind - 6;
+        if (tn[c] == 0) {
+            if (sel_kind && can_drop_col(sel_kind, sel_idx, c)) move_to_col(c);
+            else if (sel_kind) { sel_kind = 0; slog("deselect"); }
+            return;
+        }
+        int i = kb_idx;
+        if (i >= tn[c]) i = tn[c] - 1;
+        if (i < tdown[c]) i = tdown[c];
+        if (i > tn[c] - 1) i = tn[c] - 1;
+        if (sel_kind == c + 2) {
+            if (i > sel_idx) {
+                sel_idx = i;
+                serial_write("solitaire: select ");
+                serial_write_dec((uint64_t)(tn[c] - i));
+                serial_write("\n");
+            } else {
+                sel_kind = 0;
+                slog("deselect");
+            }
+            return;
+        }
+        if (sel_kind) {
+            if (can_drop_col(sel_kind, sel_idx, c)) move_to_col(c);
+            else { sel_kind = 0; slog("deselect"); }
+            return;
+        }
+        sel_kind = c + 2;
+        sel_idx = i;
+        serial_write("solitaire: select ");
+        serial_write_dec((uint64_t)(tn[c] - i));
+        serial_write("\n");
+    }
+}
+
+/* Try to send the current selection (or the card under the cursor) to its
+ * foundation, like F on Windows Solitaire. */
+static void kb_to_foundation(void)
+{
+    if (!sel_kind && kb_on) {
+        if (kb_kind == 1 && waste_n > 0) { sel_kind = 1; sel_idx = waste_n - 1; }
+        else if (kb_kind >= 6) {
+            int c = kb_kind - 6;
+            if (tn[c] > 0) { sel_kind = c + 2; sel_idx = tn[c] - 1; }
+        }
+    }
+    if (sel_kind && can_drop_foundation(sel_kind, sel_idx)) { move_to_foundation(); return; }
+    if (sel_kind) { sel_kind = 0; slog("deselect"); }
 }
 
 static int check_win(void)
@@ -364,6 +511,13 @@ void solitaire_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         if (k == 0) { draw_from_stock(); sel_kind = 0; return; }
         if (k == 1) {
             if (waste_n <= 0) return;
+            /* Double click on the waste: send it to its foundation. */
+            uint32_t now = timer_ticks();
+            if (sel_kind == 1 && last_click_kind == 1 && now - last_click_tick <= DBLCLICK_TICKS) {
+                last_click_kind = 0;
+                if (can_drop_foundation(1, waste_n - 1)) { move_to_foundation(); return; }
+            }
+            last_click_tick = now; last_click_kind = 1; last_click_idx = waste_n - 1;
             if (sel_kind == 1) { sel_kind = 0; slog("deselect"); }
             else { sel_kind = 1; sel_idx = waste_n - 1; slog("select waste"); }
             return;
@@ -380,6 +534,15 @@ void solitaire_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
     int c = h / 32, i = h % 32;            /* i == 31: empty column slot */
     if (sel_kind) {
         if (sel_kind == c + 2) {
+            /* Double click on the selected top card: straight to foundation. */
+            uint32_t dnow = timer_ticks();
+            if (i != 31 && i == tn[c] - 1 && last_click_kind == c + 2 &&
+                last_click_idx == i && dnow - last_click_tick <= DBLCLICK_TICKS &&
+                can_drop_foundation(c + 2, i)) {
+                last_click_kind = 0;
+                move_to_foundation();
+                return;
+            }
             /* same column: a face-up card lower down re-selects from there */
             if (i != 31 && i > sel_idx && i >= tdown[c]) {
                 sel_idx = i;
@@ -398,6 +561,14 @@ void solitaire_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         return;
     }
     if (i != 31 && i >= tdown[c]) {
+        uint32_t now = timer_ticks();
+        /* Double click on a single top card: straight to its foundation. */
+        if (i == tn[c] - 1 && last_click_kind == c + 2 && last_click_idx == i &&
+            now - last_click_tick <= DBLCLICK_TICKS) {
+            last_click_kind = 0;
+            if (can_drop_foundation(c + 2, i)) { sel_kind = c + 2; sel_idx = i; move_to_foundation(); return; }
+        }
+        last_click_tick = now; last_click_kind = c + 2; last_click_idx = i;
         sel_kind = c + 2;
         sel_idx = i;
         serial_write("solitaire: select ");
@@ -412,11 +583,42 @@ void solitaire_key(int ch)
     if (ch == 'n' || ch == 'N') {
         rng = (uint32_t)timer_ticks() * 2654435761u + 0x9E3779B9u;
         deal();
+        kb_on = 1; kb_kind = 0; kb_idx = 31;
         return;
     }
-    if (ch == 27 || ch == 'z' || ch == 'Z') {
+    /* Arrow keys arrive as ESC [ A..D (CSI), like every other game here. */
+    if (csi == 1) {
+        csi = 0;
+        if (ch == '[') { csi = 2; csi_tick = (int)timer_ticks(); return; }
+    } else if (csi == 2) {
+        csi = 0;
+        if (ch >= 'A' && ch <= 'D') {
+            kb_move(ch);
+            serial_write("solitaire: kb cursor ");
+            serial_write_dec((uint64_t)kb_kind);
+            serial_write(" ");
+            serial_write_dec((uint64_t)kb_idx);
+            serial_write("\n");
+            return;
+        }
+        return;
+    }
+    if (csi == 1 && (int)timer_ticks() - csi_tick > 30)
+        csi = 0;
+    if (ch == 27) {
+        if (sel_kind) { sel_kind = 0; slog("deselect"); }
+        csi = 1;
+        csi_tick = (int)timer_ticks();
+        return;
+    }
+    if (ch == 'z' || ch == 'Z') {
         if (sel_kind) { sel_kind = 0; slog("deselect"); }
         return;
+    }
+    if (!won) {
+        if (ch == '\r' || ch == '\n' || ch == ' ') { kb_activate(); return; }
+        if (ch == 'd' || ch == 'D') { draw_from_stock(); sel_kind = 0; return; }
+        if (ch == 'f' || ch == 'F') { kb_to_foundation(); return; }
     }
 }
 
@@ -524,6 +726,17 @@ void solitaire_draw(int x, int y, int w, int h)
                 draw_card_face(cx, cy, tcol[c][i], sel);
             }
         }
+        if (kb_on && kb_kind == c + 6 && tn[c] > 0) {
+            int ki = kb_idx;
+            if (ki >= tn[c]) ki = tn[c] - 1;
+            if (ki < tdown[c]) ki = tdown[c];
+            gfx_frame(cx - 2, y + tab_y(c, ki) - 2, CW + 4, CH + 4, w11_accent());
+        }
+    }
+    if (kb_on && kb_kind < 6) {
+        int kap;    /* top-row screen column of the keyboard cursor */
+        if (kb_kind == 0) kap = 0; else if (kb_kind == 1) kap = 1; else kap = kb_kind + 1;
+        gfx_frame(x + col_x(kap) - 2, sy - 2, CW + 4, CH + 4, w11_accent());
     }
 
     /* score and persisted record along the bottom edge */

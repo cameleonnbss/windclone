@@ -33,6 +33,28 @@ python3 tools/shots/readme-shots.py all
 Choose one session with `a` (desktop, Start menu, Explorer, Settings,
 PowerShell), `b` (browser), `c` (WinCraft) or `d` (DOOM).
 
+## Jeux et correctifs visuels (0.1.783)
+
+Captures reelles prises dans QEMU (1024×768). WinCraft : harnais
+`tools/tests/wincraft-test.py` et outil `tools/shots/wincraft-docs-shots.py`.
+Defauts visuels : scenarios `clock743`, `camera743` et `find` de
+`tools/qemu/qemu-desktop.py` sur l'ISO 0.1.783.
+
+| File | What it shows |
+|---|---|
+| `wincraft-menu-titre.png` | WinCraft title screen: logo, Solo / Options / Quitter over the 3D panorama. |
+| `wincraft-monde-3d.png` | WinCraft Solo world in 3D: terrain, trees, chest, ore, water, crosshair, hearts, hunger and hotbar. |
+| `wincraft-inventaire.png` | WinCraft inventory: 2×2 grid, storage rows, hotbar, crafted planks and sticks. |
+| `wincraft-etabli-crafting.png` | WinCraft crafting table screen: 3×3 grid, result slot, storage, with a recipe in place. |
+| `wincraft-four.png` | WinCraft furnace screen: input, fuel and output slots. |
+| `wincraft-coffre.png` | WinCraft chest screen: 27 storage slots. |
+| `defaut-barre-titre-avant-horloge.png` | Before the fix: colored noise in the Mica band above the Clock title bar. |
+| `defaut-barre-titre-apres-horloge.png` | After the fix (`gfx_local_backdrop` low-resolution interpolation): smooth title bar above the Clock window. |
+| `defaut-barre-titre-avant-camera.png` | Before the fix: colored noise above the Camera title bar. |
+| `defaut-barre-titre-apres-camera.png` | After the fix: smooth title bar above the Camera window. |
+| `defaut-fenetres-find-avant.png` | Before the fix: six `find` program windows stacked in cascade when `find` runs from the terminal. |
+| `defaut-fenetres-find-apres.png` | After the fix: `find`, `sort` and `fc` print in the terminal; no extra window is opened. |
+
 ## Older captures
 
 The other PNG files in this folder are historical captures from earlier beta

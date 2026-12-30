@@ -85,3 +85,16 @@ MIT du projet. Aucun code Microsoft ni asset Windows n'est inclus.
 is the unmodified gron v0.7.1 Windows amd64 binary by Tom Hudson, distributed
 under the MIT License; the full license text is in
 `resources/freeware/gron-LICENSE.txt`. Source: https://github.com/tomnomnom/gron
+
+## Lot programmes graphiques libres 0.1.782
+
+- **TinyCalc** : logiciel libre, auteur non nomme dans le README ; binaire et
+  source dans `resources/freeware/TinyCalc*`.
+- **TinyNotebook** : Copyright (c) 2026 Isaac Hronopoulos, licence MIT,
+  https://github.com/iSaaacH/TinyNotebook ; texte integral dans
+  `resources/freeware/TinyNotebook-LICENSE.txt`.
+- **Shiyin** : auteurs du depot https://github.com/zuihaodmianhua/shiyin,
+  licence MPL-2.0 ; texte integral dans `resources/freeware/Shiyin-LICENSE.txt`.
+- `resources/freeware/Shiyin-demo.wav` et `Shiyin-make_media.py` sont generes
+  par WindClone (code original MIT).
+

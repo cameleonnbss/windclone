@@ -4,8 +4,10 @@
  * assembly fast path in src/kernel/stubs.asm:
  *   - SYS_TICKS (23): reads the kernel's 100 Hz tick counter; the asm entry
  *     answers it without pushing all 15 GPRs or calling C.
- *   - SYS_LANG (28): an ordinary syscall that still takes the full C path,
- *     so the two numbers stay comparable across builds.
+ *   - SYS_GETPID (7): pid of the running task, answered by the asm short path.
+ *   - SYS_LANG (28): language id, also answered by the asm short path.
+ *   - SYS_GETPPID (12): parent pid, still on the full C path (it reads the
+ *     process table), so the fast and full paths stay comparable across builds.
  *
  * Also checks the fast-path answer is sane (ticks never go backwards, the
  * language id is 0 or 1), then exits 0. No scheduler interaction: safe to
@@ -82,14 +84,33 @@ void _start(int argc, char **argv)
     uint64_t t1 = rdtsc();
     out_line("ticks", "(SYS_TICKS, asm fast path)", N, t1 - t0);
 
+    long pid0 = wc_getpid();
+    t0 = rdtsc();
+    long pidacc = 0;
+    for (int i = 0; i < N; i++) {
+        long p = wc_getpid();
+        if (p != pid0)
+            pidacc = -1;
+    }
+    t1 = rdtsc();
+    out_line("getpid", "(SYS_GETPID, asm fast path)", N, t1 - t0);
+
     t0 = rdtsc();
     long lang = 0;
     for (int i = 0; i < N; i++)
         lang += wc_lang();
     t1 = rdtsc();
-    out_line("lang", "(SYS_LANG, full C path)", N, t1 - t0);
+    out_line("lang", "(SYS_LANG, asm fast path)", N, t1 - t0);
 
-    if ((lang != 0 && lang != N) || acc == 0x123456789ULL) {
+    t0 = rdtsc();
+    long ppid = 0;
+    for (int i = 0; i < N; i++)
+        ppid += wc_getppid();
+    t1 = rdtsc();
+    out_line("getppid", "(SYS_GETPPID, full C path)", N, t1 - t0);
+
+    if (pid0 < 0 || pidacc < 0 || (lang != 0 && lang != N) ||
+        acc == 0x123456789ULL || (ppid < 0 && pid0 > 0)) {
         wc_write(STDOUT_FILENO, "asmbench: syscall selftest failed\n", 34);
         wc_exit(1);
     }

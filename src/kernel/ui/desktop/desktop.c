@@ -1211,6 +1211,43 @@ int desktop_pointer_info(int pid, struct wc_pointer_info *out)
     return 0;
 }
 
+/* v0.1.782: pointer info for a Win32 shell surface opened with pid 0. */
+int desktop_win32_pointer(int slot, struct wc_pointer_info *out)
+{
+    if (out == 0 || slot < 0)
+        return WC_EINVAL;
+    int id = -1;
+    for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
+        if (wins[i].open && !wins[i].min && wins[i].kind == WIN_PROGRAM &&
+            wins[i].slot == slot) {
+            id = i;
+            break;
+        }
+    }
+    if (id < 0)
+        return WC_ENOENT;
+    struct window *w = &wins[id];
+    int cx, cy, cw, ch;
+    program_content_rect(w, &cx, &cy, &cw, &ch);
+    out->x = mouse_x() - cx;
+    out->y = mouse_y() - cy;
+    out->width = cw;
+    out->height = ch;
+    out->left = mouse_left() ? 1 : 0;
+    out->clicked = 0;
+    out->click_x = 0;
+    out->click_y = 0;
+    out->fullscreen = w->fullscreen ? 1 : 0;
+    out->reserved = (keyboard_ctrl_down() ? 1 : 0) | (keyboard_shift_down() ? 2 : 0);
+    out->right_clicked = 0;
+    out->right_click_x = 0;
+    out->right_click_y = 0;
+    out->middle_clicked = 0;
+    out->middle_click_x = 0;
+    out->middle_click_y = 0;
+    return 0;
+}
+
 /* Which tile a pointer in (mx,my) means: left/right edge for a half, and a top
  * or bottom end of that edge for a quarter. 0 when the pointer is in open
  * space. This is the one place the edge and corner rules live; the drop and

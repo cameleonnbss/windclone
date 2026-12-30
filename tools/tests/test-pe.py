@@ -36,9 +36,9 @@ import _wc_harness as h  # noqa: E402
 
 ROOT = h.ROOT
 ISO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
-LOG = "/tmp/wc-pe-test.log"
-MON = "/tmp/wc-pe-mon"
-QMP = "/tmp/wc-pe-qmp"
+LOG = os.environ.get("WC_PE_LOG", "/tmp/wc-pe-test.log")
+MON = os.environ.get("WC_PE_MON", "/tmp/wc-pe-mon")
+QMP = os.environ.get("WC_PE_QMP", "/tmp/wc-pe-qmp")
 
 
 def log_text():
@@ -76,7 +76,7 @@ def shot_crop_png(mon, path, cx, cy, cw, ch):
     the crop is quantised to a 256-colour palette (5 bits per channel, most
     frequent buckets kept), about 5 KiB instead of 16 KiB.
     """
-    tmp = "/tmp/wc-pe-dynamic.ppm"
+    tmp = os.environ.get("WC_PE_SHOT", "/tmp/wc-pe-dynamic.ppm")
     mon.shot(tmp)
     with open(tmp, "rb") as fh:
         data = fh.read()

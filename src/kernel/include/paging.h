@@ -21,6 +21,7 @@
 #define PTE_USER      0x004ULL
 #define PTE_PCD       0x010ULL   /* cache-disable: mandatory for MMIO     */
 #define PTE_PS        0x080ULL   /* "huge page" (2 MiB / 1 GiB) marker    */
+#define PTE_COW       0x200ULL   /* software bit: private page shared by fork */
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
 #define PTE_NX        0x8000000000000000ULL   /* no-execute (EFER.NXE)  */
 

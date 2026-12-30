@@ -17,7 +17,7 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 
 | Fichier | Rôle |
 | --- | --- |
-| `vendor/doom/` | Sources du moteur (80 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) ; `i_wcsound.c` (mélangeur DMX vers le SB16 du noyau) ; gardes `WINDCLONE_SOUND` dans `i_sound.c`/`m_config.c` |
+| `vendor/doom/` | Sources du moteur (81 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) ; `i_wcsound.c` (mélangeur DMX vers le SB16 du noyau) ; gardes `WINDCLONE_SOUND` dans `i_sound.c`/`m_config.c` ; `wc_port.c` (télémétrie du joueur pour les tests) |
 | `vendor/doom/wclib/` | Petits en-têtes libc (stdio, stdlib, string, ctype, math, errno…) qui déclarent ce que `src/kernel/ui/games/doom_libc.c` fournit |
 | `src/kernel/ui/games/doom_libc.c` | Bibliothèque C minimale du moteur : `fopen`/`fread`/`fseek` sur l'initrd (lecture seule), `malloc`/`free` sur le tas du noyau (`kmalloc`), `printf` vers le journal série, `exit()` qui revient au bureau par `longjmp`, tri, chaînes |
 | `src/kernel/ui/games/doom_wc.c` | Portage : `DG_Init`, `DG_DrawFrame`, `DG_SleepMs` (pauses `hlt` sur le minuteur 100 Hz), `DG_GetTicksMs`, `DG_GetKey` ; file de touches depuis les codes bruts du clavier (`keyboard_take_raw`) ; `doom_open`/`doom_frame`/`doom_draw`/`doom_close` |
@@ -208,6 +208,46 @@ n'utilise pas. `vendor/doom/i_wcsound.c` contient maintenant le module
 Résultat sur l'ISO 0.1.778 : `DOOM TEST OK`, 23 effets distincts, musique du
 titre et d'E1M1 lancées. Ce qui reste : timbre synthé simple (pas de FM OPL),
 percussions ignorées, pas de pitch bend ni de changement de volume par note.
+
+## Armes, munitions, dégâts et retour au menu (0.1.783)
+
+Le moteur doomgeneric joue déjà tout le jeu ; ce lot rend une partie complète
+vérifiable par le test de bout en bout, sans modifier le gameplay :
+
+- `vendor/doom/wc_port.c` (nouveau) expose `wc_doom_report()`, appelée à
+  chaque trame par `DG_DrawFrame` (`src/kernel/ui/games/doom_wc.c`). Elle lit
+  l'état réel du joueur (`player_t`, `players[0].weaponready`, `gamestate`,
+  `gameepisode`, `gamemap`) et journalise seulement les changements :
+  - `doom: player health=.. armor=.. weapons=0x.. ready=..` au démarrage ;
+  - `doom: ammo bullets=.. shells=.. rockets=.. cells=..` ;
+  - `doom: hurt A -> B` (dégâts, `player->health` baisse sans mort),
+    `doom: health A -> B`, `doom: armor A -> B` (verts/blancs) ;
+  - `doom: weapons 0x.. -> 0x..`, `doom: weapon ready A -> B` (changement
+    d'arme, 1 pistolet, 2 fusil à pompe, 3 fusil à canon scié, ...) ;
+  - `doom: intermission episode=E map=M` (écran de fin de niveau),
+    `doom: back to menu` (retour de `GS_LEVEL`/`GS_INTERMISSION` à
+    `GS_DEMOSCREEN`).
+- `tools/tests/doom-test.py` ajoute :
+  - `IDKFA` tapé touche par touche → munitions pleines (`bullets=200
+    shells=50 rockets=50 cells=300`), toutes les armes (`0x1ff`), armure ;
+  - touche `3` → le fusil à pompe est levé (`weapon ready -> 2`), Ctrl →
+    `doom: ammo bullets=200 shells=49` (un vrai obus dépensé ; le journal
+    `doom: sfx <nom>` n'est écrit qu'à la première lecture d'un son par
+    démarrage, `shotgn` peut déjà avoir été journalisé par un monstre) ;
+    touche `2` → retour au pistolet (`ready -> 1`) ;
+  - `idclev12` → E1M2 (`doom: level 1 2`, `doom: music e1m2`, capture
+    `/tmp/wc-b8-doom-e1m2.ppm`) ; marche 2,5 s puis attend qu'un monstre
+    blesse le joueur (`doom: hurt A -> B`, jusqu'à 18 s) ;
+  - Échap, Bas, Entrée (Options), Entrée (End Game), `y` → `doom: back to
+    menu`, `doom: state 3`, musique du titre relancée ; captures
+    `/tmp/wc-b8-doom-endgame.ppm` et `/tmp/wc-b8-doom-title-again.ppm` ;
+  - la fin de niveau elle-même (intermission) n'est pas déclenchée par le
+    test : pas de moyen déterministe de tuer tous les monstres d'E1M2 en
+    QEMU ; la télémétrie `doom: intermission` est en place pour un futur
+    scénario (démo dirigée ou route scriptée).
+
+Pour lancer : `python3 tools/tests/doom-test.py windclone.iso` (~4 min).
+Résultat sur l'ISO 0.1.783 : `DOOM TEST OK`, 0 FAIL.
 
 Crédit : la musique est constituée des pistes MIDI livrées dans
 `resources/games/freedoom1.wad` par le **projet Freedoom** (licence BSD

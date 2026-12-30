@@ -87,6 +87,11 @@ static uint8_t kstacks[PROC_MAX][PROC_KSTACK_SIZE] __attribute__((aligned(4096))
 #define VRUN_SCALE 1024ULL
 static int next_pid = 1;
 static int current = -1;    /* index into table of the running process */
+/* Exported for the assembly SYS_GETPID short path (stubs.asm): the pid of the
+ * task whose context is live, 0 when the scheduler is idle. Kept in step with
+ * every assignment to `current` below. */
+volatile uint64_t wc_current_pid;
+static unsigned starve_reports;
 static int rr;              /* round-robin cursor: next index to try */
 static int sched_active;    /* non-zero while proc_run_all drives the CPU */
 static int shell_pid;       /* the shell's own slot, 0 until it is claimed */
@@ -300,6 +305,8 @@ static int proc_setup_stack(struct proc *p, int argc,
         p->pages[p->npages].va = USER_TLS_ADDR;
         p->pages[p->npages].phys = tls_phys;
         p->pages[p->npages].writable = 1;
+        p->pages[p->npages].shared = 0;
+        p->pages[p->npages].cow = 0;
         p->pages[p->npages].exec = 0;
         p->npages++;
     }
@@ -349,6 +356,8 @@ static int proc_setup_stack(struct proc *p, int argc,
         p->pages[p->npages].va = va;
         p->pages[p->npages].phys = phys;
         p->pages[p->npages].writable = 1;
+        p->pages[p->npages].shared = 0;
+        p->pages[p->npages].cow = 0;
         p->pages[p->npages].exec = 0;
         p->npages++;
     }
@@ -431,9 +440,14 @@ static int proc_setup_stack(struct proc *p, int argc,
  * CR3 — every caller switches away first. */
 static void proc_free_mem(struct proc *p)
 {
-    for (unsigned i = 0; i < p->npages; i++)
-        if (p->pages[i].phys != 0)
+    for (unsigned i = 0; i < p->npages; i++) {
+        if (p->pages[i].phys == 0)
+            continue;
+        if (p->pages[i].cow)
+            proc_cow_release(p->pages[i].phys);
+        else
             unix_mmap_release_frame(p->pages[i].phys, p->pages[i].shared);
+    }
     p->npages = 0;
     paging_free_table_frames(p->tables, p->ntables);
     p->ntables = 0;
@@ -496,7 +510,14 @@ static int user_write_ok(uint64_t addr, uint64_t len)
         return 0;
     for (uint64_t page = addr & ~0xFFFULL; page < addr + len; page += 0x1000) {
         uint64_t flags = paging_flags(page);
-        if (!(flags & PTE_PRESENT) || !(flags & PTE_USER) || !(flags & PTE_WRITE))
+        if (!(flags & PTE_PRESENT) || !(flags & PTE_USER))
+            return 0;
+        if (flags & PTE_COW) {
+            if (!proc_cow_break_addr(page))
+                return 0;
+            flags = paging_flags(page);
+        }
+        if (!(flags & PTE_WRITE))
             return 0;
     }
     return 1;
@@ -1107,32 +1128,53 @@ int proc_fork(struct syscall_frame *f)
     paging_set_working((uint64_t *)(uintptr_t)ch->p4_virt);
     proc_sig_tramp_map(ch);
 
+    /* Copy-on-write fork (v0.1.785): private frames are shared, not copied.
+     * Writable pages are mapped read-only with PTE_COW in both processes; the
+     * first write copies the frame in cow_break_page(). Read-only private pages
+     * are shared too (they can never be written). MAP_SHARED pages keep their
+     * own pool reference so writes stay visible to both processes. */
     int ok = 1;
     for (unsigned i = 0; i < par->npages; i++) {
         if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
         if (par->pages[i].phys == 0) { ok = 0; break; }
-        uint64_t phys = 0;
+        uint64_t phys = par->pages[i].phys;
+        uint64_t flags;
+        int cow = 0;
         if (par->pages[i].shared) {
-            if (!unix_mmap_shared_addref(par->pages[i].phys)) { ok = 0; break; }
-            phys = par->pages[i].phys;
+            if (!unix_mmap_shared_addref(phys)) { ok = 0; break; }
+            flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0) |
+                    (par->pages[i].exec ? 0 : PTE_NX);
         } else {
-            phys = pmm_alloc_frame();
-            if (phys == 0) { ok = 0; break; }
-            memcpy((void *)(uintptr_t)pmm_phys_to_virt(phys),
-                   (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
-                   4096);
+            if (!proc_cow_addref(phys)) { ok = 0; break; }
+            cow = 1;
+            par->pages[i].cow = 1;
+            flags = PTE_USER | (par->pages[i].writable ? PTE_COW : 0) |
+                    (par->pages[i].exec ? 0 : PTE_NX);
         }
-        uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0) |
-                         (par->pages[i].exec ? 0 : PTE_NX);
         paging_map_page(par->pages[i].va, phys, flags);
         ch->pages[ch->npages].va = par->pages[i].va;
         ch->pages[ch->npages].phys = phys;
         ch->pages[ch->npages].writable = par->pages[i].writable;
         ch->pages[ch->npages].shared = par->pages[i].shared;
+        ch->pages[ch->npages].cow = cow;
         ch->pages[ch->npages].exec = par->pages[i].exec;
         ch->npages++;
     }
     paging_set_table_sink(NULL, NULL, 0);
+    /* Parent's writable private pages must lose PTE_WRITE now that the child
+     * shares them; without this the parent would write the shared frame and
+     * silently change the child's memory. Read-only pages already match. */
+    if (ok) {
+        paging_set_working(old_working);
+        for (unsigned i = 0; i < par->npages; i++) {
+            if (par->pages[i].shared || par->pages[i].cow == 0)
+                continue;
+            uint64_t flags = PTE_USER |
+                             (par->pages[i].writable ? PTE_COW : 0) |
+                             (par->pages[i].exec ? 0 : PTE_NX);
+            paging_map_page(par->pages[i].va, par->pages[i].phys, flags);
+        }
+    }
     paging_set_working(old_working);
     if (!ok) {
         proc_free_mem(ch);
@@ -2046,6 +2088,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
 {
     uint64_t sw_t0 = perf_rdtsc();
     int c = current;
+    table[c].wait_ticks = 0;
     ctx_copy_asm(&table[c].ctx, f);
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
@@ -2101,8 +2144,10 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         if (mode == SWITCH_EXIT)
             proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
+        wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
         q->state = PROC_RUNNING;
         q->slice_left = proc_quantum_ticks(q->priority);
+        q->wait_ticks = 0;
         rr = (n + 1) % PROC_MAX;
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -2183,6 +2228,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         proc_free_space(&table[c]);
     perf_count_ctx(perf_rdtsc() - sw_t0);
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     user_exit_to_kernel();
 }
@@ -2223,6 +2269,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
     table[c].state = PROC_READY;
+    table[c].wait_ticks = 0;
     table[c].cpu_ticks++;
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
 
@@ -2267,12 +2314,40 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     if (table[c].slice_left > 0)
         table[c].slice_left--;
+    int starve = -1;
+    uint32_t starve_wait = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (i == c || p->state != PROC_READY)
+            continue;
+        if (p->wait_ticks < 0xFFFFFFFFu)
+            p->wait_ticks++;
+        if (p->wait_ticks >= PROC_STARVE_TICKS && p->wait_ticks > starve_wait) {
+            starve = i;
+            starve_wait = p->wait_ticks;
+        }
+    }
     int n = pick_ready_excluding(rr, c);
     if (n >= 0) {
         int cur_level = sched_level(table[c].priority);
         int new_level = sched_level(table[n].priority);
         if (sched_keep_current(cur_level, new_level, table[c].slice_left))
             n = -1;                 /* current keeps the CPU for its quantum */
+    }
+    /* Starvation guard (v0.1.786): a READY task that has waited
+     * PROC_STARVE_TICKS ticks takes the CPU even if the current task is on a
+     * higher level and still owns its quantum. Weighted-fair vruntime already
+     * guarantees progress; this hard cap bounds the wait to 40 ms. */
+    if (starve >= 0 && (n < 0 || starve_wait > table[n].wait_ticks)) {
+        n = starve;
+        if (starve_reports < 8) {
+            starve_reports++;
+            serial_write("proc: starvation guard switched to pid ");
+            serial_write_dec((uint64_t)table[n].pid);
+            serial_write(" waited ");
+            serial_write_dec((uint64_t)starve_wait);
+            serial_write(" ticks\n");
+        }
     }
     if (n < 0) {
         /* Nobody else to run (or the quantum still holds): give c its RUNNING
@@ -2286,8 +2361,10 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     struct proc *q = &table[n];
     current = n;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     q->state = PROC_RUNNING;
     q->slice_left = proc_quantum_ticks(q->priority);
+    q->wait_ticks = 0;
     rr = (n + 1) % PROC_MAX;
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -3140,6 +3217,7 @@ void proc_run_all(void)
     serial_write("sched: round-robin over the process table\n");
     sched_active = 1;
     current = first;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     table[first].state = PROC_RUNNING;
     rr = (first + 1) % PROC_MAX;
 
@@ -3157,6 +3235,7 @@ void proc_run_all(void)
     /* Reached only when the last process exited and unwound here. */
     sched_active = 0;
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_table_sweep();
@@ -3193,6 +3272,7 @@ static void sched_unwind_to_idle(int free_idx)
         table[current].fx_valid = 1;
     }
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     if (free_idx >= 0)
@@ -3372,9 +3452,11 @@ void proc_sched_visit(void)
     visit_slices = 0;
 
     current = first;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     struct proc *p = &table[first];
     p->state = PROC_RUNNING;
     p->slice_left = proc_quantum_ticks(p->priority);
+    p->wait_ticks = 0;
     rr = (first + 1) % PROC_MAX;
 
     gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
@@ -3404,6 +3486,7 @@ void proc_sched_visit(void)
     sched_active = 0;
     sched_idle_driven = 0;
     current = -1;
+    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_reap_live();

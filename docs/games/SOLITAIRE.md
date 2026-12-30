@@ -31,9 +31,21 @@ Exécuter.
 | --- | --- |
 | Clic sur la pioche | Retourner une carte / recycler le rebut |
 | Clic sur une carte visible, puis sur une colonne ou une fondation | Déplacer |
+| Double-clic sur la carte du rebut ou sur la carte haute d'une colonne | Envoyer directement vers la fondation (seuil 300 ms) |
 | Clic sur la même carte, Échap ou Z | Annuler la sélection |
 | N | Nouvelle partie |
+| Flèches gauche / droite | Déplacer le curseur clavier sur la ligne du haut (pioche, rebut, 4 fondations) ou entre les colonnes |
+| Flèches bas / haut | Descendre dans une colonne (carte face visible), remonter puis revenir à la ligne du haut |
+| Entrée ou Espace | Cliquer sur la cible sous le curseur (piocher, sélectionner, poser) |
+| D | Piocher une carte |
+| F | Envoyer la carte sélectionnée (ou la carte sous le curseur) vers sa fondation |
 | Croix de la fenêtre | Fermer et revenir au bureau |
+
+Le curseur clavier (0.1.783) suit la disposition d'une fenêtre Windows :
+ligne du haut = pioche, rebut, les 4 fondations ; en dessous, les colonnes 1 à
+7. Un cadre bleu entoure la carte visée (ou la carte haute d'une colonne) et
+`N` remet le curseur sur la pioche. Les actions passent par les mêmes fonctions
+que la souris et journalisent `solitaire: select/deselect/move/foundation/draw`.
 
 ## Fichiers
 

@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent
+USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -947,7 +947,9 @@ build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_a
 	python3 tools/assets/make-win32-dll.py
 	@touch $@
 
-build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def build/dinput8.def: build/win32_abi.stamp
+-include build/win32_import_libs.mk
+
+build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def build/dinput8.def build/win32_import_libs.mk: build/win32_abi.stamp
 
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
@@ -975,6 +977,9 @@ build/libwinmm.a: build/winmm.def build/win32_abi.stamp
 
 build/libdinput8.a: build/dinput8.def build/win32_abi.stamp
 	$(MINGW_DLLTOOL) -d build/dinput8.def -l $@
+
+# Import libraries for every DLL in win32_api.h (lot GUI 0.1.782).
+-include build/win32_import_libs.mk
 
 build/apps/HelloConsole.exe: tests/pe/hello_console.c tests/pe/hello_console_tls.S build/libkernel32.a
 	@mkdir -p build/apps build/pe
