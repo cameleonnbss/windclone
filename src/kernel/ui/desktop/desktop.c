@@ -317,6 +317,7 @@ struct window {
     uint64_t anim_close;       /* tick the close transition began, 0 = none   */
     int paint_close_anim;      /* last close-shrink step a frame painted     */
     int ex_inst;               /* explorer instance: 0 or 1                   */
+    int sd_hidden;             /* hidden by Win+D, so Win+D restores only it  */
 };
 
 static struct window wins[WIN_TOTAL];
@@ -674,6 +675,9 @@ static void raise_window(int id)
     serial_write("wm: window raised pid ");
     serial_write_dec((uint64_t)(id >= 0 && id < WIN_TOTAL ? wins[id].pid : 0));
     serial_write("\n");
+    serial_write("wm: window raised id=");
+    serial_write_dec((uint64_t)(id >= 0 ? id : -1));
+    serial_write("\n");
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (order[i] != id)
             continue;
@@ -933,6 +937,18 @@ static void desktop_load_windows(int W, int H)
     }
 }
 
+/* A resize detaches a tiled window: the tiled rect was not a floating spot,
+ * so the next drag or double-click must restore to the size the user just
+ * made by hand, not back to the pre-snap rectangle. */
+static void snap_detach_for_resize(struct window *w)
+{
+    if (w->snap != SNAP_NONE) {
+        w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+        w->snap = SNAP_NONE;
+        klog("wm: snap detached");
+    }
+}
+
 static void set_maximised(struct window *w, int on, int W, int H)
 {
     if (on == w->max)
@@ -967,6 +983,15 @@ static void set_maximised(struct window *w, int on, int W, int H)
         w->fullscreen = 0;
         w->snap = SNAP_NONE;
         klog("wm: window restored");
+        serial_write("wm: title rect ");
+        serial_write_dec((uint64_t)w->x);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->y);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->w);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
         desktop_persist_windows();
     }
 }
@@ -7533,6 +7558,7 @@ static void ctx_act_legacy(int row, int W, int H)
         klog("wm: window move started");
     } else if (row == 1) {
         /* Taille: arm a resize on the bottom-right corner. */
+        snap_detach_for_resize(w);
         resizing = 1;
         resize_win = id;
         resize_mask = RS_RIGHT | RS_BOTTOM;
@@ -10385,6 +10411,16 @@ static void snap_key_window(int id, int key, int W, int H)
             w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
             w->snap = SNAP_NONE;
             klog("wm: window restored");
+            serial_write("wm: title rect ");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->y);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->w);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->h);
+            serial_write("\n");
+            desktop_persist_windows();
         } else {
             w->min = 1;
             w->anim_min = anim_clock();
@@ -10412,6 +10448,7 @@ static void snap_key_window(int id, int key, int W, int H)
                      (w->snap == SNAP_RIGHT) ? "droite" :
                      (w->snap == SNAP_TL || w->snap == SNAP_TR) ? "max" : "normal";
     klog("wm: snap %s", sn);
+    desktop_persist_windows();
 }
 
 /* --- system keys ------------------------------------------------------- */
@@ -11450,11 +11487,16 @@ static void toggle_show_desktop(void)
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (!wins[i].open)
             continue;
-        wins[i].min = anything_shown;
         if (anything_shown) {
+            if (wins[i].min) continue;      /* already minimised: leave it */
+            wins[i].min = 1;
+            wins[i].sd_hidden = 1;
             wins[i].anim_min = anim_clock();
             wins[i].paint_close = 0;
         } else {
+            if (!wins[i].sd_hidden) continue;   /* not hidden by Win+D */
+            wins[i].sd_hidden = 0;
+            wins[i].min = 0;
             wins[i].anim_min = 0;
             wins[i].anim_open = anim_clock();
             wins[i].paint_slide = ANIM_TRAVEL;
@@ -12523,6 +12565,7 @@ static void handle_press(int mx, int my, int W, int H)
                 serial_write(",");
                 serial_write_dec((uint64_t)w->y);
                 serial_write("\n");
+                desktop_persist_windows();
             }
         }
         snap_layout_open = 0;
@@ -13508,6 +13551,7 @@ static void handle_press(int mx, int my, int W, int H)
             int m = RS_TOP;
             if (mx < w->x + RESIZE_EDGE)         m |= RS_LEFT;
             if (mx >= w->x + w->w - RESIZE_EDGE) m |= RS_RIGHT;
+            snap_detach_for_resize(w);
             resizing = 1;
             resize_win = id;
             resize_mask = m;
@@ -13590,6 +13634,7 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write(",");
             serial_write_dec((uint64_t)w->h);
             serial_write("\n");
+            desktop_persist_windows();
             return;
         }
         dbl_id = id;
@@ -13651,6 +13696,7 @@ static void handle_press(int mx, int my, int W, int H)
         sel_icon = -1;
         int edge = w->max ? RS_NONE : resize_edge_at(w, mx, my);
         if (edge) {
+            snap_detach_for_resize(w);
             resizing = 1;
             resize_win = id;
             resize_mask = edge;
@@ -14320,6 +14366,7 @@ static void layout(void)
         wins[i].rx = wins[i].x;  wins[i].ry = wins[i].y;
         wins[i].rw = wins[i].w;  wins[i].rh = wins[i].h;
         wins[i].snap = SNAP_NONE;
+        wins[i].sd_hidden = 0;
         wins[i].anim_min = 0;
         wins[i].paint_close = 0;
         wins[i].desktop = 0;
@@ -16981,6 +17028,10 @@ void desktop_frame(void)
             serial_write_dec((uint64_t)wins[resize_win].w);
             serial_write(" h=");
             serial_write_dec((uint64_t)wins[resize_win].h);
+            serial_write(" x=");
+            serial_write_dec((uint64_t)wins[resize_win].x);
+            serial_write(" y=");
+            serial_write_dec((uint64_t)wins[resize_win].y);
             serial_write("\n");
         }
         if (dragging && !resizing) {
@@ -17005,6 +17056,16 @@ void desktop_frame(void)
                 snap_now = 1;
             }
             drag_restore = 0;
+            struct window *mw = &wins[drag_win];
+            serial_write("wm: window moved x=");
+            serial_write_dec((uint64_t)mw->x);
+            serial_write(" y=");
+            serial_write_dec((uint64_t)mw->y);
+            serial_write(" w=");
+            serial_write_dec((uint64_t)mw->w);
+            serial_write(" h=");
+            serial_write_dec((uint64_t)mw->h);
+            serial_write("\n");
         }
         /* Drag-and-drop: if a file was being dragged, open it in the target app */
         if (drag_file_active) {
