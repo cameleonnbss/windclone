@@ -727,7 +727,7 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   2 Mio, en-tete video 1 Mio, page 1 Mio, arene WebP 2 Mio) pour tenir avec
   la marge dynamique ; le decodeur video autonome garde ses tailles.
   Verification 0.1.764 : ce chiffre est la RAM réellement utilisable par le
-  PMM (MemTotal 48 504 kB sur l'ISO 0.1.800, soit 47,4 Mio ; carte Limine mesurée dans
+  PMM (MemTotal 48 452 kB sur l'ISO 0.1.800, soit 47,3 Mio ; carte Limine mesurée dans
   `docs/system/UNIX.md` et `docs/kernel/KERNEL_STRUCTURE.md`), pas une fuite ;
   le scénario `unixmem` mesure fork/mmap sans fuite (deltas 0 kB).
 ## Mise en page, suite (0.1.746)

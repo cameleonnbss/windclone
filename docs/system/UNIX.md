@@ -1829,12 +1829,12 @@ haut).
   `fold`, `fmt`, `shuf` via `/bin/tb`).
 - **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.800) :
   le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
-  type 0 (utilisable) 308 KiB + 47 480 KiB, soit 47 788 KiB (46,7 MiB) ;
+  type 0 (utilisable) 308 KiB + 47 428 KiB, soit 47 736 KiB (46,6 MiB) ;
   type 5 (bootloader récupérable) ~12,9 MiB ; type 6 (exécutable + modules)
-  80 176 + 64 920 + 317 680 KiB = 462 776 KiB (noyau + `initrd.tar` +
-  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.800, `pmm: frames=12126
-  free=11870` et `/proc/meminfo` : `MemTotal=48504 kB MemFree=31276 kB
-  MemUsed=17228 kB MemAvailable=31276 kB MemFreeLow=30412 kB` (47,4 Mio :
+  80 208 + 64 940 + 317 696 KiB = 462 844 KiB (noyau + `initrd.tar` +
+  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.800, `pmm: frames=12113
+  free=11857` et `/proc/meminfo` : `MemTotal=48452 kB MemFree=31224 kB
+  MemUsed=17228 kB MemAvailable=31224 kB MemFreeLow=30360 kB` (47,3 Mio :
   l'initrd a encore grossi avec les ressources des lots suivants). Le chiffre
   « 72 Mio de RAM utilisable » du lot navigateur reste la carte Limine réelle
   (512 Mio QEMU moins le noyau, l'initrd et l'image d'installation chargés en
@@ -1846,7 +1846,7 @@ haut).
   (`SYS_MEM_LIMIT 137`, refus mmap propre, remise à zéro) et
   `MemAvailable == MemFree` avec `delta=0 kB`. Limites : les régions type 5 et
   les pages de modules ne sont pas remises au PMM après le boot ; le pool
-  tmpfs de 64 Mio est réservé dans le `.bss` du noyau, hors des 47,8 Mio de PMM.
+  tmpfs de 64 Mio est réservé dans le `.bss` du noyau, hors des 46,6 Mio de PMM.
 - **FAT16 réel sur disque** : en plus des tmpfs, une image FAT16 de 16 Mio
   (`make_fat16_blank`) est montée `D:/` (FAT16 rw) ; `vfs_stat` sait
   maintenant répondre pour un chemin FAT (taille, mode, type), `rootfs/tmp/
