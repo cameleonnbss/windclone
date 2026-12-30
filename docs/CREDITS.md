@@ -1230,3 +1230,12 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/wincraft-fin-niveau3.png` (fin du niveau 3, 3/3) et
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
+
+
+## Lot cmd 18 (0.1.801)
+
+Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
+(`shell.c`), les tests et les scripts de preuve sont du code original
+WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
+BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
+reseau du noyau deja presents. Aucune nouvelle licence tierce.

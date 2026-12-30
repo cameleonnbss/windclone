@@ -1,4 +1,5 @@
 @echo off
+md /tmp/l17f
 echo === CMDCMDLINE ===
 echo CMDLINE=%cmdcmdline%
 echo %cmdcmdline%> /tmp/l17f/cmdline.txt
@@ -13,7 +14,6 @@ if errorlevel 1 echo SETX-PATH-FAIL
 echo PATH=%PATH%
 set PATH=C:\Windows\system32;C:\Windows;C:\outils
 echo === TAR BZIP2 ET XZ ===
-md /tmp/l17f
 md /tmp/l17f/outb
 md /tmp/l17f/outx
 md /tmp/l17f/src

@@ -2151,6 +2151,268 @@ def run_lot17f(iso, shot=None):
           "propages sys+user, tar bzip2/xz cree/liste/extrait, ping6 ::1 et fec0::2 reels")
 
 
+def run_lot18a(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot18a")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot18a\n")
+        wait_for(log, r"shell: batch file /tmp/lot18a\.bat", 30, mark)
+        wait_for(log, r"LOT18A-TERMINE", 90, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot18a\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch exec 'echo DIR=sub'",
+                r"shell: batch exec 'echo DIR=other'",
+                r"shell: batch exec 'echo REC=three\.txt'",
+                r"shell: batch exec 'echo REC=top\.txt'",
+                r"shell: batch for /f file=tmp/l18/data\.txt lines=4 delims=, tokens=1,3 usebackq=1 skip=1",
+                r"shell: batch exec 'echo ROW=alpha-rouge'",
+                r"shell: batch exec 'echo ROW=beta-vert'",
+                r"shell: batch exec 'echo ROW=gamma-bleu'",
+                r"shell: batch for /f source=command lines=\d+ delims== tokens=1 usebackq=1 skip=0",
+                r"shell: batch exec 'echo BQ=CLE'",
+                r"shell: batch exec 'echo NUM=10'",
+                r"shell: batch exec 'echo NUM=2'",
+                r"shell: batch exec 'echo NUM=30'",
+                r"shell: batch exec 'echo N=1'",
+                r"shell: batch exec 'echo N=2'",
+                r"shell: batch exec 'echo N=3'",
+                r"LOT18A-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot18a: missing proof %r" % pat)
+        time.sleep(0.4)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot18a.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot18a -> for /d, /r, /f usebackq+delims+tokens+skip+eol combines, /l")
+
+
+def run_lot18b(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot18b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot18b\n")
+        wait_for(log, r"shell: batch file /tmp/lot18b\.bat", 30, mark)
+        wait_for(log, r"LOT18B-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot18b\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch set V=bloc-apres",
+                r"shell: batch exec 'echo BLOC=bloc-apres'",
+                r"shell: batch exec 'echo LOOP=iter-1'",
+                r"shell: batch exec 'echo LOOP=iter-2'",
+                r"shell: batch exec 'echo LOOP=iter-3'",
+                r"shell: batch setlocal depth 1",
+                r"shell: delayed expansion off",
+                r"shell: batch exec 'echo INNER=!V!'",
+                r"shell: batch exec 'echo OUTER=iter-3'",
+                r"shell: batch setlocal depth 2",
+                r"shell: delayed expansion on",
+                r"shell: batch exec 'echo NESTED=niveau2'",
+                r"shell: batch endlocal depth 1",
+                r"shell: batch exec 'echo BACK=iter-3'",
+                r"shell: cmdcmdline C:\\Windows\\system32\\cmd\.exe /c C:\\tmp\\lot18b\.bat",
+                r"shell: findstr pattern=\"C:\\Windows\\system32\\cmd\.exe /c C:\\tmp\\lot18b\.bat\" matches=1",
+                r"shell: batch call /tmp/l18sub\.bat \(\d+ bytes\) level 1 args 2",
+                r"shell: batch exec 'echo SUB-ARGS=un,deux'",
+                r"shell: batch exec 'echo SURC=7'",
+                r"shell: batch call done /tmp/l18sub\.bat",
+                r"shell: batch exec 'echo SURC2=3'",
+                r"shell: cmd /c 'echo CMDC-OK'",
+                r"shell: cmd /c done errorlevel=0",
+                r"shell: cmd /c 'exit /b 5'",
+                r"shell: cmd /c exit code=5",
+                r"shell: batch exec 'echo RCCC=5'",
+                r"shell: cmd /k 'echo CMDK-OK'",
+                r"shell: cmd /k done errorlevel=0",
+                r"shell: cmd /c 'l18exit'",
+                r"shell: batch call /tmp/l18exit\.bat",
+                r"shell: batch exit /b 9",
+                r"shell: batch exec 'echo RCEX=9'",
+                r"LOT18B-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot18b: missing proof %r" % pat)
+        for wrong in (r"CMDCMD-WRONG", r"CALL-RET-FAIL", r"CALL-VAL-FAIL",
+                      r"CALL-RET2-FAIL", r"CMDC-EXIT-FAIL", r"CMDC-SCRIPT-RC-FAIL"):
+            if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot18b: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot18b.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot18b -> !var! dans bloc et boucle, setlocal enabledelayedexpansion "
+          "imbrique, %cmdcmdline%, call entre deux .bat avec args/code retour, "
+          "cmd /c et /k, exit /b propage")
+
+
+def run_lot18c(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot18c")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("run sleep 30\n")
+        wait_for(log, r"proc: spawned /bin/sleep as pid", 25, mark)
+        time.sleep(0.5)
+        mark = len(read_log(log))
+        mon.type_fast("bat lot18c\n")
+        wait_for(log, r"shell: batch file /tmp/lot18c\.bat", 30, mark)
+        wait_for(log, r"LOT18C-TERMINE", 240, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot18c\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: dir order opts=/b /o:n /a:-d path=tmp/l18c names=a_big\.txt,m_mid\.txt,z_small\.txt",
+                r"shell: dir order opts=/b /o:s /a:-d path=tmp/l18c names=z_small\.txt,a_big\.txt,m_mid\.txt",
+                r"shell: dir order opts=/b /o:d /a:-d path=tmp/l18c names=z_small\.txt,a_big\.txt,m_mid\.txt",
+                r"shell: dir order opts=/b /a:d path=tmp/l18c names=sub",
+                r"shell: dir order opts=/b /a:-d path=tmp/l18c names=a_big\.txt,m_mid\.txt,z_small\.txt",
+                r"shell: dir order opts=/b /a:h path=tmp/l18c names=hid\.txt",
+                r"shell: del /s tmp/l18c/del/\*\.tmp deleted=2",
+                r"shell: start /wait 'echo'",
+                r"shell: start /wait done pid \d+ errorlevel=0",
+                r"shell: start /wait 'exit'",
+                r"shell: start /wait done pid \d+ errorlevel=7",
+                r"shell: batch exec 'echo SWRC=7'",
+                r"tasklist: sleep .*",
+                r"shell: taskkill /im sleep killed=1",
+                r"shell: batch exec 'echo TKR=0'",
+                r"shell: reg add HKCU\\Software\\WCL18 /v Cle value=Valeur18 hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: reg query HKCU\\Software\\WCL18 /v Cle value=Valeur18 hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: reg export HKCU\\Software\\WCL18 -> tmp/l18c/reg\.txt count=1 hive=/registry-hkcu\.hive",
+                r"shell: reg import tmp/l18c/reg\.txt count=1 hive=/registry-hkcu\.hive",
+                r"shell: net user add name=alice hive=/net\.hive",
+                r"shell: net user query name=alice hive=/net\.hive",
+                r"shell: net localgroup add group=Users user=alice hive=/net\.hive",
+                r"shell: net localgroup query group=Users members=1 hive=/net\.hive",
+                r"shell: net user delete name=alice hive=/net\.hive",
+                r"shell: systeminfo version=0\.1\.801 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
+                r"shell: sc query WindCloneFS state=(RUNNING|STOPPED) real=1",
+                r"shell: schtasks create task=Lot18Task cmd=echo hive=/schtasks\.hive",
+                r"shell: schtasks query task=Lot18Task cmd=echo hive=/schtasks\.hive",
+                r"shell: schtasks run task=Lot18Task cmd=echo real=1 hive=/schtasks\.hive",
+                r"shell: schtasks delete task=Lot18Task hive=/schtasks\.hive",
+                r"shell: choice timeout default=B picked=B errorlevel=2",
+                r"shell: batch exec 'echo CHRC=2'",
+                r"shell: timeout seconds=1",
+                r"shell: batch exec 'echo TIMEOUT-RC=0'",
+                r"shell: where name=a_big\.txt path=/tmp/l18c/a_big\.txt found=1",
+                r"shell: where name=a_big\.txt total=1",
+                r"shell: xcopy tmp/l18c/xsrc -> tmp/l18c/xdst files=3 bytes=\d+ e=1 mir=0 date=0 attr=1 a=0 m=0 h=1",
+                r"shell: robocopy tmp/l18c/xsrc -> tmp/l18c/xdst2 files=3 bytes=\d+ e=1 mir=1 date=0 attr=1 a=0 m=0 h=0",
+                r"shell: comp a=tmp/l18c/f1\.txt b=tmp/l18c/f1\.txt identical=1 bytes=\d+",
+                r"shell: comp a=tmp/l18c/f1\.txt b=tmp/l18c/f2\.txt identical=0 offset=3",
+                r"shell: fc /b a=tmp/l18c/f1\.txt b=tmp/l18c/f1\.txt identical=1 bytes=\d+",
+                r"shell: fc /b a=tmp/l18c/f1\.txt b=tmp/l18c/f2\.txt identical=0 diffs=1 first=3",
+                r"shell: tree tmp/l18c/xsrc dirs=1 files=2 all=0 filesopt=1",
+                r"LOT18C-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot18c: missing proof %r" % pat)
+        for wrong in (r"DEL-A-FAIL", r"DEL-B-FAIL", r"DEL-KEEP-FAIL", r"START-WAIT-FAIL",
+                      r"START-WAIT-RC-FAIL", r"TASKKILL-RC-FAIL", r"CHOICE-TIMEOUT-FAIL",
+                      r"WHERE-R-FAIL", r"XCOPY-E-FAIL", r"XCOPY-H-FAIL", r"ROBOMIR-FAIL",
+                      r"COMP-SAME-FAIL", r"COMP-DIFF-FAIL", r"FCB-SAME-FAIL", r"FCB-DIFF-FAIL"):
+            if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot18c: wrong branch ran: %s" % wrong)
+        mon.click(668, 74)
+        time.sleep(0.6)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot18c.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot18c -> dir /o:n/s/d et /a:d/-d/h, del /s /q, start /wait, "
+          "tasklist/taskkill /IM /F, reg query/export/import, net user/localgroup, "
+          "systeminfo, sc query, schtasks, choice /t /d, timeout /t, where /r, "
+          "robocopy /MIR, xcopy /E /H /Y, comp, fc /b, tree /f")
+
+
+def run_lot18d(iso, shot=None):
+    srv = _start_lot17_server()
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot18d", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot18d\n")
+            wait_for(log, r"shell: batch file /tmp/lot18d\.bat", 30, mark)
+            wait_for(log, r"LOT18D-TERMINE", 120, mark)
+            wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot18d\.bat", 30, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"tls: proxy CONNECT 10\.0\.2\.2:8443",
+                    r"tls: proxy CONNECT established 200",
+                    r"shell: curl url=https://10\.0\.2\.2:8443/secure http=200 bytes=\d+ ok=1 secure=1 .* method=GET resume=0 exit=0 .* insecure=1.* proxy=10\.0\.2\.2:8888 http2=0",
+                    r"shell: batch exec 'echo RCC=0'",
+                    r"shell: findstr pattern=\"secure-lot16\" matches=1",
+                    r"shell: curl url=https://10\.0\.2\.2:8443/secure http=0 bytes=0 ok=0 secure=1 .* exit=60 .* proxy=10\.0\.2\.2:8888 http2=0",
+                    r"shell: batch exec 'echo RCV=60'",
+                    r"shell: curl http2 unsupported - using HTTP/1\.1",
+                    r"shell: batch exec 'echo RCH=0'",
+                    r"shell: findstr pattern=\"file-body-lot16\" matches=1",
+                    r"LOT18D-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot18d: missing proof %r" % pat)
+            for wrong in (r"CURL-CONNECT-FAIL", r"CURL-CONNECT-BODY-FAIL",
+                          r"CURL-CONNECT-CERT-FAIL", r"CURL-HTTP2-RC-FAIL",
+                          r"CURL-HTTP2-BODY-FAIL"):
+                if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot18d: wrong branch ran: %s" % wrong)
+            time.sleep(0.4)
+            qd._shot_png(mon, "/tmp/wc-cmd-lot18d.png")
+            if shot:
+                qd._shot_png(mon, shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        _stop_server(srv)
+    print("    ok: lot18d -> curl HTTPS par proxy avec tunnel CONNECT reel "
+          "(TLS verifie -k et certificat refuse sans -k), --http2 repli HTTP/1.1 documente")
+
+
+def run_lot18f(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot18f")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot18f\n")
+        wait_for(log, r"shell: batch file /tmp/lot18f\.bat", 30, mark)
+        wait_for(log, r"LOT18F-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot18f\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch exec 'echo LIGNE=pomme-3'",
+                r"shell: batch exec 'echo LIGNE=poire-4'",
+                r"shell: batch exec 'echo TOTAL=7'",
+                r"shell: batch exec 'echo DOUBLE=14'",
+                r"shell: cmd /c 'echo E2E-CMDC-OK'",
+                r"shell: cmd /c done errorlevel=0",
+                r"shell: cmd /c 'exit /b 4'",
+                r"shell: batch exec 'echo E2ERC=4'",
+                r"shell: findstr pattern=\"E2E-CMDC-OK\" matches=1",
+                r"shell: start /wait 'echo'",
+                r"shell: start /wait done pid \d+ errorlevel=0",
+                r"shell: comp a=tmp/l18f/a\.txt b=tmp/l18f/b\.txt identical=1 bytes=\d+",
+                r"shell: fc /b a=tmp/l18f/a\.txt b=tmp/l18f/b\.txt identical=1 bytes=\d+",
+                r"shell: batch call /tmp/l18sub\.bat .* level 1 args 2",
+                r"shell: batch exec 'echo SUBRC=7'",
+                r"LOT18F-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot18f: missing proof %r" % pat)
+        for wrong in (r"E2E-TOTAL-FAIL", r"E2E-DOUBLE-FAIL", r"E2E-CMDC-RC-FAIL",
+                      r"E2E-CMDC-OUT-FAIL", r"E2E-START-FAIL", r"E2E-COMP-FAIL",
+                      r"E2E-FCB-FAIL", r"E2E-CALL-RC-FAIL"):
+            if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot18f: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot18f.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot18f -> script complet bout en bout: for /f+call :label+delayed, "
+          "cmd /c + exit /b, redirection, start /wait, comp, fc /b, call l18sub")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -2189,6 +2451,11 @@ SCENARIOS = {
     "lot17d": run_lot17d,
     "lot17e": run_lot17e,
     "lot17f": run_lot17f,
+    "lot18a": run_lot18a,
+    "lot18b": run_lot18b,
+    "lot18c": run_lot18c,
+    "lot18d": run_lot18d,
+    "lot18f": run_lot18f,
 }
 
 
