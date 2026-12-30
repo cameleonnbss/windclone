@@ -2012,3 +2012,36 @@ haut).
 - Preuves : `tests/host/text_tests.sh` 244 -> 279 controles,
   `tests/host/coreutils_tests.sh` 125 -> 152, `tests/host/sh_tests.sh`
   100 -> 108 ; `make test-cxx` vert.
+
+## Base Unix 0.1.822 : compression, empreintes et outils de fichiers (issue #234)
+
+- `gzip`, `gunzip`, `zcat` : format gzip reel (en-tete, DEFLATE, CRC32,
+  ISIZE), `-d`, `-c`, `-k`, `-f`, `-t`, `-1` a `-9` acceptes, suffixe `.gz`
+  ajoute a la compression et retire a la decompression (avec `-d`/`gunzip`).
+  `zcat` est le meme binaire appellé par son nom et ecrit le flux decompresse
+  sur stdout. Interop verifiee avec le `gzip`/`gunzip` de l'hote dans les deux
+  sens (`tests/host/gzip_host_tests.sh`).
+- `md5sum`, `sha1sum`, `sha256sum` : sortie `hash  nom`, `-c`/`--check` pour
+  verifier un fichier de sommes (stdin accepte), `--quiet` pour n'afficher que
+  les echecs, code 1 si une somme differe ou si un fichier manque. Valeurs
+  comparees au systeme sur texte, binaire, fichier vide et fichier de plus de
+  1 Mio (1 200 000 octets).
+- `base64` : `-d`, `-w N` (`-w 0` n'ajoute aucun saut de ligne), `-i`, et
+  l'argument `-` pour l'entree standard ; `base32` partage le meme code.
+- `head`/`tail` : `-n N`, `-c N`, `-q` (pas d'en-tete), `-v` (en-tete force) ;
+  `tail -f` relit le fichier toutes les 100 ms et recopie les octets ajoutes.
+- `split` : `-b`, `-l`, `-n N` (N fichiers de tailles equilibrees), `-d`
+  (suffixes numeriques `00`, `01`). `csplit` : motif `/re/` (moteur BRE
+  partage), repetition `{N}`, fichiers `xx00`, `xx01`, ... ; sans motif
+  correspondant, le reste part dans le dernier fichier.
+- `tee -a`, `dd` `bs= count= skip= conv=notrunc status=none`, `wc` `-l -w -m
+  -c` (`-m` compte les caracteres UTF-8, `-c` les octets) et ligne `total`
+  avec plusieurs fichiers, `du -s -h` et `df -h` (compteurs statfs live des
+  volumes FAT). Limites : `du` additionne les tailles de fichiers (pas les
+  clusters alloues) et les scenarios FAT16/FAT32 reels demandent QEMU.
+- `env`, `printenv`, `id`, `whoami`, `uname -a`, `sleep N.M` (fractions de
+  seconde) verifies par les tests hotes.
+- Preuves : `tests/host/gzip_host_tests.sh` 15 controles et
+  `tests/host/coreutils_tests.sh` 152 -> 216 controles ; `make -j1 test-cxx`
+  vert ; les builds freestanding des outils modifies sont verts. QEMU,
+  xorriso et nasm ne sont pas disponibles dans le bac a sable.
