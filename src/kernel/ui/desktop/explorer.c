@@ -23,6 +23,7 @@
 #include "mouse.h"
 #include "serial.h"
 #include "shell.h"
+#include "win32.h"
 #include "string.h"
 #include "timer.h"
 #include "rtc.h"
@@ -1494,6 +1495,15 @@ static void ex_open_file(const char *full)
                     serial_write("wm: explorer pe ");
                     serial_write(full);
                     serial_write("\n");
+                    /* Lot 10: double-clicking an .exe queues it like
+                     * CreateProcess without waiting; the Explorer stays
+                     * responsive and the idle loop runs the program. */
+                    {
+                        const char *sargv[1];
+                        sargv[0] = full;
+                        if (win32_spawn(full, 1, sargv) > 0)
+                            return;
+                    }
                     shell_exec_line(line);
                     return;
                 }

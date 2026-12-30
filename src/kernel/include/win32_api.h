@@ -821,6 +821,11 @@
 #define WIN32_API_GlobalLock                     732 /* kernel32 */
 #define WIN32_API_GlobalUnlock                   733 /* kernel32 */
 
-#define WIN32_API_COUNT 733
+/* Lot 10 (0.1.798): real child processes. */
+#define WIN32_API_CreateProcessA                 734 /* kernel32 */
+#define WIN32_API_CreateProcessW                 735 /* kernel32 */
+#define WIN32_API_GetExitCodeProcess             736 /* kernel32 */
+
+#define WIN32_API_COUNT 736
 
 #endif

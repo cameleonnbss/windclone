@@ -7953,10 +7953,16 @@ static void cmd_explorer(int argc, const char *const *argv)
 static void cmd_start(int argc, const char *const *argv)
 {
     int a = 1, wait_mode = 0;
-    while (a < argc && (argv[a][0] == '/' || argv[a][0] == '\0' ||
-                        (argv[a][0] == '"' && argv[a][1] == '"'))) {
-        if (ci_equal(argv[a], "/wait")) wait_mode = 1;
-        a++;                         /* switches and start's empty title */
+    while (a < argc) {
+        const char *s = argv[a];
+        if (s[0] == '\0' || (s[0] == '"' && s[1] == '"')) {
+            a++;                     /* start's empty title */
+        } else if (s[0] == '/' && !vfs_exists(s)) {
+            if (ci_equal(s, "/wait")) wait_mode = 1;
+            a++;                     /* switch, not an absolute path */
+        } else {
+            break;
+        }
     }
     if (a >= argc) {
         put_line("USAGE: START [/WAIT] <PROGRAMME> [ARGS]");
@@ -7983,6 +7989,39 @@ static void cmd_start(int argc, const char *const *argv)
         put_line("CHEMIN INVALIDE.");
         shell_set_errorlevel(1);
         return;
+    }
+    /* Lot 10 (0.1.801): START <programme.exe> queues the program the way
+     * CreateProcess does without waiting: the prompt returns at once and the
+     * idle loop runs the child. */
+    {
+        int pn = 0;
+        while (path[pn] != '\0')
+            pn++;
+        if (pn > 4 && path[pn - 4] == '.' &&
+            (path[pn - 3] == 'e' || path[pn - 3] == 'E') &&
+            (path[pn - 2] == 'x' || path[pn - 2] == 'X') &&
+            (path[pn - 1] == 'e' || path[pn - 1] == 'E') &&
+            vfs_exists(path)) {
+            char abspath[96];
+            int an = 0;
+            if (path[0] != '/' && an < 95)
+                abspath[an++] = '/';
+            for (int i = 0; path[i] != '\0' && an < 95; i++)
+                abspath[an++] = path[i];
+            abspath[an] = '\0';
+            const char *sargv[USER_ARG_MAX];
+            int sc = 0;
+            sargv[sc++] = abspath;
+            for (int i = a + 1; i < argc && sc < USER_ARG_MAX; i++)
+                sargv[sc++] = argv[i];
+            if (win32_spawn(abspath, sc, sargv) > 0) {
+                serial_write("shell: start queued ");
+                serial_write(abspath);
+                serial_write("\n");
+                shell_set_errorlevel(0);
+                return;
+            }
+        }
     }
     if (vfs_exists(path) && !shell_is_dir(path)) {
         char line[SHELL_COLS + 1];

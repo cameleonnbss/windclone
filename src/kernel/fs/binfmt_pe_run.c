@@ -46,6 +46,8 @@
 #include "kmalloc.h"
 #include "pe.h"
 #include "timer.h"
+#include "gdt.h"
+#include "proc.h"
 
 #define PE_MAX_IMAGE     (16 * 1024 * 1024)
 #define PE_MAX_FILE      (16 * 1024 * 1024)
@@ -102,6 +104,13 @@ static void pe_unmap_range(uint64_t base, uint64_t size)
 /* Base and size of the running exe: resource lookups use them (0.1.769). */
 static uint64_t g_exe_base;
 static uint32_t g_exe_size;
+/* Lot 10: path of the exe currently running, for LoadLibrary next to the exe. */
+static char g_exe_path[256];
+
+const char *pe_exe_path(void)
+{
+    return g_exe_path;
+}
 
 static void pe_unmap_all(void)
 {
@@ -1367,6 +1376,14 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
         return -1;
     }
 
+    {
+        unsigned n = 0;
+        while (path != NULL && path[n] && n + 1 < sizeof g_exe_path) {
+            g_exe_path[n] = path[n];
+            n++;
+        }
+        g_exe_path[n] = '\0';
+    }
     pe_unmap_all();
     unsigned len = 0;
     uint8_t *file = read_file(path, &len);
@@ -1574,4 +1591,119 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
     if (exit_code != NULL)
         *exit_code = code;
     return 0;
+}
+
+/* --- Lot 10: nested run of a child program --------------------------- */
+/* A Win32 parent that waits on a child does so inside WaitForSingleObject:
+ * the parent's ring-3 frame sits in kernel memory and its address space must
+ * stay untouched. The child therefore runs in its own cloned page table with
+ * its own kernel interrupt stack, while the loader bookkeeping and the Win32
+ * runtime state are saved and restored around it. */
+struct pe_snap {
+    struct pe_page pages[PE_MAX_PAGES];
+    unsigned npages;
+    struct pe_dyn_dll dyn[PE_MAX_DYNDLLS];
+    struct pe_exports win_ex;
+    int win_ex_ok;
+    uint64_t exe_base;
+    uint32_t exe_size;
+    char exe_path[256];
+};
+#define PE_SNAP_MAX 4
+static struct pe_snap pe_snaps[PE_SNAP_MAX];
+static int pe_snap_depth;
+static uint64_t pe_child_tables[PE_SNAP_MAX][PROC_TABLES_MAX];
+static unsigned pe_child_ntables[PE_SNAP_MAX];
+static uint8_t pe_child_kstack[PE_SNAP_MAX][16384] __attribute__((aligned(16)));
+
+extern uint64_t user_kernel_rsp, user_kernel_rbp, user_saved_rbx;
+extern uint64_t user_saved_r12, user_saved_r13, user_saved_r14, user_saved_r15;
+
+int pe_win32_run_child(const char *path, int *exit_code, int argc,
+                       const char *const *argv)
+{
+    if (pe_snap_depth >= PE_SNAP_MAX)
+        return -1;
+    int d = pe_snap_depth;
+    struct pe_snap *s = &pe_snaps[d];
+    memcpy(s->pages, pe_pages, sizeof pe_pages);
+    s->npages = pe_npages;
+    memcpy(s->dyn, pe_dyn, sizeof pe_dyn);
+    s->win_ex = g_win_ex;
+    s->win_ex_ok = g_win_ex_ok;
+    s->exe_base = g_exe_base;
+    s->exe_size = g_exe_size;
+    memcpy(s->exe_path, g_exe_path, sizeof g_exe_path);
+
+    if (win32_child_begin() != 0)
+        return -1;
+    pe_snap_depth++;
+    /* The child starts with empty loader bookkeeping; the parent's mapped
+     * frames stay in its own page table, which the child does not share. */
+    pe_npages = 0;
+    memset(pe_dyn, 0, sizeof pe_dyn);
+    memset(&g_win_ex, 0, sizeof g_win_ex);
+    g_win_ex_ok = 0;
+    g_exe_base = 0;
+    g_exe_size = 0;
+    g_exe_path[0] = '\0';
+
+    uint64_t *old_working = paging_get_working();
+    pe_child_ntables[d] = 0;
+    paging_set_table_sink(pe_child_tables[d], &pe_child_ntables[d],
+                          PROC_TABLES_MAX);
+    uint64_t cr3 = paging_clone_address_space();
+    paging_set_table_sink(NULL, NULL, 0);
+    if (cr3 == 0) {
+        paging_free_table_frames(pe_child_tables[d], pe_child_ntables[d]);
+        goto fail;
+    }
+    paging_set_working((uint64_t *)(uintptr_t)pmm_phys_to_virt(cr3));
+    paging_switch(cr3);
+    uint64_t old_rsp0 = gdt_irq_stack_top();
+    gdt_set_irq_stack_top((uint64_t)(uintptr_t)(pe_child_kstack[d] +
+                                                sizeof pe_child_kstack[d]));
+    uint64_t a_rsp = user_kernel_rsp, a_rbp = user_kernel_rbp;
+    uint64_t a_rbx = user_saved_rbx, a_r12 = user_saved_r12;
+    uint64_t a_r13 = user_saved_r13, a_r14 = user_saved_r14;
+    uint64_t a_r15 = user_saved_r15;
+
+    int rc = pe_win32_run(path, exit_code, argc, argv);
+
+    user_kernel_rsp = a_rsp;
+    user_kernel_rbp = a_rbp;
+    user_saved_rbx = a_rbx;
+    user_saved_r12 = a_r12;
+    user_saved_r13 = a_r13;
+    user_saved_r14 = a_r14;
+    user_saved_r15 = a_r15;
+    gdt_set_irq_stack_top(old_rsp0);
+    paging_set_working(old_working);
+    paging_switch(paging_kernel_cr3());
+    paging_free_table_frames(pe_child_tables[d], pe_child_ntables[d]);
+
+    pe_snap_depth--;
+    memcpy(pe_pages, s->pages, sizeof pe_pages);
+    pe_npages = s->npages;
+    memcpy(pe_dyn, s->dyn, sizeof pe_dyn);
+    g_win_ex = s->win_ex;
+    g_win_ex_ok = s->win_ex_ok;
+    g_exe_base = s->exe_base;
+    g_exe_size = s->exe_size;
+    memcpy(g_exe_path, s->exe_path, sizeof g_exe_path);
+    win32_child_end();
+    return rc;
+
+fail:
+    pe_snap_depth--;
+    memcpy(pe_pages, s->pages, sizeof pe_pages);
+    pe_npages = s->npages;
+    memcpy(pe_dyn, s->dyn, sizeof pe_dyn);
+    g_win_ex = s->win_ex;
+    g_win_ex_ok = s->win_ex_ok;
+    g_exe_base = s->exe_base;
+    g_exe_size = s->exe_size;
+    memcpy(g_exe_path, s->exe_path, sizeof g_exe_path);
+    win32_child_end();
+    return -1;
 }

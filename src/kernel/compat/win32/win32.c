@@ -309,6 +309,14 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
 static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                            uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                            int *upcalled);
+/* Lot 10 (0.1.801): CreateProcess and real child programs. */
+static int64_t win32_proc_call(struct syscall_frame *f, unsigned id,
+                               uint64_t a1, uint64_t a2, uint64_t a3);
+static int win32_proc_find(uint64_t h);
+static int win32_proc_close(uint64_t h);
+static int win32_proc_wait(uint64_t h, uint64_t ms, int64_t *result);
+static int dll_bare_candidate(const char *dir, const char *raw, char *out,
+                              unsigned cap);
 
 /* --- Win32 threads (v0.1.554) ---------------------------------------- */
 /* A thread is a ring-3 context saved exactly like a syscall frame (the
@@ -3438,6 +3446,11 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     if (id == WIN32_API___C_specific_handler)
         return 0;
+    /* Lot 10: CreateProcessA/W and GetExitCodeProcess live above the GUI
+     * threshold but belong to kernel32 and to this table. */
+    if (id == WIN32_API_CreateProcessA || id == WIN32_API_CreateProcessW ||
+        id == WIN32_API_GetExitCodeProcess)
+        return win32_proc_call(f, id, a1, a2, arg_on_stack(f, 10));
     if (id >= WIN32_API_bsearch && id <= WIN32_API_COUNT)
         return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
     if (id >= WIN32_API_AreFileApisANSI)
@@ -3579,6 +3592,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 1;
     }
     case WIN32_API_CloseHandle: {
+        if (win32_proc_find(a1) >= 0) {
+            serial_write("win32: CloseHandle process ");
+            serial_write_hex(a1);
+            serial_write("\n");
+            return (int64_t)(uint64_t)win32_proc_close(a1);
+        }
         int pidx = 0, pwr = 0;
         if (wpipe_decode(a1, WIN32_PIPE_HANDLE_BASE, &pidx, &pwr)) {
             struct win32_pipe *p = &wpipes[pidx];
@@ -3586,6 +3605,24 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             else    { if (p->rref > 0) p->rref--; }
             if (p->rref <= 0 && p->wref <= 0)
                 wpipe_free(pidx);
+            return 1;
+        }
+        struct win32_section *sec = wsec_for_handle(a1);
+        if (sec != NULL) {
+            serial_write("win32: CloseHandle mapping ");
+            serial_write_hex(a1);
+            serial_write("\n");
+            if (sec->handles > 0)
+                sec->handles--;
+            /* An anonymous section with no handle and no view left is
+             * released here; a file-backed one is flushed first. Named
+             * sections stay in the registry so another process can reopen. */
+            if (sec->handles == 0 && sec->views == 0 && !sec->named) {
+                if (sec->file_backed)
+                    wsec_flush_file(sec);
+                wsec_free_frames(sec);
+                memset(sec, 0, sizeof *sec);
+            }
             return 1;
         }
         struct win32_file *fh = file_for(a1);
@@ -3677,14 +3714,29 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (raw[i] == '/' || raw[i] == '\\' || raw[i] == ':')
                 bare = 0;
         if (bare) {
-            /* Windows searches the program's directory first: /apps here. */
-            unsigned n = 0;
-            const char *dir = "/apps/";
-            while (dir[n] && n + 1 < sizeof apps) { apps[n] = dir[n]; n++; }
-            for (unsigned i = 0; raw[i] && n + 1 < sizeof apps; i++)
-                apps[n++] = raw[i] == '\\' ? '/' : raw[i];
-            apps[n] = '\0';
-            if (vfs_file_exists(apps))
+            /* Lot 10: Windows searches the directory of the running exe first,
+             * then the system directory (/apps here), then the current one. */
+            char exedir[200];
+            exedir[0] = '\0';
+            const char *ep = pe_exe_path();
+            if (ep != NULL && ep[0] != '\0') {
+                const char *sl = NULL;
+                for (const char *q = ep; *q; q++)
+                    if (*q == '/' || *q == '\\')
+                        sl = q;
+                if (sl != NULL) {
+                    unsigned n = 0;
+                    for (const char *q = ep; q <= sl && n + 1 < sizeof exedir; q++)
+                        exedir[n++] = *q == '\\' ? '/' : *q;
+                    exedir[n] = '\0';
+                }
+            }
+            if (exedir[0] != '\0' &&
+                dll_bare_candidate(exedir, raw, apps, sizeof apps) &&
+                vfs_file_exists(apps))
+                path = apps;
+            else if (dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
+                     vfs_file_exists(apps))
                 path = apps;
         }
         uint64_t base = 0, entry = 0;
@@ -3978,6 +4030,11 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_WaitForSingleObject: {
         uint64_t h = a1;
         uint64_t ms = a2;
+        {
+            int64_t wres = 0;
+            if (win32_proc_wait(h, ms, &wres) != 0)
+                return wres;
+        }
         struct wthread *t = wt_find_handle(h);
         if (t == NULL) {
             if (ws_find(h) == NULL)
@@ -5549,13 +5606,27 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (raw[i] == '/' || raw[i] == '\\' || raw[i] == ':')
                 bare = 0;
         if (bare) {
-            unsigned n = 0;
-            const char *dir = "/apps/";
-            while (dir[n] && n + 1 < sizeof apps) { apps[n] = dir[n]; n++; }
-            for (unsigned i = 0; raw[i] && n + 1 < sizeof apps; i++)
-                apps[n++] = raw[i] == '\\' ? '/' : raw[i];
-            apps[n] = '\0';
-            if (vfs_file_exists(apps))
+            char exedir[200];
+            exedir[0] = '\0';
+            const char *ep = pe_exe_path();
+            if (ep != NULL && ep[0] != '\0') {
+                const char *sl = NULL;
+                for (const char *q = ep; *q; q++)
+                    if (*q == '/' || *q == '\\')
+                        sl = q;
+                if (sl != NULL) {
+                    unsigned n = 0;
+                    for (const char *q = ep; q <= sl && n + 1 < sizeof exedir; q++)
+                        exedir[n++] = *q == '\\' ? '/' : *q;
+                    exedir[n] = '\0';
+                }
+            }
+            if (exedir[0] != '\0' &&
+                dll_bare_candidate(exedir, raw, apps, sizeof apps) &&
+                vfs_file_exists(apps))
+                path = apps;
+            else if (dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
+                     vfs_file_exists(apps))
                 path = apps;
         }
         uint64_t base = 0, entry = 0;
@@ -8072,4 +8143,541 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
         if (st.wins[i].used && st.wins[i].visible)
             present_window(&st.wins[i]);
     return ret;
+}
+
+/* --- Lot 10 (0.1.801): CreateProcess, DLL voisine, enfants reels ------- */
+/* A Win32 child is cooperative: CreateProcess queues it and returns at once
+ * with a process handle; the child runs when its parent waits on that handle
+ * (WaitForSingleObject, nested run in its own address space) or, if nobody
+ * waits, from the kernel idle loop once the parent has left ring 3. Two
+ * Win32 programs never run at the same instant: the machine has one ring-3
+ * context, and this runtime keeps that honesty explicit. */
+#define WP_MAX 4
+#define WP_FREE 0
+#define WP_READY 1
+#define WP_RUNNING 2
+#define WP_DONE 3
+#define WP_HANDLE_BASE 0x4000ULL
+struct wproc {
+    int state;
+    uint64_t handle, pid;
+    int exit_code;
+    char path[160];
+    int argc;
+    char args[USER_ARG_MAX][160];
+};
+static struct wproc wprocs[WP_MAX];
+static uint64_t wp_next_pid = 1000;
+
+/* Build "dir/name" with forward slashes (dir keeps its trailing slash). */
+static int dll_bare_candidate(const char *dir, const char *raw, char *out,
+                              unsigned cap)
+{
+    unsigned n = 0;
+    for (; *dir && n + 1 < cap; dir++)
+        out[n++] = *dir;
+    for (; *raw && n + 1 < cap; raw++)
+        out[n++] = *raw == '\\' ? '/' : *raw;
+    out[n] = '\0';
+    return n > 0;
+}
+
+static int split_cmdline(const char *cmd, char out[][160], int max, int *count)
+{
+    int n = 0;
+    const char *p = cmd;
+    while (*p && n < max) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '\0')
+            break;
+        int q = 0, k = 0;
+        while (*p) {
+            if (*p == '"') {
+                q = !q;
+                p++;
+                continue;
+            }
+            if (!q && (*p == ' ' || *p == '\t'))
+                break;
+            if (k + 1 < 160)
+                out[n][k++] = *p;
+            p++;
+        }
+        out[n][k] = '\0';
+        if (k > 0)
+            n++;
+    }
+    *count = n;
+    return n;
+}
+
+static void copy_cap(char *dst, unsigned cap, const char *src)
+{
+    unsigned n = 0;
+    for (; src != NULL && src[n] && n + 1 < cap; n++)
+        dst[n] = src[n];
+    dst[n] = '\0';
+}
+
+static int resolve_prog_path(const char *app, char *out, unsigned cap)
+{
+    char raw[200], norm[256], with[300];
+    copy_cap(raw, sizeof raw, app);
+    unsigned n = 0;
+    while (raw[n])
+        n++;
+    if (n >= 2 && raw[0] == '"' && raw[n - 1] == '"') {
+        memmove(raw, raw + 1, n - 2);
+        raw[n - 2] = '\0';
+    }
+    if (raw[0] == '\0')
+        return -1;
+    if (win32_normalize_path(raw, norm, sizeof norm) != 0)
+        return -1;
+    /* Append .exe when the basename carries no extension. */
+    copy_cap(with, sizeof with, norm);
+    n = 0;
+    while (with[n])
+        n++;
+    int dot = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (with[i] == '/')
+            dot = 0;
+        else if (with[i] == '.')
+            dot = 1;
+    }
+    if (!dot && n + 5 < sizeof with) {
+        with[n++] = '.';
+        with[n++] = 'e';
+        with[n++] = 'x';
+        with[n++] = 'e';
+        with[n] = '\0';
+    }
+    int has_sep = 0;
+    for (const char *p = raw; *p; p++)
+        if (*p == '/' || *p == '\\' || *p == ':')
+            has_sep = 1;
+    char cand[320];
+    if (!has_sep) {
+        const char *ep = pe_exe_path();
+        if (ep != NULL && ep[0] != '\0') {
+            char dir[200];
+            const char *sl = NULL;
+            for (const char *q = ep; *q; q++)
+                if (*q == '/' || *q == '\\')
+                    sl = q;
+            if (sl != NULL) {
+                unsigned k = 0;
+                for (const char *q = ep; q <= sl && k + 1 < sizeof dir; q++)
+                    dir[k++] = *q == '\\' ? '/' : *q;
+                dir[k] = '\0';
+                if (dll_bare_candidate(dir, with, cand, sizeof cand) &&
+                    vfs_file_exists(cand)) {
+                    copy_cap(out, cap, cand);
+                    return 0;
+                }
+            }
+        }
+        if (dll_bare_candidate("/apps/", with[0] == '/' ? with + 1 : with,
+                               cand, sizeof cand) &&
+            vfs_file_exists(cand)) {
+            copy_cap(out, cap, cand);
+            return 0;
+        }
+        if (vfs_file_exists(with)) {
+            copy_cap(out, cap, with);
+            return 0;
+        }
+        return -1;
+    }
+    if (vfs_file_exists(with)) {
+        copy_cap(out, cap, with);
+        return 0;
+    }
+    if (vfs_file_exists(norm)) {
+        copy_cap(out, cap, norm);
+        return 0;
+    }
+    return -1;
+}
+
+static int win32_proc_start(const char *path, int argc,
+                            const char *const *argv, uint64_t *handle,
+                            uint32_t *pid)
+{
+    for (unsigned i = 0; i < WP_MAX; i++) {
+        struct wproc *p = &wprocs[i];
+        if (p->state != WP_FREE)
+            continue;
+        memset(p, 0, sizeof *p);
+        copy_cap(p->path, sizeof p->path, path);
+        p->argc = 0;
+        for (int a = 0; a < argc && p->argc < USER_ARG_MAX; a++) {
+            const char *s = (argv != NULL && argv[a] != NULL) ? argv[a] : path;
+            copy_cap(p->args[p->argc], sizeof p->args[0], s);
+            p->argc++;
+        }
+        if (p->argc == 0) {
+            copy_cap(p->args[0], sizeof p->args[0], path);
+            p->argc = 1;
+        }
+        p->state = WP_READY;
+        p->pid = wp_next_pid++;
+        p->handle = WP_HANDLE_BASE + i;
+        p->exit_code = -1;
+        if (handle != NULL)
+            *handle = p->handle;
+        if (pid != NULL)
+            *pid = (uint32_t)p->pid;
+        return 1;
+    }
+    return 0;
+}
+
+static int win32_proc_slot_run(int idx)
+{
+    struct wproc *p = &wprocs[idx];
+    if (p->state != WP_READY)
+        return 0;
+    p->state = WP_RUNNING;
+    const char *argv[USER_ARG_MAX];
+    for (int i = 0; i < p->argc; i++)
+        argv[i] = p->args[i];
+    int code = -1;
+    serial_write("win32: child run '");
+    serial_write(p->path);
+    serial_write("' args ");
+    serial_write_dec((uint64_t)p->argc);
+    serial_write("\n");
+    if (pe_win32_run_child(p->path, &code, p->argc, argv) != 0) {
+        serial_write("win32: child failed '");
+        serial_write(p->path);
+        serial_write("'\n");
+        code = -1;
+    }
+    p->exit_code = code;
+    p->state = WP_DONE;
+    serial_write("win32: child done '");
+    serial_write(p->path);
+    serial_write("' exit ");
+    serial_write_signed(code);
+    serial_write("\n");
+    return 1;
+}
+
+static int win32_proc_find(uint64_t h)
+{
+    if (h < WP_HANDLE_BASE || h >= WP_HANDLE_BASE + WP_MAX)
+        return -1;
+    int idx = (int)(h - WP_HANDLE_BASE);
+    if (wprocs[idx].state == WP_FREE || wprocs[idx].handle != h)
+        return -1;
+    return idx;
+}
+
+static int win32_proc_close(uint64_t h)
+{
+    int idx = win32_proc_find(h);
+    if (idx < 0)
+        return 0;
+    /* A queued child still owns its job slot: closing the handle only
+     * forgets the handle, the program still runs from the idle loop. */
+    if (wprocs[idx].state == WP_DONE) {
+        wprocs[idx].state = WP_FREE;
+        wprocs[idx].handle = 0;
+    }
+    return 1;
+}
+
+/* Returns 1 when `h` is a process handle and `*result` is the wait result. */
+static int win32_proc_wait(uint64_t h, uint64_t ms, int64_t *result)
+{
+    int idx = win32_proc_find(h);
+    if (idx < 0)
+        return 0;
+    struct wproc *p = &wprocs[idx];
+    if (p->state == WP_READY && ms != 0)
+        win32_proc_slot_run(idx);
+    if (p->state == WP_DONE) {
+        serial_write("win32: WaitForSingleObject process ");
+        serial_write_hex(h);
+        serial_write(" signalled exit ");
+        serial_write_signed(p->exit_code);
+        serial_write("\n");
+        *result = (int64_t)WAIT_OBJECT_0;
+    } else {
+        *result = (int64_t)WAIT_TIMEOUT;
+    }
+    return 1;
+}
+
+static int64_t win32_create_process(uint64_t uapp, uint64_t ucmd, uint64_t upi,
+                                    int wide)
+{
+    char app[200], cmd[512];
+    app[0] = '\0';
+    cmd[0] = '\0';
+    if (uapp != 0) {
+        int rc = wide ? u_wcstr(uapp, app, sizeof app)
+                      : u_cstr(uapp, app, sizeof app);
+        if (rc < 0) {
+            st.last_error = 87;         /* ERROR_INVALID_PARAMETER */
+            return 0;
+        }
+    }
+    if (ucmd != 0) {
+        int rc = wide ? u_wcstr(ucmd, cmd, sizeof cmd)
+                      : u_cstr(ucmd, cmd, sizeof cmd);
+        if (rc < 0) {
+            st.last_error = 87;
+            return 0;
+        }
+    }
+    if (app[0] == '\0' && cmd[0] == '\0') {
+        st.last_error = 87;
+        return 0;
+    }
+    char toks[USER_ARG_MAX][160];
+    int nt = 0;
+    if (cmd[0] != '\0')
+        split_cmdline(cmd, toks, USER_ARG_MAX, &nt);
+    if (app[0] == '\0') {
+        if (nt == 0) {
+            st.last_error = 87;
+            return 0;
+        }
+        copy_cap(app, sizeof app, toks[0]);
+    }
+    char path[256];
+    if (resolve_prog_path(app, path, sizeof path) != 0) {
+        serial_write("win32: CreateProcess not found '");
+        serial_write(app);
+        serial_write("'\n");
+        st.last_error = 2;              /* ERROR_FILE_NOT_FOUND */
+        return 0;
+    }
+    const char *argv[USER_ARG_MAX];
+    int argc = 0;
+    if (nt == 0)
+        argv[argc++] = path;
+    else
+        for (int i = 0; i < nt && argc < USER_ARG_MAX; i++)
+            argv[argc++] = toks[i];
+    uint64_t ph = 0;
+    uint32_t pid = 0;
+    if (!win32_proc_start(path, argc, argv, &ph, &pid)) {
+        st.last_error = 8;              /* ERROR_NOT_ENOUGH_MEMORY */
+        return 0;
+    }
+    if (upi != 0) {
+        uint64_t pi[3];
+        pi[0] = ph;                     /* hProcess */
+        pi[1] = ph;                     /* hThread (cooperative stand-in) */
+        pi[2] = ((uint64_t)pid << 32) | (uint64_t)pid;
+        if (!u_write(upi, pi, sizeof pi)) {
+            st.last_error = 87;
+            return 0;
+        }
+    }
+    serial_write("win32: CreateProcess '");
+    serial_write(path);
+    serial_write("' args ");
+    serial_write_dec((uint64_t)argc);
+    serial_write(" -> handle ");
+    serial_write_hex(ph);
+    serial_write(" pid ");
+    serial_write_dec(pid);
+    serial_write("\n");
+    return 1;
+}
+
+static int64_t win32_proc_call(struct syscall_frame *f, unsigned id,
+                               uint64_t a1, uint64_t a2, uint64_t a3)
+{
+    (void)f;
+    switch (id) {
+    case WIN32_API_CreateProcessA:
+        return win32_create_process(a1, a2, a3, 0);
+    case WIN32_API_CreateProcessW:
+        return win32_create_process(a1, a2, a3, 1);
+    case WIN32_API_GetExitCodeProcess: {
+        int idx = win32_proc_find(a1);
+        if (idx < 0) {
+            st.last_error = 6;          /* ERROR_INVALID_HANDLE */
+            return 0;
+        }
+        uint32_t code = wprocs[idx].state == WP_DONE
+                            ? (uint32_t)wprocs[idx].exit_code : 259u;
+        if (a2 != 0 && !u_write(a2, &code, 4)) {
+            st.last_error = 87;
+            return 0;
+        }
+        serial_write("win32: GetExitCodeProcess ");
+        serial_write_hex(a1);
+        serial_write(" -> ");
+        serial_write_dec(code);
+        serial_write("\n");
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+/* Queue a detached Win32 program (shell `start`, Explorer, address bar). */
+int win32_spawn(const char *path, int argc, const char *const *argv)
+{
+    uint64_t h = 0;
+    uint32_t pid = 0;
+    if (path == NULL || !win32_proc_start(path, argc, argv, &h, &pid))
+        return -1;
+    serial_write("win32: spawn '");
+    serial_write(path);
+    serial_write("' pid ");
+    serial_write_dec(pid);
+    serial_write("\n");
+    return (int)pid;
+}
+
+/* Run the oldest queued program. Called from the kernel idle loop. */
+int win32_pending_run_one(void)
+{
+    for (unsigned i = 0; i < WP_MAX; i++) {
+        if (wprocs[i].state == WP_READY && wprocs[i].handle == WP_HANDLE_BASE + i) {
+            win32_proc_slot_run((int)i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Save/clear and restore every piece of Win32 state a nested run touches. */
+struct win32_snap {
+    struct win32_state st;
+    struct wthread threads[PE_MAX_WTHREADS];
+    int th_cur, th_next_tid, th_started, th_thunk_mapped;
+    uint8_t th_fx_default[512];
+    struct wsync wsyncs[WS_MAX];
+    uint64_t ws_next_handle;
+    struct wt_page wt_pages[WT_MAX_PAGES];
+    unsigned wt_npages;
+    struct wsort_state wsort;
+    struct valloc_page vpages[VALLOC_MAX_PAGES];
+    unsigned nvpages;
+    uint64_t valloc_next, valloc_big_next;
+    struct win32_pipe wpipes[WIN32_MAX_PIPES];
+    char wpopen_cmd[WIN32_MAX_PIPES][256];
+    int wpopen_mode[WIN32_MAX_PIPES];
+    int wpopen_exit[WIN32_MAX_PIPES];
+    struct win32_section wsecs[WIN32_MAX_SECTIONS];
+    struct seh_state seh;
+    int gui_wide, gui_wave_rate;
+    uint64_t ucrt_argc_ptr, ucrt_argv_ptr, ucrt_wargv_ptr;
+    int ucrt_args_built;
+    uint64_t ucrt_iob_handles[3];
+    uint64_t ucrt_errno_cell, ucrt_strerror_buf, ucrt_tm_out;
+};
+#define WP_SNAP_MAX 4
+static struct win32_snap ws_snaps[WP_SNAP_MAX];
+static int ws_depth;
+
+int win32_child_begin(void)
+{
+    if (ws_depth >= WP_SNAP_MAX)
+        return -1;
+    struct win32_snap *s = &ws_snaps[ws_depth];
+    s->st = st;
+    memcpy(s->threads, threads, sizeof threads);
+    s->th_cur = th_cur;
+    s->th_next_tid = th_next_tid;
+    s->th_started = th_started;
+    s->th_thunk_mapped = th_thunk_mapped;
+    memcpy(s->th_fx_default, th_fx_default, sizeof th_fx_default);
+    memcpy(s->wsyncs, wsyncs, sizeof wsyncs);
+    s->ws_next_handle = ws_next_handle;
+    memcpy(s->wt_pages, wt_pages, sizeof wt_pages);
+    s->wt_npages = wt_npages;
+    s->wsort = wsort;
+    memcpy(s->vpages, vpages, sizeof vpages);
+    s->nvpages = nvpages;
+    s->valloc_next = valloc_next;
+    s->valloc_big_next = valloc_big_next;
+    memcpy(s->wpipes, wpipes, sizeof wpipes);
+    memcpy(s->wpopen_cmd, wpopen_cmd, sizeof wpopen_cmd);
+    memcpy(s->wpopen_mode, wpopen_mode, sizeof wpopen_mode);
+    memcpy(s->wpopen_exit, wpopen_exit, sizeof wpopen_exit);
+    memcpy(s->wsecs, wsecs, sizeof wsecs);
+    s->seh = seh;
+    s->gui_wide = gui_wide;
+    s->gui_wave_rate = gui_wave_rate;
+    s->ucrt_argc_ptr = ucrt_argc_ptr;
+    s->ucrt_argv_ptr = ucrt_argv_ptr;
+    s->ucrt_wargv_ptr = ucrt_wargv_ptr;
+    s->ucrt_args_built = ucrt_args_built;
+    memcpy(s->ucrt_iob_handles, ucrt_iob_handles, sizeof ucrt_iob_handles);
+    s->ucrt_errno_cell = ucrt_errno_cell;
+    s->ucrt_strerror_buf = ucrt_strerror_buf;
+    s->ucrt_tm_out = ucrt_tm_out;
+    ws_depth++;
+
+    /* The child starts with empty kernel-side registries. win32_begin()
+     * clears st, threads, wsyncs, wsort and vpages on its own; these are the
+     * ones it leaves alone and that cannot be shared with the parent. */
+    memset(wsecs, 0, sizeof wsecs);
+    memset(wpipes, 0, sizeof wpipes);
+    memset(wpopen_cmd, 0, sizeof wpopen_cmd);
+    memset(wpopen_mode, 0, sizeof wpopen_mode);
+    memset(wpopen_exit, 0, sizeof wpopen_exit);
+    memset(&wsort, 0, sizeof wsort);
+    memset(wsyncs, 0, sizeof wsyncs);
+    ws_next_handle = 0x3000;
+    memset(vpages, 0, sizeof vpages);
+    nvpages = 0;
+    valloc_next = VALLOC_BASE;
+    valloc_big_next = VALLOC_BIG_BASE;
+    seh_reset();
+    gui_wide = 0;
+    gui_wave_rate = 22050;
+    return 0;
+}
+
+void win32_child_end(void)
+{
+    if (ws_depth <= 0)
+        return;
+    ws_depth--;
+    struct win32_snap *s = &ws_snaps[ws_depth];
+    st = s->st;
+    memcpy(threads, s->threads, sizeof threads);
+    th_cur = s->th_cur;
+    th_next_tid = s->th_next_tid;
+    th_started = s->th_started;
+    th_thunk_mapped = s->th_thunk_mapped;
+    memcpy(th_fx_default, s->th_fx_default, sizeof th_fx_default);
+    memcpy(wsyncs, s->wsyncs, sizeof wsyncs);
+    ws_next_handle = s->ws_next_handle;
+    memcpy(wt_pages, s->wt_pages, sizeof wt_pages);
+    wt_npages = s->wt_npages;
+    wsort = s->wsort;
+    memcpy(vpages, s->vpages, sizeof vpages);
+    nvpages = s->nvpages;
+    valloc_next = s->valloc_next;
+    valloc_big_next = s->valloc_big_next;
+    memcpy(wpipes, s->wpipes, sizeof wpipes);
+    memcpy(wpopen_cmd, s->wpopen_cmd, sizeof wpopen_cmd);
+    memcpy(wpopen_mode, s->wpopen_mode, sizeof wpopen_mode);
+    memcpy(wpopen_exit, s->wpopen_exit, sizeof wpopen_exit);
+    memcpy(wsecs, s->wsecs, sizeof wsecs);
+    seh = s->seh;
+    gui_wide = s->gui_wide;
+    gui_wave_rate = s->gui_wave_rate;
+    ucrt_argc_ptr = s->ucrt_argc_ptr;
+    ucrt_argv_ptr = s->ucrt_argv_ptr;
+    ucrt_wargv_ptr = s->ucrt_wargv_ptr;
+    ucrt_args_built = s->ucrt_args_built;
+    memcpy(ucrt_iob_handles, s->ucrt_iob_handles, sizeof ucrt_iob_handles);
+    ucrt_errno_cell = s->ucrt_errno_cell;
+    ucrt_strerror_buf = s->ucrt_strerror_buf;
+    ucrt_tm_out = s->ucrt_tm_out;
 }

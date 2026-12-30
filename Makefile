@@ -962,7 +962,10 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/Tetris.exe build/apps/Solitaire.exe \
                  build/apps/HelloCompat.exe build/apps/HelloResource.exe \
                  build/apps/HelloFwd.dll build/apps/HelloFwd.exe \
-                 build/apps/Setup.exe
+                 build/apps/Setup.exe \
+                 build/apps/Lot10Child.exe build/apps/Lot10Parent.exe \
+                 build/apps/Lot10DllProbe.exe build/apps/Lot10MapProbe.exe \
+                 build/apps/Lot10Side.dll
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1158,6 +1161,35 @@ build/apps/HelloFwd.exe: tests/pe/hello_fwd_client.c build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_fwd_client.c -o build/pe/hello_fwd_client.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_fwd_client.o build/libkernel32.a
+
+# Lot 10 (0.1.801): CreateProcess child + parent probe, sibling DLL probe
+# (Lot10Side.dll is staged under /tests, not /apps, so the probe proves the
+# exe-directory search) and file mapping probe.
+build/apps/Lot10Child.exe: tests/pe/lot10_child.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_child.c -o build/pe/lot10_child.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_child.o build/libkernel32.a
+
+build/apps/Lot10Parent.exe: tests/pe/lot10_parent.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_parent.c -o build/pe/lot10_parent.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_parent.o build/libkernel32.a
+
+build/apps/Lot10DllProbe.exe: tests/pe/lot10_dll.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_dll.c -o build/pe/lot10_dll.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_dll.o build/libkernel32.a
+
+build/apps/Lot10MapProbe.exe: tests/pe/lot10_map.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_map.c -o build/pe/lot10_map.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_map.o build/libkernel32.a
+
+build/apps/Lot10Side.dll: tests/pe/lot10_side.c tests/pe/lot10_side.def build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_side.c -o build/pe/lot10_side.o
+	$(MINGW_DLLTOOL) -d tests/pe/lot10_side.def -e build/pe/lot10_side_exp.o -l build/lib10side.a --dllname Lot10Side.dll
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/lot10_side.o build/pe/lot10_side_exp.o
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
