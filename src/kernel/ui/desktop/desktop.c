@@ -2394,35 +2394,43 @@ void desktop_trash_changed(void);
 
 static enum wc_icon window_icon_for(const char *title, int kind)
 {
-    if (name_is(title, "Installer Windclone")) return WC_ICON_DRIVE;
-    if (name_is(title, "media")) return WC_ICON_FILE_VIDEO;
-    if (name_is(title, "recorder")) return WC_ICON_FILE_AUDIO;
-    if (name_is(title, "wordpad")) return WC_ICON_NOTEPAD;
-    if (name_is(title, "weather")) return WC_ICON_NETWORK_GLOBE;
-    if (name_is(title, "tasklist") || name_is(title, "taskmgr")) return WC_ICON_SYSTEM;
+    if (name_is(title, "Installer Windclone") || name_is(title, "Install WindClone") ||
+        name_is(title, "installer"))
+        return WC_ICON_SETUP_APP;
+    if (name_is(title, "media")) return WC_ICON_MEDIA_APP;
+    if (name_is(title, "recorder")) return WC_ICON_RECORDER_APP;
+    if (name_is(title, "wordpad")) return WC_ICON_WORDPAD_APP;
+    if (name_is(title, "weather") || name_is(title, "meteo")) return WC_ICON_WEATHER_APP;
+    if (name_is(title, "tasklist") || name_is(title, "taskmgr")) return WC_ICON_TASKMGR_APP;
+    if (name_is(title, "eventlog") || name_is(title, "eventvwr")) return WC_ICON_EVENTLOG_APP;
+    if (name_is(title, "devmgr") || name_is(title, "gestionnaire")) return WC_ICON_DEVMGR_APP;
+    if (name_is(title, "regedit") || name_is(title, "reg")) return WC_ICON_REGEDIT_APP;
+    if (name_is(title, "control") || name_is(title, "panneau")) return WC_ICON_CONTROL_APP;
+    if (name_is(title, "sticky")) return WC_ICON_STICKY_APP;
+    if (name_is(title, "pdf")) return WC_ICON_PDF_APP;
     if (kind == WIN_STATUS)   return WC_ICON_PC;
     if (kind == WIN_TRASH)    return desktop_trash_icon_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
-    if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
+    if (kind == WIN_EXPLORER || kind == WIN_EXPLORER2) return WC_ICON_EXPLORER;
     if (kind == WIN_CALC) return WC_ICON_CALC_APP;
     if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
     if (kind == WIN_PAINT) return WC_ICON_PAINT_APP;
-    if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
-    if (kind == WIN_EVENTLOG) return WC_ICON_SYSTEM;
-    if (kind == WIN_MEDIA) return WC_ICON_FILE_VIDEO;
+    if (kind == WIN_TASKMGR) return WC_ICON_TASKMGR_APP;
+    if (kind == WIN_EVENTLOG) return WC_ICON_EVENTLOG_APP;
+    if (kind == WIN_MEDIA) return WC_ICON_MEDIA_APP;
     if (kind == WIN_PHOTOS) return WC_ICON_PHOTOS;
-    if (kind == WIN_RECORDER) return WC_ICON_FILE_AUDIO;
-    if (kind == WIN_PDF) return WC_ICON_DOCUMENTS;
-    if (kind == WIN_WORDPAD) return WC_ICON_NOTEPAD;
-    if (kind == WIN_WEATHER) return WC_ICON_NETWORK_GLOBE;
+    if (kind == WIN_RECORDER) return WC_ICON_RECORDER_APP;
+    if (kind == WIN_PDF) return WC_ICON_PDF_APP;
+    if (kind == WIN_WORDPAD) return WC_ICON_WORDPAD_APP;
+    if (kind == WIN_WEATHER) return WC_ICON_WEATHER_APP;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
-    if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
-    if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
-    if (kind == WIN_DEVMGR) return WC_ICON_SETTINGS;
+    if (kind == WIN_CONTROL) return WC_ICON_CONTROL_APP;
+    if (kind == WIN_REGEDIT) return WC_ICON_REGEDIT_APP;
+    if (kind == WIN_DEVMGR) return WC_ICON_DEVMGR_APP;
     if (kind == WIN_SNIP) return WC_ICON_SNIP_APP;
     if (kind == WIN_CALENDAR) return WC_ICON_CALENDAR;
     if (kind == WIN_CLOCK) return WC_ICON_CLOCK;
-    if (kind == WIN_VIDEO) return WC_ICON_FILE_VIDEO;
+    if (kind == WIN_VIDEO) return WC_ICON_VIDEO_APP;
     if (kind == WIN_CAMERA) return WC_ICON_CAMERA;
     if (kind == WIN_CONTACTS) return WC_ICON_CONTACTS;
     if (kind == WIN_PHONE) return WC_ICON_PHONE;
@@ -2432,7 +2440,8 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_TETRIS) return WC_ICON_TETRIS_APP;
     if (kind == WIN_SOLITAIRE) return WC_ICON_SOLITAIRE_APP;
     if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
-    if (name_is(title, "browser"))      return WC_ICON_BROWSER;
+    if (name_is(title, "browser") || name_is(title, "Browser") ||
+        name_is(title, "Navigateur") || name_is(title, "navigateur")) return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
     if (name_is(title, "imgview"))      return WC_ICON_PHOTOS;
     if (name_is(title, "view"))         return WC_ICON_FILE_TEXT;
@@ -2451,8 +2460,9 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (name_is(title, "solitaire"))    return WC_ICON_SOLITAIRE_APP;
     if (name_is(title, "calendar") || name_is(title, "calendrier")) return WC_ICON_CALENDAR;
     if (name_is(title, "clock") || name_is(title, "horloge")) return WC_ICON_CLOCK;
-    if (name_is(title, "video") || name_is(title, "lecteurvideo")) return WC_ICON_FILE_VIDEO;
-    if (name_is(title, "control") || name_is(title, "panneau")) return WC_ICON_SETTINGS;
+    if (name_is(title, "video") || name_is(title, "lecteurvideo") ||
+        name_is(title, "vidplay")) return WC_ICON_VIDEO_APP;
+    if (name_is(title, "control") || name_is(title, "panneau")) return WC_ICON_CONTROL_APP;
     return WC_ICON_FILE_GENERIC;
 }
 
@@ -3646,7 +3656,12 @@ static void dnd_draw_cursor_badge(int mx, int my)
 static void draw_icon(int x, const char *label, int win, int y, int link)
 {
     int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
-    draw_window_icon(win, x + 4, y, isz);
+    /* Program tiles (Navigateur, Installer Windclone) share the WIN_PROGRAM
+     * slot; their label names the real icon, not the empty slot's window. */
+    if (win == WIN_PROGRAM)
+        icon_draw(window_icon_for(label, win), x + 4, y, isz);
+    else
+        draw_window_icon(win, x + 4, y, isz);
     if (link)
         gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
                                              x + 4, y + isz - 16);
@@ -9592,7 +9607,8 @@ int desktop_key_char(int ch)
             strcmp(line, "vidplay") != 0 && strcmp(line, "lecteurvideo") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
             strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
-            strcmp(line, "sticky") != 0 &&
+            strcmp(line, "sticky") != 0 && strcmp(line, "recorder") != 0 &&
+            strcmp(line, "installer") != 0 &&
             strcmp(line, "camera") != 0 && strcmp(line, "contacts") != 0 &&
             strcmp(line, "phone") != 0 && strcmp(line, "telephone") != 0 &&
             strcmp(line, "todo") != 0 && strcmp(line, "taches") != 0 &&
@@ -9653,9 +9669,17 @@ int desktop_key_char(int ch)
             } else if (line[0] == 'm' && line[1] == 'e' && line[2] == 'd' && line[3] == 'i' && line[4] == 'a' && line[5] == '\0') {
                 serial_write("shell: running 'media' from the prompt\n");
                 desktop_open_media(NULL);
+            } else if (strcmp(line, "recorder") == 0) {
+                serial_write("shell: running 'recorder' from the prompt\n");
+                desktop_open_recorder();
             } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
                 serial_write("shell: running 'pdf' from the prompt\n");
                 desktop_open_pdf("/docs/demo.pdf");
+            } else if (strcmp(line, "installer") == 0) {
+                serial_write("shell: running 'installer' from the prompt\n");
+                installer_open();
+                install_active = 1;
+                painted_once = 0;
             } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
                 serial_write("shell: running 'eventlog' from the prompt\n");
                 desktop_open_eventlog();
@@ -11678,6 +11702,13 @@ static void launch_program(const char *p)
     if (strcmp(p, "media") == 0) { desktop_open_media(NULL); return; }
     if (strcmp(p, "imgview") == 0) { desktop_open_photo(NULL); return; }
     if (strcmp(p, "wordpad") == 0) { desktop_open_wordpad(NULL); return; }
+    if (strcmp(p, "pdf") == 0) { desktop_open_pdf("/docs/demo.pdf"); return; }
+    if (strcmp(p, "installer") == 0) {
+        installer_open();
+        install_active = 1;
+        painted_once = 0;
+        return;
+    }
     if (strcmp(p, "sticky") == 0) { desktop_open_sticky(); return; }
     if (strcmp(p, "weather") == 0) { desktop_open_weather(); return; }
     if (strcmp(p, "recorder") == 0) { desktop_open_recorder(); return; }
@@ -11866,6 +11897,18 @@ static void perform_menu_action(int action)
         if (strcmp(p, "recorder") == 0) {
             serial_write("shell: launched 'recorder' from the start menu\n");
             desktop_open_recorder();
+            break;
+        }
+        if (strcmp(p, "pdf") == 0) {
+            serial_write("shell: launched 'pdf' from the start menu\n");
+            desktop_open_pdf("/docs/demo.pdf");
+            break;
+        }
+        if (strcmp(p, "installer") == 0) {
+            serial_write("shell: launched 'installer' from the start menu\n");
+            installer_open();
+            install_active = 1;
+            painted_once = 0;
             break;
         }
         if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) {

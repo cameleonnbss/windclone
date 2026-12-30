@@ -280,7 +280,7 @@ fichier d'asset. Le code du jeu est le nôtre ; les images viennent du pack libr
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Son d'éclaboussure `splash` (entrée dans l'eau, 0.1.640) | Réutilise `sfx100v2_footstep_wet_03.ogg` de la banque **100 CC0 SFX #2** de rubberduck (OpenGameArt, CC0 1.0, https://opengameart.org/content/100-cc0-sfx-2), déjà présente dans `resources/games/wincraft/sounds/` ; converti par `tools/assets/mkwcsfx.py` (`wcsfx_splash` dans `wcsfx_data.h`) | CC0 1.0 |
 | Ambiance de fond (grillons, boucle de 8 s, PCM 8 bits 8 000 Hz) | Enregistrement libre **Crickets Ambient Noise - loopable** de wolfgang (OpenGameArt, https://opengameart.org/content/crickets-ambient-noise-loopable), `resources/games/wincraft/sounds/crickets_1.mp3`, bouclé par `tools/assets/mkwcsfx.py` (`wcmusic_data` dans `wcsfx_data.h`) | CC0 1.0 |
-| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Fluent UI System Icons (Microsoft), `assets/Games/SVG/ic_fluent_games_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331`), manette remplie en bleu d'accent `#0078D4` (original `#212121`) ; source dans `resources/icons/free/fluentui/sources/games.svg`, convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | MIT (copyright 2020 Microsoft Corporation ; `LICENSE` dans `resources/icons/free/fluentui/`) |
+| Icône d'application dans le menu Démarrer et sur le bureau (`WC_ICON_WINCRAFT_APP`) | Bloc de terre herbe isométrique projeté depuis les deux vraies textures 64×64 du jeu, `resources/games/wincraft/hires/grass_top.png` et `grass_side.png` (**ambientCG Grass001** et **Ground037**, https://ambientcg.com, CC0 1.0), copiées dans `resources/icons/free/wincraft/sources/` ; géométrie du cube de `wincraft.c` (faces haut/gauche/droite, ombrage 256/224/160), sur-échantillonnage 4× (2× pour 256 px) + LANCZOS dans `tools/assets/mkfreeicons.py`, ICO multi-tailles `resources/icons/free/wincraft/wincraft.ico` puis tableau noyau par `tools/assets/mkicons.py` | CC0 1.0 (`LICENCE-ambientCG.txt`, `SOURCES.md` dans le dossier) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié
 ni approuvé par Mojang ou Microsoft.
@@ -334,7 +334,8 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 | Icône | Source | Licence |
 | --- | --- | --- |
 | Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
-| WinCraft (`WC_ICON_WINCRAFT_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : manette `assets/Games/SVG/ic_fluent_games_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), remplie en bleu d'accent `#0078D4` pour rester lisible sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
+| WinCraft (`WC_ICON_WINCRAFT_APP`) | Bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu, `resources/icons/free/wincraft/` : **ambientCG Grass001 + Ground037** (https://ambientcg.com, copies dans `resources/games/wincraft/hires/` et `resources/icons/free/wincraft/sources/`) | CC0 1.0 Universal (`LICENCE-ambientCG.txt`, `SOURCES.md`) |
+| Visionneuse PDF (`WC_ICON_PDF_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : `assets/Document PDF/SVG/ic_fluent_document_pdf_32_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), rempli en bleu d'accent `#0078D4` | MIT (copyright 2020 Microsoft Corporation) |
 | DOOM (`WC_ICON_DOOM_APP`) | Favicon du projet Freedoom, `resources/icons/free/freedoom/` : `favicon.png` de https://github.com/freedoom/freedoom.github.io (commit `0e7f8ca9`), visage pixel art du jeu libre | BSD 3-Clause modifiée (© 2001-2024 Contributors to the Freedoom project ; `COPYING.adoc` dans le dossier) |
 | Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : blocs tombants `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` pour rester lisibles sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
 
@@ -351,11 +352,35 @@ réelles déjà listées dans le tableau ci-dessus — `WC_ICON_PHOTOS`,
 `WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` (pack Windows
 HaydenReeve/WindowsIcons, artwork Microsoft) et `WC_ICON_PAINT_APP`
 (vraie icône Windows `paint.ico` du même pack HaydenReeve/WindowsIcons,
-artwork Microsoft). Le pack Windows et son `NOTICE.md` portent à 49 ICO ;
-`wincraft.ico` et `tetris.ico` sont des icônes Fluent UI System Icons
-(Microsoft, MIT) et `doom.ico` le favicon libre du projet Freedoom
-(BSD 3-Clause modifiée). Détail des
+artwork Microsoft). Le pack Windows est désormais committé au complet : les
+521 ICO de HaydenReeve/WindowsIcons, dont 63 sont utilisés par WindClone
+(artwork Microsoft) ; `tetris.ico` et `pdf.ico` sont des icônes Fluent UI
+System Icons (Microsoft, MIT), `wincraft.ico` est le bloc de terre herbe
+projeté depuis les textures CC0 ambientCG de WinCraft, et `doom.ico` le
+favicon libre du projet Freedoom (BSD 3-Clause modifiée). Détail des
 fonctions et des preuves dans `docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
+
+## Lot icônes et applis 0.1.805
+
+Revue complète des icônes listées dans `docs/ICONS.md` et `docs/ICONES.md` :
+les applis qui réutilisaient une icône de fichier ou un glyphe de remplacement
+reçoivent leur vraie icône Windows du pack HaydenReeve/WindowsIcons (artwork
+Microsoft, 521 ICO committés, 63 utilisés) : Météo (`applications/weather.ico`),
+Magnétophone (`applications/voice.ico`), Lecteur multimédia
+(`applications/groove2.ico`), Lecteur vidéo (`applications/movies.ico`),
+Gestionnaire des tâches (`applications/taskmanager.ico`), Observateur
+d'événements (`files/history.ico`), WordPad
+(`files/office/worddocument.ico`), Panneau de configuration
+(`applications/controlpanel.ico`), Éditeur de registre
+(`emblems/admintools.ico`), Gestionnaire de périphériques
+(`devices/computerchip.ico`), Bloc-notes autocollants
+(`applications/stickynotes.ico`), Installateur WindClone
+(`applications/package.ico`), dossiers Musique et Vidéos
+(`folders/music.ico`, `folders/videos.ico`). La Visionneuse PDF utilise
+l'icône libre Fluent UI Document PDF (MIT, `resources/icons/free/fluentui/`) et
+WinCraft son bloc de terre herbe CC0 (ambientCG, `resources/icons/free/wincraft/`).
+Aucune icône n'est dessinée à la main ; les crédits complets sont dans
+`docs/ICONES.md` et `resources/icons/NOTICE.md`.
 
 ## Ressources libres du bureau
 
@@ -364,7 +389,7 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface, sans), `CrimsonText-Regular.ttf`, `CrimsonText-Bold.ttf`, `CrimsonText-Italic.ttf` (serif), `JetBrainsMono-Regular.ttf` (mono), `DejaVuSansMono.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), Crimson Text (Sebastian Kosch / Google Fonts), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1 (`SELAWIK-LICENSE.txt`, `CRIMSONTEXT-OFL.txt`, `JETBRAINSMono-OFL.txt`, `MINECRAFT-FONT-OFL.txt`), licence DejaVu (`DEJAVU-LICENSE.txt`), EULA Microsoft |
-| `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (3 icônes libres : Fluent UI System Icons pour Tetris et WinCraft, favicon du projet Freedoom pour DOOM) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; BSD 3-Clause modifiée) |
+| `resources/icons/` | `windows/` (pack complet : 521 ICO HaydenReeve/WindowsIcons), `free/fluentui/` (Tetris, Visionneuse PDF), `free/wincraft/` (bloc de terre herbe, textures ambientCG CC0), `free/freedoom/` (DOOM, favicon Freedoom), `NOTICE.md` | Pack HaydenReeve/WindowsIcons (artwork Microsoft), Microsoft Fluent UI System Icons, ambientCG, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; CC0 1.0 ; BSD 3-Clause modifiée) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Le moteur de rendu du navigateur embarque les polices libres dans l'initrd

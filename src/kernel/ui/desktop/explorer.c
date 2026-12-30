@@ -424,8 +424,8 @@ static const struct ex_nav_item {
     { "documents",  "Documents",       "docs",     WC_ICON_DOCUMENTS },
     { "downloads",  "Téléchargements", "tmp",      WC_ICON_DOWNLOAD  },
     { "pictures",   "Images",          "Images",   WC_ICON_PICTURES  },
-    { "music",      "Musique",         "Musique",  WC_ICON_FILE_AUDIO },
-    { "videos",     "Vidéos",          "Vidéos",   WC_ICON_FILE_VIDEO },
+    { "music",      "Musique",         "Musique",  WC_ICON_MUSIC     },
+    { "videos",     "Vidéos",          "Vidéos",   WC_ICON_VIDEOS    },
     { "pc",         "Ce PC",           "",         WC_ICON_PC        },
     { "recycle_bin","Corbeille",       "Corbeille",WC_ICON_TRASH     },
 };

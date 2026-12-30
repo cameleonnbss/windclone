@@ -2,7 +2,8 @@
 
 WinCraft est un jeu de survie voxel 3D, écrit pour WindClone. C'est une
 application du bureau comme une autre : fenêtre Windows 11, icône libre
-Fluent UI Games (manette, MIT, `resources/icons/free/fluentui/wincraft.ico`),
+bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu
+(`resources/icons/free/wincraft/wincraft.ico`, ambientCG Grass001 + Ground037),
 lancement par l'icône du bureau, par le menu Démarrer (recherche « wincraft »)
 ou par la commande `wincraft` du terminal, plein écran avec F11.
 

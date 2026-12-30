@@ -7,12 +7,16 @@ reads each PNG and writes a multi-frame ICO (16, 24, 32, 48, 64 and 256 px)
 at the root of the same set. Every frame is rendered from the source at that
 exact size (an SVG is rasterised at 16, 24, 32, 48, 64 and 256 px; a PNG is
 reduced with Lanczos and upscaled with nearest neighbour to keep pixel art
-sharp), so no frame is a blurry resample of another. tools/assets/mkicons.py
-then turns those ICO frames into the kernel tables named by ICONS.md.
+sharp), so no frame is a blurry resample of another. The WinCraft icon is the
+exception in shape only: it is the grass block of the game projected from the
+two real CC0 textures (grass_top.png and grass_side.png), one frame per size.
+tools/assets/mkicons.py then turns those ICO frames into the kernel tables
+named by ICONS.md.
 
 Sets and rights (full text in resources/icons/NOTICE.md):
   freedoom     - freedoom/freedoom.github.io favicon, BSD-3-Clause modified (COPYING.adoc)
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
+  wincraft     - ambientCG Grass001 + Ground037 textures, CC0 1.0 (LICENCE-ambientCG.txt)
 
 Run: PYTHONPATH=/path/to/pillow:/path/to/resvg-py python3 tools/assets/mkfreeicons.py
 Requires Pillow and resvg-py (resvg_py).
@@ -30,13 +34,17 @@ FREE = os.path.join(ROOT, "resources/icons/free")
 SIZES = (16, 24, 32, 48, 64, 256)
 
 # set -> [(output name, source file in sources/)]
+# A None source marks an icon built from several files by a renderer below.
 ICONS = {
     "freedoom": [
         ("doom", "favicon.png"),
     ],
     "fluentui": [
         ("tetris", "tetris.svg"),
-        ("wincraft", "games.svg"),
+        ("pdf", "document_pdf.svg"),
+    ],
+    "wincraft": [
+        ("wincraft", None),
     ],
 }
 
@@ -55,19 +63,77 @@ def render(path, size):
     return im.convert("RGBA")
 
 
+def _cube_pixel(px, tex_top, tex_side, u, v):
+    """One pixel of the isometric grass block at normalised (u, v) in [0,1].
+
+    Same cube as the in-game block icons (wincraft.c build_block_cube_icon):
+    top vertex (0.5, 0.02), right (0.98, 0.26), front (0.5, 0.50), left
+    (0.02, 0.26), bottom (0.5, 0.98), lower-left (0.02, 0.74), lower-right
+    (0.98, 0.74). Top face samples grass_top, the two side faces sample
+    grass_side with the game's shading (top 256, left 224, right 160)."""
+    a = ((v - 0.02) / 0.24 + (u - 0.5) / 0.48) / 2
+    b = ((v - 0.02) / 0.24 - (u - 0.5) / 0.48) / 2
+    tw, th = tex_top.size
+    sw, sh = tex_side.size
+    if 0 <= a < 1 and 0 <= b < 1:
+        r, g, bl, al = tex_top.getpixel(
+            (min(tw - 1, int(b * tw)), min(th - 1, int(a * th))))
+        return (r, g, bl, al)
+    a = (u - 0.02) / 0.48
+    if 0 <= a < 1:
+        b = (v - 0.26 - 0.24 * a) / 0.48
+        if 0 <= b < 1:
+            r, g, bl, al = tex_side.getpixel(
+                (min(sw - 1, int(a * sw)), min(sh - 1, int(b * sh))))
+            return (r * 224 // 256, g * 224 // 256, bl * 224 // 256, al)
+    a = (u - 0.5) / 0.48
+    if 0 <= a < 1:
+        b = (v - 0.50 + 0.24 * a) / 0.48
+        if 0 <= b < 1:
+            r, g, bl, al = tex_side.getpixel(
+                (min(sw - 1, int(a * sw)), min(sh - 1, int(b * sh))))
+            return (r * 160 // 256, g * 160 // 256, bl * 160 // 256, al)
+    return (0, 0, 0, 0)
+
+
+def render_wincraft(size):
+    """The WinCraft grass block at exactly size x size, from the CC0 textures."""
+    base = os.path.join(FREE, "wincraft", "sources")
+    top = Image.open(os.path.join(base, "grass_top.png")).convert("RGBA")
+    side = Image.open(os.path.join(base, "grass_side.png")).convert("RGBA")
+    ss = 4 if size <= 64 else 2
+    big = size * ss
+    im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(big):
+        v = (y + 0.5) / big
+        for x in range(big):
+            px[x, y] = _cube_pixel(px, top, side, (x + 0.5) / big, v)
+    if ss > 1:
+        im = im.resize((size, size), Image.LANCZOS)
+    return im
+
+
 def main():
     for set_name, icons in ICONS.items():
         base = os.path.join(FREE, set_name)
         for name, src in icons:
-            path = os.path.join(base, "sources", src)
-            if not os.path.exists(path):
-                sys.exit("missing icon source: " + path)
-            frames = {size: render(path, size) for size in SIZES}
+            if src is None:
+                if set_name != "wincraft":
+                    sys.exit("no renderer for %s/%s" % (set_name, name))
+                frames = {size: render_wincraft(size) for size in SIZES}
+                label = "resources/icons/free/wincraft/sources/grass_{top,side}.png"
+            else:
+                path = os.path.join(base, "sources", src)
+                if not os.path.exists(path):
+                    sys.exit("missing icon source: " + path)
+                frames = {size: render(path, size) for size in SIZES}
+                label = os.path.relpath(path, ROOT)
             out = os.path.join(base, name + ".ico")
             frames[256].save(out, format="ICO",
                              sizes=[(s, s) for s in SIZES],
                              append_images=[frames[s] for s in SIZES if s != 256])
-            print("%s -> %s" % (os.path.relpath(path, ROOT), os.path.relpath(out, ROOT)))
+            print("%s -> %s" % (label, os.path.relpath(out, ROOT)))
 
 
 if __name__ == "__main__":

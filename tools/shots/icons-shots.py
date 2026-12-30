@@ -8,10 +8,14 @@ Boots the ISO on fresh disks and writes into docs/screenshots/:
   icones-menu-recherche-doom.png Start menu search result for "doom"
   icones-menu-applis.png         Start menu "Toutes les applications"
   icones-explorateur.png         Explorer: folder/file icons at 20 px
+  icones-menu-recherche-pdf.png Start menu search result for "pdf"
   icones-barre-taches-1.png      taskbar with Paint, Capture, Camera, Contacts, Phone
   icones-barre-taches-2.png      taskbar with To Do, WinCraft, DOOM, Tetris, Solitaire
+  icones-barre-taches-3.png      taskbar with Météo, Magnétophone, Lecteur multimédia,
+                                 Visionneuse PDF, Observateur d'événements, Gestionnaire
+                                 de périphériques
 
-Usage: python3 tools/shots/icons-shots.py [all|a|b] [iso]
+Usage: python3 tools/shots/icons-shots.py [all|a|b|c] [iso]
 """
 import importlib.util
 import os
@@ -104,6 +108,19 @@ def boot_a(W, H, m, log, shot, run_app, close_default_windows):
     mark = len(at.read_log(log))
     m.click(*qd.start_button())
     at.wait_serial(log, r"wm: start menu opened", 15, after=mark)
+    time.sleep(0.5)
+    mark = len(at.read_log(log))
+    m.type_text("pdf")
+    at.wait_serial(log, r"wm: start search pdf apps=1 ", 15, after=mark)
+    time.sleep(0.5)
+    shot("icones-menu-recherche-pdf")
+    m.key("esc")
+    time.sleep(0.3)
+    m.key("esc")
+    time.sleep(0.6)
+    mark = len(at.read_log(log))
+    m.click(*qd.start_button())
+    at.wait_serial(log, r"wm: start menu opened", 15, after=mark)
     time.sleep(0.6)
     qd.menu_open_all(m, W, H)
     time.sleep(0.8)
@@ -140,6 +157,21 @@ def boot_b(W, H, m, log, shot, run_app, close_default_windows):
     shot("icones-barre-taches-2")
 
 
+def boot_c(W, H, m, log, shot, run_app, close_default_windows):
+    close_default_windows()
+    for cmd, marker in [
+        ("weather", r"shell: running 'weather' from the prompt"),
+        ("recorder", r"shell: running 'recorder' from the prompt"),
+        ("media", r"shell: running 'media' from the prompt"),
+        ("pdf", r"shell: running 'pdf' from the prompt"),
+        ("eventlog", r"shell: running 'eventlog' from the prompt"),
+        ("devmgr", r"shell: running 'devmgr' from the prompt"),
+    ]:
+        run_app(cmd, marker)
+    time.sleep(1.5)
+    shot("icones-barre-taches-3")
+
+
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     iso = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "windclone.iso")
@@ -148,4 +180,6 @@ if __name__ == "__main__":
         run_boot(iso, out, "a", boot_a)
     if which in ("all", "b"):
         run_boot(iso, out, "b", boot_b)
+    if which in ("all", "c"):
+        run_boot(iso, out, "c", boot_c)
     print("ICONAUDIT DONE", flush=True)

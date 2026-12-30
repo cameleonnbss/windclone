@@ -127,13 +127,13 @@ int main(void)
        wc_light_emit(WC_B_TORCH_CEIL) == 14,
        "wall and ceiling torches emit light 14");
     ck(wc_light_emit(WC_B_LAVA) == 15, "lava emits light 15");
+    ck(wc_light_emit(WC_B_REDSTONE_TORCH) == 7, "redstone torch emits light 7");
     ck(wc_light_emit(WC_B_AIR) == 0, "air emits no light");
     ck(wc_light_emit(WC_B_STONE) == 0, "stone emits no light");
-    ck(wc_light_emit(WC_B_REDSTONE_TORCH) == 7, "redstone torch emits light 7");
     for (int b = 0; b < WC_BLOCK_COUNT; b++)
         if (b != WC_B_TORCH && b != WC_B_REDSTONE_TORCH && b != WC_B_LAVA &&
             !(b >= WC_B_TORCH_PX && b <= WC_B_TORCH_CEIL))
-            ck(wc_light_emit(b) == 0, "only torch and lava emit light");
+            ck(wc_light_emit(b) == 0, "only torch, redstone torch and lava emit light");
 
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
