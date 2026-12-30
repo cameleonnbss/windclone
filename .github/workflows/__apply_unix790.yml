@@ -2,6 +2,8 @@ name: __apply_unix790
 on:
   push:
     branches: [ freebuff/unix-tar2 ]
+permissions:
+  contents: write
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -10,6 +12,7 @@ jobs:
         with:
           ref: freebuff/unix-tar2
           fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: apply patch
         run: |
           set -euo pipefail
@@ -21,4 +24,4 @@ jobs:
           git config user.email "noreply@freebuff.com"
           git add docs/dev/COORDINATION.md docs/system/UNIX.md src/kernel/include/version.h src/user/chmod.c src/user/ls.c src/user/tar.c src/user/tar_core.h tests/cxx/tar_test.c tests/host/coreutils_tests.sh tests/host/tar_tests.sh
           git commit -m "Base Unix 0.1.790 : tar -r/--delete/--occurrence/--wildcards, chown dossiers, chmod symbolique X, ls setuid/setgid/sticky" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
-          git push origin HEAD:freebuff/unix-tar2
+          git push origin HEAD:refs/heads/freebuff/unix-tar2
