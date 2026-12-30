@@ -16,13 +16,13 @@ PASS: cow: 3D model, 16x16 face textures
 PASS: pig: 3D model
 PASS: zombie: 3D model, hostile
 PASS: world spawn point is logged
-world spawn: 47 31 85
+world spawn: 52 27 84
 PASS: a deep water column is logged for the drowning test
-test water: 21 22 68
+test water: 40 22 80
 PASS: a lava cell is logged for the burning test
-test lava: 47 31 90
-fps samples: [7, 6, 6, 7, 7, 8, 7]
-PASS: frames rendered continuously with AA (7 samples, median 7 fps on the shared VM)
+test lava: 52 28 89
+fps samples: [7, 6, 6, 6, 7, 4, 7]
+PASS: frames rendered continuously with AA (7 samples, median 6 fps on the shared VM)
 PASS: /aa ssaa3 selects 3x supersampling
 PASS: 3x supersampling is announced
 PASS: /aa auto returns to automatic anti-aliasing
@@ -54,7 +54,7 @@ inventory lost count: 30
 PASS: the given stack was in the inventory when the player died (30 items lost)
 PASS: respawn after death
 PASS: respawn position is logged
-PASS: respawned at the world spawn (79,31,69)
+PASS: respawned at the world spawn (68,27,68)
 PASS: inventory opens after respawn
 PASS: /weather rain sets the rainy weather
 PASS: rain weather is logged
