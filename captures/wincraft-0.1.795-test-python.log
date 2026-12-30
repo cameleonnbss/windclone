@@ -9,31 +9,31 @@ WindClone serial console online (COM1)
 pmm: map 1 type=0 base=0x0x52000 len_kb=308
 pmm: map 2 type=1 base=0x0x9fc00 len_kb=1
 pmm: map 3 type=1 base=0x0xf0000 len_kb=64
-pmm: map 4 type=0 base=0x0x100000 len_kb=48364
-pmm: map 5 type=5 base=0x0x303b000 len_kb=524
-pmm: map 6 type=6 base=0x0x30be000 len_kb=79824
-pmm: map 7 type=5 base=0x0x7eb2000 len_kb=20
-pmm: map 8 type=6 base=0x0x7eb7000 len_kb=64580
-pmm: map 9 type=5 base=0x0xbdc8000 len_kb=76
-pmm: map 10 type=6 base=0x0xbddb000 len_kb=317620
-pmm: map 11 type=5 base=0x0x1f408000 len_kb=12128
+pmm: map 4 type=0 base=0x0x100000 len_kb=48236
+pmm: map 5 type=5 base=0x0x301b000 len_kb=524
+pmm: map 6 type=6 base=0x0x309e000 len_kb=79856
+pmm: map 7 type=5 base=0x0x7e9a000 len_kb=20
+pmm: map 8 type=6 base=0x0x7e9f000 len_kb=64612
+pmm: map 9 type=5 base=0x0xbdb8000 len_kb=76
+pmm: map 10 type=6 base=0x0xbdcb000 len_kb=317620
+pmm: map 11 type=5 base=0x0x1f3f8000 len_kb=12192
 pmm: map 12 type=1 base=0x0x1ffe0000 len_kb=128
 pmm: map 13 type=7 base=0x0xfd000000 len_kb=3072
 pmm: map 14 type=1 base=0x0xfffc0000 len_kb=256
 pmm: map 15 type=1 base=0x0xfd00000000 len_kb=12582912
-pmm: frames=12347 free=12091 (bitmap covers 4096 MiB)
+pmm: frames=12315 free=12059 (bitmap covers 4096 MiB)
 step: pmm ok
 paging: own P4 live; vga window mapped at 0xB8000
 paging: self-checks passed (VGA translates, NULL page traps)
-mm: zones DMA total=4096 free=3840 | NORMAL total=8251 free=8247
-mm: buddy selftest ok free=12087 blocks o0=1 o3=0
+mm: zones DMA total=4096 free=3840 | NORMAL total=8219 free=8215
+mm: buddy selftest ok free=12055 blocks o0=1 o3=0
 step: paging ok
 gfx: framebuffer_count 1
 gfx: framebuffer 1024x768 bpp=32 pitch=4096 physical=0xfd000000
 gfx: no second display device
 vga: text console live (MMIO round-trip ok)
 kmalloc: heap live at 0x4000000000, 64 KiB mapped
-kmalloc selftest ok (heap 64 KiB mapped, free frames 12067)
+kmalloc selftest ok (heap 64 KiB mapped, free frames 12035)
 step: heap ok
 step: console ready
 step: memmap ok
@@ -73,7 +73,7 @@ WindClone serial console online (COM1)
 usb: no UHCI controller (8086:7020)
 irq0: timer interrupt firing
 step: interrupts armed (PIT 100Hz + PS/2 keyboard)
-initrd: /boot/initrd.tar (66129920 bytes), 425 files
+initrd: /boot/initrd.tar (66160640 bytes), 425 files
 initrd: /media/demo_hd.mp4 (57511 bytes)
 initrd: /media/demo30.mp4 (21649 bytes)
 initrd: /media/demo_h264.mp4 (47086 bytes)
@@ -196,8 +196,8 @@ WindClone serial console online (COM1)
 initrd: /bin/split (59224 bytes)
 initrd: /bin/dirname (59224 bytes)
 initrd: /bin/rev (151992 bytes)
-initrd: /bin/browser (2978184 bytes)
-initrd: /bin/tar (142760 bytes)
+initrd: /bin/browser (3002760 bytes)
+initrd: /bin/tar (146888 bytes)
 initrd: /bin/vanish (8616 bytes)
 initrd: /bin/comm (59224 bytes)
 initrd: /bin/certutil (9080 bytes)
@@ -564,17 +564,17 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 3706 kHz/1000 calibrated over 50 ms
-perf: boot pmm 3.088 ms (+3.088 ms)
-perf: boot paging 5.045 ms (+1.957 ms)
-perf: boot gfx 7.808 ms (+2.762 ms)
-perf: boot heap 9.266 ms (+1.458 ms)
-perf: boot interrupts 20.700 ms (+11.433 ms)
-perf: boot initrd 51.586 ms (+30.886 ms)
-perf: boot vfs 67.182 ms (+15.595 ms)
-perf: boot disk 77.763 ms (+10.580 ms)
-perf: boot total 88.469 ms
-rtc: hardware clock 03:32:52 24h bcd
+perf: tsc 3306 kHz/1000 calibrated over 50 ms
+perf: boot pmm 3.616 ms (+3.616 ms)
+perf: boot paging 5.637 ms (+2.021 ms)
+perf: boot gfx 9.114 ms (+3.477 ms)
+perf: boot heap 10.782 ms (+1.667 ms)
+perf: boot interrupts 21.872 ms (+11.090 ms)
+perf: boot initrd 58.826 ms (+36.953 ms)
+perf: boot vfs 80.163 ms (+21.336 ms)
+perf: boot disk 86.712 ms (+6.548 ms)
+perf: boot total 94.654 ms
+rtc: hardware clock 04:46:09 24h bcd
 rtc: date day 30 month 12 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -620,7 +620,7 @@ WindClone serial console online (COM1)
 icons: 74 ids x 5 sizes, 370 arrays, 0 placeholders, real icons from the ISO
 e1000: found 82540EM at 00:03.0
 e1000: link up, mac 52:54:00:12:34:56
-e1000: rx ring 8 desc @0x251c000, tx ring 8 desc @0x251d000
+e1000: rx ring 8 desc @0x253c000, tx ring 8 desc @0x253d000
 e1000: tx probe 60 bytes, descriptor done
 audio: no Sound Blaster 16 at 0x220 - sound disabled
 net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000
@@ -662,7 +662,7 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 clock: alarms saved 1
-uptime: 1s (ticks 104)
+uptime: 1s (ticks 103)
 user: starting /bin/hello from the initrd
 user: /bin/hello elf64, entry 0x400000, 2 segments, 2 pages (2 read-only), 103 bytes loaded, 0 zeroed, argv 1, entering ring 3
 hello from ring 3: this line was written by a user program
@@ -746,66 +746,66 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 4397 cycles/call
-asmbench: memcpy 64B x4096 = 181 cycles/call
-asmbench: memset 4096B x256 = 2419 cycles/call
-asmbench: strlen 255B x4096 = 475 cycles/call
-asmbench: ctxcopy 176B x4096 = 255 cycles/call
-asmbench: memmove 4096B x256 ref=44267 cycles/call asm=6087 cycles/call gain=86%
+asmbench: memcpy 4096B x128 = 4593 cycles/call
+asmbench: memcpy 64B x4096 = 245 cycles/call
+asmbench: memset 4096B x256 = 3297 cycles/call
+asmbench: strlen 255B x4096 = 469 cycles/call
+asmbench: ctxcopy 176B x4096 = 279 cycles/call
+asmbench: memmove 4096B x256 ref=51282 cycles/call asm=9027 cycles/call gain=82%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 1217 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 1855 cycles/call (SYS_TICKS, asm fast path)
-asmbench: getpid 20000 calls = 1898 cycles/call (SYS_GETPID, asm fast path)
-asmbench: lang 20000 calls = 2600 cycles/call (SYS_LANG, asm fast path)
-asmbench: getppid 20000 calls = 3077 cycles/call (SYS_GETPPID, full C path)
+asmbench: ticks 20000 calls = 2191 cycles/call (SYS_TICKS, asm fast path)
+asmbench: getpid 20000 calls = 2756 cycles/call (SYS_GETPID, asm fast path)
+asmbench: lang 20000 calls = 2410 cycles/call (SYS_LANG, asm fast path)
+asmbench: getppid 20000 calls = 4041 cycles/call (SYS_GETPPID, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
 py: MicroPython scripts
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST hello: WindClone 14 9
 PYTEST loop 0 0
 PYTEST loop 1 1
 PYTEST loop 2 4
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST fib: 0 1 1 2 3 5 8 13 21 34
 PYTEST fib sum: 88
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST sort: [1, 2, 3, 5, 7, 9]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST dict: ['c', 'd', 'e', 'i', 'l', 'n', 'o', 'w'] 1 2 8
 PYTEST comp: [1, 9, 25]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST str: PYTHON yth hon mpython 2
 PYTEST split: ['a', 'b', 'c'] a-b-c
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST float: 3.75 2.5 10.0 7.0 3.5
 PYTEST float2: -7 3 1024 1.5 8.0
 PYTEST float3: 3.14 2 4 4.25
 PYTEST float4: True 1000.0 0.25
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST slice str: wncoe enolcdniw idl eocnw
 PYTEST slice bytes: b'ace' b'fedcba'
 PYTEST slice tuple: (0, 2, 4) (5, 3, 1) (1, 3)
 PYTEST slice list: [0, 3, 6, 9] [9, 6, 3, 0] [8, 6, 4]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST import: 8 42 modtest wclib 1 2.0
 PYTEST argv: True True True
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST io: 28 hello windclone 2 second line True True
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 3, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 3, entering ring 3
 PYTEST inline: 42
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST fail: before error
 Traceback (most recent call last):
   File "<stdin>", in <module>
@@ -815,100 +815,100 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 2, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 3 from 2
-proc: cow copy pid 2 va 0x7fc6000 old 0x27ba000 new 0x2007000
-proc: cow copy pid 3 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 3 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 3 va 0x7fc5000 old 0x27bb000 new 0x200a000
+proc: cow copy pid 2 va 0x7fc6000 old 0x27da000 new 0x2027000
+proc: cow copy pid 3 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 3 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 3 va 0x7fc5000 old 0x27db000 new 0x202a000
 PYTEST str: PYTHON yth hon mpython 2
 PYTEST split: ['a', 'b', 'c'] a-b-c
 proc: forked pid 4 from 2
-proc: cow copy pid 2 va 0x7fcc000 old 0x27b4000 new 0x2003000
-proc: cow copy pid 4 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 4 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 2 va 0x7fcc000 old 0x27d4000 new 0x2023000
+proc: cow copy pid 4 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 4 va 0x463000 old 0x26fa000 new 0x2029000
 PYTEST sh: 42
 proc: forked pid 5 from 2
-proc: cow copy pid 2 va 0x7fd3000 old 0x27ad000 new 0x2005000
+proc: cow copy pid 2 va 0x7fd3000 old 0x27cd000 new 0x2025000
 proc: forked pid 6 from 2
-proc: cow copy pid 2 va 0x7fd3000 old 0x2005000 new 0x200e000
-proc: cow copy pid 5 va 0x45b000 old 0x26d2000 new 0x200f000
-proc: cow copy pid 5 va 0x7fd2000 old 0x27ae000 new 0x2010000
-proc: cow copy pid 5 va 0x7fd1000 old 0x27af000 new 0x2011000
-proc: cow copy pid 5 va 0x7fd0000 old 0x27b0000 new 0x2012000
-proc: cow copy pid 5 va 0x7fcf000 old 0x27b1000 new 0x2013000
-proc: cow copy pid 5 va 0x7fce000 old 0x27b2000 new 0x2014000
-proc: cow copy pid 5 va 0x7fcd000 old 0x27b3000 new 0x2015000
-proc: cow copy pid 5 va 0x7fcc000 old 0x2003000 new 0x2016000
-proc: cow copy pid 5 va 0x425000 old 0x269c000 new 0x2017000
-proc: cow copy pid 5 va 0x435000 old 0x26ac000 new 0x2018000
-proc: cow copy pid 5 va 0x432000 old 0x26a9000 new 0x2019000
-proc: cow copy pid 5 va 0x7fcb000 old 0x27b5000 new 0x201a000
-proc: cow copy pid 5 va 0x7fca000 old 0x27b6000 new 0x201b000
-proc: cow copy pid 6 va 0x45b000 old 0x26d2000 new 0x2004000
-proc: cow copy pid 6 va 0x7fd2000 old 0x27ae000 new 0x27b4000
-proc: cow copy pid 6 va 0x7fd1000 old 0x27af000 new 0x2006000
-proc: cow copy pid 6 va 0x7fd0000 old 0x27b0000 new 0x2001000
-proc: cow copy pid 6 va 0x7fcf000 old 0x27b1000 new 0x27ba000
-proc: cow copy pid 6 va 0x7fce000 old 0x27b2000 new 0x2002000
-proc: cow copy pid 6 va 0x7fcd000 old 0x27b3000 new 0x27ad000
-proc: cow copy pid 6 va 0x7fcc000 old 0x2003000 new 0x200f000
-proc: cow copy pid 6 va 0x425000 old 0x269c000 new 0x2010000
-proc: cow copy pid 6 va 0x435000 old 0x26ac000 new 0x2011000
-proc: cow copy pid 6 va 0x432000 old 0x26a9000 new 0x2012000
+proc: cow copy pid 2 va 0x7fd3000 old 0x2025000 new 0x202e000
+proc: cow copy pid 5 va 0x45b000 old 0x26f2000 new 0x202f000
+proc: cow copy pid 5 va 0x7fd2000 old 0x27ce000 new 0x2030000
+proc: cow copy pid 5 va 0x7fd1000 old 0x27cf000 new 0x2031000
+proc: cow copy pid 5 va 0x7fd0000 old 0x27d0000 new 0x2032000
+proc: cow copy pid 5 va 0x7fcf000 old 0x27d1000 new 0x2033000
+proc: cow copy pid 5 va 0x7fce000 old 0x27d2000 new 0x2034000
+proc: cow copy pid 5 va 0x7fcd000 old 0x27d3000 new 0x2035000
+proc: cow copy pid 5 va 0x7fcc000 old 0x2023000 new 0x2036000
+proc: cow copy pid 5 va 0x425000 old 0x26bc000 new 0x2037000
+proc: cow copy pid 5 va 0x435000 old 0x26cc000 new 0x2038000
+proc: cow copy pid 5 va 0x432000 old 0x26c9000 new 0x2039000
+proc: cow copy pid 5 va 0x7fcb000 old 0x27d5000 new 0x203a000
+proc: cow copy pid 5 va 0x7fca000 old 0x27d6000 new 0x203b000
+proc: cow copy pid 6 va 0x45b000 old 0x26f2000 new 0x2024000
+proc: cow copy pid 6 va 0x7fd2000 old 0x27ce000 new 0x27d4000
+proc: cow copy pid 6 va 0x7fd1000 old 0x27cf000 new 0x2026000
+proc: cow copy pid 6 va 0x7fd0000 old 0x27d0000 new 0x2021000
+proc: cow copy pid 6 va 0x7fcf000 old 0x27d1000 new 0x27da000
+proc: cow copy pid 6 va 0x7fce000 old 0x27d2000 new 0x2022000
+proc: cow copy pid 6 va 0x7fcd000 old 0x27d3000 new 0x27cd000
+proc: cow copy pid 6 va 0x7fcc000 old 0x2023000 new 0x202f000
+proc: cow copy pid 6 va 0x425000 old 0x26bc000 new 0x2030000
+proc: cow copy pid 6 va 0x435000 old 0x26cc000 new 0x2031000
+proc: cow copy pid 6 va 0x432000 old 0x26c9000 new 0x2032000
 proc: forked pid 7 from 6
-proc: cow copy pid 6 va 0x7fcc000 old 0x200f000 new 0x2019000
-proc: cow copy pid 7 va 0x45b000 old 0x2004000 new 0x201a000
-proc: cow copy pid 7 va 0x463000 old 0x26da000 new 0x201b000
+proc: cow copy pid 6 va 0x7fcc000 old 0x202f000 new 0x2039000
+proc: cow copy pid 7 va 0x45b000 old 0x2024000 new 0x203a000
+proc: cow copy pid 7 va 0x463000 old 0x26fa000 new 0x203b000
 PYTEST repl: 3.5
 proc: forked pid 8 from 2
-proc: cow copy pid 2 va 0x7fd9000 old 0x27a7000 new 0x200f000
-proc: cow copy pid 8 va 0x45b000 old 0x26d2000 new 0x200c000
-proc: cow copy pid 8 va 0x463000 old 0x26da000 new 0x200d000
+proc: cow copy pid 2 va 0x7fd9000 old 0x27c7000 new 0x202f000
+proc: cow copy pid 8 va 0x45b000 old 0x26f2000 new 0x202c000
+proc: cow copy pid 8 va 0x463000 old 0x26fa000 new 0x202d000
 WindClone system report
 hostname: WINDCLONE-PC
 kernel: Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-uptime: 2.00 s
-memory: 49388 kB total, 31428 kB free
+uptime: 2.10 s
+memory: 49260 kB total, 31300 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 2.00 version ok True
-PYTEST mem: 49388 kB 31428 kB
+PYTEST sysinfo: WINDCLONE-PC uptime 2.10 version ok True
+PYTEST mem: 49260 kB 31300 kB
 proc: forked pid 9 from 2
-proc: cow copy pid 2 va 0x7fdf000 old 0x27a1000 new 0x27a7000
-proc: cow copy pid 9 va 0x45b000 old 0x26d2000 new 0x2004000
-proc: cow copy pid 9 va 0x463000 old 0x26da000 new 0x2005000
+proc: cow copy pid 2 va 0x7fdf000 old 0x27c1000 new 0x27c7000
+proc: cow copy pid 9 va 0x45b000 old 0x26f2000 new 0x2024000
+proc: cow copy pid 9 va 0x463000 old 0x26fa000 new 0x2025000
 WindClone system report
 proc: forked pid 10 from 2
-proc: cow copy pid 2 va 0x7fe6000 old 0x279a000 new 0x27a1000
-proc: cow copy pid 10 va 0x45b000 old 0x26d2000 new 0x200c000
-proc: cow copy pid 10 va 0x463000 old 0x26da000 new 0x200d000
-proc: cow copy pid 10 va 0x7fe5000 old 0x279b000 new 0x2004000
+proc: cow copy pid 2 va 0x7fe6000 old 0x27ba000 new 0x27c1000
+proc: cow copy pid 10 va 0x45b000 old 0x26f2000 new 0x202c000
+proc: cow copy pid 10 va 0x463000 old 0x26fa000 new 0x202d000
+proc: cow copy pid 10 va 0x7fe5000 old 0x27bb000 new 0x2024000
 PYTEST wc: 9 74 396 /etc/motd
 proc: forked pid 11 from 2
-proc: cow copy pid 2 va 0x7fec000 old 0x2794000 new 0x279a000
-proc: cow copy pid 11 va 0x45b000 old 0x26d2000 new 0x2004000
-proc: cow copy pid 11 va 0x463000 old 0x26da000 new 0x2005000
+proc: cow copy pid 2 va 0x7fec000 old 0x27b4000 new 0x27ba000
+proc: cow copy pid 11 va 0x45b000 old 0x26f2000 new 0x2024000
+proc: cow copy pid 11 va 0x463000 old 0x26fa000 new 0x2025000
 backup: archived 11 files, 0 dirs, 3215 bytes -> /tmp/backup.tar
 PYTEST backup: python 11 3215
 proc: forked pid 12 from 2
-proc: cow copy pid 2 va 0x7ff3000 old 0x278d000 new 0x2794000
-proc: cow copy pid 12 va 0x45b000 old 0x26d2000 new 0x200c000
-proc: cow copy pid 12 va 0x7ff2000 old 0x278e000 new 0x200d000
-proc: cow copy pid 12 va 0x463000 old 0x26da000 new 0x2004000
+proc: cow copy pid 2 va 0x7ff3000 old 0x27ad000 new 0x27b4000
+proc: cow copy pid 12 va 0x45b000 old 0x26f2000 new 0x202c000
+proc: cow copy pid 12 va 0x7ff2000 old 0x27ae000 new 0x202d000
+proc: cow copy pid 12 va 0x463000 old 0x26fa000 new 0x2024000
 PYTEST backup tar: True True True
 sched: all processes exited
 proc: spawned /bin/sh as pid 13, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 14 from 13
-proc: cow copy pid 13 va 0x7fec000 old 0x2794000 new 0x2007000
-proc: cow copy pid 14 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 14 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 13 va 0x7fec000 old 0x27b4000 new 0x2027000
+proc: cow copy pid 14 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 14 va 0x463000 old 0x26fa000 new 0x2029000
 /tests/python/fib.py
 findfile: 1 match(es) for fib.py in /tests/python
 PYTEST findfile: True 1
 proc: forked pid 15 from 13
-proc: cow copy pid 13 va 0x7ff3000 old 0x278d000 new 0x2003000
-proc: cow copy pid 15 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 15 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 15 va 0x7ff2000 old 0x278e000 new 0x200a000
+proc: cow copy pid 13 va 0x7ff3000 old 0x27ad000 new 0x2023000
+proc: cow copy pid 15 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 15 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 15 va 0x7ff2000 old 0x27ae000 new 0x202a000
 /tests/python/fib.py
 findfile: 1 match(es) for text 'PYTEST fib' in /tests/python
 PYTEST findfile: False 1
@@ -916,54 +916,54 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 16, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 17 from 16
-proc: cow copy pid 16 va 0x7fe6000 old 0x279a000 new 0x2007000
-proc: cow copy pid 17 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 17 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 17 va 0x7fe5000 old 0x279b000 new 0x200a000
+proc: cow copy pid 16 va 0x7fe6000 old 0x27ba000 new 0x2027000
+proc: cow copy pid 17 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 17 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 17 va 0x7fe5000 old 0x27bb000 new 0x202a000
 WindClone system information
 ----------------------------------------
 Host        : WINDCLONE-PC
 Kernel      : Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.37 s
+Uptime      : 2.42 s
 Processes   : 3
-Memory total: 49388 kB
-Memory free : 31428 kB
+Memory total: 49260 kB
+Memory free : 31300 kB
 Python libs : 7 modules in /lib/python
 wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
-PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 49388 kB procs True pkgs True
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 49260 kB procs True pkgs True
 proc: forked pid 18 from 16
-proc: cow copy pid 16 va 0x7fec000 old 0x2794000 new 0x2003000
-proc: cow copy pid 18 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 18 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 16 va 0x7fec000 old 0x27b4000 new 0x2023000
+proc: cow copy pid 18 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 18 va 0x463000 old 0x26fa000 new 0x2029000
 WindClone system information
 proc: forked pid 19 from 16
-proc: cow copy pid 16 va 0x7ff3000 old 0x278d000 new 0x2005000
-proc: cow copy pid 19 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 19 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 19 va 0x7ff2000 old 0x278e000 new 0x200a000
+proc: cow copy pid 16 va 0x7ff3000 old 0x27ad000 new 0x2025000
+proc: cow copy pid 19 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 19 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 19 va 0x7ff2000 old 0x27ae000 new 0x202a000
 wcbackup: restored 11 files, 1 dirs, 3215 bytes -> /tmp/restored
 PYTEST wcbackup restore: 11 3215 True
 sched: all processes exited
 proc: spawned /bin/sh as pid 20, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 21 from 20
-proc: cow copy pid 20 va 0x7fe6000 old 0x279a000 new 0x2007000
-proc: cow copy pid 21 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 21 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 21 va 0x7fe5000 old 0x279b000 new 0x200a000
+proc: cow copy pid 20 va 0x7fe6000 old 0x27ba000 new 0x2027000
+proc: cow copy pid 21 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 21 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 21 va 0x7fe5000 old 0x27bb000 new 0x202a000
 /tmp/restored/python/fib.py
 findfile: 1 match(es) for fib.py in /tmp/restored
 PYTEST findfile: True 1
 proc: forked pid 22 from 20
-proc: cow copy pid 20 va 0x7fec000 old 0x2794000 new 0x2003000
-proc: cow copy pid 22 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 22 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 20 va 0x7fec000 old 0x27b4000 new 0x2023000
+proc: cow copy pid 22 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 22 va 0x463000 old 0x26fa000 new 0x2029000
 PYTEST restored: True
 proc: forked pid 23 from 20
-proc: cow copy pid 20 va 0x7ff3000 old 0x278d000 new 0x2005000
-proc: cow copy pid 23 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 23 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 23 va 0x7ff2000 old 0x278e000 new 0x200a000
+proc: cow copy pid 20 va 0x7ff3000 old 0x27ad000 new 0x2025000
+proc: cow copy pid 23 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 23 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 23 va 0x7ff2000 old 0x27ae000 new 0x202a000
 /lib/python/wcinfo.py - !/bin/mpy
 /lib/python/wclib.py - WindClone embedded Python helper library (imported from /lib/python).
 findpkg: 2 match(es) for wc* in /lib/python
@@ -974,27 +974,27 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 24, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 25 from 24
-proc: cow copy pid 24 va 0x7fdf000 old 0x27a1000 new 0x2007000
-proc: cow copy pid 25 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 25 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 24 va 0x7fdf000 old 0x27c1000 new 0x2027000
+proc: cow copy pid 25 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 25 va 0x463000 old 0x26fa000 new 0x2029000
 PYTEST js: 42
 proc: forked pid 26 from 24
-proc: cow copy pid 24 va 0x7fe6000 old 0x279a000 new 0x2005000
-proc: cow copy pid 26 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 26 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 26 va 0x7fe5000 old 0x279b000 new 0x200a000
+proc: cow copy pid 24 va 0x7fe6000 old 0x27ba000 new 0x2025000
+proc: cow copy pid 26 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 26 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 26 va 0x7fe5000 old 0x27bb000 new 0x202a000
 js stats: lines=9 words=74 bytes=396
 proc: forked pid 27 from 24
-proc: cow copy pid 24 va 0x7fec000 old 0x2794000 new 0x2003000
-proc: cow copy pid 27 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 27 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 24 va 0x7fec000 old 0x27b4000 new 0x2023000
+proc: cow copy pid 27 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 27 va 0x463000 old 0x26fa000 new 0x2029000
 1: Welcome to WindClone.
 js findword: 1
 proc: forked pid 28 from 24
-proc: cow copy pid 24 va 0x7ff3000 old 0x278d000 new 0x2002000
-proc: cow copy pid 28 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 28 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 28 va 0x7ff2000 old 0x278e000 new 0x200a000
+proc: cow copy pid 24 va 0x7ff3000 old 0x27ad000 new 0x2022000
+proc: cow copy pid 28 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 28 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 28 va 0x7ff2000 old 0x27ae000 new 0x202a000
 {
   "langages": [
     "C",
@@ -1015,15 +1015,15 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 29, pages 393, entry 0x413d60, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 30 from 29
-proc: cow copy pid 29 va 0x7fec000 old 0x2794000 new 0x2007000
-proc: cow copy pid 30 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 30 va 0x463000 old 0x26da000 new 0x2009000
+proc: cow copy pid 29 va 0x7fec000 old 0x27b4000 new 0x2027000
+proc: cow copy pid 30 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 30 va 0x463000 old 0x26fa000 new 0x2029000
 java primecount: 46
 proc: forked pid 31 from 29
-proc: cow copy pid 29 va 0x7ff3000 old 0x278d000 new 0x2003000
-proc: cow copy pid 31 va 0x45b000 old 0x26d2000 new 0x2008000
-proc: cow copy pid 31 va 0x463000 old 0x26da000 new 0x2009000
-proc: cow copy pid 31 va 0x7ff2000 old 0x278e000 new 0x200a000
+proc: cow copy pid 29 va 0x7ff3000 old 0x27ad000 new 0x2023000
+proc: cow copy pid 31 va 0x45b000 old 0x26f2000 new 0x2028000
+proc: cow copy pid 31 va 0x463000 old 0x26fa000 new 0x2029000
+proc: cow copy pid 31 va 0x7ff2000 old 0x27ae000 new 0x202a000
 java argsinfo: argc = 2
 arg: WindClone
 arg: Java
@@ -1049,4 +1049,5 @@ WindClone serial console online (COM1)
 proc: spawned /bin/spin as pid 35, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 [spin A] start pid 34
+[spin B] start pid 35
 

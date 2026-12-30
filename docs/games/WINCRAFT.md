@@ -2249,11 +2249,12 @@ Défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
   `build/rusthello` absent faute de cible `x86_64-unknown-none` locale : la
   CI officielle le construit) et tous les essais sont rejoués sur cette ISO.
 
-Le lot est rebasé sur main `0.1.788` (icônes, Doom, Solitaire, Setup.exe,
-correctif ordonnanceur) et garde le numéro `0.1.795`.
+Le lot est rebasé sur main `0.1.790` (Base Unix : tar, chown, chmod, ls ;
+icônes, Doom, Solitaire, Setup.exe ; correctif ordonnanceur) et garde le
+numéro `0.1.795`.
 
 Essais sur l'ISO finale `windclone-0.1.795.iso`
-(sha256 `64641a56d7c8ce0202c2a2e75324b8b9e8a6b142629da1e8ef96ec215c31fdac`) :
+(sha256 `ba6c885e5a6904457db976b0c968d57da0922248915af185b77919bb041f41fb`) :
 
 - `wincraft_logic_test` : OK (code 0) ; `wincraft_biomes_test` : 723 ok (code 0).
 - `tools/tests/test-python.py` : `PYTHON TEST OK (59 script markers)` (code 0).

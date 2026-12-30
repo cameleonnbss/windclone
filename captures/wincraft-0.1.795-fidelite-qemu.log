@@ -11,12 +11,12 @@ WindClone serial console online (COM1)
 pmm: map 3 type=1 base=0x0xf0000 len_kb=64
 pmm: map 4 type=0 base=0x0x100000 len_kb=48300
 pmm: map 5 type=5 base=0x0x302b000 len_kb=524
-pmm: map 6 type=6 base=0x0x30ae000 len_kb=79824
-pmm: map 7 type=5 base=0x0x7ea2000 len_kb=20
-pmm: map 8 type=6 base=0x0x7ea7000 len_kb=64580
-pmm: map 9 type=5 base=0x0xbdb8000 len_kb=76
-pmm: map 10 type=6 base=0x0xbdcb000 len_kb=317620
-pmm: map 11 type=5 base=0x0x1f3f8000 len_kb=12192
+pmm: map 6 type=6 base=0x0x30ae000 len_kb=79856
+pmm: map 7 type=5 base=0x0x7eaa000 len_kb=20
+pmm: map 8 type=6 base=0x0x7eaf000 len_kb=64612
+pmm: map 9 type=5 base=0x0xbdc8000 len_kb=76
+pmm: map 10 type=6 base=0x0xbddb000 len_kb=317620
+pmm: map 11 type=5 base=0x0x1f408000 len_kb=12128
 pmm: map 12 type=1 base=0x0x1ffe0000 len_kb=128
 pmm: map 13 type=7 base=0x0xfd000000 len_kb=3072
 pmm: map 14 type=1 base=0x0xfffc0000 len_kb=256
@@ -73,7 +73,7 @@ WindClone serial console online (COM1)
 usb: no UHCI controller (8086:7020)
 irq0: timer interrupt firing
 step: interrupts armed (PIT 100Hz + PS/2 keyboard)
-initrd: /boot/initrd.tar (66129920 bytes), 425 files
+initrd: /boot/initrd.tar (66160640 bytes), 425 files
 initrd: /media/demo_hd.mp4 (57511 bytes)
 initrd: /media/demo30.mp4 (21649 bytes)
 initrd: /media/demo_h264.mp4 (47086 bytes)
@@ -196,8 +196,8 @@ WindClone serial console online (COM1)
 initrd: /bin/split (59224 bytes)
 initrd: /bin/dirname (59224 bytes)
 initrd: /bin/rev (151992 bytes)
-initrd: /bin/browser (2978184 bytes)
-initrd: /bin/tar (142760 bytes)
+initrd: /bin/browser (3002760 bytes)
+initrd: /bin/tar (146888 bytes)
 initrd: /bin/vanish (8616 bytes)
 initrd: /bin/comm (59224 bytes)
 initrd: /bin/certutil (9080 bytes)
@@ -564,17 +564,17 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 3500 kHz/1000 calibrated over 50 ms
-perf: boot pmm 4.234 ms (+4.234 ms)
-perf: boot paging 6.062 ms (+1.828 ms)
-perf: boot gfx 8.996 ms (+2.933 ms)
-perf: boot heap 10.541 ms (+1.544 ms)
-perf: boot interrupts 19.840 ms (+9.298 ms)
-perf: boot initrd 42.245 ms (+22.405 ms)
-perf: boot vfs 53.989 ms (+11.743 ms)
-perf: boot disk 57.800 ms (+3.811 ms)
-perf: boot total 63.811 ms
-rtc: hardware clock 05:37:30 24h bcd
+perf: tsc 3732 kHz/1000 calibrated over 50 ms
+perf: boot pmm 3.441 ms (+3.441 ms)
+perf: boot paging 5.200 ms (+1.759 ms)
+perf: boot gfx 7.923 ms (+2.723 ms)
+perf: boot heap 9.400 ms (+1.476 ms)
+perf: boot interrupts 18.201 ms (+8.800 ms)
+perf: boot initrd 63.837 ms (+45.635 ms)
+perf: boot vfs 79.466 ms (+15.629 ms)
+perf: boot disk 97.098 ms (+17.632 ms)
+perf: boot total 120.295 ms
+rtc: hardware clock 05:37:38 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -642,9 +642,6 @@ WindClone serial console online (COM1)
 wm: tray battery absent
 wm: tray battery absent
 gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
@@ -746,66 +743,67 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 4555 cycles/call
-asmbench: memcpy 64B x4096 = 175 cycles/call
-asmbench: memset 4096B x256 = 2402 cycles/call
-asmbench: strlen 255B x4096 = 479 cycles/call
-asmbench: ctxcopy 176B x4096 = 240 cycles/call
-asmbench: memmove 4096B x256 ref=56771 cycles/call asm=20846 cycles/call gain=63%
+asmbench: memcpy 4096B x128 = 4326 cycles/call
+asmbench: memcpy 64B x4096 = 186 cycles/call
+asmbench: memset 4096B x256 = 2351 cycles/call
+asmbench: strlen 255B x4096 = 475 cycles/call
+asmbench: ctxcopy 176B x4096 = 270 cycles/call
+asmbench: memmove 4096B x256 ref=44462 cycles/call asm=6235 cycles/call gain=85%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 1217 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 1973 cycles/call (SYS_TICKS, asm fast path)
-asmbench: getpid 20000 calls = 1763 cycles/call (SYS_GETPID, asm fast path)
-asmbench: lang 20000 calls = 1794 cycles/call (SYS_LANG, asm fast path)
-asmbench: getppid 20000 calls = 2756 cycles/call (SYS_GETPPID, full C path)
+asmbench: ticks 20000 calls = 1896 cycles/call (SYS_TICKS, asm fast path)
+asmbench: getpid 20000 calls = 2276 cycles/call (SYS_GETPID, asm fast path)
+asmbench: lang 20000 calls = 2489 cycles/call (SYS_LANG, asm fast path)
+asmbench: getppid 20000 calls = 7897 cycles/call (SYS_GETPPID, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
 py: MicroPython scripts
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST hello: WindClone 14 9
 PYTEST loop 0 0
 PYTEST loop 1 1
 PYTEST loop 2 4
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST fib: 0 1 1 2 3 5 8 13 21 34
 PYTEST fib sum: 88
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST sort: [1, 2, 3, 5, 7, 9]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST dict: ['c', 'd', 'e', 'i', 'l', 'n', 'o', 'w'] 1 2 8
 PYTEST comp: [1, 9, 25]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST str: PYTHON yth hon mpython 2
 PYTEST split: ['a', 'b', 'c'] a-b-c
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST float: 3.75 2.5 10.0 7.0 3.5
 PYTEST float2: -7 3 1024 1.5 8.0
 PYTEST float3: 3.14 2 4 4.25
 PYTEST float4: True 1000.0 0.25
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST slice str: wncoe enolcdniw idl eocnw
 PYTEST slice bytes: b'ace' b'fedcba'
 PYTEST slice tuple: (0, 2, 4) (5, 3, 1) (1, 3)
 PYTEST slice list: [0, 3, 6, 9] [9, 6, 3, 0] [8, 6, 4]
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST import: 8 42 modtest wclib 1 2.0
 PYTEST argv: True True True
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+keyboard: key decoded end-to-end
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST io: 28 hello windclone 2 second line True True
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 3, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 3, entering ring 3
 PYTEST inline: 42
 user: exit(0) - back to ring 0
-user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149229 bytes loaded, 660320 zeroed, argv 2, entering ring 3
 PYTEST fail: before error
 Traceback (most recent call last):
   File "<stdin>", in <module>
@@ -825,7 +823,6 @@ WindClone serial console online (COM1)
 proc: cow copy pid 2 va 0x7fcc000 old 0x27c4000 new 0x2013000
 proc: cow copy pid 4 va 0x45b000 old 0x26e2000 new 0x2018000
 proc: cow copy pid 4 va 0x463000 old 0x26ea000 new 0x2019000
-keyboard: key decoded end-to-end
 PYTEST sh: 42
 proc: forked pid 5 from 2
 proc: cow copy pid 2 va 0x7fd3000 old 0x27bd000 new 0x2015000
@@ -867,10 +864,10 @@ WindClone serial console online (COM1)
 WindClone system report
 hostname: WINDCLONE-PC
 kernel: Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-uptime: 1.88 s
+uptime: 2.11 s
 memory: 49324 kB total, 31364 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 1.88 version ok True
+PYTEST sysinfo: WINDCLONE-PC uptime 2.11 version ok True
 PYTEST mem: 49324 kB 31364 kB
 proc: forked pid 9 from 2
 proc: cow copy pid 2 va 0x7fdf000 old 0x27b1000 new 0x27b7000
@@ -925,7 +922,7 @@ WindClone serial console online (COM1)
 ----------------------------------------
 Host        : WINDCLONE-PC
 Kernel      : Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.12 s
+Uptime      : 2.40 s
 Processes   : 3
 Memory total: 49324 kB
 Memory free : 31364 kB
@@ -1117,40 +1114,39 @@ WindClone serial console online (COM1)
 shell: reaped pid 43 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 4.234 ms (+4.234 ms)
-perf: boot paging 6.062 ms (+1.828 ms)
-perf: boot gfx 8.996 ms (+2.933 ms)
-perf: boot heap 10.541 ms (+1.544 ms)
-perf: boot interrupts 19.840 ms (+9.298 ms)
-perf: boot initrd 42.245 ms (+22.405 ms)
-perf: boot vfs 53.989 ms (+11.743 ms)
-perf: boot disk 57.800 ms (+3.811 ms)
-perf: boot rtc 64.173 ms (+6.372 ms)
-perf: boot mouse 65.283 ms (+1.110 ms)
-perf: boot shell-init 67.141 ms (+1.857 ms)
-perf: boot backbuffer 68.390 ms (+1.248 ms)
-perf: boot wallpaper 91.494 ms (+23.104 ms)
-perf: boot wallblit 97.959 ms (+6.465 ms)
-perf: boot winpaint 146.691 ms (+48.732 ms)
-perf: boot taskbar 161.317 ms (+14.625 ms)
-perf: boot compose 162.002 ms (+0.684 ms)
-perf: boot desktop 164.570 ms (+2.568 ms)
-perf: boot icons 170.424 ms (+5.854 ms)
-perf: boot e1000 174.685 ms (+4.260 ms)
-perf: boot audio 174.921 ms (+0.236 ms)
-perf: boot net 175.156 ms (+0.234 ms)
-perf: boot dns 175.196 ms (+0.040 ms)
-perf: boot rand 179.206 ms (+4.009 ms)
-perf: boot bench 215.202 ms (+35.996 ms)
-perf: boot demo 4081.799 ms (+3866.597 ms)
-perf: boot total 4083.773 ms
-perf: syscalls=21976 heap_live=12771680 heap_peak=12771680 heap_mapped=12873728 heap_used=12873728 heap_allocs=17 heap_frees=8 heap_blocks=15 ctx=83 ctx_avg=351399 cycles
-perf: pmm_free=8574 procs=0 frames=7 frame_avg=44 ms frame_max=72 ms
+perf: boot pmm 3.441 ms (+3.441 ms)
+perf: boot paging 5.200 ms (+1.759 ms)
+perf: boot gfx 7.923 ms (+2.723 ms)
+perf: boot heap 9.400 ms (+1.476 ms)
+perf: boot interrupts 18.201 ms (+8.800 ms)
+perf: boot initrd 63.837 ms (+45.635 ms)
+perf: boot vfs 79.466 ms (+15.629 ms)
+perf: boot disk 97.098 ms (+17.632 ms)
+perf: boot rtc 120.950 ms (+23.852 ms)
+perf: boot mouse 124.249 ms (+3.298 ms)
+perf: boot shell-init 125.968 ms (+1.719 ms)
+perf: boot backbuffer 127.051 ms (+1.082 ms)
+perf: boot wallpaper 148.823 ms (+21.772 ms)
+perf: boot wallblit 164.343 ms (+15.520 ms)
+perf: boot winpaint 247.790 ms (+83.446 ms)
+perf: boot taskbar 265.376 ms (+17.585 ms)
+perf: boot compose 266.031 ms (+0.654 ms)
+perf: boot desktop 268.623 ms (+2.592 ms)
+perf: boot icons 274.592 ms (+5.969 ms)
+perf: boot e1000 278.940 ms (+4.347 ms)
+perf: boot audio 279.245 ms (+0.304 ms)
+perf: boot net 279.481 ms (+0.236 ms)
+perf: boot dns 279.521 ms (+0.039 ms)
+perf: boot rand 283.585 ms (+4.064 ms)
+perf: boot bench 324.008 ms (+40.422 ms)
+perf: boot demo 4605.645 ms (+4281.637 ms)
+perf: boot total 4607.115 ms
+perf: syscalls=21976 heap_live=12771680 heap_peak=12771680 heap_mapped=12873728 heap_used=12873728 heap_allocs=17 heap_frees=8 heap_blocks=15 ctx=83 ctx_avg=452400 cycles
+perf: pmm_free=8574 procs=0 frames=6 frame_avg=57 ms frame_max=90 ms
 perf: memfree free_kb=34296 total_kb=49324 min_free_kb=31256
-perf: bench text_ui=400 reps 20 ms text8=400 reps 13 ms flip=8x320x200 1 ms
+perf: bench text_ui=400 reps 25 ms text8=400 reps 12 ms flip=8x320x200 2 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
-shell: cursor blink off
 profile: /users/user
 profile: /users/user
 settings: saved
@@ -1165,14 +1161,20 @@ WindClone serial console online (COM1)
 wm: taskbar date lang=en
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 3s (ticks 365)
+uptime: 4s (ticks 435)
 icmp: echo request to 10.0.2.2 (seq 0)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
 wm: frame painted
-icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
 dhcp: discover broadcast
 dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 dhcp: request 10.0.2.15 from 10.0.2.2
 dhcp: ack 10.0.2.15 from 10.0.2.2 - lease bound 86400 s
 dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3
@@ -1182,40 +1184,10 @@ WindClone serial console online (COM1)
 tcp: peer reset the connection
 net: fetch failed stage=tcp code=0 bytes=0 detail=connexion TCP impossible (pas de reponse ou refus)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-mouse: first packet decoded (dx/dy sign bits ok)
-gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
-wm: frame painted
-uptime: 4s (ticks 466)
-wm: cursor resize 4
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-wm: cursor resize 0
-gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
@@ -1223,36 +1195,33 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
+uptime: 5s (ticks 535)
+log ring (most recent): dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent | tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection
+mouse: first packet decoded (dx/dy sign bits ok)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
-gfx: flip 2 rects, 384 px
+wm: cursor resize 4
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 3 rects, 228384 px
+gfx: flip 4 rects, 251184 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
+wm: cursor resize 0
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
 wm: frame painted
-uptime: 5s (ticks 566)
-log ring (most recent): tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1264,17 +1233,16 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
+uptime: 6s (ticks 635)
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
@@ -1286,11 +1254,12 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 6s (ticks 668)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1300,17 +1269,48 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 7s (ticks 735)
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 3
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 8s (ticks 837)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
@@ -1343,6 +1343,7 @@ WindClone serial console online (COM1)
 wm: wincraft opened via shell
 wm: WinCraft opened from icon
 wm: window opened from icon
+shell: cursor blink off
 wm: mica offset x=100 y=60 dx=25 dy=15 blur=4 bg=8817297 w=820 h=620 mon=0 sig=15649189
 wm: caption follows theme light
 wm: start x 317
@@ -1350,96 +1351,55 @@ WindClone serial console online (COM1)
 wm: tray apps 2
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 7s (ticks 797)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
+uptime: 9s (ticks 991)
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 9s (ticks 935)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink on
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 10s (ticks 1065)
+uptime: 11s (ticks 1172)
 log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 12s (ticks 1202)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 13s (ticks 1345)
+uptime: 13s (ticks 1365)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 wm: window raised pid 0
-wincraft: world created seed=315766131
-wincraft: biomes ocean=4815 beach=849 plains=2342 forest=4582 desert=953 snow=2843
-wincraft: caves air=67129 lava=28368
-wincraft: ores coal=11165 iron=3395 gold=370 diamond=97 redstone=684
-wincraft: trees oak=47 birch=41 spruce=17 acacia=4
-wincraft: ravines count=159
+wincraft: world created seed=6573321
+wincraft: biomes ocean=656 beach=468 plains=4916 forest=5416 desert=2565 snow=2363
+wincraft: caves air=83209 lava=27065
+wincraft: ores coal=14865 iron=3828 gold=380 diamond=101 redstone=722
+wincraft: trees oak=59 birch=45 spruce=21 acacia=28
+wincraft: ravines count=405
 wincraft: structures village count=1
-wincraft: structure village x=38 y=33 z=39 org x=0 z=0
-wincraft: view x=75 y=31 z=42 yaw=597 pitch=-78
-wincraft: world spawn x=75 y=31 z=42 yaw=597 org x=0 z=0
-wincraft: test water x=66 y=22 z=22 org x=0 z=0
-wincraft: test lava x=75 y=34 z=47 org x=0 z=0
+wincraft: structure village x=25 y=50 z=97 org x=0 z=0
+wincraft: view x=79 y=27 z=57 yaw=686 pitch=-78
+wincraft: world spawn x=79 y=27 z=57 yaw=686 org x=0 z=0
+wincraft: test water x=62 y=22 z=72 org x=0 z=0
+wincraft: test lava x=79 y=25 z=62 org x=0 z=0
 wincraft: hud biome forest
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 14s (ticks 1491)
+uptime: 17s (ticks 1717)
+log ring (most recent): key: '/' down (sc 0x35) | key: 's' down (sc 0x1f) | key: 'e' down (sc 0x12) | key: 'e' down (sc 0x12)
+shell: cursor blink on
+wincraft: cheat open
 wincraft: music enabled (SB16 absent)
 wincraft: render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)
 wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
+wincraft: fps 0gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: cheat open
-shell: cursor blink off
+uptime: 18s (ticks 1845)
+wincraft: fps 0shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 2gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 15s (ticks 1597)
-log ring (most recent): key: '/' down (sc 0x35) | key: 's' down (sc 0x1f) | key: 'e' down (sc 0x12) | key: 'e' down (sc 0x12)
-wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 17s (ticks 1705)
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat cmd /seed 2024
 wincraft: world created seed=2024
@@ -1455,60 +1415,10 @@ WindClone serial console online (COM1)
 wincraft: test water x=66 y=22 z=47 org x=0 z=0
 wincraft: test lava x=47 y=30 z=69 org x=0 z=0
 wincraft: cheat seed set 2024
-wincraft: sfx step_grass
-wincraft: fps 5shell: cursor blink on
-gfx: flip 1 rects, 786432 px
+wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
+wincraft: fps 1gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 18s (ticks 1818)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: lava flow 48,30,69
-wincraft: lava flow 46,30,69
-wincraft: lava flow 47,30,70
-wincraft: lava flow 47,30,68
-wincraft: lava flow 48,30,70
-wincraft: lava flow 48,30,68
-wincraft: lava flow 47,30,71
-wincraft: water flow 37,33,65
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 19s (ticks 1922)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: lava flow 46,30,68
-wincraft: water flow 37,33,66
-wincraft: water flow 38,33,66
-wincraft: water flow 38,33,67
-wincraft: particles fire on
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 20s (ticks 2032)
+uptime: 20s (ticks 2037)
 log ring (most recent): key: '0' down (sc 0x0b) | key: '2' down (sc 0x03) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
@@ -1517,118 +1427,128 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
+wincraft: lava flow 48,30,69
+wincraft: lava flow 46,30,69
+wincraft: lava flow 47,30,70
+wincraft: lava flow 47,30,68
+wincraft: lava flow 48,30,70
+wincraft: lava flow 48,30,68
+wincraft: lava flow 47,30,71
+wincraft: water flow 37,33,65
+wincraft: fps 3gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 21s (ticks 2143)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
+uptime: 21s (ticks 2151)
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 22s (ticks 2256)
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 7shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 23s (ticks 2362)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
+wincraft: lava flow 46,30,68
+wincraft: water flow 37,33,66
+wincraft: water flow 38,33,66
+wincraft: water flow 38,33,67
+wincraft: particles fire on
+wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 24s (ticks 2463)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 22s (ticks 2270)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
-wincraft: mob spawn sheep dist=22 x=49 y=26 z=44 px=42 py=31 pz=65 yaw=245 pitch=-78
-wincraft: sfx mob_sheep
-gfx: flip 1 rects, 786432 px
+gfx: flip 4 rects, 736784 px
 wm: frame painted
-wincraft: mob move sheep
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 25s (ticks 2574)
-log ring (most recent): key: '/' down (sc 0x35) | key: 'a' down (sc 0x1e) | key: 'a' down (sc 0x1e) | key: ' ' down (sc 0x39)
-wincraft: fps 7gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 23s (ticks 2371)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
+gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 1 rects, 786432 px
+gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 26s (ticks 2674)
+uptime: 24s (ticks 2474)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+wincraft: fps 5gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 25s (ticks 2585)
+log ring (most recent): key: '0' down (sc 0x0b) | key: '2' down (sc 0x03) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
 wincraft: fps 5gfx: flip 3 rects, 508784 px
 wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 26s (ticks 2696)
+wincraft: cheat open
+shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 28s (ticks 2802)
 shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 29s (ticks 2919)
 wincraft: cheat cmd /aa ssaa3
 wincraft: cheat aa ssaa3
 wincraft: render aa ssaa3x aniso on
@@ -1642,23 +1562,21 @@ WindClone serial console online (COM1)
 wincraft: render fog distance height
 wincraft: render water glass edges foam frame
 wincraft: render particles smoke fire rain
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 28s (ticks 2858)
-shell: cursor blink off
+uptime: 31s (ticks 3108)
+log ring (most recent): key: 'a' down (sc 0x1e) | key: 'a' down (sc 0x1e) | key: '3' down (sc 0x04) | key: code 10 down (sc 0x1c)
+shell: cursor blink on
 wincraft: fps 1gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 30s (ticks 3001)
-log ring (most recent): key: 'a' down (sc 0x1e) | key: '3' down (sc 0x04) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35)
-shell: cursor blink on
+uptime: 33s (ticks 3345)
 wincraft: cheat open
-wincraft: fps 0gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 31s (ticks 3144)
 wincraft: fps 0shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 32s (ticks 3293)
+uptime: 35s (ticks 3560)
+log ring (most recent): key: 'u' down (sc 0x16) | key: 't' down (sc 0x14) | key: 'o' down (sc 0x18) | key: code 10 down (sc 0x1c)
 wincraft: cheat cmd /aa auto
 wincraft: cheat aa auto
 wincraft: render aa ssaa2x aniso on
@@ -1676,74 +1594,42 @@ WindClone serial console online (COM1)
 wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip
 wincraft: fps 0gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 34s (ticks 3401)
+uptime: 37s (ticks 3711)
 shell: cursor blink on
 wincraft: cheat open
 wincraft: fps 0gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: mob spawn cow dist=17 x=58 y=19 z=70 px=42 py=31 pz=65 yaw=245 pitch=-78
+wincraft: sfx mob_cow
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
+wincraft: mob move cow
 wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 35s (ticks 3508)
-log ring (most recent): key: 'c' down (sc 0x2e) | key: 'o' down (sc 0x18) | key: 'w' down (sc 0x11) | key: ' ' down (sc 0x39)
-wincraft: fps 4gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
+uptime: 38s (ticks 3840)
 wincraft: cheat cmd /mob cow 2
 wincraft: mob spawn cow dist=2 x=43 y=31 z=65 px=42 py=31 pz=65 yaw=245 pitch=-78
 wincraft: sfx mob_cow
 wincraft: cheat mob cow dist=2
-wincraft: mob move cow
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 36s (ticks 3611)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
+wincraft: fps 2gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 37s (ticks 3717)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink off
+uptime: 39s (ticks 3947)
+wincraft: fps 5shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
@@ -1755,57 +1641,62 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 38s (ticks 3824)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 40s (ticks 4056)
+log ring (most recent): key: 'w' down (sc 0x11) | key: ' ' down (sc 0x39) | key: '2' down (sc 0x03) | key: code 10 down (sc 0x1c)
+shell: cursor blink off
+wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink off
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
 gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
+uptime: 41s (ticks 4159)
+shell: cursor blink off
+wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 39s (ticks 3938)
-wincraft: fps 7gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 42s (ticks 4264)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 40s (ticks 4047)
-log ring (most recent): key: ' ' down (sc 0x39) | key: 'p' down (sc 0x19) | key: 'i' down (sc 0x17) | key: 'g' down (sc 0x22)
-wincraft: fps 6shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: fps 6gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 43s (ticks 4381)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
 wincraft: cheat cmd /mob pig 3
 wincraft: mob spawn pig dist=3 x=44 y=30 z=65 px=42 py=31 pz=65 yaw=245 pitch=-78
 wincraft: sfx mob_pig
@@ -1818,31 +1709,9 @@ WindClone serial console online (COM1)
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 41s (ticks 4159)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
+wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: mob move sheep
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 42s (ticks 4259)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
+uptime: 44s (ticks 4494)
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
@@ -1853,10 +1722,262 @@ WindClone serial console online (COM1)
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 43s (ticks 4363)
+wincraft: fps 4gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 45s (ticks 4595)
+log ring (most recent): key: 'g' down (sc 0x22) | key: ' ' down (sc 0x39) | key: '3' down (sc 0x04) | key: code 10 down (sc 0x1c)
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 47s (ticks 4712)
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 48s (ticks 4827)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 49s (ticks 4955)
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat cmd /mob creeper 4
+wincraft: mob spawn creeper dist=4 x=45 y=37 z=65 px=42 py=31 pz=65 yaw=245 pitch=-78
+wincraft: sfx mob_creeper
+wincraft: cheat mob creeper dist=4
+wincraft: fps 2gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 50s (ticks 5059)
+log ring (most recent): key: 'r' down (sc 0x13) | key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c)
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+wincraft: fps 4gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 51s (ticks 5182)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: fps 4gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 52s (ticks 5289)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 53s (ticks 5399)
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 54s (ticks 5499)
+shell: cursor blink on
+wincraft: fps 3gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 56s (ticks 5606)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c)
+shell: cursor blink on
+wincraft: cheat cmd /tp 42 47 65
+wincraft: cheat tp 42,47,65
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 57s (ticks 5712)
+wincraft: fps 7gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: hurt fall health=9
+wincraft: sfx hurt
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 58s (ticks 5812)
 wincraft: fps 6gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 59s (ticks 5920)
+wincraft: cheat open
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 60s (ticks 6027)
+log ring (most recent): key: 'h' down (sc 0x23) | key: 'e' down (sc 0x12) | key: 'a' down (sc 0x1e) | key: 'l' down (sc 0x26)
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat cmd /heal
+wincraft: cheat heal health=20 hunger=20
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 61s (ticks 6138)
+wincraft: fps 3gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 62s (ticks 6262)
+shell: cursor blink off
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 63s (ticks 6365)
+shell: cursor blink off
+wincraft: cheat cmd /tp 42 31 65
+wincraft: cheat tp 42,31,65
+wincraft: fps 3gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mob move cow
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 64s (ticks 6482)
+wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
@@ -1866,79 +1987,111 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 65s (ticks 6596)
+log ring (most recent): key: '/' down (sc 0x35) | key: 't' down (sc 0x14) | key: 'p' down (sc 0x19) | key: ' ' down (sc 0x39)
+wincraft: fps 4shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 44s (ticks 4464)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 66s (ticks 6699)
+shell: cursor blink on
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 68s (ticks 6805)
+shell: cursor blink on
+wincraft: fps 4gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: cheat cmd /tp 66 20 47
+wincraft: cheat tp 66,20,47
+wincraft: sfx step_sand
+wincraft: sfx splash
+wincraft: entered water
+wincraft: hud biome ocean
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 69s (ticks 6915)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 70s (ticks 7022)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
 wincraft: fps 6gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 45s (ticks 4577)
-log ring (most recent): key: ' ' down (sc 0x39) | key: 'c' down (sc 0x2e) | key: 'r' down (sc 0x13) | key: 'e' down (sc 0x12)
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
+uptime: 71s (ticks 7126)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 46s (ticks 4682)
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: mob move cow
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink off
-wincraft: cheat cmd /mob creeper 4
-wincraft: mob spawn creeper dist=4 x=45 y=37 z=65 px=42 py=31 pz=65 yaw=245 pitch=-78
-wincraft: sfx mob_creeper
-wincraft: cheat mob creeper dist=4
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 47s (ticks 4796)
-wincraft: fps 7shell: cursor blink on
+shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
+uptime: 72s (ticks 7227)
+wincraft: fps 6gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
@@ -1949,7 +2102,132 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 49s (ticks 4909)
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 73s (ticks 7335)
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 74s (ticks 7442)
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 75s (ticks 7547)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
+wincraft: fps 6shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: mob move cow
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 76s (ticks 7648)
+wincraft: fps 5shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: mob spawn sheep dist=25 x=41 y=15 z=43 px=66 py=20 pz=47 yaw=245 pitch=-78
+wincraft: sfx mob_sheep
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: mob move sheep
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 77s (ticks 7765)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 78s (ticks 7885)
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 80s (ticks 8003)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
+shell: cursor blink on
+wincraft: fps 5gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 81s (ticks 8103)
 shell: cursor blink on
 wincraft: fps 7gfx: flip 4 rects, 736784 px
 wm: frame painted
@@ -1962,542 +2240,87 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 50s (ticks 5009)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35)
-wincraft: cheat open
-wincraft: fps 7gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 51s (ticks 5124)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 52s (ticks 5234)
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: cheat cmd /tp 42 47 65
-wincraft: cheat tp 42,47,65
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 53s (ticks 5335)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: hurt fall health=10
-wincraft: sfx hurt
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 54s (ticks 5442)
-wincraft: fps 8gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 55s (ticks 5554)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c)
-shell: cursor blink off
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 56s (ticks 5664)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move pig
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat cmd /heal
-wincraft: cheat heal health=20 hunger=20
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 57s (ticks 5772)
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: mob move sheep
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 58s (ticks 5875)
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 59s (ticks 5995)
-wincraft: fps 5shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-wincraft: cheat cmd /tp 42 31 65
-wincraft: cheat tp 42,31,65
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 61s (ticks 6105)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c)
+uptime: 82s (ticks 8203)
 shell: cursor blink on
 wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: mob spawn sheep dist=35 x=17 y=34 z=93 px=42 py=31 pz=65 yaw=245 pitch=-78
-wincraft: sfx mob_sheep
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-wincraft: mob move sheep
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: cheat open
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 62s (ticks 6207)
+uptime: 83s (ticks 8308)
 shell: cursor blink on
 wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 63s (ticks 6309)
-shell: cursor blink on
-wincraft: fps 4gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 64s (ticks 6415)
-wincraft: fps 4gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: cheat cmd /tp 66 20 47
-wincraft: cheat tp 66,20,47
-wincraft: sfx step_sand
-wincraft: sfx splash
-wincraft: entered water
-wincraft: mob despawn sheep
-wincraft: hud biome ocean
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
+gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 65s (ticks 6524)
+uptime: 84s (ticks 8419)
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 85s (ticks 8534)
 log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
+wincraft: fps 6gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 86s (ticks 8637)
 wincraft: fps 4gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 66s (ticks 6629)
-wincraft: fps 5gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 67s (ticks 6739)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 68s (ticks 6847)
-wincraft: fps 7shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 69s (ticks 6947)
-wincraft: fps 6shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 70s (ticks 7055)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
-shell: cursor blink off
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 71s (ticks 7164)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 72s (ticks 7274)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 73s (ticks 7374)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 74s (ticks 7483)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 75s (ticks 7590)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: mob move pig
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 76s (ticks 7693)
-wincraft: fps 7shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 78s (ticks 7801)
-shell: cursor blink on
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 79s (ticks 7912)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 80s (ticks 8020)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '4' down (sc 0x05) | key: '7' down (sc 0x08) | key: code 10 down (sc 0x1c)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 81s (ticks 8131)
-wincraft: fps 7gfx: flip 3 rects, 508784 px
-wm: frame painted
 wincraft: drowning
 wincraft: hurt drown health=18
 wincraft: sfx hurt
-shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 87s (ticks 8741)
+wincraft: fps 3shell: cursor blink off
+gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
@@ -2507,48 +2330,14 @@ WindClone serial console online (COM1)
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 82s (ticks 8241)
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-wincraft: drowning
-wincraft: hurt drown health=16
-wincraft: sfx hurt
-gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat open
+wincraft: mob move cow
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 83s (ticks 8349)
+uptime: 88s (ticks 8861)
 shell: cursor blink off
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 84s (ticks 8460)
-shell: cursor blink off
-wincraft: fps 6gfx: flip 4 rects, 736784 px
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2559,19 +2348,28 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+uptime: 89s (ticks 8976)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 85s (ticks 8576)
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 90s (ticks 9090)
 log ring (most recent): key: '3' down (sc 0x04) | key: '1' down (sc 0x02) | key: ' ' down (sc 0x39) | key: '6' down (sc 0x07)
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
+wincraft: fps 4gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat cmd /tp 42 31 65
 wincraft: cheat tp 42,31,65
@@ -2579,74 +2377,59 @@ WindClone serial console online (COM1)
 wincraft: hud biome forest
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
 wincraft: cheat open
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 86s (ticks 8692)
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
+uptime: 91s (ticks 9194)
+wincraft: fps 4shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move sheep
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: cheat cmd /heal
 wincraft: cheat heal health=20 hunger=20
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 87s (ticks 8795)
+uptime: 93s (ticks 9301)
+shell: cursor blink on
 wincraft: cheat open
-wincraft: fps 5shell: cursor blink on
-gfx: flip 1 rects, 786432 px
+wincraft: fps 4gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: mob move cow
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 89s (ticks 8902)
+uptime: 94s (ticks 9420)
 shell: cursor blink on
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
+wincraft: fps 4gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 90s (ticks 9019)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '3' down (sc 0x04) | key: '0' down (sc 0x0b) | key: ' ' down (sc 0x39)
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 95s (ticks 9583)
+log ring (most recent): key: '0' down (sc 0x0b) | key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '9' down (sc 0x0a)
+shell: cursor blink off
+wincraft: fps 3shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat cmd /tp 47 30 69
@@ -2654,42 +2437,42 @@ WindClone serial console online (COM1)
 wincraft: sfx step_grass
 wincraft: in lava
 wincraft: particles fire on
-shell: cursor blink on
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 91s (ticks 9125)
 wincraft: in lava
-wincraft: fps 4gfx: flip 3 rects, 508784 px
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 96s (ticks 9687)
+wincraft: in lava
+wincraft: fps 2gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+wincraft: in lava
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: in lava
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+wincraft: in lava
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: in lava
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 98s (ticks 9803)
+shell: cursor blink on
+wincraft: in lava
+wincraft: fps 4gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: in lava
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-wincraft: in lava
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: in lava
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: in lava
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: in lava
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 92s (ticks 9245)
-wincraft: in lava
-wincraft: fps 5shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: in lava
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 wincraft: in lava
 wincraft: hurt fire health=19
 wincraft: sfx hurt
-shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: in lava
@@ -2698,8 +2481,8 @@ WindClone serial console online (COM1)
 wincraft: in lava
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 93s (ticks 9355)
-shell: cursor blink off
+uptime: 99s (ticks 9904)
+shell: cursor blink on
 wincraft: in lava
 wincraft: fps 4gfx: flip 4 rects, 736784 px
 wm: frame painted
@@ -2707,42 +2490,46 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 wincraft: in lava
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-wincraft: in lava
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: in lava
 shell: cursor blink off
+wincraft: in lava
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 94s (ticks 9465)
 wincraft: in lava
-wincraft: fps 4gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: in lava
-wincraft: mob spawn pig dist=27 x=20 y=38 z=62 px=47 py=30 pz=69 yaw=245 pitch=-78
-wincraft: sfx mob_pig
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+wincraft: in lava
 shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 100s (ticks 10015)
+log ring (most recent): key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '9' down (sc 0x0a) | key: code 10 down (sc 0x1c)
+wincraft: in lava
+wincraft: fps 5gfx: flip 3 rects, 508784 px
+wm: frame painted
 wincraft: in lava
 wincraft: hurt fire health=18
 wincraft: sfx hurt
-wincraft: mob move pig
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+wincraft: in lava
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 101s (ticks 10128)
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 95s (ticks 9570)
-log ring (most recent): key: '9' down (sc 0x0a) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 't' down (sc 0x14)
-wincraft: fps 4gfx: flip 3 rects, 508784 px
-wm: frame painted
+wincraft: mob move pig
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
@@ -2750,38 +2537,38 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
+uptime: 102s (ticks 10244)
+wincraft: fps 4shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 96s (ticks 9671)
-wincraft: fps 4gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
+gfx: flip 3 rects, 508784 px
 wm: frame painted
+uptime: 103s (ticks 10361)
 shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 97s (ticks 9771)
 wincraft: fps 4gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wincraft: cheat cmd /tp 42 31 65
 wincraft: cheat tp 42,31,65
 wincraft: sfx step_grass
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 98s (ticks 9878)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 104s (ticks 10483)
 wincraft: fps 4gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
@@ -2789,88 +2576,83 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 99s (ticks 9982)
 wincraft: cheat cmd /heal
 wincraft: cheat heal health=20 hunger=20
-wincraft: fps 4gfx: flip 1 rects, 786432 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
 wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 100s (ticks 10083)
-log ring (most recent): key: '/' down (sc 0x35) | key: 'g' down (sc 0x22) | key: 'i' down (sc 0x17) | key: 'v' down (sc 0x2f)
-wincraft: fps 4gfx: flip 1 rects, 786432 px
+uptime: 105s (ticks 10588)
+log ring (most recent): key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c) | key: '/' down (sc 0x35) | key: 'g' down (sc 0x22)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: mob move sheep
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 106s (ticks 10692)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 101s (ticks 10194)
-wincraft: fps 5shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 107s (ticks 10796)
+wincraft: fps 4shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: mob move pig
+uptime: 109s (ticks 10904)
 shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 103s (ticks 10325)
-wincraft: fps 4gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 1 rects, 786432 px
+wincraft: fps 4gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat cmd /give planks 5
 wincraft: cheat give 10 5
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat open
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 104s (ticks 10439)
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 110s (ticks 11011)
+log ring (most recent): key: '/' down (sc 0x35) | key: 'k' down (sc 0x25) | key: 'i' down (sc 0x17) | key: 'l' down (sc 0x26)
+shell: cursor blink on
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-shell: cursor blink on
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: cheat cmd /kill
@@ -2879,12 +2661,67 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wm: mica offset x=100 y=34 dx=25 dy=8 blur=4 bg=9869725 w=820 h=620 mon=0 sig=15649189
-wm: anim open 0 done tick 10536
+wm: anim open 0 done tick 11090
 gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
-uptime: 105s (ticks 10539)
-log ring (most recent): key: 'i' down (sc 0x17) | key: 'l' down (sc 0x26) | key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 111s (ticks 11114)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+uptime: 112s (ticks 11219)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+uptime: 113s (ticks 11329)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
@@ -2897,6 +2734,8 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
@@ -2906,7 +2745,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
 wm: frame painted
-uptime: 106s (ticks 10639)
+uptime: 114s (ticks 11440)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
 wm: frame painted
@@ -2914,114 +2753,35 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 107s (ticks 10739)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-uptime: 108s (ticks 10839)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 109s (ticks 10940)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-shell: cursor blink off
+shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 wm: cursor resize 1
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 15
 wm: frame painted
 wm: cursor resize 0
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
+wm: wallpaper phase 16
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink on
+uptime: 115s (ticks 11553)
+log ring (most recent): key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c) | wm: cursor resize 1 | wm: cursor resize 0
+shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
+wm: wallpaper phase 18
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
+wm: wallpaper phase 19
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-uptime: 110s (ticks 11050)
-log ring (most recent): key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c) | wm: cursor resize 1 | wm: cursor resize 0
-shell: cursor blink off
+shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 wm: window raised pid 0
@@ -3035,6 +2795,25 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+uptime: 116s (ticks 11655)
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: fps 5shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+uptime: 117s (ticks 11771)
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
@@ -3043,134 +2822,112 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+wincraft: fps 5gfx: flip 4 rects, 736784 px
 wm: frame painted
-uptime: 111s (ticks 11162)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
+uptime: 118s (ticks 11885)
+gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 112s (ticks 11276)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 6shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 wincraft: inventory opened
 wincraft: cursor lock on
 wincraft: layout 3 x=101 y=72 w=818 h=581
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 113s (ticks 11380)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 3
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
+wm: wallpaper phase 1
 wm: frame painted
-uptime: 114s (ticks 11490)
+uptime: 119s (ticks 11992)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
+wm: wallpaper phase 0
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 1
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 2
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 3
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
+wm: wallpaper phase 4
 wm: frame painted
-uptime: 115s (ticks 11592)
+uptime: 120s (ticks 12094)
 log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | key: 'e' down (sc 0x12) | key: code 10 down (sc 0x1c)
 shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 wincraft: inventory closed
 wincraft: cursor lock off
 wincraft: fps 0gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
+uptime: 122s (ticks 12206)
+shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 117s (ticks 11700)
-shell: cursor blink on
+shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 wincraft: cheat open
-wincraft: fps 6gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 118s (ticks 11802)
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
 wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 123s (ticks 12316)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 4shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 124s (ticks 12417)
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
@@ -3178,48 +2935,33 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 119s (ticks 11904)
-shell: cursor blink on
+uptime: 125s (ticks 12519)
+log ring (most recent): key: 'r' down (sc 0x13) | key: ' ' down (sc 0x39) | key: 'r' down (sc 0x13) | key: 'a' down (sc 0x1e)
+wincraft: fps 4gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
 gfx: flip 4 rects, 736784 px
 wm: frame painted
-wincraft: fps 5gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 120s (ticks 12014)
-log ring (most recent): key: 'r' down (sc 0x13) | key: 'a' down (sc 0x1e) | key: 'i' down (sc 0x17) | key: 'n' down (sc 0x31)
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move sheep
-wincraft: fps 5gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
 wincraft: cheat cmd /weather rain
 wincraft: weather rain
 wincraft: cheat weather rain
 wincraft: particles rain on
+shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: mob spawn chicken dist=32 x=53 y=32 z=35 px=42 py=31 pz=65 yaw=245 pitch=-78
+wincraft: sfx mob_chicken
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-uptime: 121s (ticks 12121)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
+uptime: 126s (ticks 12629)
+wincraft: mob move chicken
 wincraft: fps 5gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
@@ -3227,6 +2969,19 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+uptime: 127s (ticks 12733)
+wincraft: fps 4gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 736784 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
@@ -3234,69 +2989,58 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-uptime: 122s (ticks 12223)
+uptime: 128s (ticks 12854)
+shell: cursor blink off
+wincraft: fps 4gfx: flip 4 rects, 736784 px
+wm: frame painted
 gfx: flip 3 rects, 508784 px
 wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-shell: cursor blink off
+shell: cursor blink on
 gfx: flip 4 rects, 736784 px
 wm: frame painted
 gfx: flip 3 rects, 508784 px
+wm: frame painted
+wincraft: cheat open
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 129s (ticks 12967)
+wincraft: fps 6gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: mob move cow
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 123s (ticks 12323)
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: fps 7shell: cursor blink off
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-wincraft: cheat open
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: mob move sheep
 gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 124s (ticks 12432)
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: fps 6gfx: flip 4 rects, 736784 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 736784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-uptime: 125s (ticks 12534)
+uptime: 130s (ticks 13071)
 log ring (most recent): key: 'a' down (sc 0x1e) | key: 't' down (sc 0x14) | key: 'h' down (sc 0x23) | key: 'e' down (sc 0x12)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 3 rects, 508784 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-gfx: flip 4 rects, 736784 px
+gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 7gfx: flip 1 rects, 786432 px
+uptime: 131s (ticks 13171)
+wincraft: fps 5gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -3305,30 +3049,13 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 126s (ticks 12642)
 gfx: flip 3 rects, 508784 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 6gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 3 rects, 508784 px
-wm: frame painted
+uptime: 132s (ticks 13274)
 wincraft: cheat cmd /weather clear
 wincraft: weather clear
 wincraft: cheat weather clear
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 127s (ticks 12752)
-shell: cursor blink off
-
+wincraft: fps 5
