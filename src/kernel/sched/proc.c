@@ -304,6 +304,8 @@ static int proc_setup_stack(struct proc *p, int argc,
         p->pages[p->npages].va = USER_TLS_ADDR;
         p->pages[p->npages].phys = tls_phys;
         p->pages[p->npages].writable = 1;
+        p->pages[p->npages].shared = 0;
+        p->pages[p->npages].cow = 0;
         p->pages[p->npages].exec = 0;
         p->npages++;
     }
@@ -353,6 +355,8 @@ static int proc_setup_stack(struct proc *p, int argc,
         p->pages[p->npages].va = va;
         p->pages[p->npages].phys = phys;
         p->pages[p->npages].writable = 1;
+        p->pages[p->npages].shared = 0;
+        p->pages[p->npages].cow = 0;
         p->pages[p->npages].exec = 0;
         p->npages++;
     }
@@ -435,9 +439,14 @@ static int proc_setup_stack(struct proc *p, int argc,
  * CR3 — every caller switches away first. */
 static void proc_free_mem(struct proc *p)
 {
-    for (unsigned i = 0; i < p->npages; i++)
-        if (p->pages[i].phys != 0)
+    for (unsigned i = 0; i < p->npages; i++) {
+        if (p->pages[i].phys == 0)
+            continue;
+        if (p->pages[i].cow)
+            proc_cow_release(p->pages[i].phys);
+        else
             unix_mmap_release_frame(p->pages[i].phys, p->pages[i].shared);
+    }
     p->npages = 0;
     paging_free_table_frames(p->tables, p->ntables);
     p->ntables = 0;
@@ -500,7 +509,14 @@ static int user_write_ok(uint64_t addr, uint64_t len)
         return 0;
     for (uint64_t page = addr & ~0xFFFULL; page < addr + len; page += 0x1000) {
         uint64_t flags = paging_flags(page);
-        if (!(flags & PTE_PRESENT) || !(flags & PTE_USER) || !(flags & PTE_WRITE))
+        if (!(flags & PTE_PRESENT) || !(flags & PTE_USER))
+            return 0;
+        if (flags & PTE_COW) {
+            if (!proc_cow_break_addr(page))
+                return 0;
+            flags = paging_flags(page);
+        }
+        if (!(flags & PTE_WRITE))
             return 0;
     }
     return 1;
@@ -1111,32 +1127,53 @@ int proc_fork(struct syscall_frame *f)
     paging_set_working((uint64_t *)(uintptr_t)ch->p4_virt);
     proc_sig_tramp_map(ch);
 
+    /* Copy-on-write fork (v0.1.785): private frames are shared, not copied.
+     * Writable pages are mapped read-only with PTE_COW in both processes; the
+     * first write copies the frame in cow_break_page(). Read-only private pages
+     * are shared too (they can never be written). MAP_SHARED pages keep their
+     * own pool reference so writes stay visible to both processes. */
     int ok = 1;
     for (unsigned i = 0; i < par->npages; i++) {
         if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
         if (par->pages[i].phys == 0) { ok = 0; break; }
-        uint64_t phys = 0;
+        uint64_t phys = par->pages[i].phys;
+        uint64_t flags;
+        int cow = 0;
         if (par->pages[i].shared) {
-            if (!unix_mmap_shared_addref(par->pages[i].phys)) { ok = 0; break; }
-            phys = par->pages[i].phys;
+            if (!unix_mmap_shared_addref(phys)) { ok = 0; break; }
+            flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0) |
+                    (par->pages[i].exec ? 0 : PTE_NX);
         } else {
-            phys = pmm_alloc_frame();
-            if (phys == 0) { ok = 0; break; }
-            memcpy((void *)(uintptr_t)pmm_phys_to_virt(phys),
-                   (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
-                   4096);
+            if (!proc_cow_addref(phys)) { ok = 0; break; }
+            cow = 1;
+            par->pages[i].cow = 1;
+            flags = PTE_USER | (par->pages[i].writable ? PTE_COW : 0) |
+                    (par->pages[i].exec ? 0 : PTE_NX);
         }
-        uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0) |
-                         (par->pages[i].exec ? 0 : PTE_NX);
         paging_map_page(par->pages[i].va, phys, flags);
         ch->pages[ch->npages].va = par->pages[i].va;
         ch->pages[ch->npages].phys = phys;
         ch->pages[ch->npages].writable = par->pages[i].writable;
         ch->pages[ch->npages].shared = par->pages[i].shared;
+        ch->pages[ch->npages].cow = cow;
         ch->pages[ch->npages].exec = par->pages[i].exec;
         ch->npages++;
     }
     paging_set_table_sink(NULL, NULL, 0);
+    /* Parent's writable private pages must lose PTE_WRITE now that the child
+     * shares them; without this the parent would write the shared frame and
+     * silently change the child's memory. Read-only pages already match. */
+    if (ok) {
+        paging_set_working(old_working);
+        for (unsigned i = 0; i < par->npages; i++) {
+            if (par->pages[i].shared || par->pages[i].cow == 0)
+                continue;
+            uint64_t flags = PTE_USER |
+                             (par->pages[i].writable ? PTE_COW : 0) |
+                             (par->pages[i].exec ? 0 : PTE_NX);
+            paging_map_page(par->pages[i].va, par->pages[i].phys, flags);
+        }
+    }
     paging_set_working(old_working);
     if (!ok) {
         proc_free_mem(ch);

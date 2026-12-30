@@ -117,6 +117,11 @@ static int user_ptr_ok(uint64_t addr, uint64_t len, int writable)
          * whatever window it sits in. */
         if (!(flags & PTE_USER))
             return 0;
+        if (writable && (flags & PTE_COW)) {
+            if (!proc_cow_break_addr(page))
+                return 0;
+            flags = paging_flags(page);
+        }
         if (writable && !(flags & PTE_WRITE))
             return 0;
     }

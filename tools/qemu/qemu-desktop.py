@@ -7675,6 +7675,78 @@ def scenario_actions(sc, mon, W, H):
         except Exception as e:
             dump_diag("exception")
             raise SystemExit("https_real: %s" % e)
+    elif sc == "kstability":
+        # Kernel stability and memory protection (v0.1.785):
+        #   * fault ro writes to the ELF loader's read-only .rodata -> #PF ring 3,
+        #     only that pid dies with -11, shell stays usable;
+        #   * cowtest forks, the child changes data/stack, the parent keeps its
+        #     values; the kernel logs real COW copies for both pids;
+        #   * PMM free frames and live process count return to the baseline.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def kstab_meminfo():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+)", timeout=15)
+            end, _ = wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            return int(m.group(1)), int(m.group(2))
+
+        pmm0, procs0 = kstab_meminfo()
+
+        # 1) Protection of read-only ELF pages.
+        mark = len(read_log())
+        mon.type_text("fault ro\n")
+        mark, _ = wait_serial_after(
+            mark, r"CPU EXCEPTION: page fault \(ring 3\)", timeout=15)
+        mark, f = wait_serial_after(
+            mark, r"proc: pid (\d+) /bin/fault faulted at 0x[0-9a-f]+, rip "
+                  r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)", timeout=15)
+        ro_pid = f.group(1)
+        wait_serial_after(mark, r"shell: fault exited with -11", timeout=15)
+        if "[fault] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("kstability: fault ro survived its write")
+
+        # 2) Copy-on-write fork isolation.
+        mark = len(read_log())
+        mon.type_text("cowtest\n")
+        mark, wm = wait_serial_after(
+            mark, r"proc: forked pid (\d+) from (\d+)", timeout=20)
+        child_pid, parent_pid = wm.group(1), wm.group(2)
+        mark, _ = wait_serial_after(
+            mark, r"\[cowtest\] child: private copy modified", timeout=20)
+        mark, _ = wait_serial_after(
+            mark, r"cowtest: PASS COW child/parent isolated", timeout=20)
+        mark, _ = wait_serial_after(
+            mark, r"shell: cowtest exited with 0", timeout=20)
+        # Rescan the whole log for every COW copy by pid.
+        copies = re.findall(
+            r"proc: cow copy pid (\d+) va 0x[0-9a-f]+ old 0x[0-9a-f]+ new 0x[0-9a-f]+",
+            read_log())
+        if child_pid not in copies or parent_pid not in copies:
+            raise SystemExit(
+                "kstability: missing COW copies (child %s, parent %s, seen %r)"
+                % (child_pid, parent_pid, copies[-8:]))
+        if len(copies) < 2:
+            raise SystemExit("kstability: expected at least 2 COW copies")
+
+        # 3) Nothing leaked: same free frames and live processes as before.
+        pmm1, procs1 = kstab_meminfo()
+        if pmm1 != pmm0 or procs1 != procs0:
+            raise SystemExit(
+                "kstability: leak pmm_free %d->%d procs %d->%d"
+                % (pmm0, pmm1, procs0, procs1))
+
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        print("KSTABILITY OK: ro fault pid %s, COW copies %d (child %s, parent %s), "
+              "PMM %d -> %d, procs %d -> %d"
+              % (ro_pid, len(copies), child_pid, parent_pid, pmm0, pmm1,
+                 procs0, procs1))
+
     elif sc == "fault":
         # v0.1.68: a program's bad pointer is the program's problem. Before this
         # release any CPU exception halted the kernel, so one wrong address in
@@ -12690,6 +12762,9 @@ MARKERS = {
     "killclean": ["killme: armed pid", "shell: ctrl-c killed pid",
                   "vfs: released", "udp: socket",
                   "wm: program window pid", "shell: meminfo done"],
+    "kstability": ["[fault] writing to read-only .rodata",
+                   "proc: pid ", "cowtest: PASS COW",
+                   "proc: cow copy pid", "shell: echo exited with 0"],
     "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
                   "faulted at 0x1007fff4e",
                   "the fault belongs to one program - the machine keeps running",

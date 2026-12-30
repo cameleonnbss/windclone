@@ -252,9 +252,11 @@ void isr_handler(struct regs *r)
 
     /* Demand paging: a not-present access inside an mmap VMA is ordinary
      * traffic, not a fault. Materialise the page and retry the instruction. */
-    if (from_user && r->vector == 14 && !(r->error_code & 1)) {
+    if (from_user && r->vector == 14) {
         int wrote = (r->error_code & 2) != 0;
-        if (proc_page_fault_demand(cr2, wrote))
+        if ((r->error_code & 1) && wrote && proc_page_fault_cow(cr2))
+            return;
+        if (!(r->error_code & 1) && proc_page_fault_demand(cr2, wrote))
             return;
     }
 
