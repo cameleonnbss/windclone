@@ -86,9 +86,55 @@ TILES = [
     ("T_DOOR_LOW", "door_wood_lower"),
     ("T_DOOR_UP", "door_wood_upper"),
 ]
-# Same order as WC_I_STICK .. WC_I_GOLD_INGOT in wincraft_items.h.
+# Same order as WC_I_STICK .. WC_I_DIAMOND in wincraft_items.h.
 ITEMS = ["stick", "wood_pickaxe", "wood_sword", "bread", "coal",
-         "iron_ingot", "gold_ingot"]
+         "iron_ingot", "gold_ingot", "stone_pickaxe", "iron_pickaxe",
+         "diamond_pickaxe", "diamond"]
+
+# lot 0.1.807: stone, iron and diamond pickaxes are the CC0 wood_pickaxe
+# artwork with the metal head re-coloured (the head is the top arc, rows
+# 0..4, and the right-hand prong, columns 11..15); the handle stays wood.
+# The diamond item icon comes from the cyan specks of the CC0 diamond_ore tile.
+PICK_TINT = {"stone_pickaxe": (128, 128, 128), "iron_pickaxe": (216, 216, 216),
+             "diamond_pickaxe": (74, 235, 217)}
+
+
+def pickaxe(name):
+    im = load_16("wood_pickaxe").copy()
+    tr, tg, tb = PICK_TINT[name]
+    for y in range(16):
+        for x in range(16):
+            r, g, b, a = im.getpixel((x, y))
+            if a < 128:
+                continue
+            if y <= 4 or x >= 11:
+                f = 0.45 + 0.75 * ((r + g + b) / (3.0 * 137.0))
+                im.putpixel((x, y), (min(255, int(tr * f)), min(255, int(tg * f)),
+                                     min(255, int(tb * f)), 255))
+    return im
+
+
+def diamond_icon():
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    cols = {3: (7, 8), 4: (5, 10), 5: (4, 11), 6: (3, 12), 7: (3, 12),
+            8: (4, 11), 9: (5, 10), 10: (7, 8)}
+    for y, (x0, x1) in cols.items():
+        for x in range(x0, x1 + 1):
+            c = (93, 236, 245)
+            if (x + y) % 5 == 0:
+                c = (199, 231, 254)
+            if y <= 5 and x <= 6 and (x + y) % 3 == 0:
+                c = (255, 255, 255)
+            im.putpixel((x, y), (c[0], c[1], c[2], 255))
+    return im
+
+
+def item_img(n):
+    if n in PICK_TINT:
+        return pickaxe(n)
+    if n == "diamond":
+        return diamond_icon()
+    return load_16(n)
 
 
 def texel(px):
@@ -251,7 +297,7 @@ def main():
     emit_flat(lines, "static const uint32_t wctex_torch[256]", frame16(load_16("torch_on")))
     lines.append("")
     emit_table(lines, "static const uint32_t wctex_items[WCTEX_ITEM_COUNT][256]",
-               [frame16(load_16(n)) for n in ITEMS], cols=16)
+               [frame16(item_img(n)) for n in ITEMS], cols=16)
     lines.append("")
     lines.append("#endif")
     text = "\n".join(lines) + "\n"

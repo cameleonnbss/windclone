@@ -116,6 +116,11 @@ enum {
     WC_I_COAL,
     WC_I_IRON_INGOT,
     WC_I_GOLD_INGOT,
+    /* lot 0.1.807: stone, iron and diamond pickaxes and the diamond item */
+    WC_I_STONE_PICKAXE,
+    WC_I_IRON_PICKAXE,
+    WC_I_DIAMOND_PICKAXE,
+    WC_I_DIAMOND,
     /* lot 0.1.669: buckets (empty, water, lava) */
     WC_I_BUCKET,
     WC_I_WATER_BUCKET,
@@ -143,7 +148,6 @@ enum {
     WC_SC_FURNACE,
     WC_SC_PAUSE,
     WC_SC_DEAD,
-    WC_SC_WIN,
     WC_SC_WORLDS
 };
 
@@ -171,9 +175,8 @@ enum {
     WC_ACT_INV_ITEM,
     WC_ACT_CRAFT_RECIPE,
     WC_ACT_CLOSE,
-    WC_ACT_WIN_NEXT,
-    WC_ACT_WIN_TITLE,
-    /* lot 0.1.801: world selection (Solo keeps the quick play path) */
+    /* lot 0.1.807: no levels any more, the game is one endless world by seed.
+     * "Multijoueur" is the title's 2nd button: it opens the saved world list. */
     WC_ACT_TITLE_WORLDS,
     WC_ACT_WORLDS_CREATE,
     WC_ACT_WORLDS_LOAD,

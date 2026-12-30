@@ -41,6 +41,9 @@ void wincraft_log(const char *msg);
 int  wc_world_count(void);
 const char *wc_world_name_at(int i);
 const char *wc_world_edit_name(void);
+const char *wc_world_edit_seed(void);
+int  wc_world_edit_focus(void);
+void wc_world_edit_focus_set(int f);
 }
 
 using namespace wc;
@@ -234,6 +237,10 @@ static const char *item_name(int id)
     case WC_B_ACACIA_LOG: return "Bûche d'acacia"; case WC_B_ACACIA_LEAVES: return "Feuilles d'acacia";
     case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return "Porte";
     case WC_I_STICK: return "Bâtons"; case WC_I_WOOD_PICKAXE: return "Pioche en bois";
+    case WC_I_STONE_PICKAXE: return "Pioche en pierre";
+    case WC_I_IRON_PICKAXE: return "Pioche en fer";
+    case WC_I_DIAMOND_PICKAXE: return "Pioche en diamant";
+    case WC_I_DIAMOND: return "Diamant";
     case WC_I_WOOD_SWORD: return "Épée en bois"; case WC_I_BREAD: return "Pain";
     case WC_I_COAL: return "Charbon";
     case WC_I_IRON_INGOT: return "Lingot de fer"; case WC_I_GOLD_INGOT: return "Lingot d'or";
@@ -426,7 +433,9 @@ static void draw_title(int x, int y, int w, int h)
     int bw = 400, bh = 40, gap = 8;
     int bx = x + (w - bw) / 2;
     int by = y + h / 4 + 96;
-    const char *labels[4] = { "Solo", "Options", "Quitter", "Mondes" };
+    /* lot 0.1.807: real Minecraft title order. "Multijoueur" opens the saved
+     * world list (the name + seed form); the panorama scrolls behind. */
+    const char *labels[4] = { "Solo", "Multijoueur", "Options", "Quitter" };
     for (int i = 0; i < 4; i++) {
         int yy = by + i * (bh + gap);
         button(bx, yy, bw, bh, labels[i], hit(g_mx, g_my, bx, yy, bw, bh));
@@ -463,14 +472,21 @@ static void draw_worlds(int x, int y, int w, int h)
         wct(x + (w - wct_tw(empty)) / 2, by + 8, empty, gfx_rgb(0xC0, 0xC0, 0xC0));
     }
     int ey = by + maxn * pitch + 14;
-    const char *lab = "Nouveau monde :";
     int lx = x + (w - 600) / 2;
-    wct(lx, ey + 11, lab, gfx_rgb(0xFF, 0xFF, 0xFF));
-    int fx = lx + 188;
-    gfx_fill(fx, ey, 260, 40, gfx_rgb(0x20, 0x20, 0x20));
-    gfx_frame(fx, ey, 260, 40, gfx_rgb(0xA0, 0xA0, 0xA0));
+    int fx = lx + 188, fw = 260, fh = 40;
+    /* lot 0.1.807: two fields, the world name then the seed. The focused
+     * field has a white frame; an empty seed shows "Aléatoire". */
+    wct(lx, ey + 11, "Nouveau monde :", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_fill(fx, ey, fw, fh, gfx_rgb(0x20, 0x20, 0x20));
+    gfx_frame(fx, ey, fw, fh, wc_world_edit_focus() == 0 ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0xA0, 0xA0, 0xA0));
     wct(fx + 10, ey + 11, wc_world_edit_name(), gfx_rgb(0xFF, 0xFF, 0xFF));
-    button(fx + 272, ey, 140, 40, "Créer", hit(g_mx, g_my, fx + 272, ey, 140, 40));
+    int sy = ey + 50;
+    wct(lx, sy + 11, "Graine :", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_fill(fx, sy, fw, fh, gfx_rgb(0x20, 0x20, 0x20));
+    gfx_frame(fx, sy, fw, fh, wc_world_edit_focus() == 1 ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0xA0, 0xA0, 0xA0));
+    if (wc_world_edit_seed()[0]) wct(fx + 10, sy + 11, wc_world_edit_seed(), gfx_rgb(0xFF, 0xFF, 0xFF));
+    else wct(fx + 10, sy + 11, "Aléatoire", gfx_rgb(0x80, 0x80, 0x80));
+    button(fx + fw + 12, sy, 140, 40, "Créer", hit(g_mx, g_my, fx + fw + 12, sy, 140, 40));
     int rx = x + (w - 400) / 2, ry = y + h - 96;
     button(rx, ry, 400, 40, "Retour", hit(g_mx, g_my, rx, ry, 400, 40));
 }
@@ -541,42 +557,8 @@ static void draw_dead(int x, int y, int w, int h)
     button(bx, by + bh + gap, bw, bh, "Retour au titre", hit(g_mx, g_my, bx, by + bh + gap, bw, bh));
 }
 
-/* ---- end of level (0.1.796) ------------------------------------------- */
-/* WinCraft level N is complete when the player brings N diamond ores back
- * to the inventory. The C engine fills the numbers, this screen shows the
- * result: title, objective line, "Niveau suivant" and "Retour au titre". */
-static int g_win_level = 1, g_win_have = 0, g_win_need = 1;
-static void scat_int(char *b, int cap, int *n, int v)
-{
-    char t[12];
-    int k = 0;
-    if (v < 0) { scat(b, cap, n, "-"); v = -v; }
-    if (v == 0) t[k++] = '0';
-    while (v > 0) { t[k++] = (char)('0' + v % 10); v /= 10; }
-    while (k > 0) { char c = t[--k]; if (*n < cap - 1) b[(*n)++] = c; }
-    b[*n] = 0;
-}
-
-static void draw_win(int x, int y, int w, int h)
-{
-    veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 192, 208);
-    const char *title = "NIVEAU TERMINÉ";
-    wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 150, title, gfx_rgb(0xFF, 0xFF, 0x55));
-    char sub[96];
-    int n = 0;
-    scat(sub, sizeof sub, &n, "Niveau ");
-    scat_int(sub, sizeof sub, &n, g_win_level);
-    scat(sub, sizeof sub, &n, "  Minerai de diamant : ");
-    scat_int(sub, sizeof sub, &n, g_win_have);
-    scat(sub, sizeof sub, &n, "/");
-    scat_int(sub, sizeof sub, &n, g_win_need);
-    int sw = wct_tw(sub);
-    wct(x + (w - sw) / 2, y + h / 2 - 96, sub, gfx_rgb(0xFF, 0xFF, 0xFF));
-    int bw = 400, bh = 40, gap = 8;
-    int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
-    button(bx, by, bw, bh, "Niveau suivant", hit(g_mx, g_my, bx, by, bw, bh));
-    button(bx, by + bh + gap, bw, bh, "Retour au titre", hit(g_mx, g_my, bx, by + bh + gap, bw, bh));
-}
+/* lot 0.1.807: the end-of-level screen is removed (no levels: the game is
+ * one endless world by seed, as in Minecraft). */
 
 /* ---- recipe rows (36 px pitch, 32 px icon at exact 2x) ----------------- */
 /* ---- container screens: real slots, cursor stack, drag and drop -------- */
@@ -1038,13 +1020,6 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
 /* ---- public C surface -------------------------------------------------- */
 extern "C" {
 
-void wcui_win_info(int level, int need, int have)
-{
-    g_win_level = level;
-    g_win_need = need;
-    g_win_have = have;
-}
-
 void wcui_init(void)
 {
     if (g_inited) return;
@@ -1134,7 +1109,6 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
     case WC_SC_PAUSE: draw_pause(x, y, w, h); break;
     case WC_SC_DEAD: draw_dead(x, y, w, h); break;
-    case WC_SC_WIN: draw_win(x, y, w, h); break;
     case WC_SC_INV: g_screen = WC_SC_INV; draw_container(x, y, w, h); break;
     case WC_SC_CRAFT: g_screen = WC_SC_CRAFT; draw_container(x, y, w, h); break;
     case WC_SC_CHEST: g_screen = WC_SC_CHEST; draw_container(x, y, w, h); break;
@@ -1201,8 +1175,8 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         int by = y + h / 4 + 96;
         for (int i = 0; i < 4; i++)
             if (hit(mx, my, bx, by + i * (bh + gap), bw, bh))
-                return i == 0 ? WC_ACT_TITLE_SOLO : i == 1 ? WC_ACT_TITLE_OPTIONS :
-                       i == 2 ? WC_ACT_TITLE_QUIT : WC_ACT_TITLE_WORLDS;
+                return i == 0 ? WC_ACT_TITLE_SOLO : i == 1 ? WC_ACT_TITLE_WORLDS :
+                       i == 2 ? WC_ACT_TITLE_OPTIONS : WC_ACT_TITLE_QUIT;
         return WC_ACT_NONE;
     }
     if (g_screen == WC_SC_WORLDS) {
@@ -1219,7 +1193,10 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         }
         int ey = by + 5 * pitch + 14;
         int lx = x + (w - 600) / 2;
-        if (hit(mx, my, lx + 188 + 272, ey, 140, 40)) return WC_ACT_WORLDS_CREATE;
+        int fx = lx + 188, fw = 260;
+        if (hit(mx, my, fx, ey, fw, 40)) { wc_world_edit_focus_set(0); return WC_ACT_NONE; }
+        if (hit(mx, my, fx, ey + 50, fw, 40)) { wc_world_edit_focus_set(1); return WC_ACT_NONE; }
+        if (hit(mx, my, fx + fw + 12, ey + 50, 140, 40)) return WC_ACT_WORLDS_CREATE;
         if (hit(mx, my, x + (w - 400) / 2, y + h - 96, 400, 40)) return WC_ACT_WORLDS_BACK;
         return WC_ACT_NONE;
     }
@@ -1264,13 +1241,6 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
         if (hit(mx, my, bx, by, bw, bh)) return WC_ACT_DEAD_RESPAWN;
         if (hit(mx, my, bx, by + bh + gap, bw, bh)) return WC_ACT_DEAD_TITLE;
-        return WC_ACT_NONE;
-    }
-    if (g_screen == WC_SC_WIN) {
-        int bw = 400, bh = 40, gap = 8;
-        int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
-        if (hit(mx, my, bx, by, bw, bh)) return WC_ACT_WIN_NEXT;
-        if (hit(mx, my, bx, by + bh + gap, bw, bh)) return WC_ACT_WIN_TITLE;
         return WC_ACT_NONE;
     }
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT || g_screen == WC_SC_CHEST ||
@@ -1393,6 +1363,7 @@ void wcui_furnace_clear(void) { g_furnace.clear(); }
 int wcui_furnace_progress(void) { return g_furnace.progress; }
 int wcui_mine_ticks(int hard) { return mine_ticks(hard, mine_tool_of(g_inv.selected_item())); }
 int wcui_mine_tool(void) { return mine_tool_of(g_inv.selected_item()); }
+int wcui_mine_require(int block) { return mine_require(block); }
 
 int  wcui_opt_distance(void) { return g_opt.render_distance; }
 int  wcui_opt_sound(void) { return g_opt.sound; }

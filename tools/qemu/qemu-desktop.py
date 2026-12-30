@@ -2971,7 +2971,7 @@ def scenario_actions(sc, mon, W, H):
         # Use the file's own desktop context menu, like Windows.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted EssaiSuppr")
         # open Explorer, go to Corbeille and restore all
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -5406,7 +5406,7 @@ def scenario_actions(sc, mon, W, H):
         # Send it to the trash through the file's own context menu.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted DossierTest")
     elif sc == "winsearch":
         mon.qmp.chord("meta_l")
@@ -16780,7 +16780,7 @@ def run_deskgests_scenario(iso, shot=None):
         if int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1]) < 5:
             raise SystemExit("deskgests: right click after drag lost the selection")
         time.sleep(0.3)
-        mon.click(rx + 40, ry + 4 + 5 * 22 + 11)
+        mon.click(rx + 40, ry + 4 + 6 * 22 + 11)
         time.sleep(0.8)
         tail = open(log, errors="replace").read()[mark:]
         for name in ("un.txt", "deux.txt", "trois.txt"):
@@ -28009,7 +28009,7 @@ def run_ctx85_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(108 + 40, 28 + 40)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 7 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop properties Dossier85b", 20)
         _settings_wait_after(log, mark, r"props: general name=Dossier85b type=Dossier de fichiers", 20)
         time.sleep(0.4)
@@ -28018,11 +28018,11 @@ def run_ctx85_scenario(iso, shot=None):
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
         time.sleep(0.3)
-        # Supprimer (ligne 5) : le dossier part a la Corbeille, reellement.
+        # Supprimer (ligne 6) : le dossier part a la Corbeille, reellement.
         mark = _log_size(log)
         mon.right_click(108 + 40, 28 + 40)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop file deleted Dossier85b", 20)
         time.sleep(0.4)
 
@@ -32112,6 +32112,304 @@ def run_w11fid_scenario(iso, shot=None):
     print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches, pastille de recherche ouverte et fermee")
 
 
+def run_w11fid804_scenario(iso, shot=None):
+    """Windows 11 fidelity 0.1.808: 1) menu contextuel fichier/dossier du bureau
+    avec les 8 entrees et Coller, 2) proprietes fichier avec onglets et boutons
+    OK/Annuler, 3) barre des taches (Ouvrir une nouvelle fenetre, apercu au
+    survol, calendrier), 4) fenetres (double-clic, snap au bord, confirmation
+    de fermeture, animations), 5) raccourcis clavier (Win, Win+E/D/L, Alt+F4,
+    Alt+Tab, Ctrl+C/V/X/S/Z dans Paint)."""
+    disk = _fresh_disk("w11fid804")
+    log, monp, qmpp = ("/tmp/wc-w11fid804.log", "/tmp/wc-w11fid804-mon", "/tmp/wc-w11fid804-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Prepare a real file and folder on the desktop.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /Bureau/Dossier804\n")
+        _settings_wait_after(log, mark, r"shell: md Bureau/Dossier804", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour804 > /Bureau/fichier804.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /Bureau/fichier804\.txt", 30)
+        _settings_wait(log, r"wm: bureau file fichier804\.txt at \d+,\d+", 20)
+        _settings_wait(log, r"wm: bureau file Dossier804 at \d+,\d+", 20)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        txt = open(log, errors="replace").read()
+        mf = re.findall(r"wm: bureau file fichier804\.txt at (\d+),(\d+)", txt)
+        md = re.findall(r"wm: bureau file Dossier804 at (\d+),(\d+)", txt)
+        if not mf or not md:
+            raise SystemExit("w11fid804: desktop file positions not logged")
+        fx, fy = int(mf[-1][0]), int(mf[-1][1])
+        dx, dy = int(md[-1][0]), int(md[-1][1])
+
+        # 1) Desktop file context menu: all 8 entries, capture, then Copier +
+        #    Coller into the folder through the same menus.
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt ouvrir ouvrir-avec renommer copier couper coller supprimer proprietes", 20)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-1-menu-fichier.png")
+        mark = _log_size(log)
+        mon.click(fx + 80, fy + 40 + 4 + 3 * 22 + 11)
+        _settings_wait_after(log, mark, r"desk: copy", 20)
+        mark = _log_size(log)
+        mon.right_click(dx + 40, dy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Dossier804 .*coller", 20)
+        mon.click(dx + 80, dy + 40 + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file menu paste Dossier804", 20)
+        _settings_wait_after(log, mark, r"desk: paste", 20)
+        time.sleep(0.4)
+
+        # 2) Properties: general values, tabs, OK, then Annuler.
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt", 20)
+        mon.click(fx + 80, fy + 40 + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties fichier804\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=fichier804\.txt type=.* size=\d+ date=.* tabs general details security", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-2-proprietes.png")
+        pw, ph = 460, 320
+        px = (W - pw) // 2
+        py = (H - TASKBAR_H - ph) // 2
+        mark = _log_size(log)
+        mon.click(px + 18 + 122 + 58, py + 46 + 12)
+        _settings_wait_after(log, mark, r"wm: desktop properties tab details", 20)
+        mark = _log_size(log)
+        mon.click(px + 18 + 58, py + 46 + 12)
+        _settings_wait_after(log, mark, r"wm: desktop properties tab general", 20)
+        mark = _log_size(log)
+        mon.click(px + pw - 112 + 46, py + ph - 44 + 14)
+        _settings_wait_after(log, mark, r"wm: desktop properties ok", 20)
+        _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt", 20)
+        mon.click(fx + 80, fy + 40 + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties fichier804\.txt", 20)
+        mark = _log_size(log)
+        mon.click(px + pw - 204 + 42, py + ph - 44 + 14)
+        _settings_wait_after(log, mark, r"wm: desktop properties cancel", 20)
+        _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
+
+        # 3) Taskbar: right-click icon -> Ouvrir une nouvelle fenetre, hover
+        #    preview, and the clock calendar.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+E", 20)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(4.6)
+        sx, tb_y = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app Explorateur", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches.png")
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 64)
+        _settings_wait_after(log, mark, r"wm: jumplist action new", 20)
+        _settings_wait_after(log, mark, r"wm: explorer window new 2", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches-apercu.png")
+        mark = _log_size(log)
+        cxp, cyp = tray_pos("clock", W, H)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches-calendrier.png")
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        time.sleep(0.25)
+        # Close the two Explorer windows with Alt+F4.
+        for _ in range(2):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 ", 20)
+            _settings_wait_after(log, mark, r"wm: window closed", 20)
+            time.sleep(0.35)
+
+        # 4) Notepad window: double-click maximise/restore, real mouse snap to
+        #    the left edge, close button asking confirmation (capture), then
+        #    discard with short close animation.
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        _settings_wait_after(log, mark, r"wm: anim open ", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("brouillon804")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.double_click(350, 79)
+        _settings_wait_after(log, mark, r"wm: title double-click maximised 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W, H - TASKBAR_H), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.double_click(350, 19)
+        _settings_wait_after(log, mark, r"wm: title double-click restored 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 120,60,700,500", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        gx, gy = 350, 79
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.move_rel(6 - gx, H // 2 - gy)
+        _settings_wait_after(log, mark, r"wm: snap preview 1", 20)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: snapped 1 %dx%d at 0,0" % (W // 2, H - TASKBAR_H), 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        bx, by = title_button((0, 0, W // 2, H - TASKBAR_H), 2)
+        mon.click(bx, by)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-804-4-fermeture.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(bx, by)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closing 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Win opens and closes the Start menu.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu closed", 20)
+        time.sleep(0.25)
+
+        # 5) Paint keyboard shortcuts: Ctrl+Z, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+S,
+        #    then Win+D and the unsaved-close confirmation of Paint.
+        mark = _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.45)
+        ox, oy = 310, 236
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 60, oy + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-z")
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 60, oy + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 50, oy + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"paint: copy 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"paint: cut 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"paint: paste 101x81 at 58,48", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-5-raccourcis.png")
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"paint: shortcut Ctrl\+S", 20)
+        _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
+        mon.type_text("/docs/w11804.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: saved docs/w11804\.png \(png\)", 20)
+        # Win+D hides and restores the Paint window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+        time.sleep(0.35)
+        # Dirty the canvas again, close button -> confirm, Esc cancels, then N
+        # discards and the close animation runs.
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"paint: tool pencil", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 20, oy + 20, 60, 0)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        px2, py2 = title_button((150, 70, 640, 500), 2)
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"paint: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"paint: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closing 'Paint'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Alt+Tab between two real windows (Calculator and Notepad).
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.3)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-tab")
+        _settings_wait_after(log, mark, r"wm: switcher '", 20)
+        _settings_wait_after(log, mark, r"wm: switched to 'Calculatrice'", 20)
+        time.sleep(0.3)
+        for _ in range(2):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, r"wm: window closed", 20)
+            time.sleep(0.35)
+        # Win+L locks, Enter unlocks the session.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+L", 20)
+        _settings_wait_after(log, mark, r"wm: login locked", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        _settings_wait_after(log, mark, r"wm: login session user=user", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11fid804 -> menu fichier 8 entrees + Coller, proprietes OK/Annuler, barre des taches nouvelle fenetre + apercu + calendrier, fenetres double-clic/snap/confirmation/animation, raccourcis Win/Alt+Tab/Paint Ctrl+Z/X/C/V/S")
+
+
 def run_gauss684_scenario(iso, shot=None):
     """0.1.684 : vrai flou gaussien separable, rayon reglable dans Parametres
     (2/4/6/8/10), persiste apres redemarrage et applique aux fenetres Mica."""
@@ -34338,6 +34636,9 @@ def main():
         return
     if sc == "w11fid":
         run_w11fid_scenario(iso, shot)
+        return
+    if sc == "w11fid804":
+        run_w11fid804_scenario(iso, shot)
         return
     if sc == "w11fid2":
         run_w11fid2_scenario(iso, shot)
