@@ -1,2 +1,0 @@
-    ok: unixpkupgrade -> sh /tmp/pkgupgrade.sh (ALL OK)
-    ok: unixpkupgrade -> reboot on same disk PERSIST OK

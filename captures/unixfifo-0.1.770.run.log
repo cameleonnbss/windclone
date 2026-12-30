@@ -1,1 +1,0 @@
-    ok: unixfifo -> sh /tmp/fifotest.sh (ALL OK)
