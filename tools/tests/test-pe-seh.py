@@ -3286,6 +3286,95 @@ def main():
         if re.search(r"pe-map: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: a lot 10 mapping probe printed FAIL")
         print("  ok  START queued an .exe, run by the idle loop")
+        # (f) 0.1.813: mapped file larger than the file, view flushed on unmap
+        mark = len(log_text())
+        mon.type_text("perun /apps/Lot10GrowMap.exe\n")
+        require(r"pe-grow: create empty file ok", start=mark, timeout=30.0,
+                what="Lot10GrowMap created an empty file")
+        require(r"win32: CreateFileMappingA grows file to 12288 bytes",
+                start=mark, timeout=10.0,
+                what="CreateFileMappingA grew the empty file to 12288 bytes")
+        require(r"pe-grow: MapViewOfFile grown view ok", start=mark, timeout=10.0,
+                what="MapViewOfFile mapped the grown file")
+        require(r"win32: flushed file mapping '/tmp/lot10_grow\.bin' 12288 bytes",
+                start=mark, timeout=10.0,
+                what="the 12288-byte grown view was flushed to disk")
+        require(r"pe-grow: grown disk head ok", start=mark, timeout=10.0,
+                what="the grown file has the head bytes on disk")
+        require(r"pe-grow: grown disk tail ok", start=mark, timeout=10.0,
+                what="the grown file has the tail bytes on disk")
+        require(r"pe-grow: old bytes kept ok", start=mark, timeout=10.0,
+                what="growing an existing 4096-byte file kept its old bytes")
+        require(r"pe-grow: new tail zeroed ok", start=mark, timeout=10.0,
+                what="the new tail of the grown view reads as zero")
+        require(r"pe-grow: existing grown tail ok", start=mark, timeout=10.0,
+                what="a write past the old EOF reached the grown file on disk")
+        require(r"pe-grow: done all ok", start=mark, timeout=10.0,
+                what="all the mapped file growth probes passed")
+        require(r"pe: exit=0", start=mark, timeout=20.0, what="Lot10GrowMap exit=0")
+        print("  ok  mapped file growth: empty and 4096-byte files grown and flushed")
+        # (g) unhandled fault while a view is open: win32_end flushes the view
+        mark = len(log_text())
+        mon.type_text("perun /apps/Lot10FaultMap.exe\n")
+        require(r"pe-fault: wrote view, faulting now", start=mark, timeout=30.0,
+                what="Lot10FaultMap wrote through the view and faulted")
+        require(r"win32: exception code=0xc0000005", start=mark, timeout=10.0,
+                what="the null write raised an access violation")
+        require(r"win32: flushed file mapping '/tmp/lot10_fault\.bin' 4096 bytes",
+                start=mark, timeout=10.0,
+                what="win32_end flushed the view although the process faulted")
+        mark = len(log_text())
+        mon.type_text("perun /apps/Lot10GrowMap.exe --check-fault\n")
+        require(r"pe-grow: fault flush bytes on disk ok", start=mark,
+                timeout=30.0,
+                what="the bytes written before the fault are on disk")
+        require(r"pe-grow: check-fault ok", start=mark, timeout=10.0,
+                what="the fault flush check passed")
+        require(r"pe: exit=0", start=mark, timeout=20.0,
+                what="Lot10GrowMap --check-fault exit=0")
+        print("  ok  fault during mapped view: flushed to disk on process end")
+        # (h) named events/mutex/semaphore shared with a cooperative child,
+        # Open* APIs, WaitForMultipleObjects wait-any/wait-all/timeout, threads
+        mark = len(log_text())
+        mon.type_text("perun /apps/Lot10SyncProbe.exe\n")
+        require(r"pe-sync: create named objects ok", start=mark, timeout=30.0,
+                what="Lot10SyncProbe created named event/mutex/semaphore")
+        require(r"pe-sync: OpenEventA missing error=2 ok", start=mark,
+                timeout=10.0,
+                what="OpenEventA on a missing name returns error 2")
+        require(r"win32: child run '/apps/Lot10SyncChild\.exe'", start=mark,
+                timeout=20.0, what="WaitForMultipleObjects ran the queued child")
+        require(r"pe-sync-child: OpenEventA evt ok", start=mark, timeout=10.0,
+                what="the child opened the named event")
+        require(r"pe-sync-child: OpenSemaphoreA sem ok", start=mark, timeout=10.0,
+                what="the child opened the named semaphore")
+        require(r"pe-sync-child: OpenMutexA mtx ok", start=mark, timeout=10.0,
+                what="the child opened the named mutex")
+        require(r"pe-sync-child: done ok", start=mark, timeout=10.0,
+                what="the child used the shared objects and exited 0")
+        require(r"pe-sync: wait-any child event index=0 ok", start=mark,
+                timeout=10.0, what="wait-any returned index 0 for the child's event")
+        require(r"pe-sync: wait-all=0 ok", start=mark, timeout=10.0,
+                what="wait-all returned WAIT_OBJECT_0 on the set handles")
+        require(r"pe-sync: semaphore consumed=258 ok", start=mark, timeout=10.0,
+                what="wait-all consumed the semaphore token")
+        require(r"pe-sync: wait-any index=1 ok", start=mark, timeout=10.0,
+                what="wait-any returned the signalled handle index")
+        require(r"pe-sync: wait timeout=258 ok", start=mark, timeout=10.0,
+                what="WaitForMultipleObjects returned WAIT_TIMEOUT")
+        require(r"win32: WaitForMultipleObjects blocks tid 1", start=mark,
+                timeout=10.0, what="the main thread blocked in WaitForMultipleObjects")
+        require(r"pe-sync: thread wake index=1 ok", start=mark, timeout=10.0,
+                what="the worker thread woke the blocked wait with index 1")
+        require(r"pe-sync: take named mutex ok", start=mark, timeout=10.0,
+                what="the named mutex could be taken and released")
+        require(r"pe-sync: done all ok", start=mark, timeout=10.0,
+                what="all the sync object probes passed")
+        require(r"pe: exit=0", start=mark, timeout=20.0, what="Lot10SyncProbe exit=0")
+        if re.search(r"pe-sync: FAIL", log_text()[mark:]) or \
+           re.search(r"pe-sync-child: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: a lot 0.1.813 sync probe printed FAIL")
+        print("  ok  named Event/Mutex/Semaphore shared with a child, WTM any/all/timeout")
 
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
@@ -3298,7 +3387,9 @@ def main():
               "in the HUD, Tetris with save/resume, Solitaire, and disk scores "
               "surviving a reboot, E1M2 with imps/soldiers/sergeants and the "
               "E1M2 -> E1M3 exit, CreateProcessA/W, DLL next to the exe, file "
-              "mapping read/write, and the shell START command")
+              "mapping read/write, the shell START command, mapped file growth "
+              "and fault flush, and named Event/Mutex/Semaphore shared between "
+              "processes with WaitForMultipleObjects any/all/timeout")
     finally:
         try:
             pad_srv.close()

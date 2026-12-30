@@ -965,7 +965,9 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/Setup.exe \
                  build/apps/Lot10Child.exe build/apps/Lot10Parent.exe \
                  build/apps/Lot10DllProbe.exe build/apps/Lot10MapProbe.exe \
-                 build/apps/Lot10Side.dll
+                 build/apps/Lot10Side.dll \
+                 build/apps/Lot10GrowMap.exe build/apps/Lot10FaultMap.exe \
+                 build/apps/Lot10SyncProbe.exe build/apps/Lot10SyncChild.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1184,6 +1186,27 @@ build/apps/Lot10MapProbe.exe: tests/pe/lot10_map.c build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_map.c -o build/pe/lot10_map.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_map.o build/libkernel32.a
+
+# Lot 0.1.813: mapped file growth/fault flush and named sync objects.
+build/apps/Lot10GrowMap.exe: tests/pe/lot10_growmap.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_growmap.c -o build/pe/lot10_growmap.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_growmap.o build/libkernel32.a
+
+build/apps/Lot10FaultMap.exe: tests/pe/lot10_faultmap.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_faultmap.c -o build/pe/lot10_faultmap.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_faultmap.o build/libkernel32.a
+
+build/apps/Lot10SyncProbe.exe: tests/pe/lot10_syncprobe.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_syncprobe.c -o build/pe/lot10_syncprobe.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_syncprobe.o build/libkernel32.a
+
+build/apps/Lot10SyncChild.exe: tests/pe/lot10_syncchild.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_syncchild.c -o build/pe/lot10_syncchild.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_syncchild.o build/libkernel32.a
 
 build/apps/Lot10Side.dll: tests/pe/lot10_side.c tests/pe/lot10_side.def build/libkernel32.a
 	@mkdir -p build/apps build/pe

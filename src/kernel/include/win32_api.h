@@ -826,6 +826,11 @@
 #define WIN32_API_CreateProcessW                 735 /* kernel32 */
 #define WIN32_API_GetExitCodeProcess             736 /* kernel32 */
 
-#define WIN32_API_COUNT 736
+/* Lot 0.1.813: named sync objects shared between Win32 processes. */
+#define WIN32_API_OpenEventA                     737 /* kernel32 */
+#define WIN32_API_OpenMutexA                     738 /* kernel32 */
+#define WIN32_API_OpenSemaphoreA                 739 /* kernel32 */
+
+#define WIN32_API_COUNT 739
 
 #endif

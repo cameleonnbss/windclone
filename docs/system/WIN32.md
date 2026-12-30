@@ -1391,6 +1391,25 @@ Base `main` 0.1.781, version finale 0.1.782.
   `CloseHandle` sur un handle de section decremente les handles, ferme le
   fichier et libere la section anonyme quand plus aucune vue ni handle ne la
   tient.
+- **Redimensionnement des fichiers mappes (0.1.813)** : `CreateFileMappingA`
+  avec une taille plus grande que le fichier (ou sur un fichier vide) etend
+  le fichier par `vfs_ftruncate` avant de creer la section
+  (`win32: CreateFileMappingA grows file to N bytes`) ; `MapViewOfFile` voit
+  la taille demandee (anciens octets conserves, fin zeroee) et
+  `win32_end` vide la vue sur disque a la fermeture, y compris quand le
+  processus se termine par une faute non geree.
+- **Objets d'attente noyau (0.1.813)** : `CreateEventA`/`CreateMutexA`/
+  `CreateSemaphoreA` (et `CreateMutexW`) acceptent un nom ; la table
+  `wsyncs` est un registre noyau global (hors snapshot de processus) et les
+  objets nommes survivent a la sortie de leur createur. `OpenEventA`,
+  `OpenMutexA`, `OpenSemaphoreA` (API 737-739) retrouvent un objet nomme
+  (erreur 2 s'il manque) ; les handles sont suivis par processus et liberes
+  a `CloseHandle` et `win32_end`. Le proprietaire d'un mutex est un `oid`
+  unique par thread. `WaitForSingleObject` et `WaitForMultipleObjects`
+  (wait-any, wait-all, 1 a 16 handles, delai) testent/consomment les objets,
+  executent les enfants cooperatifs en attente, bloquent le thread
+  (`win32: WaitForMultipleObjects blocks tid N`) et le reveillent avec
+  l'index signale ou `WAIT_TIMEOUT` (0x102).
 - **Shell / Explorateur** : `start <prog.exe>` et le double-clic d'un `.exe`
   dans l'Explorateur passent par `win32_spawn` (mise en file, execution par
   la boucle de repos) ; le prompt rend la main tout de suite
@@ -1398,5 +1417,9 @@ Base `main` 0.1.781, version finale 0.1.782.
 - **Preuves** : `tools/tests/test-pe-seh.py` section [11] avec
   `Lot10Child.exe`, `Lot10Parent.exe`, `Lot10DllProbe.exe` +
   `Lot10Side.dll` (copiee a cote de la sonde dans `/tmp`), `Lot10MapProbe.exe`
-  et `start /apps/Lot10Child.exe` ; E1M2 a trois monstres et sortie E1M2 ->
+  et `start /apps/Lot10Child.exe` ; `Lot10GrowMap.exe` (croissance de
+  fichier vide et existant), `Lot10FaultMap.exe` + `Lot10GrowMap.exe
+  --check-fault` (vidage sur faute), `Lot10SyncProbe.exe` +
+  `Lot10SyncChild.exe` (objets nommes partages, WTM any/all/delai, reveil
+  par thread) dans la section [11] ; E1M2 a trois monstres et sortie E1M2 ->
   E1M3 dans [7b] (voir `docs/apps/JEUX-EXE.md`).
