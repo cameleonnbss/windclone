@@ -193,6 +193,9 @@ enum {
     T_DOOR_BIRCH_LOW, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_LOW, T_DOOR_SPRUCE_UP,
     T_DOOR_ACACIA_LOW, T_DOOR_ACACIA_UP,
     T_BED_TOP, T_BED_FOOT, T_BED_SIDE,
+    /* lot 0.1.803: redstone tiles (iron door, lever, redstone torch) */
+    T_IRON_DOOR_LOW, T_IRON_DOOR_UP, T_LEVER_OFF, T_LEVER_ON,
+    T_RTORCH_ON, T_RTORCH_OFF,
     TEX_COUNT
 };
 
@@ -303,6 +306,17 @@ static void init_bdef(void)
     bdef[WC_B_PLANKS_BIRCH] = (struct blockdef){ T_PLANKS_BIRCH, T_PLANKS_BIRCH, T_PLANKS_BIRCH, 1, 6 };
     bdef[WC_B_PLANKS_SPRUCE] = (struct blockdef){ T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, 1, 6 };
     bdef[WC_B_PLANKS_ACACIA] = (struct blockdef){ T_PLANKS_ACACIA, T_PLANKS_ACACIA, T_PLANKS_ACACIA, 1, 6 };
+    /* lot 0.1.803: iron door (same four states as the wood doors), lever and
+     * redstone torch. The torch is a sprite (is_torch, draw_torch), never a
+     * cube face. */
+    bdef[WC_B_IRON_DOOR]      = (struct blockdef){ T_IRON_DOOR_LOW, T_IRON_DOOR_LOW, T_IRON_DOOR_LOW, 1, 6 };
+    bdef[WC_B_IRON_DOOR_UP]   = (struct blockdef){ T_IRON_DOOR_UP, T_IRON_DOOR_UP, T_IRON_DOOR_UP, 1, 6 };
+    bdef[WC_B_IRON_DOOR_OPEN] = (struct blockdef){ T_IRON_DOOR_LOW, T_IRON_DOOR_LOW, T_IRON_DOOR_LOW, 0, 6 };
+    bdef[WC_B_IRON_DOOR_UP_OPEN] = (struct blockdef){ T_IRON_DOOR_UP, T_IRON_DOOR_UP, T_IRON_DOOR_UP, 0, 6 };
+    bdef[WC_B_REDSTONE_TORCH]     = (struct blockdef){ T_RTORCH_ON, T_RTORCH_ON, T_RTORCH_ON, 0, 1 };
+    bdef[WC_B_REDSTONE_TORCH_OFF] = (struct blockdef){ T_RTORCH_OFF, T_RTORCH_OFF, T_RTORCH_OFF, 0, 1 };
+    bdef[WC_B_LEVER_OFF] = (struct blockdef){ T_LEVER_OFF, T_LEVER_OFF, T_LEVER_OFF, 1, 2 };
+    bdef[WC_B_LEVER_ON]  = (struct blockdef){ T_LEVER_ON, T_LEVER_ON, T_LEVER_ON, 1, 2 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -468,6 +482,7 @@ static void put_tree(int ax, int top, int az, uint32_t seed, int wood)
 
 static void rebuild_all_faces(void);
 static void rebuild_faces_around(int x, int z);
+static void redstone_update_around(int cx, int cy, int cz);
 static void start_panorama(void);
 static void prep_reset(void);
 #define PANO_SEED 0x51F0C0DEu
@@ -1140,6 +1155,7 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
 #define TEX_TEXELS (TEX_SIZE * TEX_SIZE)
 static uint32_t tex_atlas[TEX_COUNT][TEX_TEXELS];
 static uint32_t torch_anim[4][256];    /* torch sprite 16x16, 4 flame frames (0 = transparent) */
+static uint32_t rt_torch_tex[2][256];  /* redstone torch sprite 16x16: 0 lit, 1 unlit */
 static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
 static uint32_t item_tex[10][256];     /* 16x16 item icons, 0 = transparent */
@@ -1302,6 +1318,54 @@ static void gen_textures(void)
     tex_tint(T_DOOR_SPRUCE_UP, T_DOOR_UP, 150, 112, 82);
     tex_tint(T_DOOR_ACACIA_LOW, T_DOOR_LOW, 300, 172, 100);
     tex_tint(T_DOOR_ACACIA_UP, T_DOOR_UP, 300, 172, 100);
+    /* lot 0.1.803: iron door (grey-blue tint of the CC0 door artwork), lever
+     * (cobblestone tile with a wooden handle, red knob when on) and the
+     * 16x16 redstone torch sprite (stick with a red lit head or a dark unlit
+     * head). All procedural, no new asset. */
+    tex_tint(T_IRON_DOOR_LOW, T_DOOR_LOW, 200, 205, 220);
+    tex_tint(T_IRON_DOOR_UP, T_DOOR_UP, 200, 205, 220);
+    for (int i = 0; i < TEX_TEXELS; i++) {
+        tex_atlas[T_LEVER_OFF][i] = tex_atlas[T_COBBLE][i];
+        tex_atlas[T_LEVER_ON][i] = tex_atlas[T_COBBLE][i];
+    }
+    for (int y = 6; y < 58; y++) {
+        int cx = 28 + (y * 10) / 64;
+        for (int x = cx; x < cx + 7; x++) {
+            uint32_t wood = ((uint32_t)138 << 16) | ((uint32_t)98 << 8) | 52;
+            if (x >= 0 && x < TEX_SIZE) {
+                tex_atlas[T_LEVER_OFF][y * TEX_SIZE + x] = wood;
+                tex_atlas[T_LEVER_ON][y * TEX_SIZE + x] = wood;
+            }
+        }
+    }
+    for (int y = 4; y < 14; y++)
+        for (int x = 26 + (y * 10) / 64; x < 34 + (y * 10) / 64; x++) {
+            int hx = x - (28 + (y * 10) / 64);
+            int hy = y - 6;
+            if (hx < 0 || hx >= 6 || hy < 0 || hy >= 8) continue;
+            tex_atlas[T_LEVER_OFF][y * TEX_SIZE + x] = (hy < 5) ? 0x8C8C8C : 0x5A5A5A;
+            tex_atlas[T_LEVER_ON][y * TEX_SIZE + x] = (hy < 5) ? 0xE03020 : 0x901810;
+        }
+    for (int i = 0; i < 256; i++) { rt_torch_tex[0][i] = 0; rt_torch_tex[1][i] = 0; }
+    for (int y = 9; y < 16; y++)
+        for (int x = 7; x < 9; x++) {
+            rt_torch_tex[0][y * 16 + x] = 0x6E5030;
+            rt_torch_tex[1][y * 16 + x] = 0x6E5030;
+        }
+    for (int y = 3; y < 9; y++)
+        for (int x = 5; x < 11; x++) {
+            int edge = (x == 5 || x == 10 || y == 3 || y == 8);
+            rt_torch_tex[0][y * 16 + x] = edge ? 0xFF5030 : 0xD81C14;
+            rt_torch_tex[1][y * 16 + x] = edge ? 0x5A2820 : 0x381410;
+        }
+    /* the 64x64 atlas tiles of the redstone torch (inventory icon, held item)
+     * are the 16x16 sprite scaled 4x, exact integer scale */
+    for (int y = 0; y < TEX_SIZE; y++)
+        for (int x = 0; x < TEX_SIZE; x++) {
+            int i = (y / 4) * 16 + (x / 4);
+            tex_atlas[T_RTORCH_ON][y * TEX_SIZE + x] = rt_torch_tex[0][i];
+            tex_atlas[T_RTORCH_OFF][y * TEX_SIZE + x] = rt_torch_tex[1][i];
+        }
     for (int y = 0; y < TEX_SIZE; y++)
         for (int x = 0; x < TEX_SIZE; x++) {
             int i = y * TEX_SIZE + x;
@@ -1458,7 +1522,8 @@ static inline int is_door(int b);
 static int block_is_cube(int item)
 {
     if (item <= 0 || item >= WC_BLOCK_COUNT) return 0;
-    if (item == WC_B_TORCH || item == WC_B_TALL_GRASS || item == WC_B_FLOWER ||
+    if (item == WC_B_TORCH || item == WC_B_REDSTONE_TORCH || item == WC_B_REDSTONE_TORCH_OFF ||
+        item == WC_B_TALL_GRASS || item == WC_B_FLOWER ||
         item == WC_B_WATER || item == WC_B_LAVA || is_door(item))
         return 0;
     return 1;
@@ -1726,6 +1791,9 @@ static int textures_ready;
 static uint64_t last_frame_tick, fps_start_tick;
 static int fps_frames;
 static void start_solo(void);
+static void worlds_create_from_edit(void);
+static void worlds_load_index(int i);
+static void worlds_delete_index(int i);
 static void serial_write_int(int v);
 static void prep_reset(void);
 static int atan2_1024(int s, int c);
@@ -1735,10 +1803,12 @@ static int atan2_1024(int s, int c);
 static inline int is_door(int b)
 {
     return (b >= WC_B_DOOR && b <= WC_B_DOOR_UP_OPEN) ||
-           (b >= WC_B_BIRCH_DOOR && b <= WC_B_ACACIA_DOOR_UP_OPEN);
+           (b >= WC_B_BIRCH_DOOR && b <= WC_B_IRON_DOOR_UP_OPEN);
 }
 static inline int door_wood(int b)
 {
+    /* 0 oak, 1 birch, 2 spruce, 3 acacia, 4 iron (lot 0.1.803) */
+    if (b >= WC_B_IRON_DOOR && b <= WC_B_IRON_DOOR_UP_OPEN) return 4;
     return b < WC_B_BIRCH_DOOR ? 0 : 1 + (b - WC_B_BIRCH_DOOR) / 4;
 }
 static inline int door_state(int b)
@@ -1747,7 +1817,21 @@ static inline int door_state(int b)
 }
 static inline int door_base(int wood)
 {
+    if (wood >= 4) return WC_B_IRON_DOOR;
     return wood ? WC_B_BIRCH_DOOR + (wood - 1) * 4 : WC_B_DOOR;
+}
+/* lot 0.1.803: redstone helpers */
+static inline int is_redstone_torch(int b)
+{
+    return b == WC_B_REDSTONE_TORCH || b == WC_B_REDSTONE_TORCH_OFF;
+}
+static inline int is_lever(int b)
+{
+    return b == WC_B_LEVER_OFF || b == WC_B_LEVER_ON;
+}
+static inline int is_iron_door(int b)
+{
+    return b >= WC_B_IRON_DOOR && b <= WC_B_IRON_DOOR_UP_OPEN;
 }
 /* partial shapes: 0 full cube, 1 slab, 2 stairs, 3 bed */
 static inline int is_slab(int b) { return b >= WC_B_SLAB_BASE && b < WC_B_SLAB_END; }
@@ -1759,7 +1843,8 @@ static inline int wc_partial(int b) { return wc_shape(b) != 0; }
 /* torches: the floor torch and the four wall torches (see draw_torch) */
 static inline int is_torch(int b)
 {
-    return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_CEIL);
+    return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_CEIL) ||
+           b == WC_B_REDSTONE_TORCH || b == WC_B_REDSTONE_TORCH_OFF;
 }
 
 /* Re-apply the saved edits whose absolute column falls in the local box
@@ -2135,9 +2220,93 @@ static void respawn_player(void)
 /* ---- save / load ------------------------------------------------------- */
 #define SAVE_DIR  "/Users/user/WinCraft"
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
+#define WORLDS_DIR "/Users/user/WinCraft/worlds"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
+#define WC_SAVE_VER 11            /* lot 0.1.803: world name saved after the version */
+#define WORLD_LIST_N 8
 
 static int32_t save_words[5400];
+/* lot 0.1.803: world selection. Solo (quick play) continues cur_world_path;
+ * the "Mondes" screen lists world.wcd ("Monde principal") plus every
+ * worlds/<name>.wcd, creates a named world in worlds/, loads one, or deletes
+ * one. The name is saved in the file (version 11) and kept as the file name. */
+static char cur_world_path[96] = SAVE_PATH;
+static char cur_world_name[24] = "Monde principal";
+static char world_edit[24] = "Monde 1";
+static char wlist_name[WORLD_LIST_N][24];
+static char wlist_path[WORLD_LIST_N][96];
+static int wlist_n, worlds_dirty = 1;
+
+static int wc_str_len(const char *s) { int n = 0; while (s && s[n]) n++; return n; }
+static void wc_str_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    if (!src) src = "";
+    while (src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+}
+static int wc_ends_wcd(const char *s)
+{
+    int n = wc_str_len(s);
+    return n > 4 && s[n - 4] == '.' && s[n - 3] == 'w' && s[n - 2] == 'c' && s[n - 1] == 'd';
+}
+/* Read the world name stored at the head of a version 11 save file. */
+static void wc_read_save_name(const char *path, char *out, int cap)
+{
+    int32_t hdr[8];
+    out[0] = 0;
+    int n = state_load(path, (char *)hdr, (int)sizeof hdr);
+    if (n < (int)sizeof hdr) return;
+    if (hdr[0] != 0x32574357 || hdr[1] < 11) return;
+    int k = 0;
+    for (int w = 2; w < 8; w++)
+        for (int b = 0; b < 4 && k < cap - 1; b++) {
+            int c = (hdr[w] >> (b * 8)) & 255;
+            if (!c) { out[k] = 0; return; }
+            out[k++] = (char)c;
+        }
+    out[k] = 0;
+}
+static void refresh_worlds(void)
+{
+    if (!worlds_dirty) return;
+    worlds_dirty = 0;
+    wlist_n = 0;
+    vfs_mkdir(SAVE_DIR);
+    vfs_mkdir(WORLDS_DIR);
+    int32_t hdr[2];
+    if (state_load(SAVE_PATH, (char *)hdr, (int)sizeof hdr) > 0) {
+        wc_str_copy(wlist_path[0], 96, SAVE_PATH);
+        wc_read_save_name(SAVE_PATH, wlist_name[0], 24);
+        if (!wlist_name[0][0]) wc_str_copy(wlist_name[0], 24, "Monde principal");
+        wlist_n = 1;
+    }
+    struct wc_dirent de;
+    for (uint64_t i = 0; i < 64 && wlist_n < WORLD_LIST_N; i++) {
+        if (vfs_readdir(WORLDS_DIR, i, &de) != 0) break;
+        if (de.flags & WC_ENTRY_DIR) continue;
+        if (!wc_ends_wcd(de.name)) continue;
+        int n = 0;
+        const char *p = WORLDS_DIR "/";
+        while (*p && n < 90) wlist_path[wlist_n][n++] = *p++;
+        for (int j = 0; de.name[j] && n < 95; j++) wlist_path[wlist_n][n++] = de.name[j];
+        wlist_path[wlist_n][n] = 0;
+        wc_read_save_name(wlist_path[wlist_n], wlist_name[wlist_n], 24);
+        if (!wlist_name[wlist_n][0]) {
+            int j = 0;
+            while (de.name[j] && de.name[j] != '.' && j < 23) { wlist_name[wlist_n][j] = de.name[j]; j++; }
+            wlist_name[wlist_n][j] = 0;
+        }
+        wlist_n++;
+    }
+}
+int wc_world_count(void) { refresh_worlds(); return wlist_n; }
+const char *wc_world_name_at(int i)
+{
+    refresh_worlds();
+    return (i >= 0 && i < wlist_n) ? wlist_name[i] : "";
+}
+const char *wc_world_edit_name(void) { return world_edit; }
 
 static void save_options(void)
 {
@@ -2193,11 +2362,21 @@ static void load_options(void)
 
 static void save_world(void)
 {
-    if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
+    if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WORLDS) return;
     vfs_mkdir(SAVE_DIR);
+    vfs_mkdir(WORLDS_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 10 = level saved */
-    save_words[k++] = 10;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 11 = world name saved */
+    save_words[k++] = WC_SAVE_VER;
+    for (int w = 0; w < 6; w++) {
+        int v = 0;
+        for (int b = 0; b < 4; b++) {
+            char c = cur_world_name[w * 4 + b];
+            if (!c) break;
+            v |= ((int)(unsigned char)c) << (b * 8);
+        }
+        save_words[k++] = v;
+    }
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = wc_level;
@@ -2232,8 +2411,11 @@ static void save_world(void)
     int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
     save_words[k++] = uiblob_len;
     k += uiblob_len;
-    if (state_save(SAVE_PATH, (const char *)save_words, k * 4) == 0) {
-        serial_write("wincraft: saved " SAVE_PATH " edits=");
+    if (state_save(cur_world_path, (const char *)save_words, k * 4) == 0) {
+        worlds_dirty = 1;
+        serial_write("wincraft: saved ");
+        serial_write(cur_world_path);
+        serial_write(" edits=");
         serial_write_dec((uint64_t)edit_count);
         serial_write(" inv=");
         serial_write_dec((uint64_t)wcui_inv_total());
@@ -2247,6 +2429,8 @@ static void save_world(void)
         serial_write_int(px >> 16); serial_write(",");
         serial_write_int(py >> 16); serial_write(",");
         serial_write_int(pz >> 16);
+        serial_write(" name=");
+        serial_write(cur_world_name);
         serial_write("\n");
     } else {
         wincraft_log("save failed");
@@ -2254,15 +2438,29 @@ static void save_world(void)
     save_options();
 }
 
-static int load_world(void)
+static int load_world(const char *path)
 {
-    int n = state_load(SAVE_PATH, (char *)save_words, (int)sizeof save_words);
+    int n = state_load(path, (char *)save_words, (int)sizeof save_words);
     if (n < 12 * 4) return 0;
     int words = n / 4;
     if (save_words[0] != 0x32574357) return 0;
     int sver = save_words[1];
     if (sver < 2) return 0;
     int k = 2;
+    char lname[24]; lname[0] = 0;
+    if (sver >= 11) {
+        if (k + 6 > words) return 0;
+        int p = 0;
+        for (int w = 0; w < 6; w++) {
+            int v = save_words[k++];
+            for (int b = 0; b < 4 && p < 23; b++) {
+                int c = (v >> (b * 8)) & 255;
+                if (!c) break;
+                lname[p++] = (char)c;
+            }
+        }
+        lname[p] = 0;
+    }
     world_seed = (uint32_t)save_words[k++];
     day_time = save_words[k++];
     wc_level = 1;
@@ -2370,7 +2568,11 @@ static int load_world(void)
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
     view_valid = 0;
-    serial_write("wincraft: loaded " SAVE_PATH " edits=");
+    wc_str_copy(cur_world_path, 96, path);
+    if (lname[0]) wc_str_copy(cur_world_name, 24, lname);
+    serial_write("wincraft: loaded ");
+    serial_write(path);
+    serial_write(" edits=");
     serial_write_dec((uint64_t)edit_count);
     serial_write(" inv=");
     serial_write_dec((uint64_t)wcui_inv_total());
@@ -2386,6 +2588,8 @@ static int load_world(void)
     serial_write_int(px >> 16); serial_write(",");
     serial_write_int(py >> 16); serial_write(",");
     serial_write_int(pz >> 16);
+    serial_write(" name=");
+    serial_write(cur_world_name);
     serial_write("\n");
     return 1;
 }
@@ -2906,6 +3110,9 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_BIRCH_DOOR_UP: case WC_B_BIRCH_DOOR_OPEN: case WC_B_BIRCH_DOOR_UP_OPEN: return WC_B_BIRCH_DOOR;
     case WC_B_SPRUCE_DOOR_UP: case WC_B_SPRUCE_DOOR_OPEN: case WC_B_SPRUCE_DOOR_UP_OPEN: return WC_B_SPRUCE_DOOR;
     case WC_B_ACACIA_DOOR_UP: case WC_B_ACACIA_DOOR_OPEN: case WC_B_ACACIA_DOOR_UP_OPEN: return WC_B_ACACIA_DOOR;
+    case WC_B_IRON_DOOR_UP: case WC_B_IRON_DOOR_OPEN: case WC_B_IRON_DOOR_UP_OPEN: return WC_B_IRON_DOOR;
+    case WC_B_REDSTONE_TORCH_OFF: return WC_B_REDSTONE_TORCH;
+    case WC_B_LEVER_ON: return WC_B_LEVER_OFF;
     case WC_B_TORCH_PX: case WC_B_TORCH_NX: case WC_B_TORCH_PZ: case WC_B_TORCH_NZ:
     case WC_B_TORCH_CEIL:
         return WC_B_TORCH;
@@ -2955,6 +3162,7 @@ static void break_target(int bx, int by, int bz)
     serial_write("\n");
     sfx(SFX_BREAK);
     light_update_at(bx, bz);
+    redstone_update_around(bx, by, bz);   /* a broken lever or torch releases its power */
     mine_prog = 0;
     view_valid = 0;
     compute_target();
@@ -3004,6 +3212,97 @@ static void log_creative_place(int id)
     serial_write(" count=");
     serial_write_dec((uint64_t)wcui_inv_count(id));
     serial_write("\n");
+}
+
+/* ---- redstone (lot 0.1.803) ------------------------------------------- */
+/* Simple redstone rules, checked around any changed block:
+ *  - a lit lever powers its six neighbours;
+ *  - a redstone torch is lit by default and goes unlit when a lit lever
+ *    touches it (it does not power while unlit);
+ *  - an iron door opens while a lit lever or a lit redstone torch touches
+ *    either of its two halves, and closes when the power goes away (never on
+ *    the player). The door never opens by hand. Every change is logged as
+ *    "wincraft: redstone lever on|off at x,y,z", "wincraft: redstone torch
+ *    on|off at x,y,z" or "wincraft: redstone door open|close at x,y,z". */
+static int redstone_lever_near(int x, int y, int z)
+{
+    static const int8_t d6[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    for (int d = 0; d < 6; d++) {
+        int nx = x + d6[d][0], ny = y + d6[d][1], nz = z + d6[d][2];
+        if (nx < 0 || nx >= WX || ny < 0 || ny >= WY || nz < 0 || nz >= WZ) continue;
+        if (get_block(nx, ny, nz) == WC_B_LEVER_ON) return 1;
+    }
+    return 0;
+}
+static int redstone_power_near(int x, int y, int z)
+{
+    static const int8_t d6[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    for (int d = 0; d < 6; d++) {
+        int nx = x + d6[d][0], ny = y + d6[d][1], nz = z + d6[d][2];
+        if (nx < 0 || nx >= WX || ny < 0 || ny >= WY || nz < 0 || nz >= WZ) continue;
+        uint8_t b = get_block(nx, ny, nz);
+        if (b == WC_B_LEVER_ON || b == WC_B_REDSTONE_TORCH) return 1;
+    }
+    return 0;
+}
+static void redstone_update_around(int cx, int cy, int cz)
+{
+    int x0 = cx - 2, x1 = cx + 2, y0 = cy - 2, y1 = cy + 2, z0 = cz - 2, z1 = cz + 2;
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > WX - 1) x1 = WX - 1;
+    if (z1 > WZ - 1) z1 = WZ - 1;
+    if (y0 < 0) y0 = 0;
+    if (y1 > WY - 1) y1 = WY - 1;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = y0; y <= y1; y++)
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++) {
+                    uint8_t b = world[widx(x, y, z)];
+                    if (pass == 0) {
+                        if (!is_redstone_torch(b)) continue;
+                        uint8_t nb = redstone_lever_near(x, y, z) ?
+                                     WC_B_REDSTONE_TORCH_OFF : WC_B_REDSTONE_TORCH;
+                        if (nb == b) continue;
+                        set_block_raw(x, y, z, nb);
+                        record_edit(x, y, z, nb);
+                        serial_write(nb == WC_B_REDSTONE_TORCH ?
+                                     "wincraft: redstone torch on at " :
+                                     "wincraft: redstone torch off at ");
+                        serial_write_dec((uint64_t)x); serial_write(",");
+                        serial_write_dec((uint64_t)y); serial_write(",");
+                        serial_write_dec((uint64_t)z); serial_write("\n");
+                        rebuild_faces_around(x, z);
+                        light_update_at(x, z);
+                    } else {
+                        if (!is_iron_door(b)) continue;
+                        int lower_y = (door_state(b) & 1) ? y - 1 : y;
+                        if (lower_y < 0 || lower_y + 1 >= WY) continue;
+                        uint8_t lo = world[widx(x, lower_y, z)];
+                        if (!is_iron_door(lo)) continue;
+                        int powered = redstone_power_near(x, lower_y, z) ||
+                                      redstone_power_near(x, lower_y + 1, z);
+                        int open = (door_state(lo) & 2) != 0;
+                        if (powered == open) continue;
+                        if (!powered && (cell_hits_player(x, lower_y, z) ||
+                                         cell_hits_player(x, lower_y + 1, z))) continue;
+                        uint8_t nlo = (uint8_t)(WC_B_IRON_DOOR + (powered ? 2 : 0));
+                        uint8_t nup = (uint8_t)(nlo + 1);
+                        set_block_raw(x, lower_y, z, nlo);
+                        record_edit(x, lower_y, z, nlo);
+                        set_block_raw(x, lower_y + 1, z, nup);
+                        record_edit(x, lower_y + 1, z, nup);
+                        serial_write(powered ? "wincraft: redstone door open at " :
+                                               "wincraft: redstone door close at ");
+                        serial_write_dec((uint64_t)x); serial_write(",");
+                        serial_write_dec((uint64_t)lower_y); serial_write(",");
+                        serial_write_dec((uint64_t)z); serial_write("\n");
+                        rebuild_faces_around(x, z);
+                        light_update_at(x, z);
+                        sfx(powered ? SFX_DOOR_OPEN : SFX_DOOR_CLOSE);
+                    }
+                }
+    }
 }
 
 static void key_place_or_use(void)
@@ -3066,7 +3365,30 @@ static void key_place_or_use(void)
     }
     if (target_valid) {
         uint8_t tb = get_block(tx_b, ty_b, tz_b);
+        if (is_lever(tb)) {
+            /* right click on a lever toggles it and updates the redstone
+             * around it (torches, iron doors) */
+            uint8_t nb = tb == WC_B_LEVER_OFF ? WC_B_LEVER_ON : WC_B_LEVER_OFF;
+            set_block_raw(tx_b, ty_b, tz_b, nb);
+            record_edit(tx_b, ty_b, tz_b, nb);
+            rebuild_faces_around(tx_b, tz_b);
+            serial_write(nb == WC_B_LEVER_ON ? "wincraft: redstone lever on at " :
+                                               "wincraft: redstone lever off at ");
+            serial_write_dec((uint64_t)tx_b); serial_write(",");
+            serial_write_dec((uint64_t)ty_b); serial_write(",");
+            serial_write_dec((uint64_t)tz_b); serial_write("\n");
+            sfx(SFX_CLICK);
+            redstone_update_around(tx_b, ty_b, tz_b);
+            view_valid = 0;
+            compute_target();
+            return;
+        }
         if (is_door(tb)) {
+            if (door_wood(tb) == 4) {
+                /* iron door: no hand opening, only redstone power */
+                serial_write("wincraft: iron door locked by hand\n");
+                return;
+            }
             /* right click on a door: opens or closes both halves, same wood */
             int base = door_base(door_wood(tb));
             int lower_y = (door_state(tb) & 1) ? ty_b - 1 : ty_b;   /* state 1 and 3 are the upper half */
@@ -3187,6 +3509,8 @@ static void key_place_or_use(void)
         cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;   /* plants are replaced */
     /* do not place a solid block inside the player */
     if (bdef[sel].solid && cell_hits_player(nx, ny, nz)) return;
+    if (sel == WC_B_REDSTONE_TORCH && tny != 1) return;   /* stands on a solid floor */
+    if (sel == WC_B_REDSTONE_TORCH && !bdef[get_block(nx, ny - 1, nz)].solid) return;
     if (is_door(sel) && door_state(sel) == 0) {
         /* a door takes two cells: the lower half here, the upper half above */
         if (ny + 1 >= WY) return;
@@ -3215,6 +3539,7 @@ static void key_place_or_use(void)
         serial_write("\n");
         sfx(SFX_PLACE);
         light_update_at(nx, nz);
+        redstone_update_around(nx, ny, nz);
         view_valid = 0;
         compute_target();
         return;
@@ -3257,6 +3582,13 @@ static void key_place_or_use(void)
     serial_write("\n");
     sfx(SFX_PLACE);
     light_update_at(nx, nz);
+    redstone_update_around(nx, ny, nz);
+    if (sel == WC_B_REDSTONE_TORCH) {
+        serial_write("wincraft: redstone torch placed at ");
+        serial_write_dec((uint64_t)nx); serial_write(",");
+        serial_write_dec((uint64_t)ny); serial_write(",");
+        serial_write_dec((uint64_t)nz); serial_write("\n");
+    }
     if (sel == WC_B_TORCH) {
         serial_write("wincraft: torch light 14 at ");
         serial_write_dec((uint64_t)nx); serial_write(",");
@@ -3890,11 +4222,16 @@ static void start_solo(void)
     g_state = WC_SC_PLAY; need_recenter = 0; pointer_locked = 0;
     spawn_set = 0;
     prep_reset();
-    if (load_world()) {
+    if (load_world(cur_world_path)) {
         wcui_set_screen(WC_SC_PLAY);
         wincraft_log("world loaded");
     } else {
         world_seed = (uint32_t)timer_ticks() * 2654435761u + 0x2545F491u;
+        serial_write("wincraft: world new name=");
+        serial_write(cur_world_name);
+        serial_write(" path=");
+        serial_write(cur_world_path);
+        serial_write("\n");
         wc_level = 1;
         edit_count = 0;
         day_time = 12000;
@@ -3989,12 +4326,12 @@ int wincraft_captures_mouse(void)
     return g_state == WC_SC_PLAY && pointer_locked;
 }
 int wincraft_take_quit(void) { int q = g_quit; g_quit = 0; return q; }
-int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WIN); }
+int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WIN || g_state == WC_SC_WORLDS); }
 
 void wincraft_close(void)
 {
     if (!active) return;
-    if (g_state != WC_SC_TITLE && g_state != WC_SC_OPTIONS) save_world();
+    if (g_state != WC_SC_TITLE && g_state != WC_SC_OPTIONS && g_state != WC_SC_WORLDS) save_world();
     active = 0;
     g_focused = 0;
     wincraft_log("closed");
@@ -4124,7 +4461,7 @@ void wincraft_draw_hand(int x, int y, int w, int h, int item)
 void wincraft_draw(int x, int y, int w, int h)
 {
     if (!active) return;
-    if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) {
+    if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WORLDS) {
         if (!view_valid) { /* nothing */ }
         wcui_draw_screen(g_state, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
         return;
@@ -4244,6 +4581,72 @@ static void cheat_liquid(int kind, int col, int n)
     serial_write("\n");
 }
 
+/* Cheat "/redstone": a redstone test rig built in front of the player on a
+ * stone platform at feet level: a redstone torch, one cell to its right a
+ * lever, then an iron door. The lever touches the torch and the door; the
+ * torch does not touch the door. Initial state: lever off, torch lit, door
+ * closed. Right-clicking the lever turns it on: the torch goes unlit and the
+ * door opens; a second click restores everything. The rig is logged as
+ * "wincraft: redstone rig torch=x,y,z lever=x,y,z door=x,y,z". */
+static void cheat_redstone(void)
+{
+    static const int8_t fdx[4] = { 1, -1, 0, 0 }, fdz[4] = { 0, 0, 1, -1 };
+    int f = door_facing(yaw);
+    int fx = fdx[f], fz = fdz[f];
+    int rx = -fz, rz = fx;
+    int fy = py >> 16;
+    int bx = (px >> 16) + fx * 2, bz = (pz >> 16) + fz * 2;
+    int tx = bx, tz = bz;
+    int lx = bx + rx, lz = bz + rz;
+    int dx = bx + rx * 2, dz = bz + rz * 2;
+    if (fy < 2 || fy + 1 >= WY - 1) return;
+    if (tx < 1 || tx >= WX - 1 || lx < 1 || lx >= WX - 1 || dx < 1 || dx >= WX - 1) return;
+    if (tz < 1 || tz >= WZ - 1 || lz < 1 || lz >= WZ - 1 || dz < 1 || dz >= WZ - 1) return;
+    int cx3[3] = { tx, lx, dx }, cz3[3] = { tz, lz, dz };
+    for (int i = 0; i < 3; i++) {
+        int x = cx3[i], z = cz3[i];
+        world[widx(x, fy - 1, z)] = WC_B_STONE;
+        record_edit(x, fy - 1, z, WC_B_STONE);
+        world[widx(x, fy, z)] = WC_B_AIR;
+        record_edit(x, fy, z, WC_B_AIR);
+        world[widx(x, fy + 1, z)] = WC_B_AIR;
+        record_edit(x, fy + 1, z, WC_B_AIR);
+        flow_lvl[widx(x, fy - 1, z)] = 0;
+        flow_lvl[widx(x, fy, z)] = 0;
+        flow_lvl[widx(x, fy + 1, z)] = 0;
+    }
+    world[widx(tx, fy, tz)] = WC_B_REDSTONE_TORCH;
+    record_edit(tx, fy, tz, WC_B_REDSTONE_TORCH);
+    world[widx(lx, fy, lz)] = WC_B_LEVER_OFF;
+    record_edit(lx, fy, lz, WC_B_LEVER_OFF);
+    door_dir[dx + dz * WX] = (uint8_t)f;
+    world[widx(dx, fy, dz)] = WC_B_IRON_DOOR;
+    record_edit(dx, fy, dz, WC_B_IRON_DOOR);
+    world[widx(dx, fy + 1, dz)] = WC_B_IRON_DOOR_UP;
+    record_edit(dx, fy + 1, dz, WC_B_IRON_DOOR_UP);
+    rebuild_faces_around(tx, tz);
+    rebuild_faces_around(lx, lz);
+    rebuild_faces_around(dx, dz);
+    light_update_at(tx, tz);
+    light_update_at(lx, lz);
+    light_update_at(dx, dz);
+    serial_write("wincraft: redstone rig torch=");
+    serial_write_dec((uint64_t)tx); serial_write(",");
+    serial_write_dec((uint64_t)fy); serial_write(",");
+    serial_write_dec((uint64_t)tz);
+    serial_write(" lever=");
+    serial_write_dec((uint64_t)lx); serial_write(",");
+    serial_write_dec((uint64_t)fy); serial_write(",");
+    serial_write_dec((uint64_t)lz);
+    serial_write(" door=");
+    serial_write_dec((uint64_t)dx); serial_write(",");
+    serial_write_dec((uint64_t)fy); serial_write(",");
+    serial_write_dec((uint64_t)dz);
+    serial_write("\n");
+    view_valid = 0;
+    compute_target();
+}
+
 static void apply_cheat_line(const char *line)
 {
     struct wc_cheat c;
@@ -4348,8 +4751,12 @@ static void apply_cheat_line(const char *line)
         wincraft_log("player died");
         serial_write("wincraft: cheat kill\n");
         break;
+    case WC_CHEAT_REDSTONE:
+        cheat_redstone();
+        serial_write("wincraft: cheat redstone\n");
+        break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone\n");
         break;
     default:
         break;
@@ -4454,6 +4861,84 @@ void wincraft_key(int ch)
     if (g_state == WC_SC_TITLE) {
         if (ch == '\n') wincraft_click(0, 0, 1, 0, 0, 1, 1);
     }
+    if (g_state == WC_SC_WORLDS) {
+        /* world name entry for the "Créer" button: printable characters,
+         * backspace, Enter creates, Escape returns to the title */
+        int len = wc_str_len(world_edit);
+        if (ch == '\n' || ch == '\r') {
+            worlds_create_from_edit();
+        } else if (ch == 27) {
+            g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
+            start_panorama();
+            wincraft_log("title");
+        } else if (ch == 8 || ch == 127) {
+            if (len > 0) world_edit[len - 1] = 0;
+        } else if (ch >= 32 && ch < 127 && len < 20) {
+            world_edit[len] = (char)ch; world_edit[len + 1] = 0;
+        }
+    }
+}
+
+/* Create the world named in world_edit under WORLDS_DIR (unique file name),
+ * start it and save it at once so it shows in the list and its name is on
+ * disk. */
+static void worlds_create_from_edit(void)
+{
+    char slug[24]; int si = 0;
+    for (int i = 0; world_edit[i] && si < 16; i++) {
+        char c = world_edit[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') slug[si++] = c;
+        else if (si > 0 && slug[si - 1] != '_') slug[si++] = '_';
+    }
+    slug[si] = 0;
+    if (si == 0) { wc_str_copy(slug, 24, "monde"); si = wc_str_len(slug); }
+    char path[96]; char probe[4];
+    for (int k = 1; k < 10; k++) {
+        int n = 0; const char *p = WORLDS_DIR "/";
+        while (*p) path[n++] = *p++;
+        for (int i = 0; i < si && n < 80; i++) path[n++] = slug[i];
+        if (k > 1) { path[n++] = '-'; path[n++] = (char)('0' + k); }
+        path[n++] = '.'; path[n++] = 'w'; path[n++] = 'c'; path[n++] = 'd'; path[n] = 0;
+        if (state_load(path, probe, 4) <= 0) break;
+    }
+    wc_str_copy(cur_world_path, 96, path);
+    wc_str_copy(cur_world_name, 24, world_edit[0] ? world_edit : "Monde");
+    serial_write("wincraft: world create name=");
+    serial_write(cur_world_name);
+    serial_write(" path=");
+    serial_write(cur_world_path);
+    serial_write("\n");
+    start_solo();
+    save_world();
+    worlds_dirty = 1;
+}
+
+static void worlds_load_index(int i)
+{
+    refresh_worlds();
+    if (i < 0 || i >= wlist_n) return;
+    wc_str_copy(cur_world_path, 96, wlist_path[i]);
+    wc_str_copy(cur_world_name, 24, wlist_name[i]);
+    serial_write("wincraft: world load name=");
+    serial_write(cur_world_name);
+    serial_write(" path=");
+    serial_write(cur_world_path);
+    serial_write("\n");
+    start_solo();
+}
+
+static void worlds_delete_index(int i)
+{
+    refresh_worlds();
+    if (i < 0 || i >= wlist_n) return;
+    serial_write("wincraft: world delete name=");
+    serial_write(wlist_name[i]);
+    serial_write(" path=");
+    serial_write(wlist_path[i]);
+    serial_write("\n");
+    state_remove(wlist_path[i]);
+    worlds_dirty = 1;
 }
 
 void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
@@ -4467,7 +4952,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         return;
     }
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
-        g_state == WC_SC_DEAD || g_state == WC_SC_WIN) {
+        g_state == WC_SC_DEAD || g_state == WC_SC_WIN || g_state == WC_SC_WORLDS) {
         int prev = g_state;
         int act = wcui_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         int arg = wcui_action_arg();
@@ -4475,6 +4960,33 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         case WC_ACT_TITLE_SOLO:
             sfx(SFX_CLICK);
             start_solo();
+            break;
+        case WC_ACT_TITLE_WORLDS:
+            g_state = WC_SC_WORLDS; wcui_set_screen(WC_SC_WORLDS);
+            worlds_dirty = 1;
+            wincraft_log("worlds opened");
+            serial_write("wincraft: worlds list count=");
+            serial_write_dec((uint64_t)wc_world_count());
+            serial_write("\n");
+            break;
+        case WC_ACT_WORLDS_CREATE:
+            sfx(SFX_CLICK);
+            worlds_create_from_edit();
+            break;
+        case WC_ACT_WORLDS_LOAD:
+            sfx(SFX_CLICK);
+            worlds_load_index(arg);
+            break;
+        case WC_ACT_WORLDS_DELETE:
+            worlds_delete_index(arg);
+            serial_write("wincraft: worlds list count=");
+            serial_write_dec((uint64_t)wc_world_count());
+            serial_write("\n");
+            break;
+        case WC_ACT_WORLDS_BACK:
+            g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
+            start_panorama();
+            wincraft_log("title");
             break;
         case WC_ACT_TITLE_OPTIONS:
             g_prev_screen = WC_SC_TITLE;

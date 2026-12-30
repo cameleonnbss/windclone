@@ -1239,3 +1239,15 @@ Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
 BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
 reseau du noyau deja presents. Aucune nouvelle licence tierce.
+## Lot jeux 0.1.803
+
+- Aucune ressource tierce nouvelle : levier, torche de redstone et porte en
+  fer utilisent des textures procedurales derivees des tuiles CC0 deja
+  creditees (Rosources, voir NOTICE.md) ou dessinees par le code ; le banc de
+  test `/redstone`, les tests `wincraft-redstone-test.py`,
+  `wincraft-worlds-test.py`, `wincraft-cycle-test.py` (complete) et
+  `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
+  licence MIT.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
+  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`
+  et `docs/screenshots/windclone-0.1.803-apropos.png`.

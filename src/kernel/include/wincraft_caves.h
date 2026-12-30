@@ -89,6 +89,7 @@ static inline int wc_cave_carve(int cheese, int t1, int t2, int y, int h)
 static inline int wc_light_emit(int block)
 {
     if (block == WC_B_TORCH || (block >= WC_B_TORCH_PX && block <= WC_B_TORCH_CEIL)) return 14;
+    if (block == WC_B_REDSTONE_TORCH) return 7;
     if (block == WC_B_LAVA) return 15;
     return 0;
 }

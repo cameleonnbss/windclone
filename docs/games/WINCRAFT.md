@@ -2407,3 +2407,108 @@ bit par pixel, dessinee a l'echelle entiere (aucun flou, aucune pixelisation).
   du niveau 3, 3/3).
 
 Lot rebase sur main `0.1.798` (version `src/kernel/include/version.h`).
+
+## Lot jeux 0.1.803 : redstone simple, selection de monde, squelettes et araignees
+
+### Redstone simple (levier, torche de redstone, porte en fer)
+
+Nouveaux blocs dans `WC_BLOCK_COUNT` (156) : porte en fer (quatre etats comme
+les portes en bois, indice de bois 4), torche de redstone allumee/eteinte et
+levier eteint/allume. Textures procedurales dans `gen_textures()` : porte en
+fer = teinte gris-bleu de l'artwork de porte CC0 deja credite, levier = tuile
+cobblestone avec poignee en bois et bouton rouge allume, torche de redstone =
+sprite 16x16 (tige et tete rouge allumee ou sombre). Aucune ressource tierce
+nouvelle. Trois recettes (56 recettes au total, testees dans
+`wincraft_logic_test`) : levier (baton sur cobblestone), torche de redstone
+(redstone sur baton), porte en fer (6 lingots de fer en 2 colonnes -> 3).
+Alias `/give` : `lever`, `redstone_torch`, `iron_door`.
+
+Regles reelles (`redstone_update_around()` dans `wincraft.c`), recalculees
+autour de chaque bloc pose, casse ou actionne :
+
+- un levier allume alimente ses six voisins ; un clic droit sur le levier le
+  bascule (`wincraft: redstone lever on|off at x,y,z`, son de clic) ;
+- une torche de redstone est allumee par defaut (lumiere de bloc 7) et
+  s'eteint quand un levier allume la touche ; eteinte, elle n'alimente plus
+  (`wincraft: redstone torch on|off at x,y,z`) ;
+- une porte en fer s'ouvre tant qu'un levier allume ou une torche de redstone
+  allumee touche l'une de ses deux moities, et se referme quand l'alimentation
+  disparait, jamais sur le joueur (`wincraft: redstone door open|close at
+  x,y,z`, sons `door_open`/`door_close`) ; un clic droit a main nue la refuse
+  (`wincraft: iron door locked by hand`).
+
+La porte en fer se place, se casse (un seul objet) et se sauvegarde comme les
+portes en bois (etats dans l'identifiant de bloc). Le rendu de porte porte
+maintenant l'indice de bois sur 3 bits (kind sur 7 bits, `draw_door`).
+
+Le cheat `/redstone` construit un banc de test devant le joueur sur une
+plateforme de pierre : torche de redstone, levier a sa droite, porte en fer a
+droite du levier (le levier touche la torche et la porte, la torche ne touche
+pas la porte). Etat initial : levier eteint, torche allumee, porte fermee.
+Ligne journal : `wincraft: redstone rig torch=x,y,z lever=x,y,z door=x,y,z`.
+
+Test dedie `tools/tests/wincraft-redstone-test.py` (19 PASS, code 0 sur l'ISO
+0.1.803 de travail) : clic droit reel sur le levier -> `redstone lever on`,
+`redstone torch off`, `redstone door open`, `sfx door_open` ; second clic ->
+`redstone lever off`, `redstone torch on`, `redstone door close`,
+`sfx door_close` ; `/give` des trois objets.
+
+### Selection de monde au menu (Mondes)
+
+Le menu titre a un quatrieme bouton « Mondes » (Solo, Options, Quitter
+inchanges). L'ecran `WC_SC_WORLDS` (`wincraft_ui.cpp`) liste les mondes
+sauvegardes (bouton nom + bouton « Supprimer »), un champ de nom pour un
+nouveau monde et le bouton « Creer », puis « Retour ». Les noms sont saisis
+au clavier (caracteres imprimables, Retour arriere, Entree = creer, Echap =
+retour au titre).
+
+- Fichiers : `/Users/user/WinCraft/world.wcd` (Monde principal, Continue de
+  Solo) et `/Users/user/WinCraft/worlds/<nom>.wcd` pour les mondes nommes
+  (nom de fichier derive du nom, suffixe `-2`..`-9` si deja pris).
+- Sauvegarde version 11 : le nom du monde (24 octets) est ecrit apres le
+  numero de version ; les sauvegardes version 10 et anterieures restent
+  lisibles (nom par defaut). Les lignes `saved`/`loaded` gardent leur format
+  et ajoutent ` name=<nom>`.
+- Solo continue le dernier monde utilise (au demarrage `world.wcd`) ; creer
+  ou charger depuis « Mondes » ecrit le nom et le chemin
+  (`wincraft: world create name=... path=...`, `wincraft: world load ...`,
+  `wincraft: world delete name=... path=...`, `wincraft: worlds list count=N`).
+
+Test dedie `tools/tests/wincraft-worlds-test.py` (20 PASS, code 0 sur l'ISO
+0.1.803 de travail) : Mondes, nom `alpha` saisi au clavier (8 Retour arriere
+pour effacer le nom par defaut), Creer, sauvegarde `worlds/alpha.wcd` avec
+`name=alpha`, retour au titre, liste, chargement avec le nom relu, suppression,
+liste vide, Retour.
+
+### Squelettes et araignees, jour/nuit, sons, HUD, menus
+
+Les squelettes (20 PV, modele 3D, tir de fleche et recul) et les araignees
+(16 PV, modele 3D, poursuite, saut, escalade) existaient deja avec leurs
+propres sons (`mob_skeleton`, `mob_spider`). Le test `wincraft-cycle-test.py`
+est complete : definitions (`mobdef skeleton`/`mobdef spider`), `/mob
+skeleton 3` et `/mob spider 2` avec `mob spawn` et leurs sons, puis toujours le
+cycle jour/nuit (`/time set night` -> `wincraft: night`, apparition de mobs
+hostiles, attaque du zombie, `/time set day` -> `wincraft: day`). Resultat :
+29 PASS, 0 FAIL, code 0 sur l'ISO 0.1.803 de travail. Le HUD (biome, coeurs,
+faim, bulles d'air, barre d'experience, hotbar), les menus (titre, options,
+pause, mort, fin de niveau, inventaire, table de craft, coffre, four) sont
+couverts par `wincraft-test.py`, `wincraft-fidelite-test.py`,
+`wincraft-cheats-test.py` et `wincraft-level-test.py`, rejoues sur l'ISO
+publiee (voir ci-dessous).
+
+### Captures et essais sur l'ISO publiee
+
+Captures reelles QEMU sur l'ISO publiee v0.1.803 (ISO de la release, pas
+l'ISO de travail) :
+`docs/screenshots/wincraft-0.1.803-titre.png` (bouton Mondes),
+`docs/screenshots/wincraft-0.1.803-mondes.png` (liste avec le monde `demo`),
+`docs/screenshots/wincraft-0.1.803-redstone.png` (levier allume, torche
+eteinte, porte en fer ouverte), `docs/screenshots/wincraft-0.1.803-redstone-off.png`
+(levier eteint, torche allumee, porte fermee),
+`docs/screenshots/wincraft-0.1.803-squelette.png`,
+`docs/screenshots/wincraft-0.1.803-araignee.png`,
+`docs/screenshots/wincraft-0.1.803-nuit.png` et la fenetre « A propos » avec
+la version 0.1.803 (`docs/screenshots/windclone-0.1.803-apropos.png`).
+
+Essais rejoues sur l'ISO publiee v0.1.803 (sha256 dans le rapport de lot) :
+voir les journaux `captures/wincraft-0.1.803-*.log` commites apres la release.
