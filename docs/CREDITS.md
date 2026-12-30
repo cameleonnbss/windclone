@@ -1231,7 +1231,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
 
-## Lot navigateur 0.1.801 (issue #222, integre dans 0.1.805)
+## Lot navigateur 0.1.801 (issue #222, integre dans 0.1.807)
 
 - Aucune nouvelle bibliotheque, police, image ou ressource tierce n'a ete
   ajoutee pour ce lot. Les corrections memoire (`wc_mmap` via `wcbig.h`),
@@ -1247,7 +1247,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `captures/edge-v2-real-*.png`, `captures/edge-fidelite-*.png`,
   `captures/navigateur-lot2-*.png`, `captures/navigateur-lot3-*.png` et les
   copies `captures/edgechrome-0.1.801-*.png`) sont des captures d'ecran
-  reelles de QEMU sur l'ISO WindClone 0.1.805, encodees en PNG par
+  reelles de QEMU sur l'ISO WindClone 0.1.807, encodees en PNG par
   `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
 
 ## Lot cmd 18 (0.1.802)

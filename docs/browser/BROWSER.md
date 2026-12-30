@@ -169,7 +169,7 @@ persistants, formulaires POST, historique et favoris persistants dans
 ## Differences connues avec Edge
 
 - Le rendu reste un moteur HTML/CSS interne (pas Chromium) : la liste exacte
-  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.805,
+  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.807,
   est en fin de document (section « Rendu exact : supporte et manquant ») ;
   les limitations historiques des sections precedentes peuvent avoir ete
   levees par les lots suivants.
@@ -1224,7 +1224,7 @@ Lecture :
   pastille « N alertes » le signale sans bloquer.
 
 
-## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact (integre sur main 0.1.805)
+## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact (integre sur main 0.1.807)
 
 - **Lancement sous la main 0.1.800** : sur l'ISO 0.1.800 construite avec la
   carte memoire courante (~46 Mio utilisables en QEMU `-m 512`), le binaire
@@ -1267,12 +1267,13 @@ Lecture :
   unsupported - using HTTP/1.1`) et sert la page en HTTP/1.1 ; le proxy HTTPS
   CONNECT est livre a la place. » Le navigateur et `curl` restent donc en
   HTTP/1.1 sur TLS 1.2/1.3 negocie par BearSSL.
-- **Preuves ISO 0.1.805** : main avait avance a 0.1.804 (`4334e8e0`,
-  autres lots) pendant le lot ; `origin/main` a ete fusionne dans la branche
-  sans reecriture, puis `WC_VERSION` passe a 0.1.805. ISO finale
-  `windclone-0.1.805.iso` SHA-256
-  `8fb7f28599368d5e73c42f0647535f51cc2abc9a6f978d459be7254f3617b0d6`
-  (164 347 904 octets, build `make -j4` rc=0 ; la documentation n'entre pas
+- **Preuves ISO 0.1.807** : main avait avance pendant le lot (0.1.804
+  `4334e8e0`, 0.1.805 `8bb9ddd4`, 0.1.806 `ae1d8a16`, autres lots) ; la
+  branche a fusionne `origin/main` jusqu'a 0.1.806 sans reecriture, puis
+  `WC_VERSION` passe a 0.1.807 et le commit `5fb4ec99` est pousse sur main.
+  ISO finale `windclone-0.1.807.iso` SHA-256
+  `25c72d29632e7daede91801899ca566f740bc10e3b0cd9a6399cedfa8193b1a1`
+  (164 409 344 octets, build `make -j4` rc=0 ; la documentation n'entre pas
   dans l'ISO). Les 13 scenarios navigateur rejoues sur cette ISO finale
   donnent tous rc=0 : `edge-v2.py` (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py`
   (`EDGE V2 REAL HTTPS OK`, 3 ok : example.com, github.com,
@@ -1288,25 +1289,26 @@ Lecture :
   pourcentage, vitesse, Annuler supprime le partiel, telechargement normal
   termine). `test-python.py` rc=0 : `PYTHON TEST OK (59 script markers,
   MicroPython via /bin/sh)`.
-  `make test-cxx` rc=2 : un seul echec, preexistant de l'autre lot jeux, dans
-  `wincraft_caves_test` (194 checks, 1 failure, `only torch and lava emit
-  light`, car `wc_light_emit(WC_B_REDSTONE_TORCH) == 7` ; fichier wincraft non
-  touche par ce lot) ; tous les autres tests passent : pax 14/0, part 13/0,
-  htmlui/expr/explorer nat/filter/detail/notewin OK, browser_layout 329 ok,
-  taskmgr 23 ok, wincraft_logic OK, wincraft_survival OK, awk 91/0, tar 94/0,
-  make 189/189, cron 299/299, dfdu 47/0, locale 143/143, wincraft_biomes 723
-  ok, cu 39/0, users 58/0, wcpkg 46/0, win32_seh 43/0, tmpfs 266 ok, sh_core
-  57/0, top 17/0, utime 38 ok, sh 89/0, text 244/0, coreutils 101/0, toybox
-  72 ok, tar 261/0, utimes 33/0.
-  Captures : 46 PNG du lot modifies ou ajoutes par rapport a `origin/main`,
-  et les 394 PNG de `captures/` scannes, ont tous un en-tete PNG valide
-  (`\x89PNG\r\n\x1a\n`) ; aucun PPM renomme. Captures cles ouvertes a l'oeil
-  (edgechrome newtab/menus, edge-v2 tabs, edge-v2-real Wikipedia,
+  `make test-cxx` rc=2 : un seul echec, preexistant de l'autre lot unix 0.1.806
+  dans `coreutils host tests` (`FAIL env_set`, `got: (vide)`, `want: FOO=baz`,
+  121 passed, 1 failed ; zone unix non touchee par ce lot) ; tous les autres
+  tests passent : pax 14/0, part 13/0, htmlui/expr/explorer nat/filter/detail/
+  notewin OK, browser_layout 329 ok, taskmgr 23 ok, wincraft_logic OK,
+  wincraft_survival OK, awk 91/0, tar 94/0, make 189/189, cron 299/299,
+  dfdu 47/0, locale 143/143, wincraft_biomes 723 ok, wincraft_caves 194/0,
+  cu 39/0, users 64/0, wcpkg 49/0, win32_seh 43/0, tmpfs 266 ok, sh_core
+  57/0, top 17/0, utime 38 ok, sh 100/0, text 244/0, toybox 72 ok, tar 261/0,
+  utimes 33/0.
+  Captures : les captures du lot (`edge-v2-*.png`, `edge-v2-real-*.png`,
+  `edge-fidelite-*.png`, `navigateur-lot2/3-*.png`, `edgechrome-0.1.801-*.png`,
+  `edgecss-0.1.801.png`) et les 396 PNG de `captures/` scannes ont un en-tete
+  PNG valide (`\x89PNG\r\n\x1a\n`) ; aucun PPM renomme. Captures cles ouvertes
+  a l'oeil (edgechrome newtab/menus, edge-v2 tabs, edge-v2-real Wikipedia,
   edge-fidelite Wikipedia defilee) : pages ouvertes et lisibles.
 
 ### Rendu exact : supporte et manquant
 
-Etat verifie par les scenarios de l'ISO 0.1.805 (les compteurs de chaque
+Etat verifie par les scenarios de l'ISO 0.1.807 (les compteurs de chaque
 scenario sont donnes avec les preuves ci-dessus). Cette liste est la reference
 pour ce qui s'affiche ou non ; une fonction absente n'est pas simulee.
 
