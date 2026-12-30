@@ -9,40 +9,40 @@ WindClone serial console online (COM1)
 pmm: map 1 type=0 base=0x0x52000 len_kb=308
 pmm: map 2 type=1 base=0x0x9fc00 len_kb=1
 pmm: map 3 type=1 base=0x0xf0000 len_kb=64
-pmm: map 4 type=0 base=0x0x100000 len_kb=49612
-pmm: map 5 type=5 base=0x0x3173000 len_kb=524
-pmm: map 6 type=6 base=0x0x31f6000 len_kb=79364
-pmm: map 7 type=5 base=0x0x7f77000 len_kb=20
-pmm: map 8 type=6 base=0x0x7f7c000 len_kb=64160
-pmm: map 9 type=5 base=0x0xbe24000 len_kb=76
-pmm: map 10 type=6 base=0x0xbe37000 len_kb=317228
-pmm: map 11 type=5 base=0x0x1f402000 len_kb=12152
+pmm: map 4 type=0 base=0x0x100000 len_kb=48596
+pmm: map 5 type=5 base=0x0x3075000 len_kb=528
+pmm: map 6 type=6 base=0x0x30f9000 len_kb=79800
+pmm: map 7 type=5 base=0x0x7ee7000 len_kb=20
+pmm: map 8 type=6 base=0x0x7eec000 len_kb=64552
+pmm: map 9 type=5 base=0x0xbdf6000 len_kb=76
+pmm: map 10 type=6 base=0x0xbe09000 len_kb=317368
+pmm: map 11 type=5 base=0x0x1f3f7000 len_kb=12196
 pmm: map 12 type=1 base=0x0x1ffe0000 len_kb=128
 pmm: map 13 type=7 base=0x0xfd000000 len_kb=3072
 pmm: map 14 type=1 base=0x0xfffc0000 len_kb=256
 pmm: map 15 type=1 base=0x0xfd00000000 len_kb=12582912
-pmm: frames=12659 free=12403 (bitmap covers 4096 MiB)
+pmm: frames=12405 free=12149 (bitmap covers 4096 MiB)
 step: pmm ok
 paging: own P4 live; vga window mapped at 0xB8000
 paging: self-checks passed (VGA translates, NULL page traps)
-mm: zones DMA total=4096 free=3840 | NORMAL total=8563 free=8559
-mm: buddy selftest ok free=12399 blocks o0=1 o3=1
+mm: zones DMA total=4096 free=3840 | NORMAL total=8309 free=8305
+mm: buddy selftest ok free=12145 blocks o0=1 o3=0
 step: paging ok
 gfx: framebuffer_count 1
 gfx: framebuffer 1024x768 bpp=32 pitch=4096 physical=0xfd000000
 gfx: no second display device
 vga: text console live (MMIO round-trip ok)
 kmalloc: heap live at 0x4000000000, 64 KiB mapped
-kmalloc selftest ok (heap 64 KiB mapped, free frames 12379)
+kmalloc selftest ok (heap 64 KiB mapped, free frames 12125)
 step: heap ok
 step: console ready
 step: memmap ok
 firmware: x86 BIOS
-RAM (usable): 48 MiB
-boot: windclone 0.1.795, firmware x86 BIOS, usable RAM 48 MiB
+RAM (usable): 47 MiB
+boot: windclone 0.1.795, firmware x86 BIOS, usable RAM 47 MiB
 boot: error journal armed (32 entries)
 gdt: our own table live, ring-3 selectors + TSS ready
-gdt: base=0xffffffff80be9460 limit=0x37
+gdt: base=0xffffffff80bf4460 limit=0x37
 live selectors: cs=0x8 ds=0x10 ss=0x10
   gdt[0] access=0x0 (absent)
   gdt[1] access=0x9a (code)
@@ -73,7 +73,7 @@ WindClone serial console online (COM1)
 usb: no UHCI controller (8086:7020)
 irq0: timer interrupt firing
 step: interrupts armed (PIT 100Hz + PS/2 keyboard)
-initrd: /boot/initrd.tar (65699840 bytes), 420 files
+initrd: /boot/initrd.tar (66099200 bytes), 424 files
 initrd: /media/demo_hd.mp4 (57511 bytes)
 initrd: /media/demo30.mp4 (21649 bytes)
 initrd: /media/demo_h264.mp4 (47086 bytes)
@@ -121,7 +121,7 @@ WindClone serial console online (COM1)
 initrd: /etc/group (23 bytes)
 initrd: /etc/wc-langues.json (115 bytes)
 initrd: /etc/issue (30 bytes)
-initrd: /win32/win32.dll (47780 bytes)
+initrd: /win32/win32.dll (67284 bytes)
 initrd: /bin/imgview (18112 bytes)
 initrd: /bin/env (8648 bytes)
 initrd: /bin/hog (8576 bytes)
@@ -347,6 +347,7 @@ WindClone serial console online (COM1)
 initrd: /apps/HelloPad.exe (13399 bytes)
 initrd: /apps/fzf.exe (4522496 bytes)
 initrd: /apps/HelloDynamic.exe (17873 bytes)
+initrd: /apps/TinyNotebook.exe (26112 bytes)
 initrd: /apps/HelloProtect.exe (7960 bytes)
 initrd: /apps/HelloFwd.dll (7406 bytes)
 initrd: /apps/snake.exe (24664 bytes)
@@ -364,16 +365,19 @@ WindClone serial console online (COM1)
 initrd: /apps/HelloInput.exe (13096 bytes)
 initrd: /apps/gron.exe (7050752 bytes)
 initrd: /apps/goawk.exe (2936320 bytes)
+initrd: /apps/Shiyin-demo.wav (9966 bytes)
 initrd: /apps/HelloThreads.exe (21387 bytes)
 initrd: /apps/HelloNX.exe (7899 bytes)
 initrd: /apps/Tetris.exe (31920 bytes)
 initrd: /apps/HelloConsole.exe (11934 bytes)
 initrd: /apps/Solitaire.exe (37606 bytes)
 initrd: /apps/HelloSeh.exe (12761 bytes)
+initrd: /apps/Shiyin.exe (292531 bytes)
 initrd: /apps/HelloWindow.exe (11577 bytes)
 initrd: /apps/HelloDll.dll (8638 bytes)
 initrd: /apps/HelloDelay.exe (9544 bytes)
 initrd: /apps/jq.exe (985088 bytes)
+initrd: /apps/TinyCalc.exe (49664 bytes)
 initrd: /apps/HelloPropagate.exe (11010 bytes)
 initrd: /usr/share/doc/windclone/unix.txt (200 bytes)
 initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
@@ -507,7 +511,7 @@ WindClone serial console online (COM1)
 filesystem, an ELF loader and the first ring-3 process.
 ---8<---
 initrd: missing path lookup returns NULL (ok)
-initrd: 420 files from /boot/initrd.tar
+initrd: 424 files from /boot/initrd.tar
 step: initrd ok
 vfs: mounts / (initrd, ro) + /tmp (tmpfs, rw)
 vfs: descriptor table live (fd 0/1/2 = console, fd 3+ = initrd read-only + tmpfs writable)
@@ -519,7 +523,7 @@ WindClone serial console online (COM1)
 vfs: exists + dirent enumeration matches the archive
 vfs: merged enumeration lists the store and the archive
 tmpfs: write, read-back, eexist, eperm and stale-fd checks passed
-vfs: 420 files behind 8 descriptor slots, plus 256 tmpfs slots
+vfs: 424 files behind 8 descriptor slots, plus 256 tmpfs slots
 step: vfs ok
 [ata] slot master: no device
 [ata] primary master: absent
@@ -559,18 +563,18 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 3703 kHz/1000 calibrated over 50 ms
-perf: boot pmm 4.455 ms (+4.455 ms)
-perf: boot paging 6.430 ms (+1.974 ms)
-perf: boot gfx 9.308 ms (+2.878 ms)
-perf: boot heap 10.922 ms (+1.614 ms)
-perf: boot interrupts 19.703 ms (+8.781 ms)
-perf: boot initrd 44.716 ms (+25.012 ms)
-perf: boot vfs 58.997 ms (+14.281 ms)
-perf: boot disk 62.831 ms (+3.833 ms)
-perf: boot total 69.120 ms
-rtc: hardware clock 22:42:32 24h bcd
-rtc: date day 29 month 12 year 26
+perf: tsc 4160 kHz/1000 calibrated over 50 ms
+perf: boot pmm 3.992 ms (+3.992 ms)
+perf: boot paging 5.540 ms (+1.547 ms)
+perf: boot gfx 8.215 ms (+2.675 ms)
+perf: boot heap 10.008 ms (+1.792 ms)
+perf: boot interrupts 23.450 ms (+13.442 ms)
+perf: boot initrd 62.228 ms (+38.778 ms)
+perf: boot vfs 94.479 ms (+32.251 ms)
+perf: boot disk 102.729 ms (+8.249 ms)
+perf: boot total 125.648 ms
+rtc: hardware clock 00:34:21 24h bcd
+rtc: date day 30 month 12 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
 mouse: 8042 aux channel live (irq12 armed)
@@ -615,7 +619,7 @@ WindClone serial console online (COM1)
 icons: 74 ids x 5 sizes, 370 arrays, 0 placeholders, real icons from the ISO
 e1000: found 82540EM at 00:03.0
 e1000: link up, mac 52:54:00:12:34:56
-e1000: rx ring 8 desc @0x2be4000, tx ring 8 desc @0x2be5000
+e1000: rx ring 8 desc @0x24e2000, tx ring 8 desc @0x24e3000
 e1000: tx probe 60 bytes, descriptor done
 audio: no Sound Blaster 16 at 0x220 - sound disabled
 net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000
@@ -630,21 +634,13 @@ WindClone serial console online (COM1)
 rand: chacha20 selftest ok
 rand: hw selftest skipped (no hardware source)
 arp: who-has 10.0.2.2 (broadcast)
-wm: tray net icon connected
-wm: tray net icon connected
-wm: tray items chevron network volume language clock bell showdesk
-wm: tray items chevron network volume language clock bell showdesk
-wm: tray battery absent
-wm: tray battery absent
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
 shell: cursor blink off
+wm: tray net icon connected
+wm: tray net icon connected
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray battery absent
+wm: tray battery absent
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
@@ -741,16 +737,16 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 4387 cycles/call
-asmbench: memcpy 64B x4096 = 178 cycles/call
-asmbench: memset 4096B x256 = 2431 cycles/call
-asmbench: strlen 255B x4096 = 489 cycles/call
-asmbench: ctxcopy 176B x4096 = 256 cycles/call
-asmbench: memmove 4096B x256 ref=43992 cycles/call asm=6512 cycles/call gain=85%
+asmbench: memcpy 4096B x128 = 4537 cycles/call
+asmbench: memcpy 64B x4096 = 180 cycles/call
+asmbench: memset 4096B x256 = 2580 cycles/call
+asmbench: strlen 255B x4096 = 474 cycles/call
+asmbench: ctxcopy 176B x4096 = 258 cycles/call
+asmbench: memmove 4096B x256 ref=61179 cycles/call asm=6286 cycles/call gain=89%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 958 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 2455 cycles/call (SYS_TICKS, asm fast path)
-asmbench: lang 20000 calls = 3007 cycles/call (SYS_LANG, full C path)
+asmbench: ticks 20000 calls = 1840 cycles/call (SYS_TICKS, asm fast path)
+asmbench: lang 20000 calls = 2900 cycles/call (SYS_LANG, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
@@ -820,11 +816,11 @@ WindClone serial console online (COM1)
 WindClone system report
 hostname: WINDCLONE-PC
 kernel: Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-uptime: 2.07 s
-memory: 50636 kB total, 32676 kB free
+uptime: 2.11 s
+memory: 49620 kB total, 31660 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 2.07 version ok True
-PYTEST mem: 50636 kB 32676 kB
+PYTEST sysinfo: WINDCLONE-PC uptime 2.11 version ok True
+PYTEST mem: 49620 kB 31660 kB
 proc: forked pid 9 from 2
 WindClone system report
 proc: forked pid 10 from 2
@@ -853,13 +849,13 @@ WindClone serial console online (COM1)
 ----------------------------------------
 Host        : WINDCLONE-PC
 Kernel      : Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.33 s
+Uptime      : 2.44 s
 Processes   : 3
-Memory total: 50636 kB
-Memory free : 32676 kB
+Memory total: 49620 kB
+Memory free : 31660 kB
 Python libs : 7 modules in /lib/python
 wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
-PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 50636 kB procs True pkgs True
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.795 (WindClone Unix) #1 SMP x86_64 mem 49620 kB procs True pkgs True
 proc: forked pid 18 from 16
 WindClone system information
 proc: forked pid 19 from 16

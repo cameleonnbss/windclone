@@ -142,6 +142,22 @@ def run(proc):
     m.shot("/tmp/wc-fid-title.ppm")
     m.click(512, 333)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
+    # Fixed seed: the drowning and burning checks need a logged deep water
+    # column and lava cell. The first world takes its seed from the timer and
+    # can spawn on high dry ground with no water in the window ("test water
+    # none"); /seed 2024 regenerates the same world as the main harness.
+    seed_pos = len(log_text())
+    time.sleep(0.5)
+    m.type_text("/seed 2024\n")
+    if not check(r"wincraft: cheat seed set 2024", "seed 2024 set for the fidelity run", 25, seed_pos):
+        seed_pos = 0
+    else:
+        # the regenerated world's lines (spawn, water, lava) are written just
+        # before the "seed set" acknowledgement, but some lines of the first
+        # world can reach the serial file after the mark: search again from
+        # the last "world created seed=2024" line
+        mc = list(re.finditer(r"wincraft: world created seed=2024\b", log_text()))
+        seed_pos = mc[-1].start() if mc else seed_pos
     check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, 5 mips, trilinear, 4x anisotropic")
     check(r"wincraft: render aa (?:ssaa[23]x|fxaa) aniso on", "renderer: anti-aliasing active (2x/3x SSAA, or edge filter on a slow host)", 5)
     for line, label in [
@@ -173,7 +189,7 @@ def run(proc):
     def cur_xy(ax, az, base_org):
         o = org_now() or base_org
         return ax - o[0], az - o[1]
-    sp = check(r"wincraft: world spawn x=(\d+) y=(\d+) z=(\d+)", "world spawn point is logged", 10, 0)
+    sp = check(r"wincraft: world spawn x=(\d+) y=(\d+) z=(\d+)", "world spawn point is logged", 10, seed_pos)
     wx = wy = wz = None
     if sp:
         om = ORG_RE.search(log_text()[sp.start():sp.start() + 160])
@@ -181,14 +197,14 @@ def run(proc):
         sx, sy, sz = int(sp.group(1)), int(sp.group(2)), int(sp.group(3))
         sax, saz = sx + s_org[0], sz + s_org[1]
         print("world spawn:", sx, sy, sz)
-    wt = check(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", "a deep water column is logged for the drowning test", 10, 0)
+    wt = check(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", "a deep water column is logged for the drowning test", 10, seed_pos)
     if wt:
         om = ORG_RE.search(log_text()[wt.start():wt.start() + 160])
         w_org = (int(om.group(1)), int(om.group(2))) if om else (0, 0)
         wx, wy, wz = int(wt.group(1)), int(wt.group(2)), int(wt.group(3))
         wax, waz = wx + w_org[0], wz + w_org[1]
         print("test water:", wx, wy, wz)
-    lf = check(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", "a lava cell is logged for the burning test", 10, 0)
+    lf = check(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", "a lava cell is logged for the burning test", 10, seed_pos)
     if lf:
         om = ORG_RE.search(log_text()[lf.start():lf.start() + 160])
         l_org = (int(om.group(1)), int(om.group(2))) if om else (0, 0)
