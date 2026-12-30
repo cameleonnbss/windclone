@@ -137,7 +137,7 @@ CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
 CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
 CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
 
-.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python test-pe pe-examples
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python test-pe pe-examples readme-captures
 
 all: iso
 
@@ -1204,6 +1204,11 @@ fetch-limine:
 
 # Boot the built windclone-<version>.iso in QEMU (BIOS + UEFI) and check
 # its name, manifest, labels and boot records.
+README_DATE ?=
+readme-captures: windclone.iso tools/shots/readme-shots.py tools/ci/update-readme.py
+	python3 tools/shots/readme-shots.py all windclone.iso
+	python3 tools/ci/update-readme.py $(if $(README_DATE),--date $(README_DATE))
+
 verify-iso: iso
 	./tools/ci/verify-iso.sh
 

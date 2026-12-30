@@ -17,7 +17,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | rubberduck (OpenGameArt) | Bruitages de WinCraft `resources/games/wincraft/sounds/*.ogg` (CC0 1.0) | `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>` |
 | wolfgang (OpenGameArt) | Ambiance de WinCraft `resources/games/wincraft/sounds/crickets_1.mp3` (CC0 1.0) | `Co-authored-by: wolfgang (OpenGameArt) <wolfgang@opengameart.org>` |
 | HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (49 fichiers ICO) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
-| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (Tetris, WinCraft ; MIT) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
+| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (Tetris, WinCraft ; MIT) ; logo Windows 11 du README et de l'image de partage (`docs/windows-logo.svg`, marque Microsoft, géométrie du domaine public) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
 | DejaVu (Bitstream/Vera) | Police `resources/fonts/DejaVuSansMono.ttf` | `Co-authored-by: DejaVu <dejavu-fonts@users.noreply.github.com>` |
 | JetBrains Mono | Police `resources/fonts/JetBrainsMono-Regular.ttf` | `Co-authored-by: JetBrains <JetBrains@users.noreply.github.com>` |
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |

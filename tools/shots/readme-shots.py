@@ -8,18 +8,19 @@ and writes versioned PNGs into docs/screenshots/:
   desktop-<ver>.png            desktop, icons and taskbar
   start-menu-<ver>.png         Start menu, pinned apps
   explorer-<ver>.png           Explorer
-  settings-<ver>.png           Settings, personalization page
-  powershell-<ver>.png         terminal in the PowerShell profile with output
   browser-github-<ver>.png     github.com/cameleonnbss/windclone loaded
   browser-wikipedia-<ver>.png  fr.wikipedia.org/wiki/Windows_11 loaded
   wincraft-<ver>.png           WinCraft, Solo world in game
   doom-<ver>.png               DOOM (Freedoom), E1M1 in game
+  win32-exe-<ver>.png          real Windows .exe window (TinyNotebook.exe)
+  unix-terminal-<ver>.png      POSIX sh in the terminal (uname, os-release, ls, df)
 
-Usage: python3 tools/shots/readme-shots.py [a|b|c|d|all] [iso]
-       a = desktop, start menu, explorer, settings, PowerShell
+Usage: python3 tools/shots/readme-shots.py [a|b|c|d|e|all] [iso]
+       a = desktop, start menu, explorer
        b = browser (GitHub, Wikipedia)
        c = WinCraft
        d = DOOM
+       e = Windows .exe window (TinyNotebook.exe), Unix sh terminal
 
 Set QEMU_DATA_DIR when QEMU's firmware files are outside /usr/share/qemu.
 """
@@ -185,37 +186,6 @@ def session_a(W, H, m, log, shot, wait, wait_quiet, run_dialog, close_default_wi
     run_dialog("explorer", r"wm: explorer status", 40)
     time.sleep(1.0)
     shot("explorer")
-    close_one(m, log, wait)
-
-    # Settings: the pinned Settings tile in the Start menu.
-    mark = len(at.read_log(log))
-    m.click(*qd.start_button())
-    wait(r"wm: start menu opened", 15, after=mark)
-    x = [325, 455, 584, 714][2] + (W - 1024) // 2
-    y = [187, 280, 373][0] + (H - 768) // 2
-    m.click(x, y)
-    wait(r"wm: settings opened|wm: settings page", 30, after=mark)
-    time.sleep(9.0)                      # let the "window opened" toast fade
-    shot("settings")
-    close_one(m, log, wait)
-
-    # PowerShell: open the terminal, start the PowerShell profile tab, run a
-    # couple of cmdlets and keep the output on screen.
-    run_dialog("cmd", r"shell: running 'cmd' from the prompt", 20)
-    time.sleep(1.0)
-    mark = len(at.read_log(log))
-    qd._ui_term_type(m, W, H, "wt -p powershell --new\n")
-    wait(r"shell: wt new tab profile=powershell tabs=2", 20, after=mark)
-    time.sleep(1.0)
-    mark = len(at.read_log(log))
-    qd._ui_term_type(m, W, H, "Write-Output \"WindClone PowerShell\"\n")
-    wait_quiet(r"shell: powershell", 20, after=mark)
-    time.sleep(0.8)
-    mark = len(at.read_log(log))
-    qd._ui_term_type(m, W, H, "Get-Process\n")
-    wait_quiet(r"shell: powershell Get-Process rows", 20, after=mark)
-    time.sleep(1.2)
-    shot("powershell")
 
 
 def open_browser(W, H, m, log, wait, run_dialog):
@@ -251,9 +221,9 @@ def session_b(W, H, m, log, shot, wait, wait_quiet, run_dialog, close_default_wi
                 "browser-wikipedia", 180)
     # The Wikipedia sidebar takes the first screen: scroll to the article.
     mark = len(at.read_log(log))
-    for _ in range(10):
+    for _ in range(22):
         m.wheel(1)
-        time.sleep(0.1)
+        time.sleep(0.08)
     wait_quiet(r"browser: wheel delta=\d+ down scroll=[1-9]", 15, after=mark)
     time.sleep(2.0)
     shot("browser-wikipedia")
@@ -266,14 +236,17 @@ def session_c(W, H, m, log, shot, wait, wait_quiet, run_dialog, close_default_wi
     time.sleep(2.0)
     m.click(512, 333)                       # Solo
     wait(r"wincraft: world created seed=\d+", 30)
+    # Pick the known dense-tree seed 2024 so the capture does not depend on
+    # the random world drawn at boot (trees, water, several biomes).
+    mark = len(at.read_log(log))
+    m.type_text("/seed 2024\n")
+    wait(r"wincraft: cheat seed set 2024\b", 25, after=mark)
+    wait(r"wincraft: world created seed=2024\b", 25, after=mark)
     time.sleep(8.0)
-    # Look slightly down and around so the HUD and the terrain are in view.
-    for _ in range(6):
-        m.move_rel(14, 0)
-        time.sleep(0.12)
-    time.sleep(1.0)
-    for _ in range(3):
-        m.move_rel(0, 8)
+    # Look slightly around so the capture shows the terrain, HUD and hotbar
+    # without walking into the first slope.
+    for _ in range(5):
+        m.move_rel(10, 0)
         time.sleep(0.12)
     time.sleep(1.5)
     shot("wincraft")
@@ -307,11 +280,41 @@ def session_d(W, H, m, log, shot, wait, wait_quiet, run_dialog, close_default_wi
     shot("doom")
 
 
+def session_e(W, H, m, log, shot, wait, wait_quiet, run_dialog, close_default_windows):
+    close_default_windows()
+    run_dialog("cmd", r"shell: running 'cmd' from the prompt", 20)
+    time.sleep(1.0)
+
+    # Unix side: POSIX sh in the terminal, output kept on screen.
+    mark = len(at.read_log(log))
+    qd._ui_term_type(m, W, H,
+                     'sh -c "uname -a; cat /etc/os-release; ls /; id; df -h"\n')
+    wait(r"shell: sh exited with 0", 30, after=mark)
+    time.sleep(1.5)
+    shot("unix-terminal")
+
+    # Real Windows PE32+ program from the same prompt: TinyNotebook.exe
+    # (free software, MIT) creates its own Win32 window through WIN32.DLL.
+    mark = len(at.read_log(log))
+    qd._ui_term_type(m, W, H, "perun /apps/TinyNotebook.exe\n")
+    wait(r"win32: CreateWindow\w* hwnd 0x[0-9a-f]+ .*title 'Tiny Notebook'", 40, after=mark)
+    time.sleep(1.5)
+    m.double_click(400, 96)              # maximise the .exe window
+    time.sleep(1.0)
+    m.click(512, 300)                    # focus its edit area
+    time.sleep(0.4)
+    m.type_text("Hello WindClone\n")
+    wait_quiet(r"win32: EDIT insert", 15, after=mark)
+    time.sleep(1.0)
+    shot("win32-exe")
+
+
 SESSIONS = {
     "a": ("a", session_a),
     "b": ("b", session_b),
     "c": ("c", session_c),
     "d": ("d", session_d),
+    "e": ("e", session_e),
 }
 
 

@@ -5,6 +5,36 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## README, bannière et image de partage (0.1.809)
+
+- **Logo Windows 11** : `docs/windows-logo.svg`, repris tel quel de
+  `Windows_logo_-_2021.svg` sur Wikimedia Commons
+  (https://upload.wikimedia.org/wikipedia/commons/8/87/Windows_logo_-_2021.svg).
+  Quatre carrés bleus `#0078d4`, géométrie simple du domaine public ; le logo
+  et le nom Windows sont des marques de Microsoft, utilisées ici comme
+  référence visuelle dans un projet amateur non affilié ni approuvé par
+  Microsoft. Le logo remplace l'ancien médaillon « W » dessiné à la main dans
+  `docs/banner-light.svg`, `docs/banner-dark.svg`, `docs/social-preview.svg` et
+  `docs/social-preview.png`. Le générateur est `tools/ci/readme-assets.py`.
+- **Police des titres** : Crimson Text (The Crimson Text Project Authors,
+  Sebastian Kosch / Google Fonts, SIL OFL 1.1,
+  `resources/fonts/CRIMSONTEXT-OFL.txt`), fichiers `CrimsonText-Bold.ttf` et
+  `CrimsonText-Italic.ttf` déjà présents dans `resources/fonts/`. Elle est
+  intégrée en base64 dans les bannières, l'image de partage et les SVG du
+  README, et reste la police serif du moteur du navigateur et des thèmes UI
+  concernés (`tools/build/mkinitrd.sh`).
+- **Police des libellés** : Selawik (Microsoft, SIL OFL 1.1,
+  `resources/fonts/SELAWIK-LICENSE.txt`), fichier `resources/fonts/selawk.ttf`
+  déjà utilisé par l'interface et le navigateur, intégré de la même façon dans
+  les bannières, l'image de partage et les graphiques d'activité.
+- **Captures README** : `docs/screenshots/*-0.1.809.png`, copies d'écran réelles
+  de QEMU (1024×768, entrée PS/2) sur l'ISO 0.1.809, produites par
+  `tools/shots/readme-shots.py` ; le harnais TinyNotebook.exe s'appuie sur le
+  logiciel libre TinyNotebook (Isaac Hronopoulos, MIT, déjà crédité pour
+  0.1.782).
+- **Mise à jour** : `make readme-captures` enchaîne les captures puis
+  `tools/ci/update-readme.py`, avec la date et la version de `version.h`.
+
 ## Lot noyau 0.1.799
 
 - Aucun code libre tiers n'a ete recupere pour ce lot : `module_unload`,

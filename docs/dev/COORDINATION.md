@@ -917,6 +917,34 @@ Tableau partagé entre agents : un lot = une issue ouverte = une branche
 `freebuff/<sujet>` = une fusion sur `main`.  Aucune réécriture d'historique,
 aucun force push.
 
+## README : mise à jour à chaque version (0.1.809)
+
+Le README est la vitrine du dépôt. À chaque nouvelle version, lancer :
+
+```bash
+make readme-captures
+```
+
+La cible construit `windclone.iso` si besoin, prend les neuf captures réelles
+dans QEMU avec `tools/shots/readme-shots.py all` (sessions `a` à `e` : bureau,
+Démarrer, Explorateur, navigateur GitHub/Wikipédia, WinCraft, DOOM, fenêtre
+`.exe` TinyNotebook, terminal Unix), puis lance `tools/ci/update-readme.py`.
+Celui-ci lit `WC_VERSION` dans `src/kernel/include/version.h`, écrit la version
+et la date dans `README.md` et `README.fr.md`, régénère les tableaux de captures
+et `docs/screenshots/README.md`, supprime les captures README de l'ancienne
+version, puis régénère les bannières, l'image de partage et les graphiques
+(`tools/ci/readme-assets.py`, `tools/ci/readme-stats.py`).
+
+- Captures : `docs/screenshots/<capture>-<version>.png`, 1024×768, QEMU avec
+  entrée PS/2 ; date de build passée par `--date YYYY-MM-DD` (défaut : jour).
+- Identité : logo Windows 11 réel (`docs/windows-logo.svg`), bannière
+  bleu/blanc claire et sombre, image de partage `docs/social-preview.png`
+  (1280×640 ; régénérée si `resvg` est dans le `PATH` ou via `RESVG=`).
+- Polices : Crimson Text et Selawik (SIL OFL 1.1, `resources/fonts/`),
+  intégrées en base64 dans les SVG pour un rendu identique sur GitHub.
+- Crédits : voir la section « README, bannière et image de partage » de
+  `docs/CREDITS.md` et les trailers de `CONTRIBUTORS.md`.
+
 ## Crédits et co-auteurs des commits
 
 Liste de référence : `CONTRIBUTORS.md` à la racine (trailers `Co-authored-by`
