@@ -23,6 +23,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           git rm -f .github/workflows/__apply_unix819.yml
-          git commit -m "Lot base Unix 0.1.819 : grep/sed/awk/sort/uniq/cut/tr/find/xargs et shell, modele GNU (#232)" -m "Co-authored-by: Claude <noreply@anthropic.com>
-Co-Authored-By: Freebuff <noreply@freffbuff.com>"
+          git commit -m "Lot base Unix 0.1.819 : grep/sed/awk/sort/uniq/cut/tr/find/xargs et shell, modele GNU (#232)" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
           git push origin HEAD:refs/heads/freebuff/unix-text
