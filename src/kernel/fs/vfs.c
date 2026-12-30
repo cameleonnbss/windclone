@@ -1317,6 +1317,42 @@ uint64_t vfs_mtime(const char *path)
     return idx >= 0 ? tmpfs_mtime(idx) : 0;
 }
 
+uint32_t vfs_mtime_sub(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0)
+        return 0;
+    char name[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
+        return 0;
+    int idx = tmpfs_lookup(name);
+    return idx >= 0 ? tmpfs_mtime_sub(idx) : 0;
+}
+
+uint32_t vfs_mtime_seq(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0)
+        return 0;
+    char name[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
+        return 0;
+    int idx = tmpfs_lookup(name);
+    return idx >= 0 ? tmpfs_mtime_seq(idx) : 0;
+}
+
 uint64_t vfs_ctime(const char *path)
 {
     if (path == NULL || path[0] == '\0')

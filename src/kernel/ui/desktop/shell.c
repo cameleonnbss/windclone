@@ -3798,6 +3798,8 @@ struct dir_ent {
     unsigned long size;
     int isdir;
     uint64_t mtime;
+    uint32_t mtime_sub;
+    uint32_t mtime_seq;
     unsigned int attrs;             /* 1 dir, 2 hidden, 4 system, 8 ro, 16 archive */
 };
 
@@ -3820,6 +3822,8 @@ static void dir_note_meta(struct dir_ent *e, const char *full)
     p2[n] = '\0';
     e->attrs = dir_attrs_for(p2, e->isdir);
     e->mtime = vfs_mtime(p2);
+    e->mtime_sub = vfs_mtime_sub(p2);
+    e->mtime_seq = vfs_mtime_seq(p2);
 }
 
 static int dir_entry_pass(const struct dir_opts *o, const struct dir_ent *e)
@@ -3854,6 +3858,10 @@ static int dir_cmp(const struct dir_ent *a, const struct dir_ent *b, int key)
         if (a->size != b->size) c = a->size < b->size ? -1 : 1;
     } else if (key == 2) {
         if (a->mtime != b->mtime) c = a->mtime < b->mtime ? -1 : 1;
+        else if (a->mtime_sub != b->mtime_sub)
+            c = a->mtime_sub < b->mtime_sub ? -1 : 1;
+        else if (a->mtime_seq != b->mtime_seq)
+            c = a->mtime_seq < b->mtime_seq ? -1 : 1;
     } else if (key == 3) {
         const char *ea = a->name, *eb = b->name;
         for (const char *q = a->name; *q; q++) if (*q == '.') ea = q + 1;
@@ -5133,8 +5141,61 @@ static void run_line(char *line, int len, const char *origin)
         cmd_timeout(argc, argv);
     else if (ci_equal(argv[0], "pause")) {
         put_line("APPUYEZ SUR UNE TOUCHE POUR CONTINUER...");
-        shell_pause_wait = 1;
-        serial_write("shell: pause waiting\n");
+        if (bat_active) {
+            serial_write("shell: pause non-blocking in script\n");
+            shell_set_errorlevel(0);
+        } else {
+            shell_pause_wait = 1;
+            serial_write("shell: pause waiting\n");
+        }
+    }
+    else if (ci_equal(argv[0], "verify")) {
+        static int verify_on = 0;
+        if (argc >= 2) {
+            if (ci_equal(argv[1], "on")) verify_on = 1;
+            else if (ci_equal(argv[1], "off")) verify_on = 0;
+        }
+        put_line(verify_on ? "VERIFY IS ON" : "VERIFY IS OFF");
+        serial_write("shell: verify on=");
+        serial_write_dec((uint64_t)verify_on);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    }
+    else if (ci_equal(argv[0], "vol")) {
+        char drive = (shell_cwd[0] && shell_cwd[1] == ':') ? shell_cwd[0] : 'C';
+        struct wc_volume_info v;
+        int ok = volume_by_letter(drive, &v);
+        if (!ok && volume_count() > 0) {
+            ok = (volume_get(0, &v) == 0);
+            if (ok) drive = v.letter;
+        }
+        char row[SHELL_COLS + 1];
+        int rn = 0;
+        const char *p1 = " VOLUME DANS LECTEUR ";
+        for (int i = 0; p1[i] && rn < SHELL_COLS; i++) row[rn++] = p1[i];
+        if (rn < SHELL_COLS) row[rn++] = drive;
+        if (rn < SHELL_COLS) row[rn++] = ':';
+        row[rn] = '\0';
+        put_line(row);
+        put_line(" VOLUME SANS NOM");
+        if (ok) {
+            serial_write("shell: vol drive=");
+            serial_write((char[]){ drive, ':', 0 });
+            serial_write(" label=");
+            serial_write(v.label[0] ? v.label : "SANS-NOM");
+            serial_write(" fs=");
+            serial_write(v.fstype);
+            serial_write(" total=");
+            serial_write_dec(v.total_bytes);
+            serial_write(" free=");
+            serial_write_dec(v.free_bytes);
+            serial_write("\n");
+        } else {
+            serial_write("shell: vol drive=");
+            serial_write((char[]){ drive, ':', 0 });
+            serial_write(" label=SANS-NOM fs=none total=0 free=0\n");
+        }
+        shell_set_errorlevel(ok ? 0 : 1);
     }
     else if (ci_equal(argv[0], "setx")) {
         /* gere plus bas par do_setx ; ce cas ne doit pas lancer /bin */
@@ -5379,7 +5440,7 @@ static void run_line(char *line, int len, const char *origin)
  * syscall that simple, but the rule is worth having anyway). */
 #define BAT_NAME_MAX   12         /* same rule /bin/save uses: a word, not a path */
 #define BAT_PATH_MAX   48         /* "/tmp/" + name + ".bat" + NUL, with room */
-#define BAT_LINE_MAX   256        /* one script command ; lot 17 : plus de 64 motifs findstr */
+#define BAT_LINE_MAX   1024       /* one script command ; lot 19 : FOR blocks > 256 bytes */
 #define BAT_MAX        4096       /* same ceiling as the writable store's files */
 #define BAT_MAX_LINES  128        /* commands a script may run, loops included    */
 #define BAT_MAX_JUMPS  256        /* GOTO steering, bounded on its own          */
@@ -5734,14 +5795,68 @@ static int sdec_into(char *out, int cap, int v)
  * reference. Returns the length written into out; 0 means either "not one of
  * these" or "the CMOS chip never answered", and in both cases the caller falls
  * through to what it would have done before this function existed. */
+static int dyn_local_date(char *out, int cap)
+{
+    static const char *const wd_fr[7] = {
+        "dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."
+    };
+    int d, mo, year;
+    if (!rtc_today(&d, &mo, &year) || cap < 16)
+        return 0;
+    int wd = rtc_weekday(year, mo, d);
+    if (wd < 0)
+        return 0;
+    int n = 0;
+    for (const char *p = wd_fr[wd]; *p && n + 1 < cap; p++) out[n++] = *p;
+    out[n++] = ' ';
+    out[n++] = (char)('0' + (mo / 10) % 10);
+    out[n++] = (char)('0' + mo % 10);
+    out[n++] = '/';
+    out[n++] = (char)('0' + (d / 10) % 10);
+    out[n++] = (char)('0' + d % 10);
+    out[n++] = '/';
+    out[n++] = (char)('0' + year / 1000);
+    out[n++] = (char)('0' + (year / 100) % 10);
+    out[n++] = (char)('0' + (year / 10) % 10);
+    out[n++] = (char)('0' + year % 10);
+    out[n] = '\0';
+    return n;
+}
+static int dyn_local_time(char *out, int cap)
+{
+    int h, m, s;
+    rtc_now(&h, &m, &s);
+    if (h < 0 || m < 0 || s < 0 || cap < 13)
+        return 0;
+    int n = 0;
+    out[n++] = (char)('0' + (h / 10) % 10);
+    out[n++] = (char)('0' + h % 10);
+    out[n++] = ':';
+    out[n++] = (char)('0' + (m / 10) % 10);
+    out[n++] = (char)('0' + m % 10);
+    out[n++] = ':';
+    out[n++] = (char)('0' + (s / 10) % 10);
+    out[n++] = (char)('0' + s % 10);
+    out[n++] = ',';
+    out[n++] = (char)('0' + (timer_ticks() % 100) / 10);
+    out[n++] = (char)('0' + (timer_ticks() % 10));
+    out[n] = '\0';
+    return n;
+}
 static int dyn_var(const char *folded, char *out, int cap)
 {
     if (strcmp(folded, "DATE") == 0)
-        return rtc_fmt_date(out, cap);
+        return dyn_local_date(out, cap);
     if (strcmp(folded, "TIME") == 0)
-        return rtc_fmt_time(out, cap);
+        return dyn_local_time(out, cap);
     if (strcmp(folded, "ERRORLEVEL") == 0)
         return sdec_into(out, cap, last_errorlevel);
+    if (strcmp(folded, "RANDOM") == 0) {
+        static uint32_t rng_state = 0x12345u;
+        rng_state = rng_state * 1103515245u + 12345u +
+                    (uint32_t)timer_ticks() + (uint32_t)rtc_unix_now();
+        return sdec_into(out, cap, (int)((rng_state >> 16) & 0x7fff));
+    }
     if (cap > 0)
         out[0] = '\0';
     return 0;
@@ -5943,13 +6058,32 @@ static int bat_expand(const char *in, char *out, int cap,
                         src = args->path;
                     char full[160];
                     int fn = 0;
+                    int src_has_drive = (src[0] && src[1] == ':');
                     if (src[0] == '/') {
                         full[fn++] = 'C'; full[fn++] = ':';
                         for (int q = 0; src[q] != '\0' && fn < (int)sizeof full - 1; q++)
                             full[fn++] = src[q] == '/' ? '\\' : src[q];
+                    } else if (src_has_drive) {
+                        char dl = src[0];
+                        if (dl >= 'a' && dl <= 'z') dl = (char)(dl - 32);
+                        full[fn++] = dl; full[fn++] = ':';
+                        for (int q = 2; src[q] != '\0' && fn < (int)sizeof full - 1; q++)
+                            full[fn++] = src[q] == '/' ? '\\' : src[q];
                     } else {
+                        full[fn++] = 'C'; full[fn++] = ':'; full[fn++] = '\\';
+                        int cq = 0;
+                        if (shell_cwd[0] && shell_cwd[1] == ':') {
+                            char dl = shell_cwd[0];
+                            if (dl >= 'a' && dl <= 'z') dl = (char)(dl - 32);
+                            full[0] = dl;
+                            cq = 2;
+                        }
+                        for (; shell_cwd[cq] != '\0' && fn < (int)sizeof full - 1; cq++)
+                            full[fn++] = shell_cwd[cq] == '/' ? '\\' : shell_cwd[cq];
+                        if (fn > 0 && full[fn - 1] != '\\' && fn < (int)sizeof full - 1)
+                            full[fn++] = '\\';
                         for (int q = 0; src[q] != '\0' && fn < (int)sizeof full - 1; q++)
-                            full[fn++] = src[q];
+                            full[fn++] = src[q] == '/' ? '\\' : src[q];
                     }
                     full[fn] = '\0';
                     int slash = -1, dot = -1;
@@ -8156,6 +8290,8 @@ static int curl_load_cookie_file(const char *path, char *out, int cap)
 static void cmd_curl(int argc, const char *const *argv)
 {
     const char *url = NULL, *out = NULL, *method = NULL;
+    const char *url2 = NULL, *out2 = NULL;
+    int nouts = 0;
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
@@ -8171,7 +8307,13 @@ static void cmd_curl(int argc, const char *const *argv)
     http_set_cookie_override(NULL);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if ((ci_equal(a, "-o") || ci_equal(a, "--output")) && i + 1 < argc) { out = argv[++i]; continue; }
+        if ((ci_equal(a, "-o") || ci_equal(a, "--output")) && i + 1 < argc) {
+            const char *ov = argv[++i];
+            if (nouts == 0) out = ov;
+            else if (nouts == 1) out2 = ov;
+            nouts++;
+            continue;
+        }
         if (ci_equal(a, "-s") || ci_equal(a, "-sS") || ci_equal(a, "--silent")) {
             silent = 1; continue;
         }
@@ -8240,6 +8382,7 @@ static void cmd_curl(int argc, const char *const *argv)
             return;
         }
         if (url == NULL) url = a;
+        else if (url2 == NULL) url2 = a;
     }
     if (url == NULL || !headers_ok) {
         put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-T FICHIER] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-m SEC] [-k] [-I] [-f] <URL>");
@@ -8299,8 +8442,8 @@ static void cmd_curl(int argc, const char *const *argv)
             }
         }
     }
-    if (http2_asked) {
-        put_line("CURL: HTTP/2 NON PRIS EN CHARGE (HTTP/1.1).");
+    if (http2_asked && strncmp(url, "https://", 8) != 0) {
+        put_line("CURL: HTTP/2 NON PRIS EN CHARGE SUR HTTP CLAIR (HTTP/1.1).");
         serial_write("shell: curl http2 unsupported - using HTTP/1.1\n");
     }
     if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : (upload_file != NULL ? "PUT" : "GET"));
@@ -8317,6 +8460,45 @@ static void cmd_curl(int argc, const char *const *argv)
     } else {
         const char *def = "/tmp/curl.out";
         int k = 0; for (; def[k]; k++) dest[k] = def[k]; dest[k] = '\0';
+    }
+    int pair_mode = 0;
+    char path2[512], dest2[160];
+    path2[0] = '\0'; dest2[0] = '\0';
+    if (url2 != NULL && http2_asked && strncmp(url, "https://", 8) == 0 &&
+        strncmp(url2, "https://", 8) == 0) {
+        int p1 = 8; while (url[p1] && url[p1] != '/') p1++;
+        int p2 = 8; while (url2[p2] && url2[p2] != '/') p2++;
+        if (p1 == p2 && strncmp(url, url2, (size_t)p1) == 0) {
+            if (out2 == NULL || out2[0] == '\0') {
+                put_line("CURL: DEUX SORTIES -o REQUISES POUR HTTP/2 MULTIPLEXE.");
+                serial_write("shell: curl refused - multiplex needs two -o exit=2\n");
+                curl_cleanup();
+                shell_set_errorlevel(2);
+                return;
+            }
+            if (form_len > 0 || upload_file != NULL || resume_kind != 0 || head || proxy_used || follow) {
+                put_line("CURL: MULTIPLEX HTTP/2 RESERVE A DEUX GET DIRECTS.");
+                serial_write("shell: curl refused - multiplex options exit=2\n");
+                curl_cleanup();
+                shell_set_errorlevel(2);
+                return;
+            }
+            const char *pp = url2 + p2;
+            if (pp[0] != '/') { path2[0] = '/'; path2[1] = '\0'; }
+            else {
+                int k = 0;
+                while (pp[k] && k < (int)sizeof path2 - 1) { path2[k] = pp[k]; k++; }
+                path2[k] = '\0';
+            }
+            if (curl_vfs_path(out2, dest2, sizeof dest2) != 0) {
+                put_line("CURL: FICHIER DE SORTIE INVALIDE.");
+                serial_write("shell: curl refused - bad output path exit=23\n");
+                curl_cleanup();
+                shell_set_errorlevel(23);
+                return;
+            }
+            pair_mode = 1;
+        }
     }
     char jar_dest[160];
     jar_dest[0] = '\0';
@@ -8423,9 +8605,16 @@ static void cmd_curl(int argc, const char *const *argv)
     }
     const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
     tls_set_insecure(sec && insecure);
+    tls_set_http2(sec && http2_asked);
     if (proxy_used) net_set_proxy(proxy_host, proxy_port);
     else net_clear_proxy();
-    int started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
+    int started;
+    if (pair_mode) {
+        const char *fetchdest2 = dest2[0] == '/' ? dest2 + 1 : dest2;
+        started = net_start_request_h2_pair(method, url, fetchdest, path2, fetchdest2);
+    } else {
+        started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
+    }
     net_clear_proxy();
     if (!started) {
         put_line("CURL: REQUETE REFUSEE (RESEAU OCCUPE OU URL INVALIDE).");
@@ -8449,6 +8638,8 @@ static void cmd_curl(int argc, const char *const *argv)
     struct wc_net_status st;
     net_status_info(&st);
     int hdr_count = http_extra_header_count();
+    int h2_used = tls_http2_used();
+    tls_set_http2(0);
     curl_cleanup();
 
     /* Codes de sortie de curl : 0 ok, 2 usage, 3 URL, 6 DNS, 7 connexion,
@@ -8472,6 +8663,8 @@ static void cmd_curl(int argc, const char *const *argv)
         exit_code = 7;
     }
     if (exit_code == 0 && !head && st.bytes > 0 && !vfs_exists(dest))
+        exit_code = 23;
+    if (exit_code == 0 && pair_mode && !vfs_exists(dest2))
         exit_code = 23;
     int jar_count = http_cookie_count();
     if (jar_dest[0] != '\0' && curl_save_jar(jar_dest) != 0 && exit_code == 0)
@@ -8512,7 +8705,8 @@ static void cmd_curl(int argc, const char *const *argv)
         serial_write(":");
         serial_write_dec((uint64_t)proxy_port);
     }
-    serial_write(" http2=0");
+    if (pair_mode) serial_write(" streams=2");
+    serial_write(h2_used ? " http2=1" : " http2=0");
     serial_write("\n");
     tls_set_insecure(0);
     if (exit_code == 0 && http_ok_for_curl) {
@@ -10253,7 +10447,7 @@ static unsigned char tree_isdir[TREE_DEPTH_MAX][TREE_ITEMS_MAX];
 static int tree_count[TREE_DEPTH_MAX];
 static int tree_dirs_total, tree_files_total;
 
-static void tree_collect(const char *path, int depth, int show_all)
+static void tree_collect(const char *path, int depth, int show_all, int show_files)
 {
     int dc = 0;
     if (depth >= TREE_DEPTH_MAX) return;
@@ -10285,7 +10479,13 @@ static void tree_collect(const char *path, int depth, int show_all)
         full[fn] = '\0';
         int isdir = has_sub || vfs_isdir(full) == 1;
         if (!isdir && (*rest != '\0' && rest[sn] != '\0' && rest[sn] != '/')) continue;
-        if (!show_all && (seg[0] == '.' || vfs_is_hidden(full))) continue;
+        if (!show_all) {
+            int hid = (seg[0] == '.') || vfs_is_hidden(full);
+            int sys = vfs_is_system(full);
+            if (seg[0] == '.') continue;
+            if (isdir && (hid || sys)) continue;
+            if (!isdir && (hid || sys) && !show_files) continue;
+        }
         int dup = 0;
         for (int i = 0; i < dc; i++) if (strcmp(tree_names[depth][i], seg) == 0) { dup = 1; break; }
         if (dup || dc >= TREE_ITEMS_MAX) continue;
@@ -10317,12 +10517,15 @@ static void tree_collect(const char *path, int depth, int show_all)
 
 static void tree_print(int depth, const char *path, int show_all, int show_files)
 {
-    tree_collect(path, depth, show_all);
+    tree_collect(path, depth, show_all, show_files);
     int dc = tree_count[depth];
     for (int i = 0; i < dc; i++) {
         const char *nm = tree_names[depth][i];
         int isdir = tree_isdir[depth][i];
         if (!isdir && !show_files) continue;
+        serial_write("shell: tree item ");
+        serial_write(nm);
+        serial_write(isdir ? " dir\n" : " file\n");
         char row[SHELL_COLS + 1]; int n = 0;
         for (int d = 0; d < depth && n < SHELL_COLS - 6; d++) {
             row[n++] = '|'; row[n++] = ' '; row[n++] = ' '; row[n++] = ' ';
@@ -11416,7 +11619,7 @@ static void cmd_sc(int argc, const char *const *argv)
 #define TASK_MAX 8
 #define TASK_HIVE "/schtasks.hive"
 static char task_name[TASK_MAX][24];
-static char task_cmd[TASK_MAX][48];
+static char task_cmd[TASK_MAX][160];
 static int task_count;
 static int task_loaded;
 static int task_lookup(const char *name)
@@ -11431,11 +11634,11 @@ static void task_save(void)
     if (fd < 0)
         return;
     for (int i = 0; i < task_count; i++) {
-        char row[96];
+        char row[224];
         int n = 0;
         for (int k = 0; task_name[i][k] && n < 70; k++) row[n++] = task_name[i][k];
         row[n++] = '|';
-        for (int k = 0; task_cmd[i][k] && n < 90; k++) row[n++] = task_cmd[i][k];
+        for (int k = 0; task_cmd[i][k] && n < 200; k++) row[n++] = task_cmd[i][k];
         row[n++] = '\n';
         vfs_write(fd, row, (uint64_t)n);
     }
@@ -11467,7 +11670,7 @@ static void task_load(void)
         int bar = -1;
         for (int i = st; i < en; i++)
             if (buf[i] == '|') { bar = i; break; }
-        if (bar < 0 || bar - st > 23 || en - bar - 1 > 47)
+        if (bar < 0 || bar - st > 23 || en - bar - 1 > 159)
             continue;
         int idx = task_count++;
         int n = 0;
@@ -11483,9 +11686,22 @@ static void cmd_schtasks(int argc, const char *const *argv)
     const char *op = argc >= 2 ? argv[1] : "/query";
     const char *name = "";
     const char *tr = "";
+    static char trbuf[160];
     for (int i = 2; i < argc; i++) {
         if (ci_equal(argv[i], "/tn") && i + 1 < argc) name = argv[++i];
-        else if (ci_equal(argv[i], "/tr") && i + 1 < argc) tr = argv[++i];
+        else if (ci_equal(argv[i], "/tr") && i + 1 < argc) {
+            int tl = 0;
+            while (i + 1 < argc) {
+                const char *nx = argv[i + 1];
+                if (nx[0] == '/' && nx[1] != '\0') break;
+                if (tl > 0 && tl < (int)sizeof trbuf - 1) trbuf[tl++] = ' ';
+                for (int k = 0; nx[k] && tl < (int)sizeof trbuf - 1; k++)
+                    trbuf[tl++] = nx[k];
+                i++;
+            }
+            trbuf[tl] = '\0';
+            tr = trbuf;
+        }
     }
     task_load();
     if (ci_equal(op, "/query")) {
@@ -11538,7 +11754,7 @@ static void cmd_schtasks(int argc, const char *const *argv)
             task_name[idx][n] = '\0';
         }
         int n = 0;
-        for (; tr[n] && n < 47; n++) task_cmd[idx][n] = tr[n];
+        for (; tr[n] && n < 159; n++) task_cmd[idx][n] = tr[n];
         task_cmd[idx][n] = '\0';
         task_save();
         put_line("SCHTASKS: TACHE ENREGISTREE DANS LA RUCHE DISQUE.");
@@ -11587,9 +11803,9 @@ static void cmd_schtasks(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
-        char tcmd[48];
+        char tcmd[160];
         int tl = 0;
-        for (; task_cmd[idx][tl] && tl < 47; tl++) tcmd[tl] = task_cmd[idx][tl];
+        for (; task_cmd[idx][tl] && tl < 159; tl++) tcmd[tl] = task_cmd[idx][tl];
         tcmd[tl] = '\0';
         serial_write("shell: schtasks run task=");
         serial_write(name);
@@ -15259,7 +15475,9 @@ static int do_for(char *work, int *len, const char *who,
 static int batch_for_body(char *line, int len);
 
 static int batch_run(char *work, int len);
-
+static struct bat_args *batch_args_cur;
+static int bat_block_run(char *cond, const char **pp, struct bat_args *args,
+                         int *lines, int echo);
 static int batch_one(char *work, int len)
 {
     if (bat_active && bat_exit_depth == bat_depth)
@@ -15281,10 +15499,26 @@ static int batch_one(char *work, int len)
      * FOR body produces one, there is no reader position to consume from, so it
      * is refused by name instead of being executed as a program called 'if'. */
     char block_cond[BAT_LINE_MAX];
-    if (is_word(work, "if") && bat_block_open(work, block_cond, sizeof block_cond)) {
-        serial_write("shell: batch block refused - must be a script line\n");
-        put_line("UN BLOC DOIT ETRE UNE LIGNE DU SCRIPT.");
-        return 0;
+    char block_head[BAT_LINE_MAX];
+    if (is_word(work, "if")) {
+        int bh = 0;
+        while (work[bh] && work[bh] != '\n' && bh < BAT_LINE_MAX - 1) { block_head[bh] = work[bh]; bh++; }
+        block_head[bh] = '\0';
+    } else block_head[0] = '\0';
+    if (is_word(work, "if") && bat_block_open(block_head, block_cond, sizeof block_cond)) {
+        const char *q = work;
+        while (*q != '\0' && *q != '\n') q++;
+        if (*q == '\n') q++;
+        struct bat_args tmp;
+        if (batch_args_cur != NULL) {
+            tmp = *batch_args_cur;
+        } else {
+            for (int di = 0; di < BAT_ARGS; di++) tmp.v[di][0] = '\0';
+            tmp.path[0] = '\0';
+        }
+        int blines = 0;
+        int br = bat_block_run(block_cond, &q, &tmp, &blines, 0);
+        return br > 0 ? br : 0;
     }
 
     int cond = do_if(work, &len, "batch");
@@ -15413,6 +15647,35 @@ static int batch_for_body(char *line, int len)
                 if (sl > BAT_LINE_MAX - 1) sl = BAT_LINE_MAX - 1;
                 for (int k = 0; k < sl; k++) seg[k] = s[st + k];
                 seg[sl] = '\0';
+                int ek = sl;
+                while (ek > 0 && (seg[ek - 1] == ' ' || seg[ek - 1] == '\t')) ek--;
+                if (is_word(seg, "if") && ek > 0 && seg[ek - 1] == '(') {
+                    int nd = 1;
+                    while (pos < n && nd > 0) {
+                        while (pos < n && (s[pos] == '\n' || s[pos] == '\r')) pos++;
+                        if (pos >= n) break;
+                        int ns = pos;
+                        while (pos < n && s[pos] != '\n') pos++;
+                        int ne = pos;
+                        while (ne > ns && (s[ne - 1] == '\r' || s[ne - 1] == ' ' || s[ne - 1] == '\t')) ne--;
+                        int net = 0, inq = 0;
+                        for (int x = ns; x < ne; x++) {
+                            char c = s[x];
+                            if (c == '"') inq = !inq;
+                            else if (!inq && c == '(') net++;
+                            else if (!inq && c == ')') net--;
+                        }
+                        if (ne - ns == 1 && s[ns] == ')') net = -1;
+                        nd += net;
+                        if (sl + (ne - ns) + 2 >= BAT_LINE_MAX) {
+                            serial_write("shell: batch for block refused - too long\n");
+                            break;
+                        }
+                        seg[sl++] = '\n';
+                        for (int x = ns; x < ne; x++) seg[sl++] = s[x];
+                    }
+                    seg[sl] = '\0';
+                }
                 total += batch_run(seg, sl);
                 if (bat_goto_req[0] != '\0') break;
             }
@@ -16206,6 +16469,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int env_base = env_depth;
     int echo_saved = bat_echo_on;
     int delayed_saved = delayed_expand;
+    struct bat_args *saved_cur = batch_args_cur;
     const char *saved_text = bat_cur_text;
     char saved_path[BAT_PATH_MAX];
     { int k = 0; while (bat_cur_path[k] && k < BAT_PATH_MAX - 1) { saved_path[k] = bat_cur_path[k]; k++; } saved_path[k] = '\0'; }
@@ -16218,6 +16482,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
     bat_goto_req[0] = '\0';
     bat_exit_req = 0;
     bat_args_init(&args, name, path, argc, argv);
+    batch_args_cur = &args;
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
     while (*p != '\0' && bat_exit_depth != depth) {
@@ -16244,6 +16509,8 @@ static void bat_run_text(const char *path, char *text, const char *name,
                 while (w > 0 && line[w - 1] != ' ' && line[w - 1] != '\t') w--;
                 if (k - w == 2 && upper(line[w]) == 'D' && upper(line[w + 1]) == 'O') {
                     int blen = l;
+                    int depth = 1;
+                    int overflow = 0;
                     while (*p != '\0') {
                         const char *ls = p;
                         const char *le = p;
@@ -16255,19 +16522,31 @@ static void bat_run_text(const char *path, char *text, const char *name,
                         int b = (int)(le - ls);
                         while (b > a && (ls[b - 1] == '\r' || ls[b - 1] == ' ' || ls[b - 1] == '\t')) b--;
                         p = q;
-                        if (b - a == 1 && ls[a] == ')') {
+                        int net = 0, inq = 0;
+                        for (int x = a; x < b; x++) {
+                            char c = ls[x];
+                            if (c == '"') inq = !inq;
+                            else if (!inq && c == '(') net++;
+                            else if (!inq && c == ')') net--;
+                        }
+                        if (b - a == 1 && ls[a] == ')') net = -1;
+                        if (depth + net <= 0) {
                             if (blen < BAT_LINE_MAX - 1) line[blen++] = ')';
                             break;
                         }
+                        depth += net;
                         if (b > a) {
                             if (blen + (b - a) + 2 >= BAT_LINE_MAX) {
-                                serial_write("shell: batch for block refused - too long\n");
-                                put_line("BLOC FOR TROP LONG.");
+                                overflow = 1;
                                 break;
                             }
                             line[blen++] = '\n';
                             for (int x = a; x < b; x++) line[blen++] = ls[x];
                         }
+                    }
+                    if (overflow) {
+                        serial_write("shell: batch for block refused - too long\n");
+                        put_line("BLOC FOR TROP LONG.");
                     }
                     line[blen] = '\0';
                     l = blen;
@@ -16440,7 +16719,9 @@ if (g == 2 && bat_exit_req) {
             rets[nret].args = args;
             bat_arg_copy(rets[nret].label, shown);
             nret++;
-            bat_args_init(&args, script, args.path, cargc, cargv);
+            char path_keep[BAT_PATH_MAX];
+            { int pk = 0; while (args.path[pk] && pk < BAT_PATH_MAX - 1) { path_keep[pk] = args.path[pk]; pk++; } path_keep[pk] = '\0'; }
+            bat_args_init(&args, script, path_keep, cargc, cargv);
             p = to;
             serial_write("shell: batch call :");
             serial_write(shown);
@@ -16557,6 +16838,7 @@ if (g == 2 && bat_exit_req) {
     serial_write("\n");
     bat_depth = saved_depth;
     bat_active = saved_active;
+    batch_args_cur = saved_cur;
     bat_cur_text = saved_text;
     { int k = 0; while (saved_path[k] && k < BAT_PATH_MAX - 1) { bat_cur_path[k] = saved_path[k]; k++; } bat_cur_path[k] = '\0'; }
 }

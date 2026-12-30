@@ -34,6 +34,15 @@ int tls_cert_valid(void);
  * n'interrompt plus le handshake. Remis a 0 par l'appelant apres la requete. */
 void tls_set_insecure(int on);
 
+/* Lot 19 : HTTP/2 over TLS via ALPN h2. Set to 1 before tls_start() to offer
+ * ALPN ["h2","http/1.1"]; if the server selects h2 the client speaks binary
+ * HTTP/2 (HPACK + frames), otherwise it falls back to HTTP/1.1. */
+void tls_set_http2(int on);
+/* Lot 19 : add a second GET on the same h2 connection (path + VFS dest). */
+void tls_set_http2_second(const char *path, const char *dest);
+/* 1 when the most recent tls_start() completed a response over HTTP/2. */
+int tls_http2_used(void);
+
 /* Lot 18 : proxy HTTP CONNECT. `port` > 0 fait passer la connexion TCP par
  * l'IP deja resolue (celle du proxy) sur ce port, puis envoie CONNECT host:port
  * avant le ClientHello. tls_set_proxy(0) revient a la connexion directe. */

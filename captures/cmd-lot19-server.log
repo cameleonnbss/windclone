@@ -1,0 +1,8 @@
+listening 8443 alpn=h2
+preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+client frame type=4 flags=0x0 stream=0 len=18
+client frame type=8 flags=0x0 stream=0 len=4
+client frame type=1 flags=0x5 stream=1 len=35
+client frame type=4 flags=0x1 stream=0 len=0
+client frame type=6 flags=0x1 stream=0 len=8
+sent response stream=1 status=200 body=17

@@ -166,6 +166,8 @@ int vfs_exists(const char *path);
 /* Real modification time (Unix seconds) for an archive file (from the ustar
  * header) or a tmpfs entry, 0 when the path has none. */
 uint64_t vfs_mtime(const char *path);
+uint32_t vfs_mtime_sub(const char *path);
+uint32_t vfs_mtime_seq(const char *path);
 
 /* Creation time (Unix seconds), same sources and 0 when unknown. */
 uint64_t vfs_ctime(const char *path);

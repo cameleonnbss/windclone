@@ -702,3 +702,68 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `captures/cmd-lot18f.png`, journaux `captures/cmd-lot18*.log` ; les 71
   anciennes captures PPM P6 renommées de `captures/` ont été converties en
   vrais PNG dans ce lot.
+
+## Lot 19 — cmd.exe/batch : HTTP/2 réel (ALPN h2, HPACK, trames, flux, multiplexage), blocs `for` sans limite, `dir /o:d` à la seconde, `tree /f` cachés/système, `schtasks /tr` complet, `pushd`/`popd`, modificateurs, `%random%`/`%time%`/`%date%`, `vol`, `verify`, `pause` en script (0.1.803)
+
+- HTTP/2 réel sur TLS : ALPN BearSSL `{"h2","http/1.1"}`, sélection `h2`
+  journalisée `tls: alpn selected h2` puis `http2: alpn=h2 negotiated` ; repli
+  HTTP/1.1 si le serveur ne choisit pas h2 ; HTTP clair conserve le message
+  lot 18 (`shell: curl http2 unsupported - using HTTP/1.1`).
+- HPACK (`src/kernel/net/hpack.c`, `src/kernel/include/hpack.h`,
+  `src/kernel/include/hpack_rfc7541.h`) : table statique et table dynamique
+  (insertion, éviction, taille SETTINGS_HEADER_TABLE_SIZE), décodage et
+  encodage Huffman RFC 7541, indexation et littéraux. Tables RFC 7541
+  Appendix A/B recopiées comme données normatives, aucun code tiers.
+- Trames binaires : préface client, SETTINGS + ACK, WINDOW_UPDATE de connexion
+  et de flux, HEADERS avec padding/priorité/CONTINUATION, DATA avec padding,
+  PING + PING ACK, RST_STREAM, GOAWAY, contrôle de flux (mise à jour de fenêtre
+  à la réception de chaque DATA) ; erreurs journalisées
+  `http2: protocol error: ...`.
+- Client multiplexé : `curl --http2 -o sortie1 URL1 -o sortie2 URL2` (deux GET
+  HTTPS même hôte/port) ouvre les flux 1 et 3 sur une seule connexion, envoie
+  les deux HEADERS, reçoit les HEADERS et DATA entrelacés, met à jour la
+  fenêtre par flux et écrit les deux fichiers (`shell: curl ... streams=2
+  http2=1`, `http2: done ... streams=2 multiplexed=1 stream_ids=1,3 alpn=h2`).
+- Blocs `for ... do (` : `BAT_LINE_MAX` porté à 1024 octets, collecte des
+  lignes jusqu'à la parenthèse fermante à la bonne profondeur (parenthèses
+  imbriquées et blocs `if` imbriqués dans le corps), plus de limite à 256
+  octets. Preuve `lot19.bat` : corps long `PAD-001-...`, items a,b,c et
+  `NESTED-a/b/c`, `COUNT=3`.
+- `dir /o:d` : tri par mtime à la seconde (RTC) puis par sous-seconde fournie
+  par le timer 100 Hz (`mtime_sub`) et par ordre d'écriture monotone
+  (`mtime_seq`) pour deux écritures dans le même tick. Preuve :
+  `names=z.txt,m.txt,a.txt` après écritures z, a, m.
+- `tree /f` : inclut les fichiers cachés et système sans option (preuves
+  `tree item secret.txt file`, `tree item driver.sys file`, fichiers=4).
+- `schtasks /tr` : accepte une commande complète avec espaces et arguments
+  jusqu'au prochain commutateur `/...` (commande de 160 octets, ruche 224
+  octets) ; preuve `cmd=echo hello world args`.
+- Batch : `pushd`/`popd` avec lecteurs et pile de répertoires
+  (`pushd depth=1`, `popd C:\tmp\l19 depth=0`), modificateurs `%~f1`,
+  `%~dp0`, `%~nx0` (script appelé par label : chemin absolu conservé),
+  `%random%` (LCG 0..32767), `%time%` localisé `HH:MM:SS,cc`, `%date%`
+  localisé français (`dim. 30/12/2026`), `vol` (`shell: vol drive=C:
+  label=...`), `verify` (`shell: verify on=0/1`), `pause` non bloquant dans
+  un script (`shell: pause non-blocking in script`).
+- Script bout en bout `rootfs/tmp/lot19.bat` : 67 commandes utilisant tout ce
+  qui précède jusqu'à `LOT19-TERMINE` ; scripts `lot19h2.bat` (HTTP/2 simple)
+  et `lot19mux.bat` (multiplexage deux flux).
+- Preuves : scénarios QEMU `lot19h2`, `lot19`, `lot19mux` verts sur l'ISO
+  0.1.803 ; captures PNG réelles `captures/cmd-lot19h2.png`,
+  `captures/cmd-lot19.png`, `captures/cmd-lot19mux.png` vérifiées à l'œil,
+  journaux `captures/cmd-lot19*.log` et `captures/cmd-lot19-server.log` ;
+  régressions lots 13 à 18 rejouées sur la même ISO avec `tar_tests`,
+  `test-cxx` et `test-python.py`.
+- Limites restantes du lot 19 :
+  - Le multiplexage `curl` est limité à deux GET HTTPS directs vers le même
+    hôte et le même port ; pas de POST/PUT multiplexé, pas de limite de flux
+    dynamique au-delà de deux flux, pas de gestion de priorité ni de
+    Push Promise (ENABLE_PUSH=0 annoncé).
+  - Le corps d'envoi `curl` reste plafonné à 4095 octets ; le corps de la
+    deuxième réponse multiplexée est plafonné à 64 Ko (tampon noyau dédié),
+    la première réponse garde le tampon applicatif existant.
+  - `curl` multiplexé refuse les options `-d`, `-T`, `-C`, `-I`, `-L` et le
+    proxy (message `shell: curl refused - multiplex options exit=2`).
+  - Les options `/o:` multiples de `dir` gardent la première clé ; les blocs
+    `for` restent limités par `BAT_LINE_MAX` (1024 octets par ligne) et la
+    profondeur de récursion du parseur batch.

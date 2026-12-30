@@ -1239,3 +1239,16 @@ Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
 BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
 reseau du noyau deja presents. Aucune nouvelle licence tierce.
+
+## Lot cmd 19 (0.1.803)
+
+Aucun code tiers nouveau n'est ajoute dans ce lot : le client HTTP/2
+(`src/kernel/net/tls.c`), l'encodeur/decodeur HPACK
+(`src/kernel/net/hpack.c`, `src/kernel/include/hpack.h`), les tests, les
+scripts de preuve et les ajouts `cmd.exe`/batch (`shell.c`, `tmpfs.c`,
+`vfs.c`) sont du code original WindClone sous licence MIT. Les tables
+statiques et de Huffman de `src/kernel/include/hpack_rfc7541.h` sont les
+tables de donnees normatives de la RFC 7541 (Appendix A et B, IETF, editee
+par R. Peon et H. Ruellan, 2015) recopiees comme constantes du protocole ;
+aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
+`vendor/bearssl/`, deja credite ci-dessus). Aucune nouvelle licence tierce.
