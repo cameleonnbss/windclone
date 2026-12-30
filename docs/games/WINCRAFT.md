@@ -2215,7 +2215,7 @@ crédit à ajouter).
 
 ### Correctifs et essais sur l'ISO finale
 
-Trois défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
+Défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
 
 - **Objets au sol effacés au chargement** (jeu, `wincraft.c`) :
   `start_solo()` remettait `drops[i].alive = 0` après `load_world()`. Le
@@ -2241,12 +2241,19 @@ Trois défauts trouvés en rejouant les essais sur l'ISO `0.1.795` :
   `2024` fixe après la création du monde (un monde tiré de l'horloge peut
   naître sur un sol haut et sec sans colonne d'eau, `test water none`) ;
   spawn, eau et lave sont relus depuis le dernier `world created seed=2024`.
+- **Objets compilés périmés** : la construction incrémentale mélangeait des
+  objets d'anciennes versions (en plus de l'ancienne version dans
+  `runtime_version`, un page fault ring 3 dans `/bin/sh -c /bin/mpy` faisait
+  échouer `test-python`). L'ISO finale est reconstruite par
+  `make clean && make windclone.iso` (rustc 1.75 de l'archive Ubuntu,
+  `build/rusthello` absent faute de cible `x86_64-unknown-none` locale : la
+  CI officielle le construit) et tous les essais sont rejoués sur cette ISO.
 
-Le lot est rebasé sur main `0.1.782` (programmes Windows graphiques libres)
-et garde le numéro `0.1.795`.
+Le lot est rebasé sur main `0.1.788` (icônes, Doom, Solitaire, Setup.exe,
+correctif ordonnanceur) et garde le numéro `0.1.795`.
 
 Essais sur l'ISO finale `windclone-0.1.795.iso`
-(sha256 `ac9a0c212ad93adb8089e3bbb45b368dd8b19ff471377f447ac754022aabe468`) :
+(sha256 `64641a56d7c8ce0202c2a2e75324b8b9e8a6b142629da1e8ef96ec215c31fdac`) :
 
 - `wincraft_logic_test` : OK (code 0) ; `wincraft_biomes_test` : 723 ok (code 0).
 - `tools/tests/test-python.py` : `PYTHON TEST OK (59 script markers)` (code 0).
