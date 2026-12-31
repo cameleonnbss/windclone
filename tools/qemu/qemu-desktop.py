@@ -24979,6 +24979,65 @@ def run_w11853_settings_scenario(iso, shot=None):
     print("    ok: w11853 -> stockage par disque + gros fichiers, defauts .txt/.png/.html appliques au double-clic, reinitialisation + session propre")
 
 
+def run_w11854_notes_scenario(iso, shot=None):
+    """Bloc-notes 0.1.854 : retour a la ligne automatique, ouverture d'un .txt
+    par double-clic depuis l'explorateur, demande d'enregistrement a la fermeture."""
+    disk = _fresh_disk("w11854")
+    log, monp, qmpp = ("/tmp/wc-w11854.log", "/tmp/wc-w11854-mon", "/tmp/wc-w11854-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        for cmd, pat in (
+            ("mkdir /docs/n\n", r"shell: md docs/n"),
+            ("copy /tmp/n854.txt /docs/n/a.txt\n",
+             r"shell: copied /tmp/n854\.txt -> /docs/n/a\.txt \(\d+ bytes\)"),
+        ):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+
+        # Double-clic dans l'explorateur : le .txt s'ouvre dans le Bloc-notes.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/docs/n")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address docs/n", 20)
+        _settings_wait(log, r"wm: explorer rows 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer default app txt note", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened .*a\.txt \d+ bytes", 20)
+        _settings_wait_after(log, mark, r"notewin: wrap on", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-854-bloc-notes.png")
+
+        # Le texte a change : fermer la fenetre demande d'enregistrer.
+        mark = _log_size(log)
+        mon.type_text("X")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        bx, by = title_button((120, 60, 700, 500), 2)
+        mark = _log_size(log)
+        mon.click(bx, by)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-854-enregistrement.png")
+        mark = _log_size(log)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"notewin: close save", 20)
+        _settings_wait_after(log, mark, r"wm: notewin saved .*a\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11854 -> .txt ouvert par double-clic, retour a la ligne automatique, demande d'enregistrement a la fermeture")
+
+
 def run_uninstall_scenario(iso, shot=None):
     """Settings > Applications: app sizes, system app non-uninstallable,
     confirmation removes audiotest from the Start menu and persists."""
@@ -36326,6 +36385,7 @@ def main():
             ("w11848", run_w11848_scenario),
             ("w11849", run_w11849_scenario),
             ("w11850", run_w11850_scenario),
+            ("w11854", run_w11854_notes_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),
