@@ -40,6 +40,10 @@ int  wc_getsockname(int fd, struct wc_sockaddr *out);
 int  wc_tcp_connected(int fd);
 int  wc_is_stream(int fd);
 int  sockets_count(void);
+/* Ferme tous les sockets d'un pid (UDP compris) : appele a la mort d'un
+ * processus pour ne pas laisser la table WC_SOCK_MAX pleine pour toujours.
+ * Retourne le nombre de sockets liberes. */
+int  sockets_release_pid(int pid);
 void sockets_list(void);
 void sockets_selftest(void);
 

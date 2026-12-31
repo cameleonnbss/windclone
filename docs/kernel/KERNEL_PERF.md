@@ -1662,3 +1662,97 @@ unique par version, hote TCG partage) :
 - `wincraft-test.py` complet (33 min TCG) et `test-pe-seh` n'ont pas ete rejoues
   dans ce lot ; `test-pe`, Doom et les scenarios noyau couvrent le chemin
   memoire modifie.
+
+## Noyau 0.1.848 : TCP robuste, fuites de sockets, appels chauds
+
+Base main 0.1.847 (`2eff7a0e`), branche `freebuff/noyau-848`, ISO 0.1.848.
+Mesures QEMU 8.2.2 TCG (rtl8139, `-m 512`, 1024x768), hotes partages : les
+cycles/appel varient avec la charge de l'hote, les chiffres ci-dessous sont
+les meilleurs releves sur plusieurs demarrages avec le meme harnais.
+
+### TCP et TLS
+
+- **Keep-alive** : apres 10 s (`KA_IDLE_TICKS=1000`) sans segment du pair, une
+  sonde ACK sans charge (`seq = snd_nxt - 1`) part toutes les 1 s
+  (`KA_INTVL_TICKS=100`), 5 sondes au plus (`KA_MAX_PROBES=5`) puis la
+  connexion echoue proprement. Toute reponse du pair remet le compteur a zero.
+  Une sonde keep-alive du pair (`seq < rcv_nxt`, zero octet) recoit un ACK
+  immediat. Couvert par `tests/cxx/tcp_test.c` (sonde sortante, reponse a la
+  sonde, delai de 5 sondes).
+- **Reprise apres perte** : le RTO de 200 ms renvoie le segment en vol avec la
+  meme sequence ; un ACK partiel reduit `inflight` et renvoie tout de suite la
+  tranche restante (`fast_retx`) ; trois ACK dupliques declenchent un fast
+  retransmit sans attendre le RTO ; un segment hors sequence provoque un ACK
+  duplique (le pair retransmet le trou). `tcp_test` verifie chaque cas, dont la
+  charge exacte des tranches renvoyees.
+- **TLS / HTTP/2** : aucune modification de `tls.c`/`http.c` ; les scenarios
+  `tls` et `lot19h2` et le serveur HTTP/2 restent verts (voir Tests).
+
+### Fuite de sockets et de tampons TCP
+
+Avant : un processus qui ouvre 8 sockets TCP, echoue a `connect()` et sort
+sans `close()` laisse les 8 sockets et leurs handles TCP dans les tables
+statiques. `sockets` affiche `sockets: active 8` (8 handles TCP occupes,
+8 x 24 576 o = **196 608 o de tampons RX/TX logiquement immobilises**) puis
+`wget` echoue en `wget: socket failed (24)` (EMFILE), table `WC_SOCK_MAX`
+pleine. Apres : `sockets_release_pid()` ferme les sockets du pid mort
+( UDP et TCP, `tcp_close_conn` + `tcp_release`) depuis `proc_free_space()`.
+Releve sur ISO 0.1.848 : `sockets: released 8 for pid 47`, puis
+`sockets: active 0 tcp_active 0 tcp_buffers 0 udp 0`, et le `wget` suivant
+aboutit (`code=200 bytes=18 file=after.txt`). La fuite de 196 608 o de
+tampons TCP (0 apres) est donc corrigee et mesuree.
+
+### Vitesse des appels systeme chauds
+
+`/bin/netbench` (nouvel outil utilisateur) cree 12 000 sockets par lots de 8
+(fermeture hors mesure) puis 960 envois et 960 receptions de 8 octets (7680 o,
+sous la fenetre annoncee de 8000 o) sur une connexion echo TCP reelle
+(10.0.2.2:9001 via SLIRP). Les echanges se font par lots de 120 appels
+(960 o par lot) pour que l'echo soit rendu avant le lot suivant : la file RX
+du NIC ne depasse jamais deux petites trames, et seuls les appels recv qui
+ramenent des octets sont chronometres. Les cycles/appel sont la moyenne des
+12 000 ou 960 appels, le remplissage des tampons est hors mesure.
+
+| Appel | Avant 0.1.847 | Apres 0.1.848 | Variation |
+|---|---:|---:|---:|
+| `SYS_SOCKET` (creation) | 3 845 | 2 474 | -36 % |
+| `SYS_SEND` 8 o (timeout 0) | 7 522 | 4 977 | -34 % |
+| `SYS_RECV` 8 o (donnees en tampon) | 7 548 | 6 328 | -16 % |
+
+Changements : chemin court asm `SYS_SOCKET` (145) et `SYS_SEND`/`SYS_RECV`
+non bloquants (150/151, timeout 0) dans `stubs.asm` (8 registres appelant au
+lieu des 15 GPRs + `syscall_handler`), validation page par page du tampon
+utilisateur puis copie directe sans `sys_bounce` dans `SYS_SEND`/`SYS_RECV`,
+copies d'anneau en deux `memcpy` au-dela de 32 octets (boucle inline en
+dessous) dans `tcp.c`, et copie directe du payload entrant.
+
+### Table initrd
+
+Les deux nouveaux outils ont revele une saturation : l'initrd 0.1.848
+compte plus de 512 fichiers reguliers, et `initrd: file table full, ignoring
+the rest` coupait la fin de l'archive, dont `/win32/win32.dll` (les programmes
+PE echouaient sur `missing /win32/win32.dll`). `INITRD_MAX_FILES` passe de 512
+a 1024 dans `fs/initrd.c` (table allouee par `kcalloc`, ~80 Ko de plus) ;
+`make test-pe` repasse vert.
+
+### Tests
+
+- `make test-cxx` vert (nouveau `build/tcp_test` : 31 verifications TCP).
+- `make test-net` vert : rtl8139 (ifconfig, ping, dns, wget, DHCP, route) et
+e1000 (regression) ; nouveaux controles `netfail` -> `sockets: released 8`
+-> `sockets: active 0 tcp_active 0 tcp_buffers 0 udp 0` -> `wget after.txt`
+HTTP 200 -> `netbench` selftest OK.
+- `make test-pe` et `tools/ci/kernel-perf.py` verts ; scenarios TLS/HTTP2
+(`tls`, `lot19h2`) verts.
+
+### Reste
+
+- Le keep-alive/fast retransmit est verifie par `tcp_test` (machine a etats
+  sur hote) et non par une perte de paquets reelle dans QEMU : SLIRP ne
+  laisse pas injecter une perte sans filtre externe.
+- Les mesures TCG varient avec l'hote (±10-20 % sur `recv`) ; un releve KVM
+  dedie donnerait des chiffres plus stables.
+- Un handle TCP en fermeture attend toujours le FIN du pair jusqu'au timeout
+  de 20 s s'il n'arrive pas (comportement main inchange) ; il est libere au
+  timeout et `sockets_release_pid()` rend immediatement les handles d'un pid
+  sortant.

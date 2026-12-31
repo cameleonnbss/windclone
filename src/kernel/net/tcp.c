@@ -38,6 +38,9 @@
 #define RX_MAX        16384     /* tampon de flux entrant par connexion     */
 #define TX_MAX        8192      /* file d'emission par connexion (lot 17)    */
 #define OUR_WINDOW    8000      /* fenetre annoncee, en octets              */
+#define KA_IDLE_TICKS 1000u     /* keep-alive : 10 s sans trafic entrant    */
+#define KA_INTVL_TICKS 100u     /* 1 s entre deux sondes keep-alive         */
+#define KA_MAX_PROBES 5         /* puis abandon de la connexion             */
 
 enum { TCPC_IDLE, TCPC_LISTEN, TCPC_SYN_SENT, TCPC_SYN_RCVD, TCPC_ESTAB,
        TCPC_CLOSING, TCPC_CLOSED, TCPC_FAILED };
@@ -63,6 +66,12 @@ struct tcp_conn {
     uint64_t last_send;
     int      tries;
     unsigned conn_no;
+
+    uint64_t last_rx;         /* dernier segment recu du pair             */
+    uint64_t ka_last;         /* derniere sonde keep-alive emise          */
+    int      ka_probes;       /* sondes keep-alive sans reponse           */
+    int      dup_acks;        /* ACK dupliques consecutifs                */
+    int      fast_retx;       /* ACK partiel / 3 dup ACK : renvoyer vite  */
 
     int      inflight;
     uint32_t inflight_seq;
@@ -111,6 +120,12 @@ static uint32_t get32(const uint8_t *p)
 
 static int seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
 static int seq_le(uint32_t a, uint32_t b) { return (int32_t)(a - b) <= 0; }
+static int seq_gt(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+
+static void ring_copy_out(const uint8_t *ring, int ring_sz, int head,
+                          uint8_t *out, int n);
+static void ring_copy_in(uint8_t *ring, int ring_sz, int head, int used,
+                         const uint8_t *src, int n);
 
 static uint16_t cksum_bytes(uint32_t seed, const uint8_t *p, int n)
 {
@@ -326,10 +341,21 @@ static void ack_advance(struct tcp_conn *c, uint32_t ack)
     c->tx_head = (int)((c->tx_head + delta) % TX_MAX);
     c->tx_len -= (int)delta;
     c->snd_una = ack;
-    if (c->inflight > 0 &&
-        seq_le(c->inflight_seq + (uint32_t)c->inflight, ack)) {
-        c->inflight = 0;
-        c->tries = 0;
+    if (c->inflight > 0) {
+        uint32_t end = c->inflight_seq + (uint32_t)c->inflight;
+        if (seq_le(end, ack)) {
+            c->inflight = 0;
+            c->tries = 0;
+            c->fast_retx = 0;
+        } else if (seq_lt(c->inflight_seq, ack)) {
+            /* ACK partiel : le reste du segment est encore en vol, on le
+             * renvoie tout de suite au lieu d'attendre le RTO. */
+            c->inflight = (int)(end - ack);
+            c->inflight_seq = ack;
+            c->fast_retx = 1;
+            c->tries = 0;
+            klog("tcp: partial ack - %d bytes left in flight", c->inflight);
+        }
     }
 }
 
@@ -347,6 +373,11 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         return;
     }
 
+    if (c->state == TCPC_ESTAB || c->state == TCPC_CLOSING) {
+        c->last_rx = timer_ticks();
+        c->ka_probes = 0;
+    }
+
     if (c->state == TCPC_SYN_SENT) {
         if ((flags & 0x12) != 0x12)
             return;
@@ -355,6 +386,10 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         c->snd_nxt = c->iss + 1;
         c->tries = 0;
         c->inflight = 0;
+        c->dup_acks = 0;
+        c->fast_retx = 0;
+        c->ka_probes = 0;
+        c->last_rx = timer_ticks();
         c->state = TCPC_ESTAB;
         klog("tcp: syn-ack received - connection established");
         send_ack(c);
@@ -367,6 +402,10 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         c->snd_una = c->iss + 1;
         c->snd_nxt = c->iss + 1;
         c->tries = 0;
+        c->dup_acks = 0;
+        c->fast_retx = 0;
+        c->ka_probes = 0;
+        c->last_rx = timer_ticks();
         c->state = TCPC_ESTAB;
         c->accepted = 1;
         serial_write("tcp: accepted ");
@@ -382,7 +421,26 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
     if (!(flags & 0x10))                /* every later segment carries ACK */
         return;
 
-    ack_advance(c, ack);
+    if (seq_lt(c->snd_una, ack)) {
+        ack_advance(c, ack);
+        c->dup_acks = 0;
+    } else if (ack == c->snd_una && s->plen == 0 && c->inflight > 0 &&
+               seq == c->rcv_nxt && !(flags & 0x01)) {
+        /* ACK duplique : trois de suite declenchent un renvoi immediat. */
+        if (c->dup_acks < 1000)
+            c->dup_acks++;
+        if (c->dup_acks >= 3 && !c->fast_retx) {
+            c->fast_retx = 1;
+            c->tries = 0;
+            klog("tcp: 3 duplicate acks - fast retransmit seq=%u",
+                 (unsigned)c->inflight_seq);
+        }
+    }
+
+    if (s->plen == 0 && !(flags & 0x02) && seq_lt(seq, c->rcv_nxt)) {
+        /* Sonde keep-alive du pair (seq = rcv_nxt - 1) : repondre ACK. */
+        send_ack(c);
+    }
 
     if (s->plen > 0) {
         const uint8_t *pl = s->payload;
@@ -392,11 +450,15 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         } else if (seq == c->rcv_nxt) {
             int room = RX_MAX - c->rx_len;
             if (plen <= room) {
-                for (int i = 0; i < plen; i++)
-                    c->rxbuf[(c->rx_head + c->rx_len + i) % RX_MAX] = pl[i];
+                ring_copy_in(c->rxbuf, RX_MAX, c->rx_head, c->rx_len,
+                             pl, plen);
                 c->rx_len += plen;
                 c->rcv_nxt += (uint32_t)plen;
             }
+            send_ack(c);
+        } else if (seq_gt(seq, c->rcv_nxt)) {
+            /* Segment hors sequence : ACK duplique pour que le pair
+             * retransmette le trou sans attendre son RTO. */
             send_ack(c);
         }
     }
@@ -472,6 +534,46 @@ static int tcp_send_raw(struct tcp_conn *c, uint8_t flags, uint32_t seq,
     return netnic_tx(frame, len < 60 ? 60 : len);
 }
 
+/* Copie anneau -> linéaire. Les petits transferts (lecture/écriture de 8
+ * octets) restent une boucle inline : un appel memcpy() coûte plus cher que
+ * les quelques octets copiés. Au-delà de 32 octets, deux memcpy sans modulo
+ * remplacent la boucle octet par octet. */
+static void ring_copy_out(const uint8_t *ring, int ring_sz, int head,
+                          uint8_t *out, int n)
+{
+    if (n <= 32) {
+        int pos = head;
+        for (int i = 0; i < n; i++) {
+            out[i] = ring[pos];
+            if (++pos == ring_sz) pos = 0;
+        }
+        return;
+    }
+    int first = ring_sz - head;
+    if (first > n) first = n;
+    memcpy(out, &ring[head], (size_t)first);
+    if (n > first)
+        memcpy(out + first, &ring[0], (size_t)(n - first));
+}
+
+static void ring_copy_in(uint8_t *ring, int ring_sz, int head, int used,
+                         const uint8_t *src, int n)
+{
+    int pos = (head + used) % ring_sz;
+    if (n <= 32) {
+        for (int i = 0; i < n; i++) {
+            ring[pos] = src[i];
+            if (++pos == ring_sz) pos = 0;
+        }
+        return;
+    }
+    int first = ring_sz - pos;
+    if (first > n) first = n;
+    memcpy(&ring[pos], src, (size_t)first);
+    if (n > first)
+        memcpy(&ring[0], src + first, (size_t)(n - first));
+}
+
 static void pump(struct tcp_conn *c)
 {
     uint64_t now = timer_ticks();
@@ -524,17 +626,21 @@ static void pump(struct tcp_conn *c)
             c->state = TCPC_FAILED;
             return;
         }
-        if (now < c->last_send + RETRY_TICKS)
+        if (!c->fast_retx && now < c->last_send + RETRY_TICKS)
             return;
         uint8_t seg[MSS];
         int n = c->inflight;
-        for (int i = 0; i < n; i++)
-            seg[i] = c->txbuf[(c->tx_head + i) % TX_MAX];
+        ring_copy_out(c->txbuf, TX_MAX, c->tx_head, seg, n);
         if (tcp_send_raw(c, 0x18, c->inflight_seq, c->rcv_nxt, seg, n) < 0) {
             c->state = TCPC_FAILED;
             return;
         }
-        c->tries++;
+        if (c->fast_retx)
+            klog("tcp: fast retransmit seq=%u len=%d",
+                 (unsigned)c->inflight_seq, n);
+        else
+            c->tries++;
+        c->fast_retx = 0;
         c->last_send = now;
         return;
     }
@@ -542,8 +648,7 @@ static void pump(struct tcp_conn *c)
     if (c->tx_len > 0) {
         uint8_t seg[MSS];
         int n = c->tx_len < MSS ? c->tx_len : MSS;
-        for (int i = 0; i < n; i++)
-            seg[i] = c->txbuf[(c->tx_head + i) % TX_MAX];
+        ring_copy_out(c->txbuf, TX_MAX, c->tx_head, seg, n);
         if (tcp_send_raw(c, 0x18, c->snd_nxt, c->rcv_nxt, seg, n) < 0) {
             c->state = TCPC_FAILED;
             return;
@@ -552,6 +657,7 @@ static void pump(struct tcp_conn *c)
         c->inflight_seq = c->snd_nxt;
         c->snd_nxt += (uint32_t)n;
         c->tries = 0;
+        c->fast_retx = 0;
         c->last_send = now;
         return;
     }
@@ -572,6 +678,32 @@ static void pump(struct tcp_conn *c)
         }
         c->tries++;
         c->last_send = now;
+        return;
+    }
+
+    if (c->state == TCPC_ESTAB) {
+        /* Keep-alive : apres KA_IDLE_TICKS sans trafic du pair, une sonde
+         * toutes les KA_INTVL_TICKS ; KA_MAX_PROBES sans reponse = abandon. */
+        if (c->ka_probes > 0) {
+            if (now < c->ka_last + KA_INTVL_TICKS)
+                return;
+            if (c->ka_probes >= KA_MAX_PROBES) {
+                serial_write("tcp: keep-alive timed out - giving up\n");
+                c->state = TCPC_FAILED;
+                return;
+            }
+        } else if (now < c->last_rx + KA_IDLE_TICKS) {
+            return;
+        }
+        if (tcp_send_raw(c, 0x10, c->snd_nxt - 1, c->rcv_nxt, 0, 0) < 0) {
+            c->state = TCPC_FAILED;
+            return;
+        }
+        c->ka_probes++;
+        c->ka_last = now;
+        if (c->ka_probes == 1)
+            klog("tcp: keep-alive probe sent seq=%u",
+                 (unsigned)(c->snd_nxt - 1));
         return;
     }
 
@@ -634,6 +766,14 @@ int tcp_active_count(void)
         n++;
     }
     return n;
+}
+
+/* Octets de tampons RX+TX immobilises par les connexions vivantes :
+ * RX_MAX + TX_MAX par slot, comptes pareil que tcp_active_count(). */
+int tcp_buffer_bytes(void)
+{
+    int n = tcp_active_count();
+    return n * (RX_MAX + TX_MAX);
 }
 
 /* --- API par handle ---------------------------------------------------- */
@@ -735,11 +875,11 @@ int tcp_send_conn(int h, const uint8_t *data, int len)
     room = TX_MAX - c->tx_len;
     if (len > room)
         len = room;
-    while (n < len) {
-        c->txbuf[(c->tx_head + c->tx_len + n) % TX_MAX] = data[n];
-        n++;
+    if (len > 0) {
+        ring_copy_in(c->txbuf, TX_MAX, c->tx_head, c->tx_len, data, len);
+        c->tx_len += len;
+        n = len;
     }
-    c->tx_len += n;
     return n;
 }
 
@@ -752,8 +892,7 @@ int tcp_read_conn(int h, uint8_t *out, int cap)
         return 0;
     if (c->rx_len > 0) {
         int n = c->rx_len < cap ? c->rx_len : cap;
-        for (int i = 0; i < n; i++)
-            out[i] = c->rxbuf[(c->rx_head + i) % RX_MAX];
+        ring_copy_out(c->rxbuf, RX_MAX, c->rx_head, out, n);
         c->rx_head = (c->rx_head + n) % RX_MAX;
         c->rx_len -= n;
         if (c->rx_len == 0 && c->state == TCPC_ESTAB && !c->fin_rcvd)

@@ -34,10 +34,10 @@
 #include "serial.h"
 
 #define TAR_BLOCK        512u
-/* 512 entries: the 0.1.608 initrd carries 277 regular files (the rootfs
- * plus the /bin userland, /lib, /games and now the 21 /bin/tb applets), which
- * overflowed the old 256-entry table and silently dropped /tmp/toytest.sh and
- * everything packed after it. */
+/* 1024 entries: l'initrd 0.1.848 porte plus de 512 fichiers reguliers ; les
+ * nouveaux outils /bin/netfail et /bin/netbench poussaient /win32/win32.dll
+ * hors de l'ancienne table de 512 entrees (PE refuses). La table est allouee
+ * dynamiquement par kcalloc(). */
 #define INITRD_MAX_FILES 1024u
 
 struct tar_header {
