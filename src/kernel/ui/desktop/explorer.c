@@ -1587,6 +1587,7 @@ static void ex_open_file(const char *full)
         else if (ex_ends_with(full, ".bmp")) { kind = 6; ext_nm = "bmp"; }
         else if (ex_ends_with(full, ".pdf")) { kind = 7; ext_nm = "pdf"; }
         else if (ex_ends_with(full, ".zip")) { kind = 8; ext_nm = "zip"; }
+        else if (ex_ends_with(full, ".html") || ex_ends_with(full, ".htm")) { kind = 9; ext_nm = "html"; }
         if (kind >= 0) {
             int app = settings_default_app(kind);
             if (kind == 0) {
@@ -1648,6 +1649,17 @@ static void ex_open_file(const char *full)
                 serial_write("wm: explorer pdf ");
                 serial_write(full);
                 serial_write("\n");
+                return;
+            } else if (kind == 9) {
+                serial_write("wm: explorer default app html ");
+                serial_write(app == 1 ? "note\n" : "browser\n");
+                if (app == 1) {
+                    desktop_open_note(full);
+                    ex_status_set(tr("Bloc-notes ouvert"));
+                    return;
+                }
+                desktop_open_help_html(full);
+                ex_status_set(tr("Navigateur ouvert"));
                 return;
             } else if (kind == 8) {
                 serial_write("wm: explorer default app zip ");

@@ -24859,6 +24859,126 @@ def run_storagepage_scenario(iso, shot=None):
     print("    ok: storagepage -> total/utilise/libre, barre et detail Documents/Images/Telechargements/Autres")
 
 
+def run_w11853_settings_scenario(iso, shot=None):
+    """Parametres 0.1.853 : Stockage par disque + gros fichiers, Applications
+    par defaut (.txt/.png/.html) appliquees au double-clic, Reinitialiser."""
+    disk = _fresh_disk("w11853")
+    log, monp, qmpp = ("/tmp/wc-w11853.log", "/tmp/wc-w11853-mon", "/tmp/wc-w11853-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        for cmd, pat in (
+            ("mkdir /docs/h\n", r"shell: md docs/h"),
+            ("mkdir /docs/t\n", r"shell: md docs/t"),
+            ("mkdir /docs/p\n", r"shell: md docs/p"),
+            ("echo bonjour > /docs/t/a.txt\n", r"shell: redirect '>' -> /docs/t/a\.txt"),
+            ("copy /Images/aube.png /docs/p/a.png\n", r"shell: copied /Images/aube\.png -> /docs/p/a\.png \(\d+ bytes\)"),
+            ("echo bonjour > /docs/h/a.html\n", r"shell: redirect '>' -> /docs/h/a\.html"),
+            ("copy /docs/commandes.txt /docs/moyen.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/moyen\.txt \(\d+ bytes\)"),
+        ):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+
+        # Applications par defaut : choisir WordPad, Photos et Bloc-notes.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        for key, x, y in (("txt", 652, 244), ("png", 652, 330), ("html", 652, 502)):
+            mark = _log_size(log)
+            mon.click(x, y)
+            _settings_wait_after(log, mark, r"settings: default app " + key + r" 1", 20)
+            _settings_wait_after(log, mark, r"settings: saved", 20)
+            time.sleep(0.25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-w11-853-defaults.png")
+        if shot:
+            mon.shot(shot)
+
+        # Stockage : un bloc par disque lu sur volume_get + gros fichiers.
+        mark = _log_size(log)
+        mon.click(190, 190)
+        _settings_wait_after(log, mark, r"settings: page stockage", 20)
+        _settings_wait_after(log, mark, r"settings: storage big", 20)
+        time.sleep(0.4)
+        txt = open(log, errors="replace").read()[mark:]
+        disks = re.findall(r"settings: storage disk \d+ letter=(\w) label=.* total=(\d+) used=(\d+) free=(\d+)", txt)
+        if not disks:
+            raise SystemExit("w11853: no per-disk storage line")
+        for letter, total, used, free in disks:
+            total, used, free = int(total), int(used), int(free)
+            if total <= 0 or used + free != total:
+                raise SystemExit("w11853: bad disk %s total=%d used=%d free=%d" % (letter, total, used, free))
+        m = re.search(r"settings: storage big \d+ name=docs/moyen\.txt size=(\d+)", txt)
+        if not m or int(m.group(1)) <= 0:
+            raise SystemExit("w11853: docs/moyen.txt missing from big files: %r" % txt)
+        mon.shot("/tmp/wc-w11-853-stockage.png")
+
+        # Double-clic depuis l'explorateur : le choix est respecte.
+        mon.key("alt-f4")
+        time.sleep(0.6)
+        def open_via_explorer(path, addr, default_pat, app_pat):
+            mark = _log_size(log)
+            mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+            _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+            mon.qmp.chord("ctrl-l")
+            _settings_wait(log, r"wm: explorer address edit ctrl-l", 20)
+            mon.type_text(path)
+            mon.key("ret")
+            _settings_wait(log, r"wm: explorer address " + addr, 20)
+            _settings_wait(log, r"wm: explorer rows 1", 20)
+            time.sleep(0.4)
+            mark = _log_size(log)
+            mon.double_click(400, 245)
+            _settings_wait_after(log, mark, default_pat, 20)
+            _settings_wait_after(log, mark, app_pat, 20)
+            time.sleep(0.5)
+            mon.key("alt-f4")
+            time.sleep(0.6)
+            mon.key("alt-f4")
+            time.sleep(0.6)
+        open_via_explorer("C:/docs/h", "docs/h", r"wm: explorer default app html note", r"wm: notewin opened")
+        open_via_explorer("C:/docs/t", "docs/t", r"wm: explorer default app txt wordpad", r"wm: wordpad opened")
+        open_via_explorer("C:/docs/p", "docs/p", r"wm: explorer default app png photos", r"wm: photos")
+
+        # Reinitialiser : page, capture, clic, redemarrage.
+        _ui_open_settings_page(mon, log, 0, "system")
+        mark = _log_size(log)
+        mon.click(191, 708)
+        _settings_wait_after(log, mark, r"settings: page reinitialiser", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-w11-853-reset.png")
+        mark = _log_size(log)
+        try:
+            mon.click(400, 358)
+        except (BrokenPipeError, OSError):
+            pass
+        _settings_wait_after(log, mark, r"settings: reset requested", 20)
+        _settings_wait_after(log, mark, r"settings: reset done", 20)
+        _settings_wait_after(log, mark, r"power: reboot requested", 20)
+        time.sleep(0.8)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-w11853-boot2.log", "/tmp/wc-w11853-boot2-mon", "/tmp/wc-w11853-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: (using initrd default, first boot|values .*def_html=0)", 60)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 0, "system")
+        mark = _log_size(log2)
+        mon2.click(190, 190)
+        _settings_wait_after(log2, mark, r"settings: page stockage", 20)
+        _settings_wait_after(log2, mark, r"settings: storage big", 20)
+        time.sleep(0.4)
+        txt2 = open(log2, errors="replace").read()[mark:]
+        if "docs/moyen.txt" in txt2 or "docs/p/a.png" in txt2 or "docs/h/a.html" in txt2:
+            raise SystemExit("w11853: user files still present after reset")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: w11853 -> stockage par disque + gros fichiers, defauts .txt/.png/.html appliques au double-clic, reinitialisation + session propre")
+
+
 def run_uninstall_scenario(iso, shot=None):
     """Settings > Applications: app sizes, system app non-uninstallable,
     confirmation removes audiotest from the Start menu and persists."""
@@ -36159,6 +36279,7 @@ def main():
             ("winfidelity", run_winfidelity_scenario),
             ("cliphistory", run_cliphistory_scenario),
             ("storagepage", run_storagepage_scenario),
+            ("w11853", run_w11853_settings_scenario),
             ("uninstall", run_uninstall_scenario),
             ("photofullscreen", run_photofullscreen_scenario),
             ("jumplist", run_jumplist_scenario),

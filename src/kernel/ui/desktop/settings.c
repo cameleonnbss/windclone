@@ -217,6 +217,7 @@ static int setting_app_jpg = 0; /* 0 Paint, 1 Photos */
 static int setting_app_bmp = 0; /* 0 Paint, 1 Photos */
 static int setting_app_pdf = 0; /* 0 Visionneuse PDF, 1 Navigateur */
 static int setting_app_zip = 0; /* 0 Decompresseur, 1 Explorateur */
+static int setting_app_html = 0; /* 0 Navigateur, 1 Bloc-notes */
 static int setting_cookies = 1; /* privacy: autoriser les cookies du navigateur */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static char setting_lock_msg[64] = "Bienvenue sur WindClone";
@@ -338,11 +339,12 @@ static const struct {
     { "notifications",    WC_ICON_INFO },
     { "bluetooth_et_appareils", WC_ICON_BLUETOOTH },
     { "ecran_de_verrouillage", WC_ICON_SCREENSAVER },
+    { "reinitialiser", WC_ICON_WARNING },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 /* Pages fixes hors rail : 15 stockage, 16 alimentation, 17 date/heure. Les
- * deux entrees ajoutees du rail ouvrent les pages 18 et 19. */
-static int nav_page(int i) { return i == 15 ? 18 : (i == 16 ? 19 : i); }
+ * trois entrees ajoutees du rail ouvrent les pages 18, 19 et 20. */
+static int nav_page(int i) { return i == 15 ? 18 : (i == 16 ? 19 : (i == 17 ? 20 : i)); }
 static int search_page_id(int id)
 {
     if (id < 15) return id;
@@ -350,16 +352,17 @@ static int search_page_id(int id)
     if (id == 16) return 19;
     if (id == 17) return 15;
     if (id == 18) return 16;
-    return 17;
+    if (id == 19) return 17;
+    return 20;
 }
 
 static int nav_y(int y, int i)
 {
-    return y + 112 + i * 30;
+    return y + 104 + i * 29;
 }
 
 /* ---- Recherche de parametres (champ en haut du rail) ---- */
-#define SEARCH_PAGES 20
+#define SEARCH_PAGES 21
 #define SEARCH_MAX 8
 static int search_focus = 0;
 static char search_buf[32];
@@ -384,9 +387,10 @@ static const char *const search_keywords[SEARCH_PAGES] = {
     "ecran de verrouillage lock screen message accueil verrouillage automatique inactivite code pin mot de passe",
     "stockage storage disque espace",
     "alimentation power batterie veille ecran",
-    "date et heure date_heure horloge"
+    "date et heure date_heure horloge",
+    "reinitialiser reset usine effacer reglages fichiers utilisateur redemarrer"
 };
-static const char *const search_extra_labels[3] = { "Stockage", "Alimentation", "Date et heure" };
+static const char *const search_extra_labels[4] = { "Stockage", "Alimentation", "Date et heure", "Reinitialiser" };
 
 static char search_lc(char c)
 {
@@ -396,7 +400,8 @@ static char search_lc(char c)
 static const char *search_page_key(int id)
 {
     if (id < NAV_N) return nav[id].key;
-    return id == 17 ? "stockage" : (id == 18 ? "alimentation" : "date_heure");
+    return id == 17 ? "stockage" : (id == 18 ? "alimentation" :
+           (id == 19 ? "date_heure" : "reinitialiser"));
 }
 static void search_label(int id, char *out, int cap)
 {
@@ -1159,34 +1164,54 @@ static enum wc_icon app_icon(const char *name)
 
 struct storage_stats {
     uint64_t total, used, free;
-    uint64_t docs, imgs, dl, other;
 };
+
+struct storage_bigfile {
+    char name[64];
+    uint64_t size;
+};
+static struct storage_bigfile storage_big[5];
+static int storage_big_n;
 
 static void storage_scan(struct storage_stats *s)
 {
     s->total = 0; s->used = 0; s->free = 0;
-    s->docs = 0; s->imgs = 0; s->dl = 0; s->other = 0;
     struct wc_volume_info vi;
-    if (volume_get(0, &vi) == 0 && vi.total_bytes > 0) s->total = vi.total_bytes;
-    if (s->total == 0) s->total = TMPFS_POOL_BYTES;
-    uint64_t sum = 0;
+    if (volume_get(0, &vi) == 0 && vi.total_bytes > 0) {
+        s->total = vi.total_bytes;
+        s->free = vi.free_bytes;
+        if (s->free > s->total) s->free = s->total;
+        s->used = s->total - s->free;
+    }
+    if (s->total == 0) {
+        uint64_t tb = 0; unsigned slots = 0;
+        tmpfs_stats(&tb, &slots);
+        s->total = TMPFS_POOL_BYTES;
+        s->used = tb;
+        s->free = s->used < s->total ? s->total - s->used : 0;
+    }
+
+    /* Biggest files in the writable store (the user's real files). */
+    storage_big_n = 0;
+    unsigned nstore = tmpfs_count();
     struct wc_dirent de;
-    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+    for (uint64_t i = 0; i < nstore && vfs_dirent(i, &de) == 0; i++) {
         if (de.flags & WC_ENTRY_DIR) continue;
+        if (de.size == 0) continue;
+        int pos = storage_big_n;
+        if (pos > 5) pos = 5;
+        while (pos > 0 && storage_big[pos - 1].size < de.size) pos--;
+        if (pos >= 5) continue;
+        int lim = storage_big_n < 5 ? storage_big_n : 4;
+        for (int k = lim; k > pos; k--) storage_big[k] = storage_big[k - 1];
         const char *nm = de.name;
         if (*nm == '/') nm++;
-        if (!*nm) continue;
-        uint64_t sz = de.size;
-        sum += sz;
-        if (strncmp(nm, "docs/", 5) == 0) s->docs += sz;
-        else if (strncmp(nm, "Images/", 7) == 0) s->imgs += sz;
-        else if (strncmp(nm, "tmp/", 4) == 0 || strncmp(nm, "Telechargements/", 16) == 0 ||
-                 strncmp(nm, "Downloads/", 10) == 0) s->dl += sz;
-        else s->other += sz;
+        int j = 0;
+        while (nm[j] && j < 56) { storage_big[pos].name[j] = nm[j]; j++; }
+        storage_big[pos].name[j] = '\0';
+        storage_big[pos].size = de.size;
+        if (storage_big_n < 5) storage_big_n++;
     }
-    s->used = sum;
-    if (s->used > s->total) s->total = s->used + 4ull * 1024ull * 1024ull;
-    s->free = s->total - s->used;
 }
 
 static void storage_log(void)
@@ -1197,61 +1222,87 @@ static void storage_log(void)
     serial_write(" used="); serial_write_dec(s.used);
     serial_write(" free="); serial_write_dec(s.free);
     serial_write("\n");
-    serial_write("settings: storage folder Documents="); serial_write_dec(s.docs); serial_write("\n");
-    serial_write("settings: storage folder Images="); serial_write_dec(s.imgs); serial_write("\n");
-    serial_write("settings: storage folder Telechargements="); serial_write_dec(s.dl); serial_write("\n");
-    serial_write("settings: storage folder Autres="); serial_write_dec(s.other); serial_write("\n");
+    int nv = volume_count();
+    for (int i = 0; i < nv; i++) {
+        struct wc_volume_info v;
+        if (volume_get(i, &v) != 0) continue;
+        uint64_t used = v.total_bytes >= v.free_bytes ? v.total_bytes - v.free_bytes : 0;
+        serial_write("settings: storage disk ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" letter=");
+        char lt[2] = { v.letter, 0 }; serial_write(lt);
+        serial_write(" label="); serial_write(v.label);
+        serial_write(" kind="); serial_write_dec((uint64_t)v.kind);
+        serial_write(" total="); serial_write_dec(v.total_bytes);
+        serial_write(" used="); serial_write_dec(used);
+        serial_write(" free="); serial_write_dec(v.free_bytes);
+        serial_write("\n");
+    }
+    for (int i = 0; i < storage_big_n; i++) {
+        serial_write("settings: storage big ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" name="); serial_write(storage_big[i].name);
+        serial_write(" size="); serial_write_dec(storage_big[i].size);
+        serial_write("\n");
+    }
 }
 
 static void page_storage(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, tr("stockage"), tr("espace_total_utilise_et_libre"));
+    heading(x, y, tr("stockage"), "Espace utilisé et libre par disque");
     struct storage_stats s;
     storage_scan(&s);
-    char a[24], b[24], c[24];
-
-    card(x, y + 64, w, 176);
-    app_fmt_size(s.total, a);
-    row(x + 20, y + 82, w - 40, tr("Espace total"), a);
-    app_fmt_size(s.used, b);
-    row(x + 20, y + 110, w - 40, tr("Espace utilise"), b);
-    app_fmt_size(s.free, c);
-    row(x + 20, y + 138, w - 40, tr("Espace libre"), c);
-    int bx = x + 20, bw = w - 40, by = y + 166, bh = 16;
-    gfx_round_rect(bx, by, bw, bh, 8, gfx_rgb(0xDD, 0xDD, 0xDD));
-    int uw = 0;
-    if (s.total > 0) uw = (int)((s.used * (uint64_t)bw) / s.total);
-    if (uw > bw) uw = bw;
-    if (uw > 0) gfx_round_rect(bx, by, uw, bh, 8, C_ACCENT_S);
-    int pct = 0;
-    if (s.total > 0) pct = (int)((s.used * 100ull) / s.total);
-    char pb[32]; int pn = app_u64(pb, (uint64_t)pct);
-    pb[pn++] = ' '; pb[pn++] = '%'; pb[pn++] = ' ';
-    {
-        const char *u = tr("utilise");
-        for (int k = 0; u[k] && pn < 30; k++) pb[pn++] = u[k];
+    int nv = volume_count();
+    if (nv < 1) nv = 1;
+    if (nv > 4) nv = 4;
+    int top = y + 64;
+    int cardh = 30 + nv * 54;
+    card(x, top, w, cardh);
+    for (int i = 0; i < nv; i++) {
+        struct wc_volume_info v;
+        int ok = (volume_get(i, &v) == 0);
+        uint64_t total = ok ? v.total_bytes : s.total;
+        uint64_t freeb = ok ? v.free_bytes : s.free;
+        if (freeb > total) freeb = total;
+        uint64_t used = total - freeb;
+        int ry = top + 16 + i * 54;
+        char label[48]; int ln = 0;
+        if (ok) {
+            label[ln++] = v.letter; label[ln++] = ':'; label[ln++] = ' ';
+            for (int k = 0; v.label[k] && ln < 43; k++) label[ln++] = v.label[k];
+        } else {
+            const char *c = "C: WindClone";
+            while (*c && ln < 46) label[ln++] = *c++;
+        }
+        label[ln] = '\0';
+        char val[64]; int vn = 0;
+        char a[24], b[24];
+        app_fmt_size(used, a); app_fmt_size(freeb, b);
+        for (int k = 0; a[k] && vn < 30; k++) val[vn++] = a[k];
+        const char *mid = " ";
+        while (*mid && vn < 46) val[vn++] = *mid++;
+        for (int k = 0; b[k] && vn < 60; k++) val[vn++] = b[k];
+        val[vn] = '\0';
+        row(x + 20, ry, w - 40, label, val);
+        int bx = x + 20, bw = w - 40, by = ry + 24;
+        gfx_round_rect(bx, by, bw, 10, 5, gfx_rgb(0xDD, 0xDD, 0xDD));
+        int uw = total > 0 ? (int)((used * (uint64_t)bw) / total) : 0;
+        if (uw > bw) uw = bw;
+        if (uw > 0) gfx_round_rect(bx, by, uw, 10, 5, C_ACCENT_S);
     }
-    pb[pn] = '\0';
-    gfx_text_ui(x + 20, y + 196, pb, C_MUTED_S);
 
-    card(x, y + 248, w, 232);
-    gfx_text_ui_bold(x + 20, y + 264, tr("Detail par dossier"), C_INK_S);
-    static const char *const labels[4] = { "Documents", "Images", "Telechargements", "Autres" };
-    uint64_t vals[4] = { s.docs, s.imgs, s.dl, s.other };
-    for (int i = 0; i < 4; i++) {
-        int ry = y + 290 + i * 42;
-        char sz[24]; app_fmt_size(vals[i], sz);
-        row(x + 20, ry, w - 40, tr(labels[i]), sz);
-        int dbx = x + 20, dbw = w - 40;
-        gfx_round_rect(dbx, ry + 18, dbw, 8, 4, gfx_rgb(0xE4, 0xE4, 0xE4));
-        int dw = 0;
-        if (s.total > 0) dw = (int)((vals[i] * (uint64_t)dbw) / s.total);
-        if (dw > dbw) dw = dbw;
-        if (dw > 0) {
-            uint32_t col = i == 0 ? C_ACCENT_S : i == 1 ? gfx_rgb(0x10, 0x8C, 0x4A) :
-                           i == 2 ? gfx_rgb(0xC4, 0x7A, 0x10) : gfx_rgb(0x7A, 0x7A, 0x7A);
-            gfx_round_rect(dbx, ry + 18, dw, 8, 4, col);
+    int by = top + cardh + 12;
+    int bh = 204;
+    card(x, by, w, bh);
+    gfx_text_ui_bold(x + 20, by + 16, "Gros fichiers", C_INK_S);
+    if (storage_big_n == 0) {
+        gfx_text_ui(x + 20, by + 48, "Aucun fichier utilisateur", C_MUTED_S);
+    } else {
+        for (int i = 0; i < storage_big_n; i++) {
+            int ry = by + 44 + i * 30;
+            char sz[24]; app_fmt_size(storage_big[i].size, sz);
+            row(x + 20, ry, w - 40, storage_big[i].name, sz);
         }
     }
 }
@@ -2551,29 +2602,30 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
     heading(x, y, tr("applications_par_defaut"), tr("Programme qui ouvre chaque type de fichier"));
-    static const char *const ext_lbl[3] = { ".txt", ".png", ".mp4" };
-    static const char *const type_lbl[3] = { "Document texte", "Image", "Video" };
-    static const char *const opts[3][2] = {
+    static const char *const ext_lbl[4] = { ".txt", ".png", ".mp4", ".html" };
+    static const char *const type_lbl[4] = { "Document texte", "Image", "Video", "Page web" };
+    static const char *const opts[4][2] = {
         { "Bloc-notes", "WordPad" },
         { "Paint", "Photos" },
-        { "Lecteur video", "Lecteur multimedia" }
+        { "Lecteur video", "Lecteur multimedia" },
+        { "Navigateur", "Bloc-notes" }
     };
-    int vals[3] = { setting_app_txt, setting_app_png, setting_app_mp4 };
-    for (int k = 0; k < 3; k++) {
-        int ry = y + 82 + k * 104;
-        card(x, ry, w, 88);
-        gfx_text_ui_bold(x + 20, ry + 14, ext_lbl[k], C_INK_S);
-        gfx_text_ui(x + 86, ry + 14, tr(type_lbl[k]), C_MUTED_S);
+    int vals[4] = { setting_app_txt, setting_app_png, setting_app_mp4, setting_app_html };
+    for (int k = 0; k < 4; k++) {
+        int ry = y + 74 + k * 86;
+        card(x, ry, w, 78);
+        gfx_text_ui_bold(x + 20, ry + 12, ext_lbl[k], C_INK_S);
+        gfx_text_ui(x + 86, ry + 12, tr(type_lbl[k]), C_MUTED_S);
         for (int i = 0; i < 2; i++) {
-            int bx = x + 20 + i * 194, by = ry + 42;
+            int bx = x + 20 + i * 194, by = ry + 38;
             int sel = vals[k] == i;
-            gfx_round_rect(bx, by, 182, 32, 4, sel ? C_ACCENT_S : C_CARD_S);
-            if (!sel) gfx_round_rect(bx, by, 182, 32, 4, C_BORDER_S);
-            gfx_text_ui(bx + (182 - gfx_text_ui_width(opts[k][i])) / 2, by + 9,
+            gfx_round_rect(bx, by, 182, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
+            if (!sel) gfx_round_rect(bx, by, 182, 28, 4, C_BORDER_S);
+            gfx_text_ui(bx + (182 - gfx_text_ui_width(opts[k][i])) / 2, by + 7,
                         opts[k][i], sel ? C_WHITE_S : C_INK_S);
         }
     }
-    /* More file types, compact grid under the original three cards. */
+    /* More file types, compact grid under the main cards. */
     static const char *const ext2[6] = { ".md", ".csv", ".jpg", ".bmp", ".pdf", ".zip" };
     static const char *const opt2[6][2] = {
         { "Bloc-notes", "WordPad" }, { "Bloc-notes", "WordPad" },
@@ -2582,16 +2634,16 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
     };
     int vals2[6] = { setting_app_md, setting_app_csv, setting_app_jpg,
                      setting_app_bmp, setting_app_pdf, setting_app_zip };
-    gfx_text_ui_bold(x, y + 392, tr("Autres extensions"), C_INK_S);
+    gfx_text_ui_bold(x, y + 426, tr("Autres extensions"), C_INK_S);
     int cardw = (w - 8) / 2;
     for (int e = 0; e < 6; e++) {
         int col = e % 2, row = e / 2;
         int px = x + col * (cardw + 8);
-        int ry = y + 416 + row * 50;
-        card(px, ry, cardw, 46);
-        gfx_text_ui_bold(px + 10, ry + 14, ext2[e], C_INK_S);
+        int ry = y + 448 + row * 46;
+        card(px, ry, cardw, 42);
+        gfx_text_ui_bold(px + 10, ry + 12, ext2[e], C_INK_S);
         for (int i = 0; i < 2; i++) {
-            int bx = px + 70 + i * 98, by = ry + 9;
+            int bx = px + 70 + i * 98, by = ry + 7;
             int sel = vals2[e] == i;
             gfx_round_rect(bx, by, 94, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
             if (!sel) gfx_round_rect(bx, by, 94, 28, 4, C_BORDER_S);
@@ -2599,7 +2651,7 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
                         opt2[e][i], sel ? C_WHITE_S : C_INK_S);
         }
     }
-    gfx_text_ui(x, y + 572, tr("Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers."),
+    gfx_text_ui(x, y + 590, tr("Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers."),
                 C_MUTED_S);
 }
 
@@ -2665,9 +2717,9 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui_ellipsis(x + 62, y + 43, settings_display_name(), SIDE_W - 108, C_INK_S);
     gfx_text_ui(x + 62, y + 63, setting_account_type ? tr("Standard") : tr("Administrateur"), C_MUTED_S);
 
-    rail_row(x, y + 82, WC_ICON_DRIVE, tr("stockage"), page == 15,
-             mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 82 && my < y + 118);
-    gfx_fill(x + 22, y + 118, SIDE_W - 44, 1, C_BORDER_S);
+    rail_row(x, y + 72, WC_ICON_DRIVE, tr("stockage"), page == 15,
+             mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 72 && my < y + 108);
+    gfx_fill(x + 22, y + 106, SIDE_W - 44, 1, C_BORDER_S);
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 30;
@@ -2707,7 +2759,8 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
                     if (hot) gfx_round_rect(px + 2, ry, pw - 4, 30, 5, C_HOT_S);
                     int id = ids[i];
                     enum wc_icon ic = id < NAV_N ? nav[id].icon
-                        : (id == 17 ? WC_ICON_DRIVE : (id == 18 ? WC_ICON_POWER : WC_ICON_CLOCK));
+                        : (id == 17 ? WC_ICON_DRIVE : (id == 18 ? WC_ICON_POWER :
+                           (id == 19 ? WC_ICON_CLOCK : WC_ICON_WARNING)));
                     gfx_blit_argb(wc_icon_pixels(ic, 16), 16, px + 8, ry + 7);
                     char lbl[48];
                     search_label(id, lbl, (int)sizeof lbl);
@@ -2865,6 +2918,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_app_pdf);
     settings_append(buf, &p, "\napp_zip=");
     settings_append_int(buf, &p, setting_app_zip);
+    settings_append(buf, &p, "\napp_html=");
+    settings_append_int(buf, &p, setting_app_html);
     settings_append(buf, &p, "\naccent=");
     ni=0; v=setting_accent;
     if (v == 0) nbuf[ni++] = '0';
@@ -3160,6 +3215,7 @@ void settings_load(void)
     setting_app_bmp = 0;
     setting_app_pdf = 0;
     setting_app_zip = 0;
+    setting_app_html = 0;
     setting_offset = 0;
     setting_net_enabled = 1;
     setting_net_dhcp = 1;
@@ -3465,6 +3521,8 @@ void settings_load(void)
                 q += 8; setting_app_pdf = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "app_zip=", 8) == 0) {
                 q += 8; setting_app_zip = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_html=", 9) == 0) {
+                q += 9; setting_app_html = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "accent=", 7) == 0) {
                 q += 7; setting_accent = 0;
                 while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
@@ -3820,6 +3878,8 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_app_pdf);
     serial_write(" def_zip=");
     serial_write_dec((uint64_t)setting_app_zip);
+    serial_write(" def_html=");
+    serial_write_dec((uint64_t)setting_app_html);
     serial_write(" access=");
     serial_write_dec((uint64_t)(100 + setting_text_scale * 25));
     serial_write(" contrast=");
@@ -5606,6 +5666,52 @@ static void page_lock(int x, int y, int w, int h, int mx, int my)
                 tr("Verrouiller maintenant"), C_WHITE_S);
 }
 
+static int settings_reset_erase(void)
+{
+    int removed = 0;
+    for (int pass = 0; pass < 64; pass++) {
+        unsigned n = tmpfs_count();
+        int progress = 0;
+        for (unsigned i = 0; i < n; i++) {
+            struct wc_dirent de;
+            if (vfs_dirent(i, &de) != 0) continue;
+            char path[96];
+            int pn = 0;
+            path[pn++] = '/';
+            for (int k = 0; de.name[k] && pn < 94; k++) path[pn++] = de.name[k];
+            path[pn] = '\0';
+            int r = (de.flags & WC_ENTRY_DIR) ? (int)vfs_remove_tree(path) : (int)vfs_remove(path);
+            if (r == 0) { removed++; progress++; }
+        }
+        if (progress == 0) break;
+    }
+    /* Make sure /settings.ini cannot survive in the store. */
+    if (vfs_remove("/settings.ini") == 0) removed++;
+    if (fat_volume_count() > 0) {
+        fat_delete(0, "/settings.ini");
+        fat_delete(0, "/privacy_cookies_off");
+    }
+    disk_save();
+    return removed;
+}
+
+static void page_reset(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    heading(x, y, "Réinitialiser", "Effacer les réglages et les fichiers utilisateur");
+    card(x, y + 64, w, 136);
+    gfx_text_ui_bold(x + 20, y + 82, "Réinitialiser ce PC", C_INK_S);
+    gfx_text_ui(x + 20, y + 112, "Tous les réglages, applications par défaut et fichiers", C_MUTED_S);
+    gfx_text_ui(x + 20, y + 134, "utilisateur seront effacés. La machine redémarre ensuite", C_MUTED_S);
+    gfx_text_ui(x + 20, y + 156, "sur une session propre.", C_MUTED_S);
+    int bx = x, by = y + 220, bw = 300, bh = 40;
+    int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+    gfx_round_rect(bx, by, bw, bh, 6, hot ? gfx_rgb(0xB0, 0x20, 0x20) : gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_text_ui_bold(bx + (bw - gfx_text_ui_width("Réinitialiser ce PC")) / 2, by + 12,
+                     "Réinitialiser ce PC", C_WHITE_S);
+    gfx_text_ui(x, y + 280, "Les fichiers du système et les applications ne sont pas touchés.", C_MUTED_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -5635,7 +5741,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 16) page_power(cx, y + 24, cw, h, mx, my);
     else if (page == 17) page_datetime(cx, y + 24, cw, h, mx, my);
     else if (page == 18) page_bluetooth(cx, y + 24, cw, h, mx, my);
-    else page_lock(cx, y + 24, cw, h, mx, my);
+    else if (page == 19) page_lock(cx, y + 24, cw, h, mx, my);
+    else page_reset(cx, y + 24, cw, h, mx, my);
 
     if (uninstall_confirm && page == 4) {
         int mw = 380, mh = 160;
@@ -5738,7 +5845,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: page power\n");
             return 1;
         }
-        int sy = y + 82;
+        int sy = y + 72;
         if (my >= sy && my < sy + 36) {
             page = 15;
             scroll = 0;
@@ -6002,15 +6109,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 9) {
         int py = y + 24;
-        static const char *const keys3[3] = { "txt", "png", "mp4" };
-        for (int k = 0; k < 3; k++) {
-            int ry = py + 82 + k * 104;
+        static const char *const keys3[4] = { "txt", "png", "mp4", "html" };
+        for (int k = 0; k < 4; k++) {
+            int ry = py + 74 + k * 86;
             for (int i = 0; i < 2; i++) {
-                int bx = cx + 20 + i * 194, by = ry + 42;
-                if (mx >= bx && mx < bx + 182 && my >= by && my < by + 32) {
+                int bx = cx + 20 + i * 194, by = ry + 38;
+                if (mx >= bx && mx < bx + 182 && my >= by && my < by + 28) {
                     if (k == 0) setting_app_txt = i;
                     else if (k == 1) setting_app_png = i;
-                    else setting_app_mp4 = i;
+                    else if (k == 2) setting_app_mp4 = i;
+                    else setting_app_html = i;
                     settings_save();
                     serial_write("settings: default app ");
                     serial_write(keys3[k]);
@@ -6026,9 +6134,9 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         for (int e = 0; e < 6; e++) {
             int col = e % 2, row = e / 2;
             int px = cx + col * (cardw + 8);
-            int ry = py + 416 + row * 50;
+            int ry = py + 448 + row * 46;
             for (int i = 0; i < 2; i++) {
-                int bx = px + 70 + i * 98, by = ry + 9;
+                int bx = px + 70 + i * 98, by = ry + 7;
                 if (mx >= bx && mx < bx + 94 && my >= by && my < by + 28) {
                     if (e == 0) setting_app_md = i;
                     else if (e == 1) setting_app_csv = i;
@@ -6153,6 +6261,22 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: lock now requested\n");
             klog("settings: lock now requested");
             desktop_lock_now();
+            return 1;
+        }
+        return 1;
+    }
+
+    if (page == 20) {
+        int by = y + 24 + 220;
+        if (mx >= cx && mx < cx + 300 && my >= by && my < by + 40) {
+            serial_write("settings: reset requested\n");
+            klog("settings: reset requested");
+            int removed = settings_reset_erase();
+            serial_write("settings: reset erased ");
+            serial_write_dec((uint64_t)removed);
+            serial_write("\n");
+            serial_write("settings: reset done\n");
+            power_reboot();
             return 1;
         }
         return 1;
@@ -6892,7 +7016,7 @@ void settings_open_page(int p)
 {
     search_focus = 0; search_len = 0; search_buf[0] = '\0';
     if (p < 0) p = 0;
-    if (p > 19) p = 13;
+    if (p > 20) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
@@ -6907,6 +7031,8 @@ void settings_open_page(int p)
         serial_write("settings: page bluetooth_et_appareils\n");
     } else if (p == 19) {
         serial_write("settings: page ecran_de_verrouillage\n");
+    } else if (p == 20) {
+        serial_write("settings: page reinitialiser\n");
     }
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
@@ -7485,6 +7611,7 @@ int settings_default_app(int kind)
     if (kind == 6) return setting_app_bmp;
     if (kind == 7) return setting_app_pdf;
     if (kind == 8) return setting_app_zip;
+    if (kind == 9) return setting_app_html;
     return 0;
 }
 
@@ -7501,6 +7628,7 @@ int settings_default_app_kind(const char *ext)
     if (strcmp(ext, "bmp") == 0) return 6;
     if (strcmp(ext, "pdf") == 0) return 7;
     if (strcmp(ext, "zip") == 0) return 8;
+    if (strcmp(ext, "html") == 0 || strcmp(ext, "htm") == 0) return 9;
     return -1;
 }
 
