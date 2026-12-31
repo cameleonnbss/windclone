@@ -111,6 +111,7 @@ void desktop_account_set_name(const char *name);
 int  desktop_account_change_password(const char *oldp, const char *newp);
 int  desktop_account_has_pin(void);
 int  desktop_account_set_pin(const char *pin);
+void desktop_lock_now(void);
 int  desktop_account_clear_pin(void);
 int  desktop_account_add(const char *name, const char *password);
 int  desktop_account_azerty(void);
@@ -204,6 +205,7 @@ int  desktop_key_char(int ch);
  * Ctrl+N as "new folder" only there, so the browser's next-tab chord reaches
  * the focused program as a control byte. */
 int desktop_explorer_focused(void);
+int desktop_notewin_focused(void);
 void desktop_open_explorer(const char *path);
 
 /* True when the focused window is a built-in editor or Explorer that consumes

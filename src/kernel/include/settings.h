@@ -50,6 +50,12 @@ int  settings_startup_sound(void);
 int  settings_notif_sound(void);
 int  settings_ss_min(void);
 void settings_set_ss_min(int v);
+/* Ecran de verrouillage : message d'accueil et delai de verrouillage auto
+ * (0 = jamais, sinon minutes). */
+const char *settings_lock_msg(void);
+void settings_set_lock_msg(const char *msg);
+int  settings_lock_min(void);
+void settings_set_lock_min(int v);
 int  settings_res(void);
 void settings_set_res(int v);
 void settings_toggle_theme(void);

@@ -393,16 +393,53 @@ int initrd_init(void)
     return 0;
 }
 
+/* Fichiers de l'archive masques a chaud (desinstallation reelle d'une appli
+ * /bin). La liste est vide au demarrage ; settings_load reapplique les entrees
+ * de /uninstalled.ini, donc le masquage survit au redemarrage. */
+#define INITRD_HIDDEN_MAX 64
+static char hidden_names[INITRD_HIDDEN_MAX][64];
+static unsigned hidden_count;
+
+static const char *hidden_norm(const char *path)
+{
+    if (path == NULL) return NULL;
+    while (path[0] == '/') path++;
+    return path;
+}
+
+int initrd_hidden(const char *path)
+{
+    const char *p = hidden_norm(path);
+    if (p == NULL) return 0;
+    for (unsigned i = 0; i < hidden_count; i++)
+        if (strcmp(hidden_names[i], p) == 0) return 1;
+    return 0;
+}
+
+void initrd_hide(const char *path)
+{
+    const char *p = hidden_norm(path);
+    if (p == NULL || p[0] == '\0' || initrd_hidden(p)) return;
+    if (hidden_count >= INITRD_HIDDEN_MAX) return;
+    unsigned i = 0;
+    for (; p[i] && i < 63; i++) hidden_names[hidden_count][i] = p[i];
+    hidden_names[hidden_count][i] = '\0';
+    hidden_count++;
+}
+
 unsigned initrd_count(void)
 {
-    return file_count;
+    return file_count > hidden_count ? file_count - hidden_count : 0;
 }
 
 const struct initrd_file *initrd_at(unsigned index)
 {
-    if (index >= file_count)
-        return NULL;
-    return &files[index];
+    for (unsigned i = 0; i < file_count; i++) {
+        if (initrd_hidden(files[i].name)) continue;
+        if (index == 0) return &files[i];
+        index--;
+    }
+    return NULL;
 }
 
 const struct initrd_file *initrd_find(const char *path)
@@ -411,6 +448,8 @@ const struct initrd_file *initrd_find(const char *path)
         return NULL;
     if (path[0] == '/')
         path++;
+    if (initrd_hidden(path))
+        return NULL;
 
     if (file_count > 0) {
         uint32_t h = path_hash(path) & (INITRD_HASH_SIZE - 1);

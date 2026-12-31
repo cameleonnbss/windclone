@@ -382,7 +382,9 @@ static int tb_thumb_open = 0;
 static uint64_t tb_thumb_tick = 0;
 static int tb_thumb_x = 0, tb_thumb_y = 0;
 static char tb_tip_title[64];
+static char tb_tip_state[32];
 static int tb_tip_count = 0;
+static int tb_tip_app = -1;
 #define TB_CARD_W 260
 #define TB_CARD_H 210
 static void tb_card_rect(int W, int H, int *x, int *y)
@@ -813,6 +815,12 @@ static int win_is_explorer(int id)
 int desktop_explorer_focused(void)
 {
     return win_is_explorer(focused());
+}
+
+int desktop_notewin_focused(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].kind == WIN_NOTE;
 }
 
 int desktop_delete_shortcut_owned(void)
@@ -5118,6 +5126,22 @@ static void draw_taskview(int W, int H)
         gfx_round_rect(tx + 16, ty + 38, pw0, 8, 2, C_HOVER);
         gfx_round_rect(tx + 16, ty + 52, thumb_w - 48, 6, 2, C_HOVER);
         gfx_round_rect(tx + 16, ty + 64, thumb_w - 80, 6, 2, C_HOVER);
+        /* Bouton de deplacement vers l'autre bureau virtuel. */
+        if (desktop_count > 1) {
+            int target = (current_desktop + 1) % desktop_count;
+            int bw = 150, bh = 22;
+            int bx = tx + thumb_w - bw - 8, by = ty + thumb_h - bh - 6;
+            int bhot = mouse_x() >= bx && mouse_x() < bx + bw &&
+                       mouse_y() >= by && mouse_y() < by + bh;
+            gfx_round_rect(bx, by, bw, bh, 4, bhot ? C_ACCENT : C_TASKBAR);
+            if (!bhot) gfx_frame(bx, by, bw, bh, C_CHROME_EDGE);
+            char lbl[40]; int lb = 0;
+            const char *pre = tr("Deplacer vers bureau ");
+            while (pre[lb] && lb < 34) { lbl[lb] = pre[lb]; lb++; }
+            lbl[lb++] = (char)('1' + target);
+            lbl[lb] = '\0';
+            gfx_text_ui_ellipsis(bx + 6, by + 4, lbl, bw - 12, bhot ? C_WHITE : C_INK);
+        }
     }
 }
 
@@ -9134,6 +9158,7 @@ void desktop_taskbar_app_launch(int idx)
     serial_write("wm: taskbar app launch ");
     serial_write(tb_app_pins[idx]);
     serial_write("\n");
+    klog("wm: taskbar app launch %s", tb_app_pins[idx]);
     launch_program(tb_app_pins[idx]);
     painted_once = 0;
 }
@@ -11205,6 +11230,19 @@ void desktop_key(int ev)
         }
         break;
 
+    case WC_SYS_ZOOM_IN:
+    case WC_SYS_ZOOM_OUT: {
+        serial_write(ev == WC_SYS_ZOOM_IN ? "wm: shortcut Ctrl+plus\n" : "wm: shortcut Ctrl+minus\n");
+        int zf = focused();
+        if (zf >= 0 && wins[zf].kind == WIN_NOTE) {
+            notewin_key(ev == WC_SYS_ZOOM_IN ? 1002 : 1003);
+            painted_once = 0;
+        } else {
+            serial_write(ev == WC_SYS_ZOOM_IN ? "wm: zoom in ignored (no notepad)\n" : "wm: zoom out ignored (no notepad)\n");
+        }
+        break;
+    }
+
     case WC_SYS_RENAME:
         serial_write("wm: shortcut F2\n");
         if (win_is_explorer(focused())) explorer_rename_selected_inst(wins[focused()].ex_inst);
@@ -12686,6 +12724,21 @@ static void handle_press(int mx, int my, int W, int H)
         painted_once = 0;
         return;
     }
+    if (tb_thumb_open && tb_thumb_win < 0 && tb_tip_app >= 0) {
+        int cx, cy;
+        tb_card_rect(W, H, &cx, &cy);
+        if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H) {
+            int ai = tb_tip_app;
+            tb_thumb_open = 0;
+            tb_thumb_id = -1;
+            tb_tip_app = -1;
+            desktop_taskbar_app_launch(ai);
+            serial_write("wm: thumbnail hide\n");
+            serial_write("wm: tasktip hide\n");
+            painted_once = 0;
+            return;
+        }
+    }
     if (tb_thumb_open && tb_thumb_win >= 0) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);
@@ -12924,8 +12977,18 @@ static void handle_press(int mx, int my, int W, int H)
             }
             serial_write(pinned ? "wm: jumplist action unpin\n" : "wm: jumplist action pin\n");
         } else if (item == 2) {
-            if (!tb_ctx_app[0] && tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
-                if (wins[tb_ctx_id].open) close_window(tb_ctx_id);
+            int cid = -1;
+            if (!tb_ctx_app[0]) cid = tb_ctx_id;
+            else {
+                int rid = tb_ctx_app_recent_id();
+                if (rid >= 0 && rid < WIN_TOTAL && wins[rid].open) cid = rid;
+            }
+            if (cid >= 0 && cid < WIN_TOTAL && wins[cid].open) {
+                serial_write("wm: taskbar close ");
+                serial_write(wins[cid].title ? wins[cid].title : "");
+                serial_write("\n");
+                klog("wm: taskbar close %s", wins[cid].title ? wins[cid].title : "");
+                close_window(cid);
             }
             serial_write("wm: jumplist action close\n");
         }
@@ -13233,6 +13296,25 @@ static void handle_press(int mx, int my, int W, int H)
             int row = i / cols;
             int tx = start_x + col * (thumb_w + gap);
             int ty = start_y + row * (thumb_h + 40);
+            if (desktop_count > 1) {
+                int bw = 150, bh = 22;
+                int bx = tx + thumb_w - bw - 8, by = ty + thumb_h - bh - 6;
+                if (mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
+                    int target = (current_desktop + 1) % desktop_count;
+                    int wid = ids[i];
+                    wins[wid].desktop = target;
+                    serial_write("wm: window moved desktop id=");
+                    serial_write_dec((uint64_t)wid);
+                    serial_write(" desktop=");
+                    serial_write_dec((uint64_t)(target + 1));
+                    serial_write(" title=");
+                    serial_write(wins[wid].title ? wins[wid].title : "");
+                    serial_write("\n");
+                    klog("wm: window moved desktop %d -> %d", wid, target + 1);
+                    painted_once = 0;
+                    return;
+                }
+            }
             if (mx >= tx && mx < tx + thumb_w && my >= ty && my < ty + thumb_h) {
                 raise_window(ids[i]);
                 tv_open = 0;
@@ -14885,6 +14967,36 @@ static void login_attempt(void)
 
     int sel = login_sel_account;
     int has_pin = (sel >= 0 && sel < login_account_count && login_account_has_pin[sel]);
+    /* Verrouillage : un compte sans mot de passe ni PIN doit saisir un code a
+     * 4 chiffres, qui devient le PIN du compte (obligatoire pour deverrouiller). */
+    if (login_locked && !login_has_pw && !has_pin) {
+        int code_ok = (login_pw_len == 4);
+        for (int k = 0; k < 4 && code_ok; k++)
+            if (login_pw[k] < '0' || login_pw[k] > '9') code_ok = 0;
+        if (!code_ok) {
+            login_err = 1;
+            login_pw_len = 0;
+            login_pw[0] = '\0';
+            serial_write("wm: unlock code required\n");
+            klog("wm: unlock code required");
+            return;
+        }
+        char codep[5];
+        for (int k = 0; k < 4; k++) codep[k] = login_pw[k];
+        codep[4] = '\0';
+        if (desktop_account_set_pin(codep) != 0) {
+            login_err = 1;
+            login_pw_len = 0;
+            login_pw[0] = '\0';
+            serial_write("wm: unlock code refused\n");
+            klog("wm: unlock code refused");
+            return;
+        }
+        login_pw_len = 0;
+        login_pw[0] = '\0';
+        serial_write("wm: unlock code set ok\n");
+        klog("wm: unlock code set ok");
+    }
     int pin_tried = 0, pin_ok = 0;
     if (has_pin) {
         if (login_pw_len == 4) {
@@ -14975,6 +15087,7 @@ static void login_attempt(void)
      * with any typed text; it must never set a password on unlock. */
 
     login_active = 0;
+    last_input_tick = timer_ticks();
     const char *acct = login_account_names[login_sel_account];
     tmpfs_set_user(acct);
     settings_set_name(acct);
@@ -15683,7 +15796,17 @@ static void login_lock(void)
     serial_write(login_account_names[login_sel_account]);
     serial_write("\n");
     serial_write("wm: locked\n");
+    serial_write("wm: lock screen welcome ");
+    serial_write(settings_lock_msg());
+    serial_write(" auto=");
+    serial_write_dec((uint64_t)settings_lock_min());
+    serial_write("\n");
     klog("wm: session locked");
+}
+
+void desktop_lock_now(void)
+{
+    login_lock();
 }
 
 static void login_switch_user(void)
@@ -16183,6 +16306,11 @@ static void draw_login(int W, int H)
         }
         lclk[lcn] = '\0';
         gfx_text_ui_big_scaled(56, 18, lclk, C_WHITE, 320);
+        {
+            const char *wmsg = settings_lock_msg();
+            if (wmsg && wmsg[0])
+                gfx_text_ui_big_scaled(60, 140, wmsg, gfx_rgb(0xF4, 0xF8, 0xFF), 130);
+        }
         int ld = 0, lmo = 0, lyy = 0;
         if (rtc_today(&ld, &lmo, &lyy)) {
             static const char *const month_keys[12] = {
@@ -16292,7 +16420,7 @@ static void draw_login(int W, int H)
         {
             int has_pin = login_sel_account >= 0 && login_sel_account < login_account_count &&
                           login_account_has_pin[login_sel_account];
-            const char *lhint = (!login_has_pw && !has_pin) ? tr("lock_click_hint")
+            const char *lhint = (!login_has_pw && !has_pin) ? tr("lock_code_hint")
                                   : tr("entree__se_connecter______tab__changer_le_clavier");
             gfx_text_ui(x + 40, y + LOGIN_H - 42, lhint, gfx_rgb(0xB8, 0xC4, 0xD4));
         }
@@ -16628,6 +16756,20 @@ void desktop_frame(void)
         }
         if (!screensaver_active && last_input_tick != 0) {
             uint64_t idle = timer_ticks() - last_input_tick;
+            /* Verrouillage automatique apres inactivite (Parametres > Ecran de
+             * verrouillage), independant de la veille de l'ecran. */
+            if (!login_active && settings_lock_min() > 0) {
+                uint64_t lthresh = (uint64_t)settings_lock_min() * 60 * 100;
+                if (idle >= lthresh) {
+                    serial_write("wm: auto lock idle minutes=");
+                    serial_write_dec((uint64_t)settings_lock_min());
+                    serial_write("\n");
+                    klog("wm: auto lock idle");
+                    login_lock();
+                    idle = 0;
+                }
+            }
+            if (!login_active) {
             uint64_t thresh = (uint64_t)settings_ss_min() * 60 * 100;
             if (settings_ss_min() > 0 && idle >= thresh) {
                 screensaver_active = 1;
@@ -16638,6 +16780,7 @@ void desktop_frame(void)
                 serial_write("wm: screensaver on\n");
                 klog("wm: screen off");
                 klog("wm: screensaver on");
+            }
             }
         }
     }
@@ -17218,10 +17361,12 @@ void desktop_frame(void)
         resize_changed = 0;
         desktop_persist_windows();
     }
-    /* Taskbar tooltip hover tracking: title of the hovered window button. */
+    /* Taskbar tooltip hover tracking: name and state of the hovered button
+     * (window or pinned app). */
     {
         int hid = -1;
         int hcount = 0;
+        int happ = -1;
         if (!tb_ctx_open && my >= H - TASKBAR_H) {
             int t = task_button_at(mx, my, W, H);
             if (t >= 0 && t < WIN_TOTAL && wins[t].open) {
@@ -17233,6 +17378,8 @@ void desktop_frame(void)
                     for (int gi = 0; gi < hcount; gi++)
                         if (gids[gi] == focused()) { hid = gids[gi]; break; }
                 }
+            } else if (t >= WIN_TOTAL && t < WIN_TOTAL + tb_app_pin_n) {
+                happ = t - WIN_TOTAL;
             }
         } else if (!tb_ctx_open && tb_thumb_open) {
             int cx, cy;
@@ -17240,9 +17387,10 @@ void desktop_frame(void)
             if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H) {
                 hid = tb_thumb_id;
                 hcount = tb_tip_count;
+                happ = tb_tip_app;
             }
         }
-        if (hid != tb_thumb_id) {
+        if (hid != tb_thumb_id || happ != tb_tip_app) {
             if (tb_thumb_open) {
                 tb_thumb_open = 0;
                 painted_once = 0;
@@ -17250,19 +17398,38 @@ void desktop_frame(void)
                 serial_write("wm: tasktip hide\n");
             }
             tb_thumb_id = hid;
+            tb_tip_app = happ;
             tb_thumb_tick = timer_ticks();
-        } else if (hid >= 0 && !tb_thumb_open && (timer_ticks() - tb_thumb_tick) > 15) {
+        } else if ((hid >= 0 || happ >= 0) && !tb_thumb_open && (timer_ticks() - tb_thumb_tick) > 15) {
             tb_thumb_open = 1;
             tb_thumb_x = mx;
             tb_thumb_y = H - TASKBAR_H - 8 - TB_CARD_H;
             if (tb_thumb_y < 4) tb_thumb_y = 4;
-            tb_tip_count = hcount;
-            tb_thumb_win = hid;
-            tb_render_preview(tb_thumb_win);
+            tb_tip_count = happ >= 0 ? 0 : hcount;
             int ti = 0;
-            const char *src = wins[hid].title;
-            while (src[ti] && ti < 62) { tb_tip_title[ti] = src[ti]; ti++; }
-            tb_tip_title[ti] = '\0';
+            if (happ >= 0) {
+                tb_thumb_win = -1;
+                const char *src = tb_app_title(tb_app_pins[happ]);
+                while (src[ti] && ti < 62) { tb_tip_title[ti] = src[ti]; ti++; }
+                tb_tip_title[ti] = '\0';
+                const char *st = tr("epingle - ferme");
+                int si = 0;
+                while (st[si] && si < 31) { tb_tip_state[si] = st[si]; si++; }
+                tb_tip_state[si] = '\0';
+                serial_write("wm: tasktip state pinned closed\n");
+            } else {
+                tb_thumb_win = hid;
+                tb_render_preview(tb_thumb_win);
+                const char *src = wins[hid].title;
+                while (src[ti] && ti < 62) { tb_tip_title[ti] = src[ti]; ti++; }
+                tb_tip_title[ti] = '\0';
+                const char *st = focused() == hid ? tr("actif") : tr("ouvert");
+                int si = 0;
+                while (st[si] && si < 31) { tb_tip_state[si] = st[si]; si++; }
+                tb_tip_state[si] = '\0';
+                serial_write("wm: tasktip state ");
+                serial_write(focused() == hid ? "active\n" : "open\n");
+            }
             painted_once = 0;
             serial_write("wm: tasktip show ");
             serial_write(tb_tip_title);
@@ -17278,8 +17445,10 @@ void desktop_frame(void)
             serial_write(tb_tip_title);
             serial_write("\n");
         }
-        if (hid < 0 && tb_thumb_open) {
+        if (hid < 0 && happ < 0 && tb_thumb_open) {
             tb_thumb_open = 0;
+            tb_thumb_id = -1;
+            tb_tip_app = -1;
             painted_once = 0;
             serial_write("wm: thumbnail hide\n");
             serial_write("wm: tasktip hide\n");
@@ -17928,36 +18097,45 @@ void desktop_frame(void)
     }
     { static int m; if (!m) { m = 1; perf_mark("taskbar"); } }
     draw_widgets(W, H);
-    if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
+    if (tb_thumb_open) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);
+        int is_win = tb_thumb_win >= 0 && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL;
         gfx_shadow_round(cx, cy, TB_CARD_W, TB_CARD_H, 10, 24, 8, 150);
         gfx_round_rect(cx, cy, TB_CARD_W, TB_CARD_H, 10, C_CHROME_EDGE);
         gfx_round_rect(cx + 1, cy + 1, TB_CARD_W - 2, TB_CARD_H - 2, 9, C_BODY);
-        if (tb_thumb_ready) {
-            gfx_blit_surface(tb_thumb_px, cx + 8, cy + 8, 244, 150, 244);
+        if (is_win) {
+            if (tb_thumb_ready) {
+                gfx_blit_surface(tb_thumb_px, cx + 8, cy + 8, 244, 150, 244);
+            } else {
+                gfx_fill(cx + 8, cy + 8, 244, 150, C_TASKBAR);
+            }
+            gfx_frame(cx + 8, cy + 8, 244, 150, C_CHROME_EDGE);
+            {
+                int xb = cx + TB_CARD_W - 30, yb = cy + 6;
+                int xhot = mx >= xb && mx < xb + 24 && my >= yb && my < yb + 24;
+                gfx_round_rect(xb, yb, 24, 24, 4, xhot ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_BODY);
+                if (!xhot) gfx_frame(xb, yb, 24, 24, C_CHROME_EDGE);
+                gfx_text_ui(xb + 8, yb + 5, "x", xhot ? C_WHITE : C_INK);
+            }
         } else {
             gfx_fill(cx + 8, cy + 8, 244, 150, C_TASKBAR);
-        }
-        gfx_frame(cx + 8, cy + 8, 244, 150, C_CHROME_EDGE);
-        {
-            int xb = cx + TB_CARD_W - 30, yb = cy + 6;
-            int xhot = mx >= xb && mx < xb + 24 && my >= yb && my < yb + 24;
-            gfx_round_rect(xb, yb, 24, 24, 4, xhot ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_BODY);
-            if (!xhot) gfx_frame(xb, yb, 24, 24, C_CHROME_EDGE);
-            gfx_text_ui(xb + 8, yb + 5, "x", xhot ? C_WHITE : C_INK);
+            gfx_frame(cx + 8, cy + 8, 244, 150, C_CHROME_EDGE);
+            int ai = tb_tip_app;
+            if (ai >= 0 && ai < tb_app_pin_n) {
+                gfx_blit_argb(wc_icon_pixels(window_icon_for(tb_app_pins[ai], WIN_PROGRAM), 48), 48,
+                              cx + TB_CARD_W / 2 - 24, cy + 48);
+            }
+            gfx_text_ui_ellipsis(cx + 10, cy + 116, tr("Application epinglee"),
+                                 TB_CARD_W - 20, C_MUTED);
         }
         gfx_text_ui_ellipsis(cx + 10, cy + 166, tr(tb_tip_title),
                              TB_CARD_W - 42 - (tb_tip_count > 1 ? 28 : 0), C_INK);
         if (tb_tip_count > 1) {
             char nb[8]; nb[0] = '('; nb[1] = (char)('0' + (tb_tip_count > 9 ? 9 : tb_tip_count)); nb[2] = ')'; nb[3] = '\0';
             gfx_text_ui(cx + TB_CARD_W - 30, cy + 166, nb, C_MUTED);
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, tr("click_switch_close"),
-                                 TB_CARD_W - 20, C_MUTED);
-        } else {
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, tr("click_switch_close"),
-                                 TB_CARD_W - 20, C_MUTED);
         }
+        gfx_text_ui_ellipsis(cx + 10, cy + 186, tb_tip_state, TB_CARD_W - 20, C_MUTED);
     }
     if (snap_layout_open && snap_layout_win >= 0 && snap_layout_win < WIN_TOTAL) {
         int x = snap_layout_x, y = snap_layout_y;
