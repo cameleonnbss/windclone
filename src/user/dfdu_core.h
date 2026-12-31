@@ -285,4 +285,11 @@ static inline int dfd_meminfo(const char *text, uint64_t *total_kb,
     return have_total;
 }
 
+
+/* Bytes reported by du: FAT reports allocated clusters in st.blocks; other
+ * filesystems leave blocks at 0 and du falls back to st.size. */
+static inline uint64_t dfd_du_bytes(uint64_t size, uint64_t blocks)
+{
+    return blocks > 0 ? blocks * 512ULL : size;
+}
 #endif

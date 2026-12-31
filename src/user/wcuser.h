@@ -640,10 +640,6 @@ static inline long wc_stdin_piped(void)
 
 /* Flush the VFS state files to the data disk now, so a browser state file
  * written just before an abrupt power-off is on disk at the next boot. */
-static inline long wc_disk_sync(void)
-{
-    return wc_call1(SYS_DISK_SYNC, 0);
-}
 
 /* --- Unix/Linux compatibility wrappers (v0.1.467+) -------------------- */
 static inline long wc_fork(void)
@@ -836,6 +832,35 @@ static inline long wc_mkfifo(const char *path)
 {
     return wc_call1(SYS_MKFIFO, (long)path);
 }
+static inline long wc_mount_flags(const char *source, const char *target,
+                                   const char *fstype, long readonly)
+{
+    return wc_call4(SYS_MOUNT_FLAGS, (long)source, (long)target,
+                    (long)fstype, readonly ? 1 : 0);
+}
+
+static inline long wc_remount(const char *target, long readonly)
+{
+    return wc_call2(SYS_REMOUNT, (long)target, readonly ? 1 : 0);
+}
+
+static inline long wc_mknod(const char *path, long mode,
+                            long major, long minor)
+{
+    long dev = ((major & 0xFFFF) << 16) | (minor & 0xFFFF);
+    return wc_call3(SYS_MKNOD, (long)path, mode, dev);
+}
+
+static inline long wc_disk_scan(void)
+{
+    return wc_call1(SYS_DISK_SCAN, 0);
+}
+
+static inline long wc_disk_reload(void)
+{
+    return wc_call1(SYS_DISK_RELOAD, 0);
+}
+
 
 static inline long wc_chown(const char *path, long uid, long gid)
 {
