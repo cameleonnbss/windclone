@@ -2551,10 +2551,23 @@ static int t_mkfifo(int argc, char **argv)
     return rc;
 }
 
-/* nice [-n N | -N] [COMMAND [ARG...]]: no kernel priority syscall exists,
- * so the accepted niceness is validated ([-20,19], POSIX range) and the
- * command runs with its normal priority. Without COMMAND the current
- * niceness (0) is printed, like GNU nice. */
+/* nice [-n N | -N] [COMMAND [ARG...]]: validate a nice value in [-20,19],
+ * map it onto the kernel scheduler priority (-5..7, lower runs first) and
+ * set it with SYS_SETPRIORITY in the child before exec.  Without COMMAND the
+ * current niceness (derived from SYS_PROC_INFO priority) is printed. */
+static int cu_nice_to_prio(long n)
+{
+    if (n < -20) n = -20;
+    if (n > 19) n = 19;
+    if (n < 0)
+        return (int)(n / 4);
+    return (int)(n * 7 / 19);
+}
+static int cu_prio_to_nice(int p)
+{
+    if (p <= 0) return p * 4;
+    return p * 19 / 7;
+}
 static int t_nice(int argc, char **argv)
 {
     int i = 1;
@@ -2597,16 +2610,24 @@ static int t_nice(int argc, char **argv)
             break;
         }
     }
+    struct wc_proc_info selfp;
+    int cur_prio = 0;
+    if (wc_proc_info(0, &selfp) == 0)
+        cur_prio = selfp.priority;
     if (i >= argc) {
-        out("0\n");
+        long n = cu_prio_to_nice(cur_prio);
+        if (n > 0) out("+");
+        put_long(n);
+        out("\n");
         return 0;
     }
-    (void)adj; /* validated; this kernel has no per-process nice value */
+    int target = cu_nice_to_prio((long)cu_prio_to_nice(cur_prio) + adj);
     char path[UT_PATH_MAX];
     resolve_cmd(argv[i], path, (int)sizeof path);
     long pid = wc_fork();
     if (pid < 0) { err("nice: fork failed\n"); return 126; }
     if (pid == 0) {
+        (void)wc_setpriority(0, target);
         wc_exec(path, argc - i, &argv[i], 0);
         wc_exit(127);
     }

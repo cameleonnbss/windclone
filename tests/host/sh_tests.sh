@@ -301,5 +301,42 @@ run kill_9 0 '137' 'o=$(sleep 30 & p=$!; kill -9 "$p"; wait "$p"; echo $?); echo
 run kill_KILL 0 '137' 'o=$(sleep 30 & p=$!; kill -KILL "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
 run kill_ignored 0 'alive' 'trap "" TERM; kill -TERM $$; echo alive'
 
+# ---- 0.1.830 : jobs -l, suspension/reprise, |&, >&2, logout ---------------
+ck() {
+    name=$1; got=$2; want=$3
+    if [ "$got" = "$want" ]; then pass=$((pass + 1));
+    else fail=$((fail + 1)); echo "FAIL $name"; echo "  got : $got"; echo "  want: $want"; fi
+}
+run logout_builtin 0 'bye' 'echo bye; logout'
+run pipe_both 0 'err' '{ echo out; echo err >&2; } |& grep err'
+run pipe_both_both 0 'out|err|' '{ echo out; echo err >&2; } |& tr "\n" "|"'
+run stderr_to_stdout_redirect 0 'E' 'x=$(echo E 2>&1 >&2); echo "$x"'
+run out_to_err_redirect 0 'E' 'echo E 2>'"$TMP"'/oe >&2; cat '"$TMP"'/oe'
+run gt2_stdout_err 0 'E' 'x=$(echo E 2>&1 >&2); echo "$x"'
+run redir_err_file 0 'err' 'echo err 2>'"$TMP"'/ef >&2; cat '"$TMP"'/ef'
+run tee_in_pipe 0 'HI
+hi' 'echo hi | tee '"$TMP"'/tf | tr a-z A-Z; cat '"$TMP"'/tf'
+run pipefail_off 0 '0' 'false | true; echo $?'
+run pipefail_on 0 '1' 'set -o pipefail; false | true; echo $?'
+run pipefail_ok 0 '0' 'set -o pipefail; true | true; echo $?'
+run pipe_status_last 0 '1' 'true | false; echo $?'
+run wait_dollar_bang 0 '0' 'o=$(sleep 0.1 & a=$!; wait "$a"; echo $?); echo "$o" | tail -n 1'
+run wait_second 0 '0' 'o=$(sleep 0.1 & b=$!; wait "$b"; echo $?); echo "$o" | tail -n 1'
+run bg_job_table 0 'ok' 'x=$(sleep 30 & p=$!; o=$(jobs); kill "$p"; wait "$p" >/dev/null 2>&1; echo "$o" | grep Running >/dev/null && echo "$o" | grep sleep >/dev/null && echo ok || echo bad); echo "$x" | tail -n 1'
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 30 & echo P=$!; jobs -l; kill "$!"; wait "$!" >/dev/null 2>&1; true' </dev/null 2>"$TMP/err")
+pid=$(printf '%s\n' "$out" | sed -n 's/^P=//p')
+jobline=$(printf '%s\n' "$out" | grep '^\[1\].*Running')
+ck jobs_l_pid "$(printf '%s\n' "$jobline" | awk '{print $2}')" "$pid"
+ck jobs_l_state "$(printf '%s\n' "$jobline" | awk '{print $3}')" "Running"
+ck jobs_l_cmd "$(printf '%s\n' "$jobline" | grep -c 'sleep 30')" "1"
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 30 & p=$!; sleep 0.2; kill -TSTP %1; sleep 0.2; echo A; jobs -l; bg %1; sleep 0.1; echo B; jobs -l; kill -KILL %1; wait %1 >/dev/null 2>&1; true' </dev/null 2>"$TMP/err")
+ck stopped_state "$(printf '%s\n' "$out" | awk '/^A$/{f=1;next} /^B$/{f=0} f && /^\[1\]/{print $3; exit}')" "Stopped"
+ck bg_resumed "$(printf '%s\n' "$out" | awk '/^B$/{f=1;next} f && /^\[1\]/{print $3; exit}')" "Running"
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 0.5 & p=$!; sleep 0.1; kill -TSTP %1; sleep 0.1; fg %1; echo fgrc=$?' </dev/null 2>"$TMP/err")
+ck fg_resume_rc "$(printf '%s\n' "$out" | sed -n 's/^fgrc=//p')" "0"
+
 echo "sh host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

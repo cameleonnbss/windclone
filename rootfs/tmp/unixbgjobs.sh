@@ -107,6 +107,37 @@ check pipe_cmdnotfound "$r" 127
 wait
 check bg_pipeline "$(tr '\n' ',' < /tmp/bg_pipe.out)" "B,A,"
 
+# ---- 0.1.830 : |&, >&2, jobs -l, suspension, pstree/pgrep/pkill/renice ----
+r=$(sh -c '{ echo out; echo err >&2; } |& grep err')
+check pipe_amp "$r" err
+r=$(sh -c 'x=$(echo E 2>&1 >&2); echo "$x"')
+check redir_out_to_err "$r" E
+r=$(printf 'hi\n' | tee /tmp/bg_tee | tr a-z A-Z)
+check pipe_tee "$r" HI
+check pipe_tee_file "$(cat /tmp/bg_tee 2>/dev/null)" hi
+sh -c 'logout'
+check logout_rc "$?" 0
+printf 'sleep 30 &\nkill -TSTP %%1\nsleep 1\njobs -l\nkill %%1\n' | sh > /tmp/bg_jl.out 2>&1
+check jobs_l_stopped "$(grep -c 'Stopped' /tmp/bg_jl.out)" 1
+check jobs_l_sig "$(grep -c 'signal=20' /tmp/bg_jl.out)" 1
+check jobs_l_pid "$(grep -c '^\[1\] [0-9][0-9]* Stopped' /tmp/bg_jl.out)" 1
+pstree -p > /tmp/bg_tree.out 2>&1
+check pstree_rc "$?" 0
+check pstree_has_sh "$(grep -c 'sh(' /tmp/bg_tree.out)" 1
+sleep 30 &
+tp=$!
+pgrep sleep > /tmp/bg_pgrep.out 2>&1
+check pgrep_found "$(grep -c "^$tp$" /tmp/bg_pgrep.out)" 1
+pgrep -l sleep > /tmp/bg_pgrep_l.out 2>&1
+check pgrep_l_name "$(grep -c "^$tp sleep$" /tmp/bg_pgrep_l.out)" 1
+check renice_msg "$(renice 10 "$tp" | cut -d: -f2-)" " old priority 0, new priority 3"
+pkill -TERM sleep
+check pkill_rc "$?" 0
+wait "$tp" 2>/dev/null
+check pkill_term "$?" 143
+printenv USER >/dev/null 2>&1
+/bin/rm -f /tmp/bg_tee /tmp/bg_jl.out /tmp/bg_tree.out /tmp/bg_pgrep.out /tmp/bg_pgrep_l.out
+
 if [ $bad = 0 ]; then
     echo "bgjobs: ALL OK ($ok checks)"
 else

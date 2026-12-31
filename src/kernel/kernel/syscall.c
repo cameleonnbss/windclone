@@ -2901,6 +2901,26 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_SETPRIORITY: {
+        int spid = (int)f->rdi;
+        int sprio = (int)f->rsi;
+        if (spid == 0)
+            spid = proc_current_pid();
+        struct proc *scur = proc_current_proc();
+        if (scur != NULL && scur->uid != 0) {
+            if (spid != scur->pid) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+            if (sprio < scur->priority) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)proc_set_priority(spid, sprio);
+        break;
+    }
+
     case SYS_MEM_LIMIT: {
         /* Per-process address-space limit in bytes: 0 queries, -1 restores
          * the default (no explicit limit), a positive value rounds up to a

@@ -29,6 +29,9 @@ static long neg_errno(void)
     return -errno;
 }
 
+static int host_prio_val[4096];
+static unsigned char host_prio_set[4096];
+
 static const char *host_map_path(const char *path)
 {
     if (path != NULL && strcmp(path, "/proc/kmsg") == 0) {
@@ -370,6 +373,12 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         int wopts = 0;
         if (opts & WC_WNOHANG)
             wopts |= WNOHANG;
+        if (opts & WC_WUNTRACED)
+            wopts |= WUNTRACED;
+#ifdef WCONTINUED
+        if (opts & WC_WCONTINUED)
+            wopts |= WCONTINUED;
+#endif
         long r;
         do {
             r = (long)waitpid((pid_t)a0, &st, wopts);
@@ -383,6 +392,12 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
                 *(int *)a1 = WEXITSTATUS(st);
             else if (WIFSIGNALED(st))
                 *(int *)a1 = -WTERMSIG(st);
+            else if (WIFSTOPPED(st))
+                *(int *)a1 = WC_WAIT_STOPPED | WSTOPSIG(st);
+#ifdef WIFCONTINUED
+            else if (WIFCONTINUED(st))
+                *(int *)a1 = WC_WAIT_CONTINUED | SIGCONT;
+#endif
             else
                 *(int *)a1 = 0;
         }
@@ -516,7 +531,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         memset(u, 0, sizeof *u);
         snprintf(u->sysname, sizeof u->sysname, "Linux");
         snprintf(u->nodename, sizeof u->nodename, "windclone");
-        snprintf(u->release, sizeof u->release, "0.1.824");
+        snprintf(u->release, sizeof u->release, "0.1.830");
         snprintf(u->version, sizeof u->version, "WindClone Unix #1");
         snprintf(u->machine, sizeof u->machine, "x86_64");
         return 0;
@@ -576,6 +591,21 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
             out[n].uid = (int32_t)getuid();
             n++;
         }
+        {
+            const char *ep = getenv("WC_HOST_PROC_PID");
+            if (ep != NULL && ep[0] != '\0' && cap > n) {
+                int epi = atoi(ep);
+                const char *en = getenv("WC_HOST_PROC_NAME");
+                memset(&out[n], 0, sizeof out[n]);
+                out[n].pid = epi;
+                out[n].ppid = (int32_t)getpid();
+                out[n].state = 4;
+                snprintf(out[n].name, sizeof out[n].name, "%s",
+                         (en != NULL && en[0] != '\0') ? en : "sleep");
+                out[n].uid = (int32_t)getuid();
+                n++;
+            }
+        }
         return n;
     }
     case SYS_PROC_INFO: {
@@ -594,10 +624,23 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         pi->cpu_ticks = pid == 4001 ? 25 : (uint64_t)((long double)clock() * 100.0L /
                                    (long double)CLOCKS_PER_SEC);
         pi->pages = pid == 4001 ? 32 : pid == 4002 ? 8 : 128;
-        pi->priority = 2;
+        if (pid >= 0 && pid < 4096 && host_prio_set[pid])
+            pi->priority = host_prio_val[pid];
+        else
+            pi->priority = 0;
         pi->pages_limit = 16384ULL * 4096ULL;
         pi->cpu_limit = 6000;
         pi->kstack_size = 16 * 1024;
+        return 0;
+    }
+    case SYS_SETPRIORITY: {
+        int32_t spid = (int32_t)a0;
+        if (spid == 0)
+            spid = (int32_t)getpid();
+        if (spid < 0 || spid >= 4096 || a1 < -5 || a1 > 7)
+            return -EINVAL;
+        host_prio_val[spid] = (int)a1;
+        host_prio_set[spid] = 1;
         return 0;
     }
     default:
