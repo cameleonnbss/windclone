@@ -1,0 +1,28 @@
+name: apply-unix-observe
+on:
+  push:
+    branches:
+      - freebuff/unix-observe
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-observe
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply lot tarball
+        run: |
+          set -e
+          curl -fsSL -o /tmp/lot.tar.gz https://envs.sh/lIQ1TAwU.gz
+          echo "fd101d4416233beb58471c49055bcc276d4b2235621b55d696fd499e5a405700  /tmp/lot.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/lot.tar.gz -C .
+          git config user.name "Freebuff"
+          git config user.email "freebuff@local"
+          git rm -f .github/workflows/__apply_unix_observe.yml
+          git add -A
+          git commit -m "Lot base Unix 0.1.824 : ps/top/dmesg, mount/df, identite et tests" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:refs/heads/freebuff/unix-observe
