@@ -110,6 +110,22 @@ check bob_gone "$(getent passwd bob | wc -l)" 0
 check etc_passwd_clean "$(grep -c '^alice:' /etc/passwd)" 0
 check overlay_passwd "$(grep -c '^alice:' /var/lib/users/passwd)" 1
 
+# ---- 0.1.830 : login /etc/shadow, getty session, env and logout -------------
+echo wrong | sudo login alice -c 'id -un' > /tmp/u_loginbad.out 2> /tmp/u_loginbad.err
+check login_bad_rc "$?" 1
+check login_bad_msg "$(grep -c 'Login incorrect' /tmp/u_loginbad.err)" 1
+echo secret | sudo login alice -c 'echo "$USER:$HOME:$SHELL"' > /tmp/u_loginok.out 2> /tmp/u_loginok.err
+check login_ok_rc "$?" 0
+check login_ok_env "$(cat /tmp/u_loginok.out)" "alice:/home/alice:/bin/sh"
+sudo getty -f root -c 'echo "$USER:$HOME:$SHELL"' > /tmp/u_getty.out 2> /tmp/u_getty.err
+check getty_rc "$?" 0
+check getty_env "$(cat /tmp/u_getty.out)" "root:/root:/bin/sh"
+sudo getty -f root -c 'logout' > /tmp/u_logout.out 2> /tmp/u_logout.err
+check logout_rc "$?" 0
+sudo getty nobody > /tmp/u_gettybad.out 2> /tmp/u_gettybad.err
+check getty_unknown_rc "$?" 1
+check getty_unknown_msg "$(grep -c 'unknown user' /tmp/u_gettybad.err)" 1
+
 # Clean the scratch output files so the 64 tmpfs slots stay free on reboot;
 # alice, her home and /tmp/u2f stay for the persistence check.
 /bin/rm -f /tmp/u_add.out /tmp/u_pw.out /tmp/u_pw.err /tmp/u_pw2.out /tmp/u_pw2.err
@@ -118,6 +134,8 @@ check overlay_passwd "$(grep -c '^alice:' /var/lib/users/passwd)" 1
 /bin/rm -f /tmp/u_perm /tmp/u_perm.out /tmp/u_perm.err /tmp/u_stat.out /tmp/u_stat2.out /tmp/u_stat3.out
 /bin/rm -f /tmp/u_bob_add.out /tmp/u_bob_add.err /tmp/u_bob_del.out /tmp/u_sticky.out /tmp/u_sticky.err /tmp/stickyf
 /bin/rm -f /tmp/umaskf /tmp/u_spw.out /tmp/u_spw.err /tmp/u_spwbad.out /tmp/u_spwbad.err
+/bin/rm -f /tmp/u_loginbad.out /tmp/u_loginbad.err /tmp/u_loginok.out /tmp/u_loginok.err
+/bin/rm -f /tmp/u_getty.out /tmp/u_getty.err /tmp/u_logout.out /tmp/u_logout.err /tmp/u_gettybad.out /tmp/u_gettybad.err
 /bin/rmdir /tmp/umaskd 2>/dev/null
 /bin/sync
 # Keep alice and her password for the persistence check in unixusers_persist.

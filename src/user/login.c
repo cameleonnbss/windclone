@@ -3,9 +3,10 @@
  * Usage: login [-f] USER [-c CMD]
  *   Only root (uid 0) may call login.  The account must exist in
  *   /etc/passwd; its uid/gid become the process identity and the account's
- *   shell is exec'd (or `shell -c CMD`).  -f is accepted for compatibility:
- *   the caller is already trusted and there is no /etc/shadow password check
- *   (desktop sessions authenticate through etc/accounts).
+ *   shell is exec'd (or `shell -c CMD`).  Without -f, /etc/shadow (and the
+ *   /var/lib/users/shadow overlay) is consulted and a password is prompted
+ *   when the account has a shadow entry.  -f marks the caller as trusted
+ *   (used by getty when autologin is requested).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -15,10 +16,11 @@ void _start(int argc, char **argv)
 {
     const char *user = NULL;
     const char *cmd = NULL;
+    int forced = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (wc_streq(a, "-f")) {
-            /* trusted caller: no password prompt */
+            forced = 1;
         } else if (wc_streq(a, "-c")) {
             if (i + 1 >= argc) {
                 ut_err("login: -c needs a command\n");
@@ -55,6 +57,23 @@ void _start(int argc, char **argv)
     if (!wp_find_user_name(pwb, user, &target)) {
         ut_err2("login: unknown user '", user);
         wc_exit(1);
+    }
+    if (!forced) {
+        char hash[8], salt[4];
+        if (account_shadow_get(target.name, hash, (int)sizeof hash,
+                               salt, (int)sizeof salt)) {
+            if (hash[0] == '!' || hash[0] == 'x' || hash[0] == '\0') {
+                ut_err("Login incorrect\n");
+                wc_exit(1);
+            }
+            wc_write(STDERR_FILENO, "Password: ", 10);
+            char pw[80];
+            int n = account_read_secret(pw, (int)sizeof pw);
+            if (n <= 0 || !account_password_ok(target.name, pw)) {
+                ut_err("Login incorrect\n");
+                wc_exit(1);
+            }
+        }
     }
     if (account_switch(&target) != 0) {
         ut_err("login: cannot set user id\n");

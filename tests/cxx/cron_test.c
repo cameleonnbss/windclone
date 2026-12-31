@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "cron_core.h"
+#include "at_core.h"
 
 static int failures = 0;
 static int checks = 0;
@@ -947,6 +948,28 @@ static void test_africa_lordhowe_zones(void)
           "Lord Howe table keeps +630 standard and matches January with +660");
 }
 
+static void test_at_times(void)
+{
+    struct at_tm now = { 2026, 12, 31, 14, 0, 0 };
+    struct at_tm out;
+    check(at_parse_time("14:30", &now, &out) == 0 &&
+          out.year == 2026 && out.month == 12 && out.day == 31 &&
+          out.hour == 14 && out.minute == 30 && out.second == 0,
+          "at 14:30 today");
+    check(at_parse_time("09:15", &now, &out) == 0 &&
+          out.year == 2027 && out.month == 1 && out.day == 1 &&
+          out.hour == 9 && out.minute == 15,
+          "at 09:15 rolls to tomorrow");
+    check(at_parse_time("now + 5 minutes", &now, &out) == 0 &&
+          out.hour == 14 && out.minute == 5, "at now + 5 minutes");
+    check(at_parse_time("midnight", &now, &out) == 0 &&
+          out.day == 1 && out.hour == 0 && out.minute == 0,
+          "at midnight rolls to next day");
+    check(at_parse_time("25:00", &now, &out) == -1, "at rejects hour 25");
+    check(at_parse_time("12:99", &now, &out) == -1, "at rejects minute 99");
+    check(at_parse_time("garbage", &now, &out) == -1, "at rejects garbage");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -963,6 +986,7 @@ int main(void)
     test_america_asia_zones();
     test_oz_cl_il_zones();
     test_africa_lordhowe_zones();
+    test_at_times();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

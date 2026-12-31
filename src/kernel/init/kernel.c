@@ -962,6 +962,15 @@ void kmain_c(void)
                     serial_write("\n");
                     continue;
                 }
+                /* Ctrl+Z suspends the foreground job group; the shell sees
+                 * the Stopped status through waitpid(WUNTRACED). */
+                if (ch == 26 && fgpg > 0 && proc_pgid_of_pid(target) != fgpg &&
+                    proc_signal_group_kernel(fgpg, SIGTSTP) == 0) {
+                    serial_write("shell: ctrl-z group ");
+                    serial_write_dec((uint64_t)fgpg);
+                    serial_write("\n");
+                    continue;
+                }
                 if (keyboard_push(ch))
                     proc_input_wake(target);
                 /* The owning program keeps the byte even when its ring is
