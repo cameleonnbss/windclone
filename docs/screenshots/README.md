@@ -265,3 +265,19 @@ Captures réelles de QEMU (1024×768, client 818×581) en SSAA 2x forcé
 | `wincraft-0.1.863-nether-a.png` | Nether, étagère d'arrivée, caméra vers le haut : plafond cramoisi, brume orange, fumée et braises. |
 | `wincraft-0.1.863-nether-b.png` | Même vue 0,9 s plus tard : fumée dérivée et braises déplacées. |
 | `wincraft-0.1.863-avant-nether.png` | Avant (ISO 0.1.852) : ciel du Nether en bandes rouges plates, sans fumée ni braises. |
+
+## Fidélité Windows 11 0.1.867 : menu Démarrer, Liens rapides, jumplist clavier, menus FR/EN, dialogues
+
+Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.867, produites par le scénario `w11fid867` (`tools/qemu/qemu-desktop.py`).
+
+| File | What it shows |
+|---|---|
+| `w11-0.1.867-menu-demarrer.png` | Menu Démarrer ouvert : grille dense 4×3 de 12 applications épinglées, Recherche, Recommandé, Utilisées récemment, Toutes les applications, pied de page utilisateur/Alimentation ; dans la barre des tâches le bouton Démarrer dessine la vraie icône `WC_ICON_START` (24 px, quatre carreaux bleus). |
+| `w11-0.1.867-liens-rapides.png` | Menu Liens rapides (Win+X) ouvert en bas à gauche : Terminal, Explorateur de fichiers, Rechercher, Paramètres, Gestionnaire des tâches, Réseau, Affichage, Arrêter ou se connecter, avec séparateurs et icônes 16 px. |
+| `w11-0.1.867-liens-rapides-clavier.png` | Le même panneau piloté aux flèches : la ligne Rechercher est surlignée après deux flèches bas. |
+| `w11-0.1.867-jumplist-clavier.png` | Jumplist du Bloc-notes au clavier : fichier récent notes.txt, Ouvrir une nouvelle fenêtre, Épingler à la barre des tâches, Fermer la fenêtre, avec la première ligne sélectionnée. |
+| `w11-0.1.867-menu-contexte-en.png` | Interface passée en anglais : menu contextuel du bureau affiché avec « View » surligné (libellés traduits par la table i18n). |
+| `w11-0.1.867-dialogue-bloc-notes.png` | Dialogue de fermeture du Bloc-notes (document modifié) : carte arrondie avec ombre portée, titre et message localisés, boutons Enregistrer / Ne pas enregistrer / Annuler, focus accent sur Enregistrer et survol de Ne pas enregistrer ; le scénario clique Annuler puis Ne pas enregistrer. |
+| `w11-0.1.867-dialogue-clavier.png` | Le même dialogue piloté au clavier : après deux Tab, l'anneau de focus accent entoure Annuler ; Entrée active le bouton sélectionné (`notewin: close cancel`). |
+| `w11-0.1.867-dialogue-wordpad.png` | Même dialogue de fermeture dans WordPad, boutons cliquables Annuler et Ne pas enregistrer vérifiés par le scénario. |
+| `w11-0.1.867-dialogue-paint.png` | Même dialogue de fermeture dans Paint, boutons cliquables Annuler et Ne pas enregistrer vérifiés par le scénario. |

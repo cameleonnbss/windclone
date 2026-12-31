@@ -124,6 +124,16 @@ static inline void w11_box(int x, int y, int w, int h, int r, uint32_t fill, uin
         gfx_round_rect(x + 1, y + 1, w - 2, h - 2, r > 0 ? r - 1 : 0, fill);
 }
 
+/* Modal dialog: a floating rounded card with the Windows 11 drop shadow.
+ * Draw it after the window dim layer and before the dialog controls. */
+static inline void w11_dialog(int x, int y, int w, int h, int r,
+                              uint32_t fill, uint32_t border)
+{
+    if (!gfx_contrast_on())
+        gfx_shadow_round(x, y, w, h, r, 24, 8, 150);
+    w11_box(x, y, w, h, r, fill, border);
+}
+
 /* Fluent card / layer surface: rounded, hairline border, optional bottom edge. */
 static inline void w11_panel(int x, int y, int w, int h, int r)
 {
@@ -156,6 +166,18 @@ static inline void w11_button(int x, int y, int w, int h, const char *label,
     int lw = gfx_text_ui_width(label);
     if (lw > w - 4) lw = w - 4;
     gfx_text_ui_ellipsis(x + (w - lw) / 2, y + (h - 14) / 2, label, w - 2, ink);
+}
+
+/* Push button with a keyboard-focus ring (2 px accent, like Windows 11).
+ * `focus` follows the dialog's keyboard selection; `hot` is the pointer. */
+static inline void w11_button_focus(int x, int y, int w, int h, const char *label,
+                                    int hot, int primary, int enabled, int focus)
+{
+    if (focus) {
+        int r = (h >= 26 ? 5 : 4) + 2;
+        gfx_round_rect(x - 2, y - 2, w + 4, h + 4, r, w11_accent());
+    }
+    w11_button(x, y, w, h, label, hot, primary, enabled);
 }
 
 /* Small square icon button: 32x32 with hover pill. */

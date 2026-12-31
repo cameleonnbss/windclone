@@ -95,6 +95,7 @@ enum {
     WC_SYS_TASKVIEW,     /* Win+Tab: open Task View                       */
     WC_SYS_SNAP_LAYOUT,  /* Win+Z: snap layouts for the focused window    */
     WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
+    WC_SYS_QUICKLINK,    /* Win+X: open the Quick Link menu               */
     WC_SYS_SEARCH,       /* Win+S: open global search                     */
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
     WC_SYS_LOCK,         /* Win+L: lock the session                       */

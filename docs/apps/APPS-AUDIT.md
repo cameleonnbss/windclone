@@ -1248,3 +1248,48 @@ journaux `captures/w11-766-*.log`.
 - **Photos — deux premiers manques non faits (hors réseaux/son/matériel fictifs)** : (1) effets désormais non destructifs : N&B/Sépia sont recalculés depuis `rgb_backup` après recadrage, rotation, miroir ou redimensionnement, et « Normal » restaure l'image d'origine sans effet (journal `photo: effect kept bw|sepia`, `photo: effect normal`) ; (2) redimensionnement libre en pixels via la boîte « Pixels » (largeur/hauteur saisies au clavier, Tab/Entrée/Échap, journal `photo: resize dialog open`, `photo: resize WxH -> WxH`) ; cadrage à ratio cyclable Libre/1:1/4:3/16:9 (bouton « Ratio », journal `photo: crop ratio select <nom>`, ratio appliqué au recadrage avec journal `photo: crop ratio <nom>`, coins aux proportions respectées à l'arrondi entier près). Scénario `photoeffects` étendu, rc=0 sur l'ISO locale : N&B -> x0.5 (effet conservé `photo: effect kept bw`) -> Enregistrer -> x2 -> boîte Pixels 200×300 -> N&B -> ratio 1:1 puis 4:3 -> recadrage souris -> `photo: effect kept bw`, `photo: crop ratio 4:3`, `photo: crop applied ... size=170x127` (4:3 à l'arrondi près) -> Normal (`photo: effect normal`) -> arrière-plan persistant. Captures réelles regardées : `captures/w11-866-photo-pixels.png` (boîte Pixels Largeur 320 Hauteur 240), `captures/w11-866-photo-ratio.png` (statut `170x127`, `Effet: N&B`, ratio 4:3).
 - **Calculatrice graphique — manque suivant** : zoom libre au clavier `[` (plage /2) et `]` (plage ×2) borné 1..200 (journal `calc: graph zoom in|out`, `calc: graph plage N`) ; déplacement de la grille aux flèches quand la calculatrice est focalisée (`desktop_calc_focused()` dans `desktop.h`/`desktop.c`, routage 0x1E–0x1D dans `keyboard.c`, pas `plage/4`, journal `calc: graph pan x=.. y=..`) ; table de valeurs touche `v` ou bouton « Table » (5 lignes x = pas de plage/2, journal `calc: table on|off`, `calc: table x=.. f=..`, superposition dessinée) ; fonctions ajoutées `abs(` (touche `a`) et `exp(` (touche `n`), exp borné à ±10 ; persistance de `graph_px`, `graph_py`, `graph_table` et de la plage dans `/calc.ini` ; boutons de plage élargis (48→57 px max, libellés `-5/+5`, `-10/+10`, `-20/+20`, `-40/+40` entiers) et bouton « Table » ajouté avant « Tracer ». Scénario `calcgraph` étendu, rc=0 sur l'ISO locale : plages 5/10/20/40, zoom libre 5->3->2->4, pan x=1 y=1, table `x=-3 f=-0.1411 … x=5 f=-0.9589`, `abs(x)`, `exp(0)`, fonction invalide refusée, réouverture avec plage/pan restaurés. Capture réelle regardée : `captures/w11-866-calc-table.png`.
 - **Aucune ressource externe ajoutée** : `docs/CREDITS.md` inchangé. Les deux premiers points ouverts retenus sont ceux de la section « Points ouverts antérieurs » de ce document (Photos puis Calculatrice graphique), hors réseaux, son et matériel fictifs.
+
+## Fidélité Windows 11 — 0.1.867
+
+- **Menus Liens rapides (Win+X)** : nouveau panneau Windows 11 en bas à
+  gauche avec huit entrées réelles (Terminal, Explorateur de fichiers,
+  Rechercher, Paramètres, Gestionnaire des tâches, Réseau, Affichage, Arrêter
+  ou se connecter), icônes 16 px du pack existant, libellés FR/EN, navigation
+  clavier et souris. Journal dédié `wm: quicklink ...`.
+- **Jumplist au clavier** : corrige la limite « menu de barre des tâches non
+  pilotable aux flèches » de l'audit 0.1.805 ; flèches, Entrée, Échap et
+  surbrillance de ligne.
+- **Menus contextuels en anglais** : corrige la limite « quelques libellés
+  français fixes en interface anglaise » pour les menus texte, terminal,
+  barre des tâches, titre de fenêtre et « Ouvrir avec ». Les libellés
+  français d'origine sont conservés.
+- **Dialogues de fermeture** : Bloc-notes, WordPad et Paint remplacent les
+  textes `Y/N/Esc` par un vrai dialogue Windows 11 (460×170) avec boutons
+  cliquables Enregistrer (accent) / Ne pas enregistrer / Annuler, localisés
+  FR/EN ; les raccourcis clavier et journaux existants restent valables.
+  Les trois dialogues ont maintenant l'ombre portée `w11_dialog()`, le survol
+  à la souris, un anneau de focus accent sur le bouton sélectionné et le
+  clavier **Tab** (cycle des trois boutons) + **Entrée** (active le bouton
+  sélectionné, Enregistrer par défaut) ; Y/N/Échap restent actifs.
+- **Logo du bouton Démarrer** : `WC_ICON_START` remplace le tracé `draw_logo`
+  (quatre carreaux `#0078d4`), ICO 16 à 256 px généré depuis la géométrie de
+  `docs/windows-logo.svg`, dessiné en 24 px dans la barre des tâches ;
+  `docs/ICONS.md` et `check-icons.py` passent à 90 icônes / 450 tableaux.
+- **Pictogrammes du navigateur** : les 14 glyphes 16×16 Segoe Fluent de
+  `browser_icons.h` sont vérifiés par `check-icons.py` (noms, points de code,
+  masques alpha 256 valeurs, pas de doublon ni de masque vide, usage réel
+  dans `browser_gfx_ui.c`).
+- **Harnais `edge-fidelite`** : port web dynamique (plus de collision sur
+  8080), attente du serveur, ouverture du terminal par Win+R avec attente de
+  `wm: terminal opened` et de `shell: echo exited with 0` avant de taper la
+  commande navigateur ; le scénario complet repasse sur l'ISO 0.1.867.
+- **Scénario `w11fid804`** : adapté au verrouillage de main 0.1.865, qui
+  demande de définir un code PIN à 4 chiffres au premier déverrouillage d'un
+  compte sans mot de passe (Entrée seule -> `wm: unlock code required`, puis
+  code `1234` -> `wm: unlock code set ok` et `wm: unlocked`).
+- **Limites restantes** : le sous-menu « Arrêter ou se connecter » ouvre la
+  boîte d'arrêt existante sans liste de comptes ; les menus contextuels de
+  l'Explorateur et du terminal gardent leur propre jeu de traductions ; les
+  boîtes Enregistrer sous / Ouvrir gardent leur mise en page actuelle ; les
+  polices Windows propriétaires (Segoe UI, Segoe Fluent Icons) restent
+  remplacées par Selawik et les glyphes libres déjà crédités.

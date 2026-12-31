@@ -132,6 +132,31 @@ l'infobulle et l'aperçu réel de la fenêtre (`wm: tasktip show`,
 la zone de notification ouvre toujours le calendrier (`wm: calendar opened`).
 Scénario QEMU `w11fid804` et captures `docs/screenshots/w11-0.1.808-*.png`.
 
+## Fidélité Windows 11 — 0.1.867
+
+- **Jumplist au clavier** : le menu du clic droit sur une icône de la barre
+  des tâches se pilote maintenant sans souris : flèches haut/bas pour
+  parcourir le groupe de fenêtres, les fichiers récents puis les trois
+  actions (surlignage réel de la ligne sélectionnée), Entrée pour activer,
+  Échap pour fermer. Les actions reprennent exactement celles du clic
+  souris (`tb_ctx_activate`) : `wm: taskgroup pick <titre>`,
+  `wm: jumplist recent open <fichier>`, `wm: jumplist action new|pin|unpin|close`.
+  Journaux clavier : `wm: jumplist select <n>`,
+  `wm: jumplist key activate <n>`, `wm: task button menu`, puis
+  `wm: jumplist closed` à l'Échap. Le menu se ferme aussi par tout autre
+  raccourci ou clic extérieur, comme les autres menus.
+- **Liens rapides Win+X** : le panneau (272 px, 8 lignes de 34 px, ancré en
+  bas à gauche au-dessus de la barre des tâches, séparateurs et icônes réelles)
+  propose Terminal, Explorateur de fichiers, Rechercher, Paramètres,
+  Gestionnaire des tâches, Réseau, Affichage et Arrêter ou se connecter.
+  Clavier (flèches, Entrée, Échap) et souris. Journaux : `wm: shortcut Win+X`,
+  `wm: hotkey win-x`, `wm: quicklink opened`, `wm: quicklink select <n>`,
+  `wm: quicklink key activate <n>`, `wm: quicklink click <n>`,
+  `wm: quicklink action ...`, `wm: quicklink cancel`, `wm: quicklink closed`.
+- **Scénario QEMU `w11fid867`** et captures
+  `docs/screenshots/w11-0.1.867-*.png`. Le bouton Démarrer utilise la vraie
+  icône `WC_ICON_START` (24 px, `resources/icons/free/start/start.ico`).
+
 ## Validation 0.1.766 (issue #201)
 
 Le scenario `taskbar766` couvre sur l'ISO 0.1.766 : fenetre Explorateur reduite

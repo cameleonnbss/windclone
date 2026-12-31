@@ -179,6 +179,34 @@ Captures réelles : `captures/menu-clavier.png`,
   `Copier` puis `Coller` dans `Dossier804`, propriétés avec onglets puis OK et
   Annuler, et menu de la barre des tâches avec la nouvelle action.
 
+## Fidélité Windows 11 — 0.1.867
+
+- **Libellés localisés FR/EN** : `ctx_label()` traduit désormais tous les
+  menus contextuels par la table i18n : texte (`Couper`, `Copier`, `Coller`,
+  `Tout sélectionner` / `Cut`, `Copy`, `Paste`, `Select all`), terminal
+  (`Nouvel onglet`, `Fermer l'onglet`, `Diviser`, `Effacer`, `Fermer la
+  fenêtre` / `New tab`, `Close tab`, `Split`, `Clear`, `Close window`), barre
+  des tâches (`Gérer les fenêtres`, `Paramètres de la barre des tâches`,
+  `Afficher côte à côte`, `Empiler les fenêtres` / `Manage windows`,
+  `Taskbar settings`, `Side by side`, `Stack windows`) et titre (`Déplacer`,
+  `Taille`, `Réduire`, `Agrandir`/`Restaurer`, `Fermer` / `Move`, `Size`,
+  `Minimize`, `Maximize`/`Restore`, `Close`). Les libellés français suivent
+  les chaînes corrigées de main 0.1.866 (accents inclus) ; les chaînes
+  anglaises restent inchangées.
+- **« Ouvrir avec » traduit** : le titre (`Ouvrir avec` / `Open with`) et les
+  six applications (`Bloc-notes`, `WordPad`, `Photos`, `Lecteur multimédia`,
+  `Visionneuse PDF`, `Annuler` / `Notepad`, `WordPad`, `Photos`, `Media
+  Player`, `PDF Viewer`, `Cancel`) sont affichés via `tr()`, sans changer les
+  noms canoniques utilisés par les journaux et `/assoc.ini`.
+- **Menu de la barre des tâches au clavier** : le jumplist (fichiers récents,
+  groupe de fenêtres, actions) est maintenant pilotable aux flèches haut/bas
+  avec surbrillance, Entrée active, Échap ferme, en plus de la souris.
+  Journaux : `wm: jumplist select <n>`, `wm: jumplist key activate <n>`,
+  `wm: task button menu`, `wm: jumplist closed`.
+- **Scénario QEMU `w11fid867`** : menu du bureau en anglais (« View »,
+  capture `docs/screenshots/w11-0.1.867-menu-contexte-en.png`) et jumplist au
+  clavier (capture `docs/screenshots/w11-0.1.867-jumplist-clavier.png`).
+
 ## #84 (terminal) : livré en 0.1.701
 
 Le terminal a reçu son tampon d'écran avec historique (anneau de 400 lignes

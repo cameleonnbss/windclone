@@ -55,6 +55,7 @@ static int vcount;
 static int vcols = 80;
 
 static int dl;                 /* 0 none, 1 save, 2 open, 3 close confirm, 4 image, 5 page setup */
+static int close_focus = 0;    /* bouton du dialogue de fermeture : 0 Enregistrer, 1 Ne pas enregistrer, 2 Annuler */
 static int page_paper;         /* 0 A4, 1 Letter */
 static int page_land;          /* 0 portrait, 1 paysage */
 static int page_margin = 20;   /* millimetres: 10, 20 or 30 */
@@ -930,7 +931,7 @@ void wordpad_open(const char *path)
 }
 
 int wordpad_active(void) { return active; }
-int wordpad_request_close(void) { if (!active) return 0; if (dirty) { dl = 3; return 1; } return 0; }
+int wordpad_request_close(void) { if (!active) return 0; if (dirty) { close_focus = 0; dl = 3; serial_write("wordpad: close confirm\n"); return 1; } return 0; }
 void wordpad_close(void)
 {
     if (!active) return;
@@ -1504,10 +1505,13 @@ void wordpad_key(int ch)
         return;
     }
     if (dl == 3) {
-        if (ch == 'y' || ch == 'Y') { if (has_file) save_to(filename, ends_ci(filename, ".rtf")); dl = 0; active = 0; return; }
-        if (ch == 'n' || ch == 'N') { dl = 0; active = 0; return; }
-        if (ch == 27) { dl = 0; return; }
-        return;
+        if (ch == '\t') { close_focus = (close_focus + 1) % 3; return; }
+        int act = (ch == '\n' || ch == '\r') ? close_focus : (ch == 'y' || ch == 'Y') ? 0 : (ch == 'n' || ch == 'N') ? 1 : (ch == 27) ? 2 : -1;
+        if (act < 0) return;
+        close_focus = 0;
+        if (act == 0) { serial_write("wordpad: close save\n"); if (has_file) save_to(filename, ends_ci(filename, ".rtf")); dl = 0; active = 0; return; }
+        if (act == 1) { serial_write("wordpad: close discard\n"); dl = 0; active = 0; return; }
+        serial_write("wordpad: close cancel\n"); dl = 0; return;
     }
     if (dl) {
         if (ch == 27) { dl = 0; return; }
@@ -1646,6 +1650,19 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 serial_write("wordpad: page setup annule\n");
                 return;
             }
+        }
+        return;
+    }
+    if (dl == 3) {
+        int dw = 460, dh = 170;
+        int dx = wx + (ww - dw) / 2, dy = wy + (wh - dh) / 2;
+        if (dx < wx + 4) dx = wx + 4;
+        if (dy < wy + 4) dy = wy + 4;
+        int by = dy + dh - 42, bx = dx + dw - 12 - 372;
+        if (my >= by && my < by + 30 && mx >= bx) {
+            if (mx < bx + 100) { serial_write("wordpad: close save\n"); if (has_file) save_to(filename, ends_ci(filename, ".rtf")); dl = 0; active = 0; return; }
+            if (mx >= bx + 108 && mx < bx + 272) { serial_write("wordpad: close discard\n"); dl = 0; active = 0; return; }
+            if (mx >= bx + 280 && mx < bx + 372) { serial_write("wordpad: close cancel\n"); dl = 0; return; }
         }
         return;
     }
@@ -2322,7 +2339,7 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
         gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    } else if (dl) {
+    } else if (dl == 1 || dl == 2 || dl == 4) {
         int dw = 560, dh = 440;
         int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
         uint32_t acc = gfx_rgb(0x00, 0x78, 0xD4);
@@ -2410,12 +2427,18 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_text_ui(dx + 14, dy + dh - 18, "Entree: OK  Tab: champ  Esc: annuler", gfx_rgb(0x5C, 0x5C, 0x5C));
     }
     if (dl == 3) {
-        int dw = 360, dh = 110;
+        int dw = 460, dh = 170;
         int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
-        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 80);
-        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
-        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
-        gfx_text_ui(dx + 14, dy + 12, "Enregistrer les modifications ?", gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui(dx + 14, dy + 40, "Y: Enregistrer  N: Ne pas  Esc: Annuler", gfx_rgb(0x5C, 0x5C, 0x5C));
+        if (dx < x + 4) dx = x + 4;
+        if (dy < y + 4) dy = y + 4;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 70);
+        w11_dialog(dx, dy, dw, dh, 8, w11_card(), w11_border());
+        gfx_text_ui_bold(dx + 18, dy + 18, tr("dlg_save_changes"), w11_ink());
+        gfx_text_ui_ellipsis(dx + 18, dy + 48, tr("dlg_changes_lost"), dw - 36, w11_ink());
+        int by = dy + dh - 42, bx = dx + dw - 12 - 372;
+        int bh = (my >= by && my < by + 30);
+        w11_button_focus(bx, by, 100, 30, tr("dlg_save"), bh && mx >= bx && mx < bx + 100, 1, 1, close_focus == 0);
+        w11_button_focus(bx + 108, by, 164, 30, tr("dlg_dont_save"), bh && mx >= bx + 108 && mx < bx + 272, 0, 1, close_focus == 1);
+        w11_button_focus(bx + 280, by, 92, 30, tr("cancel"), bh && mx >= bx + 280 && mx < bx + 372, 0, 1, close_focus == 2);
     }
 }

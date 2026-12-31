@@ -25910,7 +25910,7 @@ def run_jumplist_scenario(iso, shot=None):
         tb_x = max(8, (W - tb_group_w(1)) // 2) + tb_first_app_off() + TB_BTN // 2
         tb_y = H - TASKBAR_H + 22
         recents = 2                            # notes.txt + /docs/lisez-moi.txt
-        mh = 26 + (recents + 1) * 24 + 2 * 24 + 6
+        mh = 26 + (recents + 1) * 24 + 3 * 24 + 6
         mx = min(tb_x, W - 260)
         my = tb_y - mh
         mark = _log_size(log1)
@@ -32974,7 +32974,9 @@ def run_w11fid804_scenario(iso, shot=None):
             mon.qmp.chord("alt-f4")
             _settings_wait_after(log, mark, r"wm: window closed", 20)
             time.sleep(0.35)
-        # Win+L locks, Enter unlocks the session.
+        # Win+L locks: depuis main 0.1.865 un compte sans mot de passe ni PIN
+        # doit definir un code a 4 chiffres pour deverrouiller (Entree seule
+        # recoit « unlock code required »).
         mark = _log_size(log)
         mon.qmp.chord("meta_l-l")
         _settings_wait_after(log, mark, r"wm: shortcut Win\+L", 20)
@@ -32983,6 +32985,11 @@ def run_w11fid804_scenario(iso, shot=None):
         time.sleep(0.35)
         mark = _log_size(log)
         mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code required", 20)
+        mark = _log_size(log)
+        mon.type_text("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code set ok", 20)
         _settings_wait_after(log, mark, r"wm: unlocked", 20)
         _settings_wait_after(log, mark, r"wm: login session user=user", 20)
         if shot:
@@ -32990,6 +32997,273 @@ def run_w11fid804_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: w11fid804 -> menu fichier 8 entrees + Coller, proprietes OK/Annuler, barre des taches nouvelle fenetre + apercu + calendrier, fenetres double-clic/snap/confirmation/animation, raccourcis Win/Alt+Tab/Paint Ctrl+Z/X/C/V/S")
+
+
+def run_w11fid867_scenario(iso, shot=None):
+    """Windows 11 fidelity 0.1.866 : 0) menu Demarrer (logo WC_ICON_START
+    dans la barre des taches, densite des tuiles), 1) menu Liens rapides
+    (Win+X) au clavier et a la souris (capture, fleches, Echap, Parametres,
+    Reseau, Terminal), 2) jumplist de la barre des taches au clavier (fleches,
+    Entree, Echap, capture), 3) menus contextuels traduits en anglais,
+    4) boites de dialogue de fermeture Bloc-notes / WordPad / Paint avec
+    boutons cliquables, ombre, survol et clavier Tab+Entree."""
+    disk = _fresh_disk("w11fid867")
+    log, monp, qmpp = ("/tmp/wc-w11fid867.log", "/tmp/wc-w11fid867-mon", "/tmp/wc-w11fid867-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.35)
+
+        # 0) Menu Demarrer : logo WC_ICON_START 24 px et grille dense 4x3.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.7)
+        _shot_png(mon, "/tmp/wc-w11-867-0-menu-demarrer.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: start menu closed", 20)
+        time.sleep(0.3)
+
+        # 1) Menu Liens rapides (Win+X) : ouverture, capture, navigation
+        #    clavier (fleches, Echap), puis actions au clavier et a la souris.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+X", 20)
+        _settings_wait_after(log, mark, r"wm: hotkey win-x", 20)
+        _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-w11-867-1-liens-rapides.png")
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: quicklink select 1", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: quicklink select 2", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-867-1-liens-rapides-clavier.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: quicklink cancel", 20)
+        _settings_wait_after(log, mark, r"wm: quicklink closed", 20)
+        # Clavier : Entree sur Terminal (ligne 0).
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-x")
+        _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: quicklink key activate 0", 20)
+        _settings_wait_after(log, mark, r"wm: quicklink action terminal", 20)
+        _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Clavier : trois fleches bas jusqu'a Parametres (ligne 3), Entree.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-x")
+        _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+        for n in range(3):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: quicklink select 3", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: quicklink action settings", 20)
+        _settings_wait_after(log, mark, r"wm: settings page 0", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Souris : clic sur Reseau (ligne 5).
+        ql_x, ql_y = 12, H - TASKBAR_H - 304 - 10
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-x")
+        _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+        mon.click(ql_x + 90, ql_y + 8 + 5 * 34 + 8 + 16)
+        _settings_wait_after(log, mark, r"wm: quicklink click 5", 20)
+        _settings_wait_after(log, mark, r"wm: quicklink action network", 20)
+        _settings_wait_after(log, mark, r"wm: settings page 2", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # 2) Jumplist de la barre des taches au clavier : Notepad, clic droit
+        #    sur l'icone, fleches (capture), Entree sur Epingler, puis Echap.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        # Laisser la notification toast se fermer pour une capture propre.
+        time.sleep(4.8)
+        sx, tb_y = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        mon.move_to(W // 2, 120)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app Bloc-notes", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: jumplist select 0", 20)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-w11-867-2-jumplist-clavier.png")
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: jumplist select 1", 20)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: jumplist select 0", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: jumplist select 1", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: jumplist select 2", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: jumplist key activate 2", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action (?:pin|unpin)", 20)
+        _settings_wait_after(log, mark, r"wm: task button menu", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: jumplist closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # 3) Passer l'interface en anglais (Parametres > Heure et langue).
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        _settings_wait(log, r"settings: time_language state time24=\d+ lang=(fr|en) tz=\d+ firstday=\w+", 20)
+        mark = _log_size(log)
+        mon.click(539, 291)
+        _settings_wait_after(log, mark, r"settings: language en", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Menu contextuel du bureau en anglais : "View", "Sort by", ...
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 View", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-867-4-menu-contexte-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        time.sleep(0.3)
+
+        # 4) Dialogues de fermeture avec vrais boutons cliquables.
+        # Notepad : Annuler a la souris, puis Ne pas enregistrer.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.35)
+        mon.type_text("brouillon866")
+        _settings_wait(log, r"notewin: status line 1 col \d+", 20)
+        nx, ny = title_button((120, 60, 700, 500), 2)
+        nwx, nwy, nww, nwh = 121, 60 + 38, 698, 500 - 38 - 1
+        ndx = nwx + (nww - 460) // 2
+        ndy = nwy + (nwh - 170) // 2
+        nbx, nby = ndx + 460 - 12 - 372, ndy + 170 - 42
+        mark = _log_size(log)
+        mon.click(nx, ny)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        time.sleep(0.4)
+        mon.move_to(nbx + 108 + 82, nby + 15)
+        time.sleep(0.15)
+        _shot_png(mon, "/tmp/wc-w11-867-3-dialogue-bloc-notes.png")
+        mark = _log_size(log)
+        mon.click(nbx + 280 + 46, nby + 15)
+        _settings_wait_after(log, mark, r"notewin: close cancel", 20)
+        # Clavier : Tab jusqu'a Annuler, capture de l'anneau de focus, Entree.
+        mark = _log_size(log)
+        mon.click(nx, ny)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mon.key("tab")
+        time.sleep(0.12)
+        mon.key("tab")
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-w11-867-3-dialogue-clavier.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(nx, ny)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.click(nbx + 108 + 82, nby + 15)
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # WordPad : Annuler puis Ne pas enregistrer.
+        _ui_run_open(mon, log, "wordpad", r"wm: wordpad opened via shell", 30)
+        time.sleep(0.35)
+        mon.type_text("brouillon866")
+        _settings_wait(log, r"wordpad: caret", 20)
+        wx2, wy2 = title_button((100, 55, 760, 560), 2)
+        wwx, wwy, www, wwh = 101, 55 + 38, 758, 560 - 38 - 1
+        wdx = wwx + (www - 460) // 2
+        wdy = wwy + (wwh - 170) // 2
+        wbx, wby = wdx + 460 - 12 - 372, wdy + 170 - 42
+        mark = _log_size(log)
+        mon.click(wx2, wy2)
+        _settings_wait_after(log, mark, r"wordpad: close confirm", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-867-3-dialogue-wordpad.png")
+        mark = _log_size(log)
+        mon.click(wbx + 280 + 46, wby + 15)
+        _settings_wait_after(log, mark, r"wordpad: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(wx2, wy2)
+        _settings_wait_after(log, mark, r"wordpad: close confirm", 20)
+        mark = _log_size(log)
+        mon.click(wbx + 108 + 82, wby + 15)
+        _settings_wait_after(log, mark, r"wordpad: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Paint : Annuler puis Ne pas enregistrer.
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.35)
+        mon.type_text("1")
+        time.sleep(0.25)
+        ox, oy = 310, 236
+        mon.drag(ox + 20, oy + 20, 60, 0)
+        _settings_wait(log, r"paint: stroke [1-9]\d* pixels", 20)
+        px2, py2 = title_button((150, 70, 640, 500), 2)
+        pwx, pwy, pww, pwh = 151, 70 + 38, 638, 500 - 38 - 1
+        pdx = pwx + (pww - 460) // 2
+        pdy = pwy + (pwh - 170) // 2
+        pbx, pby = pdx + 460 - 12 - 372, pdy + 170 - 42
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-867-3-dialogue-paint.png")
+        mark = _log_size(log)
+        mon.click(pbx + 280 + 46, pby + 15)
+        _settings_wait_after(log, mark, r"paint: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        mark = _log_size(log)
+        mon.click(pbx + 108 + 82, pby + 15)
+        _settings_wait_after(log, mark, r"paint: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11fid867 -> menu Demarrer (logo WC_ICON_START), Win+X (clavier + souris), jumplist clavier, menus contextuels en anglais, dialogues de fermeture Notepad/WordPad/Paint avec boutons cliquables et clavier Tab+Entree")
 
 
 def run_gauss684_scenario(iso, shot=None):
@@ -36396,6 +36670,9 @@ def main():
         return
     if sc == "w11fid804":
         run_w11fid804_scenario(iso, shot)
+        return
+    if sc == "w11fid867":
+        run_w11fid867_scenario(iso, shot)
         return
     if sc == "w11fid2":
         run_w11fid2_scenario(iso, shot)

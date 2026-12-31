@@ -67,6 +67,7 @@ static int stroke_pixels = 0;
 static int paint_dirty = 0;
 static int drop_pending = 0;
 static int close_pending = 0;
+static int close_focus = 0;     /* bouton du dialogue de fermeture : 0 Enregistrer, 1 Ne pas enregistrer, 2 Annuler */
 static int close_after_save = 0;
 static char drop_path[160];
 static int stroking = 0;
@@ -1500,9 +1501,32 @@ static void paint_close_discard(void) {
     active = 0; stroking = 0; dialog = 0; size_dlg = 0; text_edit = 0; sel_dragging = 0;
     serial_write("paint: closed\n");
 }
+static void paint_close_choose(int act) {
+    close_focus = 0;
+    if (act == 0) {
+        close_pending = 0;
+        serial_write("paint: close save\n");
+        if (has_file) {
+            save_paint_path(filename);
+            paint_close();
+        } else {
+            close_after_save = 1;
+            dlg_open(1, dlg_dir);
+        }
+    } else if (act == 1) {
+        close_pending = 0;
+        serial_write("paint: close discard\n");
+        paint_close_discard();
+    } else {
+        close_pending = 0;
+        close_after_save = 0;
+        serial_write("paint: close cancel\n");
+    }
+}
 int paint_request_close(void) {
     if (!active) return 0;
     if (paint_dirty) {
+        close_focus = 0;
         close_pending = 1;
         serial_write("paint: close confirm\n");
         return 1;
@@ -1635,30 +1659,9 @@ static void dlg_key(int ch) {
 void paint_key(int ch) {
     if (!active) return;
     if (close_pending) {
-        if (ch == 'y' || ch == 'Y' || ch == '\n') {
-            close_pending = 0;
-            serial_write("paint: close save\n");
-            if (has_file) {
-                save_paint_path(filename);
-                paint_close();
-            } else {
-                close_after_save = 1;
-                dlg_open(1, dlg_dir);
-            }
-            return;
-        }
-        if (ch == 'n' || ch == 'N') {
-            close_pending = 0;
-            serial_write("paint: close discard\n");
-            paint_close_discard();
-            return;
-        }
-        if (ch == 27) {
-            close_pending = 0;
-            close_after_save = 0;
-            serial_write("paint: close cancel\n");
-            return;
-        }
+        if (ch == '\t') { close_focus = (close_focus + 1) % 3; return; }
+        int act = (ch == '\n') ? close_focus : (ch == 'y' || ch == 'Y') ? 0 : (ch == 'n' || ch == 'N') ? 1 : (ch == 27) ? 2 : -1;
+        if (act >= 0) paint_close_choose(act);
         return;
     }
     if (drop_pending) {
@@ -1944,6 +1947,19 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
             size_dlg = 0;
             serial_write("paint: size dialog cancelled\n");
             was_left = left; return 1;
+        }
+        was_left = left; return 1;
+    }
+    if (press && close_pending) {
+        int dw = 460, dh = 170;
+        int dx = wx + (ww - dw) / 2, dy = wy + (wh - dh) / 2;
+        if (dx < wx + 4) dx = wx + 4;
+        if (dy < wy + 4) dy = wy + 4;
+        int by = dy + dh - 42, bx = dx + dw - 12 - 372;
+        if (my >= by && my < by + 30 && mx >= bx) {
+            if (mx < bx + 100) { paint_close_choose(0); was_left = left; return 1; }
+            if (mx >= bx + 108 && mx < bx + 272) { paint_close_choose(1); was_left = left; return 1; }
+            if (mx >= bx + 280 && mx < bx + 372) { paint_close_choose(2); was_left = left; return 1; }
         }
         was_left = left; return 1;
     }
@@ -2521,13 +2537,18 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 12, dy + 60, "O/N : remplacer l'image ouverte", P_INK);
     }
     if (close_pending) {
-        int dx = x + (w - 360) / 2, dy = y + (h - 116) / 2;
+        int dw = 460, dh = 170;
+        int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
         if (dx < x + 4) dx = x + 4;
         if (dy < y + 4) dy = y + 4;
-        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 80);
-        gfx_fill(dx, dy, 360, 116, P_DIALOG);
-        gfx_frame(dx, dy, 360, 116, P_EDGE);
-        gfx_text_ui(dx + 12, dy + 12, "Enregistrer les modifications ?", P_INK);
-        gfx_text_ui(dx + 12, dy + 40, "Y: Enregistrer  N: Ne pas enregistrer  Echap: Annuler", P_MUTED);
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 70);
+        w11_dialog(dx, dy, dw, dh, 8, P_DIALOG, P_EDGE);
+        gfx_text_ui_bold(dx + 18, dy + 18, tr("dlg_save_changes"), P_INK);
+        gfx_text_ui_ellipsis(dx + 18, dy + 48, tr("dlg_changes_lost"), dw - 36, P_INK);
+        int by = dy + dh - 42, bx = dx + dw - 12 - 372;
+        int bh = (my >= by && my < by + 30);
+        w11_button_focus(bx, by, 100, 30, tr("dlg_save"), bh && mx >= bx && mx < bx + 100, 1, 1, close_focus == 0);
+        w11_button_focus(bx + 108, by, 164, 30, tr("dlg_dont_save"), bh && mx >= bx + 108 && mx < bx + 272, 0, 1, close_focus == 1);
+        w11_button_focus(bx + 280, by, 92, 30, tr("cancel"), bh && mx >= bx + 280 && mx < bx + 372, 0, 1, close_focus == 2);
     }
 }

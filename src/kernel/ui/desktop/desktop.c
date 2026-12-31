@@ -360,6 +360,8 @@ static int tb_ctx_x = 0, tb_ctx_y = 0;
 static int tb_ctx_count = 0;
 static int tb_ctx_ids[WIN_TOTAL];
 static char tb_ctx_app[32];
+static int tb_ctx_sel = -1;   /* ligne selectionnee au clavier dans le jumplist */
+static int tb_ctx_kbd = 0;    /* 1 quand la selection vient du clavier */
 #define TB_CTX_W 260
 #define TB_CTX_HDR 26
 #define TB_CTX_ROW 24
@@ -404,6 +406,13 @@ static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
     if (my + h > H - 4) my = H - 4 - h;
     *x = mx; *y = my;
 }
+
+/* Menu Liens rapides (Win+X), panneau Windows 11 ancre en bas a gauche. */
+#define QL_W 272
+#define QL_ROW 34
+#define QL_PAD 8
+#define QL_ROWS 8
+static int quicklink_open = 0, quicklink_sel = 0, quicklink_kbd = 0;
 
 /* Taskbar tooltip on hover. */
 static int tb_thumb_id = -1;
@@ -491,6 +500,10 @@ static int taskbar_first_app_x(int W);
 /* Defined with the context menu below; the menu's own row actions and the
  * title-bar close button both go through it. */
 static void close_window(int id);
+/* Quick Link menu (Win+X) and taskbar jumplist, defined with the input code. */
+static void quicklink_close(void);
+static void quicklink_activate(int row, int W, int H);
+static void taskbar_ctx_new_window(void);
 /* Which snap zone the drag preview is showing, 0 for none. Only a change is
  * logged, so a drag along an edge says it once instead of once per mouse
  * packet - and the release that snaps is still the existing `wm: snapped`
@@ -2402,14 +2415,6 @@ static void draw_wallpaper(int W, int H, uint64_t phase)
         gfx_blit_surface_rect(wall, wall_w, p, 0, wall_w - p, wall_h, 0, 0);
         gfx_blit_surface_rect(wall, wall_w, 0, 0, p, wall_h, wall_w - p, 0);
     }
-}
-
-static void draw_logo(int x, int y, int pane, int gap, uint32_t color)
-{
-    gfx_fill(x, y, pane, pane, color);
-    gfx_fill(x + pane + gap, y, pane, pane, color);
-    gfx_fill(x, y + pane + gap, pane, pane, color);
-    gfx_fill(x + pane + gap, y + pane + gap, pane, pane, color);
 }
 
 /* --- icons, drawn rather than shipped -------------------------------
@@ -5570,7 +5575,7 @@ static void draw_taskbar(int W, int H)
     int start_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
     if (startmenu_is_open() || start_hot)
         gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
-    draw_logo(x + 12, y + 14, 9, 2, C_ACCENT_DEEP);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_START, 24), 24, x + 10, y + 12);
     x += TB_BTN + TB_GAP;
 
     /* Search pill: a rounded field with the magnifier and the placeholder,
@@ -7107,7 +7112,7 @@ static int ctx_row_at(int mx, int my)
 /* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
 int desktop_ctx_menu_open(void)
 {
-    return ctx_open;
+    return ctx_open || quicklink_open || tb_ctx_open;
 }
 
 static void ctx_place(int mx, int my, int W, int H)
@@ -8022,6 +8027,9 @@ static void draw_ctx(int W, int H)
 static const char *const desk_openwith_apps[6] = {
     "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler"
 };
+static const char *const desk_openwith_keys[6] = {
+    "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler"
+};
 
 static void desk_openwith_rect(int W, int H, int *dx, int *dy, int *dw, int *dh)
 {
@@ -8117,7 +8125,7 @@ static void draw_desk_openwith(int W, int H)
         int hot = mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22;
         if (hot || i == desk_openwith_sel)
             gfx_round_rect(dx + 4, iy, dw - 8, 22, 4, C_HOVER);
-        gfx_text_ui(dx + 16, iy + 4, desk_openwith_apps[i], C_INK);
+        gfx_text_ui(dx + 16, iy + 4, tr(desk_openwith_keys[i]), C_INK);
     }
 }
 
@@ -8528,6 +8536,10 @@ static void handle_right_press(int mx, int my, int W, int H)
 {
     if (!gfx_ready())
         return;
+    if (quicklink_open) {
+        quicklink_close();
+        return;
+    }
     int on_taskbar = (my >= H - TASKBAR_H && my < H);
     int wc_focus = (focused() >= 0 && wins[focused()].kind == WIN_WINCRAFT);
     /* Right click in the text area of Notepad or WordPad: cut/copy/paste/select all. */
@@ -8728,6 +8740,8 @@ static void handle_right_press(int mx, int my, int W, int H)
             }
             tb_ctx_x = mx;
             tb_ctx_y = my;
+            tb_ctx_sel = -1;
+            tb_ctx_kbd = 0;
             int mh = tb_ctx_height();
             if (tb_ctx_x + TB_CTX_W > W) tb_ctx_x = W - TB_CTX_W;
             if (tb_ctx_y - mh < 0) tb_ctx_y = mh;
@@ -9469,6 +9483,90 @@ void desktop_recent_add(int id, const char *name)
 int desktop_power_confirm_active(void) { return power_confirm != 0; }
 int desktop_secure_open_active(void) { return secure_open != 0; }
 int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
+/* Active une ligne du jumplist de la barre des taches (souris ou clavier).
+ * Les journaux sont ceux du clic droit d'origine. */
+static void tb_ctx_activate(int member, int recent_idx, int item)
+{
+    int rid = tb_ctx_app_recent_id();
+    int pinned = tb_ctx_app[0] ? desktop_taskbar_app_is_pinned(tb_ctx_app)
+                               : desktop_taskbar_is_pinned(tb_ctx_id);
+    if (member >= 0 && member < tb_ctx_count) {
+        int mid = tb_ctx_ids[member];
+        if (mid >= 0 && mid < WIN_TOTAL && wins[mid].open) {
+            if (wins[mid].min) {
+                wins[mid].min = 0; wins[mid].anim_min = 0;
+                wins[mid].anim_open = anim_clock(); wins[mid].paint_slide = ANIM_TRAVEL;
+                serial_write("wm: window restored from taskbar\n");
+            }
+            raise_window(mid);
+            serial_write("wm: taskgroup pick ");
+            serial_write(wins[mid].title);
+            serial_write("\n");
+        }
+    } else if (recent_idx >= 0 && rid >= 0 && rid < WIN_TOTAL && recent_idx < recent_count[rid]) {
+        const char *rname = recent_files[rid][recent_idx];
+        serial_write("wm: jumplist recent open ");
+        serial_write(rname);
+        serial_write("\n");
+        klog("wm: jumplist recent open %s", rname);
+        if (rid == WIN_NOTE) {
+            desktop_open_note(rname);
+        } else if (rid == WIN_EXPLORER) {
+            if (!wins[WIN_EXPLORER].open) open_fixed(WIN_EXPLORER);
+            else { wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER); }
+            painted_once = 0;
+        }
+    } else if (item == 0) {
+        taskbar_ctx_new_window();
+        serial_write("wm: jumplist action new\n");
+    } else if (item == 1) {
+        if (tb_ctx_app[0]) {
+            desktop_taskbar_app_pin(tb_ctx_app, !pinned);
+        } else if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
+            desktop_taskbar_pin(tb_ctx_id, !pinned);
+        }
+        serial_write(pinned ? "wm: jumplist action unpin\n" : "wm: jumplist action pin\n");
+    } else if (item == 2) {
+        int cid = -1;
+        if (!tb_ctx_app[0]) cid = tb_ctx_id;
+        else {
+            int prid = tb_ctx_app_recent_id();
+            if (prid >= 0 && prid < WIN_TOTAL && wins[prid].open) cid = prid;
+        }
+        if (cid >= 0 && cid < WIN_TOTAL && wins[cid].open) {
+            serial_write("wm: taskbar close ");
+            serial_write(wins[cid].title ? wins[cid].title : "");
+            serial_write("\n");
+            klog("wm: taskbar close %s", wins[cid].title ? wins[cid].title : "");
+            close_window(cid);
+        }
+        serial_write("wm: jumplist action close\n");
+    }
+}
+
+static int tb_ctx_row_count(void)
+{
+    int rn = tb_ctx_recent_n();
+    return (tb_ctx_count > 1 ? tb_ctx_count : 0) + rn + 3;
+}
+
+static void tb_ctx_activate_row(int row)
+{
+    int member = -1, recent_idx = -1, item = -1;
+    int rn = tb_ctx_recent_n();
+    int base = 0;
+    if (tb_ctx_count > 1) {
+        if (row >= 0 && row < tb_ctx_count) member = row;
+        base += tb_ctx_count;
+    }
+    if (rn > 0) {
+        if (row >= base && row < base + rn) recent_idx = row - base;
+        base += rn;
+    }
+    if (row >= base && row < base + 3) item = row - base;
+    tb_ctx_activate(member, recent_idx, item);
+}
+
 int desktop_typing(void)
 {
     if (snip_mode) return 1;
@@ -9488,6 +9586,7 @@ int desktop_typing(void)
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
+                           quicklink_open || tb_ctx_open ||
                            fileclip_modal() || uac_open || app);
 }
 
@@ -9578,6 +9677,61 @@ int desktop_key_char(int ch)
     }
     if (fileclip_modal()) {
         if (fileclip_key(ch)) { painted_once = 0; return 1; }
+    }
+    if (quicklink_open) {
+        if (ch == 27) {
+            serial_write("wm: quicklink cancel\n");
+            quicklink_close();
+            return 1;
+        }
+        if (ch == 0x1E || ch == 0x1F) {
+            quicklink_kbd = 1;
+            if (ch == 0x1F) quicklink_sel = (quicklink_sel + 1) % QL_ROWS;
+            else quicklink_sel = (quicklink_sel + QL_ROWS - 1) % QL_ROWS;
+            serial_write("wm: quicklink select ");
+            serial_write_dec((uint64_t)quicklink_sel);
+            serial_write("\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == ' ') {
+            int row = quicklink_sel;
+            serial_write("wm: quicklink key activate ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+            quicklink_activate(row, gfx_width(), gfx_height());
+            return 1;
+        }
+        return 1;
+    }
+    if (tb_ctx_open) {
+        int total = tb_ctx_row_count();
+        if (ch == 27) {
+            tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; painted_once = 0;
+            serial_write("wm: jumplist closed\n");
+            return 1;
+        }
+        if (ch == 0x1F || ch == 0x1E) {
+            tb_ctx_kbd = 1;
+            if (tb_ctx_sel < 0) tb_ctx_sel = (ch == 0x1F) ? 0 : total - 1;
+            else tb_ctx_sel = (tb_ctx_sel + (ch == 0x1F ? 1 : total - 1)) % total;
+            serial_write("wm: jumplist select ");
+            serial_write_dec((uint64_t)tb_ctx_sel);
+            serial_write("\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            int row = tb_ctx_sel < 0 ? 0 : tb_ctx_sel;
+            serial_write("wm: jumplist key activate ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+            tb_ctx_activate_row(row);
+            klog("wm: task button menu");
+            tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; painted_once = 0;
+            return 1;
+        }
+        tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; painted_once = 0;
     }
     if (icon_renaming) {
         if (ch == 27) { icon_renaming = 0; icon_rename_idx = -1; painted_once = 0; return 1; }
@@ -9740,7 +9894,8 @@ int desktop_key_char(int ch)
         run_normalize_path(line, (int)sizeof line);
         int matched = 1;
         if (strcmp(line, "calc") != 0 && strcmp(line, "note") != 0 &&
-            strcmp(line, "notepad") != 0 && strcmp(line, "media") != 0 &&
+            strcmp(line, "notepad") != 0 && strcmp(line, "wordpad") != 0 &&
+            strcmp(line, "write") != 0 && strcmp(line, "media") != 0 &&
             strcmp(line, "store") != 0 && strcmp(line, "terminal") != 0 &&
             strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
@@ -9890,6 +10045,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
                 serial_write("shell: running 'notepad' from the prompt\n");
                 desktop_open_note(NULL);
+            } else if (strcmp(line, "wordpad") == 0 || strcmp(line, "write") == 0) {
+                serial_write("shell: running 'wordpad' from the prompt\n");
+                desktop_open_wordpad(NULL);
             } else if (strcmp(line, "sticky") == 0) {
                 serial_write("shell: running 'sticky' from the prompt\n");
                 desktop_open_sticky();
@@ -10711,6 +10869,129 @@ static void snap_key_window(int id, int key, int W, int H)
  * is also why these take no mouse state: a shortcut is valid wherever the
  * pointer happens to be, which is the point of a shortcut.
  */
+/* --- Quick Link menu (Win+X) ------------------------------------------- */
+
+static const char *const ql_log_names[QL_ROWS] = {
+    "terminal", "explorer", "search", "settings",
+    "taskmgr", "network", "display", "power"
+};
+static const char *const ql_label_keys[QL_ROWS] = {
+    "ql_terminal", "ql_explorer", "ql_search", "ql_settings",
+    "ql_taskmgr", "ql_network", "ql_display", "ql_power"
+};
+static const enum wc_icon ql_icons[QL_ROWS] = {
+    WC_ICON_TERMINAL, WC_ICON_EXPLORER, WC_ICON_SEARCH, WC_ICON_SETTINGS,
+    WC_ICON_SYSTEM, WC_ICON_NETWORK, WC_ICON_DESKTOP, WC_ICON_POWER
+};
+
+static int quicklink_height(void)
+{
+    return QL_PAD * 2 + QL_ROWS * QL_ROW + 16;
+}
+
+static int quicklink_row_y(int y, int row)
+{
+    int ry = y + QL_PAD + row * QL_ROW;
+    if (row >= 3) ry += 8;
+    if (row >= 7) ry += 8;
+    return ry;
+}
+
+static void quicklink_rect(int W, int H, int *x, int *y, int *w, int *h)
+{
+    *w = QL_W;
+    *h = quicklink_height();
+    *x = 12;
+    *y = H - TASKBAR_H - *h - 10;
+    if (*y < 4) *y = 4;
+    if (*x + *w > W) *x = W - *w - 4;
+    if (*x < 4) *x = 4;
+}
+
+static int quicklink_row_at(int mx, int my, int W, int H)
+{
+    int x, y, w, h;
+    quicklink_rect(W, H, &x, &y, &w, &h);
+    if (mx < x + 4 || mx >= x + w - 4) return -1;
+    for (int i = 0; i < QL_ROWS; i++) {
+        int ry = quicklink_row_y(y, i);
+        if (my >= ry && my < ry + QL_ROW - 2) return i;
+    }
+    return -1;
+}
+
+static void quicklink_close(void)
+{
+    if (!quicklink_open) return;
+    quicklink_open = 0;
+    quicklink_kbd = 0;
+    quicklink_sel = 0;
+    painted_once = 0;
+    serial_write("wm: quicklink closed\n");
+}
+
+static void quicklink_activate(int row, int W, int H)
+{
+    if (row < 0 || row >= QL_ROWS) return;
+    quicklink_open = 0;
+    quicklink_kbd = 0;
+    quicklink_sel = row;
+    painted_once = 0;
+    serial_write("wm: quicklink action ");
+    serial_write(ql_log_names[row]);
+    serial_write("\n");
+    if (row == 0) {
+        desktop_open_terminal_at("");
+    } else if (row == 1) {
+        open_fixed(WIN_EXPLORER);
+        explorer_open_at("docs");
+        serial_write("wm: explorer opened\n");
+    } else if (row == 2) {
+        search_open_box();
+    } else if (row == 3) {
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(0);
+        serial_write("wm: settings opened\n");
+    } else if (row == 4) {
+        desktop_open_taskmgr();
+    } else if (row == 5) {
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(2);
+        serial_write("wm: settings opened\n");
+    } else if (row == 6) {
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(6);
+        serial_write("wm: settings opened\n");
+    } else {
+        shutdown_box = 1;
+        serial_write("wm: shutdown box opened\n");
+    }
+    (void)W;
+    (void)H;
+}
+
+static void draw_quicklink(int W, int H)
+{
+    int x, y, w, h;
+    quicklink_rect(W, H, &x, &y, &w, &h);
+    int mx = mouse_x(), my = mouse_y();
+    int hot = quicklink_row_at(mx, my, W, H);
+    if (hot < 0 && quicklink_kbd) hot = quicklink_sel;
+    gfx_shadow_round(x, y, w, h, WIN_RADIUS, 22, 7, 150);
+    gfx_round_rect(x, y, w, h, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, WIN_RADIUS - 1, C_BODY);
+    int sep1 = y + QL_PAD + 3 * QL_ROW + 3;
+    int sep2 = y + QL_PAD + 3 * QL_ROW + 8 + 4 * QL_ROW + 3;
+    gfx_fill(x + 10, sep1, w - 20, 1, C_CHROME_EDGE);
+    gfx_fill(x + 10, sep2, w - 20, 1, C_CHROME_EDGE);
+    for (int i = 0; i < QL_ROWS; i++) {
+        int ry = quicklink_row_y(y, i);
+        if (i == hot) gfx_round_rect(x + 4, ry, w - 8, QL_ROW - 2, 4, C_HOVER);
+        gfx_blit_argb(wc_icon_pixels(ql_icons[i], 16), 16, x + 14, ry + 8);
+        gfx_text_ui(x + 42, ry + 8, tr(ql_label_keys[i]), C_INK);
+    }
+}
+
 void desktop_clipboard_history_push(const char *text, int len)
 {
     if (!text || len <= 0) return;
@@ -10788,6 +11069,8 @@ void desktop_key(int ev)
             klog("wm: tray hidden closed");
         }
     }
+    if (quicklink_open && ev != WC_SYS_QUICKLINK && ev != WC_SYS_ALT_UP && ev != WC_SYS_ESCAPE)
+        quicklink_close();
 
     if (login_active)
         return;                /* the lock screen owns every desktop chord */
@@ -11008,6 +11291,27 @@ void desktop_key(int ev)
             break;
         }
         snap_key_window(id, key, W, H);
+        break;
+    }
+
+    case WC_SYS_QUICKLINK: {
+        serial_write("wm: shortcut Win+X\n");
+        serial_write("wm: hotkey win-x\n");
+        if (quicklink_open) { quicklink_close(); break; }
+        run_close();
+        ctx_close();
+        if (tb_ctx_open) { tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; }
+        if (qs_open) qs_open = 0;
+        if (power_open) power_open = 0;
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (notif_open) notif_close();
+        if (search_open) search_close();
+        if (clip_hist_open) clip_hist_open = 0;
+        quicklink_open = 1;
+        quicklink_sel = 0;
+        quicklink_kbd = 0;
+        painted_once = 0;
+        serial_write("wm: quicklink opened\n");
         break;
     }
 
@@ -11647,6 +11951,8 @@ void desktop_key(int ev)
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
         else if (run_open) { run_close(); }
+        else if (quicklink_open) { serial_write("wm: quicklink cancel\n"); quicklink_close(); }
+        else if (tb_ctx_open) { tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; painted_once = 0; serial_write("wm: jumplist closed\n"); }
         else if (ctx_open) { ctx_close(); }
         else if (clock_ctx_open) { clock_ctx_open = 0; painted_once = 0; }
         else if (startmenu_is_open()) {
@@ -12821,6 +13127,18 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (quicklink_open) {
+        int row = quicklink_row_at(mx, my, W, H);
+        if (row >= 0) {
+            serial_write("wm: quicklink click ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+            quicklink_activate(row, W, H);
+        } else {
+            quicklink_close();
+        }
+        return;
+    }
     if (widgets_open) {
         int wbw = widgets_btn_w(W);
         int on_btn = my >= H - TASKBAR_H && wbw > 0 && mx >= 8 && mx < 8 + wbw;
@@ -13155,9 +13473,6 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
     if (tb_ctx_open) {
-        int rid = tb_ctx_app_recent_id();
-        int pinned = tb_ctx_app[0] ? desktop_taskbar_app_is_pinned(tb_ctx_app)
-                                   : desktop_taskbar_is_pinned(tb_ctx_id);
         int x, y;
         tb_ctx_menu_rect(W, H, &x, &y);
         int item = -1, member = -1, recent_idx = -1;
@@ -13180,60 +13495,11 @@ static void handle_press(int mx, int my, int W, int H)
             else if (my >= ry + TB_CTX_ROW && my < ry + 2 * TB_CTX_ROW) item = 1;
             else if (my >= ry + 2 * TB_CTX_ROW && my < ry + 3 * TB_CTX_ROW) item = 2;
         }
-        if (member >= 0 && member < tb_ctx_count) {
-            int mid = tb_ctx_ids[member];
-            if (mid >= 0 && mid < WIN_TOTAL && wins[mid].open) {
-                if (wins[mid].min) {
-                    wins[mid].min = 0; wins[mid].anim_min = 0;
-                    wins[mid].anim_open = anim_clock(); wins[mid].paint_slide = ANIM_TRAVEL;
-                    serial_write("wm: window restored from taskbar\n");
-                }
-                raise_window(mid);
-                serial_write("wm: taskgroup pick ");
-                serial_write(wins[mid].title);
-                serial_write("\n");
-            }
-        } else if (recent_idx >= 0 && rid >= 0 && rid < WIN_TOTAL && recent_idx < recent_count[rid]) {
-            const char *rname = recent_files[rid][recent_idx];
-            serial_write("wm: jumplist recent open ");
-            serial_write(rname);
-            serial_write("\n");
-            klog("wm: jumplist recent open %s", rname);
-            if (rid == WIN_NOTE) {
-                desktop_open_note(rname);
-            } else if (rid == WIN_EXPLORER) {
-                if (!wins[WIN_EXPLORER].open) open_fixed(WIN_EXPLORER);
-                else { wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER); }
-                painted_once = 0;
-            }
-        } else if (item == 0) {
-            taskbar_ctx_new_window();
-            serial_write("wm: jumplist action new\n");
-        } else if (item == 1) {
-            if (tb_ctx_app[0]) {
-                desktop_taskbar_app_pin(tb_ctx_app, !pinned);
-            } else if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
-                desktop_taskbar_pin(tb_ctx_id, !pinned);
-            }
-            serial_write(pinned ? "wm: jumplist action unpin\n" : "wm: jumplist action pin\n");
-        } else if (item == 2) {
-            int cid = -1;
-            if (!tb_ctx_app[0]) cid = tb_ctx_id;
-            else {
-                int rid = tb_ctx_app_recent_id();
-                if (rid >= 0 && rid < WIN_TOTAL && wins[rid].open) cid = rid;
-            }
-            if (cid >= 0 && cid < WIN_TOTAL && wins[cid].open) {
-                serial_write("wm: taskbar close ");
-                serial_write(wins[cid].title ? wins[cid].title : "");
-                serial_write("\n");
-                klog("wm: taskbar close %s", wins[cid].title ? wins[cid].title : "");
-                close_window(cid);
-            }
-            serial_write("wm: jumplist action close\n");
-        }
+        tb_ctx_activate(member, recent_idx, item);
         klog("wm: task button menu");
         tb_ctx_open = 0;
+        tb_ctx_sel = -1;
+        tb_ctx_kbd = 0;
         painted_once = 0;
         return;
     }
@@ -14195,9 +14461,11 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_CALC)
             calcwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
-        else if (w->kind == WIN_NOTE)
+        else if (w->kind == WIN_NOTE) {
             notewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+            if (!notewin_active()) close_window(id);
+        }
         else if (w->kind == WIN_STORE) {
             storewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
@@ -14223,9 +14491,11 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_PDF)
             pdfwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                          w->h - TITLE_H - 1);
-        else if (w->kind == WIN_WORDPAD)
+        else if (w->kind == WIN_WORDPAD) {
             wordpad_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+            if (!wordpad_active()) close_window(id);
+        }
         else if (w->kind == WIN_WEATHER)
             weatherwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                              w->h - TITLE_H - 1);
@@ -17847,6 +18117,7 @@ void desktop_frame(void)
             (top_at_mouse == i || (focused() == i && paint_capturing()))) {
             paint_changed |= paint_frame(mx, my, left, pw->x + 1, pw->y + TITLE_H,
                                          pw->w - 2, pw->h - TITLE_H - 1);
+            if (!paint_active()) close_window(i);
         }
     }
     for (int wi = 0; wi < WIN_TOTAL; wi++) {
@@ -18139,6 +18410,11 @@ void desktop_frame(void)
          * own rect is damage on every frame that repaints. */
         if (ctx_open)
             dmg_add(W, H, ctx_x, ctx_y, CTX_W, ctx_height());
+        if (quicklink_open) {
+            int qlx, qly, qlw, qlh;
+            quicklink_rect(W, H, &qlx, &qly, &qlw, &qlh);
+            dmg_add(W, H, qlx, qly, qlw, qlh);
+        }
         if (qs_open) {
             int qx, qy;
             qs_rect(W, H, &qx, &qy);
@@ -18538,14 +18814,17 @@ void desktop_frame(void)
         gfx_text_ui_ellipsis(x + 10, y + 7, tr(title), TB_CTX_W - 20, C_INK);
         gfx_fill(x + 6, y + TB_CTX_HDR - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
         int ryy = y + TB_CTX_HDR + 2;
+        int rowi = 0;
         if (tb_ctx_count > 1) {
             for (int k = 0; k < tb_ctx_count; k++) {
                 int ry = ryy + k * TB_CTX_ROW;
-                int hot = mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW;
+                int hot = (mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW) ||
+                          (tb_ctx_kbd && tb_ctx_sel == rowi);
                 if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);
                 int mid = tb_ctx_ids[k];
                 const char *mt = (mid >= 0 && mid < WIN_TOTAL) ? wins[mid].title : "";
                 gfx_text_ui_ellipsis(x + 18, ry + 6, tr(mt), TB_CTX_W - 28, C_INK);
+                rowi++;
             }
             ryy += tb_ctx_count * TB_CTX_ROW;
             gfx_fill(x + 6, ryy - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
@@ -18556,12 +18835,14 @@ void desktop_frame(void)
             ryy += TB_CTX_ROW;
             for (int k = 0; k < rn && k < RECENT_MAX; k++) {
                 int ry = ryy + k * TB_CTX_ROW;
-                int hot = mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW;
+                int hot = (mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW) ||
+                          (tb_ctx_kbd && tb_ctx_sel == rowi);
                 if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);
                 const char *rnme = recent_files[rid][k];
                 const char *base = rnme;
                 for (const char *q = rnme; *q; q++) if (*q == '/' || *q == '\\') base = q + 1;
                 gfx_text_ui_ellipsis(x + 18, ry + 6, base, TB_CTX_W - 28, C_INK);
+                rowi++;
             }
             ryy += rn * TB_CTX_ROW;
             gfx_fill(x + 6, ryy - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
@@ -18573,9 +18854,11 @@ void desktop_frame(void)
         };
         for (int i = 0; i < 3; i++) {
             int ry = ryy + i * TB_CTX_ROW;
-            int hot = mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW;
+            int hot = (mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW) ||
+                      (tb_ctx_kbd && tb_ctx_sel == rowi);
             if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);
             gfx_text_ui_ellipsis(x + 10, ry + 6, items[i], TB_CTX_W - 20, C_INK);
+            rowi++;
         }
     }
     if (notif_open) {
@@ -18790,6 +19073,8 @@ void desktop_frame(void)
         draw_run(W, H);                /* Win+R, above the windows and panels */
     if (search_open)
         draw_search(W, H);
+    if (quicklink_open)
+        draw_quicklink(W, H);
     if (ctx_open)
         draw_ctx(W, H);                /* the second button's menu              */
     if (clock_ctx_open)

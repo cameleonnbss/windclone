@@ -17,7 +17,11 @@ Checks, in order:
   5. every ICO the generator names is committed, is a real .ico file and
      carries a 256 px frame (the original art stays in the repository);
   6. docs/ICONS.md lists exactly the enum, with the same source path and the
-     same stored sizes the generator writes.
+     same stored sizes the generator writes;
+  7. the browser toolbar glyph masks (src/browser/render/browser_icons.h)
+     match tools/assets/mkbrowsericons.py: 14 named 16x16 masks, every one
+     drawn (not blank) and used by browser_gfx_ui.c, with the source code
+     points and labels the generator names.
 
 Run: python3 tools/ci/check-icons.py   (exit 0 = the shell's icons are real)
 No Pillow needed: the arrays are parsed from the generated C.
@@ -31,6 +35,9 @@ ICONS_C = os.path.join(ROOT, "src/kernel/ui/desktop/icons_data.c")
 ICONS_H = os.path.join(ROOT, "src/kernel/include/icons.h")
 ICONS_MD = os.path.join(ROOT, "docs/ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
+BROWSER_ICONS_H = os.path.join(ROOT, "src/browser/render/browser_icons.h")
+BROWSER_GFX_UI_C = os.path.join(ROOT, "src/browser/render/browser_gfx_ui.c")
+BROWSER_GEN = os.path.join(ROOT, "tools/assets/mkbrowsericons.py")
 
 errors = []
 notes = []
@@ -139,6 +146,72 @@ def ico_frames(path):
     return frames
 
 
+def check_browser_icons():
+    """Audit the 14 browser toolbar masks against their generator."""
+    if not os.path.exists(BROWSER_ICONS_H):
+        fail("src/browser/render/browser_icons.h is missing - run tools/assets/mkbrowsericons.py")
+        return 0
+    head = read(BROWSER_ICONS_H)
+    body = re.search(r"enum browser_icon \{(.*?)\};", head, re.S)
+    if not body:
+        fail("browser_icons.h has no enum browser_icon")
+        return 0
+    ids = [n for n in re.findall(r"\bBI_([A-Z0-9_]+),", body.group(1))
+           if n != "COUNT"]
+    gen = read(BROWSER_GEN) if os.path.exists(BROWSER_GEN) else ""
+    rows = re.findall(r'\("([A-Z0-9_]+)",\s*0x([0-9A-Fa-f]+),\s*"([^"]+)"\)',
+                      gen)
+    if not rows:
+        fail("tools/assets/mkbrowsericons.py has no ICONS table")
+        return len(ids)
+    if ids != [r[0] for r in rows]:
+        fail("browser_icons.h enum does not match mkbrowsericons.py (%d vs %d names)"
+             % (len(ids), len(rows)))
+    entries = re.findall(
+        r"\{ /\* BI_([A-Z0-9_]+): U\+([0-9A-Fa-f]+), ([^*]+) \*/(.*?)\}",
+        head, re.S)
+    if len(entries) != len(ids):
+        fail("browser_icons.h has %d masks for %d enum ids"
+             % (len(entries), len(ids)))
+    want_cp = {name: cp.upper() for name, cp, _desc in rows}
+    want_desc = {name: desc.strip() for name, _cp, desc in rows}
+    seen = {}
+    for name, cp, desc, data in entries:
+        vals = [int(v) for v in re.findall(r"\b\d+\b", data)]
+        if len(vals) != 256:
+            fail("BI_%s has %d mask values instead of 256" % (name, len(vals)))
+            continue
+        if max(vals) < 200 or min(vals) > 0:
+            fail("BI_%s mask has no real ink or no transparent pixel" % name)
+        ink = sum(1 for v in vals if v)
+        if ink < 256 // 20:
+            fail("BI_%s mask drew almost nothing (%d px)" % (name, ink))
+        if cp.upper() != want_cp.get(name, ""):
+            fail("BI_%s says U+%s but mkbrowsericons.py uses U+%s"
+                 % (name, cp.upper(), want_cp.get(name, "?")))
+        if desc.strip() != want_desc.get(name, "?"):
+            fail("BI_%s label %r differs from mkbrowsericons.py %r"
+                 % (name, desc.strip(), want_desc.get(name, "?")))
+        key = tuple(vals)
+        if key in seen:
+            fail("BI_%s mask is the same as BI_%s" % (name, seen[key]))
+        seen[key] = name
+    used = set()
+    if os.path.exists(BROWSER_GFX_UI_C):
+        src = read(BROWSER_GFX_UI_C)
+        src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)
+        src = re.sub(r"//[^\n]*", " ", src)
+        used = set(re.findall(r"\bBI_([A-Z0-9_]+)\b", src)) - {"COUNT"}
+    for name in ids:
+        if name not in used:
+            fail("BI_%s is in browser_icons.h but browser_gfx_ui.c never uses it"
+                 % name)
+    for name in sorted(used - set(ids)):
+        fail("browser_gfx_ui.c asks for BI_%s which browser_icons.h does not define"
+             % name)
+    return len(entries)
+
+
 def main():
     ids = enum_ids()
     data = arrays()
@@ -242,10 +315,11 @@ def main():
                 fail("docs/ICONS.md gives sizes %s for WC_ICON_%s; the "
                      "generator stores %s" % (sizes, name, want_sizes))
 
-    report(len(ids), len(data))
+    browser_n = check_browser_icons()
+    report(len(ids), len(data), browser_n)
 
 
-def report(count=0, arrays_n=0):
+def report(count=0, arrays_n=0, browser_n=0):
     for note in notes:
         print("note: " + note)
     if errors:
@@ -254,7 +328,8 @@ def report(count=0, arrays_n=0):
         print("%d problem(s) with the icon image" % len(errors))
         sys.exit(1)
     print("icons: %d ids, %d arrays (16/24/32/48/64 px), no placeholder, "
-          "no duplicate, every call site covered" % (count, arrays_n))
+          "no duplicate, every call site covered; browser: %d glyph masks audited"
+          % (count, arrays_n, browser_n))
 
 
 if __name__ == "__main__":

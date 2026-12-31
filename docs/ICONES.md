@@ -5,13 +5,14 @@ Ce document accompagne `docs/ICONS.md` (inventaire généré par
 chaque icône, ce qu'elle était avant le chantier icônes (0.1.788) et ce
 qu'elle est devenue, puis ce que le lot 0.1.805 a changé.
 
-Résultat (0.1.860) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
+Résultat (0.1.867) : **90 identifiants, 450 tableaux** (16, 24, 32, 48 et
 64 px). Chaque application, jeu, dossier et élément système a sa vraie icône :
 soit une icône Windows du pack HaydenReeve/WindowsIcons (63), soit une icône
-libre créditée (4 : Tetris et Visionneuse PDF en Fluent UI MIT, WinCraft en
+libre créditée (5 : Tetris et Visionneuse PDF en Fluent UI MIT, WinCraft en
 textures CC0 ambientCG, DOOM en icône libre Chocolate Doom, GPL-2.0, artwork
-de Helena Peic Tukuljac / @Hella), soit un symbole réel de la police Segoe
-Fluent Icons (22, symboles de coque seulement).
+de Helena Peic Tukuljac / @Hella, et le logo Windows 11 du bouton Démarrer,
+géométrie du domaine public de `docs/windows-logo.svg`), soit un symbole réel
+de la police Segoe Fluent Icons (22, symboles de coque seulement).
 Aucune icône d'application, de jeu, de dossier ou d'élément système n'est un
 dessin maison ni un glyphe Segoe Fluent de remplacement.
 
@@ -23,6 +24,7 @@ dessin maison ni un glyphe Segoe Fluent de remplacement.
 | Fluent UI System Icons (Microsoft) : Tetris, Visionneuse PDF | `resources/icons/free/fluentui/` (ICO, `sources/tetris.svg`, `sources/document_pdf.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | WinCraft : bloc de terre herbe, textures 64×64 ambientCG Grass001 + Ground037 | `resources/icons/free/wincraft/` (ICO, `sources/grass_top.png`, `sources/grass_side.png`, `LICENCE-ambientCG.txt`, `SOURCES.md`) | CC0 1.0 Universal | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Icône DOOM : Chocolate Doom `doom.svg` (artwork Helena Peic Tukuljac / @Hella, dépôt `chocolate-doom/icon` maintenu par Simon Howard) | `resources/icons/free/doom/` (`doom.ico`, `doom.png`, `sources/doom.svg`, `LICENSE-GPL-2.0.txt`, `SOURCES.md`) | GPL-2.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Logo Windows 11 du bouton Démarrer (`WC_ICON_START`), quatre carreaux `#0078d4` | `resources/icons/free/start/` (`start.ico`, `sources/start.svg`) | géométrie du domaine public, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `resources/icons/free/start/` |
 | Segoe Fluent Icons (Microsoft) : symboles de coque | `resources/fonts/Segoe Fluent Icons.ttf` | EULA Microsoft copié à côté | `docs/CREDITS.md`, `resources/icons/NOTICE.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub, ou pour
@@ -34,6 +36,8 @@ WinCraft les deux PNG 64×64 CC0 du jeu) sont committés à côté des ICO.
 - l'icône DOOM (SVG carré 64×64 du projet Chocolate Doom, artwork de Helena
   Peic Tukuljac / @Hella, GPL-2.0, original inchangé) est rendue à chaque
   taille par resvg ; la trame 256 px est aussi enregistrée en PNG `doom.png` ;
+- le logo Démarrer est dessiné à chaque taille avec la géométrie du SVG
+  (carreaux et écarts en pixels entiers, pour garder les écarts transparents) ;
 - le bloc WinCraft est projeté depuis `grass_top.png` et `grass_side.png` sur
   le cube isométrique du jeu (sommet haut `(0.5, 0.02)`, droite `(0.98, 0.26)`,
   avant `(0.5, 0.50)`, gauche `(0.02, 0.26)`, bas `(0.5, 0.98)`, faces
@@ -372,16 +376,30 @@ Corrections apportées par ce lot :
   `docs/ICONS.md` correspondent au générateur, en plus des contrôles existants
   (existence, tailles stockées, placeholders, doublons, ICO 256 px, appels).
 
+## Lot fidélité Windows 11 0.1.867
+
+- **Logo du bouton Démarrer** : il n'est plus tracé par `draw_logo`. C'est
+  maintenant une vraie icône du catalogue, `WC_ICON_START` (90e icône),
+  rasterisée aux tailles 16, 24, 32, 48, 64 et 256 px dans
+  `resources/icons/free/start/start.ico` par `tools/assets/mkfreeicons.py`
+  depuis la géométrie de `resources/icons/free/start/sources/start.svg`
+  (même dessin que `docs/windows-logo.svg`, quatre carreaux `#0078d4`).
+  La barre des tâches la dessine en 24 px (`gfx_blit_argb` dans
+  `desktop.c`). `docs/ICONS.md` passe à 90 icônes et 450 tableaux ARGB.
+- **Pictogrammes de la barre d'outils du navigateur** : les 14 glyphes
+  Segoe Fluent 16×16 de `src/browser/render/browser_icons.h` (BACK U+E72B,
+  FWD U+E72A, RELOAD U+E72C, STOP U+E711, HOME U+E80F, STAR U+E734,
+  LOCK U+E72E, PAGE U+E7C3, SEARCH U+E721, CONTACT U+E77B, COLLECTIONS
+  U+E8A4, DOWNLOAD U+E896, HISTORY U+E81C, PLUS U+E710) sont désormais
+  audités par `tools/ci/check-icons.py` : 14 noms et codes conformes à
+  `tools/assets/mkbrowsericons.py`, 256 valeurs alpha par masque, aucun
+  masque vide ou en double, chaque glyphe utilisé par `browser_gfx_ui.c`.
+  Ils restent des symboles d'interface hors énumération `WC_ICON_*`, comme
+  les glyphes Segoe Fluent du shell.
+
 ## Ce qui reste
 
 - Les anciennes captures `icones-*.png` de `docs/screenshots/` datent de
   0.1.820 et montrent l'ancien wordmark DOOM ; les captures 0.1.860
   `icones-doom-0.1.860-*.png` montrent l'icône Chocolate Doom actuelle. Les
   refaire toutes n'est pas nécessaire ; ce serait un lot de captures séparé.
-- Les pictogrammes de la barre d'outils du navigateur ne sont plus des
-  masques 9×9 : le lot 0.1.861 les remplace par 14 glyphes 16×16 Segoe Fluent
-  (masques alpha générés par `tools/assets/mkbrowsericons.py` dans
-  `src/browser/render/browser_icons.h`, rendus par `gfx_icon`/`gfx_icon_s`).
-  Ils restent des symboles de l'interface, hors liste `docs/ICONS.md`.
-- Le logo du bouton Démarrer est tracé par `draw_logo` (quatre carreaux,
-  comme Windows 11) et n'est pas un `WC_ICON_*`.

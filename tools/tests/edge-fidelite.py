@@ -20,6 +20,7 @@ import importlib.util
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -249,7 +250,28 @@ def wait_log(log, mark, pat, timeout=90.0):
         if m:
             return m
         time.sleep(0.3)
-    raise SystemExit("edge-fidelite: missing %r (tail: %s)" % (pat, lread(log)[-600:]))
+    raise SystemExit("edge-fidelite: missing %r after %.0fs (mark=%d, tail: %s)"
+                     % (pat, timeout, mark, lread(log)[-1200:]))
+
+
+def free_port():
+    """Un port libre sur l'hote, pour ne pas buter sur un 8080 deja pris."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def wait_port(port, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise SystemExit("edge-fidelite: wcweb n'ecoute pas sur le port %d" % port)
 
 
 def main():
@@ -271,11 +293,13 @@ def main():
     red = [1] * (32 * 32)
     with open(os.path.join(webdir, "anim.gif"), "wb") as fh:
         fh.write(anim_gif([dark, red], 32, 32, 20))
+    port = free_port()
+    base = "http://10.0.2.2:%d" % port
     web = subprocess.Popen(
         [sys.executable, os.path.join(os.path.dirname(HERE), "net", "wcweb.py"),
-         "8080", webdir],
+         str(port), webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
+    wait_port(port)
     os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
     disk = qd._fresh_disk("fidelite")
     log, monp, qmpp = ("/tmp/wc-edgefidelite.log", "/tmp/wc-fid-mon", "/tmp/wc-fid-qmp")
@@ -283,12 +307,23 @@ def main():
     shots = os.path.join(ROOT, "captures")
     try:
         qd._wc_clean_desktop(mon, W, H)
+        # Ouvrir le terminal par Win+R et attendre qu'il soit pret : sur un
+        # hote charge, cliquer tout de suite la barre de titre tapait dans le
+        # bureau et aucune commande navigateur ne partait.
+        time.sleep(0.35)
+        mark = qd._log_size(log)
+        mon.qmp.chord("meta_l-r")
+        wait_log(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("terminal")
+        mon.key("ret")
+        wait_log(log, mark, r"wm: terminal opened at", 40)
+        time.sleep(0.4)
         # create a real file in the WindClone filesystem for the file picker
         mark = qd._log_size(log)
         qd._ui_term_type(mon, W, H, "echo bonjour > /note.txt\n")
-        time.sleep(1.2)
+        wait_log(log, mark, r"shell: echo exited with 0", 20)
         mark = qd._log_size(log)
-        qd._ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/fid.html\n")
+        qd._ui_term_type(mon, W, H, "browser %s/fid.html\n" % base)
         wait_log(log, mark, r"browser: title Fidelite rendu")
         wait_log(log, mark, r"gfx: font ok ttf 32220", 40)
         end = time.time() + 30
@@ -345,7 +380,7 @@ def main():
         mark = qd._log_size(log)
         mon.key("ctrl-l")
         time.sleep(0.3)
-        mon.type_text("http://10.0.2.2:8080/form.html\n")
+        mon.type_text(base + "/form.html\n")
         wait_log(log, mark, r"browser: title Formulaires HTML5", 40)
         time.sleep(0.8)
         shot(mon, os.path.join(shots, "edge-fidelite-3-formulaire.png"))
@@ -408,7 +443,8 @@ def main():
         time.sleep(0.3)
         mon.key("ret")
         wait_log(log, mark, r"browser: form valid", 20)
-        wait_log(log, mark, r"browser: form http://10\.0\.2\.2:8080/echo\.html\?.*tags=beta&tags=gamma&fichier=note\.txt", 20)
+        wait_log(log, mark, r"browser: form " + re.escape(base) +
+                 r"/echo\.html\?.*tags=beta&tags=gamma&fichier=note\.txt", 20)
         wait_log(log, mark, r"browser: title Echo recu", 40)
         time.sleep(0.5)
         shot(mon, os.path.join(shots, "edge-fidelite-8-form-valide.png"))

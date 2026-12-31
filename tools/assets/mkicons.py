@@ -67,6 +67,7 @@ ICONS = [
      "Terminal : fenêtre, bureau, menu Démarrer, barre des tâches"),
     ("NOTEPAD",     "ico", "applications/notepad", "Bloc-notes : fenêtre, bureau, menu Démarrer"),
     ("BROWSER",     "ico", "applications/edge", "Navigateur"),
+    ("START",       "free", "start/start", "Logo du bouton Démarrer : quatre carreaux bleus #0078d4 (barre des tâches)"),
     ("PHOTOS",      "ico", "applications/photos", "Photos : fenêtre, bureau, menu Démarrer"),
     ("STORE",       "ico", "applications/store", "Store : fenêtre, bureau, menu Démarrer ; Applications (Paramètres)"),
     ("CALENDAR",    "ico", "applications/calendar", "Calendrier, panneau de l'horloge"),
@@ -171,6 +172,7 @@ BLURB = {
     "TERMINAL": "Console",
     "NOTEPAD": "Bloc-notes",
     "BROWSER": "Navigateur",
+    "START": "Logo Windows 11 (quatre carreaux bleus, domaine public)",
     "PHOTOS": "Photos",
     "TASKMGR": "Gestionnaire de tâches",
     "STORE": "Sac de courses",
@@ -644,7 +646,8 @@ def write_md(icons):
                 "arrow icon: Windows draws those as font glyphs, so the generator renders "
                 "the same glyphs from Microsoft's own font. The application and game icons "
                 "the pack lacks are free artwork from Fluent UI System Icons (MIT), the "
-                "WinCraft CC0 textures and the Chocolate Doom icon (GPL-2.0, artwork by "
+                "WinCraft CC0 textures, the Windows 11 Start logo (public-domain "
+                "geometry from `docs/windows-logo.svg`) and the Chocolate Doom icon (GPL-2.0, artwork by "
                 "Helena Peic Tukuljac / @Hella; DOOM is a trademark of its owner); "
                 "every application has its own real icon and none is left as a Segoe Fluent "
                 "replacement glyph. Nothing on this list is drawn by hand or invented. "

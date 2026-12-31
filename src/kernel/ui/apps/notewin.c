@@ -167,6 +167,7 @@ static struct ntab tabs[NTABS];
 static int ntab = 1;
 static int curtab = 0;
 static int tab_close_pending = 0;
+static int close_focus = 0;     /* bouton du dialogue de fermeture : 0 Enregistrer, 1 Ne pas enregistrer, 2 Annuler */
 static int drop_pending = 0;
 static char drop_path[128];
 
@@ -1798,7 +1799,7 @@ void notewin_close(void){
 int notewin_request_close(void){
     if(!active) return 0;
     note_state_save();
-    if(dirty){ close_dirty = 1; tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; }
+    if(dirty){ close_dirty = 1; tab_close_pending=0; close_focus=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; }
     active=0; return 0;
 }
 
@@ -2247,18 +2248,20 @@ void notewin_key(int ch){
         esc_state=1; esc_tick=timer_ticks(); return;
     }
 
-    if(dlg==DLG_CLOSE){
-        if(tab_close_pending){
-            if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: tab close save\n"); do_save(); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
-            if(ch=='n'||ch=='N'){ serial_write("notewin: tab close discard\n"); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
-            if(ch==27){ serial_write("notewin: tab close cancel\n"); dlg=DLG_NONE; tab_close_pending=0; return; }
-            return;
-        }
-        if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); return; }
-        if(ch=='n'||ch=='N'){ serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); return; }
-        if(ch==27){ serial_write("notewin: close cancel\n"); close_dirty=0; dlg=DLG_NONE; return; }
-        return;
+if(dlg==DLG_CLOSE){
+    if(ch=='\t'){ close_focus = (close_focus + 1) % 3; return; }
+    int act = (ch=='\n') ? close_focus : (ch=='y'||ch=='Y') ? 0 : (ch=='n'||ch=='N') ? 1 : (ch==27) ? 2 : -1;
+    if(act < 0) return;
+    close_focus = 0;
+    if(tab_close_pending){
+        if(act==0){ serial_write("notewin: tab close save\n"); do_save(); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
+        if(act==1){ serial_write("notewin: tab close discard\n"); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
+        serial_write("notewin: tab close cancel\n"); dlg=DLG_NONE; tab_close_pending=0; return;
     }
+    if(act==0){ serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); return; }
+    if(act==1){ serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); return; }
+    serial_write("notewin: close cancel\n"); close_dirty=0; dlg=DLG_NONE; return;
+}
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         if(dlg_overwrite){
             if(ch=='y'||ch=='Y'||ch=='o'||ch=='O'||ch=='\n'||ch==19){
@@ -2346,7 +2349,7 @@ void notewin_key(int ch){
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; repl_count=0; serial_write("notewin: replace dialog opened\n"); return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
     if(ch==23){ /* Ctrl+W close tab */ tab_close_request(curtab); return; }
-    if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ close_dirty=1; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
+    if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ close_dirty=1; close_focus=0; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
     if(ch=='\n'){ insert_char('\n'); return; }
@@ -2406,7 +2409,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             else if(i==5){ dlg=DLG_FIND; find_focus=0; }
             else if(i==6){ font_menu=!font_menu; format_menu=0; }
             else if(i==7){ format_menu=!format_menu; font_menu=0; }
-            else if(i==8){ tab_close_pending=0; if(dirty){ close_dirty=1; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+            else if(i==8){ tab_close_pending=0; if(dirty){ close_dirty=1; close_focus=0; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
             else if(i==9){ do_pdf_export(); }
             else if(i==10){ do_print_real(); }
             else if(i==11){ note_preview_open(); }
@@ -2414,6 +2417,34 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         return;
     }
     /* dialog buttons and list clicks */
+    if(dlg==DLG_CLOSE){
+        int dw=460, dh=170;
+        int dx=wx+(ww-dw)/2, dy=wy+(wh-dh)/2;
+        if(dx<wx+4) dx=wx+4;
+        if(dy<wy+4) dy=wy+4;
+        int by=dy+dh-42, bx=dx+dw-12-372;
+        if(my>=by && my<by+30 && mx>=bx){
+            if(mx<bx+100){
+                close_focus=0;
+                if(tab_close_pending){ serial_write("notewin: tab close save\n"); do_save(); dlg=DLG_NONE; tab_close_pending=0; tab_close(); }
+                else { serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); }
+                return;
+            }
+            if(mx>=bx+108 && mx<bx+272){
+                close_focus=0;
+                if(tab_close_pending){ serial_write("notewin: tab close discard\n"); dlg=DLG_NONE; tab_close_pending=0; tab_close(); }
+                else { serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); }
+                return;
+            }
+            if(mx>=bx+280 && mx<bx+372){
+                close_focus=0;
+                if(tab_close_pending){ serial_write("notewin: tab close cancel\n"); dlg=DLG_NONE; tab_close_pending=0; }
+                else { serial_write("notewin: close cancel\n"); close_dirty=0; dlg=DLG_NONE; }
+                return;
+            }
+        }
+        return;
+    }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         int dx=wx+10, dy=wy+30, dw=ww-20, dh=wh-40;
         if(mx>=dx+8 && mx<dx+8+84 && my>=dy+52 && my<dy+52+22){
@@ -2695,16 +2726,21 @@ void notewin_draw(int x,int y,int w,int h){
     }
     /* dialogs */
     if(dlg==DLG_CLOSE){
-        int dx=x+w/4, dy=y+h/3, dw=w/2, dh=80;
-        gfx_fill(dx,dy,dw,dh,N_DIALOG);
-        gfx_frame(dx,dy,dw,dh,N_EDGE);
-        if(tab_close_pending){
-            gfx_text_ui(dx+8,dy+8,"Fermer l'onglet modifie ?",N_INK);
-            gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Fermer sans  Esc: Annuler",N_INK);
-        } else {
-            gfx_text_ui(dx+8,dy+8,"Enregistrer les modifications ?",N_INK);
-            gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Ne pas  Esc: Annuler",N_INK);
-        }
+        int dw=460, dh=170;
+        int dx=x+(w-dw)/2, dy=y+(h-dh)/2;
+        if(dx<x+4) dx=x+4;
+        if(dy<y+4) dy=y+4;
+        gfx_blend_rect(x,y,w,h,gfx_rgb(0,0,0),70);
+        w11_dialog(dx,dy,dw,dh,8,N_DIALOG,N_EDGE);
+        gfx_text_ui_bold(dx+18,dy+18,tr("dlg_save_changes"),N_INK);
+        gfx_text_ui_ellipsis(dx+18,dy+48,
+            tab_close_pending?tr("dlg_close_modified_tab"):tr("dlg_changes_lost"),
+            dw-36,N_INK);
+        int by=dy+dh-42, bx=dx+dw-12-372;
+        int bh=(my>=by && my<by+30);
+        w11_button_focus(bx,by,100,30,tr("dlg_save"),bh && mx>=bx && mx<bx+100,1,1,close_focus==0);
+        w11_button_focus(bx+108,by,164,30,tr("dlg_dont_save"),bh && mx>=bx+108 && mx<bx+272,0,1,close_focus==1);
+        w11_button_focus(bx+280,by,92,30,tr("cancel"),bh && mx>=bx+280 && mx<bx+372,0,1,close_focus==2);
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         int dx=x+10, dy=y+30, dw=w-20, dh=h-40;

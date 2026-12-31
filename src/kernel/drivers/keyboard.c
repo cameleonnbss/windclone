@@ -666,6 +666,13 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+X opens the Quick Link menu (Windows 11). The X is consumed. */
+    if (base == 0x2D && win_down && !ctrl_down && !alt_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_QUICKLINK);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* Win+L locks the session. The L never reaches a document. */
     if (base == 0x26 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_LOCK);

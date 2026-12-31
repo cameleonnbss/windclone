@@ -14,5 +14,7 @@
  * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
 
 /* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
-#define WC_VERSION "0.1.866"
+
+/* 0.1.867 : fidelite Windows 11 (Liens rapides Win+X, jumplist clavier, menus FR/EN, dialogues, logo Demarrer, glyphes navigateur). */
+#define WC_VERSION "0.1.867"
 #endif

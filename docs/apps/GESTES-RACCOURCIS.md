@@ -207,3 +207,53 @@ Scénario `lot47gestes` : double-clic sur `DossierTest`, glisser de `un.txt`
 sur WordPad et Photos, Win+gauche/droite/haut/bas, collage dans les quatre
 coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
 `captures/lot47-gestes-dossier.png` et `captures/lot47-gestes-coin.png`.
+
+## Fidélité Windows 11 — 0.1.867
+
+- **Win+X (menu Liens rapides)** : panneau ancré en bas à gauche (272 px,
+  8 lignes de 34 px, coins arrondis, ombre, séparateurs) avec les entrées
+  Windows 11 : Terminal, Explorateur de fichiers, Rechercher, Paramètres,
+  Gestionnaire des tâches, Réseau, Affichage, Arrêter ou se connecter
+  (libellés FR/EN). Chaque entrée lance une action réelle : Terminal
+  (`wm: terminal opened at`), Explorateur sur `docs` (`wm: explorer opened`),
+  recherche (`wm: search opened`), Paramètres pages 0/2/6
+  (`wm: settings page 0|2|6`), Gestionnaire des tâches, ou boîte d'arrêt
+  (`wm: shutdown box opened`). Navigation complète au clavier (flèches
+  haut/bas avec surbrillance, Entrée active, Échap annule) et à la souris
+  (survol, clic, clic à l'extérieur ferme). Journaux : `wm: shortcut Win+X`,
+  `wm: hotkey win-x`, `wm: quicklink opened`, `wm: quicklink select <n>`,
+  `wm: quicklink key activate <n>`, `wm: quicklink click <n>`,
+  `wm: quicklink action <terminal|explorer|search|settings|taskmgr|network|display|power>`,
+  `wm: quicklink cancel`, `wm: quicklink closed`.
+- **Jumplist de la barre des tâches au clavier** : le menu du clic droit sur
+  une icône (actions Ouvrir une nouvelle fenêtre / Épingler / Fermer, fichiers
+  récents et groupe de fenêtres) se pilote aux flèches haut/bas (surlignage),
+  Entrée active la ligne, Échap ferme. Journaux `wm: jumplist select <n>`,
+  `wm: jumplist key activate <n>`, `wm: task button menu`,
+  `wm: jumplist closed`, en plus des journaux d'action existants
+  (`wm: jumplist action new|pin|unpin|close`, `wm: jumplist recent open`,
+  `wm: taskgroup pick`).
+- **Menus contextuels traduits** : les menus texte, terminal, barre des tâches
+  et titre de fenêtre passent par la table i18n (`tr()`), ainsi que le
+  sélecteur « Ouvrir avec ». En français les libellés restent identiques ; en
+  anglais ils deviennent Cut/Copy/Paste/Select all, New tab/Close tab/Split/
+  Clear/Close window, Manage windows/Taskbar settings/Show desktop/Side by
+  side/Stack windows, Move/Size/Minimize/Maximize/Restore/Close et Open with.
+- **Dialogues de fermeture Bloc-notes, WordPad et Paint** : un document
+  modifié affiche un vrai dialogue Windows 11 centré (460×170, voile sombre,
+  titre et message localisés, ombre portée) avec trois boutons cliquables :
+  **Enregistrer** (accent, focus par défaut), **Ne pas enregistrer**,
+  **Annuler**. Survol à la souris, anneau de focus et clavier **Tab** pour
+  passer d'un bouton à l'autre puis **Entrée** pour activer le bouton
+  sélectionné ; les raccourcis Y/N/Échap et les journaux existants
+  (`notewin: close|tab close save|discard|cancel`, `wordpad: close
+  confirm|save|discard|cancel`, `paint: close save|discard|cancel`) sont
+  conservés ; WordPad journalise aussi la demande et la décision (`wordpad:
+  close confirm`).
+- **Scénario QEMU `w11fid867`** : menu Démarrer (logo `WC_ICON_START`),
+  Win+X au clavier (flèches, Échap, Terminal, Paramètres) et à la souris
+  (Réseau), jumplist au clavier (flèches, Entrée, Échap), passage en anglais
+  puis menu contextuel « View », clavier Tab+Entrée dans le dialogue du
+  Bloc-notes et clics réels sur les boutons Annuler et Ne pas enregistrer
+  des trois dialogues de fermeture. Captures réelles :
+  `docs/screenshots/w11-0.1.867-*.png`.

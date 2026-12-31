@@ -1802,3 +1802,24 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Captures réelles de QEMU sur l'ISO 0.1.863 (vérifiées à l'œil) :
   `docs/screenshots/wincraft-0.1.863-{eau-a,eau-b,ombres,nether-a,nether-b}.png`
   et paires avant/après `wincraft-0.1.863-avant-{eau,ombres,nether}.png`.
+## Lot fidélité Windows 11 0.1.867 (Liens rapides, jumplist clavier, menus FR/EN, dialogues)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Le lot réutilise uniquement
+  les ressources libres déjà présentes dans le dépôt : les icônes 16 px des
+  Liens rapides (`WC_ICON_TERMINAL`, `WC_ICON_EXPLORER`, `WC_ICON_SEARCH`,
+  `WC_ICON_SETTINGS`, `WC_ICON_SYSTEM`, `WC_ICON_NETWORK`, `WC_ICON_DESKTOP`,
+  `WC_ICON_POWER`) proviennent du pack Windows propre au projet
+  (`resources/icons/windows/`, artwork Microsoft, pack
+  HaydenReeve/WindowsIcons déjà crédité) ; les textes de l'interface
+  utilisent la police Selawik (Microsoft, SIL OFL 1.1,
+  `resources/fonts/selawk.ttf`) et les glyphes Segoe Fluent Icons (Microsoft)
+  déjà présents. Aucun dessin, texte ou son tiers n'a été copié pour ce lot.
+- Le logo du bouton Démarrer (`WC_ICON_START`) reprend la géométrie de
+  `docs/windows-logo.svg` (Windows_logo_-_2021.svg, Wikimedia Commons,
+  domaine public, déjà crédité dans la section README 0.1.809) ; il est
+  rasterisé en ICO par `tools/assets/mkfreeicons.py` depuis
+  `resources/icons/free/start/sources/start.svg`. Les 14 glyphes de la barre
+  d'outils du navigateur restent les glyphes Segoe Fluent Icons (Microsoft)
+  déjà crédités ; aucun fichier tiers nouveau n'est ajouté pour ce lot.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.867 listées dans
+  `docs/screenshots/README.md`.

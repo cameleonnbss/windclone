@@ -19,6 +19,7 @@ Sets and rights (full text in resources/icons/NOTICE.md):
                  the square SVG is rendered at every size and the 256 px PNG is
                  written beside the ICO
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
+  start        - logo Windows 11 (`docs/windows-logo.svg`, domaine public)
   wincraft     - ambientCG Grass001 + Ground037 textures, CC0 1.0 (LICENCE-ambientCG.txt)
 
 Run: PYTHONPATH=/path/to/pillow:/path/to/resvg-py python3 tools/assets/mkfreeicons.py
@@ -28,7 +29,7 @@ import io
 import os
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw
 import resvg_py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,9 @@ ICONS = {
     "fluentui": [
         ("tetris", "tetris.svg"),
         ("pdf", "document_pdf.svg"),
+    ],
+    "start": [
+        ("start", None),
     ],
     "wincraft": [
         ("wincraft", None),
@@ -113,6 +117,23 @@ def _cube_pixel(px, tex_top, tex_side, u, v):
     return (0, 0, 0, 0)
 
 
+def render_start(size):
+    """The Windows 11 Start logo at exactly size x size, transparent gaps.
+
+    Same four-square geometry as docs/windows-logo.svg (2311 / 4875 pane);
+    integer pixels keep the 2 px gaps crisp at 16-32 px instead of fading
+    into an anti-aliased flat square."""
+    pane = size * 2311 // 4875
+    gap = size - 2 * pane
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for x, y in ((0, 0), (pane + gap, 0), (0, pane + gap),
+                 (pane + gap, pane + gap)):
+        d.rectangle([x, y, x + pane - 1, y + pane - 1],
+                    fill=(0x00, 0x78, 0xD4, 255))
+    return im
+
+
 def render_wincraft(size):
     """The WinCraft grass block at exactly size x size, from the CC0 textures."""
     base = os.path.join(FREE, "wincraft", "sources")
@@ -136,10 +157,14 @@ def main():
         base = os.path.join(FREE, set_name)
         for name, src in icons:
             if src is None:
-                if set_name != "wincraft":
+                if set_name == "start":
+                    frames = {size: render_start(size) for size in SIZES}
+                    label = "resources/icons/free/start/sources/start.svg"
+                elif set_name == "wincraft":
+                    frames = {size: render_wincraft(size) for size in SIZES}
+                    label = "resources/icons/free/wincraft/sources/grass_{top,side}.png"
+                else:
                     sys.exit("no renderer for %s/%s" % (set_name, name))
-                frames = {size: render_wincraft(size) for size in SIZES}
-                label = "resources/icons/free/wincraft/sources/grass_{top,side}.png"
             else:
                 path = os.path.join(base, "sources", src)
                 if not os.path.exists(path):

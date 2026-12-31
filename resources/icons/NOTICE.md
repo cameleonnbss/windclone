@@ -103,6 +103,17 @@ and 256 px), so no size is a resample of another. Microsoft Fluent UI has no
 application icon for the PDF viewer because Windows 11 opens PDF files in
 Edge, so the open-source Document PDF glyph is the Microsoft-drawn PDF page.
 
+### Start button logo - Windows 11 (`resources/icons/free/start/`)
+
+The Start button used to draw four rectangles in code. It now uses a real
+icon, `WC_ICON_START`, built from the same vector as `docs/windows-logo.svg`
+(Windows_logo_-_2021.svg on Wikimedia Commons, simple public-domain geometry:
+four `#0078d4` squares). The SVG is committed as `sources/start.svg` and
+`tools/assets/mkfreeicons.py` draws every ICO frame (16, 24, 32, 48, 64 and
+256 px) with the same four-square geometry, snapped to whole pixels so the
+gaps stay transparent at small sizes. The Windows logo and name are Microsoft trademarks, used here
+only as a visual reference in an unaffiliated hobby project.
+
 ### WinCraft - grass block from the CC0 textures (`resources/icons/free/wincraft/`)
 
 WinCraft is an original game with no official icon, and no Mojang or
