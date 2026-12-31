@@ -2158,6 +2158,14 @@ Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`, ISO 0.1.858
 (fusionnee avec main 0.1.857 des applis Windows 11 au moment du push).
 Mesures QEMU 8.2.2 TCG sur hote partage : les cycles varient de +/-10-20 %.
 
+La fusion avec main 0.1.857 (ISO 0.1.858) a ete revalidee : `make test-net`,
+`make test-pe`, `make test-cxx` verts, `kernel-perf.py` `PERF OK`
+(`pmm_free=7264`, `text_ui=20 ms text8=12 ms`), `heapbench` PASS
+(`free=7263->7263`, tas 2,15 us, buddy 0,59 us), `schedtest` PASS
+(`ctx=21758 avg=25308 cycles/7 us`). Les chiffres avant/apres ci-dessous
+restent ceux du lot noyau mesures avant cette fusion (ISO 0.1.856,
+`free=8085`).
+
 ### Integrations
 
 - PR #259 (tas sans extents, buddy par zones et ordre 14, FPU paresseux,
@@ -2227,9 +2235,9 @@ Mesures QEMU 8.2.2 TCG sur hote partage : les cycles varient de +/-10-20 %.
   `tests/cxx/tcp_test.c` verifie les memes 31 cas avec des segments de
   1400 octets et 2800 octets en file.
 - `netbench` (echo TCP 127.0.0.1:9001 via SLIRP) : `SYS_SOCKET` 1833
-  cycles/appel sur la base fusionnee, ~1700-1910 apres (chemin court deja
-  fusionne, ecart = bruit hote) ; `SYS_SEND` 8 o ~3241-3825 cycles/appel et
-  `SYS_RECV` 8 o ~4069-4471 cycles/appel apres fusion.
+  cycles/appel sur la base fusionnee, ~1700-2030 apres (chemin court deja
+  fusionne, ecart = bruit hote) ; `SYS_SEND` 8 o ~3241-6210 cycles/appel et
+  `SYS_RECV` 8 o ~4069-8517 cycles/appel apres fusion (hote partage).
 - Debit bulk (32 lots de 4096 o = 131 072 o, echo TCP) : **impossible avant
   le correctif BUFE** (bloque au 9e lot par la desynchronisation RX) ; avec
   BUFE et MSS 1000 : **66 Kio/s** (51 307 cycles/octet) ; avec MSS 1400 :
