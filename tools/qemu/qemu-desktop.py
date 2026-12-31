@@ -35492,6 +35492,129 @@ def run_w11849_scenario(iso, shot=None):
     print("    ok: w11849 -> Photos (liste 3 images du dossier, precedent/suivant aux fleches gauche/droite, zoom +/-, F11 plein ecran, diaporama 3 s automatique en %.1fs)" % elapsed)
 
 
+
+def run_w11850_scenario(iso, shot=None):
+    """0.1.850 : Calculatrice scientifique. Valeurs connues avec les touches
+    a la souris (sin, cos, tan, log, ln, sqrt, x^y, e) et au clavier
+    (chiffres, parentheses, operateurs, Retour arriere, Entree), memoire
+    M+/MR/MC et historique des calculs."""
+    disk = _fresh_disk("w11850")
+    log, monp, qmpp = ("/tmp/wc-w11850.log", "/tmp/wc-w11850-mon", "/tmp/wc-w11850-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.4)
+        # Mouse: switch to scientific mode.
+        mark = _log_size(log)
+        mon.click(254, 131)
+        _settings_wait_after(log, mark, r"calc: mode scientifique", 20)
+        # Keyboard: Backspace/Delete really removes the last digit.
+        mark = _log_size(log)
+        mon.type_text("123")
+        mon.key("backspace")
+        mon.type_text("+4=")
+        _settings_wait_after(log, mark, r"calc: 12 \+ 4 = 16", 20)
+        # sin(30) = 0.5 : mouse button, keyboard argument.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(248, 296)                     # sin
+        mon.type_text("30)=")
+        _settings_wait_after(log, mark, r"calc: sin\(30\) = 0\.5", 20)
+        # cos(60) = 0.5.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(334, 296)                     # cos
+        mon.type_text("60)=")
+        _settings_wait_after(log, mark, r"calc: cos\(60\) = 0\.5", 20)
+        # tan(45) = 1.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(420, 296)                     # tan
+        mon.type_text("45)=")
+        _settings_wait_after(log, mark, r"calc: tan\(45\) = 1\b", 20)
+        # log(1000) = 3.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(506, 296)                     # log
+        mon.type_text("1000)=")
+        _settings_wait_after(log, mark, r"calc: log\(1000\) = 3\b", 20)
+        # log(100) = 2 : mouse button, keyboard argument.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(506, 296)                     # log
+        mon.type_text("100)=")
+        _settings_wait_after(log, mark, r"calc: log\(100\) = 2\b", 20)
+        # ln(e) = 1 : two mouse buttons, keyboard ')' and '='.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(248, 330)                     # ln
+        mon.click(506, 364)                     # e
+        mon.type_text(")=")
+        _settings_wait_after(log, mark, r"calc: ln\(e\) = 1\b", 20)
+        # 2^10 = 1024 : keyboard base, mouse x^y, keyboard exponent.
+        mark = _log_size(log)
+        mon.type_text("c2")
+        mon.click(506, 330)                     # x^y
+        mon.type_text("10=")
+        _settings_wait_after(log, mark, r"calc: 2 \^ 10 = 1024\b", 20)
+        # sqrt(9) = 3 : mouse sqrt, keyboard argument.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(334, 330)                     # sqrt
+        mon.type_text("9)=")
+        _settings_wait_after(log, mark, r"calc: sqrt\(9\) = 3\b", 20)
+        # sqrt(81) = 9 : same button, known value from the request.
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(334, 330)                     # sqrt
+        mon.type_text("81)=")
+        _settings_wait_after(log, mark, r"calc: sqrt\(81\) = 9\b", 20)
+        # Parentheses and precedence, keyboard only: (2+3)*4 = 20.
+        mark = _log_size(log)
+        mon.type_text("c(2+3)*4=")
+        _settings_wait_after(log, mark, r"calc: \(2 \+ 3\) \* 4 = 20\b", 20)
+        # Memory M+/MR/MC with the mouse, indicator M on/off.
+        mark = _log_size(log)
+        mon.type_text("c12")
+        mon.click(327, 131)                     # M+
+        _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
+        _settings_wait_after(log, mark, r"calc: indicateur M on", 20)
+        mark = _log_size(log)
+        mon.type_text("c")
+        mon.click(423, 131)                     # MR
+        _settings_wait_after(log, mark, r"calc: memoire rappelee", 20)
+        mon.type_text("=")
+        _settings_wait_after(log, mark, r"calc: 12 = 12\b", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-w11-850-calc.png")
+        mark = _log_size(log)
+        mon.click(471, 131)                     # MC
+        _settings_wait_after(log, mark, r"calc: memoire effacee", 20)
+        _settings_wait_after(log, mark, r"calc: indicateur M off", 20)
+        # History: open, select the top entry, recall its expression.
+        mark = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, mark, r"calc: historique ouvert", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-w11-850-calc-historique.png")
+        mark = _log_size(log)
+        mon.click(430, 323)                     # first history row
+        _settings_wait_after(log, mark, r"calc: historique selection 0", 20)
+        mark = _log_size(log)
+        mon.click(430, 578)                     # Reprendre
+        _settings_wait_after(log, mark, r"calc: historique reprise 12", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"calc: closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -36081,6 +36204,7 @@ def main():
             ("w11837maj", run_w11837maj_scenario),
             ("w11848", run_w11848_scenario),
             ("w11849", run_w11849_scenario),
+            ("w11850", run_w11850_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),
