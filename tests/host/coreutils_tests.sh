@@ -382,7 +382,7 @@ chk id_uid "$("$B/id_host_bin" -u)" "$(id -u)"
 chk id_fmt "$("$B/id_host_bin" | grep -c 'uid=')" "1"
 chk whoami_last "$("$B/whoami_host_bin" | tail -n 1 | wc -l | tr -d ' ')" "1"
 chk uname_a "$("$B/uname_host_bin" -a | cut -d' ' -f1)" "Linux"
-chk uname_r "$("$B/uname_host_bin" -r)" "0.1.824"
+chk uname_r "$("$B/uname_host_bin" -r)" "0.1.830"
 t0=$(date +%s%N)
 "$B/sleep_host_bin" 0.15
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -439,6 +439,42 @@ chmod 755 "$TMP/wbin/mytool"
 chk which_found "$(PATH="$TMP/wbin:$PATH" "$B/which_host_bin" mytool)" "$TMP/wbin/mytool"
 PATH="$TMP/wbin:$PATH" "$B/which_host_bin" no_such_tool_xyz >/dev/null 2>&1
 chk which_missing "$?" "1"
+
+# ---- 0.1.830 : pstree, pgrep, pkill, renice, nice with real priority -------
+PST=$("$B/pstree_host_bin" -p)
+chk pstree_root "$(printf '%s\n' "$PST" | head -n 1 | grep -c '^ps(')" "1"
+chk pstree_sleep "$(printf '%s\n' "$PST" | grep -c '^  sleep(4001)$')" "1"
+chk pstree_defunct "$(printf '%s\n' "$PST" | grep -c '^  defunct(4002)$')" "1"
+chk pstree_root_arg "$("$B/pstree_host_bin" 4001)" "sleep"
+"$B/pstree_host_bin" 99999 >/dev/null 2>&1
+chk pstree_missing "$?" "1"
+chk pgrep_sleep "$("$B/pgrep_host_bin" sleep)" "4001"
+chk pgrep_l "$("$B/pgrep_host_bin" -l sleep)" "4001 sleep"
+chk pgrep_f "$("$B/pgrep_host_bin" -f defunct)" "4002"
+"$B/pgrep_host_bin" -x sle >/dev/null 2>&1
+chk pgrep_x_no "$?" "1"
+"$B/pgrep_host_bin" no_such_proc_xyz >/dev/null 2>&1
+chk pgrep_none "$?" "1"
+
+sleep 30 &
+SP=$!
+chk pgrep_real "$(WC_HOST_PROC_PID=$SP WC_HOST_PROC_NAME=wcsleeper "$B/pgrep_host_bin" -x wcsleeper)" "$SP"
+chk pgrep_real_l "$(WC_HOST_PROC_PID=$SP WC_HOST_PROC_NAME=wcsleeper "$B/pgrep_host_bin" -l wcsleeper)" "$SP wcsleeper"
+WC_HOST_PROC_PID=$SP WC_HOST_PROC_NAME=wcsleeper "$B/pkill_host_bin" -TERM wcsleeper
+prc=$?
+wait "$SP"
+st=$?
+chk pkill_real "$prc/$st" "0/143"
+"$B/pkill_host_bin" no_such_proc_xyz >/dev/null 2>&1
+chk pkill_none "$?" "1"
+
+chk nice_current0 "$(cu nice)" "0"
+chk renice_zero "$("$B/renice_host_bin" 0 4001)" "4001: old priority 0, new priority 0"
+chk renice_nice10 "$("$B/renice_host_bin" 10 4001)" "4001: old priority 0, new priority 3"
+chk renice_nice19 "$("$B/renice_host_bin" -n 19 4001)" "4001: old priority 0, new priority 7"
+chk renice_neg10 "$("$B/renice_host_bin" -n -10 4001)" "4001: old priority 0, new priority -2"
+"$B/renice_host_bin" 5 99999 >/dev/null 2>&1
+chk renice_missing "$?" "1"
 
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

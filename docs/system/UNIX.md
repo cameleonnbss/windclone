@@ -2130,3 +2130,46 @@ haut).
   whoami/passwd/kill et objets noyau procfs/proc/vfs verts. `pkgtop.sh` adapte
   aux nouvelles colonnes. QEMU, xorriso et nasm absents du bac a sable :
   scenarios noyau/FAT16/FAT32 reels non rejoues.
+
+
+## Base Unix 0.1.830 : shell, jobs et taches planifiees (issue #239)
+
+- Shell et jobs : `jobs -l` affiche PID, etat (`Running`, `Stopped`, `Done`),
+  signal/exit et la commande complete ; `SIGTSTP` (Ctrl+Z) suspend vraiment
+  le groupe au premier plan cote noyau (`PROC_STOPPED`, `proc_signal_group_kernel`),
+  `waitpid` remonte les arrets/reprises (`WC_WUNTRACED`/`WC_WCONTINUED`,
+  codes `WC_WAIT_STOPPED`/`WC_WAIT_CONTINUED`), `fg` reprend et attend, `bg`
+  renvoie `SIGCONT` et affiche `Running`, `kill %1`/`wait %1`/`$!` operent sur
+  le groupe. `logout` est un builtin d'exit.
+- Tuyaux et redirections : `|&` connecte stdout et stderr au tuyau suivant,
+  `>&2`/`1>&2` envoient stdout vers stderr, `2>&1`, `2>`, `>>`, `<<` restent
+  disponibles, `tee` s'utilise dans un tuyau, `set -o pipefail` et `$?` apres
+  tuyau sont verifies.
+- `cron` : `crond` lance chaque tache en arriere-plan (`sh -c`/`su USER -c`)
+  et suit jusqu'a 8 processus actifs (`-> started PID`, `-> exit N` dans
+  `/var/log/cron`, relecture toutes les secondes pour reaper) ; il lit
+  `/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/crontabs/USER` et les
+  fichiers plats `/var/spool/cron/USER` ; `crontab -l/-e/-u/-r` inchanges.
+- `at` : file unique `/var/spool/at` partagee par `at`, `atq`, `atrm` et
+  `atd` (fichiers d'ID avec en-tete `# at KEY USER DATE`) ; `at 14:30`,
+  `at now + N minutes`, `at midnight`, `atq`/`atrm` ; atd lance les taches
+  dues en arriere-plan et retire le fichier apres execution.
+- Comptes : `/etc/passwd` et `/etc/shadow` sont lus (`account_shadow_get`
+  consulte l'overlay `/var/lib/users/shadow` puis `/etc/shadow` de l'initrd) ;
+  `login` verifie le mot de passe sauf `-f`, puis pose `USER`, `HOME`,
+  `SHELL` et lance le shell du compte ; `getty [-f] [USER] [-c CMD]` verifie
+  le compte et remplace le processus par `/bin/login` ; `logout` ferme
+  proprement.
+- Suivi des taches : nouveaux `pstree [-p] [PID]` (arbre depuis
+  `SYS_PROC_LIST`), `pgrep`/`pkill` (`-x`, `-f`, `-l`, `-n`, signaux
+  `-TERM`/`-KILL`/`-9`...), `renice [-n] PRIORITE PID...` ; `nice` appelle
+  maintenant `SYS_SETPRIORITY` dans l'enfant (priorite noyau -5..7, nice
+  -20..19) et `nice` seul affiche la niceness courante.
+- Preuves : `tests/host/sh_tests.sh` 126 -> 147 controles, `tests/host/coreutils_tests.sh`
+  252 -> 272, `tests/cxx/cron_test.c` 299 -> 306 (parse `at 14:30`, report,
+  erreurs) ; scenarios invites enrichis `unixbgjobs.sh`, `unixcronat.sh`,
+  `unixusers.sh` (non executes ici : QEMU absent).
+- Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios invites
+  reels n'ont pas ete lances ; Ctrl+Z n'agit que sur le groupe au premier plan
+  et pas sur un programme qui possede deja le clavier ; `pkill`/`pgrep`
+  cassent le motif en sous-chaine (pas d'ERE POSIX complete).

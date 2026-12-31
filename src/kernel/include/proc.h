@@ -101,6 +101,7 @@ enum proc_state {
                       * unless the wake that carried its pid and code already
                       * answered that wait, in which case it ends here       */
     PROC_BLOCKED,     /* asleep in wait(): only a child's exit wakes it     */
+    PROC_STOPPED,     /* suspended by SIGSTOP/SIGTSTP until SIGCONT         */
     PROC_KERNEL       /* a slot owned by kernel code, not by a CPU context:
                        * the desktop shell's own entry. It has no address
                        * space and no trap frame, so the scheduler must never
@@ -182,6 +183,9 @@ struct proc {
     int      wake_pending;          /* 1 = a child's death has already promised
                                      * this wait() its pid; also the guard that
                                      * keeps a second death from overwriting it  */
+    int      stop_sig;              /* signal that stopped this task (SIGTSTP)  */
+    int      stop_reported;         /* 1 = parent already saw this stop event   */
+    int      cont_reported;         /* 1 = SIGCONT happened, not yet reported   */
     int      blocked_on;            /* BLOCK_* — what a PROC_BLOCKED slot waits
                                      * for. The wake source has to match it, or a
                                      * keystroke would answer a wait() and a

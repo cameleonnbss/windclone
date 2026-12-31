@@ -738,6 +738,30 @@ puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
 `tools/tests/test-python.py`.
 
 
+## Lot 7 — Java etendu et md2html C++ (0.1.829)
+
+`src/user/jvm.cpp` couvre maintenant les champs statiques (avec `ConstantValue`
+et `putstatic`), `tableswitch`/`lookupswitch`, les tableaux primitifs et de
+references (`newarray`/`anewarray`, chargement/stockage, `arraylength`), les
+methodes `String` (`equals`, `charAt`, `substring`, `toUpperCase`,
+`toLowerCase`, `isEmpty`, `indexOf`, `startsWith`, `endsWith`, `concat`,
+`toString`), `StringBuilder.append` pour `char`/`boolean`/`long`/`int`/`String`,
+`Integer.parseInt`/`toString`, `String.valueOf`, `Math.abs`/`max`/`min`,
+`System.err` et `System.exit`, `ifnull`/`ifnonnull`, `instanceof` et les
+conversions `i2l`/`l2i`/`i2b`/`i2c`/`i2s`. Un troisieme jar outil,
+`lib/java/textstats.jar` (source `tools/java/TextStats.java`), exerce ces
+fonctions au boot : sortie `java textstats: lines=3 words=3 chars=15
+vowels=5 consonants=10 other=0`, `cmd=inconnu/reponse` (tableswitch +
+lookupswitch), `num=42 abs=7 max=9 version=829`, `err ok last=vm`.
+
+`/bin/md2html` (C++ freestanding, coeur `src/user/cxx/md_core.hpp`) convertit
+le Markdown des documents WindClone en HTML hors navigateur : titres,
+paragraphes, gras/italique/code, liens, listes, citations, blocs de code et
+regles. Test hote `build/md2html_test` (12 cas), et au boot
+`/bin/md2html /etc/wc-md.md` produit `<h1>WindClone Langages</h1>` puis
+`step: md2html ok`.
+
+
 ## Mica local par cache quart de resolution, memoire et reactivite (0.1.691)
 
 - Cause des echecs CI : le flou Mica/Acrylique local introduit en 0.1.681/0.1.682

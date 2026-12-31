@@ -53,6 +53,8 @@ static char state_letter(int s)
         return 'S';
     if (s == 5)
         return 'K';
+    if (s == 6)
+        return 'T';
     return '?';
 }
 

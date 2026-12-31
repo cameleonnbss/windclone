@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent
+USER_BINS := build/js build/jvm build/md2html build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/vi build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent build/getty build/pstree build/pgrep build/pkill build/renice
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -467,6 +467,15 @@ build/jvm: build/jvm.o build/cxx_runtime.o linkers/user.ld
 	$(CXX) $(ULDFLAGS) -o $@ build/jvm.o build/cxx_runtime.o \
 	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
 
+# /bin/md2html (v0.1.829): convertisseur Markdown -> HTML en C++ freestanding.
+build/md2html.o: src/user/md2html.cpp src/user/cxx/md_core.hpp src/user/cxx/runtime.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/md2html: build/md2html.o build/cxx_runtime.o linkers/user.ld
+	$(CXX) $(ULDFLAGS) -o $@ build/md2html.o build/cxx_runtime.o \
+	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
+
 # MicroPython (vendored, MIT) for ring-3 Python scripts: /bin/mpy. The
 # port's Makefile builds the py/ core with the same no-libc/no-SSE rules as
 # the other userland programs and links it against linkers/user.ld.
@@ -650,6 +659,10 @@ build/htmlui_test: tests/cxx/htmlui_test.cpp src/kernel/ui/desktop/htmlui.cpp sr
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -iquote src/kernel/include -o $@ tests/cxx/htmlui_test.cpp src/kernel/ui/desktop/htmlui.cpp
 
+build/md2html_test: tests/cxx/md2html_test.cpp src/user/cxx/md_core.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -iquote src/user/cxx -o $@ tests/cxx/md2html_test.cpp
+
 build/top_test: tests/cxx/top_test.c src/user/top_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/top_test.c
@@ -705,6 +718,17 @@ build/wc_host_bin: src/user/wc.c tests/host/wc_host.c tests/host/sh_host.c $(USE
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/wc.c -o build/wcapp.o
 	$(CC) -o $@ build/wcapp.o build/wcapp_sys.o build/wcapp_main.o
 
+# pgrep/pkill dispatch on argv[0], so they keep the real path (argv_host).
+build/pgrep_host_bin: src/user/pgrep.c tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wc_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/argv_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/pgrep.c -o build/pgrep_host.o
+	$(CC) -o $@ build/pgrep_host.o build/wc_host.o build/argv_host.o
+
+build/pkill_host_bin: build/pgrep_host_bin
+	@cp build/pgrep_host_bin build/pkill_host_bin
+
 # Generic host binary rule for coreutils tests (0.1.596+).
 build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
 	@mkdir -p build
@@ -727,10 +751,11 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-test-cxx: check-captures build/part_test build/pax_core_test build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin
+test-cxx: check-captures build/part_test build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
 	./build/pax_core_test
 	./build/part_test
 	./build/htmlui_test
+	./build/md2html_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -922,6 +947,10 @@ build/cu: build/cu.o linkers/user.ld
 
 $(CU_BINS): build/cu
 	@cp build/cu $@
+
+# /bin/pkill is the pgrep binary with argv[0] selecting signal mode.
+build/pkill: build/pgrep
+	@cp build/pgrep build/pkill
 
 # Extra Unix tools adapted from toybox 0.8.12 (0BSD, 0.1.614): one multi-call
 # binary /bin/tb installed under each applet name, like /bin/cu.  Sources in

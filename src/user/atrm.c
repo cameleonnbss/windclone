@@ -7,7 +7,7 @@
  */
 #include "account.h"
 
-#define AT_DIR "/var/spool/cron/atjobs"
+#define AT_DIR "/var/spool/at"
 
 void _start(int argc, char **argv)
 {

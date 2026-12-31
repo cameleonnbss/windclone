@@ -1,7 +1,7 @@
 /* WindClone — helpers shared by su, sudo, passwd, useradd, login and id.
  *
- * Accounts come from the read-only /etc/passwd and /etc/group of the initrd
- * plus a writable overlay in /var/lib/users (passwd, group, shadow, sudoers)
+ * Accounts come from the read-only /etc/passwd, /etc/group and /etc/shadow
+ * of the initrd plus a writable overlay in /var/lib/users (passwd, group, shadow, sudoers)
  * which the persistence store keeps across reboots.  Passwords are stored in
  * /var/lib/users/shadow as name:sha256(salt:password):salt; the base
  * accounts from /etc/passwd have no shadow entry (locked for su/sudo unless
@@ -271,14 +271,10 @@ static inline int account_append_group_name(const char *name, uint32_t gid)
 
 /* --- passwords ---------------------------------------------------------- */
 
-static inline int account_shadow_get(const char *name, char *hash, int hcap,
-                                     char *salt, int scap)
+static inline int account_shadow_parse(const char *buf, long n,
+                                       const char *name, char *hash, int hcap,
+                                       char *salt, int scap)
 {
-    static char buf[ACCOUNT_BUF_MAX];
-    long n = ut_read_file(ACCOUNT_SHADOW, buf, (int)sizeof buf - 1);
-    if (n < 0)
-        return 0;
-    buf[n] = '\0';
     long p = 0;
     while (p < n) {
         long e = p;
@@ -287,7 +283,7 @@ static inline int account_shadow_get(const char *name, char *hash, int hcap,
         long ll = e - p;
         if (ll > 0 && buf[p + ll - 1] == '\r')
             ll--;
-                    char line[160];
+        char line[160];
         if (ll < (long)sizeof line) {
             for (long k = 0; k < ll; k++)
                 line[k] = buf[p + k];
@@ -328,6 +324,27 @@ static inline int account_shadow_get(const char *name, char *hash, int hcap,
             }
         }
         p = (e < n) ? e + 1 : n;
+    }
+    return 0;
+}
+
+/* Look up a shadow entry in the writable overlay first, then in the base
+ * /etc/shadow shipped in the initrd.  Both use name:hash:salt lines. */
+static inline int account_shadow_get(const char *name, char *hash, int hcap,
+                                     char *salt, int scap)
+{
+    static char buf[ACCOUNT_BUF_MAX];
+    long n = ut_read_file(ACCOUNT_SHADOW, buf, (int)sizeof buf - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        if (account_shadow_parse(buf, n, name, hash, hcap, salt, scap))
+            return 1;
+    }
+    n = ut_read_file("/etc/shadow", buf, (int)sizeof buf - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        if (account_shadow_parse(buf, n, name, hash, hcap, salt, scap))
+            return 1;
     }
     return 0;
 }

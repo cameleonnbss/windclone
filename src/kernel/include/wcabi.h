@@ -351,7 +351,12 @@
  * /bin/schedbench to measure pure ring-3 switch latency apart from the idle
  * loop's hlt/repaint work; timer ticks still bound the visit normally. */
 #define SYS_SCHED_YIELD_PURE 138
+#define SYS_SETPRIORITY 139 /* (pid, -5..7) -> 0 or -err; scheduler priority (-5 runs first) */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
+#define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
+#define WC_WCONTINUED  4    /* waitpid: report continued children             */
+#define WC_WAIT_STOPPED   0x7f00 /* wait status prefix: low byte = stop signal */
+#define WC_WAIT_CONTINUED 0x7e00 /* wait status prefix: low byte = SIGCONT     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
 #define WC_F_DUPFD     0
@@ -628,7 +633,8 @@ struct wc_rtc {
 #define SIGSEGV      11
 #define SIGALRM      14
 #define SIGCONT      18
-#define SIGSTOP      19                /* page fault, protection fault */
+#define SIGSTOP      19
+#define SIGTSTP      20                /* interactive stop (Ctrl+Z)       */
 #define SIGPIPE      13
 #define SIGTERM      15
 #define SIGCHLD      17

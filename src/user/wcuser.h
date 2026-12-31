@@ -896,6 +896,11 @@ static inline long wc_waitpid(long pid, int *code_out, long options)
     return wc_call3(SYS_WAITPID, pid, (long)code_out, options);
 }
 
+static inline long wc_setpriority(long pid, long priority)
+{
+    return wc_call2(SYS_SETPRIORITY, pid, priority);
+}
+
 static inline long wc_setpgid(long pid, long pgid)
 {
     return wc_call2(SYS_SETPGID, pid, pgid);
