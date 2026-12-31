@@ -1547,7 +1547,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `captures/freeware-sqlite-01.png` a `04.png` et
   `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.
 
-## Lot navigateur 0.1.843 (issue #262)
+## Lot navigateur 0.1.844 (issue #262)
 
 - Aucun fichier tiers nouveau n'a été ajouté ce lot. Le client HTTP/2 du
   navigateur réutilise le client HTTP/2/HPACK/BearSSL du lot cmd 19 (0.1.810)
@@ -1559,9 +1559,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   mémoire paresseuse du navigateur, journaux et tests) est du code original
   WindClone sous licence MIT. Claude (Anthropic) et Freebuff sont crédités
   comme co-auteurs des commits de ce lot.
-- Captures PNG réelles de QEMU sur l'ISO 0.1.843 (vérifiées à l'œil) :
+- Captures PNG réelles de QEMU sur l'ISO 0.1.844 (vérifiées à l'œil) :
   `captures/gap-before/before-{edge-version,about-submenu}.png` (ISO publiée
   v0.1.841), `captures/gap-after/after-{edge-version,about-submenu}.png`
-  (ISO 0.1.843), et les captures des scénarios rejoués (`edge-v2-*.png`,
+  (ISO 0.1.844), et les captures des scénarios rejoués (`edge-v2-*.png`,
   `edge-v2-real-*.png`, `edge-fidelite-*.png`, `edge-forms-*.png`,
   `navigateur-lot2-*.png`, `navigateur-lot3-*.png`).

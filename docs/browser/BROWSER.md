@@ -980,7 +980,7 @@ persistants, formulaires POST, historique et favoris persistants dans
   CONNECT, `-k` pour un certificat auto-signe), journal
   `shell: curl url=https://... proxy=...`; scenario `cmd-test.py lot17d`
   (serveur proxy avec vrai `do_CONNECT`).
-- **HTTP/2** : etat 0.1.780 (non implemente). Voir le lot 0.1.843 ci-dessous :
+- **HTTP/2** : etat 0.1.780 (non implemente). Voir le lot 0.1.844 ci-dessous :
   le navigateur utilise maintenant un vrai HTTP/2 sur TLS (ALPN h2, trames
   binaires, HPACK), `curl --http2` garde son repli HTTP/1.1 explicite
   (`shell: curl http2 unsupported - using HTTP/1.1`).
@@ -1255,7 +1255,7 @@ Lecture :
   que les liens numerotes ; le dossier de destination est cree s'il manque
   (`wc_mkdir`), journal `browser: download url ...`, `browser: download start
   ...`, `browser: downloaded N bytes to /Telechargements/fichier.txt`.
-- **HTTP/2** : etat 0.1.801 (non implemente). Voir le lot 0.1.843 ci-dessous :
+- **HTTP/2** : etat 0.1.801 (non implemente). Voir le lot 0.1.844 ci-dessous :
   le navigateur fait maintenant du HTTP/2 reel sur TLS (ALPN h2, HPACK,
   `http2=1`) ; `curl --http2` garde son repli HTTP/1.1.
 - **Preuves ISO 0.1.807** : main avait avance pendant le lot (0.1.804
@@ -1319,7 +1319,7 @@ Supporte :
   `javascript:`/`data:` refuses), pages `about:` internes, pages `edge://`
   internes (`edge://newtab`, `home`, `favorites`, `history`, `downloads`,
   `cookies`, `settings`, `version`, alias `about:version`) et page d'erreur
-  `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.843), lecture
+  `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.844), lecture
   video YouTube via lecteur integre.
 
 Manque :
@@ -1443,7 +1443,7 @@ Manque :
   formulaire ni defilement.
 - Rendu non Chromium : pas de moteur de composition GPU, pas de composants
   natifs Edge (Collections/PDF/lecteur PDF), pas de DRM, pas de synchronisation
-  de compte ; HTTP/2 navigateur livre en 0.1.843 (voir lot 0.1.843 ci-dessous).
+  de compte ; HTTP/2 navigateur livre en 0.1.844 (voir lot 0.1.844 ci-dessous).
 
 ## Lot 0.1.801 : trame partielle, repli Google confirme, Duktape non bloquant, sites reels
 
@@ -1694,12 +1694,13 @@ Le test ouvre `page2.html` par le lien, revient, avance et recharge.
 - Non traite dans ce lot : glisser-deposer de texte, copier/coller dans les
   champs, `<select multiple>` a la souris, `position:relative` sur tableaux.
 
-## Lot navigateur 0.1.843 : HTTP/2 reel, pages edge://, memoire et deux ecarts Edge
+## Lot navigateur 0.1.844 : HTTP/2 reel, pages edge://, memoire et deux ecarts Edge
 
-Base : main 0.1.842 (release publique 0.1.841, `87a9df84` ; lots navigateur
-0.1.826/0.1.838 conserves), branche `freebuff/navigateur-edge-0.1.843`,
-issue #262. ISO finale `windclone-0.1.843.iso` (167 747 584 o, build `make -j4`
-rc=0, sha256 `ac75b89a0ed6de014814f6c32e811e1de196174a5eea574cc6e0dba1d6d938ed`).
+Base : main 0.1.843 (noyau reseau #261, release publique 0.1.841 `87a9df84` ;
+lots navigateur 0.1.826/0.1.838 conserves), branche
+`freebuff/navigateur-edge-0.1.844`, issue #262. ISO finale
+`windclone-0.1.844.iso` (167 903 232 o, build `make -j4` rc=0, sha256
+`4ae096e65f021cf5a0350b9aa7d1b6ab727526122af16d76402d919e5aa1519f`).
 Les ameliorations de 0.1.826 (`var()`, ES2015) et 0.1.817/0.1.838
 (formulaires reels, `document.title`, `onsubmit`) restent en place : la
 matrice « Rendu exact : supporte et manquant » ci-dessus est completee par
@@ -1711,10 +1712,10 @@ ces sections et par les deux ecarts fermes ci-dessous.
   taper `edge://version` dans la barre d'adresse etait traite comme une URL
   relative au site courant (`browser: navigate http://10.0.2.2:8080/edge://version`)
   et finissait en `Connexion refusee` / `ERR_CONNECTION_REFUSED`
-  (`captures/gap-before/before-edge-version.png`). En 0.1.843, `edge://` est
+  (`captures/gap-before/before-edge-version.png`). En 0.1.844, `edge://` est
   reconnu avant la recherche et le reseau : `edge://version` (alias
   `about:version`) ouvre la page interne « Version de WindClone » (systeme,
-  version 0.1.843, noyau, machine, moteur HTML5/CSS/JS/TLS/reseau/images/
+  version 0.1.844, noyau, machine, moteur HTML5/CSS/JS/TLS/reseau/images/
   polices) avec journal `browser: edge url edge://version`,
   `browser: version page edge://version`, `browser: title Version`
   (`captures/gap-after/after-edge-version.png`). Les autres adresses internes
@@ -1726,7 +1727,7 @@ ces sections et par les deux ecarts fermes ci-dessous.
 - **Ecart 2 : entree « A propos de WindClone » du sous-menu Plus d'outils.**
   Sur l'ISO 0.1.841, le sous-menu Plus d'outils ne contenait que deux lignes
   (« Mode lecture » et « Plein ecran »,
-  `captures/gap-before/before-about-submenu.png`). En 0.1.843, la troisieme
+  `captures/gap-before/before-about-submenu.png`). En 0.1.844, la troisieme
   ligne « A propos de WindClone » ouvre la page `edge://version`
   (`browser: menu sub click 13`, puis `browser: version page edge://version`) ;
   capture `captures/gap-after/after-about-submenu.png`. Les deux captures
@@ -1785,10 +1786,10 @@ ces sections et par les deux ecarts fermes ci-dessous.
   (`wins[i].frameless`) n'ouvre plus le snap layout du WM, qui interceptait le
   clic Edge `caption max` (edgechrome).
 
-### 4. Suite complete sur l'ISO finale 0.1.843
+### 4. Suite complete sur l'ISO finale 0.1.844
 
-Tous les scenarios sont rejoues sur `windclone-0.1.843.iso` (sha256
-`ac75b89a...938ed`) :
+Tous les scenarios sont rejoues sur `windclone-0.1.844.iso` (sha256
+`4ae096e6...519f`) :
 - `sh tests/host/tar_tests.sh build` rc=0 (261 passed, 0 failed) ;
   `test-python.py` rc=0 (`PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`).
 - `edge-v2.py` rc=0 (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py` rc=0
