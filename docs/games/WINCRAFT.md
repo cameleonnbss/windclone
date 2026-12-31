@@ -1,4 +1,4 @@
-# WinCraft
+﻿# WinCraft
 
 WinCraft est un jeu de survie voxel 3D, écrit pour WindClone. C'est une
 application du bureau comme une autre : fenêtre Windows 11, icône libre
@@ -2703,8 +2703,9 @@ comme F5 dans Minecraft.
   l'**obsidienne** si c'est une source, du **cobblestone** si c'est de la lave
   courante (`wincraft: water lava contact obsidian|cobblestone x,y,z`). Nouveau
   bloc `WC_B_OBSIDIAN` (162 blocs), tuile dérivée par `gen_textures()` du
-  cobblestone CC0 teinté violet foncé, dureté 30, pioche en fer ou diamant
-  exigée (`mine_require`), nom « Obsidienne », alias `/give obsidian`.
+  cobblestone CC0 teinté violet foncé, dureté 30, pioche en diamant exigée
+  (`mine_require` 4 depuis le lot 0.1.842 ; le fer suffisait avant), nom
+  « Obsidienne », alias `/give obsidian`.
 - **Gravité, nage et chute** : dans l'eau, vitesse horizontale divisée par 2
   (environ 2,15 blocs/s à pied contre 4,3 sur terre, 5,6 en sprint), gravité
   divisée par ~3 (descente plafonnée à 2 blocs/s), Espace nage vers le haut
@@ -2727,7 +2728,7 @@ comme F5 dans Minecraft.
 - **Limites** : l'eau courante ne recule pas encore quand la source est
   retirée (une cellule d'eau courante persiste) ; pas de tick de lave dans le
   Nether (3 blocs en surface seulement) ; l'obsidienne n'a pas de recette ni
-  de butin (casse à la pioche en fer/diamant seulement) ; le harnais complet
+  de butin (casse à la pioche en diamant seulement depuis 0.1.842) ; le harnais complet
   `wincraft-test.py` (environ 35 min TCG) n'est pas rejoué dans ce lot.
 - **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.828-eau-flux.png`
   (l'eau étalée sur la plateforme de test du harnais) et
@@ -2835,3 +2836,89 @@ Testés sur l'ISO 0.1.837 **publiée** (téléchargée depuis la release, sha256
   16 Go, seulement en local (77 contrôles ok). Les cadences (médiane 7 ips
   jour, 11 ips nuit) sont celles de cet hôte émulé avec le repli
   demi-résolution, pas celles de l'étage SSAA/FXAA pleine résolution.
+## Lot jeux 0.1.842 : Nether réel, obsidienne, brouillard et eau évaporée
+
+- **Recul de l'eau et de la lave courantes** (`flow_tick`, `flow_set_level`,
+  `flow_ebb`) : à chaque tick de flux, une cellule courante (niveau > 0)
+  recalcule son niveau à partir de ses voisins, comme dans Minecraft. Sous le
+  même liquide elle continue de tomber avec le niveau de la cellule du
+  dessus ; sinon son niveau vaut un de plus que le voisin horizontal le plus
+  bas (0 source → 1 … 7 pour l'eau, 3 pour la lave). Sans voisin liquide elle
+  redevient de l'air : journal `wincraft: water ebb x,y,z` ou
+  `wincraft: lava ebb x,y,z`. Le banc `/flowtest ebb|ebbdrain|ebbcheck` pose
+  une source d'eau et une source de lave éloignées, retire les deux sources
+  puis compte les cellules restantes. Limite : une cellule en chute sous une
+  source garde le niveau 0 et reste considérée comme source.
+- **Le Nether** : deuxième dimension générée par la même graine (`gen_dim`,
+  `gen_nether_box`, `enter_nether`, `enter_overworld`) — sol de netherrack,
+  mer de lave au niveau 29, sable des âmes sur les rives, minerai de quartz du
+  Nether dans la roche, plafond de netherrack fermé avec des grappes de
+  glowstone. La fenêtre 128×64×128 glisse par bandes comme dans l'Overworld ;
+  les modifications du Nether ont leur propre liste d'éditions
+  (`edits_n`). La sauvegarde est ignorée dans le Nether (journal
+  `wincraft: save skipped in nether`), les éditions du Nether ne sont pas
+  encore enregistrées.
+- **Portail** : cadre d'obsidienne 4 large × 5 haut (intérieur 2×3) allumé au
+  briquet (`WC_I_FLINT_AND_STEEL`) par clic droit sur un bloc du cadre :
+  `wincraft: nether portal lit x=… y=… z=… axis=x|z`. Rester 2 s dans les
+  blocs de portail voyage vers l'autre dimension (`wincraft: nether enter`,
+  `wincraft: dimension nether netherrack=… soul_sand=… glowstone=… quartz=…
+  lava=…`), avec 3 s de recharge. L'arrivée dans le Nether place une plateforme
+  de netherrack et un portail de retour
+  (`wincraft: nether portal arrived x=… y=… z=…`) ; le retraverser ramène dans
+  l'Overworld (`wincraft: nether leave`, `wincraft: dimension overworld org
+  x=… z=…`). Casser un bloc du cadre referme les portails voisins
+  (`wincraft: nether portal closed`). Nouveaux blocs (167 blocs, 212 objets) :
+  `WC_B_NETHERRACK`, `WC_B_SOUL_SAND`, `WC_B_GLOWSTONE`,
+  `WC_B_NETHER_QUARTZ_ORE`, `WC_B_NETHER_PORTAL` et objets `WC_I_FLINT`,
+  `WC_I_FLINT_AND_STEEL`, `WC_I_QUARTZ` ; tuiles et icônes dérivées par
+  `gen_textures()` des tuiles CC0 existantes, sans nouveau dessin.
+- **Recette et butin** : briquet (`Briquet`) par recette sans forme au craft
+  (1 lingot de fer + 1 silex, 2×2 ou établi) ; le gravier donne parfois du
+  silex (25 %, décidé par la colonne absolue) ; le minerai de quartz du Nether
+  donne du quartz (pioche en bois exigée) ; l'obsidienne exige la **pioche en
+  diamant** (`mine_require(WC_B_OBSIDIAN) == 4`) : avec une pioche plus faible
+  le bloc se casse mais ne donne rien
+  (`wincraft: block needs a stronger pickaxe … need=4`). Alias de test :
+  `/give netherrack|soul_sand|glowstone|quartz_ore|nether_portal|flint|flint_and_steel|quartz`.
+- **Eau qui s'évapore dans le Nether** : un seau d'eau vidé dans le Nether
+  rend le seau vide sans poser d'eau (`wincraft: water evaporates at x,y,z`) ;
+  un bloc d'eau posé s'évapore aussitôt ; `flow_tick` ne fait jamais couler
+  d'eau dans le Nether et retire toute cellule d'eau du voisinage au tick
+  suivant (`wincraft: water evaporates at x,y,z`). La lave, elle, coule
+  normalement ; au contact de l'eau (Overworld) une source de lave devient de
+  l'obsidienne et une lave courante de la pierre
+  (`water lava contact obsidian|cobblestone`).
+- **Rendu du Nether** : ciel rouge sombre sans soleil, lune, étoiles, nuages
+  ni pluie (mêmes gardes dans `render_world`, `compute_sky` force
+  `sky_r/g/b` et `horizon_r/g/b` quand `dim == 1`) ; brouillard cramoisi plus
+  proche qu'en Overworld (`fogstart = 0,20 × distance` contre `0,43 ×`).
+- **Seau vide** : son rayon vise une source (niveau 0) et traverse l'eau/lave
+  courante ainsi que les plantes (herbe haute, fleurs), comme un rayon qui
+  passe dans l'herbe dans Minecraft ; un seau plein vise toujours le premier
+  bloc ou liquide rencontré.
+- **Harnais** : `tools/tests/wincraft-world-test.py` passe à 22 contrôles avec
+  le recul (niveaux 7 et 3 atteints, sources retirées, lignes `water ebb` /
+  `lava ebb`, zéro cellule restante). Nouveau
+  `tools/tests/wincraft-nether-test.py` (15 contrôles, QEMU réel, souris et
+  clavier PS/2) : cadre d'obsidienne, briquet tenu et clic droit réel, portail
+  allumé, entrée dans le Nether, blocs du Nether générés, portail de retour,
+  eau posée dans le Nether puis évaporée, retour dans l'Overworld. Résultats :
+  `WINCRAFT WORLD TEST OK` 22/0,
+  `WINCRAFT NETHER TEST OK` 15/0 ; `wincraft_logic_test`,
+  `wincraft_survival_test`, `mkwcmobs.py --check` verts.
+- **Harnais fiabilisé pour un hôte lent** : le contrôle du recul attend
+  20 s de temps de jeu (compté sur les lignes `wincraft: fps`, 13 ticks de
+  lave) au lieu de 40 s réelles ; la reprise du seau plein essaie l'axe
+  exact puis un balayage autour de la source ; le four laisse une frame
+  entre chaque clic et attend jusqu'à 4 s ; quand le bloc miné a déjà été
+  ramassé avant la sauvegarde, le contrôle d'inventaire après rechargement
+  couvre l'objet (plus de recherche d'un butin déjà ramassé).
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.842-nether.png`
+  (le Nether après le voyage par le portail). La galerie du README est
+  régénérée pour 0.1.842 par `tools/shots/readme-shots.py all` et
+  `tools/ci/update-readme.py`.
+- **Limites** : pas de forteresse du Nether ni de blocs de briques du Nether ;
+  les éditions du Nether ne sont pas sauvegardées ; une cellule en chute sous
+  une source ne recule pas ; le recul traverse les bandes au passage de la
+  fenêtre sans rattrapage rétroactif.

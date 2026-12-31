@@ -1,4 +1,4 @@
-# Crédits et licences de WindClone
+﻿# Crédits et licences de WindClone
 
 Ce document recense les auteurs, projets et ressources tierces utilisés par
 WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
@@ -1489,6 +1489,27 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
   `docs/screenshots/README.md`.
+## Lot WinCraft 0.1.842 (Nether réel, obsidienne, brouillard et eau évaporée)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Les tuiles du Nether
+  (`T_NETHERRACK`, `T_SOUL_SAND`, `T_GLOWSTONE`, `T_QUARTZ_ORE`,
+  `T_NETHER_PORTAL`) sont des teintes calculées par `gen_textures()` à partir
+  des tuiles CC0 1.0 du pack **Rosources** (auteur Richie Bendall, GitHub
+  `bshuler`, commit `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité
+  plus haut et dans `resources/games/wincraft/NOTICE.md`) ; les icônes de
+  silex, briquet et quartz sont des sprites 16×16 procéduraux écrits pour ce
+  dépôt. Le briquet, le portail, le Nether, le recul des liquides, l'eau qui
+  s'évapore dans le Nether, le brouillard et le ciel rouge du Nether (rendu
+  `render_world`/`compute_sky`), la règle de la pioche en diamant pour
+  l'obsidienne et les harnais `wincraft-nether-test.py` /
+  `wincraft-world-test.py` sont du code original WindClone sous licence MIT ;
+  l'idée et les règles suivent Minecraft sans reprendre d'image, de son ni de
+  fichier de Mojang.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.842 listées dans
+  `docs/screenshots/README.md`.
+
 ## Lot 7 Langages — suite 0.1.829 : JVM etendue et md2html C++
 
 Tout le code de cette etape est ecrit pour ce depot (MIT) : `src/user/jvm.cpp`

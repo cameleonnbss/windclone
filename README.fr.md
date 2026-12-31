@@ -23,7 +23,7 @@
 </div>
 
 <!-- readme:version:start -->
-**Bêta 0.1.809** · build du 30 décembre 2026 · [Télécharger la dernière ISO](https://github.com/cameleonnbss/windclone/releases/latest)
+**Bêta 0.1.842** · build du 31 décembre 2026 · [Télécharger la dernière ISO](https://github.com/cameleonnbss/windclone/releases/latest)
 <!-- readme:version:end -->
 
 WindClone est un système d'exploitation x86_64 qui démarre depuis une seule ISO
@@ -60,23 +60,23 @@ est décrit dans [docs/screenshots/README.md](docs/screenshots/README.md).
 <!-- readme:captures:start -->
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/desktop-0.1.809.png" alt="Bureau WindClone" width="100%"><br><b>Bureau</b> — fond de style Windows 11, icônes et barre des tâches.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/start-menu-0.1.809.png" alt="Menu Démarrer" width="100%"><br><b>Menu Démarrer</b> — applications épinglées, recherche et alimentation.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/desktop-0.1.842.png" alt="Bureau WindClone" width="100%"><br><b>Bureau</b> — fond de style Windows 11, icônes et barre des tâches.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/start-menu-0.1.842.png" alt="Menu Démarrer" width="100%"><br><b>Menu Démarrer</b> — applications épinglées, recherche et alimentation.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/explorer-0.1.809.png" alt="Explorateur de fichiers" width="100%"><br><b>Explorateur</b> — volet de navigation, ruban, barre d'adresse et fichiers.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/browser-github-0.1.809.png" alt="Navigateur sur GitHub" width="100%"><br><b>Navigateur</b> — <code>github.com/cameleonnbss/windclone</code> en HTTPS.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/explorer-0.1.842.png" alt="Explorateur de fichiers" width="100%"><br><b>Explorateur</b> — volet de navigation, ruban, barre d'adresse et fichiers.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-github-0.1.842.png" alt="Navigateur sur GitHub" width="100%"><br><b>Navigateur</b> — <code>github.com/cameleonnbss/windclone</code> en HTTPS.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/browser-wikipedia-0.1.809.png" alt="Navigateur sur Wikipédia" width="100%"><br><b>Navigateur</b> — l'article Windows 11 de Wikipédia en français.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/wincraft-0.1.809.png" alt="WinCraft" width="100%"><br><b>WinCraft</b> — monde de survie avec arbres, eau, un mob et la barre rapide.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-wikipedia-0.1.842.png" alt="Navigateur sur Wikipédia" width="100%"><br><b>Navigateur</b> — l'article Windows 11 de Wikipédia en français.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/wincraft-0.1.842.png" alt="WinCraft" width="100%"><br><b>WinCraft</b> — monde de survie avec arbres, eau, un mob et la barre rapide.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/doom-0.1.809.png" alt="DOOM" width="100%"><br><b>DOOM</b> — E1M1 avec le WAD Freedoom, pistolet et barre d'état.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/win32-exe-0.1.809.png" alt="TinyNotebook.exe" width="100%"><br><b>Windows <code>.exe</code></b> — TinyNotebook, une vraie fenêtre Win32, lancée depuis le terminal.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/doom-0.1.842.png" alt="DOOM" width="100%"><br><b>DOOM</b> — E1M1 avec le WAD Freedoom, pistolet et barre d'état.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/win32-exe-0.1.842.png" alt="TinyNotebook.exe" width="100%"><br><b>Windows <code>.exe</code></b> — TinyNotebook, une vraie fenêtre Win32, lancée depuis le terminal.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/unix-terminal-0.1.809.png" alt="Shell Unix" width="100%"><br><b>Terminal Unix</b> — <code>sh</code> POSIX : <code>uname</code>, <code>/etc/os-release</code>, racine, <code>id</code> et <code>df -h</code>.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/unix-terminal-0.1.842.png" alt="Shell Unix" width="100%"><br><b>Terminal Unix</b> — <code>sh</code> POSIX : <code>uname</code>, <code>/etc/os-release</code>, racine, <code>id</code> et <code>df -h</code>.</td>
 <td width="50%%" valign="top"></td>
 </tr>
 </table>

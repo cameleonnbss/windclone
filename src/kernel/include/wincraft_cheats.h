@@ -38,7 +38,8 @@ enum {
     WC_CHEAT_REDSTONE,  /* lot 0.1.801: redstone test rig in front of the player */
     WC_CHEAT_HOLD,      /* lot 0.1.810: give an item and hold it in the hotbar */
     WC_CHEAT_DIGEST,    /* lot 0.1.818: hash of a far chunk generated from the seed */
-    WC_CHEAT_FLOWTEST   /* lot 0.1.818: flat rig for water/lava flow rules */
+    WC_CHEAT_FLOWTEST,  /* lot 0.1.818: flat rig for water/lava flow rules */
+    WC_CHEAT_PORTALTEST /* lot 0.1.831: obsidian Nether portal rig */
 };
 
 struct wc_cheat {
@@ -63,6 +64,14 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "oak_leaves", WC_B_OAK_LEAVES }, { "leaves", WC_B_OAK_LEAVES },
         { "planks", WC_B_PLANKS }, { "water", WC_B_WATER }, { "lava", WC_B_LAVA },
         { "bedrock", WC_B_BEDROCK }, { "obsidian", WC_B_OBSIDIAN },
+        /* lot 0.1.831: Nether blocks and items */
+        { "netherrack", WC_B_NETHERRACK }, { "soul_sand", WC_B_SOUL_SAND },
+        { "glowstone", WC_B_GLOWSTONE }, { "quartz_ore", WC_B_NETHER_QUARTZ_ORE },
+        { "nether_quartz_ore", WC_B_NETHER_QUARTZ_ORE },
+        { "nether_portal", WC_B_NETHER_PORTAL },
+        { "flint", WC_I_FLINT }, { "silex", WC_I_FLINT },
+        { "flint_and_steel", WC_I_FLINT_AND_STEEL }, { "briquet", WC_I_FLINT_AND_STEEL },
+        { "quartz", WC_I_QUARTZ },
         { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },
@@ -285,7 +294,15 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else if (t1[0] == 'l' && t1[1] == 'a' && t1[2] == 'v' && t1[3] == 'a' && t1[4] == 0) out->a = 1;
         else if (t1[0] == 's' && t1[1] == 'o' && t1[2] == 'u' && t1[3] == 'r' && t1[4] == 'c' && t1[5] == 'e' && t1[6] == 0) out->a = 2;
         else if (t1[0] == 'c' && t1[1] == 'o' && t1[2] == 'n' && t1[3] == 't' && t1[4] == 'a' && t1[5] == 'c' && t1[6] == 't' && t1[7] == 0) out->a = 3;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 0) out->a = 4;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 'd' && t1[4] == 'r' && t1[5] == 'a' && t1[6] == 'i' && t1[7] == 'n' && t1[8] == 0) out->a = 5;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 'c' && t1[4] == 'h' && t1[5] == 'e' && t1[6] == 'c' && t1[7] == 'k' && t1[8] == 0) out->a = 6;
         else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'r' && cmd[3] == 't' && cmd[4] == 'a' &&
+        cmd[5] == 'l' && cmd[6] == 't' && cmd[7] == 'e' && cmd[8] == 's' && cmd[9] == 't' && cmd[10] == 0) {
+        out->kind = WC_CHEAT_PORTALTEST;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {

@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 80);   /* 56 + stone, iron and diamond pickaxes (0.1.807) */
+    CHECK(c.n == 81);   /* 56 + stone, iron and diamond pickaxes (0.1.807) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -322,6 +322,15 @@ int main()
     for (int i = 0; i < 6; i++) { gid[(i / 2) * 3 + (i % 2)] = WC_I_IRON_INGOT; gn[(i / 2) * 3 + (i % 2)] = 1; }
     CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
     CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_IRON_DOOR && on == 3);
+    // lot 0.1.831: flint and steel (shapeless iron ingot + flint), mine tier of quartz ore
+    clear_grid(gid, gn);
+    gid[0] = WC_I_IRON_INGOT; gn[0] = 1; gid[1] = WC_I_FLINT; gn[1] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_I_FLINT_AND_STEEL && on == 1);
+    CHECK(wc::mine_require(WC_B_NETHER_QUARTZ_ORE) == 1);
+    CHECK(wc::mine_require(WC_B_OBSIDIAN) == 4);   /* diamond pickaxe only */
+    CHECK(wc::mine_tool_of(WC_I_IRON_PICKAXE) < wc::mine_require(WC_B_OBSIDIAN));
+    CHECK(wc::mine_tool_of(WC_I_DIAMOND_PICKAXE) >= wc::mine_require(WC_B_OBSIDIAN));
+    CHECK(wc::mine_require(WC_B_NETHERRACK) == 0);
 
     // Options defaults and bounds.
     Options o;
@@ -330,8 +339,12 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 204);   /* + 33 items in lot 0.1.810, obsidian 0.1.828 */
-    CHECK((int)WC_BLOCK_COUNT == 162);
+    CHECK((int)WC_ITEM_COUNT == 212);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831 */
+    CHECK((int)WC_BLOCK_COUNT == 167);
+    CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
+    CHECK((int)WC_I_FLINT == (int)WC_I_LAVA_BUCKET + 1);
+    CHECK((int)WC_I_FLINT_AND_STEEL == (int)WC_I_FLINT + 1);
+    CHECK((int)WC_I_QUARTZ == (int)WC_I_FLINT_AND_STEEL + 1);
     // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
     // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
     CHECK((int)WC_B_SLAB_END - (int)WC_B_SLAB_BASE == 16);
@@ -413,13 +426,22 @@ int main()
         CHECK(wc_cheat_parse_line("/give 169 1", &c) == 0 && c.item == 169);
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
-        CHECK(wc_cheat_parse_line("/give 204 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 212 1", &c) == 3);
         CHECK(wc_cheat_parse_line("/give obsidian", &c) == 0 && c.item == WC_B_OBSIDIAN);
         CHECK(wc_cheat_parse_line("/digest 123456 -987654", &c) == 0 &&
               c.kind == WC_CHEAT_DIGEST && c.a == 123456 && c.b == -987654);
         CHECK(wc_cheat_parse_line("/flowtest water", &c) == 0 &&
               c.kind == WC_CHEAT_FLOWTEST && c.a == 0);
         CHECK(wc_cheat_parse_line("/flowtest contact", &c) == 0 && c.a == 3);
+        CHECK(wc_cheat_parse_line("/flowtest ebb", &c) == 0 && c.a == 4);
+        CHECK(wc_cheat_parse_line("/flowtest ebbdrain", &c) == 0 && c.a == 5);
+        CHECK(wc_cheat_parse_line("/flowtest ebbcheck", &c) == 0 && c.a == 6);
+        CHECK(wc_cheat_parse_line("/portaltest", &c) == 0 && c.kind == WC_CHEAT_PORTALTEST);
+        CHECK(wc_cheat_parse_line("/give flint_and_steel", &c) == 0 && c.item == WC_I_FLINT_AND_STEEL);
+        CHECK(wc_cheat_parse_line("/give netherrack", &c) == 0 && c.item == WC_B_NETHERRACK);
+        CHECK(wc_cheat_parse_line("/give soul_sand", &c) == 0 && c.item == WC_B_SOUL_SAND);
+        CHECK(wc_cheat_parse_line("/give glowstone", &c) == 0 && c.item == WC_B_GLOWSTONE);
+        CHECK(wc_cheat_parse_line("/give quartz_ore", &c) == 0 && c.item == WC_B_NETHER_QUARTZ_ORE);
         CHECK(wc_cheat_parse_line("/give diamond_sword", &c) == 0 && c.item == WC_I_DIAMOND_SWORD);
         CHECK(wc_cheat_parse_line("/give iron_axe", &c) == 0 && c.item == WC_I_IRON_AXE);
         CHECK(wc_cheat_parse_line("/give gold_shovel", &c) == 0 && c.item == WC_I_GOLD_SHOVEL);

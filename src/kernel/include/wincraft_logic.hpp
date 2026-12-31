@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 96
+#define WC_RECIPE_N 112
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -353,6 +353,21 @@ public:
         { int p[9] = { WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0,
                        WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0 };
           add_shaped("Porte en fer", WC_B_IRON_DOOR, 3, p); }
+        /* lot 0.1.831: flint and steel (shapeless: one iron ingot and one
+         * flint, like Minecraft) lights a Nether portal */
+        {
+            if (n < WC_RECIPE_N) {
+                Recipe &q = r[n++];
+                q.name = "Briquet"; q.out_id = WC_I_FLINT_AND_STEEL; q.out_count = 1;
+                q.shaped = 0;
+                for (int i = 0; i < 9; i++) q.pat[i] = 0;
+                q.need_n = 2;
+                q.need_id[0] = WC_I_IRON_INGOT; q.need_count[0] = 1;
+                q.need_id[1] = WC_I_FLINT; q.need_count[1] = 1;
+                q.need_id[2] = 0; q.need_count[2] = 0;
+                q.table_only = 0;
+            }
+        }
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;
@@ -674,8 +689,12 @@ inline int mine_require(int block) {
         return 1;
     case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
         return 2;
-    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_OBSIDIAN:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE:
         return 3;
+    case WC_B_OBSIDIAN:
+        return 4;               /* diamond pickaxe only, like Minecraft */
+    case WC_B_NETHER_QUARTZ_ORE:
+        return 1;
     default:
         return 0;
     }
