@@ -7098,7 +7098,7 @@ static int ctx_row_at(int mx, int my)
 /* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
 int desktop_ctx_menu_open(void)
 {
-    return ctx_open && ctx_kind == CTX_DESKTOP;
+    return ctx_open;
 }
 
 static void ctx_place(int mx, int my, int W, int H)
@@ -10037,6 +10037,85 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (ctx_open && ch == 27) {
+        if (ctx_kbd && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
+        ctx_close();
+        return 1;
+    }
+    if (ctx_open) {
+        int rows = ctx_rows();
+        int W = gfx_width(), H = gfx_height();
+        if (ch == 0x1F || ch == 0x1E) {
+            ctx_kbd = 1;
+            if (ctx_sub >= 0) {
+                int n = ctx_sub_count();
+                if (ctx_sub_sel < 0) ctx_sub_sel = 0;
+                else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
+                serial_write("wm: context key sub ");
+                serial_write_dec((uint64_t)ctx_sub_sel);
+                serial_write("\n");
+            } else {
+                if (ctx_sel < 0) ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
+                else ctx_sel = (ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
+                serial_write("wm: context key row ");
+                serial_write_dec((uint64_t)ctx_sel);
+                serial_write(" ");
+                serial_write(ctx_label(ctx_sel));
+                serial_write("\n");
+            }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 0x1D && ctx_sub < 0 && (ctx_kind == CTX_DESKTOP || ctx_kind == CTX_TASKBAR)) {
+            ctx_kbd = 1;
+            if (ctx_kind == CTX_TASKBAR) {
+                if ((ctx_sel < 0 || ctx_sel == 0) && ctx_tb_sub_open()) {
+                    serial_write("wm: context key submenu fenetres\n");
+                    painted_once = 0;
+                    return 1;
+                }
+            } else if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
+                ctx_sub = ctx_sel == 0 ? 0 : (ctx_sel == 1 ? 1 : 2);
+                ctx_sub_sel = 0;
+                serial_write("wm: context key submenu ");
+                serial_write(ctx_sub == 0 ? "affichage" : ctx_sub == 1 ? "trier" : "nouveau");
+                serial_write("\n");
+                painted_once = 0;
+                return 1;
+            }
+        }
+        if (ch == 0x1C && ctx_kbd && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
+        if ((ch == '\n' || ch == '\r' || ch == ' ') && ctx_kbd) {
+            if (ctx_sub >= 0) {
+                int item = ctx_sub_sel < 0 ? 0 : ctx_sub_sel;
+                serial_write("wm: context key activate sub ");
+                serial_write_dec((uint64_t)item);
+                serial_write("\n");
+                ctx_sub_act(item, W, H);
+                return 1;
+            }
+            int row = ctx_sel < 0 ? 0 : ctx_sel;
+            serial_write("wm: context key activate row ");
+            serial_write_dec((uint64_t)row);
+            serial_write(" ");
+            serial_write(ctx_label(row));
+            serial_write("\n");
+            ctx_act(row, W, H);
+            return 1;
+        }
+    }
     {
         int fid = focused();
         int fk = fid >= 0 ? wins[fid].kind : -1;
@@ -10223,85 +10302,6 @@ int desktop_key_char(int ch)
         }
     }
 
-    if (ctx_open && ch == 27) {
-        if (ctx_kbd && ctx_sub >= 0) {
-            ctx_sub = -1;
-            ctx_sub_sel = -1;
-            serial_write("wm: context key up menu\n");
-            painted_once = 0;
-            return 1;
-        }
-        ctx_close();
-        return 1;
-    }
-    if (ctx_open) {
-        int rows = ctx_rows();
-        int W = gfx_width(), H = gfx_height();
-        if (ch == 0x1F || ch == 0x1E) {
-            ctx_kbd = 1;
-            if (ctx_sub >= 0) {
-                int n = ctx_sub_count();
-                if (ctx_sub_sel < 0) ctx_sub_sel = 0;
-                else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
-                serial_write("wm: context key sub ");
-                serial_write_dec((uint64_t)ctx_sub_sel);
-                serial_write("\n");
-            } else {
-                if (ctx_sel < 0) ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
-                else ctx_sel = (ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
-                serial_write("wm: context key row ");
-                serial_write_dec((uint64_t)ctx_sel);
-                serial_write(" ");
-                serial_write(ctx_label(ctx_sel));
-                serial_write("\n");
-            }
-            painted_once = 0;
-            return 1;
-        }
-        if (ch == 0x1D && ctx_sub < 0 && (ctx_kind == CTX_DESKTOP || ctx_kind == CTX_TASKBAR)) {
-            ctx_kbd = 1;
-            if (ctx_kind == CTX_TASKBAR) {
-                if ((ctx_sel < 0 || ctx_sel == 0) && ctx_tb_sub_open()) {
-                    serial_write("wm: context key submenu fenetres\n");
-                    painted_once = 0;
-                    return 1;
-                }
-            } else if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
-                ctx_sub = ctx_sel == 0 ? 0 : (ctx_sel == 1 ? 1 : 2);
-                ctx_sub_sel = 0;
-                serial_write("wm: context key submenu ");
-                serial_write(ctx_sub == 0 ? "affichage" : ctx_sub == 1 ? "trier" : "nouveau");
-                serial_write("\n");
-                painted_once = 0;
-                return 1;
-            }
-        }
-        if (ch == 0x1C && ctx_kbd && ctx_sub >= 0) {
-            ctx_sub = -1;
-            ctx_sub_sel = -1;
-            serial_write("wm: context key up menu\n");
-            painted_once = 0;
-            return 1;
-        }
-        if ((ch == '\n' || ch == '\r' || ch == ' ') && ctx_kbd) {
-            if (ctx_sub >= 0) {
-                int item = ctx_sub_sel < 0 ? 0 : ctx_sub_sel;
-                serial_write("wm: context key activate sub ");
-                serial_write_dec((uint64_t)item);
-                serial_write("\n");
-                ctx_sub_act(item, W, H);
-                return 1;
-            }
-            int row = ctx_sel < 0 ? 0 : ctx_sel;
-            serial_write("wm: context key activate row ");
-            serial_write_dec((uint64_t)row);
-            serial_write(" ");
-            serial_write(ctx_label(row));
-            serial_write("\n");
-            ctx_act(row, W, H);
-            return 1;
-        }
-    }
     if (notif_open && ch == 27) {
         notif_close();
         return 1;

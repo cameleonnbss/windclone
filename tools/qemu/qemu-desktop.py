@@ -13440,7 +13440,7 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 438)
+        mon.click(205, 419)
         _settings_wait(log1, r"settings: page time_language", 30)
         time.sleep(0.3)
         mon.click(526, 204)
@@ -17870,7 +17870,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 438)
+        mon.click(205, 419)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -34108,7 +34108,7 @@ def run_flouapp_scenario(iso, shot=None):
             r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
         if int(ms2.group(1)) != sig_settings:
             raise SystemExit("flouapp reboot: settings signature changed")
-        mon2.click(191, 264)                 # rail Personnalisation
+        mon2.click(191, 242)                 # rail Personnalisation
         _settings_wait_after(log2, mark, r"settings: page personalization", 20)
         # Revenir sur la portee Parametres : le preset 8 relu est surligne.
         for key in ("terminal", "explorer", "settings"):
@@ -34186,10 +34186,9 @@ def run_flouab_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(*title_button((90, 56, 820, 660), 0))
         _settings_wait_after(log, mark, r"wm: window minimised", 20)
-        mark = _log_size(log)
-        mon.click(676, 299)
         _settings_wait_after(log, mark,
             r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 20)
+        mon.click(676, 299)
         time.sleep(0.4)
         _shot_png(mon, "/tmp/wc-w11-856-flou-apres-terminal.png")
         # Apres Explorateur : rouvrir Parametres, puce Explorer, preset 2.
@@ -34199,7 +34198,7 @@ def run_flouab_scenario(iso, shot=None):
         _settings_wait_after(log, mark,
             r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 20)
         mark = _log_size(log)
-        mon.click(191, 264)
+        mon.click(191, 242)
         _settings_wait_after(log, mark, r"settings: page personalization", 20)
         mark = _log_size(log)
         mon.click(749, 511)
@@ -34247,7 +34246,7 @@ def run_ctxen_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"settings: page personalization", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(205, 438)
+        mon.click(205, 419)
         _settings_wait_after(log, mark, r"settings: page time_language", 20)
         mark = _log_size(log)
         mon.click(539, 291)
@@ -34271,10 +34270,12 @@ def run_ctxen_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: context menu closed", 10)
-        # 2) Menu de la barre de titre du terminal (5 lignes).
+        # 2) Menu systeme de la barre de titre du terminal (5 lignes).
+        mon.click(676, 299)                  # focus terminal
+        time.sleep(0.3)
         mark = _log_size(log)
-        mon.right_click(676, 299)
-        _settings_wait_after(log, mark, r"wm: context menu window", 20)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
         for i, lab in enumerate(("Move", "Size", "Minimize", "Maximize", "Close")):
             mark = _log_size(log)
             mon.key("down")
