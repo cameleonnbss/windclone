@@ -1,7 +1,7 @@
-boot: windclone 0.1.829, firmware x86 BIOS, usable RAM 34 MiB
-update: stale /etc/version 0.1.742 ignored compiled=0.1.829
-version: runtime 0.1.829
+boot: windclone 0.1.831, firmware x86 BIOS, usable RAM 33 MiB
+update: stale /etc/version 0.1.742 ignored compiled=0.1.831
+version: runtime 0.1.831
 update: no staged package
 settings: loaded
 settings: loaded
-wm: about version 0.1.829
+wm: about version 0.1.831
