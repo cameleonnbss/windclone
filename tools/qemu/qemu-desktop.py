@@ -35294,6 +35294,404 @@ def run_w11837_scenario(iso, shot=None):
     print("    ok: w11837 -> desinstallation reelle, Bluetooth appairer/retirer, historique MAJ, ecran de verrouillage, barre des taches (info-bulle/Fermer), tuiles, details, F2 extension conservee, Bloc-notes Ctrl+F/H/remplacer tout, bureaux virtuels creer/changer/fermer/deplacer, persistance")
 
 
+def run_w11844_scenario(iso, shot=None):
+    """Lot 0.1.844 : applis et fidelite Windows 11. Bloc-notes (ouverture .txt
+    par double-clic, retour a la ligne, enregistrement demande), Paint (outils,
+    couleur/taille, pot, annuler, PNG puis reouverture identique par checksum),
+    Calculatrice scientifique (sin/cos/tan/log/ln/puissance/racine/parentheses,
+    memoire, historique), Parametres (Applications par defaut .txt/.png qui
+    ouvrent vraiment, Stockage par disque et gros dossiers verifies par delta
+    reel, Reinitialiser) et Photos (precedent/suivant, zoom, plein ecran,
+    diaporama automatique avec delai)."""
+    disk = _fresh_disk("w11844")
+    ddisk = _fresh_fat32_disk("w11844-d")
+    log, monp, qmpp = ("/tmp/wc-w11844.log", "/tmp/wc-w11844-mon", "/tmp/wc-w11844-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, extra_disks=[ddisk])
+    try:
+        _settings_wait(log, r'mount: D: FAT32 mounted read-write label="WIN32" check=ok errors=0', 30)
+        # 0) Files for the five sections, on C: and on the real D: FAT32 disk.
+        for cmd, pat in (
+            ("echo bonjour844 > /Bureau/note844.txt\n", r"shell: redirect closed fd \d+"),
+            ("copy /Images/aube.png /Bureau/photo844a.png\n", r"shell: copied /Images/aube\.png -> /Bureau/photo844a\.png \(\d+ bytes\)"),
+            ("copy /Images/foret.png /Bureau/photo844b.png\n", r"shell: copied /Images/foret\.png -> /Bureau/photo844b\.png \(\d+ bytes\)"),
+            ("echo disque844 > D:/fat844.txt\n", r"shell: redirect closed fd \d+"),
+        ):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+            time.sleep(0.25)
+        _wc_clean_desktop(mon, W, H)
+
+        def close_focused(pat, timeout=20):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, pat, timeout)
+            time.sleep(0.35)
+
+        def open_explorer_bureau():
+            mark = _log_size(log)
+            mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+            _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+            _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+            time.sleep(0.35)
+            mark = _log_size(log)
+            mon.click(120, 223)
+            _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+            _settings_wait_after(log, mark, r"wm: explorer rows \d+", 20)
+            time.sleep(0.5)
+
+        def ex_row(name, maxrows=8):
+            for i in range(maxrows):
+                y = 245 + i * 26
+                mark = _log_size(log)
+                mon.click(400, y)
+                time.sleep(0.3)
+                seg = open(log, errors="replace").read()[mark:]
+                if re.search(r"wm: explorer select " + re.escape(name) + r"\n", seg):
+                    return y
+            raise SystemExit("w11844: row %s not found in Bureau" % name)
+
+        # 1) Bloc-notes : double-clic .txt -> Bloc-notes, wrap actif, texte
+        # modifie, fermeture -> confirmation, Echap annule, y enregistre.
+        open_explorer_bureau()
+        y_note = ex_row("note844.txt")
+        mark = _log_size(log)
+        mon.double_click(400, y_note)
+        _settings_wait_after(log, mark, r"wm: explorer default app txt note", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /?Bureau/note844\.txt \d+ bytes", 20)
+        _settings_wait_after(log, mark, r"notewin: wrap on", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.type_text("bonjour844 ")
+        mon.type_text("modifie")
+        _settings_wait_after(log, mark, r"notewin: status line \d+", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(565, 104)
+        time.sleep(0.3)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: wrap off", 20)
+        _settings_wait_after(log, mark, r"notewin: format wrap off", 20)
+        mark = _log_size(log)
+        mon.click(565, 104)
+        time.sleep(0.3)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: wrap on", 20)
+        _settings_wait_after(log, mark, r"notewin: format wrap on", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: close cancel", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"notewin: close save", 20)
+        _, mm = _settings_wait_after(log, mark, r"wm: notewin saved /?Bureau/note844\.txt encoding=\S+ eol=\S+ bytes=(\d+)", 20)
+        _settings_wait_after(log, mark, r"notewin: status Enregistr", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        close_focused(r"wm: window closed")
+
+        # 2) Paint : crayon, trait, rectangle, pot de peinture, gomme, couleur,
+        # taille, annuler, enregistrement PNG puis reouverture identique.
+        mark = _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait_after(log, mark, r"paint: opened", 20)
+        time.sleep(0.5)
+        def pkey(key, pat, timeout=20):
+            m = _log_size(log)
+            if key == "+":
+                mon.type_text(key)
+            else:
+                mon.key(key)
+            _settings_wait_after(log, m, pat, timeout)
+        pkey("1", r"paint: tool pencil")
+        pkey("c", r"paint: color 1")
+        pkey("+", r"paint: brush 3")
+        mark = _log_size(log)
+        mon.drag(330, 253, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        pkey("2", r"paint: tool line")
+        mark = _log_size(log)
+        mon.drag(330, 300, 100, 0)
+        _settings_wait_after(log, mark, r"paint: shape line [1-9]\d* pixels", 20)
+        pkey("3", r"paint: tool rect")
+        mark = _log_size(log)
+        mon.drag(340, 330, 100, 50)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        pkey("c", r"paint: color 2")
+        pkey("5", r"paint: tool fill")
+        mark = _log_size(log)
+        mon.click(390, 355)
+        _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
+        pkey("1", r"paint: tool pencil")
+        pkey("e", r"paint: eraser on")
+        mark = _log_size(log)
+        mon.drag(340, 330, 0, 50)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        pkey("e", r"paint: eraser off")
+        pkey("z", r"paint: undo remaining \d+")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11844.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: saved docs/w11844\.png \(png\)", 25)
+        _, sm = _settings_wait_after(log, mark, r"paint: saved checksum ([0-9a-f]{8})", 20)
+        saved_sum = sm.group(1)
+        mark = _log_size(log)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"paint: open dialog", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11844.png")
+        mon.key("ret")
+        _, pm = _settings_wait_after(log, mark, r"paint: loaded docs/w11844\.png \((\d+) painted pixels\)", 25)
+        if int(pm.group(1)) <= 0:
+            raise SystemExit("w11844: paint reopened with 0 painted pixels")
+        _, lm = _settings_wait_after(log, mark, r"paint: loaded checksum ([0-9a-f]{8})", 20)
+        if saved_sum != lm.group(1):
+            raise SystemExit("w11844: paint checksum differs saved=%s loaded=%s" % (saved_sum, lm.group(1)))
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-w11-844-paint.png")
+        if shot:
+            mon.shot(shot)
+        close_focused(r"paint: closed")
+
+        # 3) Calculatrice scientifique.
+        mark = _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"wm: calc opened via shell|calc: ready", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.click(254, 131)
+        _settings_wait_after(log, mark, r"calc: mode scientifique", 20)
+        time.sleep(0.3)
+        def cclear():
+            m = _log_size(log)
+            mon.type_text("c")
+            _settings_wait_after(log, m, r"calc: cleared", 20)
+        def ccalc(pat, fn):
+            cclear()
+            m = _log_size(log)
+            fn()
+            _settings_wait_after(log, m, pat, 20)
+            time.sleep(0.2)
+        ccalc(r"calc: sin\(0\) = 0", lambda: (mon.click(248, 299), mon.type_text("0"), mon.click(334, 367), mon.click(248, 571)))
+        ccalc(r"calc: cos\(0\) = 1", lambda: (mon.click(334, 299), mon.type_text("0"), mon.click(334, 367), mon.click(248, 571)))
+        ccalc(r"calc: tan\(0\) = 0", lambda: (mon.click(420, 299), mon.type_text("0"), mon.click(334, 367), mon.click(248, 571)))
+        ccalc(r"calc: log\(100\) = 2", lambda: (mon.click(506, 299), mon.type_text("100"), mon.click(334, 367), mon.click(248, 571)))
+        ccalc(r"calc: ln\(1\) = 0", lambda: (mon.click(248, 333), mon.type_text("1"), mon.click(334, 367), mon.click(248, 571)))
+        ccalc(r"calc: sqrt\(16\) = 4", lambda: (mon.type_text("16"), mon.click(334, 333), mon.click(248, 571)))
+        ccalc(r"calc: 2 \^ 5 = 32", lambda: (mon.type_text("2"), mon.click(506, 333), mon.type_text("5"), mon.click(248, 571)))
+        ccalc(r"calc: \(2 \+ 3\) \* 4 = 20", lambda: (mon.click(248, 367), mon.type_text("2+3"), mon.click(334, 367), mon.type_text("*4"), mon.click(248, 571)))
+        # Memoire M+ / MR / M- / MC.
+        cclear()
+        m = _log_size(log)
+        mon.type_text("7")
+        mon.click(327, 131)
+        _settings_wait_after(log, m, r"calc: memoire stockee", 20)
+        cclear()
+        m = _log_size(log)
+        mon.click(423, 131)
+        _settings_wait_after(log, m, r"calc: memoire rappelee", 20)
+        mon.click(248, 571)
+        _settings_wait_after(log, m, r"calc: 7 = 7", 20)
+        cclear()
+        m = _log_size(log)
+        mon.type_text("3")
+        mon.click(375, 131)
+        _settings_wait_after(log, m, r"calc: memoire soustraite", 20)
+        cclear()
+        m = _log_size(log)
+        mon.click(423, 131)
+        _settings_wait_after(log, m, r"calc: memoire rappelee", 20)
+        mon.click(248, 571)
+        _settings_wait_after(log, m, r"calc: 4 = 4", 20)
+        m = _log_size(log)
+        mon.click(471, 131)
+        _settings_wait_after(log, m, r"calc: memoire effacee", 20)
+        _settings_wait_after(log, m, r"calc: indicateur M off", 20)
+        # Historique : ouverture et rappel de la derniere expression.
+        m = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, m, r"calc: historique ouvert", 20)
+        m = _log_size(log)
+        mon.type_text("l")
+        _settings_wait_after(log, m, r"calc: historique expression ", 20)
+        time.sleep(0.3)
+        mon.type_text("h")
+        time.sleep(0.3)
+        close_focused(r"calc: closed")
+
+        # 4) Parametres > Applications par defaut : .txt -> WordPad, .png -> Photos,
+        # puis double-clic qui ouvre vraiment l'application choisie.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(652, 252)
+        _settings_wait_after(log, mark, r"settings: default app txt 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mark = _log_size(log)
+        mon.click(652, 356)
+        _settings_wait_after(log, mark, r"settings: default app png 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        close_focused(r"wm: hotkey alt-f4")
+        open_explorer_bureau()
+        y_note = ex_row("note844.txt")
+        mark = _log_size(log)
+        mon.double_click(400, y_note)
+        _settings_wait_after(log, mark, r"wm: explorer default app txt wordpad", 20)
+        _settings_wait_after(log, mark, r"wm: wordpad opened via shell", 20)
+        time.sleep(0.4)
+        close_focused(r"wm: window closed")
+        y_png = ex_row("photo844a.png")
+        mark = _log_size(log)
+        mon.double_click(400, y_png)
+        _settings_wait_after(log, mark, r"wm: explorer default app png photos", 20)
+        _settings_wait_after(log, mark, r"wm: photos opened via shell", 20)
+        _settings_wait_after(log, mark, r"photo: opened Bureau (\d+) images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ \d+x\d+ PNG", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        cm = re.search(r"photo: opened Bureau (\d+) images", txt)
+        nimg = int(cm.group(1))
+        if nimg < 3:
+            raise SystemExit("w11844: Photos found only %d images in Bureau" % nimg)
+        time.sleep(0.5)
+        # Photos : clavier suivant/precedent, zoom +/-, plein ecran, diaporama 3 s.
+        def pkeyphoto(key, pat, timeout=20):
+            m = _log_size(log)
+            mon.type_text(key)
+            _settings_wait_after(log, m, pat, timeout)
+        pkeyphoto("s", r"photo: next \d+")
+        pkeyphoto("z", r"photo: prev \d+")
+        pkeyphoto("+", r"photo: zoom 150")
+        pkeyphoto("-", r"photo: zoom 100")
+        m = _log_size(log)
+        mon.key("f11")
+        _settings_wait_after(log, m, r"photo: fullscreen on", 20)
+        _settings_wait_after(log, m, r"wm: window fullscreen on", 20)
+        time.sleep(0.45)
+        m = _log_size(log)
+        mon.key("f11")
+        _settings_wait_after(log, m, r"photo: fullscreen off", 20)
+        _settings_wait_after(log, m, r"wm: window fullscreen off", 20)
+        time.sleep(0.4)
+        m = _log_size(log)
+        mon.click(438, 148)
+        _settings_wait_after(log, m, r"photo: interval 3s", 20)
+        m = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, m, r"photo: slideshow on", 20)
+        _settings_wait_after(log, m, r"photo: slideshow next \d+", 12)
+        m = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, m, r"photo: slideshow off", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-844-photos.png")
+        if shot:
+            mon.shot(shot)
+        close_focused(r"photo: closed")
+        close_focused(r"wm: window closed")
+
+        # 5) Parametres > Stockage : disques reels et gros dossiers calcules.
+        def open_storage():
+            _ui_open_settings_page(mon, log, 0, "system")
+            m = _log_size(log)
+            mon.click(190, 190)
+            _settings_wait_after(log, m, r"settings: page stockage", 20)
+            _settings_wait_after(log, m, r"settings: storage total=(\d+) used=(\d+) free=(\d+)", 20)
+            _settings_wait_after(log, m, r"settings: storage disk C: total=\d+ used=\d+ free=\d+ label=\S+ fs=\S+ kind=\d+", 20)
+            _settings_wait_after(log, m, r"settings: storage disk D: total=\d+ used=\d+ free=\d+ label=\S+ fs=\S+ kind=\d+", 20)
+            time.sleep(0.3)
+            return m, open(log, errors="replace").read()[m:]
+        mark, seg = open_storage()
+        if "settings: storage disk D: total=" not in seg:
+            raise SystemExit("w11844: storage did not list disk D:")
+        disks = {}
+        for dm in re.finditer(r"settings: storage disk ([A-Z]): total=(\d+) used=(\d+) free=(\d+) label=(\S+) fs=(\S+) kind=(\d+)", seg):
+            disks[dm.group(1)] = tuple(dm.group(i) for i in range(2, 8))
+        ctot, cused, cfree = (int(disks["C"][i]) for i in range(3))
+        if ctot != cused + cfree or ctot <= 0:
+            raise SystemExit("w11844: bad C: totals %r" % (disks["C"],))
+        dtot, dused, dfree = (int(disks["D"][i]) for i in range(3))
+        dlabel, dfs, dkind = disks["D"][3], disks["D"][4], int(disks["D"][5])
+        if dlabel != "WIN32" or dfs != "FAT32" or dkind != 1:
+            raise SystemExit("w11844: bad D: identity label=%s fs=%s kind=%d" % (dlabel, dfs, dkind))
+        if dtot < 60 * 1024 * 1024 or dtot != dused + dfree or dused <= 0 or dfree >= dtot:
+            raise SystemExit("w11844: bad D: capacity total=%d used=%d free=%d" % (dtot, dused, dfree))
+        folds = {fm.group(1): int(fm.group(2)) for fm in re.finditer(r"settings: storage bigfolder (\S+)=(\d+)", seg)}
+        if "docs" not in folds or len(folds) < 2:
+            raise SystemExit("w11844: missing big folders %r" % folds)
+        sizes = list(folds.values())
+        if sizes != sorted(sizes, reverse=True):
+            raise SystemExit("w11844: big folders not sorted: %r" % folds)
+        docs_before = folds["docs"]
+        close_focused(r"wm: hotkey alt-f4")
+        # Copie reelle d'un PNG dans /docs : le dossier Docs doit augmenter du
+        # nombre exact d'octets annonce par la copie.
+        mark = _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 30)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /media/demo_long.mp4 /docs/w11844big.mp4\n")
+        _, cm = _settings_wait_after(log, mark, r"shell: copied /media/demo_long\.mp4 -> /docs/w11844big\.mp4 \((\d+) bytes\)", 30)
+        nbytes = int(cm.group(1))
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        time.sleep(0.5)
+        mark, seg = open_storage()
+        folds2 = {fm.group(1): int(fm.group(2)) for fm in re.finditer(r"settings: storage bigfolder (\S+)=(\d+)", seg)}
+        if folds2.get("docs") != docs_before + nbytes:
+            raise SystemExit("w11844: docs big folder did not grow by %d (before=%d after=%r)" % (nbytes, docs_before, folds2.get("docs")))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-844-stockage.png")
+        # 6) Reinitialiser : theme sombre + accent vert puis bouton rouge.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 1 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        match_theme = _log_size(log)
+        mon.click(619, 505)
+        _settings_wait_after(log, match_theme, r"settings: theme choice sombre", 20)
+        _settings_wait_after(log, match_theme, r"wm: theme dark", 20)
+        match_theme = _log_size(log)
+        mon.click(407, 373)
+        _settings_wait_after(log, match_theme, r"settings: accent 1", 20)
+        _settings_wait_after(log, match_theme, r"wm: accent 2", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 5 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page about", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(637, 513)
+        _settings_wait_after(log, mark, r"settings: reset requested", 20)
+        _settings_wait_after(log, mark, r"settings: reset defaults theme=light accent=0 wall=1 def_txt=0 def_png=0 lang=fr volume=54", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        _settings_wait_after(log, mark, r"wm: theme light", 20)
+        _settings_wait_after(log, mark, r"wm: wallpaper style 1", 20)
+        time.sleep(0.4)
+        close_focused(r"wm: hotkey alt-f4")
+        # Apres reinitialisation, .txt s'ouvre de nouveau dans Bloc-notes.
+        open_explorer_bureau()
+        y_note = ex_row("note844.txt")
+        mark = _log_size(log)
+        mon.double_click(400, y_note)
+        _settings_wait_after(log, mark, r"wm: explorer default app txt note", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /?Bureau/note844\.txt \d+ bytes", 20)
+        _settings_wait_after(log, mark, r"notewin: wrap on", 20)
+        time.sleep(0.4)
+        close_focused(r"wm: window closed")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11844 -> Bloc-notes (wrap, sauvegarde demandee), Paint (outils/pot/gomme/annuler, PNG rouvert identique par checksum), Calculatrice scientifique (sin/cos/tan/log/ln/racine/puissance/parentheses, memoire, historique), defauts .txt->WordPad et .png->Photos ouverts par double-clic, Photos (suivant/precedent, zoom, plein ecran, diaporama 3 s), Stockage par disque C:/D: et gros dossiers verifies par delta reel, Reinitialiser remet les defauts")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -35318,6 +35716,9 @@ def main():
 
     if sc == "w11837":
         run_w11837_scenario(iso, shot)
+        return
+    if sc == "w11844":
+        run_w11844_scenario(iso, shot)
         return
     if sc == "w11837maj":
         run_w11837maj_scenario(iso, shot)
@@ -35875,6 +36276,7 @@ def main():
             ("quotidien", run_quotidien_scenario),
             ("w11837", run_w11837_scenario),
             ("w11837maj", run_w11837maj_scenario),
+            ("w11844", run_w11844_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),

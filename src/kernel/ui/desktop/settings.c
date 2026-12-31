@@ -1159,7 +1159,7 @@ static enum wc_icon app_icon(const char *name)
 }
 
 #define ST_VOL_MAX 4
-#define ST_FOLD_MAX 5
+#define ST_FOLD_MAX 24   /* all top-level folders are logged; the card shows the top 5 */
 #define ST_FOLD_SCAN 24
 struct storage_stats {
     uint64_t total, used, free;
@@ -1358,7 +1358,8 @@ static void page_storage(int x, int y, int w, int h)
         gfx_text_ui(x + 20, y + 372, tr("Aucun dossier"), C_MUTED_S);
     }
     uint64_t maxf = s.nfold > 0 ? s.folds[0].size : 0;
-    for (int i = 0; i < s.nfold; i++) {
+    int nshow = s.nfold > 5 ? 5 : s.nfold;
+    for (int i = 0; i < nshow; i++) {
         int ry = y + 370 + i * 22;
         char sz[24]; app_fmt_size(s.folds[i].size, sz);
         row(x + 20, ry, w - 40, s.folds[i].name, sz);
