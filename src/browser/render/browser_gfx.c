@@ -5222,7 +5222,7 @@ static void g_inline_text_node(int ni, const struct g_style *st, struct g_inl *i
 /* --- real form controls ------------------------------------------------ */
 #define GF_FIELD_MAX 32
 #define GF_FORM_MAX 8
-#define GF_OPT_MAX 8
+#define GF_OPT_MAX 16
 enum {
     GFK_TEXT = 0, GFK_PASSWORD, GFK_SUBMIT, GFK_BUTTON, GFK_RESET,
     GFK_CHECKBOX, GFK_RADIO, GFK_SELECT, GFK_TEXTAREA, GFK_HIDDEN, GFK_FILE
@@ -5273,7 +5273,7 @@ static int gd_pseudo_field(int ni, int which)
     return !f->req;
 }
 static int g_forms_reset_pending = 1;
-static int g_select_fi = -1, g_select_x, g_select_y, g_select_w;
+static int g_select_fi = -1, g_select_x, g_select_y, g_select_w, g_select_top;
 static char g_keep_val[GF_FIELD_MAX][384];
 static char g_keep_name[GF_FIELD_MAX][48];
 static uint8_t g_keep_kind[GF_FIELD_MAX], g_keep_checked[GF_FIELD_MAX], g_keep_sel[GF_FIELD_MAX];
@@ -8754,6 +8754,11 @@ static int gf_label_field(int label_node)
     return -1;
 }
 
+/* Dropdown helpers live in browser_gfx_ui.c (drawing, geometry, wheel). */
+static void gfx_select_open_field(int fi);
+static int gfx_select_key(int what);
+static int gfx_select_move(int fi, int d);
+
 static int gfx_forms_key(unsigned char c)
 {
     if (g_file_pick_fi >= 0) {
@@ -8790,22 +8795,27 @@ static int gfx_forms_key(unsigned char c)
             return 0;
         }
         if (f->kind == GFK_SELECT) {
-            if (f->opt_n > 0 && (c == ' ' || c == '\n' || c == 40 || c == 38)) {
-                int d = c == 38 ? -1 : 1;
-                if (c == 38 || c == 40 || (!f->multi && (c == ' ' || c == '\n'))) {
-                    f->selected = (uint8_t)((f->selected + d + f->opt_n) % f->opt_n);
-                    if (!f->multi) {
-                        f->opt_sel = (uint16_t)(1u << f->selected);
-                        scopy(f->value, sizeof f->value, f->opt_val[f->selected]);
-                    }
-                } else if (f->multi) {
+            if (g_select_fi == field_focus) {
+                /* Dropdown open: Enter/Space picks, arrows move via handle_key. */
+                if (c == '\n' || c == '\r' || c == ' ') return gfx_select_key(2);
+                return 0;
+            }
+            if (f->multi) {
+                if (c == ' ' && f->opt_n > 0) {
                     f->opt_sel ^= (uint16_t)(1u << f->selected);
+                    gf_validate_field(field_focus);
+                    g_dirty = 1;
+                    render_screen();
+                    return 1;
                 }
-                gf_validate_field(field_focus);
-                g_dirty = 1;
-                render_screen();
+                if (c == 38 || c == 40) return gfx_select_move(field_focus, c == 38 ? -1 : 1);
+                return 0;
+            }
+            if (c == ' ' || c == '\n' || c == '\r') {
+                gfx_select_open_field(field_focus);
                 return 1;
             }
+            if (c == 38 || c == 40) return gfx_select_move(field_focus, c == 38 ? -1 : 1);
             return 0;
         }
         if (f->kind == GFK_FILE) {
