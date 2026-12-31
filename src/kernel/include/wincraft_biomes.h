@@ -16,6 +16,7 @@ enum {
     WC_BIOME_FOREST,
     WC_BIOME_DESERT,
     WC_BIOME_SNOW,
+    WC_BIOME_MOUNTAINS,
     WC_BIOME_COUNT
 };
 
@@ -24,6 +25,8 @@ enum {
 #define WC_BIOME_TEMP_DESERT  30      /* hotter than this, dry, is desert */
 #define WC_BIOME_HUMID_FOREST 12      /* wetter than this is forest */
 #define WC_BIOME_DESERT_HUMID (-4)    /* desert needs dry air below this */
+#define WC_BIOME_MOUNTAIN_H   24      /* land this far above sea is mountainous */
+#define WC_BIOME_MOUNTAIN_CAP 28      /* snow cap on the highest peaks */
 
 struct wc_biome_info {
     const char *name;
@@ -42,7 +45,8 @@ static const struct wc_biome_info wc_biomes[WC_BIOME_COUNT] = {
     /* PLAINS */ { "plains", WC_B_GRASS,     WC_B_DIRT,      4, 4, 30, 25, 0 },
     /* FOREST */ { "forest", WC_B_GRASS,     WC_B_DIRT,      4, 16, 16, 15, 0 },
     /* DESERT */ { "desert", WC_B_SAND,      WC_B_SANDSTONE, 4, 8,  0,  0, 24 },
-    /* SNOW   */ { "snow",   WC_B_SNOW,      WC_B_DIRT,      3, 8,  0,  0, 0 }
+    /* SNOW   */ { "snow",   WC_B_SNOW,      WC_B_DIRT,      3, 8,  0,  0, 0 },
+    /* MOUNT. */ { "mountains", WC_B_STONE, WC_B_STONE,     3, 2,  0,  0, 0 }
 };
 
 /* Climate-only biome, used to shape the terrain before the final height is
@@ -56,11 +60,13 @@ static inline int wc_biome_climate(int temp, int humid)
     return WC_BIOME_PLAINS;
 }
 
-/* Final biome of a column: water and shore win over the climate. */
+/* Final biome of a column: water and shore win over the climate, then high
+ * land is a mountain range whatever the climate (like Minecraft's peaks). */
 static inline int wc_biome_classify(int height, int temp, int humid, int sea)
 {
     if (height < sea) return WC_BIOME_OCEAN;
     if (height <= sea + 1) return WC_BIOME_BEACH;
+    if (height >= sea + WC_BIOME_MOUNTAIN_H) return WC_BIOME_MOUNTAINS;
     return wc_biome_climate(temp, humid);
 }
 

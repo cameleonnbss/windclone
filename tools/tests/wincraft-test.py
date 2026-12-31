@@ -272,7 +272,7 @@ def run(proc):
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 20)
     # The game draws the world seed at random. The checks below must not
     # depend on that draw: the harness loads a known dense-tree seed with
-    # the cheat console (oak, birch, spruce and acacia: 116 trees, 6 biomes).
+    # the cheat console (oak, birch, spruce and acacia: 116 trees, 7 biomes).
     pos = len(log_text())
     m.type_text("/seed %d\n" % DENSE_SEED)
     wait_for(r"wincraft: cheat seed set %d\b" % DENSE_SEED, 25, pos)
@@ -336,7 +336,7 @@ def run(proc):
         print("PASS: village houses are placed in the world")
     check(r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block and mob shadows", 5, 0)
     check(r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation", 5, 0)
-    check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
+    check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow|mountains)", "HUD logs the biome under the player")
     check(r"wincraft: render tex 16x16 bilinear mips 5 trilinear aniso 4x", "renderer: 16x16 textures, bilinear filter, 5 mip levels, trilinear, 4x anisotropic", 5, 0)
     # ---- mobs: 3D box models from the CC0 Rosources skins, health, zombie --
     for line, label in [

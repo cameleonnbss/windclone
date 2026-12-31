@@ -3067,3 +3067,80 @@ Lot sur `main` 0.1.850 (le lot précédent livrait 0.1.837). Issue #273, branche
 - **Hôte** : `make test-cxx` rc=0, `toybox_tests.sh` 77 contrôles ok rc=0,
   `tar_tests.sh` 261/0 rc=0 ; la CI de la release (`release.yml`, job `iso`) a
   publié l'ISO et ses assets ; le job `distro` échoue comme avant, hors lot.
+## Lot jeux 0.1.855 : montagnes, blazes, pathfinding, lumière et sauvegarde
+
+- **Biomes et relief** (`wincraft_biomes.h`, `column_info`) : nouveau biome
+  `WC_BIOME_MOUNTAINS` (« mountains »), septième biome du jeu, choisi par la
+  hauteur seule (`wc_biome_classify`) : toute terre à 24 blocs ou plus
+  au-dessus du niveau de la mer est une montagne, quel que soit le climat
+  (comme les sommets de Minecraft). Un champ de crêtes à basse fréquence
+  (`noise2` 46 / 19, seuil 46, +24 blocs au plus) soulève les terres
+  intérieures en chaînes de montagnes ; le sol des montagnes est en pierre,
+  presque sans arbres, et les pics à 50 blocs et plus reçoivent une calotte
+  de neige (`WC_BIOME_MOUNTAIN_CAP`). Océans, plages, plaines, forêt, désert,
+  neige, grottes, ravines et minerais par profondeur restent générés par la
+  graine seule. Le journal `wincraft: biomes` compte les sept biomes et le HUD
+  affiche « Montagnes ».
+- **Forteresse du Nether et blazes** : nouveau mob `blaze` (dixième type,
+  `MOB_TYPES` 10) : 20 PV, hostile, se déplace en flottant dans le Nether
+  (pas de gravité, garde ses distances), lance une boule de feu toutes les
+  1,5 s (`blaze shoots`, 5 dégâts, `fireball hit`). Il apparaît dans le
+  Nether autour du joueur (toutes les 2 s, six essais, jamais au-dessus du
+  plafond de netherrack), se rend autour des obstacles, a sa propre texture
+  16×16 dessinée par `tools/assets/mkwcmobs.py` (tête jaune à yeux orange,
+  corps en tiges striées, CC0, aucun asset externe) et son son `mob_blaze`
+  (banque CC0 déjà créditée). Modèle 3D `mm_blaze` (tête et tiges) dans
+  `wincraft_draw.inc`, `/mob blaze` dans `wincraft_cheats.h`, ligne
+  `wincraft: mobdef blaze hp=20 hostile=1 model=3d tex=16x16`. Les portails
+  fonctionnent toujours dans les deux sens (Overworld ↔ Nether, portail de
+  retour sur l'étagère d'arrivée), vérifiés par `wincraft-nether-test.py`.
+- **Pathfinding autour des obstacles** (`mob_can_enter`, `mob_steer`) : avant
+  chaque déplacement, un mob teste la case à un bloc devant lui ; si elle est
+  bloquée (mur, vide, lave, eau, marche de plus d'un bloc), il essaie tour à
+  tour ±45°, ±90°, ±135° puis 180° et prend la première direction libre. Il
+  contourne donc les murs au lieu de s'y cogner, et attend si tout est
+  bouclé. Journal unique par mob : `wincraft: mob avoids obstacle <nom>`.
+- **Dégâts et mort des mobs** : les mobs prennent désormais les dégâts des
+  chutes de plus de quatre blocs (`damage_mob`, plafond 12) et de la lave
+  (4 dégâts), meurent, journalisent `mob hurt` / `mob killed` et laissent
+  leur butin comme avant. Les flèches des squelettes gardent leurs 2 dégâts,
+  les boules de feu des blazes en font 5 ; la mort du joueur, le respawn au
+  point d'apparition et la perte de l'inventaire restent ceux de 0.1.837.
+- **Apparition selon la lumière** (`light_level_at`, `spawn_mob_dir_ex`,
+  `spawn_mob_natural`) : le niveau de lumière d'une case est le plus fort
+  entre la lumière du ciel multipliée par l'heure (jour/nuit) et la lumière
+  des torches et de la lave. L'apparition automatique exige une case sombre
+  (lumière ≤ 7) pour les mobs hostiles et une case éclairée (lumière ≥ 9)
+  pour les passifs, avec six essais par passe ; les blazes du Nether ignorent
+  la lumière, et un hostile de l'Overworld ne disparaît en plein jour que
+  dans une case éclairée (lumière ≥ 12). La ligne `mob spawn` finit par
+  `light=N`. Le cheat `/mob` n'applique pas ces règles (les harnais gardent
+  leurs placements).
+- **Sauvegarde sans perte de blocs** : `MAX_EDITS` passe de 2048 à 4096
+  éditions par dimension ; quand la liste est vraiment pleine, la nouvelle
+  édition est ignorée avec un journal unique `wincraft: edits full` au lieu
+  d'écraser la dernière. Le tampon de sauvegarde passe de 5400 à 32768 mots
+  (`SAVE_WORDS`) et le blob de l'interface est borné à 6000 mots : le fichier
+  porte les deux listes complètes d'éditions, les objets au sol et
+  l'interface, sans troncature silencieuse des éditions du Nether (limite
+  auparavant fixée à 5280 mots). Le format reste la version 12, donc les
+  sauvegardes existantes se rechargent comme avant.
+- **Résultats** : `wincraft-nether-test.py` 27/0 sur l'ISO 0.1.854 puis
+  l'ISO 0.1.855 (base 0.1.852 + ce lot), les deux harnais 27/0 et 166/0 sur
+  l'ISO 0.1.853 :
+  `wincraft-nether-test.py` 27/0 (`WINCRAFT NETHER TEST OK`, 27 contrôles,
+  portails dans les deux sens, forteresse, blazes dans le Nether, sauvegarde
+  des éditions du Nether), `wincraft-test.py` 166/0 (`WINCRAFT TEST OK`,
+  rc=0), `make test-cxx` rc=0
+  (`wincraft_biomes_test` 743 vérifications), `tools/ci/check-icons.py` OK,
+  `mkwcmobs.py --check` et `mkwcsfx.py --check` à jour (10 mobs).
+- **Limites** : pas encore de champs de verrues ni de poudre de Blaze ; les
+  montagnes restent absentes de certaines fenêtres selon la graine (le relief
+  est un champ de crêtes, pas des chaînes continues) ; le pathfinding reste
+  local (une case devant, couronne de huit directions) et non un vrai chemin
+  A* ; la lumière n'est calculée qu'à l'échelle de la fenêtre.
+- **Coordonnées du Nether** : le Nether a sa propre fenêtre fixe ancrée en
+  `(0,0)` ; le portail de retour, l'étagère d'arrivée, la forteresse et les
+  éditions du Nether gardent les mêmes coordonnées quelle que soit l'origine
+  de la fenêtre du monde normal au moment où l'on entre (le harnais Nether
+  était instable quand le spawn du monde normal décalait cette origine).

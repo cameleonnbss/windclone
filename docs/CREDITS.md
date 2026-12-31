@@ -1662,3 +1662,17 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `captures/freeware-nasm-01.png`, `captures/solitaire-0.1.854-jeu.png` ;
   captures Solitaire renommees avec la version publiee
   `captures/solitaire-0.1.854.png` et `captures/solitaire-0.1.854-2.png`.
+  unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
+
+## Lot WinCraft 0.1.855 (montagnes, blazes, pathfinding, lumière, sauvegarde)
+
+- **Aucun nouvel asset externe.** Les textures du blaze (tête, corps, tiges)
+  sont dessinées par `tools/assets/mkwcmobs.py` (`blaze_tile`, palette propre)
+  et publiées sous **CC0 1.0**, comme le reste du projet ; le son `mob_blaze`
+  réutilise l'échantillon CC0 1.0 `creature_monster_04.ogg` déjà crédité plus
+  haut (banque OpenGameArt), décodé par `tools/assets/mkwcsfx.py`.
+- Les autres mobs, blocs, sons et textures restent ceux crédités dans les
+  lots précédents (Rosources, ambientCG, OpenGameArt, CC0 1.0 / CC-BY selon
+  les entrées ci-dessus).
+- Les biomes des montagnes, le relief, le pathfinding et les règles de
+  lumière sont du code original du projet (MIT), sans emprunt externe.

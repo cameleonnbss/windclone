@@ -616,6 +616,17 @@ static void column_info(int ax, int az, uint32_t seed, struct colinfo *ci)
         hmod += (noise2(ax, az, 16, seed + 71) * 3) / 128;
     else if (climate == WC_BIOME_FOREST)
         hmod += 1;
+    /* lot jeux suivant : mountain ranges. A low frequency ridge field lifts
+     * inland land into peaks (up to the world ceiling); the highest columns
+     * become snow capped mountains (see wc_biome_classify). */
+    if (th > SEA_LEVEL + 2) {
+        int m = noise2(ax, az, 46, seed + 83) + noise2(ax, az, 19, seed + 91) / 3;
+        if (m > 46) {
+            int lift = (m - 46) * 24 / 109;
+            if (lift > 24) lift = 24;
+            hmod += lift;
+        }
+    }
     if (hmod < 6) hmod = 6;
     if (hmod > WY - 12) hmod = WY - 12;
     ci->h = hmod;
@@ -1003,6 +1014,8 @@ static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats
                     ravine_count++;
                 }
             }
+            if (biome == WC_BIOME_MOUNTAINS && h >= SEA_LEVEL + WC_BIOME_MOUNTAIN_CAP)
+                world[widx(lx, h, lz)] = WC_B_SNOW;    /* snow cap of the peaks */
             if (h < SEA_LEVEL) {
                 for (int y = h + 1; y <= SEA_LEVEL; y++)
                     world[widx(lx, y, lz)] = WC_B_WATER;
@@ -1175,7 +1188,10 @@ static inline void set_block_raw(int x, int y, int z, uint8_t b)
  * window and are re-applied wherever a strip is generated again; door holds
  * the door facing of the column at edit time. */
 struct editrec { int32_t x, z; int16_t y; uint8_t b; uint8_t door; uint8_t lvl; };
-#define MAX_EDITS 2048
+/* Lot 0.1.855 : 4096 edits per dimension (was 2048) so a long survival
+ * session does not drop blocks when the list is full; the save buffer below
+ * holds two full lists plus the UI blob and the ground items. */
+#define MAX_EDITS 4096
 static struct editrec edits[MAX_EDITS];
 static int edit_count;
 /* lot 0.1.831: the Nether has its own edit list so the Overworld edits stay
@@ -1198,7 +1214,11 @@ static void record_edit(int x, int y, int z, uint8_t b)
         if (ed[i].x == ax && ed[i].y == y && ed[i].z == az) {
             ed[i].b = b; ed[i].door = dd; ed[i].lvl = 0; return;
         }
-    if (*ec >= MAX_EDITS) *ec = MAX_EDITS - 1;
+    if (*ec >= MAX_EDITS) {
+        static int full_logged;
+        if (!full_logged) { full_logged = 1; wincraft_log("edits full"); }
+        return;
+    }
     ed[*ec].x = ax; ed[*ec].y = (int16_t)y;
     ed[*ec].z = az; ed[*ec].b = b; ed[*ec].door = dd;
     ed[*ec].lvl = 0;
@@ -1942,7 +1962,7 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
 }
 
 /* ---- mob face textures (16x16 per part, from the Rosources mob skins) --- */
-#define MOB_TYPES 9
+#define MOB_TYPES 10
 #include "wcmob_data.h"
 typedef char wc_mob_count_check[(WCMOB_TEX_COUNT == MOB_TYPES + 1 &&
                                  WCMOB_PLAYER == MOB_TYPES &&
@@ -1972,10 +1992,13 @@ struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
     int yaw;                        /* facing: model boxes rotate by it */
     int moved;                      /* first displacement already logged */
+    int steered;                    /* already logged an obstacle detour */
+    int light;                      /* light level at the spawn cell */
     fix x, y, z, vx, vy, vz;
     fix sx, sz;                     /* spawn position, for the move log */
+    fix fall_peak;                  /* highest y of the current fall */
 };
-struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
+struct arrow { int alive, life, dmg, kind; fix x, y, z, vx, vy, vz; };
 /* dropped items: the Q key throws one item of the selected hotbar stack on
  * the ground; the item falls, rests there and goes back to the inventory
  * when the player comes within a block of it */
@@ -1999,6 +2022,7 @@ static const struct mobdef mobdefs[MOB_TYPES] = {
     { "chicken",  0, 4,  600,  45875,  0 },
     { "sheep",    0, 8,  520,  85196,  0 },
     { "villager", 0, 20, 600,  127795, 0 },
+    { "blaze",    1, 20, 850,  117965, 5 },
 };
 
 static void log_mob_defs(void)
@@ -2548,7 +2572,8 @@ static void respawn_player(void)
 #define WC_SAVE_VER 12            /* lot 0.1.844: Nether edits saved after the UI blob */
 #define WORLD_LIST_N 8
 
-static int32_t save_words[5400];
+#define SAVE_WORDS 32768   /* lot 0.1.855: two 4096-edit lists + UI blob + drops */
+static int32_t save_words[SAVE_WORDS];
 /* lot 0.1.831/0.1.844: the Overworld state kept while the player is in the
  * Nether (position, window origin, view) and stored by a save made there */
 static fix ow_px, ow_py, ow_pz;
@@ -2769,13 +2794,15 @@ static void save_world(void)
         save_words[k++] = drops[i].count;
     }
     int uiblob_at = k + 1;
-    int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
+    int uiblob_len = wcui_export(save_words + uiblob_at, 6000);
+    if (uiblob_len < 0) uiblob_len = 0;
+    if (k + 1 + uiblob_len + 10 > SAVE_WORDS) uiblob_len = SAVE_WORDS - k - 11;
     save_words[k++] = uiblob_len;
     k += uiblob_len;
     /* version 12: the Nether edits, same 3-word record as the Overworld */
     save_words[k++] = 0;
     int nsave = edit_count_n;
-    while (nsave > 0 && k + nsave * 3 > 5280) nsave--;
+    while (nsave > 0 && k + nsave * 3 > SAVE_WORDS - 8) nsave--;
     save_words[k - 1] = nsave;
     for (int i = 0; i < nsave; i++) {
         save_words[k++] = (int32_t)((edits_n[i].x & 0xffff) | ((edits_n[i].z & 0xffff) << 16));
@@ -2816,6 +2843,7 @@ static int load_world(const char *path)
 {
     int n = state_load(path, (char *)save_words, (int)sizeof save_words);
     if (n < 12 * 4) return 0;
+    if (n > (int)sizeof save_words) n = (int)sizeof save_words;
     int words = n / 4;
     if (save_words[0] != 0x32574357) return 0;
     int sver = save_words[1];
@@ -3148,9 +3176,9 @@ static void sfx_place(uint8_t b) { sfx(SFX_PLACE_WOOD + block_sound_mat(b)); }
 
 /* one voice per mob type: pitch and length differ so each mob reads apart */
 static const char *const mob_sfx_names[] = { "mob_creeper", "mob_zombie", "mob_skeleton",
-    "mob_spider", "mob_cow", "mob_pig", "mob_chicken", "mob_sheep", "mob_villager" };
-static const unsigned short mob_sfx_hz[] = { 420, 128, 880, 520, 150, 260, 700, 330, 210 };
-static const unsigned short mob_sfx_ms[] = { 180, 220, 50, 140, 300, 150, 70, 260, 200 };
+    "mob_spider", "mob_cow", "mob_pig", "mob_chicken", "mob_sheep", "mob_villager", "mob_blaze" };
+static const unsigned short mob_sfx_hz[] = { 420, 128, 880, 520, 150, 260, 700, 330, 210, 640 };
+static const unsigned short mob_sfx_ms[] = { 180, 220, 50, 140, 300, 150, 70, 260, 200, 160 };
 static void sfx_mob(int type)
 {
     if (type < 0 || type >= MOB_TYPES) return;
@@ -3271,11 +3299,29 @@ static void log_view(const char *tag)
     serial_write("\n");
 }
 
-static void spawn_mob_dir(int type, int dist, int ang)
+/* Light level (0..15) of a cell: the brighter of the sky light scaled by
+ * the time of day (day_light 0..255) and the torch/lava block light. */
+static int light_level_at(int x, int y, int z)
+{
+    if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return 0;
+    int i = widx(x, y, z);
+    int dl = (int)(day_light >> 16);
+    if (dl > 255) dl = 255;
+    if (dl < 0) dl = 0;
+    int sl = ((int)sky_light[i] * dl) / 255;
+    int bl = block_light[i];
+    return bl > sl ? bl : sl;
+}
+
+/* Spawn a mob at (type, dist, ang). natural=1 is the automatic pass: hostile
+ * mobs need a dark cell (light <= 7) and passive mobs a lit cell (light >= 9),
+ * like Minecraft; a blaze in the Nether ignores the light. The cheat /mob
+ * passes natural=0. Returns 1 when the mob was created. */
+static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
 {
     int slot = -1;
     for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
-    if (slot < 0) return;
+    if (slot < 0) return 0;
     uint32_t r = hash_u32((uint32_t)day_time, (uint32_t)(timer_ticks() & 0xffff), (uint32_t)type, world_seed);
     if (ang < 0) ang = (int)(r & 1023);
     /* same heading convention as the player: forward = (sin yaw, -cos yaw) */
@@ -3301,13 +3347,21 @@ static void spawn_mob_dir(int type, int dist, int ang)
         }
     }
     if (y < 0) y = find_spawn_y(x, z);
+    /* the Nether spawn never lands on top of the netherrack ceiling */
+    if (dim == 1 && y > NETHER_CEIL_Y + 2) return 0;
     if (get_block(x, y, z) == WC_B_WATER || get_block(x, y, z) == WC_B_LAVA || get_block(x, y, z) == WC_B_AIR) {
         /* ensure we are on a real floor */
-        if (get_block(x, y - 1, z) == WC_B_WATER) return;
+        if (get_block(x, y - 1, z) == WC_B_WATER) return 0;
+    }
+    int light = light_level_at(x, y, z);
+    if (natural && !(type == 9 && dim == 1)) {
+        if (mobdefs[type].hostile && light > 7) return 0;
+        if (!mobdefs[type].hostile && light < 9) return 0;
     }
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
+    m->steered = 0; m->light = light; m->fall_peak = 0;
     m->x = x << 16; m->y = y << 16; m->z = z << 16;
     m->sx = m->x; m->sz = m->z; m->moved = 0;
     m->vx = m->vy = m->vz = 0;
@@ -3324,13 +3378,27 @@ static void spawn_mob_dir(int type, int dist, int ang)
     serial_write(" pz="); serial_write_int(pz >> 16);
     serial_write(" yaw="); serial_write_int(yaw);
     serial_write(" pitch="); serial_write_int(pitch);
+    serial_write(" light="); serial_write_dec((uint64_t)light);
     serial_write("\n");
     sfx_mob(type);
+    return 1;
 }
 
-static void spawn_mob(int type, int dist)
+static void spawn_mob_dir(int type, int dist, int ang)
 {
-    spawn_mob_dir(type, dist, -1);
+    spawn_mob_dir_ex(type, dist, ang, 0);
+}
+
+/* Automatic spawn: tries a few headings around the player until one cell
+ * has the right light for the mob kind. Returns 1 when one mob appeared. */
+static int spawn_mob_natural(int type, int dist, int vary)
+{
+    for (int attempt = 0; attempt < 6; attempt++) {
+        int ang = (int)(hash_u32((uint32_t)timer_ticks(), (uint32_t)attempt, world_seed,
+                                 (uint32_t)(type * 31 + 3)) & 1023);
+        if (spawn_mob_dir_ex(type, dist + vary * attempt, ang, 1)) return 1;
+    }
+    return 0;
 }
 
 static int mob_count(int hostile)
@@ -3397,12 +3465,33 @@ static void shoot_arrow(struct mob *m)
     if (dist < FQ) return;
     fix speed = 12 * FQ;
     struct arrow *a = &arrows[slot];
-    a->alive = 1; a->life = 300;
+    a->alive = 1; a->life = 300; a->dmg = 2; a->kind = 0;
     a->x = ex; a->y = ey; a->z = ez;
     a->vx = fdiv(fmul(dx, speed), dist);
     a->vy = fdiv(fmul(dy, speed), dist) + 2 * FQ;
     a->vz = fdiv(fmul(dz, speed), dist);
     log_mob("skeleton arrow at", 2);
+}
+
+/* Blaze fireball: a straight shot at the player that burns for 5 damage. */
+static void shoot_fireball(struct mob *m)
+{
+    int slot = -1;
+    for (int i = 0; i < MAX_ARROWS; i++) if (!arrows[i].alive) { slot = i; break; }
+    if (slot < 0) return;
+    fix ex = m->x, ey = m->y + 117965, ez = m->z;
+    fix tx = px, ty = py + 98304, tz = pz;
+    fix dx = tx - ex, dy = ty - ey, dz = tz - ez;
+    fix dist = (fix)isqrt64((uint64_t)((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz));
+    if (dist < FQ) return;
+    fix speed = 10 * FQ;
+    struct arrow *a = &arrows[slot];
+    a->alive = 1; a->life = 300; a->dmg = 5; a->kind = 1;
+    a->x = ex; a->y = ey; a->z = ez;
+    a->vx = fdiv(fmul(dx, speed), dist);
+    a->vy = fdiv(fmul(dy, speed), dist) + FQ;
+    a->vz = fdiv(fmul(dz, speed), dist);
+    log_mob("blaze shoots", 9);
 }
 
 static int player_hit_mob(void)
@@ -4719,8 +4808,13 @@ static void update_arrows(fix dt)
         fix dx = px - a->x, dy = (py + 1 * FQ) - a->y, dz = pz - a->z;
         if ((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz < (int64_t)(FQ) * FQ) {
             a->alive = 0;
-            wincraft_log("arrow hit");
-            hurt_player(2, "arrow");
+            if (a->kind == 1) {
+                wincraft_log("fireball hit");
+                hurt_player(a->dmg ? a->dmg : 5, "blaze fireball");
+            } else {
+                wincraft_log("arrow hit");
+                hurt_player(a->dmg ? a->dmg : 2, "arrow");
+            }
         }
     }
 }
@@ -4876,6 +4970,66 @@ static void farm_tick(int steps)
     }
 }
 
+/* ---- mob pathfinding around obstacles --------------------------------- */
+/* Can a mob of the given height enter cell (x, y, z)? The cell and the head
+ * cell must be open, the step up may be one block high, the floor must be
+ * within four blocks below (no walking into a void or a deep pit) and lava
+ * or water are never entered. Used by the steering below. */
+static int mob_can_enter(int x, int y, int z, int height_q)
+{
+    int tall = height_q > 65536;
+    if (x < 1 || x >= WX - 1 || z < 1 || z >= WZ - 1) return 0;
+    if (y < 1 || y >= WY - 1) return 0;
+    uint8_t b0 = get_block(x, y, z);
+    if (b0 == WC_B_LAVA || b0 == WC_B_WATER) return 0;
+    if (bdef[b0].solid) {
+        /* a one block step up: the space above it must be open */
+        if (get_block(x, y + 1, z) == WC_B_LAVA) return 0;
+        if (solid_at(x, y + 1, z)) return 0;
+        if (tall && solid_at(x, y + 2, z)) return 0;
+        return 1;
+    }
+    if (tall && solid_at(x, y + 1, z)) return 0;
+    if (solid_at(x, y - 1, z)) return 1;
+    for (int dy = 2; dy <= 4; dy++)
+        if (solid_at(x, y - dy, z)) return 1;
+    return 0;
+}
+
+/* Steering: keep the wanted velocity (vx, vz) if the cell one block ahead is
+ * free; otherwise fan out through +-45, +-90, +-135 and 180 degrees and take
+ * the first free heading (the mob walks around the obstacle). Returns the
+ * chosen speed scale (0 when nothing is free: the mob waits). */
+static void mob_steer(struct mob *m, const struct mobdef *d, fix vx, fix vz)
+{
+    int bx = m->x >> 16, by = m->y >> 16, bz = m->z >> 16;
+    int sx = (vx > 0) - (vx < 0), sz = (vz > 0) - (vz < 0);
+    if (sx == 0 && sz == 0) { m->vx = vx; m->vz = vz; return; }
+    if (mob_can_enter(bx + sx, by, bz + sz, d->height_q)) { m->vx = vx; m->vz = vz; return; }
+    int speed = vx < 0 ? -vx : vx;
+    int spz = vz < 0 ? -vz : vz;
+    if (spz > speed) speed = spz;
+    int a0 = atan2_1024(vx, -vz);
+    static const int fan[8] = { 128, -128, 256, -256, 384, -384, 512, 0 };
+    for (int k = 0; k < 8; k++) {
+        int a = (a0 + fan[k]) & 1023;
+        fix nvx = fmul(qsin(a), speed), nvz = -fmul(qcos(a), speed);
+        int nx = (nvx > 0) - (nvx < 0), nz = (nvz > 0) - (nvz < 0);
+        if (nx == 0 && nz == 0) continue;
+        if (mob_can_enter(bx + nx, by, bz + nz, d->height_q)) {
+            m->vx = nvx; m->vz = nvz;
+            if (!m->steered) {
+                m->steered = 1;
+                serial_write("wincraft: mob avoids obstacle ");
+                serial_write(d->name);
+                serial_write("\n");
+            }
+            return;
+        }
+    }
+    m->vx = 0; m->vz = 0;
+}
+
 static void update_mobs(fix dt)
 {
     for (int i = 0; i < MAX_MOBS; i++) {
@@ -4899,7 +5053,8 @@ static void update_mobs(fix dt)
             log_mob("mob despawn", m->type);
             continue;
         }
-        if (d->hostile && !is_night_now && dist > 32 * FQ) {
+        if (d->hostile && dim == 0 && !is_night_now && dist > 32 * FQ &&
+            light_level_at(m->x >> 16, (m->y >> 16) + 1, m->z >> 16) >= 12) {
             m->alive = 0;
             log_mob("mob despawn", m->type);
             continue;
@@ -4935,6 +5090,15 @@ static void update_mobs(fix dt)
                     m->cd = 180;
                     shoot_arrow(m);
                 }
+            } else if (m->type == 9) { /* blaze: floats, keeps its distance, shoots fireballs */
+                m->vx = fmul(dirx, d->speed_q);
+                m->vz = fmul(dirz, d->speed_q);
+                if (dist < 5 * FQ) { m->vx = -m->vx; m->vz = -m->vz; }
+                else if (dist < 10 * FQ) { m->vx = -fmul(dirz, d->speed_q / 2); m->vz = fmul(dirx, d->speed_q / 2); }
+                if (m->cd == 0 && dist < 18 * FQ) {
+                    m->cd = 150;
+                    shoot_fireball(m);
+                }
             } else { /* spider: chase, jump, climb walls */
                 m->vx = fmul(dirx, d->speed_q);
                 m->vz = fmul(dirz, d->speed_q);
@@ -4962,9 +5126,31 @@ static void update_mobs(fix dt)
                 m->vz = fmul(qcos(m->tx), -d->speed_q);
             } else { m->vx = m->vz = 0; }
         }
-        m->vy -= fmul(28 * FQ, dt);
+        /* pathfinding around obstacles: walk around walls instead of into them */
+        if (m->vx || m->vz) mob_steer(m, d, m->vx, m->vz);
+        /* the blaze floats in the Nether: no gravity, keeps its height */
+        if (m->type == 9 && dim == 1) { m->vy = 0; m->on_ground = 1; }
+        else m->vy -= fmul(28 * FQ, dt);
         fix pvx_before = m->vx, pvz_before = m->vz;
         move_entity(&m->x, &m->y, &m->z, &m->vx, &m->vy, &m->vz, dt, 20000, d->height_q, &m->on_ground);
+        /* fall damage: a fall of more than four blocks hurts a mob */
+        if (m->type == 9 && dim == 1) m->fall_peak = 0;
+        else if (m->on_ground) {
+            if (m->fall_peak > m->y) {
+                fix drop = m->fall_peak - m->y;
+                if (drop > 4 * FQ) {
+                    int dmg = (int)((drop >> 16) - 3);
+                    if (dmg > 12) dmg = 12;
+                    if (damage_mob(i, dmg)) continue;
+                }
+            }
+            m->fall_peak = 0;
+        } else if (m->fall_peak < m->y) m->fall_peak = m->y;
+        /* lava hurts mobs (every quarter of a second at most) */
+        if (get_block(m->x >> 16, m->y >> 16, m->z >> 16) == WC_B_LAVA &&
+            (int)(timer_ticks() & 15) == 0 && m->hurt == 0) {
+            if (damage_mob(i, 4)) continue;
+        }
         if (!m->moved) {
             fix dx = m->x - m->sx, dz = m->z - m->sz;
             if (dx < 0) dx = -dx;
@@ -4991,20 +5177,26 @@ static void update_mobs(fix dt)
     if (spawn_timer > 0) spawn_timer--;
     else {
         spawn_timer = 200;
-        if (is_night_now && mob_count(1) < 6) {
-            int type = (int)(hash_u32((uint32_t)timer_ticks(), 3, world_seed, 1) % 4);
-            spawn_mob(type, 12 + (int)(hash_u32((uint32_t)timer_ticks(), 5, world_seed, 2) % 17));
-        }
-        if (!is_night_now && mob_count(0) < 6) {
-            int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
-            spawn_mob(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21));
+        if (dim == 1) {
+            /* the Nether: blazes appear in the dark around the player */
+            if (mob_count(1) < 6)
+                spawn_mob_natural(9, 10 + (int)(hash_u32((uint32_t)timer_ticks(), 5, world_seed, 8) % 13), 2);
+        } else {
+            if (mob_count(1) < 6) {
+                int type = (int)(hash_u32((uint32_t)timer_ticks(), 3, world_seed, 1) % 4);
+                spawn_mob_natural(type, 12 + (int)(hash_u32((uint32_t)timer_ticks(), 5, world_seed, 2) % 17), 3);
+            }
+            if (!is_night_now && mob_count(0) < 6) {
+                int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
+                spawn_mob_natural(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21), 3);
+            }
         }
     }
 }
 
 /* step 15: HUD biome label of the column under the player. */
 static const char *const biome_hud_name[WC_BIOME_COUNT] = {
-    "Ocean", "Plage", "Plaines", "Foret", "Desert", "Neige"
+    "Ocean", "Plage", "Plaines", "Foret", "Desert", "Neige", "Montagnes"
 };
 static int hud_biome = -1;
 static void update_biome_hud(void)
@@ -5539,6 +5731,11 @@ static void enter_nether(void)
     serial_write_dec((uint64_t)ey); serial_write(" z=");
     serial_write_dec((uint64_t)ez); serial_write("\n");
     dim = 1; gen_dim = 1;
+    /* lot 0.1.855: the Nether has its own fixed window, anchored at (0,0):
+     * the return portal, the arrival shelf, the fortress and the saved
+     * Nether edits keep the same coordinates whatever the Overworld window
+     * origin was when the portal was entered */
+    org_x = 0; org_z = 0;
     prep_reset();
     gen_world(world_seed);
     apply_edits_box(0, WX, 0, WZ);
