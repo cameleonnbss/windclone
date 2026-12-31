@@ -1,4 +1,4 @@
-# Screenshots
+﻿# Screenshots
 
 All PNG files named `*-<version>.png` are real QEMU framebuffer captures of the
 WindClone ISO built from the `main` branch at that version. They are driven with
@@ -7,23 +7,24 @@ real PS/2 mouse and keyboard input through
 monitor/QMP path as `tools/qemu/qemu-desktop.py`. They are not mock-ups.
 
 <!-- readme:captures:start -->
-## README set — version 0.1.809
+## README set — version 0.1.842
 
-Built from commit `984beca2` (source version `0.1.809`) and captured with
+Built from the `0.1.842` source tree and captured with
 `python3 tools/shots/readme-shots.py all`. Screen size is 1024×768,
-default account `user`, local date 30 December 2026.
+default account `user`, local date 31 December 2026.
 
 | File | What it shows |
 |---|---|
-| `desktop-0.1.809.png` | Desktop — Windows 11-style wallpaper, icons and taskbar. |
-| `start-menu-0.1.809.png` | Start menu — pinned apps, search and power controls. |
-| `explorer-0.1.809.png` | Explorer — navigation pane, ribbon, address bar and files. |
-| `browser-github-0.1.809.png` | Browser — `github.com/cameleonnbss/windclone` over HTTPS. |
-| `browser-wikipedia-0.1.809.png` | Browser — the French Wikipedia article on Windows 11. |
-| `wincraft-0.1.809.png` | WinCraft — survival world with trees, water, a mob and the hotbar. |
-| `doom-0.1.809.png` | DOOM — E1M1 with the Freedoom IWAD, pistol and status bar. |
-| `win32-exe-0.1.809.png` | Windows `.exe` — TinyNotebook, a real Win32 window, running over the terminal. |
-| `unix-terminal-0.1.809.png` | Unix terminal — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |
+| `desktop-0.1.842.png` | Desktop — Windows 11-style wallpaper, icons and taskbar. |
+| `start-menu-0.1.842.png` | Start menu — pinned apps, search and power controls. |
+| `explorer-0.1.842.png` | Explorer — navigation pane, ribbon, address bar and files. |
+| `browser-github-0.1.842.png` | Browser — `github.com/cameleonnbss/windclone` over HTTPS. |
+| `browser-wikipedia-0.1.842.png` | Browser — the French Wikipedia article on Windows 11. |
+| `wincraft-0.1.842.png` | WinCraft — survival world with trees, water, a mob and the hotbar. |
+| `wincraft-0.1.842-nether.png` | WinCraft — the Nether from the return-portal shelf: lava sea under the crimson fog (`tools/tests/wincraft-nether-test.py`). |
+| `doom-0.1.842.png` | DOOM — E1M1 with the Freedoom IWAD, pistol and status bar. |
+| `win32-exe-0.1.842.png` | Windows `.exe` — TinyNotebook, a real Win32 window, running over the terminal. |
+| `unix-terminal-0.1.842.png` | Unix terminal — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |
 
 The capture script needs a built ISO (`make`) and QEMU:
 
@@ -196,3 +197,12 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.837 publiée, harnais `tools/sh
 | `wincraft-0.1.837-redstone-off.png` | Manette éteinte : torche de redstone rallumée (rouge vif). |
 | `wincraft-0.1.837-inventaire.png` | Inventaire : grille de fabrication 2×2, grille d'objets, icônes 16×16 et barre rapide ; aide des touches en bas. |
 | `wincraft-0.1.837-nuit.png` | Nuit : scène sombre, torche de redstone rallumée visible. |
+## Jeux 0.1.839 : recul des liquides, Nether et obsidienne
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.839, harnais
+`wincraft-nether-test.py` (13 PASS / 0 FAIL) et `wincraft-world-test.py`
+(22 PASS / 0 FAIL).
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.839-nether.png` | Le Nether après le voyage par le portail d'obsidienne : sol et plafond de netherrack, mer de lave, sable des âmes, minerai de quartz, grappes de glowstone et portail de retour. |

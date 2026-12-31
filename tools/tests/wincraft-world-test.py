@@ -50,6 +50,18 @@ def log_text():
         return ""
 
 
+def game_time(pos=0):
+    """Game time in seconds elapsed since pos, from the 'wincraft: fps N'
+    lines (one per real second): the game clock is capped at 10 ticks per
+    frame, so a frame advances the world by at most 0.1 s whatever the real
+    frame rate of the host is."""
+    t = 0.0
+    for v in re.findall(r"wincraft: fps (\d+)", log_text()[pos:]):
+        n = int(v)
+        t += (10 if n > 10 else n) * 0.1
+    return t
+
+
 def wait_for(pattern, timeout=20.0, start=0):
     deadline = time.time() + timeout
     rx = re.compile(pattern)
@@ -288,6 +300,67 @@ def run(proc):
         m.shot("/tmp/wc-world-contact.ppm")
     except RuntimeError:
         fail("flowtest contact rig")
+
+    # ---- flowing water and lava recede when their source is removed -------
+    load_seed(2024)
+    p = len(log_text())
+    m.type_text("/flowtest ebb\n")
+    try:
+        me = wait_for(r"wincraft: flowtest ebb water=(-?\d+),(-?\d+),(-?\d+) lava=(-?\d+),(-?\d+),(-?\d+)", 15, p)
+        wx, wy, wz, lx, ly, lz = [int(v) for v in me.groups()]
+        try:
+            wait_for(r"wincraft: water flow %d,%d,%d lv=" % (wx, wy + 1, wz) + r"|wincraft: water flow %d,%d,%d lv=" % (wx + 1, wy, wz), 30, p)
+        except RuntimeError:
+            pass
+        check(r"wincraft: water flow \d+,\d+,\d+ lv=7\b", "ebb rig: water spreads to level 7", 60, p)
+        check(r"wincraft: lava flow \d+,\d+,\d+ lv=3\b", "ebb rig: lava spreads to level 3", 60, p)
+        pd = len(log_text())
+        m.type_text("/flowtest ebbdrain\n")
+        check(r"wincraft: flowtest ebbdrain %d,%d,%d %d,%d,%d" % (wx, wy, wz, lx, ly, lz),
+              "the ebb rig removes both sources", 15, pd)
+        try:
+            wait_for(r"wincraft: water ebb \d+,\d+,\d+", 30, pd)
+            print("PASS: flowing water ebbs away after its source is gone")
+        except RuntimeError:
+            fail("no 'wincraft: water ebb' line after removing the source")
+        try:
+            wait_for(r"wincraft: lava ebb \d+,\d+,\d+", 30, pd)
+            print("PASS: flowing lava ebbs away after its source is gone")
+        except RuntimeError:
+            fail("no 'wincraft: lava ebb' line after removing the source")
+        left = None
+        # the lava tick is 1.5 s of GAME time: on a slow host (1 to 3 fps,
+        # the game clock capped at 10 ticks per frame) a fixed real deadline
+        # gives only two or three lava ticks; wait at least 20 s of game
+        # time (13 lava ticks), with a real cap only as a safety net
+        pt = len(log_text())
+        deadline = time.time() + 300
+        while time.time() < deadline and (game_time(pt) < 20.0 or left is None):
+            pe = len(log_text())
+            m.type_text("/flowtest ebbcheck\n")
+            try:
+                mc = wait_for(r"wincraft: flowtest ebbcheck water=(\d+) lava=(\d+)", 10, pe)
+                left = (int(mc.group(1)), int(mc.group(2)))
+                if left == (0, 0) and game_time(pt) >= 20.0:
+                    break
+            except RuntimeError:
+                pass
+            time.sleep(1.5)
+        if left != (0, 0):
+            # one last look once the 20 s of game time have passed
+            pe = len(log_text())
+            m.type_text("/flowtest ebbcheck\n")
+            try:
+                mc = wait_for(r"wincraft: flowtest ebbcheck water=(\d+) lava=(\d+)", 10, pe)
+                left = (int(mc.group(1)), int(mc.group(2)))
+            except RuntimeError:
+                pass
+        if left == (0, 0):
+            print("PASS: no flowing water or lava cell is left after the sources are gone")
+        else:
+            fail("flowing cells left after the ebb: water/lava=%r" % (left,))
+    except RuntimeError:
+        fail("flowtest ebb rig")
 
     print("log:", LOG)
 

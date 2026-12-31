@@ -204,6 +204,11 @@ static const char *item_name(int id)
     if (id == WC_B_FARMLAND) return "Terre labourée";
     if (id >= WC_B_WHEAT_0 && id <= WC_B_WHEAT_3) return "Blé";
     if (id == WC_B_OBSIDIAN) return "Obsidienne";
+    if (id == WC_B_NETHERRACK) return "Netherrack";
+    if (id == WC_B_SOUL_SAND) return "Sable des âmes";
+    if (id == WC_B_GLOWSTONE) return "Glowstone";
+    if (id == WC_B_NETHER_QUARTZ_ORE) return "Minerai de quartz du Nether";
+    if (id == WC_B_NETHER_PORTAL) return "Portail du Nether";
     if (id >= WC_B_IRON_DOOR && id <= WC_B_IRON_DOOR_UP_OPEN) return "Porte en fer";
     if (id == WC_B_REDSTONE_TORCH || id == WC_B_REDSTONE_TORCH_OFF) return "Torche de redstone";
     if (id == WC_B_LEVER_OFF || id == WC_B_LEVER_ON) return "Levier";
@@ -217,6 +222,9 @@ static const char *item_name(int id)
     case WC_I_BUCKET: return "Seau";
     case WC_I_WATER_BUCKET: return "Seau d'eau";
     case WC_I_LAVA_BUCKET: return "Seau de lave";
+    case WC_I_FLINT: return "Silex";
+    case WC_I_FLINT_AND_STEEL: return "Briquet";
+    case WC_I_QUARTZ: return "Quartz du Nether";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";

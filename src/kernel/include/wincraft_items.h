@@ -110,6 +110,13 @@ enum {
     WC_B_WHEAT_0, WC_B_WHEAT_1, WC_B_WHEAT_2, WC_B_WHEAT_3,
     /* lot 0.1.818: obsidian (a lava source that touches water) */
     WC_B_OBSIDIAN,
+    /* lot 0.1.831: Nether blocks (portal frame, netherrack, soul sand,
+     * glowstone, nether quartz ore and the portal itself) */
+    WC_B_NETHERRACK,
+    WC_B_SOUL_SAND,
+    WC_B_GLOWSTONE,
+    WC_B_NETHER_QUARTZ_ORE,
+    WC_B_NETHER_PORTAL,
     WC_BLOCK_COUNT
 };
 
@@ -143,6 +150,11 @@ enum {
     WC_I_BUCKET,
     WC_I_WATER_BUCKET,
     WC_I_LAVA_BUCKET,
+    /* lot 0.1.831: flint, flint and steel (lights a Nether portal) and the
+     * nether quartz drop of the quartz ore */
+    WC_I_FLINT,
+    WC_I_FLINT_AND_STEEL,
+    WC_I_QUARTZ,
     WC_ITEM_COUNT
 };
 
