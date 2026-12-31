@@ -2065,18 +2065,18 @@ def main():
         require(r"pe-doom: hud health=\d+ armor=\d+ ammo=%d shells=20 weapon=pistol\b"
                 % (50 - ammo9 - state["pistol"]), start=pmark, timeout=10.0,
                 what="HUD shows SHELLS 20")
-        # 4. Weapon switch 2 -> 1 -> 2: both ways, the HUD follows.
+        # 4. Weapon switch 3 -> 1 -> 3: both ways, the HUD follows.
         kstart = len(log_text())
-        mon.qmp.key_event("2", True)
-        require(r"pe-doom: key 2 down", start=kstart, timeout=10.0, what="2 pressed")
+        mon.qmp.key_event("3", True)
+        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0, what="3 pressed")
         require(r"pe-doom: weapon shotgun", start=kstart, timeout=10.0,
-                what="key 2 selected the shotgun")
+                what="key 3 selected the shotgun")
         state["armed"] = "shotgun"
         require(r"pe-doom: hud health=\d+ armor=\d+ ammo=%d shells=20 weapon=shotgun\b"
                 % (50 - ammo9 - state["pistol"]), start=kstart, timeout=10.0,
-                what="HUD shows weapon=shotgun after key 2")
-        mon.qmp.key_event("2", False)
-        require(r"pe-doom: key 2 up", start=kstart, timeout=10.0, what="2 released")
+                what="HUD shows weapon=shotgun after key 3")
+        mon.qmp.key_event("3", False)
+        require(r"pe-doom: key 3 up", start=kstart, timeout=10.0, what="3 released")
         kstart = len(log_text())
         mon.qmp.key_event("1", True)
         require(r"pe-doom: key 1 down", start=kstart, timeout=10.0, what="1 pressed")
@@ -2089,13 +2089,13 @@ def main():
         mon.qmp.key_event("1", False)
         require(r"pe-doom: key 1 up", start=kstart, timeout=10.0, what="1 released")
         kstart = len(log_text())
-        mon.qmp.key_event("2", True)
-        require(r"pe-doom: key 2 down", start=kstart, timeout=10.0, what="2 pressed again")
+        mon.qmp.key_event("3", True)
+        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0, what="3 pressed again")
         require(r"pe-doom: weapon shotgun", start=kstart, timeout=10.0,
-                what="key 2 selected the shotgun again")
+                what="key 3 selected the shotgun again")
         state["armed"] = "shotgun"
-        mon.qmp.key_event("2", False)
-        require(r"pe-doom: key 2 up", start=kstart, timeout=10.0, what="2 released again")
+        mon.qmp.key_event("3", False)
+        require(r"pe-doom: key 3 up", start=kstart, timeout=10.0, what="3 released again")
         # 5. One shotgun blast into the room wall (facing west): 7 pellets, 1 shell.
         doom_turn(180)
         fstart = len(log_text())
@@ -3457,6 +3457,8 @@ def main():
                 what="chaingun picked up at the start")
         require(r"pe-doom: pickup shells shells=20", start=mark, timeout=20.0,
                 what="shell box picked up (20 shells)")
+        require(r"pe-doom: hud .*arms=3/3", start=mark, timeout=20.0,
+                what="weapon counter followed the shotgun and chaingun pickups (arms=3/3)")
         require(r"pe-doom: OK doom", start=mark, timeout=30.0,
                 what="DoomWad E2M1 first frame drawn")
         print("  ok  WAD bestiary parsed on E2M1: demon, baron, cacodemon, lost soul")
@@ -3499,15 +3501,15 @@ def main():
                 what="a demon corpse stays on the floor")
         print("  ok  demon killed (150 hp), score=%s, corpse left on the floor"
               % km.group(1))
-        # Keyboard 2 = shotgun, 3 = chaingun; wheel cycles owned weapons.
+        # Keyboard 3 = shotgun, 4 = chaingun; wheel cycles owned weapons.
         kstart = len(log_text())
-        mon.qmp.key_event("2", True)
+        mon.qmp.key_event("3", True)
         time.sleep(0.15)
-        mon.qmp.key_event("2", False)
-        require(r"pe-doom: key 2 down", start=kstart, timeout=10.0,
-                what="key 2 pressed")
+        mon.qmp.key_event("3", False)
+        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0,
+                what="key 3 pressed")
         require(r"pe-doom: weapon shotgun", start=kstart, timeout=10.0,
-                what="key 2 selected the shotgun")
+                what="key 3 selected the shotgun")
         require(r"pe-doom: hud .*weapon=shotgun", start=kstart, timeout=10.0,
                 what="HUD shows the shotgun")
         fstart = len(log_text())
@@ -3516,14 +3518,16 @@ def main():
         mon.qmp.button("left", False)
         require(r"pe-doom: fire shotgun shells=19", start=fstart, timeout=10.0,
                 what="shotgun used one shell (20 -> 19)")
+        require(r"pe-doom: sound DSSHOTGN vol=100", start=fstart, timeout=10.0,
+                what="shotgun fired the WAD DSSHOTGN sound")
         kstart = len(log_text())
-        mon.qmp.key_event("3", True)
+        mon.qmp.key_event("4", True)
         time.sleep(0.15)
-        mon.qmp.key_event("3", False)
-        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0,
-                what="key 3 pressed")
+        mon.qmp.key_event("4", False)
+        require(r"pe-doom: key 4 down", start=kstart, timeout=10.0,
+                what="key 4 pressed")
         require(r"pe-doom: weapon chaingun", start=kstart, timeout=10.0,
-                what="key 3 selected the chaingun")
+                what="key 4 selected the chaingun")
         require(r"pe-doom: hud .*weapon=chaingun", start=kstart, timeout=10.0,
                 what="HUD shows the chaingun")
         cstart = len(log_text())
@@ -3544,8 +3548,23 @@ def main():
         if len(spreads) < 2:
             raise SystemExit("test-pe-seh: chaingun dispersion never changed (%s)"
                              % spreads)
+        require(r"pe-doom: sound DSSAWFUL vol=100", start=cstart, timeout=10.0,
+                what="chaingun fired the WAD DSSAWFUL sound")
         print("  ok  chaingun: %d shots in 1.5 s held, spread %s, ammo %d -> %d"
               % (len(cg), spreads, ammos[0], ammos[-1]))
+        # In-game volume keys: '-' lowers by 10, '=' raises it back.
+        vstart = len(log_text())
+        mon.qmp.key_event("minus", True)
+        time.sleep(0.15)
+        mon.qmp.key_event("minus", False)
+        require(r"pe-doom: volume=90", start=vstart, timeout=10.0,
+                what="key - lowered the in-game volume to 90")
+        mon.qmp.key_event("equal", True)
+        time.sleep(0.15)
+        mon.qmp.key_event("equal", False)
+        require(r"pe-doom: volume=100", start=vstart, timeout=10.0,
+                what="key = raised the in-game volume back to 100")
+        print("  ok  in-game volume keys -/= (90 -> 100)")
         # The PS/2 wheel packet can be lost under load: send the notch again
         # (after a short pause) until the guest logs it.
         def wheel_notch(dz, what):
@@ -3707,6 +3726,104 @@ def main():
            re.search(r"pe-shared-child: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: a lot 0.1.832 probe printed FAIL")
         print("  ok  3 preemptive threads, WTM mixed, named shared memory across processes")
+
+        # ---- lot 12 : sons DS*, maps E1M2-E1M4, Solitaire victoire ----
+        print("[14] lot 12 : Doom E1M2-E1M4 monsters, DS* sounds, volume, arms")
+        flush_shell()
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/DoomWad.exe --test-lot12\n")
+        require(r"pe-doom: start", start=mark, timeout=40.0,
+                what="DoomWad lot 12 run started")
+        require(r"pe-doom: test-lot12", start=mark, timeout=10.0,
+                what="lot 12 test flag seen")
+        for mp, imp, sol, sgt, dem in [("E1M2", 42, 26, 28, 21),
+                                       ("E1M3", 54, 38, 49, 8),
+                                       ("E1M4", 51, 63, 49, 13)]:
+            require(r"pe-doom: lot12 map %s imps=%d soldiers=%d sergeants=%d "
+                    r"demons=%d barons=0 cacos=0 losts=0" % (mp, imp, sol, sgt, dem),
+                    start=mark, timeout=30.0,
+                    what="%s monster counts match the WAD THINGS" % mp)
+        for kind, hp, spd, spr in [("imp", 60, 70, 1), ("soldier", 20, 60, 2),
+                                   ("sergeant", 30, 55, 3), ("demon", 150, 110, 4),
+                                   ("baron", 1000, 75, 5), ("caco", 400, 85, 6),
+                                   ("lost", 100, 150, 7)]:
+            require(r"pe-doom: lot12 monster %s hp=%d speed=%d sprite=%d"
+                    % (kind, hp, spd, spr), start=mark, timeout=10.0,
+                    what="%s has its own hp, speed and sprite" % kind)
+        require(r"pe-doom: sound DSITEMUP vol=100", start=mark, timeout=15.0,
+                what="item pickup played DSITEMUP from freedoom1.wad")
+        require(r"pe-doom: sound DSPISTOL vol=100", start=mark, timeout=10.0,
+                what="pistol shot played DSPISTOL")
+        require(r"pe-doom: sound DSSHOTGN vol=100", start=mark, timeout=10.0,
+                what="shotgun shot played DSSHOTGN")
+        require(r"pe-doom: sound DSSAWFUL vol=100", start=mark, timeout=10.0,
+                what="chaingun shot played DSSAWFUL")
+        require(r"pe-doom: sound DSPODTH1 vol=100", start=mark, timeout=10.0,
+                what="monster hit and killed played DSPODTH1")
+        require(r"pe-doom: sound DSPLPAIN vol=100", start=mark, timeout=10.0,
+                what="player hit played DSPLPAIN")
+        require(r"pe-doom: volume=60", start=mark, timeout=10.0,
+                what="in-game volume set to 60")
+        require(r"pe-doom: sound DSPISTOL vol=60", start=mark, timeout=10.0,
+                what="sound played at volume 60")
+        require(r"pe-doom: volume=100", start=mark, timeout=10.0,
+                what="in-game volume set back to 100")
+        require(r"pe-doom: sound DSOOF vol=100", start=mark, timeout=10.0,
+                what="player death played DSOOF")
+        require(r"(?s)win32: PlaySoundA memory .{0,600}-> ok", start=mark,
+                timeout=15.0, what="the audio engine queued the WAD sounds on the SB16")
+        require(r"pe-doom: test-lot12 done", start=mark, timeout=15.0,
+                what="lot 12 Doom self-test finished")
+        require(r"pe-doom: OK doom", start=mark, timeout=40.0,
+                what="DoomWad first frame drawn")
+        xmark = len(log_text())
+        mon.qmp.key_event("f12", True)
+        time.sleep(0.2)
+        mon.qmp.key_event("f12", False)
+        require(r"pe: exit=0", start=xmark, timeout=30.0, what="DoomWad exit=0")
+        if re.search(r"pe-doom: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: DoomWad printed FAIL in the lot 12 run")
+        print("  ok  E1M2-E1M4 WAD monsters, 7 DS* sounds, volume 60, arms 3/3")
+
+        print("[15] lot 12 : Solitaire double-clic fondation, victoire, meilleur score")
+        flush_shell()
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/Solitaire.exe --test-lot12\n")
+        require(r"pe-sol: start", start=mark, timeout=40.0,
+                what="Solitaire lot 12 run started")
+        require(r"pe-sol: test-lot12", start=mark, timeout=10.0,
+                what="lot 12 test flag seen")
+        require(r"pe-sol: lot12 board foundations=3 full", start=mark,
+                timeout=10.0, what="near-win board set up")
+        require(r"pe-sol: double click waste -> foundation4", start=mark,
+                timeout=10.0, what="double click sent the king to foundation 4")
+        require(r"pe-sol: move waste -> foundation4 score=10 moves=1", start=mark,
+                timeout=10.0, what="the double-click move scored +10 in 1 move")
+        require(r"pe-sol: win moves=1 score=10", start=mark, timeout=10.0,
+                what="all 4 foundations complete: game won")
+        require(r"pe-sol: highscore new score=10", start=mark, timeout=10.0,
+                what="winning score became the new best score")
+        require(r"pe-sol: win message YOU WIN", start=mark, timeout=10.0,
+                what="victory message shown")
+        require(r"pe-sol: test-lot12 done won=1", start=mark, timeout=10.0,
+                what="lot 12 Solitaire self-test passed")
+        require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
+                what="Solitaire first frame drawn")
+        xmark = len(log_text())
+        mon.qmp.key_event("f12", True)
+        time.sleep(0.2)
+        mon.qmp.key_event("f12", False)
+        require(r"pe-sol: exit score=10 moves=1", start=mark, timeout=15.0,
+                what="Solitaire exited on F12 with score 10, 1 move")
+        require(r"pe: exit=0", start=xmark, timeout=30.0,
+                what="Solitaire exit=0")
+        if re.search(r"pe-sol: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Solitaire printed FAIL in the lot 12 run")
+        print("  ok  double click to foundation, 4 founds = win, YOU WIN, best score 10")
 
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
