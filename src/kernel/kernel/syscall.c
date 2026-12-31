@@ -48,6 +48,9 @@
 #include "i18n.h"
 #include "string.h"
 #include "net.h"
+#include "socket.h"
+#include "dns.h"
+#include "netnic.h"
 #include "http.h"
 #include "tls.h"
 #include "rtc.h"
@@ -2096,6 +2099,23 @@ static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
     return sys_spawn_common(upath, argc, uargv, 0);
 }
 
+/* --- Lot 0.1.842 : sockets et outils reseau ---------------------------- */
+static uint64_t net_ticks_deadline(int timeout_ms)
+{
+    if (timeout_ms <= 0)
+        return timer_ticks();
+    return timer_ticks() + (uint64_t)((timeout_ms + 9) / 10);
+}
+
+/* Un tour d'attente reseau : on pompe ce qui est arrive, puis on dort jusqu'au
+ * prochain tick pour que le reseau utilisateur de QEMU recoive le CPU. */
+static void net_wait_slice(void)
+{
+    net_visit();
+    dns_visit();
+    __asm__ volatile("sti; hlt");
+}
+
 void syscall_handler(struct syscall_frame *f)
 {
     perf_count_syscall();
@@ -3259,6 +3279,342 @@ void syscall_handler(struct syscall_frame *f)
         disk_reload_volumes();
         f->rax = 0;
         break;
+
+    /* --- Lot 0.1.842 : le reseau sous WindClone, facon Linux ------------- */
+    case SYS_SOCKET:
+        f->rax = (uint64_t)(int64_t)wc_socket((int)f->rdi, (int)f->rsi, (int)f->rdx);
+        break;
+
+    case SYS_BIND:
+        f->rax = (uint64_t)(int64_t)wc_bind((int)f->rdi, (uint16_t)f->rsi);
+        break;
+
+    case SYS_LISTEN:
+        f->rax = (uint64_t)(int64_t)wc_listen((int)f->rdi, (int)f->rsi);
+        break;
+
+    case SYS_ACCEPT: {
+        int fd = (int)f->rdi;
+        int timeout = (int)f->rdx;
+        uint64_t deadline = net_ticks_deadline(timeout);
+        struct wc_sockaddr peer;
+        int r;
+        for (;;) {
+            r = wc_accept(fd, &peer);
+            if (r != WC_EAGAIN)
+                break;
+            if (timeout <= 0 || timer_ticks() >= deadline)
+                break;
+            net_wait_slice();
+        }
+        if (r >= 0 && f->rsi != 0) {
+            struct wc_udp_addr from;
+            from.ip = peer.addr;
+            from.port = peer.port;
+            from.reserved = 0;
+            if (!copy_to_user_buf(f->rsi, &from, sizeof from)) {
+                wc_close(r);
+                r = WC_EFAULT;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_CONNECT: {
+        int fd = (int)f->rdi;
+        uint32_t ip = (uint32_t)f->rsi;
+        uint16_t port = (uint16_t)f->rdx;
+        int timeout = (int)f->r10;
+        int r = wc_connect(fd, ip, port);
+        if (r == 0 && wc_is_stream(fd)) {
+            uint64_t deadline = net_ticks_deadline(timeout);
+            for (;;) {
+                int st = wc_tcp_connected(fd);
+                if (st == 1) { r = 0; break; }
+                if (st < 0) { r = WC_EAGAIN; break; }
+                if (timeout <= 0 || timer_ticks() >= deadline) { r = WC_EAGAIN; break; }
+                net_wait_slice();
+            }
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SEND: {
+        int fd = (int)f->rdi;
+        uint64_t ubuf = f->rsi;
+        int len = (int)f->rdx;
+        int timeout = (int)f->r10;
+        if (len < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        uint64_t deadline = net_ticks_deadline(timeout);
+        int result = 0, done = 0;
+        while (done < len) {
+            int chunk = len - done;
+            if (chunk > (int)sizeof sys_bounce)
+                chunk = (int)sizeof sys_bounce;
+            if (!copy_from_user_buf(sys_bounce, ubuf + (uint64_t)done,
+                                    (uint64_t)chunk)) {
+                result = WC_EFAULT;
+                break;
+            }
+            int r = wc_send(fd, sys_bounce, chunk);
+            if (r > 0) {
+                done += r;
+                continue;
+            }
+            if (r < 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (timeout <= 0 || timer_ticks() >= deadline) {
+                result = done > 0 ? done : WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        if (result == 0)
+            result = done;
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_RECV: {
+        int fd = (int)f->rdi;
+        uint64_t ubuf = f->rsi;
+        int cap = (int)f->rdx;
+        int timeout = (int)f->r10;
+        if (cap <= 0 || !user_ptr_ok(ubuf, 1, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (cap > (int)sizeof sys_bounce)
+            cap = (int)sizeof sys_bounce;
+        uint64_t deadline = net_ticks_deadline(timeout);
+        int result;
+        for (;;) {
+            int r = wc_recv(fd, sys_bounce, cap);
+            if (r > 0) {
+                if (!copy_to_user_buf(ubuf, sys_bounce, (uint64_t)r))
+                    result = WC_EFAULT;
+                else
+                    result = r;
+                break;
+            }
+            if (wc_is_stream(fd)) {
+                if (r == -1) { result = 0; break; }
+                if (r == -2) { result = WC_EPIPE; break; }
+            }
+            if (r != 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (timeout <= 0 || timer_ticks() >= deadline) {
+                result = WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_SENDTO: {
+        struct wc_udp_msg msg;
+        if (!copy_from_user_buf(&msg, f->rsi, sizeof msg)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (msg.len == 0 || msg.len > sizeof sys_bounce || msg.dst_port == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_bounce, msg.buf, msg.len)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = wc_sendto((int)f->rdi, sys_bounce, (int)msg.len,
+                          msg.dst_ip, msg.dst_port);
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_RECVFROM: {
+        struct wc_recvfrom_req req;
+        if (!copy_from_user_buf(&req, f->rsi, sizeof req)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (req.buf == 0 || req.cap == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int cap = req.cap > sizeof sys_bounce ? (int)sizeof sys_bounce : (int)req.cap;
+        uint64_t deadline = net_ticks_deadline(req.timeout_ms);
+        int result;
+        for (;;) {
+            uint32_t sip = 0;
+            uint16_t sport = 0;
+            int r = wc_recvfrom((int)f->rdi, sys_bounce, cap, &sip, &sport);
+            if (r > 0) {
+                if (!copy_to_user_buf(req.buf, sys_bounce, (uint64_t)r)) {
+                    result = WC_EFAULT;
+                    break;
+                }
+                if (req.from != 0) {
+                    struct wc_udp_addr from;
+                    from.ip = sip;
+                    from.port = sport;
+                    from.reserved = 0;
+                    if (!copy_to_user_buf(req.from, &from, sizeof from)) {
+                        result = WC_EFAULT;
+                        break;
+                    }
+                }
+                result = r;
+                break;
+            }
+            if (wc_is_stream((int)f->rdi) && r == -1) {
+                result = 0;
+                break;
+            }
+            if (r != 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (req.timeout_ms <= 0 || timer_ticks() >= deadline) {
+                result = WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_SOCK_CLOSE:
+        f->rax = (uint64_t)(int64_t)wc_close((int)f->rdi);
+        break;
+
+    case SYS_NET_GETCONFIG: {
+        struct wc_netcfg c;
+        memset(&c, 0, sizeof c);
+        const uint8_t *ip = net_lease_ip();
+        const uint8_t *mk = net_lease_mask();
+        const uint8_t *gw = net_lease_gateway();
+        const uint8_t *dn = net_dns_server();
+        for (int i = 0; i < 4; i++) {
+            c.ip[i] = ip[i];
+            c.mask[i] = mk[i];
+            c.gw[i] = gw[i];
+            c.dns[i] = dn[i];
+        }
+        netnic_mac(c.mac);
+        c.dhcp = (uint8_t)(net_dhcp_enabled() ? 1 : 0);
+        c.link = (uint8_t)(net_link_up() ? 1 : 0);
+        c.up = (uint8_t)(net_card_enabled() ? 1 : 0);
+        c.lease_secs = net_lease_secs();
+        c.lease_age = (uint32_t)net_lease_age_secs();
+        if (!copy_to_user_buf(f->rdi, &c, sizeof c))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
+
+    case SYS_NET_SETCONFIG: {
+        struct wc_netcfg c;
+        if (!copy_from_user_buf(&c, f->rdi, sizeof c)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (c.dhcp) {
+            int r = net_dhcp_run(5000);
+            f->rax = (uint64_t)(int64_t)(r == 0 ? 0 : WC_EAGAIN);
+            break;
+        }
+        char ips[16], mks[16], gws[16], dns[16];
+        net_ip_str(c.ip, ips);
+        net_ip_str(c.mask, mks);
+        net_ip_str(c.gw, gws);
+        net_ip_str(c.dns, dns);
+        int r = net_config_set(0, ips, mks, gws, dns);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (net_wait_online(2000) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+            break;
+        }
+        f->rax = 0;
+        break;
+    }
+
+    case SYS_NET_PING: {
+        struct wc_ping_req req;
+        struct wc_ping_result res;
+        if (!copy_from_user_buf(&req, f->rdi, sizeof req)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        req.ip[15] = '\0';
+        memset(&res, 0, sizeof res);
+        for (int k = 0; k < 10; k++)
+            res.rtts[k] = -1;
+        int loop = (req.ip[0] == '1' && req.ip[1] == '2' && req.ip[2] == '7' &&
+                    req.ip[3] == '.');
+        if (!loop && net_wait_online(2000) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+            break;
+        }
+        int r = net_ping_ip_rtts(req.ip, req.count, req.timeout_ms, req.size,
+                                 req.ttl, &res.sent, &res.recv, &res.rtt_min,
+                                 &res.rtt_max, &res.ttl, &res.loopback,
+                                 res.rtts, 10);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)(r == -1 ? WC_EINVAL : WC_EAGAIN);
+            break;
+        }
+        if (!copy_to_user_buf(f->rsi, &res, sizeof res))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
+
+    case SYS_DNS_RESOLVE: {
+        char name[128], out[20];
+        int64_t er = copy_user_cstr(f->rdi, name, sizeof name, 0);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        int cap = (int)f->rdx;
+        if (cap > (int)sizeof out)
+            cap = (int)sizeof out;
+        if (cap < 8) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int r = net_dns_lookup(name, out, cap, (int)f->r10);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)r;
+            break;
+        }
+        uint64_t n = 0;
+        while (n + 1 < (uint64_t)cap && out[n] != '\0')
+            n++;
+        n++;
+        if (!copy_to_user_buf(f->rsi, out, n))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
 
 
     /* --- symlink dates and *at file calls (0.1.724) ---------------------- */

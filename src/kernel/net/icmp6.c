@@ -22,7 +22,7 @@
  */
 #include <stdint.h>
 #include "icmp6.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "net.h"
 #include "timer.h"
 #include "serial.h"
@@ -285,11 +285,11 @@ static int icmp6_resolve(const uint8_t src_ip[16], const uint8_t target[16],
     uint64_t wait_ticks = (uint64_t)(timeout_ms / 10);
     if (wait_ticks < 20) wait_ticks = 20;
     for (int tries = 0; tries < 3; tries++) {
-        if (e1000_tx(fb, len) < 0) return -3;
+        if (netnic_tx(fb, len) < 0) return -3;
         uint64_t t0 = timer_ticks();
         uint64_t deadline = t0 + wait_ticks;
         for (;;) {
-            int n = e1000_rx(rb, (int)sizeof rb);
+            int n = netnic_rx(rb, (int)sizeof rb);
             if (n > 0 && icmp6_ndp_reply(rb, n, target, mac_out))
                 return 1;
             if (timer_ticks() >= deadline) break;
@@ -353,8 +353,8 @@ int net_ping_ip6(const char *addr, int count, int timeout_ms, int size,
         src[15] = 1;
     } else {
         if (!net_link_up()) return -2;
-        if (e1000_present() != 0) return -2;
-        e1000_mac(our_mac);
+        if (netnic_present() != 0) return -2;
+        netnic_mac(our_mac);
         if (icmp6_is_linklocal(dst)) {
             src[0] = 0xFE; src[1] = 0x80;
             src[8] = (uint8_t)(our_mac[0] ^ 0x02);
@@ -407,7 +407,7 @@ int net_ping_ip6(const char *addr, int count, int timeout_ms, int size,
         icmp6_put16(ic + 6, (uint16_t)s);
         icmp6_put16(ic + 2, 0);
         icmp6_put16(ic + 2, icmp6_cksum(src, dst, ic, ICMP6_HDR_LEN + size));
-        if (!loop && e1000_tx(fb, len) < 0) return -3;
+        if (!loop && netnic_tx(fb, len) < 0) return -3;
         sent++;
         uint64_t t0 = timer_ticks();
         uint64_t deadline = t0 + wait_ticks;
@@ -427,7 +427,7 @@ int net_ping_ip6(const char *addr, int count, int timeout_ms, int size,
                 icmp6_put16(ric + 2, icmp6_cksum(dst, src, ric, ICMP6_HDR_LEN + size));
                 n = len;
             } else {
-                n = e1000_rx(rb, (int)sizeof rb);
+                n = netnic_rx(rb, (int)sizeof rb);
             }
             if (n > 0 && icmp6_parse_reply(rb, n, dst, src, ident, (uint16_t)s,
                                            &hop_r, &bytes_r)) {

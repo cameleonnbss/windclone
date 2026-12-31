@@ -2249,3 +2249,27 @@ haut).
   `coreutils_tests.sh` ; objects noyau et binaires freestanding compiles.
   QEMU/xorriso/nasm absents du bac a sable : les scenarios invites reels
   (hotplug compris) n'ont pas ete rejoues ici.
+
+## Reseau (0.1.843, facon Linux)
+
+- Cartes : RTL8139 (QEMU `-device rtl8139,netdev=n0 -netdev user,id=n0`) et
+  Intel e1000, derriere l'abstraction `netnic` (`src/kernel/drivers/netnic.c`).
+  Le pilote RTL8139 est en I/O porte, DMA 16 Kio (anneau RX 8 Kio, 4
+  descripteurs TX), sonde TX au demarrage.
+- Couche IP : ARP, ICMP echo avec mesure du temps aller-retour par echo,
+  adresse/masque/passerelle/DNS configurables a chaud (le noyau valide et
+  reapplique la configuration a la pile vivante).
+- Sockets noyau : UDP et TCP (port source, poignee de main en trois temps,
+  `recv`/`send` bloquants avec delai en ms, fermeture propre). Appels systeme
+  145 a 159 (`src/kernel/include/wcabi.h`).
+- DHCP : client sur `-net user` (DISCOVER/OFFER/REQUEST/ACK), applique IP,
+  masque, passerelle et DNS ; `ifconfig eth0 dhcp` ou `ip addr dhcp` relance
+  un vrai echange.
+- Outils `/bin` : `ifconfig`, `ip` (`ip addr`, `ip route add default via`),
+  `route`, `ping` (`-c`, temps par echo), `dns` (requete A reelle vers le
+  serveur annonce), `wget` (HTTP/1.0, ecrit la page dans un fichier, affiche
+  `wget: url=... code=200 bytes=... file=...`). Les builtins `ping`, `dns`,
+  `ipconfig`, `fetch`, `curl` du shell restent disponibles.
+- Test : `make test-net` lance `tools/tests/net-linux-test.py` (boot RTL8139
+  complet + non-regression e1000, serveur HTTP local sur 127.0.0.1:8080 vu
+  comme 10.0.2.2:8080 depuis l'invite).
