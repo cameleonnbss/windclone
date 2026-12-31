@@ -20,6 +20,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <stdint.h>
 
 void *memset(void *d, int c, size_t n)
 {
@@ -1187,6 +1188,266 @@ static void test_overlap(void)
     say((ok16 && okread && okhigh && oksize) ? "ok\n" : "FAIL\n");
 }
 
+/* --- 0.1.854 : async OVERLAPPED completion and offsets -------------------- */
+static void test_asyncio(void)
+{
+    int okerr = 0, okpend = 0, okwait = 0, okeof = 0, okov2 = 0, okpos = 0;
+    HANDLE ev = CreateEventA(0, TRUE, FALSE, 0);
+    HANDLE h = CreateFileA("/tmp/compat_async.bin", GENERIC_READ | GENERIC_WRITE,
+                           0, 0, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, 0);
+    if (h != INVALID_HANDLE_VALUE && ev != 0) {
+        DWORD w = 0, r = 0, n = 0;
+        char buf[32];
+        OVERLAPPED ov, ov2;
+        ZeroMemory(&ov, sizeof ov);
+        /* NULL OVERLAPPED on an overlapped handle is refused (error 87). */
+        if (!WriteFile(h, "x", 1, &w, 0) && GetLastError() == 87)
+            okerr = 1;
+        /* Async write at offset 8: FALSE / ERROR_IO_PENDING, Offset kept. */
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 8;
+        ov.hEvent = ev;
+        BOOL wr = WriteFile(h, "ASYNC8", 6, &w, &ov);
+        DWORD we = GetLastError();
+        if (!wr && we == 997 && ov.Offset == 8 && w == 0)
+            okpend = 1;
+        /* GetOverlappedResult without waiting reports incomplete (996) or
+         * already done with 6 bytes; Offset is still 8. */
+        n = 0xDEAD;
+        BOOL g0 = GetOverlappedResult(h, &ov, &n, FALSE);
+        DWORD ge = GetLastError();
+        int inc_ok = (!g0 && ge == 996) || (g0 && n == 6);
+        if (WaitForSingleObject(ev, 2000) == WAIT_OBJECT_0 &&
+            GetOverlappedResult(h, &ov, &n, TRUE) && n == 6 &&
+            ov.Offset == 8 && ov.InternalHigh == 6 &&
+            ov.Internal == 0 && inc_ok)
+            okwait = 1;
+        /* Read at offset 8 waits for its completion and returns ASYNC8. */
+        ResetEvent(ev);
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 8;
+        ov.hEvent = ev;
+        BOOL rr = ReadFile(h, buf, 6, &r, &ov);
+        DWORD re = GetLastError();
+        if (!rr && re == 997 && ov.Offset == 8 &&
+            GetOverlappedResult(h, &ov, &r, TRUE) && r == 6 &&
+            memcmp(buf, "ASYNC8", 6) == 0 && ov.Offset == 8)
+            okwait = okwait && 1;
+        else
+            okwait = 0;
+        /* Read past end of file: completion succeeds with 0 bytes. */
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 100;
+        r = 99;
+        rr = ReadFile(h, buf, 6, &r, &ov);
+        if (!rr && GetLastError() == 997 && ov.Offset == 100 &&
+            GetOverlappedResult(h, &ov, &r, TRUE) && r == 0 && ov.Offset == 100)
+            okeof = 1;
+        /* Two operations pending at once keep their own offsets. */
+        ResetEvent(ev);
+        ZeroMemory(&ov, sizeof ov);
+        ZeroMemory(&ov2, sizeof ov2);
+        ov.Offset = 0;
+        ov.hEvent = ev;
+        ov2.Offset = 8;
+        ov2.hEvent = ev;
+        BOOL p1 = WriteFile(h, "Z", 1, &w, &ov);
+        BOOL p2 = ReadFile(h, buf, 6, &r, &ov2);
+        if (!p1 && !p2 && ov.Offset == 0 && ov2.Offset == 8 &&
+            GetOverlappedResult(h, &ov, &w, TRUE) && w == 1 &&
+            GetOverlappedResult(h, &ov2, &r, TRUE) && r == 6 &&
+            memcmp(buf, "ASYNC8", 6) == 0 && ov.Offset == 0 && ov2.Offset == 8) {
+            ZeroMemory(&ov2, sizeof ov2);
+            r = 99;
+            if (!ReadFile(h, buf, 1, &r, &ov2) && ov2.Offset == 0 &&
+                GetOverlappedResult(h, &ov2, &r, TRUE) && r == 1 && buf[0] == 'Z')
+                okov2 = 1;
+        }
+        /* Positioned write on a normal handle keeps its file position. */
+        HANDLE hp = CreateFileA("/tmp/compat_async.bin",
+                                GENERIC_READ | GENERIC_WRITE, 0, 0,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+        if (hp != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER zero;
+            OVERLAPPED ovp;
+            zero.QuadPart = 0;
+            SetFilePointerEx(hp, zero, 0, FILE_BEGIN);
+            ZeroMemory(&ovp, sizeof ovp);
+            ovp.Offset = 4;
+            w = 0;
+            if (WriteFile(hp, "AT4", 3, &w, &ovp) && w == 3 &&
+                ReadFile(hp, buf, 1, &r, 0) && r == 1 && buf[0] == 'Z')
+                okpos = 1;
+            CloseHandle(hp);
+        }
+        CloseHandle(h);
+        DeleteFileA("/tmp/compat_async.bin");
+    }
+    say("pe-compat: async null=");
+    say(okerr ? "ok" : "FAIL");
+    say(" pending=");
+    say(okpend ? "ok" : "FAIL");
+    say(" completion=");
+    say(okwait ? "ok" : "FAIL");
+    say(" eof=");
+    say(okeof ? "ok" : "FAIL");
+    say(" overlap2=");
+    say(okov2 ? "ok" : "FAIL");
+    say(" pos=");
+    say(okpos ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: asyncio ");
+    say((okerr && okpend && okwait && okeof && okov2 && okpos) ? "ok\n" : "FAIL\n");
+}
+
+/* --- 0.1.854 : previously stubbed Win32 APIs ------------------------------ */
+static LONG CALLBACK fake_vch(EXCEPTION_POINTERS *p)
+{
+    (void)p;
+    return 0;
+}
+
+static void test_stubs(void)
+{
+    int okiocp = 0, oklock = 0, okinfo = 0, okflush = 0, okdll = 0, okvch = 0;
+    int oknotify = 0;
+    /* Real IOCP queue: post two entries, dequeue them, then timeout. */
+    HANDLE port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, 0, 0, 0);
+    if (port != 0) {
+        uint8_t ents[64];
+        ULONG cnt = 99;
+        BOOL p1 = PostQueuedCompletionStatus(port, 11, 0x111, (LPOVERLAPPED)0x1234);
+        BOOL p2 = PostQueuedCompletionStatus(port, 22, 0x222, (LPOVERLAPPED)0x5678);
+        BOOL g = GetQueuedCompletionStatusEx(port, (LPOVERLAPPED_ENTRY)ents, 4,
+                                             &cnt, 0, FALSE);
+        uint64_t k0 = 0, o0 = 0, k1 = 0, o1 = 0;
+        uint32_t b0 = 0, b1 = 0;
+        memcpy(&k0, ents + 0, 8);
+        memcpy(&o0, ents + 8, 8);
+        memcpy(&b0, ents + 24, 4);
+        memcpy(&k1, ents + 32, 8);
+        memcpy(&o1, ents + 40, 8);
+        memcpy(&b1, ents + 56, 4);
+        ULONG cnt2 = 99;
+        BOOL g2 = GetQueuedCompletionStatusEx(port, (LPOVERLAPPED_ENTRY)ents, 4,
+                                              &cnt2, 0, FALSE);
+        if (p1 && p2 && g && cnt == 2 && k0 == 0x111 && b0 == 11 &&
+            o0 == 0x1234 && k1 == 0x222 && b1 == 22 && o1 == 0x5678 &&
+            !g2 && GetLastError() == 258 && cnt2 == 0)
+            okiocp = 1;
+        CloseHandle(port);
+    }
+    /* Cooperative file locks: overlap on another handle fails with 33. */
+    HANDLE la = CreateFileA("/tmp/compat_lock.bin", GENERIC_READ | GENERIC_WRITE,
+                            0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE lb = CreateFileA("/tmp/compat_lock.bin", GENERIC_READ | GENERIC_WRITE,
+                            0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (la != INVALID_HANDLE_VALUE && lb != INVALID_HANDLE_VALUE) {
+        OVERLAPPED ov;
+        DWORD w = 0;
+        WriteFile(la, "hello", 5, &w, 0);
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 0;
+        BOOL a1 = LockFileEx(la, LOCKFILE_EXCLUSIVE_LOCK, 0, 10, 0, &ov);
+        BOOL b1 = LockFileEx(lb, LOCKFILE_EXCLUSIVE_LOCK, 0, 5, 0, &ov);
+        DWORD be = GetLastError();
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 20;
+        BOOL b2 = LockFileEx(lb, LOCKFILE_EXCLUSIVE_LOCK, 0, 5, 0, &ov);
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 0;
+        BOOL u1 = UnlockFileEx(la, 0, 10, 0, &ov);
+        ov.Offset = 20;
+        BOOL u2 = UnlockFileEx(lb, 0, 5, 0, &ov);
+        if (a1 && !b1 && be == 33 && b2 && u1 && u2)
+            oklock = 1;
+        /* GetFileInformationByHandleEx: basic, standard and name info. */
+        uint8_t info[320];
+        ZeroMemory(info, sizeof info);
+        BOOL f0 = GetFileInformationByHandleEx(la, 0, info, 40);
+        uint32_t attr = 0;
+        memcpy(&attr, info + 32, 4);
+        ZeroMemory(info, sizeof info);
+        BOOL f1 = GetFileInformationByHandleEx(la, 1, info, 24);
+        uint64_t eof = 0;
+        memcpy(&eof, info + 8, 8);
+        ZeroMemory(info, sizeof info);
+        BOOL f2 = GetFileInformationByHandleEx(la, 2, info, sizeof info);
+        uint32_t nlen = 0;
+        memcpy(&nlen, info, 4);
+        if (f0 && attr == 0x80 && f1 && eof == 5 && f2 &&
+            nlen == 20 * 2 && info[4] == '/' && info[5] == 0)
+            okinfo = 1;
+        if (!GetFileInformationByHandleEx(la, 1, info, 4) && GetLastError() == 24)
+            okinfo = okinfo && 1;
+        else
+            okinfo = 0;
+        if (SetFileCompletionNotificationModes(la, 3))
+            oknotify = 1;
+        CloseHandle(lb);
+        CloseHandle(la);
+        DeleteFileA("/tmp/compat_lock.bin");
+    }
+    /* FlushViewOfFile writes the mapped pages to the file before unmap. */
+    HANDLE fh = CreateFileA("/tmp/compat_flush.bin", GENERIC_READ | GENERIC_WRITE,
+                            0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (fh != INVALID_HANDLE_VALUE) {
+        DWORD w = 0, r = 0;
+        char buf[16];
+        WriteFile(fh, "ORIGINAL", 8, &w, 0);
+        HANDLE map = CreateFileMappingA(fh, 0, PAGE_READWRITE, 0, 4096, 0);
+        if (map != 0) {
+            char *view = (char *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 4096);
+            if (view != 0) {
+                memcpy(view, "FLUSHED!", 8);
+                BOOL fl = FlushViewOfFile(view, 4096);
+                HANDLE rd = CreateFileA("/tmp/compat_flush.bin", GENERIC_READ, 0, 0,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+                if (fl && rd != INVALID_HANDLE_VALUE &&
+                    ReadFile(rd, buf, 8, &r, 0) && r == 8 &&
+                    memcmp(buf, "FLUSHED!", 8) == 0)
+                    okflush = 1;
+                if (rd != INVALID_HANDLE_VALUE)
+                    CloseHandle(rd);
+                UnmapViewOfFile(view);
+            }
+            CloseHandle(map);
+        }
+        CloseHandle(fh);
+        DeleteFileA("/tmp/compat_flush.bin");
+    }
+    /* AddDllDirectory returns a real cookie; continue handlers register. */
+    if (AddDllDirectory(L"/tmp") != 0)
+        okdll = 1;
+    uint32_t hid = 0;
+    {
+        void *v = AddVectoredContinueHandler(1, fake_vch);
+        if (v != 0) {
+            hid = (uint32_t)(uintptr_t)v;
+            if (RemoveVectoredExceptionHandler((void *)(uintptr_t)hid) == 1)
+                okvch = 1;
+        }
+    }
+    say("pe-compat: stubs iocp=");
+    say(okiocp ? "ok" : "FAIL");
+    say(" lock=");
+    say(oklock ? "ok" : "FAIL");
+    say(" info=");
+    say(okinfo ? "ok" : "FAIL");
+    say(" flush=");
+    say(okflush ? "ok" : "FAIL");
+    say(" dll=");
+    say(okdll ? "ok" : "FAIL");
+    say(" vch=");
+    say(okvch ? "ok" : "FAIL");
+    say(" notify=");
+    say(oknotify ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: stubs ");
+    say((okiocp && oklock && okinfo && okflush && okdll && okvch && oknotify) ? "ok\n" : "FAIL\n");
+}
+
 void mainCRTStartup(void)
 {
     hout = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1216,6 +1477,10 @@ void mainCRTStartup(void)
         test_api801();
     } else if (has_word(arg, "overlap")) {
         test_overlap();
+    } else if (has_word(arg, "asyncio")) {
+        test_asyncio();
+    } else if (has_word(arg, "stubs")) {
+        test_stubs();
     } else if (has_word(arg, "fileops")) {
         test_fileops();
     } else if (has_word(arg, "wincreate")) {

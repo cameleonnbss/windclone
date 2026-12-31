@@ -837,6 +837,42 @@ def main():
         require(r"pe: exit=0", start=mark, timeout=40.0,
                 what="pe: exit=0 (overlap)")
 
+        # ---- 19. Async OVERLAPPED completion and offsets (v0.1.854) --------
+        print("[19] HelloCompat asyncio (OVERLAPPED pending/completion/offset/EOF)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe asyncio\n")
+        require(r"pe-compat: async null=ok pending=ok completion=ok eof=ok overlap2=ok pos=ok",
+                start=mark, timeout=30.0,
+                what="async OVERLAPPED pending, completion, EOF, two ops and file position ok")
+        require(r"win32: WriteFile async pending ov 0x[0-9a-f]+ offset 8 len 6",
+                start=mark, what="kernel logged pending async write at offset 8")
+        require(r"win32: async IO complete ov 0x[0-9a-f]+ bytes 6 status 0",
+                start=mark, what="kernel logged async completion with 6 bytes")
+        require(r"pe-compat: asyncio ok", start=mark, what="asyncio ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (asyncio)")
+
+        # ---- 20. Completed Win32 stubs (v0.1.854) --------------------------
+        print("[20] HelloCompat stubs (IOCP, locks, info, FlushViewOfFile, AddDllDirectory, VCH)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe stubs\n")
+        require(r"pe-compat: stubs iocp=ok lock=ok info=ok flush=ok dll=ok vch=ok notify=ok",
+                start=mark, timeout=30.0,
+                what="IOCP, locks, file info, FlushViewOfFile, AddDllDirectory, VCH ok")
+        require(r"win32: GetQueuedCompletionStatusEx port 0x7100 entries 2",
+                start=mark, what="IOCP dequeued two posted entries")
+        require(r"win32: LockFileEx offset 0 len 10", start=mark,
+                what="exclusive lock recorded")
+        require(r"win32: FlushViewOfFile va 0x[0-9a-f]+ bytes 4096", start=mark,
+                what="FlushViewOfFile flushed the view")
+        require(r"win32: AddDllDirectory '/tmp/'", start=mark,
+                what="AddDllDirectory stored /tmp")
+        require(r"win32: AddVectoredContinueHandler first=1 handler=0x[0-9a-f]+",
+                start=mark, what="continue handler registered")
+        require(r"pe-compat: stubs ok", start=mark, what="stubs ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (stubs)")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
@@ -849,7 +885,8 @@ def main():
               "PE resources/string tables and forwarded/ordinal exports, "
               "named file-backed mapping reopened at offset 4096 by a second "
               "process, Win32 W directory/file/time APIs, cross-process registry, "
-              "thread priority and GDI font/pen stubs, all through WIN32.DLL")
+              "thread priority and GDI font/pen stubs, async OVERLAPPED I/O and real IOCP/"
+              "locks/file info/flush, all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

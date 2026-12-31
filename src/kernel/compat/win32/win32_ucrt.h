@@ -994,6 +994,77 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         }
         return (int64_t)a1;
     }
+    case WIN32_API_strcspn: {
+        uint64_t n = 0;
+        for (;;) {
+            char c = 0;
+            if (!u_read(a1 + n, &c, 1) || c == '\0') break;
+            int found = 0;
+            for (uint64_t j = 0; ; j++) {
+                char d = 0;
+                if (!u_read(a2 + j, &d, 1) || d == '\0') break;
+                if (d == c) { found = 1; break; }
+            }
+            if (found) break;
+            n++;
+        }
+        return (int64_t)n;
+    }
+    case WIN32_API_strpbrk: {
+        for (uint64_t i = 0; ; i++) {
+            char c = 0;
+            if (!u_read(a1 + i, &c, 1) || c == '\0') return 0;
+            for (uint64_t j = 0; ; j++) {
+                char d = 0;
+                if (!u_read(a2 + j, &d, 1) || d == '\0') break;
+                if (d == c) return (int64_t)(a1 + i);
+            }
+        }
+    }
+    case WIN32_API_strtol:
+    case WIN32_API_strtoul:
+    case WIN32_API_strtoll:
+    case WIN32_API_strtoull: {
+        int64_t base = (int64_t)a3;
+        uint64_t p = a1;
+        char c = 0;
+        u_read(p, &c, 1);
+        while (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v') {
+            p++; u_read(p, &c, 1);
+        }
+        int neg = 0;
+        if (c == '+' || c == '-') { neg = c == '-'; p++; u_read(p, &c, 1); }
+        if (base == 0) {
+            if (c == '0') {
+                uint64_t q = p + 1; char d = 0; u_read(q, &d, 1);
+                if (d == 'x' || d == 'X') { base = 16; p = q + 1; u_read(p, &c, 1); }
+                else base = 8;
+            } else base = 10;
+        } else if (base == 16 && c == '0') {
+            uint64_t q = p + 1; char d = 0; u_read(q, &d, 1);
+            if (d == 'x' || d == 'X') { p = q + 1; u_read(p, &c, 1); }
+        }
+        if (base < 2 || base > 36) return 0;
+        uint64_t val = 0; int any = 0;
+        for (;;) {
+            int d = -1;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'z') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'Z') d = c - 'A' + 36;
+            if (d < 0 || d >= base) break;
+            any = 1;
+            if (val > (0xFFFFFFFFFFFFFFFFULL - (uint64_t)d) / (uint64_t)base) {
+                val = 0xFFFFFFFFFFFFFFFFULL; /* saturate like strtoull */
+            } else val = val * (uint64_t)base + (uint64_t)d;
+            p++; u_read(p, &c, 1);
+        }
+        if (a2 != 0) {
+            uint64_t end = any ? p : a1;
+            u_write(a2, &end, 8);
+        }
+        if (neg) val = (uint64_t)(-(int64_t)val);
+        return (int64_t)val;
+    }
     case WIN32_API_strspn: {
         uint64_t n = 0;
         for (;;) {
@@ -1027,6 +1098,19 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return ((a1 >= 'a' && a1 <= 'z') || (a1 >= 'A' && a1 <= 'Z')) ? 1 : 0;
     case WIN32_API_isspace:
         return (a1 == ' ' || a1 == '\t' || a1 == '\n' || a1 == '\r' || a1 == '\f' || a1 == '\v') ? 1 : 0;
+    /* Lot 0.1.854: ctype/strings for nasm.exe. */
+    case WIN32_API_iscntrl:
+        return ((a1 < 32) || a1 == 127) ? 1 : 0;
+    case WIN32_API_ispunct:
+        return (a1 > 32 && a1 < 127 && !((a1 >= '0' && a1 <= '9') ||
+                (a1 >= 'a' && a1 <= 'z') || (a1 >= 'A' && a1 <= 'Z'))) ? 1 : 0;
+    case WIN32_API_isxdigit:
+        return ((a1 >= '0' && a1 <= '9') || (a1 >= 'a' && a1 <= 'f') ||
+                (a1 >= 'A' && a1 <= 'F')) ? 1 : 0;
+    case WIN32_API_tolower:
+        return (a1 >= 'A' && a1 <= 'Z') ? (int64_t)(a1 + 32) : (int64_t)a1;
+    case WIN32_API_toupper:
+        return (a1 >= 'a' && a1 <= 'z') ? (int64_t)(a1 - 32) : (int64_t)a1;
     case WIN32_API_memcpy: return (int64_t)ucrt_memcpy2(a1, a2, a3);
     case WIN32_API_memmove: return (int64_t)ucrt_memcpy2(a1, a2, a3);
     case WIN32_API_memset: return (int64_t)ucrt_memset2(a1, (int)a2, a3);
@@ -1145,6 +1229,18 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
 
     /* --- UCRT : fichiers ---------------------------------------------- */
     case WIN32_API__stat64: return ucrt_stat_path(a1, a2);
+    case WIN32_API__wstat64:
+    case WIN32_API__waccess: {
+        char raw[128], path[128];
+        if (u_wstr_ascii(a1, raw, sizeof raw) < 0) return -1;
+        if (win32_normalize_path(raw, path, sizeof path) != 0) return -1;
+        struct wc_stat ws;
+        memset(&ws, 0, sizeof ws);
+        if (vfs_stat(path, &ws) != 0) return -1;
+        if (id == WIN32_API__wstat64)
+            ucrt_fill_stat_ex(a2, (int64_t)ws.size, ws.type == WC_ENTRY_DIR, ws.mtime);
+        return 0;
+    }
     case WIN32_API__fstat64: {
         int fd = (int)ucrt_stream_fd(a1);
         if (fd < 0)
@@ -1213,7 +1309,26 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         }
         return (int64_t)(done / a2);
     }
-    case WIN32_API_fputc: {
+    case WIN32_API_fputs: {
+        int fd = (int)ucrt_stream_fd(a2);
+        if (fd < 0) return -1;
+        for (uint64_t i = 0; i < 65536; i++) {
+            char c = 0;
+            if (!u_read(a1 + i, &c, 1)) return -1;
+            if (c == '\0') return 0;
+            if (ucrt_fd_write_k(fd, &c, 1) <= 0) return -1;
+        }
+        return 0;
+    }
+    case WIN32_API_ungetc: {
+        int fd = (int)ucrt_stream_fd(a2);
+        if (fd < 3) return -1;
+        if (vfs_seek(fd, -1, 1) < 0) return -1;
+        ucrt_stream_flag(a2, 4, 0);
+        return (int64_t)(uint8_t)a1;
+    }
+    case WIN32_API_fputc:
+    case WIN32_API_putc: {
         int fd = (int)ucrt_stream_fd(a2);
         if (fd < 0) return -1;
         char c = (char)a1;
@@ -1278,7 +1393,8 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         }
         return (int64_t)(done / a2);
     }
-    case WIN32_API_getc: {
+    case WIN32_API_getc:
+    case WIN32_API_fgetc: {
         int fd = (int)ucrt_stream_fd(a1);
         if (fd < 0)
             return -1;
@@ -1321,6 +1437,23 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return ucrt_fd_write((int)a1, a2, a3);
     case WIN32_API__read:
         return ucrt_fd_read((int)a1, a2, a3);
+    case WIN32_API__fseeki64: {
+        int fd = (int)ucrt_stream_fd(a1);
+        if (fd < 3) return -1;
+        int64_t r = vfs_seek(fd, (int64_t)a2, (int)a3);
+        return r < 0 ? -1 : 0;
+    }
+    case WIN32_API__ftelli64: {
+        int fd = (int)ucrt_stream_fd(a1);
+        if (fd < 3) return -1;
+        return vfs_seek(fd, 0, 1);
+    }
+    case WIN32_API__chsize_s: {
+        int fd = (int)(int32_t)a1;
+        if (fd < 3) return 9;
+        int64_t r = vfs_ftruncate(fd, a2);
+        return r < 0 ? -1 : 0;
+    }
     case WIN32_API__lseeki64: {
         int fd = (int)a1;
         if (fd < 3)
@@ -1404,13 +1537,41 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
             return (int64_t)ucrt_iob_handles[fd];
         return (int64_t)ucrt_stream_new(fd, 0);
     }
-    case WIN32_API_unlink: {
+    case WIN32_API_unlink:
+    case WIN32_API_remove: {
         char raw[160], path[160];
         if (u_cstr(a1, raw, sizeof raw) < 0)
             return -1;
         if (win32_normalize_path(raw, path, sizeof path) != 0)
             return -1;
         return vfs_remove(path) == 0 ? 0 : -1;
+    }
+    case WIN32_API_mbrlen: {
+        if (a1 == 0 || a2 == 0) return 0;
+        uint8_t b = 0;
+        u_read(a1, &b, 1);
+        if (b == 0) return 0;
+        return b < 0x80 ? 1 : -1;   /* ASCII only: no multibyte locale */
+    }
+    case WIN32_API_mbsrtowcs: {
+        uint64_t src = 0;
+        if (a2 == 0 || !u_read(a2, &src, 8) || src == 0) return -1;
+        uint64_t n = 0;
+        for (;;) {
+            char c = 0;
+            if (!u_read(src + n, &c, 1)) return -1;
+            if (c == '\0') {
+                if (a1 != 0 && n < a3) { uint16_t z = 0; u_write(a1 + n * 2, &z, 2); }
+                if (a1 != 0) { uint64_t z = 0; u_write(a2, &z, 8); }
+                return (int64_t)n;
+            }
+            if (a1 != 0) {
+                if (n >= a3) { uint64_t end = src + n; u_write(a2, &end, 8); return (int64_t)n; }
+                uint16_t w = (uint16_t)(uint8_t)c;
+                u_write(a1 + n * 2, &w, 2);
+            }
+            n++;
+        }
     }
 
     /* --- UCRT : runtime ----------------------------------------------- */

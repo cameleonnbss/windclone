@@ -890,6 +890,31 @@
 #define WIN32_API_RtlPcToFileHeader                      793 /* kernel32 */
 #define WIN32_API_RtlCaptureContext                      794 /* kernel32 */
 
-#define WIN32_API_COUNT 794
+/* Lot jeux/compat 0.1.854 : UCRT manquantes pour nasm.exe (ids 795..817). */
+#define WIN32_API__chsize_s                             795 /* ucrt */
+#define WIN32_API__fseeki64                             796 /* ucrt */
+#define WIN32_API__ftelli64                             797 /* ucrt */
+#define WIN32_API__waccess                              798 /* ucrt */
+#define WIN32_API__wstat64                              799 /* ucrt */
+#define WIN32_API_fgetc                                 800 /* ucrt */
+#define WIN32_API_fputs                                 801 /* ucrt */
+#define WIN32_API_iscntrl                               802 /* ucrt */
+#define WIN32_API_ispunct                               803 /* ucrt */
+#define WIN32_API_isxdigit                              804 /* ucrt */
+#define WIN32_API_mbrlen                                805 /* ucrt */
+#define WIN32_API_mbsrtowcs                             806 /* ucrt */
+#define WIN32_API_putc                                  807 /* ucrt */
+#define WIN32_API_remove                                808 /* ucrt */
+#define WIN32_API_strcspn                               809 /* ucrt */
+#define WIN32_API_strpbrk                               810 /* ucrt */
+#define WIN32_API_strtol                                811 /* ucrt */
+#define WIN32_API_strtoll                               812 /* ucrt */
+#define WIN32_API_strtoul                              813 /* ucrt */
+#define WIN32_API_strtoull                              814 /* ucrt */
+#define WIN32_API_tolower                              815 /* ucrt */
+#define WIN32_API_toupper                              816 /* ucrt */
+#define WIN32_API_ungetc                               817 /* ucrt */
+
+#define WIN32_API_COUNT 817
 
 #endif
