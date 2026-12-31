@@ -1,0 +1,33 @@
+name: apply-photos849
+on:
+  push:
+    paths:
+      - '.github/workflows/__apply_photos849.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/photos-849
+          fetch-depth: 0
+      - name: Download and apply
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 -o /tmp/photos849.tar.gz "https://tmpfiles.org/dl/1798734668.847c6131eef423df/wPeFAvzhSVA3/photos849.tar.gz"
+          rm -rf /tmp/p849 && mkdir -p /tmp/p849
+          tar -xzf /tmp/photos849.tar.gz -C /tmp/p849
+          if find /tmp/p849 -path '*/.github/workflows*' | grep .; then echo 'archive must not touch workflows' >&2; exit 1; fi
+          cp -a /tmp/p849/. .
+          file captures/w11-849-photos.jpg
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          git add -A
+          git commit -m "Photos 0.1.849 : fleches gauche/droite, zoom +/-, plein ecran F11, diaporama 3 s, test QEMU w11849, captures [skip-apply]"
+          git push origin HEAD:freebuff/photos-849
