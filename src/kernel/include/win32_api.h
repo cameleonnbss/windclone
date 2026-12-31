@@ -831,6 +831,9 @@
 #define WIN32_API_OpenMutexA                     738 /* kernel32 */
 #define WIN32_API_OpenSemaphoreA                 739 /* kernel32 */
 
-#define WIN32_API_COUNT 739
+/* Lot 0.1.827: fils preemptifs, memoire partagee nommee ouverte par nom. */
+#define WIN32_API_OpenFileMappingA               740 /* kernel32 */
+
+#define WIN32_API_COUNT 740
 
 #endif

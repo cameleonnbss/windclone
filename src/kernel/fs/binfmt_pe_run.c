@@ -648,7 +648,7 @@ static int pe_dll_known(const char *dll)
     static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll",
         "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll",
         "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll",
-        "dinput8.dll", "shell32.dll", "comdlg32.dll", "comctl32.dll",
+        "ucrt.dll", "dinput8.dll", "shell32.dll", "comdlg32.dll", "comctl32.dll",
         "ole32.dll", "oleaut32.dll", "windowscodecs.dll", "msimg32.dll",
         "dwmapi.dll", "msvcrt.dll", "vcruntime140.dll", "vcruntime140_1.dll",
         "msvcp140.dll", "gdiplus.dll", "uuid.dll", "shcore.dll", "version.dll" };

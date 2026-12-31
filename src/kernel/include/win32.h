@@ -28,7 +28,7 @@ struct syscall_frame;
 #define PE_LOAD_BASE    0x40000000ULL   /* exe image, relocated here if needed */
 #define PE_DLL_BASE     0x50000000ULL   /* WIN32.DLL                            */
 #define PE_HEAP_BASE    0x60000000ULL   /* HeapAlloc bump region                */
-#define PE_HEAP_SIZE    0x00800000ULL   /* 8 MiB, mapped as user RW pages       */
+#define PE_HEAP_SIZE    0x00400000ULL   /* 4 MiB, mapped as user RW pages       */
 #define PE_PARAM_BASE   0x62000000ULL   /* one page: command line string        */
 #define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
 #define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */
@@ -45,16 +45,17 @@ struct syscall_frame;
 #define PE_DLL_DYN_STRIDE 0x00800000ULL   /* 8 MiB per module                  */
 #define PE_MAX_DYNDLLS    8
 
-/* Win32 threads (v0.1.554): each thread gets its own 256 KiB user stack
- * (slot i at PE_THREAD_STACK_BASE + i * PE_THREAD_STACK_STRIDE), a private
- * TEB/TLS block pair (PE_THREAD_META_BASE + i * 0x4000) and a 64-byte entry
- * thunk in a shared page (PE_THREAD_THUNK_BASE). */
+/* Win32 threads (v0.1.554): each thread gets its own 16 KiB user stack
+ * (slot i at PE_WTHREAD_STACK_START + i * PE_WTHREAD_STACK_STRIDE), a private
+ * TEB/TLS block pair (PE_WTHREAD_META_BASE + i * 0x3000) and a 64-byte entry
+ * thunk in a shared page (PE_WTHREAD_THUNK_BASE). Small stacks keep enough
+ * frames for a parent + cooperative child under 32 MiB of usable RAM. */
 #define PE_MAX_WTHREADS         8
 #define PE_WTHREAD_STACK_START  0x70000000ULL
 #define PE_WTHREAD_STACK_STRIDE 0x00040000ULL
-#define PE_WTHREAD_STACK_PAGES  64
+#define PE_WTHREAD_STACK_PAGES  4
 #define PE_WTHREAD_META_BASE    0x66000000ULL
-#define PE_WTHREAD_META_STRIDE  0x00004000ULL
+#define PE_WTHREAD_META_STRIDE  0x00003000ULL
 #define PE_WTHREAD_THUNK_BASE   0x65000000ULL
 
 /* Timer-tick hook (v0.1.554): preempts between Win32 threads when more than

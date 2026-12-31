@@ -3378,6 +3378,65 @@ def main():
             raise SystemExit("test-pe-seh: a lot 0.1.813 sync probe printed FAIL")
         print("  ok  named Event/Mutex/Semaphore shared with a child, WTM any/all/timeout")
 
+        # ---- 12. Lot 0.1.827: preemptive threads + named shared memory ----
+        print("[12] perun /apps/Lot11Threads.exe (3 fils, memoire partagee nommee, "
+              "second processus Lot11SharedReader.exe)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/Lot11Threads.exe\n")
+        require(r"pe-threads: create named mapping ok", start=mark,
+                timeout=30.0, what="CreateFileMappingA(INVALID_HANDLE_VALUE, WC_Lot11Shared)")
+        require(r"pe-threads: map named mapping ok", start=mark,
+                what="MapViewOfFile on the named section")
+        require(r"pe-threads: CreateThread worker A ok", start=mark,
+                what="CreateThread worker A (pure compute spin)")
+        require(r"pe-threads: _beginthreadex worker B ok", start=mark,
+                what="_beginthreadex worker B")
+        require(r"pe-threads: CreateThread worker C ok", start=mark,
+                what="CreateThread worker C")
+        require(r"pe-threads: distinct thread ids ok", start=mark,
+                what="the three workers have distinct thread ids")
+        require(r"pe-threads: mixed timeout=258 ok", start=mark, timeout=10.0,
+                what="WaitForMultipleObjects({event, thread}) timed out")
+        require(r"pe-threads: mixed wait-all=0 ok", start=mark, timeout=15.0,
+                what="WaitForMultipleObjects wait-all on event + 3 threads returned 0")
+        require(r"pe-threads: mixed wait-all prompt \(< 2000 ms\) ok", start=mark,
+                timeout=5.0, what="wait-all woke on the 200 ms worker, not on the 5 s timeout")
+        require(r"pe-threads: wait single A=0 ok", start=mark,
+                what="WaitForSingleObject on thread A")
+        require(r"pe-threads: exit code A=41 ok", start=mark,
+                what="GetExitCodeThread A = 41")
+        require(r"pe-threads: exit code B=42 ok", start=mark,
+                what="GetExitCodeThread B = 42 (_endthreadex)")
+        require(r"pe-threads: exit code C=43 ok", start=mark,
+                what="GetExitCodeThread C = 43")
+        require(r"pe-threads: counter=3000 ok", start=mark,
+                what="the three workers incremented the shared counter to 3000")
+        require(r"win32: child run '/apps/Lot11SharedReader\.exe'", start=mark,
+                timeout=20.0, what="CreateProcessA ran the reader child")
+        require(r"win32: OpenFileMappingA 'WC_Lot11Shared' -> handle 0x[0-9a-f]+",
+                start=mark, timeout=10.0,
+                what="the child opened the same named section with OpenFileMappingA")
+        require(r"pe-shared-child: read count=3000 ok", start=mark, timeout=10.0,
+                what="the second process read counter=3000 from shared memory")
+        require(r"pe-shared-child: done ok", start=mark, timeout=10.0,
+                what="the reader child exited 0")
+        require(r"pe-threads: child read counter=3000 ok", start=mark,
+                what="the parent saw child_seen=3000 in the shared page")
+        require(r"pe-threads: reopen after unmap ok", start=mark,
+                what="UnmapViewOfFile alone keeps the object alive while a handle is open")
+        require(r"pe-threads: released after last handle ok", start=mark,
+                what="OpenFileMappingA fails after the last handle is closed")
+        require(r"pe-threads: released error=2 ok", start=mark,
+                what="GetLastError is ERROR_FILE_NOT_FOUND after release")
+        require(r"pe-threads: done all ok", start=mark,
+                what="all the thread/shared-memory probes passed")
+        require(r"pe: exit=0", start=mark, timeout=20.0,
+                what="Lot11Threads exit=0")
+        if re.search(r"pe-threads: FAIL", log_text()[mark:]) or \
+           re.search(r"pe-shared-child: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: a lot 0.1.827 probe printed FAIL")
+        print("  ok  3 preemptive threads, WTM mixed, named shared memory across processes")
+
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
               "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
@@ -3390,8 +3449,10 @@ def main():
               "surviving a reboot, E1M2 with imps/soldiers/sergeants and the "
               "E1M2 -> E1M3 exit, CreateProcessA/W, DLL next to the exe, file "
               "mapping read/write, the shell START command, mapped file growth "
-              "and fault flush, and named Event/Mutex/Semaphore shared between "
-              "processes with WaitForMultipleObjects any/all/timeout")
+              "and fault flush, named Event/Mutex/Semaphore shared between "
+              "processes with WaitForMultipleObjects any/all/timeout, and three "
+              "preemptive threads summing a named shared counter read by a "
+              "second process")
     finally:
         try:
             pad_srv.close()
