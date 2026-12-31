@@ -72,7 +72,7 @@ sudo crontab -u carol -l > /dev/null 2>&1
 check carol_removed_rc "$?" 1
 
 # /var/spool/cron/NAME flat format (0.1.830): carol has no crontabs/carol file
-echo '* * * * * echo flat-ok > /tmp/cron_flat_out' > /var/spool/cron/carol
+printf '* * * * * echo flat-ok > /tmp/cron_flat_out\n' | sudo /bin/tee /var/spool/cron/carol > /dev/null
 check flat_spool_written "$?" 0
 
 # start both daemons as root (allowed by /etc/sudoers)
@@ -135,6 +135,14 @@ check at_alice_file "$(wait_file /tmp/at_alice_out 15)" yes
 check at_alice_content "$(cat /tmp/at_alice_out 2>/dev/null)" at-alice-ok
 stat /tmp/at_alice_out > /tmp/ca/alice.stat 2>/dev/null
 check at_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/alice.stat)" 1
+# atd removes the finished alice job right after its script exits: wait for it.
+atq > /tmp/ca/atq.out
+n=0
+while [ "$(wc -l < /tmp/ca/atq.out)" != "0" ] && [ $n -lt 15 ]; do
+    sleep 1
+    n=$((n + 1))
+    atq > /tmp/ca/atq.out
+done
 
 # midnight parse + remove, then leave one queued job for the reboot check
 echo 'echo midnight' | at midnight > /dev/null 2>&1

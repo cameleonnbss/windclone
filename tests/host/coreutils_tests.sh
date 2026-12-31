@@ -373,6 +373,11 @@ mkdir -p "$TMP/dud"
 head -c 2048 /dev/zero | tr '\0' a > "$TMP/dud/f"
 chk du_s "$("$B/du_host_bin" -s "$TMP/dud" | wc -l | tr -d ' ')" "1"
 chk du_h "$("$B/du_host_bin" -s -h "$TMP/dud" | cut -f1)" "2.0K"
+mkdir -p "$TMP/dus/target"
+printf 'x' > "$TMP/dus/target/f"
+ln -s target "$TMP/dus/link"
+chk du_follow_link "$("$B/du_host_bin" -s -L "$TMP/dus/link" | cut -f2)" "$TMP/dus/link"
+chk du_follow_size "$("$B/du_host_bin" -s -L "$TMP/dus/link" | awk '{print ($1 > 0)}')" "1"
 chk df_h "$("$B/df_host_bin" -h | head -n 1 | grep -c '%')" "1"
 # 0.1.840 : ls -l shows char devices with major, minor; /dev/null and /dev/zero read.
 chk ls_dev_null_type "$("$B/ls_host_bin" -l /dev/null | grep -c '^c.*1, 3')" "1"
@@ -462,6 +467,8 @@ chk pgrep_f "$("$B/pgrep_host_bin" -f defunct)" "4002"
 chk pgrep_x_no "$?" "1"
 "$B/pgrep_host_bin" no_such_proc_xyz >/dev/null 2>&1
 chk pgrep_none "$?" "1"
+chk pgrep_ere "$("$B/pgrep_host_bin" 'sleep|defunct' | tr '\n' ',')" "4001,4002,"
+chk pgrep_ere_x "$("$B/pgrep_host_bin" -x 'sle+p')" "4001"
 
 sleep 30 &
 SP=$!

@@ -139,7 +139,7 @@ enum proc_state {
 #define PROC_SIGTRAMP_ADDR 0x0F000000ULL
 #define WC_KILL_BIT(sig) (1ULL << ((sig) - 1))
 
-#define PROC_ENV_MAX   16
+#define PROC_ENV_MAX   64
 #define PROC_ENV_NAME  24
 #define PROC_ENV_VALUE 112
 #define PROC_CMDLINE_MAX 256

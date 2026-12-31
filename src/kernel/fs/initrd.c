@@ -38,7 +38,7 @@
  * plus the /bin userland, /lib, /games and now the 21 /bin/tb applets), which
  * overflowed the old 256-entry table and silently dropped /tmp/toytest.sh and
  * everything packed after it. */
-#define INITRD_MAX_FILES 512u
+#define INITRD_MAX_FILES 1024u
 
 struct tar_header {
     char name[100];

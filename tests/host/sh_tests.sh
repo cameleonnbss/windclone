@@ -338,5 +338,14 @@ ck bg_resumed "$(printf '%s\n' "$out" | awk '/^B$/{f=1;next} f && /^\[1\]/{print
 out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 0.5 & p=$!; sleep 0.1; kill -TSTP %1; sleep 0.1; fg %1; echo fgrc=$?' </dev/null 2>"$TMP/err")
 ck fg_resume_rc "$(printf '%s\n' "$out" | sed -n 's/^fgrc=//p')" "0"
 
+# ---- 0.1.848 : nounset, $- and set +u ------------------------------------
+run nounset_unset 1 '' 'set -u; echo $NOPE'
+run nounset_brace 1 '' 'set -u; echo ${NOPE}'
+run nounset_default 0 'ok' 'set -u; echo ${NOPE:-ok}'
+run nounset_off 0 'u:ok' 'set -u; a=$-; set +u; NOPE=ok; echo "$a:$NOPE"'
+run dash_flags 0 'eu' 'set -e; set -u; echo "$-"'
+run nounset_opt 1 '' 'set -o nounset; echo $NOPE'
+run nounset_opt_off 0 'ok' 'set -o nounset; set +o nounset; NOPE=ok; echo "$NOPE"'
+
 echo "sh host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

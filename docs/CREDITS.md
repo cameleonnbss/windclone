@@ -1603,3 +1603,13 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `captures/cmd-lot20.png`, `captures/cmd-lot20b.png`,
   `captures/cmd-lot20mux.png`, avec journaux `captures/cmd-lot20*.log` et
   `captures/cmd-lot20-server.log`.
+
+## Lot base Unix 0.1.850 (issue #270)
+
+- Aucun fichier tiers nouveau n a ete ajoute ce lot. Les outils et le noyau
+  modifie (`PROC_ENV_MAX`, pipes, `set -u`, `test`/`[`, `pgrep` ERE, `du -L`)
+  sont du code original WindClone sous licence MIT ; le moteur d ERE partage
+  `src/user/uregex.h` existait deja (lot 0.1.823) et aucune dependance
+  externe n a ete ajoutee.
+- Captures PNG reelles de QEMU sur l ISO 0.1.850 (verifiees a l oeil) :
+  `captures/*-0.1.850.png` pour les suites Unix rejouees.

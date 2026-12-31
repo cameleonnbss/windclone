@@ -157,6 +157,7 @@ static int current_lineno = 1;
 static int shell_exit_flag;
 static int shell_exit_code;
 static int in_child_process;
+static int direct_exec_simple;
 static const char *shell_name = "sh";
 static int interactive_shell;
 static long shell_pgid;
@@ -164,6 +165,7 @@ static long last_bg_pid;
 
 static int errexit;
 static int pipefail_flag;
+static int nounset_flag;
 
 #define SH_ALIAS_MAX 32
 struct sh_alias {
@@ -1881,6 +1883,15 @@ static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
 }
 
 static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b);
+static void preprocess_arith(const char *in, char *out, int cap);
+
+static void nounset_error(const char *name, struct expstate *e, struct xw *x, struct expbuf *b)
+{
+    err2("sh: ", name, ": parameter not set");
+    shell_exit_flag = 1;
+    shell_exit_code = 1;
+    append_value(e, x, b, "");
+}
 
 static void append_param(struct expstate *e, struct xw *x, struct expbuf *b, int n)
 {
@@ -1936,6 +1947,10 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     }
     int is_nonempty = is_set && val[0] != '\0';
     if (show_len) {
+        if (nounset_flag && !is_set) {
+            nounset_error(posnum >= 0 ? "?" : name, e, x, b);
+            return;
+        }
         char nb[24];
         int o = 0;
         long l = is_set ? (long)wc_strlen(val) : 0;
@@ -1945,6 +1960,10 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
         return;
     }
     if (*p == '\0') {
+        if (nounset_flag && !is_set) {
+            nounset_error(posnum >= 0 ? "?" : name, e, x, b);
+            return;
+        }
         append_value(e, x, b, is_set ? val : "");
         return;
     }
@@ -2286,6 +2305,17 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
         expand_braces(e, x, b, content);
         return;
     }
+    if (c == '-') {
+        char opts[8];
+        int on = 0;
+        if (errexit) opts[on++] = 'e';
+        if (nounset_flag) opts[on++] = 'u';
+        opts[on] = '\0';
+        e->started = 1;
+        exp_apps(e, b, opts);
+        e->i = j + 1;
+        return;
+    }
     if (c == '?') {
         char nb[24];
         int no = 0;
@@ -2408,7 +2438,12 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
         nb[no] = '\0';
         append_value(e, x, b, nb);
     } else {
-        append_value(e, x, b, var_get(nm) != 0 ? var_get(nm) : "");
+        const char *vv = var_get(nm);
+        if (vv == 0 && nounset_flag) {
+            nounset_error(nm, e, x, b);
+            return;
+        }
+        append_value(e, x, b, vv != 0 ? vv : "");
     }
 }
 
@@ -3612,33 +3647,44 @@ static int builtin_set(int argc, char **argv)
         return 0;
     }
     for (; i < argc; i++) {
-        if (wc_streq(argv[i], "-e")) errexit = 1;
-        else if (wc_streq(argv[i], "+e")) errexit = 0;
-        else if ((wc_streq(argv[i], "-o") || wc_streq(argv[i], "+o")) && i + 1 < argc) {
+        if ((wc_streq(argv[i], "-o") || wc_streq(argv[i], "+o")) && i + 1 < argc) {
             int on = wc_streq(argv[i], "-o");
             const char *opt = argv[++i];
             if (wc_streq(opt, "pipefail")) pipefail_flag = on;
             else if (wc_streq(opt, "errexit")) errexit = on;
+            else if (wc_streq(opt, "nounset")) nounset_flag = on;
             else {
                 err2("sh: set: invalid option name: ", opt, "");
                 return 2;
             }
+            continue;
         }
-        else if (wc_streq(argv[i], "-u")) { /* accepted */ }
-        else if (wc_streq(argv[i], "+u")) { /* accepted */ }
-        else if (wc_streq(argv[i], "--")) {
+        if (wc_streq(argv[i], "--")) {
             i++;
             npos = 0;
             for (; i < argc && npos < SH_MAX_POS; i++)
                 copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
             return 0;
-        } else if (argv[i][0] != '-' && argv[i][0] != '+') {
-            /* positional parameter list */
-            npos = 0;
-            for (; i < argc && npos < SH_MAX_POS; i++)
-                copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
-            return 0;
         }
+        if ((argv[i][0] == '-' || argv[i][0] == '+') && argv[i][1] != '\0') {
+            int on = argv[i][0] == '-';
+            for (int k = 1; argv[i][k] != '\0'; k++) {
+                char o = argv[i][k];
+                if (o == 'e') errexit = on;
+                else if (o == 'u') nounset_flag = on;
+                else if (o == 'x' || o == 'f') { /* accepted, no tracing */ }
+                else {
+                    err2("sh: set: invalid option: ", argv[i], "");
+                    return 2;
+                }
+            }
+            continue;
+        }
+        /* positional parameter list */
+        npos = 0;
+        for (; i < argc && npos < SH_MAX_POS; i++)
+            copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+        return 0;
     }
     return 0;
 }
@@ -4483,6 +4529,144 @@ static int builtin_source(int argc, char **argv)
     return run_script_text(scratch);
 }
 
+struct btctx { char **v; int i; int end; int bad; };
+
+static int bt_primary(struct btctx *c);
+
+static int bt_unary_op(const char *op)
+{
+    return wc_streq(op, "-n") || wc_streq(op, "-z") || wc_streq(op, "-e") ||
+           wc_streq(op, "-f") || wc_streq(op, "-d") || wc_streq(op, "-r") ||
+           wc_streq(op, "-w") || wc_streq(op, "-x") || wc_streq(op, "-s") ||
+           wc_streq(op, "-L") || wc_streq(op, "-h") || wc_streq(op, "-p") ||
+           wc_streq(op, "-c") || wc_streq(op, "-b");
+}
+
+static int bt_primary(struct btctx *c)
+{
+    if (c->i >= c->end) { c->bad = 1; return 0; }
+    const char *t = c->v[c->i];
+    if (bt_unary_op(t) && c->i + 1 < c->end) {
+        const char *arg = c->v[c->i + 1];
+        c->i += 2;
+        struct wc_stat st;
+        int have = wc_stat(arg, &st) == 0;
+        if (wc_streq(t, "-n")) return arg[0] != '\0';
+        if (wc_streq(t, "-z")) return arg[0] == '\0';
+        if (wc_streq(t, "-e")) return have;
+        if (wc_streq(t, "-f")) return have && st.type != WC_ENTRY_DIR && st.type != WC_ENTRY_LINK;
+        if (wc_streq(t, "-d")) return have && st.type == WC_ENTRY_DIR;
+        if (wc_streq(t, "-r")) return wc_access(arg, WC_R_OK) == 0;
+        if (wc_streq(t, "-w")) return wc_access(arg, WC_W_OK) == 0;
+        if (wc_streq(t, "-x")) return wc_access(arg, WC_X_OK) == 0;
+        if (wc_streq(t, "-s")) return have && st.size > 0;
+        if (wc_streq(t, "-L") || wc_streq(t, "-h")) return have && st.type == WC_ENTRY_LINK;
+        if (wc_streq(t, "-p")) return have && (st.mode & 0170000u) == 0010000u;
+        if (wc_streq(t, "-c")) return have && (st.mode & 0170000u) == 0020000u;
+        if (wc_streq(t, "-b")) return have && (st.mode & 0170000u) == 0060000u;
+        return 0;
+    }
+    c->i++;
+    if (c->i < c->end) {
+        const char *op = c->v[c->i];
+        int is_bin = wc_streq(op, "=") || wc_streq(op, "==") || wc_streq(op, "!=") ||
+                     wc_streq(op, "<") || wc_streq(op, ">") ||
+                     wc_streq(op, "-eq") || wc_streq(op, "-ne") || wc_streq(op, "-lt") ||
+                     wc_streq(op, "-le") || wc_streq(op, "-gt") || wc_streq(op, "-ge");
+        if (is_bin) {
+            if (c->i + 1 >= c->end) { c->bad = 1; return 0; }
+            const char *rhs = c->v[c->i + 1];
+            c->i += 2;
+            if (wc_streq(op, "=") || wc_streq(op, "==")) return wc_streq(t, rhs);
+            if (wc_streq(op, "!=")) return !wc_streq(t, rhs);
+            if (wc_streq(op, "<") || wc_streq(op, ">")) {
+                int k = 0;
+                while (t[k] != '\0' && t[k] == rhs[k]) k++;
+                int cmp = (unsigned char)t[k] - (unsigned char)rhs[k];
+                return wc_streq(op, ">") ? cmp > 0 : cmp < 0;
+            }
+            long a = parse_long(t), b = parse_long(rhs);
+            if (wc_streq(op, "-eq")) return a == b;
+            if (wc_streq(op, "-ne")) return a != b;
+            if (wc_streq(op, "-lt")) return a < b;
+            if (wc_streq(op, "-le")) return a <= b;
+            if (wc_streq(op, "-gt")) return a > b;
+            return a >= b;
+        }
+    }
+    return t[0] != '\0';
+}
+
+static int bt_not(struct btctx *c)
+{
+    if (c->i < c->end && wc_streq(c->v[c->i], "!")) {
+        c->i++;
+        return !bt_not(c);
+    }
+    return bt_primary(c);
+}
+
+static int bt_or(struct btctx *c);
+
+static int bt_primary_paren(struct btctx *c)
+{
+    if (c->i < c->end && wc_streq(c->v[c->i], "(")) {
+        c->i++;
+        int v = bt_or(c);
+        if (c->i >= c->end || !wc_streq(c->v[c->i], ")")) { c->bad = 1; return 0; }
+        c->i++;
+        return v;
+    }
+    return bt_not(c);
+}
+
+static int bt_and_p(struct btctx *c)
+{
+    int v = bt_primary_paren(c);
+    while (c->i < c->end && wc_streq(c->v[c->i], "-a")) {
+        c->i++;
+        int r = bt_primary_paren(c);
+        v = v && r;
+    }
+    return v;
+}
+
+static int bt_or(struct btctx *c)
+{
+    int v = bt_and_p(c);
+    while (c->i < c->end && wc_streq(c->v[c->i], "-o")) {
+        c->i++;
+        int r = bt_and_p(c);
+        v = v || r;
+    }
+    return v;
+}
+
+static int builtin_test(int argc, char **argv)
+{
+    int end = argc;
+    if (wc_streq(argv[0], "[")) {
+        if (argc < 2 || !wc_streq(argv[argc - 1], "]")) {
+            err_str("sh: [: missing ]\n");
+            return 2;
+        }
+        end = argc - 1;
+    }
+    if (end <= 1)
+        return 1;
+    struct btctx c;
+    c.v = argv;
+    c.i = 1;
+    c.end = end;
+    c.bad = 0;
+    int v = bt_or(&c);
+    if (c.bad || c.i != c.end) {
+        err_str("sh: test: unexpected operand\n");
+        return 2;
+    }
+    return v ? 0 : 1;
+}
+
 static int is_builtin_forward(const char *name);
 static int lookup_function_forward(const char *name);
 
@@ -4664,6 +4848,7 @@ static int is_builtin(const char *name)
            wc_streq(name, "kill") ||
            wc_streq(name, "alias") || wc_streq(name, "unalias") ||
            wc_streq(name, "type") || wc_streq(name, "command") ||
+           wc_streq(name, "test") || wc_streq(name, "[" ) ||
            wc_streq(name, "exec");
 }
 
@@ -4707,6 +4892,7 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "unalias")) return builtin_unalias(argc, argv);
     if (wc_streq(n, "type")) return builtin_type(argc, argv);
     if (wc_streq(n, "exec")) return builtin_exec(argc, argv);
+    if (wc_streq(n, "test") || wc_streq(n, "[")) return builtin_test(argc, argv);
     if (wc_streq(n, "command")) {
         if (argc >= 2 && wc_streq(argv[1], "-v")) {
             int rc = 0;
@@ -5039,6 +5225,12 @@ static int exec_simple(int si, int cond_mode)
         return status;
     }
 
+    if (direct_exec_simple) {
+        if (c->nr > 0 && apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0)
+            wc_exit(1);
+        exec_external(argc, argv);
+        wc_exit(127);
+    }
     long pid = wc_fork();
     if (pid == 0) {
         in_child_process = 1;
@@ -5249,6 +5441,8 @@ static int exec_background(int ni)
             } else {
                 (void)wc_setpgid(0, 0);
             }
+            if (nodes[stages[k]].type == N_SIMPLE)
+                direct_exec_simple = 1;
             int st = exec_in_child(stages[k]);
             wc_exit(st & 0xFF);
         }

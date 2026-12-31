@@ -1,5 +1,5 @@
 #ifndef WINDCLONE_VERSION_H
 #define WINDCLONE_VERSION_H
-/* 0.1.847 : lot jeux WinCraft (forteresse du Nether, sauvegarde du Nether, recul de l'eau). */
-#define WC_VERSION "0.1.847"
+/* 0.1.850 : lot base Unix env_set >16 variables, set -u, pgrep ERE, du -L. */
+#define WC_VERSION "0.1.850"
 #endif

@@ -23,7 +23,7 @@ static void pt_children(int ppid, int depth, int show_pid)
         pt_seen[i] = 1;
         for (int k = 0; k < depth; k++)
             wc_puts("  ");
-        wc_puts(pt[i].name);
+        wc_write(STDOUT_FILENO, pt[i].name, wc_strlen(pt[i].name));
         if (show_pid) {
             wc_puts("(");
             wc_put_dec(STDOUT_FILENO, (unsigned long)(pt[i].pid < 0 ? 0 : pt[i].pid));
@@ -68,7 +68,7 @@ void _start(int argc, char **argv)
                 continue;
             found = 1;
             pt_seen[i] = 1;
-            wc_puts(pt[i].name);
+            wc_write(STDOUT_FILENO, pt[i].name, wc_strlen(pt[i].name));
             if (show_pid) {
                 wc_puts("(");
                 wc_put_dec(STDOUT_FILENO, (unsigned long)pt[i].pid);
@@ -89,7 +89,7 @@ void _start(int argc, char **argv)
         if (!is_root || pt_seen[i])
             continue;
         pt_seen[i] = 1;
-        wc_puts(pt[i].name);
+        wc_write(STDOUT_FILENO, pt[i].name, wc_strlen(pt[i].name));
         if (show_pid) {
             wc_puts("(");
             wc_put_dec(STDOUT_FILENO, (unsigned long)(pt[i].pid < 0 ? 0 : pt[i].pid));

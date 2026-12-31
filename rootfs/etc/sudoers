@@ -2,6 +2,6 @@
 # /var/lib/users/sudoers).  Format:
 #   user HOST=(runas) [NOPASSWD:] /path/to/command[, /path/to/other]
 root ALL=(ALL) NOPASSWD: ALL
-user ALL=(root) NOPASSWD: /bin/id, /bin/useradd, /bin/userdel, /bin/passwd, /bin/chown, /bin/chgrp, /bin/crontab, /bin/crond, /bin/atd, /bin/login, /bin/getty
+user ALL=(root) NOPASSWD: /bin/id, /bin/useradd, /bin/userdel, /bin/passwd, /bin/chown, /bin/chgrp, /bin/crontab, /bin/crond, /bin/atd, /bin/login, /bin/getty, /bin/tee
 user ALL=(alice) NOPASSWD: /bin/id
 alice ALL=(root) /bin/id

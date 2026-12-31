@@ -132,7 +132,8 @@ int fds_close(struct pfd *t, int fd)
             pipe_destroy(arg);         /* last reference: release the slot */
     } else if (kind == PFD_PIPE_W) {
         pipe_unref_write(arg);
-        proc_pipe_wake(arg, 0);        /* readers may now see EOF */
+        if (pipe_writers(arg) == 0)
+            proc_pipe_wake(arg, 0);    /* readers may now see EOF */
         if (!pipe_named(arg) && pipe_readers(arg) == 0 && pipe_writers(arg) == 0)
             pipe_destroy(arg);         /* last reference: release the slot */
     }

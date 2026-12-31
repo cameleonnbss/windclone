@@ -501,8 +501,7 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             return WC_EFAULT;
         int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
         if (n > 0) {
-            if (pipe_named(pf->arg))
-                proc_pipe_wake(pf->arg, 0);    /* FIFO: wake a waiting reader */
+            proc_pipe_wake(pf->arg, 0);    /* wake a reader blocked on this pipe */
             proc_poll_notify();
         }
         if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
@@ -1729,8 +1728,7 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
         }
         int64_t wn = pipe_try_write(id, sys_bounce, len);
         if (wn > 0) {
-            if (pipe_named(id))
-                proc_pipe_wake(id, 0);
+            proc_pipe_wake(id, 0);
             proc_poll_notify();
         }
         f->rax = (uint64_t)wn;
@@ -2932,7 +2930,7 @@ void syscall_handler(struct syscall_frame *f)
             spid = proc_current_pid();
         struct proc *scur = proc_current_proc();
         if (scur != NULL && scur->uid != 0) {
-            if (spid != scur->pid) {
+            if (spid != scur->pid && proc_uid_of_pid(spid) != scur->uid) {
                 f->rax = (uint64_t)(int64_t)WC_EPERM;
                 break;
             }

@@ -1979,7 +1979,7 @@ haut).
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
   unsetting them, and the power-supply/block entries in `/sys` are synthetic.
-- `df`/`statfs` report the live counters of the RAM tmpfs pool, the initrd archive and FAT volumes (`/proc/mounts` lists them); the root union shares `/` between the `tmpfs` and `initrd` rows and there is no per-mount quota beyond those stores. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory), does not follow symbolic links and sums file sizes rather than allocated blocks.
+- `df`/`statfs` report the live counters of the RAM tmpfs pool, the initrd archive and FAT volumes (`/proc/mounts` lists them); the root union shares `/` between the `tmpfs` and `initrd` rows and there is no per-mount quota beyond those stores. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory), follows symbolic links only with `-L`, and sums file sizes rather than allocated blocks.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline
@@ -2086,8 +2086,8 @@ haut).
 - Limites restantes : `sed` n'a pas l'espace multi-lignes (`n`, `N`, `D`,
   `P`) ni les blocs `{}` ; `grep` n'a pas `--include`/`--exclude` ;
   `awk` reste en entiers, sans `system()` ni redirections de `print` ;
-  `getline` ne lit pas les commandes `"cmd" | getline` ; le shell accepte
-  `set -u` sans encore le faire appliquer.
+  `getline` ne lit pas les commandes `"cmd" | getline`. Depuis 0.1.850, le
+  shell applique `set -u` (erreur sur variable non definie) et expose `$-`.
 
 ## Base Unix 0.1.824 : observer et piloter la machine (issue #237)
 
@@ -2171,8 +2171,8 @@ haut).
   `unixusers.sh` (non executes ici : QEMU absent).
 - Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios invites
   reels n'ont pas ete lances ; Ctrl+Z n'agit que sur le groupe au premier plan
-  et pas sur un programme qui possede deja le clavier ; `pkill`/`pgrep`
-  cassent le motif en sous-chaine (pas d'ERE POSIX complete).
+  et pas sur un programme qui possede deja le clavier. Depuis 0.1.850,
+  `pkill`/`pgrep` compilent le motif comme une ERE POSIX (`uregex`).
 
 ## Base Unix 0.1.831 : editeurs et traitement de texte complet (issue #246)
 
@@ -2273,3 +2273,33 @@ haut).
 - Test : `make test-net` lance `tools/tests/net-linux-test.py` (boot RTL8139
   complet + non-regression e1000, serveur HTTP local sur 127.0.0.1:8080 vu
   comme 10.0.2.2:8080 depuis l'invite).
+
+## Base Unix 0.1.850 : env_set au-dela de 16 variables, shell et outils (issue #270)
+
+- Environnement : `PROC_ENV_MAX` passe de 16 a 64 variables par processus ;
+  `env`/`setenv`/`unsetenv` et l'export du shell conservent un environnement
+  de plus de 16 variables (`coreutilstest.sh` `env_many` avec 20 variables
+  exportees et `env_override_late`, 103 controles au total).
+- Shell : `set -u`/`set +u` et `$-` sont appliques ; `test`/`[` sont des
+  builtins (operateurs unaires, couples, `! -a -o ()`, comparaisons de
+  chaines et d'entiers) pour ne plus dependre du multicall `cu` quand la
+  pile est limitee ; un enfant unique en arriere-plan s'execute directement
+  sans fork intermediaire lorsque la commande est simple. `unixsh2.sh`
+  ajoute 5 controles nounset/`$-` (39 controles).
+- Outils : `pgrep`/`pkill` utilisent le moteur d'ERE POSIX partage
+  (`uregex.h`) au lieu d'une recherche de sous-chaine ; `du -L` suit les
+  liens symboliques pour les tailles et les chemins visites ; `pstree`
+  n'ecrit plus de NUL apres les noms (`wc_strlen` au lieu du macro
+  `wc_puts`) ; `renice` peut changer la priorite d'un processus du meme uid
+  sans hausse de priorite.
+- Noyau : un lecteur bloque sur un tuyau anonyme est reveille a chaque
+  ecriture (`proc_pipe_wake`) et non seulement a la fermeture ; la fermeture
+  d'un descripteur d'ecriture ne reveille qu'au dernier ecrivain (EOF), ce
+  qui supprime les `read error`/`EAGAIN` sporadiques des tubes (`tr`,
+  `cat`) ; `INITRD_MAX_FILES` passe de 512 a 1024 pour que les 514 fichiers
+  de l'initrd soient tous presents (`/bin/head`, `/bin/apt`, etc.).
+- Preuves : tests hotes `tests/host/coreutils_tests.sh` (env/du) et
+  `tests/host/sh_tests.sh` (nounset, `$-`, `[`) ; `make -j1 test-cxx`
+  rc=0 ; scenarios QEMU 0.1.850 : `coreutils` 103/103, `unixsh2` 39/39,
+  `unixbgjobs` 47/47 et les 15 autres suites Unix ; `test-python.py` 72
+  marqueurs ; `tar_tests` vert.

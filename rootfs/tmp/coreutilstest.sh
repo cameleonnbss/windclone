@@ -230,6 +230,19 @@ test '(' 1 -eq 1 ')'; check test_paren "$?" 0
 [ a = a ]; check test_bracket "$?" 0
 rm -rf /tmp/cud/tools
 
+# 0.1.848: env beyond 16 variables, override in late environment, du -L.
+a01=1; a02=2; a03=3; a04=4; a05=5; a06=6; a07=7; a08=8; a09=9; a10=10
+a11=11; a12=12; a13=13; a14=14; a15=15; a16=16; a17=17; a18=18; a19=19; a20=20
+export a01 a02 a03 a04 a05 a06 a07 a08 a09 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20
+check env_many "$(/bin/env | grep '^a20=20$')" "a20=20"
+check env_override_late "$(FOO=bar /bin/env FOO=baz /bin/env | grep '^FOO=')" "FOO=baz"
+mkdir -p /tmp/cud/dut
+printf 'abcd' > /tmp/cud/dut/f
+ln -s dut /tmp/cud/dulink
+check du_follow_path "$(du -s -L /tmp/cud/dulink | cut -f2)" "/tmp/cud/dulink"
+if [ "$(du -s -L /tmp/cud/dulink | cut -f1)" -gt 0 ]; then du_ok=yes; else du_ok=no; fi
+check du_follow_size "$du_ok" yes
+
 if [ $bad = 0 ]; then
     echo "coretest: ALL OK ($ok checks)"
 else

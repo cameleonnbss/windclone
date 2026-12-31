@@ -3,6 +3,7 @@
  * -n newest/highest PID, pkill accepts -SIG/-N and sends the signal.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "uregex.h"
 
 static int pg_contains(const char *hay, const char *needle)
 {
@@ -15,6 +16,16 @@ static int pg_contains(const char *hay, const char *needle)
             return 1;
     }
     return 0;
+}
+
+static int pg_match(const char *hay, const char *bre, int exact)
+{
+    int ms = 0, me = 0;
+    if (!ur_bre_search(hay, bre, 0, 0, &ms, &me))
+        return 0;
+    if (exact)
+        return ms == 0 && me == (int)wc_strlen(hay);
+    return 1;
 }
 
 static int pg_sig(const char *s)
@@ -101,6 +112,12 @@ void _start(int argc, char **argv)
         ut_err("usage: pgrep [-x] [-f] [-l] [-n] PATTERN | pkill [-SIG] [-x] [-f] [-n] PATTERN\n");
         wc_exit(2);
     }
+    if (wc_strlen(pat) >= UR_PAT_MAX) {
+        ut_err("pgrep/pkill: pattern too long\n");
+        wc_exit(2);
+    }
+    char pgbre[UR_PAT_MAX];
+    ur_ere_to_bre(pat, pgbre, (int)sizeof pgbre);
     struct wc_proc_entry list[64];
     long n = wc_proc_list(list, 64);
     if (n < 0) {
@@ -118,7 +135,7 @@ void _start(int argc, char **argv)
             if (pg_cmdline(list[i].pid, cmd, (int)sizeof cmd))
                 hay = cmd;
         }
-        int m = exact ? wc_streq(hay, pat) : pg_contains(hay, pat);
+        int m = pg_match(hay, pgbre, exact);
         if (!m)
             continue;
         if ((long)list[i].pid == self)

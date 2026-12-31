@@ -2,7 +2,8 @@
  *
  * Walks files and directories with lstat/readdir and sums regular file sizes.
  * Default output is 1K blocks rounded up per file; -h prints human sizes,
- * -s prints only the total of each argument, -a also prints every file.
+ * -s prints only the total of each argument, -a also prints every file,
+ * -L follows symbolic links instead of lstat.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,6 +13,7 @@
 static int opt_all;
 static int opt_sum;
 static int opt_human;
+static int opt_follow;
 static int rc;
 
 static void put_text(const char *s)
@@ -52,7 +54,7 @@ static int name_ok(const char *n, unsigned long l)
 static uint64_t walk(const char *path, int depth)
 {
     struct wc_stat st;
-    if (wc_lstat(path, &st) != 0) {
+    if ((opt_follow ? wc_stat(path, &st) : wc_lstat(path, &st)) != 0) {
         ut_err("du: cannot access '");
         ut_err(path);
         ut_err("'\n");
@@ -105,11 +107,13 @@ void _start(int argc, char **argv)
                 opt_sum = 1;
             else if (c == 'h')
                 opt_human = 1;
+            else if (c == 'L')
+                opt_follow = 1;
             else if (c == 'k')
                 ;
             else {
                 ut_err2("du: invalid option '", argv[i]);
-                ut_err("usage: du [-ashk] [FILE...]\n");
+                ut_err("usage: du [-aLshk] [FILE...]\n");
                 wc_exit(2);
             }
         }

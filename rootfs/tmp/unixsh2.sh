@@ -129,6 +129,18 @@ check status_or_run "$?" 0
 true && false
 check status_and_run "$?" 1
 
+# --- nounset, $- and set +u (0.1.848).
+sh -c 'set -u; echo $UNIXSH2_UNSET' > /tmp/unixsh2_ns.out 2> /tmp/unixsh2_ns.err
+nsrc=$?
+check nounset_rc "$nsrc" 1
+check nounset_msg "$(grep -c 'parameter not set' /tmp/unixsh2_ns.err)" 1
+sh -c 'set -u; echo ${UNIXSH2_UNSET:-ok}' > /tmp/unixsh2_nsd.out
+check nounset_default "$(cat /tmp/unixsh2_nsd.out)" ok
+sh -c 'set -u; a=$-; set +u; echo "$a:$UNIXSH2_UNSET"' > /tmp/unixsh2_nso.out
+check nounset_off "$(cat /tmp/unixsh2_nso.out)" "u:"
+check dash_flags "$(sh -c 'set -e; set -u; echo "$-"')" eu
+/bin/rm -f /tmp/unixsh2_ns.out /tmp/unixsh2_ns.err /tmp/unixsh2_nsd.out /tmp/unixsh2_nso.out
+
 if [ "$bad" = 0 ]; then
     echo "unixsh2: ALL OK ($ok checks)"
 else

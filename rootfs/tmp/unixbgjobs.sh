@@ -128,6 +128,8 @@ sleep 30 &
 tp=$!
 pgrep sleep > /tmp/bg_pgrep.out 2>&1
 check pgrep_found "$(grep -c "^$tp$" /tmp/bg_pgrep.out)" 1
+pgrep 'sl.*p' > /tmp/bg_pgrep_ere.out 2>&1
+check pgrep_ere "$(grep -c "^$tp$" /tmp/bg_pgrep_ere.out)" 1
 pgrep -l sleep > /tmp/bg_pgrep_l.out 2>&1
 check pgrep_l_name "$(grep -c "^$tp sleep$" /tmp/bg_pgrep_l.out)" 1
 check renice_msg "$(renice 10 "$tp" | cut -d: -f2-)" " old priority 0, new priority 3"
@@ -136,7 +138,7 @@ check pkill_rc "$?" 0
 wait "$tp" 2>/dev/null
 check pkill_term "$?" 143
 printenv USER >/dev/null 2>&1
-/bin/rm -f /tmp/bg_tee /tmp/bg_jl.out /tmp/bg_tree.out /tmp/bg_pgrep.out /tmp/bg_pgrep_l.out
+/bin/rm -f /tmp/bg_tee /tmp/bg_jl.out /tmp/bg_tree.out /tmp/bg_pgrep.out /tmp/bg_pgrep_ere.out /tmp/bg_pgrep_l.out
 
 if [ $bad = 0 ]; then
     echo "bgjobs: ALL OK ($ok checks)"
