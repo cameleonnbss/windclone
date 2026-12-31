@@ -892,6 +892,26 @@ static void log_painted(const char *prefix, const char *path) {
     serial_write(" painted pixels)\n");
 }
 
+/* FNV-1a over the visible RGB canvas: identical before save and after load
+ * proves the round trip through the VFS kept every pixel. */
+static void log_canvas_sum(const char *tag) {
+    uint32_t h = 2166136261u;
+    for (int y = 0; y < img_h; y++)
+        for (int x = 0; x < img_w; x++) {
+            uint32_t c = canvas[y * CW + x] & 0xFFFFFFu;
+            h ^= (c >> 16) & 0xFFu; h *= 16777619u;
+            h ^= (c >> 8) & 0xFFu; h *= 16777619u;
+            h ^= c & 0xFFu; h *= 16777619u;
+        }
+    serial_write(tag);
+    static const char hx[] = "0123456789abcdef";
+    char out[9];
+    for (int i = 7; i >= 0; i--) { out[i] = hx[h & 15u]; h >>= 4; }
+    out[8] = '\0';
+    serial_write(out);
+    serial_write("\n");
+}
+
 static void p_pad2(char *out, int v){
     if(v<0) v=0;
     out[0]=(char)('0'+(v/10)%10);
@@ -1081,6 +1101,7 @@ static void save_paint_path(const char *path) {
     has_file = 1;
     paint_dirty = 0;
     log_painted("paint: painted ", path);
+    log_canvas_sum("paint: saved checksum ");
     disk_save();
 }
 
@@ -1210,6 +1231,7 @@ static void load_paint_path(const char *path) {
     has_file = 1;
     paint_dirty = 0;
     log_painted("paint: loaded ", path);
+    log_canvas_sum("paint: loaded checksum ");
 }
 
 #define PAINT_AUTOSAVE "/paint.autosave"
