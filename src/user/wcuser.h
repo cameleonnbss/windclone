@@ -861,6 +861,11 @@ static inline long wc_disk_reload(void)
     return wc_call1(SYS_DISK_RELOAD, 0);
 }
 
+static inline long wc_disk_sync(void)
+{
+    return wc_call1(SYS_DISK_SYNC, 0);
+}
+
 
 static inline long wc_chown(const char *path, long uid, long gid)
 {

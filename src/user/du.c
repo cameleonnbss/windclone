@@ -61,8 +61,13 @@ static uint64_t walk(const char *path, int depth)
     }
     int isdir = st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) == WC_S_IFDIR;
     int islnk = st.type == WC_ENTRY_LINK || (st.mode & WC_S_IFLNK) == WC_S_IFLNK;
-    uint64_t total = (islnk) ? 0 : (uint64_t)dfd_du_bytes((uint64_t)st.size,
-                                                           (uint64_t)st.blocks);
+    uint64_t total;
+    if (islnk)
+        total = 0;
+    else if (isdir)
+        total = st.blocks ? (uint64_t)dfd_du_bytes(0, (uint64_t)st.blocks) : 0;
+    else
+        total = (uint64_t)dfd_du_bytes((uint64_t)st.size, (uint64_t)st.blocks);
     if (isdir && depth < 16) {
         struct wc_dirent de;
         for (unsigned long i = 0; i < 512; i++) {
