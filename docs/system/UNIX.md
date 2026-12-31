@@ -2294,12 +2294,19 @@ haut).
   sans hausse de priorite.
 - Noyau : un lecteur bloque sur un tuyau anonyme est reveille a chaque
   ecriture (`proc_pipe_wake`) et non seulement a la fermeture ; la fermeture
-  d'un descripteur d'ecriture ne reveille qu'au dernier ecrivain (EOF), ce
-  qui supprime les `read error`/`EAGAIN` sporadiques des tubes (`tr`,
-  `cat`) ; `INITRD_MAX_FILES` passe de 512 a 1024 pour que les 514 fichiers
-  de l'initrd soient tous presents (`/bin/head`, `/bin/apt`, etc.).
+  d'un descripteur d'ecriture ne reveille qu'au dernier ecrivain (EOF) ; les
+  verifications `pipe_read_ready`/`pipe_write_ready` ferment la fenetre de
+  reveil perdu avant la commutation et le lecteur libere a son tour les
+  ecrivains en attente. Cela supprime les `read error`/`EAGAIN` et blocages
+  sporadiques des tubes (`tr`, `cat`, `du | cut`) ; `INITRD_MAX_FILES` passe
+  de 512 a 1024 pour que les 514 fichiers de l'initrd soient tous presents
+  (`/bin/head`, `/bin/apt`, etc.).
 - Preuves : tests hotes `tests/host/coreutils_tests.sh` (env/du) et
   `tests/host/sh_tests.sh` (nounset, `$-`, `[`) ; `make -j1 test-cxx`
-  rc=0 ; scenarios QEMU 0.1.850 : `coreutils` 103/103, `unixsh2` 39/39,
-  `unixbgjobs` 47/47 et les 15 autres suites Unix ; `test-python.py` 72
-  marqueurs ; `tar_tests` vert.
+  rc=0 (coreutils 291/0, sh 154/0, tar 261/0) ; les 18 scenarios QEMU
+  0.1.850 sont verts rc=0 (`unixbasecmd` 39, `unixbgjobs` 47, `unixfifo` 13,
+  `unixpkgadd` 34, `unixpkupgrade` 21, `unixusers` 57, `unixcronat` 48,
+  `unixfat` 4, `unixfs2` 57, `unixsh2` 39, `unixcu2` 55, `unixmem2` 14,
+  `unixpkg2` 97, `shelltest` 45, `texttools` 41, `coreutils` 103,
+  `pkgtop` 29, `find`) ; `test-python.py` rc=0 (72 marqueurs) ; `tar_tests`
+  rc=0 (261 passed, 0 failed).

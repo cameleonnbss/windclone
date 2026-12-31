@@ -91,11 +91,11 @@ check cron_alice_file "$(cat /tmp/cron_alice_out 2>/dev/null)" alice-ok
 check cron_edit_file "$(cat /tmp/cron_edit_out 2>/dev/null)" edit-ok
 stat /tmp/cron_alice_out > /tmp/ca/alice.stat 2>/dev/null
 check cron_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/alice.stat)" 1
-check cron_log_has_job "$(grep -c 'root-ok' /var/log/cron)" 1
+check cron_log_has_job "$(grep -c 'root-ok.*-> started' /var/log/cron)" 1
 n=0
 while [ ! -f /tmp/cron_flat_out ] && [ $n -lt 20 ]; do sleep 1; n=$((n + 1)); done
 check cron_flat_file "$(cat /tmp/cron_flat_out 2>/dev/null)" flat-ok
-check cron_flat_log "$(grep -c 'user/carol' /var/log/cron)" 1
+check cron_flat_log "$(grep -c 'user/carol: CMD echo flat-ok.*-> started' /var/log/cron)" 1
 
 # at: immediate job
 printf 'echo at-now-ok > /tmp/at_now_out\n' | at now > /dev/null 2>&1

@@ -497,19 +497,22 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             return pipe_try_write(pf->arg, "", 0);
         if (len > PIPE_BUF_SIZE)
             len = PIPE_BUF_SIZE;
-        if (!copy_from_user_buf(sys_bounce, buf, len))
-            return WC_EFAULT;
-        int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
-        if (n > 0) {
-            proc_pipe_wake(pf->arg, 0);    /* wake a reader blocked on this pipe */
-            proc_poll_notify();
+        for (;;) {
+            if (!copy_from_user_buf(sys_bounce, buf, len))
+                return WC_EFAULT;
+            int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
+            if (n > 0) {
+                proc_pipe_wake(pf->arg, 0); /* wake a reader blocked on this pipe */
+                proc_poll_notify();
+            }
+            if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
+                proc_current_proc() != NULL) {
+                if (proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len))
+                    return 0;          /* not reached when it blocks */
+                continue;
+            }
+            return n;
         }
-        if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
-            proc_current_proc() != NULL) {
-            proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len);
-            return 0;                  /* not reached when it blocks */
-        }
-        return n;
     }
     return WC_EBADF;
 }
@@ -562,22 +565,24 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
     if (pf->kind == PFD_PIPE_R) {
         if (!user_ptr_ok(buf, len, 1))
             return WC_EFAULT;
-        int64_t n = pipe_try_read(pf->arg, sys_bounce, len);
-        if (n == WC_EAGAIN) {
-            if (f != NULL && proc_scheduler_active()) {
-                proc_pipe_block(f, 0, pf->arg, (int)fd, buf, len);
-                return 0;              /* not reached when it blocks */
+        for (;;) {
+            int64_t n = pipe_try_read(pf->arg, sys_bounce, len);
+            if (n == WC_EAGAIN) {
+                if (f != NULL && proc_scheduler_active()) {
+                    if (proc_pipe_block(f, 0, pf->arg, (int)fd, buf, len))
+                        return 0;      /* not reached when it blocks */
+                    continue;
+                }
+                return WC_EAGAIN;
             }
-            return WC_EAGAIN;
+            if (n > 0) {
+                proc_pipe_wake(pf->arg, 1); /* wake a writer waiting for room */
+                proc_poll_notify();
+            }
+            if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+                return WC_EFAULT;
+            return n;
         }
-        if (n > 0) {
-            if (pipe_named(pf->arg))
-                proc_pipe_wake(pf->arg, 1);    /* FIFO: wake a writer for room */
-            proc_poll_notify();
-        }
-        if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
-            return WC_EFAULT;
-        return n;
     }
     if (pf->kind == PFD_CONSOLE && pf->arg == 0) {
         if (f != NULL && proc_scheduler_active()) {
@@ -1749,8 +1754,7 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
     if (n > 0 && !copy_to_user_buf(ubuf, sys_bounce, (uint64_t)n))
         n = WC_EFAULT;
     if (n > 0) {
-        if (pipe_named(id))
-            proc_pipe_wake(id, 1);
+        proc_pipe_wake(id, 1);
         proc_poll_notify();
     }
     f->rax = (uint64_t)n;

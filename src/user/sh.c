@@ -4554,7 +4554,16 @@ static int bt_primary(struct btctx *c)
         if (wc_streq(t, "-n")) return arg[0] != '\0';
         if (wc_streq(t, "-z")) return arg[0] == '\0';
         if (wc_streq(t, "-e")) return have;
-        if (wc_streq(t, "-f")) return have && st.type != WC_ENTRY_DIR && st.type != WC_ENTRY_LINK;
+        if (wc_streq(t, "-f")) {
+            if (!have) return 0;
+            unsigned ft = st.mode & 0170000u;
+            if (st.type == WC_ENTRY_DIR || ft == 0040000u) return 0;
+            if (ft == 0010000u || ft == 0020000u || ft == 0060000u) return 0;
+#ifdef WC_ENTRY_FIFO
+            if (st.type == WC_ENTRY_FIFO) return 0;
+#endif
+            return 1;
+        }
         if (wc_streq(t, "-d")) return have && st.type == WC_ENTRY_DIR;
         if (wc_streq(t, "-r")) return wc_access(arg, WC_R_OK) == 0;
         if (wc_streq(t, "-w")) return wc_access(arg, WC_W_OK) == 0;

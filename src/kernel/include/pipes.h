@@ -44,6 +44,8 @@ void pipe_reset_named(int id);     /* last reader closed: FIFO waits for a new w
  */
 int64_t pipe_try_read(int id, void *dst, uint64_t len);
 int64_t pipe_try_write(int id, const void *src, uint64_t len);
+int pipe_read_ready(int id);
+int pipe_write_ready(int id);
 
 /* Drop every live pipe (boot only). */
 void pipes_reset(void);

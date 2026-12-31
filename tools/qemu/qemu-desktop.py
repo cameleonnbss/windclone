@@ -16145,7 +16145,8 @@ def run_coreutils_scenario(iso, shot=None):
                        "/tmp/wc-coreutils-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
-        _wc_clean_desktop(mon, W, H)
+        mon.click(493, 104)                    # close About, keep terminal open
+        time.sleep(0.35)
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)

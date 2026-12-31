@@ -588,7 +588,7 @@ const char *proc_getcwd(void);
 int  proc_setcwd(const char *path);
 int  proc_sleep(struct syscall_frame *f, uint64_t ms);
 void proc_sleep_tick(void);
-void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
+int  proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
                      int fd, uint64_t buf, uint64_t len);
 void proc_pipe_wake(int pipe_id, int for_write);
 int  proc_list_entries(struct wc_proc_entry *out, int cap);

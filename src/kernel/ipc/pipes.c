@@ -119,6 +119,32 @@ void pipe_reset_named(int id)
     }
 }
 
+
+/* Ready checks used by the blocking path to close the lost-wakeup window:
+ * arm the sleep, then test whether the pipe already has data/EOF (read) or
+ * room/no reader (write) before switching out. */
+int pipe_read_ready(int id)
+{
+    if (!pipe_valid(id))
+        return 1;
+    struct wc_pipe *p = &pool[id];
+    if (p->count > 0)
+        return 1;
+    if (p->writers == 0 && (!p->named || p->had_writer))
+        return 1;
+    return 0;
+}
+
+int pipe_write_ready(int id)
+{
+    if (!pipe_valid(id))
+        return 1;
+    struct wc_pipe *p = &pool[id];
+    if (p->readers == 0 && !p->named)
+        return 1;
+    return p->count < PIPE_BUF_SIZE;
+}
+
 int64_t pipe_try_read(int id, void *dst, uint64_t len)
 {
     if (!pipe_valid(id))

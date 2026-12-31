@@ -1568,11 +1568,11 @@ void proc_sleep_tick(void)
     }
 }
 
-void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
-                     int fd, uint64_t buf, uint64_t len)
+int proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
+                    int fd, uint64_t buf, uint64_t len)
 {
     if (!sched_active || current < 0)
-        return;
+        return 0;
     struct proc *p = &table[current];
     p->blocked_on = BLOCK_PIPE;
     p->pipe_armed = 1;
@@ -1581,7 +1581,25 @@ void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
     p->pipe_fd = fd;
     p->pipe_buf = buf;
     p->pipe_len = len;
+    if ((is_write && pipe_write_ready(pipe_id)) ||
+        (!is_write && pipe_read_ready(pipe_id))) {
+        p->blocked_on = BLOCK_NONE;
+        p->pipe_armed = 0;
+        p->pipe_wait = 0;
+        p->pipe_id = -1;
+        p->pipe_buf = 0;
+        p->pipe_len = 0;
+        return 0;
+    }
     sched_switch(f, SWITCH_BLOCK, 0);
+    /* Only reached if a wake raced in before the switch: retry the syscall. */
+    p->blocked_on = BLOCK_NONE;
+    p->pipe_armed = 0;
+    p->pipe_wait = 0;
+    p->pipe_id = -1;
+    p->pipe_buf = 0;
+    p->pipe_len = 0;
+    return 0;
 }
 
 void proc_pipe_wake(int pipe_id, int for_write)
@@ -1591,7 +1609,7 @@ void proc_pipe_wake(int pipe_id, int for_write)
     uint64_t v = proc_min_vtime();
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *p = &table[i];
-        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_PIPE ||
+        if (p->blocked_on != BLOCK_PIPE ||
             !p->pipe_armed || p->pipe_id != pipe_id)
             continue;
         if (p->pipe_wait != (for_write ? 2 : 1))
@@ -2307,6 +2325,12 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         record_exit(table[c].pid, code);
         proc_release_keys(&table[c]);
     } else if (mode == SWITCH_BLOCK) {
+        /* A wake may have raced in after the caller armed the sleep but
+         * before this switch: stay runnable and let the caller retry. */
+        if (table[c].blocked_on == BLOCK_NONE) {
+            PROC_SET_STATE(&table[c], PROC_READY);
+            return;
+        }
         PROC_SET_STATE(&table[c], PROC_BLOCKED);
     } else {
         PROC_SET_STATE(&table[c], PROC_READY);

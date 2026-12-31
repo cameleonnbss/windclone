@@ -1611,5 +1611,8 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   sont du code original WindClone sous licence MIT ; le moteur d ERE partage
   `src/user/uregex.h` existait deja (lot 0.1.823) et aucune dependance
   externe n a ete ajoutee.
-- Captures PNG reelles de QEMU sur l ISO 0.1.850 (verifiees a l oeil) :
-  `captures/*-0.1.850.png` pour les suites Unix rejouees.
+- Captures PNG reelles de QEMU sur l ISO 0.1.850 (verifiees a l oeil,
+  terminal ouvert) : `captures/*-0.1.850.png` pour les 18 suites Unix
+  rejouees (coreutils, unixbasecmd, unixbgjobs, unixfifo, unixpkgadd,
+  unixpkupgrade, unixusers, unixcronat, unixfat, unixfs2, unixsh2, unixcu2,
+  unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
