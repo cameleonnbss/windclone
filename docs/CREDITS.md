@@ -1505,3 +1505,23 @@ dans l'ISO.
 | JVM `/bin/java` et convertisseur Markdown C++ `/bin/md2html` | Equipe WindClone, ecrit pour ce depot ; aucune ligne reprise d'OpenJDK, de HotSpot ou d'un autre projet | MIT |
 
 Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
+## Lot jeux et compatibilite .exe 0.1.838
+
+- **SQLite 3.55.0** : client en ligne de commande `sqlite3.exe` (Windows x64),
+  domaine public (auteur D. Richard Hipp et contributeurs). Construit depuis
+  l'amalgamation officielle <https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip>
+  (archive sha256 `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782`)
+  avec mingw-w64/UCRT (`-Os`, fonctionnalites shell reduites, shims UCRT
+  locaux pour les appels absents de WIN32.DLL) afin de tenir dans l'initrd sans
+  affamer les autres applications libres en RAM 512 Mio. Binaire livre
+  `resources/freeware/sqlite3.exe` (sha256
+  `90629782c758f6afe51cb718c93717b19de0b27bd74524e5c85f6a6633de2804`,
+  907 264 octets) ; texte de licence dans
+  `resources/freeware/sqlite3-LICENSE.txt`.
+- Les correctifs Win32 (registre en noyau, tas, E/S positionnees,
+  `ReadFile` sur tube, PEB/parametres de processus), le solitaire (annulation
+  `U`, sauvegarde et reprise du plateau) et les tests associes sont du code
+  original WindClone sous licence MIT.
+- Captures PNG reelles de QEMU sur l'ISO 0.1.838 :
+  `captures/freeware-sqlite-01.png` a `04.png` et
+  `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.

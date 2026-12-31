@@ -176,13 +176,14 @@ def main():
             fail("Solitaire loaded best/games/wins=%s/%s/%s, expected 3/1/0" % m.groups())
         else:
             print("PASS: Solitaire reboot loads best=3 games=1 wins=0")
-        wait(log2, r"solitaire: dealt stock=24", 10)
+        wait(log2, r"solitaire: resumed stock=21 waste=3 score=3", 10)
+        print("PASS: Solitaire reboot resumes the saved board (stock=21 waste=3 score=3)")
         time.sleep(0.4)
         qd._shot_png(mon, "/tmp/wc-gs-solitaire2.png")
         mark = len(text(log2))
         mon.click(190 + 640 - 23, 60 + 19)
         wait(log2, r"solitaire: closed", 10, mark)
-        wait(log2, r"solitaire: save score=0 best=3 games=2 wins=0 on close", 10, mark)
+        wait(log2, r"solitaire: save score=3 best=3 games=1 wins=0 on close", 10, mark)
         time.sleep(0.6)
 
         open_game(mon, log2, 374, 608, r"doom: opened")

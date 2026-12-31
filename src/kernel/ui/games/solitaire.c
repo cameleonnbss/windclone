@@ -17,6 +17,7 @@
 #include "string.h"
 #include "timer.h"
 #include "win11.h"
+#include "wccards.h"
 #include "vfs.h"
 #include "wcabi.h"
 #include "disk.h"
@@ -56,11 +57,28 @@ static uint32_t rng;
 static int score, best_score;       /* persisted in /solitaire.save */
 static int games, wins;
 static int save_loaded;
+static int resumed;
+
+#define UNDO_MAX 32
+typedef struct {
+    uint8_t stock[52];
+    int stock_n;
+    uint8_t waste[52];
+    int waste_n;
+    uint8_t found[4];
+    uint8_t tcol[7][MAXCOL];
+    int tn[7];
+    int tdown[7];
+    int score;
+    int won;
+} SolSnap;
+static SolSnap undo_stack[UNDO_MAX];
+static int undo_n;
 
 /* card byte: suit * 13 + (rank - 1); suit 0 spade, 1 heart, 2 diamond, 3 club */
-static int card_rank(uint8_t c) { return (c % 13) + 1; }
-static int card_suit(uint8_t c) { return c / 13; }
-static int suit_red(int s) { return s == 1 || s == 2; }
+static int card_rank(uint8_t c) { return wc_card_rank(c); }
+static int card_suit(uint8_t c) { return wc_card_suit(c); }
+static int suit_red(int s) { return wc_suit_red(s); }
 static const char *suit_letter(int s)
 {
     static const char *const l[4] = { "P", "C", "D", "T" };   /* pique, coeur, carreau, trefle */
@@ -109,6 +127,87 @@ static int ssave_find(const char *buf, const char *key)
     return -1;
 }
 
+static int board_pack(uint8_t *b)
+{
+    int k = 0;
+    b[k++] = (uint8_t)stock_n;
+    b[k++] = (uint8_t)waste_n;
+    for (int s = 0; s < 4; s++) b[k++] = found[s];
+    for (int c = 0; c < 7; c++) b[k++] = (uint8_t)tn[c];
+    for (int c = 0; c < 7; c++) b[k++] = (uint8_t)tdown[c];
+    b[k++] = (uint8_t)(won ? 1 : 0);
+    for (int i = 0; i < stock_n; i++) b[k++] = stock[i];
+    for (int i = 0; i < waste_n; i++) b[k++] = waste[i];
+    for (int c = 0; c < 7; c++)
+        for (int i = 0; i < tn[c]; i++) b[k++] = tcol[c][i];
+    return k;
+}
+
+static int board_unpack(const uint8_t *b, int len)
+{
+    int k = 0;
+    if (len < 2 + 4 + 7 + 7 + 1) return 0;
+    int sn = b[k++], wn = b[k++];
+    if (sn < 0 || sn > 52 || wn < 0 || wn > 52) return 0;
+    uint8_t fd[4];
+    for (int s = 0; s < 4; s++) { fd[s] = b[k++]; if (fd[s] > 13) return 0; }
+    int tna[7], tda[7];
+    for (int c = 0; c < 7; c++) {
+        tna[c] = b[k++];
+        if (tna[c] < 0 || tna[c] > MAXCOL) return 0;
+    }
+    for (int c = 0; c < 7; c++) {
+        tda[c] = b[k++];
+        if (tda[c] < 0 || tda[c] > tna[c]) return 0;
+    }
+    int wv = b[k++];
+    int total = k + sn + wn;
+    for (int c = 0; c < 7; c++) total += tna[c];
+    if (total != len) return 0;
+    stock_n = sn;
+    waste_n = wn;
+    for (int s = 0; s < 4; s++) found[s] = fd[s];
+    for (int c = 0; c < 7; c++) { tn[c] = tna[c]; tdown[c] = tda[c]; }
+    won = wv ? 1 : 0;
+    for (int i = 0; i < sn; i++) stock[i] = b[k++];
+    for (int i = 0; i < wn; i++) waste[i] = b[k++];
+    for (int c = 0; c < 7; c++)
+        for (int i = 0; i < tna[c]; i++) tcol[c][i] = b[k++];
+    return 1;
+}
+
+static int hexval(int c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int ssave_board_find(const char *buf, uint8_t *out, int cap)
+{
+    for (int pos = 0; buf[pos]; ) {
+        int st = pos;
+        while (buf[pos] && buf[pos] != '\n') pos++;
+        int ok = 1;
+        const char *key = "board=";
+        for (int i = 0; i < 6; i++)
+            if (st + i >= pos || buf[st + i] != key[i]) { ok = 0; break; }
+        if (ok) {
+            int n = 0, i = st + 6;
+            while (i + 1 < pos && n < cap) {
+                int hi = hexval(buf[i]), lo = hexval(buf[i + 1]);
+                if (hi < 0 || lo < 0) return -1;
+                out[n++] = (uint8_t)((hi << 4) | lo);
+                i += 2;
+            }
+            return (i == pos) ? n : -1;
+        }
+        if (buf[pos] == '\n') pos++;
+    }
+    return -1;
+}
+
 static void solitaire_load_save(void)
 {
     if (save_loaded)
@@ -117,19 +216,29 @@ static void solitaire_load_save(void)
     best_score = 0;
     games = 0;
     wins = 0;
+    resumed = 0;
     int fd = vfs_open("/solitaire.save");
     if (fd >= 0) {
-        char buf[160];
+        char buf[320];
         int got = (int)vfs_read(fd, buf, sizeof buf - 1);
         vfs_close(fd);
         if (got > 0) {
             buf[got] = 0;
-            int v = ssave_find(buf, "best=");
+            int saved_score = -1;
+            int v = ssave_find(buf, "score=");
+            if (v >= 0) saved_score = v;
+            v = ssave_find(buf, "best=");
             if (v >= 0) best_score = v;
             v = ssave_find(buf, "games=");
             if (v >= 0) games = v;
             v = ssave_find(buf, "wins=");
             if (v >= 0) wins = v;
+            uint8_t sb[96];
+            int bn = ssave_board_find(buf, sb, sizeof sb);
+            if (bn > 0 && board_unpack(sb, bn)) {
+                resumed = 1;
+                if (saved_score >= 0) score = saved_score;
+            }
         }
     }
     serial_write("solitaire: save loaded best=");
@@ -146,7 +255,7 @@ static void solitaire_save(const char *why)
     int fd = vfs_open_flags("/solitaire.save",
                             WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd >= 0) {
-        char b[128];
+        char b[320];
         int n = 0;
         b[n++] = 's'; b[n++] = 'c'; b[n++] = 'o'; b[n++] = 'r'; b[n++] = 'e'; b[n++] = '=';
         n = ssave_num(b, n, score);
@@ -159,6 +268,15 @@ static void solitaire_save(const char *why)
         b[n++] = '\n';
         b[n++] = 'w'; b[n++] = 'i'; b[n++] = 'n'; b[n++] = 's'; b[n++] = '=';
         n = ssave_num(b, n, wins);
+        b[n++] = '\n';
+        b[n++] = 'b'; b[n++] = 'o'; b[n++] = 'a'; b[n++] = 'r'; b[n++] = 'd'; b[n++] = '=';
+        uint8_t pk[96];
+        int pn = board_pack(pk);
+        for (int i = 0; i < pn; i++) {
+            static const char hx[] = "0123456789abcdef";
+            b[n++] = hx[(pk[i] >> 4) & 15];
+            b[n++] = hx[pk[i] & 15];
+        }
         b[n++] = '\n';
         vfs_write(fd, b, (uint64_t)n);
         vfs_close(fd);
@@ -189,13 +307,10 @@ static void deal(void)
 {
     games++;
     score = 0;
-    for (int i = 0; i < 52; i++) stock[i] = (uint8_t)i;
-    for (int i = 51; i > 0; i--) {
-        int j = (int)(srand_next() % (uint32_t)(i + 1));
-        uint8_t t = stock[i];
-        stock[i] = stock[j];
-        stock[j] = t;
-    }
+    undo_n = 0;
+    resumed = 0;
+    wc_deck_fill(stock);
+    wc_deck_shuffle(stock, srand_next);
     stock_n = 52;
     waste_n = 0;
     for (int s = 0; s < 4; s++) found[s] = 0;
@@ -377,9 +492,55 @@ static int check_win(void)
     return 1;
 }
 
+static void snap_push(void)
+{
+    if (undo_n >= UNDO_MAX) {
+        for (int i = 0; i < UNDO_MAX - 1; i++) undo_stack[i] = undo_stack[i + 1];
+        undo_n = UNDO_MAX - 1;
+    }
+    SolSnap *s = &undo_stack[undo_n++];
+    s->stock_n = stock_n;
+    s->waste_n = waste_n;
+    for (int i = 0; i < 52; i++) { s->stock[i] = stock[i]; s->waste[i] = waste[i]; }
+    for (int i = 0; i < 4; i++) s->found[i] = found[i];
+    for (int c = 0; c < 7; c++) {
+        s->tn[c] = tn[c];
+        s->tdown[c] = tdown[c];
+        for (int i = 0; i < tn[c]; i++) s->tcol[c][i] = tcol[c][i];
+    }
+    s->score = score;
+    s->won = won;
+}
+
+static void solitaire_undo(void)
+{
+    if (undo_n <= 0) { slog("undo empty"); return; }
+    SolSnap *s = &undo_stack[--undo_n];
+    stock_n = s->stock_n;
+    waste_n = s->waste_n;
+    for (int i = 0; i < 52; i++) { stock[i] = s->stock[i]; waste[i] = s->waste[i]; }
+    for (int i = 0; i < 4; i++) found[i] = s->found[i];
+    for (int c = 0; c < 7; c++) {
+        tn[c] = s->tn[c];
+        tdown[c] = s->tdown[c];
+        for (int i = 0; i < tn[c]; i++) tcol[c][i] = s->tcol[c][i];
+    }
+    score = s->score;
+    won = s->won;
+    sel_kind = 0;
+    serial_write("solitaire: undo score=");
+    serial_write_dec((uint64_t)score);
+    serial_write(" stock=");
+    serial_write_dec((uint64_t)stock_n);
+    serial_write(" waste=");
+    serial_write_dec((uint64_t)waste_n);
+    serial_write("\n");
+}
+
 static void draw_from_stock(void)
 {
     if (stock_n > 0) {
+        snap_push();
         waste[waste_n++] = stock[--stock_n];
         score += 1;                       /* +1 per card turned from stock */
         serial_write("solitaire: draw waste=");
@@ -388,6 +549,7 @@ static void draw_from_stock(void)
         serial_write_dec((uint64_t)stock_n);
         serial_write("\n");
     } else if (waste_n > 0) {
+        snap_push();
         while (waste_n > 0) stock[stock_n++] = waste[--waste_n];
         serial_write("solitaire: recycle stock=");
         serial_write_dec((uint64_t)stock_n);
@@ -402,11 +564,9 @@ static int can_drop_col(int kind, int idx, int c)
     if (kind == 1) first = waste[waste_n - 1];
     else if (kind >= 2) first = tcol[kind - 2][idx];
     else return 0;
-    if (tn[c] == 0) return card_rank(first) == 13;
-    uint8_t top = tcol[c][tn[c] - 1];
     if (c == kind - 2) return 0;
-    return suit_red(card_suit(top)) != suit_red(card_suit(first)) &&
-           card_rank(top) == card_rank(first) + 1;
+    return wc_card_to_tableau(first, tn[c] ? tcol[c][tn[c] - 1] : 0,
+                              tn[c] == 0);
 }
 
 static int can_drop_foundation(int kind, int idx)
@@ -414,19 +574,20 @@ static int can_drop_foundation(int kind, int idx)
     if (kind == 1) {
         if (waste_n <= 0) return 0;
         uint8_t c = waste[waste_n - 1];
-        return card_rank(c) == found[card_suit(c)] + 1;
+        return wc_card_to_foundation(c, found[card_suit(c)]);
     }
     if (kind >= 2) {
         int col = kind - 2;
         if (idx != tn[col] - 1) return 0;      /* only a single top card */
         uint8_t c = tcol[col][idx];
-        return card_rank(c) == found[card_suit(c)] + 1;
+        return wc_card_to_foundation(c, found[card_suit(c)]);
     }
     return 0;
 }
 
 static void move_to_col(int c)
 {
+    snap_push();
     int kind = sel_kind, idx = sel_idx;
     int count = 0;
     if (kind == 1) {
@@ -450,6 +611,7 @@ static void move_to_col(int c)
 
 static void move_to_foundation(void)
 {
+    snap_push();
     int kind = sel_kind, idx = sel_idx;
     if (kind == 1) {
         uint8_t c = waste[--waste_n];
@@ -615,6 +777,10 @@ void solitaire_key(int ch)
         if (sel_kind) { sel_kind = 0; slog("deselect"); }
         return;
     }
+    if (ch == 'u' || ch == 'U') {
+        solitaire_undo();
+        return;
+    }
     if (!won) {
         if (ch == '\r' || ch == '\n' || ch == ' ') { kb_activate(); return; }
         if (ch == 'd' || ch == 'D') { draw_from_stock(); sel_kind = 0; return; }
@@ -769,7 +935,18 @@ void solitaire_open(void)
     active = 1;
     solitaire_load_save();
     rng = (uint32_t)timer_ticks() * 2654435761u + 0x9E3779B9u;
-    deal();
+    if (resumed) {
+        sel_kind = 0;
+        serial_write("solitaire: resumed stock=");
+        serial_write_dec((uint64_t)stock_n);
+        serial_write(" waste=");
+        serial_write_dec((uint64_t)waste_n);
+        serial_write(" score=");
+        serial_write_dec((uint64_t)score);
+        serial_write("\n");
+    } else {
+        deal();
+    }
     slog("opened");
 }
 

@@ -800,6 +800,43 @@ def main():
         require(r"pe: exit=0", start=mark, timeout=40.0,
                 what="pe: exit=0 (wideops)")
 
+        # ---- 16. Registry store across two processes (v0.1.811) -------------
+        print("[16] HelloCompat registry write/read in a second process")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe regwrite\n")
+        require(r"pe-compat: registry write=ok", start=mark, timeout=30.0,
+                what="registry create/set works")
+        require(r"pe-compat: registry write ok", start=mark, what="registry write ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (regwrite)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe regread\n")
+        require(r"pe-compat: registry read=ok", start=mark, timeout=30.0,
+                what="second process reads registry values and enumerates keys")
+        require(r"pe-compat: registry read ok", start=mark, what="registry read ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (regread)")
+
+        # ---- 17. Thread priority, UTC timezone, GDI font/pen (v0.1.811) -----
+        print("[17] HelloCompat api801 (thread priority, timezone, CreateFontA, ExtCreatePen)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe api801\n")
+        require(r"pe-compat: api801 thread=ok tz=ok font=ok pen=ok heap=ok", start=mark,
+                timeout=30.0, what="api801 extras ok")
+        require(r"pe-compat: api801 ok", start=mark, what="api801 ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (api801)")
+
+        # ---- 18. ReadFile/WriteFile with OVERLAPPED offsets, incl. > 4 GiB --
+        print("[18] HelloCompat overlap (positioned I/O at 16 and 0x100000010)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe overlap\n")
+        require(r"pe-compat: overlap16=ok high64=ok size=ok", start=mark,
+                timeout=30.0, what="OVERLAPPED offset 16 and high 64-bit offset ok")
+        require(r"pe-compat: overlap ok", start=mark, what="overlap ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (overlap)")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
@@ -811,7 +848,8 @@ def main():
               "bitmaps/DrawEdge/syscolors, CreateWindowA and /apps/snakeqr.exe, "
               "PE resources/string tables and forwarded/ordinal exports, "
               "named file-backed mapping reopened at offset 4096 by a second "
-              "process, Win32 W directory/file/time APIs, all through WIN32.DLL")
+              "process, Win32 W directory/file/time APIs, cross-process registry, "
+              "thread priority and GDI font/pen stubs, all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

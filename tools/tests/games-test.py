@@ -193,6 +193,14 @@ def run(proc):
     check(r"solitaire: draw waste=1 stock=23", "a click on the stock turns one card to the waste", 5, pos)
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-games6.ppm")              # card drawn to the waste
+    # undo with U restores the previous board, then draw again for the rest
+    pos = len(log_text())
+    m.qmp.chord("u")
+    check(r"solitaire: undo score=0 stock=24 waste=0", "U undoes the last draw", 5, pos)
+    pos = len(log_text())
+    m.click(273, 158)
+    check(r"solitaire: draw waste=1 stock=23", "the stock can be drawn again after undo", 5, pos)
+    time.sleep(0.3)
     # first tableau column's only card (face-up): centre (273, 270)
     pos = len(log_text())
     m.click(273, 270)

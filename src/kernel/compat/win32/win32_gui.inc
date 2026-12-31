@@ -95,7 +95,7 @@ static int gui_read_text(uint64_t ptr, int wide, char *out, unsigned cap,
 static void gui_px(struct win32_window *w, int x, int y, uint32_t rgb)
 {
     if (x >= 0 && y >= 0 && x < w->w && y < w->h)
-        st.raster[y * w->w + x] = rgb;
+        wraster()[y * w->w + x] = rgb;
 }
 
 static void gui_fill(struct win32_window *w, int x0, int y0, int x1, int y1,
@@ -107,7 +107,7 @@ static void gui_fill(struct win32_window *w, int x0, int y0, int x1, int y1,
     if (y1 > w->h) y1 = w->h;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++)
-            st.raster[y * w->w + x] = rgb;
+            wraster()[y * w->w + x] = rgb;
 }
 
 static void gui_frame(struct win32_window *w, int x0, int y0, int x1, int y1,
@@ -1785,6 +1785,134 @@ struct gui_wave_hdr {
 static int gui_wave_rate = 22050;
 
 /* --- main dispatcher for APIs 515..730 -------------------------------- */
+
+/* ---- real in-kernel Win32 registry (lot 0.1.801) ------------------------- */
+#define W32_REG_MAX_KEYS 64
+#define W32_REG_MAX_VALS 24
+#define W32_REG_VAL_MAX  256
+#define W32_REG_KEY_BASE 0x7000
+
+struct w32_reg_value {
+    int used;
+    char name[64];
+    uint32_t type;
+    uint32_t size;
+    uint8_t data[W32_REG_VAL_MAX];
+};
+
+struct w32_reg_key {
+    int used;
+    char path[192];
+    struct w32_reg_value vals[W32_REG_MAX_VALS];
+};
+
+static struct w32_reg_key w32_reg[W32_REG_MAX_KEYS];
+
+static unsigned w32_reg_len(const char *s)
+{
+    unsigned n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static void w32_reg_copy(char *dst, unsigned cap, const char *src)
+{
+    unsigned i = 0;
+    if (cap == 0) return;
+    while (src[i] && i + 1 < cap) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+}
+
+static const char *w32_reg_root_name(uint64_t h)
+{
+    /* HKEY_* constants are sign-extended from 32 bits on amd64. */
+    uint32_t hv = (uint32_t)h;
+    switch (hv) {
+    case 0x80000000u: return "HKEY_CLASSES_ROOT";
+    case 0x80000001u: return "HKEY_CURRENT_USER";
+    case 0x80000002u: return "HKEY_LOCAL_MACHINE";
+    case 0x80000003u: return "HKEY_USERS";
+    default: return NULL;
+    }
+}
+
+static int w32_reg_key_index(uint64_t h)
+{
+    if (h >= W32_REG_KEY_BASE && h < W32_REG_KEY_BASE + W32_REG_MAX_KEYS) {
+        int i = (int)(h - W32_REG_KEY_BASE);
+        if (w32_reg[i].used) return i;
+    }
+    return -1;
+}
+
+static int w32_reg_find(const char *path)
+{
+    for (int i = 0; i < W32_REG_MAX_KEYS; i++)
+        if (w32_reg[i].used && lcase_eq(w32_reg[i].path, path))
+            return i;
+    return -1;
+}
+
+static int w32_reg_ensure(const char *path, int *created)
+{
+    int i = w32_reg_find(path);
+    if (i >= 0) { if (created) *created = 0; return i; }
+    for (i = 0; i < W32_REG_MAX_KEYS; i++) {
+        if (!w32_reg[i].used) {
+            memset(&w32_reg[i], 0, sizeof w32_reg[i]);
+            w32_reg[i].used = 1;
+            w32_reg_copy(w32_reg[i].path, sizeof w32_reg[i].path, path);
+            if (created) *created = 1;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int w32_reg_resolve(uint64_t h, uint64_t subkey, int wide,
+                           char *out, unsigned cap)
+{
+    char base[192];
+    const char *root = w32_reg_root_name(h);
+    if (root != NULL) {
+        w32_reg_copy(base, sizeof base, root);
+        w32_reg_ensure(base, NULL);
+    } else {
+        int i = w32_reg_key_index(h);
+        if (i < 0) return -1;
+        w32_reg_copy(base, sizeof base, w32_reg[i].path);
+    }
+    char sub[160];
+    sub[0] = 0;
+    if (subkey != 0) {
+        if (wide) {
+            if (u_wstr_ascii(subkey, sub, sizeof sub) < 0) return -1;
+        } else {
+            if (u_cstr(subkey, sub, sizeof sub) < 0) return -1;
+        }
+    }
+    unsigned bl = w32_reg_len(base), sl = 0;
+    while (sub[sl] == '\\' || sub[sl] == '/') sl++;
+    if (sub[sl] == 0) {
+        if (bl + 1 > cap) return -1;
+        w32_reg_copy(out, cap, base);
+        return 0;
+    }
+    if (bl + 1 + w32_reg_len(sub + sl) + 1 > cap) return -1;
+    w32_reg_copy(out, cap, base);
+    out[bl] = '\\';
+    w32_reg_copy(out + bl + 1, cap - bl - 1, sub + sl);
+    return 0;
+}
+
+static int w32_reg_val_find(int ki, const char *name)
+{
+    for (int v = 0; v < W32_REG_MAX_VALS; v++)
+        if (w32_reg[ki].vals[v].used && lcase_eq(w32_reg[ki].vals[v].name, name))
+            return v;
+    return -1;
+}
+
 static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
                               uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                               int *upcalled)
@@ -2142,6 +2270,14 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         if (w) present_window(w);
         return 1;
     }
+    case WIN32_API_ExtCreatePen: {
+        uint32_t color = 0;
+        if (a3 != 0) {
+            /* LOGBRUSH: lbStyle (4 bytes), lbColor (4 bytes) */
+            u_read(a3 + 4, &color, 4);
+        }
+        return (int64_t)(0x02000000ULL | (color & 0xFFFFFFULL));
+    }
     /* --- common dialogs ----------------------------------------------- */
     case WIN32_API_GetOpenFileNameW:
     case WIN32_API_GetOpenFileNameA:
@@ -2441,34 +2577,226 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         return 0;
     case WIN32_API_IsClipboardFormatAvailable:
         return 0;
-    /* --- registry stubs (return ERROR_FILE_NOT_FOUND / keep memory) --- */
+    /* --- real registry (lot 0.1.801) ---------------------------------- */
     case WIN32_API_RegOpenKeyExW:
-    case WIN32_API_RegOpenKeyExA:
-    case WIN32_API_RegQueryValueExW:
-    case WIN32_API_RegQueryValueExA:
-        return 2;
-    case WIN32_API_RegSetValueExW:
-    case WIN32_API_RegSetValueExA:
-    case WIN32_API_RegDeleteValueW:
-    case WIN32_API_RegDeleteValueA:
-    case WIN32_API_RegDeleteKeyA:
-    case WIN32_API_RegDeleteKeyW:
+    case WIN32_API_RegOpenKeyExA: {
+        int wide = id == WIN32_API_RegOpenKeyExW;
+        char path[192];
+        if (w32_reg_resolve(a1, a2, wide, path, sizeof path) != 0) return 2;
+        int ki = w32_reg_find(path);
+        if (ki < 0) return 2;
+        uint64_t ph = arg_on_stack(f, 5);
+        uint64_t h = (uint64_t)(W32_REG_KEY_BASE + ki);
+        if (ph == 0 || !u_write(ph, &h, 8)) return 87;
         return 0;
+    }
     case WIN32_API_RegCreateKeyExA:
     case WIN32_API_RegCreateKeyExW: {
-        if (a1 == 0 || a4 != 0) {
-            if (a4 != 0) {
-                uint64_t h = 0x5001;
-                u_write(a4, &h, 8);
+        int wide = id == WIN32_API_RegCreateKeyExW;
+        char path[192];
+        if (w32_reg_resolve(a1, a2, wide, path, sizeof path) != 0) return 87;
+        int created = 0;
+        int ki = w32_reg_ensure(path, &created);
+        if (ki < 0) return 8;
+        uint64_t ph = arg_on_stack(f, 8);
+        uint64_t disp = arg_on_stack(f, 9);
+        uint64_t h = (uint64_t)(W32_REG_KEY_BASE + ki);
+        uint32_t d = created ? 1u : 2u;
+        if (ph == 0 || !u_write(ph, &h, 8)) return 87;
+        if (disp != 0) u_write(disp, &d, 4);
+        return 0;
+    }
+    case WIN32_API_RegQueryValueExW:
+    case WIN32_API_RegQueryValueExA: {
+        int wide = id == WIN32_API_RegQueryValueExW;
+        int ki = w32_reg_key_index(a1);
+        if (ki < 0) return 6;
+        char name[64];
+        name[0] = 0;
+        if (a2 != 0) {
+            if (wide) { if (u_wstr_ascii(a2, name, sizeof name) < 0) return 87; }
+            else if (u_cstr(a2, name, sizeof name) < 0) return 87;
+        }
+        int vi = w32_reg_val_find(ki, name);
+        if (vi < 0) return 2;
+        struct w32_reg_value *v = &w32_reg[ki].vals[vi];
+        if (a4 != 0) { uint32_t ty = v->type; u_write(a4, &ty, 4); }
+        uint64_t data = arg_on_stack(f, 5);
+        uint64_t szp = arg_on_stack(f, 6);
+        if (wide && v->type == 1) {
+            uint16_t wbuf[128];
+            unsigned n = v->size > 0 ? v->size - 1 : 0;
+            if (n > 126) n = 126;
+            for (unsigned i = 0; i < n; i++) wbuf[i] = (uint16_t)v->data[i];
+            wbuf[n] = 0;
+            uint32_t need = (uint32_t)((n + 1) * 2);
+            if (data != 0) {
+                uint32_t cap = 0;
+                if (szp == 0 || !u_read(szp, &cap, 4)) return 87;
+                if (cap < need) {
+                    u_write(szp, &need, 4);
+                    return 234;
+                }
+                if (!u_write(data, wbuf, need)) return 87;
             }
+            if (szp != 0) u_write(szp, &need, 4);
+            return 0;
+        }
+        if (data != 0) {
+            uint32_t cap = 0;
+            if (szp == 0 || !u_read(szp, &cap, 4)) return 87;
+            if (cap < v->size) {
+                u_write(szp, &v->size, 4);
+                return 234;
+            }
+            if (v->size != 0 && !u_write(data, v->data, v->size)) return 87;
+        }
+        if (szp != 0) u_write(szp, &v->size, 4);
+        return 0;
+    }
+    case WIN32_API_RegSetValueExW:
+    case WIN32_API_RegSetValueExA: {
+        int wide = id == WIN32_API_RegSetValueExW;
+        int ki = w32_reg_key_index(a1);
+        if (ki < 0) return 6;
+        char name[64];
+        name[0] = 0;
+        if (a2 != 0) {
+            if (wide) { if (u_wstr_ascii(a2, name, sizeof name) < 0) return 87; }
+            else if (u_cstr(a2, name, sizeof name) < 0) return 87;
+        }
+        uint32_t type = (uint32_t)a4;
+        uint64_t data = arg_on_stack(f, 5);
+        uint32_t cb = (uint32_t)arg_on_stack(f, 6);
+        uint8_t tmp[W32_REG_VAL_MAX];
+        uint32_t len = cb;
+        if (wide && type == 1) {
+            char ascii[128];
+            if (data == 0 || u_wstr_ascii(data, ascii, sizeof ascii) < 0) return 87;
+            unsigned n = w32_reg_len(ascii);
+            if (n + 1 > sizeof tmp) n = sizeof tmp - 1;
+            for (unsigned i = 0; i < n; i++) tmp[i] = (uint8_t)ascii[i];
+            tmp[n] = 0;
+            len = n + 1;
+        } else {
+            if (len > sizeof tmp) return 8;
+            if (len != 0 && (data == 0 || !u_read(data, tmp, len))) return 87;
+        }
+        int vi = w32_reg_val_find(ki, name);
+        if (vi < 0) {
+            for (vi = 0; vi < W32_REG_MAX_VALS; vi++)
+                if (!w32_reg[ki].vals[vi].used) break;
+            if (vi >= W32_REG_MAX_VALS) return 8;
+            memset(&w32_reg[ki].vals[vi], 0, sizeof w32_reg[ki].vals[vi]);
+            w32_reg[ki].vals[vi].used = 1;
+            w32_reg_copy(w32_reg[ki].vals[vi].name,
+                         sizeof w32_reg[ki].vals[vi].name, name);
+        }
+        struct w32_reg_value *v = &w32_reg[ki].vals[vi];
+        v->type = type;
+        v->size = len;
+        if (len) memcpy(v->data, tmp, len);
+        return 0;
+    }
+    case WIN32_API_RegDeleteValueW:
+    case WIN32_API_RegDeleteValueA: {
+        int wide = id == WIN32_API_RegDeleteValueW;
+        int ki = w32_reg_key_index(a1);
+        if (ki < 0) return 6;
+        char name[64];
+        name[0] = 0;
+        if (a2 != 0) {
+            if (wide) { if (u_wstr_ascii(a2, name, sizeof name) < 0) return 87; }
+            else if (u_cstr(a2, name, sizeof name) < 0) return 87;
+        }
+        int vi = w32_reg_val_find(ki, name);
+        if (vi < 0) return 2;
+        memset(&w32_reg[ki].vals[vi], 0, sizeof w32_reg[ki].vals[vi]);
+        return 0;
+    }
+    case WIN32_API_RegDeleteKeyA:
+    case WIN32_API_RegDeleteKeyW: {
+        int wide = id == WIN32_API_RegDeleteKeyW;
+        char path[192];
+        if (w32_reg_resolve(a1, a2, wide, path, sizeof path) != 0) return 2;
+        int ki = w32_reg_find(path);
+        if (ki < 0) return 2;
+        unsigned pl = w32_reg_len(path);
+        for (int i = 0; i < W32_REG_MAX_KEYS; i++) {
+            if (!w32_reg[i].used) continue;
+            int match = lcase_eq(w32_reg[i].path, path);
+            if (!match && w32_reg_len(w32_reg[i].path) > pl &&
+                w32_reg[i].path[pl] == '\\') {
+                int ok = 1;
+                for (unsigned k = 0; k < pl; k++) {
+                    char a = w32_reg[i].path[k], b = path[k];
+                    if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                    if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+                    if (a != b) { ok = 0; break; }
+                }
+                match = ok;
+            }
+            if (match) memset(&w32_reg[i], 0, sizeof w32_reg[i]);
         }
         return 0;
     }
     case WIN32_API_RegCloseKey:
         return 0;
     case WIN32_API_RegEnumKeyExA:
-    case WIN32_API_RegEnumKeyExW:
+    case WIN32_API_RegEnumKeyExW: {
+        int wide = id == WIN32_API_RegEnumKeyExW;
+        int ki = w32_reg_key_index(a1);
+        if (ki < 0) return 6;
+        const char *base = w32_reg[ki].path;
+        unsigned bl = w32_reg_len(base);
+        uint32_t want = (uint32_t)a2, seen = 0;
+        for (int i = 0; i < W32_REG_MAX_KEYS; i++) {
+            if (!w32_reg[i].used) continue;
+            const char *p = w32_reg[i].path;
+            unsigned pl = w32_reg_len(p);
+            if (pl <= bl + 1 || p[bl] != '\\') continue;
+            int ok = 1;
+            for (unsigned k = 0; k < bl; k++) {
+                char x = p[k], y = base[k];
+                if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+                if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+                if (x != y) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            const char *child = p + bl + 1;
+            int direct = 1;
+            for (const char *q = child; *q; q++) if (*q == '\\') { direct = 0; break; }
+            if (!direct) continue;
+            if (seen++ != want) continue;
+            unsigned cl = w32_reg_len(child);
+            uint32_t cap = 0;
+            if (a4 != 0) u_read(a4, &cap, 4);
+            if (cap == 0) return 87;
+            if (cap < cl + 1) {
+                uint32_t need = cl + 1;
+                if (a4 != 0) u_write(a4, &need, 4);
+                return 234;
+            }
+            if (wide) {
+                uint16_t wname[64];
+                for (unsigned k = 0; k < cl && k < 63; k++) wname[k] = (uint16_t)child[k];
+                wname[cl < 63 ? cl : 63] = 0;
+                if (!u_write(a3, wname, (cl + 1) * 2)) return 87;
+            } else {
+                if (!u_write(a3, child, cl + 1)) return 87;
+            }
+            if (a4 != 0) { uint32_t got = cl; u_write(a4, &got, 4); }
+            uint64_t classptr = arg_on_stack(f, 5);
+            uint64_t classlen = arg_on_stack(f, 6);
+            if (classptr != 0 && classlen != 0) {
+                uint32_t z = 0;
+                u_write(classptr, &z, 1);
+                u_write(classlen, &z, 4);
+            }
+            return 0;
+        }
         return 259;
+    }
     case WIN32_API_InitCommonControlsEx:
         return 1;
     case WIN32_API_GlobalLock:

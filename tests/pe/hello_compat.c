@@ -950,6 +950,243 @@ static void test_wincreate(void)
     say(h != 0 ? "ok\n" : "FAIL\n");
 }
 
+/* --- 0.1.811 : real registry store, threads, timezone, GDI pens/fonts, heap -- */
+static void test_reg_write(void)
+{
+    HKEY hk = 0;
+    DWORD disp = 0;
+    LONG r = RegCreateKeyExA(HKEY_LOCAL_MACHINE, "Software\\WindCloneLot",
+                             0, 0, 0, KEY_ALL_ACCESS, 0, &hk, &disp);
+    int ok = (r == 0 && hk != 0 && disp == 1);
+    const char *name = "WindClone Registry 0.1.811";
+    DWORD num = 801;
+    if (ok && RegSetValueExA(hk, "Name", 0, REG_SZ, (const BYTE *)name,
+                             (DWORD)(slen(name) + 1)) != 0)
+        ok = 0;
+    if (ok && RegSetValueExA(hk, "Number", 0, REG_DWORD,
+                             (const BYTE *)&num, sizeof num) != 0)
+        ok = 0;
+    if (ok) {
+        WCHAR wname[] = L"Bonjour registre";
+        if (RegSetValueExW(hk, L"Wide", 0, REG_SZ, (const BYTE *)wname,
+                           (DWORD)(sizeof wname)) != 0)
+            ok = 0;
+    }
+    HKEY sub = 0;
+    if (ok) {
+        DWORD d2 = 0;
+        if (RegCreateKeyExA(hk, "Sub", 0, 0, 0, KEY_ALL_ACCESS, 0, &sub, &d2) != 0 ||
+            d2 != 1 || sub == 0)
+            ok = 0;
+        else
+            RegCloseKey(sub);
+    }
+    if (hk) RegCloseKey(hk);
+    say("pe-compat: registry write=");
+    say(ok ? "ok\n" : "FAIL\n");
+    say("pe-compat: registry write ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static void test_reg_read(void)
+{
+    HKEY hk = 0;
+    int ok = 1;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\WindCloneLot",
+                      0, KEY_READ, &hk) != 0 || hk == 0)
+        ok = 0;
+    if (ok) {
+        char buf[128];
+        DWORD sz = sizeof buf;
+        DWORD ty = 0;
+        ZeroMemory(buf, sizeof buf);
+        if (RegQueryValueExA(hk, "Name", 0, &ty, (BYTE *)buf, &sz) != 0 ||
+            ty != REG_SZ || !streq(buf, "WindClone Registry 0.1.811"))
+            ok = 0;
+        DWORD num = 0;
+        sz = sizeof num;
+        ty = 0;
+        if (RegQueryValueExA(hk, "Number", 0, &ty, (BYTE *)&num, &sz) != 0 ||
+            ty != REG_DWORD || num != 801)
+            ok = 0;
+        WCHAR wbuf[64];
+        ZeroMemory(wbuf, sizeof wbuf);
+        sz = sizeof wbuf;
+        ty = 0;
+        if (RegQueryValueExW(hk, L"Wide", 0, &ty, (BYTE *)wbuf, &sz) != 0 ||
+            ty != REG_SZ || wbuf[0] != 'B' || wbuf[1] != 'o' || wbuf[6] != 'r')
+            ok = 0;
+        /* a missing value must report ERROR_FILE_NOT_FOUND */
+        sz = sizeof buf;
+        if (RegQueryValueExA(hk, "Missing", 0, 0, (BYTE *)buf, &sz) != 2)
+            ok = 0;
+        /* small buffer must report ERROR_MORE_DATA and the needed size */
+        sz = 4;
+        if (RegQueryValueExA(hk, "Name", 0, 0, (BYTE *)buf, &sz) != 234 ||
+            sz < 20)
+            ok = 0;
+        /* enumerate child keys: only "Sub" */
+        char ename[64];
+        DWORD cch = sizeof ename;
+        ZeroMemory(ename, sizeof ename);
+        if (RegEnumKeyExA(hk, 0, ename, &cch, 0, 0, 0, 0) != 0 ||
+            !streq(ename, "Sub"))
+            ok = 0;
+        cch = sizeof ename;
+        if (RegEnumKeyExA(hk, 1, ename, &cch, 0, 0, 0, 0) != 259)
+            ok = 0;
+        sz = sizeof buf;
+        if (RegDeleteValueA(hk, "Name") != 0 ||
+            RegQueryValueExA(hk, "Name", 0, 0, (BYTE *)buf, &sz) != 2)
+            ok = 0;
+        if (RegDeleteKeyA(hk, "Sub") != 0)
+            ok = 0;
+        RegCloseKey(hk);
+        if (RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\WindCloneLot") != 0)
+            ok = 0;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\WindCloneLot",
+                          0, KEY_READ, &hk) != 2)
+            ok = 0;
+    }
+    say("pe-compat: registry read=");
+    say(ok ? "ok\n" : "FAIL\n");
+    say("pe-compat: registry read ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static void test_api801(void)
+{
+    int tok = 0, zok = 0, fok = 0, pok = 0, hok = 0;
+    if (SetThreadPriority(GetCurrentThread(), -2))
+        tok = (GetThreadPriority(GetCurrentThread()) == -2);
+    SetThreadPriority(GetCurrentThread(), 0);
+    if (GetThreadPriority(GetCurrentThread()) == 0)
+        tok = tok && 1;
+
+    TIME_ZONE_INFORMATION tz;
+    ZeroMemory(&tz, sizeof tz);
+    if (GetTimeZoneInformation(&tz) == 0 && tz.Bias == 0 &&
+        tz.StandardName[0] == 'C' && tz.StandardName[1] == 'o')
+        zok = 1;
+
+    HFONT f = CreateFontA(-20, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, "Segoe UI");
+    if (((ULONG_PTR)f & 0xFF000000ULL) == 0x04000000ULL &&
+        (((ULONG_PTR)f >> 8) & 0xFF) == 20)
+        fok = 1;
+
+    LOGBRUSH lb;
+    lb.lbStyle = BS_SOLID;
+    lb.lbColor = RGB(10, 20, 30);
+    lb.lbHatch = 0;
+    HPEN pen = ExtCreatePen(PS_SOLID, 2, &lb, 0, 0);
+    if (((ULONG_PTR)pen & 0xFF000000ULL) == 0x02000000ULL)
+        pok = 1;
+
+    HANDLE hp = GetProcessHeap();
+    void *block = hp ? HeapAlloc(hp, 0, 24) : 0;
+    if (block != 0) {
+        SIZE_T sz = HeapSize(hp, 0, block);
+        if (sz >= 24) {
+            void *grown = HeapReAlloc(hp, 0, block, 64);
+            if (grown != 0) {
+                SIZE_T gsz = HeapSize(hp, 0, grown);
+                if (gsz >= 64 && HeapFree(hp, 0, grown))
+                    hok = 1;
+            } else {
+                HeapFree(hp, 0, block);
+            }
+        } else {
+            HeapFree(hp, 0, block);
+        }
+    }
+
+    say("pe-compat: api801 thread=");
+    say(tok ? "ok" : "FAIL");
+    say(" tz=");
+    say(zok ? "ok" : "FAIL");
+    say(" font=");
+    say(fok ? "ok" : "FAIL");
+    say(" pen=");
+    say(pok ? "ok" : "FAIL");
+    say(" heap=");
+    say(hok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: api801 ");
+    say((tok && zok && fok && pok && hok) ? "ok\n" : "FAIL\n");
+}
+
+/* --- 0.1.811 : ReadFile/WriteFile with OVERLAPPED offsets, incl. > 4 GiB -- */
+static void test_overlap(void)
+{
+    int ok16 = 0, okread = 0, okhigh = 0, oksize = 0, okhighread = 0;
+    HANDLE h = CreateFileA("/tmp/compat_overlap.bin",
+                           GENERIC_READ | GENERIC_WRITE, 0, 0,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w = 0, r = 0;
+        OVERLAPPED ov;
+        ZeroMemory(&ov, sizeof ov);
+        if (WriteFile(h, "LOW0", 4, &w, 0) && w == 4) {
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 16;
+            if (WriteFile(h, "MID16", 5, &w, &ov) && w == 5)
+                ok16 = 1;
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 16;
+            char buf[16];
+            ZeroMemory(buf, sizeof buf);
+            if (ReadFile(h, buf, 5, &r, &ov) && r == 5 &&
+                memcmp(buf, "MID16", 5) == 0)
+                okread = 1;
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 0;
+            ZeroMemory(buf, sizeof buf);
+            if (!(ReadFile(h, buf, 4, &r, &ov) && r == 4 &&
+                  memcmp(buf, "LOW0", 4) == 0))
+                okread = 0;
+            /* OffsetHigh = 1: a write at 0x100000010 must not wrap to 0x10. */
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 16;
+            ov.OffsetHigh = 1;
+            w = 99;
+            BOOL hw = WriteFile(h, "HIGH", 4, &w, &ov);
+            if (!hw || w == 0)
+                okhigh = 1;
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 16;
+            ov.OffsetHigh = 1;
+            r = 99;
+            BOOL hr = ReadFile(h, buf, 4, &r, &ov);
+            if (!hr || r == 0)
+                okhighread = 1;
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 16;
+            ZeroMemory(buf, sizeof buf);
+            if (ReadFile(h, buf, 5, &r, &ov) && r == 5 &&
+                memcmp(buf, "MID16", 5) == 0 &&
+                okhigh && okhighread)
+                okhigh = 1;
+            else
+                okhigh = 0;
+            LARGE_INTEGER sz;
+            sz.QuadPart = 0;
+            if (GetFileSizeEx(h, &sz) && sz.QuadPart == 21)
+                oksize = 1;
+        }
+        CloseHandle(h);
+        DeleteFileA("/tmp/compat_overlap.bin");
+    }
+    say("pe-compat: overlap16=");
+    say((ok16 && okread) ? "ok" : "FAIL");
+    say(" high64=");
+    say(okhigh ? "ok" : "FAIL");
+    say(" size=");
+    say(oksize ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: overlap ");
+    say((ok16 && okread && okhigh && oksize) ? "ok\n" : "FAIL\n");
+}
+
 void mainCRTStartup(void)
 {
     hout = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -971,6 +1208,14 @@ void mainCRTStartup(void)
         test_filemap_named_read();
     } else if (has_word(arg, "wideops")) {
         test_wideops();
+    } else if (has_word(arg, "regwrite")) {
+        test_reg_write();
+    } else if (has_word(arg, "regread")) {
+        test_reg_read();
+    } else if (has_word(arg, "api801")) {
+        test_api801();
+    } else if (has_word(arg, "overlap")) {
+        test_overlap();
     } else if (has_word(arg, "fileops")) {
         test_fileops();
     } else if (has_word(arg, "wincreate")) {
