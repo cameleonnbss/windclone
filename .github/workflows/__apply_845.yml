@@ -1,0 +1,37 @@
+name: apply-845
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/applis-w11-845
+          fetch-depth: 0
+      - name: Download and apply
+        run: |
+          set -euo pipefail
+          dl() {
+            page="$1"; out="$2"
+            link=$(curl -fsSL --retry 5 "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]+\.(jpg|xz)' | head -1)
+            test -n "$link"
+            echo "download $out <- $link"
+            curl -fsSL --retry 5 -o "$out" "$link"
+          }
+          dl "https://tmpfiles.org/wbenAhYaeXZ2/p3.xz" /tmp/p3.xz
+          xz -dc /tmp/p3.xz > /tmp/p3.patch
+          git apply --index /tmp/p3.patch
+          dl "https://tmpfiles.org/w2eaAoYewOUb/w11-845-paint.jpg" captures/w11-845-paint.jpg
+          dl "https://tmpfiles.org/wAe1A1YpwuHk/w11-845-photos.jpg" captures/w11-845-photos.jpg
+          dl "https://tmpfiles.org/wiemAUYrwvoY/w11-845-stockage.jpg" captures/w11-845-stockage.jpg
+          file captures/w11-845-paint.jpg captures/w11-845-photos.jpg captures/w11-845-stockage.jpg
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          git add captures/w11-845-paint.jpg captures/w11-845-photos.jpg captures/w11-845-stockage.jpg
+          git commit -m "Appl. 0.1.845 p3: stockage top 5, test QEMU w11844, docs, captures [skip-apply]"
+          git push origin HEAD:freebuff/applis-w11-845
