@@ -220,7 +220,7 @@ struct win32_state {
     struct win32_file files[WIN32_MAX_FILE_HANDLES];
     struct win32_class classes[WIN32_MAX_CLASSES];
     struct win32_window wins[WIN32_MAX_WINDOWS];
-    uint32_t raster[WIN32_MAX_W * WIN32_MAX_H];
+    uint32_t *raster;      /* 1024x768 surface, allocated on first GUI paint */
     int quit_posted;
     int paint_posted;
     int last_win;          /* most recently created window, for GetMessage */
@@ -242,6 +242,7 @@ struct win32_state {
     int ws_n;
     uint64_t sec_list[16];     /* v0.1.830: section handles owned by this process */
     int sec_n;
+    int thread_priority;   /* v0.1.801: Get/SetThreadPriority per process */
     int cursor_show;
     char cwd[128];          /* v0.1.781: per-process Win32 current directory */
     uint64_t capture_hwnd;
@@ -298,6 +299,38 @@ struct win32_state {
 #define DLL_PROCESS_ATTACH 1
 
 static struct win32_state st;
+
+/* Allocate the 3 MiB Win32 window raster only when a GUI program paints:
+ * keeping it in .bss cost physical frames at boot on the 512 MiB VM. */
+static uint32_t *wraster(void)
+{
+    if (st.raster == NULL && st.active)
+        st.raster = (uint32_t *)kmalloc((size_t)WIN32_MAX_W * WIN32_MAX_H * 4u);
+    return st.raster;
+}
+
+/* lot 0.1.801: track Win32 heap block sizes for HeapSize/HeapReAlloc. */
+#define WIN32_HEAP_SLOTS 8192
+static struct { uint64_t ptr, size; } wheap[WIN32_HEAP_SLOTS];
+static void wheap_clear(void) { memset(wheap, 0, sizeof wheap); }
+static void wheap_record(uint64_t p, uint64_t sz) {
+    if (p == 0) return;
+    for (unsigned i = 0; i < WIN32_HEAP_SLOTS; i++) {
+        if (wheap[i].ptr == p) { wheap[i].size = sz; return; }
+    }
+    for (unsigned i = 0; i < WIN32_HEAP_SLOTS; i++) {
+        if (wheap[i].ptr == 0) { wheap[i].ptr = p; wheap[i].size = sz; return; }
+    }
+}
+static uint64_t wheap_size(uint64_t p) {
+    for (unsigned i = 0; i < WIN32_HEAP_SLOTS; i++)
+        if (wheap[i].ptr == p) return wheap[i].size;
+    return 0;
+}
+static void wheap_forget(uint64_t p) {
+    for (unsigned i = 0; i < WIN32_HEAP_SLOTS; i++)
+        if (wheap[i].ptr == p) { wheap[i].ptr = 0; wheap[i].size = 0; return; }
+}
 
 static int u_ok(uint64_t addr, uint64_t len, int write);
 static int u_read(uint64_t addr, void *dst, uint64_t len);
@@ -1205,6 +1238,20 @@ static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
     } else if (u_cstr(upath, raw, sizeof raw) < 0) {
         return INVALID_HANDLE_VALUE;
     }
+    {
+        /* Console pseudo-files, mapped to the standard handles. */
+        char up[16];
+        unsigned k = 0;
+        for (; raw[k] && k + 1 < sizeof up; k++) {
+            char c = raw[k];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            up[k] = c;
+        }
+        up[k] = '\0';
+        if (strcmp(up, "CONOUT$") == 0) return STD_OUTPUT_HANDLE;
+        if (strcmp(up, "CONIN$") == 0) return STD_INPUT_HANDLE;
+        if (strcmp(up, "CONERR$") == 0) return STD_ERROR_HANDLE;
+    }
     if (win32_normalize_path(raw, path, sizeof path) != 0)
         return INVALID_HANDLE_VALUE;
 
@@ -1289,7 +1336,7 @@ static void raster_fill(struct win32_window *w, int x0, int y0, int x1, int y1,
     if (y1 > w->h) y1 = w->h;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++)
-            st.raster[y * w->w + x] = rgb;
+            wraster()[y * w->w + x] = rgb;
 }
 
 static void gui_render_overlays(struct win32_window *w);
@@ -1298,7 +1345,7 @@ static void present_window(struct win32_window *w)
     if (w->slot >= 0) {
         if (!w->is_child)
             gui_render_overlays(w);
-        shell_win32_surface_put(w->slot, st.raster, w->w, w->h);
+        shell_win32_surface_put(w->slot, wraster(), w->w, w->h);
     }
 }
 
@@ -1469,19 +1516,21 @@ static uint64_t heap_alloc_user(uint64_t bytes, int zero)
 {
     if (bytes == 0)
         bytes = 16;
+    bytes = (bytes + 15) & ~15ULL;
     uint64_t p = (st.heap_next + 15) & ~15ULL;
     if (p < st.heap_next || p + bytes > st.heap_end || p + bytes < p)
         return 0;
     if (zero)
         memset((void *)(uintptr_t)p, 0, (size_t)bytes);
     st.heap_next = p + bytes;
+    wheap_record(p, bytes);
     return p;
 }
 
 static void raster_px(struct win32_window *w, int x, int y, uint32_t rgb)
 {
     if (x >= 0 && y >= 0 && x < w->w && y < w->h)
-        st.raster[y * w->w + x] = rgb;
+        wraster()[y * w->w + x] = rgb;
 }
 
 static void raster_line(struct win32_window *w, int x0, int y0, int x1, int y1,
@@ -1576,7 +1625,7 @@ static int dib_draw(struct win32_window *w, int dx, int dy, int dw, int dh,
             int sxx = sx + (int)((long long)x * sw / dw);
             if (sxx < 0 || sxx >= bw)
                 continue;
-            st.raster[py * w->w + px] = dib_pixel(rp, sxx, bpp);
+            wraster()[py * w->w + px] = dib_pixel(rp, sxx, bpp);
         }
     }
     return 1;
@@ -1717,7 +1766,7 @@ static void gt_px(struct gdi_t *t, int x, int y, uint32_t rgb)
     if (x < 0 || y < 0 || x >= t->wpx || y >= t->hpx)
         return;
     if (t->w != NULL) {
-        st.raster[y * t->wpx + x] = rgb;
+        wraster()[y * t->wpx + x] = rgb;
         return;
     }
     if (t->bits == NULL || (t->bpp != 24 && t->bpp != 32))
@@ -1738,7 +1787,7 @@ static uint32_t gt_get(struct gdi_t *t, int x, int y)
     if (x < 0 || y < 0 || x >= t->wpx || y >= t->hpx)
         return 0xFFFFFFFFu;
     if (t->w != NULL)
-        return st.raster[y * t->wpx + x];
+        return wraster()[y * t->wpx + x];
     if (t->bits == NULL || (t->bpp != 24 && t->bpp != 32))
         return 0;
     int row = t->topdown ? y : (t->hpx - 1 - y);
@@ -3683,6 +3732,27 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
 
 #include "win32_ucrt.h"
 
+/* Win64 OVERLAPPED: Offset (DWORD at +16), OffsetHigh (DWORD at +20),
+ * Internal/InternalHigh at +0/+8.  Read the 64-bit offset from the two
+ * 32-bit fields explicitly and report completion in InternalHigh, never by
+ * overwriting the caller's Offset field. */
+static int win32_ov_offset(uint64_t ov, uint64_t *off)
+{
+    uint32_t lo = 0, hi = 0;
+    if (ov == 0) return 0;
+    if (!u_read(ov + 16, &lo, 4) || !u_read(ov + 20, &hi, 4)) return 0;
+    *off = ((uint64_t)hi << 32) | lo;
+    return 1;
+}
+
+static void win32_ov_complete(uint64_t ov, uint64_t done)
+{
+    uint64_t status = 0;
+    if (ov == 0) return;
+    u_write(ov, &status, 8);
+    u_write(ov + 8, &done, 8);
+}
+
 static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
 {
     uint64_t a1 = f->rcx, a2 = f->rdx, a3 = f->r8, a4 = f->r9;
@@ -3716,9 +3786,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     if (id == WIN32_API_OpenEventA || id == WIN32_API_OpenMutexA ||
         id == WIN32_API_OpenSemaphoreA)
         return win32_open_sync(id, a2, a3);
-    if (id >= WIN32_API_bsearch && id <= WIN32_API_COUNT)
+    if (id == WIN32_API_OpenFileMappingA ||
+        (id >= WIN32_API_bsearch && id <= WIN32_API_GlobalUnlock))
         return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
-    if (id >= WIN32_API_AreFileApisANSI)
+    if (id >= WIN32_API_AreFileApisANSI && id < WIN32_API_AcquireSRWLockExclusive)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
 
     switch (id) {
@@ -3747,15 +3818,18 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         uint64_t bytes = a3;
         if (bytes == 0)
             bytes = 16;
+        bytes = (bytes + 15) & ~15ULL;
         uint64_t p = (st.heap_next + 15) & ~15ULL;
         if (p < st.heap_next || p + bytes > st.heap_end || p + bytes < p)
             return 0;
         if (a2 & 8)                    /* HEAP_ZERO_MEMORY */
             memset((void *)(uintptr_t)p, 0, (size_t)bytes);
         st.heap_next = p + bytes;
+        wheap_record(p, bytes);
         return (int64_t)p;
     }
     case WIN32_API_HeapFree:
+        wheap_forget(a3);
         return 1;
     case WIN32_API_CreateFileA: {
         int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 0);
@@ -3764,6 +3838,29 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return fh;
     }
     case WIN32_API_ReadFile: {
+        if ((int64_t)a1 == (int64_t)STD_INPUT_HANDLE) {
+            uint64_t n = a3;
+            if (n > 65536) n = 65536;
+            uint8_t *tmp = (uint8_t *)kmalloc((size_t)(n ? n : 1));
+            if (tmp == NULL) return 0;
+            int64_t got = 0;
+            if (shell_pipe_bound())
+                got = (int64_t)shell_pipe_read(tmp, n);
+            else if (shell_input_bound())
+                got = (int64_t)shell_input_read(tmp, n);
+            else
+                got = 0;
+            if (got < 0 || !u_write(a2, tmp, (uint64_t)got)) {
+                kfree(tmp);
+                return 0;
+            }
+            kfree(tmp);
+            if (a4 != 0) {
+                uint32_t r32 = (uint32_t)got;
+                if (!u_write(a4, &r32, 4)) return 0;
+            }
+            return 1;
+        }
         int pidx = 0, pwr = 0;
         if (wpipe_decode(a1, WIN32_PIPE_HANDLE_BASE, &pidx, &pwr)) {
             if (pwr) { st.last_error = 6; return 0; }
@@ -3788,6 +3885,16 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             st.last_error = 6;              /* ERROR_INVALID_HANDLE */
             return 0;
         }
+        uint64_t ov = arg_on_stack(f, 5);
+        if (ov != 0) {
+            uint64_t ovoff = 0;
+            if (!win32_ov_offset(ov, &ovoff) ||
+                vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
+                if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+                st.last_error = 87;
+                return 0;
+            }
+        }
         uint64_t n = a3;
         if (n > 65536)
             n = 65536;
@@ -3808,6 +3915,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (!u_write(a4, &r32, 4))
                 return 0;
         }
+        if (ov != 0) win32_ov_complete(ov, (uint64_t)got);
         return 1;
     }
     case WIN32_API_WriteFile: {
@@ -3835,6 +3943,16 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             st.last_error = 6;              /* ERROR_INVALID_HANDLE */
             return 0;
         }
+        uint64_t ov = arg_on_stack(f, 5);
+        if (ov != 0) {
+            uint64_t ovoff = 0;
+            if (!win32_ov_offset(ov, &ovoff) ||
+                vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
+                if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+                st.last_error = 87;
+                return 0;
+            }
+        }
         uint64_t len = a3;
         if (len > 65536)
             return 0;
@@ -3854,6 +3972,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (!u_write(a4, &w32, 4))
                 return 0;
         }
+        if (ov != 0) win32_ov_complete(ov, (uint64_t)w);
         return 1;
     }
     case WIN32_API_CloseHandle: {
@@ -4579,6 +4698,9 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return (int64_t)n;
     }
     case WIN32_API_GetFileType: {
+        if ((int64_t)a1 == (int64_t)STD_INPUT_HANDLE &&
+            (shell_pipe_bound() || shell_input_bound()))
+            return 3;              /* FILE_TYPE_PIPE */
         {
             int pidx = 0, pwr = 0;
             if (wpipe_decode(a1, WIN32_PIPE_HANDLE_BASE, &pidx, &pwr))
@@ -4756,16 +4878,19 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_GetProcessHeap:
         return (int64_t)PE_HEAP_BASE;
     case WIN32_API_HeapReAlloc: {
+        uint64_t old = a3 != 0 ? wheap_size(a3) : 0;
         uint64_t np = heap_alloc_user(a4, 0);
         if (np == 0) return 0;
-        if (a3 != 0 && u_ok(a3, a4, 0)) {
-            if (u_read(a3, (void *)(uintptr_t)np, a4))
-                return (int64_t)np;
+        if (a3 != 0) {
+            uint64_t n = old < a4 ? old : a4;
+            if (n != 0 && u_ok(a3, n, 0) && u_ok(np, n, 1))
+                u_read(a3, (void *)(uintptr_t)np, n);
+            wheap_forget(a3);
         }
         return (int64_t)np;
     }
     case WIN32_API_HeapSize:
-        return 0;
+        return (int64_t)wheap_size(a3);
 
     /* --- v0.1.604: module, process, strings, time ---------------------- */
     case WIN32_API_GetModuleHandleA: {
@@ -5055,6 +5180,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 1;
     case WIN32_API_GetConsoleMode: {
         int32_t h32 = (int32_t)a1;
+        if (h32 == -10 && (shell_pipe_bound() || shell_input_bound())) {
+            st.last_error = 6;
+            return 0;
+        }
         uint32_t mode = 7;
         if (h32 != -10 && h32 != -11 && h32 != -12) {
             st.last_error = 6;          /* ERROR_INVALID_HANDLE */
@@ -5508,14 +5637,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 for (int x = 0; x < wd; x++) {
                     int xx = xs + x;
                     tmp[y * wd + x] = (xx >= 0 && yy >= 0 && xx < sw->w && yy < sw->h)
-                                          ? st.raster[yy * sw->w + xx] : 0;
+                                          ? wraster()[yy * sw->w + xx] : 0;
                 }
             }
             for (int y = 0; y < hd; y++)
                 for (int x = 0; x < wd; x++) {
                     int dx = xd + x, dy = yd + y;
                     if (dx >= 0 && dy >= 0 && dx < dw->w && dy < dw->h)
-                        st.raster[dy * dw->w + dx] = tmp[y * wd + x];
+                        wraster()[dy * dw->w + dx] = tmp[y * wd + x];
                 }
             kfree(tmp);
             return 1;
@@ -5644,7 +5773,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         int x1 = r[2] > w->w ? w->w : r[2], y1 = r[3] > w->h ? w->h : r[3];
         for (int y = y0; y < y1; y++)
             for (int x = x0; x < x1; x++)
-                st.raster[y * w->w + x] ^= 0xFFFFFFu;
+                wraster()[y * w->w + x] ^= 0xFFFFFFu;
         return 1;
     }
     case WIN32_API_SetBkColor: {
@@ -6307,6 +6436,427 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 65001;
     case WIN32_API_SetConsoleOutputCP:
         return 1;
+
+    /* --- lot 0.1.801 : imports used by sqlite3.exe -------------------- */
+    case WIN32_API_AcquireSRWLockExclusive:
+    case WIN32_API_ReleaseSRWLockExclusive:
+    case WIN32_API_InitializeSRWLock:
+    case WIN32_API_InitializeSListHead:
+        if (id == WIN32_API_InitializeSListHead && a1 != 0) {
+            uint64_t z = 0;
+            u_write(a1, &z, 8); u_write(a1 + 8, &z, 8);
+        } else if (id == WIN32_API_InitializeSRWLock && a1 != 0) {
+            uint64_t z = 0; u_write(a1, &z, 8);
+        }
+        return 0;
+    case WIN32_API_TryAcquireSRWLockExclusive:
+        return 1;
+    case WIN32_API_InterlockedPushEntrySList:
+        if (a1 != 0) {
+            uint64_t old = 0;
+            u_read(a1, &old, 8);
+            u_write(a1, &a1, 0);      /* placeholder to keep bounds clear */
+            uint64_t np = a2;
+            u_write(a1, &np, 8);
+        }
+        return 0;
+    case WIN32_API_InterlockedFlushSList:
+        if (a1 != 0) { uint64_t z = 0; u_write(a1, &z, 8); }
+        return 0;
+    case WIN32_API_EncodePointer:
+        return (int64_t)a1;
+    case WIN32_API_IsThreadAFiber:
+        return 0;
+    case WIN32_API_DebugBreak:
+    case WIN32_API_UnhandledExceptionFilter:
+        return 1;
+    case WIN32_API_CompareStringW: {
+        char x[256], y[256];
+        if (u_wstr_ascii(a3, x, sizeof x) < 0 || u_wstr_ascii(arg_on_stack(f, 5), y, sizeof y) < 0)
+            return 0;
+        int fold = (a2 & 1) != 0;
+        int c = 0;
+        if (fold) {
+            for (int i = 0; x[i]; i++) if (x[i] >= 'A' && x[i] <= 'Z') x[i] = (char)(x[i] + 32);
+            for (int i = 0; y[i]; i++) if (y[i] >= 'A' && y[i] <= 'Z') y[i] = (char)(y[i] + 32);
+        }
+        for (int i = 0; ; i++) {
+            unsigned char cx = (unsigned char)x[i], cy = (unsigned char)y[i];
+            if (cx != cy) { c = cx < cy ? 1 : 3; break; }
+            if (cx == 0) { c = 2; break; }
+        }
+        return (int64_t)c;
+    }
+    case WIN32_API_LCMapStringW: {
+        uint16_t src[256], dst[256];
+        uint32_t n = (uint32_t)a4;
+        if (a3 == 0 || n == 0) return 0;
+        if (n == 0xFFFFFFFFu) {
+            n = 0;
+            while (n < 255 && u_read(a3 + (uint64_t)n * 2, &src[n], 2) && src[n]) n++;
+        } else {
+            if (n > 255) n = 255;
+            for (uint32_t i = 0; i < n; i++)
+                if (!u_read(a3 + (uint64_t)i * 2, &src[i], 2)) return 0;
+        }
+        int lower = ((uint32_t)a2 & 0x100u) != 0;
+        int upper = ((uint32_t)a2 & 0x200u) != 0;
+        for (uint32_t i = 0; i < n; i++) {
+            uint16_t c = src[i];
+            if (c < 128) {
+                if (lower && c >= 'A' && c <= 'Z') c = (uint16_t)(c + 32);
+                if (upper && c >= 'a' && c <= 'z') c = (uint16_t)(c - 32);
+            }
+            dst[i] = c;
+        }
+        uint64_t out = arg_on_stack(f, 5);
+        uint64_t cap = arg_on_stack(f, 6);
+        if (out == 0 || cap == 0) return (int64_t)n;
+        if (cap < n + 1) return 0;
+        dst[n] = 0;
+        if (!u_write(out, dst, (n + 1) * 2)) return 0;
+        return (int64_t)n;
+    }
+    case WIN32_API_GetStringTypeW: {
+        uint32_t n = (uint32_t)a3;
+        uint64_t dst = a4;
+        for (uint32_t i = 0; i < n; i++) {
+            uint16_t ch = 0, ty = 0;
+            if (!u_read(a2 + (uint64_t)i * 2, &ch, 2)) return 0;
+            if (ch >= 'A' && ch <= 'Z') ty |= 0x101;       /* UPPER|ALPHA */
+            else if (ch >= 'a' && ch <= 'z') ty |= 0x102;  /* LOWER|ALPHA */
+            else if (ch >= '0' && ch <= '9') ty |= 0x4;    /* DIGIT */
+            else if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') ty |= 0x8;
+            else if (ch < 32) ty |= 0x20;
+            else if (ch < 128) ty |= 0x10;
+            if (ch == ' ' || ch == '\t') ty |= 0x40;
+            if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F') || (ch >= 'a' && ch <= 'f')) ty |= 0x80;
+            u_write(dst + (uint64_t)i * 2, &ty, 2);
+        }
+        return 1;
+    }
+    case WIN32_API_GetLocaleInfoW: {
+        const char *val = "en-US";
+        switch ((uint32_t)a2) {
+        case 0x0E: val = "."; break;
+        case 0x0F: val = ","; break;
+        case 0x1D: val = "/"; break;
+        case 0x1E: val = ":"; break;
+        case 0x59: val = "en"; break;
+        case 0x5A: val = "US"; break;
+        case 0x1004: val = "1252"; break;
+        case 0x1005: val = "437"; break;
+        default: break;
+        }
+        uint16_t w[64];
+        unsigned n = 0;
+        while (val[n] && n < 63) { w[n] = (uint16_t)(unsigned char)val[n]; n++; }
+        w[n] = 0;
+        if (a3 != 0 && a4 >= n + 1) u_write(a3, w, (n + 1) * 2);
+        return (int64_t)(n + 1);
+    }
+    case WIN32_API_GetACP: return 1252;
+    case WIN32_API_GetOEMCP: return 437;
+    case WIN32_API_IsValidCodePage: return 1;
+    case WIN32_API_GetCPInfo: {
+        if (a2 != 0) {
+            uint8_t z[20];
+            memset(z, 0, sizeof z);
+            uint32_t max = 1;
+            memcpy(z, &max, 4);
+            z[4] = '?';
+            u_write(a2, z, sizeof z);
+        }
+        return 1;
+    }
+    case WIN32_API_IsValidLocale: return 1;
+    case WIN32_API_EnumSystemLocalesW: return 1;
+    case WIN32_API_GetUserDefaultLCID: return 0x0409;
+    case WIN32_API_SystemTimeToTzSpecificLocalTime: {
+        if (a2 != 0 && a3 != 0) {
+            uint8_t st[16];
+            if (!u_read(a2, st, 16)) return 0;
+            u_write(a3, st, 16);
+        }
+        return 1;
+    }
+    case WIN32_API_GetDriveTypeW: {
+        char raw[128];
+        if (a1 != 0) u_wstr_ascii(a1, raw, sizeof raw);
+        return 3; /* DRIVE_FIXED */
+    }
+    case WIN32_API_FormatMessageW: return 0;
+    case WIN32_API_OutputDebugStringW: {
+        char s[256];
+        if (a1 != 0 && u_wstr_ascii(a1, s, sizeof s) >= 0) {
+            serial_write("win32: OutputDebugString ");
+            serial_write(s);
+            serial_write("\n");
+        }
+        return 0;
+    }
+    case WIN32_API_SetStdHandle: return 1;
+    case WIN32_API_SetEnvironmentVariableW: return 1;
+    case WIN32_API_CreateProcessW: st.last_error = 1; return 0;
+    case WIN32_API_GetExitCodeProcess: {
+        if (a2 != 0) { uint32_t c = 0; u_write(a2, &c, 4); }
+        return 1;
+    }
+    case WIN32_API_GetModuleHandleExW: {
+        if (a3 != 0) { uint64_t b = st.exe_base; u_write(a3, &b, 8); }
+        return 1;
+    }
+    case WIN32_API_PeekNamedPipe: return 0;
+    case WIN32_API_HeapCreate: return (int64_t)PE_HEAP_BASE;
+    case WIN32_API_HeapDestroy: return 1;
+    case WIN32_API_HeapCompact: return 0;
+    case WIN32_API_HeapValidate: return 1;
+    case WIN32_API_InitializeCriticalSectionEx: {
+        if (a1 != 0) {
+            uint64_t z = 0;
+            uint32_t lockcount = 0xFFFFFFFFu;
+            u_write(a1, &z, 8);            /* DebugInfo = NULL */
+            u_write(a1 + 8, &lockcount, 4); /* LockCount = -1 */
+            uint32_t rec = 0;
+            u_write(a1 + 12, &rec, 4);      /* RecursionCount = 0 */
+            u_write(a1 + 16, &z, 8);        /* OwningThread = NULL */
+            u_write(a1 + 24, &z, 8);        /* LockSemaphore = NULL */
+            uint64_t spin = a2;
+            u_write(a1 + 32, &spin, 8);     /* SpinCount */
+        }
+        return 1;
+    }
+    case WIN32_API_FlsAlloc: {
+        for (unsigned i = 0; i < WIN32_TLS_SLOTS; i++) {
+            if (!(st.tls_used & (1u << i))) {
+                st.tls_used |= 1u << i;
+                st.tls[i] = 0;
+                return (int64_t)i;
+            }
+        }
+        return 0xFFFFFFFFu;
+    }
+    case WIN32_API_FlsFree: {
+        if (a1 < WIN32_TLS_SLOTS) st.tls_used &= ~(1u << a1);
+        return 1;
+    }
+    case WIN32_API_FlsGetValue:
+        return a1 < WIN32_TLS_SLOTS ? (int64_t)st.tls[a1] : 0;
+    case WIN32_API_FlsSetValue:
+        if (a1 < WIN32_TLS_SLOTS) { st.tls[a1] = a2; return 1; }
+        return 0;
+    case WIN32_API_LockFileEx:
+    case WIN32_API_UnlockFileEx: return 1;
+    case WIN32_API_FlushViewOfFile: return 1;
+    case WIN32_API_GetOverlappedResult: {
+        if (a2 == 0) { st.last_error = 87; return 0; }
+        uint64_t done = 0;
+        u_read(a2 + 8, &done, 8);
+        if (a4 != 0) { uint32_t n = (uint32_t)done; u_write(a4, &n, 4); }
+        return 1;
+    }
+    case WIN32_API_GetFileSizeEx: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        int64_t sz = vfs_size(fh->fd);
+        if (sz < 0) sz = 0;
+        if (a2 == 0 || !u_write(a2, &sz, 8)) { st.last_error = 87; return 0; }
+        return 1;
+    }
+    case WIN32_API_SetFilePointerEx: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        int64_t dist = (int64_t)a2;
+        int whence = (int)a4 == 1 ? 1 : ((int)a4 == 2 ? 2 : 0);
+        int64_t r = vfs_seek(fh->fd, dist, whence);
+        if (r < 0) { st.last_error = 131; return 0; }
+        if (a3 != 0 && !u_write(a3, &r, 8)) return 0;
+        return 1;
+    }
+    case WIN32_API_SetFileAttributesW: {
+        char raw[128], path[128];
+        if (u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 2; return 0;
+        }
+        struct wc_stat stt;
+        if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0; }
+        if (vfs_set_readonly(path, (a2 & 1u) ? 1 : 0) != 0 ||
+            vfs_set_hidden(path, (a2 & 2u) ? 1 : 0) != 0 ||
+            vfs_set_system(path, (a2 & 4u) ? 1 : 0) != 0) {
+            st.last_error = 5; return 0;
+        }
+        return 1;
+    }
+    case WIN32_API_CreateFileMappingW: {
+        uint64_t hfile = a1;
+        uint32_t hi = (uint32_t)a4;
+        uint32_t lo = (uint32_t)arg_on_stack(f, 5);
+        uint64_t upname = arg_on_stack(f, 6);
+        int file_backed = 0;
+        char fpath[128];
+        uint64_t fsize = 0;
+        struct win32_file *fh = NULL;
+        fpath[0] = '\0';
+        if ((int64_t)hfile != -1) {
+            fh = file_for(hfile);
+            if (fh == NULL) { st.last_error = 6; return 0; }
+            int64_t fsz = vfs_size(fh->fd);
+            if (fsz <= 0) { st.last_error = 87; return 0; }
+            uint64_t want = ((uint64_t)hi << 32) | lo;
+            if (hi != 0 || want > (uint64_t)fsz) { st.last_error = 87; return 0; }
+            if (want == 0) want = (uint64_t)fsz;
+            file_backed = 1; fsize = want;
+            copy_str(fpath, sizeof fpath, fh->path);
+        }
+        char name[64]; name[0] = '\0';
+        if (upname != 0 && u_wstr_ascii(upname, name, sizeof name) < 0) {
+            st.last_error = 87; return 0;
+        }
+        if (name[0] != '\0') {
+            for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++) {
+                if (wsecs[i].used && wsecs[i].named && strcmp(wsecs[i].name, name) == 0) {
+                    wsecs[i].handles++;
+                    return (int64_t)(0x6B000000ULL + i);
+                }
+            }
+        }
+        uint32_t size = file_backed ? (uint32_t)fsize : lo;
+        if (!file_backed && (hi != 0 || size == 0)) { st.last_error = 87; return 0; }
+        uint32_t pages = (size + 4095u) / 4096u;
+        if (pages == 0) pages = 1;
+        if (pages > WIN32_SECTION_PAGES) { st.last_error = 8; return 0; }
+        int slot = -1;
+        for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++)
+            if (!wsecs[i].used) { slot = (int)i; break; }
+        if (slot < 0) { st.last_error = 8; return 0; }
+        struct win32_section *sec = &wsecs[slot];
+        memset(sec, 0, sizeof *sec);
+        sec->used = 1;
+        sec->named = name[0] != '\0';
+        if (sec->named) memcpy(sec->name, name, sizeof sec->name);
+        sec->npages = pages;
+        sec->handles = 1;
+        for (uint32_t i = 0; i < pages; i++) {
+            uint64_t phys = pmm_alloc_frame();
+            if (phys == 0) {
+                sec->npages = i; wsec_free_frames(sec);
+                memset(sec, 0, sizeof *sec); st.last_error = 8; return 0;
+            }
+            memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
+            sec->frames[i] = phys;
+        }
+        if (file_backed) {
+            sec->file_backed = 1;
+            sec->file_size = fsize;
+            copy_str(sec->path, sizeof sec->path, fpath);
+            int64_t oldpos = vfs_seek(fh->fd, 0, 1);
+            if (oldpos < 0) oldpos = 0;
+            vfs_seek(fh->fd, 0, 0);
+            uint64_t remaining = fsize;
+            for (uint32_t i = 0; i < pages && remaining > 0; i++) {
+                uint64_t chunk = remaining > 4096 ? 4096 : remaining;
+                vfs_read(fh->fd, (void *)(uintptr_t)pmm_phys_to_virt(sec->frames[i]), chunk);
+                remaining -= chunk;
+            }
+            vfs_seek(fh->fd, oldpos, 0);
+        }
+        return (int64_t)(0x6B000000ULL + (uint64_t)slot);
+    }
+    case WIN32_API_FindFirstFileW:
+    case WIN32_API_FindFirstFileExW: {
+        char raw[128], path[128], pat[64], dir[128];
+        if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0)
+            return INVALID_HANDLE_VALUE;
+        int last = -1;
+        for (int i = 0; path[i]; i++) if (path[i] == '/') last = i;
+        if (last < 0) { copy_str(dir, sizeof dir, "/"); copy_str(pat, sizeof pat, path); }
+        else {
+            copy_str(dir, sizeof dir, path);
+            dir[last > 0 ? last : 1] = '\0';
+            copy_str(pat, sizeof pat, path + last + 1);
+        }
+        if (pat[0] == '\0') copy_str(pat, sizeof pat, "*");
+        for (unsigned i = 0; i < WIN32_MAX_FINDS; i++) {
+            if (st.finds[i].used) continue;
+            st.finds[i].used = 1;
+            copy_str(st.finds[i].dir, sizeof st.finds[i].dir, dir);
+            copy_str(st.finds[i].pat, sizeof st.finds[i].pat, pat);
+            st.finds[i].idx = 0;
+            struct win32_find *fnd = &st.finds[i];
+            for (;;) {
+                struct wc_dirent de;
+                memset(&de, 0, sizeof de);
+                if (vfs_readdir(fnd->dir, fnd->idx, &de) != 0) {
+                    fnd->used = 0; st.last_error = 2; return INVALID_HANDLE_VALUE;
+                }
+                fnd->idx++;
+                if (de.name[0] == '\0') { fnd->used = 0; st.last_error = 2; return INVALID_HANDLE_VALUE; }
+                if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0) continue;
+                if (!win32_wild_match(fnd->pat, de.name)) continue;
+                char full[256]; unsigned o = 0;
+                for (unsigned k = 0; fnd->dir[k] && o + 80 < sizeof full; k++) full[o++] = fnd->dir[k];
+                if (o == 0 || full[o - 1] != '/') full[o++] = '/';
+                for (unsigned k = 0; de.name[k] && o + 65 < sizeof full; k++) full[o++] = de.name[k];
+                full[o] = '\0';
+                uint8_t fa[320], fw[592];
+                win32_find_fill(full, de.name, &de, fa);
+                memset(fw, 0, sizeof fw);
+                memcpy(fw, fa, 44);
+                for (int k = 0; k < 260; k++) { fw[44 + k * 2] = fa[44 + k]; fw[45 + k * 2] = 0; }
+                uint64_t data = (id == WIN32_API_FindFirstFileExW) ? a3 : a2;
+                if (!u_write(data, fw, sizeof fw)) return INVALID_HANDLE_VALUE;
+                return (int64_t)(0x400 + i);
+            }
+        }
+        st.last_error = 8;
+        return INVALID_HANDLE_VALUE;
+    }
+    case WIN32_API_FindNextFileW: {
+        if (a1 < 0x400 || a1 >= 0x400 + WIN32_MAX_FINDS) return 0;
+        struct win32_find *fnd = &st.finds[a1 - 0x400];
+        if (!fnd->used) return 0;
+        for (;;) {
+            struct wc_dirent de;
+            memset(&de, 0, sizeof de);
+            if (vfs_readdir(fnd->dir, fnd->idx, &de) != 0) return 0;
+            fnd->idx++;
+            if (de.name[0] == '\0') return 0;
+            if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0) continue;
+            if (!win32_wild_match(fnd->pat, de.name)) continue;
+            char full[256]; unsigned o = 0;
+            for (unsigned k = 0; fnd->dir[k] && o + 80 < sizeof full; k++) full[o++] = fnd->dir[k];
+            if (o == 0 || full[o - 1] != '/') full[o++] = '/';
+            for (unsigned k = 0; de.name[k] && o + 65 < sizeof full; k++) full[o++] = de.name[k];
+            full[o] = '\0';
+            uint8_t fa[320], fw[592];
+            win32_find_fill(full, de.name, &de, fa);
+            memset(fw, 0, sizeof fw);
+            memcpy(fw, fa, 44);
+            for (int k = 0; k < 260; k++) { fw[44 + k * 2] = fa[44 + k]; fw[45 + k * 2] = 0; }
+            if (!u_write(a2, fw, sizeof fw)) return 0;
+            return 1;
+        }
+    }
+    case WIN32_API_WaitForSingleObjectEx:
+        return win32_compat_call(f, WIN32_API_WaitForSingleObject, a1, a2, 0, 0, upcalled);
+    case WIN32_API_FreeLibraryAndExitThread:
+        return 0;
+    case WIN32_API_RtlPcToFileHeader: {
+        if (a2 != 0) { uint64_t b = st.exe_base; u_write(a2, &b, 8); }
+        return (int64_t)st.exe_base;
+    }
+    case WIN32_API_RtlCaptureContext: {
+        if (a1 != 0) {
+            uint8_t z[1232];
+            memset(z, 0, sizeof z);
+            u_write(a1, z, sizeof z);
+            uint64_t rsp = f->user_rsp;
+            u_write(a1 + 152, &rsp, 8);   /* CONTEXT.Rsp */
+        }
+        return 0;
+    }
 
     default:
         serial_write("win32: unknown api ");
@@ -7096,7 +7646,12 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
 /* --- entry points ---------------------------------------------------- */
 void win32_begin(const struct win32_run_info *info)
 {
+    if (st.raster != NULL) {
+        kfree(st.raster);
+        st.raster = NULL;
+    }
     memset(&st, 0, sizeof st);
+    wheap_clear();
     {
         const char *icwd = proc_getcwd();
         copy_str(st.cwd, sizeof st.cwd, icwd != NULL && icwd[0] != '\0' ? icwd : "/");
@@ -7146,6 +7701,10 @@ static void gui_end(void);
 void win32_end(void)
 {
     gui_end();
+    if (st.raster != NULL) {
+        kfree(st.raster);
+        st.raster = NULL;
+    }
     for (unsigned i = 0; i < WIN32_MAX_FILE_HANDLES; i++) {
         if (st.files[i].used) {
             vfs_close(st.files[i].fd);
@@ -8989,15 +9548,21 @@ struct win32_snap {
     uint64_t ucrt_errno_cell, ucrt_strerror_buf, ucrt_tm_out;
 };
 #define WP_SNAP_MAX 4
-static struct win32_snap ws_snaps[WP_SNAP_MAX];
+static struct win32_snap *ws_snaps[WP_SNAP_MAX];
 static int ws_depth;
 
 int win32_child_begin(void)
 {
     if (ws_depth >= WP_SNAP_MAX)
         return -1;
-    struct win32_snap *s = &ws_snaps[ws_depth];
+    if (ws_snaps[ws_depth] == NULL) {
+        ws_snaps[ws_depth] = (struct win32_snap *)kmalloc(sizeof(struct win32_snap));
+        if (ws_snaps[ws_depth] == NULL)
+            return -1;
+    }
+    struct win32_snap *s = ws_snaps[ws_depth];
     s->st = st;
+    st.raster = NULL;             /* parent surface stays owned by s->st */
     memcpy(s->threads, threads, sizeof threads);
     s->th_cur = th_cur;
     s->th_next_tid = th_next_tid;
@@ -9051,7 +9616,13 @@ void win32_child_end(void)
     if (ws_depth <= 0)
         return;
     ws_depth--;
-    struct win32_snap *s = &ws_snaps[ws_depth];
+    struct win32_snap *s = ws_snaps[ws_depth];
+    if (s == NULL)
+        return;
+    if (st.raster != NULL) {
+        kfree(st.raster);
+        st.raster = NULL;
+    }
     st = s->st;
     memcpy(threads, s->threads, sizeof threads);
     th_cur = s->th_cur;
@@ -9081,4 +9652,6 @@ void win32_child_end(void)
     ucrt_errno_cell = s->ucrt_errno_cell;
     ucrt_strerror_buf = s->ucrt_strerror_buf;
     ucrt_tm_out = s->ucrt_tm_out;
+    kfree(s);
+    ws_snaps[ws_depth] = NULL;
 }

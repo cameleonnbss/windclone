@@ -103,6 +103,7 @@ static void header(void)
 static int show_default(void)
 {
     struct wc_statfs st;
+    wc_disk_scan();
     header();
     if (wc_statfs("/", &st) == 0)
         show_row("tmpfs", "/", &st);
@@ -186,6 +187,7 @@ void _start(int argc, char **argv)
         i++;
     }
     int rc = 0;
+    wc_disk_scan();
     if (i >= argc) {
         rc = show_default();
     } else {

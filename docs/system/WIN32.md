@@ -1165,8 +1165,8 @@ auteurs et la licence sont crédités dans `docs/CREDITS.md` et
 - **7z.exe x64** (7-Zip) : échoue au chargement statique (imports
   `OLEAUT32` ordinaux 2, 4, 6, 7, 9, 10, 149, 40 APIs kernel32 et 15 msvcrt
   manquantes).
-- **sqlite3.exe x64** : échoue (82 APIs kernel32 manquantes dans l'import
-  statique).
+- **sqlite3.exe x64** : échouait dans ce lot (82 APIs kernel32 manquantes
+  dans l'import statique) ; il passe depuis le lot 0.1.811 (voir plus bas).
 - **xxhsum.exe** : échoue (18 anciennes fonctions msvcrt manquantes).
 
 ### Limites restantes
@@ -1440,3 +1440,106 @@ Base `main` 0.1.781, version finale 0.1.782.
   partagé 3000 dans `WC_Lot11Shared`, second processus qui lit 3000 par
   `OpenFileMappingA`, libération au dernier handle) dans la section [12] ; E1M2 a trois monstres et sortie E1M2 ->
   E1M3 dans [7b] (voir `docs/apps/JEUX-EXE.md`).
+
+## Lot jeux et compatibilite .exe 0.1.838 : SQLite 3.55.0, registre, fichiers positionnes, tas
+
+Base `main` 0.1.837 (les lots noyau 0.1.830 et suivants restent en place), version finale 0.1.838.
+
+### API Win32 ajoutees (ids 741..794, `WIN32_API_COUNT` 794 ; les ids 0..740 de main, dont CreateProcessA/W, GetExitCodeProcess, OpenEvent/Mutex/SemaphoreA et OpenFileMappingA, sont conserves)
+
+- Code : `src/kernel/compat/win32/{win32.c,win32_ucrt.h,win32_gui.inc}`,
+  `src/kernel/include/win32_api.h`, `src/kernel/fs/binfmt_pe_run.c`.
+- Imports de `sqlite3.exe` : fibres et TLS (`FlsAlloc`, `FlsFree`,
+  `FlsGetValue`, `FlsSetValue`, `IsThreadAFiber`), verrous SRW
+  (`InitializeSRWLock`, `AcquireSRWLockExclusive`,
+  `ReleaseSRWLockExclusive`, `TryAcquireSRWLockExclusive`), sections et
+  listes (`InitializeSListHead`, `InterlockedPushEntrySList`,
+  `InterlockedFlushSList`), code page et locale (`GetACP`, `GetOEMCP`,
+  `GetCPInfo`, `IsValidCodePage`, `CompareStringW`, `GetStringTypeW`,
+  `LCMapStringW`, `EnumSystemLocalesW`, `GetLocaleInfoW`,
+  `GetUserDefaultLCID`, `IsValidLocale`, `SystemTimeToTzSpecificLocalTime`),
+  tas (`HeapCreate`, `HeapDestroy`, `HeapCompact`, `HeapValidate`),
+  fichiers et E/S (`CreateFileMappingW`, `GetFileSizeEx`,
+  `SetFilePointerEx`, `SetEndOfFile`, `LockFileEx`, `UnlockFileEx`,
+  `FlushViewOfFile`, `GetOverlappedResult`, `PeekNamedPipe`,
+  `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`,
+  `SetFileAttributesW`, `GetDriveTypeW`, `FormatMessageW`),
+  processus et threads (`CreateProcessW`, `GetExitCodeProcess`,
+  `WaitForSingleObjectEx`, `FreeLibraryAndExitThread`, `GetModuleHandleExW`,
+  `SetEnvironmentVariableW`, `SetStdHandle`, `OutputDebugStringW`,
+  `DebugBreak`, `EncodePointer`, `RtlPcToFileHeader`, `RtlCaptureContext`,
+  `UnhandledExceptionFilter`). `W` et `A` partagent le meme etat noyau.
+- **Tas** : `HeapAlloc`/`HeapReAlloc`/`HeapFree`/`HeapSize` tiennent des
+  metadonnees par bloc (`wheap`, 8192 entrees, taille arrondie a 16 octets,
+  remises a zero par `win32_begin`). `HeapSize` lit le pointeur en `a3`
+  (3e argument Win64) et rend la taille reelle du bloc.
+- **Fichiers positionnes** : `ReadFile` et `WriteFile` lisent le 5e argument
+  `lpOverlapped` sur la pile quand il est non nul et positionnent le
+  descripteur VFS sur `Offset` (octets 16..23 de `OVERLAPPED`) avant l'E/S ;
+  `InternalHigh` est mis a jour avec le nombre d'octets transferes. Sans ce
+  positionnement, SQLite ecrivait ses pages a l'offset courant et la base
+  etait refusee (`file is not a database`).
+- **Entree standard pipe** : `ReadFile(STD_INPUT_HANDLE)` lit le tube du shell
+  (`shell_pipe_read`) ou la redirection `<` (`shell_input_read`) ;
+  `GetFileType(STD_INPUT_HANDLE)` rend `FILE_TYPE_PIPE` (3) et
+  `GetConsoleMode(STD_INPUT_HANDLE)` echoue avec `ERROR_INVALID_HANDLE` (6)
+  des qu'un tube ou une entree redirigee est lie. SQLite lit alors son script
+  SQL sur stdin au lieu de rester en mode interactif.
+- **PEB et parametres de processus** : `binfmt_pe_run.c` renseigne
+  `PEB+0x20` (`RTL_USER_PROCESS_PARAMETERS` a `PE_PARAM_BASE+0x800`),
+  `PEB+0x30` (`ProcessHeap`), les versions OS, un `Ldr` minimal et les
+  chaines UTF-16 (repertoire courant, chemin DLL, chemin image, ligne de
+  commande, environnement). `ucrt_build_args` respecte les guillemets : un
+  argument entre guillemets (ex. SQLite `:memory: "select 40+2 as answer;"`)
+  reste un seul element de `wargv`, au lieu d'etre decoupe sur les espaces.
+- **Registre** : registre en memoire noyau (64 cles, 24 valeurs, 256 octets)
+  adosse aux API `RegCreateKeyExA/W`, `RegOpenKeyExA/W`, `RegSetValueExA/W`,
+  `RegQueryValueExA/W`, `RegDeleteValueA/W`, `RegDeleteKeyA/W`,
+  `RegEnumKeyExA/W`, `RegEnumValueA/W`, `RegCloseKey` ;
+  `HelloCompat.exe regwrite/regread` le prouve dans `test-pe.py`.
+- **Console** : `CONOUT$`, `CONIN$` et `CONERR$` renvoient les handles std ;
+  `GetStartupInfoW` est un stub reel ; `WriteConsoleW` et `WriteFile`
+  passent par la console WindClone.
+- **Binaire SQLite** : reconstruit depuis l'amalgamation officielle 3.55.0
+  (domaine public, `-Os`, shell reduit, shims UCRT locaux) pour faire 907 264
+  octets au lieu de 4 392 960 : un binaire plus gros depassait le seuil memoire
+  de l'initrd en 512 Mio et provoquait l'OOM de fzf/gron. Version, requetes,
+  creation et relecture de base sont verifiees ci-dessous.
+- **Preuve SQLite** : `tools/tests/freeware-test.py` execute
+  `perun /apps/sqlite3.exe --version` (`3.55.0`), une requete en memoire
+  (`select 40+2 as answer;` -> `42`), un script SQL en tube qui cree
+  `/tmp/sq.db` (`sqlite-ok`), puis relit la base persistee avec
+  `type /tmp/sqlr.sql | perun /apps/sqlite3.exe /tmp/sq.db`
+  (`sqlite-ok`, code 0). Captures PNG reelles `captures/freeware-sqlite-01.png`
+  a `04.png`, et `captures/solitaire-0.1.838.png` /
+  `captures/solitaire-0.1.838-2.png` pour le solitaire.
+- **Solitaire** : `U` annule la derniere action (pile de 32 instantanes du
+  plateau) ; `/solitaire.save` enregistre aussi le plateau codage hex
+  (`board=...`) et le rouvrir reprend la partie (`solitaire: resumed stock=...
+  waste=... score=...`). `N` distribue une nouvelle partie et vide la pile.
+- **OVERLAPPED 64 bits corrige** : `OVERLAPPED.Offset` (DWORD a +16) et
+  `OVERLAPPED.OffsetHigh` (DWORD a +20) sont lus separement et combines en
+  `int64_t` pour `vfs_seek`; l'offset n'est jamais ecrase. La completion
+  ecrit `Internal=0` a +0 et `InternalHigh=octets transferes` a +8 ;
+  `GetOverlappedResult` relit `InternalHigh` et rend le nombre dans
+  `lpNumberOfBytesTransferred`. En cas d'offset hors limites, `ReadFile` /
+  `WriteFile` rendent 0, zeroent `lpNumberOfBytesRead` et posent l'erreur 87.
+  `HelloCompat.exe overlap` (`test-pe.py` section 18) ecrit/relit a l'offset
+  16, puis tente une ecriture a `0x100000010` (`OffsetHigh=1`) : elle n'est
+  pas repliee sur l'offset 16, les octets a 16 restent `MID16` et la taille
+  reste 21. Les fichiers VFS tmpfs sont limites a 4 Mio (4 194 304 octets).
+- **Tas, threads, GDI, registre** : `HelloCompat.exe api801` verifie
+  `SetThreadPriority`/`GetThreadPriority`, `GetTimeZoneInformation`,
+  `CreateFontA`, `ExtCreatePen`, `HeapAlloc`/`HeapSize`/`HeapReAlloc`/
+  `HeapFree`; `HelloCompat.exe regwrite` puis `regread` dans un second
+  processus verifient le registre noyau. `test-pe.py` sections 16 a 18
+  exigent `pe: exit=0` pour chaque mode.
+- **Moteur de cartes** : `src/kernel/include/wccards.h` fournit les regles
+  pures reutilisables (encodage carte, `wc_deck_fill`, `wc_deck_shuffle`,
+  `wc_card_to_tableau`, `wc_card_to_foundation`). Le solitaire l'utilise pour
+  la distribution, le melange et les poses ; `U` annule, `N` redistribue.
+- **Limites** : les verrous de fichier sont cooperatifs (succes sans conflit
+  entre processus), `CreateProcessW` reste local a WindClone, les API de
+  locale renvoient les valeurs par defaut, les fichiers VFS tmpfs sont
+  limites a 4 Mio (pas de fichier sparse > 4 Gio), et le rendu GDI reste
+  celui du lot 0.1.782.

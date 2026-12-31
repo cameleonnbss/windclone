@@ -374,6 +374,13 @@ head -c 2048 /dev/zero | tr '\0' a > "$TMP/dud/f"
 chk du_s "$("$B/du_host_bin" -s "$TMP/dud" | wc -l | tr -d ' ')" "1"
 chk du_h "$("$B/du_host_bin" -s -h "$TMP/dud" | cut -f1)" "2.0K"
 chk df_h "$("$B/df_host_bin" -h | head -n 1 | grep -c '%')" "1"
+# 0.1.840 : ls -l shows char devices with major, minor; /dev/null and /dev/zero read.
+chk ls_dev_null_type "$("$B/ls_host_bin" -l /dev/null | grep -c '^c.*1, 3')" "1"
+chk ls_dev_zero_rdev "$("$B/ls_host_bin" -l /dev/zero | grep -c '1, 5')" "1"
+chk cat_dev_null "$("$B/cat_host_bin" /dev/null | wc -c | tr -d ' ')" "0"
+chk dd_dev_zero "$(dd if=/dev/zero bs=4 count=1 2>/dev/null | wc -c | tr -d ' ')" "4"
+chk mknod_usage "$("$B/mknod_host_bin" 2>&1 | grep -c usage)" "1"
+chk mknod_badtype "$("$B/mknod_host_bin" /dev/x z 1 3 2>&1 | grep -c invalid)" "1"
 
 # env, printenv, id, whoami, uname -a, sleep fractions
 chk env_cmd "$("$B/env_host_bin" FOO=envtest /usr/bin/env | grep '^FOO=')" "FOO=envtest"

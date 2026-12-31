@@ -80,6 +80,10 @@ static inline int is_liquid(int b)
     return b == WC_B_WATER || b == WC_B_LAVA;
 }
 
+/* the Nether portal is drawn in the blended pass like the liquids, but it
+ * is not a liquid for the flow rules (bdef solid = 0, so it is passable) */
+static inline int is_portal(int b) { return b == WC_B_NETHER_PORTAL; }
+
 static inline int face_transparent(int nb, int blk)
 {
     if (nb == WC_B_AIR) return 1;
@@ -171,12 +175,12 @@ static void fill_chunk(int cx, int cz)
                     if (y > ymax) ymax = y;
                     continue;
                 }
-                if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
+                if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA && !is_portal(blk))) {
                     /* tall grass, flower: two crossed cut-out quads (torches
                      * took the billboard branch above) */
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
@@ -185,32 +189,32 @@ static void fill_chunk(int cx, int cz)
                 int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
                 if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx + 2] - 3) &&
                     x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx] - 3) &&
                     x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 2][lx + 1] - 3) &&
                     z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz][lx + 1] - 3) &&
                     z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
                 if (y < ymin) ymin = y;
@@ -1802,14 +1806,14 @@ static void render_world(int ww, int wh)
     }
 
     compute_sky();
-    if (weather_rain) {
+    if (weather_rain && !dim) {
         /* rainy sky: darker zenith and horizon, greyer clouds */
         sky_r = fmul(sky_r, 53000); sky_g = fmul(sky_g, 53000); sky_b = fmul(sky_b, 53000);
         horizon_r = fmul(horizon_r, 53000); horizon_g = fmul(horizon_g, 53000); horizon_b = fmul(horizon_b, 53000);
     }
     {
         int l = (int)(day_light >> 16);
-        if (weather_rain) l = l * 4 / 5;
+        if (weather_rain && !dim) l = l * 4 / 5;
         if (l > 235) l = 235;
         int cr = l + 18, cg = l + 18, cb = l + 24;
         if (cr > 255) cr = 255;
@@ -1862,7 +1866,9 @@ static void render_world(int ww, int wh)
     if (maxdist > 48) maxdist = 48;
     r_maxd = maxdist;
     fix max_t = maxdist << 16;
-    fix fogstart = fmul(max_t, 43000);
+    /* lot 0.1.841: dense crimson haze in the Nether (fog colour comes from
+     * the horizon colour set by compute_sky) */
+    fix fogstart = fmul(max_t, dim ? 30000 : 43000);
     r_fogstart0 = fogstart;
     r_fogmaxt = max_t;
     r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
@@ -1899,9 +1905,9 @@ static void render_world(int ww, int wh)
             fix s1 = fmul(dx1, sun_dx) + sdy + fmul(dz1, sun_dz);
             sky_row_sun0 = s0;
             sky_row_dsun = (fix)(((int64_t)(s1 - s0) * 128) / rw);
-            sky_row_sunctr = sun_dy > 0 ? ((s0 > 60000 || s1 > 60000)) : ((s0 < -60000 || s1 < -60000));
-            sky_row_stars = (is_night_now && row_dy > 0) ? 1 : 0;
-            if (CLOUDS_ON && row_dy > 6000) {
+            sky_row_sunctr = (!dim && sun_dy > 0) ? ((s0 > 60000 || s1 > 60000)) : ((s0 < -60000 || s1 < -60000));
+            sky_row_stars = (!dim && is_night_now && row_dy > 0) ? 1 : 0;
+            if (!dim && CLOUDS_ON && row_dy > 6000) {
                 fix invh = fdiv((fix)(56 << 16), row_dy);
                 fix cx0 = fmul(dx0, invh) + cloud_x, cx1 = fmul(dx1, invh) + cloud_x;
                 fix cz0 = fmul(dz0, invh) + cloud_z, cz1 = fmul(dz1, invh) + cloud_z;
@@ -2057,7 +2063,8 @@ static void render_world(int ww, int wh)
         for (int k = 0; k < ntf; k++) {
             uint32_t f = tf_f[k];
             int blk = (int)((f >> 15) & 255);
-            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA : LAVA_ALPHA;
+            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA :
+                      is_portal(blk) ? GLASS_ALPHA : LAVA_ALPHA;
             int bx_ = tf_x0[k] + (int)(f & 7), by_ = (int)((f >> 6) & 63), bz_ = tf_z0[k] + (int)((f >> 3) & 7);
             int fdir = (int)((f >> 12) & 7);
             draw_face(bx_, by_, bz_, fdir, blk);

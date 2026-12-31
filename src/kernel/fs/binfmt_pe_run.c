@@ -1227,6 +1227,30 @@ static int setup_tls(const struct pe_module *exe, uint64_t *callbacks,
     p64(teb + 0x60, PE_PEB_BASE);                     /* PEB             */
     uint8_t *peb = (uint8_t *)(uintptr_t)PE_PEB_BASE;
     p64(peb + 0x10, exe->base);                       /* ImageBaseAddress */
+    p64(peb + 0x30, PE_HEAP_BASE);                    /* ProcessHeap */
+    p32((uint8_t *)peb + 0x118, 10);                  /* OSMajorVersion */
+    p32((uint8_t *)peb + 0x11C, 0);                   /* OSMinorVersion */
+    {
+        uint16_t build = 19045, csd = 0;
+        memcpy(peb + 0x120, &build, 2);
+        memcpy(peb + 0x122, &csd, 2);
+    }
+    p32((uint8_t *)peb + 0x124, 2);                   /* OSPlatformId */
+    p32((uint8_t *)peb + 0x128, exe->h.subsystem == 2 ? 2 : 3);
+    p64((uint8_t *)peb + 0x18, PE_PEB_BASE + 0x200);  /* Ldr */
+    {
+        uint8_t *ldr = (uint8_t *)(uintptr_t)(PE_PEB_BASE + 0x200);
+        p32(ldr, 0x58);
+        ldr[4] = 1;
+        uint64_t l1 = PE_PEB_BASE + 0x200 + 0x10;
+        uint64_t l2 = PE_PEB_BASE + 0x200 + 0x20;
+        uint64_t l3 = PE_PEB_BASE + 0x200 + 0x30;
+        uint64_t lists[3] = { l1, l2, l3 };
+        for (unsigned k = 0; k < 3; k++) {
+            p64((uint8_t *)(uintptr_t)lists[k], lists[k]);
+            p64((uint8_t *)(uintptr_t)lists[k] + 8, lists[k]);
+        }
+    }
 
     /* KUSER_SHARED_DATA at 0x7FFE0000: Go's runtime reads InterruptTime
      * (0x008) and SystemTime (0x014) directly, plus version fields. The page
@@ -1513,6 +1537,44 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
         }
         cmdline[n] = '\0';
         memcpy((void *)(uintptr_t)PE_PARAM_BASE, cmdline, n + 1);
+        /* Minimal RTL_USER_PROCESS_PARAMETERS for PEB.ProcessParameters. */
+        uint8_t *pp = (uint8_t *)(uintptr_t)(PE_PARAM_BASE + 0x800);
+        memset(pp, 0, 0x800);
+        p32(pp + 0x00, 0x7F0);
+        p32(pp + 0x04, 0x100);
+        p32(pp + 0x08, 0);
+        p64(pp + 0x10, (uint64_t)(int64_t)-11);       /* ConsoleHandle */
+        p64(pp + 0x20, (uint64_t)(int64_t)-10);       /* StandardInput */
+        p64(pp + 0x28, (uint64_t)(int64_t)-11);       /* StandardOutput */
+        p64(pp + 0x30, (uint64_t)(int64_t)-12);       /* StandardError */
+        uint16_t *cw = (uint16_t *)(uintptr_t)(PE_PARAM_BASE + 0xC00);
+        unsigned wn = 0;
+        for (unsigned k = 0; k < n && wn + 1 < 255; k++) cw[wn++] = (uint16_t)(unsigned char)cmdline[k];
+        cw[wn] = 0;
+        uint16_t *iw = (uint16_t *)(uintptr_t)(PE_PARAM_BASE + 0xE00);
+        unsigned in = 0;
+        for (unsigned k = 0; path[k] && in + 1 < 63; k++) iw[in++] = (uint16_t)(unsigned char)path[k];
+        iw[in] = 0;
+        uint16_t *ew = (uint16_t *)(uintptr_t)(PE_PARAM_BASE + 0xE80);
+        const char *env = "PATH=C:\\Windows\\System32;C:\\Windows";
+        unsigned en = 0;
+        while (env[en] && en + 2 < 95) { ew[en] = (uint16_t)(unsigned char)env[en]; en++; }
+        ew[en] = 0; ew[en + 1] = 0;
+        /* CURDIR.DosPath at 0x38, DllPath 0x50, ImagePathName 0x60, CommandLine 0x70 */
+        uint8_t *us;
+        us = pp + 0x38; uint16_t ln = 6; memcpy(us, &ln, 2); ln = 8; memcpy(us + 2, &ln, 2);
+        uint64_t cur = PE_PARAM_BASE + 0xE60;
+        p64(us + 8, cur);
+        uint16_t *curw = (uint16_t *)(uintptr_t)cur;
+        const char *cwd = "C:\\"; for (unsigned k = 0; k < 4; k++) curw[k] = (uint16_t)(unsigned char)cwd[k];
+        us = pp + 0x50; ln = 0; memcpy(us, &ln, 2); ln = 2; memcpy(us + 2, &ln, 2);
+        p64(us + 8, PE_PARAM_BASE + 0xE70);
+        us = pp + 0x60; ln = (uint16_t)(in * 2); memcpy(us, &ln, 2); ln = (uint16_t)((in + 1) * 2); memcpy(us + 2, &ln, 2);
+        p64(us + 8, (uint64_t)(uintptr_t)iw);
+        us = pp + 0x70; ln = (uint16_t)(wn * 2); memcpy(us, &ln, 2); ln = (uint16_t)((wn + 1) * 2); memcpy(us + 2, &ln, 2);
+        p64(us + 8, (uint64_t)(uintptr_t)cw);
+        p64(pp + 0x80, (uint64_t)(uintptr_t)ew);
+        p64((uint8_t *)(uintptr_t)PE_PEB_BASE + 0x20, PE_PARAM_BASE + 0x800);
     }
 
     /* Heap window: 1 MiB of user-writable pages; HeapAlloc bumps inside it. */

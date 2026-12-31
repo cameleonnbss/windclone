@@ -252,6 +252,7 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st);
  * of the opened path. */
 int64_t vfs_fstatfs(int fd, struct wc_statfs *st);
 int64_t vfs_chmod(const char *path, uint32_t mode);
+int64_t vfs_mknod(const char *path, uint32_t mode, uint32_t major, uint32_t minor);
 int64_t vfs_rmdir(const char *path);
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
 int64_t vfs_seek(int fd, int64_t off, int whence);

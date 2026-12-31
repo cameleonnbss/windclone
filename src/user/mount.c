@@ -1,6 +1,10 @@
-/* WindClone — /bin/mount: list mounts from /proc/mounts or mount a tmpfs.
- *   mount [-t TYPE]                 list /proc/mounts, optional type filter
- *   mount -t tmpfs [SOURCE] TARGET  add a real runtime mount in the kernel
+/* WindClone — /bin/mount: list mounts, mount a FAT block device or tmpfs,
+ * and remount read-only/read-write (0.1.840).
+ *   mount [-t TYPE]                 list /proc/mounts
+ *   mount -t tmpfs [-o size=SIZE] [SOURCE] TARGET
+ *   mount /dev/sdX1 TARGET
+ *   mount -o ro /dev/sdX1 TARGET
+ *   mount -o remount,ro|rw TARGET
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 
@@ -65,58 +69,95 @@ static int parse_size(const char *s, unsigned long *out)
     if (*s == 'k' || *s == 'K') { v *= 1024UL; s++; }
     else if (*s == 'm' || *s == 'M') { v *= 1024UL * 1024UL; s++; }
     else if (*s == 'g' || *s == 'G') { v *= 1024UL * 1024UL * 1024UL; s++; }
-    else { v *= 1024UL; }                 /* bare number = KiB */
+    else { v *= 1024UL; }
     if (*s != '\0')
         return -1;
     *out = v;
     return 0;
 }
 
-static int parse_opts(const char *opts, unsigned long *quota)
+struct mopts {
+    unsigned long quota;
+    int ro;
+    int remount;
+    int rw;
+};
+
+static int parse_opts(const char *opts, struct mopts *o)
 {
-    /* comma-separated; recognise size=N */
     while (*opts) {
         const char *e = opts;
         while (*e && *e != ',') e++;
-        if (e - opts > 5 && opts[0] == 's' && opts[1] == 'i' && opts[2] == 'z' &&
-            opts[3] == 'e' && opts[4] == '=') {
+        int len = (int)(e - opts);
+        if (len == 2 && opts[0] == 'r' && opts[1] == 'o') o->ro = 1;
+        else if (len == 2 && opts[0] == 'r' && opts[1] == 'w') o->rw = 1;
+        else if (len == 7 && opts[0] == 'r' && opts[1] == 'e' &&
+                 opts[2] == 'm' && opts[3] == 'o' && opts[4] == 'u' &&
+                 opts[5] == 'n' && opts[6] == 't') o->remount = 1;
+        else if (len > 5 && opts[0] == 's' && opts[1] == 'i' && opts[2] == 'z' &&
+                 opts[3] == 'e' && opts[4] == '=') {
             char tmp[32];
-            int n = (int)(e - opts - 5);
+            int n = len - 5;
             if (n >= (int)sizeof tmp) return -1;
             for (int k = 0; k < n; k++) tmp[k] = opts[5 + k];
             tmp[n] = '\0';
-            if (parse_size(tmp, quota) != 0) return -1;
+            if (parse_size(tmp, &o->quota) != 0) return -1;
         }
         opts = *e == ',' ? e + 1 : e;
     }
     return 0;
 }
 
+static int starts_with(const char *s, const char *p)
+{
+    while (*p) { if (*s != *p) return 0; s++; p++; }
+    return 1;
+}
+
 void _start(int argc, char **argv)
 {
     const char *filter = NULL;
-    unsigned long quota = 0;
+    struct mopts opt;
+    opt.quota = 0; opt.ro = 0; opt.remount = 0; opt.rw = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-') {
         if (wc_streq(argv[i], "-t") && i + 1 < argc) { filter = argv[++i]; i++; continue; }
         if (wc_streq(argv[i], "-o") && i + 1 < argc) {
-            if (parse_opts(argv[i + 1], &quota) != 0) {
+            if (parse_opts(argv[i + 1], &opt) != 0) {
                 err("mount: invalid -o option\n");
                 wc_exit(2);
             }
             i += 2; continue;
         }
         if (wc_streq(argv[i], "--")) { i++; break; }
-        err("usage: mount [-t TYPE] [-o size=SIZE] [SOURCE] TARGET\n");
+        err("usage: mount [-t TYPE] [-o OPT] [SOURCE] TARGET\n");
         wc_exit(2);
     }
     int left = argc - i;
     if (left == 0)
         wc_exit(list_mounts(filter));
+
+    if (opt.remount) {
+        if (left != 1) {
+            err("usage: mount -o remount,ro|rw TARGET\n");
+            wc_exit(2);
+        }
+        int ro = opt.ro ? 1 : (opt.rw ? 0 : -1);
+        if (ro < 0) ro = 1;
+        long r = wc_remount(argv[i], ro);
+        if (r < 0) {
+            err("mount: remount failed: ");
+            err(argv[i]);
+            err("\n");
+            wc_exit(1);
+        }
+        wc_exit(0);
+    }
+
     const char *src, *tgt;
     if (left == 1) {
         if (filter == NULL) {
-            err("usage: mount -t TYPE [SOURCE] TARGET\n");
+            err("usage: mount [-t TYPE] [SOURCE] TARGET\n");
             wc_exit(2);
         }
         src = filter;
@@ -125,15 +166,33 @@ void _start(int argc, char **argv)
         src = argv[i];
         tgt = argv[i + 1];
     } else {
-        err("usage: mount -t TYPE [SOURCE] TARGET\n");
+        err("usage: mount [-t TYPE] [SOURCE] TARGET\n");
         wc_exit(2);
     }
-    const char *type = filter != NULL ? filter : "tmpfs";
-    long r = wc_mount_opts(src, tgt, type, quota);
+    const char *type;
+    if (filter != NULL) type = filter;
+    else if (starts_with(src, "/dev/")) type = "auto";
+    else type = "tmpfs";
+    long r;
+    if (wc_streq(type, "tmpfs")) {
+        r = wc_mount_opts(src, tgt, type, opt.quota);
+        if (r == 0 && opt.ro != 0) {
+            long rr = wc_remount(tgt, 1);
+            if (rr < 0) {
+                wc_umount(tgt);
+                r = rr;
+            }
+        }
+    } else {
+        r = wc_mount_flags(src, tgt, type, opt.ro ? 1 : 0);
+    }
     if (r < 0) {
         err("mount: ");
         err(tgt);
-        err(r == -17 ? ": already mounted or busy\n" : ": failed\n");
+        if (r == -17) err(": already mounted or busy\n");
+        else if (r == -30) err(": read-only file system\n");
+        else if (r == -2) err(": no such device or mountpoint\n");
+        else err(": failed\n");
         wc_exit(1);
     }
     wc_exit(0);

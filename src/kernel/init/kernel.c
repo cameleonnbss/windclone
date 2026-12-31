@@ -46,6 +46,7 @@
 #include "module.h"
 #include "tmpfs.h"
 #include "disk.h"
+#include "devfs.h"
 #include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
@@ -554,6 +555,7 @@ void kmain_c(void)
          * read files through one door - and it is why `motd` above, taken
          * straight out of the tar, is now only useful as a second opinion. */
         vfs_init();
+        devfs_init();
         modules_init();
 
         int64_t fd = vfs_open("/etc/motd");

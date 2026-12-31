@@ -1,4 +1,4 @@
-# Crédits et licences de WindClone
+﻿# Crédits et licences de WindClone
 
 Ce document recense les auteurs, projets et ressources tierces utilisés par
 WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
@@ -1491,6 +1491,27 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
   `docs/screenshots/README.md`.
+## Lot WinCraft 0.1.842 (Nether réel, obsidienne, brouillard et eau évaporée)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Les tuiles du Nether
+  (`T_NETHERRACK`, `T_SOUL_SAND`, `T_GLOWSTONE`, `T_QUARTZ_ORE`,
+  `T_NETHER_PORTAL`) sont des teintes calculées par `gen_textures()` à partir
+  des tuiles CC0 1.0 du pack **Rosources** (auteur Richie Bendall, GitHub
+  `bshuler`, commit `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité
+  plus haut et dans `resources/games/wincraft/NOTICE.md`) ; les icônes de
+  silex, briquet et quartz sont des sprites 16×16 procéduraux écrits pour ce
+  dépôt. Le briquet, le portail, le Nether, le recul des liquides, l'eau qui
+  s'évapore dans le Nether, le brouillard et le ciel rouge du Nether (rendu
+  `render_world`/`compute_sky`), la règle de la pioche en diamant pour
+  l'obsidienne et les harnais `wincraft-nether-test.py` /
+  `wincraft-world-test.py` sont du code original WindClone sous licence MIT ;
+  l'idée et les règles suivent Minecraft sans reprendre d'image, de son ni de
+  fichier de Mojang.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.842 listées dans
+  `docs/screenshots/README.md`.
+
 ## Lot 7 Langages — suite 0.1.829 : JVM etendue et md2html C++
 
 Tout le code de cette etape est ecrit pour ce depot (MIT) : `src/user/jvm.cpp`
@@ -1507,3 +1528,23 @@ dans l'ISO.
 | JVM `/bin/java` et convertisseur Markdown C++ `/bin/md2html` | Equipe WindClone, ecrit pour ce depot ; aucune ligne reprise d'OpenJDK, de HotSpot ou d'un autre projet | MIT |
 
 Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
+## Lot jeux et compatibilite .exe 0.1.838
+
+- **SQLite 3.55.0** : client en ligne de commande `sqlite3.exe` (Windows x64),
+  domaine public (auteur D. Richard Hipp et contributeurs). Construit depuis
+  l'amalgamation officielle <https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip>
+  (archive sha256 `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782`)
+  avec mingw-w64/UCRT (`-Os`, fonctionnalites shell reduites, shims UCRT
+  locaux pour les appels absents de WIN32.DLL) afin de tenir dans l'initrd sans
+  affamer les autres applications libres en RAM 512 Mio. Binaire livre
+  `resources/freeware/sqlite3.exe` (sha256
+  `90629782c758f6afe51cb718c93717b19de0b27bd74524e5c85f6a6633de2804`,
+  907 264 octets) ; texte de licence dans
+  `resources/freeware/sqlite3-LICENSE.txt`.
+- Les correctifs Win32 (registre en noyau, tas, E/S positionnees,
+  `ReadFile` sur tube, PEB/parametres de processus), le solitaire (annulation
+  `U`, sauvegarde et reprise du plateau) et les tests associes sont du code
+  original WindClone sous licence MIT.
+- Captures PNG reelles de QEMU sur l'ISO 0.1.838 :
+  `captures/freeware-sqlite-01.png` a `04.png` et
+  `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.

@@ -38,6 +38,7 @@ struct ata_slot {
     struct ata_dev_info info;
 };
 static struct ata_slot slots[ATA_MAX_DEV];
+static int ata_quiet;
 
 static const uint16_t chan_io[2]   = { 0x1F0, 0x170 };
 static const uint16_t chan_ctrl[2] = { 0x3F6, 0x376 };
@@ -131,9 +132,11 @@ static int ata_identify(struct ata_slot *d)
 
     uint8_t st = inb(d->io + ATA_REG_STATUS);
     if (st == 0 || st == 0xFF) {
-        serial_write("[ata] slot ");
-        serial_write(d->slave ? "slave" : "master");
-        serial_write(": no device\n");
+        if (!ata_quiet) {
+            serial_write("[ata] slot ");
+            serial_write(d->slave ? "slave" : "master");
+            serial_write(": no device\n");
+        }
         return -1;
     }
     if (ata_wait_not_busy(d, &st) != 0)
@@ -144,10 +147,12 @@ static int ata_identify(struct ata_slot *d)
     uint8_t l2 = inb(d->io + ATA_REG_LBA2);
     if ((l1 == 0x14 && l2 == 0xEB) || (l1 == 0x3C && l2 == 0xC3) ||
         (l1 == 0x69 && l2 == 0x96)) {
-        serial_write("[ata] slot ");
-        serial_write(d->channel ? "secondary " : "primary ");
-        serial_write(d->slave ? "slave" : "master");
-        serial_write(": ATAPI device, not a disk\n");
+        if (!ata_quiet) {
+            serial_write("[ata] slot ");
+            serial_write(d->channel ? "secondary " : "primary ");
+            serial_write(d->slave ? "slave" : "master");
+            serial_write(": ATAPI device, not a disk\n");
+        }
         return -1;
     }
     if (ata_wait_drq(d, &st) != 0 || (st & ATA_SR_ERR))
@@ -230,6 +235,27 @@ void ata_init(void)
     } else {
         serial_write("[ata] ahci0: absent\n");
     }
+}
+
+void ata_rescan(void)
+{
+    ata_quiet = 1;
+    for (int s = 0; s < 4; s++) {
+        if (slots[s].info.present)
+            continue;
+        struct ata_slot *d = &slots[s];
+        d->channel = s / 2;
+        d->slave = s % 2;
+        d->io = chan_io[d->channel];
+        d->ctrl = chan_ctrl[d->channel];
+        (void)ata_identify(d);
+    }
+    if (!ahci_present()) {
+        ahci_init();
+        if (ahci_present())
+            ahci_get_info(&slots[4].info);
+    }
+    ata_quiet = 0;
 }
 
 int ata_dev_present(int slot)

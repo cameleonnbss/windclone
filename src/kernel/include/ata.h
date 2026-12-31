@@ -25,6 +25,7 @@ struct ata_dev_info {
 
 /* Probe all four slots. Call once during boot. */
 void ata_init(void);
+void ata_rescan(void);   /* probe slots that were absent (hotplug, 0.1.840) */
 
 /* Fixed slot 0..3 (primary master, primary slave, secondary master,
  * secondary slave). */

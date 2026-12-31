@@ -233,6 +233,60 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-gron-02.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-gron2-fail.png")
+    time.sleep(0.8)
+    # --- sqlite3 : vrai binaire C (SQLite 3.55.0, domaine public) ----------
+    def check_sqlite(pattern, msg, timeout=40.0, start=0):
+        deadline = time.time() + timeout
+        rx = re.compile(pattern)
+        while time.time() < deadline:
+            txt = re.sub(r"\r?win32: LeaveCriticalSection wakes waiters\r?\n", "",
+                         log_text()[start:])
+            if rx.search(txt):
+                print("PASS:", msg)
+                return True
+            time.sleep(0.15)
+        fail(msg + " (missing %r)" % pattern)
+        return False
+
+    mark = len(log_text())
+    mon.type_text("perun /apps/sqlite3.exe --version\n")
+    if check_sqlite(r"3\.55\.0", "sqlite3.exe --version affiche sa version reelle", 40, mark):
+        check_sqlite(r"pe: exit=0", "sqlite3.exe --version sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-sqlite-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-sqlite-fail.png")
+
+    time.sleep(0.8)
+    mark = len(log_text())
+    mon.type_text('perun /apps/sqlite3.exe :memory: "select 40+2 as answer;"\n')
+    if check_sqlite(r"answer[\s\S]*42", "sqlite3.exe evalue une requete SQL (40+2 = 42)", 40, mark):
+        check_sqlite(r"pe: exit=0", "sqlite3.exe requete sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-sqlite-02.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-sqlite2-fail.png")
+
+    time.sleep(0.8)
+    mark = len(log_text())
+    mon.type_text("type /tmp/sqlq.sql | perun /apps/sqlite3.exe /tmp/sq.db\n")
+    if check_sqlite(r"\u2502\s*1\s*\u2502\s*sqlite-ok\s*\u2502", "sqlite3.exe cree une base et insere une ligne par stdin", 40, mark):
+        check_sqlite(r"pe: exit=0", "sqlite3.exe base fichier sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-sqlite-03.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-sqlite3-fail.png")
+
+    time.sleep(0.8)
+    mark = len(log_text())
+    mon.type_text("type /tmp/sqlr.sql | perun /apps/sqlite3.exe /tmp/sq.db\n")
+    if check_sqlite(r"\u2502\s*1\s*\u2502\s*sqlite-ok\s*\u2502", "sqlite3.exe relit la base persistee /tmp/sq.db", 40, mark):
+        check_sqlite(r"pe: exit=0", "sqlite3.exe relecture sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-sqlite-04.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-sqlite4-fail.png")
     mon.close()
 
 
