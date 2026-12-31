@@ -12076,6 +12076,10 @@ MARKERS = {
     "about801": ["version: runtime " + wc_version(),
                  "wm: about version " + wc_version(),
                  "update: stale /etc/version 0.1.742 ignored compiled=" + wc_version()],
+    "flouapp":  ["settings: blur radius 10 gaussian app=terminal",
+                 "settings: blur radius 2 gaussian app=explorer",
+                 "settings: blur radius 8 gaussian app=settings",
+                 "wm: mica app sign window=", "wm: acrylic app sign window="],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -33780,6 +33784,116 @@ def run_taskbar766_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
 
 
+def run_flouapp_scenario(iso, shot=None):
+    """0.1.818 : flou gaussien par application (Terminal, Explorateur,
+    Parametres) choisi dans Parametres > Personnalisation, Mica signe par
+    application et par moniteur, persistant apres redemarrage."""
+    disk = _fresh_disk("w11flouapp")
+    log, monp, qmpp = ("/tmp/wc-w11flouapp.log", "/tmp/wc-w11flouapp-mon", "/tmp/wc-w11flouapp-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    sig_settings = sig_explorer = sig_terminal = -1
+    try:
+        # Terminal ouvert au demarrage : Acrylique app=terminal, rayon global 4.
+        _settings_wait(log, r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 40)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, 0, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, 0, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, 0, r"settings: page personalization", 30)
+        time.sleep(0.3)
+        # Selecteur de portee (cx+334..470, ty+14..42) -> Terminal, preset 10.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope terminal", 20)
+        mark = _log_size(log)
+        mon.click(766, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 10 gaussian app=terminal", 20)
+        # Explorateur : preset 2.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope explorer", 20)
+        mark = _log_size(log)
+        mon.click(614, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 2 gaussian app=explorer", 20)
+        # Parametres : preset 8, la fenetre Parametres se redessine avec blur=8.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope settings", 20)
+        mark = _log_size(log)
+        mon.click(728, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 8 gaussian app=settings", 20)
+        _, ms = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
+        sig_settings = int(ms.group(1))
+        if not re.search(r"wm: mica app sign window=.* app=settings mon=0 sig=" + str(sig_settings),
+                         open(log, errors="replace").read()):
+            raise SystemExit("flouapp: missing settings app sign log")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-818-flou-app-selecteur.png")
+        if shot:
+            mon.shot(shot)
+        # Reduire Parametres : le terminal repasse au premier plan et applique
+        # son propre rayon (10).
+        mark = _log_size(log)
+        mon.click(*title_button((90, 56, 820, 660), 0))
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        mon.click(676, 299)                  # barre de titre du terminal
+        _, mt = _settings_wait_after(log, mark,
+            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=terminal", 20)
+        sig_terminal = int(mt.group(1))
+        if not re.search(r"wm: acrylic app sign window=.* app=terminal mon=0 sig=" + str(sig_terminal),
+                         open(log, errors="replace").read()):
+            raise SystemExit("flouapp: missing terminal app sign log")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-818-flou-app-terminal.png")
+        # Explorateur depuis l'icone du bureau : rayon 2 et signature propre.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _, me = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=2 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
+        sig_explorer = int(me.group(1))
+        _settings_wait_after(log, mark, r"wm: mica app sign window=.* app=explorer mon=0 sig=" + str(sig_explorer), 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-818-flou-app-explorateur.png")
+        if len({sig_settings, sig_explorer, sig_terminal}) != 3:
+            raise SystemExit("flouapp: app signatures not distinct: %r" % ((sig_settings, sig_explorer, sig_terminal),))
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Redemarrage : les trois rayons par application sont relus et appliques,
+    # et les signatures Mica sont identiques pour la meme application.
+    log2, monp2, qmpp2 = ("/tmp/wc-w11flouappb.log", "/tmp/wc-w11flouappb-mon", "/tmp/wc-w11flouappb-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 30)
+        _settings_wait(log2, r"settings: blur app terminal=10 explorer=2 settings=8", 20)
+        _, mt2 = _settings_wait_after(log2, 0,
+            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=terminal", 30)
+        if int(mt2.group(1)) != sig_terminal:
+            raise SystemExit("flouapp reboot: terminal signature changed")
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log2, mark, r"wm: settings opened", 30)
+        _, ms2 = _settings_wait_after(log2, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
+        if int(ms2.group(1)) != sig_settings:
+            raise SystemExit("flouapp reboot: settings signature changed")
+        mon2.click(191, 264)                 # rail Personnalisation
+        _settings_wait_after(log2, mark, r"settings: page personalization", 20)
+        # Revenir sur la portee Parametres : le preset 8 relu est surligne.
+        for key in ("terminal", "explorer", "settings"):
+            mark = _log_size(log2)
+            mon2.click(749, 511)
+            _settings_wait_after(log2, mark, r"settings: blur scope " + key, 20)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-w11-818-flou-app-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: flouapp -> flou par application terminal=10 explorer=2 settings=8, mica signe app+mon (sig %d/%d/%d), persistant apres redemarrage"
+          % (sig_terminal, sig_explorer, sig_settings))
+
+
 def run_about801_scenario(iso, shot=None):
     """About reports the current WC_VERSION and a stale persistent
     /etc/version from an older release is ignored after reboot. Captures
@@ -35027,6 +35141,10 @@ def main():
 
     if sc == "about801":
         run_about801_scenario(iso, shot)
+        return
+
+    if sc == "flouapp":
+        run_flouapp_scenario(iso, shot)
         return
 
     if sc == "lang-en":

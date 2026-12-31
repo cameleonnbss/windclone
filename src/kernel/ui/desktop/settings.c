@@ -144,6 +144,33 @@ static char wall_imgs[WALL_IMG_MAX][64];
 static int wall_img_n = 0;
 static int setting_accent = 0;
 static int setting_blur = 4;     /* Gauss blur radius 2..10 (default 4) */
+static int setting_blur_scope = 0;    /* UI scope: 0 all, 1 terminal, 2 explorer, 3 settings */
+static int setting_blur_terminal = 0; /* 0 = inherit global setting_blur */
+static int setting_blur_explorer = 0;
+static int setting_blur_settings = 0;
+static const char *const blur_scope_keys[4] = { "toutes", "terminal", "explorer", "settings" };
+static const char *const blur_scope_labels[4] = { "Toutes", "Terminal", "Explorateur", "Paramètres" };
+
+static int blur_scope_radius(int scope)
+{
+    int v = scope == 1 ? setting_blur_terminal
+          : scope == 2 ? setting_blur_explorer
+          : scope == 3 ? setting_blur_settings : 0;
+    return v > 0 ? v : setting_blur;
+}
+
+int settings_blur_radius_for(const char *app)
+{
+    if (app != NULL && app[0] != '\0') {
+        if (strcmp(app, "terminal") == 0 && setting_blur_terminal > 0)
+            return setting_blur_terminal;
+        if (strcmp(app, "explorer") == 0 && setting_blur_explorer > 0)
+            return setting_blur_explorer;
+        if (strcmp(app, "settings") == 0 && setting_blur_settings > 0)
+            return setting_blur_settings;
+    }
+    return setting_blur;
+}
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
@@ -750,12 +777,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     {
         static const int bl_opts[5] = { 2, 4, 6, 8, 10 };
         static const char *const bl_lbl[5] = { "2", "4", "6", "8", "10" };
+        int cur_blur = blur_scope_radius(setting_blur_scope);
         for (int i = 0; i < 5; i++) {
             int bx = x + 250 + i * 38, by = ey + 22;
-            uint32_t bg = (setting_blur == bl_opts[i]) ? C_ACCENT_S : C_CARD_S;
-            uint32_t fg = (setting_blur == bl_opts[i]) ? C_WHITE_S : C_INK_S;
+            uint32_t bg = (cur_blur == bl_opts[i]) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (cur_blur == bl_opts[i]) ? C_WHITE_S : C_INK_S;
             gfx_round_rect(bx, by, 34, 26, 4, bg);
-            if (setting_blur != bl_opts[i]) gfx_round_rect(bx, by, 34, 26, 4, C_BORDER_S);
+            if (cur_blur != bl_opts[i]) gfx_round_rect(bx, by, 34, 26, 4, C_BORDER_S);
             gfx_text_ui(bx + (34 - gfx_text_ui_width(bl_lbl[i])) / 2, by + 6, bl_lbl[i], fg);
         }
     }
@@ -775,6 +803,23 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int thx = x + w - 52, thy = ty + 18;
     gfx_round_rect(thx, thy, 44, 24, 12, setting_theme ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(thx + (setting_theme ? 22 : 2), thy + 2, 20, 20, 10, C_WHITE_S);
+    /* Per-app blur scope: the chip cycles Toutes / Terminal / Explorateur /
+     * Parametres and routes the five radius presets above to that app. */
+    {
+        int sbx = x + 334, sby = ty + 14, sbw = 136, sbh = 28;
+        int hov = mx >= sbx && mx < sbx + sbw && my >= sby && my < sby + sbh;
+        gfx_round_rect(sbx, sby, sbw, sbh, 4, setting_blur_scope ? C_CARD_S : C_ACCENT_S);
+        gfx_round_rect(sbx, sby, sbw, sbh, 4,
+                       hov || !setting_blur_scope ? C_ACCENT_S : C_BORDER_S);
+        char sbuf[48]; int sn = 0;
+        const char *pre = "Flou : ";
+        while (pre[sn]) { sbuf[sn] = pre[sn]; sn++; }
+        const char *lab = blur_scope_labels[setting_blur_scope];
+        for (int k = 0; lab[k]; k++) sbuf[sn++] = lab[k];
+        sbuf[sn] = '\0';
+        gfx_text_ui(sbx + (sbw - gfx_text_ui_width(sbuf)) / 2, sby + 7, sbuf,
+                    setting_blur_scope ? C_INK_S : C_WHITE_S);
+    }
 
     int sy = ty + 60;
     gfx_text_ui_bold(x, sy, tr("Taille de l'interface"), C_INK_S);
@@ -2732,6 +2777,12 @@ static void settings_save(void)
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\nflou=");
     settings_append_int(buf, &p, setting_blur);
+    settings_append(buf, &p, "\nflou_terminal=");
+    settings_append_int(buf, &p, setting_blur_terminal);
+    settings_append(buf, &p, "\nflou_explorer=");
+    settings_append_int(buf, &p, setting_blur_explorer);
+    settings_append(buf, &p, "\nflou_settings=");
+    settings_append_int(buf, &p, setting_blur_settings);
     settings_append(buf, &p, "\nanimations=");
     ni=0; v=setting_anim;
     if (v == 0) nbuf[ni++] = '0';
@@ -3310,6 +3361,18 @@ void settings_load(void)
                 while (*q >= '0' && *q <= '9') { setting_blur = setting_blur * 10 + (*q - '0'); q++; }
                 if (setting_blur < 1) setting_blur = 1;
                 if (setting_blur > 12) setting_blur = 12;
+            } else if (strncmp(q, "flou_terminal=", 14) == 0) {
+                q += 14; setting_blur_terminal = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_terminal = setting_blur_terminal * 10 + (*q - '0'); q++; }
+                if (setting_blur_terminal > 12) setting_blur_terminal = 12;
+            } else if (strncmp(q, "flou_explorer=", 14) == 0) {
+                q += 14; setting_blur_explorer = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_explorer = setting_blur_explorer * 10 + (*q - '0'); q++; }
+                if (setting_blur_explorer > 12) setting_blur_explorer = 12;
+            } else if (strncmp(q, "flou_settings=", 14) == 0) {
+                q += 14; setting_blur_settings = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_settings = setting_blur_settings * 10 + (*q - '0'); q++; }
+                if (setting_blur_settings > 12) setting_blur_settings = 12;
             } else if (strncmp(q, "animations=", 11) == 0) {
                 q += 11; setting_anim = 0;
                 while (*q >= '0' && *q <= '9') { setting_anim = setting_anim * 10 + (*q - '0'); q++; }
@@ -3593,6 +3656,13 @@ void settings_load(void)
     serial_write(setting_account_photo[0] ? setting_account_photo : "none");
     serial_write("\n");
     setting_cookies = tmpfs_lookup("privacy_cookies_off") >= 0 ? 0 : 1;
+    serial_write("settings: blur app terminal=");
+    serial_write_dec((uint64_t)setting_blur_terminal);
+    serial_write(" explorer=");
+    serial_write_dec((uint64_t)setting_blur_explorer);
+    serial_write(" settings=");
+    serial_write_dec((uint64_t)setting_blur_settings);
+    serial_write("\n");
     serial_write("settings: values iconsize=");
     serial_write_dec((uint64_t)desktop_icon_size);
     serial_write(" timeformat=");
@@ -5688,17 +5758,39 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             for (int i = 0; i < 5; i++) {
                 int bx = cx + 250 + i * 38, by = ey + 22;
                 if (mx >= bx && mx < bx + 34 && my >= by && my < by + 26) {
-                    setting_blur = bl_opts[i];
-                    gfx_blur_set_radius(setting_blur);
-                    settings_save();
-                    serial_write("settings: blur radius ");
-                    serial_write_dec((uint64_t)setting_blur);
-                    serial_write(" gaussian\n");
+                    if (setting_blur_scope == 0) {
+                        setting_blur = bl_opts[i];
+                        gfx_blur_set_radius(setting_blur);
+                        settings_save();
+                        serial_write("settings: blur radius ");
+                        serial_write_dec((uint64_t)setting_blur);
+                        serial_write(" gaussian\n");
+                    } else {
+                        if (setting_blur_scope == 1) setting_blur_terminal = bl_opts[i];
+                        else if (setting_blur_scope == 2) setting_blur_explorer = bl_opts[i];
+                        else setting_blur_settings = bl_opts[i];
+                        settings_save();
+                        serial_write("settings: blur radius ");
+                        serial_write_dec((uint64_t)bl_opts[i]);
+                        serial_write(" gaussian app=");
+                        serial_write(blur_scope_keys[setting_blur_scope]);
+                        serial_write("\n");
+                    }
                     return 1;
                 }
             }
         }
         int ty = ey + 60;
+        {
+            int sbx = cx + 334, sby = ty + 14, sbw = 136, sbh = 28;
+            if (mx >= sbx && mx < sbx + sbw && my >= sby && my < sby + sbh) {
+                setting_blur_scope = (setting_blur_scope + 1) & 3;
+                serial_write("settings: blur scope ");
+                serial_write(blur_scope_keys[setting_blur_scope]);
+                serial_write("\n");
+                return 1;
+            }
+        }
         for (int i = 0; i < 2; i++) {
             int bx = cx + 150 + i * 84, by = ty + 14;
             if (mx >= bx && mx < bx + 76 && my >= by && my < by + 28) {

@@ -318,7 +318,36 @@ struct window {
     int paint_close_anim;      /* last close-shrink step a frame painted     */
     int ex_inst;               /* explorer instance: 0 or 1                   */
     int sd_hidden;             /* hidden by Win+D, so Win+D restores only it  */
+    int log_id;                /* stable index for the per-window Mica log */
 };
+
+/* Per-window Mica/Acrylic signature and blur log cache (0.1.818), keyed by
+ * the window id so animating copies of a window keep the same state. */
+static int lg_x[WIN_TOTAL], lg_y[WIN_TOTAL], lg_w[WIN_TOTAL], lg_h[WIN_TOTAL];
+static int lg_blur[WIN_TOTAL], lg_mon[WIN_TOTAL];
+static char lg_app[WIN_TOTAL][16];
+
+/* App identity used for per-application blur radius and Mica signature. */
+static const char *window_blur_key(const struct window *w)
+{
+    if (w->kind == WIN_TERM || w->kind == WIN_PROGRAM) return "terminal";
+    if (w->kind == WIN_EXPLORER || w->kind == WIN_EXPLORER2) return "explorer";
+    if (w->kind == WIN_SETTINGS) return "settings";
+    return "default";
+}
+
+static uint32_t mica_app_signature(uint32_t msig, const char *key)
+{
+    uint32_t h = msig ^ 0x811C9DC5u;
+    while (key != NULL && *key) {
+        h ^= (uint8_t)*key++;
+        h *= 16777619u;
+    }
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return (h ^ (h >> 16)) & 0xFFFFFFu;
+}
 
 static struct window wins[WIN_TOTAL];
 static int notif_count = 0;
@@ -4077,7 +4106,7 @@ static void draw_trash_content(const struct window *w)
 /* `front` is passed in rather than derived from the pointer, because an
  * animating window is drawn from a shifted copy of itself: comparing that copy
  * against &wins[] would make the focused window paint as if it were behind. */
-static void draw_window(const struct window *w, int front)
+static void draw_window(struct window *w, int front)
 {
     int mx = mouse_x();
     int my = mouse_y();
@@ -4086,6 +4115,9 @@ static void draw_window(const struct window *w, int front)
     /* The compositor supplies the blurred local backdrop. High contrast turns
      * Mica off: windows then keep a solid themed body and a solid caption. */
     int mica_ok = !gfx_contrast_on();
+    const char *blur_key = window_blur_key(w);
+    int wblur = settings_blur_radius_for(blur_key);
+    gfx_blur_set_radius(wblur);
 
     /* Shadow only when there is room behind the window: a maximised one
      * has no behind, and the extra pixels would poke into the taskbar. It is a
@@ -4132,7 +4164,7 @@ static void draw_window(const struct window *w, int front)
                 int mx0, my0, mx1, my1;
                 mon = monitor_at_point(w->x + w->w / 2, w->y + w->h / 2, SW, SH);
                 monitor_rect(mon, SW, SH, &mx0, &my0, &mx1, &my1);
-                msig = monitor_signature(mon, SW, SH);
+                msig = mica_app_signature(monitor_signature(mon, SW, SH), blur_key);
                 int moff_x = (w->x - mx0) / 4;
                 int moff_y = (w->y - my0) / 4;
                 if (moff_x < 0) moff_x = 0;
@@ -4191,10 +4223,10 @@ static void draw_window(const struct window *w, int front)
                 }
             }
             uint32_t body_tint = C_BODY;
-            if (!console && monitor_count > 1) {
-                /* Each screen signs its own Mica: a tiny printable tint shift
-                 * derived from the monitor signature, so the same window on
-                 * another screen is visibly that screen's glass. */
+            if (!console) {
+                /* Each app and screen signs its own Mica: a tiny tint shift
+                 * derived from the app+monitor signature, so the same window
+                 * on another app or screen has its own signed glass. */
                 int d = (int)(msig & 3u) - 1;
                 int cr = (int)((body_tint >> 16) & 0xFF) + d;
                 int cg = (int)((body_tint >> 8) & 0xFF) + d;
@@ -4230,16 +4262,22 @@ static void draw_window(const struct window *w, int front)
                 serial_write("wm: mica local backdrop real\n");
             }
             if (local_ok && front) {
-                static int off_last_x = -99999, off_last_y = -99999, off_last_c = -1, off_last_blur = -1;
-                static int off_last_mon = -1, off_last_w = -1, off_last_h = -1;
-                int cur_blur = gfx_blur_radius();
-                if (w->x != off_last_x || w->y != off_last_y || console != off_last_c ||
-                    cur_blur != off_last_blur || mon != off_last_mon ||
-                    w->w != off_last_w || w->h != off_last_h) {
-                    int mon_changed = (mon != off_last_mon);
-                    off_last_x = w->x; off_last_y = w->y; off_last_c = console;
-                    off_last_blur = cur_blur; off_last_mon = mon;
-                    off_last_w = w->w; off_last_h = w->h;
+                int lid = w->log_id;
+                if (lid < 0 || lid >= WIN_TOTAL) lid = 0;
+                int first = (lg_app[lid][0] == '\0');
+                int app_changed = first || strcmp(lg_app[lid], blur_key) != 0;
+                int mon_changed = first || mon != lg_mon[lid];
+                if (first || w->x != lg_x[lid] || w->y != lg_y[lid] ||
+                    wblur != lg_blur[lid] || mon_changed ||
+                    w->w != lg_w[lid] || w->h != lg_h[lid] || app_changed) {
+                    lg_x[lid] = w->x; lg_y[lid] = w->y;
+                    lg_blur[lid] = wblur; lg_mon[lid] = mon;
+                    lg_w[lid] = w->w; lg_h[lid] = w->h;
+                    int kn = 0;
+                    while (blur_key[kn] && kn < (int)sizeof lg_app[lid] - 1) {
+                        lg_app[lid][kn] = blur_key[kn]; kn++;
+                    }
+                    lg_app[lid][kn] = '\0';
                     int SWl = gfx_width(), SHl = gfx_height();
                     int cx2 = fx + fw / 2, cy2 = fy + fh / 2;
                     if (cx2 < 0) cx2 = 0; else if (cx2 >= SWl) cx2 = SWl - 1;
@@ -4260,7 +4298,7 @@ static void draw_window(const struct window *w, int front)
                     serial_write(" dy=");
                     serial_write_dec((uint64_t)dyv);
                     serial_write(" blur=");
-                    serial_write_dec((uint64_t)gfx_blur_radius());
+                    serial_write_dec((uint64_t)wblur);
                     serial_write(" bg=");
                     serial_write_dec((uint64_t)(bgp & 0xFFFFFFu));
                     serial_write(" w=");
@@ -4271,6 +4309,8 @@ static void draw_window(const struct window *w, int front)
                     serial_write_dec((uint64_t)mon);
                     serial_write(" sig=");
                     serial_write_dec((uint64_t)msig);
+                    serial_write(" app=");
+                    serial_write(blur_key);
                     serial_write("\n");
                     if (mon_changed) {
                         serial_write("wm: mica monitor sign window=");
@@ -4281,6 +4321,19 @@ static void draw_window(const struct window *w, int front)
                         serial_write_dec((uint64_t)mx0);
                         serial_write(" w=");
                         serial_write_dec((uint64_t)(mx1 - mx0));
+                        serial_write(" sig=");
+                        serial_write_dec((uint64_t)msig);
+                        serial_write(" app=");
+                        serial_write(blur_key);
+                        serial_write("\n");
+                    }
+                    if (app_changed) {
+                        serial_write(console ? "wm: acrylic app sign window=" : "wm: mica app sign window=");
+                        serial_write(w->title ? w->title : "");
+                        serial_write(" app=");
+                        serial_write(blur_key);
+                        serial_write(" mon=");
+                        serial_write_dec((uint64_t)mon);
                         serial_write(" sig=");
                         serial_write_dec((uint64_t)msig);
                         serial_write("\n");
@@ -4527,6 +4580,8 @@ static void draw_window(const struct window *w, int front)
                    w->h - TITLE_H - 12);
 
     gfx_set_clip(qx, qy, qw, qh);
+    /* Restore the global radius for panels outside any window. */
+    gfx_blur_set_radius(settings_blur_radius_for(NULL));
 }
 
 /* --- the window switcher (Alt+Tab) -------------------------------------
@@ -14230,6 +14285,7 @@ static void layout(void)
 
     /* Clear of the icon column: windows overlapping icons looks like a
      * bug, windows overlapping each other looks like a desktop. */
+    for (int i = 0; i < WIN_TOTAL; i++) wins[i].log_id = i;
     wins[WIN_STATUS].x = 116;  wins[WIN_STATUS].y = 88;
     wins[WIN_STATUS].w = 400;  wins[WIN_STATUS].h = 340;
     wins[WIN_STATUS].title = "À propos de WindClone";

@@ -50,6 +50,9 @@ int  settings_startup_sound(void);
 int  settings_notif_sound(void);
 int  settings_ss_min(void);
 void settings_set_ss_min(int v);
+/* Per-application Gaussian blur radius. app is "terminal", "explorer" or
+ * "settings"; an app without an override inherits the global radius. */
+int  settings_blur_radius_for(const char *app);
 int  settings_res(void);
 void settings_set_res(int v);
 void settings_toggle_theme(void);
