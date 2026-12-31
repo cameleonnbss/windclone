@@ -539,6 +539,12 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
 
+    /* Bloc-notes zoom : Ctrl+plus / Ctrl+moins passent par le WM quand le
+     * Bloc-notes a le focus (sinon les octets 29/30/31 restent au navigateur). */
+    if (!release && ctrl_down && !alt_down && !win_down && desktop_notewin_focused()) {
+        if (base == 0x0D || base == 0x4E) { sys_push(WC_SYS_ZOOM_IN); return; }
+        if (base == 0x0C || base == 0x4A) { sys_push(WC_SYS_ZOOM_OUT); return; }
+    }
     /* Browser zoom chords: Ctrl+= / Ctrl++ / keypad+ -> 29, Ctrl+- /
      * keypad- -> 30, Ctrl+0 / keypad0 -> 31. They are handled before the
      * printable filter because '=' and keypad keys are not control letters. */

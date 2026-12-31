@@ -2176,6 +2176,22 @@ void notewin_key(int ch){
         if (dlg == DLG_NONE) insert_datetime();
         return;
     }
+    /* Ctrl+plus / Ctrl+mieux : zoom par paliers (1002 = plus, 1003 = moins). */
+    if (ch == 1002 || ch == 1003) {
+        int ni = zoom_idx + (ch == 1002 ? 1 : -1);
+        if (ni < 0) ni = 0;
+        if (ni > 5) ni = 5;
+        if (ni != zoom_idx) {
+            zoom_idx = ni;
+            zoom_pct = zoom_levels[zoom_idx];
+            vcount = 0;
+            note_state_save();
+        }
+        serial_write("notewin: zoom ctrl+plus/minus ");
+        serial_write_dec((uint64_t)zoom_pct);
+        serial_write("\n");
+        return;
+    }
     /* escape sequences: arrows, Home/End, Delete, PageUp/PageDown */
     if(esc_state==1){
         if(ch=='['){ esc_state=2; esc_p1=0; esc_p2=0; esc_semi=0; return; }

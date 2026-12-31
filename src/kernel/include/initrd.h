@@ -39,6 +39,9 @@ int initrd_init(void);
 
 unsigned initrd_count(void);
 const struct initrd_file *initrd_at(unsigned index);
+/* Masque un fichier de l'archive (desinstallation reelle d'une appli /bin). */
+void initrd_hide(const char *path);
+int  initrd_hidden(const char *path);
 
 /* -1 on an unparsable/absent archive. */
 const struct initrd_file *initrd_find(const char *path);  /* "/etc/motd" or "etc/motd" */
