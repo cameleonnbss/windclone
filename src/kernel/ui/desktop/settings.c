@@ -130,6 +130,7 @@ static int dev_len = 0, dev_fresh = 0;
 
 static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
+static void settings_reset_defaults(void);
 static void settings_datetime_commit(void);
 static void page_datetime(int x, int y, int w, int h, int mx, int my);
 
@@ -1157,19 +1158,39 @@ static enum wc_icon app_icon(const char *name)
     return WC_ICON_FILE_EXE;
 }
 
+#define ST_VOL_MAX 4
+#define ST_FOLD_MAX 5
+#define ST_FOLD_SCAN 24
 struct storage_stats {
     uint64_t total, used, free;
     uint64_t docs, imgs, dl, other;
+    int nvol;
+    struct {
+        char letter;
+        char label[16];
+        char fstype[12];
+        uint64_t total, used, free;
+        int kind;
+    } vols[ST_VOL_MAX];
+    int nfold;
+    struct {
+        char name[24];
+        uint64_t size;
+    } folds[ST_FOLD_MAX];
 };
 
 static void storage_scan(struct storage_stats *s)
 {
     s->total = 0; s->used = 0; s->free = 0;
     s->docs = 0; s->imgs = 0; s->dl = 0; s->other = 0;
+    s->nvol = 0; s->nfold = 0;
     struct wc_volume_info vi;
     if (volume_get(0, &vi) == 0 && vi.total_bytes > 0) s->total = vi.total_bytes;
     if (s->total == 0) s->total = TMPFS_POOL_BYTES;
     uint64_t sum = 0;
+    char fname[ST_FOLD_SCAN][24];
+    uint64_t fsize[ST_FOLD_SCAN];
+    int nf = 0;
     struct wc_dirent de;
     for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
         if (de.flags & WC_ENTRY_DIR) continue;
@@ -1183,10 +1204,66 @@ static void storage_scan(struct storage_stats *s)
         else if (strncmp(nm, "tmp/", 4) == 0 || strncmp(nm, "Telechargements/", 16) == 0 ||
                  strncmp(nm, "Downloads/", 10) == 0) s->dl += sz;
         else s->other += sz;
+        /* Aggregate real file bytes by first path component (top-level folder). */
+        const char *slash = nm;
+        while (*slash && *slash != '/') slash++;
+        int dl = (int)(slash - nm);
+        if (*slash == '/' && dl > 0) {
+            if (dl > 23) dl = 23;
+            char top[24];
+            for (int k = 0; k < dl; k++) top[k] = nm[k];
+            top[dl] = '\0';
+            int found = -1;
+            for (int k = 0; k < nf; k++)
+                if (strcmp(fname[k], top) == 0) { found = k; break; }
+            if (found < 0 && nf < ST_FOLD_SCAN) {
+                found = nf++;
+                for (int k = 0; k <= dl; k++) fname[found][k] = top[k];
+                fsize[found] = 0;
+            }
+            if (found >= 0) fsize[found] += sz;
+        }
     }
     s->used = sum;
     if (s->used > s->total) s->total = s->used + 4ull * 1024ull * 1024ull;
     s->free = s->total - s->used;
+    /* Biggest top-level folders first, real bytes measured above. */
+    for (int a = 0; a < nf; a++) {
+        int best = a;
+        for (int b = a + 1; b < nf; b++)
+            if (fsize[b] > fsize[best]) best = b;
+        if (best != a) {
+            char tn[24];
+            for (int k = 0; k < 24; k++) tn[k] = fname[a][k];
+            for (int k = 0; k < 24; k++) fname[a][k] = fname[best][k];
+            for (int k = 0; k < 24; k++) fname[best][k] = tn[k];
+            uint64_t ts = fsize[a]; fsize[a] = fsize[best]; fsize[best] = ts;
+        }
+    }
+    s->nfold = nf < ST_FOLD_MAX ? nf : ST_FOLD_MAX;
+    for (int a = 0; a < s->nfold; a++) {
+        for (int k = 0; k < 23; k++) s->folds[a].name[k] = fname[a][k];
+        s->folds[a].name[23] = '\0';
+        s->folds[a].size = fsize[a];
+    }
+    /* Real per-volume capacity and free space from the volume manager. */
+    int nv = volume_count();
+    for (int i = 0; i < nv && s->nvol < ST_VOL_MAX; i++) {
+        struct wc_volume_info vinfo;
+        if (volume_get(i, &vinfo) != 0 || vinfo.letter == 0) continue;
+        int vi2 = s->nvol++;
+        s->vols[vi2].letter = vinfo.letter;
+        int k = 0;
+        while (vinfo.label[k] && k < 15) { s->vols[vi2].label[k] = vinfo.label[k]; k++; }
+        s->vols[vi2].label[k] = '\0';
+        k = 0;
+        while (vinfo.fstype[k] && k < 11) { s->vols[vi2].fstype[k] = vinfo.fstype[k]; k++; }
+        s->vols[vi2].fstype[k] = '\0';
+        s->vols[vi2].total = vinfo.total_bytes;
+        s->vols[vi2].free = vinfo.free_bytes <= vinfo.total_bytes ? vinfo.free_bytes : 0;
+        s->vols[vi2].used = vinfo.total_bytes - s->vols[vi2].free;
+        s->vols[vi2].kind = vinfo.kind;
+    }
 }
 
 static void storage_log(void)
@@ -1201,6 +1278,24 @@ static void storage_log(void)
     serial_write("settings: storage folder Images="); serial_write_dec(s.imgs); serial_write("\n");
     serial_write("settings: storage folder Telechargements="); serial_write_dec(s.dl); serial_write("\n");
     serial_write("settings: storage folder Autres="); serial_write_dec(s.other); serial_write("\n");
+    for (int i = 0; i < s.nvol; i++) {
+        serial_write("settings: storage disk ");
+        char lt[2]; lt[0] = s.vols[i].letter; lt[1] = '\0';
+        serial_write(lt);
+        serial_write(": total="); serial_write_dec(s.vols[i].total);
+        serial_write(" used="); serial_write_dec(s.vols[i].used);
+        serial_write(" free="); serial_write_dec(s.vols[i].free);
+        serial_write(" label="); serial_write(s.vols[i].label);
+        serial_write(" fs="); serial_write(s.vols[i].fstype);
+        serial_write(" kind="); serial_write_dec((uint64_t)s.vols[i].kind);
+        serial_write("\n");
+    }
+    for (int i = 0; i < s.nfold; i++) {
+        serial_write("settings: storage bigfolder ");
+        serial_write(s.folds[i].name);
+        serial_write("="); serial_write_dec(s.folds[i].size);
+        serial_write("\n");
+    }
 }
 
 static void page_storage(int x, int y, int w, int h)
@@ -1211,19 +1306,19 @@ static void page_storage(int x, int y, int w, int h)
     storage_scan(&s);
     char a[24], b[24], c[24];
 
-    card(x, y + 64, w, 176);
+    card(x, y + 52, w, 136);
     app_fmt_size(s.total, a);
-    row(x + 20, y + 82, w - 40, tr("Espace total"), a);
+    row(x + 20, y + 66, w - 40, tr("Espace total"), a);
     app_fmt_size(s.used, b);
-    row(x + 20, y + 110, w - 40, tr("Espace utilise"), b);
+    row(x + 20, y + 90, w - 40, tr("Espace utilise"), b);
     app_fmt_size(s.free, c);
-    row(x + 20, y + 138, w - 40, tr("Espace libre"), c);
-    int bx = x + 20, bw = w - 40, by = y + 166, bh = 16;
-    gfx_round_rect(bx, by, bw, bh, 8, gfx_rgb(0xDD, 0xDD, 0xDD));
+    row(x + 20, y + 114, w - 40, tr("Espace libre"), c);
+    int bx = x + 20, bw = w - 40, by = y + 136, bh = 14;
+    gfx_round_rect(bx, by, bw, bh, 7, gfx_rgb(0xDD, 0xDD, 0xDD));
     int uw = 0;
     if (s.total > 0) uw = (int)((s.used * (uint64_t)bw) / s.total);
     if (uw > bw) uw = bw;
-    if (uw > 0) gfx_round_rect(bx, by, uw, bh, 8, C_ACCENT_S);
+    if (uw > 0) gfx_round_rect(bx, by, uw, bh, 7, C_ACCENT_S);
     int pct = 0;
     if (s.total > 0) pct = (int)((s.used * 100ull) / s.total);
     char pb[32]; int pn = app_u64(pb, (uint64_t)pct);
@@ -1233,25 +1328,49 @@ static void page_storage(int x, int y, int w, int h)
         for (int k = 0; u[k] && pn < 30; k++) pb[pn++] = u[k];
     }
     pb[pn] = '\0';
-    gfx_text_ui(x + 20, y + 196, pb, C_MUTED_S);
+    gfx_text_ui(x + 20, y + 156, pb, C_MUTED_S);
 
-    card(x, y + 248, w, 232);
-    gfx_text_ui_bold(x + 20, y + 264, tr("Detail par dossier"), C_INK_S);
-    static const char *const labels[4] = { "Documents", "Images", "Telechargements", "Autres" };
-    uint64_t vals[4] = { s.docs, s.imgs, s.dl, s.other };
-    for (int i = 0; i < 4; i++) {
-        int ry = y + 290 + i * 42;
-        char sz[24]; app_fmt_size(vals[i], sz);
-        row(x + 20, ry, w - 40, tr(labels[i]), sz);
+    card(x, y + 196, w, 130);
+    gfx_text_ui_bold(x + 20, y + 208, tr("Disques"), C_INK_S);
+    if (s.nvol == 0) {
+        gfx_text_ui(x + 20, y + 234, tr("Aucun dossier"), C_MUTED_S);
+    }
+    for (int i = 0; i < s.nvol; i++) {
+        int ry = y + 230 + i * 26;
+        char lbl[56]; int ln = 0;
+        lbl[ln++] = s.vols[i].letter; lbl[ln++] = ':'; lbl[ln++] = ' ';
+        for (int k = 0; s.vols[i].label[k] && ln < 52; k++) lbl[ln++] = s.vols[i].label[k];
+        lbl[ln] = '\0';
+        char u[24], t[24], val[56];
+        app_fmt_size(s.vols[i].used, u);
+        app_fmt_size(s.vols[i].total, t);
+        int vn = 0;
+        for (int k = 0; u[k]; k++) val[vn++] = u[k];
+        val[vn++] = ' '; val[vn++] = '/'; val[vn++] = ' ';
+        for (int k = 0; t[k] && vn < 55; k++) val[vn++] = t[k];
+        val[vn] = '\0';
+        row(x + 20, ry, w - 40, lbl, val);
+    }
+
+    card(x, y + 334, w, 146);
+    gfx_text_ui_bold(x + 20, y + 346, tr("Gros dossiers"), C_INK_S);
+    if (s.nfold == 0) {
+        gfx_text_ui(x + 20, y + 372, tr("Aucun dossier"), C_MUTED_S);
+    }
+    uint64_t maxf = s.nfold > 0 ? s.folds[0].size : 0;
+    for (int i = 0; i < s.nfold; i++) {
+        int ry = y + 370 + i * 22;
+        char sz[24]; app_fmt_size(s.folds[i].size, sz);
+        row(x + 20, ry, w - 40, s.folds[i].name, sz);
         int dbx = x + 20, dbw = w - 40;
-        gfx_round_rect(dbx, ry + 18, dbw, 8, 4, gfx_rgb(0xE4, 0xE4, 0xE4));
+        gfx_round_rect(dbx, ry + 15, dbw, 4, 2, gfx_rgb(0xE4, 0xE4, 0xE4));
         int dw = 0;
-        if (s.total > 0) dw = (int)((vals[i] * (uint64_t)dbw) / s.total);
+        if (maxf > 0) dw = (int)((s.folds[i].size * (uint64_t)dbw) / maxf);
         if (dw > dbw) dw = dbw;
         if (dw > 0) {
             uint32_t col = i == 0 ? C_ACCENT_S : i == 1 ? gfx_rgb(0x10, 0x8C, 0x4A) :
                            i == 2 ? gfx_rgb(0xC4, 0x7A, 0x10) : gfx_rgb(0x7A, 0x7A, 0x7A);
-            gfx_round_rect(dbx, ry + 18, dw, 8, 4, col);
+            gfx_round_rect(dbx, ry + 15, dw, 4, 2, col);
         }
     }
 }
@@ -2545,6 +2664,9 @@ static void page_about(int x, int y, int w, int h)
     gfx_round_rect(x, y + 380, 180, 30, 4, C_ACCENT_S);
     gfx_text_ui(x + (180 - gfx_text_ui_width(tr("Rechercher des mises a jour"))) / 2, y + 388,
                 tr("Rechercher des mises a jour"), C_WHITE_S);
+    gfx_round_rect(x + 200, y + 380, 180, 30, 4, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_text_ui(x + 200 + (180 - gfx_text_ui_width(tr("Reinitialiser"))) / 2, y + 388,
+                tr("Reinitialiser"), C_WHITE_S);
 }
 
 static void page_default_apps(int x, int y, int w, int h, int mx, int my)
@@ -6187,6 +6309,12 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             settings_check_updates();
             return 1;
         }
+        int rx = cx + 200;
+        if (mx >= rx && mx < rx + 180 && my >= by && my < by + 30) {
+            serial_write("settings: reset requested\n");
+            settings_reset_defaults();
+            return 1;
+        }
     }
 
     if (page == 1) {
@@ -6886,6 +7014,120 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     return 1;
+}
+
+/* Remet tous les reglages aux valeurs par defaut, les enregistre dans
+ * /settings.ini et reapplique immediatement l'apparence et le systeme. */
+static void settings_reset_defaults(void)
+{
+    setting_lock_msg[0] = '\0';
+    set_copy(setting_lock_msg, "Bienvenue sur WindClone", (int)sizeof setting_lock_msg);
+    setting_lock_min = 0;
+    lockmsg_editing = 0; lockmsg_len = 0; lockmsg_fresh = 0; lockmsg_buf[0] = '\0';
+    setting_wall = 1;
+    setting_wall_image[0] = '\0';
+    setting_tz = 0;
+    rtc_set_tz_offset(0);
+    rtc_set_dst_offset(0);
+    setting_accent = 0;
+    setting_anim = 1;
+    setting_theme = 0;
+    setting_size = 0;
+    setting_text_scale = 0;
+    setting_contrast = 0;
+    setting_taskbar_auto = 0;
+    setting_mt_snap = 1;
+    setting_mt_alttab = 1;
+    setting_mt_vdesk = 1;
+    setting_screen_off = 5;
+    setting_sleep = 10;
+    setting_volume = 54;
+    setting_sound = 1;
+    for (int ai = 0; ai < APP_VOL_N; ai++) setting_app_vol[ai] = 100;
+    setting_audio_out = 0;
+    setting_audio_in = 0;
+    setting_startup_sound = 1;
+    setting_notif_sound = 1;
+    setting_cookies = 1;
+    setting_lang = 0;
+    setting_time24 = 1;
+    setting_dst_auto = 0;
+    setting_first_day = 0;
+    setting_app_txt = 0;
+    setting_app_png = 0;
+    setting_app_mp4 = 0;
+    setting_app_md = 0;
+    setting_app_csv = 0;
+    setting_app_jpg = 0;
+    setting_app_bmp = 0;
+    setting_app_pdf = 0;
+    setting_app_zip = 0;
+    setting_offset = 0;
+    setting_net_enabled = 1;
+    setting_net_dhcp = 1;
+    set_copy(setting_net_ip, "10.0.2.15", 16);
+    set_copy(setting_net_mask, "255.255.255.0", 16);
+    set_copy(setting_net_gw, "10.0.2.2", 16);
+    set_copy(setting_net_dns, "10.0.2.3", 16);
+    setting_wifi_ssid[0] = '\0';
+    setting_wifi_pw[0] = '\0';
+    setting_wifi_on = 1;
+    setting_bt_on = 0;
+    bt_paired_mask = 7;
+    setting_airplane = 0;
+    setting_saver = 0;
+    setting_accessibility = 0;
+    setting_project = 0;
+    setting_brightness = 100;
+    setting_night_light = 0;
+    set_copy(setting_device, "WINDCLONE-PC", 32);
+    dev_editing = 0; dev_len = 0; dev_fresh = 0; dev_buf[0] = '\0';
+    setting_display_name[0] = '\0';
+    setting_account_type = 0;
+    setting_account_photo[0] = '\0';
+    set_copy(setting_weather_city, "Lille", (int)sizeof setting_weather_city);
+    setting_weather_city_chosen = 0;
+    setting_dnd_on = 0;
+    setting_dnd_start = 22;
+    setting_dnd_end = 7;
+    for (int ai = 0; ai < 5; ai++) setting_notif_app[ai] = 1;
+    setting_ss_min = 5;
+    setting_blur = 4;
+    setting_blur_scope = 0;
+    setting_blur_terminal = 0;
+    setting_blur_explorer = 0;
+    setting_blur_settings = 0;
+    setting_res = 0;
+    setting_mon2_pos = 0;
+    setting_mon2_res = 0;
+    setting_mon_primary = 0;
+    startpin_n = 0;
+    startpin_init = 0;
+    dt_focus = 0; dt_fresh = 0; dt_time_buf[0] = '\0'; dt_date_buf[0] = '\0';
+    serial_write("settings: reset defaults theme=light accent=0 wall=1 def_txt=0 def_png=0 lang=fr volume=54\n");
+    settings_save();
+    settings_apply_theme_css();
+    desktop_set_icon_size(1);
+    desktop_wall_set(setting_wall);
+    desktop_accent_set(setting_accent);
+    gfx_blur_set_radius(setting_blur);
+    desktop_set_anim(setting_anim);
+    desktop_set_theme(setting_theme);
+    desktop_set_ui_scale(setting_size);
+    gfx_set_text_scale(100);
+    gfx_set_contrast(0);
+    desktop_taskbar_set_autohide(0);
+    desktop_volume_set(setting_volume);
+    audio_set_ui_enabled(1);
+    audio_set_startup_enabled(1);
+    audio_set_notify_enabled(1);
+    i18n_set_lang(setting_lang);
+    desktop_lang_changed();
+    procfs_sethostname(setting_device);
+    rtc_set_offset(0);
+    net_set_enabled(setting_net_enabled);
+    net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
+    disk_save();
 }
 
 void settings_open_page(int p)
