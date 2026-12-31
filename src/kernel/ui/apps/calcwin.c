@@ -651,7 +651,7 @@ static void handle_label(const char *lab){
         { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; expr_len=ti; } return;
     }
     if(strcmp(lab,"sqrt")==0){
-        if (expr_len == 0) { append("sqrt(0)"); return; }
+        if (expr_len == 0) { append("sqrt("); return; }
         char last = expr[expr_len-1];
         if (is_op_char(last) || last == '(') { append("sqrt("); return; }
         char tmp[256]; int ti = 0;
@@ -1366,7 +1366,7 @@ void calcwin_key(int ch){
     if(ch=='^'){ handle_label("x^y"); return; }
     if(ch=='('||ch==')'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='\n'||ch=='='){ handle_label("="); return; }
-    if(ch=='\b'){ handle_label("DEL"); return; }
+    if(ch=='\b' || ch==127){ handle_label("DEL"); return; }
     if(ch==27){ clear_all(); serial_write("calc: cleared\n"); return; }
 }
 
@@ -1530,8 +1530,8 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
         int maxrows=(wh - wh/3 - 24 - 40)/18;
         if(maxrows<1) maxrows=1;
         for(int i=0;i<hist_n && i<maxrows;i++){
-            int ry=py+24+i*18;
-            if(mx>=px+6 && mx<px+ww/2-6 && my>=ry && my<ry+16){
+            int ry=py+38+i*18;
+            if(mx>=px+6 && mx<px+ww/2-6 && my>=ry-2 && my<ry+16){
                 hist_sel=i;
                 serial_write("calc: historique selection ");
                 serial_write_dec((uint64_t)i);
