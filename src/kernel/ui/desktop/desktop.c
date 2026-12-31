@@ -1056,6 +1056,7 @@ static int prog_middle_x, prog_middle_y;
 static int prog_middle_pending = 0;
 static int prog_wheel_pid = -1;
 static int prog_wheel_pending = 0;
+extern void win32_wheel_push(int dz);
 
 int desktop_wheel_take(int pid)
 {
@@ -16942,6 +16943,10 @@ void desktop_frame(void)
                     prog_wheel_pending = 0;
                 }
                 prog_wheel_pending += wheel;
+            } else if (g->kind == WIN_PROGRAM) {
+                /* Lot 11: Win32 program surfaces are owned by the shell
+                 * (pid 0); hand the notch to the Win32 mouse input queue. */
+                win32_wheel_push(wheel);
             }
         }
     }

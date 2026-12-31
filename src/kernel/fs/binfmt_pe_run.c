@@ -1650,11 +1650,15 @@ int pe_win32_run_child(const char *path, int *exit_code, int argc,
 
     uint64_t *old_working = paging_get_working();
     pe_child_ntables[d] = 0;
+    /* Lot 11: keep the sink armed while the child runs, so every private
+     * page table allocated for its image, 8 MiB heap, stack and win32.dll is
+     * tracked and freed on return. Without this each nested child leaked its
+     * tables and the 8-child queue ran out of frames (OOM) after 4 children. */
     paging_set_table_sink(pe_child_tables[d], &pe_child_ntables[d],
                           PROC_TABLES_MAX);
     uint64_t cr3 = paging_clone_address_space();
-    paging_set_table_sink(NULL, NULL, 0);
     if (cr3 == 0) {
+        paging_set_table_sink(NULL, NULL, 0);
         paging_free_table_frames(pe_child_tables[d], pe_child_ntables[d]);
         goto fail;
     }
@@ -1669,6 +1673,7 @@ int pe_win32_run_child(const char *path, int *exit_code, int argc,
     uint64_t a_r15 = user_saved_r15;
 
     int rc = pe_win32_run(path, exit_code, argc, argv);
+    paging_set_table_sink(NULL, NULL, 0);
 
     user_kernel_rsp = a_rsp;
     user_kernel_rbp = a_rbp;

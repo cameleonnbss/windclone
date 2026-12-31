@@ -476,5 +476,29 @@ chk renice_neg10 "$("$B/renice_host_bin" -n -10 4001)" "4001: old priority 0, ne
 "$B/renice_host_bin" 5 99999 >/dev/null 2>&1
 chk renice_missing "$?" "1"
 
+# ---- 0.1.831 : sort, uniq, cut, tr, paste, diff, patch ---------------
+printf 'a:2\nb:10\nc:1\na:2\n' > "$TMP/sflags"
+chk sort_nrtku "$("$B/sort_host_bin" -t: -k2,2 -n -r -u "$TMP/sflags" | tr '\n' '|')" "b:10|a:2|c:1|"
+printf 'abcdef\n' > "$TMP/cutc"
+chk cut_chars "$(cu cut -c 2-4 "$TMP/cutc")" "bcd"
+chk cut_chars_list "$(cu cut -c 1,6 "$TMP/cutc")" "af"
+chk paste_tab "$(cu paste "$TMP/p1" "$TMP/p2" | tr '\t\n' ':,')" "a:1,b:2,"
+chk tr_range "$(printf 'abc\n' | cu tr 'a-c' 'A-C')" "ABC"
+printf 'a\nb\n' > "$TMP/d1"
+cp "$TMP/d1" "$TMP/d2"
+printf 'a\nB\n' > "$TMP/d3"
+cu diff -u "$TMP/d1" "$TMP/d2" >/dev/null
+chk diff_same_rc "$?" "0"
+cu diff -u "$TMP/d1" "$TMP/d3" >/dev/null
+chk diff_diff_rc "$?" "1"
+mkdir -p "$TMP/pd/a" "$TMP/pd/b"
+printf 'one\ntwo\nthree\n' > "$TMP/pd/a/f"
+printf 'one\nTWO\nthree\nfour\n' > "$TMP/pd/b/f"
+printf 'one\ntwo\nthree\n' > "$TMP/pd/f"
+( cd "$TMP/pd" && cu diff -u a/f b/f > "$TMP/pd/change.diff" )
+tb patch -d "$TMP/pd" -p1 -i "$TMP/pd/change.diff" >/dev/null 2>&1
+chk patch_apply_rc "$?" "0"
+chk patch_applied "$(cat "$TMP/pd/f" | tr '\n' ',')" "one,TWO,three,four,"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

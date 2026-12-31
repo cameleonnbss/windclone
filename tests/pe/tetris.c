@@ -251,18 +251,18 @@ static void fail_line(const char *what)
 
 /* --- persistent best score + saved game (0.1.733) ------------------------
  * scores.ini: text key=value lines shared by the games, on the first
- * readable disk volume D:, E:, F:, else /tmp (RAM tmpfs). tetris.sav: 232
+ * readable disk volume D:, E:, F: (never /tmp). tetris.sav: 232
  * bytes, magic WCT1, the whole current game. */
 static const char *const SCORE_CAND[] = {
-    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini"
 };
-#define NSCORE 4
+#define NSCORE 3
 #define SCORE_BUF 512
 
 static const char *const SAVE_CAND[] = {
-    "D:/tetris.sav", "E:/tetris.sav", "F:/tetris.sav", "/tmp/tetris.sav"
+    "D:/tetris.sav", "E:/tetris.sav", "F:/tetris.sav"
 };
-#define NSAVE 4
+#define NSAVE 3
 #define SAVE_SIZE 232
 
 static char g_scores_raw[SCORE_BUF];
