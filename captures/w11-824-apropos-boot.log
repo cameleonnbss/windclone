@@ -1,5 +1,5 @@
-boot: windclone 0.1.818, firmware x86 BIOS, usable RAM 31 MiB
-version: runtime 0.1.818
+boot: windclone 0.1.824, firmware x86 BIOS, usable RAM 34 MiB
+version: runtime 0.1.824
 update: no staged package
 settings: loaded
-wm: about version 0.1.818
+wm: about version 0.1.824
