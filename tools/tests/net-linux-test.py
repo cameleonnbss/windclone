@@ -26,6 +26,7 @@ import http.server
 import importlib.util
 import os
 import re
+import socket
 import socketserver
 import sys
 import threading
@@ -90,6 +91,45 @@ def start_http():
     return srv
 
 
+class EchoServer:
+    """Serveur echo TCP local (127.0.0.1:9001) pour /bin/netbench."""
+    def __init__(self):
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", 9001))
+        self.srv.listen(8)
+        self.stop = False
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while not self.stop:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                break
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def _serve(c):
+        try:
+            while True:
+                d = c.recv(4096)
+                if not d:
+                    break
+                c.sendall(d)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def close(self):
+        self.stop = True
+        try:
+            self.srv.close()
+        except OSError:
+            pass
+
+
 def open_terminal(mon, W, H):
     mon.click(493, 104)                     # close the About window, keep the terminal
     time.sleep(0.35)
@@ -115,7 +155,7 @@ def boot(iso, nic):
     return proc, mon, W, H, log
 
 
-def run_rtl8139(iso):
+def run_rtl8139(iso, echo):
     proc, mon, W, H, log = boot(iso, "rtl8139")
     try:
         # 1. RTL8139 driver: probe, link, DMA rings, first frame accepted.
@@ -213,6 +253,36 @@ def run_rtl8139(iso):
         if not re.search(r"[0-9a-f]{32}  page\.txt", read_log(log)):
             raise SystemExit("net-linux-test: md5sum did not print a digest for page.txt")
         print("  ok  fichier page.txt present et lisible")
+
+        # 6/6. Fuite de sockets (0.1.848) : un processus qui ouvre 8 sockets
+        # TCP, echoue a connecter et sort sans close() ne doit pas laisser la
+        # table pleine ni les handles/buffers TCP occupes. Le noyau libere les
+        # sockets du pid mort, et un wget juste apres doit reussir.
+        mark = len(read_log(log))
+        mon.type_text("netfail 8 9\n")
+        wait_for(log, r"netfail: opened 8 connect_failed 8 refused 0 without close", 60, mark)
+        wait_for(log, r"shell: netfail exited with 0", 30, mark)
+        wait_for(log, r"sockets: released 8 for pid \d+", 30, mark)
+        print("  ok  netfail: 8 sockets orphelins liberes a la sortie du pid")
+
+        run_cmd(mon, log, "sockets",
+                r"sockets: active 0 tcp_active 0 tcp_buffers 0 udp 0")
+        run_cmd(mon, log, "wget http://10.0.2.2:8080/hello.txt -O after.txt",
+                r"wget: url=http://10\.0\.2\.2:8080/hello\.txt ip=10\.0\.2\.2 port=8080 "
+                r"code=200 bytes=%d file=after\.txt" % PAGE_LEN, 60)
+        wait_for(log, r"shell: wget exited with 0", 20)
+        print("  ok  sockets: table vide (0 socket, 0 TCP, 0 octet de tampon) et wget suivant OK")
+
+        # 7. netbench : cout des appels systeme chauds socket/send/recv sur
+        # une vraie connexion TCP (serveur echo 127.0.0.1:9001 via SLIRP).
+        mark = len(read_log(log))
+        mon.type_text("netbench 10.0.2.2 9001\n")
+        wait_for(log, r"netbench: socket 12000 calls = \d+ cycles/call", 120, mark)
+        wait_for(log, r"netbench: send 960 calls = \d+ cycles/call", 120, mark)
+        wait_for(log, r"netbench: recv 960 calls = \d+ cycles/call", 120, mark)
+        wait_for(log, r"netbench: user selftest ok", 120, mark)
+        wait_for(log, r"shell: netbench exited with 0", 30, mark)
+        print("  ok  netbench: socket/send/recv mesures, selftest utilisateur OK")
     finally:
         qd._wc_close(proc, mon)
 
@@ -237,15 +307,17 @@ def run_e1000(iso):
 
 def main():
     srv = start_http()
+    echo = EchoServer()
     try:
         if WHICH in ("all", "rtl8139"):
             print("== rtl8139 ==")
-            run_rtl8139(ISO)
+            run_rtl8139(ISO, echo)
         if WHICH in ("all", "e1000"):
             print("== e1000 ==")
             run_e1000(ISO)
     finally:
         srv.shutdown()
+        echo.close()
     print("NET-LINUX OK (%s)" % WHICH)
 
 

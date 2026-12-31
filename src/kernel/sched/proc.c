@@ -21,6 +21,7 @@
 #include "log.h"         /* kerror: fault journal entries */
 #include "gdt.h"         /* per-task RSP0 (kernel stack per TSS) */
 #include "net.h"         /* net_udp_release_pid: close sockets owned by a dead pid */
+#include "socket.h"      /* sockets_release_pid: libère les sockets du pid mort */
 #include "fds.h"
 #include "pipes.h"
 #include "timer.h"
@@ -611,6 +612,17 @@ static void proc_free_space(struct proc *p)
             serial_write("vfs: released ");
             serial_write_dec((uint64_t)vfs_closed);
             serial_write(" fd(s) for pid ");
+            serial_write_dec((uint64_t)p->pid);
+            serial_write("\n");
+        }
+        /* Les sockets utilisateur (UDP et TCP) du processus sortant sont
+         * fermés ici : sans cela, un programme qui échoue sans close() laisse
+         * la table WC_SOCK_MAX pleine et les handles TCP occupés pour toujours. */
+        int socks_freed = sockets_release_pid(p->pid);
+        if (socks_freed > 0) {
+            serial_write("sockets: released ");
+            serial_write_dec((uint64_t)socks_freed);
+            serial_write(" for pid ");
             serial_write_dec((uint64_t)p->pid);
             serial_write("\n");
         }

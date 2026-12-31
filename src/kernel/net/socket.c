@@ -276,6 +276,30 @@ int wc_close(int fd)
     return 0;
 }
 
+/* Un processus qui sort sans fermer ses sockets (chemin d'echec de connexion
+ * notamment) ne doit pas laisser la table WC_SOCK_MAX pleine : chaque socket
+ * de ce pid est ferme ici, UDP comme TCP, et le handle TCP est rendu. */
+int sockets_release_pid(int pid)
+{
+    int n = 0;
+    for (int i = 0; i < WC_SOCK_MAX; i++) {
+        struct wc_socket *s = &socks[i];
+        if (!s->used || s->pid != pid)
+            continue;
+        if (s->type == WC_SOCK_DGRAM && s->udp_sock >= 0)
+            net_udp_close(s->udp_sock, pid);
+        if (s->type == WC_SOCK_STREAM && s->tcp_id >= 0) {
+            tcp_close_conn(s->tcp_id);
+            tcp_release(s->tcp_id);
+        }
+        s->used = 0;
+        s->udp_sock = -1;
+        s->tcp_id = -1;
+        n++;
+    }
+    return n;
+}
+
 /* 1 quand un socket TCP est etabli (ou un socket UDP, toujours "connecte"),
  * 0 pendant la poignee de main, -1 en echec ou socket inconnu. Sert aux
  * syscalls bloquants de connect() pour attendre le troisieme ACK. */
@@ -332,6 +356,12 @@ void sockets_list(void)
     }
     serial_write("sockets: active ");
     serial_write_dec((uint64_t)sockets_count());
+    serial_write(" tcp_active ");
+    serial_write_dec((uint64_t)tcp_active_count());
+    serial_write(" tcp_buffers ");
+    serial_write_dec((uint64_t)tcp_buffer_bytes());
+    serial_write(" udp ");
+    serial_write_dec((uint64_t)net_udp_used_count());
     serial_write("\n");
 }
 

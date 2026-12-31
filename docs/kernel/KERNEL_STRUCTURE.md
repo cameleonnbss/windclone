@@ -398,3 +398,35 @@ etaient deja pris.
   verifie que `pure_user_cycles_per_switch < user_cycles_per_switch`.
 - **Harnais/docs** : `docs/kernel/KERNEL_PERF.md` section 0.1.827 (tableau
   avant/apres, chiffres de commutation et de demarrage), `version.h` 0.1.827.
+
+## Étape noyau 0.1.848 — TCP robuste, fuites de sockets, appels chauds
+
+- **TCP (`net/tcp.c`, `include/tcp.h`)** : keep-alive (10 s d'inactivite,
+  sonde ACK sans charge `seq = snd_nxt - 1` toutes les 1 s, 5 sondes max puis
+  echec ; reponse ACK immediate aux sondes du pair), ACK partiel (le reste du
+  segment est renvoye tout de suite via `fast_retx`), fast retransmit apres
+  3 ACK dupliques, ACK duplique sur segment hors sequence, compteur
+  `dup_acks` et horodatage `last_rx`. Copies d'anneau `ring_copy_in/out`
+  (boucle inline <= 32 o, deux `memcpy` au-dela). `tcp_buffer_bytes()` rend
+  les octets RX+TX immobilises (24 576 o par connexion active).
+- **Fuites (`net/socket.c`, `sched/proc.c`)** : `sockets_release_pid(pid)`
+  ferme les sockets UDP et TCP d'un processus mort (y compris les sockets
+  orphelins d'un `connect()` rate) ; appele depuis `proc_free_space()` avant
+  `net_udp_release_pid()` et journalise `sockets: released N for pid X`.
+  `sockets_list()` ajoute `tcp_active`, `tcp_buffers` et `udp` a la ligne
+  `sockets: active ...`.
+- **Appels chauds (`kernel/syscall.c`, `arch/x86/stubs.asm`)** : chemins
+  courts asm `SYS_SOCKET` 145 (`syscall_fast_socket`) et `SYS_SEND`/`SYS_RECV`
+  150/151 non bloquants (`syscall_fast_send`/`syscall_fast_recv`), tampon
+  utilisateur valide page par page puis copie directe sans `sys_bounce`.
+- **Table initrd (`fs/initrd.c`)** : `INITRD_MAX_FILES` passe de 512 a 1024
+  (allocation `kcalloc`) ; avec les deux nouveaux outils, la table de 512
+  entrees etait pleine et `initrd: file table full` coupait la fin de
+  l'archive, dont `/win32/win32.dll` (programmes PE refuses).
+- **Outils et tests** : `/bin/netbench` (sockets/send/recv cycles/appel +
+  selftest) et `/bin/netfail` (8 sockets sans close) dans `Makefile` et
+  `tools/build/mkinitrd.sh` ; `tests/cxx/tcp_test.c` (31 verifications,
+  cible `build/tcp_test` dans `test-cxx`) ; `tools/tests/net-linux-test.py`
+  verifie `netfail` -> `sockets: released 8` -> table vide -> `wget` ->
+  `netbench` ; `docs/kernel/KERNEL_PERF.md` section 0.1.848 (chiffres
+  avant/apres).

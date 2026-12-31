@@ -66,6 +66,10 @@ void tcp_release(int h);
 /* Nombre de connexions vivantes dans la table (y compris en fermeture). */
 int tcp_active_count(void);
 
+/* Octets de tampons RX/TX immobilises par ces connexions (RX_MAX+TX_MAX
+ * par slot actif) : sert a mesurer les fuites de tampons de socket. */
+int tcp_buffer_bytes(void);
+
 /* --- Pompe ------------------------------------------------------------- */
 
 /* Consomme une trame recue (Ethernet/IPv4/TCP) : la demultiplexe et la traite. */

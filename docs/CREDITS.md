@@ -5,6 +5,19 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Étape noyau 0.1.848 (TCP robuste, fuites de sockets, appels chauds)
+
+- Aucun code libre tiers n'a été récupéré pour ce lot : le keep-alive TCP,
+  la reprise après ACK partiel / 3 ACK dupliqués / perte de segment, le
+  compteur `tcp_buffer_bytes()`, `sockets_release_pid()` appelé à la mort
+  d'un processus, les chemins courts asm `SYS_SOCKET`/`SYS_SEND`/`SYS_RECV`
+  (`syscall_fast_socket`, `syscall_fast_send`, `syscall_fast_recv`), la copie
+  directe des tampons utilisateur sans `sys_bounce`, les copies d'anneau
+  `ring_copy_in/out`, les outils `/bin/netfail` et `/bin/netbench`, le test
+  hôte `tests/cxx/tcp_test.c` (31 vérifications) et les extensions de
+  `tools/tests/net-linux-test.py` sont du code original WindClone sous
+  licence MIT. Claude est crédité comme co-auteur du commit.
+
 ## README, bannière et image de partage (0.1.809)
 
 - **Logo Windows 11** : `docs/windows-logo.svg`, repris tel quel de

@@ -25,6 +25,9 @@ extern wc_yield_other_ready ; proc.c: non-zero when another task is READY
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
 extern syscall_fast_write ; syscall.c: tmpfs file write fast path (<= 4096 B)
 extern syscall_fast_read  ; syscall.c: tmpfs file read fast path (<= 4096 B)
+extern syscall_fast_socket ; syscall.c: SYS_SOCKET fast path (wc_socket)
+extern syscall_fast_send ; syscall.c: SYS_SEND non bloquant (timeout 0)
+extern syscall_fast_recv ; syscall.c: SYS_RECV non bloquant (timeout 0)
 
 ; --- the 32 CPU exceptions -------------------------------------------
 ; %1 = vector. ISR_NOERR adds a dummy error code so the stack layout
@@ -363,6 +366,12 @@ syscall_stub:
     je .fast_write
     cmp rax, 4              ; SYS_READ -> tmpfs file helper
     je .fast_read
+    cmp rax, 145            ; SYS_SOCKET -> wc_socket() sans les 15 GPRs
+    je .fast_socket
+    cmp rax, 150            ; SYS_SEND non bloquant (timeout r10 == 0)
+    je .fast_send
+    cmp rax, 151            ; SYS_RECV non bloquant (timeout r10 == 0)
+    je .fast_recv
     jmp .slow
 .fast_ticks:
     mov rax, [rel wc_timer_ticks]
@@ -420,6 +429,49 @@ syscall_stub:
     push r11
     cld
     call syscall_fast_read
+    jmp .fast_io_return
+.fast_socket:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    cld
+    call syscall_fast_socket
+    jmp .fast_io_return
+.fast_send:
+    test r10, r10           ; timeout != 0 : bloquant, chemin complet
+    jnz .slow
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    cld
+    call syscall_fast_send
+    jmp .fast_io_return
+.fast_recv:
+    test r10, r10
+    jnz .slow
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    cld
+    call syscall_fast_recv
 .fast_io_return:
     cmp rax, -2147483647
     je .fast_io_slow

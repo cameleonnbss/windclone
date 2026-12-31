@@ -636,6 +636,56 @@ int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
     return vfs_read(pf->arg, (void *)(uintptr_t)buf, len);
 }
 
+/* SYS_SOCKET (145) : chemin court asm, appele sans empiler les 15 GPRs.
+ * wc_socket() reste la seule source de verite pour les erreurs (-22 EINVAL,
+ * -24 EMFILE) et l'allocation du slot. */
+int64_t syscall_fast_socket(uint64_t domain, uint64_t type, uint64_t protocol)
+{
+    return wc_socket((int)domain, (int)type, (int)protocol);
+}
+
+/* SYS_SEND (150) / SYS_RECV (151) non bloquants (timeout 0) : le stub asm
+ * n'empile que les 8 registres appelant et saute syscall_handler() quand le
+ * tampon utilisateur est deja pret. Tout cas bloquant, trop grand ou douteux
+ * rend WC_FAST_FALLBACK et repart par le chemin C complet. */
+int64_t syscall_fast_send(uint64_t fd, uint64_t buf, uint64_t len)
+{
+    if (len == 0)
+        return 0;
+    if (len > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    if (!user_buf_ok(buf, len, 0))
+        return WC_EFAULT;
+    int r = wc_send((int)fd, (const void *)(uintptr_t)buf, (int)len);
+    if (r > 0)
+        return r;
+    if (r == 0)
+        return WC_EAGAIN;
+    return r;
+}
+
+int64_t syscall_fast_recv(uint64_t fd, uint64_t buf, uint64_t cap)
+{
+    if ((int64_t)cap <= 0)
+        return WC_FAST_FALLBACK;
+    if (cap > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    if (!user_ptr_ok(buf, 1, 1))
+        return WC_FAST_FALLBACK;
+    if (!user_buf_ok(buf, cap, 1))
+        return WC_EFAULT;
+    int r = wc_recv((int)fd, (void *)(uintptr_t)buf, (int)cap);
+    if (r > 0)
+        return r;
+    if (wc_is_stream(fd)) {
+        if (r == -1) return 0;
+        if (r == -2) return WC_EPIPE;
+    }
+    if (r == 0 || r == WC_EAGAIN)
+        return WC_EAGAIN;
+    return r;
+}
+
 /* Install a VFS descriptor in the process's fd table. Legacy boot demos
  * (current < 0) keep the raw global VFS fd so their self-checks are unchanged. */
 static int64_t sys_open_resolved(const char *path, uint64_t masked)
@@ -3350,18 +3400,20 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
+        /* Copie directe : le tampon utilisateur est valide page par page
+         * puis passe tel quel a wc_send(); plus de sys_bounce intermediaire. */
+        if (len > 0 && !user_buf_ok(ubuf, (uint64_t)len, 0)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
         uint64_t deadline = net_ticks_deadline(timeout);
         int result = 0, done = 0;
         while (done < len) {
             int chunk = len - done;
             if (chunk > (int)sizeof sys_bounce)
                 chunk = (int)sizeof sys_bounce;
-            if (!copy_from_user_buf(sys_bounce, ubuf + (uint64_t)done,
-                                    (uint64_t)chunk)) {
-                result = WC_EFAULT;
-                break;
-            }
-            int r = wc_send(fd, sys_bounce, chunk);
+            int r = wc_send(fd, (const void *)(uintptr_t)(ubuf + (uint64_t)done),
+                            chunk);
             if (r > 0) {
                 done += r;
                 continue;
@@ -3393,15 +3445,17 @@ void syscall_handler(struct syscall_frame *f)
         }
         if (cap > (int)sizeof sys_bounce)
             cap = (int)sizeof sys_bounce;
+        if (!user_buf_ok(ubuf, (uint64_t)cap, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
         uint64_t deadline = net_ticks_deadline(timeout);
         int result;
         for (;;) {
-            int r = wc_recv(fd, sys_bounce, cap);
+            /* Copie directe anneau RX -> tampon utilisateur, sans bounce. */
+            int r = wc_recv(fd, (void *)(uintptr_t)ubuf, cap);
             if (r > 0) {
-                if (!copy_to_user_buf(ubuf, sys_bounce, (uint64_t)r))
-                    result = WC_EFAULT;
-                else
-                    result = r;
+                result = r;
                 break;
             }
             if (wc_is_stream(fd)) {
