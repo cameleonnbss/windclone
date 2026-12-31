@@ -2,7 +2,8 @@
 
 WinCraft est un jeu de survie voxel 3D, écrit pour WindClone. C'est une
 application du bureau comme une autre : fenêtre Windows 11, icône libre
-Fluent UI Games (manette, MIT, `resources/icons/free/fluentui/wincraft.ico`),
+bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu
+(`resources/icons/free/wincraft/wincraft.ico`, ambientCG Grass001 + Ground037),
 lancement par l'icône du bureau, par le menu Démarrer (recherche « wincraft »)
 ou par la commande `wincraft` du terminal, plein écran avec F11.
 
@@ -10,8 +11,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 64×64 (pack ambientCG + Rosources CC0, `wctex_data.h`, torche et icônes 16×16), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
-| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures : 64×64 depuis 0.1.666 (56 tuiles, 8 images d'eau, 8 images de lave), torche et 7 objets 16×16, sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/hires/` (ambientCG CC0) et `resources/games/wincraft/textures/` |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 (pack Rosources CC0, `wctex_data.h`, torche et icônes 16×16), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures : 16×16 natifs depuis 0.1.821 (56 tuiles de blocs, 8 images d'eau, 8 images de lave, torche, 39 icônes d'objets), copiés texel pour texel par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` (Rosources CC0) ; les tuiles 64×64 ambientCG de 0.1.666 à 0.1.820 sont retirées |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 image Rosources), options, pause, mort, conteneurs à cases (panneaux image 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie avec flamme et flèche en image), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre d'expérience, barre rapide 364×44 en image à 9 cases de 40 px, réticule « + » 18×18 en image, flash de dégât en tuile rouge) |
 | `src/kernel/ui/games/wcgui_data.h` | C généré | Panneaux 176×166, boutons 200×20, barre rapide 182×22, cadre sélectionné 24×24, réticule 9×9, flamme et flèche du four, tuile de flash 16×16, sortis par `tools/assets/mkwcgui.py` depuis les PNG de `resources/games/wincraft/gui/` |

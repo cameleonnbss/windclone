@@ -1,16 +1,58 @@
 /* WindClone — /bin/grep: print lines matching a basic regular expression.
  * Supports -i -n -v -c -w -x -o -q -l -h -e PATTERN -F (fixed), -E accepted,
- * and BRE operators: ^ $ . * [...] [^...] a-z \+ \? \| plus escapes.
+ * -m N, -A/-B/-C N, --color=auto (ignored cleanly), and BRE operators:
+ * ^ $ . * [...] [^...] a-z \+ \? \| plus escapes.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 #include "uregex.h"
 #include "locale_user.h"
 
+#define GREP_MAX_PAT 16
+
 struct grep_opts {
-    const char *pat;
-    int icase, number, invert, count, only, quiet, list, nofile;
+    const char *pats[GREP_MAX_PAT];  /* -e/-f patterns, or one operand */
+    int npats;
+    int icase, number, invert, count, only, quiet, list, nofile, nomatch;
     int word, whole, fixed, ere, perl, recursive;
+    int max_count;          /* -m N: 0 = no limit */
+    int before, after;      /* -A/-B/-C context lines */
 };
+
+#define GREP_CTX_MAX 32
+
+static int grep_parse_num(const char *s, int *out)
+{
+    if (s == NULL || *s == '\0')
+        return -1;
+    long v = 0;
+    for (; *s != '\0'; s++) {
+        if (*s < '0' || *s > '9')
+            return -1;
+        v = v * 10 + (*s - '0');
+        if (v > 1000000)
+            v = 1000000;
+    }
+    *out = (int)v;
+    return 0;
+}
+
+/* --color[=auto|always|never] and --colour are accepted and ignored: the
+ * output never carries escape sequences (auto means plain when not a tty). */
+static int grep_is_color_opt(const char *a)
+{
+    const char *p = NULL;
+    if (a[0] == '-' && a[1] == '-' && a[2] == 'c' && a[3] == 'o' &&
+        a[4] == 'l' && a[5] == 'o' && a[6] == 'r') {
+        p = a + 7;
+        if (*p == 'u' && p[1] == 'r')
+            p += 2;
+        if (*p == '\0')
+            return 1;
+        if (*p == '=')
+            return 1;
+    }
+    return 0;
+}
 
 static void put_num(int v)
 {
@@ -28,12 +70,30 @@ static void put_num(int v)
     }
 }
 
+/* Leftmost match across every -e/-f pattern (longest when they start at
+ * the same byte).  Fixed patterns are searched literally, so -F with
+ * several -e patterns no longer needs a regex alternation. */
 static int search_from(const struct grep_opts *o, const char *line, int from,
                        int *ms, int *me)
 {
-    if (o->fixed)
-        return ur_fixed_search(line, o->pat, o->icase, from, ms, me);
-    return ur_bre_search(line, o->pat, o->icase, from, ms, me);
+    int best_s = -1, best_e = -1;
+    for (int k = 0; k < o->npats; k++) {
+        int s = 0, e = 0;
+        int hit = o->fixed
+            ? ur_fixed_search(line, o->pats[k], o->icase, from, &s, &e)
+            : ur_bre_search(line, o->pats[k], o->icase, from, &s, &e);
+        if (!hit)
+            continue;
+        if (best_s < 0 || s < best_s || (s == best_s && e > best_e)) {
+            best_s = s;
+            best_e = e;
+        }
+    }
+    if (best_s < 0)
+        return 0;
+    *ms = best_s;
+    *me = best_e;
+    return 1;
 }
 
 /* Word characters for -w: alphanumeric plus underscore; in UTF-8 mode the
@@ -94,15 +154,16 @@ static int line_matches(const struct grep_opts *o, const char *line)
 }
 
 static void put_prefix(const char *label, int many, const struct grep_opts *o,
-                       int lineno)
+                       int lineno, int is_match)
 {
+    char sep = is_match ? ':' : '-';
     if (many && !o->nofile) {
         wc_write(STDOUT_FILENO, label, wc_strlen(label));
-        wc_write(STDOUT_FILENO, ":", 1);
+        wc_write(STDOUT_FILENO, &sep, 1);
     }
     if (o->number) {
         put_num(lineno);
-        wc_write(STDOUT_FILENO, ":", 1);
+        wc_write(STDOUT_FILENO, &sep, 1);
     }
 }
 
@@ -112,44 +173,132 @@ static int grep_stream(long fd, const char *label, int many,
     struct ut_reader r;
     char line[UT_LINE_MAX];
     int lineno = 0, hits = 0;
+    int printed = 0, last_printed = 0;
+    int after_left = 0, stop = 0;
+    int ctx_b = o->before > GREP_CTX_MAX ? GREP_CTX_MAX : o->before;
+    static char hist[GREP_CTX_MAX][UT_LINE_MAX];
+    static int hist_ln[GREP_CTX_MAX];
+    int hn = 0;
+    int only_mode = o->only && !o->invert;
     ut_reader_init(&r, fd);
     while (ut_getline(&r, line, sizeof line)) {
         lineno++;
-        int found = line_matches(o, line);
+        int found = stop ? 0 : line_matches(o, line);
         int m = o->invert ? !found : found;
-        if (!m)
-            continue;
-        hits++;
-        if (o->quiet)
-            return hits;
-        if (o->list) {
-            wc_write(STDOUT_FILENO, label, wc_strlen(label));
-            wc_write(STDOUT_FILENO, "\n", 1);
-            return hits;
-        }
-        if (o->count)
-            continue;
-        if (o->only && !o->invert) {
-            int ms = 0, me = 0, from = 0;
-            int len = (int)wc_strlen(line);
-            while (search_from(o, line, from, &ms, &me)) {
-                if (o->word && (grep_word_before(line, ms) ||
-                                grep_word_after(line, me))) {
+        if (m) {
+            hits++;
+            if (o->nomatch)
+                return hits;      /* file has a match: -L prints nothing */
+            if (o->quiet)
+                return hits;
+            if (o->list) {
+                wc_write(STDOUT_FILENO, label, wc_strlen(label));
+                wc_write(STDOUT_FILENO, "\n", 1);
+                return hits;
+            }
+            if (o->count) {
+                if (o->max_count > 0 && hits >= o->max_count)
+                    break;
+                continue;
+            }
+            if (only_mode) {
+                int ms = 0, me = 0, from = 0;
+                int len = (int)wc_strlen(line);
+                while (search_from(o, line, from, &ms, &me)) {
+                    int ok = 1;
+                    if (o->whole)
+                        ok = (ms == 0 && me == len);
+                    else if (o->word && (grep_word_before(line, ms) ||
+                                         grep_word_after(line, me)))
+                        ok = 0;
+                    if (ok) {
+                        put_prefix(label, many, o, lineno, 1);
+                        wc_write(STDOUT_FILENO, line + ms,
+                                 (unsigned long)(me - ms));
+                        wc_write(STDOUT_FILENO, "\n", 1);
+                    }
                     from = (me > ms) ? me : ms + 1;
                     if (from > len) break;
-                    continue;
                 }
-                put_prefix(label, many, o, lineno);
-                wc_write(STDOUT_FILENO, line + ms, (unsigned long)(me - ms));
-                wc_write(STDOUT_FILENO, "\n", 1);
-                from = (me > ms) ? me : ms + 1;
-                if (from > len) break;
+                if (o->max_count > 0 && hits >= o->max_count)
+                    break;
+                continue;
             }
-            continue;
+            /* Normal matching line: print unprinted before-context, then the
+             * match; groups separated by "--" like GNU grep. */
+            int start = 0;
+            while (start < hn && hist_ln[start] <= last_printed)
+                start++;
+            int ctx_on = o->before > 0 || o->after > 0;
+            int first_ctx = (start < hn) ? hist_ln[start] : lineno;
+            if (ctx_on && printed && first_ctx > last_printed + 1) {
+                wc_write(STDOUT_FILENO, "--\n", 3);
+                if (start == hn)
+                    last_printed = lineno - 1;
+            }
+            for (int idx = start; idx < hn; idx++) {
+                put_prefix(label, many, o, hist_ln[idx], 0);
+                wc_write(STDOUT_FILENO, hist[idx], wc_strlen(hist[idx]));
+                wc_write(STDOUT_FILENO, "\n", 1);
+                last_printed = hist_ln[idx];
+                printed = 1;
+            }
+            if (ctx_on && printed && lineno > last_printed + 1)
+                wc_write(STDOUT_FILENO, "--\n", 3);
+            put_prefix(label, many, o, lineno, 1);
+            wc_write(STDOUT_FILENO, line, wc_strlen(line));
+            wc_write(STDOUT_FILENO, "\n", 1);
+            last_printed = lineno;
+            printed = 1;
+            after_left = o->after;
+            if (o->max_count > 0 && hits >= o->max_count)
+                stop = 1;
+        } else {
+            if (after_left > 0 && !o->count && !only_mode) {
+                put_prefix(label, many, o, lineno, 0);
+                wc_write(STDOUT_FILENO, line, wc_strlen(line));
+                wc_write(STDOUT_FILENO, "\n", 1);
+                last_printed = lineno;
+                printed = 1;
+                after_left--;
+                if (stop && after_left == 0)
+                    break;
+            } else if (stop) {
+                break;
+            }
         }
-        put_prefix(label, many, o, lineno);
-        wc_write(STDOUT_FILENO, line, wc_strlen(line));
-        wc_write(STDOUT_FILENO, "\n", 1);
+        if (ctx_b > 0 && !stop) {
+            if (hn < ctx_b) {
+                int k = 0;
+                while (line[k] != '\0' && k < UT_LINE_MAX - 1) {
+                    hist[hn][k] = line[k];
+                    k++;
+                }
+                hist[hn][k] = '\0';
+                hist_ln[hn] = lineno;
+                hn++;
+            } else {
+                for (int i = 1; i < ctx_b; i++) {
+                    hist_ln[i - 1] = hist_ln[i];
+                    for (int k = 0; k < UT_LINE_MAX; k++)
+                        hist[i - 1][k] = hist[i][k];
+                }
+                int k = 0;
+                while (line[k] != '\0' && k < UT_LINE_MAX - 1) {
+                    hist[ctx_b - 1][k] = line[k];
+                    k++;
+                }
+                hist[ctx_b - 1][k] = '\0';
+                hist_ln[ctx_b - 1] = lineno;
+            }
+        }
+    }
+    if (o->nomatch) {
+        if (hits == 0) {
+            wc_write(STDOUT_FILENO, label, wc_strlen(label));
+            wc_write(STDOUT_FILENO, "\n", 1);
+        }
+        return hits;
     }
     if (o->count && !o->list) {
         if (many && !o->nofile) {
@@ -247,10 +396,10 @@ static int grep_walk(const char *dir, const struct grep_opts *o, int *rc, int de
         }
         int hits = grep_stream(fd, full, 1, o);
         wc_close(fd);
-        if (hits > 0) {
+        if (o->nomatch ? hits == 0 : hits > 0) {
             if (*rc != 2)
                 *rc = 0;
-            if (o->quiet)
+            if (o->quiet && !o->nomatch)
                 return 1;
         }
     }
@@ -267,36 +416,77 @@ void _start(int argc, char **argv)
     loc_env_ctype(loc, (int)sizeof loc);
     ur_set_utf8(loc_utf8_mode(loc));
     struct grep_opts o;
-    o.pat = NULL;
+    o.npats = 0;
     o.icase = o.number = o.invert = o.count = o.only = o.quiet = 0;
     o.list = o.nofile = o.word = o.whole = o.fixed = 0;
     o.ere = o.perl = o.recursive = 0;
-    char patbuf[UR_PAT_MAX];
-    patbuf[0] = '\0';
-    int have_pat = 0;
+    o.nomatch = 0;
+    o.max_count = 0;
+    o.before = o.after = 0;
+    static char raw[GREP_MAX_PAT][UR_PAT_MAX];
+    static char conv[GREP_MAX_PAT][UR_PAT_MAX * 2];
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) {
             i++;
             break;
         }
-        if (wc_streq(argv[i], "-e")) {
+        if (grep_is_color_opt(argv[i])) {
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-e") || wc_streq(argv[i], "-f")) {
+            int from_file = argv[i][1] == 'f';
             if (i + 1 >= argc) {
-                ut_err("grep: option -e needs a pattern\n");
+                ut_err(from_file ? "grep: option -f needs a file\n"
+                                 : "grep: option -e needs a pattern\n");
                 wc_exit(2);
             }
-            int need = (int)wc_strlen(argv[i + 1]);
-            int cur = (int)wc_strlen(patbuf);
-            if (have_pat && cur + 2 < UR_PAT_MAX) {
-                patbuf[cur++] = '\\';
-                patbuf[cur++] = '|';
-            }
-            if (cur + need < UR_PAT_MAX) {
+            if (!from_file) {
+                if (o.npats >= GREP_MAX_PAT) {
+                    ut_err("grep: too many patterns\n");
+                    wc_exit(2);
+                }
+                int need = (int)wc_strlen(argv[i + 1]);
+                if (need >= UR_PAT_MAX)
+                    need = UR_PAT_MAX - 1;
                 for (int k = 0; k < need; k++)
-                    patbuf[cur + k] = argv[i + 1][k];
-                patbuf[cur + need] = '\0';
+                    raw[o.npats][k] = argv[i + 1][k];
+                raw[o.npats][need] = '\0';
+                o.pats[o.npats] = raw[o.npats];
+                o.npats++;
+            } else {
+                long fd;
+                const char *path = argv[i + 1];
+                if (wc_streq(path, "-")) {
+                    fd = STDIN_FILENO;
+                } else {
+                    fd = wc_open(path);
+                    if (fd < 0) {
+                        ut_err2("grep: cannot open '", path);
+                        wc_exit(2);
+                    }
+                }
+                struct ut_reader pr;
+                char pline[UT_LINE_MAX];
+                ut_reader_init(&pr, fd);
+                while (ut_getline(&pr, pline, (int)sizeof pline)) {
+                    if (o.npats >= GREP_MAX_PAT) {
+                        ut_err("grep: too many patterns\n");
+                        wc_exit(2);
+                    }
+                    int need = (int)wc_strlen(pline);
+                    if (need >= UR_PAT_MAX)
+                        need = UR_PAT_MAX - 1;
+                    for (int k = 0; k < need; k++)
+                        raw[o.npats][k] = pline[k];
+                    raw[o.npats][need] = '\0';
+                    o.pats[o.npats] = raw[o.npats];
+                    o.npats++;
+                }
+                if (fd != STDIN_FILENO)
+                    wc_close(fd);
             }
-            have_pat = 1;
             i += 2;
             continue;
         }
@@ -309,41 +499,69 @@ void _start(int argc, char **argv)
             else if (c == 'o') o.only = 1;
             else if (c == 'q') o.quiet = 1;
             else if (c == 'l') o.list = 1;
+            else if (c == 'L') o.nomatch = 1;
             else if (c == 'h') o.nofile = 1;
             else if (c == 'w') o.word = 1;
             else if (c == 'x') o.whole = 1;
             else if (c == 'F') o.fixed = 1;
             else if (c == 'E') o.ere = 1;
             else if (c == 'P') o.perl = 1;
-            else if (c == 's') {
-                /* accepted */
+            else if (c == 'a' || c == 's') {
+                /* accepted: text mode is the only mode, -s is default */
             } else if (c == 'r' || c == 'R') o.recursive = 1;
-            else {
+            else if (c == 'm' || c == 'A' || c == 'B' || c == 'C') {
+                const char *val;
+                if (argv[i][k + 1] != '\0') {
+                    val = &argv[i][k + 1];
+                } else {
+                    if (i + 1 >= argc) {
+                        ut_err("grep: option needs a number\n");
+                        wc_exit(2);
+                    }
+                    val = argv[++i];
+                }
+                int n = 0;
+                if (grep_parse_num(val, &n) != 0) {
+                    ut_err("grep: invalid number\n");
+                    wc_exit(2);
+                }
+                if (c == 'm') o.max_count = n;
+                else if (c == 'A') o.after = n;
+                else if (c == 'B') o.before = n;
+                else { o.before = n; o.after = n; }
+                break;
+            } else {
                 ut_err2("grep: invalid option '", argv[i]);
                 wc_exit(2);
             }
         }
         i++;
     }
-    if (have_pat) {
-        o.pat = patbuf;
-    } else {
+    if (o.npats == 0) {
         if (i >= argc) {
-            wc_puts("usage: grep [-invcnwoqxElhFrR] [-e] PATTERN [FILE...]\n");
+            wc_puts("usage: grep [-invcnwoqxElhFLarR] [-e PATTERN] [-f FILE] PATTERN [FILE...]\n");
             wc_exit(2);
         }
-        o.pat = argv[i++];
+        int need = (int)wc_strlen(argv[i++]);
+        if (need >= UR_PAT_MAX)
+            need = UR_PAT_MAX - 1;
+        for (int k = 0; k < need; k++)
+            raw[0][k] = argv[i - 1][k];
+        raw[0][need] = '\0';
+        o.pats[0] = raw[0];
+        o.npats = 1;
     }
-    char conv[UR_PAT_MAX * 2];
     if (!o.fixed && (o.ere || o.perl)) {
-        if (o.perl) {
-            char tmp[UR_PAT_MAX * 2];
-            ur_perl_to_ere(o.pat, tmp, sizeof tmp);
-            ur_ere_to_bre(tmp, conv, sizeof conv);
-        } else {
-            ur_ere_to_bre(o.pat, conv, sizeof conv);
+        for (int k = 0; k < o.npats; k++) {
+            if (o.perl) {
+                char tmp[UR_PAT_MAX * 2];
+                ur_perl_to_ere(raw[k], tmp, sizeof tmp);
+                ur_ere_to_bre(tmp, conv[k], sizeof conv[k]);
+            } else {
+                ur_ere_to_bre(raw[k], conv[k], sizeof conv[k]);
+            }
+            o.pats[k] = conv[k];
         }
-        o.pat = conv;
     }
     int files = argc - i;
     if (files <= 0) {
@@ -352,7 +570,7 @@ void _start(int argc, char **argv)
             wc_exit(2);
         }
         int hits = grep_stream(STDIN_FILENO, "-", 0, &o);
-        wc_exit(hits > 0 ? 0 : 1);
+        wc_exit((o.nomatch ? hits == 0 : hits > 0) ? 0 : 1);
     }
     int rc = 1;
     int many = files > 1 || o.recursive;
@@ -381,9 +599,11 @@ void _start(int argc, char **argv)
         int hits = grep_stream(fd, argv[k], many, &o);
         if (fd != STDIN_FILENO)
             wc_close(fd);
-        if (hits > 0) {
+        if (o.nomatch ? hits == 0 : hits > 0) {
             rc = 0;
-            if (o.quiet || o.list)
+            if (o.quiet)
+                break;
+            if (o.list && !o.nomatch)
                 break;
         }
     }

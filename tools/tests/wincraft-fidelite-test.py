@@ -158,7 +158,7 @@ def run(proc):
         # the last "world created seed=2024" line
         mc = list(re.finditer(r"wincraft: world created seed=2024\b", log_text()))
         seed_pos = mc[-1].start() if mc else seed_pos
-    check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, 5 mips, trilinear, 4x anisotropic")
+    check(r"wincraft: render tex 16x16 bilinear mips 5 trilinear aniso 4x", "renderer: 16x16 textures, 5 mips, trilinear, 4x anisotropic")
     check(r"wincraft: render aa (?:ssaa[23]x|fxaa) aniso on", "renderer: anti-aliasing active (2x/3x SSAA, or edge filter on a slow host)", 5)
     for line, label in [
         (r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block shadows and mob shadows"),

@@ -21,6 +21,8 @@
  */
 #include "wcstr.h"
 #include "sh_core.h"
+#include <stddef.h>
+#include "uregex.h"
 
 #define SH_SCRIPT_MAX  32768
 #define SH_WORD_MAX    1024
@@ -5427,6 +5429,18 @@ static int db_primary(struct dbctx *c)
         return 0;
     }
     if (!db_word(c, lhs, (int)sizeof lhs)) return 0;
+    if (db_is(c, "=~")) {
+        const char *rraw = db_raw(c, c->pos + 1);
+        int quoted = rraw != 0 && (rraw[0] == '"' || rraw[0] == '\'');
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        if (quoted)
+            return wc_streq(lhs, rhs);
+        char bre[SH_FIELD_MAX * 2];
+        ur_ere_to_bre(rhs, bre, (int)sizeof bre);
+        int ms = 0, me = 0;
+        return ur_bre_search(lhs, bre, 0, 0, &ms, &me);
+    }
     if (db_is(c, "==") || db_is(c, "=") || db_is(c, "!=")) {
         int ne = db_is(c, "!=");
         c->pos++;
@@ -5495,6 +5509,7 @@ static int db_or(struct dbctx *c)
 
 static int exec_dbracket(int ni)
 {
+    ur_set_utf8(0);
     struct dbctx c;
     c.ei = nodes[ni].a;
     c.pos = 0;

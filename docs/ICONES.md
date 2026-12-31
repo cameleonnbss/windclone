@@ -2,184 +2,247 @@
 
 Ce document accompagne `docs/ICONS.md` (inventaire généré par
 `tools/assets/mkicons.py`) et `resources/icons/NOTICE.md`. Il liste, pour
-chaque icône d'application et de jeu, ce qu'elle était avant le lot icônes et
-ce qu'elle est devenue.
+chaque icône, ce qu'elle était avant le chantier icônes (0.1.788) et ce
+qu'elle est devenue, puis ce que le lot 0.1.805 a changé.
 
-Résultat : aucune icône d'application ou de jeu n'est laissée en glyphe Segoe
-Fluent de remplacement. Les glyphes Segoe Fluent qui restent dans `docs/ICONS.md`
-sont des symboles de coque (zone de notification, boutons de fenêtre,
-chevrons, flèches, menu Démarrer), pas des icônes d'application ou de jeu.
+Résultat (0.1.820) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
+64 px). Chaque application, jeu, dossier et élément système a sa vraie icône :
+soit une icône Windows du pack HaydenReeve/WindowsIcons (63), soit une icône
+libre créditée (4 : Tetris et Visionneuse PDF en Fluent UI MIT, WinCraft en
+textures CC0 ambientCG, DOOM en logo Doom de Wikimedia Commons, domaine public
+`PD-textlogo`, marque déposée), soit un symbole réel de la police Segoe Fluent
+Icons (22, symboles de coque seulement).
+Aucune icône d'application, de jeu, de dossier ou d'élément système n'est un
+dessin maison ni un glyphe Segoe Fluent de remplacement.
 
 ## Sources et licences
 
 | Source | Dossier | Licence | Crédit |
 | --- | --- | --- | --- |
-| Pack HaydenReeve/WindowsIcons (49 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Fluent UI System Icons (Microsoft) : Tetris, WinCraft | `resources/icons/free/fluentui/` (ICO, `sources/tetris.svg`, `sources/games.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Favicon du projet Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.adoc`, `SOURCES.md`) | BSD 3-Clause modifiée, © 2001-2024 Contributors to the Freedoom project | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Pack HaydenReeve/WindowsIcons, **521 ICO au complet**, 63 utilisés | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Fluent UI System Icons (Microsoft) : Tetris, Visionneuse PDF | `resources/icons/free/fluentui/` (ICO, `sources/tetris.svg`, `sources/document_pdf.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| WinCraft : bloc de terre herbe, textures 64×64 ambientCG Grass001 + Ground037 | `resources/icons/free/wincraft/` (ICO, `sources/grass_top.png`, `sources/grass_side.png`, `LICENCE-ambientCG.txt`, `SOURCES.md`) | CC0 1.0 Universal | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Logo DOOM : Wikimedia Commons `Doom – Game's logo.svg` (auteurs id Software ; Bethesda Softworks) | `resources/icons/free/doom/` (`doom.ico`, `doom_logo.png`, `sources/doom_logo.svg`, `LICENSE-PUBLIC-DOMAIN.txt`, `SOURCES.md`) | domaine public `PD-textlogo`, marque déposée | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Segoe Fluent Icons (Microsoft) : symboles de coque | `resources/fonts/Segoe Fluent Icons.ttf` | EULA Microsoft copié à côté | `docs/CREDITS.md`, `resources/icons/NOTICE.md` |
 
-Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub) sont
-committés à côté des ICO. `tools/assets/mkfreeicons.py` reconstruit chaque ICO
-multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source : chaque trame
-d'un SVG Fluent UI est rendue au vecteur à sa taille exacte, et le favicon
-pixel art de Freedoom est réduit par Lanczos pour 16 à 64 px et agrandi au
-plus proche voisin pour la trame 256 px. Puis `tools/assets/mkicons.py` génère
-les tableaux du noyau (`src/kernel/ui/desktop/icons_data.c`,
-`src/kernel/include/icons.h`) et `docs/ICONS.md`.
+Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub, ou pour
+WinCraft les deux PNG 64×64 CC0 du jeu) sont committés à côté des ICO.
+`tools/assets/mkfreeicons.py` reconstruit chaque ICO multi-tailles (16, 24, 32,
+48, 64 et 256 px) depuis sa source :
 
-Quand un ICO n'a pas de trame à la taille demandée, `mkicons.py` rééchantillonne
-la plus petite trame plus grande. Il ignore une trame plus grande opaque alors
-que l'icône a des trames transparentes : `tasks.ico` (To Do) livre une trame
-256 px aplatie sur fond noir, donc la trame 64 px vient de la trame 48 px
-transparente au lieu de recopier ce carré noir.
+- un SVG Fluent UI est rendu au vecteur à chaque taille exacte ;
+- le wordmark DOOM (SVG large 1680×869 de Wikimedia Commons, remplissage
+  d'origine `#000000` remplacé par le rouge DOOM `#E03A3E`, tracé inchangé) est
+  rendu à chaque taille par resvg puis centré sur un carré transparent ; la
+  trame 256 px est aussi enregistrée en PNG `doom_logo.png` ;
+- le bloc WinCraft est projeté depuis `grass_top.png` et `grass_side.png` sur
+  le cube isométrique du jeu (sommet haut `(0.5, 0.02)`, droite `(0.98, 0.26)`,
+  avant `(0.5, 0.50)`, gauche `(0.02, 0.26)`, bas `(0.5, 0.98)`, faces
+  latérales ombrées 224/256 et 160/256 comme les icônes de blocs du jeu),
+  sur-échantillonné 4× (2× pour 256 px) puis réduit par LANCZOS. Aucun pixel
+  n'est peint à la main et aucun fichier Mojang n'est utilisé.
+
+Puis `tools/assets/mkicons.py` génère les tableaux du noyau
+(`src/kernel/ui/desktop/icons_data.c`, `src/kernel/include/icons.h`) et
+`docs/ICONS.md`. Quand un ICO n'a pas de trame à la taille demandée,
+`mkicons.py` rééchantillonne la plus petite trame plus grande. Il ignore une
+trame plus grande opaque alors que l'icône a des trames transparentes :
+`tasks.ico` (To Do) livre une trame 256 px aplatie sur fond noir, donc la
+trame 64 px vient de la trame 48 px transparente au lieu de recopier ce carré
+noir.
 
 ## Liste avant / après
 
 | Icône | Avant | Après | Note |
 | --- | --- | --- | --- |
-| `WC_ICON_CALC_APP` | Glyphe Segoe Fluent `U+E8EF` | `resources/icons/windows/applications/calculator.ico` (vraie icône Windows) | Remplacée ; `WC_ICON_CALC` (ancien doublon de `calculator.ico`, utilisé par `settings.c`) est supprimé et `settings.c` utilise `WC_ICON_CALC_APP` |
-| `WC_ICON_PAINT_APP` | Glyphe Segoe Fluent `U+E790` | `resources/icons/windows/applications/paint.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Paint) |
-| `WC_ICON_SNIP_APP` | Glyphe Segoe Fluent `U+F7ED` | `resources/icons/windows/applications/snippingtool.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Outil Capture) |
-| `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/windows/applications/camera.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Caméra) |
-| `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/windows/applications/people.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Contacts) |
-| `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Phone Link) |
-| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Microsoft To Do) ; trame 64 px sur fond transparent (rééchantillonnée depuis la trame 48 px, la trame 256 px du pack étant aplatie sur noir) |
-| `WC_ICON_WINCRAFT_APP` | Glyphe Segoe Fluent `U+E7FC` | `resources/icons/free/fluentui/wincraft.ico` (Fluent UI Games, MIT) | Remplacée (jeu original, pas d'icône officielle ; manette Fluent UI de Microsoft, `assets/Games/SVG/ic_fluent_games_48_filled.svg`, commit `acc9fdaa`, remplie en bleu d'accent `#0078D4`) ; remplace la recréation GPL Win11-icon-theme (0.1.788) |
-| `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/freedoom/doom.ico` (projet Freedoom, BSD 3-Clause modifiée) | Remplacée par le favicon libre du projet Freedoom (`favicon.png` de freedoom.github.io, commit `0e7f8ca9`, 2025-05-21), visage pixel art sous licence permissive, la même licence que le WAD Freedoom livré ; aucune ressource id Software ; remplace le logo GPL Win11-icon-theme (0.1.788) |
-| `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT) | Remplacée par de vrais blocs tombants (`assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg`, commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` au lieu du `#212121` d'origine pour rester lisibles sur la barre sombre ; chaque trame est rendue du SVG à sa taille exacte (0.1.788) |
-| `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Solitaire) |
-| `WC_ICON_NOTEPAD` | `resources/icons/windows/applications/notepad.ico` | Inchangée | Vraie icône Windows déjà utilisée (Bloc-notes, WordPad) |
-| `WC_ICON_BROWSER` | `resources/icons/windows/applications/edge.ico` | Inchangée | Vraie icône Windows déjà utilisée (Navigateur) |
-| `WC_ICON_PHOTOS` | `resources/icons/windows/applications/photos.ico` | Inchangée | Vraie icône Windows déjà utilisée (Photos) |
-| `WC_ICON_STORE` | `resources/icons/windows/applications/store.ico` | Inchangée | Vraie icône Windows déjà utilisée (Store, Applications) |
-| `WC_ICON_CALENDAR` | `resources/icons/windows/applications/calendar.ico` | Inchangée | Vraie icône Windows déjà utilisée (Calendrier) |
-| `WC_ICON_TERMINAL` | `resources/icons/windows/applications/terminal.ico` | Inchangée | Vraie icône Windows déjà utilisée (Terminal, Invite de commandes) |
-| `WC_ICON_SETTINGS` | `resources/icons/windows/applications/settings.ico` | Inchangée | Vraie icône Windows déjà utilisée (Paramètres) |
-| `WC_ICON_EXPLORER` | `resources/icons/windows/folders/explorer.ico` | Inchangée | Vraie icône Windows déjà utilisée (Explorateur) |
+| `WC_ICON_CALC_APP` | Glyphe Segoe Fluent `U+E8EF` | `resources/icons/windows/applications/calculator.ico` (vraie icône Windows) | Remplacée (0.1.788) ; `WC_ICON_CALC` supprimé, `settings.c` utilise `WC_ICON_CALC_APP` |
+| `WC_ICON_PAINT_APP` | Glyphe Segoe Fluent `U+E790` | `resources/icons/windows/applications/paint.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_SNIP_APP` | Glyphe Segoe Fluent `U+F7ED` | `resources/icons/windows/applications/snippingtool.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/windows/applications/camera.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/windows/applications/people.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (0.1.788) ; trame 64 px issue de la trame 48 px transparente |
+| `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT) | Remplacée (0.1.788), chaque trame rendue du SVG |
+| `WC_ICON_DOOM_APP` | Favicon du projet Freedoom (BSD 3-Clause modifiée, 0.1.788) | `resources/icons/free/doom/doom.ico` (logo DOOM, Wikimedia Commons, domaine public) | **Remplacée (0.1.820)** par le vrai logo DOOM libre de Wikimedia Commons (`Doom – Game's logo.svg`, auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, marque déposée signalée), rouge DOOM `#E03A3E`, centré sur carré transparent ; `doom_logo.png` 256×256 et `doom.ico` 16 à 256 px depuis le même SVG ; le favicon Freedoom (0.1.788) et le logo GPL Win11-icon-theme (avant 0.1.788) sont retirés |
+| `WC_ICON_WINCRAFT_APP` | Manette Fluent UI Games (MIT, 0.1.788) | `resources/icons/free/wincraft/wincraft.ico` (textures CC0 ambientCG) | **Remplacée (0.1.805)** : bloc de terre herbe isométrique projeté depuis les deux vraies textures 64×64 du jeu ; icône de style Minecraft libre, sans fichier Mojang |
+| `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (0.1.788) |
+| `WC_ICON_WEATHER_APP` | Glyphe Segoe Fluent `U+E774` (globe réseau) | `resources/icons/windows/applications/weather.ico` (vraie icône Windows) | **Remplacée (0.1.805)** ; le globe `WC_ICON_NETWORK_GLOBE` reste pour le réseau |
+| `WC_ICON_RECORDER_APP` | `files/audio.ico` (icône de fichier audio) | `resources/icons/windows/applications/voice.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Magnétophone |
+| `WC_ICON_MEDIA_APP` | `files/video.ico` (icône de fichier vidéo) | `resources/icons/windows/applications/groove2.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Lecteur multimédia |
+| `WC_ICON_VIDEO_APP` | `files/video.ico` (icône de fichier vidéo) | `resources/icons/windows/applications/movies.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Lecteur vidéo |
+| `WC_ICON_TASKMGR_APP` | `devices/monitors/monitor.ico` (écran générique) | `resources/icons/windows/applications/taskmanager.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Gestionnaire des tâches |
+| `WC_ICON_EVENTLOG_APP` | `devices/monitors/monitor.ico` (écran générique) | `resources/icons/windows/files/history.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : page et horloge réelles, pour l'Observateur d'événements |
+| `WC_ICON_PDF_APP` | `folders/documents.ico` (dossier Documents) | `resources/icons/free/fluentui/pdf.ico` (Fluent UI Document PDF, MIT) | **Remplacée (0.1.805)** : icône Microsoft Fluent UI remplie en bleu d'accent ; Windows 11 ouvre les PDF dans Edge et n'a pas d'icône d'application PDF séparée |
+| `WC_ICON_WORDPAD_APP` | `applications/notepad.ico` (icône du Bloc-notes) | `resources/icons/windows/files/office/worddocument.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Windows de document Word |
+| `WC_ICON_CONTROL_APP` | `applications/settings.ico` (engrenage des Paramètres) | `resources/icons/windows/applications/controlpanel.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Panneau de configuration |
+| `WC_ICON_REGEDIT_APP` | `files/generic.ico` (page blanche) | `resources/icons/windows/emblems/admintools.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône Outils d'administration (engrenage et coche) |
+| `WC_ICON_DEVMGR_APP` | `applications/settings.ico` (engrenage des Paramètres) | `resources/icons/windows/devices/computerchip.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vraie icône de puce, pour le Gestionnaire de périphériques |
+| `WC_ICON_STICKY_APP` | Absente du menu Démarrer | `resources/icons/windows/applications/stickynotes.ico` (vraie icône Windows) | **Ajoutée (0.1.805)** : Bloc-notes autocollants / Sticky Notes |
+| `WC_ICON_SETUP_APP` | Tuile du bureau sans icône (page blanche) | `resources/icons/windows/applications/package.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : Installateur WindClone, vraie icône Windows de paquet ; la tuile, la fenêtre et le menu Démarrer l'utilisent |
+| `WC_ICON_MUSIC` | `files/audio.ico` (note de musique) | `resources/icons/windows/folders/music.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vrai dossier Musique dans l'Explorateur |
+| `WC_ICON_VIDEOS` | `files/video.ico` (film) | `resources/icons/windows/folders/videos.ico` (vraie icône Windows) | **Remplacée (0.1.805)** : vrai dossier Vidéos dans l'Explorateur |
+| `WC_ICON_NOTEPAD` | `applications/notepad.ico` | Inchangée | Vraie icône Windows déjà utilisée (Bloc-notes) |
+| `WC_ICON_BROWSER` | `applications/edge.ico` | Inchangée | Vraie icône Windows déjà utilisée (Navigateur) ; la tuile du bureau et le menu Démarrer l'affichent désormais aussi (bug corrigé en 0.1.805) |
+| `WC_ICON_PHOTOS` | `applications/photos.ico` | Inchangée | Vraie icône Windows déjà utilisée (Photos) |
+| `WC_ICON_STORE` | `applications/store.ico` | Inchangée | Vraie icône Windows déjà utilisée (Store, Applications) |
+| `WC_ICON_CALENDAR` | `applications/calendar.ico` | Inchangée | Vraie icône Windows déjà utilisée (Calendrier) |
+| `WC_ICON_TERMINAL` | `applications/terminal.ico` | Inchangée | Vraie icône Windows déjà utilisée (Terminal, Invite de commandes) |
+| `WC_ICON_SETTINGS` | `applications/settings.ico` | Inchangée | Vraie icône Windows déjà utilisée (Paramètres) |
+| `WC_ICON_EXPLORER` | `folders/explorer.ico` | Inchangée | Vraie icône Windows déjà utilisée (Explorateur ; aussi pour la 2e fenêtre Explorateur) |
 
-## Autres applications et surfaces
-
-Les applications sans identifiant d'icône propre réutilisent une vraie icône
-Windows du pack ou un symbole Segoe Fluent réel ; aucune n'est un dessin
-improvisé.
+## Applications, dossiers et surfaces après 0.1.805
 
 | Application ou élément | Icône | Fichier source | Statut |
 | --- | --- | --- | --- |
-| Lecteur multimédia, Lecteur vidéo | `WC_ICON_FILE_VIDEO` | `resources/icons/windows/files/video.ico` | Vraie icône Windows, inchangée |
-| Magnétophone | `WC_ICON_FILE_AUDIO` | `resources/icons/windows/files/audio.ico` | Vraie icône Windows, inchangée |
-| Visionneuse PDF | `WC_ICON_FILE_DOC` | `resources/icons/windows/files/document.ico` | Vraie icône Windows, inchangée |
-| Gestionnaire des tâches, Observateur d'événements | `WC_ICON_SYSTEM` | `resources/icons/windows/devices/monitors/monitor.ico` | Vraie icône Windows, inchangée |
-| Horloge, date et heure | `WC_ICON_CLOCK` | `resources/icons/windows/emblems/time.ico` | Vraie icône Windows, inchangée |
-| Météo | `WC_ICON_NETWORK_GLOBE` | glyphe Segoe Fluent `U+E774` | Symbole Windows réel utilisé par WindClone, inchangé |
-| Paquets, Store, Applications | `WC_ICON_STORE` | `resources/icons/windows/applications/store.ico` | Vraie icône Windows, inchangée |
+| Météo | `WC_ICON_WEATHER_APP` | `applications/weather.ico` | Vraie icône Windows (0.1.805) |
+| Magnétophone | `WC_ICON_RECORDER_APP` | `applications/voice.ico` | Vraie icône Windows (0.1.805) |
+| Lecteur multimédia | `WC_ICON_MEDIA_APP` | `applications/groove2.ico` | Vraie icône Windows (0.1.805) |
+| Lecteur vidéo | `WC_ICON_VIDEO_APP` | `applications/movies.ico` | Vraie icône Windows (0.1.805) |
+| Gestionnaire des tâches | `WC_ICON_TASKMGR_APP` | `applications/taskmanager.ico` | Vraie icône Windows (0.1.805) |
+| Observateur d'événements | `WC_ICON_EVENTLOG_APP` | `files/history.ico` | Vraie icône Windows (0.1.805) |
+| Visionneuse PDF | `WC_ICON_PDF_APP` | `free/fluentui/pdf.ico` | Icône libre Fluent UI Document PDF, MIT (0.1.805) |
+| WordPad | `WC_ICON_WORDPAD_APP` | `files/office/worddocument.ico` | Vraie icône Windows (0.1.805) |
+| Panneau de configuration | `WC_ICON_CONTROL_APP` | `applications/controlpanel.ico` | Vraie icône Windows (0.1.805) |
+| Éditeur de registre | `WC_ICON_REGEDIT_APP` | `emblems/admintools.ico` | Vraie icône Windows (0.1.805) |
+| Gestionnaire de périphériques | `WC_ICON_DEVMGR_APP` | `devices/computerchip.ico` | Vraie icône Windows (0.1.805) |
+| Bloc-notes autocollants | `WC_ICON_STICKY_APP` | `applications/stickynotes.ico` | Vraie icône Windows (0.1.805) |
+| Installateur WindClone | `WC_ICON_SETUP_APP` | `applications/package.ico` | Vraie icône Windows (0.1.805) |
+| Explorateur : Musique, Vidéos | `WC_ICON_MUSIC`, `WC_ICON_VIDEOS` | `folders/music.ico`, `folders/videos.ico` | Vraies icônes Windows (0.1.805) |
 | Explorateur, dossiers et fichiers | `WC_ICON_EXPLORER`, `WC_ICON_FOLDER`, `WC_ICON_FILE_*` | `resources/icons/windows/` | Vraies icônes Windows, inchangées |
 | Paramètres rapides, zone de notification, boutons de fenêtre | glyphes Segoe Fluent | `resources/fonts/Segoe Fluent Icons.ttf` | Symboles Windows réels de la coque, pas des icônes d'application |
 
-## Lot applis Windows 11 (0.1.651 à 0.658)
+## Menu Démarrer : ajouts et corrections (0.1.805)
 
-Photos, Calculatrice, Paint et Paramètres utilisent les icônes réelles déjà
-présentes et déjà créditées ci-dessus : `WC_ICON_PHOTOS` et
-`WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` viennent du pack Windows
-HaydenReeve/WindowsIcons (`resources/icons/windows/`), `WC_ICON_PAINT_APP`
-aussi (`resources/icons/windows/applications/paint.ico`, vraie icône Windows
-du pack, artwork Microsoft). Aucune icône n'a
-été dessinée à la main ni ajoutée pour ce lot : le total reste 74
-identifiants et 370 tableaux.
+« Toutes les applications » compte 60 entrées sur 3 colonnes de 20 et
+`kernel_apps[]` passe de 20 à 25 applications du noyau. Chaque appli a un nom en
+français et en anglais (`i18n.c`) et une icône réelle :
 
-## Revue complète des 74 icônes (0.1.788)
+| Programme | Français | English | Icône | État |
+| --- | --- | --- | --- | --- |
+| `sticky` | Bloc-notes autocollants | Sticky Notes | `WC_ICON_STICKY_APP` | Ajoutée au menu Démarrer (l'appli existait sans entrée) |
+| `eventlog` | Observateur d'événements | Event Viewer | `WC_ICON_EVENTLOG_APP` | Ajoutée au menu Démarrer (l'appli existait sans entrée) ; `app_devmgr` sans accent corrigé |
+| `devmgr` | Gestionnaire de périphériques | Device Manager | `WC_ICON_DEVMGR_APP` | Ajoutée au menu Démarrer (l'appli existait sans entrée) |
+| `pdf` | Visionneuse PDF | PDF Viewer | `WC_ICON_PDF_APP` | Ajoutée au menu Démarrer (le nom FR/EN existait déjà) |
+| `installer` | Installateur WindClone | WindClone Setup | `WC_ICON_SETUP_APP` | Ajoutée au menu Démarrer et à la commande Exécuter |
 
-Chaque icône de `docs/ICONS.md` a été relue une par une sur une planche des
-cinq tailles stockées (16, 24, 32, 48 et 64 px, plus le 16 px agrandi au
-voisin le plus proche), complétée des trames 256 px des ICO :
+Corrections liées :
+
+- La tuile du bureau « Navigateur » et la tuile « Installer Windclone »
+  affichaient une page blanche : `draw_icon` appelait `draw_window_icon` sur
+  le logement `WIN_PROGRAM`, dont le titre est vide. `draw_icon` résout
+  maintenant l'icône par le libellé de la tuile et `window_icon_for` connaît
+  `Browser`/`Navigateur` → Edge et `Install WindClone`/`Installer Windclone`
+  → paquet.
+- `window_icon_for` mappe aussi les nouveaux kinds et noms (`media`,
+  `recorder`, `wordpad`, `weather`, `tasklist`, `eventlog`/`eventvwr`, `pdf`,
+  `video`/`vidplay`, `control`/`panneau`, `regedit`, `devmgr`/`gestionnaire`,
+  `sticky`) ; `WIN_EXPLORER2` affiche l'icône de l'Explorateur.
+- Le dialogue Exécuter accepte `recorder` et `installer` (les autres applis y
+  étaient déjà).
+- `program_icon` du menu Démarrer et les 12 tuiles épinglées utilisent les
+  nouvelles icônes ; `pins[]` garde 12 tuiles.
+
+## Revue complète des 89 icônes (0.1.805)
+
+Chaque icône de `docs/ICONS.md` a été relue sur une planche des cinq tailles
+stockées (16, 24, 32, 48 et 64 px, plus les trames 256 px des ICO) :
 
 | Famille | Nombre | Contrôle |
 | --- | --- | --- |
-| Pack Windows HaydenReeve/WindowsIcons | 49 | Vraies icônes Windows/documents/dossiers/symboles ; trames natives 16, 24, 32, 48, 64 et 256 px dans les ICO (sauf `tasks.ico` sans trame 24 px, obtenue par Lanczos depuis la trame 32 px) ; nettes, non vides, non déformées ; aucune dessinée à la main |
-| Fluent UI System Icons (Microsoft, MIT) : Tetris, WinCraft | 2 | SVG officiels avec chaque trame rendue à sa taille exacte par `mkfreeicons.py` (16, 24, 32, 48, 64, 256 px), remplis en `#0078D4` ; nets aux cinq tailles |
-| Favicon du projet Freedoom (BSD 3-Clause modifiée) : DOOM | 1 | PNG pixel art officiel 200×200 ; trames 16 à 64 px réduites par Lanczos, trame 256 px au plus proche voisin ; net, reconnaissable à 16 px |
-| Glyphes Segoe Fluent Icons (Microsoft) | 22 | Symboles réels de la police Windows 11 (Wi-Fi, volume, batterie, chevrons, boutons de fenêtre…), rendus par la police à chaque taille ; nets, ce ne sont pas des icônes d'application |
+| Pack Windows HaydenReeve/WindowsIcons | 63 | Vraies icônes Windows/documents/dossiers/symboles ; trames natives 16, 24, 32, 48, 64 et 256 px dans les ICO (sauf `tasks.ico` sans trame 24 px, obtenue par Lanczos depuis la trame 32 px) ; nettes, non vides, non déformées ; aucune dessinée à la main. Le pack complet (521 ICO) est committé |
+| Fluent UI System Icons (Microsoft, MIT) : Tetris, Visionneuse PDF | 2 | SVG officiels avec chaque trame rendue à sa taille exacte par `mkfreeicons.py` (16, 24, 32, 48, 64, 256 px), remplis en `#0078D4` ; nets aux cinq tailles |
+| WinCraft (textures CC0 ambientCG) | 1 | Bloc de terre herbe isométrique projeté depuis `grass_top.png`/`grass_side.png` 64×64 aux six tailles ; net à 16 px (cube lisible) et 256 px ; aucune texture Mojang |
+| Logo DOOM (Wikimedia Commons, domaine public `PD-textlogo`) | 1 | SVG officiel 1680×869 rendu par resvg aux six tailles puis centré sur un carré transparent ; rouge DOOM `#E03A3E` ; net du 16 au 256 px, lisible « DOOM » dès 24 px |
+| Glyphes Segoe Fluent Icons (Microsoft) | 22 | Symboles réels de la police Windows 11 (Wi-Fi, volume, batterie, chevrons, boutons de fenêtre…), rendus par la police à chaque taille ; ce ne sont pas des icônes d'application |
 
-Icônes remplacées ou améliorées dans ce lot :
+Icônes remplacées, ajoutées ou améliorées dans ce lot (0.1.805) :
 
-- `WC_ICON_DOOM_APP` : l'ancien logo DOOM de Win11-icon-theme (GPL-3.0)
-  est remplacé par le favicon officiel du projet Freedoom, visage pixel art
-  sous licence permissive BSD 3-Clause modifiée, cohérent avec le WAD
-  Freedoom déjà livré. Aucune ressource id Software.
-- `WC_ICON_WINCRAFT_APP` : la manette Win11-icon-theme (GPL-3.0) est
-  remplacée par la manette Fluent UI Games de Microsoft (MIT), dans le même
-  bleu d'accent que Tetris.
-- `WC_ICON_TETRIS_APP` : même SVG Fluent UI, mais chaque trame est maintenant
-  rendue du vecteur à sa taille exacte au lieu d'être réduite depuis 256 px.
-- Le dossier GPL-3.0 `resources/icons/free/win11-theme/` est supprimé : toutes
-  les icônes libres du projet sont MIT ou BSD.
+- 14 icônes d'applis, de jeux et de dossiers remplacées par leur vraie icône
+  Windows ou leur icône libre : Météo, Magnétophone, Lecteur multimédia,
+  Lecteur vidéo, Gestionnaire des tâches, Observateur d'événements, WordPad,
+  Panneau de configuration, Éditeur de registre, Gestionnaire de
+  périphériques, Installateur WindClone, dossiers Musique et Vidéos, et
+  Visionneuse PDF (Fluent UI Document PDF).
+- 1 icône ajoutée : Bloc-notes autocollants.
+- `WC_ICON_WINCRAFT_APP` : la manette Fluent UI Games est remplacée par le
+  bloc de terre herbe isométrique de WinCraft, projeté depuis ses vraies
+  textures CC0. Le dossier GPL-3.0 `resources/icons/free/win11-theme/` reste
+  supprimé : toutes les icônes libres sont MIT, CC0, domaine public ou BSD.
+- `WC_ICON_DOOM_APP` (étape 0.1.820) : le favicon du projet Freedoom est
+  remplacé par le vrai logo DOOM de Wikimedia Commons (domaine public
+  `PD-textlogo`, auteurs id Software et Bethesda Softworks, marque déposée
+  signalée) : `resources/icons/free/doom/doom.ico` et `doom_logo.png`, source
+  `sources/doom_logo.svg` en rouge DOOM `#E03A3E`. Le dossier
+  `resources/icons/free/freedoom/` est supprimé ; le WAD reste sous licence
+  Freedoom BSD modifiée.
 
 ## Vérification
 
 ```sh
 python3 tools/ci/check-icons.py   # ou make check-icons
-make -j4                          # construit l'ISO avec les nouveaux tableaux
+make -j4                          # construit l'ISO 0.1.805
+make test-cxx
 ```
 
 `check-icons.py` exige que chaque `WC_ICON_*` de l'interface existe, ait des
 pixels réels aux cinq tailles, ne soit pas un aplat ni un doublon, que chaque
-ICO cité soit présent et que `docs/ICONS.md` corresponde aux sources. Avec ce lot :
-74 identifiants, 370 tableaux (16/24/32/48/64 px), aucun placeholder, aucun
-doublon.
+ICO cité soit présent et que `docs/ICONS.md` corresponde aux sources. Avec ce
+lot (0.1.820) : **89 identifiants, 445 tableaux** (16/24/32/48/64 px), aucun
+placeholder, aucun doublon, chaque appel couvert, chaque ICO cité présent
+(63 ICO du pack Windows, `free/doom/doom.ico`, `free/fluentui/tetris.ico`,
+`free/fluentui/pdf.ico`, `free/wincraft/wincraft.ico`).
+
+`make test-cxx` était rouge sur `main` 0.1.804 : `tests/cxx/wincraft_caves_test.cpp`
+n'excluait pas la torche de redstone (ajoutée en 0.1.803, lumière 7) de sa
+boucle « seuls la torche et la lave émettent de la lumière ». L'assertion est
+corrigée (la torche de redstone émet 7, vérifié explicitement ; `main` 0.1.817
+l'a reprise de son côté) ; `make test-cxx` est vert de bout en bout.
 
 ## Vérification réelle (QEMU, 1024×768)
 
-Captures réelles produites par `python3 tools/shots/icons-shots.py` sur l'ISO
-0.1.788 et relues une à une :
+Captures réelles produites par `python3 tools/shots/icons-shots.py all` sur
+l'ISO 0.1.820 et relues une à une :
 
 | Capture (`docs/screenshots/`) | Ce qu'elle montre |
 | --- | --- |
-| `icones-bureau.png` | Bureau complet : les 10 applis et jeux remplacés (Paint, Outil Capture, Caméra, Contacts, Téléphone, To Do, WinCraft, DOOM, Tetris, Solitaire) et les icônes du pack Windows (Ce PC, Documents, Paramètres, Navigateur, Corbeille, Calculatrice, dossiers et fichiers) |
-| `icones-menu-demarrer.png` | Menu Démarrer, vue épinglée : tuiles Calc, Explorateur, Paramètres, Lecteur multimédia, Enregistreur, Bloc-notes, Navigateur, Photos, Gestionnaire des tâches, WordPad, Météo, Paint |
-| `icones-menu-recherche-doom.png` | Recherche `doom` : résultat DOOM à 16 px avec son icône et les fichiers trouvés |
-| `icones-menu-applis.png` | « Toutes les applications » (60 lignes visibles sur 106) : les 10 applis et jeux remplacés y figurent à 16 px avec leur icône |
-| `icones-explorateur.png` | Explorateur : icônes de la barre d'outils, du volet rapide, dossiers, documents, PDF, CSV et lecteur à 20 px |
+| `icones-bureau.png` | Bureau complet : tuiles Navigateur (Edge), Installer WindClone (paquet, plus de page blanche), WinCraft (bloc de terre herbe), Solitaire, DOOM (logo DOOM rouge), Tetris, Paint, Outil Capture, Caméra, Contacts, Téléphone, To Do ; icônes du pack Windows (Ce PC, Documents, Paramètres, Corbeille, Calculatrice, dossiers et fichiers) |
+| `icones-menu-demarrer.png` | Menu Démarrer, vue épinglée (12 tuiles) : Calculatrice, Explorateur, Paramètres, Lecteur multimédia (groove), Magnétophone (voice), Bloc-notes, Navigateur, Photos, Gestionnaire des tâches (taskmanager), WordPad (document Word), Météo (weather), Paint |
+| `icones-menu-recherche-doom.png` | Recherche `doom` : résultat DOOM à 16 px avec le logo DOOM rouge et les fichiers trouvés |
+| `icones-menu-recherche-pdf.png` | Recherche `pdf` : résultat « PDF Viewer » à 16 px avec l'icône Fluent UI Document PDF et le fichier `/docs/demo.pdf` |
+| `icones-menu-applis.png` | « Toutes les applications » (60 entrées, 3 colonnes de 20) : Event Viewer, Device Manager, Sticky Notes, PDF Viewer, WindClone Setup, Control Panel, Registry Editor, Video Player, Voice Recorder, Weather, Media Player, Task Manager, WordPad y figurent à 16 px avec leur icône |
+| `icones-explorateur.png` | Explorateur : icônes de la barre d'outils, du volet rapide (dont les vrais dossiers Musique et Vidéos), dossiers, documents, PDF, CSV et lecteur |
 | `icones-barre-taches-1.png` | Barre des tâches avec Paint, Outil Capture, Caméra, Contacts et Téléphone ouverts (24 px natifs) |
 | `icones-barre-taches-2.png` | Barre des tâches avec To Do, WinCraft, DOOM, Tetris et Solitaire ouverts (24 px natifs) |
-| `icones-zoom.png` | Assemblage de recadrages réels des 10 icônes remplacées : bureau 44 px (zoom 3×), barre des tâches 24 px (zoom 4×), menu Démarrer 16 px (zoom 6×) ; aucun carré vide, aucune icône déformée ; DOOM montre le visage Freedoom et WinCraft la manette bleue Fluent UI |
+| `icones-barre-taches-3.png` | Barre des tâches avec Météo, Magnétophone, Lecteur multimédia, Visionneuse PDF, Observateur d'événements et Gestionnaire de périphériques ouverts (24 px natifs) |
+| `icones-zoom.png` | Assemblage de recadrages réels : bureau 44 px (zoom 3×), tuiles du menu Démarrer (zoom 3×), « Toutes les applications » 16 px (zoom 4×), boutons de barre des tâches 24 px (zoom 3×) ; aucun carré vide, aucune icône déformée |
 
 Relu en détail :
 
-- **Bureau** : les 10 icônes sont nettes, sans flou ni étirement ; To Do
-  n'a plus de carré noir (trame 64 px transparente), DOOM affiche le visage
-  pixel art du projet Freedoom, WinCraft la manette bleue Fluent UI, Tetris
-  les blocs bleus.
-- **Barre des tâches** : les 10 mêmes applis, ouvertes par le dialogue
-  Exécuter, affichent leur icône nette à 24 px (taille native) dans leur
-  bouton ; la zone de notification garde ses glyphes Segoe Fluent réels.
-- **Menu Démarrer** : la vue « Toutes les applications » affiche en priorité
-  les applis et jeux du noyau et de `/bin` avec leur icône ; les 10 icônes
-  remplacées y sont présentes à 16 px. La recherche `doom` renvoie bien
-  DOOM et un clic la lance.
-- **Explorateur** : icônes de fichiers, dossiers et lecteurs réelles,
-  nettes ; les lignes à 20 px sont désormais rééchantillonnées par aire.
+- **Bureau** : Navigateur affiche l'icône Edge et Install WindClone l'icône
+  de paquet (le bug de la page blanche est corrigé) ; WinCraft montre le bloc
+  de terre herbe isométrique, net aux 44 px ; DOOM le logo DOOM rouge de
+  Wikimedia Commons ; Tetris les blocs bleus ; Solitaire les cartes.
+- **Menu Démarrer** : les 12 tuiles épinglées ont leur icône réelle ; Météo
+  (soleil et nuage), Magnétophone (micro), Gestionnaire des tâches (courbe),
+  WordPad (document Word) et Lecteur multimédia (disque groove) remplacent
+  les anciennes icônes de fichier ou le glyphe réseau. « Toutes les
+  applications » montre les nouvelles entrées (Event Viewer, Device Manager,
+  Sticky Notes, PDF Viewer, WindClone Setup) à 16 px ; la recherche `pdf`
+  renvoie bien PDF Viewer et `/docs/demo.pdf`.
+- **Explorateur** : la navigation montre les vrais dossiers Musique (rose) et
+  Vidéos (violet).
+- **Barre des tâches** : les six applis ouvertes en 0.1.805 (Météo,
+  Magnétophone, Lecteur multimédia, PDF, Observateur d'événements,
+  Gestionnaire de périphériques) affichent leur icône nette à 24 px ; la zone
+  de notification garde ses glyphes Segoe Fluent réels.
 
-### Rendu corrigé après relecture
+## Ce qui reste
 
-Deux défauts de rendu ont été trouvés dans les tableaux et corrigés :
-
-1. `gfx_blit_argb_scaled()` (`src/kernel/drivers/gfx.c`) utilisait le voisin
-   le plus proche : un 48 px peint à 44 px (tuiles du bureau), un 64 px à
-   56 px, un 48 px à 40 px (tuiles du menu Démarrer), un 24 px à 20 px
-   (Explorateur, Paramètres) ou un 16 px à 14/12 px (petites lignes,
-   boutons de titre) perdaient des lignes et des colonnes et sortaient
-   crénelés. Le rééchantillonnage fait maintenant la moyenne par aire des
-   pixels sources couverts, pondérée par l'alpha (prémultiplié), et une
-   interpolation bilinéaire au-delà de 64 px. Contrôle : les crops 16 px de
-   `icones-menu-applis.png` et 24 px des captures de barre des tâches sont
-   identiques pixel pour pixel aux tableaux du noyau ; les 44 px du bureau
-   restent nets.
-2. `tools/assets/mkicons.py` tirait la trame 64 px de To Do de la trame
-   256 px de `tasks.ico`, qui est entièrement opaque sur fond noir. La
-   fonction `frame()` ignore désormais une trame plus grande opaque quand
-   l'ICO a des trames transparentes et rééchantillonne la trame 48 px
-   transparente ; `wc_icon_todo_64` a retrouvé ses pixels transparents.
-
-Aucune icône d'application ou de jeu ne reste à trouver : WinCraft est un
-jeu original sans icône officielle (manette Fluent UI Games, MIT), la Météo
-utilise le symbole Windows réel `U+E774`, et les autres applis réutilisent
-les vraies icônes Windows du pack.
+- Les pictogrammes de la barre d'outils du navigateur (précédent, suivant,
+  recharger, accueil, étoile, favoris, profil…) restent de petits masques
+  internes 9×9 tracés dans `src/browser/render/browser_gfx_ui.c`. Ce ne sont
+  pas des icônes listées dans `docs/ICONS.md` ni des icônes d'application,
+  mais des symboles de l'interface du navigateur ; leur remplacement par des
+  glyphes Segoe Fluent ou des bitmaps du pack serait un lot navigateur séparé.
+- Le logo du bouton Démarrer est tracé par `draw_logo` (quatre carreaux,
+  comme Windows 11) et n'est pas un `WC_ICON_*`.

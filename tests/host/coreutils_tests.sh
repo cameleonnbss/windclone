@@ -235,5 +235,171 @@ chk env_many "$(env -i a01=1 a02=2 a03=3 a04=4 a05=5 a06=6 a07=7 a08=8 \
     a17=17 a18=18 a19=19 a20=20 \
     "$B/env_host_bin" a20=changed /usr/bin/env | grep '^a20=')" "a20=changed"
 
+# ---- 0.1.819 : sort -t/-k bornes, uniq/cut/tr classes, find, xargs ----
+printf 'b:2\na:10\nc:1\n' > "$TMP/sk"
+chk sort_t_k2n "$("$B/sort_host_bin" -t: -k2,2n "$TMP/sk" | tr '\n' '|')" "c:1|b:2|a:10|"
+chk sort_t_k2n_attached "$("$B/sort_host_bin" -t: -k2,2n "$TMP/sk" | head -n 1)" "c:1"
+chk sort_t_k2nr "$("$B/sort_host_bin" -t: -k2,2nr "$TMP/sk" | tr '\n' '|')" "a:10|b:2|c:1|"
+chk sort_t_sep "$(printf 'x:2\ny:1\n' | "$B/sort_host_bin" -t : -k 2,2n | tr '\n' '|')" "y:1|x:2|"
+printf 'x b\ny a\nz c\n' > "$TMP/sk2"
+chk sort_k1_1 "$("$B/sort_host_bin" -k1,1 "$TMP/sk2" | tr '\n' '|')" "x b|y a|z c|"
+printf 'xb\nya\nzc\n' > "$TMP/sk3"
+chk sort_k_char "$("$B/sort_host_bin" -k1.2 "$TMP/sk3" | tr '\n' '|')" "ya|xb|zc|"
+chk sort_k_bounds "$(printf 'a 10 z\nb 2 y\n' | "$B/sort_host_bin" -k2,2n | tr '\n' '|')" "b 2 y|a 10 z|"
+chk sort_h2 "$(printf '2K\n1M\n500\n' | "$B/sort_host_bin" -h | tr '\n' '|')" "500|2K|1M|"
+chk sort_neg "$(printf '%s\n' -3 2 -10 | "$B/sort_host_bin" -n | tr '\n' '|')" "-10|-3|2|"
+printf 'a\na\nb\nb\nb\nc\n' > "$TMP/uq2"
+chk uniq_cd "$(cu uniq -c -d "$TMP/uq2" | tr '\n' '|')" "2 a|3 b|"
+chk uniq_cu "$(cu uniq -c -u "$TMP/uq2" | tr '\n' '|')" "1 c|"
+printf 'a:b:c:d\n' > "$TMP/cut2"
+chk cut_order "$(cu cut -d: -f 4,2 "$TMP/cut2")" "b:d"
+chk cut_range "$(cu cut -d: -f 2-3 "$TMP/cut2")" "b:c"
+chk cut_list_open "$(cu cut -d: -f 2- "$TMP/cut2")" "b:c:d"
+chk tr_class_lower "$(printf 'AbC\n' | cu tr '[:upper:]' '[:lower:]')" "abc"
+chk tr_class_delete "$(printf 'Hello World 123\n' | cu tr -d '[:digit:]')" "Hello World "
+chk tr_class_squeeze "$(printf 'aaBBcc  dd\n' | cu tr -s '[:lower:]')" "aBBc  d"
+chk tr_class_space "$(printf 'a  b   c\n' | cu tr -s '[:space:]')" "a b c"
+chk tr_ds "$(printf 'x a y  z\n' | cu tr -ds 'a' ' ')" "x y z"
+chk xargs_n2 "$(printf 'a b c\n' | cu xargs -n 2 echo | tr '\n' ',')" "a b,c,"
+chk xargs_I_line "$(printf 'one two\n' | cu xargs -I@ echo '[@]')" "[one two]"
+mkdir -p "$TMP/findp/sub/deep"
+printf '12345' > "$TMP/findp/five.bin"
+printf 'x' > "$TMP/findp/sub/one.txt"
+printf 'y' > "$TMP/findp/sub/deep/two.txt"
+chk find_path "$("$B/find_host_bin" "$TMP/findp" -path '*/sub/*' -type f | sed "s#$TMP/##" | tr '\n' ',')" "findp/sub/deep/two.txt,findp/sub/one.txt,"
+chk find_size "$("$B/find_host_bin" "$TMP/findp" -type f -size 5c | sed "s#$TMP/##")" "findp/five.bin"
+chk find_size_plus "$("$B/find_host_bin" "$TMP/findp" -type f -size +1c | wc -l | tr -d ' ')" "1"
+chk find_maxdepth "$("$B/find_host_bin" "$TMP/findp" -maxdepth 1 -type f | sed "s#$TMP/##" | tr '\n' ',')" "findp/five.bin,"
+chk find_mtime "$("$B/find_host_bin" "$TMP/findp" -type f -mtime 0 | wc -l | tr -d ' ')" "3"
+chk find_exec "$("$B/find_host_bin" "$TMP/findp" -name 'five.bin' -exec echo FOUND '{}' ';' | sed "s#$TMP/##")" "FOUND findp/five.bin"
+
+# ---- 0.1.822 : empreintes, base64, head/tail, split/csplit, dd, wc, du/df, id ------
+printf 'abc' > "$TMP/h1"
+printf 'bin\000\377data\n' > "$TMP/h2"
+: > "$TMP/h3"
+head -c 1200000 /dev/zero | tr '\0' a > "$TMP/hbig"
+for algo in md5sum sha1sum sha256sum; do
+    for f in h1 h2 h3 hbig; do
+        sys=$(/usr/bin/$algo "$TMP/$f" | cut -d' ' -f1)
+        chk ${algo}_$f "$(cu $algo "$TMP/$f" | cut -d' ' -f1)" "$sys"
+    done
+    /usr/bin/$algo "$TMP/h1" "$TMP/h2" > "$TMP/$algo.sums"
+    chk ${algo}_check "$(cu $algo -c "$TMP/$algo.sums" | tr '\n' ',')" "$TMP/h1: OK,$TMP/h2: OK,"
+    chk ${algo}_quiet "$(cu $algo -c --quiet "$TMP/$algo.sums" | wc -l | tr -d ' ')" "0"
+    cp "$TMP/$algo.sums" "$TMP/$algo.bad"
+    sed 's/^./0/' "$TMP/$algo.sums" > "$TMP/$algo.bad"
+    chk ${algo}_check_bad "$(cu $algo -c "$TMP/$algo.bad" >/dev/null 2>&1; echo $?)" "1"
+done
+chk hash_format "$(cu sha256sum "$TMP/h1")" "$(/usr/bin/sha256sum "$TMP/h1")"
+chk sha1_stdin "$(printf 'abc' | cu sha1sum | cut -d' ' -f1)" "$(printf 'abc' | /usr/bin/sha1sum | cut -d' ' -f1)"
+
+# base64 : -w 0, -d, '-' stdin
+chk b64_w0 "$(printf 'hello' | tb base64 -w 0 | od -An -tx1 | tr -d ' \n')" "614756736247383d"
+chk b64_w0_long "$(head -c 200 /dev/zero | tr '\0' a | tb base64 -w 0 | wc -l | tr -d ' ')" "0"
+chk b64_dash "$(printf 'hello' | tb base64 - | tr -d '\n')" "aGVsbG8="
+chk b64_enc "$(printf 'hello' | tb base64 | tr -d '\n')" "aGVsbG8="
+chk b64_dec "$(printf 'aGVsbG8=' | tb base64 -d)" "hello"
+chk b64_roundtrip "$(head -c 300 /dev/zero | tr '\0' z | tb base64 -w 0 | tb base64 -d -w 0 | wc -c | tr -d ' ')" "300"
+
+# head/tail -q -v et tail -f
+chk head_default_one "$("$B/head_host_bin" -n 1 "$TMP/lines")" "a"
+chk head_v_one "$("$B/head_host_bin" -v -n 1 "$TMP/lines" | tr '\n' ',')" "==> $TMP/lines <==,a,"
+chk head_q_multi "$("$B/head_host_bin" -q -n 1 "$TMP/lines" "$TMP/lines" | tr '\n' ',')" "a,a,"
+chk tail_v_one "$("$B/tail_host_bin" -v -n 1 "$TMP/lines" | tr '\n' ',')" "==> $TMP/lines <==,d,"
+chk tail_q_multi "$("$B/tail_host_bin" -q -n 1 "$TMP/lines" "$TMP/lines" | tr '\n' ',')" "d,d,"
+printf 'first\n' > "$TMP/grow"
+"$B/tail_host_bin" -f "$TMP/grow" > "$TMP/grow.out" &
+tpid=$!
+sleep 0.2
+printf 'second\n' >> "$TMP/grow"
+sleep 0.4
+kill "$tpid" 2>/dev/null
+wait "$tpid" 2>/dev/null
+chk tail_f "$(cat "$TMP/grow.out" | tr '\n' ',')" "first,second,"
+
+# split -n/-d et csplit /re/ {N}
+mkdir -p "$TMP/sp2" "$TMP/cs"
+printf 'abcdefghij' > "$TMP/sp2/in"
+(cd "$TMP/sp2" && cu split -n 3 in part)
+chk split_n_count "$(ls "$TMP/sp2" | grep -c '^part')" "3"
+chk split_n_cat "$(cat "$TMP/sp2/partaa" "$TMP/sp2/partab" "$TMP/sp2/partac")" "abcdefghij"
+(cd "$TMP/sp2" && printf 'a\nb\nc\nd\n' | cu split -l 2 -d - num)
+chk split_d_num "$(ls "$TMP/sp2" | grep '^num' | tr '\n' ',')" "num00,num01,"
+chk split_d_cat "$(cat "$TMP/sp2/num00" "$TMP/sp2/num01" | tr '\n' ',')" "a,b,c,d,"
+printf 'aa\nbb\ncc\ndd\nee\n' > "$TMP/cs/in"
+(cd "$TMP/cs" && cu csplit in '/^[bc]/' '{1}')
+chk csplit_files "$(ls "$TMP/cs" | grep '^xx' | tr '\n' ',')" "xx00,xx01,xx02,"
+chk csplit_xx00 "$(cat "$TMP/cs/xx00" | tr '\n' ',')" "aa,"
+chk csplit_xx01 "$(cat "$TMP/cs/xx01" | tr '\n' ',')" "bb,"
+chk csplit_xx02 "$(cat "$TMP/cs/xx02" | tr '\n' ',')" "cc,dd,ee,"
+
+# dd bs/count/skip/conv=notrunc
+printf 'abcdefgh' > "$TMP/dd.in"
+chk dd_bs_count "$(cu dd if="$TMP/dd.in" bs=3 count=2 status=none)" "abcdef"
+chk dd_skip "$(cu dd if="$TMP/dd.in" bs=3 skip=1 count=1 status=none)" "def"
+printf 'abcdef' > "$TMP/dd.out"
+printf 'XY' > "$TMP/dd.two"
+cu dd if="$TMP/dd.two" of="$TMP/dd.out" bs=2 count=1 conv=notrunc status=none
+chk dd_notrunc "$(cat "$TMP/dd.out")" "XYcdef"
+
+# wc -l -w -c -m et total
+printf 'a b\nc\n' > "$TMP/w1"
+printf '\303\251x\n' > "$TMP/w2"
+chk wc_l "$("$B/wc_host_bin" -l "$TMP/w1" | awk '{print $1}')" "2"
+chk wc_w "$("$B/wc_host_bin" -w "$TMP/w1" | awk '{print $1}')" "3"
+chk wc_c "$("$B/wc_host_bin" -c "$TMP/w2" | awk '{print $1}')" "4"
+chk wc_m "$("$B/wc_host_bin" -m "$TMP/w2" | awk '{print $1}')" "3"
+chk wc_total "$("$B/wc_host_bin" -l -c "$TMP/w1" "$TMP/w2" | tail -n 1 | awk '{print $1, $2}')" "3 10"
+
+# tee -a, du -s -h, df -h
+printf 'one\n' | "$B/tee_host_bin" "$TMP/tee.out" >/dev/null
+printf 'two\n' | "$B/tee_host_bin" -a "$TMP/tee.out" >/dev/null
+chk tee_append "$(cat "$TMP/tee.out" | tr '\n' ',')" "one,two,"
+mkdir -p "$TMP/dud"
+head -c 2048 /dev/zero | tr '\0' a > "$TMP/dud/f"
+chk du_s "$("$B/du_host_bin" -s "$TMP/dud" | wc -l | tr -d ' ')" "1"
+chk du_h "$("$B/du_host_bin" -s -h "$TMP/dud" | cut -f1)" "2.0K"
+chk df_h "$("$B/df_host_bin" -h | head -n 1 | grep -c '%')" "1"
+
+# env, printenv, id, whoami, uname -a, sleep fractions
+chk env_cmd "$("$B/env_host_bin" FOO=envtest /usr/bin/env | grep '^FOO=')" "FOO=envtest"
+chk printenv "$(FOO=printtest tb printenv FOO)" "printtest"
+chk id_uid "$("$B/id_host_bin" -u)" "$(id -u)"
+chk id_fmt "$("$B/id_host_bin" | grep -c 'uid=')" "1"
+chk whoami_last "$("$B/whoami_host_bin" | tail -n 1 | wc -l | tr -d ' ')" "1"
+chk uname_a "$("$B/uname_host_bin" -a | cut -d' ' -f1)" "Linux"
+chk uname_r "$("$B/uname_host_bin" -r)" "0.1.823"
+t0=$(date +%s%N)
+"$B/sleep_host_bin" 0.15
+ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+if [ "$ms" -ge 100 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL sleep_frac ms=$ms"; fi
+
+# 0.1.822 : base64 -w 0 garde le saut final par defaut et -d accepte stdin.
+chk b64_default_wrap "$(printf 'hello' | tb base64 | wc -l | tr -d ' ')" "1"
+# ---- 0.1.823 : sort -f/-c/long lines, tr -c, uniq -i/-f, xargs -r, find -delete ----
+printf 'b\nA\nc\na\n' > "$TMP/sf"
+chk sort_fold "$("$B/sort_host_bin" -f "$TMP/sf" | tr '\n' '|')" "A|a|b|c|"
+printf 'a\nb\nc\n' > "$TMP/sok"
+chk sort_check_ok "$("$B/sort_host_bin" -c "$TMP/sok" 2>/dev/null; echo $?)" "0"
+chk sort_check_bad "$("$B/sort_host_bin" -c "$TMP/sf" 2>/dev/null; echo $?)" "1"
+python3 -c "print('x'*300); print('a'*300)" > "$TMP/slong" 2>/dev/null || {
+    printf '%0300d\n%0300d\n' 0 0 > "$TMP/slong"
+}
+chk sort_long_lines "$("$B/sort_host_bin" "$TMP/slong" | wc -l | tr -d ' ')" "2"
+chk sort_long_head "$("$B/sort_host_bin" "$TMP/slong" | head -n 1 | wc -c | tr -d ' ')" "301"
+chk tr_complement "$(printf 'a1b2c3\n' | cu tr -cd '[:digit:]')" "123"
+chk tr_comp_squeeze "$(printf 'hello world\n' | cu tr -cs 'a-z' '\n' | tr '\n' '|')" "hello|world|"
+printf 'a\nA\nb\n' > "$TMP/ucase"
+chk uniq_ignore_case "$(cu uniq -i "$TMP/ucase" | tr '\n' '|')" "a|b|"
+printf '1 x\n2 x\n3 y\n' > "$TMP/ufield"
+chk uniq_skip_field "$(cu uniq -f1 "$TMP/ufield" | tr '\n' '|')" "1 x|3 y|"
+chk xargs_no_run_empty "$(printf '' | cu xargs -r echo | wc -l | tr -d ' ')" "0"
+mkdir -p "$TMP/fdel/sub/deep"
+printf 'x' > "$TMP/fdel/sub/deep/f"
+printf 'y' > "$TMP/fdel/sub/g"
+"$B/find_host_bin" "$TMP/fdel" -delete </dev/null 2>"$TMP/err"
+chk find_delete_rc "$?" "0"
+if [ -e "$TMP/fdel" ]; then chk find_delete_gone "exists" "gone"; else pass=$((pass + 1)); fi
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -11,13 +11,15 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Auteur / projet | Origine dans WindClone | Trailer `Co-authored-by` |
 | --- | --- | --- |
 | doomgeneric / ozkl (id Software, Chocolate Doom) | Moteur DOOM `vendor/doom/` (GPL-2.0) | `Co-authored-by: ozkl (doomgeneric) <ozkl@users.noreply.github.com>` |
-| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` et icône DOOM `resources/icons/free/freedoom/` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée ; l'icône DOOM utilise désormais le logo Wikimedia Commons ci-dessous) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| id Software ; Bethesda Softworks, LLC | Icône DOOM `resources/icons/free/doom/` : wordmark `Doom – Game's logo.svg` de Wikimedia Commons (domaine public `PD-textlogo`, marque déposée), `doom.ico` et `doom_logo.png` | `Co-authored-by: id Software <idsoftware@users.noreply.github.com>` / `Co-authored-by: Bethesda Softworks <bethsoft@users.noreply.github.com>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | Richie Bendall (Rosources) | Textures 16×16 de WinCraft `resources/games/wincraft/textures/` (CC0 1.0) | `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>` |
 | rubberduck (OpenGameArt) | Bruitages de WinCraft `resources/games/wincraft/sounds/*.ogg` (CC0 1.0) | `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>` |
 | wolfgang (OpenGameArt) | Ambiance de WinCraft `resources/games/wincraft/sounds/crickets_1.mp3` (CC0 1.0) | `Co-authored-by: wolfgang (OpenGameArt) <wolfgang@opengameart.org>` |
-| HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (49 fichiers ICO) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
-| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (Tetris, WinCraft ; MIT) ; logo Windows 11 du README et de l'image de partage (`docs/windows-logo.svg`, marque Microsoft, géométrie du domaine public) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
+| HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (pack complet, 521 fichiers ICO, 63 utilisés dont les icônes des applis Windows 11 livrées en 0.1.805) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
+| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes du pack Windows (artwork Microsoft) ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (Tetris, Visionneuse PDF ; MIT) ; logo Windows 11 du README et de l'image de partage (`docs/windows-logo.svg`, marque Microsoft, géométrie du domaine public) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
+| ambientCG | Textures CC0 1.0 Grass001 et Ground037 de WinCraft (`resources/games/wincraft/hires/`, `resources/icons/free/wincraft/sources/`, icône WinCraft 0.1.805) | `Co-authored-by: ambientCG <ambientcg@users.noreply.github.com>` |
 | DejaVu (Bitstream/Vera) | Police `resources/fonts/DejaVuSansMono.ttf` | `Co-authored-by: DejaVu <dejavu-fonts@users.noreply.github.com>` |
 | JetBrains Mono | Police `resources/fonts/JetBrainsMono-Regular.ttf` | `Co-authored-by: JetBrains <JetBrains@users.noreply.github.com>` |
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |

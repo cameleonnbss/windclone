@@ -3,17 +3,20 @@
 
 Three sources, all committed in this repository:
 
-  1. resources/icons/windows/<path>.ico  - the 49 ICO files selected from the
-     catalogue pack (https://github.com/HaydenReeve/WindowsIcons, 521 icons).
-     The ICO's own frame is used when it exists at the size we need, so a
-     16x16 icon is the 16x16 art Windows shipped, not a resample of a
-     bigger one. See resources/icons/NOTICE.md for the source and the rights.
+  1. resources/icons/windows/<path>.ico  - icons from the complete 521-icon
+     catalogue pack (https://github.com/HaydenReeve/WindowsIcons), all 521
+     ICO files committed. The ICO's own frame is used when it exists at the
+     size we need, so a 16x16 icon is the 16x16 art Windows shipped, not a
+     resample of a bigger one. See resources/icons/NOTICE.md for the source
+     and the rights.
 
   2. resources/icons/free/<set>/<name>.ico - free icons for the applications
      and games the Windows pack does not cover: Fluent UI System Icons (MIT)
-     for Tetris and WinCraft, and the Freedoom project favicon (BSD 3-Clause
-     modified) for DOOM. Each ICO is built from its committed source by
-     tools/assets/mkfreeicons.py. See resources/icons/NOTICE.md.
+     for Tetris and the PDF viewer, the WinCraft grass block projected from
+     the CC0 ambientCG textures, and the DOOM wordmark from Wikimedia
+     Commons (public domain PD-textlogo). Each ICO is built from its
+     committed source by tools/assets/mkfreeicons.py. See
+     resources/icons/NOTICE.md.
 
   3. resources/fonts/Segoe Fluent Icons.ttf - Microsoft's Windows 11 symbol
      font, kept for the shell glyphs no ICO replaces: the Wi-Fi fan, the
@@ -74,10 +77,23 @@ ICONS = [
     ("CALC_APP",    "ico", "applications/calculator", "Calculatrice : vraie icône Windows calculator.ico (bureau, Démarrer, fenêtre)"),
     ("PAINT_APP",   "ico", "applications/paint", "Paint : vraie icône Windows paint.ico (palette et pinceau ; bureau, Démarrer, fenêtre)"),
     ("SNIP_APP",    "ico", "applications/snippingtool", "Outil Capture : vraie icône Windows snippingtool.ico (bureau, Démarrer, fenêtre)"),
-    ("WINCRAFT_APP", "free", "fluentui/wincraft", "WinCraft : icône libre Fluent UI Games (manette, MIT ; bureau, Démarrer, fenêtre)"),
-    ("DOOM_APP",    "free", "freedoom/doom", "DOOM : icône libre du projet Freedoom (visage du jeu, BSD 3-Clause modifiée ; aucune ressource id Software), bureau, Démarrer, fenêtre"),
+    ("WINCRAFT_APP", "free", "wincraft/wincraft", "WinCraft : bloc de terre herbe isométrique (icône libre, textures CC0 ambientCG ; bureau, Démarrer, fenêtre)"),
+    ("DOOM_APP",    "free", "doom/doom", "DOOM : logo libre du jeu (wordmark Wikimedia Commons, domaine public ; marque id Software, bureau, Démarrer, fenêtre)"),
     ("TETRIS_APP",  "free", "fluentui/tetris", "Tetris : icône libre Fluent UI Tetris App (blocs tombants ; bureau, Démarrer, fenêtre)"),
     ("SOLITAIRE_APP", "ico", "applications/solitaire", "Solitaire : vraie icône Windows solitaire.ico (bureau, Démarrer, fenêtre)"),
+    ("WEATHER_APP", "ico", "applications/weather", "Météo : vraie icône Windows weather.ico (bureau, Démarrer, fenêtre)"),
+    ("RECORDER_APP", "ico", "applications/voice", "Magnétophone : vraie icône Windows voice.ico (bureau, Démarrer, fenêtre)"),
+    ("MEDIA_APP",   "ico", "applications/groove2", "Lecteur multimédia : vraie icône Windows groove2.ico (Démarrer, fenêtre, barre des tâches)"),
+    ("VIDEO_APP",   "ico", "applications/movies", "Lecteur vidéo : vraie icône Windows movies.ico (Démarrer, fenêtre, barre des tâches)"),
+    ("TASKMGR_APP", "ico", "applications/taskmanager", "Gestionnaire des tâches : vraie icône Windows taskmanager.ico (Démarrer, fenêtre)"),
+    ("EVENTLOG_APP", "ico", "files/history", "Observateur d'événements : vraie icône Windows history.ico (Démarrer, fenêtre)"),
+    ("PDF_APP",     "free", "fluentui/pdf", "Visionneuse PDF : icône libre Fluent UI Document PDF (MIT ; Démarrer, fenêtre)"),
+    ("WORDPAD_APP", "ico", "files/office/worddocument", "WordPad : vraie icône Windows worddocument.ico (Démarrer, fenêtre)"),
+    ("CONTROL_APP", "ico", "applications/controlpanel", "Panneau de configuration : vraie icône Windows controlpanel.ico (Démarrer, fenêtre)"),
+    ("REGEDIT_APP", "ico", "emblems/admintools", "Éditeur de registre : vraie icône Windows admintools.ico (Démarrer, fenêtre)"),
+    ("DEVMGR_APP",  "ico", "devices/computerchip", "Gestionnaire de périphériques : vraie icône Windows computerchip.ico (Démarrer, fenêtre)"),
+    ("STICKY_APP",  "ico", "applications/stickynotes", "Bloc-notes autocollants : vraie icône Windows stickynotes.ico (Démarrer, fenêtre)"),
+    ("SETUP_APP",   "ico", "applications/package", "Installateur WindClone : vraie icône Windows package.ico (tuile du bureau, Démarrer)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),
@@ -101,6 +117,8 @@ ICONS = [
     ("DOCUMENTS",   "ico", "folders/documents", "Documents"),
     ("DOWNLOAD",    "ico", "folders/downloads", "Téléchargements"),
     ("PICTURES",    "ico", "folders/pictures", "Images"),
+    ("MUSIC",       "ico", "folders/music", "Dossier Musique (volet de l'Explorateur)"),
+    ("VIDEOS",      "ico", "folders/videos", "Dossier Vidéos (volet de l'Explorateur)"),
     ("DRIVE",       "ico", "devices/drives/drive",
      "Disque : ligne Stockage de la fenêtre Ce PC"),
     ("CLOCK",       "ico", "emblems/time", "Horloge, panneau de l'horloge"),
@@ -164,10 +182,25 @@ BLURB = {
     "CALC_APP": "Calculatrice (vraie icône Windows calculator.ico)",
     "PAINT_APP": "Paint, palette et pinceau (vraie icône Windows paint.ico)",
     "SNIP_APP": "Outil Capture, ciseaux (vraie icône Windows snippingtool.ico)",
-    "WINCRAFT_APP": "WinCraft, manette (icône libre Fluent UI Games, MIT)",
-    "DOOM_APP": "Visage Freedoom (icône libre du projet Freedoom, BSD modifiée)",
+    "WINCRAFT_APP": "Bloc de terre herbe isométrique (icône libre, textures CC0 ambientCG)",
+    "DOOM_APP": "Logo DOOM (wordmark libre Wikimedia Commons, domaine public ; marque déposée)",
     "TETRIS_APP": "Tetris, blocs tombants (icône libre Fluent UI Tetris App)",
     "SOLITAIRE_APP": "Solitaire, cartes (vraie icône Windows solitaire.ico)",
+    "WEATHER_APP": "Météo (vraie icône Windows weather.ico)",
+    "RECORDER_APP": "Magnétophone (vraie icône Windows voice.ico)",
+    "MEDIA_APP": "Lecteur multimédia (vraie icône Windows groove2.ico)",
+    "VIDEO_APP": "Lecteur vidéo (vraie icône Windows movies.ico)",
+    "TASKMGR_APP": "Gestionnaire des tâches (vraie icône Windows taskmanager.ico)",
+    "EVENTLOG_APP": "Observateur d'événements (vraie icône Windows history.ico)",
+    "PDF_APP": "Visionneuse PDF (icône libre Fluent UI Document PDF, MIT)",
+    "WORDPAD_APP": "WordPad (vraie icône Windows worddocument.ico)",
+    "CONTROL_APP": "Panneau de configuration (vraie icône Windows controlpanel.ico)",
+    "REGEDIT_APP": "Éditeur de registre (vraie icône Windows admintools.ico)",
+    "DEVMGR_APP": "Gestionnaire de périphériques (vraie icône Windows computerchip.ico)",
+    "STICKY_APP": "Bloc-notes autocollants (vraie icône Windows stickynotes.ico)",
+    "SETUP_APP": "Installateur WindClone (vraie icône Windows package.ico)",
+    "MUSIC": "Dossier Musique (vraie icône Windows folders/music.ico)",
+    "VIDEOS": "Dossier Vidéos (vraie icône Windows folders/videos.ico)",
     "FOLDER": "Dossier",
     "FOLDER_USER": "Dossier du compte",
     "FILE_TEXT": "Feuille de texte",
@@ -343,18 +376,63 @@ BEFORE_AFTER = [
     ("TODO", "Glyphe Segoe Fluent `U+E9D5`",
      "`resources/icons/windows/applications/tasks.ico` (vraie icône Windows)",
      "Remplacée (vraie icône Windows)"),
-    ("WINCRAFT_APP", "Glyphe Segoe Fluent `U+E7FC`",
-     "`resources/icons/free/fluentui/wincraft.ico` (Fluent UI Games, MIT)",
-     "Remplacée (jeu original sans icône officielle ; manette Fluent UI de Microsoft, licence MIT, qui remplace la recréation GPL Win11-icon-theme)"),
-    ("DOOM_APP", "Glyphe Segoe Fluent `U+E99A`",
-     "`resources/icons/free/freedoom/doom.ico` (projet Freedoom, BSD modifiée)",
-     "Remplacée par le favicon libre du projet Freedoom (visage pixel art, BSD 3-Clause modifiée, licence permissive ; aucune ressource id Software), qui remplace le logo GPL Win11-icon-theme"),
+    ("WINCRAFT_APP", "Manette Fluent UI Games (MIT)",
+     "`resources/icons/free/wincraft/wincraft.ico` (textures CC0 ambientCG)",
+     "Remplacée par le bloc de terre herbe isométrique de WinCraft, projeté depuis ses deux vraies textures 64x64 CC0 (Grass001 + Ground037, `tools/assets/mkfreeicons.py`) : icône de style Minecraft libre, sans aucun fichier Mojang ; elle remplace la manette Fluent UI Games (0.1.788)"),
+    ("DOOM_APP", "Favicon du projet Freedoom (BSD 3-Clause modifiée, 0.1.788)",
+     "`resources/icons/free/doom/doom.ico` (wordmark Doom, Wikimedia Commons, domaine public)",
+     "**Remplacée (0.1.820)** par le vrai logo DOOM libre de Wikimedia Commons (`Doom – Game's logo.svg`, auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, marque déposée signalée), rempli en rouge DOOM `#E03A3E`, centré sur un carré transparent ; `doom_logo.png` 256x256 et `doom.ico` 16 à 256 px depuis le même SVG ; le favicon Freedoom (0.1.788) et le logo GPL Win11-icon-theme (0.1.788 avant) sont retirés"),
     ("TETRIS_APP", "Glyphe Segoe Fluent `U+EA86`",
      "`resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT)",
      "Remplacée (blocs tombants, recolorés en bleu d'accent pour rester lisibles sur la barre sombre)"),
     ("SOLITAIRE_APP", "Glyphe Segoe Fluent `U+EB51`",
      "`resources/icons/windows/applications/solitaire.ico` (vraie icône Windows)",
      "Remplacée (vraie icône Windows)"),
+    ("WEATHER_APP", "Glyphe Segoe Fluent `U+E774` (globe réseau)",
+     "`resources/icons/windows/applications/weather.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Météo ; le globe `WC_ICON_NETWORK_GLOBE` reste pour le réseau)"),
+    ("RECORDER_APP", "`resources/icons/windows/files/audio.ico` (icône de fichier audio)",
+     "`resources/icons/windows/applications/voice.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Magnétophone)"),
+    ("MEDIA_APP", "`resources/icons/windows/files/video.ico` (icône de fichier vidéo)",
+     "`resources/icons/windows/applications/groove2.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Lecteur multimédia)"),
+    ("VIDEO_APP", "`resources/icons/windows/files/video.ico` (icône de fichier vidéo)",
+     "`resources/icons/windows/applications/movies.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Lecteur vidéo)"),
+    ("TASKMGR_APP", "`resources/icons/windows/devices/monitors/monitor.ico` (écran générique)",
+     "`resources/icons/windows/applications/taskmanager.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Gestionnaire des tâches)"),
+    ("EVENTLOG_APP", "`resources/icons/windows/devices/monitors/monitor.ico` (écran générique)",
+     "`resources/icons/windows/files/history.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows History, page et horloge, pour le journal d'événements)"),
+    ("PDF_APP", "`resources/icons/windows/folders/documents.ico` (dossier Documents)",
+     "`resources/icons/free/fluentui/pdf.ico` (Fluent UI Document PDF, MIT)",
+     "Remplacée (icône Microsoft Fluent UI System Icons Document PDF, MIT, remplie en bleu d'accent ; Windows 11 ouvre les PDF dans Edge et n'a pas d'icône PDF séparée)"),
+    ("WORDPAD_APP", "`resources/icons/windows/applications/notepad.ico` (icône du Bloc-notes)",
+     "`resources/icons/windows/files/office/worddocument.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows de document Word, pour WordPad)"),
+    ("CONTROL_APP", "`resources/icons/windows/applications/settings.ico` (engrenage des Paramètres)",
+     "`resources/icons/windows/applications/controlpanel.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Panneau de configuration)"),
+    ("REGEDIT_APP", "`resources/icons/windows/files/generic.ico` (page blanche)",
+     "`resources/icons/windows/emblems/admintools.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows Outils d'administration, engrenage et coche)"),
+    ("DEVMGR_APP", "`resources/icons/windows/applications/settings.ico` (engrenage des Paramètres)",
+     "`resources/icons/windows/devices/computerchip.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows de puce, pour le Gestionnaire de périphériques)"),
+    ("STICKY_APP", "Absente du menu Démarrer",
+     "`resources/icons/windows/applications/stickynotes.ico` (vraie icône Windows)",
+     "Ajoutée (Bloc-notes autocollants / Sticky Notes, vraie icône Windows ; l'application existait sans entrée dans le menu Démarrer)"),
+    ("SETUP_APP", "Tuile du bureau sans icône (page blanche)",
+     "`resources/icons/windows/applications/package.ico` (vraie icône Windows)",
+     "Remplacée (Installateur WindClone : vraie icône Windows de paquet ; la tuile et la fenêtre l'utilisent, l'installateur entre aussi dans le menu Démarrer)"),
+    ("MUSIC", "`resources/icons/windows/files/audio.ico` (note de musique)",
+     "`resources/icons/windows/folders/music.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows du dossier Musique dans l'Explorateur)"),
+    ("VIDEOS", "`resources/icons/windows/files/video.ico` (film)",
+     "`resources/icons/windows/folders/videos.ico` (vraie icône Windows)",
+     "Remplacée (vraie icône Windows du dossier Vidéos dans l'Explorateur)"),
     ("NOTEPAD", "`resources/icons/windows/applications/notepad.ico`", "Inchangée",
      "Vraie icône Windows déjà utilisée"),
     ("BROWSER", "`resources/icons/windows/applications/edge.ico`", "Inchangée",
@@ -451,7 +529,8 @@ def write_c(icons):
         f.write("/* Generated by tools/assets/mkicons.py - do not edit.\n"
                 " * Artwork: ICO frames from resources/icons/windows (HaydenReeve/\n"
                 " * WindowsIcons), free icons from resources/icons/free (Fluent UI\n"
-                " * System Icons, Freedoom) and Segoe Fluent Icons glyphs.\n"
+                " * System Icons, Wikimedia Commons DOOM wordmark, ambientCG\n"
+                " * WinCraft textures) and Segoe Fluent Icons glyphs.\n"
                 " * The artwork keeps its original rights; see resources/icons/NOTICE.md. */\n"
                 '#include "icons.h"\n\n'
                 "const int wc_icon_sizes[WC_ICON_SIZES] = { 16, 24, 32, 48, 64 };\n\n")
@@ -538,38 +617,49 @@ def write_md(icons):
                 "|---|---|---|\n")
         sources = [
             ("ico", "[HaydenReeve/WindowsIcons](https://github.com/HaydenReeve/WindowsIcons) "
-                    "(the 521-icon catalogue pack)", "resources/icons/windows/",
+                    "(the 521-icon catalogue pack, all 521 ICO committed)", "resources/icons/windows/",
              "Microsoft artwork, see `resources/icons/NOTICE.md`"),
             ("fluentui", "[microsoft/fluentui-system-icons]"
                          "(https://github.com/microsoft/fluentui-system-icons)",
              "resources/icons/free/fluentui/",
              "MIT, see `resources/icons/NOTICE.md`"),
-            ("freedoom", "[freedoom/freedoom.github.io](https://github.com/freedoom/freedoom.github.io) "
-                         "(favicon du projet Freedoom)",
-             "resources/icons/free/freedoom/",
-             "BSD 3-Clause modifiée, see `resources/icons/NOTICE.md`"),
+            ("wincraft", "ambientCG Grass001 + Ground037 (WinCraft 64x64 textures)",
+             "resources/icons/free/wincraft/",
+             "CC0 1.0, see `resources/icons/NOTICE.md`"),
+            ("doom", "[Wikimedia Commons : Doom – Game's logo.svg]"
+                     "(https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) "
+                     "(auteurs id Software ; Bethesda Softworks)",
+             "resources/icons/free/doom/",
+             "domaine public `PD-textlogo`, marque déposée, see `resources/icons/NOTICE.md`"),
         ]
         for key, label, folder, rights in sources:
             n = counts.get(key, 0)
             if n:
-                f.write("| %s | %d ICO file%s, `%s` | %s |\n"
-                        % (label, n, "" if n == 1 else "s", folder, rights))
+                what = "%d ICO file%s used" % (n, "" if n == 1 else "s") \
+                    if key == "ico" else "%d ICO file%s" % (n, "" if n == 1 else "s")
+                f.write("| %s | %s, `%s` | %s |\n"
+                        % (label, what, folder, rights))
         f.write("| Microsoft **Segoe Fluent Icons** (the Windows 11 symbol font) | "
                 "`resources/fonts/Segoe Fluent Icons.ttf` | Microsoft, EULA copied beside the font |\n\n"
                 "The Windows ICO pack has no Wi-Fi, Ethernet, caption-button, chevron or "
                 "arrow icon: Windows draws those as font glyphs, so the generator renders "
                 "the same glyphs from Microsoft's own font. The application and game icons "
-                "the pack lacks are free artwork from Fluent UI System Icons (MIT) and "
-                "the Freedoom project (BSD 3-Clause modified); no application or game icon is left as "
-                "a Segoe Fluent replacement glyph. Nothing on this list is drawn by hand or "
-                "invented. Credits are in `docs/CREDITS.md` and `resources/icons/NOTICE.md`.\n\n"
+                "the pack lacks are free artwork from Fluent UI System Icons (MIT), the "
+                "WinCraft CC0 textures and the DOOM wordmark (Wikimedia Commons, "
+                "public domain PD-textlogo; DOOM is a trademark of its owner); "
+                "every application has its own real icon and none is left as a Segoe Fluent "
+                "replacement glyph. Nothing on this list is drawn by hand or invented. "
+                "Credits are in `docs/CREDITS.md` and `resources/icons/NOTICE.md`.\n\n"
                 "## Sizes\n\n")
         f.write("Frames stored: " + ", ".join("%d" % s for s in SIZES) + " px.\n"
                 "A size the ICO already carries is used as-is (Windows' own pixels); "
-                "for the free icons, tools/assets/mkfreeicons.py renders every frame "
-                "from the SVG at that exact size (16 to 256 px). The committed ICO files "
-                "keep every frame they shipped with, 256 px included, so the original art "
-                "is in the repository even where no current surface is that large.\n\n")
+                "for the SVG icons, tools/assets/mkfreeicons.py renders every frame from "
+                "the vector at that exact size (the wide DOOM wordmark is centred on a "
+                "transparent square; its 256 px PNG is `doom_logo.png`), and the WinCraft "
+                "grass block is projected at every size from its two 64x64 CC0 textures "
+                "(16 to 256 px). The committed ICO files keep every frame they shipped "
+                "with, 256 px included, so the original art is in the repository even "
+                "where no current surface is that large.\n\n")
         f.write("## Icons\n\n"
                 "| # | Name | Shows | Source file | Sizes | Where it appears |\n"
                 "|---|---|---|---|---|---|\n")

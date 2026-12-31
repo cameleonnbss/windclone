@@ -579,6 +579,15 @@ build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h src/user/miniz_
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/gzip_test.c src/user/miniz_wc.c
 
+# Real /bin/gzip host binary (CLI interop with the system gzip, 0.1.822).
+build/gzip_host_bin: src/user/gzip.c src/user/gzip_core.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/gzipapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/gzipapp_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/gzip.c -o build/gzip_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -c src/user/miniz_wc.c -o build/miniz_wc_host.o
+	$(CC) -o $@ build/gzip_host.o build/miniz_wc_host.o build/gzipapp_sys.o build/gzipapp_argv.o
+
 # Host test for the ustar header core (/bin/tar, 0.1.546).
 build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
@@ -687,6 +696,15 @@ build/cu_host_bin: src/user/cu.c tests/host/wc_host.c tests/host/argv_host.c $(U
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/cu.c -o build/cu_host.o
 	$(CC) -o $@ build/cu_host.o build/wc_host.o build/argv_host.o
 
+# wc applet host binary (0.1.822): distinct object names so it does not
+# collide with the tests/host/wc_host.c syscall shim object.
+build/wc_host_bin: src/user/wc.c tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wcapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/sh_host.c -o build/wcapp_main.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/wc.c -o build/wcapp.o
+	$(CC) -o $@ build/wcapp.o build/wcapp_sys.o build/wcapp_main.o
+
 # Generic host binary rule for coreutils tests (0.1.596+).
 build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
 	@mkdir -p build
@@ -709,7 +727,7 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-test-cxx: check-captures build/part_test build/pax_core_test build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test
+test-cxx: check-captures build/part_test build/pax_core_test build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin
 	./build/pax_core_test
 	./build/part_test
 	./build/htmlui_test
@@ -741,6 +759,7 @@ test-cxx: check-captures build/part_test build/pax_core_test build/make_host_tes
 	sh tests/host/sh_tests.sh build/sh_host
 	sh tests/host/text_tests.sh build
 	sh tests/host/coreutils_tests.sh build
+	sh tests/host/gzip_host_tests.sh build
 	sh tests/host/toybox_tests.sh build
 	sh tests/host/tar_tests.sh build
 	sh tests/host/utimes_tests.sh build
@@ -885,10 +904,14 @@ build/hog: build/hog.o linkers/hog.ld
 build/gunzip: build/gzip
 	@cp build/gzip build/gunzip
 
+USER_BINS += build/zcat
+build/zcat: build/gzip
+	@cp build/gzip build/zcat
+
 # Extra coreutils (0.1.575): one multi-call binary installed under 23 names;
 # argv[0] selects the tool. The copies are real files so mkinitrd packs them.
 CU_MULTI := true false yes basename dirname realpath mktemp seq printf test [ \
-            uniq cut tr paste comm join split dd od diff timeout file xargs \
+            uniq cut tr paste comm join split csplit dd od diff timeout file xargs \
             md5sum sha256sum sha1sum sha512sum cal nohup nice mkfifo \
             pwd tty nproc hostname chgrp sync killall
 CU_BINS := $(addprefix build/,$(CU_MULTI))

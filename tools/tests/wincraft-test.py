@@ -337,7 +337,7 @@ def run(proc):
     check(r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block and mob shadows", 5, 0)
     check(r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation", 5, 0)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
-    check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, bilinear filter, 5 mip levels, trilinear, 4x anisotropic", 5, 0)
+    check(r"wincraft: render tex 16x16 bilinear mips 5 trilinear aniso 4x", "renderer: 16x16 textures, bilinear filter, 5 mip levels, trilinear, 4x anisotropic", 5, 0)
     # ---- mobs: 3D box models from the CC0 Rosources skins, health, zombie --
     for line, label in [
         (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model from CC0 skin texels, 10 health, passive"),

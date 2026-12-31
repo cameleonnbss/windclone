@@ -10,6 +10,7 @@
  */
 #include "utools.h"
 #include "cu_core.h"
+#include "uregex.h"
 
 static void out(const char *s) { wc_write(STDOUT_FILENO, s, wc_strlen(s)); }
 static void outn(const char *s, int n) { if (n > 0) wc_write(STDOUT_FILENO, s, (unsigned long)n); }
@@ -525,17 +526,53 @@ static int t_test(int argc, char **argv)
 
 /* ---- uniq / cut / tr -------------------------------------------------- */
 
+/* Compare two lines for uniq: skip N blank-separated fields, then compare
+ * the rest (ASCII case folded with -i). */
+static int uniq_same(const char *a, const char *b, int skip_fields, int icase)
+{
+    const char *p = a, *q = b;
+    for (int f = 0; f < skip_fields; f++) {
+        while (*p == ' ' || *p == '\t') p++;
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+        while (*q == ' ' || *q == '\t') q++;
+        while (*q != '\0' && *q != ' ' && *q != '\t') q++;
+    }
+    while (*p != '\0' && *q != '\0') {
+        unsigned char ca = (unsigned char)*p++;
+        unsigned char cb = (unsigned char)*q++;
+        if (icase) {
+            if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+            if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+        }
+        if (ca != cb)
+            return 0;
+    }
+    return *p == *q;
+}
+
 static int t_uniq(int argc, char **argv)
 {
-    int opt_c = 0, opt_d = 0, opt_u = 0;
+    int opt_c = 0, opt_d = 0, opt_u = 0, opt_i = 0, skip_fields = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) { i++; break; }
+        if (argv[i][1] == 'f') {
+            const char *v = argv[i][2] != '\0' ? argv[i] + 2 : NULL;
+            if (v == NULL) {
+                if (i + 1 >= argc) { err("uniq: option -f needs a number\n"); return 1; }
+                v = argv[++i];
+            }
+            skip_fields = (int)cub_atol(v);
+            if (skip_fields < 0) skip_fields = 0;
+            i++;
+            continue;
+        }
         for (int k = 1; argv[i][k] != '\0'; k++) {
             char c = argv[i][k];
             if (c == 'c') opt_c = 1;
             else if (c == 'd') opt_d = 1;
             else if (c == 'u') opt_u = 1;
+            else if (c == 'i') opt_i = 1;
             else { err("uniq: invalid option\n"); return 1; }
         }
         i++;
@@ -560,7 +597,7 @@ static int t_uniq(int argc, char **argv)
         int got = ut_getline(&r, line, (int)sizeof line);
         if (!got)
             break;
-        if (have && wc_streq(line, prev)) {
+        if (have && uniq_same(line, prev, skip_fields, opt_i)) {
             count++;
             continue;
         }
@@ -698,48 +735,76 @@ static int t_cut(int argc, char **argv)
 
 static int t_tr(int argc, char **argv)
 {
-    int del = 0, squeeze = 0;
+    int del = 0, squeeze = 0, comp = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
-        if (wc_streq(argv[i], "-d")) del = 1;
-        else if (wc_streq(argv[i], "-s")) squeeze = 1;
-        else { err("tr: invalid option\n"); return 2; }
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        for (int k = 1; argv[i][k] != '\0'; k++) {
+            char c = argv[i][k];
+            if (c == 'd') del = 1;
+            else if (c == 's') squeeze = 1;
+            else if (c == 'c' || c == 'C') comp = 1;
+            else { err("tr: invalid option\n"); return 2; }
+        }
         i++;
     }
-    if (i >= argc) { err("usage: tr [-d] [-s] SET1 [SET2]\n"); return 2; }
-    unsigned char s1[256], s2[256];
-    int n1 = cub_tr_expand(argv[i], s1, 256);
+    if (i >= argc) { err("usage: tr [-d] [-s] [-c] SET1 [SET2]\n"); return 2; }
+    unsigned char s1[256], s2[256], tmp[256];
+    int n1 = cub_tr_expand(argv[i], tmp, 256);
+    if (n1 < 0) { err("tr: bad set\n"); return 1; }
+    if (comp) {
+        if (n1 > 256) n1 = 256;
+        unsigned char seen[256];
+        for (int k = 0; k < 256; k++) seen[k] = 0;
+        for (int k = 0; k < n1; k++) seen[tmp[k]] = 1;
+        n1 = 0;
+        for (int k = 0; k < 256; k++)
+            if (!seen[k]) s1[n1++] = (unsigned char)k;
+    } else {
+        for (int k = 0; k < n1; k++) s1[k] = tmp[k];
+    }
     int n2 = 0;
-    if (i + 1 < argc) n2 = cub_tr_expand(argv[i + 1], s2, 256);
-    if (n1 < 0 || (i + 1 < argc && n2 < 0)) { err("tr: bad set\n"); return 1; }
-    static char inbuf[65536], outbuf[131072];
-    long n = read_all_path(i + 2 < argc ? argv[i + 2] : NULL, inbuf, (int)sizeof inbuf);
-    if (n < 0) { err("tr: read error\n"); return 1; }
+    if (i + 1 < argc) {
+        n2 = cub_tr_expand(argv[i + 1], s2, 256);
+        if (n2 < 0) { err("tr: bad set\n"); return 1; }
+    }
+    long fd = open_in(i + 2 < argc ? argv[i + 2] : NULL);
+    if (fd < 0) { err("tr: cannot open input\n"); return 1; }
+    static char inbuf[4096], outbuf[4096];
     int o = 0;
     int last_src = -1;
-    for (long k = 0; k < n; k++) {
-        unsigned char c = (unsigned char)inbuf[k];
-        int map = -1;
-        for (int q = 0; q < n1; q++)
-            if (s1[q] == c) { map = q; break; }
-        if (del && map >= 0)
-            continue;
-        unsigned char oc = c;
-        if (!del && map >= 0 && n2 > 0)
-            oc = s2[map < n2 ? map : n2 - 1];
-        if (squeeze) {
-            int in_sq = 0;
-            for (int q = 0; q < (n2 > 0 ? n2 : n1); q++)
-                if ((n2 > 0 ? s2[q] : s1[q]) == oc) { in_sq = 1; break; }
-            if (in_sq && (int)oc == last_src)
+    for (;;) {
+        long n = wc_read(fd, inbuf, sizeof inbuf);
+        if (n < 0) { close_in(fd); err("tr: read error\n"); return 1; }
+        if (n == 0) break;
+        for (long k = 0; k < n; k++) {
+            unsigned char c = (unsigned char)inbuf[k];
+            int map = -1;
+            for (int q = 0; q < n1; q++)
+                if (s1[q] == c) { map = q; break; }
+            if (del && map >= 0)
                 continue;
-        }
-        if (o < (int)sizeof outbuf)
+            unsigned char oc = c;
+            if (!del && map >= 0 && n2 > 0)
+                oc = s2[map < n2 ? map : n2 - 1];
+            if (squeeze) {
+                int in_sq = 0;
+                for (int q = 0; q < (n2 > 0 ? n2 : n1); q++)
+                    if ((n2 > 0 ? s2[q] : s1[q]) == oc) { in_sq = 1; break; }
+                if (in_sq && (int)oc == last_src)
+                    continue;
+            }
+            if (o >= (int)sizeof outbuf) {
+                wc_write(STDOUT_FILENO, outbuf, (unsigned long)o);
+                o = 0;
+            }
             outbuf[o++] = (char)oc;
-        last_src = oc;
+            last_src = oc;
+        }
     }
     if (o > 0)
         wc_write(STDOUT_FILENO, outbuf, (unsigned long)o);
+    close_in(fd);
     return 0;
 }
 
@@ -978,14 +1043,19 @@ static int t_split(int argc, char **argv)
 {
     int line_mode = 1;
     long per = 1000;
+    long opt_n = 0;
+    int opt_num = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "-l") && i + 1 < argc) { line_mode = 1; per = cub_atol(argv[++i]); i++; continue; }
         if (wc_streq(argv[i], "-b") && i + 1 < argc) { line_mode = 0; per = cub_atol(argv[++i]); i++; continue; }
+        if (wc_streq(argv[i], "-n") && i + 1 < argc) { opt_n = cub_atol(argv[++i]); i++; continue; }
+        if (wc_streq(argv[i], "-d")) { opt_num = 1; i++; continue; }
         err("split: invalid option\n");
         return 2;
     }
-    if (per <= 0) { err("split: bad size\n"); return 2; }
+    if (per <= 0 || (opt_n == 0 && per <= 0)) { err("split: bad size\n"); return 2; }
+    if (opt_n < 0 || (opt_n > 0 && per <= 0)) { err("split: bad number of chunks\n"); return 2; }
     const char *in = i < argc ? argv[i++] : NULL;
     const char *prefix = i < argc ? argv[i] : "x";
     long fd = open_in(in);
@@ -995,16 +1065,55 @@ static int t_split(int argc, char **argv)
     char line[UT_LINE_MAX];
     int idx = 0;
     int rc = 0;
+    if (opt_n > 0) {
+        static char whole[1024 * 1024];
+        long total = 0;
+        while (total < (long)sizeof whole) {
+            long got = wc_read(fd, whole + total, (unsigned long)(sizeof whole - (unsigned long)total));
+            if (got <= 0) break;
+            total += got;
+        }
+        close_in(fd);
+        long base = total / opt_n, rem = total % opt_n, off = 0;
+        for (long k = 0; k < opt_n; k++) {
+            long sz = base + (k < rem ? 1 : 0);
+            char name[UT_PATH_MAX];
+            ut_join(name, sizeof name, "", prefix);
+            int nl = (int)wc_strlen(name);
+            if (opt_num) {
+                if (k >= 100) { err("split: too many files\n"); return 1; }
+                name[nl++] = (char)('0' + (k / 10) % 10);
+                name[nl++] = (char)('0' + k % 10);
+            } else {
+                if (k >= 26 * 26) { err("split: too many files\n"); return 1; }
+                name[nl++] = (char)('a' + k / 26);
+                name[nl++] = (char)('a' + k % 26);
+            }
+            name[nl] = '\0';
+            long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (ofd < 0) { err("split: cannot create output\n"); return 1; }
+            wc_write(ofd, whole + off, (unsigned long)sz);
+            wc_close(ofd);
+            off += sz;
+        }
+        return 0;
+    }
     if (line_mode) {
         int eof = 0;
         while (!eof) {
             char name[UT_PATH_MAX];
             ut_join(name, sizeof name, "", prefix);
             int nl = (int)wc_strlen(name);
-            name[nl++] = (char)('a' + idx / 26);
-            name[nl++] = (char)('a' + idx % 26);
+            if (opt_num) {
+                if (idx >= 100) { err("split: too many files\n"); rc = 1; break; }
+                name[nl++] = (char)('0' + idx / 10);
+                name[nl++] = (char)('0' + idx % 10);
+            } else {
+                if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
+                name[nl++] = (char)('a' + idx / 26);
+                name[nl++] = (char)('a' + idx % 26);
+            }
             name[nl] = '\0';
-            if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
             long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (ofd < 0) { err("split: cannot create output\n"); rc = 1; break; }
             long n = 0;
@@ -1015,6 +1124,10 @@ static int t_split(int argc, char **argv)
                 n++;
             }
             wc_close(ofd);
+            if (eof && n == 0) {
+                wc_unlink(name);
+                break;
+            }
             idx++;
         }
     } else {
@@ -1024,9 +1137,15 @@ static int t_split(int argc, char **argv)
             char name[UT_PATH_MAX];
             ut_join(name, sizeof name, "", prefix);
             int nl = (int)wc_strlen(name);
-            if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
-            name[nl++] = (char)('a' + idx / 26);
-            name[nl++] = (char)('a' + idx % 26);
+            if (opt_num) {
+                if (idx >= 100) { err("split: too many files\n"); rc = 1; break; }
+                name[nl++] = (char)('0' + idx / 10);
+                name[nl++] = (char)('0' + idx % 10);
+            } else {
+                if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
+                name[nl++] = (char)('a' + idx / 26);
+                name[nl++] = (char)('a' + idx % 26);
+            }
             name[nl] = '\0';
             long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (ofd < 0) { err("split: cannot create output\n"); rc = 1; break; }
@@ -1046,31 +1165,112 @@ static int t_split(int argc, char **argv)
     return rc;
 }
 
+/* ---- csplit ----------------------------------------------------------- */
+
+static int cs_match_line(const char *line, const char *pat)
+{
+    int ms = 0, me = 0;
+    return ur_bre_search(line, pat, 0, 0, &ms, &me);
+}
+
+static int t_csplit(int argc, char **argv)
+{
+    int i = 1;
+    if (i < argc && wc_streq(argv[i], "-f") && i + 1 < argc)
+        i += 2;
+    if (i + 1 >= argc) { err("csplit: usage: csplit FILE PATTERN [{N}]\n"); return 2; }
+    const char *in = argv[i++];
+    const char *parg = argv[i++];
+    if (parg[0] != '/' || parg[wc_strlen(parg) - 1] != '/') {
+        err("csplit: pattern must be /re/\n"); return 2;
+    }
+    char pat[UR_PAT_MAX];
+    int pl = 0;
+    for (const char *s = parg + 1; s < parg + wc_strlen(parg) - 1 && pl < (int)sizeof pat - 1; s++)
+        pat[pl++] = *s;
+    pat[pl] = '\0';
+    long repeat = 0;
+    if (i < argc) {
+        const char *r = argv[i];
+        if (r[0] != '{') { err("csplit: bad repeat count\n"); return 2; }
+        repeat = cub_atol(r + 1);
+        if (repeat < 0) { err("csplit: bad repeat count\n"); return 2; }
+    }
+    long fd = open_in(in);
+    if (fd < 0) { err("csplit: cannot open input\n"); return 1; }
+    struct ut_reader rd;
+    ut_reader_init(&rd, fd);
+    static char lines[4096][UT_LINE_MAX];
+    int nlines = 0;
+    while (nlines < 4096 && ut_getline(&rd, lines[nlines], UT_LINE_MAX))
+        nlines++;
+    close_in(fd);
+    long splits_left = repeat + 1;
+    int line = 0, part = 0, last_match = -1;
+    while (line < nlines) {
+        char name[UT_PATH_MAX];
+        int nl = 0;
+        const char *pfx = "xx";
+        for (int k = 0; pfx[k]; k++) name[nl++] = pfx[k];
+        name[nl++] = (char)('0' + (part / 10) % 10);
+        name[nl++] = (char)('0' + part % 10);
+        name[nl] = '\0';
+        long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (ofd < 0) { err("csplit: cannot create output\n"); return 1; }
+        while (line < nlines) {
+            if (splits_left > 0 && line > last_match && cs_match_line(lines[line], pat)) {
+                splits_left--;
+                last_match = line;
+                break;
+            }
+            wc_write(ofd, lines[line], wc_strlen(lines[line]));
+            wc_write(ofd, "\n", 1);
+            line++;
+        }
+        wc_close(ofd);
+        part++;
+    }
+    return 0;
+}
+
 /* ---- dd / od ---------------------------------------------------------- */
 
 static int t_dd(int argc, char **argv)
 {
     const char *in = NULL, *of = NULL;
-    long bs = 512, count = -1;
-    int quiet = 0;
+    long bs = 512, count = -1, skip = 0;
+    int quiet = 0, notrunc = 0;
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] == 'i' && argv[i][1] == 'f' && argv[i][2] == '=') in = argv[i] + 3;
         else if (argv[i][0] == 'o' && argv[i][1] == 'f' && argv[i][2] == '=') of = argv[i] + 3;
         else if (argv[i][0] == 'b' && argv[i][1] == 's' && argv[i][2] == '=') bs = cub_atol(argv[i] + 3);
         else if (wc_streq(argv[i], "status=none")) quiet = 1;
+        else if (argv[i][0] == 's' && argv[i][1] == 'k' && argv[i][2] == 'i' &&
+                 argv[i][3] == 'p' && argv[i][4] == '=') skip = cub_atol(argv[i] + 5);
+        else if (wc_streq(argv[i], "conv=notrunc")) notrunc = 1;
         else if (argv[i][0] == 'c' && argv[i][1] == 'o' && argv[i][2] == 'u' &&
                  argv[i][3] == 'n' && argv[i][4] == 't' && argv[i][5] == '=') count = cub_atol(argv[i] + 6);
     }
     if (bs <= 0 || bs > 65536) { err("dd: bad block size\n"); return 1; }
+    if (skip < 0) { err("dd: bad skip\n"); return 1; }
     long ifd = open_in(in);
     if (ifd < 0) { err("dd: cannot open input\n"); return 1; }
     long ofd;
     if (of == NULL) ofd = STDOUT_FILENO;
     else {
-        ofd = wc_open_flags(of, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        long flags = WC_O_WRONLY | WC_O_CREAT | (notrunc ? 0 : WC_O_TRUNC);
+        ofd = wc_open_flags(of, flags);
         if (ofd < 0) { err("dd: cannot open output\n"); close_in(ifd); return 1; }
     }
     static char buf[65536];
+    if (skip > 0)
+        skip *= bs;
+    while (skip > 0) {
+        long want = skip < (long)sizeof buf ? skip : (long)sizeof buf;
+        long r = wc_read(ifd, buf, (unsigned long)want);
+        if (r <= 0) break;
+        skip -= r;
+    }
     long total = 0, blocks = 0;
     int bad = 0;
     for (long i = 0; count < 0 || i < count; i++) {
@@ -1482,15 +1682,17 @@ static int t_timeout(int argc, char **argv)
  * quotes group them and backslash escapes the next byte (POSIX xargs rules).
  * Returns the number of tokens stored in toks (bounded by XARGS_TOK). */
 static int xargs_tokenize(const char *input, long n, int nul,
-                          char toks[XARGS_TOK][XARGS_ARG])
+                          char toks[XARGS_TOK][XARGS_ARG], int *overflow)
 {
     int nt = 0;
     long p = 0;
+    *overflow = 0;
     if (nul) {
-        while (p < n && nt < XARGS_TOK) {
+        while (p < n) {
             long e = p;
             while (e < n && input[e] != '\0') e++;
             if (e > p) {
+                if (nt >= XARGS_TOK) { *overflow = 1; break; }
                 int k = 0;
                 for (long q = p; q < e && k < XARGS_ARG - 1; q++)
                     toks[nt][k++] = input[q];
@@ -1501,12 +1703,13 @@ static int xargs_tokenize(const char *input, long n, int nul,
         }
         return nt;
     }
-    while (p < n && nt < XARGS_TOK) {
+    while (p < n) {
         while (p < n && (input[p] == ' ' || input[p] == '\t' ||
                          input[p] == '\n' || input[p] == '\r'))
             p++;
         if (p >= n)
             break;
+        if (nt >= XARGS_TOK) { *overflow = 1; break; }
         int k = 0;
         char quote = 0;
         while (p < n) {
@@ -1535,8 +1738,16 @@ static long xargs_read_input(char *buf, int cap, long *out_len)
 {
     long total = 0;
     for (;;) {
-        if (total >= cap - 1)
+        if (total >= cap - 1) {
+            /* Probe for one more byte so a long input is refused, not cut. */
+            char extra;
+            long r = wc_read(STDIN_FILENO, &extra, 1);
+            if (r < 0)
+                return -1;
+            if (r > 0)
+                return -2;
             break;
+        }
         long r = wc_read(STDIN_FILENO, buf + total, (unsigned long)(cap - 1 - total));
         if (r < 0)
             return -1;
@@ -1599,12 +1810,13 @@ static int xargs_run(const char *cpath, char *cmd, char **av, int ac)
 static int t_xargs(int argc, char **argv)
 {
     int max_args = 64;
-    int nul = 0;
+    int nul = 0, no_run_empty = 0;
     const char *repl = NULL;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) { i++; break; }
         if (wc_streq(argv[i], "-0")) { nul = 1; i++; continue; }
+        if (wc_streq(argv[i], "-r")) { no_run_empty = 1; i++; continue; }
         if (wc_streq(argv[i], "-n") && i + 1 < argc) {
             max_args = (int)cub_atol(argv[++i]);
             i++;
@@ -1637,17 +1849,20 @@ static int t_xargs(int argc, char **argv)
     static char input[32768];
     static char toks[XARGS_TOK][XARGS_ARG];
     long n = 0;
-    if (xargs_read_input(input, (int)sizeof input, &n) != 0) {
-        err("xargs: read error\n");
-        return 1;
-    }
-    int nt = xargs_tokenize(input, n, nul, toks);
+    long xr = xargs_read_input(input, (int)sizeof input, &n);
+    if (xr == -2) { err("xargs: input too long\n"); return 1; }
+    if (xr != 0) { err("xargs: read error\n"); return 1; }
+    int overflow = 0;
+    int nt = xargs_tokenize(input, n, nul, toks, &overflow);
+    if (overflow) { err("xargs: too many arguments\n"); return 1; }
     char cpath[UT_PATH_MAX];
     const char *cmd = i < argc ? argv[i] : "echo";
     resolve_cmd(cmd, cpath, (int)sizeof cpath);
     int base = i < argc ? i + 1 : argc;
     int rc = 0;
     if (nt == 0) {
+        if (no_run_empty)
+            return 0;
         char *av[XARGS_TOK + 32];
         int ac = 0;
         av[ac++] = (char *)cmd;
@@ -1925,15 +2140,11 @@ static void sha_final(unsigned char out[32])
             out[i*4+j] = (unsigned char)(sh_h[i] >> (24 - 8 * j));
 }
 
-static int hash_file(const char *path, int is_sha)
+static int hash_hex(const char *path, int is_sha, char *hex)
 {
     long fd = open_in(path);
-    if (fd < 0) {
-        err((is_sha ? "sha256sum: cannot open " : "md5sum: cannot open "));
-        err(path);
-        err("\n");
-        return 1;
-    }
+    if (fd < 0)
+        return -1;
     if (is_sha) {
         sh_h[0]=0x6a09e667u; sh_h[1]=0xbb67ae85u; sh_h[2]=0x3c6ef372u; sh_h[3]=0xa54ff53au;
         sh_h[4]=0x510e527fu; sh_h[5]=0x9b05688cu; sh_h[6]=0x1f83d9abu; sh_h[7]=0x5be0cd19u;
@@ -1942,7 +2153,7 @@ static int hash_file(const char *path, int is_sha)
         md5_a=0x67452301u; md5_b=0xefcdab89u; md5_c=0x98badcfeu; md5_d=0x10325476u;
         md5_blen = 0; md5_total = 0;
     }
-    unsigned char buf[256];
+    unsigned char buf[2048];
     for (;;) {
         long r = wc_read(fd, buf, sizeof buf);
         if (r <= 0) break;
@@ -1953,26 +2164,114 @@ static int hash_file(const char *path, int is_sha)
     unsigned char dig[32];
     int n = is_sha ? 32 : 16;
     if (is_sha) sha_final(dig); else md5_final(dig);
-    char line[80];
     int k = 0;
     for (int i = 0; i < n; i++) {
-        line[k++] = hexdig[dig[i] >> 4];
-        line[k++] = hexdig[dig[i] & 15];
+        hex[k++] = hexdig[dig[i] >> 4];
+        hex[k++] = hexdig[dig[i] & 15];
     }
+    hex[k] = '\0';
+    return 0;
+}
+
+static int hash_file(const char *path, int is_sha)
+{
+    char hex[129];
+    if (hash_hex(path, is_sha, hex) != 0) {
+        err((is_sha ? "sha256sum: cannot open " : "md5sum: cannot open "));
+        err(path);
+        err("\n");
+        return 1;
+    }
+    char line[UT_LINE_MAX];
+    int k = 0;
+    for (int i = 0; hex[i] && k < 120; i++) line[k++] = hex[i];
     line[k++] = ' ';
     line[k++] = ' ';
-    for (int i = 0; path[i] && k < 76; i++) line[k++] = path[i];
+    for (int i = 0; path[i] && k < (int)sizeof line - 2; i++) line[k++] = path[i];
     line[k++] = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned long)k);
     return 0;
 }
 
+static int hash_verify(const char *list, int is_sha, int quiet)
+{
+    long fd = open_in(list);
+    if (fd < 0) {
+        err((is_sha ? "sha256sum: cannot open " : "md5sum: cannot open "));
+        err(list); err("\n");
+        return 1;
+    }
+    struct ut_reader r;
+    ut_reader_init(&r, fd);
+    char line[UT_LINE_MAX];
+    int rc = 0;
+    int want = is_sha ? 64 : 32;
+    while (ut_getline(&r, line, sizeof line)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        int okfmt = 1;
+        for (int i = 0; i < want; i++) {
+            char c = p[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { okfmt = 0; break; }
+        }
+        if (!okfmt || (p[want] != ' ' && p[want] != '\t')) {
+            if (!quiet) { err("hashsum: improperly formatted line\n"); }
+            rc = 1;
+            continue;
+        }
+        char expect[129];
+        for (int i = 0; i < want; i++) {
+            char c = p[i];
+            if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+            expect[i] = c;
+        }
+        expect[want] = '\0';
+        p += want;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '*') p++;
+        char name[UT_LINE_MAX];
+        int nl = 0;
+        while (*p && nl < (int)sizeof name - 1) name[nl++] = *p++;
+        name[nl] = '\0';
+        char got[129];
+        if (hash_hex(name, is_sha, got) != 0) {
+            err(name); err(": FAILED open or read\n");
+            rc = 1;
+            continue;
+        }
+        if (wc_streq(got, expect)) {
+            if (!quiet) { out(name); out(": OK\n"); }
+        } else {
+            out(name); out(": FAILED\n");
+            rc = 1;
+        }
+    }
+    close_in(fd);
+    return rc;
+}
+
 static int t_hash(int argc, char **argv, int is_sha)
 {
-    if (argc < 2)
+    int check = 0, quiet = 0;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        if (wc_streq(argv[i], "-c") || wc_streq(argv[i], "--check")) { check = 1; i++; continue; }
+        if (wc_streq(argv[i], "--quiet")) { quiet = 1; i++; continue; }
+        break;
+    }
+    if (check) {
+        if (i >= argc)
+            return hash_verify("-", is_sha, quiet);
+        int rc = 0;
+        for (; i < argc; i++)
+            if (hash_verify(argv[i], is_sha, quiet) != 0) rc = 1;
+        return rc;
+    }
+    if (i >= argc)
         return hash_file("-", is_sha);
     int rc = 0;
-    for (int i = 1; i < argc; i++)
+    for (; i < argc; i++)
         if (hash_file(argv[i], is_sha) != 0)
             rc = 1;
     return rc;
@@ -2035,38 +2334,113 @@ static void sha1_final(unsigned char out[20])
             out[i*4+j] = (unsigned char)(sha1_h[i] >> (24 - 8 * j));
 }
 
-static int sha1_file(const char *path)
+static int sha1_hex(const char *path, char *hex)
 {
     long fd = open_in(path);
-    if (fd < 0) { err("sha1sum: cannot open input\n"); return 1; }
+    if (fd < 0) return -1;
     sha1_h[0]=0x67452301u; sha1_h[1]=0xEFCDAB89u; sha1_h[2]=0x98BADCFEu;
     sha1_h[3]=0x10325476u; sha1_h[4]=0xC3D2E1F0u;
     sha1_blen = 0; sha1_total = 0;
-    unsigned char buf[256];
+    unsigned char buf[2048];
     long r;
     while ((r = wc_read(fd, buf, sizeof buf)) > 0)
         sha1_update(buf, (unsigned long)r);
     close_in(fd);
     unsigned char dig[20];
     sha1_final(dig);
-    char line[100];
     int k = 0;
     for (int i = 0; i < 20; i++) {
-        line[k++] = hexdig[dig[i] >> 4];
-        line[k++] = hexdig[dig[i] & 15];
+        hex[k++] = hexdig[dig[i] >> 4];
+        hex[k++] = hexdig[dig[i] & 15];
     }
+    hex[k] = '\0';
+    return 0;
+}
+
+static int sha1_file(const char *path)
+{
+    char hex[41];
+    if (sha1_hex(path, hex) != 0) { err("sha1sum: cannot open input\n"); return 1; }
+    char line[UT_LINE_MAX];
+    int k = 0;
+    for (int i = 0; i < 40; i++) line[k++] = hex[i];
     line[k++] = ' '; line[k++] = ' ';
-    for (int i = 0; path[i] && k < 96; i++) line[k++] = path[i];
+    for (int i = 0; path[i] && k < (int)sizeof line - 2; i++) line[k++] = path[i];
     line[k++] = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned long)k);
     return 0;
 }
 
+static int sha1_verify(const char *list, int quiet)
+{
+    long fd = open_in(list);
+    if (fd < 0) { err("sha1sum: cannot open input\n"); return 1; }
+    struct ut_reader r;
+    ut_reader_init(&r, fd);
+    char line[UT_LINE_MAX];
+    int rc = 0;
+    while (ut_getline(&r, line, sizeof line)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        int okfmt = 1;
+        for (int i = 0; i < 40; i++) {
+            char c = p[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { okfmt = 0; break; }
+        }
+        if (!okfmt || (p[40] != ' ' && p[40] != '\t')) {
+            if (!quiet) err("hashsum: improperly formatted line\n");
+            rc = 1;
+            continue;
+        }
+        char expect[41];
+        for (int i = 0; i < 40; i++) {
+            char c = p[i];
+            if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+            expect[i] = c;
+        }
+        expect[40] = '\0';
+        p += 40;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '*') p++;
+        char name[UT_LINE_MAX];
+        int nl = 0;
+        while (*p && nl < (int)sizeof name - 1) name[nl++] = *p++;
+        name[nl] = '\0';
+        char got[41];
+        if (sha1_hex(name, got) != 0) {
+            err(name); err(": FAILED open or read\n");
+            rc = 1;
+            continue;
+        }
+        if (wc_streq(got, expect)) {
+            if (!quiet) { out(name); out(": OK\n"); }
+        } else {
+            out(name); out(": FAILED\n");
+            rc = 1;
+        }
+    }
+    close_in(fd);
+    return rc;
+}
+
 static int t_sha1(int argc, char **argv)
 {
-    if (argc < 2) return sha1_file("-");
+    int check = 0, quiet = 0, i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        if (wc_streq(argv[i], "-c") || wc_streq(argv[i], "--check")) { check = 1; i++; continue; }
+        if (wc_streq(argv[i], "--quiet")) { quiet = 1; i++; continue; }
+        break;
+    }
+    if (check) {
+        if (i >= argc) return sha1_verify("-", quiet);
+        int rc = 0;
+        for (; i < argc; i++) if (sha1_verify(argv[i], quiet) != 0) rc = 1;
+        return rc;
+    }
+    if (i >= argc) return sha1_file("-");
     int rc = 0;
-    for (int i = 1; i < argc; i++)
+    for (; i < argc; i++)
         if (sha1_file(argv[i]) != 0) rc = 1;
     return rc;
 }
@@ -2655,6 +3029,7 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "comm")) rc = t_comm(argc, argv);
     else if (wc_streq(name, "join")) rc = t_join(argc, argv);
     else if (wc_streq(name, "split")) rc = t_split(argc, argv);
+    else if (wc_streq(name, "csplit")) rc = t_csplit(argc, argv);
     else if (wc_streq(name, "dd")) rc = t_dd(argc, argv);
     else if (wc_streq(name, "od")) rc = t_od(argc, argv);
     else if (wc_streq(name, "diff")) rc = t_diff(argc, argv);

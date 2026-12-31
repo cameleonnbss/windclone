@@ -1985,3 +1985,105 @@ haut).
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the
   `x86_64-unknown-none` target; only one Rust program is included.
+
+## Base Unix 0.1.819 : outils de texte et shell, modele GNU (issue #232)
+
+- `grep` : `-m N` limite les lignes correspondantes par fichier ; `-A N`,
+  `-B N`, `-C N` ajoutent des lignes de contexte (prefixe `-` pour le
+  contexte, `:` pour une correspondance, `--` entre groupes non
+  contigus) ; `--color=auto|always|never` et `--colour` sont acceptes et
+  ignores sans sequence d'echappement. `-o`, `-w`, `-x`, `-c` combine a
+  `-r`, `-E`, `-F`, `-P` restent disponibles.
+- `sed` : adresses a pas `N~M` (`1~2` = lignes 1, 3, 5 ; `0~2` = lignes 2,
+  4), en plus des plages `N,M`, `$`, de la negation `!`, de `-n` avec `p`,
+  de `d`, de `s///` avec `g`, `I`, `\1` et `&`, de `a`/`i` et de `q`.
+- `sort` : `-t DELIM` choisit le separateur de champs (blancs par defaut),
+  `-k F[.C][,F[.C]]` prend une borne de debut et de fin en champs et
+  caracteres (fin de ligne ou fin de champ si omise), avec `-n` (entiers
+  signes et fractions), `-r`, `-u` et `-h`.
+- `uniq -c -d -u`, `cut -d -f` (listes et intervalles, ordre d'entree),
+  `tr -d -s` (options groupees) et classes `[:upper:] [:lower:] [:digit:]
+  [:alpha:] [:alnum:] [:space:]`, `find` (`-name`, `-path`, `-type`,
+  `-size`, `-mtime`, `-maxdepth`, `-exec {} \;`) et `xargs -n N -I MOTIF`
+  sont verifies par les tests hotes.
+- Shell : `$?`, `$#`, `$@`, `$0`, `for x in ...`, `while read` sur un
+  fichier ou un pipe, `case`, `&&`/`||` dans `if`, `>>`, `2>&1` et tubes
+  entre plusieurs commandes.
+- Preuves : `tests/host/text_tests.sh` 244 -> 279 controles,
+  `tests/host/coreutils_tests.sh` 125 -> 152, `tests/host/sh_tests.sh`
+  100 -> 108 ; `make test-cxx` vert.
+
+## Base Unix 0.1.822 : compression, empreintes et outils de fichiers (issue #234)
+
+- `gzip`, `gunzip`, `zcat` : format gzip reel (en-tete, DEFLATE, CRC32,
+  ISIZE), `-d`, `-c`, `-k`, `-f`, `-t`, `-1` a `-9` acceptes, suffixe `.gz`
+  ajoute a la compression et retire a la decompression (avec `-d`/`gunzip`).
+  `zcat` est le meme binaire appellé par son nom et ecrit le flux decompresse
+  sur stdout. Interop verifiee avec le `gzip`/`gunzip` de l'hote dans les deux
+  sens (`tests/host/gzip_host_tests.sh`).
+- `md5sum`, `sha1sum`, `sha256sum` : sortie `hash  nom`, `-c`/`--check` pour
+  verifier un fichier de sommes (stdin accepte), `--quiet` pour n'afficher que
+  les echecs, code 1 si une somme differe ou si un fichier manque. Valeurs
+  comparees au systeme sur texte, binaire, fichier vide et fichier de plus de
+  1 Mio (1 200 000 octets).
+- `base64` : `-d`, `-w N` (`-w 0` n'ajoute aucun saut de ligne), `-i`, et
+  l'argument `-` pour l'entree standard ; `base32` partage le meme code.
+- `head`/`tail` : `-n N`, `-c N`, `-q` (pas d'en-tete), `-v` (en-tete force) ;
+  `tail -f` relit le fichier toutes les 100 ms et recopie les octets ajoutes.
+- `split` : `-b`, `-l`, `-n N` (N fichiers de tailles equilibrees), `-d`
+  (suffixes numeriques `00`, `01`). `csplit` : motif `/re/` (moteur BRE
+  partage), repetition `{N}`, fichiers `xx00`, `xx01`, ... ; sans motif
+  correspondant, le reste part dans le dernier fichier.
+- `tee -a`, `dd` `bs= count= skip= conv=notrunc status=none`, `wc` `-l -w -m
+  -c` (`-m` compte les caracteres UTF-8, `-c` les octets) et ligne `total`
+  avec plusieurs fichiers, `du -s -h` et `df -h` (compteurs statfs live des
+  volumes FAT). Limites : `du` additionne les tailles de fichiers (pas les
+  clusters alloues) et les scenarios FAT16/FAT32 reels demandent QEMU.
+- `env`, `printenv`, `id`, `whoami`, `uname -a`, `sleep N.M` (fractions de
+  seconde) verifies par les tests hotes.
+- Preuves : `tests/host/gzip_host_tests.sh` 15 controles et
+  `tests/host/coreutils_tests.sh` 152 -> 216 controles ; `make -j1 test-cxx`
+  vert ; les builds freestanding des outils modifies sont verts. QEMU,
+  xorriso et nasm ne sont pas disponibles dans le bac a sable.
+
+## Suite base Unix 0.1.823 : finitions des outils de texte et du shell
+
+- `grep` : les motifs multiples `-e` sont cherches separement et le motif le
+  plus a gauche gagne (le cas `-F -e A -e B` qui joignait `A\|B` en texte
+  fixe est corrige) ; `-E -e A -e B` convertit chaque motif avant de les
+  combiner ; `-f FICHIER` lit un motif par ligne (`-f -` lit l'entree
+  standard) ; `-L` liste les fichiers sans correspondance ; `-a` accepte.
+- `sort` : le tri POSIX s'applique aussi a un chemin absolu sans option
+  (seul le commutateur cmd `/r` garde l'ancien mode) ; `-f` ignore la casse
+  (y compris dans les cles `-k`), `-c` verifie que l'entree est deja triee
+  (code 0 si oui, 1 avec `sort: disorder` sinon). Les lignes sont stockees
+  comme positions dans un tampon de 64 Kio : une ligne longue n'est plus
+  coupee a 159 caracteres et 4096 lignes sont acceptees ; un fichier plus
+  grand ou avec plus de lignes est refuse avec une erreur au lieu d'un tri
+  partiel silencieux.
+- `tr` : `-c`/`-C` (complement de SET1, ex. `tr -cd '[:digit:]'`,
+  `tr -cs 'a-z' '\n'`) ; lecture et ecriture par blocs de 4 Kio, donc les
+  entrees de plus de 64 Kio ne sont plus tronquees.
+- `uniq` : `-i` (comparaison sans tenir compte de la casse) et `-f N`
+  (ignorer les N premiers champs separes par des blancs).
+- `xargs` : `-r` n'execute pas la commande si l'entree ne produit aucun
+  argument ; une entree plus grande que le tampon ou plus de 128 jetons est
+  signalee par une erreur au lieu d'etre coupee.
+- `find` : `-delete` supprime fichiers et repertoires vides en parcours
+  post-ordre (les enfants avant le repertoire parent).
+- `sed` : espace de reserve `h`, `H`, `g`, `G`, `x`.
+- `awk` : `getline [var] [< FICHIER]` avec mise a jour de `NR`, `FNR`,
+  `FILENAME`, `$0`/`NF` (sans variable) ou de la seule variable, et
+  `close(FICHIER)` ; jusqu'a 8 fichiers ouverts par `getline`.
+- Shell : `[[ chaine =~ ERE ]]` (moteur d'expressions regulieres etendues
+  partage avec grep/sed/awk) ; un motif entierement quote a droite compare
+  la chaine litteralement, un motif non quote est une ERE.
+- Preuves : `tests/host/text_tests.sh` 279 -> 289 controles,
+  `tests/host/coreutils_tests.sh` 216 -> 228, `tests/host/sh_tests.sh`
+  108 -> 109 ; `awk_host_test` 91/0 ; builds freestanding `grep`, `sed`,
+  `sort`, `cu`, `find`, `awk`, `sh` verts.
+- Limites restantes : `sed` n'a pas l'espace multi-lignes (`n`, `N`, `D`,
+  `P`) ni les blocs `{}` ; `grep` n'a pas `--include`/`--exclude` ;
+  `awk` reste en entiers, sans `system()` ni redirections de `print` ;
+  `getline` ne lit pas les commandes `"cmd" | getline` ; le shell accepte
+  `set -u` sans encore le faire appliquer.
