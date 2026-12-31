@@ -1,5 +1,9 @@
 name: apply-845
-on: workflow_dispatch
+on:
+  push:
+    paths:
+      - '.github/workflows/__apply_845.yml'
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
