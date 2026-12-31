@@ -2161,7 +2161,7 @@ Mesures QEMU 8.2.2 TCG sur hote partage : les cycles varient de +/-10-20 %.
 
 La fusion avec main 0.1.857 puis 0.1.858 (ISO 0.1.859) a ete revalidee : `make test-net`,
 `make test-pe`, `make test-cxx` verts, `kernel-perf.py` `PERF OK`
-(`pmm_free=7264`, `text_ui=20 ms text8=12 ms`), `heapbench` PASS
+(`pmm_free=7258`, `text_ui=28 ms text8=10 ms`), `heapbench` PASS
 (`free=7263->7263`, tas 2,15 us, buddy 0,59 us), `schedtest` PASS
 (`ctx=21758 avg=25308 cycles/7 us`). Les chiffres avant/apres ci-dessous
 restent ceux du lot noyau mesures avant cette fusion (ISO 0.1.856,
