@@ -1,0 +1,36 @@
+name: __apply_devices840
+on:
+  push:
+    branches: [ freebuff/devices-disks ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/devices-disks
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply three patches
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          apply_one() {
+            url="$1"; sum="$2"; msg="$3"; out="$4"
+            curl -sS -o "$out" "$url"
+            echo "$sum  $out" | sha256sum -c -
+            tar -xzf "$out"
+            rm -f "$out"
+            git add -A -- ':!.github/workflows' ':!build'
+            if git diff --cached --quiet; then return 0; fi
+            git commit -m "$msg"
+          }
+          apply_one https://envs.sh/fyXbkNbV.gz c98c9eb86abeedcb1f82cbeedc5e7ba6b85ab401f5281e0a6a51b01e6aa8d261 "Base Unix 0.1.840 : devtmpfs, disques MBR/GPT et montage FAT par peripherique" /tmp/l1.tgz
+          apply_one https://envs.sh/cMSpHpnF.gz 9f778c8ed604783ed5807f763ab6a270e80133ab74c7478f1d9e93797a7de20c "Outils disques : lsblk, blkid, fdisk -l, mkfs.vfat, fsck.vfat, mknod, mount/df/du" /tmp/l2.tgz
+          apply_one https://envs.sh/qMDtWJzo.gz bd36b231191b901f0401da62bb0a6a54a55cd3d09a1e4db3439b50420e38651f "Tests, initrd et version 0.1.840 du lot peripheriques et disques" /tmp/l3.tgz
+          git push origin freebuff/devices-disks
