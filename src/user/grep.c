@@ -8,6 +8,7 @@
 #include "locale_user.h"
 
 #define GREP_MAX_PAT 16
+#define GREP_MAX_INCLUDE 8
 
 struct grep_opts {
     const char *pats[GREP_MAX_PAT];  /* -e/-f patterns, or one operand */
@@ -16,6 +17,8 @@ struct grep_opts {
     int word, whole, fixed, ere, perl, recursive;
     int max_count;          /* -m N: 0 = no limit */
     int before, after;      /* -A/-B/-C context lines */
+    const char *includes[GREP_MAX_INCLUDE]; /* --include globs for -r/-R */
+    int ninclude;
 };
 
 #define GREP_CTX_MAX 32
@@ -311,6 +314,82 @@ static int grep_stream(long fd, const char *label, int many,
     return hits;
 }
 
+/* Simple shell glob matcher for --include (basename): *, ?, [abc]/[a-z]
+ * and negated classes [!...]. */
+static int grep_glob_match(const char *p, const char *s)
+{
+    while (*p != '\0') {
+        if (*p == '*') {
+            while (*p == '*')
+                p++;
+            if (*p == '\0')
+                return 1;
+            for (; *s != '\0'; s++)
+                if (grep_glob_match(p, s))
+                    return 1;
+            return 0;
+        }
+        if (*p == '?') {
+            if (*s == '\0')
+                return 0;
+            p++;
+            s++;
+            continue;
+        }
+        if (*p == '[') {
+            if (*s == '\0')
+                return 0;
+            const char *q = p + 1;
+            int neg = 0;
+            if (*q == '!' || *q == '^') {
+                neg = 1;
+                q++;
+            }
+            int hit = 0;
+            int first = 1;
+            while (*q != '\0' && (*q != ']' || first)) {
+                first = 0;
+                if (q[1] == '-' && q[2] != '\0' && q[2] != ']') {
+                    if ((unsigned char)*s >= (unsigned char)q[0] &&
+                        (unsigned char)*s <= (unsigned char)q[2])
+                        hit = 1;
+                    q += 3;
+                } else {
+                    if (*s == *q)
+                        hit = 1;
+                    q++;
+                }
+            }
+            if (*q != ']')
+                return 0;                /* unterminated class: literal */
+            if (hit == neg)
+                return 0;
+            p = q + 1;
+            s++;
+            continue;
+        }
+        if (*p != *s)
+            return 0;
+        p++;
+        s++;
+    }
+    return *s == '\0';
+}
+
+static int grep_name_included(const char *full, const struct grep_opts *o)
+{
+    if (o->ninclude == 0)
+        return 1;
+    const char *base = full;
+    for (const char *q = full; *q != '\0'; q++)
+        if (*q == '/')
+            base = q + 1;
+    for (int k = 0; k < o->ninclude; k++)
+        if (grep_glob_match(o->includes[k], base))
+            return 1;
+    return 0;
+}
+
 /* Recursive directory walk for grep -r/-R (0.1.595).  Follows symbolic
  * links only in -R mode once, bounded to 16 levels; paths are built in a
  * 512-byte buffer and longer paths are skipped with an error. */
@@ -388,6 +467,8 @@ static int grep_walk(const char *dir, const struct grep_opts *o, int *rc, int de
                 return 1;
             continue;
         }
+        if (!grep_name_included(full, o))
+            continue;
         long fd = wc_open(full);
         if (fd < 0) {
             ut_err2("grep: cannot open '", full);
@@ -423,6 +504,7 @@ void _start(int argc, char **argv)
     o.nomatch = 0;
     o.max_count = 0;
     o.before = o.after = 0;
+    o.ninclude = 0;
     static char raw[GREP_MAX_PAT][UR_PAT_MAX];
     static char conv[GREP_MAX_PAT][UR_PAT_MAX * 2];
     int i = 1;
@@ -432,6 +514,27 @@ void _start(int argc, char **argv)
             break;
         }
         if (grep_is_color_opt(argv[i])) {
+            i++;
+            continue;
+        }
+        if (argv[i][0] == '-' && argv[i][1] == '-' &&
+            argv[i][2] == 'i' && argv[i][3] == 'n' && argv[i][4] == 'c' &&
+            argv[i][5] == 'l' && argv[i][6] == 'u' && argv[i][7] == 'd' &&
+            argv[i][8] == 'e' &&
+            (argv[i][9] == '\0' || argv[i][9] == '=')) {
+            const char *glob = argv[i][9] == '=' ? argv[i] + 10 : NULL;
+            if (glob == NULL) {
+                if (i + 1 >= argc) {
+                    ut_err("grep: option --include needs a pattern\n");
+                    wc_exit(2);
+                }
+                glob = argv[++i];
+            }
+            if (o.ninclude >= GREP_MAX_INCLUDE) {
+                ut_err("grep: too many --include patterns\n");
+                wc_exit(2);
+            }
+            o.includes[o.ninclude++] = glob;
             i++;
             continue;
         }
@@ -539,7 +642,7 @@ void _start(int argc, char **argv)
     }
     if (o.npats == 0) {
         if (i >= argc) {
-            wc_puts("usage: grep [-invcnwoqxElhFLarR] [-e PATTERN] [-f FILE] PATTERN [FILE...]\n");
+            wc_puts("usage: grep [-invcnwoqxElhFLarR] [-e PATTERN] [-f FILE] [--include GLOB] PATTERN [FILE...]\n");
             wc_exit(2);
         }
         int need = (int)wc_strlen(argv[i++]);

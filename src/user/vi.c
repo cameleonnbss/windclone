@@ -386,18 +386,59 @@ static void vi_reg_store(int r, const char *data, int n, int linewise)
 
 /* --- movement --------------------------------------------------------- */
 
+/* UTF-8 helpers: a multi-byte character counts as one cursor step and one
+ * display cell. */
+static int vi_cp_len_at(int pos)
+{
+    if (pos < 0 || pos >= dlen)
+        return 1;
+    unsigned char c = (unsigned char)doc[pos];
+    int l = 1;
+    if ((c & 0xE0) == 0xC0) l = 2;
+    else if ((c & 0xF0) == 0xE0) l = 3;
+    else if ((c & 0xF8) == 0xF0) l = 4;
+    if (pos + l > dlen)
+        return 1;
+    for (int k = 1; k < l; k++)
+        if (((unsigned char)doc[pos + k] & 0xC0) != 0x80)
+            return 1;
+    return l;
+}
+
+static int vi_prev_cp(int pos)
+{
+    if (pos <= 0)
+        return 0;
+    int p = pos - 1;
+    while (p > 0 && ((unsigned char)doc[p] & 0xC0) == 0x80)
+        p--;
+    return p;
+}
+
+static int vi_next_cp(int pos)
+{
+    if (pos >= dlen)
+        return dlen;
+    int n = pos + vi_cp_len_at(pos);
+    return n > dlen ? dlen : n;
+}
+
 static void vi_move_h(void)
 {
     int ls = vi_line_start(dpos);
-    if (dpos > ls)
-        dpos--;
+    if (dpos > ls) {
+        int p = vi_prev_cp(dpos);
+        dpos = p < ls ? ls : p;
+    }
 }
 
 static void vi_move_l(void)
 {
     int le = vi_line_end(dpos);
-    if (dpos < le)
-        dpos++;
+    if (dpos < le) {
+        int p = vi_next_cp(dpos);
+        dpos = p > le ? le : p;
+    }
 }
 
 static void vi_move_vertical(int dir)
@@ -939,14 +980,17 @@ static void vi_delete_char(void)
         vi_reg_clear();
         return;
     }
+    int n = vi_cp_len_at(dpos);
+    if (dpos + n > le)
+        n = le - dpos;
     int r = vi_take_reg();
     vi_snapshot();
-    vi_reg_store(r, doc + dpos, 1, 0);
-    vi_delete_at(dpos, dpos + 1);
+    vi_reg_store(r, doc + dpos, n, 0);
+    vi_delete_at(dpos, dpos + n);
     dirty = 1;
     int ls = vi_line_start(dpos);
     if (dpos < dlen && doc[dpos] == '\n' && dpos > ls)
-        dpos--;
+        dpos = vi_prev_cp(dpos);
     vi_clamp_cursor();
 }
 
@@ -957,11 +1001,14 @@ static void vi_delete_before(void)
         vi_reg_clear();
         return;
     }
+    int p = vi_prev_cp(dpos);
+    if (p < ls)
+        p = ls;
     int r = vi_take_reg();
     vi_snapshot();
-    vi_reg_store(r, doc + dpos - 1, 1, 0);
-    vi_delete_at(dpos - 1, dpos);
-    dpos--;
+    vi_reg_store(r, doc + p, dpos - p, 0);
+    vi_delete_at(p, dpos);
+    dpos = p;
     dirty = 1;
     vi_clamp_cursor();
 }
@@ -1590,7 +1637,7 @@ static int vi_display_col(int ls, int pos)
         unsigned char c = (unsigned char)doc[i];
         if (c == '\t')
             col += 8 - (col % 8);
-        else if (c != '\r')
+        else if (c != '\r' && (c & 0xC0) != 0x80)
             col++;
     }
     return col;
@@ -1615,6 +1662,7 @@ static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b,
     for (int i = ls; i < le;) {
         unsigned char c = (unsigned char)doc[i];
         int cells = 1;
+        int bytes = 1;
         char ch;
         if (c == '\t') {
             cells = 8 - (col % 8);
@@ -1622,6 +1670,11 @@ static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b,
         } else if (c == '\r') {
             i++;
             continue;
+        } else if (c >= 0x80) {
+            bytes = vi_cp_len_at(i);
+            if (i + bytes > le)
+                bytes = 1;
+            ch = (char)c;
         } else {
             ch = (c < 32 || c == 127) ? '?' : (char)c;
         }
@@ -1640,14 +1693,19 @@ static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b,
                     vo_color('4');
                 else if (selected)
                     vo_color('2');
-                vo_putc(ch);
+                if (cells == 1 && bytes > 1) {
+                    for (int b = 0; b < bytes; b++)
+                        vo_putc(doc[i + b]);
+                } else {
+                    vo_putc(ch);
+                }
                 if (is_cursor || selected)
                     vo_color('0');
                 outn++;
             }
         }
         col += cells;
-        i++;
+        i += bytes;
     }
     if (cursor_on && at_end && ccol >= left_col && ccol < left_col + width) {
         while (outn < ccol - left_col && outn < width) {
@@ -2184,8 +2242,10 @@ static void vi_insert_key(int c)
     if (c == TUI_ESC || c == 3) {
         mode_ins = 0;
         int ls = vi_line_start(dpos);
-        if (dpos > ls)
-            dpos--;
+        if (dpos > ls) {
+            int p = vi_prev_cp(dpos);
+            dpos = p < ls ? ls : p;
+        }
         vi_clamp_cursor();
         return;
     }
@@ -2198,27 +2258,29 @@ static void vi_insert_key(int c)
     }
     if (c == TUI_BS || c == 8) {
         if (dpos > 0) {
-            vi_delete_at(dpos - 1, dpos);
-            dpos--;
+            int p = vi_prev_cp(dpos);
+            vi_delete_at(p, dpos);
+            dpos = p;
             dirty = 1;
         }
         return;
     }
     if (c == TUI_DEL) {
         if (dpos < dlen && doc[dpos] != '\n') {
-            vi_delete_at(dpos, dpos + 1);
+            int n = vi_cp_len_at(dpos);
+            vi_delete_at(dpos, dpos + n);
             dirty = 1;
         }
         return;
     }
     if (c == TUI_LEFT) {
         if (dpos > 0)
-            dpos--;
+            dpos = vi_prev_cp(dpos);
         return;
     }
     if (c == TUI_RIGHT) {
         if (dpos < dlen)
-            dpos++;
+            dpos = vi_next_cp(dpos);
         return;
     }
     if (c == TUI_UP) {

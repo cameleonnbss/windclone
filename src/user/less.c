@@ -18,10 +18,14 @@
  * content is copied to stdout and less exits 0: a pager with no keyboard
  * channel cannot be interactive.
  *
- * Limits: files up to 4 MiB, 262144 lines, display width from COLUMNS
- * (default 62), height from LINES (default 17); lines longer than the screen
- * wrap by default or are chopped with -S.  A regex matches the whole line
- * (no byte cap), so a pattern can match at any column of a long line.
+ * The file is never loaded as a whole: load_file() scans it once in 8 KiB
+ * chunks and keeps only a compact table of line offsets/lengths, then every
+ * repaint, search step and regex test reads just the needed line on demand
+ * through lseek+read.  A long single line still works up to the 64 KiB line
+ * buffer.  Display width comes from COLUMNS (default 62), height from LINES
+ * (default 17); lines longer than the screen wrap by default or are chopped
+ * with -S.  Up to 262144 lines are indexed; a longer file is reported
+ * truncated in the status line.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -29,21 +33,22 @@
 #include "tui.h"
 #include "uregex.h"
 
-#define LESS_BUF_MAX    (4 * 1024 * 1024)
+#define LESS_LINE_MAX   65536
+#define LESS_READ_CHUNK 8192
 #define LESS_MAX_LINES  262144
 #define LESS_MAX_FILES  16
 #define LESS_OUT_MAX    16384
 #define LESS_STATUS_MAX 256
 
 struct less_line {
-    int off;
+    long off;
     int len;
 };
 
-static char lbuf[LESS_BUF_MAX + 1];
-static int llen;
+static char linebuf[LESS_LINE_MAX + 1];
 static struct less_line llines[LESS_MAX_LINES];
 static int nlines;
+static long lfd = -1;
 static char lout[LESS_OUT_MAX];
 static int olen;
 
@@ -117,54 +122,93 @@ static int line_segs(int li)
     return segs < 1 ? 1 : segs;
 }
 
-/* Split the buffer into lines: a trailing newline terminates the last line
- * and does not create an empty one, like less. */
-static void build_lines(void)
+/* Read one indexed line into out (NUL-terminated).  Returns its readable
+ * length, capped at cap-1 bytes when the line is longer than the buffer. */
+static int read_line(int li, char *out, int cap)
 {
-    int start = 0;
-    nlines = 0;
-    for (int i = 0; i < llen && nlines < LESS_MAX_LINES; i++) {
-        if (lbuf[i] == '\n') {
-            int len = i - start;
-            if (len > 0 && lbuf[start + len - 1] == '\r')
-                len--;
-            llines[nlines].off = start;
-            llines[nlines].len = len;
-            nlines++;
-            start = i + 1;
-        }
+    if (li < 0 || li >= nlines || cap <= 0) {
+        if (cap > 0)
+            out[0] = '\0';
+        return 0;
     }
-    if (start < llen && nlines < LESS_MAX_LINES) {
-        int len = llen - start;
-        if (len > 0 && lbuf[start + len - 1] == '\r')
-            len--;
-        llines[nlines].off = start;
-        llines[nlines].len = len;
-        nlines++;
+    int len = llines[li].len;
+    if (len > cap - 1)
+        len = cap - 1;
+    if (len <= 0) {
+        out[0] = '\0';
+        return 0;
     }
+    if (wc_lseek(lfd, llines[li].off, WC_SEEK_SET) < 0)
+        return 0;
+    int got = 0;
+    while (got < len) {
+        long r = wc_read(lfd, out + got, (unsigned long)(len - got));
+        if (r <= 0)
+            break;
+        got += (int)r;
+    }
+    out[got] = '\0';
+    return got;
 }
 
 static int load_file(int idx)
 {
+    if (lfd >= 0) {
+        wc_close(lfd);
+        lfd = -1;
+    }
     long fd = wc_open(lfiles[idx]);
     if (fd < 0)
         return -1;
-    int n = 0;
+    lfd = fd;
+    nlines = 0;
     ftruncated = 0;
-    while (n < LESS_BUF_MAX) {
-        long r = wc_read(fd, lbuf + n, (unsigned long)(LESS_BUF_MAX - n));
-        if (r <= 0)
+    long pos = 0, start = 0;
+    int cur_len = 0, last = 0;
+    char buf[LESS_READ_CHUNK];
+    for (;;) {
+        long r = wc_read(fd, buf, sizeof buf);
+        if (r < 0) {
+            wc_close(fd);
+            lfd = -1;
+            return -1;
+        }
+        if (r == 0)
             break;
-        n += (int)r;
+        for (long i = 0; i < r; i++) {
+            unsigned char ch = (unsigned char)buf[i];
+            if (ch == '\n') {
+                int len = cur_len;
+                if (len > 0 && last == '\r')
+                    len--;
+                if (nlines < LESS_MAX_LINES) {
+                    llines[nlines].off = start;
+                    llines[nlines].len = len;
+                    nlines++;
+                } else {
+                    ftruncated = 1;
+                }
+                start = pos + i + 1;
+                cur_len = 0;
+            } else if (cur_len < 0x7ffffffe) {
+                cur_len++;
+            }
+            last = ch;
+        }
+        pos += r;
     }
-    if (n == LESS_BUF_MAX) {
-        char extra[16];
-        if (wc_read(fd, extra, sizeof extra) > 0)
+    if (cur_len > 0) {
+        int len = cur_len;
+        if (len > 0 && last == '\r')
+            len--;
+        if (nlines < LESS_MAX_LINES) {
+            llines[nlines].off = start;
+            llines[nlines].len = len;
+            nlines++;
+        } else {
             ftruncated = 1;
+        }
     }
-    wc_close(fd);
-    llen = n;
-    build_lines();
     top_line = 0;
     top_seg = 0;
     cur_line = 0;
@@ -280,8 +324,8 @@ static void render_row(int li, int sg)
         return;
     int seg_start = sg * cw;
     int seg_end = seg_start + cw;
-    const char *s = lbuf + llines[li].off;
-    int len = llines[li].len;
+    int len = read_line(li, linebuf, (int)sizeof linebuf);
+    const char *s = linebuf;
     int col = 0;
     for (int k = 0; k < len && col < seg_end; k++) {
         unsigned char c = (unsigned char)s[k];
@@ -414,16 +458,9 @@ static void render(void)
  * matches basic regexes, so the ERE is converted once by the caller. */
 static int line_matches_bre(int li, const char *bre, int ci)
 {
-    int off = llines[li].off;
-    int end = off + llines[li].len;
-    /* Temporarily NUL-terminate the line in place (lbuf has a spare byte):
-     * the regex engine still sees the whole line, beyond 4095 bytes. */
-    char saved = lbuf[end];
-    lbuf[end] = '\0';
+    (void)read_line(li, linebuf, (int)sizeof linebuf);
     int ms = 0, me = 0;
-    int ok = ur_bre_search(lbuf + off, bre, ci, 0, &ms, &me);
-    lbuf[end] = saved;
-    return ok;
+    return ur_bre_search(linebuf, bre, ci, 0, &ms, &me);
 }
 
 static int search_from(int start, const char *pat, int dir)
@@ -654,7 +691,7 @@ void _start(int argc, char **argv)
         wc_exit(1);
     }
     if (ftruncated)
-        copy_lmsg("file truncated at 4 MiB");
+        copy_lmsg("file truncated at 262144 lines");
 
     for (;;) {
         render();
