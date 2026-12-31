@@ -206,3 +206,17 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   Provenance dans `hires/SOURCES.txt`, generation par
   `tools/assets/mkwchires.py`, cuisson dans `wctex_data.h`.
 - Aucun fichier de Mojang, aucune texture ou code proprietaire.
+
+## Lot 0.1.825 : retour aux textures 16x16 natives (aucune ressource nouvelle)
+
+- Les tuiles 64x64 de `hires/` (ambientCG, CC0 1.0), le script
+  `tools/assets/mkwchires.py` et `LICENCE-ambientCG.txt` sont retires :
+  WinCraft n'utilise plus aucun fichier ambientCG.
+- Toutes les tuiles de blocs, les images d'eau et de lave (8 images chacune),
+  la torche et les icones d'objets sont de nouveau des images **16x16**
+  natives du pack **Rosources** (Richie Bendall, CC0 1.0, ci-dessus),
+  copiees texel pour texel par `tools/assets/mkwctex.py` dans
+  `src/kernel/ui/games/wctex_data.h` (56 tuiles, 8 images d'eau, 8 de lave,
+  39 icones). Aucun agrandissement, aucun grain, aucun fichier Mojang.
+- Les icones procedurales (levier, torche de redstone, porte en fer teintee,
+  blé, terre labouree, lit, seaux) derivent des tuiles Rosources 16x16.

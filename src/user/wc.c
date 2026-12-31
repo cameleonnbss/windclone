@@ -5,6 +5,7 @@
 struct counts {
     unsigned long lines;
     unsigned long words;
+    unsigned long chars;
     unsigned long bytes;
 };
 
@@ -12,16 +13,18 @@ static void count_fd(long fd, struct counts *c)
 {
     static char buf[2048];
     int in_word = 0;
-    c->lines = c->words = c->bytes = 0;
+    c->lines = c->words = c->chars = c->bytes = 0;
     for (;;) {
         long n = wc_read(fd, buf, sizeof buf);
         if (n <= 0)
             break;
         c->bytes += (unsigned long)n;
         for (long i = 0; i < n; i++) {
-            char ch = buf[i];
+            unsigned char ch = (unsigned char)buf[i];
             if (ch == '\n')
                 c->lines++;
+            if ((ch & 0xC0) != 0x80)
+                c->chars++;
             int space = (ch == ' ' || ch == '\t' || ch == '\n' ||
                          ch == '\r' || ch == '\v' || ch == '\f');
             if (space) {
@@ -34,7 +37,7 @@ static void count_fd(long fd, struct counts *c)
     }
 }
 
-static void print_counts(const struct counts *c, int l, int w, int b,
+static void print_counts(const struct counts *c, int l, int w, int m, int b,
                          const char *name)
 {
     int first = 1;
@@ -45,6 +48,11 @@ static void print_counts(const struct counts *c, int l, int w, int b,
     if (w) {
         if (!first) wc_write(STDOUT_FILENO, " ", 1);
         wc_put_dec(STDOUT_FILENO, c->words);
+        first = 0;
+    }
+    if (m) {
+        if (!first) wc_write(STDOUT_FILENO, " ", 1);
+        wc_put_dec(STDOUT_FILENO, c->chars);
         first = 0;
     }
     if (b) {
@@ -62,7 +70,7 @@ static void print_counts(const struct counts *c, int l, int w, int b,
 
 void _start(int argc, char **argv)
 {
-    int l = 0, w = 0, b = 0, any = 0;
+    int l = 0, w = 0, m = 0, b = 0, any = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) {
@@ -73,7 +81,8 @@ void _start(int argc, char **argv)
             char c = argv[i][k];
             if (c == 'l') l = 1;
             else if (c == 'w') w = 1;
-            else if (c == 'c' || c == 'm') b = 1;
+            else if (c == 'c') b = 1;
+            else if (c == 'm') m = 1;
             else {
                 ut_err2("wc: invalid option '", argv[i]);
                 wc_exit(2);
@@ -84,6 +93,7 @@ void _start(int argc, char **argv)
     }
     if (!any) {
         l = w = b = 1;
+        any = 1;
     }
     int files = argc - i;
     if (files <= 0) {
@@ -93,12 +103,12 @@ void _start(int argc, char **argv)
         }
         struct counts c;
         count_fd(STDIN_FILENO, &c);
-        print_counts(&c, l, w, b, NULL);
+        print_counts(&c, l, w, m, b, NULL);
         wc_exit(0);
     }
     int rc = 0;
     struct counts total;
-    total.lines = total.words = total.bytes = 0;
+    total.lines = total.words = total.chars = total.bytes = 0;
     for (int k = i; k < argc; k++) {
         long fd;
         if (wc_streq(argv[k], "-")) {
@@ -120,12 +130,13 @@ void _start(int argc, char **argv)
         count_fd(fd, &c);
         if (fd != STDIN_FILENO)
             wc_close(fd);
-        print_counts(&c, l, w, b, argv[k]);
+        print_counts(&c, l, w, m, b, argv[k]);
         total.lines += c.lines;
         total.words += c.words;
+        total.chars += c.chars;
         total.bytes += c.bytes;
     }
     if (files > 1)
-        print_counts(&total, l, w, b, "total");
+        print_counts(&total, l, w, m, b, "total");
     wc_exit(rc);
 }

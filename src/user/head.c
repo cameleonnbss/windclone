@@ -40,12 +40,15 @@ void _start(int argc, char **argv)
     int want = 10;
     int bytes_mode = 0;
     long want_bytes = 0;
+    int quiet = 0, verbose = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) {
             i++;
             break;
         }
+        if (wc_streq(argv[i], "-q")) { quiet = 1; i++; continue; }
+        if (wc_streq(argv[i], "-v")) { verbose = 1; i++; continue; }
         if (wc_streq(argv[i], "-n") && i + 1 < argc) {
             if (ut_parse_uint(argv[i + 1], &want) != 0) {
                 ut_err2("head: invalid number '", argv[i + 1]);
@@ -107,7 +110,7 @@ void _start(int argc, char **argv)
                 continue;
             }
         }
-        if (files > 1) {
+        if ((files > 1 && !quiet) || verbose) {
             if (!first)
                 wc_write(STDOUT_FILENO, "\n", 1);
             put_text("==> ");

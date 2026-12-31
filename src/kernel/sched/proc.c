@@ -1048,6 +1048,7 @@ const char *proc_state_name(int state)
     case PROC_RUNNING: return "running";
     case PROC_EXITED:  return "zombie";
     case PROC_BLOCKED: return "blocked";
+    case PROC_STOPPED: return "stopped";
     case PROC_KERNEL:  return "kernel";
     default:           return "unknown";
     }
@@ -1653,6 +1654,26 @@ void proc_poll_notify(void)
     }
 }
 
+/* True when a live process has its cwd at or below `path`.  umount uses
+ * this so a mount point that somebody is standing in is refused as busy. */
+int proc_any_cwd_under(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    size_t pl = strlen(path);
+    while (pl > 1 && path[pl - 1] == '/')
+        pl--;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->cwd[0] == '\0')
+            continue;
+        if (strncmp(p->cwd, path, pl) == 0 &&
+            (p->cwd[pl] == '\0' || p->cwd[pl] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
 int proc_list_entries(struct wc_proc_entry *out, int cap)
 {
     if (out == NULL || cap <= 0)
@@ -1666,6 +1687,8 @@ int proc_list_entries(struct wc_proc_entry *out, int cap)
         out[n].ppid = p->parent;
         out[n].state = p->state;
         out[n].reserved = 0;
+        out[n].uid = (int32_t)p->uid;
+        out[n].reserved2 = 0;
         const char *base = p->name;
         for (const char *s = p->name; *s; s++)
             if (*s == '/')
@@ -1775,7 +1798,7 @@ static int sig_first(uint64_t m)
 
 static int sig_default_fatal(int sig)
 {
-    if (sig == SIGCHLD || sig == SIGCONT)
+    if (sig == SIGCHLD || sig == SIGCONT || sig == SIGSTOP || sig == SIGTSTP)
         return 0;
     return 1;
 }
@@ -2294,7 +2317,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
          * vruntime and can monopolise an equal-priority peer — seen when the
          * reaper's three yields kept selecting the reaper instead of letting
          * the bell run, and when a worker that yields each step starved hogs. */
-        if (mode == SWITCH_YIELD)
+        if (mode == SWITCH_YIELD || mode == SWITCH_YIELD_PURE)
             table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
     }
 
@@ -2321,7 +2344,12 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * EXITED one is freed here exactly as the successor path frees it (after
      * paging away from its CR3), then named by proc_reap_live() once we are back
      * in the kernel. */
-    if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
+    /* A pure benchmark handoff (SYS_SCHED_YIELD_PURE) keeps the visit going:
+     * it does not spend the repaint/input budget, so ring 3 can time a real
+     * switch without the idle hlt loop. Timer preemption still increments
+     * visit_slices in proc_timer_preempt(), so a rogue loop is bounded. */
+    if (mode != SWITCH_YIELD_PURE && sched_idle_driven &&
+        ++visit_slices >= WC_VISIT_SLICES)
         sched_unwind_to_idle(mode == SWITCH_EXIT ? c : -1);
 
     int n = pick_ready(rr);
@@ -2429,6 +2457,19 @@ void proc_yield(struct syscall_frame *f)
         return;
     }
     sched_switch(f, SWITCH_YIELD, 0);
+}
+
+/* Syscall 138: cooperative handoff that does not count against the visit's
+ * WC_VISIT_SLICES budget. Same state transition as a normal yield, so the
+ * peer is picked by the normal scheduler; only the idle-loop return is
+ * skipped. */
+void proc_yield_pure(struct syscall_frame *f)
+{
+    if (current < 0) {
+        f->rax = 0;
+        return;
+    }
+    sched_switch(f, SWITCH_YIELD_PURE, 0);
 }
 
 /* Timer-driven preemption — the step beyond the cooperative switch.
@@ -2713,9 +2754,30 @@ int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
 
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *z = &table[i];
-        if (z->state != PROC_EXITED || z->parent != p->pid)
+        if (z->parent != p->pid || !wait_filter_matches(filter, z))
             continue;
-        if (!wait_filter_matches(filter, z))
+        if (z->state == PROC_STOPPED && (options & WC_WUNTRACED) &&
+            !z->stop_reported) {
+            int code = WC_WAIT_STOPPED | (z->stop_sig & 0xFF);
+            if (uout != 0) {
+                if (!user_write_ok(uout, sizeof code))
+                    return WC_EFAULT;
+                memcpy((void *)(uintptr_t)uout, &code, sizeof code);
+            }
+            z->stop_reported = 1;
+            return z->pid;
+        }
+        if ((options & WC_WCONTINUED) && z->cont_reported) {
+            int code = WC_WAIT_CONTINUED | (SIGCONT & 0xFF);
+            if (uout != 0) {
+                if (!user_write_ok(uout, sizeof code))
+                    return WC_EFAULT;
+                memcpy((void *)(uintptr_t)uout, &code, sizeof code);
+            }
+            z->cont_reported = 0;
+            return z->pid;
+        }
+        if (z->state != PROC_EXITED)
             continue;
         int zpid = z->pid, code = z->exit_code;
         if (uout != 0) {
@@ -2736,7 +2798,7 @@ int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
         if (c->parent != p->pid || !wait_filter_matches(filter, c))
             continue;
         if (c->state == PROC_READY || c->state == PROC_RUNNING ||
-            c->state == PROC_BLOCKED)
+            c->state == PROC_BLOCKED || c->state == PROC_STOPPED)
             live = 1;
     }
     if (!live)
@@ -3060,6 +3122,29 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
 
     struct proc *v = &table[t];
     uint64_t bit = WC_KILL_BIT(sig);
+    if (sig == SIGCONT) {
+        if (v->state == PROC_STOPPED) {
+            PROC_SET_STATE(v, PROC_READY);
+            v->stop_reported = 0;
+            v->cont_reported = 1;
+            v->vruntime = proc_min_vtime();
+            wake_mark(v);
+        }
+        v->sig_pending &= ~WC_KILL_BIT(SIGSTOP);
+        v->sig_pending &= ~WC_KILL_BIT(SIGTSTP);
+        return 0;
+    }
+    if ((sig == SIGSTOP || sig == SIGTSTP) &&
+        v->sig_handler[sig] == WC_SIG_DFL && !(v->sig_blocked & bit)) {
+        if (t != current && v->state != PROC_STOPPED) {
+            PROC_SET_STATE(v, PROC_STOPPED);
+            v->stop_sig = sig;
+            v->stop_reported = 0;
+            v->cont_reported = 0;
+            wake_parent(t, 0);
+        }
+        return 0;
+    }
     int fatal_default = (v->sig_handler[sig] == WC_SIG_DFL &&
                          sig_default_fatal(sig));
     int waited = (v->sig_wait_mode == 1 && (v->sig_wait_set & bit));
@@ -3761,6 +3846,32 @@ int proc_signal_group_kernel(int pgid, int sig)
             continue;
         if (v->pgid == pgid)
             pids[n++] = v->pid;
+    }
+    if (sig == SIGTSTP || sig == SIGSTOP) {
+        int stopped = 0;
+        for (int k = 0; k < n; k++) {
+            for (int i = 0; i < PROC_MAX; i++) {
+                struct proc *v = &table[i];
+                if (v->state == PROC_FREE || v->state == PROC_EXITED ||
+                    v->state == PROC_KERNEL || v->pid != pids[k])
+                    continue;
+                if (v->state != PROC_STOPPED) {
+                    PROC_SET_STATE(v, PROC_STOPPED);
+                    v->stop_sig = sig;
+                    v->stop_reported = 0;
+                    v->cont_reported = 0;
+                    wake_parent(i, 0);
+                }
+                stopped++;
+                break;
+            }
+        }
+        serial_write("proc: stop signal ");
+        serial_write_dec((uint64_t)sig);
+        serial_write(" to group ");
+        serial_write_dec((uint64_t)pgid);
+        serial_write("\n");
+        return stopped > 0 ? 0 : WC_ESRCH;
     }
     int killed = 0;
     for (int i = 0; i < n; i++)

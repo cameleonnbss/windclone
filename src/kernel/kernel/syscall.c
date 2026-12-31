@@ -2599,6 +2599,12 @@ void syscall_handler(struct syscall_frame *f)
         proc_yield(f);
         break;
 
+    case SYS_SCHED_YIELD_PURE:
+        /* Same handoff as SYS_SCHED_YIELD, but skips the idle-visit budget
+         * (0.1.818): /bin/schedbench measures pure ring-3 switch latency. */
+        proc_yield_pure(f);
+        break;
+
     case SYS_SPAWN:
         f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
         break;
@@ -2892,6 +2898,26 @@ void syscall_handler(struct syscall_frame *f)
         if (cur != NULL && f->rdi != (uint64_t)-1)
             cur->umask = (uint32_t)f->rdi & 0777u;
         f->rax = old;
+        break;
+    }
+
+    case SYS_SETPRIORITY: {
+        int spid = (int)f->rdi;
+        int sprio = (int)f->rsi;
+        if (spid == 0)
+            spid = proc_current_pid();
+        struct proc *scur = proc_current_proc();
+        if (scur != NULL && scur->uid != 0) {
+            if (spid != scur->pid) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+            if (sprio < scur->priority) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)proc_set_priority(spid, sprio);
         break;
     }
 

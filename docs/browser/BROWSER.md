@@ -1535,3 +1535,84 @@ les pages degradees ou avec overlays gardent la trame pleine.
 | Google Search | repli DDG propre (voir section 2) | pas de resultats Google natifs sans JS moderne |
 
 - Aucune ressource tierce ajoutee ce lot : `docs/CREDITS.md` inchange.
+
+
+## Lot 0.1.826 : CSS moderne (variables `var()`) et JavaScript ES2015
+
+### 1. Variables CSS `--nom`, `var(--nom, repli)` et proprietes logiques
+
+- `src/browser/render/browser_gfx.c` : chaque style garde une liste de
+  proprietes personnalisees heritees (`struct g_style`, champ `cprop_head`).
+  `g_apply_decl` capture les declarations `--nom: valeur` dans un pool de
+  640 entrees (reinitialise par `g_frame_reset` avec le compteur `g_n_vars`)
+  et etend `var(--nom, repli)` avant le traitement des proprietes ; les
+  `var()` imbriques sont resolus recursivement (profondeur 6) avec repli si
+  la variable est absente. Le nombre de variables vues est journalise en fin
+  de `browser: gfx modern` (`vars=N`).
+- `src/browser/css/browser_libcss_style.inc` : `g_lcss_src_add` recopie la
+  feuille vers libcss en suivant chaines, commentaires et parentheses, et
+  remplace par des espaces toute declaration contenant `var(` (libcss ne la
+  connait pas et aurait garde une valeur invalide) ; les blocs `@media`
+  restent traites par le chemin existant.
+- Proprietes logiques et modernes ajoutees aux branches de `g_apply_decl` :
+  `margin-inline`, `margin-block`, `padding-inline`, `padding-block` (et
+  `-start`/`-end`), `inset`, `inset-inline`, `inset-block`,
+  `place-content` (`g_place_tok_eq`).
+- Limite connue : une variable redefinie dans `@media` n'est visible que
+  dans les regles de ce meme `@media` ; les regles ordinaires deja etendues
+  gardent la valeur de `:root`. Le rendu reste correct, sans cascade fine.
+
+### 2. Moteur JavaScript : syntaxe ES2015 vers ES5
+
+- Duktape 2.7 ne comprend aucune syntaxe ES6 (fleches, gabarits, `let`/`const`,
+  classes, affectations par defaut, `for..of`, `?.`, `??`) : la reecriture
+  se fait dans `src/browser/js/js_modern.h`, inclus par `browser_js.c` a la
+  place de l'ancienne `xform_async`.
+- `xform_async` reecrit : `let`/`const` en `var` ; litteraux gabarit en
+  concatenation de chaines (gabarits imbriques, echappements `\n`) ;
+  fonctions flechees (parametre simple, parenthese, corps bloc ou expression,
+  parametres par defaut, `async`) en `(function(...){...}).bind(this)` ;
+  virgules terminales avant `)`/`]` ; commentaires, chaines et regex suivis
+  pour ne pas etre modifies. `async function`/`await` restent confies au
+  wrapper Promise existant (`__wc_await`).
+- `src/browser/js/js_prelude.h` : polyfills `globalThis`,
+  `Array.prototype.flatMap`/`at`, `String.prototype.includes`/`at`,
+  `Object.is`/`hasOwn`, `requestIdleCallback`/`cancelIdleCallback`.
+- `tools/tests/edge-modern.py` : page locale `modern.html` avec variables
+  `:root`, repli, `var()` imbrique, `@media`, proprietes logiques,
+  `place-content` et script ES2015 (fleches, gabarits, defaut, `this`
+  lexical, `async`/`await`) ; attend titre « Page moderne »,
+  `js: scripts=1 ok=1 erreurs=0`, `vars>=4`, capture
+  `captures/edge-modern.png`.
+
+### 3. Verifications en QEMU (ISO 0.1.826)
+
+| Test | Resultat |
+|---|---|
+| `make test-cxx` | vert |
+| `make test-rust` | vert (4 tests) |
+| `GAMES TEST` (`tools/tests/games-test.py windclone.iso`) | `GAMES TEST OK` |
+| `tools/tests/edge-modern.py windclone.iso` | `EDGE MODERN TEST OK`, `vars=22`, `js: scripts=1 ok=1 erreurs=0` |
+| `tools/tests/edge-bgimage.py windclone.iso` | `EDGE BGIMAGE TEST OK`, `bgimg=9` |
+| `tools/tests/edge-libcss.py windclone.iso` | `EDGE LIBCSS TEST OK`, `grid=5/15 media=2/4 bgimg=4` |
+
+Sites reels verifies avec RTC reelle dans cette version :
+- GitHub `https://github.com/cameleonnbss/windclone` : titre GitHub, rendu
+  propre du depot (en-tete, boutons `Code`, liste de fichiers) avec les
+  variables de Primer ; capture `/tmp/real_github.png` (non versionnee).
+- franceinfo `https://www.franceinfo.fr/` : titre « franceinfo - Actualites
+  en temps reel et info en direct », 676 variables CSS vues, rendu encore
+  degrade (grand titre bleu « nouveau », pas de grille de cartes) et
+  `js: scripts=64 ok=19 erreurs=45`.
+- Google `https://www.google.com/` : page d'accueil avec logo et liens ;
+  la recherche passe toujours par le repli DuckDuckGo.
+
+### 4. Ce qui reste
+
+- YouTube : lecture video non rejouee dans ce lot ; le moteur JS moderne
+  (polyfills + reecriture ES2015) est en place mais les bundles YouTube
+  restent volumineux et partiellement hors limites.
+- CSS : cascade fine des variables dans `@media`, `@layer`, `:is()`/
+  `:where()`, `clamp()`/`min()`/`max()`, conteneurs et grilles complexes.
+- Franceinfo : erreurs JS restantes (45) et mise en page degradee.
+- Aucune nouvelle ressource tierce ajoutee ; voir `docs/CREDITS.md`.

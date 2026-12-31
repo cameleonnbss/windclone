@@ -7,7 +7,7 @@
  */
 #include "account.h"
 
-#define AT_DIR "/var/spool/cron/atjobs"
+#define AT_DIR "/var/spool/at"
 
 static int atq_num(const char *name, long *out)
 {

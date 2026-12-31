@@ -59,6 +59,25 @@ Defauts visuels : scenarios `clock743`, `camera743` et `find` de
 | `defaut-fenetres-find-avant.png` | Before the fix: six `find` program windows stacked in cascade when `find` runs from the terminal. |
 | `defaut-fenetres-find-apres.png` | After the fix: `find`, `sort` and `fc` print in the terminal; no extra window is opened. |
 
+## Icônes et applis 0.1.820 : pack 521 ICO, logo DOOM libre, menu Démarrer
+
+Captures réelles de QEMU (1024×768) sur l'ISO 0.1.820, produites par
+`python3 tools/shots/icons-shots.py all` et relues une à une.
+
+| File | What it shows |
+|---|---|
+| `icones-bureau.png` | Desktop: Browser (Edge), Install WindClone (package), WinCraft grass-block cube, DOOM (red DOOM wordmark from Wikimedia Commons), Tetris, Solitaire, Paint, Snipping Tool, Camera, Contacts, Phone, To Do and the Windows-pack icons. |
+| `icones-menu-demarrer.png` | Start menu pinned grid (12 tiles): Calculator, Explorer, Settings, Media Player, Voice Recorder, Notepad, Browser, Photos, Task Manager, WordPad, Weather, Paint, all with their real icons. |
+| `icones-menu-recherche-doom.png` | Start menu search `doom`: DOOM result at 16 px with the new DOOM logo. |
+| `icones-menu-recherche-pdf.png` | Start menu search `pdf`: PDF Viewer at 16 px with the Fluent UI Document PDF icon, and `/docs/demo.pdf`. |
+| `icones-menu-applis.png` | All apps (60 entries, 3 columns of 20): Event Viewer, Device Manager, Sticky Notes, PDF Viewer, WindClone Setup, Control Panel, Registry Editor, Video Player, Voice Recorder, Weather, Media Player, Task Manager and WordPad at 16 px. |
+| `icones-explorateur.png` | Explorer: toolbar, quick access (real Music and Videos folders), files, PDF, CSV and drive icons. |
+| `icones-barre-taches-1.png` | Taskbar with Paint, Snipping Tool, Camera, Contacts and Phone open (native 24 px). |
+| `icones-barre-taches-2.png` | Taskbar with To Do, WinCraft, DOOM (new logo), Tetris and Solitaire open (native 24 px). |
+| `icones-barre-taches-3.png` | Taskbar with Weather, Voice Recorder, Media Player, PDF Viewer, Event Viewer and Device Manager open (native 24 px). |
+| `icones-zoom.png` | Collage of real crops: desktop 44 px (3x), Start tiles (3x), All apps 16 px (4x) and taskbar buttons 24 px (3x). |
+
+
 ## Older captures
 
 The other PNG files in this folder are historical captures from earlier beta
@@ -154,3 +173,12 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.814, harnais `wincraft-3d-test.
 | `wincraft-0.1.814-tiers.png` | Caméra troisième personne derrière le joueur (touche C) : le joueur Steve est dessiné dans le monde en boîtes 3D texturées (dos : cheveux, chemise, jean), vu de derrière au-dessus de l'épaule ; réticule, HUD et barre rapide. |
 | `wincraft-0.1.814-face.png` | Caméra troisième personne face au joueur : Steve de face (visage, yeux, chemise, bras), dans un vallon avec arbre, cascade de lave et collines. |
 | `wincraft-0.1.814-cible.png` | En troisième personne, un bloc de terre vient d'être posé par clic droit sur le sol visé (rayon parti de l'œil du joueur) et encadré de blanc par le surlignage ; il est cassé au clic gauche maintenu. |
+
+## Jeux 0.1.828 : graine reproductible, eau et lave façon Minecraft
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.828, harnais `wincraft-world-test.py` (16 PASS / 0 FAIL).
+
+| Capture | Contenu |
+| --- | --- |
+| `wincraft-0.1.828-eau-flux.png` | Plateforme de pierre du banc `/flowtest water` : l'eau partie d'une source s'est étalée sur 7 blocs (101 cellules, arrêt strict à 7) ; arbres et colline du monde graine 2024 derrière. |
+| `wincraft-0.1.828-contact.png` | Plateforme après le banc `/flowtest contact` : eau visible à gauche ; l'essai a produit une obsidienne (eau contre source de lave) et un cobblestone (lave courante contre eau), hors du champ de la caméra. |

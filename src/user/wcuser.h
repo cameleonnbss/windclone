@@ -566,6 +566,14 @@ static inline long wc_sched_yield(void)
     return wc_call1(SYS_SCHED_YIELD, 0);
 }
 
+/* Like wc_sched_yield(), but the handoff skips the idle-visit slice budget:
+ * the scheduler picks the next READY process directly. Used to measure pure
+ * ring-3 switch latency without the idle loop (0.1.818). */
+static inline long wc_sched_yield_pure(void)
+{
+    return wc_call1(SYS_SCHED_YIELD_PURE, 0);
+}
+
 /* Start another program from the archive; returns its pid, or a -WC_* error.
  * The new process shares nothing with us but the CPU: it gets its own address
  * space and its own copy of the argv convention we were handed. */
@@ -886,6 +894,11 @@ static inline long wc_poll(struct wc_pollfd *fds, unsigned long nfds,
 static inline long wc_waitpid(long pid, int *code_out, long options)
 {
     return wc_call3(SYS_WAITPID, pid, (long)code_out, options);
+}
+
+static inline long wc_setpriority(long pid, long priority)
+{
+    return wc_call2(SYS_SETPRIORITY, pid, priority);
 }
 
 static inline long wc_setpgid(long pid, long pgid)

@@ -3,7 +3,7 @@
  * Usage: at [-f FILE] TIME
  *   TIME: now [+ N second|minute|hour|day], HH:MM, midnight, noon.
  *   Reads the job commands from FILE, or from stdin when no -f is given.
- *   A job is a file /var/spool/cron/atjobs/ID with a "# at KEY USER DATE"
+ *   A job is a file /var/spool/at/ID with a "# at KEY USER DATE"
  *   header line; atd executes due jobs as USER through /bin/su and /bin/sh.
  *   Jobs persist across reboot with the WindClone store.
  *
@@ -12,7 +12,7 @@
 #include "account.h"
 #include "at_core.h"
 
-#define AT_DIR "/var/spool/cron/atjobs"
+#define AT_DIR "/var/spool/at"
 #define AT_BODY_MAX 4096
 
 static void at_put2(char *b, int cap, int *n, const char *s)

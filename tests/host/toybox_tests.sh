@@ -67,7 +67,14 @@ printf 'x' > "$TMP/gone"; "$TB/unlink" "$TMP/gone"
 [ -e "$TMP/gone" ] && r=bad || r=ok
 chk unlink "$r" "ok"
 chk free_head "$("$TB/free" -m | grep -c 'Mem:')" "1"
+# 0.1.823: free default is KiB and total comes from /proc/meminfo.
+MEMTOT=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+chk free_total "$("$TB/free" | awk '/^Mem:/{print $2}')" "$MEMTOT"
+chk free_kib "$("$TB/free" -k | awk '/^Mem:/{print $2}')" "$MEMTOT"
+chk free_cache_col "$("$TB/free" | grep -c 'buffers.*cached')" "1"
 chk uptime_p "$("$TB/uptime" -p | grep -c '^up ')" "1"
+chk uptime_load "$("$TB/uptime" | grep -c 'load average')" "1"
+chk uptime_nonempty "$([ -n "$("$TB/uptime")" ] && echo yes)" "yes"
 "$TB/usleep" 1000; chk usleep "$?" "0"
 [ "$("$TB/clear" | wc -c)" -gt 0 ] && r=ok || r=bad
 chk clear "$r" "ok"

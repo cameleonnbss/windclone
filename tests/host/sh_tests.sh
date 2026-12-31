@@ -242,6 +242,26 @@ run dbracket_status 0 '1
 0
 2' '[[ 1 -eq 2 ]]; echo $?; [[ 1 -eq 1 ]]; echo $?; [[ a -bogus c ]]; echo $?'
 
+# ---- 0.1.819 : shell POSIX, variables, boucles, case, redirections ----
+run shell_zero 0 'ok' 'case "$0" in *sh) echo ok;; *) echo bad;; esac'
+run while_read_file 0 'Ra
+Rb' 'printf "a\nb\n" > '"$TMP"'/wf; while read l; do echo R$l; done < '"$TMP"'/wf'
+run if_and_or 0 'andok
+orok
+elseok' 'if true && [ 1 = 1 ]; then echo andok; fi; if false || true; then echo orok; fi; if false && true; then echo bad; else echo elseok; fi'
+run redir_append 0 'first
+second' 'echo first > '"$TMP"'/ra; echo second >> '"$TMP"'/ra; cat '"$TMP"'/ra'
+run redir_merge_pipe 0 'OUT' '{ echo out; cat /nonexistent_zzz; } 2>&1 | head -n 1 | tr a-z A-Z'
+run pipe_multi3 0 'A B' 'printf "a b\n" | tr a-z A-Z | tr " " ":" | tr ":" " "'
+run for_and_case 0 'one:A
+two:B' 'for w in one two; do case $w in one) echo "$w:A";; *) echo "$w:B";; esac; done'
+run positional_at 0 '2|a b|c|' 'f() { echo "$#|$1|$2|$3"; }; f "a b" c'
+
+run dbracket_regex 0 'yes
+no
+lit
+re' 'if [[ abc123 =~ ^[a-z]+[0-9]+$ ]]; then echo yes; fi; if [[ abc =~ ^[0-9]+$ ]]; then echo bad; else echo no; fi; if [[ "a.c" =~ "a.c" ]]; then echo lit; fi; if [[ abc =~ a.c ]]; then echo re; fi'
+
 out=$(PATH=/usr/bin:/bin "$SH" -c 'times' </dev/null 2>"$TMP/err")
 st=$?
 n=$(printf '%s\n' "$out" | wc -l)
@@ -261,6 +281,62 @@ else
     fail=$((fail + 1))
     echo "FAIL stdin_script: status=$st out=[$out]"
 fi
+
+# ---- 0.1.823 : command -v, type, test/[ unary & comparisons, kill signals ---
+run command_v_builtin 0 'echo' 'command -v echo'
+run command_v_path 0 'yes' 'test -x "$(command -v ls)" && echo yes'
+run command_v_missing 1 '' 'command -v wc_no_such_cmd_xyz'
+run type_builtin_ok 0 'yes' 'type true | grep -q "is " && echo yes'
+run bracket_d 0 'yes' '[ -d /tmp ] && echo yes'
+run bracket_e 0 'yes' '[ -e /etc/passwd ] && echo yes'
+run bracket_f 0 'yes' '[ -f /etc/passwd ] && echo yes'
+run bracket_z_n 0 'yes' 'e=; [ -z "$e" ] && [ -n x ] && echo yes'
+run bracket_rwx 0 'yes' 'f=/tmp/wc_sh_perm_$$; printf x > "$f"; chmod 755 "$f"; [ -r "$f" ] && [ -w "$f" ] && [ -x "$f" ] && echo yes; rm -f "$f"'
+run bracket_notx 1 '' 'f=/tmp/wc_sh_perm2_$$; printf x > "$f"; chmod 644 "$f"; [ -x "$f" ]; r=$?; rm -f "$f"; exit $r'
+run bracket_cmp 0 'yes' '[ 1 -eq 1 ] && [ 1 -ne 2 ] && [ 1 -lt 2 ] && [ 2 -le 2 ] && [ 3 -gt 2 ] && [ 3 -ge 3 ] && [ abc = abc ] && [ abc != abd ] && echo yes'
+run kill_default_term 0 '143' 'o=$(sleep 30 & p=$!; kill "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_15 0 '143' 'o=$(sleep 30 & p=$!; kill -15 "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_TERM 0 '143' 'o=$(sleep 30 & p=$!; kill -TERM "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_9 0 '137' 'o=$(sleep 30 & p=$!; kill -9 "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_KILL 0 '137' 'o=$(sleep 30 & p=$!; kill -KILL "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_ignored 0 'alive' 'trap "" TERM; kill -TERM $$; echo alive'
+
+# ---- 0.1.830 : jobs -l, suspension/reprise, |&, >&2, logout ---------------
+ck() {
+    name=$1; got=$2; want=$3
+    if [ "$got" = "$want" ]; then pass=$((pass + 1));
+    else fail=$((fail + 1)); echo "FAIL $name"; echo "  got : $got"; echo "  want: $want"; fi
+}
+run logout_builtin 0 'bye' 'echo bye; logout'
+run pipe_both 0 'err' '{ echo out; echo err >&2; } |& grep err'
+run pipe_both_both 0 'out|err|' '{ echo out; echo err >&2; } |& tr "\n" "|"'
+run stderr_to_stdout_redirect 0 'E' 'x=$(echo E 2>&1 >&2); echo "$x"'
+run out_to_err_redirect 0 'E' 'echo E 2>'"$TMP"'/oe >&2; cat '"$TMP"'/oe'
+run gt2_stdout_err 0 'E' 'x=$(echo E 2>&1 >&2); echo "$x"'
+run redir_err_file 0 'err' 'echo err 2>'"$TMP"'/ef >&2; cat '"$TMP"'/ef'
+run tee_in_pipe 0 'HI
+hi' 'echo hi | tee '"$TMP"'/tf | tr a-z A-Z; cat '"$TMP"'/tf'
+run pipefail_off 0 '0' 'false | true; echo $?'
+run pipefail_on 0 '1' 'set -o pipefail; false | true; echo $?'
+run pipefail_ok 0 '0' 'set -o pipefail; true | true; echo $?'
+run pipe_status_last 0 '1' 'true | false; echo $?'
+run wait_dollar_bang 0 '0' 'o=$(sleep 0.1 & a=$!; wait "$a"; echo $?); echo "$o" | tail -n 1'
+run wait_second 0 '0' 'o=$(sleep 0.1 & b=$!; wait "$b"; echo $?); echo "$o" | tail -n 1'
+run bg_job_table 0 'ok' 'x=$(sleep 30 & p=$!; o=$(jobs); kill "$p"; wait "$p" >/dev/null 2>&1; echo "$o" | grep Running >/dev/null && echo "$o" | grep sleep >/dev/null && echo ok || echo bad); echo "$x" | tail -n 1'
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 30 & echo P=$!; jobs -l; kill "$!"; wait "$!" >/dev/null 2>&1; true' </dev/null 2>"$TMP/err")
+pid=$(printf '%s\n' "$out" | sed -n 's/^P=//p')
+jobline=$(printf '%s\n' "$out" | grep '^\[1\].*Running')
+ck jobs_l_pid "$(printf '%s\n' "$jobline" | awk '{print $2}')" "$pid"
+ck jobs_l_state "$(printf '%s\n' "$jobline" | awk '{print $3}')" "Running"
+ck jobs_l_cmd "$(printf '%s\n' "$jobline" | grep -c 'sleep 30')" "1"
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 30 & p=$!; sleep 0.2; kill -TSTP %1; sleep 0.2; echo A; jobs -l; bg %1; sleep 0.1; echo B; jobs -l; kill -KILL %1; wait %1 >/dev/null 2>&1; true' </dev/null 2>"$TMP/err")
+ck stopped_state "$(printf '%s\n' "$out" | awk '/^A$/{f=1;next} /^B$/{f=0} f && /^\[1\]/{print $3; exit}')" "Stopped"
+ck bg_resumed "$(printf '%s\n' "$out" | awk '/^B$/{f=1;next} f && /^\[1\]/{print $3; exit}')" "Running"
+
+out=$(PATH=/usr/bin:/bin "$SH" -c 'sleep 0.5 & p=$!; sleep 0.1; kill -TSTP %1; sleep 0.1; fg %1; echo fgrc=$?' </dev/null 2>"$TMP/err")
+ck fg_resume_rc "$(printf '%s\n' "$out" | sed -n 's/^fgrc=//p')" "0"
 
 echo "sh host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

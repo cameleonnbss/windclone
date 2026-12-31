@@ -215,7 +215,8 @@ static int gz_process(const char *path, const struct gz_opts *o)
 static void gz_usage(void)
 {
     wc_puts("usage: gzip [-cdfkt123456789] [FILE...]\n"
-            "       gunzip [-cfkt] [FILE...]\n");
+            "       gunzip [-cfkt] [FILE...]\n"
+            "       zcat [-fkt] [FILE...]\n");
     wc_puts("  -c stdout  -d decompress  -k keep input  -f overwrite  -t test\n");
 }
 
@@ -223,8 +224,8 @@ void _start(int argc, char **argv)
 {
     struct gz_opts o;
     const char *base = argv[0] != NULL ? ut_base(argv[0]) : "gzip";
-    o.decompress = wc_streq(base, "gunzip");
-    o.to_stdout = 0;
+    o.decompress = wc_streq(base, "gunzip") || wc_streq(base, "zcat");
+    o.to_stdout = wc_streq(base, "zcat");
     o.keep = 0;
     o.force = 0;
     o.test = 0;
@@ -245,7 +246,7 @@ void _start(int argc, char **argv)
             else if (c == 'd') o.decompress = 1;
             else if (c == 'k') o.keep = 1;
             else if (c == 'f') o.force = 1;
-            else if (c == 't') o.test = 1;
+            else if (c == 't') { o.test = 1; o.decompress = 1; }
             else if (c >= '1' && c <= '9') {
                 /* accepted; fixed-Huffman compressor has one level */
             } else {

@@ -101,6 +101,7 @@ enum proc_state {
                       * unless the wake that carried its pid and code already
                       * answered that wait, in which case it ends here       */
     PROC_BLOCKED,     /* asleep in wait(): only a child's exit wakes it     */
+    PROC_STOPPED,     /* suspended by SIGSTOP/SIGTSTP until SIGCONT         */
     PROC_KERNEL       /* a slot owned by kernel code, not by a CPU context:
                        * the desktop shell's own entry. It has no address
                        * space and no trap frame, so the scheduler must never
@@ -115,6 +116,7 @@ enum proc_state {
 #define SWITCH_YIELD 0
 #define SWITCH_EXIT  1
 #define SWITCH_BLOCK 2
+#define SWITCH_YIELD_PURE 3   /* yield without charging the idle-visit budget */
 
 /* What a PROC_BLOCKED slot is asleep on, and so what is allowed to wake it.
  * Without this the one state would mean two different things and `wake_parent()`
@@ -181,6 +183,9 @@ struct proc {
     int      wake_pending;          /* 1 = a child's death has already promised
                                      * this wait() its pid; also the guard that
                                      * keeps a second death from overwriting it  */
+    int      stop_sig;              /* signal that stopped this task (SIGTSTP)  */
+    int      stop_reported;         /* 1 = parent already saw this stop event   */
+    int      cont_reported;         /* 1 = SIGCONT happened, not yet reported   */
     int      blocked_on;            /* BLOCK_* — what a PROC_BLOCKED slot waits
                                      * for. The wake source has to match it, or a
                                      * keystroke would answer a wait() and a
@@ -288,6 +293,7 @@ void proc_fx_init(void);
  * These rewrite `f` so the stub's iretq resumes the next process, or unwind
  * back to proc_run_all() when there is none. proc_exit does not return. */
 void proc_yield(struct syscall_frame *f);
+void proc_yield_pure(struct syscall_frame *f);
 void proc_exit(struct syscall_frame *f, int code);
 
 /* A CPU exception that came from ring 3 (v0.1.68). Ends the running program
@@ -586,6 +592,7 @@ void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
                      int fd, uint64_t buf, uint64_t len);
 void proc_pipe_wake(int pipe_id, int for_write);
 int  proc_list_entries(struct wc_proc_entry *out, int cap);
+int  proc_any_cwd_under(const char *path);
 const char *proc_current_name(void);
 const char *proc_state_name(int state);
 int  proc_current_state(void);

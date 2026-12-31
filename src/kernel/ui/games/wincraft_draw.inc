@@ -421,26 +421,26 @@ static int clip_side(const struct pvert *in, int n, struct pvert *out,
 static const uint32_t *r_tex;
 static int r_tile;         /* atlas tile of r_tex, selects the mip chain */
 
-/* Mip level pointer of a 64x64 tile (level 0 = 64x64, 1 = 32x32 ... 5 = 2x2). */
+/* Mip level pointer of a 16x16 tile (level 0 = 16x16, 1 = 8x8, 2 = 4x4,
+ * 3 = 2x2, 4 = 1x1 averaged texel). */
 static inline const uint32_t *mip_level(int t, int lv)
 {
     if (lv <= 0) return tex_atlas[t];
     if (lv == 1) return tex_m1[t];
     if (lv == 2) return tex_m2[t];
     if (lv == 3) return tex_m3[t];
-    if (lv == 4) return tex_m4[t];
-    return tex_m5[t];
+    return tex_m4[t];
 }
 
-/* Bilinear sample of one mip level of a 64x64 tile. tu and tv are Q8 texel
- * coordinates in the 64x64 base tile (0..64*256): the level position is
- * tu * n / 64 in Q8, so every level samples the same point of the tile. */
+/* Bilinear sample of one mip level of a 16x16 tile. tu and tv are Q8 texel
+ * coordinates in the 16x16 base tile (0..16*256): the level position is
+ * tu * n / 16 in Q8, so every level samples the same point of the tile. */
 static inline __attribute__((always_inline)) uint32_t bilin_lv(const uint32_t *mt, int lv, int32_t tu, int32_t tv)
 {
-    int n = 64 >> lv;                    /* texels per side at this level */
-    int sh = 6 - lv;
-    int32_t fx = (tu * n) >> 6;          /* Q8 position in level texels */
-    int32_t fy = (tv * n) >> 6;
+    int n = 16 >> lv;                    /* texels per side at this level */
+    int sh = 4 - lv;
+    int32_t fx = (tu * n) >> 4;          /* Q8 position in level texels */
+    int32_t fy = (tv * n) >> 4;
     int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
     int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
     int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
@@ -583,20 +583,20 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int32_t tu = ((ctu >> 8) * zq8) >> 8;
                     int32_t tv = ((ctv >> 8) * zq8) >> 8;
                     uint32_t tc;
-                    /* Footprint of one rendered pixel in the 64x64 tile: tsx
-                     * along x (known from du/dv), tsy along y (from the
-                     * interpolated du/dy, dv/dy), in texels. Filtering: mip
-                     * chain + bilinear inside each level + blend of the two
-                     * neighbouring levels (trilinear) when the footprint is
-                     * stretched more than 2:1. When the footprint is stretched
-                     * more than 2:1 (grazing ground, far walls) four bilinear
-                     * taps are spread along the LONG axis at the mip of the
-                     * SHORT axis (4x anisotropic filtering). Cut-out tiles and
-                     * 16x16 sprites stay on nearest. */
+                    /* Footprint of one rendered pixel in the 16x16 tile:
+                     * tsx along x (known from du/dv), tsy along y (from the
+                     * interpolated du/dy, dv/dy), in texels. Filtering:
+                     * bilinear inside each level of the 5-level mip chain
+                     * (16, 8, 4, 2, 1), trilinear blend between the two
+                     * neighbouring levels; the full tier adds four bilinear
+                     * taps along the LONG axis at the mip of the SHORT axis
+                     * when the footprint is stretched 3:1 or more (4x
+                     * anisotropic filtering). Cut-out tiles and 16x16 sprites
+                     * stay on nearest so their transparent texels stay clean. */
                     if (r_small) {
                         tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                     } else if (rcut) {
-                        tc = r_tex[(((tv >> 8) & 63) << 6) | ((tu >> 8) & 63)];
+                        tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                     } else {
                         int tsx = (int)(((int64_t)tstep * zq8) >> 14);
                         int32_t duy = syl + (int32_t)fmul((fix)cw, (fix)dsy);
@@ -605,66 +605,62 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                         int32_t tstepy = (suy > svy ? suy : svy) >> 8;
                         int tsy = (int)(((int64_t)tstepy * zq8) >> 14);
                         int tsmin = tsx < tsy ? tsx : tsy, tsmax = tsx > tsy ? tsx : tsy;
-                        if (r_fast) {
-                            /* fast tier (edge-filter AA, low-end host): near
-                             * pixels get trilinear (bilinear on levels 0 and
-                             * 1, weighted blend), far pixels one nearest texel
-                             * from the mip of tsmax, so the emulated CPU keeps
-                             * about 3 fps. */
-                            if (tsmax < 2) {
-                                uint32_t c0 = bilin_lv(mip_level(rtl, 0), 0, tu, tv);
-                                if (tsmax <= 1) {
-                                    tc = c0;
-                                } else {
-                                    uint32_t c1 = bilin_lv(mip_level(rtl, 1), 1, tu, tv);
-                                    int w0 = (tsmax - 1) << 8, iw = 256 - w0;
-                                    int r_ = ((int)((c0 >> 16) & 255) * iw + (int)((c1 >> 16) & 255) * w0) >> 8;
-                                    int g_ = ((int)((c0 >> 8) & 255) * iw + (int)((c1 >> 8) & 255) * w0) >> 8;
-                                    int b_ = ((int)(c0 & 255) * iw + (int)(c1 & 255) * w0) >> 8;
-                                    tc = ((uint32_t)r_ << 16) | ((uint32_t)g_ << 8) | (uint32_t)b_;
-                                }
-                            } else {
-                                (void)tstep; (void)dsy; (void)dsvy; (void)tsmin;
-                                int lv = tsmax < 3 ? 1 : tsmax < 6 ? 2 : tsmax < 12 ? 3 : tsmax < 23 ? 4 : 5;
-                                int msk = (64 >> lv) - 1;
-                                tc = mip_level(rtl, lv)[((((tv >> (8 + lv)) & msk) << (6 - lv)) | ((tu >> (8 + lv)) & msk))];
-                            }
-                        } else {
-                            if (tsmax < 1) {
-                                /* magnified tile (one texel or more per pixel):
-                                 * nearest keeps the 64x64 texels crisp and costs
-                                 * one load */
-                                tc = r_tex[(((tv >> 8) & 63) << 6) | ((tu >> 8) & 63)];
-                            } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 8) {
-                                /* anisotropic 4x: strongly stretched footprint
-                                 * (ratio 3:1 or more, at least 8 texels long):
-                                 * mip of the short axis, 4 bilinear taps along the
-                                 * long axis at +-1/8 and +-3/8 of the pixel step */
-                                int lv = tsmin < 2 ? 0 : tsmin < 4 ? 1 : tsmin < 8 ? 2 :
-                                         tsmin < 16 ? 3 : 4;
-                                const uint32_t *mt = mip_level(rtl, lv);
-                                int32_t sx_ = (int32_t)(((int64_t)(tsx >= tsy ? du32 : duy) * zq8) >> 16);
-                                int32_t sy_ = (int32_t)(((int64_t)(tsx >= tsy ? dv32 : dvy) * zq8) >> 16);
-                                int32_t ox = sx_ >> 3, oy = sy_ >> 3;
-                                uint32_t c0 = bilin_lv(mt, lv, tu - 3 * ox, tv - 3 * oy);
-                                uint32_t c1 = bilin_lv(mt, lv, tu - ox, tv - oy);
-                                uint32_t c2 = bilin_lv(mt, lv, tu + ox, tv + oy);
-                                uint32_t c3 = bilin_lv(mt, lv, tu + 3 * ox, tv + 3 * oy);
-                                int r_ = (int)((c0 >> 16) & 255) + (int)((c1 >> 16) & 255) + (int)((c2 >> 16) & 255) + (int)((c3 >> 16) & 255);
-                                int g_ = (int)((c0 >> 8) & 255) + (int)((c1 >> 8) & 255) + (int)((c2 >> 8) & 255) + (int)((c3 >> 8) & 255);
-                                int b_ = (int)(c0 & 255) + (int)(c1 & 255) + (int)(c2 & 255) + (int)(c3 & 255);
-                                tc = ((uint32_t)(r_ >> 2) << 16) | ((uint32_t)(g_ >> 2) << 8) | (uint32_t)(b_ >> 2);
-                            } else if (tsmax < 2) {
+                        if (tsmax < 1) {
+                            /* magnified tile: one texel per pixel or more,
+                             * nearest keeps the 16x16 pixel art crisp, exactly
+                             * like Minecraft close up */
+                            tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
+                        } else if (r_fast) {
+                            /* fast tier (edge-filter AA, low-end host): one
+                             * bilinear sample at mip 0 where a texel is a
+                             * pixel or larger; minified pixels take the nearest
+                             * texel of the mip of their footprint (8x8, 4x4,
+                             * 2x2, 1x1: already smooth averages, no shimmer),
+                             * with no anisotropic taps and no level blend.
+                             * This is the cheap path that keeps the frame rate
+                             * on the emulated CPU. */
+                            int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
+                                     tsmax < 16 ? 3 : 4;
+                            if (lv == 0) {
                                 tc = bilin_lv(mip_level(rtl, 0), 0, tu, tv);
                             } else {
-                                int lv = tsmax < 4 ? 1 : tsmax < 8 ? 2 : tsmax < 16 ? 3 : tsmax < 32 ? 4 : 5;
-                                int w = ((tsmax - (1 << lv)) << 8) >> lv;   /* blend toward level lv+1, Q8 */
-                                if (lv >= 5 || w < 56) {
+                                int msk = (16 >> lv) - 1;
+                                tc = mip_level(rtl, lv)[((tv >> (8 + lv)) & msk) |
+                                                        (((tu >> (8 + lv)) & msk) << (4 - lv))];
+                            }
+                        } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
+                            /* anisotropic 4x: mip of the short axis, 4 bilinear
+                             * taps along the long axis at +-1/8 and +-3/8 of
+                             * the pixel step */
+                            int lv = tsmin < 2 ? 0 : tsmin < 4 ? 1 : tsmin < 8 ? 2 :
+                                     tsmin < 16 ? 3 : 4;
+                            const uint32_t *mt = mip_level(rtl, lv);
+                            int32_t sx_ = (int32_t)(((int64_t)(tsx >= tsy ? du32 : duy) * zq8) >> 16);
+                            int32_t sy_ = (int32_t)(((int64_t)(tsx >= tsy ? dv32 : dvy) * zq8) >> 16);
+                            int32_t ox = sx_ >> 3, oy = sy_ >> 3;
+                            uint32_t c0 = bilin_lv(mt, lv, tu - 3 * ox, tv - 3 * oy);
+                            uint32_t c1 = bilin_lv(mt, lv, tu - ox, tv - oy);
+                            uint32_t c2 = bilin_lv(mt, lv, tu + ox, tv + oy);
+                            uint32_t c3 = bilin_lv(mt, lv, tu + 3 * ox, tv + 3 * oy);
+                            int r_ = (int)((c0 >> 16) & 255) + (int)((c1 >> 16) & 255) + (int)((c2 >> 16) & 255) + (int)((c3 >> 16) & 255);
+                            int g_ = (int)((c0 >> 8) & 255) + (int)((c1 >> 8) & 255) + (int)((c2 >> 8) & 255) + (int)((c3 >> 8) & 255);
+                            int b_ = (int)(c0 & 255) + (int)(c1 & 255) + (int)(c2 & 255) + (int)(c3 & 255);
+                            tc = ((uint32_t)(r_ >> 2) << 16) | ((uint32_t)(g_ >> 2) << 8) | (uint32_t)(b_ >> 2);
+                        } else {
+                            /* full tier: bilinear inside each level of the
+                             * 5-level mip chain (16, 8, 4, 2, 1), trilinear
+                             * blend between the two neighbouring levels */
+                            int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
+                                     tsmax < 16 ? 3 : 4;
+                            if (lv == 4) {
+                                tc = mip_level(rtl, 4)[0];
+                            } else {
+                                int w = tsmax < 2 ? ((tsmax - 1) << 8) : (((tsmax - (1 << lv)) << 8) >> lv);
+                                if (w < 42) {
                                     tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
-                                } else if (w > 200) {
+                                } else if (w > 214) {
                                     tc = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
                                 } else {
-                                    /* trilinear: bilinear on both levels, weighted blend */
                                     uint32_t c0 = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
                                     uint32_t c1 = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
                                     int iw = 256 - w;
@@ -867,11 +863,11 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
         in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
         in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
         in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
-        /* texel units: the rasterizer maps u, v = 0..64 onto the 64x64 tile
-         * ((tu >> 8) & 63); scaled from 0..1 this way a full face shows the
+        /* texel units: the rasterizer maps u, v = 0..16 onto the 16x16 tile
+         * (Q8 0..16*256); scaled from 0..1 this way a full face shows the
          * whole texture instead of a single texel */
-        in[k].u = (fix)c->u << 22;
-        in[k].v = (fix)c->v << 22;
+        in[k].u = (fix)c->u << 20;
+        in[k].v = (fix)c->v << 20;
     }
     raster_poly(in);
 }
@@ -1070,7 +1066,7 @@ static void draw_door(int bx, int by, int bz, int kind)
     wx[2] = wx[1]; wz[2] = wz[1];
     wx[3] = wx[0]; wz[3] = wz[0];
     wy[0] = y0; wy[1] = y0; wy[2] = y0 + FQ; wy[3] = y0 + FQ;
-    const fix T16 = 64 * FQ;
+    const fix T16 = 16 * FQ;
     /* The door is one quad seen from both sides. On the back side the U
      * coordinates are swapped, so the artwork (panels, window, handle) keeps
      * its true orientation from either side instead of a mirror image. */
@@ -1137,8 +1133,8 @@ static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
         if (tex_rot == 1) v = 1 - v;
         else if (tex_rot == 2) { int t = u; u = v; v = t; }
         else if (tex_rot == 3) { int t = u; u = v; v = 1 - t; }
-        in[k].u = (fix)u << 22;
-        in[k].v = (fix)v << 22;
+        in[k].u = (fix)u << 20;
+        in[k].v = (fix)v << 20;
     }
     raster_poly(in);
 }
@@ -1733,12 +1729,11 @@ static void render_world(int ww, int wh)
     if (ow > MAX_OW) ow = MAX_OW;
     if (oh > MAX_OH) oh = MAX_OH;
     int ssaa = aa_ssaa;
-    int half = aa_half && !ssaa;   /* auto fallback tier: half-res, upscaled 2x */
     int ssf = ssaa ? (aa_ssf >= 3 ? 3 : 2) : 0;   /* supersampling factor: 2x or 3x */
     if (ssf > 2 && (ow * ssf > MAX_RW || oh * ssf > MAX_RH)) ssf = 2;
     r_fast = !ssaa;                /* full trilinear + 4x aniso with SSAA, fast tier otherwise */
-    int rw = ssf ? ow * ssf : half ? (ow + 1) / 2 : ow;
-    int rh = ssf ? oh * ssf : half ? (oh + 1) / 2 : oh;
+    int rw = ssf ? ow * ssf : ow;
+    int rh = ssf ? oh * ssf : oh;
     if (rw > MAX_RW) { rw = ow = MAX_RW / 2; }
     if (rh > MAX_RH) { rh = oh = MAX_RH / 2; }
     view_w = ow; view_h = oh;
@@ -2098,6 +2093,8 @@ static void render_world(int ww, int wh)
         }
         draw_particles();
     }
+    int tm_inline = 0;
+    if (!tm_ready) tonemap_init();
     if (ssaa) {
         /* Supersampling resolve: box average of the ssf x ssf internal samples
          * (view_fb is rw x rh = ssf*ow x ssf*oh). 2x by default, 3x with
@@ -2122,14 +2119,6 @@ static void render_world(int ww, int wh)
                 d[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
-    } else if (half) {
-        /* slow-host auto tier: the scene was rendered at half resolution;
-         * each internal pixel is repeated 2x2 into the output frame */
-        for (int y = 0; y < oh; y++) {
-            const uint32_t *sr = &view_fb[(y >> 1) * rw];
-            uint32_t *d = &view_out[y * ow];
-            for (int x = 0; x < ow; x++) d[x] = sr[x >> 1];
-        }
     } else {
         /* Edge filter (FXAA-like, one pass at output resolution, no extra
          * framebuffer): used when 2x supersampling is not active (/aa fxaa,
@@ -2138,43 +2127,59 @@ static void render_world(int ww, int wh)
          * the edge axis is the one with the larger luminance step; the pixel
          * is then blended half way with the two neighbours ON that edge (the
          * other axis), which smooths stair-stepped block silhouettes, water
-         * edges and thin sprites while flat areas keep their exact colour. */
+         * edges and thin sprites while flat areas keep their exact colour.
+         * Luminance is computed once per internal pixel into three rolling
+         * rows (cheaper on the emulated CPU), and the filmic tonemap is
+         * applied inline so the frame is not walked a second time. */
+        static uint16_t lrow[3][MAX_RW];
+        int lf = -1;
         for (int y = 0; y < oh; y++) {
             int y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < rh ? y + 1 : rh - 1;
+            while (lf < y1) {
+                lf++;
+                const uint32_t *lr = &view_fb[lf * rw];
+                uint16_t *ld = lrow[lf % 3];
+                for (int x = 0; x < rw; x++) ld[x] = (uint16_t)aa_lum(lr[x]);
+            }
             const uint32_t *row = &view_fb[y * rw];
             const uint32_t *rown = &view_fb[y0 * rw];
             const uint32_t *rows = &view_fb[y1 * rw];
+            const uint16_t *lc_ = lrow[y % 3];
+            const uint16_t *ln_ = lrow[y0 % 3];
+            const uint16_t *ls_ = lrow[y1 % 3];
             uint32_t *d = &view_out[y * ow];
             for (int x = 0; x < ow; x++) {
                 int x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < rw ? x + 1 : rw - 1;
                 uint32_t c = row[x];
-                uint32_t nc = rown[x], sc = rows[x], wc = row[x0], ec = row[x1];
-                int lc = aa_lum(c), ln = aa_lum(nc), ls = aa_lum(sc), lw = aa_lum(wc), le = aa_lum(ec);
+                int lc = lc_[x], ln = ln_[x], ls = ls_[x], lw = lc_[x0], le = lc_[x1];
                 int lo = lc, hi = lc;
                 if (ln < lo) lo = ln; else if (ln > hi) hi = ln;
                 if (ls < lo) lo = ls; else if (ls > hi) hi = ls;
                 if (lw < lo) lo = lw; else if (lw > hi) hi = lw;
                 if (le < lo) lo = le; else if (le > hi) hi = le;
+                uint32_t res = c;
                 if (hi - lo > 28) {
                     int dh = ln - ls; if (dh < 0) dh = -dh;
                     int dv = lw - le; if (dv < 0) dv = -dv;
                     uint32_t a, b; int la, lb;
-                    if (dh >= dv) { a = wc; b = ec; la = lw; lb = le; }   /* horizontal edge: blend along x */
-                    else { a = nc; b = sc; la = ln; lb = ls; }
+                    if (dh >= dv) { a = row[x0]; b = row[x1]; la = lw; lb = le; }   /* horizontal edge: blend along x */
+                    else { a = rown[x]; b = rows[x]; la = ln; lb = ls; }
                     int ld = la - lb; if (ld < 0) ld = -ld;
                     if (ld < hi - lo) {
                         int r = ((int)((c >> 16) & 255) * 2 + (int)((a >> 16) & 255) + (int)((b >> 16) & 255)) >> 2;
                         int g = ((int)((c >> 8) & 255) * 2 + (int)((a >> 8) & 255) + (int)((b >> 8) & 255)) >> 2;
                         int bl = ((int)(c & 255) * 2 + (int)(a & 255) + (int)(b & 255)) >> 2;
-                        d[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
-                    } else d[x] = c;
-                } else d[x] = c;
+                        res = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+                    }
+                }
+                d[x] = tone_px(res);
             }
         }
+        tm_inline = 1;
     }
-    /* filmic tonemap + saturation pass on the output frame */
-    if (!tm_ready) tonemap_init();
-    {
+    /* filmic tonemap + saturation pass on the output frame (SSAA resolve
+     * only; the edge-filter path applies it inline above) */
+    if (!tm_inline) {
         int np = ow * oh;
         for (int i = 0; i < np; i++) view_out[i] = tone_px(view_out[i]);
     }

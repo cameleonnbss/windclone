@@ -38,7 +38,7 @@ static int base_one(long fd, int decode, int ignore, long wrap, int n,
                     wraput(alpha[out << (n - bits)], &x, wrap, &total);
                 while (total & (unsigned)align)
                     wraput('=', &x, wrap, &total);
-                if (x)
+                if (x && wrap)
                     tb_putc('\n');
             }
             return 0;
@@ -97,7 +97,7 @@ int tb_base64(int argc, char **argv, int base32)
     int nfiles = argc - tb_optc;
     for (int pass = 0; pass < (nfiles ? nfiles : 1); pass++) {
         long fd = STDIN_FILENO;
-        if (nfiles) {
+        if (nfiles && tb_strcmp(argv[tb_optc + pass], "-") != 0) {
             fd = tb_open_ro(argv[tb_optc + pass]);
             if (fd < 0) {
                 tb_error("%s: %s", argv[tb_optc + pass], tb_errstr(fd));

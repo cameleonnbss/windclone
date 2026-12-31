@@ -8545,9 +8545,11 @@ def scenario_actions(sc, mon, W, H):
               % (wcount, avgc, avgu, maxu))
 
     elif sc == "schedtest":
-        # Context-switch latency (v0.1.815): /bin/schedbench forks a child and
-        # both yield 1000 times, then `perf` reports the kernel's own ctx
-        # counters (cycles and microseconds per switch, average and max).
+        # Context-switch latency (v0.1.815, pure phase v0.1.818):
+        # /bin/schedbench runs two ping-pong phases. The normal yield phase
+        # includes the idle-loop visits every WC_VISIT_SLICES handoffs; the
+        # pure phase uses SYS_SCHED_YIELD_PURE so the measured ring-3 time is
+        # the switch itself. `perf` adds the kernel's own ctx counters.
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
@@ -8556,8 +8558,10 @@ def scenario_actions(sc, mon, W, H):
         _, mu = wait_serial_after(
             mark,
             r"\[schedbench\] PASS yields=1000 switches=2000 "
-            r"cycles_per_switch=(\d+)", timeout=60)
+            r"cycles_per_switch=(\d+) pure_yields=500 pure_switches=1000 "
+            r"pure_cycles_per_switch=(\d+)", timeout=60)
         per_user = int(mu.group(1))
+        pure_user = int(mu.group(2))
         wait_serial_after(mark, r"shell: schedbench exited with 0", timeout=20)
         mark2 = len(read_log())
         mon.type_fast("perf\n")
@@ -8571,9 +8575,12 @@ def scenario_actions(sc, mon, W, H):
         if avgc == 0 or avgu == 0 or avgu > 5000 or per_user == 0:
             raise SystemExit("schedtest: bad latency avg=%d cycles/%d us "
                              "max=%d us user=%d" % (avgc, avgu, maxu, per_user))
+        if pure_user == 0 or pure_user >= per_user:
+            raise SystemExit("schedtest: pure switch %d not isolated from "
+                             "idle-including %d" % (pure_user, per_user))
         print("SCHEDTEST OK: ctx=%d avg=%d cycles/%d us max=%d us "
-              "user_cycles_per_switch=%d"
-              % (ccount, avgc, avgu, maxu, per_user))
+              "user_cycles_per_switch=%d pure_user_cycles_per_switch=%d"
+              % (ccount, avgc, avgu, maxu, per_user, pure_user))
 
     elif sc == "cycle30":
         # Combined leak check (v0.1.807): 30 module load/unload cycles with a

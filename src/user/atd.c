@@ -2,7 +2,7 @@
  *
  *   atd [-n] [-f]
  *
- * Polls /var/spool/cron/atjobs twice a second.  A job whose "# at KEY" time
+ * Polls /var/spool/at twice a second.  A job whose "# at KEY" time
  * has come is written to /tmp/.at-job-ID and run by /bin/su USER -c "sh ..."
  * (so it gets the submitting account's identity); its exit status and a
  * timestamp go to /var/log/at and stdout, then the job file is removed and
@@ -14,7 +14,7 @@
 #include "account.h"
 #include "at_core.h"
 
-#define AT_DIR "/var/spool/cron/atjobs"
+#define AT_DIR "/var/spool/at"
 #define AT_LOG "/var/log/at"
 
 static void atd_say(const char *s)

@@ -12,6 +12,13 @@
  * plus invokestatic to methods of the main class, so Java tools can use helper
  * methods, loops, branches and static calls.
  *
+ * Since 0.1.827 the runtime also covers static fields (with ConstantValue),
+ * switch/lookupswitch, primitive and reference arrays, String.equals/charAt/
+ * substring/toUpperCase/toLowerCase/isEmpty/indexOf/startsWith/endsWith/
+ * concat/valueOf, StringBuilder.append(char|boolean|long), Integer.parseInt/
+ * toString, Math.abs/min/max, System.err, System.exit, ifnull/ifnonnull,
+ * instanceof and the int narrowing/widening casts.
+ *
  * Usage: java -jar <fichier.jar> [args...]
  *        java -version
  *
@@ -99,11 +106,28 @@ struct BootArg {
     int args_idx[16];
 };
 
+struct StrVal;
+
+struct Field {
+    const char *name;
+    unsigned name_len;
+    const char *desc;
+    unsigned desc_len;
+    int is_static;
+    int has_const;
+    long long val;
+    const char *cstr;
+    unsigned cstr_len;
+    StrVal *sval;
+};
+
 struct JClass {
     CPEntry cp[256];
     int cp_n;
     Method methods[64];
     int m_n;
+    Field fields[32];
+    int f_n;
     BootArg boot[16];
     int boot_n;
     char name[128];
@@ -236,15 +260,43 @@ static bool parse_class(const unsigned char *src, unsigned n)
     off += 2 + (unsigned)ifaces * 2;
     int fields = u2_at(src, off, n);
     off += 2;
+    cls.f_n = 0;
     for (int f = 0; f < fields; f++) {
-        off += 6;
-        int ac = u2_at(src, off, n);
-        off += 2;
+        if (off + 8 > n) { fail("classfile tronque"); return false; }
+        int facc = u2_at(src, off, n);
+        int fni = u2_at(src, off + 2, n);
+        int fdi = u2_at(src, off + 4, n);
+        int ac = u2_at(src, off + 6, n);
+        off += 8;
+        const char *fn = 0, *fd = 0;
+        unsigned fnl = 0, fdl = 0;
+        if (!cp_utf(fni, &fn, &fnl) || !cp_utf(fdi, &fd, &fdl)) return false;
+        Field fld;
+        fld.name = fn; fld.name_len = fnl;
+        fld.desc = fd; fld.desc_len = fdl;
+        fld.is_static = (facc & 8) != 0;
+        fld.has_const = 0; fld.val = 0; fld.cstr = 0; fld.cstr_len = 0; fld.sval = 0;
         for (int a = 0; a < ac; a++) {
-            off += 2;
-            unsigned al = u4_at(src, off, n);
-            off += 4 + al;
+            int an = u2_at(src, off, n);
+            unsigned al = u4_at(src, off + 2, n);
+            off += 6;
+            const char *ap = 0;
+            unsigned apl = 0;
+            if (cp_utf(an, &ap, &apl) && str_eq(ap, apl, "ConstantValue") && al == 2) {
+                int ci = u2_at(src, off, n);
+                if (ci > 0 && ci < cls.cp_n) {
+                    if (cls.cp[ci].tag == 3) { fld.val = (int)cls.cp[ci].num; fld.has_const = 1; }
+                    else if (cls.cp[ci].tag == 8) {
+                        const char *sp = 0; unsigned spl = 0;
+                        if (cp_utf(cls.cp[ci].a, &sp, &spl)) {
+                            fld.cstr = sp; fld.cstr_len = spl; fld.has_const = 1;
+                        }
+                    }
+                }
+            }
+            off += al;
         }
+        if (fld.is_static && cls.f_n < 32) cls.fields[cls.f_n++] = fld;
     }
     int methods = u2_at(src, off, n);
     off += 2;
@@ -405,20 +457,24 @@ struct StrVal {
 };
 
 struct Obj {
-    int kind; /* 1 = StringBuilder, 3 = PrintStream.out */
+    int kind; /* 1 = StringBuilder, 3 = System.out, 4 = System.err */
     unsigned len;
     char buf[512];
 };
 
 struct ArrVal {
     int len;
-    long long e[16];
+    long long e[256];
 };
 
 static StrVal strpool[128];
 static int str_n;
 static Obj objpool[64];
 static int obj_n;
+static ArrVal arrpool[32];
+static int arr_n;
+static int exit_code;
+static bool did_exit;
 
 static StrVal *make_str_ref(const char *p, unsigned len)
 {
@@ -440,6 +496,18 @@ static StrVal *make_str_copy(const char *p, unsigned len)
     return s;
 }
 
+static StrVal *make_str_concat(const char *a, unsigned an, const char *b, unsigned bn)
+{
+    if (str_n >= 128) { fail("trop de chaines allouees"); return 0; }
+    StrVal *s = &strpool[str_n++];
+    unsigned n = 0;
+    for (unsigned i = 0; i < an && n < sizeof s->own; i++) s->own[n++] = a[i];
+    for (unsigned i = 0; i < bn && n < sizeof s->own; i++) s->own[n++] = b[i];
+    s->p = s->own;
+    s->len = n;
+    return s;
+}
+
 static Obj *make_sb(void)
 {
     if (obj_n >= 64) { fail("trop d'objets alloues"); return 0; }
@@ -449,28 +517,44 @@ static Obj *make_sb(void)
     return o;
 }
 
-static Obj *make_out(void)
+static Obj *make_out(int kind)
 {
     if (obj_n >= 64) { fail("trop d'objets alloues"); return 0; }
     Obj *o = &objpool[obj_n++];
-    o->kind = 3;
+    o->kind = kind;
     o->len = 0;
     return o;
 }
 
-static void print_int(long long v)
+static ArrVal *make_arr(int len)
+{
+    if (arr_n >= 32) { fail("trop de tableaux alloues"); return 0; }
+    if (len < 0) { fail("taille de tableau negative"); return 0; }
+    if (len > 256) { fail("tableau trop grand"); return 0; }
+    ArrVal *a = &arrpool[arr_n++];
+    a->len = len;
+    for (int i = 0; i < len; i++) a->e[i] = 0;
+    return a;
+}
+
+static int fmt_long(long long x, char *out)
 {
     char b[32];
     int n = 0;
-    long long x = (int)v;
-    unsigned long long u;
-    if (x < 0) { out_write(1, "-", 1); u = (unsigned long long)(-x); }
-    else u = (unsigned long long)x;
+    unsigned long long u = (x < 0) ? (0ULL - (unsigned long long)x) : (unsigned long long)x;
     if (u == 0) b[n++] = '0';
     while (u > 0 && n < 30) { b[n++] = (char)('0' + (u % 10)); u /= 10; }
+    int k = 0;
+    if (x < 0) out[k++] = '-';
+    while (n > 0) out[k++] = b[--n];
+    return k;
+}
+
+static void print_int_fd(int fd, int v)
+{
     char r[32];
-    for (int i = 0; i < n; i++) r[i] = b[n - 1 - i];
-    out_write(1, r, (unsigned long)n);
+    int n = fmt_long((long long)v, r);
+    out_write(fd, r, (unsigned long)n);
 }
 
 static void sb_append(Obj *o, const char *p, unsigned n)
@@ -528,59 +612,77 @@ static long long do_invoke_virtual(const char *cname, unsigned clen, const char 
             arg = stack[--*sp];
         }
         if (*sp <= 0) { fail("pile vide (System.out)"); return 0; }
-        (*sp)--; /* receiver */
+        Obj *o = (Obj *)stack[--*sp];
+        if (!o || (o->kind != 3 && o->kind != 4)) { fail("PrintStream: objet invalide"); return 0; }
+        int fd = (o->kind == 4) ? 2 : 1;
         bool println = str_eq(name, nl, "println");
         if (np == 0) {
-            if (println) out_write(1, "\n", 1);
+            if (println) out_write(fd, "\n", 1);
             return 0;
         }
         if (str_starts(desc, dl, "(Ljava/lang/String;)")) {
             StrVal *s = (StrVal *)arg;
             if (!s) { fail("println: chaine nulle"); return 0; }
-            out_write(1, s->p, s->len);
-            if (println) out_write(1, "\n", 1);
+            out_write(fd, s->p, s->len);
+            if (println) out_write(fd, "\n", 1);
             return 0;
         }
         if (str_starts(desc, dl, "(I)")) {
-            print_int(arg);
-            if (println) out_write(1, "\n", 1);
+            print_int_fd(fd, (int)arg);
+            if (println) out_write(fd, "\n", 1);
+            return 0;
+        }
+        if (str_starts(desc, dl, "(J)")) {
+            char t[32];
+            int tn = fmt_long(arg, t);
+            out_write(fd, t, (unsigned long)tn);
+            if (println) out_write(fd, "\n", 1);
             return 0;
         }
         if (str_starts(desc, dl, "(C)")) {
             char ch = (char)arg;
-            out_write(1, &ch, 1);
-            if (println) out_write(1, "\n", 1);
+            out_write(fd, &ch, 1);
+            if (println) out_write(fd, "\n", 1);
+            return 0;
+        }
+        if (str_starts(desc, dl, "(Z)")) {
+            const char *z = arg ? "true" : "false";
+            out_write(fd, z, arg ? 4 : 5);
+            if (println) out_write(fd, "\n", 1);
             return 0;
         }
         fail("PrintStream: surcharge non supportee");
         return 0;
     }
     if (str_eq(cname, clen, "java/lang/StringBuilder")) {
-        long long arg = 0;
-        if (np > 0) {
+        long long a[4] = { 0, 0, 0, 0 };
+        if (np > 4) { fail("StringBuilder: trop d'arguments"); return 0; }
+        for (int i = np - 1; i >= 0; i--) {
             if (*sp <= 0) { fail("pile vide (StringBuilder)"); return 0; }
-            arg = stack[--*sp];
+            a[i] = stack[--*sp];
         }
         if (*sp <= 0) { fail("pile vide (StringBuilder this)"); return 0; }
         Obj *o = (Obj *)stack[--*sp];
         if (!o || o->kind != 1) { fail("StringBuilder: objet invalide"); return 0; }
         if (str_eq(name, nl, "append")) {
+            if (np != 1) { fail("StringBuilder.append: arite"); return 0; }
             if (str_starts(desc, dl, "(Ljava/lang/String;)")) {
-                StrVal *s = (StrVal *)arg;
+                StrVal *s = (StrVal *)a[0];
                 if (s) sb_append(o, s->p, s->len);
             } else if (str_starts(desc, dl, "(I)")) {
-                char b[32];
-                int n = 0;
-                long long x = (int)arg;
-                unsigned long long u;
-                if (x < 0) { b[n++] = '-'; u = (unsigned long long)(-x); }
-                else u = (unsigned long long)x;
-                char t[24];
-                int tn = 0;
-                if (u == 0) t[tn++] = '0';
-                while (u > 0 && tn < 22) { t[tn++] = (char)('0' + (u % 10)); u /= 10; }
-                while (tn > 0 && n < 30) b[n++] = t[--tn];
-                sb_append(o, b, (unsigned)n);
+                char t[32];
+                int tn = fmt_long((long long)(int)a[0], t);
+                sb_append(o, t, (unsigned)tn);
+            } else if (str_starts(desc, dl, "(J)")) {
+                char t[32];
+                int tn = fmt_long(a[0], t);
+                sb_append(o, t, (unsigned)tn);
+            } else if (str_starts(desc, dl, "(C)")) {
+                char ch = (char)a[0];
+                sb_append(o, &ch, 1);
+            } else if (str_starts(desc, dl, "(Z)")) {
+                const char *z = a[0] ? "true" : "false";
+                sb_append(o, z, a[0] ? 4 : 5);
             } else {
                 fail("StringBuilder.append: type non supporte");
                 return 0;
@@ -588,18 +690,124 @@ static long long do_invoke_virtual(const char *cname, unsigned clen, const char 
             stack[(*sp)++] = (long long)o;
             return 0;
         }
-        if (str_eq(name, nl, "toString")) {
+        if (str_eq(name, nl, "toString") && np == 0) {
             StrVal *s = make_str_copy(o->buf, o->len);
+            if (!s) return 0;
             stack[(*sp)++] = (long long)s;
+            return 0;
+        }
+        if (str_eq(name, nl, "length") && np == 0) {
+            stack[(*sp)++] = (long long)o->len;
             return 0;
         }
         fail("StringBuilder: methode non supportee");
         return 0;
     }
-    if (str_eq(cname, clen, "java/lang/String") && str_eq(name, nl, "length") && np == 0) {
-        if (*sp <= 0) { fail("pile vide (String.length)"); return 0; }
+    if (str_eq(cname, clen, "java/lang/String")) {
+        long long a[4] = { 0, 0, 0, 0 };
+        if (np > 4) { fail("String: trop d'arguments"); return 0; }
+        for (int i = np - 1; i >= 0; i--) {
+            if (*sp <= 0) { fail("pile vide (String)"); return 0; }
+            a[i] = stack[--*sp];
+        }
+        if (*sp <= 0) { fail("pile vide (String this)"); return 0; }
         StrVal *s = (StrVal *)stack[--*sp];
-        stack[(*sp)++] = s ? (long long)s->len : 0;
+        if (str_eq(name, nl, "length") && np == 0) {
+            stack[(*sp)++] = s ? (long long)s->len : 0;
+            return 0;
+        }
+        if (!s) { fail("String: chaine nulle"); return 0; }
+        if (str_eq(name, nl, "equals") && np == 1) {
+            StrVal *b = (StrVal *)a[0];
+            int eq = b && b->len == s->len;
+            if (eq)
+                for (unsigned i = 0; i < s->len; i++)
+                    if (s->p[i] != b->p[i]) { eq = 0; break; }
+            stack[(*sp)++] = eq;
+            return 0;
+        }
+        if (str_eq(name, nl, "isEmpty") && np == 0) {
+            stack[(*sp)++] = s->len == 0;
+            return 0;
+        }
+        if (str_eq(name, nl, "charAt") && np == 1) {
+            int ix = (int)a[0];
+            if (ix < 0 || (unsigned)ix >= s->len) { fail("String.charAt hors limites"); return 0; }
+            stack[(*sp)++] = (long long)(unsigned char)s->p[ix];
+            return 0;
+        }
+        if (str_eq(name, nl, "substring") && (np == 1 || np == 2)) {
+            int b = (int)a[0];
+            int e = np == 2 ? (int)a[1] : (int)s->len;
+            if (b < 0 || e < b || (unsigned)e > s->len) { fail("String.substring hors limites"); return 0; }
+            StrVal *r = make_str_copy(s->p + b, (unsigned)(e - b));
+            if (!r) return 0;
+            stack[(*sp)++] = (long long)r;
+            return 0;
+        }
+        if ((str_eq(name, nl, "toUpperCase") || str_eq(name, nl, "toLowerCase")) && np == 0) {
+            bool up = name[2] == 'U';
+            StrVal *r = make_str_copy(s->p, s->len);
+            if (!r) return 0;
+            for (unsigned i = 0; i < r->len; i++) {
+                char c = r->own[i];
+                if (up && c >= 'a' && c <= 'z') r->own[i] = (char)(c - 'a' + 'A');
+                if (!up && c >= 'A' && c <= 'Z') r->own[i] = (char)(c - 'A' + 'a');
+            }
+            stack[(*sp)++] = (long long)r;
+            return 0;
+        }
+        if (str_eq(name, nl, "indexOf") && np == 1) {
+            if (str_starts(desc, dl, "(Ljava/lang/String;)")) {
+                StrVal *b = (StrVal *)a[0];
+                int found = -1;
+                if (b && b->len <= s->len) {
+                    for (unsigned i = 0; i + b->len <= s->len && found < 0; i++) {
+                        bool m = true;
+                        for (unsigned k = 0; k < b->len; k++)
+                            if (s->p[i + k] != b->p[k]) { m = false; break; }
+                        if (m) found = (int)i;
+                    }
+                }
+                stack[(*sp)++] = found;
+                return 0;
+            }
+            if (str_starts(desc, dl, "(I)")) {
+                int ch = (int)a[0];
+                int found = -1;
+                for (unsigned i = 0; i < s->len; i++)
+                    if ((unsigned char)s->p[i] == (unsigned char)ch) { found = (int)i; break; }
+                stack[(*sp)++] = found;
+                return 0;
+            }
+            fail("String.indexOf: type non supporte");
+            return 0;
+        }
+        if ((str_eq(name, nl, "startsWith") || str_eq(name, nl, "endsWith")) && np == 1) {
+            StrVal *b = (StrVal *)a[0];
+            int r = 0;
+            if (b && b->len <= s->len) {
+                const char *q = str_eq(name, nl, "startsWith") ? s->p : s->p + (s->len - b->len);
+                r = 1;
+                for (unsigned k = 0; k < b->len; k++)
+                    if (q[k] != b->p[k]) { r = 0; break; }
+            }
+            stack[(*sp)++] = r;
+            return 0;
+        }
+        if (str_eq(name, nl, "concat") && np == 1) {
+            StrVal *b = (StrVal *)a[0];
+            if (!b) { fail("String.concat: chaine nulle"); return 0; }
+            StrVal *r = make_str_concat(s->p, s->len, b->p, b->len);
+            if (!r) return 0;
+            stack[(*sp)++] = (long long)r;
+            return 0;
+        }
+        if (str_eq(name, nl, "toString") && np == 0) {
+            stack[(*sp)++] = (long long)s;
+            return 0;
+        }
+        fail("String: methode non supportee");
         return 0;
     }
     (void)do_invoke_virtual;
@@ -618,7 +826,7 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
     unsigned pc = 0;
     const unsigned char *code = meth->code;
     unsigned clen = meth->code_len;
-    while (pc < clen && !failed) {
+    while (pc < clen && !failed && !did_exit) {
         unsigned char op = code[pc++];
         if (op == 0x00) { /* nop */
         } else if (op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x06 ||
@@ -701,6 +909,13 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 if (failed) break;
                 stack[sp - 1] = r;
             }
+        } else if (op == 0x85 || op == 0x88 || op == 0x91 || op == 0x92 || op == 0x93) { /* i2l l2i i2b i2c i2s */
+            if (sp <= 0) { fail("pile vide (cast)"); break; }
+            long long v = stack[sp - 1];
+            if (op == 0x91) stack[sp - 1] = (long long)(signed char)(int)v;
+            else if (op == 0x92) stack[sp - 1] = (long long)(unsigned short)(int)v;
+            else if (op == 0x93) stack[sp - 1] = (long long)(short)(int)v;
+            else if (op == 0x88) stack[sp - 1] = (long long)(int)v;
         } else if (op == 0x84) { /* iinc */
             int idx = code[pc++];
             int c = (signed char)code[pc++];
@@ -735,21 +950,101 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
             int off = (short)((code[pc] << 8) | code[pc + 1]);
             pc += 2;
             pc = (unsigned)((long)(pc - 3) + off);
+        } else if (op == 0xaa || op == 0xab) { /* tableswitch / lookupswitch */
+            unsigned base = pc - 1;
+            unsigned p = pc;
+            while (p & 3) p++;
+            if (p + 12 > clen) { fail("switch tronque"); break; }
+            if (sp <= 0) { fail("pile vide (switch)"); break; }
+            long long key = stack[--sp];
+            int def = (int)(((unsigned)code[p] << 24) | ((unsigned)code[p + 1] << 16) |
+                            ((unsigned)code[p + 2] << 8) | code[p + 3]);
+            long long target = (long long)base + def;
+            if (op == 0xaa) {
+                int low = (int)(((unsigned)code[p + 4] << 24) | ((unsigned)code[p + 5] << 16) |
+                                ((unsigned)code[p + 6] << 8) | code[p + 7]);
+                int high = (int)(((unsigned)code[p + 8] << 24) | ((unsigned)code[p + 9] << 16) |
+                                 ((unsigned)code[p + 10] << 8) | code[p + 11]);
+                long long ix = key - low;
+                if (low <= high && ix >= 0 && ix <= (long long)(high - low)) {
+                    unsigned q = p + 12 + (unsigned)ix * 4;
+                    if (q + 4 > clen) { fail("tableswitch tronque"); break; }
+                    int off = (int)(((unsigned)code[q] << 24) | ((unsigned)code[q + 1] << 16) |
+                                    ((unsigned)code[q + 2] << 8) | code[q + 3]);
+                    target = (long long)base + off;
+                }
+            } else {
+                int npairs = (int)(((unsigned)code[p + 4] << 24) | ((unsigned)code[p + 5] << 16) |
+                                   ((unsigned)code[p + 6] << 8) | code[p + 7]);
+                for (int i = 0; i < npairs; i++) {
+                    unsigned q = p + 8 + (unsigned)i * 8;
+                    if (q + 8 > clen) { fail("lookupswitch tronque"); break; }
+                    int match = (int)(((unsigned)code[q] << 24) | ((unsigned)code[q + 1] << 16) |
+                                      ((unsigned)code[q + 2] << 8) | code[q + 3]);
+                    if (key == match) {
+                        int off = (int)(((unsigned)code[q + 4] << 24) | ((unsigned)code[q + 5] << 16) |
+                                        ((unsigned)code[q + 6] << 8) | code[q + 7]);
+                        target = (long long)base + off;
+                        break;
+                    }
+                }
+            }
+            if (failed) break;
+            if (target < 0 || (unsigned long long)target > clen) { fail("switch: cible invalide"); break; }
+            pc = (unsigned)target;
+        } else if (op == 0xc6 || op == 0xc7) { /* ifnull / ifnonnull */
+            int off = (short)((code[pc] << 8) | code[pc + 1]);
+            pc += 2;
+            if (sp <= 0) { fail("pile vide (ifnull)"); break; }
+            long long v = stack[--sp];
+            bool take = (op == 0xc6) ? (v == 0) : (v != 0);
+            if (take) pc = (unsigned)((long)(pc - 3) + off);
         } else if (op == 0xac || op == 0xad || op == 0xb0) { /* ireturn/lreturn/areturn */
             if (sp <= 0) { fail("pile vide (return)"); break; }
             return stack[--sp];
         } else if (op == 0xb1) { /* return */
             return 0;
-        } else if (op == 0xb2) { /* getstatic */
+        } else if (op == 0xb2 || op == 0xb3) { /* getstatic / putstatic */
             int idx = (code[pc] << 8) | code[pc + 1];
             pc += 2;
             const char *cn = 0, *nm = 0, *ds = 0;
             unsigned cnl = 0, nml = 0, dsl = 0;
             if (!cp_ref(idx, &cn, &cnl, &nm, &nml, &ds, &dsl)) break;
-            if (str_eq(cn, cnl, "java/lang/System") && str_eq(nm, nml, "out")) {
-                stack[sp++] = (long long)make_out();
+            if (str_eq(cn, cnl, "java/lang/System") && (str_eq(nm, nml, "out") || str_eq(nm, nml, "err"))) {
+                Obj *o = make_out(str_eq(nm, nml, "err") ? 4 : 3);
+                if (!o) break;
+                stack[sp++] = (long long)o;
+            } else if (str_eq(cn, cnl, cls.name)) {
+                int fi = -1;
+                for (int k = 0; k < cls.f_n; k++) {
+                    if (cls.fields[k].name_len == nml) {
+                        bool eq = true;
+                        for (unsigned z = 0; z < nml; z++)
+                            if (cls.fields[k].name[z] != nm[z]) { eq = false; break; }
+                        if (eq) { fi = k; break; }
+                    }
+                }
+                if (fi < 0) { fail("champ statique introuvable"); break; }
+                Field &f = cls.fields[fi];
+                bool isref = dsl > 0 && (ds[0] == 'L' || ds[0] == '[');
+                if (op == 0xb2) {
+                    if (isref) {
+                        if (!f.sval && f.has_const && f.cstr) {
+                            f.sval = make_str_ref(f.cstr, f.cstr_len);
+                            if (!f.sval) break;
+                        }
+                        stack[sp++] = (long long)f.sval;
+                    } else {
+                        stack[sp++] = f.val;
+                    }
+                } else {
+                    if (sp <= 0) { fail("pile vide (putstatic)"); break; }
+                    long long v = stack[--sp];
+                    if (isref) { f.sval = (StrVal *)v; f.val = 0; }
+                    else { f.val = (int)v; f.sval = 0; }
+                }
             } else {
-                fail("getstatic non supporte");
+                fail("getstatic/putstatic non supporte");
                 break;
             }
         } else if (op == 0xb6 || op == 0xb7) { /* invokevirtual / invokespecial */
@@ -765,6 +1060,16 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
             if (op == 0xb7) { /* invokespecial: StringBuilder.<init> or Object.<init> */
                 int np = count_params(ds, dsl);
                 if (sp < np + 1) { fail("pile vide (invokespecial)"); break; }
+                if (str_eq(cn, cnl, "java/lang/StringBuilder") && str_eq(nm, nml, "<init>")) {
+                    long long a0 = np > 0 ? stack[sp - 1] : 0;
+                    Obj *o = (Obj *)stack[sp - np - 1];
+                    sp -= np + 1;
+                    if (o && o->kind == 1 && np == 1 && str_starts(ds, dsl, "(Ljava/lang/String;)")) {
+                        StrVal *s = (StrVal *)a0;
+                        if (s) sb_append(o, s->p, s->len);
+                    }
+                    continue;
+                }
                 sp -= np + 1;
                 continue;
             }
@@ -776,6 +1081,87 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
             const char *cn = 0, *nm = 0, *ds = 0;
             unsigned cnl = 0, nml = 0, dsl = 0;
             if (!cp_ref(idx, &cn, &cnl, &nm, &nml, &ds, &dsl)) break;
+            if (str_eq(cn, cnl, "java/lang/System") && str_eq(nm, nml, "exit")) {
+                int np = count_params(ds, dsl);
+                if (sp < np) { fail("pile vide (System.exit)"); break; }
+                long long v = np > 0 ? stack[--sp] : 0;
+                exit_code = (int)v;
+                did_exit = true;
+                return 0;
+            }
+            if (str_eq(cn, cnl, "java/lang/Integer")) {
+                if (str_eq(nm, nml, "parseInt") && str_starts(ds, dsl, "(Ljava/lang/String;)")) {
+                    if (sp <= 0) { fail("pile vide (parseInt)"); break; }
+                    StrVal *sv = (StrVal *)stack[--sp];
+                    if (!sv || sv->len == 0) { fail("Integer.parseInt: chaine vide"); break; }
+                    unsigned k = 0;
+                    int sign = 1;
+                    long long r = 0;
+                    if (sv->p[0] == '-') { sign = -1; k = 1; }
+                    else if (sv->p[0] == '+') k = 1;
+                    if (k >= sv->len) { fail("Integer.parseInt: nombre invalide"); break; }
+                    bool ok = true;
+                    for (; k < sv->len; k++) {
+                        char c = sv->p[k];
+                        if (c < '0' || c > '9') { ok = false; break; }
+                        r = r * 10 + (c - '0');
+                        if (r > 2147483647LL) { ok = false; break; }
+                    }
+                    if (!ok) { fail("Integer.parseInt: nombre invalide"); break; }
+                    stack[sp++] = (long long)(int)(sign * r);
+                    continue;
+                }
+                if (str_eq(nm, nml, "toString") && str_starts(ds, dsl, "(I)")) {
+                    if (sp <= 0) { fail("pile vide (Integer.toString)"); break; }
+                    int v = (int)stack[--sp];
+                    char t[32];
+                    int tn = fmt_long((long long)v, t);
+                    StrVal *r = make_str_copy(t, (unsigned)tn);
+                    if (!r) break;
+                    stack[sp++] = (long long)r;
+                    continue;
+                }
+            }
+            if (str_eq(cn, cnl, "java/lang/String") && str_eq(nm, nml, "valueOf")) {
+                if (sp <= 0) { fail("pile vide (String.valueOf)"); break; }
+                long long v = stack[--sp];
+                StrVal *r = 0;
+                if (str_starts(ds, dsl, "(I)")) {
+                    char t[32];
+                    int tn = fmt_long((long long)(int)v, t);
+                    r = make_str_copy(t, (unsigned)tn);
+                } else if (str_starts(ds, dsl, "(C)")) {
+                    char ch = (char)v;
+                    r = make_str_copy(&ch, 1);
+                } else if (str_starts(ds, dsl, "(Z)")) {
+                    const char *z = v ? "true" : "false";
+                    r = make_str_copy(z, v ? 4 : 5);
+                } else {
+                    fail("String.valueOf: type non supporte");
+                    break;
+                }
+                if (!r) break;
+                stack[sp++] = (long long)r;
+                continue;
+            }
+            if (str_eq(cn, cnl, "java/lang/Math")) {
+                int np = count_params(ds, dsl);
+                if (sp < np) { fail("pile vide (Math)"); break; }
+                if (str_eq(nm, nml, "abs") && np == 1) {
+                    int v = (int)stack[--sp];
+                    stack[sp++] = (long long)(v < 0 ? -v : v);
+                    continue;
+                }
+                if ((str_eq(nm, nml, "max") || str_eq(nm, nml, "min")) && np == 2) {
+                    int b = (int)stack[--sp];
+                    int a = (int)stack[--sp];
+                    bool mx = str_eq(nm, nml, "max");
+                    stack[sp++] = (long long)((mx ? (a > b) : (a < b)) ? a : b);
+                    continue;
+                }
+                fail("Math: methode non supportee");
+                break;
+            }
             if (!str_eq(cn, cnl, cls.name)) { fail("invokestatic vers une autre classe non supporte"); break; }
             Method *target = find_method(nm, nml, ds, dsl);
             if (!target) { fail("methode introuvable"); break; }
@@ -809,13 +1195,26 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
             if (sp < np) { fail("pile vide (invokedynamic)"); break; }
             long long va[16];
             for (int k = np - 1; k >= 0; k--) va[k] = stack[--sp];
-            /* parameter kinds from descriptor (I, C, etc. vs L...;) */
-            bool is_ref[16];
+            /* parameter kinds from descriptor: R = reference, C = char, Z = boolean, I = other */
+            char kind[16];
             int pi = 0;
             for (unsigned k = 1; k < dsl && ds[k] != ')' && pi < 16; ) {
-                if (ds[k] == '[') { is_ref[pi] = true; k++; while (k < dsl && ds[k] == '[') k++; if (ds[k] == 'L') k++; else k++; pi++; continue; }
-                if (ds[k] == 'L') { is_ref[pi] = true; while (k < dsl && ds[k] != ';') k++; if (k < dsl) k++; }
-                else { is_ref[pi] = false; k++; }
+                if (ds[k] == '[') {
+                    kind[pi] = 'R';
+                    while (k < dsl && ds[k] == '[') k++;
+                    if (k < dsl && ds[k] == 'L') { while (k < dsl && ds[k] != ';') k++; if (k < dsl) k++; }
+                    else if (k < dsl) k++;
+                    pi++;
+                    continue;
+                }
+                if (ds[k] == 'L') {
+                    kind[pi] = 'R';
+                    while (k < dsl && ds[k] != ';') k++;
+                    if (k < dsl) k++;
+                } else {
+                    kind[pi] = ds[k];
+                    k++;
+                }
                 pi++;
             }
             char tmp[512];
@@ -824,19 +1223,20 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
             for (unsigned k = 0; k < rl && tn < sizeof tmp - 16; k++) {
                 unsigned char ch = (unsigned char)recipe[k];
                 if (ch == 0x01 && argno < pi) {
-                    if (is_ref[argno]) {
+                    if (kind[argno] == 'R') {
                         StrVal *s = (StrVal *)va[argno];
                         if (s) for (unsigned z = 0; z < s->len && tn < sizeof tmp - 1; z++) tmp[tn++] = s->p[z];
+                    } else if (kind[argno] == 'C') {
+                        char c = (char)va[argno];
+                        if (tn < sizeof tmp - 1) tmp[tn++] = c;
+                    } else if (kind[argno] == 'Z') {
+                        const char *z = va[argno] ? "true" : "false";
+                        unsigned zl = va[argno] ? 4 : 5;
+                        for (unsigned q = 0; q < zl && tn < sizeof tmp - 1; q++) tmp[tn++] = z[q];
                     } else {
-                        long long x = (int)va[argno];
                         char b[24];
-                        int bn = 0;
-                        unsigned long long u;
-                        if (x < 0) { if (tn < sizeof tmp - 1) tmp[tn++] = '-'; u = (unsigned long long)(-x); }
-                        else u = (unsigned long long)x;
-                        if (u == 0) b[bn++] = '0';
-                        while (u > 0 && bn < 22) { b[bn++] = (char)('0' + (u % 10)); u /= 10; }
-                        while (bn > 0 && tn < sizeof tmp - 1) tmp[tn++] = b[--bn];
+                        int bn = fmt_long((long long)(int)va[argno], b);
+                        for (int q = 0; q < bn && tn < sizeof tmp - 1; q++) tmp[tn++] = b[q];
                     }
                     argno++;
                 } else if (ch != 0x01 && ch != 0x02) {
@@ -858,19 +1258,54 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 fail("new: classe non supportee");
                 break;
             }
+        } else if (op == 0xbc || op == 0xbd) { /* newarray / anewarray */
+            if (op == 0xbc) pc += 1; /* atype */
+            else pc += 2; /* class index */
+            if (sp <= 0) { fail("pile vide (newarray)"); break; }
+            int len = (int)stack[--sp];
+            ArrVal *a = make_arr(len);
+            if (!a) break;
+            stack[sp++] = (long long)a;
         } else if (op == 0xbe) { /* arraylength */
             if (sp <= 0) { fail("pile vide (arraylength)"); break; }
             ArrVal *a = (ArrVal *)stack[--sp];
             if (!a) { fail("arraylength: tableau nul"); break; }
             stack[sp++] = a->len;
-        } else if (op == 0x32) { /* aaload */
-            if (sp < 2) { fail("pile vide (aaload)"); break; }
+        } else if (op >= 0x2e && op <= 0x35) { /* iaload..saload */
+            if (sp < 2) { fail("pile vide (chargement tableau)"); break; }
             int ix = (int)stack[--sp];
             ArrVal *a = (ArrVal *)stack[--sp];
-            if (!a || ix < 0 || ix >= a->len) { fail("aaload: index invalide"); break; }
+            if (!a) { fail("tableau nul"); break; }
+            if (ix < 0 || ix >= a->len) { fail("index de tableau invalide"); break; }
             stack[sp++] = a->e[ix];
+        } else if (op >= 0x4f && op <= 0x56) { /* iastore..sastore */
+            if (sp < 3) { fail("pile vide (stockage tableau)"); break; }
+            long long v = stack[--sp];
+            int ix = (int)stack[--sp];
+            ArrVal *a = (ArrVal *)stack[--sp];
+            if (!a) { fail("tableau nul"); break; }
+            if (ix < 0 || ix >= a->len) { fail("index de tableau invalide"); break; }
+            a->e[ix] = v;
         } else if (op == 0xc0) { /* checkcast */
             pc += 2;
+        } else if (op == 0xc1) { /* instanceof */
+            int idx = (code[pc] << 8) | code[pc + 1];
+            pc += 2;
+            const char *cn = 0;
+            unsigned cnl = 0;
+            if (!cp_class_name(idx, &cn, &cnl)) break;
+            if (sp <= 0) { fail("pile vide (instanceof)"); break; }
+            long long v = stack[--sp];
+            int r = 0;
+            if (v) {
+                if (str_eq(cn, cnl, "java/lang/StringBuilder")) {
+                    Obj *o = (Obj *)v;
+                    r = o->kind == 1;
+                } else if (str_eq(cn, cnl, "java/lang/String") || str_eq(cn, cnl, "java/lang/Object")) {
+                    r = 1;
+                }
+            }
+            stack[sp++] = r;
         } else {
             fail("opcode JVM non supporte");
             break;
@@ -882,7 +1317,7 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
 static int jvm_main(int argc, char **argv)
 {
     if (argc >= 2 && str_eq(argv[1], slen(argv[1]), "-version")) {
-        const char *v = "WindClone Java VM 0.1.645 (machine libre, classfile 45-61, jars stored/deflate)\n";
+        const char *v = "WindClone Java VM 0.1.829 (machine libre, classfile 45-61, jars stored/deflate)\n";
         out_write(1, v, slen(v));
         return 0;
     }
@@ -957,25 +1392,37 @@ static int jvm_main(int argc, char **argv)
     }
     Method *clinit = find_method("<clinit>", 9, "()V", 3);
     if (clinit) call_method(clinit, 0, 0, 0);
+    if (did_exit) return exit_code;
     Method *main_m = find_method("main", 4, "([Ljava/lang/String;)V", 22);
     if (!main_m) {
         const char *m = "java: main(String[]) introuvable\n";
         out_write(2, m, slen(m));
         return 1;
     }
-    ArrVal args_arr;
-    args_arr.len = argc - 3;
-    if (args_arr.len > 16) args_arr.len = 16;
-    for (int a = 0; a < args_arr.len; a++)
-        args_arr.e[a] = (long long)make_str_ref(argv[a + 3], slen(argv[a + 3]));
-    long long main_args[1] = { (long long)&args_arr };
-    call_method(main_m, main_args, 1, 0);
+    int nargs = argc - 3;
+    if (nargs < 0) nargs = 0;
+    if (nargs > 16) nargs = 16;
+    ArrVal *args_arr = make_arr(nargs);
+    if (!args_arr) {
+        out_write(2, "java: ", 6);
+        out_write(2, errmsg, slen(errmsg));
+        out_write(2, "\n", 1);
+        return 1;
+    }
+    for (int a = 0; a < nargs; a++) {
+        StrVal *s = make_str_ref(argv[a + 3], slen(argv[a + 3]));
+        if (!s) break;
+        args_arr->e[a] = (long long)s;
+    }
+    long long main_args[1] = { (long long)args_arr };
+    if (!failed && !did_exit) call_method(main_m, main_args, 1, 0);
     if (failed) {
         out_write(2, "java: ", 6);
         out_write(2, errmsg, slen(errmsg));
         out_write(2, "\n", 1);
         return 1;
     }
+    if (did_exit) return exit_code;
     return 0;
 }
 

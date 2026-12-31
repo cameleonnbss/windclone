@@ -306,6 +306,121 @@ printf 'a\302\240b c\n' > "$TMP/u5"
 run awk_utf8_nbsp '0' '3|a|b|' env LC_ALL=fr_FR.UTF-8 "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|%s|\n", NF, $1, $2 }' "$TMP/u5"
 run awk_C_nbsp '0' '2|a b|' env LC_ALL=C "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|\n", NF, $1 }' "$TMP/u5"
 
+# ---- 0.1.819 : grep/sed/awk, modele GNU ----
+printf 'banana\n' > "$TMP/gn1"
+printf 'cat\nscatter\nconcat\n' > "$TMP/gn2"
+printf 'foo foo\nfoo\n' > "$TMP/gn3"
+printf 'needle1\nneedle2\nneedle3\nneedle4\n' > "$TMP/gn4"
+printf 'abc123def\nxyz\n' > "$TMP/gn5"
+printf 'hit1\nctx1\nnone\nhit2\nctx2\n' > "$TMP/gcA"
+printf 'none\nctx1\nhit1\nnone2\nctx2\nhit2\n' > "$TMP/gcB"
+printf 'hit1\nctx\nnone\nnone2\nhit2\n' > "$TMP/gcC"
+run grep_o2 '0' 'a
+a
+a' "$GREP" -o 'a' "$TMP/gn1"
+run grep_w2 '0' 'cat' "$GREP" -w 'cat' "$TMP/gn2"
+run grep_x2 '0' 'foo' "$GREP" -x 'foo' "$TMP/gn3"
+run grep_m '0' 'needle1
+needle2' "$GREP" -m 2 'needle' "$TMP/gn4"
+run grep_mc '0' '2' "$GREP" -m 2 -c 'needle' "$TMP/gn4"
+run grep_cr '0' "$TMP/d/a.txt:1
+$TMP/d/b.txt:0
+$TMP/d/sub/c.txt:1" "$GREP" -c -r 'needle' "$TMP/d"
+run grep_E2 '0' 'abc123def
+xyz' "$GREP" -E 'abc|xyz' "$TMP/gn5"
+run grep_F3 '0' 'a.p line' "$GREP" -F 'a.p' "$TMP/g2"
+run grep_P '0' 'abc123def' "$GREP" -P '\d+' "$TMP/gn5"
+run grep_color_auto '0' 'banana' "$GREP" --color=auto 'ban' "$TMP/gn1"
+run grep_color_never '0' 'banana' "$GREP" --color=never 'ban' "$TMP/gn1"
+run grep_A '0' 'hit1
+ctx1
+--
+hit2
+ctx2' "$GREP" -A 1 'hit' "$TMP/gcA"
+run grep_B '0' 'ctx1
+hit1
+--
+ctx2
+hit2' "$GREP" -B 1 'hit' "$TMP/gcB"
+run grep_Cn '0' '1:hit1
+2-ctx
+--
+4-none2
+5:hit2' "$GREP" -C 1 -n 'hit' "$TMP/gcC"
+run grep_mA '0' 'needle1
+needle2' "$GREP" -m 1 -A 1 'needle' "$TMP/gn4"
+
+printf 'a\nb\nc\nd\ne\n' > "$TMP/sr"
+run sed_range25 '0' 'b
+c
+d
+e' "$SED" -n '2,5p' "$TMP/sr"
+run sed_step12 '0' 'a
+c
+e' "$SED" -n '1~2p' "$TMP/sr"
+run sed_step02 '0' 'b
+d' "$SED" -n '0~2p' "$TMP/sr"
+run sed_last '0' 'e' "$SED" -n '$p' "$TMP/sr"
+run sed_neg '0' 'a
+c
+d
+e' "$SED" -n '/b/!p' "$TMP/sr"
+run sed_s_I '0' 'apple
+banana
+cherry
+apricot' "$SED" 's/APPLE/apple/I' "$TMP/g1"
+run sed_s_amp_g '0' 'f[o][o] bar' "$SED" 's/o/[&]/g' "$TMP/s1"
+run sed_a '0' 'keep
+AFTER
+drop me
+end' "$SED" '1a AFTER' "$TMP/s3"
+run sed_i '0' 'keep
+BEFORE
+drop me
+end' "$SED" '2i BEFORE' "$TMP/s3"
+run sed_q2 '0' 'a
+b' "$SED" '2q' "$TMP/sr"
+
+run awk_printf_width '0' '   ab|cd   |007|ff' "$AWK" 'BEGIN { printf "%5s|%-5s|%03d|%x\n", "ab", "cd", 7, 255 }'
+run awk_sprintf '0' '0012-x' "$AWK" 'BEGIN { s = sprintf("%04d-%s", 12, "x"); print s }'
+run awk_ifelse '0' 'small
+big
+big' "$AWK" '{ if ($2 > 1) print "big"; else print "small" }' "$TMP/a1"
+run awk_forloop '0' '123' "$AWK" 'BEGIN { for (i = 1; i <= 3; i++) printf "%d", i; print "" }'
+run awk_whileloop '0' '012' "$AWK" 'BEGIN { i = 0; while (i < 3) { printf "%d", i; i++ } print "" }'
+run awk_forin_sum '0' '3' "$AWK" 'BEGIN { a["x"] = 1; a["y"] = 2; n = 0; for (k in a) n += a[k]; print n }'
+run awk_split2 '0' '3 a c' "$AWK" 'BEGIN { n = split("a:b:c", p, ":"); print n, p[1], p[3] }'
+run awk_sub2 '0' 'f0o bar' "$AWK" '{ x = $0; sub(/o/, "0", x); print x }' "$TMP/s1"
+run awk_FSOFS '0' 'a-b
+d-e' "$AWK" 'BEGIN { FS = ":"; OFS = "-" } { print $1, $2 }' "$TMP/a2"
+run awk_NFNR '0' '1:2:one
+2:2:two
+3:2:three' "$AWK" '{ print NR ":" NF ":" $1 }' "$TMP/a1"
+
+# ---- 0.1.821 : grep -e/-f/-L, sed hold space, awk getline ----
+printf 'foo\nbar\nbaz\n' > "$TMP/np"
+printf 'foo\nbar\n' > "$TMP/npat"
+run grep_F_multi '0' 'foo
+bar' "$GREP" -F -e foo -e bar "$TMP/np"
+printf 'foobar\nbaz\n' > "$TMP/npat2"
+run grep_E_multi '0' 'foobar
+baz' "$GREP" -E -e 'foo+' -e 'ba.' "$TMP/npat2"
+run grep_f_file '0' 'foo
+bar' "$GREP" -f "$TMP/npat" "$TMP/np"
+run grep_L_nomatch '0' "$TMP/np" "$GREP" -L zzz "$TMP/np"
+run sed_hold_g '0' 'a' "$SED" -n '1h;2g;2p' "$TMP/sr"
+printf 'a\nb\n' > "$TMP/two"
+run sed_hold_xG '0' 'a
+b' "$SED" -n '1h;2H;2x;$p' "$TMP/two"
+printf 'a\nb\nc\n' > "$TMP/gl"
+run awk_getline_main '0' 'got b
+2:b
+3:c' "$AWK" 'NR==1 { getline; print "got " $0 } { print NR ":" $0 }' "$TMP/gl"
+run awk_getline_file '0' '3' "$AWK" 'BEGIN { while ((getline line < "'"$TMP"'/np") > 0) n++; print n }'
+run awk_getline_var '0' '2:a' "$AWK" 'NR==1 { getline x; print NR ":" $0 }' "$TMP/gl"
+run awk_close_reopen '0' 'foo
+foo' "$AWK" 'BEGIN { getline x < "'"$TMP"'/np"; print x; close("'"$TMP"'/np"); getline y < "'"$TMP"'/np"; print y }'
+
 # ---- less / vi (0.1.724) ----
 contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
 check_has() { if contains "$2" "$3"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: missing [$3]"; fi; }
@@ -772,6 +887,131 @@ vi_file "$TMP/v1" "oneZ,twoZ,thrZee," vi_block_append
 printf 'abc\ndef\nghi\njkl\n' > "$TMP/v1"
 vi_run "$TMP/v1" '\026jlyjj\026jlp:wq\n'
 vi_file "$TMP/v1" "abc,def,abi,del," vi_block_paste
+
+# ---- 0.1.831 : editeurs et traitement de texte complet ----
+# vi : w/b, gg/G, :N, tabs, accents UTF-8 et curseur colore
+printf 'one two\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'wx:wq\n'
+vi_file "$TMP/v1" "one wo," vi_word_w
+
+printf 'one two\n' > "$TMP/v1"
+vi_run "$TMP/v1" '$bx:wq\n'
+vi_file "$TMP/v1" "one wo," vi_word_b
+
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'G$ggA!\033:wq\n'
+vi_file "$TMP/v1" "alpha!,beta,gamma," vi_gg
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':3\niX\033:wq\n'
+vi_file "$TMP/v1" "one,two,Xthree," vi_colon_line3
+
+printf 'a\tb\ncaf\303\251\n' > "$TMP/v8"
+printf 'jlll:wq\n' | env COLUMNS=30 LINES=8 "$VI" "$TMP/v8" > "$TMP/vo" 2>"$TMP/err"
+vi_out=$(tr -d '\014' < "$TMP/vo")
+check_has vi_tab_display "$vi_out" "a       b"
+check_has vi_utf8_display "$vi_out" "café"
+if od -An -tx1 "$TMP/vo" | tr -d ' \n' | grep -q '1c34c3a91c30'; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL vi_utf8_cursor_colour"
+fi
+
+printf 'caf\303\251\n' > "$TMP/v9"
+vi_run "$TMP/v9" 'lllx:wq\n'
+vi_file "$TMP/v9" "caf," vi_utf8_delete
+
+# nano : Ctrl+O, Ctrl+X, Ctrl+K, Ctrl+U, ligne d'etat, -w
+NANO="$B/nano_host_bin"
+printf 'one\ntwo\nthree\n' > "$TMP/n1"
+printf 'X\017\030' | env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" "$TMP/n1" > "$TMP/no" 2>"$TMP/err"
+st=$?; got=$(cat "$TMP/n1" | tr '\n' ',')
+if [ "$st" = 0 ] && [ "$got" = "Xone,two,three," ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL nano_save_rc: st=$st got=[$got]"; fi
+check_has nano_status "$(tr -d '\014' < "$TMP/no")" "n1  | line"
+check_has nano_shortcuts "$(tr -d '\014' < "$TMP/no")" "^O Write  ^X Exit"
+
+printf 'one\ntwo\nthree\n' > "$TMP/n2"
+printf '\013\017\030' | env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" "$TMP/n2" > "$TMP/no" 2>"$TMP/err"
+st=$?; got=$(cat "$TMP/n2" | tr '\n' ',')
+if [ "$st" = 0 ] && [ "$got" = "two,three," ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL nano_cut: st=$st got=[$got]"; fi
+
+printf 'one\ntwo\nthree\n' > "$TMP/n3"
+printf '\013\025\017\030' | env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" "$TMP/n3" > "$TMP/no" 2>"$TMP/err"
+st=$?; got=$(cat "$TMP/n3" | tr '\n' ',')
+if [ "$st" = 0 ] && [ "$got" = "one,two,three," ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL nano_uncut: st=$st got=[$got]"; fi
+
+printf 'one\n' > "$TMP/n4"
+printf 'X\030n' | env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" "$TMP/n4" > "$TMP/no" 2>"$TMP/err"
+st=$?; got=$(cat "$TMP/n4" | tr '\n' ',')
+if [ "$st" = 0 ] && [ "$got" = "one," ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL nano_exit_discard: st=$st got=[$got]"; fi
+check_has nano_exit_prompt "$(tr -d '\014' < "$TMP/no")" "Save modified buffer"
+
+printf 'abcdefghijklmnopqrstuvwxyz0123456789\n' > "$TMP/n5"
+env TUI_PLAIN=1 COLUMNS=20 LINES=8 "$NANO" "$TMP/n5" </dev/null > "$TMP/no" 2>"$TMP/err"
+out=$(tr -d '\014' < "$TMP/no")
+check_has nano_wrap_cont "$out" "uvwxyz0123456789"
+env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" "$TMP/n5" </dev/null > "$TMP/no" 2>"$TMP/err"
+check_has nano_wrap_status "$(tr -d '\014' < "$TMP/no")" "wrap"
+env TUI_PLAIN=1 COLUMNS=20 LINES=8 "$NANO" -w "$TMP/n5" </dev/null > "$TMP/no" 2>"$TMP/err"
+out=$(tr -d '\014' < "$TMP/no")
+check_lacks nano_nowrap_cont "$out" "uvwxyz0123456789"
+env TUI_PLAIN=1 COLUMNS=50 LINES=8 "$NANO" -w "$TMP/n5" </dev/null > "$TMP/no" 2>"$TMP/err"
+check_has nano_nowrap_status "$(tr -d '\014' < "$TMP/no")" "nowrap"
+printf '!\017\030' | env TUI_PLAIN=1 COLUMNS=20 LINES=8 "$NANO" -w "$TMP/n5" > "$TMP/no" 2>"$TMP/err"
+lines=$(wc -l < "$TMP/n5" | tr -d ' ')
+if [ "$lines" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL nano_nowrap_save: lines=$lines"; fi
+
+# less/more : fichier > 4 Mio pagine sans chargement complet, plus en tuyau
+"$AWK" 'BEGIN{for(i=1;i<=120000;i++){if(i==120000)printf "ENDMARK6\n"; else printf "line %06d padding padding padding padding\n", i}}' > "$TMP/lbig6"
+sz=$(wc -c < "$TMP/lbig6")
+if [ "$sz" -gt 4194304 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_stream_size: $sz"; fi
+printf 'Gq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lbig6" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 6)
+check_has less_stream_end "$last" "ENDMARK6"
+check_has less_stream_status "$last" "/120000"
+check_lacks less_stream_truncated "$last" "truncated"
+printf '/ENDMARK6$\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lbig6" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 6)
+check_has less_stream_search "$last" "ENDMARK6"
+cp "$LESS" "$TMP/more"
+out=$(printf 'x\ny\n' | "$TMP/more" 2>"$TMP/err")
+if [ "$out" = "x
+y" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL more_stdin: got=[$out]"; fi
+printf 'q' | env COLUMNS=30 LINES=5 "$TMP/more" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+check_has more_number "$(tr -d '\014' < "$TMP/o")" "a01"
+
+# grep : --include, -e multiple, ERE groupes/classes/ancres
+mkdir -p "$TMP/inc/sub"
+printf 'needle come\n' > "$TMP/inc/a.txt"
+printf 'needle see\n' > "$TMP/inc/b.c"
+printf 'needle deep\n' > "$TMP/inc/sub/c.txt"
+run grep_include_txt '0' "$TMP/inc/a.txt:needle come
+$TMP/inc/sub/c.txt:needle deep" "$GREP" -r --include '*.txt' needle "$TMP/inc"
+run grep_include_eq '0' "$TMP/inc/b.c:needle see" "$GREP" -r --include='*.c' needle "$TMP/inc"
+run grep_multi_e '0' 'Apple
+cherry' "$GREP" -e Apple -e cherry "$TMP/g1"
+run grep_ere_group '0' 'Apple
+banana' "$GREP" -E '^(Apple|banana)$' "$TMP/g1"
+run grep_ere_class '0' 'Apple' "$GREP" -E '^[[:upper:]][[:alpha:]]+$' "$TMP/g1"
+
+# sed : plage 2,4, $ et s///i minuscule
+run sed_range24 '0' 'b
+c
+d' "$SED" -n '2,4p' "$TMP/s4"
+run sed_last2 '0' 'e' "$SED" -n '$p' "$TMP/s4"
+run sed_lower_i '0' 'apple
+banana
+cherry
+apricot' "$SED" 's/APPLE/apple/i' "$TMP/g1"
+
+# awk : $NF, sommes, moyennes, conditions et printf
+printf 'a 1\nb 2 3\nc 4 5 6\n' > "$TMP/a10"
+printf '10\n20\n30\n40\n' > "$TMP/a11"
+run awk_last '0' '2:1
+3:3
+4:6' "$AWK" '{ print NF ":" $NF }' "$TMP/a10"
+run awk_sum_avg '0' 'sum=100 avg=25' "$AWK" '{ s += $1 } END { print "sum=" s, "avg=" s / NR }' "$TMP/a11"
+run awk_cond_avg '0' 'avg=30 n=3' "$AWK" '$1 >= 20 { s += $1; n++ } END { printf "avg=%d n=%d\n", s / n, n }' "$TMP/a11"
 
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]
