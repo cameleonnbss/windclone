@@ -129,12 +129,38 @@ static int show_default(void)
     if (n > 0) {
         text[n] = '\0';
         const char *cur = text;
-        char mp[UT_PATH_MAX];
-        while (dfd_next_fat_mount(text, &cur, mp, (int)sizeof mp)) {
+        char mp[UT_PATH_MAX], ftype[32];
+        char seen[24][UT_PATH_MAX];
+        int nseen = 0;
+        while (dfd_next_mount(text, &cur, mp, (int)sizeof mp,
+                              ftype, (int)sizeof ftype)) {
+            if (wc_streq(mp, "/"))
+                continue;               /* tmpfs root + initrd were shown above */
+            int dup = 0;
+            for (int k = 0; k < nseen; k++)
+                if (wc_streq(seen[k], mp)) { dup = 1; break; }
+            if (dup)
+                continue;
+            if (nseen < 24) {
+                int z = 0;
+                while (mp[z] != '\0' && z < UT_PATH_MAX - 1) {
+                    seen[nseen][z] = mp[z];
+                    z++;
+                }
+                seen[nseen][z] = '\0';
+                nseen++;
+            }
             struct wc_statfs fs;
             if (wc_statfs(mp, &fs) != 0)
                 continue;
-            show_row(fs.fstype[0] ? fs.fstype : "fat", mp, &fs);
+            if (wc_streq(ftype, "devtmpfs")) {
+                fs.blocks = 0;              /* virtual tree: show dashes */
+            }
+            const char *label = fs.fstype[0] ? fs.fstype : ftype;
+            if (wc_streq(ftype, "proc") || wc_streq(ftype, "sysfs") ||
+                wc_streq(ftype, "devtmpfs"))
+                label = ftype;
+            show_row(label, mp, &fs);
         }
     }
     return 0;

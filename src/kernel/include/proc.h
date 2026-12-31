@@ -586,6 +586,7 @@ void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
                      int fd, uint64_t buf, uint64_t len);
 void proc_pipe_wake(int pipe_id, int for_write);
 int  proc_list_entries(struct wc_proc_entry *out, int cap);
+int  proc_any_cwd_under(const char *path);
 const char *proc_current_name(void);
 const char *proc_state_name(int state);
 int  proc_current_state(void);

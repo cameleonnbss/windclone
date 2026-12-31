@@ -326,7 +326,7 @@ static void fmt_size(char *out, int cap, unsigned long long kb, int unit,
 
 int tb_free(int argc, char **argv)
 {
-    int unit = 1, human = 0;
+    int unit = 1024, human = 0;   /* default KiB, like Linux free(1) */
     tb_getopt_init(argc, argv);
     const char *arg = NULL;
     int c;
@@ -372,11 +372,11 @@ int tb_free(int argc, char **argv)
     fmt_size(i, sizeof i, swapt, unit, human);
     fmt_size(j, sizeof j, swapu, unit, human);
     fmt_size(k, sizeof k, swapf, unit, human);
-    tb_printf("%19s%12s%12s%12s%12s%12s\n", "", "total", "used", "free",
-              "shared", "buffers", "cached");
-    tb_printf("Mem:%17s%12s%12s%12s%12s%12s\n", a, b, d, e, f, h);
-    tb_printf("-/+ buffers/cache:%15s%12s\n", g, h);
-    tb_printf("Swap:%16s%12s%12s\n", i, j, k);
+    tb_printf("%10s%10s%10s%10s%10s%10s%10s\n", "", "total", "used",
+              "free", "shared", "buffers", "cached");
+    tb_printf("Mem:%8s%10s%10s%10s%10s%10s%10s\n", a, b, d, e, f, h);
+    tb_printf("-/+ buffers/cache:%8s%10s\n", g, h);
+    tb_printf("Swap:%9s%10s%10s\n", i, j, k);
     return 0;
 }
 

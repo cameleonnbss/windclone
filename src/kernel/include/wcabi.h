@@ -506,6 +506,8 @@ struct wc_proc_entry {
     int32_t state;
     int32_t reserved;
     char    name[24];
+    int32_t uid;      /* owner uid, 0.1.823: ps USER column */
+    int32_t reserved2;
 };
 
 #define WC_SEEK_SET 0

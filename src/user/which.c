@@ -50,7 +50,7 @@ void _start(int argc, char **argv)
         wc_puts("usage: which NAME...\n");
         wc_exit(2);
     }
-    char path[256];
+    char path[1024];
     if (wc_getenv("PATH", path, sizeof path) < 0) {
         const char *d = "/bin:/usr/bin";
         int n = 0;

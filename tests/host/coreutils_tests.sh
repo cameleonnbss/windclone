@@ -163,6 +163,20 @@ cu '[' a '=' a ']'; chk test_bracket "$?" "0"
 mkfifo "$TMP/fifo"
 cu test -p "$TMP/fifo"; chk test_fifo "$?" "0"
 cu test -f "$TMP/fifo"; chk test_fifo_not_file "$?" "1"
+# 0.1.823: -r -w -x, brackets and all comparison operators.
+printf 'x' > "$TMP/tperm"
+chmod 755 "$TMP/tperm"
+cu test -r "$TMP/tperm"; chk test_readable "$?" "0"
+cu test -w "$TMP/tperm"; chk test_writable "$?" "0"
+cu test -x "$TMP/tperm"; chk test_exec "$?" "0"
+chmod 644 "$TMP/tperm"
+cu test -x "$TMP/tperm"; chk test_not_exec "$?" "1"
+cu '[' -f "$TMP/lines" ']'; chk bracket_file "$?" "0"
+cu '[' -d "$TMP" -a -r "$TMP/lines" ']'; chk bracket_and "$?" "0"
+cu '[' -z "" ']'; chk bracket_z "$?" "0"
+cu '[' -n "abc" ']'; chk bracket_n "$?" "0"
+cu '[' 5 -lt 6 ']'; chk bracket_int "$?" "0"
+cu '[' abc '!=' abd ']'; chk bracket_ne_str "$?" "0"
 
 # ---- unixcu2 additions (0.1.797): sed, cut, tr, diff -u, sort keys, ln -s ---
 printf 'one two\nthree four\n' > "$TMP/cu2.in"
@@ -368,7 +382,7 @@ chk id_uid "$("$B/id_host_bin" -u)" "$(id -u)"
 chk id_fmt "$("$B/id_host_bin" | grep -c 'uid=')" "1"
 chk whoami_last "$("$B/whoami_host_bin" | tail -n 1 | wc -l | tr -d ' ')" "1"
 chk uname_a "$("$B/uname_host_bin" -a | cut -d' ' -f1)" "Linux"
-chk uname_r "$("$B/uname_host_bin" -r)" "0.1.823"
+chk uname_r "$("$B/uname_host_bin" -r)" "0.1.824"
 t0=$(date +%s%N)
 "$B/sleep_host_bin" 0.15
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
@@ -400,6 +414,31 @@ printf 'y' > "$TMP/fdel/sub/g"
 "$B/find_host_bin" "$TMP/fdel" -delete </dev/null 2>"$TMP/err"
 chk find_delete_rc "$?" "0"
 if [ -e "$TMP/fdel" ]; then chk find_delete_gone "exists" "gone"; else pass=$((pass + 1)); fi
+
+# ---- 0.1.823 : ps (table noyau), dmesg (/proc/kmsg), which ----------------
+cat > "$TMP/kmsg" <<'EOF'
+[    0.000] serial: windclone boot
+[    0.250] proc: shell pid 1
+EOF
+chk dmesg_line1 "$(WC_HOST_KMSG="$TMP/kmsg" "$B/dmesg_host_bin" | grep -c 'windclone boot')" "1"
+chk dmesg_line2 "$(WC_HOST_KMSG="$TMP/kmsg" "$B/dmesg_host_bin" | grep -c 'shell pid 1')" "1"
+chk dmesg_rc "$(WC_HOST_KMSG="$TMP/kmsg" "$B/dmesg_host_bin" >/dev/null; echo $?)" "0"
+PSOUT=$("$B/ps_host_bin")
+chk ps_header "$(printf '%s\n' "$PSOUT" | head -n 1 | tr -s ' ' | sed 's/^ //')" "PID PPID USER STAT VSZ RSS TIME COMMAND"
+chk ps_rows "$(printf '%s\n' "$PSOUT" | wc -l | tr -d ' ')" "4"
+chk ps_sleep "$(printf '%s\n' "$PSOUT" | awk '$4=="S" && $8=="sleep"' | wc -l | tr -d ' ')" "1"
+chk ps_zombie "$(printf '%s\n' "$PSOUT" | awk '$4=="Z" && $8=="defunct"' | wc -l | tr -d ' ')" "1"
+chk ps_time_colon "$(printf '%s\n' "$PSOUT" | sed -n 2p | awk '{print $7}' | grep -c ':')" "1"
+chk ps_vsz_num "$(printf '%s\n' "$PSOUT" | awk 'NR>1 && $5 ~ /^[0-9]+$/ && $5 > 0' | wc -l | tr -d ' ')" "3"
+chk ps_aux_header "$("$B/ps_host_bin" aux | head -n 1 | tr -s ' ' | sed 's/^ //')" "PID PPID USER STAT VSZ RSS TIME COMMAND"
+chk ps_ef_header "$("$B/ps_host_bin" -ef | head -n 1 | tr -s ' ' | sed 's/^ //')" "PID PPID USER STAT VSZ RSS TIME COMMAND"
+chk ps_ef_rows "$("$B/ps_host_bin" -ef | wc -l | tr -d ' ')" "4"
+mkdir -p "$TMP/wbin"
+printf '#!/bin/sh\necho tool\n' > "$TMP/wbin/mytool"
+chmod 755 "$TMP/wbin/mytool"
+chk which_found "$(PATH="$TMP/wbin:$PATH" "$B/which_host_bin" mytool)" "$TMP/wbin/mytool"
+PATH="$TMP/wbin:$PATH" "$B/which_host_bin" no_such_tool_xyz >/dev/null 2>&1
+chk which_missing "$?" "1"
 
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

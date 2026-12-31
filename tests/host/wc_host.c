@@ -29,6 +29,16 @@ static long neg_errno(void)
     return -errno;
 }
 
+static const char *host_map_path(const char *path)
+{
+    if (path != NULL && strcmp(path, "/proc/kmsg") == 0) {
+        const char *alt = getenv("WC_HOST_KMSG");
+        if (alt != NULL && alt[0] != '\0')
+            return alt;
+    }
+    return path;
+}
+
 static long host_open_dir(int dirfd, const char *path, long flags)
 {
     int f = 0;
@@ -42,7 +52,7 @@ static long host_open_dir(int dirfd, const char *path, long flags)
     if (flags & WC_O_APPEND) f |= O_APPEND;
     if (flags & WC_O_DIRECTORY) f |= O_DIRECTORY;
     if (dirfd == WC_AT_FDCWD)
-        return open(path, f, 0644);
+        return open(host_map_path(path), f, 0644);
     return openat((int)dirfd, path, f, 0644);
 }
 
@@ -506,7 +516,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         memset(u, 0, sizeof *u);
         snprintf(u->sysname, sizeof u->sysname, "Linux");
         snprintf(u->nodename, sizeof u->nodename, "windclone");
-        snprintf(u->release, sizeof u->release, "0.1.823");
+        snprintf(u->release, sizeof u->release, "0.1.824");
         snprintf(u->version, sizeof u->version, "WindClone Unix #1");
         snprintf(u->machine, sizeof u->machine, "x86_64");
         return 0;
@@ -533,18 +543,58 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         host_limit = a0;
         return old;
     }
+    case SYS_PROC_LIST: {
+        struct wc_proc_entry *out = (struct wc_proc_entry *)a0;
+        long cap = a1;
+        if (out == NULL || cap <= 0)
+            return 0;
+        int n = 0;
+        if (cap > n) {
+            memset(&out[n], 0, sizeof out[n]);
+            out[n].pid = (int32_t)getpid();
+            out[n].ppid = (int32_t)getppid();
+            out[n].state = 2; /* running */
+            snprintf(out[n].name, sizeof out[n].name, "%s", "ps");
+            out[n].uid = (int32_t)getuid();
+            n++;
+        }
+        if (cap > n) {
+            memset(&out[n], 0, sizeof out[n]);
+            out[n].pid = 4001;
+            out[n].ppid = (int32_t)getpid();
+            out[n].state = 4; /* sleeping */
+            snprintf(out[n].name, sizeof out[n].name, "%s", "sleep");
+            out[n].uid = (int32_t)getuid();
+            n++;
+        }
+        if (cap > n) {
+            memset(&out[n], 0, sizeof out[n]);
+            out[n].pid = 4002;
+            out[n].ppid = (int32_t)getpid();
+            out[n].state = 3; /* zombie */
+            snprintf(out[n].name, sizeof out[n].name, "%s", "defunct");
+            out[n].uid = (int32_t)getuid();
+            n++;
+        }
+        return n;
+    }
     case SYS_PROC_INFO: {
-        if (a0 != 0 && a0 != (long)getpid())
+        int32_t pid = (int32_t)a0;
+        if (pid == 0)
+            pid = (int32_t)getpid();
+        if (pid != (int32_t)getpid() && pid != 4001 && pid != 4002)
             return -ESRCH;
         struct wc_proc_info *pi = (struct wc_proc_info *)a1;
         if (pi == NULL)
             return -EFAULT;
         memset(pi, 0, sizeof *pi);
-        pi->pid = getpid();
-        pi->ppid = getppid();
-        pi->state = 2;
-        pi->cpu_ticks = (uint64_t)((long double)clock() * 100.0L /
+        pi->pid = pid;
+        pi->ppid = (pid == (int32_t)getpid()) ? (int32_t)getppid() : (int32_t)getpid();
+        pi->state = pid == 4001 ? 4 : pid == 4002 ? 3 : 2;
+        pi->cpu_ticks = pid == 4001 ? 25 : (uint64_t)((long double)clock() * 100.0L /
                                    (long double)CLOCKS_PER_SEC);
+        pi->pages = pid == 4001 ? 32 : pid == 4002 ? 8 : 128;
+        pi->priority = 2;
         pi->pages_limit = 16384ULL * 4096ULL;
         pi->cpu_limit = 6000;
         pi->kstack_size = 16 * 1024;

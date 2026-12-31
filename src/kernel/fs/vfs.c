@@ -557,6 +557,8 @@ int vfs_umount(const char *target, int lazy)
     const struct wc_mount *m = mount_find(target);
     if (m == NULL || m->store < 2)
         return WC_EINVAL;
+    if (!lazy && proc_any_cwd_under(target))
+        return WC_EBUSY;
     int sid = m->store;
     int dr = tmpfs_store_detach(sid, lazy);
     if (dr < 0)
