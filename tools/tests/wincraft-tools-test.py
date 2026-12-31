@@ -222,6 +222,39 @@ def run(proc):
         # aim at the placed dirt block itself (the random Solo world can put
         # sand or stone under the steep starting view)
         aim_at(placed_dirt[0] + 0.5, placed_dirt[1] + 0.5, placed_dirt[2] + 0.5)
+        # the spring near spawn now spreads water over 7 blocks: the cell
+        # above the placed dirt can hold flowing water, which stops the hoe.
+        # Place a second dirt on its top face (aim at the far top corner so
+        # the ray enters by the top) so the tilled block has air above it.
+        bx, by, bz = placed_dirt
+        vx, vy, vz, _, _ = view()
+        fx = bx + (0.85 if vx <= bx else 0.15)
+        fz = bz + (0.85 if vz <= bz else 0.15)
+        aim_at(fx, by + 0.95, fz)
+        time.sleep(0.3)
+        m.type_text("/hold dirt 1\n")
+        try:
+            wait_for(r"wincraft: cheat hold \d+ 1\b", 8, len(log_text()))
+            time.sleep(0.3)
+            pq = len(log_text())
+            placed_top = None
+            for attempt in range(4):
+                m.qmp.button("right", True)
+                time.sleep(0.3)
+                m.qmp.button("right", False)
+                try:
+                    mq = wait_for(r"wincraft: block placed \d+ at (-?\d+),(-?\d+),(-?\d+)", 3, pq)
+                    t = tuple(int(v) for v in mq.groups())
+                    if t[1] > by:
+                        placed_top = t
+                        break
+                except RuntimeError:
+                    m.move_rel(0, 12)
+                    time.sleep(0.3)
+            if placed_top is not None:
+                aim_at(placed_top[0] + 0.5, placed_top[1] + 0.5, placed_top[2] + 0.5)
+        except RuntimeError:
+            pass
     time.sleep(0.3)
     ph = len(log_text())
     m.type_text("/hold wood_hoe 1\n")
