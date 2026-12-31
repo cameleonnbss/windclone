@@ -2309,4 +2309,6 @@ haut).
   `unixfat` 4, `unixfs2` 57, `unixsh2` 39, `unixcu2` 55, `unixmem2` 14,
   `unixpkg2` 97, `shelltest` 45, `texttools` 41, `coreutils` 103,
   `pkgtop` 29, `find`) ; `test-python.py` rc=0 (72 marqueurs) ; `tar_tests`
-  rc=0 (261 passed, 0 failed).
+  rc=0 (261 passed, 0 failed). Les 18 scenarios QEMU et `test-python.py` sont
+  aussi rejoues rc=0 sur l ISO telechargee de la release GitHub v0.1.850
+  (sha256 `cf7b6335cffd7ac12341d225e989e989f35df0ab1e1f6222c985257bbaec28d2`).

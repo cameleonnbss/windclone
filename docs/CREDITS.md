@@ -1615,4 +1615,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   terminal ouvert) : `captures/*-0.1.850.png` pour les 18 suites Unix
   rejouees (coreutils, unixbasecmd, unixbgjobs, unixfifo, unixpkgadd,
   unixpkupgrade, unixusers, unixcronat, unixfat, unixfs2, unixsh2, unixcu2,
-  unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
+  unixmem2, unixpkg2, shelltest, texttools, pkgtop, find). Les 18 suites et
+  `test-python.py` (72 marqueurs) ont aussi ete rejoues rc=0 sur l ISO
+  telechargee de la release GitHub v0.1.850 (sha256
+  `cf7b6335cffd7ac12341d225e989e989f35df0ab1e1f6222c985257bbaec28d2`).
