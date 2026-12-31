@@ -5,13 +5,13 @@ Ce document accompagne `docs/ICONS.md` (inventaire généré par
 chaque icône, ce qu'elle était avant le chantier icônes (0.1.788) et ce
 qu'elle est devenue, puis ce que le lot 0.1.805 a changé.
 
-Résultat (0.1.820) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
+Résultat (0.1.860) : **89 identifiants, 445 tableaux** (16, 24, 32, 48 et
 64 px). Chaque application, jeu, dossier et élément système a sa vraie icône :
 soit une icône Windows du pack HaydenReeve/WindowsIcons (63), soit une icône
 libre créditée (4 : Tetris et Visionneuse PDF en Fluent UI MIT, WinCraft en
-textures CC0 ambientCG, DOOM en logo Doom de Wikimedia Commons, domaine public
-`PD-textlogo`, marque déposée), soit un symbole réel de la police Segoe Fluent
-Icons (22, symboles de coque seulement).
+textures CC0 ambientCG, DOOM en icône libre Chocolate Doom, GPL-2.0, artwork
+de Helena Peic Tukuljac / @Hella), soit un symbole réel de la police Segoe
+Fluent Icons (22, symboles de coque seulement).
 Aucune icône d'application, de jeu, de dossier ou d'élément système n'est un
 dessin maison ni un glyphe Segoe Fluent de remplacement.
 
@@ -22,7 +22,7 @@ dessin maison ni un glyphe Segoe Fluent de remplacement.
 | Pack HaydenReeve/WindowsIcons, **521 ICO au complet**, 63 utilisés | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Fluent UI System Icons (Microsoft) : Tetris, Visionneuse PDF | `resources/icons/free/fluentui/` (ICO, `sources/tetris.svg`, `sources/document_pdf.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | WinCraft : bloc de terre herbe, textures 64×64 ambientCG Grass001 + Ground037 | `resources/icons/free/wincraft/` (ICO, `sources/grass_top.png`, `sources/grass_side.png`, `LICENCE-ambientCG.txt`, `SOURCES.md`) | CC0 1.0 Universal | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Logo DOOM : Wikimedia Commons `Doom – Game's logo.svg` (auteurs id Software ; Bethesda Softworks) | `resources/icons/free/doom/` (`doom.ico`, `doom_logo.png`, `sources/doom_logo.svg`, `LICENSE-PUBLIC-DOMAIN.txt`, `SOURCES.md`) | domaine public `PD-textlogo`, marque déposée | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Icône DOOM : Chocolate Doom `doom.svg` (artwork Helena Peic Tukuljac / @Hella, dépôt `chocolate-doom/icon` maintenu par Simon Howard) | `resources/icons/free/doom/` (`doom.ico`, `doom.png`, `sources/doom.svg`, `LICENSE-GPL-2.0.txt`, `SOURCES.md`) | GPL-2.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Segoe Fluent Icons (Microsoft) : symboles de coque | `resources/fonts/Segoe Fluent Icons.ttf` | EULA Microsoft copié à côté | `docs/CREDITS.md`, `resources/icons/NOTICE.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub, ou pour
@@ -31,10 +31,9 @@ WinCraft les deux PNG 64×64 CC0 du jeu) sont committés à côté des ICO.
 48, 64 et 256 px) depuis sa source :
 
 - un SVG Fluent UI est rendu au vecteur à chaque taille exacte ;
-- le wordmark DOOM (SVG large 1680×869 de Wikimedia Commons, remplissage
-  d'origine `#000000` remplacé par le rouge DOOM `#E03A3E`, tracé inchangé) est
-  rendu à chaque taille par resvg puis centré sur un carré transparent ; la
-  trame 256 px est aussi enregistrée en PNG `doom_logo.png` ;
+- l'icône DOOM (SVG carré 64×64 du projet Chocolate Doom, artwork de Helena
+  Peic Tukuljac / @Hella, GPL-2.0, original inchangé) est rendue à chaque
+  taille par resvg ; la trame 256 px est aussi enregistrée en PNG `doom.png` ;
 - le bloc WinCraft est projeté depuis `grass_top.png` et `grass_side.png` sur
   le cube isométrique du jeu (sommet haut `(0.5, 0.02)`, droite `(0.98, 0.26)`,
   avant `(0.5, 0.50)`, gauche `(0.02, 0.26)`, bas `(0.5, 0.98)`, faces
@@ -63,7 +62,7 @@ noir.
 | `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (0.1.788) |
 | `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (0.1.788) ; trame 64 px issue de la trame 48 px transparente |
 | `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT) | Remplacée (0.1.788), chaque trame rendue du SVG |
-| `WC_ICON_DOOM_APP` | Favicon du projet Freedoom (BSD 3-Clause modifiée, 0.1.788) | `resources/icons/free/doom/doom.ico` (logo DOOM, Wikimedia Commons, domaine public) | **Remplacée (0.1.820)** par le vrai logo DOOM libre de Wikimedia Commons (`Doom – Game's logo.svg`, auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, marque déposée signalée), rouge DOOM `#E03A3E`, centré sur carré transparent ; `doom_logo.png` 256×256 et `doom.ico` 16 à 256 px depuis le même SVG ; le favicon Freedoom (0.1.788) et le logo GPL Win11-icon-theme (avant 0.1.788) sont retirés |
+| `WC_ICON_DOOM_APP` | Favicon du projet Freedoom (BSD 3-Clause modifiée, 0.1.788), puis wordmark Doom de Wikimedia Commons (`PD-textlogo`, 0.1.820) | `resources/icons/free/doom/doom.ico` (icône libre Chocolate Doom, GPL-2.0, artwork Helena Peic Tukuljac / @Hella) | **Remplacée (0.1.860)** par la vraie icône libre du jeu, celle du projet Chocolate Doom (`chocolate-doom/icon`, commit `914d509208f005e1cca926e8b3aecb3a72fedeb9`, GPL-2.0, artwork de Helena Peic Tukuljac / @Hella, dépôt maintenu par Simon Howard / @fragglet) : SVG carré 64x64 rendu par resvg à chaque taille exacte (16, 24, 32, 48, 64 et 256 px), `doom.png` 256x256 et `doom.ico` ; l'ancien wordmark de Wikimedia Commons (`Doom – Game's logo.svg`, `PD-textlogo`, marque déposée) et ses fichiers sont retirés |
 | `WC_ICON_WINCRAFT_APP` | Manette Fluent UI Games (MIT, 0.1.788) | `resources/icons/free/wincraft/wincraft.ico` (textures CC0 ambientCG) | **Remplacée (0.1.805)** : bloc de terre herbe isométrique projeté depuis les deux vraies textures 64×64 du jeu ; icône de style Minecraft libre, sans fichier Mojang |
 | `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (0.1.788) |
 | `WC_ICON_WEATHER_APP` | Glyphe Segoe Fluent `U+E774` (globe réseau) | `resources/icons/windows/applications/weather.ico` (vraie icône Windows) | **Remplacée (0.1.805)** ; le globe `WC_ICON_NETWORK_GLOBE` reste pour le réseau |
@@ -152,7 +151,7 @@ stockées (16, 24, 32, 48 et 64 px, plus les trames 256 px des ICO) :
 | Pack Windows HaydenReeve/WindowsIcons | 63 | Vraies icônes Windows/documents/dossiers/symboles ; trames natives 16, 24, 32, 48, 64 et 256 px dans les ICO (sauf `tasks.ico` sans trame 24 px, obtenue par Lanczos depuis la trame 32 px) ; nettes, non vides, non déformées ; aucune dessinée à la main. Le pack complet (521 ICO) est committé |
 | Fluent UI System Icons (Microsoft, MIT) : Tetris, Visionneuse PDF | 2 | SVG officiels avec chaque trame rendue à sa taille exacte par `mkfreeicons.py` (16, 24, 32, 48, 64, 256 px), remplis en `#0078D4` ; nets aux cinq tailles |
 | WinCraft (textures CC0 ambientCG) | 1 | Bloc de terre herbe isométrique projeté depuis `grass_top.png`/`grass_side.png` 64×64 aux six tailles ; net à 16 px (cube lisible) et 256 px ; aucune texture Mojang |
-| Logo DOOM (Wikimedia Commons, domaine public `PD-textlogo`) | 1 | SVG officiel 1680×869 rendu par resvg aux six tailles puis centré sur un carré transparent ; rouge DOOM `#E03A3E` ; net du 16 au 256 px, lisible « DOOM » dès 24 px |
+| Icône DOOM (Chocolate Doom, GPL-2.0, artwork Helena Peic Tukuljac / @Hella) | 1 | SVG carré 64×64 rendu par resvg aux six tailles exactes (16, 24, 32, 48, 64 et 256 px), original inchangé ; vraie icône d'application du jeu, nette et lisible de 16 à 256 px sur fond clair comme sur fond sombre ; remplace le wordmark Wikimedia en 0.1.860 |
 | Glyphes Segoe Fluent Icons (Microsoft) | 22 | Symboles réels de la police Windows 11 (Wi-Fi, volume, batterie, chevrons, boutons de fenêtre…), rendus par la police à chaque taille ; ce ne sont pas des icônes d'application |
 
 Icônes remplacées, ajoutées ou améliorées dans ce lot (0.1.805) :
@@ -169,10 +168,10 @@ Icônes remplacées, ajoutées ou améliorées dans ce lot (0.1.805) :
   textures CC0. Le dossier GPL-3.0 `resources/icons/free/win11-theme/` reste
   supprimé : toutes les icônes libres sont MIT, CC0, domaine public ou BSD.
 - `WC_ICON_DOOM_APP` (étape 0.1.820) : le favicon du projet Freedoom est
-  remplacé par le vrai logo DOOM de Wikimedia Commons (domaine public
+  remplacé par le wordmark DOOM de Wikimedia Commons (domaine public
   `PD-textlogo`, auteurs id Software et Bethesda Softworks, marque déposée
-  signalée) : `resources/icons/free/doom/doom.ico` et `doom_logo.png`, source
-  `sources/doom_logo.svg` en rouge DOOM `#E03A3E`. Le dossier
+  signalée). Ce wordmark est lui-même remplacé en 0.1.860 par l'icône libre
+  Chocolate Doom (GPL-2.0), voir la section dédiée ci-dessous. Le dossier
   `resources/icons/free/freedoom/` est supprimé ; le WAD reste sous licence
   Freedoom BSD modifiée.
 
@@ -215,6 +214,10 @@ l'ISO 0.1.820 et relues une à une :
 | `icones-barre-taches-2.png` | Barre des tâches avec To Do, WinCraft, DOOM, Tetris et Solitaire ouverts (24 px natifs) |
 | `icones-barre-taches-3.png` | Barre des tâches avec Météo, Magnétophone, Lecteur multimédia, Visionneuse PDF, Observateur d'événements et Gestionnaire de périphériques ouverts (24 px natifs) |
 | `icones-zoom.png` | Assemblage de recadrages réels : bureau 44 px (zoom 3×), tuiles du menu Démarrer (zoom 3×), « Toutes les applications » 16 px (zoom 4×), boutons de barre des tâches 24 px (zoom 3×) ; aucun carré vide, aucune icône déformée |
+
+Ces captures datent de 0.1.820 : le tile DOOM y montre le wordmark rouge
+d'alors. L'icône actuelle (0.1.860) est l'icône Chocolate Doom ; les captures
+n'ont pas été refaites dans ce lot.
 
 Relu en détail :
 
@@ -291,8 +294,90 @@ identifiant : toujours **89 ids, 445 tableaux**).
   leur fenêtre, recherche du menu Démarrer `store` et `terminal` avec lancement,
   `allprograms` et `startpin` verts.
 
+## Icône DOOM libre et audit des 89 icônes (0.1.860)
+
+### Icône DOOM : Chocolate Doom (GPL-2.0)
+
+L'icône de DOOM n'est plus le wordmark de Wikimedia Commons (`PD-textlogo`,
+marque déposée, lisible seulement en grand) : c'est la **vraie icône libre du
+jeu**, celle du projet Chocolate Doom, `doom.svg` du dépôt
+https://github.com/chocolate-doom/icon (commit
+`914d509208f005e1cca926e8b3aecb3a72fedeb9`, 2022-06-16, Simon Howard, « Resize
+to 64x64, add to README. »). L'artwork est de **Helena Peic Tukuljac
+(@Hella)**, publié sur chocolate-doom/chocolate-doom#1020 en 2019 ; le dépôt
+est maintenu par **Simon Howard (@fragglet)**. Licence **GPL-2.0** (`COPYING`
+du dépôt copié en `LICENSE-GPL-2.0.txt`), la même que le moteur doomgeneric.
+« DOOM » est une marque de son titulaire ; WindClone n'est ni affilié ni
+approuvé par id Software.
+
+| Élément | Détail |
+| --- | --- |
+| Source | `resources/icons/free/doom/sources/doom.svg`, original inchangé (SVG carré 64×64, sha256 `56f659f56184ab83ebfa2047438d16ed90ea893d37c45337f11d504e4eaa4eeb`) |
+| Licence | GPL-2.0 (`resources/icons/free/doom/LICENSE-GPL-2.0.txt`), provenance dans `SOURCES.md` |
+| Fichiers générés | `doom.ico` (trames 16, 24, 32, 48, 64 et 256 px, chacune rendue du SVG à sa taille exacte par resvg via `tools/assets/mkfreeicons.py`) et `doom.png` (256×256) |
+| Tableau noyau | `WC_ICON_DOOM_APP` dans `src/kernel/ui/desktop/icons_data.c` (16 à 64 px), régénéré par `tools/assets/mkicons.py` |
+| Emplacements | Bureau (tuile `DOOM`), menu Démarrer (épingle, Toutes les applications, recherche `doom`), Store (catalogue et carte de détail), barre des tâches et icône de fenêtre, via `desktop.c`, `startmenu.c` et `storewin.c` |
+| Ancien wordmark retiré | `sources/doom_logo.svg`, `doom_logo.png`, `LICENSE-PUBLIC-DOMAIN.txt` supprimés ; le WAD Freedoom reste inchangé |
+
+L'icône a été relue sur une planche des tailles 16, 24, 32, 48, 64 et 256 px
+sur fond clair et sur fond sombre : elle reste lisible et nette à toutes les
+tailles. Co-auteurs du commit : Helena Peic Tukuljac (@Hella), Simon Howard
+(@fragglet), Claude et Freebuff.
+
+Vérification réelle dans QEMU (1024×768) sur l'ISO 0.1.860, captures réelles
+enregistrées dans `docs/screenshots/` :
+
+| Capture | Ce qu'elle montre |
+| --- | --- |
+| `icones-doom-0.1.860-bureau.png` | Bureau : tuile `DOOM` en bas à gauche avec l'icône Chocolate Doom, plus les autres tuiles et le fond Bloom |
+| `icones-doom-0.1.860-demarrer.png` | Menu Démarrer, recherche `doom` : résultat DOOM à 16 px avec la nouvelle icône (journal `wm: start search doom apps=1 files=2 settings=0 recent=0`) |
+| `icones-doom-0.1.860-store.png` | Store, onglet Games, carte DOOM sélectionnée (icône 32 px dans la carte et dans le panneau de détail) ; journal `store: tab Jeux` puis `store: select doom` |
+
+Le journal série confirme aussi le contrôle des icônes au démarrage :
+`icons: 89 ids x 5 sizes, 445 arrays, 0 placeholders, real icons from the
+ISO`.
+
+### Audit des 89 icônes de `docs/ICONS.md`
+
+Chaque ligne de `docs/ICONS.md` (89 identifiants, 445 tableaux) a été
+contrôlée : existence du fichier source, en-tête ICO et décodage de toutes ses
+trames, présence des tableaux 16/24/32/48/64 px dans `icons_data.c`,
+description (« Shows ») et correspondance avec l'application ou l'élément de
+l'interface. Les tableaux générés ont été reconstruits par
+`tools/assets/mkicons.py` : `icons_data.c` et `icons.h` sont identiques octet
+pour octet (hors le nouveau DOOM), et `docs/ICONS.md` est régénéré.
+
+| Famille | Nombre | Existe et format | Tailles | Correspondance |
+| --- | --- | --- | --- | --- |
+| Pack HaydenReeve/WindowsIcons | 63 | 63 ICO présents, en-tête ICO valide, toutes les trames décodées | 16/24/32/48/64 px natifs sauf `tasks.ico` et `package.ico` (pas de 24 ni 64 px natifs, 256 px aplatie opaque : 24 px dérivé du 32 px transparent, 64 px du 48 px transparent) ; 256 px présent partout | Planche visuelle des 63 et zooms 256 px : chaque image correspond à son libellé et à son usage (dossiers, fichiers, applis Windows, symboles) |
+| Fluent UI System Icons (MIT) | 2 | `tetris.ico`, `pdf.ico` : chaque trame rendue du SVG à sa taille | 16 à 256 px, 24/32/48/64/256 exacts | Blocs tombants pour Tetris, page « PDF » pour la Visionneuse PDF |
+| WinCraft (textures CC0 ambientCG) | 1 | `wincraft.ico` : cube de terre herbe projeté depuis les deux PNG 64×64 | 16 à 256 px | Bloc de terre herbe isométrique pour WinCraft ; aucun fichier Mojang |
+| Chocolate Doom (GPL-2.0) | 1 | `free/doom/doom.ico` : trames rendues du SVG carré 64×64 | 16 à 256 px | Icône du jeu DOOM (nouvelle en 0.1.860) |
+| Glyphes Segoe Fluent Icons (Microsoft) | 22 | Police `Segoe Fluent Icons.ttf` présente, glyphe rendu à chaque taille | 16/24/32/48/64 px | Symboles de coque (Wi-Fi, volume, batterie, chevrons, boutons de fenêtre, corbeille de la barre, etc.), aucun ne sert d'icône d'application |
+
+Corrections apportées par ce lot :
+
+- **DOOM** : wordmark Wikimedia (`PD-textlogo`) remplacé par l'icône libre
+  Chocolate Doom (GPL-2.0) sur le bureau, le menu Démarrer, le Store, la barre
+  des tâches et la fenêtre.
+- **`docs/ICONS.md`** : numéros de ligne des 345 appels régénérés (ils
+  dataient de 0.1.835 ; 0.1.836 à 0.1.859 avaient déplacé le code).
+- **Trames manquantes** : `docs/ICONS.md` et `docs/ICONES.md` indiquaient à
+  tort que seul `tasks.ico` manquait de trame 24 px ; `package.ico` manque
+  aussi des trames 24 et 64 px, et les deux fichiers livrent une trame 256 px
+  aplatie sur fond opaque. Le générateur l'ignorait déjà pour le 64 px ; la
+  règle est maintenant écrite dans `docs/ICONS.md` (généré).
+- **Contrôle renforcé** : `tools/ci/check-icons.py` vérifie désormais que la
+  colonne « Source file » et la colonne « Sizes » de chaque ligne de
+  `docs/ICONS.md` correspondent au générateur, en plus des contrôles existants
+  (existence, tailles stockées, placeholders, doublons, ICO 256 px, appels).
+
 ## Ce qui reste
 
+- Les anciennes captures `icones-*.png` de `docs/screenshots/` datent de
+  0.1.820 et montrent l'ancien wordmark DOOM ; les captures 0.1.860
+  `icones-doom-0.1.860-*.png` montrent l'icône Chocolate Doom actuelle. Les
+  refaire toutes n'est pas nécessaire ; ce serait un lot de captures séparé.
 - Les pictogrammes de la barre d'outils du navigateur (précédent, suivant,
   recharger, accueil, étoile, favoris, profil…) restent de petits masques
   internes 9×9 tracés dans `src/browser/render/browser_gfx_ui.c`. Ce ne sont

@@ -14,9 +14,10 @@ tools/assets/mkicons.py then turns those ICO frames into the kernel tables
 named by ICONS.md.
 
 Sets and rights (full text in resources/icons/NOTICE.md):
-  doom         - Doom wordmark, Wikimedia Commons, public domain PD-textlogo
-                 (LICENSE-PUBLIC-DOMAIN.txt) ; the wide SVG is centred on a
-                 transparent square and the 256 px PNG is written beside the ICO
+  doom         - Chocolate Doom icon, chocolate-doom/icon, GPL-2.0
+                 (artwork by Helena Peic Tukuljac, @Hella ; LICENSE-GPL-2.0.txt) ;
+                 the square SVG is rendered at every size and the 256 px PNG is
+                 written beside the ICO
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
   wincraft     - ambientCG Grass001 + Ground037 textures, CC0 1.0 (LICENCE-ambientCG.txt)
 
@@ -39,7 +40,7 @@ SIZES = (16, 24, 32, 48, 64, 256)
 # A None source marks an icon built from several files by a renderer below.
 ICONS = {
     "doom": [
-        ("doom", "doom_logo.svg"),
+        ("doom", "doom.svg"),
     ],
     "fluentui": [
         ("tetris", "tetris.svg"),
@@ -52,16 +53,16 @@ ICONS = {
 
 # Sets that also keep a square PNG copy of their 256 px frame beside the ICO.
 PNGS = {
-    "doom": "doom_logo.png",
+    "doom": "doom.png",
 }
 
 
 def render(path, size):
     """The artwork at exactly size x size RGBA, transparent where the source is.
 
-    A wide SVG (the DOOM wordmark, 1680x869) keeps its aspect ratio when resvg
-    renders it into a size x size box; it is then centred on a transparent
-    square so every ICO frame is square."""
+    An SVG is rendered into a size x size box; if the result is not square
+    (the DOOM icon SVG is square, 64x64) it is centred on a transparent square
+    so every ICO frame is square."""
     if path.endswith(".svg"):
         png = resvg_py.svg_to_bytes(svg_path=path, width=size, height=size)
         im = Image.open(io.BytesIO(png)).convert("RGBA")

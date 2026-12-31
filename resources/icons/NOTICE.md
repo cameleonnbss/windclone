@@ -56,28 +56,31 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### DOOM wordmark (`resources/icons/free/doom/`)
+### DOOM icon - Chocolate Doom (`resources/icons/free/doom/`)
 
-The real DOOM logo, from Wikimedia Commons:
-https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg
-(`Doom – Game's logo.svg`, uploaded 2016-05-07; authors id Software and
-Bethesda Softworks, LLC). Wikimedia Commons marks it **public domain**
-(`PD-textlogo`): it consists only of simple geometric shapes and text and does
-not meet the threshold of originality. The DOOM wordmark is a trademark of
-its owner; the public-domain copyright status grants no trademark rights.
-The notice is copied as `LICENSE-PUBLIC-DOMAIN.txt` and the provenance is in
-`SOURCES.md`. The committed source `sources/doom_logo.svg` is the Commons SVG
-with its fill changed from `#000000` to Doom red `#E03A3E` (the drawing is
-unchanged):
+The DOOM application icon is the free Chocolate Doom icon, from the Chocolate
+Doom icon repository: https://github.com/chocolate-doom/icon (commit
+`914d509208f005e1cca926e8b3aecb3a72fedeb9`, 2022-06-16). The artwork is by
+Helena Peic Tukuljac (@Hella), who posted it to
+chocolate-doom/chocolate-doom#1020 in 2019; the repository is maintained by
+Simon Howard (@fragglet). It is licensed under the GNU General Public License
+v2.0 (GPL-2.0, the same license as the doomgeneric engine in `vendor/doom/`);
+the repository's `COPYING` is copied as `LICENSE-GPL-2.0.txt` and the
+provenance is in `SOURCES.md`. `doom.svg` is a square 64x64 drawing (a
+door-shaped "D" in Doom orange, red, purple and blue) and is committed
+unchanged in `sources/`:
 
 | File | Original | Icon drawn |
 |---|---|---|
-| `doom.ico`, `doom_logo.png` | `sources/doom_logo.svg` (Commons `Doom – Game's logo.svg`) | DOOM wordmark for the DOOM application (`WC_ICON_DOOM_APP`) |
+| `doom.ico`, `doom.png` | `sources/doom.svg` (chocolate-doom/icon `doom.svg`) | Chocolate Doom icon for the DOOM application (`WC_ICON_DOOM_APP`): desktop, Start menu, Store, taskbar and window |
 
-The 1680x869 wordmark is centred on a transparent square at every size
-(16, 24, 32, 48, 64 and 256 px); `doom_logo.png` is the 256x256 PNG. No
-Freedoom favicon or id Software game artwork is used; the game data in
-`resources/games/freedoom1.wad` still comes from the Freedoom project.
+`tools/assets/mkfreeicons.py` renders each frame from the SVG at its exact
+size (16, 24, 32, 48, 64 and 256 px); `doom.png` is the 256x256 PNG. « DOOM »
+is a trademark of its owner; the icon is used only to identify the DOOM game
+that WindClone hosts, and WindClone is not affiliated with or endorsed by id
+Software. No Freedoom favicon and no id Software game artwork is used; the
+game data in `resources/games/freedoom1.wad` still comes from the Freedoom
+project.
 
 ### Fluent UI System Icons - Tetris and PDF viewer (`resources/icons/free/fluentui/`)
 

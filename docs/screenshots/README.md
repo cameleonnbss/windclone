@@ -66,6 +66,10 @@ Defauts visuels : scenarios `clock743`, `camera743` et `find` de
 Captures réelles de QEMU (1024×768) sur l'ISO 0.1.820, produites par
 `python3 tools/shots/icons-shots.py all` et relues une à une.
 
+Note 0.1.860 : ces captures montrent le wordmark DOOM d'alors ; l'icône
+actuelle est l'icône libre Chocolate Doom (GPL-2.0, artwork de Helena Peic
+Tukuljac / @Hella), voir `docs/ICONES.md`.
+
 | File | What it shows |
 |---|---|
 | `icones-bureau.png` | Desktop: Browser (Edge), Install WindClone (package), WinCraft grass-block cube, DOOM (red DOOM wordmark from Wikimedia Commons), Tetris, Solitaire, Paint, Snipping Tool, Camera, Contacts, Phone, To Do and the Windows-pack icons. |
@@ -230,3 +234,16 @@ le SSAA 2x forcé par `/aa ssaa` (journal `captures/wincraft-0.1.852-shots.log` 
 | `wincraft-0.1.852-avant-jeu.png` | Avant (ISO 0.1.850, SSAA 2x) : textures lissées entre 1 et 2 texels/pixel. |
 | `wincraft-0.1.852-avant-ciel.png` | Avant (ISO 0.1.850) : nuages carrés, grille de ciel 64x48. |
 | `wincraft-0.1.852-avant-brume.png` | Avant (ISO 0.1.850) : brume linéaire sur le terrain lointain. |
+
+## Icône DOOM libre 0.1.860 : Chocolate Doom (GPL-2.0)
+
+Captures réelles de QEMU (1024×768) sur l'ISO 0.1.860 : l'icône DOOM du bureau,
+du menu Démarrer et du Store est désormais l'icône libre du projet Chocolate
+Doom (artwork de Helena Peic Tukuljac / @Hella, GPL-2.0), qui remplace le
+wordmark de Wikimedia Commons.
+
+| File | What it shows |
+|---|---|
+| `icones-doom-0.1.860-bureau.png` | Desktop: the `DOOM` tile with the new Chocolate Doom icon, with the other shell tiles and the Bloom wallpaper. |
+| `icones-doom-0.1.860-demarrer.png` | Start menu search `doom`: DOOM result at 16 px with the new icon (`wm: start search doom apps=1`). |
+| `icones-doom-0.1.860-store.png` | Store, Games tab, DOOM card selected: the new icon at 32 px on the card and in the detail panel (`store: tab Jeux`, `store: select doom`). |

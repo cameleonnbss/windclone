@@ -16,7 +16,8 @@ Checks, in order:
   4. no two icons are the same pixels (copy-paste instead of a real asset);
   5. every ICO the generator names is committed, is a real .ico file and
      carries a 256 px frame (the original art stays in the repository);
-  6. docs/ICONS.md lists exactly the enum, with the source the generator writes.
+  6. docs/ICONS.md lists exactly the enum, with the same source path and the
+     same stored sizes the generator writes.
 
 Run: python3 tools/ci/check-icons.py   (exit 0 = the shell's icons are real)
 No Pillow needed: the arrays are parsed from the generated C.
@@ -200,7 +201,7 @@ def main():
         if not any(w >= 256 for w, _h in frames):
             notes.append("%s has no 256 px frame" % src)
 
-    # 6. docs/ICONS.md is the same list.
+    # 6. docs/ICONS.md is the same list, with the same source and sizes.
     if not os.path.exists(ICONS_MD):
         fail("docs/ICONS.md is missing")
     else:
@@ -215,6 +216,31 @@ def main():
         for listed in set(re.findall(r"`WC_ICON_([A-Z0-9_]+)`", md)):
             if is_icon(listed) and listed not in ids:
                 fail("docs/ICONS.md lists WC_ICON_%s but it is not in the enum" % listed)
+        src_map = dict(re.findall(
+            r'case WC_ICON_([A-Z0-9_]+): return "([^"]*)";', read(ICONS_C)))
+        rows = {}
+        for line in md.splitlines():
+            m = re.match(r"\|\s*\d+\s*\|\s*`WC_ICON_([A-Z0-9_]+)`\s*\|"
+                         r"([^|]*)\|([^|]*)\|([^|]*)\|", line)
+            if m:
+                rows[m.group(1)] = (m.group(2).strip(), m.group(3).strip(),
+                                    m.group(4).strip())
+        want_sizes = ", ".join("%d" % s for s in SIZES)
+        for name in ids:
+            if name not in rows:
+                if "`WC_ICON_%s`" % name in md:
+                    fail("docs/ICONS.md has no table row for WC_ICON_%s" % name)
+                continue
+            _shows, source, sizes = rows[name]
+            src = src_map.get(name, "?")
+            want = "Segoe Fluent Icons `%s`" % src if src.startswith("U+") \
+                   else "`%s`" % src
+            if source != want:
+                fail("docs/ICONS.md gives source %s for WC_ICON_%s; the "
+                     "generator writes %s" % (source, name, want))
+            if sizes != want_sizes:
+                fail("docs/ICONS.md gives sizes %s for WC_ICON_%s; the "
+                     "generator stores %s" % (sizes, name, want_sizes))
 
     report(len(ids), len(data))
 

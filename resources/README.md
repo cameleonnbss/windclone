@@ -10,7 +10,7 @@ sont dans `tools/assets/`.
 | `icons/windows/` | Pack complet HaydenReeve/WindowsIcons : 521 icônes ICO (63 utilisées par WindClone, artwork Microsoft) | `../icons/NOTICE.md` |
 | `icons/free/fluentui/` | Icônes Tetris et Visionneuse PDF (Fluent UI System Icons) | `LICENSE` (MIT) |
 | `icons/free/wincraft/` | Icône WinCraft : bloc de terre herbe projeté depuis les copies sources 64×64 `sources/grass_{top,side}.png` (ambientCG Grass001 + Ground037) ; indépendante des textures du jeu, revenues en 16×16 en 0.1.837 | `LICENCE-ambientCG.txt` (CC0 1.0), `SOURCES.md` |
-| `icons/free/doom/` | Icône DOOM (wordmark Doom, Wikimedia Commons) : `doom.ico` et `doom_logo.png` | `LICENSE-PUBLIC-DOMAIN.txt` (domaine public `PD-textlogo`, marque déposée), `SOURCES.md` |
+| `icons/free/doom/` | Icône libre DOOM (Chocolate Doom, artwork Helena Peic Tukuljac / @Hella) : `doom.ico` et `doom.png` | `LICENSE-GPL-2.0.txt` (GPL-2.0), `SOURCES.md` |
 | `freeware/` | fzf, shfmt, jq, Snake, CPong, minigzip, zlib (sources et binaires) | `fzf-LICENSE.txt`, `shfmt-LICENSE.txt`, `jq-LICENSE.txt`, `snake-LICENSE.txt`, `pong/LICENSE` (GPL-3.0), `MINIZ-LICENSE.txt`, `zlib-LICENSE.txt` |
 | `games/freedoom1.wad` | Données de jeu Freedoom phase 1 | `FREEDOOM-LICENSE.md` (BSD modifiée) |
 | `games/wincraft/` | Textures 16×16, modèles, sons et interface WinCraft | `LICENCE-Rosources.txt` (CC0), `sounds/LICENCE-CC0.txt`, `NOTICE.md`, `selection/License.txt` (Kenney, CC0) |

@@ -312,7 +312,7 @@ Voir `docs/games/DOOM.md`.
 | Données de jeu (`resources/games/freedoom1.wad`, 28 Mo, phases 1) — y compris les musiques des niveaux et du titre (lumps `d_*`, fichiers MIDI, lus par `vendor/doom/i_wcsound.c`) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/ui/games/doom_wc.c` : clavier, trame, temps ; `src/kernel/ui/games/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série ; `vendor/doom/i_wcsound.c` : mélangeur DMX 8 voix vers le SB16 du noyau) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/ui/desktop/desktop.c`, `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Logo DOOM (`Doom – Game's logo.svg`) de Wikimedia Commons, https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg (téléversé le 2016-05-07) ; auteurs **id Software** et **Bethesda Softworks, LLC** ; source `resources/icons/free/doom/sources/doom_logo.svg` (remplissage `#000000` remplacé par le rouge DOOM `#E03A3E`, tracé inchangé), centrée sur carré transparent ; `doom_logo.png` (256×256) et `doom.ico` (16 à 256 px) générés par `tools/assets/mkfreeicons.py`, tableau noyau par `tools/assets/mkicons.py` ; aucune ressource de jeu id Software | Domaine public `PD-textlogo` (formes géométriques et texte simples, sous le seuil d'originalité ; `resources/icons/free/doom/LICENSE-PUBLIC-DOMAIN.txt`) ; **marque déposée** de son titulaire, aucun droit de marque concédé |
+| Icône d'application (`WC_ICON_DOOM_APP`) | **Vraie icône libre du jeu**, celle du projet **Chocolate Doom** : `doom.svg` du dépôt https://github.com/chocolate-doom/icon (commit `914d509208f005e1cca926e8b3aecb3a72fedeb9`, 2022-06-16), artwork de **Helena Peic Tukuljac (@Hella)** (chocolate-doom/chocolate-doom#1020, 2019), dépôt maintenu par **Simon Howard (@fragglet)** ; source `resources/icons/free/doom/sources/doom.svg` (original inchangé, SVG carré 64×64), `doom.png` (256×256) et `doom.ico` (16 à 256 px) générés par `tools/assets/mkfreeicons.py`, tableau noyau par `tools/assets/mkicons.py` ; aucune ressource de jeu id Software | GPL-2.0 (`resources/icons/free/doom/LICENSE-GPL-2.0.txt`, copie du `COPYING` du dépôt) ; « DOOM » est une marque de son titulaire, utilisée seulement pour désigner le jeu |
 | Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
@@ -349,7 +349,7 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 | Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
 | WinCraft (`WC_ICON_WINCRAFT_APP`) | Bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu, `resources/icons/free/wincraft/` : **ambientCG Grass001 + Ground037** (https://ambientcg.com, copies dans `resources/games/wincraft/hires/` et `resources/icons/free/wincraft/sources/`) | CC0 1.0 Universal (`LICENCE-ambientCG.txt`, `SOURCES.md`) |
 | Visionneuse PDF (`WC_ICON_PDF_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : `assets/Document PDF/SVG/ic_fluent_document_pdf_32_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), rempli en bleu d'accent `#0078D4` | MIT (copyright 2020 Microsoft Corporation) |
-| DOOM (`WC_ICON_DOOM_APP`) | Logo DOOM de Wikimedia Commons, `resources/icons/free/doom/` : `Doom – Game's logo.svg` (https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg, auteurs id Software ; Bethesda Softworks, LLC), rempli en rouge DOOM `#E03A3E` ; `doom_logo.png` et `doom.ico` | Domaine public `PD-textlogo` ; marque déposée (voir « DOOM » ci-dessus et `LICENSE-PUBLIC-DOMAIN.txt`) |
+| DOOM (`WC_ICON_DOOM_APP`) | Icône libre **Chocolate Doom**, `resources/icons/free/doom/` : `doom.svg` du dépôt https://github.com/chocolate-doom/icon (commit `914d5092`), artwork de Helena Peic Tukuljac (@Hella), dépôt maintenu par Simon Howard (@fragglet) ; `doom.png` et `doom.ico` | GPL-2.0 (`LICENSE-GPL-2.0.txt`) ; marque DOOM signalée (voir « DOOM » ci-dessus et `SOURCES.md`) |
 | Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : blocs tombants `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` pour rester lisibles sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
 
 Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
@@ -369,9 +369,9 @@ artwork Microsoft). Le pack Windows est désormais committé au complet : les
 521 ICO de HaydenReeve/WindowsIcons, dont 63 sont utilisés par WindClone
 (artwork Microsoft) ; `tetris.ico` et `pdf.ico` sont des icônes Fluent UI
 System Icons (Microsoft, MIT), `wincraft.ico` est le bloc de terre herbe
-projeté depuis les textures CC0 ambientCG de WinCraft, et `doom.ico` le vrai
-logo DOOM de Wikimedia Commons (domaine public `PD-textlogo`, marque déposée
-id Software / Bethesda Softworks). Détail des fonctions et des preuves dans
+projeté depuis les textures CC0 ambientCG de WinCraft, et `doom.ico` l'icône
+libre Chocolate Doom (GPL-2.0, artwork de Helena Peic Tukuljac / @Hella,
+dépôt maintenu par Simon Howard). Détail des fonctions et des preuves dans
 `docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
 
 ## Lot icônes et applis 0.1.805
@@ -410,7 +410,45 @@ Le wordmark large est centré sur un carré transparent à chaque taille par
 `tools/assets/mkfreeicons.py` ; `tools/assets/mkicons.py` régénère le tableau
 noyau et `docs/ICONS.md`. L'ancien dossier `resources/icons/free/freedoom/`
 (favicon Freedoom) est supprimé ; le WAD `resources/games/freedoom1.wad` reste
-sous licence Freedoom BSD 3-Clause modifiée.
+sous licence Freedoom BSD 3-Clause modifiée. Ce wordmark est remplacé en
+0.1.860 par l'icône libre Chocolate Doom (section suivante).
+
+## Étape icône DOOM libre et audit des 89 icônes (0.1.860)
+
+L'icône de DOOM passe du wordmark de Wikimedia Commons (`PD-textlogo`, marque
+déposée) à la **vraie icône libre du jeu**, celle du projet Chocolate Doom :
+`doom.svg` du dépôt https://github.com/chocolate-doom/icon (commit
+`914d509208f005e1cca926e8b3aecb3a72fedeb9`, 2022-06-16, Simon Howard, « Resize
+to 64x64, add to README. »). L'artwork est de **Helena Peic Tukuljac
+(@Hella)**, publié sur chocolate-doom/chocolate-doom#1020 (2019) ; le dépôt
+est maintenu par **Simon Howard (@fragglet)**. Licence **GPL-2.0** (le
+`COPYING` du dépôt est copié en `LICENSE-GPL-2.0.txt`), la même que le moteur
+doomgeneric déjà embarqué. « DOOM » reste une marque de son titulaire ;
+WindClone n'est ni affilié ni approuvé par id Software.
+
+Fichiers committés dans `resources/icons/free/doom/` : `sources/doom.svg`
+(original inchangé, sha256 `56f659f56184ab83ebfa2047438d16ed90ea893d37c45337f11d504e4eaa4eeb`),
+`LICENSE-GPL-2.0.txt`, `SOURCES.md`, `doom.ico` (16, 24, 32, 48, 64 et 256 px)
+et `doom.png` (256×256). Chaque trame est rendue du SVG à sa taille exacte par
+resvg (`tools/assets/mkfreeicons.py`), sans rééchantillonnage ni pixel peint à
+la main. `tools/assets/mkicons.py` régénère `icons_data.c`, `icons.h` et
+`docs/ICONS.md`. L'icône apparaît sur le **bureau**, dans le **menu
+Démarrer**, dans le **Store** et dans la barre des tâches via
+`WC_ICON_DOOM_APP`. L'ancien wordmark de Wikimedia Commons
+(`sources/doom_logo.svg`, `doom_logo.png`, `LICENSE-PUBLIC-DOMAIN.txt`) est
+supprimé. Crédits et co-auteurs du commit : Helena Peic Tukuljac (@Hella),
+Simon Howard (@fragglet), Claude et Freebuff.
+
+Audit des 89 icônes de `docs/ICONS.md` (0.1.860) : les 89 identifiants et les
+445 tableaux 16/24/32/48/64 px existent, chaque source ICO existe et se
+décode, chaque description correspond à l'image et à l'application ; voir le
+détail dans `docs/ICONES.md`. Corrections : wordmark DOOM remplacé par l'icône
+Chocolate Doom ; `docs/ICONS.md` régénéré (numéros de ligne des 345 appels) ;
+note sur `applications/tasks.ico` et `applications/package.ico` (pas de trame
+native 24 ni 64 px, trame 256 px aplatie sur fond opaque, donc 24 px dérivé de
+32 px et 64 px dérivé de 48 px) ; `tools/ci/check-icons.py` vérifie en plus que
+la colonne « Source file » et la colonne « Sizes » de `docs/ICONS.md`
+correspondent au générateur.
 
 ## Ressources libres du bureau
 
@@ -419,7 +457,7 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface, sans), `CrimsonText-Regular.ttf`, `CrimsonText-Bold.ttf`, `CrimsonText-Italic.ttf` (serif), `JetBrainsMono-Regular.ttf` (mono), `DejaVuSansMono.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), Crimson Text (Sebastian Kosch / Google Fonts), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1 (`SELAWIK-LICENSE.txt`, `CRIMSONTEXT-OFL.txt`, `JETBRAINSMono-OFL.txt`, `MINECRAFT-FONT-OFL.txt`), licence DejaVu (`DEJAVU-LICENSE.txt`), EULA Microsoft |
-| `resources/icons/` | `windows/` (pack complet : 521 ICO HaydenReeve/WindowsIcons), `free/fluentui/` (Tetris, Visionneuse PDF), `free/wincraft/` (bloc de terre herbe, textures ambientCG CC0), `free/doom/` (logo DOOM, Wikimedia Commons, `doom.ico` + `doom_logo.png`), `NOTICE.md` | Pack HaydenReeve/WindowsIcons (artwork Microsoft), Microsoft Fluent UI System Icons, ambientCG, id Software / Bethesda Softworks (logo Doom) | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; CC0 1.0 ; domaine public `PD-textlogo`, marque déposée) |
+| `resources/icons/` | `windows/` (pack complet : 521 ICO HaydenReeve/WindowsIcons), `free/fluentui/` (Tetris, Visionneuse PDF), `free/wincraft/` (bloc de terre herbe, textures ambientCG CC0), `free/doom/` (icône libre DOOM, Chocolate Doom, `doom.ico` + `doom.png`), `NOTICE.md` | Pack HaydenReeve/WindowsIcons (artwork Microsoft), Microsoft Fluent UI System Icons, ambientCG, Helena Peic Tukuljac (@Hella) / Chocolate Doom (icône DOOM) | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; CC0 1.0 ; GPL-2.0) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Le moteur de rendu du navigateur embarque les polices libres dans l'initrd

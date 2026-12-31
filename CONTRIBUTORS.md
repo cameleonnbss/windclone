@@ -11,8 +11,8 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Auteur / projet | Origine dans WindClone | Trailer `Co-authored-by` |
 | --- | --- | --- |
 | doomgeneric / ozkl (id Software, Chocolate Doom) | Moteur DOOM `vendor/doom/` (GPL-2.0) | `Co-authored-by: ozkl (doomgeneric) <ozkl@users.noreply.github.com>` |
-| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée ; l'icône DOOM utilise désormais le logo Wikimedia Commons ci-dessous) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
-| id Software ; Bethesda Softworks, LLC | Icône DOOM `resources/icons/free/doom/` : wordmark `Doom – Game's logo.svg` de Wikimedia Commons (domaine public `PD-textlogo`, marque déposée), `doom.ico` et `doom_logo.png` | `Co-authored-by: id Software <idsoftware@users.noreply.github.com>` / `Co-authored-by: Bethesda Softworks <bethsoft@users.noreply.github.com>` |
+| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| Helena Peic Tukuljac (@Hella) ; Simon Howard (@fragglet, Chocolate Doom) | Icône DOOM `resources/icons/free/doom/` : `doom.svg` du dépôt `chocolate-doom/icon` (GPL-2.0), artwork de Helena Peic Tukuljac (@Hella), dépôt maintenu par Simon Howard ; `doom.ico` et `doom.png` | `Co-authored-by: Helena Peic Tukuljac (Hella) <Hella@users.noreply.github.com>` / `Co-authored-by: Simon Howard (fragglet) <fraggle@soulsphere.org>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | Richie Bendall (Rosources) | Textures 16×16 de WinCraft `resources/games/wincraft/textures/` (CC0 1.0) | `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>` |
 | rubberduck (OpenGameArt) | Bruitages de WinCraft `resources/games/wincraft/sounds/*.ogg` (CC0 1.0) | `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>` |
@@ -53,6 +53,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Wine (Thomas Sandford, Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner, Dmitry Timoshkov) | Ressources PE (`dlls/ntdll/resource.c`) et forwarders d'exports (`dlls/ntdll/loader.c`), LGPL-2.1 ou ultérieure | `Co-authored-by: Wine project <wine-devel@winehq.org>` |
 | Ben Hoyt (goawk v1.24.0) | Binaire, source et licence MIT de `resources/freeware/goawk.exe` | `Co-authored-by: Ben Hoyt (goawk) <benhoyt@users.noreply.github.com>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
+| Freebuff | Co-auteur ajouté sur demande de l'étape icône DOOM et audit des icônes (0.1.860) | `Co-authored-by: Freebuff <noreply@freebuff.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources
 issus d'un des auteurs ci-dessus, ajouter son trailer `Co-authored-by` (ceux
