@@ -848,6 +848,12 @@ int desktop_explorer_focused(void)
     return win_is_explorer(focused());
 }
 
+int desktop_photos_focused(void)
+{
+    int id = focused();
+    return id >= 0 && id < WIN_TOTAL && wins[id].open && wins[id].kind == WIN_PHOTOS;
+}
+
 int desktop_notewin_focused(void)
 {
     int id = focused();
