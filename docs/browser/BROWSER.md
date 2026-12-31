@@ -1818,3 +1818,40 @@ Tous les scenarios sont rejoues sur l'ISO publiee de la release v0.1.844
   filtres/masques, transformations 3D, APIs navigateur modernes, moteur
   Chromium/GPU/PDF/DRM/synchronisation de compte ; HTTP/2 navigateur limite au
   mono-flux decrit ci-dessus.
+
+## Lot navigateur 0.1.858 : suite formulaires et CSS (listes deroulantes reelles)
+
+Base : main 0.1.857 (`1844d07`), lot integre sur main en 0.1.858. Issue #280,
+branche `freebuff/navigateur-forms-css-0.1.858`.
+
+Le lot 0.1.838 (formulaires reels, envoi GET/POST, `onsubmit`/`preventDefault`,
+CSS restant, historique, titre d'onglet) est en place sur cette base et rejoue
+par `tools/tests/edge-forms.py` (`EDGE FORMS TEST OK`, 9 etapes). Cette suite
+ferme le reste reel des listes deroulantes et le prouve par un second test QEMU.
+
+- `<select>` : `GF_OPT_MAX` passe de 8 a 16 options ; la liste deroulante
+  affiche au plus `GF_SELECT_ROWS` (10) lignes et defile quand elle en a plus
+  (pouce dessine a droite, fleches haut/bas suivent la selection). Elle s'ouvre
+  au-dessus du champ si elle depasserait le bas de la page. Journal
+  `browser: select open name=<n> x=<x> y=<y> w=<w> rows=<r> top=<t> cur=<c>`.
+- Molette sur la liste ouverte : `gfx_select_wheel()` fait defiler les options
+  (`browser: select scroll name=<n> top=<t> vis=<v>`) au lieu de la page.
+- Clavier dans la liste ouverte : haut/bas deplace le choix
+  (`browser: select move name=<n> value=<v>`), Entree/Espace choisit
+  (`browser: select pick name=<n> value=<v>`), Echap ferme sans choisir
+  (`browser: select close name=<n>`). Sur un `<select>` ferme et focalise,
+  Entree/Espace ouvre la liste.
+- `<label for>` d'un `<select>` non multiple ouvre la liste (en plus du focus) ;
+  une option `selected` est le choix de depart.
+- `tools/tests/edge-forms-select.py` (QEMU, port 8087) : 16 options, label qui
+  ouvre, molette (top=2), clic sur l'option 12 (v12, au-dela de 8), Tab puis
+  Entree soumet GET `long=v12` recu par le serveur, retour, fleches v2 puis v3
+  + Entree, Echap sans choix, petit select `selected=C` puis clic A. Resultat
+  `EDGE FORMS SELECT TEST OK`.
+- Captures reelles 1024x768 ouvertes a l'oeil :
+  `captures/edge-forms-select-top.png` (page) et
+  `captures/edge-forms-select-open.png` (liste 16 options ouverte, defilee de
+  Option 3 a Option 12, pouce visible).
+- Limites inchangees : pas de `<select multiple>` a la molette, pas de
+  recherche par frappe dans la liste, pas de glisser-deposer de texte ni
+  copier/coller dans les champs.

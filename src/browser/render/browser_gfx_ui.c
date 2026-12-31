@@ -1768,22 +1768,223 @@ static int gfx_file_pick_click(int x, int y)
     return 1;
 }
 
+/* --- real <select> dropdown ------------------------------------------- */
+/* The list shows at most GF_SELECT_ROWS options; a longer list scrolls with
+ * the mouse wheel and follows the keyboard selection. */
+#define GF_SELECT_ROWS 10
+
+static void gfx_select_geom(int *px, int *py, int *pw, int *rows, int *top)
+{
+    struct gf_field *f = &g_fields[g_select_fi];
+    int n = f->opt_n;
+    int vis = n > GF_SELECT_ROWS ? GF_SELECT_ROWS : n;
+    int t = g_select_top;
+    if (t > n - vis) t = n - vis;
+    if (t < 0) t = 0;
+    int h = vis * 18 + 4;
+    int y = g_select_y + 26;
+    if (y + h > GFX_H - 2 && g_select_y - h - 2 >= GFX_BODY_Y)
+        y = g_select_y - h - 2;
+    *px = g_select_x; *py = y; *pw = g_select_w; *rows = vis; *top = t;
+}
+
+static void gfx_select_reveal(struct gf_field *f)
+{
+    int vis = f->opt_n > GF_SELECT_ROWS ? GF_SELECT_ROWS : f->opt_n;
+    if (vis <= 0) { g_select_top = 0; return; }
+    if (f->selected < g_select_top) g_select_top = f->selected;
+    if (f->selected >= g_select_top + vis) g_select_top = f->selected - vis + 1;
+    if (g_select_top > f->opt_n - vis) g_select_top = f->opt_n - vis;
+    if (g_select_top < 0) g_select_top = 0;
+}
+
+static void gfx_select_log_open(void)
+{
+    struct gf_field *f = &g_fields[g_select_fi];
+    int px, py, pw, rows, top;
+    gfx_select_geom(&px, &py, &pw, &rows, &top);
+    char lb[160];
+    int ln = 0;
+    const char *pre = "browser: select open name=";
+    while (*pre && ln < 140) lb[ln++] = *pre++;
+    for (int k = 0; f->name[k] && ln < 140; k++) lb[ln++] = f->name[k];
+    unsigned wn = (unsigned)ln;
+    wn = app(lb, wn, " x=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)px, sizeof lb);
+    wn = app(lb, wn, " y=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)py, sizeof lb);
+    wn = app(lb, wn, " w=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)pw, sizeof lb);
+    wn = app(lb, wn, " rows=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)rows, sizeof lb);
+    wn = app(lb, wn, " top=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)top, sizeof lb);
+    wn = app(lb, wn, " cur=", sizeof lb);
+    wn = app_dec(lb, wn, (unsigned long)f->selected, sizeof lb);
+    lb[wn++] = '\n';
+    wc_write(STDOUT_FILENO, lb, wn);
+}
+
+static void gfx_select_open(int fi, int x, int y, int w)
+{
+    if (fi < 0 || fi >= g_fields_n) return;
+    struct gf_field *f = &g_fields[fi];
+    if (f->opt_n <= 0) return;
+    g_select_fi = fi;
+    g_select_x = x; g_select_y = y; g_select_w = w;
+    int vis = f->opt_n > GF_SELECT_ROWS ? GF_SELECT_ROWS : f->opt_n;
+    int top = 0;
+    if (f->opt_n > vis && f->selected > vis / 2) top = f->selected - vis / 2;
+    if (top > f->opt_n - vis) top = f->opt_n - vis;
+    if (top < 0) top = 0;
+    g_select_top = top;
+    gfx_select_log_open();
+    g_dirty = 1;
+    render_screen();
+}
+
+static void gfx_select_open_field(int fi)
+{
+    if (fi < 0 || fi >= g_fields_n) return;
+    struct g_field_box *b = &g_field_box[fi];
+    if (!b->valid) return;
+    gfx_select_open(fi, GFX_PAGE_X + b->x, GFX_BODY_Y - scroll * 11 + b->y, b->w);
+}
+
+static int gfx_select_pick(int fi)
+{
+    if (fi < 0 || fi >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[fi];
+    if (f->opt_n <= 0) return 0;
+    if (!f->multi) {
+        f->opt_sel = (uint16_t)(1u << f->selected);
+        scopy(f->value, sizeof f->value, f->opt_val[f->selected]);
+    }
+    gf_validate_field(fi);
+    g_select_fi = -1;
+    char lb[128];
+    int ln = 0;
+    const char *pre = "browser: select pick name=";
+    while (*pre && ln < 100) lb[ln++] = *pre++;
+    for (int k = 0; f->name[k] && ln < 108; k++) lb[ln++] = f->name[k];
+    pre = " value=";
+    while (*pre && ln < 116) lb[ln++] = *pre++;
+    for (int k = 0; f->opt_val[f->selected][k] && ln < 122; k++) lb[ln++] = f->opt_val[f->selected][k];
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
+static void gfx_select_close(int fi)
+{
+    if (fi < 0 || fi >= g_fields_n) return;
+    struct gf_field *f = &g_fields[fi];
+    g_select_fi = -1;
+    char lb[112];
+    int ln = 0;
+    const char *pre = "browser: select close name=";
+    while (*pre && ln < 100) lb[ln++] = *pre++;
+    for (int k = 0; f->name[k] && ln < 108; k++) lb[ln++] = f->name[k];
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+    g_dirty = 1;
+    render_screen();
+}
+
+static int gfx_select_move(int fi, int d)
+{
+    if (fi < 0 || fi >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[fi];
+    if (f->opt_n <= 1) return 0;
+    int nsel = (f->selected + d + f->opt_n) % f->opt_n;
+    if (nsel == f->selected) return 0;
+    f->selected = (uint8_t)nsel;
+    if (!f->multi) {
+        f->opt_sel = (uint16_t)(1u << f->selected);
+        scopy(f->value, sizeof f->value, f->opt_val[f->selected]);
+        gf_validate_field(fi);
+    }
+    if (g_select_fi == fi) gfx_select_reveal(f);
+    char lb[128];
+    int ln = 0;
+    const char *pre = "browser: select move name=";
+    while (*pre && ln < 100) lb[ln++] = *pre++;
+    for (int k = 0; f->name[k] && ln < 108; k++) lb[ln++] = f->name[k];
+    pre = " value=";
+    while (*pre && ln < 116) lb[ln++] = *pre++;
+    for (int k = 0; f->opt_val[f->selected][k] && ln < 122; k++) lb[ln++] = f->opt_val[f->selected][k];
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
+/* Dropdown keyboard: what 0 up, 1 down, 2 enter/space pick, 3 escape close. */
+static int gfx_select_key(int what)
+{
+    if (g_select_fi < 0 || g_select_fi >= g_fields_n) return 0;
+    int fi = g_select_fi;
+    if (what == 0) return gfx_select_move(fi, -1);
+    if (what == 1) return gfx_select_move(fi, 1);
+    if (what == 3) { gfx_select_close(fi); return 1; }
+    return gfx_select_pick(fi);
+}
+
+static int gfx_select_wheel(int delta)
+{
+    if (g_select_fi < 0 || g_select_fi >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[g_select_fi];
+    int n = f->opt_n;
+    int vis = n > GF_SELECT_ROWS ? GF_SELECT_ROWS : n;
+    int top = g_select_top + (delta < 0 ? 1 : -1);
+    if (top > n - vis) top = n - vis;
+    if (top < 0) top = 0;
+    if (top == g_select_top) return 1;
+    g_select_top = top;
+    char wl[112];
+    int ln = 0;
+    const char *pre = "browser: select scroll name=";
+    while (*pre && ln < 90) wl[ln++] = *pre++;
+    for (int k = 0; f->name[k] && ln < 92; k++) wl[ln++] = f->name[k];
+    unsigned wn = (unsigned)ln;
+    wn = app(wl, wn, " top=", sizeof wl);
+    wn = app_dec(wl, wn, (unsigned long)top, sizeof wl);
+    wn = app(wl, wn, " vis=", sizeof wl);
+    wn = app_dec(wl, wn, (unsigned long)vis, sizeof wl);
+    wl[wn++] = '\n';
+    wc_write(STDOUT_FILENO, wl, wn);
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
 static void gfx_draw_select(void)
 {
     if (g_select_fi < 0 || g_select_fi >= g_fields_n) return;
     struct gf_field *f = &g_fields[g_select_fi];
-    int n = f->opt_n;
-    if (n > 10) n = 10;
-    if (n <= 0) return;
-    int x = g_select_x, y = g_select_y + 26, w = g_select_w, h = n * 18 + 4;
+    int x, y, w, rows, top;
+    if (f->opt_n <= 0) return;
+    gfx_select_geom(&x, &y, &w, &rows, &top);
+    int h = rows * 18 + 4;
     gf_rrect_fill(x + 2, y + 3, w, h, 5, 0x0b0f16);
     gf_rrect_fill(x, y, w, h, 5, 0xffffff);
     gf_rrect_border(x, y, w, h, 5, 1, 0x0969da);
-    for (int i = 0; i < n; i++) {
-        int ry = y + 2 + i * 18;
+    for (int r = 0; r < rows; r++) {
+        int i = top + r;
+        int ry = y + 2 + r * 18;
         if (i == f->selected)
             gf_rrect_fill(x + 2, ry, w - 4, 17, 3, 0xdbeafe);
         gfx_text_clip(x + 7, ry + 2, f->opt_txt[i], 1, 0x1f2328, w - 14);
+    }
+    if (f->opt_n > rows) {
+        int track = h - 8;
+        int thumb = track * rows / f->opt_n;
+        if (thumb < 12) thumb = 12;
+        int pos = track > thumb ? (track - thumb) * top / (f->opt_n - rows) : 0;
+        gf_rrect_fill(x + w - 7, y + 4 + pos, 4, thumb, 2, 0x94a3b8);
     }
 }
 
@@ -2191,31 +2392,16 @@ static int gfx_select_option_at(int x, int y)
 {
     if (g_select_fi < 0 || g_select_fi >= g_fields_n) return 0;
     struct gf_field *f = &g_fields[g_select_fi];
-    int n = f->opt_n;
-    if (n > 10) n = 10;
-    if (x < g_select_x || x >= g_select_x + g_select_w) return 0;
-    int ly = g_select_y + 26;
-    if (y < ly || y >= ly + n * 18) return 0;
-    int idx = (y - ly) / 18;
+    int px, py, pw, rows, top;
+    if (f->opt_n <= 0) return 0;
+    gfx_select_geom(&px, &py, &pw, &rows, &top);
+    if (x < px || x >= px + pw) return 0;
+    int ly = py + 2;
+    if (y < ly || y >= ly + rows * 18) return 0;
+    int idx = top + (y - ly) / 18;
     if (idx >= 0 && idx < f->opt_n) {
         f->selected = (uint8_t)idx;
-        scopy(f->value, sizeof f->value, f->opt_val[idx]);
-        g_select_fi = -1;
-        {
-            char lb[128];
-            int ln = 0;
-            const char *pre = "browser: select pick name=";
-            while (*pre && ln < 110) lb[ln++] = *pre++;
-            for (int k = 0; f->name[k] && ln < 110; k++) lb[ln++] = f->name[k];
-            pre = " value=";
-            while (*pre && ln < 120) lb[ln++] = *pre++;
-            for (int k = 0; f->opt_val[idx][k] && ln < 124; k++) lb[ln++] = f->opt_val[idx][k];
-            lb[ln++] = '\n';
-            wc_write(STDOUT_FILENO, lb, (unsigned)ln);
-        }
-        g_dirty = 1;
-        render_screen();
-        return 1;
+        return gfx_select_pick(g_select_fi);
     }
     return 0;
 }
@@ -2475,21 +2661,7 @@ static int gfx_click(int x, int y)
             field_focus = fi;
             field_active = 1;
             addr_edit = 0;
-            g_select_fi = fi;
-            g_select_x = GFX_PAGE_X + it->x;
-            g_select_y = oy + it->y;
-            g_select_w = it->w;
-            {
-                char lb[96];
-                int ln = 0;
-                const char *pre = "browser: select open name=";
-                while (*pre && ln < 90) lb[ln++] = *pre++;
-                for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
-                lb[ln++] = '\n';
-                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
-            }
-            g_dirty = 1;
-            render_screen();
+            gfx_select_open(fi, GFX_PAGE_X + it->x, oy + it->y, it->w);
             return 1;
         }
         if (f->kind == GFK_FILE) {
@@ -2565,7 +2737,11 @@ static int gfx_click(int x, int y)
             lb[ln++] = '\n';
             wc_write(STDOUT_FILENO, lb, (unsigned)ln);
             g_dirty = 1;
-            render_screen();
+            if (f->kind == GFK_SELECT && !f->multi && g_field_box[fi].valid)
+                gfx_select_open(fi, GFX_PAGE_X + g_field_box[fi].x,
+                                oy + g_field_box[fi].y, g_field_box[fi].w);
+            else
+                render_screen();
             return 1;
         }
     }
