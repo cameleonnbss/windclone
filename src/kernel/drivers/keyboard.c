@@ -373,6 +373,11 @@ static void kb_extended(uint8_t base)
         sys_push(WC_SYS_NAV_UP);
         return;
     }
+    /* Photos: left/right arrows are previous/next picture, not CSI text. */
+    if (desktop_photos_focused() && (base == 0x4B || base == 0x4D)) {
+        kb_enqueue(base == 0x4B ? (char)0x1C : (char)0x1D);
+        return;
+    }
     /* xterm CSI encoding for arrows/Home/End/Delete/PageUp/PageDown lives
      * in Rust (src/kernel/rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
     int mod = 0;

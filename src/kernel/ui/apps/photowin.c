@@ -1167,6 +1167,8 @@ void photowin_key(int ch)
     if (ch == '9') { photo_resize(50); return; }
     if (ch == '0') { photo_resize(200); return; }
     if (ch == 'w' || ch == 'W') { photo_wallpaper(); return; }
+    if (ch == 0x1D) { show_index(sel + 1, "next"); return; }   /* fleche droite */
+    if (ch == 0x1C) { show_index(sel - 1, "prev"); return; }   /* fleche gauche */
     if (ch == '\t' || ch == 's' || ch == 'S') { show_index(sel + 1, "next"); return; }
     if (ch == '\b' || ch == 'z' || ch == 'Z') { show_index(sel - 1, "prev"); return; }
     if (ch == '+' || ch == '=') {
