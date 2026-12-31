@@ -352,6 +352,12 @@
  * loop's hlt/repaint work; timer ticks still bound the visit normally. */
 #define SYS_SCHED_YIELD_PURE 138
 #define SYS_SETPRIORITY 139 /* (pid, -5..7) -> 0 or -err; scheduler priority (-5 runs first) */
+/* --- devices and disks (0.1.840) --------------------------------------- */
+#define SYS_MKNOD       140 /* (path, mode, dev) -> 0 or -err; dev=major<<16|minor */
+#define SYS_MOUNT_FLAGS 141 /* (source, target, fstype, flags) flags=1 readonly      */
+#define SYS_REMOUNT     142 /* (target, flags) flags=1 readonly, 0 read-write        */
+#define SYS_DISK_SCAN   143 /* () -> 0; rescan ATA/AHCI hotplug disks and devtmpfs   */
+#define SYS_DISK_RELOAD 144 /* re-probe FAT volumes after mkfs/fsck          */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 #define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
 #define WC_WCONTINUED  4    /* waitpid: report continued children             */
@@ -467,6 +473,7 @@ struct wc_timespec {
 #define WC_S_IFREG 0100000u
 #define WC_S_IFLNK 0120000u
 #define WC_S_IFCHR 0020000u
+#define WC_S_IFBLK 0060000u
 #define WC_S_IFIFO 0010000u
 
 struct wc_stat {
@@ -481,6 +488,9 @@ struct wc_stat {
     uint64_t ino;                   /* file identity (0 when not exposed)     */
     uint32_t nlink;                 /* hard-link count (0 when unknown)       */
     uint32_t reserved;              /* keep the layout 8-byte aligned         */
+    uint64_t blocks;                /* allocated 512-byte blocks (0 unknown)  */
+    uint32_t rdev_major;            /* device major (char/block nodes)        */
+    uint32_t rdev_minor;            /* device minor (char/block nodes)        */
 };
 
 /* File system counters filled by SYS_STATFS (statfs).  Mirrors the fields of
@@ -693,6 +703,7 @@ struct wc_dirent {
 #define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
+#define WC_EROFS   (-30)                /* read-only file system        */
 #define WC_EOPNOTSUPP (-95)
 #define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)

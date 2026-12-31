@@ -3,6 +3,9 @@
 #include "ata.h"
 #include "fat.h"
 #include "part.h"
+#include "devfs.h"
+#include "log.h"
+#include "mount.h"
 #include "tmpfs.h"
 #include "vfs.h"
 #include "serial.h"
@@ -27,6 +30,167 @@ static int disk_recovery = 0;      /* recovery console boot: do not auto-save */
 static char disk_msg[128];
 static char mount_log[2048];
 static int mount_log_n;
+static struct wc_disk_info hw_disks[DISK_HW_MAX];
+static int nhw_disks;
+static struct wc_part_info part_views[DISK_PART_MAX];
+static int npart_views;
+
+static void sd_name(int slot, char *out)
+{
+    out[0] = 's'; out[1] = 'd';
+    out[2] = (char)('a' + (slot >= 0 && slot < 5 ? slot : 0));
+    out[3] = '\0';
+}
+
+static void add_part_view(int slot, const struct wc_part_entry *p)
+{
+    if (npart_views >= DISK_PART_MAX)
+        return;
+    struct wc_part_info *v = &part_views[npart_views++];
+    memset(v, 0, sizeof *v);
+    v->slot = slot;
+    v->index = p->index;
+    v->start = p->start;
+    v->sectors = p->sectors;
+    v->type = p->type;
+    v->gpt = p->gpt;
+    memcpy(v->type_guid, p->type_guid, 16);
+    char base[8];
+    sd_name(slot, base);
+    int n = 0;
+    while (base[n] != '\0' && n < (int)sizeof v->name - 1)
+        v->name[n] = base[n], n++;
+    int num = (int)p->index + 1;
+    if (num >= 10 && n < (int)sizeof v->name - 2)
+        v->name[n++] = (char)('0' + num / 10);
+    if (n < (int)sizeof v->name - 1)
+        v->name[n++] = (char)('0' + num % 10);
+    v->name[n] = '\0';
+}
+
+static void disk_refresh_tables(void)
+{
+    nhw_disks = 0;
+    npart_views = 0;
+    devfs_reset_blocks();
+    for (int slot = 0; slot < ATA_MAX_DEV; slot++) {
+        if (!ata_dev_present(slot))
+            continue;
+        const struct ata_dev_info *ai = ata_dev(slot);
+        uint64_t total = ata_dev_sectors(slot);
+        if (total == 0)
+            continue;
+        if (nhw_disks < DISK_HW_MAX) {
+            struct wc_disk_info *d = &hw_disks[nhw_disks++];
+            memset(d, 0, sizeof *d);
+            d->slot = slot;
+            sd_name(slot, d->name);
+            d->sectors = total;
+            if (ai != NULL) {
+                int k = 0;
+                while (ai->model[k] != '\0' && k < (int)sizeof d->model - 1) {
+                    d->model[k] = ai->model[k];
+                    k++;
+                }
+                d->model[k] = '\0';
+            }
+            (void)devfs_add_block(d->name, 8, slot * 16, slot, 0,
+                                  (uint32_t)(total > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : total));
+        }
+        uint8_t sec[512];
+        uint8_t sec1[512];
+        int have1 = ata_dev_read(slot, 1, 1, sec1) == 0;
+        struct wc_gpt_info gi;
+        int gpt = have1 && wc_part_parse_gpt_header(sec1, &gi) == 0;
+        if (gpt) {
+            uint32_t bytes = gi.num_entries * gi.entry_size;
+            uint32_t secs = (bytes + 511) / 512;
+            if (secs > 8) secs = 8;
+            static uint8_t entries[4096];
+            if (bytes <= sizeof entries && ata_dev_read(slot, gi.entries_lba, secs, entries) == 0) {
+                for (uint32_t i = 0; i < gi.num_entries && npart_views < DISK_PART_MAX; i++) {
+                    struct wc_part_entry pe;
+                    if (wc_part_gpt_entry(entries + (uint64_t)i * gi.entry_size,
+                                          gi.entry_size, i, total, &pe) == 1) {
+                        add_part_view(slot, &pe);
+                        char pn[16];
+                        int z = 0;
+                        for (int k = 0; k < npart_views; k++)
+                            if (part_views[k].slot == slot && part_views[k].index == (int)i) {
+                                while (part_views[k].name[z] != '\0' && z < 15) {
+                                    pn[z] = part_views[k].name[z]; z++;
+                                }
+                                pn[z] = '\0';
+                                (void)devfs_add_block(pn, 8, slot * 16 + (int)i + 1,
+                                                      slot, pe.start, pe.sectors);
+                                break;
+                            }
+                    }
+                }
+            }
+        } else if (ata_dev_read(slot, 0, 1, sec) == 0) {
+            struct wc_part_entry parts[4];
+            int np = wc_part_parse_mbr(sec, total, parts);
+            for (int i = 0; i < np && npart_views < DISK_PART_MAX; i++) {
+                add_part_view(slot, &parts[i]);
+                char pn[16];
+                int z = 0;
+                for (int k = 0; k < npart_views; k++)
+                    if (part_views[k].slot == slot && part_views[k].index == (int)parts[i].index) {
+                        while (part_views[k].name[z] != '\0' && z < 15) {
+                            pn[z] = part_views[k].name[z]; z++;
+                        }
+                        pn[z] = '\0';
+                        (void)devfs_add_block(pn, 8, slot * 16 + (int)parts[i].index + 1,
+                                              slot, parts[i].start, parts[i].sectors);
+                        break;
+                    }
+            }
+        }
+    }
+}
+
+int disk_hw_count(void) { return nhw_disks; }
+int disk_hw_get(int i, struct wc_disk_info *out)
+{
+    if (out == NULL || i < 0 || i >= nhw_disks) return -1;
+    *out = hw_disks[i];
+    return 0;
+}
+int disk_part_count(void) { return npart_views; }
+int disk_part_get(int i, struct wc_part_info *out)
+{
+    if (out == NULL || i < 0 || i >= npart_views) return -1;
+    *out = part_views[i];
+    return 0;
+}
+int disk_find_dev(const char *dev, int *slot, uint32_t *start,
+                  uint32_t *sectors, int *is_part)
+{
+    if (dev == NULL) return -1;
+    if (strncmp(dev, "/dev/", 5) == 0)
+        dev += 5;
+    if (dev[0] == '\0') return -1;
+    for (int i = 0; i < npart_views; i++) {
+        if (strcmp(part_views[i].name, dev) == 0) {
+            if (slot) *slot = part_views[i].slot;
+            if (start) *start = part_views[i].start;
+            if (sectors) *sectors = part_views[i].sectors;
+            if (is_part) *is_part = 1;
+            return 0;
+        }
+    }
+    for (int i = 0; i < nhw_disks; i++) {
+        if (strcmp(hw_disks[i].name, dev) == 0) {
+            if (slot) *slot = hw_disks[i].slot;
+            if (start) *start = 0;
+            if (sectors) *sectors = (uint32_t)hw_disks[i].sectors;
+            if (is_part) *is_part = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
 
 static void mput(const char *s)
 {
@@ -169,58 +333,89 @@ static void probe_slot(int slot)
         part_log(slot, "superfloppy", -1, 0,
                  0, v ? (uint32_t)v->total_sectors : (uint32_t)nsectors);
     } else {
-        struct wc_part_entry parts[4];
-        int np = wc_part_parse_mbr(sec, nsectors, parts);
-        if (np > 0) {
-            for (int i = 0; i < np; i++) {
-                const struct wc_part_entry *p = &parts[i];
-                part_log(slot, "mbr", (int)p->index, p->type,
-                         p->start, p->sectors);
-                if (p->type == 0x99) {
-                    /* WindClone data partition carrying the persistent store. */
-                    uint8_t psec[512];
-                    has_data_partition = 1;
-                    if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
-                        memcmp(psec, DISK_MAGIC, 14) == 0) {
-                        if (data_slot < 0) {
-                            data_slot = slot;
-                            store_base = p->start;
-                            store_sectors = p->sectors;
-                        }
-                    } else if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
-                               sector_is_zero(psec, 512)) {
-                        if (data_slot < 0) {
-                            data_slot = slot;
-                            store_base = p->start;
-                            store_sectors = p->sectors;
-                        }
-                    } else {
-                        if (data_slot < 0) {
-                            data_slot = slot;
-                            store_base = p->start;
-                            store_sectors = p->sectors;
-                            disk_corrupt = 1;
-                        }
-                    }
-                    continue;
-                }
-                if (wc_part_is_fat(p->type)) {
-                    int fr = fat_mount(slot, p->start, p->sectors);
+        int used_gpt = 0;
+        uint8_t sec1[512];
+        struct wc_gpt_info gi;
+        if (ata_dev_read(slot, 1, 1, sec1) == 0 &&
+            wc_part_parse_gpt_header(sec1, &gi) == 0) {
+            uint32_t bytes = gi.num_entries * gi.entry_size;
+            uint32_t esecs = (bytes + 511) / 512;
+            if (esecs > 8) esecs = 8;
+            static uint8_t entries[4096];
+            if (bytes <= sizeof entries &&
+                ata_dev_read(slot, gi.entries_lba, esecs, entries) == 0) {
+                used_gpt = 1;
+                for (uint32_t i = 0; i < gi.num_entries; i++) {
+                    struct wc_part_entry pe;
+                    if (wc_part_gpt_entry(entries + (uint64_t)i * gi.entry_size,
+                                          gi.entry_size, i, nsectors, &pe) != 1)
+                        continue;
+                    part_log(slot, "gpt", (int)pe.index, pe.type,
+                             pe.start, pe.sectors);
+                    int fr = fat_mount(slot, pe.start, pe.sectors);
                     if (fr >= 0) {
                         mounted_any = 1;
                         struct fat_vol *fv = fat_volume_at(fr);
-                        part_log(slot, "fat", (int)p->index, p->type,
-                                 p->start, fv ? (uint32_t)fv->total_sectors : p->sectors);
-                    } else {
-                        part_log(slot, "fat-probe-failed", (int)p->index, p->type,
-                                 p->start, p->sectors);
+                        part_log(slot, "fat", (int)pe.index, pe.type,
+                                 pe.start, fv ? (uint32_t)fv->total_sectors : pe.sectors);
                     }
                 }
             }
-        } else if (np == 0 && has_mbr_sig) {
-            /* Signature present but no usable entry inside the disk: do not
-             * treat the disk as a blank one, leave it untouched. */
-            part_log(slot, "empty-mbr", -1, 0, 0, 0);
+        }
+        if (!used_gpt) {
+            struct wc_part_entry parts[4];
+            int np = wc_part_parse_mbr(sec, nsectors, parts);
+            if (np > 0) {
+                for (int i = 0; i < np; i++) {
+                    const struct wc_part_entry *p = &parts[i];
+                    part_log(slot, "mbr", (int)p->index, p->type,
+                             p->start, p->sectors);
+                    if (p->type == 0x99) {
+                        /* WindClone data partition carrying the persistent store. */
+                        uint8_t psec[512];
+                        has_data_partition = 1;
+                        if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
+                            memcmp(psec, DISK_MAGIC, 14) == 0) {
+                            if (data_slot < 0) {
+                                data_slot = slot;
+                                store_base = p->start;
+                                store_sectors = p->sectors;
+                            }
+                        } else if (ata_dev_read(slot, p->start, 1, psec) == 0 &&
+                                   sector_is_zero(psec, 512)) {
+                            if (data_slot < 0) {
+                                data_slot = slot;
+                                store_base = p->start;
+                                store_sectors = p->sectors;
+                            }
+                        } else {
+                            if (data_slot < 0) {
+                                data_slot = slot;
+                                store_base = p->start;
+                                store_sectors = p->sectors;
+                                disk_corrupt = 1;
+                            }
+                        }
+                        continue;
+                    }
+                    if (wc_part_is_fat(p->type)) {
+                        int fr = fat_mount(slot, p->start, p->sectors);
+                        if (fr >= 0) {
+                            mounted_any = 1;
+                            struct fat_vol *fv = fat_volume_at(fr);
+                            part_log(slot, "fat", (int)p->index, p->type,
+                                     p->start, fv ? (uint32_t)fv->total_sectors : p->sectors);
+                        } else {
+                            part_log(slot, "fat-probe-failed", (int)p->index, p->type,
+                                     p->start, p->sectors);
+                        }
+                    }
+                }
+            } else if (np == 0 && has_mbr_sig) {
+                /* Signature present but no usable entry inside the disk: do not
+                 * treat the disk as a blank one, leave it untouched. */
+                part_log(slot, "empty-mbr", -1, 0, 0, 0);
+            }
         }
     }
 
@@ -257,6 +452,64 @@ static void assign_letters(void)
     volume_letters_set = 1;
 }
 
+void disk_volumes_refresh(void)
+{
+    volume_letters_set = 0;
+    assign_letters();
+    mounts_register_fat();
+}
+
+void disk_rescan(void)
+{
+    int old_present[ATA_MAX_DEV];
+    for (int s = 0; s < ATA_MAX_DEV; s++)
+        old_present[s] = ata_dev_present(s);
+    ata_rescan();
+    int changed = 0;
+    for (int s = 0; s < ATA_MAX_DEV; s++) {
+        if (!old_present[s] && ata_dev_present(s)) {
+            changed = 1;
+            probe_slot(s);
+            char nbuf[4];
+            sd_name(s, nbuf);
+            klog("%s: new disk on %s, %u sectors", nbuf,
+                 ata_dev_slot_name(s), (unsigned)ata_dev_sectors(s));
+        }
+    }
+    disk_refresh_tables();
+    if (changed) {
+        disk_volumes_refresh();
+        klog("hotplug: disk scan done, %d disk(s)", disk_ata_count());
+    }
+}
+
+void disk_reload_volumes(void)
+{
+    char names[WC_MOUNT_MAX][64];
+    int cnt = 0;
+    for (int i = 0; i < mount_count() && cnt < WC_MOUNT_MAX; i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL || m->fat_vol < 0)
+            continue;
+        int n = 0;
+        while (m->path[n] != '\0' && n < 63) {
+            names[cnt][n] = m->path[n];
+            n++;
+        }
+        names[cnt][n] = '\0';
+        cnt++;
+    }
+    for (int i = 0; i < cnt; i++)
+        mount_remove(names[i]);
+    fat_unmount_all();
+    volume_letters_set = 0;
+    for (int s = 0; s < ATA_MAX_DEV; s++)
+        if (ata_dev_present(s))
+            probe_slot(s);
+    disk_refresh_tables();
+    disk_volumes_refresh();
+}
+
 void disk_probe_volumes(void)
 {
     if (!volume_letters_set) {
@@ -284,6 +537,7 @@ void disk_init(void)
     for (int s = 0; s < ATA_MAX_DEV; s++)
         if (ata_dev_present(s))
             probe_slot(s);
+    disk_refresh_tables();
 
     if (data_slot < 0)
         data_slot = blank_slot;

@@ -1719,3 +1719,41 @@ void fat_sync_all(void)
     for (int i = 0; i < nvols; i++)
         if (vols[i].used) fat_sync(i);
 }
+
+void fat_set_readonly(int idx, int ro)
+{
+    if (idx >= 0 && idx < nvols && vols[idx].used)
+        vols[idx].read_only = ro ? 1 : 0;
+}
+
+int fat_alloc_blocks(int vidx, uint32_t first_cluster)
+{
+    struct fat_vol *v = fat_volume_at(vidx);
+    if (v == NULL || first_cluster < 2)
+        return 0;
+    uint32_t c = first_cluster;
+    uint32_t count = 0;
+    uint32_t limit = v->total_clusters + 1;
+    while (c >= 2 && c <= limit && count <= v->total_clusters) {
+        count++;
+        uint32_t val = 0;
+        if (fat_get(v, c, &val) != FAT_OK)
+            break;
+        if (val == 0 || fat_is_end(v, val) || fat_is_bad(v, val))
+            break;
+        if (val < 2 || val > limit)
+            break;
+        if (val == c)
+            break;
+        c = val;
+    }
+    uint64_t blocks = ((uint64_t)count * v->cluster_bytes) / 512ULL;
+    return blocks > 2147483647ULL ? 2147483647 : (int)blocks;
+}
+
+int fat_entry_alloc_blocks(int vidx, const struct fat_entry *e)
+{
+    if (e == NULL)
+        return 0;
+    return fat_alloc_blocks(vidx, e->first_cluster);
+}
