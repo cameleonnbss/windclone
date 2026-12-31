@@ -651,6 +651,7 @@ static int g_test_god;        /* --test-god: floor at 20 from the start */
 static int g_test_ammo;       /* --test-ammo: ammo/shells refill when empty */
 static int g_test_noblock;    /* --test-noblock: imps do not stop the player */
 static int g_test_lot11;      /* --test-lot11: E2M1 bestiary + weapons + saves */
+static int g_test_lot12;      /* --test-lot12: maps E1M2-E1M4, sounds, volume */
 static int g_test_noalert;    /* legacy scripted modes: no gunshot alert */
 static int g_armor;             /* green armor + armor bonuses, 0..200 */
 static int g_ammo = 50;         /* pistol bullets, 0..200 */
@@ -680,6 +681,7 @@ static char g_map_name[9];      /* "E1M1" */
 /* --- WAD sounds (DMX lumps -> in-memory WAV -> winmm PlaySoundA) --------- */
 #define WAV_PCM_MAX 12000
 static unsigned char g_wav[44 + WAV_PCM_MAX];
+static int g_snd_vol = 100;    /* in-game sound volume, 0..100 */
 static HANDLE g_sh;
 static const struct wad_dir *g_sdir;
 static unsigned g_snlump;
@@ -742,9 +744,33 @@ static void play_sound(const char *name)
     w[36] = 'd'; w[37] = 'a'; w[38] = 't'; w[39] = 'a';
     w[40] = (unsigned char)len; w[41] = (unsigned char)(len >> 8);
     w[42] = (unsigned char)(len >> 16); w[43] = (unsigned char)(len >> 24);
+    /* In-game volume: scale the 8-bit unsigned PCM around silence (128). */
+    if (g_snd_vol < 100) {
+        for (unsigned k = 0; k < len; k++) {
+            int sv = 128 + (((int)g_wav[44 + k] - 128) * g_snd_vol) / 100;
+            if (sv < 0) sv = 0;
+            if (sv > 255) sv = 255;
+            g_wav[44 + k] = (unsigned char)sv;
+        }
+    }
     PlaySoundA((const char *)g_wav, 0, 0x0005);   /* SND_MEMORY|SND_ASYNC */
     say("pe-doom: sound ");
     say(name);
+    say(" vol=");
+    say_dec(g_snd_vol);
+    say("\r\n");
+}
+
+/* In-game volume step (keys - and = change it by 10, clamped to 0..100). */
+static void snd_vol_step(int d)
+{
+    g_snd_vol += d;
+    if (g_snd_vol < 0)
+        g_snd_vol = 0;
+    if (g_snd_vol > 100)
+        g_snd_vol = 100;
+    say("pe-doom: volume=");
+    say_dec(g_snd_vol);
     say("\r\n");
 }
 
@@ -1865,7 +1891,7 @@ static int pellet_hit(float dx, float dy)
 static void shotgun_fire(void)
 {
     static const int offs[7] = { -10, -7, -3, 0, 3, 7, 10 };
-    play_sound("DSPISTOL");
+    play_sound("DSSHOTGN");
     noise_alert();
     for (int k = 0; k < 7; k++) {
         float a = g_angle + (float)offs[k] * (PI / 180.0f);
@@ -1919,7 +1945,7 @@ static void chaingun_fire(void)
     say_dec(off);
     say("\r\n");
     hud_log();
-    play_sound("DSPISTOL");
+    play_sound("DSSAWFUL");
     noise_alert();
     int hit = ray_hit(g_angle + (float)off * (PI / 180.0f), 10.0f, 700.0f);
     imp_damage(hit, 12);
@@ -2858,14 +2884,16 @@ struct mouse_state { long x, y, z; unsigned char btn[4]; };
 static const int DIK_W = 0x11, DIK_A = 0x1E, DIK_S = 0x1F, DIK_D = 0x20;
 static const int DIK_F12 = 0x58, DIK_LEFT = 0xCB, DIK_RIGHT = 0xCD;
 static const int DIK_SPACE = 0x39;
-static const int DIK_1 = 0x02, DIK_2 = 0x03, DIK_3 = 0x04;
+static const int DIK_1 = 0x02, DIK_2 = 0x03, DIK_3 = 0x04, DIK_4 = 0x05;
+static const int DIK_MINUS = 0x0C, DIK_EQUALS = 0x0D;
 static const int DIK_F5 = 0x3F, DIK_F9 = 0x43;
 
 static struct { const char *name; int dik; int down; } g_keys[] = {
     { "W", 0x11, 0 }, { "S", 0x1F, 0 }, { "A", 0x1E, 0 }, { "D", 0x20, 0 },
     { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "F12", 0x58, 0 },
     { "SPACE", 0x39, 0 }, { "1", 0x02, 0 }, { "2", 0x03, 0 },
-    { "3", 0x04, 0 }, { "F5", 0x3F, 0 }, { "F9", 0x43, 0 },
+    { "3", 0x04, 0 }, { "4", 0x05, 0 }, { "-", 0x0C, 0 }, { "=", 0x0D, 0 },
+    { "F5", 0x3F, 0 }, { "F9", 0x43, 0 },
 };
 #define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
 
@@ -2873,7 +2901,8 @@ static int g_ok = 1;
 static int g_fire_down;
 static int g_first_frame;
 static int g_space_prev;
-static int g_w1_prev, g_w2_prev, g_w3_prev;
+static int g_w1_prev, g_w2_prev, g_w3_prev, g_w4_prev;
+static int g_vm_prev, g_vp_prev;
 static int g_f5_prev, g_f9_prev;
 static int key_down(int dik);
 static void doom_save(void);
@@ -2961,16 +2990,27 @@ static void poll_input(void)
         dev_state(g_kb, sizeof ks, ks);
         for (int i = 0; i < NKEYS; i++)
             key_event(i, (ks[g_keys[i].dik] & 0x80) ? 1 : 0);
-        int k1 = key_down(DIK_1), k2 = key_down(DIK_2), k3 = key_down(DIK_3);
+        int k1 = key_down(DIK_1), k2 = key_down(DIK_2);
+        int k3 = key_down(DIK_3), k4 = key_down(DIK_4);
         if (k1 && !g_w1_prev)
             weapon_select(0);
         if (k2 && !g_w2_prev)
-            weapon_select(1);
+            weapon_select(0);
         if (k3 && !g_w3_prev)
+            weapon_select(1);
+        if (k4 && !g_w4_prev)
             weapon_select(2);
         g_w1_prev = k1;
         g_w2_prev = k2;
         g_w3_prev = k3;
+        g_w4_prev = k4;
+        int km = key_down(DIK_MINUS), kp = key_down(DIK_EQUALS);
+        if (km && !g_vm_prev)
+            snd_vol_step(-10);
+        if (kp && !g_vp_prev)
+            snd_vol_step(10);
+        g_vm_prev = km;
+        g_vp_prev = kp;
     }
     if (g_mouse) {
         dev_poll(g_mouse);
@@ -3069,6 +3109,7 @@ static void restart_scene(void)
     g_w1_prev = 0;
     g_w2_prev = 0;
     g_w3_prev = 0;
+    g_w4_prev = 0;
     actors_reset();
     for (int g = 0; g < g_ndoor; g++) {
         g_door_h[g] = 0.0f;
@@ -3147,6 +3188,7 @@ static void hurt_player(int dmg)
         say(" hi=");
         say_dec(g_hi);
         say("\r\n");
+        play_sound("DSOOF");
         save_scores();
         return;
     }
@@ -3501,7 +3543,7 @@ static void update(float dt)
 /* --- window ------------------------------------------------------------- */
 static char g_hud[128];
 static const char g_help[] =
-    "WASD move  mouse turn  click fire  SPACE use  1/2/3+wheel weapon  F5/F9 save/load  F12 quit";
+    "WASD move  mouse turn  click fire  SPACE use  1/2/3/4+wheel  -/= vol  F5/F9 save/load  F12 quit";
 
 /* Current sector: the side of the nearest linedef where the point stands
  * (front when the point is on the right of the a->b direction, back else). */
@@ -3886,6 +3928,9 @@ static void hud_log(void)
     say_dec(g_score);
     say(" hi=");
     say_dec(g_hi);
+    say(" arms=");
+    say_dec(1 + (g_shotgun_owned ? 1 : 0) + (g_chaingun_owned ? 1 : 0));
+    say("/3");
     say("\r\n");
 }
 
@@ -3926,6 +3971,9 @@ static void hud_text(void)
     hud_num(&n, g_hi);
     hud_str(&n, g_weapon == 2 ? "  CHAINGUN"
                    : g_weapon == 1 ? "  SHOTGUN" : "  PISTOL");
+    hud_str(&n, "  ARMS ");
+    hud_num(&n, 1 + (g_shotgun_owned ? 1 : 0) + (g_chaingun_owned ? 1 : 0));
+    hud_str(&n, "/3");
     g_hud[n] = '\0';
 }
 
@@ -4024,6 +4072,93 @@ static void cleanup(void)
     if (g_kb) { dev_unacquire(g_kb); dev_release(g_kb); g_kb = 0; }
 }
 
+/* Lot 12 self-test (--test-lot12): monster counts of E1M2..E1M4 read from
+ * the WAD THINGS, per-kind stats, and the sound events of the game. */
+static void run_lot12_tests(const char *startmap)
+{
+    static const char *maps[3] = { "E1M2", "E1M3", "E1M4" };
+    say("pe-doom: test-lot12\r\n");
+    for (int mi = 0; mi < 3; mi++) {
+        if (load_level(maps[mi]) != 0) {
+            fail_line("lot12 map");
+            return;
+        }
+        say("pe-doom: lot12 map ");
+        say(maps[mi]);
+        say(" imps=");
+        say_dec(g_cnt_imp);
+        say(" soldiers=");
+        say_dec(g_cnt_soldier);
+        say(" sergeants=");
+        say_dec(g_cnt_sergeant);
+        say(" demons=");
+        say_dec(g_cnt_demon);
+        say(" barons=");
+        say_dec(g_cnt_baron);
+        say(" cacos=");
+        say_dec(g_cnt_caco);
+        say(" losts=");
+        say_dec(g_cnt_lost);
+        say("\r\n");
+    }
+    for (int k = 0; k < 7; k++) {
+        say("pe-doom: lot12 monster ");
+        say(mon_name(k));
+        say(" hp=");
+        say_dec(mon_hp(k));
+        say(" speed=");
+        say_dec((long long)mon_speed(k));
+        say(" sprite=");
+        say_dec(k + 1);
+        say("\r\n");
+    }
+    if (load_level(startmap) != 0) {
+        fail_line("lot12 reload");
+        return;
+    }
+    g_health = 100;
+    g_armor = 0;
+    g_dead = 0;
+    g_dead_t = 0.0f;
+    g_ammo = 20;
+    g_shells = 10;
+    play_sound("DSITEMUP");       /* item pickup */
+    player_fire();                /* pistol shot: DSPISTOL */
+    shotgun_fire();               /* shotgun: DSSHOTGN */
+    chaingun_fire();              /* chaingun: DSSAWFUL */
+    int imp = -1;
+    for (int i = 0; i < g_nmon; i++)
+        if (g_mon[i].alive && g_mon[i].kind == MON_IMP) { imp = i; break; }
+    if (imp < 0)
+        for (int i = 0; i < g_nmon; i++)
+            if (g_mon[i].alive) { imp = i; break; }
+    if (imp >= 0)
+        imp_damage(imp, 100000);  /* hit and kill: DSPODTH1 */
+    else
+        fail_line("lot12 monster");
+    hurt_player(1);               /* non-fatal hit: DSPLPAIN */
+    snd_vol_step(-40);            /* volume 60 */
+    play_sound("DSPISTOL");       /* played at volume 60 */
+    snd_vol_step(40);             /* back to 100 */
+    hurt_player(10000);           /* death: DSOOF */
+    g_dead = 0;
+    g_dead_t = 0.0f;
+    g_health = 100;
+    g_armor = 0;
+    g_ammo = 50;
+    g_shells = 0;
+    g_weapon = 0;
+    g_shotgun_owned = 0;
+    g_chaingun_owned = 0;
+    g_cg_cd = 0.0f;
+    g_cg_idx = 0;
+    g_score = 0;
+    g_snd_vol = 100;
+    g_vm_prev = 0;
+    g_vp_prev = 0;
+    say("pe-doom: test-lot12 done\r\n");
+}
+
 /* --- main --------------------------------------------------------------- */
 int WINAPI WinMainCRTStartup(void)
 {
@@ -4032,6 +4167,8 @@ int WINAPI WinMainCRTStartup(void)
     say("pe-doom: cmdline ");
     say(GetCommandLineA() ? GetCommandLineA() : "(null)");
     say("\r\n");
+    if (GetCommandLineA() && has_flag(GetCommandLineA(), "--test-lot12"))
+        g_test_lot12 = 1;
     if (GetCommandLineA() && has_flag(GetCommandLineA(), "--test-lot11")) {
         /* Short combined test flag: god + ammo refill + no block + E2M1
          * bestiary (demon, caco, lost soul, baron in view) + weapons. */
@@ -4224,6 +4361,8 @@ int WINAPI WinMainCRTStartup(void)
     g_x = (float)g_start_x;
     g_y = (float)g_start_y;
     g_angle = (float)g_start_a * PI / 180.0f;
+    if (g_test_lot12)
+        run_lot12_tests(startmap);
 
     say("pe-doom: map ");
     say_map_name(g_map_name);

@@ -883,3 +883,31 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
 - `src/browser/render/browser_gfx.c` : `g_image_dims()` ignore les URI
   `data:`, `about:`, `blob:` avant `resolve_link()` ; `gfx_img_pending_add()`
   les refuse aussi (fini les fausses images cassees `https://site/data:...`).
+
+## Lot 0.1.817 : champs de formulaire (curseur, selection, labels), onsubmit, document.title
+
+- `src/browser/render/browser_gfx.c` : `gf_field.cur/sel` conserves au
+  rebuild (`g_keep_cur`, `g_keep_selcur`, `gf_cur_clamp`), `gf_val_del`,
+  `gf_val_ins`, `gf_sel_range`, `gf_caret_at`, `gf_text_input`,
+  `gfx_field_edit_key`, `gf_label_field`, `g_lbl_hits/g_lbl_node/g_lbl_n`,
+  `g_field_box`, `g_field_drag_fi/anchor/x/y/moved` ; peinture du curseur et
+  de la selection dans `GI_FIELD` ; `gf_form.id` et appel a
+  `br_js_submit_event()` dans `gfx_submit_form()` ; journaux
+  `browser: label click field=`, `browser: form submit prevented`.
+- `src/browser/render/browser_gfx_ui.c` : placement du curseur au clic,
+  selection par glisser (`gfx_field_drag`, seuil 2 px, coordonnees brutes du
+  clic `raw_x/raw_y`), activation par `<label>`, journaux select open/pick.
+- `src/browser/browser.c` : analyse des modificateurs CSI (`esc_mod`,
+  `esc_mod_phase`, `emm = emod > 0 ? emod - 1 : 0`, bits Shift/Ctrl) et
+  routage vers `gfx_field_edit_key()` ; journal `browser: tab field=` ;
+  appel `gfx_field_drag()` pendant un glisser ; mise a jour de
+  `tab_title[tab_idx]` quand `document.title` change dans
+  `browser_js_live_poll()` via `br_js_take_title()` (drapeau `title_dirty`
+  pose par `js_doc_set_title()`, pas de serialisation du DOM : la page garde
+  ses styles ; journal `browser: title <t>`).
+- `src/browser/js/browser_js.c/.h` : `br_js_submit_event()` ; prelude
+  `js_prelude.h` : `__wc_dispatch_submit()` (evenement `submit`,
+  `preventDefault` et retour `false`).
+- `tools/tests/edge-forms.py` : page de demonstration locale et test QEMU
+  (formulaires, GET/POST, onsubmit, titre, CSS, barre de defilement, lien et
+  historique) ; captures `captures/edge-forms-*.png`.

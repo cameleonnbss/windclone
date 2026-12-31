@@ -4305,6 +4305,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
 enum { GI_FILL = 1, GI_BORDER, GI_TEXT, GI_IMG, GI_FIELD, GI_VIDEO, GI_SHADOW, GI_CANVAS };
 extern int br_js_canvas_find(const char *id, int *w, int *h);
 extern const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
+extern int br_js_submit_event(int form_index, const char *form_id);
 
 struct g_item {
     uint8_t type, flags, link, radius;
@@ -4438,6 +4439,12 @@ static struct g_hit g_hits[512];
 static int g_hits_n;
 static int g_last_hit;
 static int g_page_h;
+
+/* Clickable <label> text rectangles (label activation). */
+struct g_lbl_hit { int16_t x, y, w, h, node; };
+static struct g_lbl_hit g_lbl_hits[128];
+static int g_lbl_n;
+static int g_lbl_node = -1;
 
 static int g_pool_add(const char *s, int len)
 {
@@ -5060,6 +5067,12 @@ static void g_emit_text_run(struct g_inl *in, const char *s, int len, const stru
         g_emit(it);
     }
     if (link >= 0) g_hit_add(in->x, in->y, w, g_line_h(st), link);
+    if (g_lbl_node >= 0 && !g_dry && g_lbl_n < 128) {
+        struct g_lbl_hit *lh = &g_lbl_hits[g_lbl_n++];
+        lh->x = (int16_t)in->x; lh->y = (int16_t)in->y;
+        lh->w = (int16_t)w; lh->h = (int16_t)g_line_h(st);
+        lh->node = (int16_t)g_lbl_node;
+    }
     if (in->x + w > in->line_max) in->line_max = in->x + w;
 }
 
@@ -5229,11 +5242,19 @@ struct gf_field {
     char minv[16], maxv[16];
     char fname[96];                   /* chosen file path (input type=file) */
     char fmsg[40];                    /* validation message, empty when valid */
+    int16_t cur, sel;                 /* caret byte index, selection anchor (-1 none) */
 };
-struct gf_form { char action[BR_URL_MAX]; uint8_t post; };
+struct gf_form { char action[BR_URL_MAX]; char id[48]; uint8_t post; };
 static struct gf_field g_fields[GF_FIELD_MAX];
 static struct gf_form g_forms[GF_FORM_MAX];
 static int g_fields_n, g_forms_n;
+
+/* Layout box of each form field (mouse caret placement and drag selection). */
+struct g_field_box { int x, y, w, h; uint8_t valid; };
+static struct g_field_box g_field_box[GF_FIELD_MAX];
+static int g_field_drag_fi = -1;
+static int16_t g_field_drag_anchor;
+static int g_field_drag_x, g_field_drag_y, g_field_drag_moved;
 
 /* Dynamic pseudo-class backing for :invalid, :valid, :required and :optional
  * on form controls (libcss does not know these pseudo-classes). */
@@ -5255,6 +5276,7 @@ static char g_keep_name[GF_FIELD_MAX][48];
 static uint8_t g_keep_kind[GF_FIELD_MAX], g_keep_checked[GF_FIELD_MAX], g_keep_sel[GF_FIELD_MAX];
 static uint16_t g_keep_bits[GF_FIELD_MAX];
 static char g_keep_file[GF_FIELD_MAX][96];
+static int16_t g_keep_cur[GF_FIELD_MAX], g_keep_selcur[GF_FIELD_MAX];
 static char g_form_error[64]; /* submit error banner text */
 /* Open file picker state for <input type=file>: lists entries of one WindClone
  * directory; clicks pick a directory or a file. */
@@ -5273,6 +5295,7 @@ static int gfx_file_pick_click(int x, int y);
 static void gfx_draw_file_picker(void);
 static void gfx_file_pick_load(const char *dir);
 static int gf_cat(char *b, int n, const char *s, int cap);
+static void gf_cur_clamp(struct gf_field *f);
 static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw);
 static int fetch_post(const char *input, const char *body, int blen);
 
@@ -5492,6 +5515,17 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
                 g_emit(bd);
             }
         }
+        if (!g_dry && fi >= 0 && fi < GF_FIELD_MAX) {
+            g_field_box[fi].x = x; g_field_box[fi].y = y;
+            g_field_box[fi].w = w; g_field_box[fi].h = h;
+            g_field_box[fi].valid = 1;
+        }
+        if (g_lbl_node >= 0 && !g_dry && g_lbl_n < 128) {
+            struct g_lbl_hit *lh = &g_lbl_hits[g_lbl_n++];
+            lh->x = (int16_t)x; lh->y = (int16_t)y;
+            lh->w = (int16_t)w; lh->h = (int16_t)h;
+            lh->node = (int16_t)g_lbl_node;
+        }
         if (link >= 0) g_hit_add(x, y, w, h, link);
     } else if (kind == BX_CANVAS) {
         char cid[40];
@@ -5575,12 +5609,15 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         ib.type = GI_FILL; ib.color = st.bg; ib.radius = (uint8_t)st.radius;
         ibg_idx = g_emit(ib);
     }
+    int save_lbl = g_lbl_node;
+    if (gd_tag_is(ni, "label")) g_lbl_node = (int16_t)ni;
     for (int c = n->first; c >= 0; c = gd[c].next) {
         if (g_inline_node(c, &st, in, ctx, mylink, depth + 1)) {
             /* nested block: flush a newline and continue after it is ignored here */
             g_inl_break(in);
         }
     }
+    g_lbl_node = save_lbl;
     if (ibg_idx >= 0) {
         int rx0[24], ry0[24], rx1[24], ry1[24], rln[24];
         int nr = 0;
@@ -7287,6 +7324,8 @@ static void g_log_modern(void)
 static void g_frame_reset(void)
 {
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
+    g_lbl_n = 0; g_lbl_node = -1;
+    for (int i = 0; i < GF_FIELD_MAX; i++) g_field_box[i].valid = 0;
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
     g_pending_n = 0;
     g_bgurls_n = 0;
@@ -7917,6 +7956,8 @@ static void g_forms_walk(int ni, int form_cur, int depth)
         if (g_forms_n < GF_FORM_MAX) {
             cur = g_forms_n++;
             g_forms[cur].action[0] = '\0';
+            g_forms[cur].id[0] = '\0';
+            gd_get_attr(ni, "id", g_forms[cur].id, sizeof g_forms[cur].id);
             g_forms[cur].post = 0;
             char act[BR_URL_MAX], meth[24];
             if (gd_get_attr(ni, "action", act, sizeof act) && act[0]) {
@@ -8060,8 +8101,10 @@ static void g_forms_walk(int ni, int form_cur, int depth)
         if (f->kind == GFK_HIDDEN && !f->name[0]) {
             /* still keep the index stable but hide it */
         }
+        int restored = 0;
         if (!g_forms_reset_pending && fi < g_keep_n && g_keep_kind[fi] == f->kind &&
             seq(g_keep_name[fi], f->name)) {
+            restored = 1;
             if (f->kind == GFK_CHECKBOX || f->kind == GFK_RADIO)
                 f->checked = g_keep_checked[fi];
             else if (f->kind == GFK_SELECT) {
@@ -8069,11 +8112,18 @@ static void g_forms_walk(int ni, int form_cur, int depth)
                 if (f->multi) f->opt_sel = g_keep_bits[fi];
             } else {
                 scopy(f->value, sizeof f->value, g_keep_val[fi]);
+                f->cur = g_keep_cur[fi];
+                f->sel = g_keep_selcur[fi];
                 if (f->kind == GFK_FILE) scopy(f->fname, sizeof f->fname, g_keep_file[fi]);
             }
             if (f->kind == GFK_SELECT && f->opt_n > 0 && !f->multi)
                 scopy(f->value, sizeof f->value, f->opt_val[f->selected]);
         }
+        if (!restored) {
+            f->cur = (int16_t)slen(f->value);
+            f->sel = -1;
+        }
+        gf_cur_clamp(f);
         gd[ni].field = (int16_t)fi;
         g_fields_n++;
     }
@@ -8096,6 +8146,8 @@ static void g_forms_build(void)
             g_keep_sel[i] = g_fields[i].selected;
             g_keep_bits[i] = g_fields[i].opt_sel;
             scopy(g_keep_file[i], 96, g_fields[i].fname);
+            g_keep_cur[i] = g_fields[i].cur;
+            g_keep_selcur[i] = g_fields[i].sel;
         }
     }
     g_keep_n = keep;
@@ -8435,6 +8487,14 @@ static void gfx_submit_form(int fi, int with_submit)
         int vn = gf_cat(vb, 0, "browser: form valid\n", sizeof vb);
         wc_write(STDOUT_FILENO, vb, (unsigned)vn);
     }
+    if (form >= 0 && form < g_forms_n) {
+        int prev = br_js_submit_event(form, g_forms[form].id);
+        if (prev == 1) {
+            wc_puts("browser: form submit prevented\n");
+            g_dirty = 1;
+            return;
+        }
+    }
     const char *base = (form >= 0 && g_forms[form].action[0]) ? g_forms[form].action : current_url;
     int post = (form >= 0) ? g_forms[form].post : 0;
     static char enc[4096];
@@ -8490,6 +8550,199 @@ static void gfx_submit_form(int fi, int with_submit)
         say_url("browser: form ", target);
         fetch_url(target, 0);
     }
+}
+
+/* --- text caret and selection in form fields --------------------------- */
+static void gf_val_del(struct gf_field *f, int a, int b)
+{
+    int l = (int)slen(f->value);
+    if (a < 0) a = 0;
+    if (b > l) b = l;
+    if (b <= a) return;
+    for (int k = b; k <= l; k++) f->value[a + (k - b)] = f->value[k];
+}
+
+static int gf_val_ins(struct gf_field *f, int pos, char ch)
+{
+    int l = (int)slen(f->value);
+    if (l >= (int)sizeof f->value - 2) return 0;
+    if (pos < 0) pos = 0;
+    if (pos > l) pos = l;
+    for (int k = l; k >= pos; k--) f->value[k + 1] = f->value[k];
+    f->value[pos] = ch;
+    return 1;
+}
+
+static void gf_cur_clamp(struct gf_field *f)
+{
+    int l = (int)slen(f->value);
+    if (f->cur < 0) f->cur = 0;
+    if (f->cur > l) f->cur = (int16_t)l;
+    if (f->sel < -1) f->sel = -1;
+    if (f->sel > l) f->sel = (int16_t)l;
+}
+
+static void gf_sel_range(const struct gf_field *f, int *a, int *b)
+{
+    if (!f || f->sel < 0 || f->sel == f->cur) { *a = *b = -1; return; }
+    int x = f->sel, y = f->cur;
+    if (x > y) { int t = x; x = y; y = t; }
+    *a = x; *b = y;
+}
+
+/* Byte index of the caret nearest to relx inside a field line starting at
+ * byte start; rely gives the textarea line for multi-line values. */
+static int gf_caret_at(const struct gf_field *f, int relx, int rely, int multiline)
+{
+    const char *s = f->value;
+    int l = (int)slen(s);
+    int line = 0;
+    if (multiline) { line = rely >= 0 ? rely / 13 : 0; }
+    int start = 0;
+    for (int k = 0; k < line && start < l; k++) {
+        while (start < l && s[start] != '\n') start++;
+        if (start < l) start++;
+    }
+    int end = start;
+    while (end < l && s[end] != '\n') end++;
+    int col = start, cw = 0;
+    while (col < end) {
+        int w = gf_text_w(s + col, 1, 1, 0);
+        if (w < 1) w = 1;
+        if (cw + w / 2 > relx) break;
+        cw += w;
+        col++;
+    }
+    return col;
+}
+
+/* Insert, delete and select inside a text/password/textarea field. */
+static int gf_text_input(int fi, unsigned char c, int multiline)
+{
+    struct gf_field *f = &g_fields[fi];
+    gf_cur_clamp(f);
+    int l = (int)slen(f->value), a, b;
+    gf_sel_range(f, &a, &b);
+    if (c == 1) {                 /* Ctrl+A: select all */
+        f->sel = 0;
+        f->cur = (int16_t)l;
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (c == 8 || c == 127) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        else if (f->cur > 0) { gf_val_del(f, f->cur - 1, f->cur); f->cur--; }
+        gf_cur_clamp(f);
+        gf_validate_field(fi);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (c == '\n' && !multiline) return 0;
+    if ((c >= 32 && c < 127) || (c == '\n' && multiline)) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        if (gf_val_ins(f, f->cur, (char)c)) f->cur++;
+        gf_cur_clamp(f);
+        gf_validate_field(fi);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    return 1;
+}
+
+/* Arrow/Home/End/Delete keys on the focused field. what: 0 left, 1 right,
+ * 2 home, 3 end, 4 delete forward, 5 up (textarea), 6 down (textarea),
+ * 7 select all, 8 word left, 9 word right. shift extends the selection. */
+static int gfx_field_edit_key(int what, int shift)
+{
+    if (!field_active || field_focus < 0 || field_focus >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[field_focus];
+    if (f->kind != GFK_TEXT && f->kind != GFK_PASSWORD && f->kind != GFK_TEXTAREA) return 0;
+    if (f->kind == GFK_TEXTAREA && (what == 5 || what == 6)) {
+        /* Move by one visual line, keeping the byte column when possible. */
+        int l = (int)slen(f->value);
+        int base = 0, line = 0;
+        int starts[128], nlines = 0;
+        starts[nlines++] = 0;
+        for (int i = 0; i < l; i++) if (f->value[i] == '\n' && nlines < 128) starts[nlines++] = i + 1;
+        while (line + 1 < nlines && starts[line + 1] <= f->cur) line++;
+        base = starts[line];
+        int col = f->cur - base;
+        int nl = line + (what == 5 ? -1 : 1);
+        if (nl < 0) nl = 0;
+        if (nl >= nlines) nl = nlines - 1;
+        int len = (nl + 1 < nlines ? starts[nl + 1] - 1 : l) - starts[nl];
+        if (col > len) col = len;
+        int ncur = starts[nl] + col;
+        if (shift) { if (f->sel < 0) f->sel = f->cur; f->cur = (int16_t)ncur; }
+        else { f->cur = (int16_t)ncur; f->sel = -1; }
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    gf_cur_clamp(f);
+    int l = (int)slen(f->value), a, b, ncur = f->cur;
+    gf_sel_range(f, &a, &b);
+    if (what == 7) { f->sel = 0; f->cur = (int16_t)l; g_dirty = 1; render_screen(); return 1; }
+    if (what == 4) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        else if (f->cur < l) gf_val_del(f, f->cur, f->cur + 1);
+        gf_cur_clamp(f);
+        gf_validate_field(field_focus);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (what == 0 || what == 8) {
+        if (what == 8) { while (ncur > 0 && f->value[ncur - 1] == ' ') ncur--; while (ncur > 0 && f->value[ncur - 1] != ' ') ncur--; }
+        else ncur--;
+    } else if (what == 1 || what == 9) {
+        if (what == 9) { while (ncur < l && f->value[ncur] != ' ') ncur++; while (ncur < l && f->value[ncur] == ' ') ncur++; }
+        else ncur++;
+    } else if (what == 2) ncur = 0;
+    else if (what == 3) ncur = l;
+    if (ncur < 0) ncur = 0;
+    if (ncur > l) ncur = l;
+    if (shift) {
+        if (f->sel < 0) f->sel = (int16_t)f->cur;
+        f->cur = (int16_t)ncur;
+    } else if (a >= 0) {
+        f->cur = (int16_t)((what == 0 || what == 2 || what == 8) ? a : b);
+        f->sel = -1;
+    } else {
+        f->cur = (int16_t)ncur;
+        f->sel = -1;
+    }
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
+/* Field activated by a <label>: for=id first, else a control inside it. */
+static int gf_label_field(int label_node)
+{
+    char forid[48];
+    forid[0] = '\0';
+    gd_get_attr(label_node, "for", forid, sizeof forid);
+    for (int i = 0; i < g_fields_n; i++) {
+        struct gf_field *f = &g_fields[i];
+        if (f->kind == GFK_HIDDEN) continue;
+        if (forid[0]) {
+            char id[48];
+            id[0] = '\0';
+            gd_get_attr(f->node, "id", id, sizeof id);
+            if (id[0] && seq(id, forid)) return i;
+        } else {
+            int p = gd[f->node].parent, d = 0;
+            while (p >= 0 && d++ < 64) {
+                if (p == label_node) return i;
+                p = gd[p].parent;
+            }
+        }
+    }
+    return -1;
 }
 
 static int gfx_forms_key(unsigned char c)
@@ -8556,32 +8809,9 @@ static int gfx_forms_key(unsigned char c)
             }
             return 0;
         }
-        if (f->kind == GFK_TEXTAREA) {
-                            int l = (int)slen(f->value);
-            if (c == 8 || c == 127) {
-                if (l > 0) f->value[l - 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
-            if (c == '\n' && l < (int)sizeof f->value - 2) {
-                f->value[l] = '\n';
-                f->value[l + 1] = '\0';
-                g_dirty = 1; render_screen(); return 1;
-            }
-            if (c >= 32 && c < 127 && l < (int)sizeof f->value - 2) {
-                f->value[l] = (char)c;
-                f->value[l + 1] = '\0';
-                g_dirty = 1; render_screen(); return 1;
-            }
-            return 0;
-        }
+        if (f->kind == GFK_TEXTAREA)
+            return gf_text_input(field_focus, c, 1);
         if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD) {
-            int l = (int)slen(f->value);
-            if (c == 8 || c == 127) {
-                if (l > 0) f->value[l - 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
             if (c == '\n') {
                 /* Enter submits the form when there is a submit button. */
                 for (int i = 0; i < g_fields_n; i++)
@@ -8593,13 +8823,7 @@ static int gfx_forms_key(unsigned char c)
                 gfx_submit_form(field_focus, 0);
                 return 1;
             }
-            if (c >= 32 && c < 127 && l < (int)sizeof f->value - 2) {
-                f->value[l] = (char)c;
-                f->value[l + 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
-            return 1;
+            return gf_text_input(field_focus, c, 0);
         }
     }
     return 0;
@@ -9030,20 +9254,34 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             if (f) {
                 int lx = x + 7, ly = y + 4;
                 const char *s = f->value;
-                while (*s && ly + 12 < y + h - 2) {
-                    const char *e = s;
+                int l = (int)slen(s), base = 0, sa = -1, sb = -1, caret_drawn = 0;
+                if (focused) { gf_sel_range(f, &sa, &sb); gf_cur_clamp(f); }
+                while (ly + 12 < y + h - 2) {
+                    const char *e = s + base;
                     while (*e && *e != '\n') e++;
-                    if (e > s) gf_draw_text(lx, ly, s, (int)(e - s), 1, 0x1f2328, 0, 0, 0);
-                    if (focused && *e == '\0') {
-                        int cw = gf_text_w(s, (int)(e - s), 1, 0);
-                        gf_fill(lx + cw + 1, ly + 2, 1, 12, 0x0969da);
+                    int elen = (int)(e - (s + base));
+                    if (sa >= 0 && sb > base && sa < base + elen && elen > 0) {
+                        int q0 = sa > base ? sa - base : 0;
+                        int q1 = sb < base + elen ? sb - base : elen;
+                        if (q1 > q0) {
+                            int x1 = lx + gf_text_w(s + base, q0, 1, 0);
+                            int x2 = lx + gf_text_w(s + base, q1, 1, 0);
+                            gf_fill(x1, ly - 1, x2 - x1, 13, 0xbcd7fb);
+                        }
+                    }
+                    if (elen > 0) gf_draw_text(lx, ly, s + base, elen, 1, 0x1f2328, 0, 0, 0);
+                    if (focused && !caret_drawn && f->cur >= base && f->cur <= base + elen) {
+                        int cx = lx + gf_text_w(s + base, f->cur - base, 1, 0);
+                        gf_fill(cx, ly + 1, 1, 12, 0x0969da);
+                        caret_drawn = 1;
                     }
                     if (*e == '\0') break;
-                    s = e + 1;
+                    base += elen + 1;
                     ly += 13;
                 }
                 if (!f->value[0] && f->ph[0])
                     gf_draw_text(lx, ly, f->ph, slen(f->ph), 1, 0x8c959f, 0, 0, 0);
+                (void)l;
             }
             break;
         }
@@ -9061,16 +9299,26 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             shown[n] = '\0';
             txt = shown;
         }
-        if (txt) {
-            gf_draw_text(x + 7, ty, txt, slen(txt), 1, 0x1f2328, 0, 0, 0);
-            if (focused) {
-                int cw = gf_text_w(txt, slen(txt), 1, 0);
-                gf_fill(x + 7 + cw, ty + 2, 1, font->line_h - 4, 0x0969da);
+        {
+            int sa = -1, sb = -1;
+            if (focused && f) { gf_sel_range(f, &sa, &sb); gf_cur_clamp(f); }
+            if (txt && sa >= 0 && sb > sa) {
+                int x1 = x + 7 + gf_text_w(txt, sa, 1, 0);
+                int x2 = x + 7 + gf_text_w(txt, sb, 1, 0);
+                gf_fill(x1, y + 4, x2 - x1, h - 8, 0xbcd7fb);
             }
-        } else if (it->len && it->off + it->len <= g_pool_n) {
-            gf_draw_text(x + 7, ty, &g_pool[it->off], it->len, 1, 0x8c959f, 0, 0, 0);
-        } else if (focused) {
-            gf_fill(x + 7, ty + 2, 1, font->line_h - 4, 0x0969da);
+            if (txt) {
+                gf_draw_text(x + 7, ty, txt, slen(txt), 1, 0x1f2328, 0, 0, 0);
+                if (focused && f) {
+                    int cx = x + 7 + gf_text_w(txt, f->cur, 1, 0);
+                    gf_fill(cx, ty + 2, 1, font->line_h - 4, 0x0969da);
+                }
+            } else {
+                if (it->len && it->off + it->len <= g_pool_n)
+                    gf_draw_text(x + 7, ty, &g_pool[it->off], it->len, 1, 0x8c959f, 0, 0, 0);
+                if (focused)
+                    gf_fill(x + 7, ty + 2, 1, font->line_h - 4, 0x0969da);
+            }
         }
         break;
     }
@@ -9299,6 +9547,7 @@ static void g_scroll_reset_page(void)
     for (int i = 0; i < GSCROLL_MAX; i++) { g_scroll_sy[i] = 0; g_scroll_sx[i] = 0; }
     g_scroll_focus = -1;
     g_sb_drag = -1;
+    g_field_drag_fi = -1;
     g_n_scrollkey = g_n_scrolldrag = 0;
 }
 

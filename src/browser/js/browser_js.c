@@ -89,6 +89,7 @@ static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
 static int dom_dirty;
+static int title_dirty;
 /* 1 when the page HTML overflowed the small JS DOM (JS_NODE_MAX nodes). */
 static int dom_truncated;
 static const char *base_url = "";
@@ -2701,8 +2702,28 @@ static duk_ret_t js_doc_set_title(duk_context *ctx)
     }
     if (title_id >= 0)
         set_text_content(title_id, s, (unsigned long)l);
-    dom_dirty = 1;
+    title_dirty = 1;
     return 0;
+}
+
+/* document.title changed since the last poll: copy it into buf without
+ * serializing the DOM (a serialized live DOM drops the page's stylesheets). */
+int br_js_take_title(char *buf, int cap)
+{
+    if (!title_dirty) return 0;
+    title_dirty = 0;
+    if (!buf || cap <= 0) return 1;
+    buf[0] = '\0';
+    if (title_id < 0)
+        title_id = find_tag(0, "title");
+    if (title_id < 0) return 1;
+    unsigned long l = 0;
+    char tbuf[256];
+    collect_text(title_id, tbuf, sizeof tbuf, &l);
+    if (l >= (unsigned long)cap) l = (unsigned long)cap - 1;
+    for (unsigned long i = 0; i < l; i++) buf[i] = tbuf[i];
+    buf[l] = '\0';
+    return 1;
 }
 
 /* --- console, alert, localStorage, fetch --------------------------------- */
@@ -4188,6 +4209,25 @@ unsigned br_js_take_navigation(char *out, unsigned cap)
     }
     js_nav_url[0] = '\0';
     return n;
+}
+
+int br_js_submit_event(int form_index, const char *form_id)
+{
+    if (!g_ctx || !live_active) return -1;
+    duk_get_global_string(g_ctx, "__wc_dispatch_submit");
+    if (!duk_is_function(g_ctx, -1)) { duk_pop(g_ctx); return -1; }
+    duk_push_int(g_ctx, form_index);
+    duk_push_string(g_ctx, form_id ? form_id : "");
+    int rv = -1;
+    if (duk_pcall(g_ctx, 2) == 0) {
+        rv = duk_get_int(g_ctx, -1);
+    } else {
+        const char *msg = duk_safe_to_string(g_ctx, -1);
+        js_err_total++;
+        js_log_line("js: erreur submit: ", msg ? msg : "?");
+    }
+    duk_pop(g_ctx);
+    return rv;
 }
 
 unsigned br_js_take_push(char *out, unsigned cap)

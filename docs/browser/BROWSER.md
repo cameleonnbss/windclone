@@ -1616,3 +1616,83 @@ Sites reels verifies avec RTC reelle dans cette version :
   `:where()`, `clamp()`/`min()`/`max()`, conteneurs et grilles complexes.
 - Franceinfo : erreurs JS restantes (45) et mise en page degradee.
 - Aucune nouvelle ressource tierce ajoutee ; voir `docs/CREDITS.md`.
+## Lot 0.1.817 : formulaires reels et CSS restant
+
+Base : main 0.1.837 (`d5a76e8`), lot integre sur main en 0.1.838. Page de demonstration locale servie par
+`tools/tests/edge-forms.py` (port 8086) et test QEMU complet
+(`python3 tools/tests/edge-forms.py windclone.iso`), captures
+`captures/edge-forms-*.png`.
+
+### 1. Saisie dans les champs
+
+- `gf_field.cur` et `gf_field.sel` (curseur et ancre de selection) sont
+  conserves d'un rebuild a l'autre (`g_keep_cur`, `g_keep_selcur` dans
+  `browser_gfx.c`), bornes par `gf_cur_clamp()`.
+- Edition : `gf_text_input()` (caractere, Retour arriere, Ctrl+A = octet 1),
+  `gfx_field_edit_key()` (gauche/droite, Home/End, Delete, haut/bas dans un
+  textarea, Ctrl+gauche/droite par mot ; Maj etend la selection).
+- Peinture : dans `GI_FIELD` texte/mot de passe/textarea, la selection est
+  surlignee (0xbcd7fb) et le curseur dessine (0x0969da) a la colonne calculee
+  par `gf_caret_at()`.
+- Souris : un clic place le curseur (`browser_gfx_ui.c`, `gfx_click`), un
+  glisser (seuil de 2 px) selectionne du point de clic au curseur
+  (`gfx_field_drag`, `g_field_drag_fi/anchor/x/y/moved`). Le seuil evite
+  qu'un clic sur un champ vide remplace le premier caractere tape.
+- Clavier : `browser.c` analyse les modificateurs CSI (`ESC [ 1 ; n D/C/H/F`,
+  `ESC [ n ~`, `esc_mod`, `esc_mod_phase`) et route les fleches, Home/End,
+  Delete et Ctrl+fleche vers `gfx_field_edit_key()` quand un champ texte est
+  actif ; sans champ actif, le comportement precedent est conserve.
+- `<label>` : les rectangles des mots d'un label sont enregistres
+  (`g_lbl_hits`, `g_lbl_node`) ; un clic sur le label active le champ designe
+  par `for=id`, ou le controle contenu dans le label
+  (`gf_label_field()`) ; journal `browser: label click field=<nom>`. Une case
+  a cocher ou un radio est coche/decoche, un champ texte prend le focus.
+- Tab passe de champ en champ (journal `browser: tab field=<nom>`), la liste
+  deroulante s'ouvre au clic et se choisit au clic sur une option
+  (`browser: select open name=...`, `browser: select pick name=... value=...`).
+
+### 2. Envoi de formulaire, onsubmit, document.title
+
+- GET construit la chaine de requete sur l'URL d'action, POST envoie le corps
+  (`gfx_submit_form`, `gfx_add_field_enc`, `fetch_post`) ; le serveur de test
+  verifie la ligne recue (`GET /result?...` et `POST /post msg=...`).
+- `onsubmit` : le prelude JS expose `__wc_dispatch_submit(idx, id)` qui
+  appelle le gestionnaire `onsubmit` de l'element et annule le defaut si
+  `preventDefault()` est appele (`defaultPrevented` ou retour `false`) ;
+  `browser_js.c` expose `br_js_submit_event(form_index, form_id)` et
+  `gfx_submit_form()` journalise `browser: form submit prevented` et n'envoie
+  rien dans ce cas.
+- `document.title` : `js_doc_set_title()` leve `title_dirty` ; a chaque poll
+  `browser_js_live_poll()` appelle `br_js_take_title()` et, si le titre a
+  change, met a jour `title`, `tab_title[tab_idx]`, l'onglet et journalise
+  `browser: title <t>` sans re-serialiser le DOM (la copie serialisee du DOM
+  live perd les feuilles de style de la page). Le titre HTML `<title>` met
+  aussi a jour l'onglet.
+- Un clic sur `<a href>` navigue vers la page cible (`browser: link click`).
+
+### 3. CSS restant
+
+Deja en place et verifies par la page de demonstration : `position:relative`
+avec enfants `absolute` ancres au parent, `overflow:scroll` avec barre
+verticale dont le pouce se glisse a la souris, `float`/`clear`,
+`text-align:center/right`, `line-height`, `font-weight:bold`,
+`text-decoration:underline`, `letter-spacing`, `white-space:nowrap/pre`,
+listes `ul`/`ol` avec puces et numeros alignes. Le glissement du pouce
+journalise `browser: scrollbox 1 scroll=<n> max=<m> drag`.
+
+### 4. Historique
+
+Boutons precedent/suivant/recharger de la barre d'outils et gestes clavier
+associes (journal `browser: back`, `browser: forward`, `browser: reload`).
+Le test ouvre `page2.html` par le lien, revient, avance et recharge.
+
+### 5. Tests et limites
+
+- `tools/tests/edge-forms.py` : test QEMU complet (page demo + serveur HTTP
+  local), resultat et captures detailles dans le rapport du lot.
+- Le navigateur a une limite CPU par processus (6000 ticks) : un scenario
+  trop long ou trop de reconstructions de page le font tuer par le noyau
+  (`proc: pid .. exceeded the per-process CPU limit`). Le test garde des
+  saisies courtes et des clics directs pour rester sous cette limite.
+- Non traite dans ce lot : glisser-deposer de texte, copier/coller dans les
+  champs, `<select multiple>` a la souris, `position:relative` sur tableaux.

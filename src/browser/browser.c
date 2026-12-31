@@ -8003,7 +8003,7 @@ static int fetch_post(const char *input, const char *body, int blen)
 
 /* --- input ------------------------------------------------------------ */
 
-static int esc_state, esc_num;
+static int esc_state, esc_num, esc_mod, esc_mod_phase;
 static int esc_modal;   /* ESC seen in a modal state: close it if no CSI follows */
 
 /* Reload the current page (reload button, R key, Ctrl+R). A load already in
@@ -9528,33 +9528,61 @@ static void handle_key(unsigned char c)
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
         return;
     if (esc_state == 1) {
-        if (c == '[') { esc_state = 2; esc_num = 0; esc_modal = 0; return; }
+        if (c == '[') { esc_state = 2; esc_num = 0; esc_mod = 0; esc_mod_phase = 0; esc_modal = 0; return; }
         /* A lone ESC followed by an ordinary key: let the key through. */
         esc_state = 0;
         if (esc_modal) { esc_modal = 0; browser_esc_modal_close(); }
     }
     if (esc_state == 2) {
-        if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); return; }
-        if (c == '~') {
-            esc_state = 0;
-            if (esc_num == 23) fullscreen_toggle();
-            else if (esc_num == 20) reader_toggle();
-            else if (esc_num == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
-            else if (esc_num == 5) scroll_key(2);          /* PgUp */
-            else if (esc_num == 6) scroll_key(3);          /* PgDn */
-            else if (esc_num == 1 || esc_num == 7) scroll_key(4);  /* Home */
-            else if (esc_num == 4 || esc_num == 8) scroll_key(5);  /* End */
+        if (c >= '0' && c <= '9') {
+            if (esc_mod_phase) esc_mod = esc_mod * 10 + (c - '0');
+            else esc_num = esc_num * 10 + (c - '0');
             return;
         }
+        if (c == ';') { esc_mod_phase = 1; return; }
+        int enum_ = esc_num, emod = esc_mod;
         esc_state = 0;
-        if (esc_num != 0) return;
-        if (popup_open) {
+        esc_num = 0;
+        esc_mod = 0;
+        esc_mod_phase = 0;
+        int emm = emod > 0 ? emod - 1 : 0;
+        int esh = (emm & 1) ? 1 : 0;             /* Shift bit of xterm modifier */
+        int ect = (emm & 4) ? 1 : 0;             /* Ctrl bit */
+        int field_txt = field_active && page_mode && field_focus >= 0 &&
+                        field_focus < g_fields_n &&
+                        (g_fields[field_focus].kind == GFK_TEXT ||
+                         g_fields[field_focus].kind == GFK_PASSWORD ||
+                         g_fields[field_focus].kind == GFK_TEXTAREA);
+        if (c == '~') {
+            if (enum_ == 23) fullscreen_toggle();
+            else if (enum_ == 20) reader_toggle();
+            else if (enum_ == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
+            else if (field_txt && (enum_ == 1 || enum_ == 7)) gfx_field_edit_key(2, esh);   /* Home */
+            else if (field_txt && (enum_ == 4 || enum_ == 8)) gfx_field_edit_key(3, esh);   /* End */
+            else if (field_txt && enum_ == 3) gfx_field_edit_key(4, esh);                  /* Delete */
+            else if (enum_ == 5) scroll_key(2);          /* PgUp */
+            else if (enum_ == 6) scroll_key(3);          /* PgDn */
+            else if (enum_ == 1 || enum_ == 7) scroll_key(4);  /* Home */
+            else if (enum_ == 4 || enum_ == 8) scroll_key(5);  /* End */
+            return;
+        }
+        if (enum_ != 0 && !field_txt) return;
+        if (enum_ != 0 && emod == 0) return;
+        if (popup_open && enum_ == 0 && emod == 0) {
             if (c == 'A') gfx_popup_move(-1);
             else if (c == 'B') gfx_popup_move(1);
             return;
         }
         if (!page_mode)
             return;
+        if (field_txt && (c == 'D' || c == 'C' || c == 'H' || c == 'F' ||
+                          ((c == 'A' || c == 'B') && g_fields[field_focus].kind == GFK_TEXTAREA))) {
+            int what = c == 'D' ? (ect ? 8 : 0) : c == 'C' ? (ect ? 9 : 1) :
+                       c == 'H' ? 2 : c == 'F' ? 3 : c == 'A' ? 5 : 6;
+            gfx_field_edit_key(what, esh);
+            return;
+        }
+        if (emod != 0) return;
         if (c == 'D') hist_back();
         else if (c == 'C') hist_forward();
         if (c == 'A') {
@@ -9738,6 +9766,17 @@ static void handle_key(unsigned char c)
                     if (g_fields[f].kind != GFK_HIDDEN) break;
                 }
                 field_focus = f;
+            }
+            {
+                char lb[96];
+                int ln = 0;
+                const char *pre = "browser: tab field=";
+                while (*pre && ln < 90) lb[ln++] = *pre++;
+                if (field_focus >= 0 && field_focus < g_fields_n)
+                    for (int k = 0; g_fields[field_focus].name[k] && ln < 90; k++)
+                        lb[ln++] = g_fields[field_focus].name[k];
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
             }
             g_dirty = 1;
             scopy(status, sizeof status, "CHAMP ACTIF - ECHAP POUR SORTIR");
@@ -10006,11 +10045,29 @@ static void browser_js_live_poll(void)
         return;
     unsigned nl = br_js_live_pump(page, BR_PAGE_MAX);
     if (nl != 0) {
+        char old_title[BR_TITLE_MAX];
+        scopy(old_title, sizeof old_title, title);
         plen = nl;
         int sv = scroll;
         render_html(page);
         scroll = sv;
+        if (page_mode && !seq(old_title, title)) {
+            scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Sans titre");
+            say_url("browser: title ", title[0] ? title : "Sans titre");
+        }
         render_screen();
+    }
+    {
+        char jt[BR_TITLE_MAX];
+        if (br_js_take_title(jt, (int)sizeof jt) && !seq(jt, title)) {
+            scopy(title, sizeof title, jt);
+            if (page_mode) {
+                scopy(tab_title[tab_idx], BR_TITLE_MAX, jt[0] ? jt : "Sans titre");
+                say_url("browser: title ", jt[0] ? jt : "Sans titre");
+                g_dirty = 1;
+                render_screen();
+            }
+        }
     }
     char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
     jsnav[0] = '\0';
@@ -10176,6 +10233,8 @@ void _start(int argc, char **argv)
                 if (pi.left) gfx_scrollbox_drag(pi.x, pi.y);
                 else gfx_scrollbox_drag_end();
             }
+            if (pi.left && g_field_drag_fi >= 0) gfx_field_drag(pi.x, pi.y);
+            else if (!pi.left) g_field_drag_fi = -1;
             if (popup_open)
                 gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)

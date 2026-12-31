@@ -2200,6 +2200,18 @@ static int gfx_select_option_at(int x, int y)
         f->selected = (uint8_t)idx;
         scopy(f->value, sizeof f->value, f->opt_val[idx]);
         g_select_fi = -1;
+        {
+            char lb[128];
+            int ln = 0;
+            const char *pre = "browser: select pick name=";
+            while (*pre && ln < 110) lb[ln++] = *pre++;
+            for (int k = 0; f->name[k] && ln < 110; k++) lb[ln++] = f->name[k];
+            pre = " value=";
+            while (*pre && ln < 120) lb[ln++] = *pre++;
+            for (int k = 0; f->opt_val[idx][k] && ln < 124; k++) lb[ln++] = f->opt_val[idx][k];
+            lb[ln++] = '\n';
+            wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+        }
         g_dirty = 1;
         render_screen();
         return 1;
@@ -2298,6 +2310,7 @@ static void gfx_scrollbox_drag_end(void) { g_sb_drag = -1; }
 
 static int gfx_click(int x, int y)
 {
+    int raw_x = x, raw_y = y;
     if (img_mode) return 0;
     if (g_file_pick_fi >= 0) return gfx_file_pick_click(x, y);
     if (g_select_fi >= 0) {
@@ -2465,6 +2478,15 @@ static int gfx_click(int x, int y)
             g_select_x = GFX_PAGE_X + it->x;
             g_select_y = oy + it->y;
             g_select_w = it->w;
+            {
+                char lb[96];
+                int ln = 0;
+                const char *pre = "browser: select open name=";
+                while (*pre && ln < 90) lb[ln++] = *pre++;
+                for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+            }
             g_dirty = 1;
             render_screen();
             return 1;
@@ -2494,10 +2516,57 @@ static int gfx_click(int x, int y)
         field_focus = fi;
         field_active = 1;
         addr_edit = 0;
+        if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD || f->kind == GFK_TEXTAREA) {
+            int oldcur = f->cur;
+            int ta = (f->kind == GFK_TEXTAREA);
+            f->cur = (int16_t)gf_caret_at(f, (qx - it->x) - 7, (qy - it->y) - (ta ? 4 : 0), ta);
+            if (click_mods & 2) { if (f->sel < 0) f->sel = (int16_t)oldcur; }
+            else f->sel = -1;
+            g_field_drag_fi = fi;
+            g_field_drag_anchor = f->sel >= 0 ? f->sel : f->cur;
+            g_field_drag_x = raw_x; g_field_drag_y = raw_y; g_field_drag_moved = 0;
+        } else {
+            g_field_drag_fi = -1;
+        }
         scopy(status, sizeof status, "CHAMP ACTIF - ENTREE POUR VALIDER");
         g_dirty = 1;
         render_screen();
         return 1;
+    }
+    /* labels activate their field: for=id or a control inside the label */
+    if (scroll_clip == 0) {
+        for (int i = g_lbl_n - 1; i >= 0; i--) {
+            struct g_lbl_hit *lh = &g_lbl_hits[i];
+            if (qx < lh->x || qx >= lh->x + lh->w || qy < lh->y || qy >= lh->y + lh->h) continue;
+            int fi = gf_label_field(lh->node);
+            if (fi < 0) continue;
+            struct gf_field *f = &g_fields[fi];
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            g_field_drag_fi = -1;
+            if (f->kind == GFK_CHECKBOX) f->checked = !f->checked;
+            else if (f->kind == GFK_RADIO) {
+                f->checked = 1;
+                for (int k = 0; k < g_fields_n; k++)
+                    if (k != fi && g_fields[k].kind == GFK_RADIO &&
+                        g_fields[k].form == f->form && seq(g_fields[k].name, f->name))
+                        g_fields[k].checked = 0;
+            } else if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD || f->kind == GFK_TEXTAREA) {
+                f->cur = (int16_t)slen(f->value);
+                f->sel = -1;
+            }
+            char lb[96];
+            int ln = 0;
+            const char *pre = "browser: label click field=";
+            while (*pre && ln < 90) lb[ln++] = *pre++;
+            for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
+            lb[ln++] = '\n';
+            wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+            g_dirty = 1;
+            render_screen();
+            return 1;
+        }
     }
     /* links (topmost first) */
     {
@@ -2572,6 +2641,39 @@ static int gfx_click(int x, int y)
         return 1;
     }
     return 0;
+}
+
+/* Mouse drag inside the focused text field extends the selection from the
+ * anchor set by the click (used by the main loop while the left button is
+ * held). Returns 1 when the point is over the field. */
+static int gfx_field_drag(int sx, int sy)
+{
+    if (!page_mode || addr_edit || img_mode || !field_active) return 0;
+    if (g_field_drag_fi < 0 || g_field_drag_fi != field_focus || g_field_drag_fi >= g_fields_n) return 0;
+    if (!g_field_drag_moved) {
+        int dx = sx - g_field_drag_x, dy = sy - g_field_drag_y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx <= 2 && dy <= 2) return 1;
+        g_field_drag_moved = 1;
+    }
+    int fi = g_field_drag_fi;
+    struct gf_field *f = &g_fields[fi];
+    if (f->kind != GFK_TEXT && f->kind != GFK_PASSWORD && f->kind != GFK_TEXTAREA) return 0;
+    struct g_field_box *b = &g_field_box[fi];
+    if (!b->valid) return 0;
+    int qx = sx - GFX_PAGE_X;
+    int qy = sy - (GFX_BODY_Y - g_page_scroll) - g_body_shift;
+    if (qy < b->y || qy >= b->y + b->h || qx < b->x || qx >= b->x + b->w) return 0;
+    int ta = (f->kind == GFK_TEXTAREA);
+    int idx = gf_caret_at(f, qx - b->x - 7, qy - b->y - (ta ? 4 : 0), ta);
+    if (idx != f->cur || f->sel != g_field_drag_anchor) {
+        f->sel = g_field_drag_anchor;
+        f->cur = (int16_t)idx;
+        g_dirty = 1;
+        render_screen();
+    }
+    return 1;
 }
 
 /* --- lazy image pump -------------------------------------------------- */
