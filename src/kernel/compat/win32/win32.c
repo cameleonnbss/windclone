@@ -319,6 +319,7 @@ static int win32_proc_find(uint64_t h);
 static int win32_proc_close(uint64_t h);
 static int win32_proc_wait(uint64_t h, uint64_t ms, int64_t *result);
 static int win32_proc_signaled(uint64_t h);
+static int g_wh_pending;   /* Lot 11: wheel routed by desktop to a Win32 window */
 static int win32_run_pending_child(void);
 static int win32_wait_try_set(const uint64_t *hs, unsigned n, int wait_all,
                               uint64_t oid, unsigned *which);
@@ -6757,7 +6758,15 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         }
         int dx = 0, dy = 0;
         mouse_take_delta(&dx, &dy);
+        /* Lot 11: the desktop routes the wheel of a Win32 program window to
+         * its pid; take it here when the global wheel queue is empty. */
         int wh = mouse_take_wheel();
+        if (wh == 0)
+            wh = desktop_wheel_take((int)proc_current_pid());
+        if (wh == 0) {
+            wh = g_wh_pending;
+            g_wh_pending = 0;
+        }
         unsigned btn = (mouse_left() ? 1u : 0u) | (mouse_right() ? 2u : 0u) |
                        (mouse_middle() ? 4u : 0u);
         uint8_t ms[20];
@@ -6878,7 +6887,15 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         u_read(a4, &cap, 4);
         int dx = 0, dy = 0;
         mouse_take_delta(&dx, &dy);
+        /* Lot 11: the desktop routes the wheel of a Win32 program window to
+         * its pid; take it here when the global wheel queue is empty. */
         int wh = mouse_take_wheel();
+        if (wh == 0)
+            wh = desktop_wheel_take((int)proc_current_pid());
+        if (wh == 0) {
+            wh = g_wh_pending;
+            g_wh_pending = 0;
+        }
         unsigned btn = (mouse_left() ? 1u : 0u) | (mouse_right() ? 2u : 0u) |
                        (mouse_middle() ? 4u : 0u);
         struct { uint32_t ofs; int32_t data; } ev[8];
@@ -7039,6 +7056,7 @@ void win32_begin(const struct win32_run_info *info)
     st.heap_next = PE_HEAP_BASE;
     st.heap_end = PE_HEAP_BASE + PE_HEAP_SIZE;
     st.last_win = -1;
+    g_wh_pending = 0;
     valloc_reset();
     for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
         st.wins[i].used = 0;
@@ -8382,7 +8400,8 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
  * waits, from the kernel idle loop once the parent has left ring 3. Two
  * Win32 programs never run at the same instant: the machine has one ring-3
  * context, and this runtime keeps that honesty explicit. */
-#define WP_MAX 4
+/* Lot 11: the process table holds 8 queued children (handles 0x4000..0x4007) */
+#define WP_MAX 8
 #define WP_FREE 0
 #define WP_READY 1
 #define WP_RUNNING 2
@@ -8398,6 +8417,12 @@ struct wproc {
 };
 static struct wproc wprocs[WP_MAX];
 static uint64_t wp_next_pid = 1000;
+
+/* Lot 11: wheel notch routed by the desktop to a Win32 program window. */
+void win32_wheel_push(int dz)
+{
+    g_wh_pending += dz;
+}
 
 /* Build "dir/name" with forward slashes (dir keeps its trailing slash). */
 static int dll_bare_candidate(const char *dir, const char *raw, char *out,
@@ -8627,6 +8652,10 @@ static int win32_proc_wait(uint64_t h, uint64_t ms, int64_t *result)
     if (idx < 0)
         return 0;
     struct wproc *p = &wprocs[idx];
+    /* Heard (WaitForSingleObject): a zero timeout only polls and never runs
+     * the child, so a queued child answers WAIT_TIMEOUT at once. With a
+     * non-zero timeout the cooperative child runs to completion and the
+     * wait answers WAIT_OBJECT_0 (or WAIT_TIMEOUT if it still did not end). */
     if (p->state == WP_READY && ms != 0)
         win32_proc_slot_run(idx);
     if (p->state == WP_DONE) {
@@ -8637,6 +8666,11 @@ static int win32_proc_wait(uint64_t h, uint64_t ms, int64_t *result)
         serial_write("\n");
         *result = (int64_t)WAIT_OBJECT_0;
     } else {
+        serial_write("win32: WaitForSingleObject process ");
+        serial_write_hex(h);
+        serial_write(" timeout ms ");
+        serial_write_dec(ms);
+        serial_write("\n");
         *result = (int64_t)WAIT_TIMEOUT;
     }
     return 1;

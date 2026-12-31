@@ -142,7 +142,69 @@ void mainCRTStartup(void)
         verdict_num("missing program error", GetLastError(), 2);
     }
 
-    /* 5. no wait requested: returns at once, exit code still active, then the
+    /* 5. Lot 11: the queue holds 8 children; WaitForSingleObject with a zero
+     * timeout only polls and answers WAIT_TIMEOUT without running the child. */
+    {
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi[8];
+        for (unsigned i = 0; i < sizeof si; i++)
+            ((char *)&si)[i] = 0;
+        si.cb = sizeof si;
+        int made = 0;
+        for (int i = 0; i < 8; i++) {
+            for (unsigned k = 0; k < sizeof pi[i]; k++)
+                ((char *)&pi[i])[k] = 0;
+            char tag[8];
+            tag[0] = 'q'; tag[1] = (char)('1' + i); tag[2] = 0;
+            char line[64];
+            int n = 0;
+            const char *pre = "Lot10Child.exe --tag ";
+            for (int k = 0; pre[k]; k++)
+                line[n++] = pre[k];
+            line[n++] = tag[0]; line[n++] = tag[1];
+            const char *mid = " --code ";
+            for (int k = 0; mid[k]; k++)
+                line[n++] = mid[k];
+            int c = 20 + i;
+            char d[4]; int dn = 0;
+            while (c > 0) { d[dn++] = (char)('0' + c % 10); c /= 10; }
+            while (dn > 0) line[n++] = d[--dn];
+            line[n] = 0;
+            BOOL ok = CreateProcessA("C:\\apps\\Lot10Child.exe", line,
+                                     0, 0, FALSE, 0, 0, 0, &si, &pi[i]);
+            if (ok && pi[i].hProcess != 0)
+                made++;
+        }
+        verdict_num("queue 8 children", (unsigned)made, 8);
+        for (int i = 0; i < 8; i++) {
+            if (pi[i].hProcess != 0) {
+                DWORD w = WaitForSingleObject(pi[i].hProcess, 0);
+                verdict_num("wait zero timeout", w, 258);
+            }
+        }
+        /* a 9th child does not fit while the 8 slots are queued */
+        {
+            PROCESS_INFORMATION p9;
+            for (unsigned k = 0; k < sizeof p9; k++)
+                ((char *)&p9)[k] = 0;
+            BOOL ok = CreateProcessA("C:\\apps\\Lot10Child.exe",
+                                     "Lot10Child.exe --tag full --code 1",
+                                     0, 0, FALSE, 0, 0, 0, &si, &p9);
+            verdict("queue full rejected", ok == 0);
+        }
+        for (int i = 0; i < 8; i++) {
+            if (pi[i].hProcess == 0)
+                continue;
+            DWORD w = WaitForSingleObject(pi[i].hProcess, 15000);
+            verdict_num("wait delayed signalled", w, 0);
+            DWORD code = 0xFFFFFFFFu;
+            GetExitCodeProcess(pi[i].hProcess, &code);
+            verdict_num("queue exit code", code, (unsigned)(20 + i));
+            CloseHandle(pi[i].hProcess);
+        }
+    }
+
+    /* 6. no wait requested: returns at once, exit code still active, then the
      * child runs when the shell gets control back. */
     {
         STARTUPINFOA si;
