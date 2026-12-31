@@ -967,7 +967,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/Lot10DllProbe.exe build/apps/Lot10MapProbe.exe \
                  build/apps/Lot10Side.dll \
                  build/apps/Lot10GrowMap.exe build/apps/Lot10FaultMap.exe \
-                 build/apps/Lot10SyncProbe.exe build/apps/Lot10SyncChild.exe
+                 build/apps/Lot10SyncProbe.exe build/apps/Lot10SyncChild.exe \
+                 build/apps/Lot11Threads.exe build/apps/Lot11SharedReader.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1207,6 +1208,17 @@ build/apps/Lot10SyncChild.exe: tests/pe/lot10_syncchild.c build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot10_syncchild.c -o build/pe/lot10_syncchild.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot10_syncchild.o build/libkernel32.a
+
+# Lot 0.1.817: preemptive threads and named shared memory between processes.
+build/apps/Lot11Threads.exe: tests/pe/lot11_threads.c build/libkernel32.a build/libucrt.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot11_threads.c -o build/pe/lot11_threads.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot11_threads.o build/libkernel32.a build/libucrt.a
+
+build/apps/Lot11SharedReader.exe: tests/pe/lot11_sharedreader.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/lot11_sharedreader.c -o build/pe/lot11_sharedreader.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x40000000 -o $@ build/pe/lot11_sharedreader.o build/libkernel32.a
 
 build/apps/Lot10Side.dll: tests/pe/lot10_side.c tests/pe/lot10_side.def build/libkernel32.a
 	@mkdir -p build/apps build/pe
