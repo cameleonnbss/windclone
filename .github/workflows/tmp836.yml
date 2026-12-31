@@ -1,0 +1,16 @@
+name: tmp836
+on:
+  push:
+    branches:
+      - freebuff/noyau-0.1.836
+    paths:
+      - tools/fix836.sh
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/freebuff/noyau-0.1.836'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/fix836.sh
