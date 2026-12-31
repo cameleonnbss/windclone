@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Capture the 0.1.834 WinCraft proof screenshots inside QEMU.
+"""Capture the 0.1.837 WinCraft proof screenshots inside QEMU.
 
     python3 tools/shots/wincraft-803-shots.py [iso]
 
 Boots the ISO, opens WinCraft from its desktop icon and writes full-screen PPM
-dumps to /tmp/wc834-*.ppm (convert with tools/shots/wc-ppm2png.py):
+dumps to /tmp/wc837-*.ppm (convert with tools/shots/wc-ppm2png.py):
 
   titre        title screen (pixel font menu, panorama)
   jeu          Solo world: 16x16 block tiles, HUD, first-person hand
-  vache        cow close up (/mob cow 2): 16x16 mob skin on the 3D model
+  vache        cow close up (/mob cow 3, view turned left): 16x16 mob skin on the 3D model
   redstone     redstone rig lever ON: torch unlit, iron door open (16x16)
   redstone-off same rig lever OFF: torch lit, iron door closed
   inventaire   inventory screen: 16x16 item icons, crafting grid, hotbar
@@ -25,10 +25,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-LOG = "/tmp/wc834-cap.log"
-MON = "/tmp/wc834-cap-mon"
-QMP = "/tmp/wc834-cap-qmp"
-QOUT = "/tmp/wc834-cap-qemu.out"
+LOG = "/tmp/wc837-cap.log"
+MON = "/tmp/wc837-cap-mon"
+QMP = "/tmp/wc837-cap-qmp"
+QOUT = "/tmp/wc837-cap-qemu.out"
 
 spec = importlib.util.spec_from_file_location("qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
 qd = importlib.util.module_from_spec(spec)
@@ -99,62 +99,51 @@ def run(proc):
     wait_for(r"wincraft: opened", 20)
     wait_for(r"wincraft: title ready", 20)
     time.sleep(0.8)
-    m.shot("/tmp/wc834-titre.ppm")
+    m.shot("/tmp/wc837-titre.ppm")
 
-    # Solo world: capture the pointer and let the first frames settle
-    click(m, 512, 333)
-    wait_for(r"wincraft: world created seed=\d+", 40)
-    time.sleep(1.0)
-    m.qmp.chord("9")
-    time.sleep(0.3)
-    click(m, 500, 300)
-    wait_for(r"wincraft: pointer captured", 8)
-    time.sleep(2.5)
-    m.shot("/tmp/wc834-jeu.ppm")
-
-    # cow close up: 16x16 mob skin on the 3D box model
-    p = len(log_text())
-    m.type_text("/mob cow 2\n")
-    wait_for(r"wincraft: mob spawn cow dist=2", 8, p)
-    time.sleep(1.5)
-    m.shot("/tmp/wc834-vache.ppm")
-
+    # redstone rig first, in the freshly generated Solo world (same flow as
+    # tools/tests/wincraft-redstone-test.py: the rig is built in front of the
+    # player and the lever is found by sweeping the aim with real right clicks)
     # redstone rig: lever on (torch off, door open) then off again
     m.type_text("/redstone\n")
     wait_for(r"wincraft: redstone rig", 8)
     time.sleep(0.6)
-    m.shot("/tmp/wc834-redstone-off.ppm")
+    m.shot("/tmp/wc837-redstone-off2.ppm")
     on = False
-    for dpitch in range(40, 201, 10):
-        m.move_rel(0, 260)
-        m.move_rel(0, -dpitch)
-        time.sleep(0.25)
-        for dyaw in (0, -40, 40, -80, 80, -120, 120, -160, 160, -200, 200, -240, 240):
-            m.move_rel(dyaw, 0)
-            p = len(log_text())
-            rclick(m)
-            if re.search(r"wincraft: redstone lever on at", log_text()[p:]):
-                on = True
+    for attempt in range(3):
+        for dpitch in range(40, 221, 10):
+            m.move_rel(0, 300)          # pitch to the bottom clamp first
+            m.move_rel(0, -dpitch)
+            time.sleep(0.35)
+            for dyaw in (0, -40, 40, -80, 80, -120, 120, -160, 160, -200, 200, -240, 240):
+                m.move_rel(dyaw, 0)
+                p = len(log_text())
+                rclick(m)
+                time.sleep(0.15)
+                if re.search(r"wincraft: redstone lever on at", log_text()[p:]):
+                    on = True
+                    break
+                m.move_rel(-dyaw, 0)
+            if on:
                 break
-            m.move_rel(-dyaw, 0)
         if on:
             break
     if not on:
         raise SystemExit("lever never toggled on")
     wait_for(r"wincraft: redstone door open at", 4)
     time.sleep(0.8)
-    m.shot("/tmp/wc834-redstone.ppm")
+    m.shot("/tmp/wc837-redstone.ppm")
     rclick(m)
     wait_for(r"wincraft: redstone door close at", 6)
     time.sleep(0.6)
-    m.shot("/tmp/wc834-redstone-off2.ppm")
+    m.shot("/tmp/wc837-redstone-off2.ppm")
 
     # inventory: 16x16 item icons, crafting grid, hotbar
     p = len(log_text())
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory opened", 8, p)
     time.sleep(1.0)
-    m.shot("/tmp/wc834-inventaire.ppm")
+    m.shot("/tmp/wc837-inventaire.ppm")
     m.qmp.chord("e")
     time.sleep(0.6)
 
@@ -163,7 +152,7 @@ def run(proc):
     m.type_text("/time set night\n")
     wait_for(r"wincraft: night\b", 8, p)
     time.sleep(1.2)
-    m.shot("/tmp/wc834-nuit.ppm")
+    m.shot("/tmp/wc837-nuit.ppm")
 
 
 def main():
@@ -194,9 +183,28 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 834 SHOTS OK")
+    print("WINCRAFT 835 SHOTS OK")
 
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
     main()
+    # Solo world with the fixed seed 2024 (same world as the fidelity
+    # harness: open grass, forest and water at the spawn) for the world views
+    p = len(log_text())
+    m.type_text("/seed 2024\n")
+    wait_for(r"wincraft: cheat seed set 2024", 25, p)
+    wait_for(r"wincraft: world created seed=2024\b", 30, p)
+    time.sleep(3.0)
+    m.shot("/tmp/wc837-jeu.ppm")
+
+    # cow close up: 16x16 mob skin on the 3D box model; turn 30 degrees left
+    # first so the cow does not spawn inside the tree trunk in front of spawn
+    m.move_rel(-60, 0)
+    time.sleep(0.6)
+    p = len(log_text())
+    m.type_text("/mob cow 3\n")
+    wait_for(r"wincraft: mob spawn cow dist=3", 8, p)
+    time.sleep(1.8)
+    m.shot("/tmp/wc837-vache.ppm")
+

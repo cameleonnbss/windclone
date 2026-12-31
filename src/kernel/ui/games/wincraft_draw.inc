@@ -1758,7 +1758,7 @@ static void fxaa_filter(const uint32_t *src, uint32_t *dst, int w, int h)
                     res = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
                 }
             }
-            d[x] = res;
+            d[x] = tone_px(res);
         }
     }
 }
@@ -2171,11 +2171,14 @@ static void render_world(int ww, int wh)
         }
     } else if (half) {
         /* slow-host tier (auto only): the 3D view was rendered at half
-         * resolution; FXAA smooths its edges at that resolution (scratch in
-         * view_zb, no longer needed), then the frame is upscaled 2x with a
-         * bilinear filter and the tonemap is applied inline. The 2x2 block
-         * copy of the old fallback is gone: the upscaled view is soft, never
-         * pixelated blocks, and the HUD stays at full resolution. */
+         * resolution; FXAA smooths its edges and applies the tonemap at that
+         * resolution (scratch in view_zb, no longer needed), then the frame is
+         * upscaled 2x with a separable bilinear filter (vertical blend into
+         * one row, horizontal blend onto the output row; no tonemap per output
+         * pixel, the half-res pixels are already toned). The 2x2 block copy of
+         * the old fallback is gone: the upscaled view is soft, never pixelated
+         * blocks, and the HUD stays at full resolution. */
+        static uint32_t vrow[MAX_RW];
         fxaa_filter(view_fb, view_zb, rw, rh);
         for (int y = 0; y < oh; y++) {
             int vy = y * 32768 - 16384;          /* (y+0.5)/2 - 0.5 in Q16 */
@@ -2184,22 +2187,26 @@ static void render_world(int ww, int wh)
             int y1 = y0 + 1 < rh ? y0 + 1 : rh - 1;
             const uint32_t *r0 = &view_zb[y0 * rw];
             const uint32_t *r1 = &view_zb[y1 * rw];
+            int iy = 256 - fy;
+            for (int x = 0; x < rw; x++) {
+                uint32_t a = r0[x], b = r1[x];
+                int rr = ((int)((a >> 16) & 255) * iy + (int)((b >> 16) & 255) * fy) >> 8;
+                int gg = ((int)((a >> 8) & 255) * iy + (int)((b >> 8) & 255) * fy) >> 8;
+                int bb = ((int)(a & 255) * iy + (int)(b & 255) * fy) >> 8;
+                vrow[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+            }
             uint32_t *d = &view_out[y * ow];
             for (int x = 0; x < ow; x++) {
                 int vx = x * 32768 - 16384;
                 int x0 = vx >> 16, fx = (vx >> 8) & 255;
                 if (x0 < 0) { x0 = 0; fx = 0; }
                 int x1 = x0 + 1 < rw ? x0 + 1 : rw - 1;
-                uint32_t a = r0[x0], b = r0[x1], c2 = r1[x0], d2 = r1[x1];
-                int ix = 256 - fx, iy = 256 - fy;
-                int w00 = ix * iy, w10 = fx * iy, w01 = ix * fy, w11 = fx * fy;
-                int rr = ((int)((a >> 16) & 255) * w00 + (int)((b >> 16) & 255) * w10 +
-                          (int)((c2 >> 16) & 255) * w01 + (int)((d2 >> 16) & 255) * w11) >> 16;
-                int gg = ((int)((a >> 8) & 255) * w00 + (int)((b >> 8) & 255) * w10 +
-                          (int)((c2 >> 8) & 255) * w01 + (int)((d2 >> 8) & 255) * w11) >> 16;
-                int bb = ((int)(a & 255) * w00 + (int)(b & 255) * w10 +
-                          (int)(c2 & 255) * w01 + (int)(d2 & 255) * w11) >> 16;
-                d[x] = tone_px(((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb);
+                uint32_t a = vrow[x0], b = vrow[x1];
+                int ix = 256 - fx;
+                int rr = ((int)((a >> 16) & 255) * ix + (int)((b >> 16) & 255) * fx) >> 8;
+                int gg = ((int)((a >> 8) & 255) * ix + (int)((b >> 8) & 255) * fx) >> 8;
+                int bb = ((int)(a & 255) * ix + (int)(b & 255) * fx) >> 8;
+                d[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
         tm_inline = 1;
