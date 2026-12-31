@@ -240,6 +240,8 @@ struct win32_state {
     struct win32_view views[8]; /* v0.1.764: MapViewOfFile mappings */
     uint64_t ws_list[32];      /* v0.1.813: sync handles owned by this process */
     int ws_n;
+    uint64_t sec_list[16];     /* v0.1.830: section handles owned by this process */
+    int sec_n;
     int cursor_show;
     char cwd[128];          /* v0.1.781: per-process Win32 current directory */
     uint64_t capture_hwnd;
@@ -379,6 +381,7 @@ static int th_started;         /* 1 once CreateThread has run */
 static uint8_t th_fx_default[512] __attribute__((aligned(16)));
 static int th_thunk_mapped;
 static void wt_ready(struct wthread *t, uint64_t ret);
+static int wt_switch(struct syscall_frame *f);
 
 /* Sync objects (v0.1.561, v0.1.813): mutex, event, semaphore. Handles start
  * at 0x3000 so they never collide with thread handles (the small tid).
@@ -663,15 +666,51 @@ static void wt_wake_deadlines(uint64_t now)
     }
 }
 
-/* Wake every thread blocked on `handle` (its target has exited). */
+/* Wake every thread blocked on `handle` (its target has exited). A thread
+ * blocked in WaitForMultipleObjects (WT_WAIT_SYNC) wakes too when its mixed
+ * wait set (threads + events/mutexes/semaphores) is now satisfied. */
 static void wt_wake_waiters(uint64_t handle)
 {
     for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
         struct wthread *t = &threads[i];
-        if (t->used && t->state == WT_BLOCKED && t->wait_kind == WT_WAIT_THREAD &&
-            t->wait_arg == handle)
+        if (!t->used || t->state != WT_BLOCKED)
+            continue;
+        if (t->wait_kind == WT_WAIT_THREAD && t->wait_arg == handle) {
             wt_ready(t, WAIT_OBJECT_0);
+        } else if (t->wait_kind == WT_WAIT_SYNC && t->wait_n > 0) {
+            unsigned which = 0;
+            if (win32_wait_try_set(t->wait_h, (unsigned)t->wait_n,
+                                   t->wait_all, t->oid, &which))
+                wt_ready(t, t->wait_all ? WAIT_OBJECT_0
+                                        : WAIT_OBJECT_0 + which);
+        }
     }
+}
+
+/* Terminate the current thread alone and switch to the next runnable one.
+ * Shared by ExitThread and the UCRT _endthreadex. */
+static void wt_exit_current(struct syscall_frame *f, int code, int *upcalled)
+{
+    int c = th_cur;
+    serial_write("win32: ExitThread tid ");
+    serial_write_dec((uint64_t)threads[c].tid);
+    serial_write(" code ");
+    serial_write_signed(code);
+    serial_write("\n");
+    threads[c].exit_code = code;
+    threads[c].state = WT_EXITED;
+    threads[c].wait_kind = WT_WAIT_NONE;
+    threads[c].deadline = 0;
+    wt_wake_waiters(threads[c].handle);
+    if (c == 0) {
+        /* The main thread leaving ends the process, as on Windows. */
+        usermode_exit(code);
+    }
+    if (!wt_switch(f)) {
+        serial_write("win32: last thread exited\n");
+        usermode_exit(code);
+    }
+    *upcalled = 1;
 }
 
 /* Try to take a CRITICAL_SECTION on behalf of thread `t`. The Windows x64
@@ -2376,6 +2415,40 @@ static void wsec_free_frames(struct win32_section *s)
     }
 }
 
+/* v0.1.830: per-process section handles. The section registry itself is
+ * kernel-wide (not part of a process snapshot), so a cooperative child can
+ * open a named section by name and map the same physical frames. */
+static void wsec_track(uint64_t h)
+{
+    if (st.sec_n < (int)(sizeof st.sec_list / sizeof st.sec_list[0]))
+        st.sec_list[st.sec_n++] = h;
+}
+
+static void wsec_untrack(uint64_t h)
+{
+    for (int i = 0; i < st.sec_n; i++) {
+        if (st.sec_list[i] == h) {
+            for (int k = i; k + 1 < st.sec_n; k++)
+                st.sec_list[k] = st.sec_list[k + 1];
+            st.sec_n--;
+            return;
+        }
+    }
+}
+
+/* The object lives while a handle or a view exists. The last release (close
+ * of the last handle or unmap of the last view) frees the frames and the name,
+ * as on Windows. File-backed sections are flushed before they are freed. */
+static void wsec_free_if_idle(struct win32_section *s)
+{
+    if (!s->used || s->handles > 0 || s->views > 0)
+        return;
+    if (s->file_backed)
+        wsec_flush_file(s);
+    wsec_free_frames(s);
+    memset(s, 0, sizeof *s);
+}
+
 /* ---- GetEnvironmentStringsA : the real shell-session environment ---- */
 static int64_t win32_env_strings_a(void)
 {
@@ -2687,7 +2760,7 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                                  uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, int *upcalled)
 {
-    if (id >= WIN32_API_RegisterClassW)
+    if (id >= WIN32_API_RegisterClassW && id != WIN32_API_OpenFileMappingA)
         return win32_gui_call(f, id, a1, a2, a3, a4, upcalled);
     switch (id) {
     case WIN32_API_bsearch:
@@ -2782,6 +2855,7 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                     strcmp(wsecs[i].name, name) == 0) {
                     wsecs[i].handles++;
                     uint64_t h = 0x6B000000ULL + i;
+                    wsec_track(h);
                     serial_write("win32: CreateFileMappingA reopen '");
                     serial_write(name);
                     serial_write("' pages ");
@@ -2840,6 +2914,7 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
             vfs_seek(fh->fd, oldpos, 0);
         }
         uint64_t h = 0x6B000000ULL + (uint64_t)slot;
+        wsec_track(h);
         serial_write("win32: CreateFileMappingA '");
         serial_write(wsec_label(sec));
         serial_write("' pages ");
@@ -2911,11 +2986,39 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
             st.views[i].used = 0;
             if (sec->file_backed)
                 wsec_flush_file(sec);
+            wsec_free_if_idle(sec);
             serial_write("win32: UnmapViewOfFile va ");
             serial_write_hex(a1);
             serial_write("\n");
             return 1;
         }
+        return 0;
+    }
+    case WIN32_API_OpenFileMappingA: {
+        /* OpenFileMappingA(dwDesiredAccess, bInheritHandle, lpName). */
+        char name[64];
+        if (a3 == 0 || u_cstr(a3, name, sizeof name) < 0 || name[0] == '\0') {
+            st.last_error = 87;
+            return 0;
+        }
+        for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++) {
+            if (wsecs[i].used && wsecs[i].named &&
+                strcmp(wsecs[i].name, name) == 0) {
+                wsecs[i].handles++;
+                uint64_t h = 0x6B000000ULL + i;
+                wsec_track(h);
+                serial_write("win32: OpenFileMappingA '");
+                serial_write(name);
+                serial_write("' -> handle ");
+                serial_write_hex(h);
+                serial_write("\n");
+                return (int64_t)h;
+            }
+        }
+        st.last_error = 2;              /* ERROR_FILE_NOT_FOUND */
+        serial_write("win32: OpenFileMappingA not found '");
+        serial_write(name);
+        serial_write("'\n");
         return 0;
     }
     /* --- lot 0.1.769 : PE resources, forwarders, Go 1.20 -------------- */
@@ -3774,17 +3877,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             serial_write("win32: CloseHandle mapping ");
             serial_write_hex(a1);
             serial_write("\n");
+            wsec_untrack(a1);
             if (sec->handles > 0)
                 sec->handles--;
-            /* An anonymous section with no handle and no view left is
-             * released here; a file-backed one is flushed first. Named
-             * sections stay in the registry so another process can reopen. */
-            if (sec->handles == 0 && sec->views == 0 && !sec->named) {
-                if (sec->file_backed)
-                    wsec_flush_file(sec);
-                wsec_free_frames(sec);
-                memset(sec, 0, sizeof *sec);
-            }
+            wsec_free_if_idle(sec);
             return 1;
         }
         if (ws_find(a1) != NULL) {
@@ -4172,28 +4268,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return (int64_t)h;
     }
     case WIN32_API_ExitThread: {
-        int code = (int)(uint32_t)a1;
-        int c = th_cur;
-        serial_write("win32: ExitThread tid ");
-        serial_write_dec((uint64_t)threads[c].tid);
-        serial_write(" code ");
-        serial_write_signed(code);
-        serial_write("\n");
-        threads[c].exit_code = code;
-        threads[c].state = WT_EXITED;
-        threads[c].wait_kind = WT_WAIT_NONE;
-        threads[c].deadline = 0;
-        wt_wake_waiters(threads[c].handle);
-        if (c == 0) {
-            /* The main thread leaving ends the process, as on Windows. */
-            usermode_exit(code);
-            return 0;
-        }
-        if (!wt_switch(f)) {
-            serial_write("win32: last thread exited\n");
-            usermode_exit(code);
-        }
-        *upcalled = 1;
+        wt_exit_current(f, (int)(uint32_t)a1, upcalled);
         return 0;
     }
     case WIN32_API_WaitForSingleObject: {
@@ -6294,11 +6369,11 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
     if (reuse) {
         memset((void *)(uintptr_t)stack_base, 0,
                (uint64_t)PE_WTHREAD_STACK_PAGES * 4096);
-        memset((void *)(uintptr_t)meta, 0, 4 * 4096);
+        memset((void *)(uintptr_t)meta, 0, 3 * 4096);
     } else {
         if (wt_map_frames(stack_base, PE_WTHREAD_STACK_PAGES) != 0)
             return 0;
-        if (wt_map_frames(meta, 4) != 0)
+        if (wt_map_frames(meta, 3) != 0)
             return 0;
     }
 
@@ -6314,8 +6389,8 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
     t->stack_base = stack_base;
     t->stack_top = stack_base + (uint64_t)PE_WTHREAD_STACK_PAGES * 4096;
     t->teb = meta;
-    t->tls_block = meta + 0x2000;
-    t->tls_array = meta + 0x3000;
+    t->tls_block = meta + 0x1000;
+    t->tls_array = meta + 0x2000;
 
     /* Private TLS block copied from the main thread's template when the
      * program has a TLS directory; otherwise it stays zeroed. */
@@ -7087,9 +7162,15 @@ void win32_end(void)
     th_started = 0;
     st.cb_active = 0;
     seh_reset();
-    /* v0.1.764: release this process's views, anonymous sections and pipes.
-     * Named sections stay alive in the kernel registry so another process can
-     * open the same name later (shared memory between processes). */
+    /* v0.1.830: release this process's views, section handles and pipes.
+     * The section registry is kernel-wide; an object is freed when its last
+     * handle and last view are gone (named or anonymous). */
+    for (int i = 0; i < st.sec_n; i++) {
+        struct win32_section *sec = wsec_for_handle(st.sec_list[i]);
+        if (sec != NULL && sec->handles > 0)
+            sec->handles--;
+    }
+    st.sec_n = 0;
     for (unsigned i = 0; i < 8; i++) {
         if (!st.views[i].used)
             continue;
@@ -7099,19 +7180,12 @@ void win32_end(void)
         if (sec->views > 0)
             sec->views--;
         st.views[i].used = 0;
+        if (sec->file_backed)
+            wsec_flush_file(sec);
     }
-    for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++) {
-        if (!wsecs[i].used)
-            continue;
-        if (wsecs[i].file_backed)
-            wsec_flush_file(&wsecs[i]);
-        if (wsecs[i].named) {
-            wsecs[i].handles = 0;
-        } else {
-            wsec_free_frames(&wsecs[i]);
-            memset(&wsecs[i], 0, sizeof wsecs[i]);
-        }
-    }
+    for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++)
+        if (wsecs[i].used)
+            wsec_free_if_idle(&wsecs[i]);
     for (unsigned i = 0; i < WIN32_MAX_PIPES; i++)
         if (wpipes[i].used)
             wpipe_free((int)i);
@@ -8907,7 +8981,6 @@ struct win32_snap {
     char wpopen_cmd[WIN32_MAX_PIPES][256];
     int wpopen_mode[WIN32_MAX_PIPES];
     int wpopen_exit[WIN32_MAX_PIPES];
-    struct win32_section wsecs[WIN32_MAX_SECTIONS];
     struct seh_state seh;
     int gui_wide, gui_wave_rate;
     uint64_t ucrt_argc_ptr, ucrt_argv_ptr, ucrt_wargv_ptr;
@@ -8942,7 +9015,6 @@ int win32_child_begin(void)
     memcpy(s->wpopen_cmd, wpopen_cmd, sizeof wpopen_cmd);
     memcpy(s->wpopen_mode, wpopen_mode, sizeof wpopen_mode);
     memcpy(s->wpopen_exit, wpopen_exit, sizeof wpopen_exit);
-    memcpy(s->wsecs, wsecs, sizeof wsecs);
     s->seh = seh;
     s->gui_wide = gui_wide;
     s->gui_wave_rate = gui_wave_rate;
@@ -8956,10 +9028,9 @@ int win32_child_begin(void)
     s->ucrt_tm_out = ucrt_tm_out;
     ws_depth++;
 
-    /* The child starts with empty kernel-side registries. win32_begin()
-     * clears st, threads, wsyncs, wsort and vpages on its own; these are the
-     * ones it leaves alone and that cannot be shared with the parent. */
-    memset(wsecs, 0, sizeof wsecs);
+    /* The child starts with its own process state. The kernel-wide sync and
+     * section registries (wsyncs, wsecs) are deliberately kept: that is how a
+     * child opens the named objects its parent created. */
     memset(wpipes, 0, sizeof wpipes);
     memset(wpopen_cmd, 0, sizeof wpopen_cmd);
     memset(wpopen_mode, 0, sizeof wpopen_mode);
@@ -8999,7 +9070,6 @@ void win32_child_end(void)
     memcpy(wpopen_cmd, s->wpopen_cmd, sizeof wpopen_cmd);
     memcpy(wpopen_mode, s->wpopen_mode, sizeof wpopen_mode);
     memcpy(wpopen_exit, s->wpopen_exit, sizeof wpopen_exit);
-    memcpy(wsecs, s->wsecs, sizeof wsecs);
     seh = s->seh;
     gui_wide = s->gui_wide;
     gui_wave_rate = s->gui_wave_rate;
