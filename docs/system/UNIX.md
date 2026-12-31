@@ -2173,3 +2173,46 @@ haut).
   reels n'ont pas ete lances ; Ctrl+Z n'agit que sur le groupe au premier plan
   et pas sur un programme qui possede deja le clavier ; `pkill`/`pgrep`
   cassent le motif en sous-chaine (pas d'ERE POSIX complete).
+
+## Base Unix 0.1.831 : editeurs et traitement de texte complet (issue #246)
+
+- `vi` : modes normal et insertion, `i a I A o O`, `dd`, `yy`, `p`, `P`, `x`,
+  `u`, `:w`, `:q`, `:q!`, `:wq`, `:set number`, `/motif` et `n`/`N`,
+  `h j k l`, `w b`, `gg G`, `:N` ; les tabs sont etales sur des colonnes de
+  8 et les accents UTF-8 sont traites comme un seul caractere (deplacement,
+  effacement `x`/`Backspace`/`Delete`, largeur d'affichage et curseur colore
+  ne coupent plus une sequence UTF-8).
+- `nano [-w]` : nouvel editeur plein ecran simple ; texte, Entree,
+  Retour arriere/Suppr, fleches, `Ctrl+O` ecrit (ou demande un nom si non
+  nomme), `Ctrl+X` quitte et propose d'enregistrer un tampon modifie,
+  `Ctrl+K` coupe la ligne, `Ctrl+U` la recolle, ligne d'etat (fichier,
+  ligne/colonne, Modified, wrap/nowrap) et ligne de raccourcis ; par defaut
+  les lignes longues sont repliees a l'ecran, `-w` desactive ce repli et
+  garde une seule ligne logique (defilement horizontal autour du curseur).
+- `less`/`more` : `less` ne charge plus le fichier en memoire ; il le
+  balaie une fois par blocs de 8 Kio pour construire une table compacte
+  d'offsets/de longueurs (262144 lignes max), puis chaque ligne n'est lue
+  qu'a la demande par `lseek`/`read` pour l'affichage et la recherche
+  (`/`, `?`, `n`, `N`, ERE POSIX) ; `gg`/`G`, `+N`, `:N`, `-N`, `-S`, `q`
+  inchanges, fichier de plus de 4 Mio verifie ; `more` est le meme binaire
+  sous un autre nom, et un tuyau `cmd | less` recopie le flux vers stdout.
+  Limite : une ligne unique est lue dans un tampon de 64 Kio.
+- `grep` : `--include GLOB` (et `--include=GLOB`, motifs `* ? [...]`,
+  plusieurs filtres) restreint `-r`/`-R` au nom de base des fichiers ;
+  les groupes ERE avec alternance et ancres (`^(Apple|banana)$`) sont
+  maintenant coupes correctement au niveau superieur (le separateur `\|`
+  interne a un groupe n'est plus pris pour une alternative de premier
+  niveau) ; `-i -n -v -c -l -r -E`, `-e` multiple, `-A -B -C`, classes et
+  ancres restent disponibles.
+- `sed` : `-n`, `p`, `d`, `s///`, `s///g`, `s///I`/`s///i`, plages `2,4`,
+  `$`, `-i[.suffixe]` avec copie de sauvegarde ; `awk` : `$1`..`$NF`, `-F`,
+  `BEGIN`/`END`, `NR`, `NF`, conditions, `printf`, sommes et moyennes
+  (arithmetique entiere).
+- Outils de texte : `sort` (`-n -r -k -u -t`), `uniq` (`-c -d -u`), `cut`
+  (`-d -f -c`), `tr`, `paste`, `diff` (`-u`, code 1 si different, 0 si
+  identique), `patch` qui applique un diff unifie genere par `diff -u`.
+- Preuves : `tests/host/text_tests.sh` 289 -> 327 controles,
+  `tests/host/coreutils_tests.sh` 272 -> 281 ; `make -j1 test-cxx` vert ;
+  builds freestanding `nano`, `less`, `more`, `vi`, `grep`, `sed`, `awk`
+  verts. Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios
+  invites reels n'ont pas ete lances ; `awk` reste en entiers.
