@@ -1,0 +1,141 @@
+Makefile:1051: warning: overriding recipe for target 'build/libkernel32.a'
+build/win32_import_libs.mk:15: warning: ignoring old recipe for target 'build/libkernel32.a'
+Makefile:1054: warning: overriding recipe for target 'build/libuser32.a'
+build/win32_import_libs.mk:27: warning: ignoring old recipe for target 'build/libuser32.a'
+Makefile:1057: warning: overriding recipe for target 'build/libgdi32.a'
+build/win32_import_libs.mk:13: warning: ignoring old recipe for target 'build/libgdi32.a'
+Makefile:1060: warning: overriding recipe for target 'build/libwinmm.a'
+build/win32_import_libs.mk:29: warning: ignoring old recipe for target 'build/libwinmm.a'
+Makefile:1063: warning: overriding recipe for target 'build/libdinput8.a'
+build/win32_import_libs.mk:9: warning: ignoring old recipe for target 'build/libdinput8.a'
+build/win32_import_libs.mk:3: warning: overriding recipe for target 'build/libadvapi32.a'
+build/win32_import_libs.mk:3: warning: ignoring old recipe for target 'build/libadvapi32.a'
+build/win32_import_libs.mk:5: warning: overriding recipe for target 'build/libcomctl32.a'
+build/win32_import_libs.mk:5: warning: ignoring old recipe for target 'build/libcomctl32.a'
+build/win32_import_libs.mk:7: warning: overriding recipe for target 'build/libcomdlg32.a'
+build/win32_import_libs.mk:7: warning: ignoring old recipe for target 'build/libcomdlg32.a'
+build/win32_import_libs.mk:9: warning: overriding recipe for target 'build/libdinput8.a'
+Makefile:1063: warning: ignoring old recipe for target 'build/libdinput8.a'
+build/win32_import_libs.mk:11: warning: overriding recipe for target 'build/libdwmapi.a'
+build/win32_import_libs.mk:11: warning: ignoring old recipe for target 'build/libdwmapi.a'
+build/win32_import_libs.mk:13: warning: overriding recipe for target 'build/libgdi32.a'
+Makefile:1057: warning: ignoring old recipe for target 'build/libgdi32.a'
+build/win32_import_libs.mk:15: warning: overriding recipe for target 'build/libkernel32.a'
+Makefile:1051: warning: ignoring old recipe for target 'build/libkernel32.a'
+build/win32_import_libs.mk:17: warning: overriding recipe for target 'build/libmsimg32.a'
+build/win32_import_libs.mk:17: warning: ignoring old recipe for target 'build/libmsimg32.a'
+build/win32_import_libs.mk:19: warning: overriding recipe for target 'build/libntdll.a'
+build/win32_import_libs.mk:19: warning: ignoring old recipe for target 'build/libntdll.a'
+build/win32_import_libs.mk:21: warning: overriding recipe for target 'build/libshell32.a'
+build/win32_import_libs.mk:21: warning: ignoring old recipe for target 'build/libshell32.a'
+build/win32_import_libs.mk:23: warning: overriding recipe for target 'build/libshlwapi.a'
+build/win32_import_libs.mk:23: warning: ignoring old recipe for target 'build/libshlwapi.a'
+build/win32_import_libs.mk:25: warning: overriding recipe for target 'build/libucrt.a'
+build/win32_import_libs.mk:25: warning: ignoring old recipe for target 'build/libucrt.a'
+build/win32_import_libs.mk:27: warning: overriding recipe for target 'build/libuser32.a'
+Makefile:1054: warning: ignoring old recipe for target 'build/libuser32.a'
+build/win32_import_libs.mk:29: warning: overriding recipe for target 'build/libwinmm.a'
+Makefile:1060: warning: ignoring old recipe for target 'build/libwinmm.a'
+build/win32_import_libs.mk:31: warning: overriding recipe for target 'build/libws2_32.a'
+build/win32_import_libs.mk:31: warning: ignoring old recipe for target 'build/libws2_32.a'
+./build/wc_text_test
+
+running 33 tests
+test tests::empty_and_ascii ... ok
+test tests::every_byte_matches_std ... ok
+test tests::ffi_entry_points ... ok
+test tests::known_valid_and_invalid_cases ... ok
+test tests::every_two_byte_sequence_matches_std ... ok
+test wc_clock::tests::civil_day_numbers ... ok
+test wc_clock::tests::leap_years ... ok
+test wc_clock::tests::month_lengths ... ok
+test wc_clock::tests::weekdays_and_validation ... ok
+test wc_css::tests::colours ... ok
+test wc_css::tests::declarations ... ok
+test wc_css::tests::html_entities ... ok
+test wc_json::tests::cfg_ini_and_toml ... ok
+test wc_json::tests::escape_strings ... ok
+test wc_json::tests::release_tag_highest ... ok
+test wc_json::tests::validate_documents ... ok
+test wc_keys::tests::azerty_layout_and_fallback ... ok
+test wc_keys::tests::c_abi_buffer_contract ... ok
+test wc_keys::tests::caps_and_ctrl_rules ... ok
+test wc_keys::tests::csi_sequences ... ok
+test wc_keys::tests::qwerty_letters_and_shift ... ok
+test wc_sched::tests::min_vtime_ignores_blocked_and_empty ... ok
+test wc_sched::tests::pick_smallest_vruntime_and_tie_cursor ... ok
+test wc_sched::tests::preemption_rule ... ok
+test wc_sched::tests::weights_levels_and_quanta ... ok
+test wc_update::tests::accepts_valid_package ... ok
+test wc_update::tests::handles_crlf_and_c_abi ... ok
+test wc_update::tests::rejects_bad_header_and_version ... ok
+test wc_update::tests::rejects_length_and_hash_mismatch ... ok
+test wc_css::tests::rules_match ... ok
+test wc_update::tests::sha256_vectors ... ok
+test tests::four_byte_boundaries_match_std ... ok
+test tests::every_three_byte_sequence_matches_std ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+./build/wc_clock_test
+
+running 4 tests
+test tests::civil_day_numbers ... ok
+test tests::weekdays_and_validation ... ok
+test tests::leap_years ... ok
+test tests::month_lengths ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+./build/wc_keys_test
+
+running 5 tests
+test tests::c_abi_buffer_contract ... ok
+test tests::azerty_layout_and_fallback ... ok
+test tests::caps_and_ctrl_rules ... ok
+test tests::qwerty_letters_and_shift ... ok
+test tests::csi_sequences ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+./build/wc_sched_test
+
+running 4 tests
+test tests::pick_smallest_vruntime_and_tie_cursor ... ok
+test tests::preemption_rule ... ok
+test tests::weights_levels_and_quanta ... ok
+test tests::min_vtime_ignores_blocked_and_empty ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+./build/wc_update_test
+
+running 5 tests
+test tests::accepts_valid_package ... ok
+test tests::handles_crlf_and_c_abi ... ok
+test tests::rejects_bad_header_and_version ... ok
+test tests::rejects_length_and_hash_mismatch ... ok
+test tests::sha256_vectors ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+./build/wc_json_test
+
+running 4 tests
+test tests::cfg_ini_and_toml ... ok
+test tests::escape_strings ... ok
+test tests::release_tag_highest ... ok
+test tests::validate_documents ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+./build/wc_css_test
+
+running 4 tests
+test tests::colours ... ok
+test tests::html_entities ... ok
+test tests::declarations ... ok
+test tests::rules_match ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

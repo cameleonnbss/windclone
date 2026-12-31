@@ -102,8 +102,16 @@ def run(proc):
     m.shot("/tmp/wc837-titre.ppm")
 
     # redstone rig first, in the freshly generated Solo world (same flow as
-    # tools/tests/wincraft-redstone-test.py: the rig is built in front of the
+    # tools/tests/wincraft-redstone-test.py: empty hotbar slot 9, click in the
+    # 3D view to capture the pointer, then the rig is built in front of the
     # player and the lever is found by sweeping the aim with real right clicks)
+    click(m, 512, 333)                # Solo: fresh world with a timer seed
+    wait_for(r"wincraft: world created seed=\d+", 40)
+    time.sleep(1.0)
+    m.qmp.chord("9")                  # empty hotbar slot 9
+    time.sleep(0.3)
+    click(m, 500, 300)                # click in the 3D view: capture pointer
+    wait_for(r"wincraft: pointer captured", 8)
     # redstone rig: lever on (torch off, door open) then off again
     m.type_text("/redstone\n")
     wait_for(r"wincraft: redstone rig", 8)
@@ -155,6 +163,25 @@ def run(proc):
     m.shot("/tmp/wc837-nuit.ppm")
 
 
+    # Solo world with the fixed seed 2024 (same world as the fidelity
+    # harness: open grass, forest and water at the spawn) for the world views
+    p = len(log_text())
+    m.type_text("/seed 2024\n")
+    wait_for(r"wincraft: cheat seed set 2024", 25, p)
+    wait_for(r"wincraft: world created seed=2024\b", 30, p)
+    time.sleep(3.0)
+    m.shot("/tmp/wc837-jeu.ppm")
+
+    # cow close up: 16x16 mob skin on the 3D box model; turn 30 degrees left
+    # first so the cow does not spawn inside the tree trunk in front of spawn
+    m.move_rel(-60, 0)
+    time.sleep(0.6)
+    p = len(log_text())
+    m.type_text("/mob cow 3\n")
+    wait_for(r"wincraft: mob spawn cow dist=3", 8, p)
+    time.sleep(1.8)
+    m.shot("/tmp/wc837-vache.ppm")
+
 def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
     stop_qemu()
@@ -183,28 +210,9 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 835 SHOTS OK")
+    print("WINCRAFT 837 SHOTS OK")
 
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
     main()
-    # Solo world with the fixed seed 2024 (same world as the fidelity
-    # harness: open grass, forest and water at the spawn) for the world views
-    p = len(log_text())
-    m.type_text("/seed 2024\n")
-    wait_for(r"wincraft: cheat seed set 2024", 25, p)
-    wait_for(r"wincraft: world created seed=2024\b", 30, p)
-    time.sleep(3.0)
-    m.shot("/tmp/wc837-jeu.ppm")
-
-    # cow close up: 16x16 mob skin on the 3D box model; turn 30 degrees left
-    # first so the cow does not spawn inside the tree trunk in front of spawn
-    m.move_rel(-60, 0)
-    time.sleep(0.6)
-    p = len(log_text())
-    m.type_text("/mob cow 3\n")
-    wait_for(r"wincraft: mob spawn cow dist=3", 8, p)
-    time.sleep(1.8)
-    m.shot("/tmp/wc837-vache.ppm")
-

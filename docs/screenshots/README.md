@@ -182,3 +182,17 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.828, harnais `wincraft-world-te
 | --- | --- |
 | `wincraft-0.1.828-eau-flux.png` | Plateforme de pierre du banc `/flowtest water` : l'eau partie d'une source s'est étalée sur 7 blocs (101 cellules, arrêt strict à 7) ; arbres et colline du monde graine 2024 derrière. |
 | `wincraft-0.1.828-contact.png` | Plateforme après le banc `/flowtest contact` : eau visible à gauche ; l'essai a produit une obsidienne (eau contre source de lave) et un cobblestone (lave courante contre eau), hors du champ de la caméra. |
+
+## Jeux 0.1.837 : fidélité Minecraft 16×16, rendu lissé (repli demi-résolution)
+
+Captures réelles QEMU (1024×768) sur l'ISO 0.1.837 publiée, harnais `tools/shots/wincraft-837-shots.py` (rc=0). Sur cet hôte émulé lent, le mode auto a appliqué le repli demi-résolution : FXAA + tonemap à demi-résolution, puis agrandissement 2× bilinéaire séparable (image douce) ; le HUD reste en pleine résolution.
+
+| Capture | Contenu |
+| --- | --- |
+| `wincraft-0.1.837-titre.png` | Écran titre : logo, splash « 100% voxels maison », boutons (Solo, Multijoueur, Options, Quitter), panorama du monde, aide des touches en police pixel. |
+| `wincraft-0.1.837-jeu.png` | Monde Solo graine 2024 : herbe, terre, pierre, feuilles, eau, lave et cadre d'objet ; HUD (cœurs, faim), barre rapide 16×16 et main. |
+| `wincraft-0.1.837-vache.png` | Vache à 3 blocs devant le joueur : peau 16×16 sur le modèle 3D en boîtes. |
+| `wincraft-0.1.837-redstone.png` | Manette allumée : torche de redstone éteinte et bloc assombri ; porte en fer à droite. |
+| `wincraft-0.1.837-redstone-off.png` | Manette éteinte : torche de redstone rallumée (rouge vif). |
+| `wincraft-0.1.837-inventaire.png` | Inventaire : grille de fabrication 2×2, grille d'objets, icônes 16×16 et barre rapide ; aide des touches en bas. |
+| `wincraft-0.1.837-nuit.png` | Nuit : scène sombre, torche de redstone rallumée visible. |

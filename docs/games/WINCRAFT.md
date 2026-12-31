@@ -2733,3 +2733,105 @@ comme F5 dans Minecraft.
   (l'eau étalée sur la plateforme de test du harnais) et
   `wincraft-0.1.828-contact.png` (plateforme après l'essai de contact
   eau/lave, eau visible à gauche).
+
+## Lot jeux 0.1.837 : fidélité Minecraft exacte, textures 16×16 natives, rendu lissé
+
+Ce lot termine la fidélité de WinCraft et corrige le rendu jugé trop pixelisé :
+les textures redeviennent les tuiles 16×16 natives de Minecraft (copiées texel
+pour texel depuis le pack Rosources CC0), et l'image est lissée à l'affichage
+(filtrage des textures, mipmaps, anisotropie, anti-crénelage) ; l'ancien repli
+« copie de blocs 2×2 au plus proche » qui pixelisait l'image sur hôte lent est
+remplacé par un agrandissement bilinéaire doux.
+
+- **Textures 16×16 natives** (`tools/assets/mkwctex.py`, `wctex_data.h`) :
+  fin des upscales 64×64 ambientCG de 0.1.666 à 0.1.820. Les 56 tuiles de blocs,
+  les 8 images d'eau, les 8 images de lave, la torche et les 39 icônes
+  d'objets sont des images **16×16** (`WCTEX_TILE_W 16`) copiées sans
+  interpolation depuis `resources/games/wincraft/textures/` (Rosources, Richie
+  Bendall, CC0 1.0). `resources/games/wincraft/hires/` (19 PNG + `SOURCES.txt`),
+  `tools/assets/mkwchires.py` et `resources/games/wincraft/LICENCE-ambientCG.txt`
+  sont supprimés ; l'icône du jeu garde ses copies sources propres dans
+  `resources/icons/free/wincraft/sources/`. Aucun fichier Mojang.
+- **Tuiles procédurales sur la grille 16** (`wincraft.c`) : levier, torche de
+  redstone, porte en fer teintée, blé, terre labourée, lit et fond du titre
+  (16 tuiles en travers) sont redessinés ou recopiés en 16×16, sans
+  agrandissement.
+- **Filtrage des textures** (`wincraft_draw.inc`) : chaîne de mipmaps à
+  5 niveaux (16, 8, 4, 2, 1). Un texel fait au moins un pixel (texture
+  agrandie) : échantillonnage au plus proche, l'art pixel 16×16 reste net comme
+  dans Minecraft de près. Texture réduite : bilinéaire dans le niveau de mip de
+  l'empreinte, puis trilinéaire entre les deux niveaux voisins en étage complet,
+  avec 4 prises anisotropes (4×) quand l'empreinte est allongée. Étage rapide
+  (repli automatique sur hôte lent) : le texel le plus proche du mip de
+  l'empreinte (16×16 à l'échelle 1:1, puis 8×8, 4×4, 2×2, 1×1), une seule
+  lecture par pixel, sans prises anisotropes ni mélange de niveaux, ce qui tient
+  la cadence sur le processeur émulé. Journaux : `wincraft: render tex 16x16
+  bilinear mips 5 trilinear aniso 4x` (complet), `... fast trilinear` (rapide)
+  et `render aa ...`.
+- **Anti-crénelage et qualité d'image** : SSAA 2× (ou 3× avec `/aa ssaa3`)
+  rendu en pleine résolution puis moyenne, repli automatique sur le filtre
+  d'arêtes FXAA si l'hôte est trop lent (`render aa ssaa2x|ssaa3x|fxaa aniso on`).
+  Le filtre d'arêtes calcule la luminance une seule fois par pixel (trois lignes
+  roulantes) et applique le tonemap dans la même passe. Sur un hôte qui reste
+  sous 4,5 images par seconde en FXAA pleine résolution, le mode auto passe la
+  vue 3D en demi-résolution : FXAA à cette résolution, puis agrandissement 2×
+  **bilinéaire séparable** (le tonemap est appliqué une seule fois à
+  demi-résolution dans le filtre d'arêtes, puis une rangée verticale est
+  interpolée et mélangée horizontalement par pixel de sortie ; image douce, HUD
+  en pleine résolution) — journal `render aa half-res bilinear upscale (auto:
+  slow host, fxaa + bilinear 2x)`.
+  Un hôte qui tient 4,5 ips ou plus en FXAA reste en pleine résolution, et
+  `/aa ssaa` ou `/aa ssaa3` force le rendu natif supersamplé.
+- **Correctif hôte CI** (`tests/host/toybox_tests.sh`) : le test `free` lisait
+  `Mem:16078392` (16 Go, sans espace) avec `awk '{print $2}'` et prenait la
+  colonne « used » pour le total ; l'analyse découpe maintenant après
+  `Mem:` — 77 contrôles ok. Ce défaut faisait échouer `make test-cxx` sur les
+  coureurs GitHub à 16 Go, indépendamment de WinCraft.
+- **Déjà en place, vérifié par ce lot** : sons PCM, police pixel 8 px, menus
+  (titre, mondes, options, pause), HUD (cœurs, faim, barre rapide, réticule),
+  inventaire et fabrication, survie/créatif, mobs (cow, pig, creeper,
+  squelette, araignée, villageois, joueur 3D), monde (biomes, eau, lave, ciel,
+  jour/nuit, météo, redstone, coffres, four, agriculture). Ce lot ne change ni
+  les mobs, ni l'interface, ni la logique : il remet les textures en 16×16 et
+  refait le filtrage.
+- **Captures** (QEMU, ISO 0.1.837 publiée, `tools/shots/wincraft-837-shots.py`,
+  PNG réels ouverts et relus) : sur cet hôte QEMU lent, le mode auto a appliqué
+  le repli demi-résolution bilinéaire (journal `render aa half-res bilinear
+  upscale`), le HUD reste net.
+  `docs/screenshots/wincraft-0.1.837-titre.png` (titre, police pixel, splash),
+  `wincraft-0.1.837-jeu.png` (monde Solo graine 2024 : herbe, arbres, eau,
+  lave, cadre d'objet, HUD, main),
+  `wincraft-0.1.837-vache.png` (vache à 3 blocs : peau 16×16 sur le modèle 3D),
+  `wincraft-0.1.837-redstone.png` (manette allumée, torche de redstone
+  éteinte, bloc assombri) et `wincraft-0.1.837-redstone-off.png` (manette
+  éteinte, torche rallumée),
+  `wincraft-0.1.837-inventaire.png` (inventaire, grille 2×2, icônes 16×16),
+  `wincraft-0.1.837-nuit.png` (nuit, torche de redstone rallumée).
+
+Testés sur l'ISO 0.1.837 **publiée** (téléchargée depuis la release, sha256
+`ec09212981e338db49757d21f2c168f8caef9924538366f73d08e73e59356d2c`,
+`sha256sum -c SHA256SUMS` et `update.wcup.sha256` OK), journaux dans
+`captures/wincraft-0.1.837-*.log` :
+
+| Test | Résultat |
+| --- | --- |
+| `tools/tests/wincraft-fidelite-test.py` | `WINCRAFT FIDELITE TEST OK` 59 PASS / 0 FAIL, rc=0 ; ips `[2, 4, 5, 4, 5, 5, 5]` (repli demi-résolution actif) |
+| `tools/tests/wincraft-cheats-test.py` | `WINCRAFT CHEATS TEST OK` 36 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-redstone-test.py` | `WINCRAFT REDSTONE TEST OK` 19 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-worlds-test.py` | `WINCRAFT WORLDS TEST OK` 22 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-test.py` | `WINCRAFT TEST OK`, 165 PASS / 0 FAIL, dont `frames rendered continuously (45 samples, median 7 fps)` et `night frames rendered continuously (5 samples, median 11 fps)` ; le lanceur a rendu 143 (SIGTERM reçu après l'impression de `WINCRAFT TEST OK`, journal complet) |
+| `tools/tests/test-python.py` | `PYTHON TEST OK (72 script markers, MicroPython via /bin/sh)`, rc=0 |
+| `make test-cxx` | rc=0 : `wincraft_logic_test: OK`, `wincraft_survival_test`, `wincraft_biomes_test: 723 checks ok`, `tar_tests.sh` 261 passed / 0 failed, `tar_host_test` 94 checks, `toybox_tests.sh` 77 checks ok |
+| `make test-rust` | rc=0, 4 passed / 0 failed |
+| `tools/tests/wincraft-837-shots.py` | `WINCRAFT 837 SHOTS OK`, rc=0, 7 captures PNG sur l'ISO publiée |
+
+- **Limites** : sur ce bac à sable QEMU (processeur émulé), le mode auto
+  applique le repli demi-résolution bilinéaire : les captures et les cadences
+  ci-dessus montrent cet étage, pas le rendu SSAA/FXAA pleine résolution d'un
+  hôte rapide ; `/aa ssaa` et `/aa ssaa3` n'ont pas été capturés ici. Le rendu
+  reste un raster logiciel (pas de GPU) : le filtrage anisotrope 4× et le
+  trilinéaire ne sont actifs qu'en étage complet. Le correctif
+  `tests/host/toybox_tests.sh` n'a pas été rejoué sur un coureur GitHub à
+  16 Go, seulement en local (77 contrôles ok). Les cadences (médiane 7 ips
+  jour, 11 ips nuit) sont celles de cet hôte émulé avec le repli
+  demi-résolution, pas celles de l'étage SSAA/FXAA pleine résolution.
