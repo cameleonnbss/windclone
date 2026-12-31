@@ -1,0 +1,11 @@
+name: tmp818
+on: push
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/freebuff/noyau-0.1.818'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/fix818.sh
