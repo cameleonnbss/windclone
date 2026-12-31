@@ -123,6 +123,28 @@ int main(void)
     ok(dfd_next_fat_mount("tmpfs / tmpfs rw 0 0\n", &cur, mp, sizeof mp) == 0,
        "fat mount none");
 
+    /* 0.1.823: generic /proc/mounts traversal (tmpfs, proc, FAT16, FAT32). */
+    const char *allm =
+        "tmpfs / tmpfs rw 0 0\n"
+        "proc /proc proc rw 0 0\n"
+        "/dev/fat1 D:/ fat16 rw 0 0\n"
+        "/dev/fat2 E:/ fat32 rw 0 0\n"
+        "tmpfs /mnt/data tmpfs rw 0 0\n";
+    const char *mc = allm;
+    char ft[32];
+    int nm = 0;
+    while (dfd_next_mount(allm, &mc, mp, sizeof mp, ft, sizeof ft) == 1) {
+        if (nm == 0) ok(str_eq(mp, "/") && str_eq(ft, "tmpfs"), "mount 1 tmpfs /");
+        if (nm == 1) ok(str_eq(mp, "/proc") && str_eq(ft, "proc"), "mount 2 proc");
+        if (nm == 2) ok(str_eq(mp, "D:/") && str_eq(ft, "fat16"), "mount 3 fat16");
+        if (nm == 3) ok(str_eq(mp, "E:/") && str_eq(ft, "fat32"), "mount 4 fat32");
+        if (nm == 4) ok(str_eq(mp, "/mnt/data") && str_eq(ft, "tmpfs"), "mount 5 tmpfs mnt");
+        nm++;
+    }
+    ok(nm == 5, "mount count");
+    mc = "";
+    ok(dfd_next_mount("", &mc, mp, sizeof mp, ft, sizeof ft) == 0, "mount empty");
+
     printf("dfdu_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

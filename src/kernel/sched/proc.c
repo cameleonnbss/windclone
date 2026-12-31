@@ -1653,6 +1653,26 @@ void proc_poll_notify(void)
     }
 }
 
+/* True when a live process has its cwd at or below `path`.  umount uses
+ * this so a mount point that somebody is standing in is refused as busy. */
+int proc_any_cwd_under(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    size_t pl = strlen(path);
+    while (pl > 1 && path[pl - 1] == '/')
+        pl--;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->cwd[0] == '\0')
+            continue;
+        if (strncmp(p->cwd, path, pl) == 0 &&
+            (p->cwd[pl] == '\0' || p->cwd[pl] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
 int proc_list_entries(struct wc_proc_entry *out, int cap)
 {
     if (out == NULL || cap <= 0)
@@ -1666,6 +1686,8 @@ int proc_list_entries(struct wc_proc_entry *out, int cap)
         out[n].ppid = p->parent;
         out[n].state = p->state;
         out[n].reserved = 0;
+        out[n].uid = (int32_t)p->uid;
+        out[n].reserved2 = 0;
         const char *base = p->name;
         for (const char *s = p->name; *s; s++)
             if (*s == '/')
