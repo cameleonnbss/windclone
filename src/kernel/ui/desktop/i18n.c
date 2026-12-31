@@ -1085,6 +1085,24 @@ static const entry_t table[] = {
     { "Actif - ", "Actif - ", "On - " },
     { " appareils associes", " appareils associés", " paired devices" },
     { "Activez le Bluetooth pour associer un appareil.", "Activez le Bluetooth pour associer un appareil.", "Turn on Bluetooth to pair a device." },
+    /* 0.1.856 : menus contextuels du bureau en anglais (texte, terminal,
+     * barre des taches, barre de titre). Les libelles francais restent
+     * identiques octet pour octet. */
+    { "Couper", "Couper", "Cut" },
+    { "Copier", "Copier", "Copy" },
+    { "Coller", "Coller", "Paste" },
+    { "Tout selectionner", "Tout selectionner", "Select all" },
+    { "Fermer l'onglet", "Fermer l'onglet", "Close tab" },
+    { "Diviser", "Diviser", "Split" },
+    { "Effacer", "Effacer", "Clear" },
+    { "Fermer la fenetre", "Fermer la fenetre", "Close window" },
+    { "Gérer les fenêtres", "Gérer les fenêtres", "Manage windows" },
+    { "Paramètres de la barre des tâches", "Paramètres de la barre des tâches", "Taskbar settings" },
+    { "Afficher côte à côte", "Afficher côte à côte", "Show side by side" },
+    { "Empiler les fenêtres", "Empiler les fenêtres", "Stack windows" },
+    { "Deplacer", "Deplacer", "Move" },
+    { "AGRANDIR", "AGRANDIR", "Maximize" },
+    { "FERMER", "FERMER", "Close" },
     { NULL, NULL, NULL }
 };
 
