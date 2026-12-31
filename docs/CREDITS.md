@@ -1345,7 +1345,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   reelles de QEMU sur l'ISO WindClone 0.1.807, encodees en PNG par
   `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
 
-## Lot cmd 18 (0.1.802)
+## Lot cmd 18 (0.1.826)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 (`shell.c`), les tests et les scripts de preuve sont du code original
@@ -1437,3 +1437,20 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), sans dessin à la main.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
   `docs/screenshots/README.md`.
+
+## Lot navigateur 0.1.826 (variables CSS et JavaScript ES2015)
+
+- Code original WindClone (MIT) du lot : `src/browser/js/js_modern.h`
+  (reecriture de syntaxe ES2015 vers ES5 avant Duktape),
+  `src/browser/js/js_prelude.h` (polyfills modernes),
+  `src/browser/render/browser_gfx.c` (variables CSS `--x` / `var()`,
+  proprietes logiques, `inset`, `place-content`),
+  `src/browser/css/browser_libcss_style.inc` (filtrage des declarations
+  `var()` avant libcss) et `tools/tests/edge-modern.py`. Aucune nouvelle
+  ressource tierce n'est ajoutee dans ce lot.
+- Le lot s'appuie sans modifier leur code sur les composants libres deja
+  credites plus haut : Duktape 2.7 (MIT, auteurs Duktape : Sami Vaarala et
+  contributeurs), NetSurf libcss/libparserutils/libwapcaplet (MIT, NetSurf
+  et contributeurs, J-M Bell) et gumbo-parser 0.10.1 (Apache-2.0, Google
+  Inc. et contributeurs). Leurs auteurs sont credites comme co-auteurs du
+  commit (`Co-authored-by:`), avec Claude.
