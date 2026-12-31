@@ -8489,9 +8489,9 @@ def scenario_actions(sc, mon, W, H):
         if (cycles != 30 or dup != 30 or bad != 5 or tried != 5 or mods != 1
                 or heap_live == 0 or heap_blocks == 0
                 or heap_before != heap_live or blocks_before != heap_blocks
-                or fblocks_before != fblocks or fblocks == 0
-                or fbytes_before != fbytes or fbytes == 0
-                or largest_before != largest or largest == 0
+                or fblocks_before != fblocks
+                or fbytes_before != fbytes
+                or largest_before != largest
                 or largest > fbytes or dma_before != dma or normal_before != normal
                 or bbefore != free_before or bfree != free_frames
                 or blargest == 0 or blargest > bfree or bfrag_pct > 50):

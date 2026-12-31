@@ -1548,3 +1548,25 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Captures PNG reelles de QEMU sur l'ISO 0.1.838 :
   `captures/freeware-sqlite-01.png` a `04.png` et
   `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.
+
+## Noyau 0.1.843 : tas par slabs/page et buddy par zones
+
+- Aucun code tiers n'est copie dans ce lot : `src/kernel/mm/kmalloc.c`,
+  `src/kernel/mm/buddy.c` et leurs en-tetes sont ecrits pour WindClone (MIT).
+  Les idees generales sont classiques et creditées : slabs et retour des pages
+  d'un slab vide au buddy (allocateurs par slabs des noyaux libres, Linux
+  `mm/slub.c` / BSD `uma`), zone large en pages gerees par le buddy avec
+  descripteurs hors du bloc (Linux `vmalloc`/`page_alloc`), listes libres
+  buddy separees par zone physique (`ZONE_DMA` / `ZONE_NORMAL` de Linux
+  `mm/page_alloc.c`), ordres superieurs et coalescence immediate avec le
+  jumeau (buddy de Linux et des BSD). Les noms de fonctions et le code sont
+  originaux ; aucun fichier de ces projets n'est present dans le depot pour
+  ce lot.
+- Le banc `heapbench` et ses metriques de gaspillage interne / fragmentation
+  par zone sont du code original WindClone, comme les ajustements du scenario
+  `modtest` (`tools/qemu/qemu-desktop.py`).
+- Le test Doom (`tools/tests/test-pe-seh.py`) utilise toujours Freedoom
+  (`resources/games/freedoom1.wad`) et les ressources deja creditées plus
+  haut ; les aides `click_left_until` et `doom_walk_to` sont originales et ne
+  changent pas le jeu.
+- Claude (Anthropic) est credite comme co-auteur du commit de ce lot.

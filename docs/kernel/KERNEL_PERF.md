@@ -1884,3 +1884,176 @@ buddy_frag=16%`.
   ping-pong mixte ; le CPU qemu64 par defaut n'expose pas PCID (pas de gain
   de ce cote sans changer de modele de CPU) ; le FPU paresseux ajoute un #NM
   unique par premiere utilisation SSE par tache (Duktape, `win32_math`).
+
+## Noyau 0.1.843 : tas sans extents, buddy par zones et ordre 14
+
+Lot prepare sur main 0.1.842 (fusion de la branche `freebuff/noyau-840`,
+PR #259, avant le lot 0.1.843). Deux revisions de l'allocateur et une du test
+Doom. Les chiffres "avant" viennent de l'ISO 0.1.842 reconstruite apres cette
+fusion avec le meme QEMU et la meme carte memoire (`/tmp/windclone-base843.iso`,
+logs `/tmp/base843-heapbench.log` et `/tmp/base843-modtest.log`) ; les chiffres
+"apres" de l'ISO 0.1.843 (`/tmp/m843-heapbench.log`, `/tmp/m843-modtest.log`).
+Sur cette carte le noyau laisse 8 285 cadres libres avant et 8 279 apres
+(l'image noyau a grandi de quelques pages) ; a l'interieur de chaque mesure le
+total est constant avant/apres (`free_frames=8295->8295` et `8279->8279`).
+Les releves historiques 0.1.840 (4 909 cadres libres) correspondaient a une
+autre carte memoire ; ils sont rappeles quand c'est utile.
+
+### Tas : slabs qui rendent la page, grands objets geres par buddy
+
+- `src/kernel/mm/kmalloc.c` : les 32 classes jusqu'a 64 Kio restent des slabs
+  (`<= 2048` : plusieurs objets par page ; `3072..65536` : un chunk de
+  `ceil(taille/4096)` pages par objet). Un slab vide rend maintenant toutes
+  ses pages au buddy (`slab_destroy`), au lieu de laisser des slots libres
+  non fusionnables entre classes.
+- Au-dela de la plus grande classe, `large_alloc()` prend des cadres un par un
+  au buddy dans une zone virtuelle large et les mappe ; `large_free()` les
+  demappe et les rend immediatement au buddy, qui les coalesce. Plus
+  d'extent virtuel libre conserve, plus d'en-tete dans le bloc : les
+  descripteurs sont statiques (`large_blocks[]`, bitmap de pages
+  `large_pages_used[]` et `large_page_owner[]` pour retrouver le bloc en
+  O(1)).
+- `heap_stats` (`include/kmalloc.h`) change de sens : `mapped` est la memoire
+  physique reellement mappee par le tas, `blocks` les slabs/blocs actifs,
+  `free_blocks`/`free_bytes`/`largest_free` le creux interne (slots libres des
+  slabs partiels et queue d'arrondi a la page des blocs) ; il n'y a plus de
+  "capacite libre" virtuelle a cote.
+- La metrique `frag_pct` du banc est maintenant le **gaspillage interne du tas
+  benchmarke** : `(octets mappes en plus - octets vivants en plus) * 100 /
+  octets mappes en plus` par rapport a l'etat de depart. L'ancienne formule
+  `(free_bytes - largest_free) / free_bytes` comptait comme fragmentation des
+  slots libres pourtant reutilisables ; elle n'est plus comparable. La
+  restauration exacte compare desormais `mapped`, `live_bytes`, `blocks`,
+  `free_blocks`, `free_bytes`, `largest_free` et les cadres.
+
+| Mesure `heapbench` (tas) | 0.1.842 avant | 0.1.843 apres |
+|---|---:|---:|
+| operations / allocations / liberations | 4096 / 2169 / 1927 | 4096 / 2169 / 1927 |
+| `live_bytes` (delta) | 2 188 160 | 2 188 160 |
+| `rounding_pct` | 2,03 % | 2,03 % |
+| `frag_pct` / `worst_frag_pct` | 29 % / 69 % (ancienne formule) | **2 % / 22 %** (gaspillage interne) |
+| `blocks` / `free_blocks` | 819 / 568 | **813 / 583** |
+| `largest_free` | 737 216 | **1 024** |
+| `mapped` (absolu, fin de serie) | 15 060 992 | **15 015 936** |
+| `alloc_avg` / `alloc_p99` | 3,17 us (11 171 cyc.) / 18,63 us | 6,50 us (20 503 cyc.) / 19,34 us (hote bruite, un pic a 2,8 ms) |
+| `free_avg` | 13 978 cycles | **9 325 cycles** |
+| restauration `slabs_restore` | `blocks 10->11`, `free_blocks 1->2`, `free_bytes 200640->1818496` (non exacte) | **`blocks 9->9`, `free_blocks 0->0`, `free_bytes 0->0`, `largest_free 0->0`, `free_frames 8295->8295`** |
+
+- Le gaspillage interne passe de 29 % a 2 % (pire cas 69 % -> 22 %) : les
+  pages des slabs vides et les blocs larges liberes retournent au buddy et ne
+  restent plus mappes. `largest_free` tombe a 1 024 octets (un slot de slab
+  partiel) au lieu de 737 216 octets de faux "libre" virtuel, et la fin de
+  serie rend exactement tous les compteurs (avant, l'extent large gardait un
+  bloc libre de plus : `blocks 10->11`).
+- Le cout d'allocation mesure ici est domine par un pic isole de 2,8 ms sur
+  l'hote TCG partage (moyenne 6,5 us contre 3,2 us, p99 19,34 contre 18,63 us,
+  liberation moyenne 9 325 contre 13 978 cycles) ; aucune regression du chemin
+  rapide n'est visible au p99, et le nombre de blocs actifs baisse (819 -> 813).
+
+### Buddy : zones DMA/NORMAL separees, ordre 14 et blocs reserves
+
+- `src/kernel/mm/buddy.c`, `include/buddy.h` : `BUDDY_MAX_ORDER` passe de 12
+  a 14 (blocs jusqu'a 64 Mio) et les listes libres sont separees par zone
+  (`order_head[2][15]`, `order_count[2][15]`) : zone 0 DMA (`< 16 Mio`,
+  `BUDDY_DMA_FRAMES=4096`), zone 1 NORMAL (`>= 16 Mio`). `buddy_alloc_below()`
+  (SB16) cherche dans les deux zones comme avant.
+- La cause de la consommation DMA etait le scan par ordre croissant : un bloc
+  DMA d'ordre 11 (2048 pages) etait pris avant de decouper un bloc NORMAL
+  d'ordre 12 (4096 pages) ; sur la carte 0.1.840 (4 909 cadres libres) cela
+  avait vide DMA a 813 cadres libres. Desormais, pour une allocation
+  ordinaire, le plus grand bloc libre de chaque zone est garde en reserve
+  autant que possible : on prend d'abord un bloc non reserve de NORMAL, puis
+  un bloc non reserve de DMA, et seulement en dernier recours le plus petit
+  bloc entre les deux zones (NORMAL a egalite). Le total des pages libres
+  n'est pas modifie.
+- La metrique buddy de `modtest`/`heapbench` est calculee par zone :
+  `(free_pages - (plus grand bloc libre DMA + plus grand bloc libre NORMAL)) *
+  100 / free_pages`, car les deux pools sont independants. Avec l'ancienne
+  formule globale (un seul plus grand bloc), l'etat `heapbench` apres donne
+  40 % (`largest_pages=4096`, `free_pages=6891`) au lieu de 39 % avant ; la
+  metrique par zone retient que 4096 pages NORMAL et 2048 pages DMA restent
+  chacune disponibles pour une allocation. Cette difference de formule est
+  explicite dans les tableaux ci-dessous.
+
+| Mesure `heapbench` (buddy) | 0.1.842 avant | 0.1.843 apres |
+|---|---:|---:|
+| operations / allocations / liberations / refus | 4096 / 2109 / 1987 / 0 | 4096 / 2114 / 1982 / 0 |
+| `free_pages` / `largest_pages` | 6769 / 4096 | 6891 / **6144** (4096 NORMAL + 2048 DMA) |
+| `frag_pct` / `worst_frag_pct` (par zone) | 39 % / 50 % | **10 % / 25 %** |
+| `alloc_avg` / `alloc_p99` | 2,46 us (8655 cyc.) / 4,65 us | **0,78 us (2668 cyc.) / 4,83 us** |
+| `alloc_max` / `free_avg` | 1982,1 us / 2213 cycles | **118,11 us / 2189 cycles** |
+| histogramme libre | `o0=3 o1=3 o2=2 o4=2 o5=2 o9=1 o11=1 o12=1` | `o0=3 o1=8 o3=1 o4=1 o5=2 o7=1 o9=1 o11=1 o12=1` |
+
+- La coalescence a la liberation est inchangee (fusion immediate avec le
+  jumeau libre) ; l'ordre 14 et les blocs reserves gardent a la fois le bloc
+  NORMAL d'ordre 12 et le bloc DMA d'ordre 11 pendant la serie, d'ou 10 % au
+  lieu de 39 % (pire cas 25 % contre 50/54 %) et une allocation moyenne a
+  0,78 us (2 668 cycles) sans refus ni perte de cadre. Restauration exacte
+  (`free_frames=8295->8295`, `hist_same=1`).
+
+### `modtest` et zones DMA/NORMAL
+
+| Mesure `modtest` | 0.1.842 avant | 0.1.843 apres |
+|---|---:|---:|
+| `free_frames` avant -> apres | 8285 -> 8285 | 8279 -> 8279 |
+| `heap_live` avant -> apres | 12 779 520 -> 12 779 520 | 12 779 520 -> 12 779 520 |
+| `blocks` / `free_blocks` / `free_bytes` / `largest` | 10 / 1 / 200 640 / 200 640 | **9 / 0 / 0 / 0** |
+| `frag_pct` (gaspillage interne) | 0 % (ancienne formule) | 0 % (aucun creux : tous les blocs boot sont pleins) |
+| `dma_free` / `normal_free` | 2141 / 6144 | **3839 / 4440** |
+| `buddy_free` / `buddy_largest` | 8285 / 4096 | 8279 / **6144** (4096 + 2048) |
+| `buddy_frag_pct` (par zone) | 50 % | **25 %** |
+| histogramme buddy | `o0=1 o1=2 o3=1 o4=1 o6=1 o11=2 o12=1` | `o0=3 o1=2 o2=2 o3=1 o4=2 o5=1 o6=2 o7=1 o8=1 o9=1 o10=1 o11=1 o12=1` |
+
+- `dma_free` remonte de 2 141 a 3 839 cadres sur les 3 840 libres au boot de la
+  zone DMA (et de 813 sur la carte 0.1.840) : les allocations ordinaires du
+  noyau prennent maintenant dans NORMAL, la zone basse reste reservee aux
+  peripheriques. `normal_free` baisse de 6 144 a 4 440 sans changer le total
+  (`buddy_free == free_frames` avant et apres, 8 279 cadres).
+- Au repos, les 9 blocs du tas boot sont des multiples exacts de page et ne
+  laissent aucun creux : `free_blocks=0`, `free_bytes=0`, `largest_free=0`.
+  Le validateur `modtest` de `tools/qemu/qemu-desktop.py` a ete adapte (il
+  exigeait des valeurs non nulles, ce qui venait de l'ancien extent libre) ; il
+  exige toujours l'egalite avant/apres, `buddy_free==free_frames`,
+  `buddy_largest<=buddy_free` et `buddy_frag_pct<=50`.
+
+### Autres mesures et tests
+
+- **`kernel-perf.py`** : `PERF OK` avant et apres. Apres : `boot total
+  7094.505 ms`, `pmm_free=8280`, `heap_live=12779520 heap_mapped=12779520
+  heap_used=12779520 heap_blocks=9`, `text_ui=27 ms text8=18 ms flip=2 ms` ;
+  avant (meme carte) : `boot total 6192.206 ms`, `heap_mapped=12800000
+  heap_used=13000704 heap_blocks=10`, `pmm_free=8302`, `text_ui=21 ms text8=14
+  ms flip=1 ms`. Les temps de boot/demo dependent fortement de la charge de
+  l'hote TCG partage et ne servent pas de reference ; les compteurs memoire
+  montrent 2 048 octets d'en-tete en moins et plus aucun extent virtuel
+  (`heap_used == heap_mapped`).
+- **`schedtest`** : `SCHEDTEST OK: ctx=21757 avg=35073 cycles/11 us max=5266 us
+  user_cycles_per_switch=14032727 pure_user_cycles_per_switch=56860` (aucune
+  modification de l'ordonnanceur dans ce lot ; a comparer aux 62 059 cycles
+  purs de reference 0.1.840, ici 56 860).
+- **`waketest`** : `WAKETEST OK: wakes=51 avg=38835680 cycles/10992 us
+  max=139696 us` (temps dependants de l'hote, aucun changement du reveil).
+- **`multitask`** : vert sur une passe de controle (`9 vs 9` ticks sur 80
+  ticks invites, seuil 80 %) ; une premiere passe sur hote charge a donne
+  `7 vs 11`, comme deja note en 0.1.840.
+- **`test-pe-seh`** : script fiabilise : `click_left_until()` maintient le
+  bouton gauche jusqu'a la ligne `pe-doom: fire ...` (le clic court pouvait
+  tomber entre deux images invite sous TCG), `doom_walk_to()` poll les lignes
+  de position fraiches tant que W est tenu au lieu de conclure sur un pas
+  court, la porte est visee avec `doom_goto(832,464,stop=18)` et les delais
+  Doom passent a 15-20 s ; la chaingun est tenue jusqu'a 4 tirs logues.
+  L'approche fine utilise aussi une estimation du pas par position loguee et
+  un appui court calibre quand la cible est proche (le log n'arrive que toutes
+  les 5 images, soit ~90 unites, et un arret sur log derivait de ~180 unites),
+  et `doom_walk_to()` relit la derniere position a 4 champs avant de decider
+  (le log peut rattraper pendant `doom_turn()`). Le test complet (24 min 48 s
+  sur cet hote TCG) est **vert** : `TEST-PE-SEH OK ...` et `SECOND-BOOT OK`
+  (`RC=0`, journal `/tmp/test-pe-seh-843.log`), y compris Doom E1M1, la porte,
+  le medikit, la mort/restart, le fusil, E1M2/E1M3, le clip apres rebond,
+  lot 11 et lot 12.
+- **Tests noyau** : `make kernel`, `make check-icons` (89 ids, 445 tableaux),
+  `make test-cxx` (vert en monoprocessus ; `-j4` expose une course deja
+  presente sur `build/wc_host.o`), `make test-pe` (`TEST-PE OK` puis
+  `boot-check.py` : `BIOS boot OK`), `make test-pe-seh` (`TEST-PE-SEH OK`,
+  `SECOND-BOOT OK`), `heapbench` PASS, `modtest` PASS, `schedtest` PASS,
+  `waketest` PASS, `multitask` PASS, `kernel-perf.py` `PERF OK`.

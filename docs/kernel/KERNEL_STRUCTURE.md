@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.840)
+# Structure du noyau WindClone (0.1.843)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -399,6 +399,52 @@ etaient deja pris.
   verifie que `pure_user_cycles_per_switch < user_cycles_per_switch`.
 - **Harnais/docs** : `docs/kernel/KERNEL_PERF.md` section 0.1.827 (tableau
   avant/apres, chiffres de commutation et de demarrage), `version.h` 0.1.827.
+
+## Tas sans extents, buddy par zones, ordre 14 (0.1.843)
+
+Lot prepare sur main 0.1.842 (branche `freebuff/noyau-840`, PR #259).
+
+- **Tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 32 classes de slabs jusqu'a
+  64 Kio inchangees (`<= 2048` : plusieurs slots par page ; `3072..65536` :
+  un chunk de `ceil(taille/4096)` pages par objet). `slab_destroy()` rend les
+  pages d'un slab vide au buddy au lieu de conserver des slots libres par
+  classe. Au-dela de 64 Kio, `large_alloc()` prend des cadres au buddy et les
+  mappe dans une zone virtuelle large ; `large_free()` les demappe et les rend
+  au buddy (coalescence immediate). Descripteurs statiques :
+  `large_blocks[2048]` (taille, base virtuelle, nombre de pages),
+  bitmap `large_pages_used[192]`, `large_page_owner[12288]` pour retrouver un
+  bloc en O(1) sans en-tete dans le bloc ; plus d'extent virtuel libre ni de
+  `large_carved`. `heap_stats` expose `mapped` (octets physiques mappes),
+  `blocks` (slabs/blocs actifs), `free_blocks`/`free_bytes`/`largest_free`
+  (creux interne des slabs partiels et queue d'arrondi page), `used == mapped`.
+- **Buddy** (`mm/buddy.c`, `include/buddy.h`) : `BUDDY_MAX_ORDER` 12 -> 14
+  (blocs jusqu'a 64 Mio). Listes libres et compteurs a deux zones
+  (`order_head[2][15]`, `order_count[2][15]`) : zone 0 DMA `< 16 Mio`
+  (`BUDDY_DMA_FRAMES=4096`), zone 1 NORMAL `>= 16 Mio`. La coalescence a la
+  liberation reste immediate ; `buddy_alloc_order()` garde le plus grand bloc
+  libre de chaque zone en reserve autant que possible et prend d'abord un
+  bloc non reserve de NORMAL, puis de DMA, enfin le plus petit bloc des deux
+  (NORMAL a egalite). `buddy_alloc_below()` (SB16) cherche dans les deux
+  zones. Nouvelle API `buddy_largest_free_pages(zone)` et
+  `buddy_free_pages_zone(zone)`.
+- **Mesures** : `heapbench.c` et `module.c` calculent la fragmentation du tas
+  comme gaspillage interne `(mapped - live) / mapped` (delta par rapport au
+  depart pour le banc) et la fragmentation buddy par zone
+  `(free - (plus grand bloc DMA + plus grand bloc NORMAL)) / free` ; le banc
+  compare la restauration exacte de tous les compteurs (`mapped`, `live`,
+  `blocks`, `free_blocks`, `free_bytes`, `largest_free`, cadres). Le
+  validateur `modtest` de `tools/qemu/qemu-desktop.py` accepte `free_blocks`,
+  `free_bytes` et `largest_free` nuls quand le tas n'a aucun creux.
+- **Test Doom** (`tools/tests/test-pe-seh.py`) : `click_left_until()` tient le
+  bouton gauche jusqu'a la ligne de tir attendue (plus de clic perdu entre
+  deux images sous TCG), `doom_walk_to()` poll les lignes de position fraiches
+  pendant que W est tenu (ne conclut plus au blocage sur un pas court), la
+  porte est visee par `doom_goto(832,464,stop=18)`, delais Doom 10 -> 20 s et
+  chaingun tenue jusqu'a 4 tirs logues.
+- **Resultats** : section 0.1.843 de `docs/kernel/KERNEL_PERF.md` (tas 29/69 %
+  -> 2/22 %, buddy 39/50 % -> 10/25 %, DMA 2141 -> 3839 cadres, NORMAL 6144
+  -> 4440, total inchange 8279 par mesure) ; `version.h` 0.1.843 ;
+  `docs/CREDITS.md` credite les idees slab/buddy par zones.
 
 
 ## Tas 32 classes, buddy ordre 12, banc `heapbench` et FPU paresseux (0.1.840)

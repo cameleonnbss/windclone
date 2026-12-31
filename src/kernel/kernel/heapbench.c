@@ -118,11 +118,21 @@ static uint32_t pick_slab_size(void)
     return large[(rng_next() % (sizeof large / sizeof large[0]))];
 }
 
-static uint64_t heap_frag_pct(const struct heap_stats *h)
+/* Fragmentation du tas mesuree pendant le banc : part des octets mappes pour
+ * le tas qui ne portent pas de charge utile vivante (creux des slabs, arrondi
+ * aux pages des blocs). Les pages rendues au buddy quand un slab ou un bloc
+ * est libere ne sont plus mappees et ne comptent donc pas comme du gaspillage.
+ * Les octets de depart (etat du noyau avant le banc) sont retires. */
+static uint64_t heap_frag_pct(const struct heap_stats *base,
+                              const struct heap_stats *h)
 {
-    if (h->free_bytes == 0 || h->largest_free >= h->free_bytes)
+    uint64_t mapped = h->mapped > base->mapped ? h->mapped - base->mapped : 0;
+    uint64_t live = h->live_bytes > base->live_bytes
+        ? h->live_bytes - base->live_bytes : 0;
+    if (mapped == 0)
         return 0;
-    return (h->free_bytes - h->largest_free) * 100ULL / h->free_bytes;
+    uint64_t waste = mapped > live ? mapped - live : 0;
+    return waste * 100ULL / mapped;
 }
 
 static int slab_bench(void)
@@ -223,7 +233,7 @@ static int slab_bench(void)
         if ((op & 255) == 255) {
             struct heap_stats h;
             heap_get_stats(&h);
-            uint64_t fp = heap_frag_pct(&h);
+            uint64_t fp = heap_frag_pct(&start, &h);
             if (fp > worst_frag)
                 worst_frag = fp;
         }
@@ -231,7 +241,7 @@ static int slab_bench(void)
 
     struct heap_stats mid;
     heap_get_stats(&mid);
-    uint64_t frag = heap_frag_pct(&mid);
+    uint64_t frag = heap_frag_pct(&start, &mid);
     if (frag > worst_frag)
         worst_frag = frag;
 
@@ -299,12 +309,14 @@ static int slab_bench(void)
     uint64_t free1 = pmm_free_frames();
     struct heap_stats end;
     heap_get_stats(&end);
-    /* L'arene large garde son extent virtuel au haut niveau atteint : on
-     * exige que les cadres et les octets vivants reviennent au niveau initial
-     * et qu'aucune capacite libre ne soit perdue. */
+    /* Tous les objets du banc sont rendus : les compteurs du tas et les
+     * cadres physiques doivent revenir exactement a l'etat initial (memes
+     * blocs, memes creux, meme memoire mappee). */
     if (free1 != free0 || end.live_bytes != start.live_bytes ||
-        end.free_bytes < start.free_bytes ||
-        end.largest_free < start.largest_free)
+        end.mapped != start.mapped || end.blocks != start.blocks ||
+        end.free_blocks != start.free_blocks ||
+        end.free_bytes != start.free_bytes ||
+        end.largest_free != start.largest_free)
         ok = 0;
     serial_write("heapbench: slabs_restore free_frames=");
     put_dec(free0);
@@ -351,16 +363,18 @@ static int pick_buddy_order(void)
     return 8 + (int)(rng_next() % (uint64_t)(BUDDY_MAX_ORDER - 8 + 1));
 }
 
+/* Pages libres et plus grand bloc libre par zone (DMA + NORMAL) : chaque
+ * zone peut servir un grand bloc, donc on somme leurs plus grands blocs. */
 static void buddy_hist(uint64_t *free_pages, uint64_t *largest_pages)
 {
-    uint64_t fp = 0, lp = 0;
+    uint64_t fp = 0;
     for (int o = 0; o <= BUDDY_MAX_ORDER; o++) {
         uint64_t n = buddy_free_blocks(o);
-        if (n == 0)
-            continue;
         fp += n << o;
-        lp = 1ULL << o;
     }
+    uint64_t lp = buddy_largest_free_pages(0) + buddy_largest_free_pages(1);
+    if (lp > fp)
+        lp = fp;
     *free_pages = fp;
     *largest_pages = lp;
 }

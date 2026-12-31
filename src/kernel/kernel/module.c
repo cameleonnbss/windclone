@@ -600,6 +600,7 @@ struct mod_arena {
 static int arena_same(const struct mod_arena *a, const struct mod_arena *b)
 {
     if (a->hs.live_bytes != b->hs.live_bytes ||
+        a->hs.mapped != b->hs.mapped ||
         a->hs.blocks != b->hs.blocks ||
         a->hs.free_blocks != b->hs.free_blocks ||
         a->hs.free_bytes != b->hs.free_bytes ||
@@ -807,12 +808,18 @@ int module_selftest(void)
         fail = 1;
     }
     if (!fail) {
+        /* Fragmentation du tas : part des octets mappes qui ne portent pas
+         * de charge utile (creux des slabs et arrondi aux pages). Les pages
+         * des slabs vides et des blocs liberes sont rendues au buddy et ne
+         * sont plus mappees par le tas. */
         uint64_t frag = 0;
-        if (warm.hs.free_bytes > 0 && warm.hs.largest_free <= warm.hs.free_bytes)
-            frag = (warm.hs.free_bytes - warm.hs.largest_free) * 100ULL /
-                   warm.hs.free_bytes;
-        /* Fragmentation physique du buddy : pages libres totales, plus grand
-         * bloc libre (2^ordre) et pourcentage de pages hors de ce bloc. */
+        if (warm.hs.mapped > 0) {
+            uint64_t waste = warm.hs.mapped > warm.hs.live_bytes
+                ? warm.hs.mapped - warm.hs.live_bytes : 0;
+            frag = waste * 100ULL / warm.hs.mapped;
+        }
+        /* Fragmentation physique du buddy : pages libres totales et somme
+         * des plus grands blocs libres de chaque zone (DMA + NORMAL). */
         uint64_t bfree_before = 0, bfree = 0, blarge = 0;
         for (int o = 0; o <= BUDDY_MAX_ORDER; o++) {
             bfree_before += start.buddy[o] << o;
@@ -821,6 +828,10 @@ int module_selftest(void)
             if (n != 0)
                 blarge = 1ULL << o;
         }
+        uint64_t zlarge = buddy_largest_free_pages(0) +
+                          buddy_largest_free_pages(1);
+        if (zlarge <= bfree)
+            blarge = zlarge;
         uint64_t bfrag = (bfree > 0 && blarge <= bfree)
             ? (bfree - blarge) * 100ULL / bfree : 0;
         serial_write("modtest: frag blocks=");
