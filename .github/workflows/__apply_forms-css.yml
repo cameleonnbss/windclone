@@ -1,0 +1,28 @@
+name: apply forms css
+on:
+  push:
+    branches: [freebuff/forms-css-2]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: "!contains(github.event.head_commit.message, 'apply-skip')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/forms-css-2
+          fetch-depth: 0
+      - name: apply patch
+        run: |
+          curl -fsSL https://envs.sh/tRUNhmZ0.tgz -o /tmp/lot.tgz
+          echo "33844c7081d2c3890fda3efb957b1c1ae32937240bb207822030c91150dfa71c  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          chmod +x tools/tests/edge-forms.py
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git rm -f .github/workflows/__apply_forms-css.yml
+          git add -A
+          git commit -m "Navigateur : formulaires reels et CSS restant (0.1.838, issue #245) [apply-skip]" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:refs/heads/freebuff/forms-css-2
