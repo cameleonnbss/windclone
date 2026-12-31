@@ -963,6 +963,7 @@ crédités ci-dessus qui sont réutilisés tels quels :
 | `src/user/js.c` (`/bin/js`), `lib/js/*.js` (jsonfmt, findword, stats) | Équipe WindClone ; moteur **Duktape** déjà crédité ci-dessus (déjà embarqué pour le navigateur), portage freestanding et scripts outils maison | MIT |
 | `src/kernel/arch/x86/string_asm.asm` (memmove arrière par mots de 8 octets) et mesure `src/kernel/arch/x86/asmproof.c` | Équipe WindClone | MIT |
 | `src/user/jvm.cpp` (`/bin/java`) : machine Java libre maison (lecture ZIP/JAR via `src/user/inflate.h` maison, pool de constantes, interpréteur de bytecode, natifs System.out/PrintStream/StringBuilder, concat `makeConcatWithConstants`, arguments) | Équipe WindClone, écrit pour ce dépôt ; aucune ligne reprise d'OpenJDK ou d'une autre JVM | MIT |
+| `src/user/md2html.cpp` (`/bin/md2html`), `src/user/cxx/md_core.hpp`, `tests/cxx/md2html_test.cpp`, `rootfs/etc/wc-md.md` : convertisseur Markdown -> HTML en C++ freestanding pour les documents hors navigateur | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `tools/java/PrimeCount.java`, `tools/java/ArgsInfo.java` et jars `lib/java/primecount.jar`, `lib/java/argsinfo.jar` (outils internes en Java) | Sources WindClone (MIT) compilées avec **Eclipse Temurin JDK 17** (`javac`/`jar`), outil de compilation uniquement, non distribué dans l'ISO ; les jars livrés contiennent uniquement nos classes (pas de bibliothèque tierce) | MIT |
 | Fichiers de test `rootfs/etc/wc-langues.json` | Équipe WindClone | MIT |
 
@@ -1468,3 +1469,19 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
   `docs/screenshots/README.md`.
+## Lot 7 Langages — suite 0.1.829 : JVM etendue et md2html C++
+
+Tout le code de cette etape est ecrit pour ce depot (MIT) : `src/user/jvm.cpp`
+(champs statiques, `switch`/`lookupswitch`, tableaux, methodes `String`,
+`Integer.parseInt`/`toString`, `Math`, `System.err`/`exit`, `instanceof`),
+`tools/java/TextStats.java` et `lib/java/textstats.jar`, `src/user/md2html.cpp`
+et `src/user/cxx/md_core.hpp`. Aucune bibliotheque tierce nouvelle n'entre
+dans l'ISO.
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| `tools/java/TextStats.java`, jar `lib/java/textstats.jar` (outil interne Java : statistiques de texte, `switch`, tableaux, chaines) | Sources WindClone (MIT), compilees avec **Eclipse Temurin JDK 17** (`javac`/`jar`) d'Eclipse Adoptium / Eclipse Foundation ; outil de compilation seulement, non livre dans l'ISO ; le jar ne contient que notre classe | MIT |
+| Moteur JavaScript Duktape (deja embarque pour `/bin/js` et le navigateur) | Duktape authors (Sami Vaarala et contributeurs) | MIT, `vendor/duktape/LICENSE.txt` |
+| JVM `/bin/java` et convertisseur Markdown C++ `/bin/md2html` | Equipe WindClone, ecrit pour ce depot ; aucune ligne reprise d'OpenJDK, de HotSpot ou d'un autre projet | MIT |
+
+Claude (Anthropic) est credite comme co-auteur des commits de cette etape.

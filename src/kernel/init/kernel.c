@@ -1208,11 +1208,14 @@ void kmain_c(void)
                         "sh", "-c",
                         "/bin/java -jar /lib/java/primecount.jar"
                         " && /bin/java -jar /lib/java/argsinfo.jar WindClone Java"
+                        " && /bin/java -jar /lib/java/textstats.jar 42 WindClone Java VM"
+                        " && /bin/md2html /etc/wc-md.md"
                     };
                     if (proc_create("/bin/sh", 3, sh6_argv, 0) < 0)
                         panic("java: cannot create /bin/sh process (java tools)");
                     proc_run_all();
-                    serial_write("step: java ok (JVM /bin/java, jars primecount et argsinfo)\n");
+                    serial_write("step: java ok (JVM /bin/java, jars primecount, argsinfo et textstats)\n");
+                    serial_write("step: md2html ok (Markdown -> HTML C++ /bin/md2html, /etc/wc-md.md)\n");
                 }
 
                 /* Phase 5's real prize: two programs alive at the same time.
