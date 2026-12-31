@@ -1,0 +1,15 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+PASS: a click captures the pointer
+PASS: the view reaches its up clamp (pitch=185)
+PASS: the view reaches its down clamp (pitch=-185)
+PASS: C switches to the third-person camera behind the player
+PASS: C switches to the third-person camera facing the player
+PASS: playable frame rate in QEMU TCG (fps median=7 of [7, 7, 7, 7, 7, 7, 7, 7, 7])
+PASS: C goes back to the first-person view
+PASS: third-person camera for the 3D block test
+PASS: a block is placed while in third person
+PASS: a block is broken while in third person
+log: /tmp/wc-3d-test.log
+WINCRAFT 3D TEST OK

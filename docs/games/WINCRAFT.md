@@ -3047,3 +3047,23 @@ Lot sur `main` 0.1.850 (le lot précédent livrait 0.1.837). Issue #273, branche
   ciel en mode Nether n'ont pas été retravaillées ce lot ; le test
   `wincraft-test.py` garde ses critères de cadence en mode auto, pas en
   SSAA forcé.
+- **Suites rejouées sur l'ISO téléchargée de la release v0.1.852**
+  (`windclone-v0.1.852.iso`, sha256
+  `40e75f97893beb426cdf8ba50ceffd9435d2072706261534a4bf9ecdda1feff8`,
+  `sha256sum -c SHA256SUMS` OK, `update.wcup` OK) :
+  `wincraft-fidelite-test.py` 59 PASS / 0 FAIL rc=0 (7 échantillons,
+  médiane 6 ips) ; `wincraft-cheats-test.py` 36/0 rc=0 ;
+  `wincraft-redstone-test.py` 19/0 rc=0 ; `wincraft-worlds-test.py` 22/0
+  rc=0 ; `wincraft-cycle-test.py` 29/0 rc=0 ; `wincraft-3d-test.py` 13/0
+  rc=0 (médiane 7 ips) ; `wincraft-world-test.py` 22/0 rc=0 ;
+  `wincraft-tools-test.py` 19/0 rc=0 ; `test-python.py` rc=0 (72 marqueurs,
+  `PYTHON TEST OK`) ; `wincraft-test.py` 165 PASS / 0 FAIL rc=0 (45
+  échantillons jour, médiane 7 ips ; nuit, médiane 6 ips). Journaux :
+  `captures/wincraft-0.1.852-*.log`. Une première passe de `wincraft-test.py`
+  sur la même ISO avait donné 159 PASS / 2 FAIL (clic droit d'ouverture du
+  coffre manqué sur hôte lent, puis coffre vide dans l'état de sauvegarde) ;
+  la passe 2 est propre, le journal de la passe 1 est gardé
+  (`captures/wincraft-0.1.852-wincraft-test-run1-flake.log`).
+- **Hôte** : `make test-cxx` rc=0, `toybox_tests.sh` 77 contrôles ok rc=0,
+  `tar_tests.sh` 261/0 rc=0 ; la CI de la release (`release.yml`, job `iso`) a
+  publié l'ISO et ses assets ; le job `distro` échoue comme avant, hors lot.

@@ -1,0 +1,25 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+digest seed 2024 chunk (32000,-24000): hash=849894403 blocks=5886
+PASS: the far chunk is generated (blocks=5886)
+PASS: the same seed generated twice gives the same far chunk (hash=849894403)
+PASS: another seed gives another far chunk (seed 2025 hash=1584910021)
+PASS: going back to seed 2024 restores the same far chunk
+PASS: a chunk one million blocks from the origin is generated (blocks=11070)
+PASS: water flows 7 blocks from its source (109 cells)
+PASS: water never flows beyond 7 blocks
+PASS: falling into water from 8 blocks deals no fall damage
+PASS: lava flows 3 blocks from its source (22 cells)
+PASS: lava never flows beyond 3 blocks
+PASS: two water sources turn the gap between them into a source
+PASS: water touching a lava source turns it into obsidian
+PASS: flowing lava touching water turns into cobblestone
+PASS: ebb rig: water spreads to level 7
+PASS: ebb rig: lava spreads to level 3
+PASS: the ebb rig removes both sources
+PASS: flowing water ebbs away after its source is gone
+PASS: flowing lava ebbs away after its source is gone
+PASS: no flowing water or lava cell is left after the sources are gone
+log: /tmp/wc-world-test.log
+WINCRAFT WORLD TEST OK

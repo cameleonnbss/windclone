@@ -1632,3 +1632,12 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `docs/screenshots/wincraft-0.1.852-*.png` et les avant/après
   `wincraft-0.1.852-avant-*.png`, avec les journaux
   `captures/wincraft-0.1.852-{shots,avant}.log`.
+- Release GitHub v0.1.852 publiée : ISO `windclone-v0.1.852.iso` (sha256
+  `40e75f97893beb426cdf8ba50ceffd9435d2072706261534a4bf9ecdda1feff8`),
+  `SHA256SUMS`, `update.wcup`, `update.wcup.sha256`, `version.txt` ;
+  `sha256sum -c` OK. Suites rejouées sur l ISO téléchargée : fidelite 59/0
+  rc=0, cheats 36/0 rc=0, redstone 19/0 rc=0, worlds 22/0 rc=0, cycle 29/0
+  rc=0, 3d 13/0 rc=0, world 22/0 rc=0, tools 19/0 rc=0, wincraft-test 165/0
+  rc=0 (2e passe ; 1re passe 159/2 flake de clic), test-python 72 marqueurs
+  rc=0 ; `toybox_tests.sh` 77 ok rc=0, `tar_tests.sh` 261/0 rc=0,
+  `make test-cxx` rc=0.
