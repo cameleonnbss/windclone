@@ -1,0 +1,25 @@
+name: apply-lot837
+on:
+  push:
+    branches: [freebuff/w11-837]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'lot837-apply')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/w11-837
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          cat .lot837/p?? | base64 -d | xz -dc > /tmp/lot837.patch
+          git apply --whitespace=nowarn /tmp/lot837.patch
+          rm -rf .lot837 .github/workflows/__apply_837.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Windows 11 0.1.837 : Parametres, Explorateur, Bloc-notes, bureaux virtuels, ecran de verrouillage"
+          git push origin HEAD:freebuff/w11-837
