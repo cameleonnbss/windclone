@@ -1,0 +1,81 @@
+listening 8443 alpn=h2
+proxy listening 8888
+conn=0 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=0 client frame type=4 flags=0x0 stream=0 len=18
+conn=0 client frame type=8 flags=0x0 stream=0 len=4
+conn=0 client frame type=1 flags=0x4 stream=1 len=65
+conn=0 headers stream=1 first=0x83 hex=83874186081702e25c5f448462b3a1217a8de46aa4bd41ea2b005c2bbc067f53032a2f2a5c01375f981d75d0620d263d4c795bc78f0b4a7b295adb282d443c8593
+conn=0 client frame type=0 flags=0x1 stream=1 len=7
+conn=0 data stream=1 bytes=7 payload=b'a=1&b=2'
+conn=0 client frame type=1 flags=0x4 stream=3 len=13
+conn=0 headers stream=3 first=0x83 hex=8387c3448462b3a122c2c1c0bf
+conn=0 client frame type=0 flags=0x1 stream=3 len=7
+conn=0 data stream=3 bytes=7 payload=b'a=1&b=2'
+conn=0 mode=200 method_first=0x83 data1=7 data3=7
+conn=0 followup type=4 flags=0x1 stream=0 len=0
+conn=0 followup type=6 flags=0x1 stream=0 len=8
+conn=0 followup type=8 flags=0x0 stream=0 len=4
+conn=0 followup type=8 flags=0x0 stream=3 len=4
+conn=0 followup type=8 flags=0x0 stream=0 len=4
+conn=0 followup type=8 flags=0x0 stream=1 len=4
+conn=1 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=1 client frame type=4 flags=0x0 stream=0 len=18
+conn=1 client frame type=8 flags=0x0 stream=0 len=4
+conn=1 client frame type=1 flags=0x4 stream=1 len=88
+conn=1 headers stream=1 first=0x42 hex=4203505554874186081702e25c5f448462bb521f7a8de46aa4bd41ea2b005c2bbc067f53032a2f2a5c0232365f981d75d0620d263d4c795bc78f0b4a7b295adb282d443c85935f901d75d0620d263d4c1c892a56426c28e9
+conn=1 client frame type=0 flags=0x1 stream=1 len=26
+conn=1 data stream=1 bytes=26 payload=b'payload-upload-0123456789\n'
+conn=1 client frame type=1 flags=0x4 stream=3 len=14
+conn=1 headers stream=3 first=0xc5 hex=c587c4448462bb522fc3c2c1c0bf
+conn=1 client frame type=0 flags=0x1 stream=3 len=26
+conn=1 data stream=3 bytes=26 payload=b'payload-upload-0123456789\n'
+conn=1 mode=200 method_first=0x42 data1=26 data3=26
+conn=1 followup type=4 flags=0x1 stream=0 len=0
+conn=1 followup type=6 flags=0x1 stream=0 len=8
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=1 len=4
+conn=2 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=2 client frame type=4 flags=0x0 stream=0 len=18
+conn=2 client frame type=8 flags=0x0 stream=0 len=4
+conn=2 client frame type=1 flags=0x5 stream=1 len=42
+conn=2 headers stream=1 first=0x42 hex=420448454144874186081702e25c5f448562728e40ff7a8de46aa4bd41ea2b005c2bbc067f53032a2f2a
+conn=2 client frame type=1 flags=0x5 stream=3 len=12
+conn=2 headers stream=3 first=0xc2 hex=c287c1448562728e417fc0bf
+conn=2 mode=200 method_first=0x42 data1=0 data3=0
+conn=2 followup type=4 flags=0x1 stream=0 len=0
+conn=2 followup type=6 flags=0x1 stream=0 len=8
+conn=2 followup type=8 flags=0x0 stream=0 len=4
+conn=2 followup type=8 flags=0x0 stream=3 len=4
+conn=2 followup type=8 flags=0x0 stream=0 len=4
+conn=2 followup type=8 flags=0x0 stream=1 len=4
+conn=3 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=3 client frame type=4 flags=0x0 stream=0 len=18
+conn=3 client frame type=8 flags=0x0 stream=0 len=4
+conn=3 client frame type=1 flags=0x5 stream=1 len=44
+conn=3 headers stream=1 first=0x82 hex=82874186081702e25c5f448462c2a03f7a8de46aa4bd41ea2b005c2bbc067f53032a2f2a72868fd24a881a5b
+conn=3 client frame type=1 flags=0x5 stream=3 len=12
+conn=3 headers stream=3 first=0x82 hex=8287c2448462c2a05fc1c0bf
+conn=3 mode=206 resume
+conn=3 followup type=4 flags=0x1 stream=0 len=0
+conn=3 followup type=6 flags=0x1 stream=0 len=8
+conn=3 followup type=8 flags=0x0 stream=0 len=4
+conn=3 followup type=8 flags=0x0 stream=3 len=4
+conn=3 followup type=8 flags=0x0 stream=0 len=4
+conn=3 followup type=8 flags=0x0 stream=1 len=4
+proxy req=CONNECT 10.0.2.2:8443 HTTP/1.1
+conn=4 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=4 client frame type=4 flags=0x0 stream=0 len=18
+conn=4 client frame type=8 flags=0x0 stream=0 len=4
+conn=4 client frame type=1 flags=0x5 stream=1 len=37
+conn=4 headers stream=1 first=0x82 hex=82874186081702e25c5f448562bb0fe43f7a8de46aa4bd41ea2b005c2bbc067f53032a2f2a
+conn=4 client frame type=1 flags=0x5 stream=3 len=12
+conn=4 headers stream=3 first=0x82 hex=8287c1448562bb0fe45fc0bf
+conn=4 mode=200 method_first=0x82 data1=0 data3=0
+conn=4 followup type=4 flags=0x1 stream=0 len=0
+conn=4 followup type=6 flags=0x1 stream=0 len=8
+conn=4 followup type=8 flags=0x0 stream=0 len=4
+conn=4 followup type=8 flags=0x0 stream=3 len=4
+conn=4 followup type=8 flags=0x0 stream=0 len=4
+conn=4 followup type=8 flags=0x0 stream=1 len=4

@@ -94,11 +94,13 @@ int net_start_https_post(const char *url, const char *dest, const char *body, in
 int net_start_request(const char *method, int secure, const char *url,
                       const char *dest, const char *body, int len,
                       uint64_t resume_offset);
-/* Lot 19 : two GET requests multiplexed as streams 1 and 3 of one HTTP/2
- * connection (same host/port; path2 is the second request path). */
+/* Lot 19/20 : two requests multiplexed as streams 1 and 3 of one HTTP/2
+ * connection (same host/port; path2 is the second request path). Lot 20 adds
+ * an optional body (POST/PUT), resume offset and HEAD. */
 int net_start_request_h2_pair(const char *method, const char *url1,
-                              const char *dest1, const char *path2,
-                              const char *dest2);
+                              const char *dest1, const char *body, int len,
+                              uint64_t resume_offset,
+                              const char *path2, const char *dest2);
 
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);

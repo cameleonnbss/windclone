@@ -1346,7 +1346,8 @@ static void redir_write(const char *s, uint64_t n)
  * silently dropped tail would be a pipeline lying about what the next command
  * was actually given. */
 #define PIPE_BUF_MAX    32768
-#define PIPE_MAX_STAGES 3
+#define PIPE_MAX_STAGES 8
+#define PIPE_CMD_MAX    1024
 #define PIPE_SPIN_MAX   200000   /* visits a stage gets before we stop it      */
 
 static char     pipe_buf[2][PIPE_BUF_MAX];
@@ -1489,10 +1490,17 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
     if (pos < 0)
         return 0;
 
-    if (is_err && *err_seen)
-        return redir_refused("one stderr redirect per line", NULL);
-    if (!is_err && *out_seen)
-        return redir_refused("one redirect per line", NULL);
+    /* Lot 20 : plusieurs redirections du meme flux sont acceptees comme dans
+     * cmd : la precedente est fermee (le fichier existe deja) et la derniere
+     * recoit la sortie. */
+    if (is_err && *err_seen && redir_err_fd >= 0) {
+        (void)vfs_close(redir_err_fd);
+        redir_err_fd = -1;
+    }
+    if (!is_err && *out_seen && redir_fd >= 0) {
+        (void)vfs_close(redir_fd);
+        redir_fd = -1;
+    }
 
     int p = pos + tok;
     while (p < *len && line[p] == ' ')
@@ -1514,8 +1522,8 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
     int clen = opstart;
     while (clen > 0 && line[clen - 1] == ' ')
         clen--;
-    if (clen == 0)
-        return redir_refused("no command", NULL);
+    /* Lot 20 : `> fichier commande` (redirection en tete) est accepte : il ne
+     * reste alors que la commande dans la ligne. */
 
     /* Remove the operator and its word, closing the gap. */
     int tail = end;
@@ -1542,9 +1550,9 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
             serial_write("shell: redirect '2>&1' -> stdout\n");
             return 1;
         }
-        if (tok == 2)
-            return redir_refused("2>> is not supported", NULL);
-        int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        uint64_t eflags = (tok == 2) ? (WC_O_RDWR | WC_O_CREAT)
+                                     : (WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        int64_t fd = vfs_open_flags(path, eflags);
         if (fd < 0) {
             serial_write("shell: stderr redirect refused - cannot open '");
             serial_write(path);
@@ -1555,9 +1563,14 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
             shell_set_errorlevel(1);
             return -1;
         }
+        if (tok == 2) {
+            char scratch[32];
+            while (vfs_read((int)fd, scratch, sizeof scratch) > 0)
+                ;
+        }
         redir_err_fd = (int)fd;
         *err_seen = 1;
-        serial_write("shell: redirect '2>' -> ");
+        serial_write(tok == 2 ? "shell: redirect '2>>' -> " : "shell: redirect '2>' -> ");
         serial_write(path);
         serial_write(" fd ");
         serial_write_dec((uint64_t)fd);
@@ -1642,7 +1655,7 @@ static int redir_begin(char *line, int *len)
     int out_seen = 0, err_seen = 0, used = 0;
 
 
-    for (int guard = 0; guard < 3; guard++) {
+    for (int guard = 0; guard < 8; guard++) {
         int r = redir_step(line, len, &out_seen, &err_seen);
         if (r < 0)
             return -1;
@@ -1950,6 +1963,9 @@ static int  more_total_lines = 0, more_done_lines = 0; /* lot 16 : lignes reelle
 static void more_show_lines(int want, int enter); /* pagination de MORE           */
 
 static void run_line(char *line, int len, const char *origin);
+static int bat_call_local(const char *work);
+static void bat_call_label_inline(char *work);
+static void bat_call_line(char *work);
 static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
 static void cmd_pemap(int argc, const char *const *argv);
@@ -1992,7 +2008,7 @@ static int pipeline_run(char *line, int len)
         if (i < len && (line[i] != '|' || quote))
             continue;
         if (stages >= PIPE_MAX_STAGES)
-            return pipe_refused("at most 3 commands");
+            return pipe_refused("at most 8 commands");
 
         int s = start, e = i;
         while (s < e && line[s] == ' ')
@@ -2026,13 +2042,16 @@ static int pipeline_run(char *line, int len)
 
     for (int k = 0; k < stages; k++) {
         int last = (k == stages - 1);
-        char *cmd = &line[starts[k]];
+        char cmd[PIPE_CMD_MAX];
         int clen = ends[k] - starts[k];
+        if (clen > PIPE_CMD_MAX - 1)
+            clen = PIPE_CMD_MAX - 1;
+        for (int i = 0; i < clen; i++)
+            cmd[i] = line[starts[k] + i];
+        cmd[clen] = '\0';
 
-        line[ends[k]] = '\0';     /* the stage ends where the operator was */
         pipe_bytes[pipe_slot] = 0;
         pipe_truncated = 0;
-        pipe_capture = !last;
 
         serial_write("shell: pipe stage ");
         serial_write_dec((uint64_t)(k + 1));
@@ -2042,27 +2061,57 @@ static int pipeline_run(char *line, int len)
         serial_write(cmd);
         serial_write("\n");
 
-        /* Same dispatcher as a typed line, which is the whole point: a
-         * built-in and a /bin program both see a pipeline stage exactly as
-         * they see the prompt, and `launch()` is what notices pipe_running and
-         * runs a program instead of only placing it. `type` is the one
-         * built-in that lives on the prompt path (prompt_run intercepts it
-         * before run_line ever sees it), so a pipeline that starts with it has
-         * to call it the same way - and do_type() appends its bytes to the
-         * capture, exactly, with no newline it did not read. */
-        if (is_word(cmd, "type"))
+        /* Lot 20 : chaque etage a ses propres redirections et sa propre
+         * entree. `< fichier` sur un etage consommateur remplace le tube
+         * (comme cmd), `> fichier` sur un etage producteur ecrit dans le
+         * fichier et le tube ne recoit alors rien. */
+        int ilen = clen;
+        int in = input_begin(cmd, &ilen);
+        if (in < 0) {
+            pipe_capture = 0;
+            input_end();
+            pipe_slot ^= 1;
+            continue;
+        }
+        int r = redir_begin(cmd, &ilen);
+        if (r < 0) {
+            input_end();
+            redir_end();
+            pipe_capture = 0;
+            pipe_slot ^= 1;
+            continue;
+        }
+        int stage_redirected = (redir_fd >= 0 || redir_fd == -2);
+        pipe_capture = !last && !stage_redirected;
+
+        if (k > 0 && in == 0) {
+            pipe_in = pipe_buf[pipe_slot ^ 1];
+            pipe_in_len = pipe_bytes[pipe_slot ^ 1];
+            pipe_in_pos = 0;
+            pipe_in_bound = 1;
+        } else {
+            pipe_in = NULL;
+            pipe_in_len = 0;
+            pipe_in_pos = 0;
+            pipe_in_bound = 0;
+        }
+
+        if (is_word(cmd, "call")) {
+            if (bat_call_local(cmd))
+                bat_call_label_inline(cmd);
+            else
+                bat_call_line(cmd);
+        } else if (is_word(cmd, "type"))
             (void)do_type(cmd);
         else
-            run_line(cmd, clen, "from a pipe");
+            run_line(cmd, ilen, "from a pipe");
 
+        redir_end();
+        input_end();
         pipe_capture = 0;
-        pipe_in = pipe_buf[pipe_slot];
-        pipe_in_len = pipe_bytes[pipe_slot];
-        pipe_in_pos = 0;
-        pipe_in_bound = !last;
         if (!last) {
             serial_write("shell: pipe carried ");
-            serial_write_dec(pipe_in_len);
+            serial_write_dec(pipe_bytes[pipe_slot]);
             serial_write(" bytes\n");
         }
         pipe_slot ^= 1;
@@ -6593,11 +6642,17 @@ static int do_type(const char *line)
              * does not have. */
             if (pipe_capture)
                 pipe_append(chunk, (uint64_t)got);
+            else if (redir_fd >= 0 || redir_fd == -2)
+                redir_write(chunk, (uint64_t)got);
             last = (unsigned char)chunk[got - 1];
         }
         vfs_close((int)fd);
-        if (!pipe_capture && last >= 0 && last != '\n')
-            serial_write("\n");
+        if (!pipe_capture && last >= 0 && last != '\n') {
+            if (redir_fd >= 0 || redir_fd == -2)
+                redir_write("\n", 1);
+            else
+                serial_write("\n");
+        }
     }
     return 1;
 }
@@ -8515,8 +8570,12 @@ static void cmd_curl(int argc, const char *const *argv)
                 shell_set_errorlevel(2);
                 return;
             }
-            if (form_len > 0 || upload_file != NULL || resume_kind != 0 || head || proxy_used || follow) {
-                put_line("CURL: MULTIPLEX HTTP/2 RESERVE A DEUX GET DIRECTS.");
+            /* Lot 20 : POST/PUT (-d/-T), reprise (-C), HEAD (-I) et proxy
+             * CONNECT marchent sur les deux flux ; -L reste refuse en
+             * multiplexe (une redirection par flux demanderait deux nouvelles
+             * requetes sur la meme connexion). */
+            if (follow) {
+                put_line("CURL: MULTIPLEX HTTP/2 SANS -L.");
                 serial_write("shell: curl refused - multiplex options exit=2\n");
                 curl_cleanup();
                 shell_set_errorlevel(2);
@@ -8650,7 +8709,8 @@ static void cmd_curl(int argc, const char *const *argv)
     int started;
     if (pair_mode) {
         const char *fetchdest2 = dest2[0] == '/' ? dest2 + 1 : dest2;
-        started = net_start_request_h2_pair(method, url, fetchdest, path2, fetchdest2);
+        started = net_start_request_h2_pair(method, url, fetchdest, form, form_len,
+                                             resume_off, path2, fetchdest2);
     } else {
         started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
     }
@@ -12265,13 +12325,20 @@ static int do_setlocal(const char *work, const char *who)
         int n = (int)(p - s);
         const char *en = "enabledelayedexpansion";
         const char *dis = "disabledelayedexpansion";
+        const char *ex = "enableextensions";
+        const char *dx = "disableextensions";
         int ok_en = (n == 22), ok_dis = (n == 23);
+        int ok_ex = (n == 16), ok_dx = (n == 17);
         for (int i = 0; i < n; i++) {
             if (ok_en && upper(s[i]) != upper(en[i])) ok_en = 0;
             if (ok_dis && upper(s[i]) != upper(dis[i])) ok_dis = 0;
+            if (ok_ex && upper(s[i]) != upper(ex[i])) ok_ex = 0;
+            if (ok_dx && upper(s[i]) != upper(dx[i])) ok_dx = 0;
         }
         if (ok_en) { delayed_expand = 1; serial_write("shell: delayed expansion on\n"); }
         else if (ok_dis) { delayed_expand = 0; serial_write("shell: delayed expansion off\n"); }
+        else if (ok_ex) serial_write("shell: setlocal extensions on\n");
+        else if (ok_dx) serial_write("shell: setlocal extensions off\n");
     }
     return 1;
 }
@@ -14804,6 +14871,12 @@ static int for_parse_tokens(const char *s, int *toks, int max)
     int n = 0;
     while (*s && n < max) {
         while (*s == ' ' || *s == ',') s++;
+        if (*s == '\0') break;
+        if (*s == '*') {           /* Lot 20 : tokens=* / tokens=N,* = reste */
+            toks[n++] = -1;
+            s++;
+            continue;
+        }
         if (!(*s >= '1' && *s <= '9')) break;
         int a = 0;
         while (*s >= '0' && *s <= '9') { a = a * 10 + (*s - '0'); s++; }
@@ -15013,7 +15086,8 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     serial_write(" tokens=");
     for (int i = 0; i < ntoks; i++) {
         if (i) serial_write(",");
-        serial_write_dec((uint64_t)toks[i]);
+        if (toks[i] < 0) serial_write("*");
+        else serial_write_dec((uint64_t)toks[i]);
     }
     serial_write(" usebackq=");
     serial_write_dec((uint64_t)usebackq);
@@ -15035,6 +15109,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         if (en == st) continue;
         /* split into fields on delimiters */
         char fields[32][64]; int fcount = 0;
+        int fend[32];
         int q = st;
         while (q < en && fcount < 32) {
             while (q < en) {
@@ -15052,6 +15127,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
                 fields[fcount][fl++] = fdata[q++];
             }
             fields[fcount][fl] = '\0';
+            fend[fcount] = q;
             fcount++;
             while (q < en) {
                 int isdel = 0;
@@ -15060,13 +15136,30 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
                 q++;
             }
         }
+        {
+        int last_ti = -1;
         for (int t = 0; t < ntoks; t++) {
-            int ti = toks[t] - 1;
             int fl = 0;
-            if (ti >= 0 && ti < fcount) {
-                while (fields[ti][fl] && fl < 63) { vals[t][fl] = fields[ti][fl]; fl++; }
+            if (toks[t] < 0) {
+                /* reste de la ligne apres le dernier jeton numerique */
+                int rs = st;
+                if (last_ti >= 0) rs = (last_ti < fcount) ? fend[last_ti] : en;
+                while (rs < en) {
+                    int isdel = 0;
+                    for (int d = 0; d < dn; d++) if (fdata[rs] == delims[d]) { isdel = 1; break; }
+                    if (!isdel) break;
+                    rs++;
+                }
+                while (rs < en && fl < 63) vals[t][fl++] = fdata[rs++];
+            } else {
+                int ti = toks[t] - 1;
+                last_ti = ti;
+                if (ti >= 0 && ti < fcount) {
+                    while (fields[ti][fl] && fl < 63) { vals[t][fl] = fields[ti][fl]; fl++; }
+                }
             }
             vals[t][fl] = '\0';
+        }
         }
         int tl = for_multi_subst(body, var, ntoks, vals, tmp, (int)sizeof tmp);
         if (tl < 0) {
@@ -15593,17 +15686,13 @@ static int batch_one(char *work, int len)
      * a FOR body can reach it. CALL to a label needs the reader's own position
      * and return stack, so a branch cannot carry one - the same whole-line rule
      * as GOTO, stated rather than half-honoured. */
-    if (is_word(work, "call")) {
-        if (bat_call_local(work)) {
+    /* Lot 20 : CALL accepte redirections et tube. Sans operateur, il est
+     * traite ici ; avec, il passe par le parseur d'operateurs plus bas. */
+    if (is_word(work, "call") && !bat_call_operators(work)) {
+        if (bat_call_local(work))
             bat_call_label_inline(work);
-            return 0;
-        }
-        if (bat_call_operators(work)) {
-            serial_write("shell: batch call refused - no redirect or pipe\n");
-            put_line("CALL N'ACCEPTE NI REDIRECTION NI PIPE.");
-            return 0;
-        }
-        bat_call_line(work);
+        else
+            bat_call_line(work);
         return 0;
     }
 
@@ -15618,6 +15707,15 @@ static int batch_one(char *work, int len)
             batch_builtin(work);
             return 0;
         }
+    }
+
+    /* Lot 20 : un tube est decoupe en etages avant tout parseur global :
+     * chaque etage porte ses propres redirections et son entree. */
+    if (pipe_present(work, len)) {
+        int n = pipeline_run(work, len);
+        redir_end();
+        input_end();
+        return n > 0 ? 1 : 0;
     }
 
     /* The command the branch/loop actually chose may carry a redirect; it is
@@ -15636,11 +15734,14 @@ static int batch_one(char *work, int len)
         return 0;
     }
 
-    if (pipe_present(work, len)) {
-        int n = pipeline_run(work, len);
+    if (is_word(work, "call")) {
+        if (bat_call_local(work))
+            bat_call_label_inline(work);
+        else
+            bat_call_line(work);
         redir_end();
         input_end();
-        return n > 0 ? 1 : 0;
+        return 0;
     }
 
     if (batch_builtin(work)) {
@@ -16299,9 +16400,84 @@ static int bat_collect(const char **pp, struct bat_span *spans, int max,
         }
         if (qn == 0 || q[0] == ';' || (q[0] == ':' && q[1] == ':'))
             continue;                /* blank line or comment: not a command */
-        if (is_word(q, "if") && q[qn - 1] == '(') {
-            *pp = p;
-            return -2;
+        /* Lot 20 : un bloc IF imbrique est recolte comme une seule ligne
+         * multi-lignes (de son en-tete a sa parenthese fermante) et rejoue
+         * par batch_one(), qui sait deja ouvrir un bloc. */
+        {
+            int tqn = qn;
+            while (tqn > 0 && (q[tqn - 1] == ' ' || q[tqn - 1] == '\t' || q[tqn - 1] == '\r'))
+                tqn--;
+            int is_if = 0;
+            if (tqn > 2 && q[tqn - 1] == '(' && is_word(q, "if")) {
+                int quotes = 0;
+                for (int x = 0; x < tqn - 1; x++) if (q[x] == '"') quotes++;
+                if ((quotes & 1) == 0) is_if = 1;
+            }
+            if (is_if) {
+                const char *chunk_end = NULL;
+                const char *scanp = p;
+                int ndepth = 1;
+                while (*scanp != '\0') {
+                    const char *ls = scanp;
+                    const char *le = scanp;
+                    while (*le != '\0' && *le != '\n') le++;
+                    int llen = (int)(le - ls);
+                    while (llen > 0 && (ls[llen - 1] == '\r' || ls[llen - 1] == ' '))
+                        llen--;
+                    const char *lq = ls;
+                    int lqn = llen;
+                    while (lqn > 0 && *lq == ' ') { lq++; lqn--; }
+                    scanp = (*le == '\n') ? le + 1 : le;
+                    if (lqn > 0 && lq[0] == ')') {
+                        int after = 1;
+                        while (after < lqn && lq[after] == ' ') after++;
+                        int is_else = 0;
+                        if (lqn - after >= 4) {
+                            const char *el = "else";
+                            is_else = 1;
+                            for (int x = 0; x < 4; x++)
+                                if (upper(lq[after + x]) != upper(el[x])) is_else = 0;
+                        }
+                        if (is_else) {
+                            /* `) else (` ferme un bloc et en ouvre un autre :
+                             * la profondeur ne change pas. */
+                            continue;
+                        }
+                        ndepth--;
+                        if (ndepth == 0) { chunk_end = le; break; }
+                        continue;
+                    }
+                    if (lqn > 2 && lq[lqn - 1] == '(' && is_word(lq, "if")) {
+                        /* is_word exige une fin de mot ; la ligne se termine par '(' */
+                        int iw = 0;
+                        const char *kw = "if";
+                        while (kw[iw] && iw < lqn && upper(lq[iw]) == upper(kw[iw])) iw++;
+                        if (kw[iw] == '\0' && iw < lqn && (lq[iw] == ' ' || lq[iw] == '\t')) {
+                            int quotes = 0;
+                            for (int x = 0; x < lqn - 1; x++) if (lq[x] == '"') quotes++;
+                            if ((quotes & 1) == 0) ndepth++;
+                        }
+                    }
+                }
+                if (chunk_end == NULL) {
+                    *pp = scanp;
+                    return -1;
+                }
+                int chunk_len = (int)(chunk_end - q);
+                if (n >= max) {
+                    *pp = scanp;
+                    return -3;
+                }
+                if (chunk_len > BAT_LINE_MAX - 1) {
+                    *pp = scanp;
+                    return -4;
+                }
+                spans[n].p = q;
+                spans[n].n = chunk_len;
+                n++;
+                p = scanp;
+                continue;
+            }
         }
         if (n >= max) {
             *pp = p;
@@ -16366,9 +16542,13 @@ static int bat_block_lines(struct bat_span *spans, int n,
         }
 
         if (is_word(work, "goto")) {
-            serial_write("shell: batch block refused - a control line inside a block\n");
-            put_line("PAS DE GOTO DANS UN BLOC.");
-            continue;
+            /* Lot 20 : GOTO dans un bloc quitte le bloc et saute au label,
+             * comme cmd. Le lecteur applique la demande apres la ligne. */
+            int gi = 0;
+            for (; work[gi] != '\0' && gi < BAT_LINE_MAX - 1; gi++)
+                bat_goto_req[gi] = work[gi];
+            bat_goto_req[gi] = '\0';
+            break;
         }
         if (bat_call_local(work)) {
             bat_call_label_inline(work);
@@ -16631,7 +16811,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
             continue;
         }
         int is_goto = is_word(work, "goto");
-        int is_local = bat_call_local(work);
+        int is_local = bat_call_local(work) && !bat_call_operators(work);
 
         /* GOTO is steering, not a command: it may bounce forever and spend no
          * command budget, which is exactly why it has its own cap inside
@@ -17179,13 +17359,10 @@ static void prompt_one(char *work, int len)
             put_line("CALL :LABEL N'EXISTE QUE DANS UN SCRIPT.");
             return;
         }
-        if (bat_call_operators(work)) {
-            serial_write("shell: prompt call refused - no redirect or pipe\n");
-            put_line("CALL N'ACCEPTE NI REDIRECTION NI PIPE.");
+        if (!bat_call_operators(work)) {
+            bat_call_line(work);
             return;
         }
-        bat_call_line(work);
-        return;
     }
 
     if (is_word(work, "set")) {
@@ -17198,6 +17375,13 @@ static void prompt_one(char *work, int len)
         }
     }
 
+    if (pipe_present(work, len)) {
+        pipeline_run(work, len);
+        redir_end();
+        input_end();
+        return;
+    }
+
     int in = input_begin(work, &len);
     if (in < 0)
         return;
@@ -17208,10 +17392,8 @@ static void prompt_one(char *work, int len)
         return;
     }
 
-    /* `a | b` next, after IF/FOR have cut the line down and after a trailing
-     * redirect has been taken off, so a stage is always a plain command. */
-    if (pipe_present(work, len)) {
-        pipeline_run(work, len);
+    if (is_word(work, "call")) {
+        bat_call_line(work);
         redir_end();
         input_end();
         return;

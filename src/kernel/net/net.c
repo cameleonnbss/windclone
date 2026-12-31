@@ -1300,13 +1300,15 @@ int net_start_request(const char *method, int secure, const char *url,
                          method, resume_offset > 0);
 }
 
-/* Lot 19 : two GET requests multiplexed on one HTTP/2 connection. */
+/* Lot 19/20 : two requests multiplexed on one HTTP/2 connection. */
 int net_start_request_h2_pair(const char *method, const char *url1,
-                              const char *dest1, const char *path2,
-                              const char *dest2)
+                              const char *dest1, const char *body, int len,
+                              uint64_t resume_offset,
+                              const char *path2, const char *dest2)
 {
     tls_set_http2_second(path2, dest2);
-    int r = queue_request(1, url1, dest1, NULL, 0, 0, 0, method, 0);
+    int r = queue_request(1, url1, dest1, body, len, resume_offset, 0,
+                          method, resume_offset > 0);
     if (r == 0) tls_set_http2_second(NULL, NULL);
     return r;
 }

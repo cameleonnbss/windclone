@@ -767,3 +767,62 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   - Les options `/o:` multiples de `dir` gardent la première clé ; les blocs
     `for` restent limités par `BAT_LINE_MAX` (1024 octets par ligne) et la
     profondeur de récursion du parseur batch.
+
+## Lot 20 — cmd.exe/batch : multiplexage des pipes et redirections, options curl en multiplex HTTP/2, structures batch natives (0.1.845)
+
+- Redirections et tubes (`pipeline_run` dans `src/kernel/ui/desktop/shell.c`) :
+  jusqu'à 8 étages (`PIPE_CMD_MAX` 1024 octets par étage), parsing des
+  redirections `<`, `>`, `>>`, `2>`, `2>>` par étage. Sur un étage
+  consommateur, `< fichier` remplace le tube (le producteur continue et ses
+  octets sont ignorés) ; sur un étage producteur, `> fichier` capte la sortie
+  et laisse le tube vide. Redirection en tête de ligne (`> f cmd`) acceptée,
+  redirections multiples acceptées (la dernière ouvre le fichier, la
+  précédente est refermée), `2>>` est un ajout réel en fin de fichier.
+  `type` respecte désormais la redirection de sa sortie (avant, il écrivait
+  toujours au terminal). Preuves `lot20.bat` : `LEADER`, `hi`, `err.txt`
+  contient deux erreurs `cannot open`, `type a.txt > stage.txt | findstr`
+  laisse le tube vide et le fichier complet, `sort < in.txt > sorted.txt`
+  ignore le tube, 4 étages `dir | findstr | findstr | sort`, `call :sub >
+  fichier` et `call :sub | findstr`.
+- Limite des tubes : les étages restent séquentiels (scheduler coopératif),
+  un tampon de 32 Kio par tube, 8 étages maximum ; un étage producteur
+  redirigé laisse un tube vide.
+- `curl` en multiplex HTTP/2 (deux flux 1 et 3 sur une connexion TLS h2,
+  travail HPACK/trames du lot 19 repris et étendu) : `net_start_request_h2_pair`
+  accepte corps, longueur et offset de reprise ; `tls.c` envoie
+  `content-length`/`content-type` et des trames DATA sur les deux flux pour
+  `-d` (POST) et `-T fichier` (PUT), envoie HEAD en `end_stream=1` et aucun
+  corps reçu n'est écrit pour HEAD (`bytes=0`). Le shell accepte `-d`, `-T`,
+  `-C`, `-I` et le proxy CONNECT en mode multiplex ; `-L` reste refusé en
+  multiplex (`shell: curl refused - multiplex options exit=2`).
+  Preuves `lot20mux.bat` : `post1/post2` (DATA 7 octets sur les deux flux,
+  status 200), `put1/put2` (DATA 26 octets), `head1/head2` (status 200,
+  `body=0`, `bytes=0`), reprise `-C 4` (status 206), proxy CONNECT 200
+  (`proxy=10.0.2.2:8888 streams=2 http2=1`).
+- Limites curl multiplex : deux flux maximum, corps d'envoi plafonné à
+  4095 octets, deuxième réponse plafonnée à 64 Ko, `-L` refusé, pas de
+  priorité ni Push Promise.
+- Batch (`lot20b.bat`) : `goto` dans un bloc `if/else` quitte le bloc
+  (demande `bat_goto_req` qui l'emporte sur le span du bloc), blocs
+  `if/else` imbriqués récoltés comme un seul span multi-lignes dans
+  `bat_collect` ; `setlocal EnableExtensions`/`DisableExtensions` acceptés
+  et journalisés (`shell: setlocal extensions on`) ; expansion retardée
+  `!V!`/`!COUNT!` évaluée à l'exécution dans `for /l` ; `call :label` dans un
+  bloc et hors bloc ; `for /f` `tokens=*` (ligne entière, `FULL=alpha=un
+  deux trois`) et `tokens=1,*` (`REST=alpha/un deux trois`, journal
+  `tokens=1,* usebackq=0 skip=0`). Preuves : `GOTO-BLOCK-OK`, `OUTER-1`,
+  `INNER-1`, `DELAY=iter-1-1` à `DELAY=iter-3-3`, `AFTER-FOR-V=iter-3`,
+  `AFTER-ENDLOCAL-V=1`, `DOUBLE=42`.
+- Limites batch restantes : `set /a` n'accepte pas les formes composées
+  (`+=`) ; `for /f` reste limité aux fichiers et aux tokens simples ; pas de
+  `call :label` avec arguments positionnels dans un bloc au-delà de ce que
+  le lot 18/19 fournit.
+- Scripts `rootfs/tmp/lot20.bat`, `lot20b.bat`, `lot20mux.bat` ; scénarios
+  QEMU `lot20`, `lot20b`, `lot20mux` dans `tools/tests/cmd-test.py`
+  (serveur TLS h2 8443 + proxy CONNECT 8888). Preuves : les trois scénarios
+  verts sur l'ISO 0.1.845, captures PNG réelles
+  `captures/cmd-lot20.png`, `cmd-lot20b.png`, `cmd-lot20mux.png` vérifiées
+  à l'œil, journaux `captures/cmd-lot20*.log` ; régressions lots 13 à 19
+  rejouées sur la même ISO (`lot13a`..`lot19mux`, rc=0), `make test-cxx`
+  rc=0 (dont `tar_tests` 261 passed), `test-python.py` (72 marqueurs) rc=0,
+  `test-pe.py` rc=0.

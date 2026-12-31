@@ -1565,3 +1565,17 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (ISO 0.1.844), et les captures des scénarios rejoués (`edge-v2-*.png`,
   `edge-v2-real-*.png`, `edge-fidelite-*.png`, `edge-forms-*.png`,
   `navigateur-lot2-*.png`, `navigateur-lot3-*.png`).
+
+## Lot cmd 0.1.845 (issue lot 20)
+
+- Aucun fichier tiers nouveau n'a été ajouté ce lot. Le multiplexage HTTP/2
+  étendu réutilise HPACK/BearSSL/trames du lot cmd 19 (0.1.810) déjà
+  crédités plus haut (BearSSL MIT, tables RFC 7541 comme données
+  normatives). Le code ajouté (pipes/redirections par étage, options curl
+  `-d`/`-T`/`-C`/`-I`/proxy en multiplex, structures batch `goto` en bloc,
+  blocs imbriqués, `setlocal`, expansion retardée, `call :label`, `for /f
+  tokens=*`) et les tests sont du code original WindClone sous licence MIT.
+- Captures PNG réelles de QEMU sur l'ISO 0.1.845 (vérifiées à l'œil) :
+  `captures/cmd-lot20.png`, `captures/cmd-lot20b.png`,
+  `captures/cmd-lot20mux.png`, avec journaux `captures/cmd-lot20*.log` et
+  `captures/cmd-lot20-server.log`.

@@ -620,7 +620,8 @@ static int h2_send_request(void)
         rv[rn] = '\0';
         h2_add_header("range", rv);
     }
-    if (si == 0 && post_len > 0) {
+    int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
+    if (post_len > 0 && !h2_head) {
         char cl[16]; int cn = 0;
         int v = post_len; char tmp[12]; int tn = 0;
         if (!v) tmp[tn++] = '0';
@@ -646,21 +647,23 @@ static int h2_send_request(void)
         vl[vn] = '\0';
         if (nn > 0) h2_add_header(nm, vl);
     }
-    int end = (si > 0 || post_len == 0 || (req_method[0] == 'H' && req_method[1] == 'E')) ? 0x1 : 0;
+    int end = (post_len == 0 || h2_head) ? 0x1 : 0;
     if (h2_queue_frame(1, 0x4 | end, sid, h2_hblk, h2_hdrlen) != 0) return -1;
     serial_write("http2: send HEADERS stream=");
     h2_wrdec((uint64_t)sid);
     serial_write(" hpack=");
     h2_wrdec((uint64_t)h2_hdrlen);
-    serial_write(end ? " end_stream=1\n" : "\n");
-    if (si == 0 && post_len > 0) {
+    serial_write(end ? " end_stream=1\n" : " end_stream=0\n");
+    if (post_len > 0 && !h2_head) {
         int off = 0;
         while (off < post_len) {
             int n = post_len - off;
             if (n > 16384) n = 16384;
             uint8_t flags = (off + n >= post_len) ? 0x1 : 0;
-            if (h2_queue_frame(0, flags, 1, (const uint8_t *)post_body + off, n) != 0) return -1;
-            serial_write("http2: send DATA stream=1 bytes=");
+            if (h2_queue_frame(0, flags, sid, (const uint8_t *)post_body + off, n) != 0) return -1;
+            serial_write("http2: send DATA stream=");
+            h2_wrdec((uint64_t)sid);
+            serial_write(" bytes=");
             h2_wrdec((uint64_t)n);
             serial_write("\n");
             off += n;
@@ -886,10 +889,12 @@ static int finish_h2_response(void)
 {
     h2_used_last = 1;
     int total = 0;
+    int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
     for (int si = 0; si < h2_nstreams; si++) {
         const char *d = si == 0 ? dest : h2_dest2;
         const uint8_t *bodyp = si == 0 ? app : h2_body2;
         int blen = si == 0 ? app_len : h2_body2_len;
+        if (h2_head) blen = 0;
         int idx = tmpfs_lookup(d);
         if (idx < 0) idx = tmpfs_create(d);
         if (idx < 0) {
