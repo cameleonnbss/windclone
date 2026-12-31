@@ -1488,7 +1488,10 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return (int64_t)h;
     }
     case WIN32_API__endthreadex:
-        ucrt_exit_logged((int)(uint32_t)a1);
+        serial_write("ucrt: _endthreadex code ");
+        serial_write_signed((int)(uint32_t)a1);
+        serial_write("\n");
+        wt_exit_current(f, (int)(uint32_t)a1, upcalled);
         return 0;
 
     /* --- UCRT : temps -------------------------------------------------- */

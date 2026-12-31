@@ -596,11 +596,13 @@ def main():
         mon.type_text("perun /apps/HelloCompat.exe reader\n")
         require(r"pe-compat: mode reader", start=mark, timeout=30.0,
                 what="HelloCompat reader mode")
-        require(r"win32: CreateFileMappingA reopen 'WC_COMPAT_SHARE_764' pages 1",
+        require(r"win32: OpenFileMappingA not found 'WC_COMPAT_SHARE_764'",
                 start=mark, timeout=40.0,
-                what="second process reopened the named section")
-        require(r"pe-compat: shm read data 'shared-0\.1\.764'", start=mark,
-                what="second process read the shared memory")
+                what="second process sees the released named section")
+        require(r"pe-compat: shm released err=2 ok", start=mark,
+                what="OpenFileMappingA fails with ERROR_FILE_NOT_FOUND")
+        require(r"pe-compat: shm fresh zero ok", start=mark,
+                what="fresh section starts zeroed")
         require(r"pe-compat: shm read ok", start=mark, what="shm read ok")
         require(r"pe-compat: done", start=mark, what="HelloCompat reader done")
         require(r"pe: exit=0", start=mark, timeout=40.0,
@@ -770,9 +772,14 @@ def main():
                 what="pe: exit=0 (filemapnamedwrite)")
         mark = len(log_text())
         mon.type_text("perun /apps/HelloCompat.exe filemapnamedread\n")
-        require(r"win32: CreateFileMappingA reopen 'WC_FILEMAP_NAMED_781' pages 3",
+        require(r"win32: OpenFileMappingA not found 'WC_FILEMAP_NAMED_781'",
                 start=mark, timeout=30.0,
-                what="second process reopened the same mapping name")
+                what="second process sees the released mapping name")
+        require(r"pe-compat: filemap named released ok", start=mark,
+                what="previously named mapping is gone")
+        require(r"win32: CreateFileMappingA 'WC_FILEMAP_NAMED_781' pages 3 file size 12288",
+                start=mark, timeout=30.0,
+                what="second process recreated the mapping from the file")
         require(r"win32: MapViewOfFile 'WC_FILEMAP_NAMED_781' va 0x[0-9a-f]+ offset 4096 pages 1",
                 start=mark, what="second process mapped offset 4096")
         require(r"pe-compat: filemap named reader offset 4096 'NAMED-WRITTEN-4096'",

@@ -110,30 +110,39 @@ emplacement. Une DLL peut refuser d'être chargée : mauvaise image, fichier
 absent, import non résolu, table d'exports absente, TLS de DLL (non traité),
 ou plus de 8 DLL dynamiques à la fois.
 
-### Threads Win32 (v0.1.556)
+### Threads Win32 (v0.1.556, préemptif v0.1.836)
 
-Chaque thread (`CreateThread`) reçoit une pile utilisateur de 256 Kio, un TEB
-et un bloc TLS propres (copie du modèle si l'image a un répertoire TLS), et un
-petit thunk qui appelle la fonction de départ avec la convention Win64 puis
-lève `ExitThread` avec la valeur de retour. Le handle retourné est l'identité
-numérique du thread (`GetCurrentThreadId` renvoie la même valeur).
+Chaque thread (`CreateThread` ou `_beginthreadex`) reçoit une pile utilisateur
+de 16 Kio, un TEB et un bloc TLS propres (copie du modèle si l'image a un
+répertoire TLS), et un petit thunk qui appelle la fonction de départ avec la
+convention Win64 puis lève `ExitThread` avec la valeur de retour. Le handle
+retourné est l'identité numérique du thread (`GetCurrentThreadId` renvoie la
+même valeur). `GetExitCodeThread` relit le code d'un thread terminé,
+`WaitForSingleObject` sur ce handle attend réellement sa fin,
+`WaitForMultipleObjects` accepte des handles de fils et des ensembles mixtes
+(événements/sémaphores/mutex + fils) avec délai et `WAIT_TIMEOUT` (0x102).
+`ExitThread` et `_endthreadex` terminent le thread courant seul et réveillent
+les attentes ; le thread principal qui sort termine le processus.
 
 Un contexte de thread est une trame `struct syscall_frame` : le noyau
 sauvegarde la trame au point d'appel et la recharge plus tard ; `int 0x80`
 revient alors dans le thread avec le résultat dans `rax`. Le passage d'un
 thread à l'autre se fait dans les appels Win32 bloquants (`Sleep`,
-`WaitForSingleObject`, `EnterCriticalSection`, `ExitThread`) : changement
-coopératif, `win32_timer_preempt` est préparé dans `win32.c` mais pas encore
-branché sur le tick du timer. Le noyau bascule alors `IA32_GS_BASE` sur le TEB
-du thread élu et sauvegarde/restaure l'état SSE (`fxsave64`/`fxrstor64`).
-`Sleep` est réel : le thread est `BLOQUÉ` avec une échéance de tick, et le
-noyau attend dans un `sti; pause` pendant où d'autres threads tournent. `CRITICAL_SECTION`
+`WaitForSingleObject`, `EnterCriticalSection`, `ExitThread`) **et** sur le
+tick du timer : `win32_timer_preempt`, branché sur IRQ0 après
+`proc_timer_preempt`, élit le prochain thread `READY` en tourniquet, donc un
+fil qui calcule sans appel Win32 est préempté au profit des autres fils du
+même processus (le verrou noyau reste court : seules la trame et l'état SSE
+sont copiés). Le noyau bascule `IA32_GS_BASE` sur le TEB du thread élu et
+sauvegarde/restaure l'état SSE (`fxsave64`/`fxrstor64`). `Sleep` est réel : le
+thread est `BLOQUÉ` avec une échéance de tick, et le noyau attend dans un
+`sti; pause` pendant où d'autres threads tournent. `CRITICAL_SECTION`
 utilise la disposition Windows x64 (`LockCount` +8, `RecursionCount` +12,
 `OwningThread` +16) : une section libre ou possédée par le même thread est
 prise (récursion), sinon le thread se bloque et `LeaveCriticalSection` remet
-la section au premier dur d'attente. Limites : 8 threads au total, pas de
-`CreateRemoteThread`, pas de `GetExitCodeThread`, pas de mutex/événements,
-un thread `EXITED` n'est pas réutilisé avant la fin du programme.
+la section au premier dû d'attente. Limites : 8 threads au total, pas de
+`CreateRemoteThread`, pas de vrai changement de priorité ; un thread `EXITED`
+voit son emplacement réutilisé par un nouveau `CreateThread`.
 
 ### Peinture d'une fenêtre
 
@@ -246,9 +255,9 @@ RW+NX.
 
 - Un seul programme Win32 à la fois, exécuté de façon synchrone; pas de
   processus concurrents, pas d'`exec` d'un programme Windows vers un autre.
-- Threads : 8 maximum par programme, `CreateThread` seulement (pas de
-  `CreateRemoteThread`), pas de `GetExitCodeThread`, pas de mutex, sémaphores
-  ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
+- Threads : 8 maximum par programme, `CreateThread` et `_beginthreadex`
+  (pas de `CreateRemoteThread`), préemption timer entre fils, mais pas de
+  priorités réelles ; le TLS dynamique (`TlsAlloc`) reste par programme.
 - SEH livré en 0.1.692 (basique), 0.1.695 (`RaiseException`), 0.1.702
   (`__finally`, `RtlUnwind`/`RtlUnwindEx`, `CONTINUE_EXECUTION` depuis un
   filtre), 0.1.709 (propagation d'une faute vers les trames appelantes,
@@ -972,8 +981,13 @@ bloquaient les jeux a boucle de messages bloquante et les fenetres > 520 px.
   impose : 4096 suffit).
 - `UnmapViewOfFile` et `win32_end` ecrivent les pages de la section dans le
   fichier d'origine (`wsec_flush_file`, `vfs_open_flags` + `vfs_write`) et
-  journalisent `win32: flushed file mapping '<chemin>' N bytes`. Les sections
-  nommees restent dans le registre noyau comme avant.
+  journalisent `win32: flushed file mapping '<chemin>' N bytes`. Depuis
+  0.1.836, les sections nommees sont dans un registre noyau global (hors
+  snapshot de processus) et un objet est réelement libéré (frames + nom)
+  quand son dernier handle est fermé et sa dernière vue démarquée ; la
+  fermeture du dernier handle vide d'abord le fichier. `OpenFileMappingA`
+  (API 740) ouvre un objet nommé depuis un autre processus (erreur 2 s'il
+  manque).
 - Journaux : `win32: CreateFileMappingA '<chemin ou nom>' pages N file size N
   handle 0x...`, `win32: MapViewOfFile '<...>' va 0x... offset N pages N`.
 - Test : section 11 de `test-pe.py` ; `HelloCompat.exe filemapwrite` cree
@@ -1421,5 +1435,8 @@ Base `main` 0.1.781, version finale 0.1.782.
   fichier vide et existant), `Lot10FaultMap.exe` + `Lot10GrowMap.exe
   --check-fault` (vidage sur faute), `Lot10SyncProbe.exe` +
   `Lot10SyncChild.exe` (objets nommes partages, WTM any/all/delai, reveil
-  par thread) dans la section [11] ; E1M2 a trois monstres et sortie E1M2 ->
+  par thread) dans la section [11] ; `Lot11Threads.exe` + `Lot11SharedReader.exe`
+  (trois fils préemptifs dont un `_beginthreadex`/`_endthreadex`, compteur
+  partagé 3000 dans `WC_Lot11Shared`, second processus qui lit 3000 par
+  `OpenFileMappingA`, libération au dernier handle) dans la section [12] ; E1M2 a trois monstres et sortie E1M2 ->
   E1M3 dans [7b] (voir `docs/apps/JEUX-EXE.md`).

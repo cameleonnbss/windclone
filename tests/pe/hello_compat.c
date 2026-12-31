@@ -343,6 +343,27 @@ static void test_shm(const char *arg)
         say("pe-compat: shm write ");
         say(ok ? "ok\n" : "FAIL\n");
     } else if (has_word(arg, "reader")) {
+        /* v0.1.830: the writer exited after unmapping, so its last handle is
+         * gone and the named section is released. OpenFileMappingA must then
+         * fail with ERROR_FILE_NOT_FOUND; a fresh section starts zeroed. */
+        int released = 0;
+        SetLastError(0);
+        HANDLE old = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
+        if (old) {
+            CloseHandle(old);
+            say("pe-compat: shm released err=0 FAIL\n");
+        } else {
+            DWORD err = GetLastError();
+            say("pe-compat: shm released err=");
+            say_num(err);
+            if (err == 2) {
+                say(" ok\n");
+                released = 1;
+            } else {
+                say(" FAIL\n");
+            }
+        }
+        int fresh = 0;
         HANDLE hm = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE,
                                        0, 4096, name);
         int ok = 0;
@@ -350,17 +371,17 @@ static void test_shm(const char *arg)
             char *view = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0, 0,
                                                4096);
             if (view) {
-                if (memcmp(view, "shared-0.1.764", 15) == 0)
-                    ok = 1;
-                say("pe-compat: shm read data '");
-                for (int i = 0; i < 15; i++)
-                    if (view[i] >= 32 && view[i] < 127) {
-                        char c[2] = { view[i], 0 };
-                        say(c);
-                    }
-                say("'\n");
+                fresh = 1;
+                for (int i = 0; i < 64; i++)
+                    if (view[i] != 0)
+                        fresh = 0;
+                say("pe-compat: shm fresh zero ");
+                say(fresh ? "ok\n" : "FAIL\n");
                 UnmapViewOfFile(view);
+                if (released && fresh)
+                    ok = 1;
             }
+            CloseHandle(hm);
         }
         say("pe-compat: shm read ");
         say(ok ? "ok\n" : "FAIL\n");
@@ -590,9 +611,25 @@ static void test_filemap_named_write(void)
 
 static void test_filemap_named_read(void)
 {
-    /* Second process: same mapping name, no file handle at all. */
-    HANDLE hm = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE,
-                                   0, 4096, "WC_FILEMAP_NAMED_781");
+    /* v0.1.830: the writer closed its mapping and file handles, so the named
+     * section is released. Reopen the file itself and map it again with the
+     * same name: the bytes flushed at Unmap/CloseHandle are on disk. */
+    SetLastError(0);
+    HANDLE old = OpenFileMappingA(FILE_MAP_READ, FALSE, "WC_FILEMAP_NAMED_781");
+    if (old) {
+        CloseHandle(old);
+        say("pe-compat: filemap named released FAIL\n");
+    } else {
+        DWORD err = GetLastError();
+        say("pe-compat: filemap named released ");
+        say(err == 2 ? "ok\n" : "FAIL\n");
+    }
+    HANDLE fh = CreateFileA("/tmp/compat_named.bin", GENERIC_READ | GENERIC_WRITE,
+                            0, 0, OPEN_EXISTING, 0, 0);
+    HANDLE hm = INVALID_HANDLE_VALUE;
+    if (fh != INVALID_HANDLE_VALUE)
+        hm = CreateFileMappingA(fh, 0, PAGE_READWRITE, 0, 0,
+                                "WC_FILEMAP_NAMED_781");
     int ok = 0;
     if (hm) {
         char *view = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
@@ -618,6 +655,10 @@ static void test_filemap_named_read(void)
         say_num(GetLastError());
         say("\n");
     }
+    if (hm != INVALID_HANDLE_VALUE)
+        CloseHandle(hm);
+    if (fh != INVALID_HANDLE_VALUE)
+        CloseHandle(fh);
     say("pe-compat: filemap named read ");
     say(ok ? "ok\n" : "FAIL\n");
 }
