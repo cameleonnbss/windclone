@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -76,6 +77,10 @@ static void host_store_stat(const struct stat *st, struct wc_stat *out)
     out->gid = (uint32_t)st->st_gid;
     out->ino = (uint64_t)st->st_ino;
     out->nlink = (uint32_t)st->st_nlink;
+    if (S_ISCHR(st->st_mode) || S_ISBLK(st->st_mode)) {
+        out->rdev_major = (uint32_t)major(st->st_rdev);
+        out->rdev_minor = (uint32_t)minor(st->st_rdev);
+    }
     if (S_ISDIR(st->st_mode))
         out->type = WC_ENTRY_DIR;
     else if (S_ISLNK(st->st_mode))
@@ -643,6 +648,23 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         host_prio_set[spid] = 1;
         return 0;
     }
+    case SYS_MKNOD: {
+        const char *path = (const char *)a0;
+        mode_t mode = (mode_t)a1;
+        long dev = a2;
+        unsigned maj = (unsigned)((dev >> 16) & 0xFFFF);
+        unsigned min = (unsigned)(dev & 0xFFFF);
+        if (mknod(path, mode, makedev(maj, min)) < 0)
+            return neg_errno();
+        return 0;
+    }
+    case SYS_MOUNT_FLAGS:
+        return -ENOSYS;
+    case SYS_REMOUNT:
+        return -ENOSYS;
+    case SYS_DISK_SCAN:
+    case SYS_DISK_RELOAD:
+        return 0;
     default:
         return -38; /* ENOSYS, as the kernel would answer */
     }
