@@ -3082,6 +3082,7 @@ void syscall_handler(struct syscall_frame *f)
         else if (sp->uid == 0 || want == sp->uid) {
             sp->uid = want;
             sp->ruid = want;
+            proc_publish_ids();
             f->rax = 0;
         } else {
             f->rax = (uint64_t)(int64_t)WC_EPERM;
@@ -3096,6 +3097,7 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)(int64_t)WC_EPERM;
         else if (sg->uid == 0 || want == sg->gid) {
             sg->gid = want;
+            proc_publish_ids();
             f->rax = 0;
         } else {
             f->rax = (uint64_t)(int64_t)WC_EPERM;

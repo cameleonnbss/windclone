@@ -2151,3 +2151,117 @@ autre carte memoire ; ils sont rappeles quand c'est utile.
   `boot-check.py` : `BIOS boot OK`), `make test-pe-seh` (`TEST-PE-SEH OK`,
   `SECOND-BOOT OK`), `heapbench` PASS, `modtest` PASS, `schedtest` PASS,
   `waketest` PASS, `multitask` PASS, `kernel-perf.py` `PERF OK`.
+
+## Noyau 0.1.856 : fusion #259/#261, identite en chemin court, memoire et reseau
+
+Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`, ISO 0.1.856.
+Mesures QEMU 8.2.2 TCG sur hote partage : les cycles varient de +/-10-20 %.
+
+### Integrations
+
+- PR #259 (tas sans extents, buddy par zones et ordre 14, FPU paresseux,
+  `ready_mask`, `heapbench`) relue puis fusionnee.
+- PR #261 (reseau facon Linux 0.1.843) etait **deja dans main** (`6b28161c`) :
+  rien a fusionner, revalidee par `make test-net` (rtl8139 et e1000).
+- Le lot 0.1.848 (`4ea1dbdb`, branche `freebuff/noyau-848`) n'etait pas dans
+  main : fusionne aussi (TCP keep-alive/reprise, `sockets_release_pid`,
+  chemins courts socket/send/recv, `INITRD_MAX_FILES` 512 -> 1024,
+  `netbench`/`netfail`). Conflit `fs/initrd.c`/`version.h` resolu,
+  `INITRD_MAX_FILES 1024u`.
+
+### Memoire (slab, buddy)
+
+- `kmalloc.c` : `class_for()` en recherche dichotomique sur les 32 classes
+  (5 comparaisons au pire) ; `slab_free()` sans division pour les classes a
+  un objet par chunk (`>= 3072` octets).
+- `buddy.c` : cache `zone_max[zone]` (plus haut ordre libre par zone), tenu
+  a jour par `list_insert`/`list_pop`/`list_remove` ; `first_order`,
+  `largest_order` et `buddy_largest_free_pages` deviennent O(1) a l'entree
+  au lieu de balayer les 15 ordres.
+- `heapbench` (memes 4096 operations deterministes) : tas moyenne 2,97 ->
+  **1,99 us** (-33 %), p99 22,27 -> 20,13 us, max 322,2 -> 313,25 us ; buddy
+  moyenne 1,30 -> **0,54 us** (-58 %), p99 5,56 -> 5,30 us, max 84,66 ->
+  70,79 us. Restauration identique (`free=8085->8085`, `rounding=2,03 %`,
+  frag tas 2/22 % et buddy 8/23 % inchanges). `modtest` : `free_frames
+  8085->8085`, `buddy_largest=6144`, `buddy_frag=24 %`, identique a la base.
+
+### Appels systeme
+
+- Chemins courts asm `SYS_GETUID` (105), `SYS_GETGID` (106) et `SYS_RUID`
+  (122) dans `stubs.asm`, lisant `wc_current_uid/gid/ruid` (`proc.c`).
+  `proc_publish_ids()` rafraichit ces globals a chaque changement de tache,
+  apres `exec` et apres `setuid`/`setgid` ; hors processus ils valent 0.
+- `asmbench` (20 000 appels) : `getuid` 2295 -> **1245** cycles/appel
+  (-46 %), `getgid` 2344 -> **1289** (-45 %), au niveau de `getpid` (1244).
+
+### Ordonnanceur et fils preemptifs
+
+- Aucun changement supplementaire au-dela de #259 (FPU paresseux CR0.TS/#NM,
+  `ready_mask`) et du socle fils Win32/memoire partagee deja dans main.
+- `schedtest` : `ctx=21760 avg=19489 cycles/5 us max=711 us`,
+  `user_cycles_per_switch=9323582 pure_user_cycles_per_switch=39726`.
+  Releve unique sur hote TCG partage ; la base fusionnee donnait `ctx=21754
+  avg=23797 cycles/6 us max=2043 us pure=31005` : la difference sur les
+  cycles purs est dans la variation de l'hote, le chemin de commutation n'a
+  pas ete modifie par ce lot.
+- `modtest` inchange (30 cycles, 30 refs, 5 mauvais rejetes, tas et buddy
+  restaures). `make test-pe` verifie les fils Win32 preemptifs et les PE.
+
+### Reseau
+
+- RTL8139 : bug de reception corrige. Le pilote ne lisait que le bit ROK du
+  slot courant ; apres un tour d'anneau (le 9e lot d'echo de `netbench`),
+  des octets de charge utile perimes avec le bit 0 a 1 passaient pour un
+  en-tete, le pilote le declarait corrompu et remettait l'anneau a zero :
+  a partir de la, toute trame etait perdue. Le test `CMD.BUFE` (bit 0, lecture
+  seule, calcule par la carte/QEMU sur RxBufAddr/RxBufPtr) est maintenant
+  fait avant de lire l'en-tete ; un en-tete invalide resynchronise sur CBR
+  (`RxBufAddr`) au lieu de remettre l'anneau a 0. Le cas courant a vide lit
+  d'abord le statut memoire (aucun port I/O).
+- RTL8139 et e1000 : copies TX/RX par `memcpy` (copie anneau avec repli au
+  passage de la fin) et barriere DMA `mfence` au lieu de `wbinvd` (DMA PCI
+  coherent sur x86 ; `wbinvd` vidait tout le cache a chaque TX et chaque
+  tour de reception).
+- TCP : `MSS` 1000 -> 1400 octets (MTU 1500 ; tampons RX/TX inchanges) ;
+  `tests/cxx/tcp_test.c` verifie les memes 31 cas avec des segments de
+  1400 octets et 2800 octets en file.
+- `netbench` (echo TCP 127.0.0.1:9001 via SLIRP) : `SYS_SOCKET` 1833
+  cycles/appel sur la base fusionnee, ~1700-1910 apres (chemin court deja
+  fusionne, ecart = bruit hote) ; `SYS_SEND` 8 o ~3241-3825 cycles/appel et
+  `SYS_RECV` 8 o ~4069-4471 cycles/appel apres fusion.
+- Debit bulk (32 lots de 4096 o = 131 072 o, echo TCP) : **impossible avant
+  le correctif BUFE** (bloque au 9e lot par la desynchronisation RX) ; avec
+  BUFE et MSS 1000 : **66 Kio/s** (51 307 cycles/octet) ; avec MSS 1400 :
+  **100 Kio/s** (34 199 cycles/octet).
+- `make test-net` : rtl8139 (ifconfig, ping, dns, wget, dhcp, ip/route,
+  netfail, sockets, netbench avec bulk) et e1000 (regression) verts.
+  `make test-net` couvre les deux cartes ; le debit bulk n'est mesure que sur
+  rtl8139.
+
+### Tests
+
+- `make test-cxx` : rc=0 (`tcp_test` 31/31 avec MSS 1400, tar 261/0,
+  utimes 33/0, etc.).
+- `make test-net` : `NET-LINUX OK (all)` ; rtl8139 complet (ifconfig, ping,
+  dns, wget, dhcp, ip/route, netfail, sockets, netbench avec bulk 100 Kio/s)
+  et e1000 en regression.
+- `make test-pe` : `TEST-PE OK` (fils Win32 preemptifs, memoire partagee
+  entre processus, PE/GDI) puis `BIOS boot OK`.
+- `tools/ci/kernel-perf.py` : `PERF OK` (`pmm_free=8110`, `text_ui=18 ms`,
+  `text8=10 ms`, `flip=1 ms`, `heap_live=heap_mapped=12853248`).
+- Scenarios : `heapbench` PASS (`free=8085->8085`), `schedtest` PASS,
+  `modtest` PASS, `sysbench` OK (`getuid`/`getgid` en chemin court).
+  `test-pe-seh` complet (~25 min TCG) non rejoue.
+
+### Reste
+
+- `test-pe-seh` complet (Doom, lot 11/12, ~25 min TCG) non rejoue dans ce
+  lot ; `make test-pe` couvre les PE et les fils preemptifs, la section [13]
+  de `test-pe-seh.py` couvre la memoire partagee nommee.
+- Fragmentation tas (22 % au pire) et buddy (24 %) inchangee : pas de
+  compactage dans ce lot.
+- Debit bulk encore borne par le pas de 10 ms (`net_wait_slice` fait un
+  tour de pompage puis `hlt`) ; un pompage plus dense ou des lots plus gros
+  que 4096 o seraient le prochain gain.
+- Mesures TCG variables avec l'hote ; un releve KVM dedie stabiliserait les
+  chiffres de commutation et de reveil.

@@ -152,7 +152,7 @@ int main(void)
 {
     static const uint8_t our_ip[4] = { 10, 0, 2, 15 };
     static const uint8_t peer_ip[4] = { 10, 0, 2, 2 };
-    uint8_t data[2000], buf[64];
+    uint8_t data[2800], buf[64];
     uint32_t snd, rcv;
     uint16_t dport;
 
@@ -168,12 +168,12 @@ int main(void)
     for (int i = 0; i < (int)sizeof data; i++)
         data[i] = (uint8_t)(i * 7 + 3);
     ok(tcp_send_conn(h, data, (int)sizeof data) == (int)sizeof data,
-       "send: 2000 bytes queued");
+       "send: 2800 bytes queued");
     tcp_pump_all();
-    ok((tx_flags() & 0x18) == 0x18 && tx_seq() == snd && tx_plen() == 1000,
-       "send: first 1000-byte segment leaves with seq=snd_una");
-    ok(memcmp(&last_frame[PAY_OFF], data, 1000) == 0,
-       "send: payload matches ring bytes 0..999");
+    ok((tx_flags() & 0x18) == 0x18 && tx_seq() == snd && tx_plen() == 1400,
+       "send: first 1400-byte segment leaves with seq=snd_una");
+    ok(memcmp(&last_frame[PAY_OFF], data, 1400) == 0,
+       "send: payload matches ring bytes 0..1399");
 
     /* Pas de renvoi avant le RTO. */
     ticks += 19;
@@ -185,24 +185,24 @@ int main(void)
     ticks += 1;
     tcp_pump_all();
     ok(last_len > 0 && (tx_flags() & 0x18) == 0x18 &&
-       tx_seq() == snd && tx_plen() == 1000,
+       tx_seq() == snd && tx_plen() == 1400,
        "RTO: lost segment retransmitted with same seq");
-    ok(memcmp(&last_frame[PAY_OFF], data, 1000) == 0,
+    ok(memcmp(&last_frame[PAY_OFF], data, 1400) == 0,
        "RTO: retransmitted payload identical");
 
     /* ACK du premier segment : le second part aussitot. */
-    inject(0x10, rcv, snd + 1000, NULL, 0, dport);
+    inject(0x10, rcv, snd + 1400, NULL, 0, dport);
     tcp_pump_all();
-    ok((tx_flags() & 0x18) == 0x18 && tx_seq() == snd + 1000 &&
-       tx_plen() == 1000,
-       "ACK: next queued segment sent (seq=snd_una+1000)");
-    ok(memcmp(&last_frame[PAY_OFF], data + 1000, 1000) == 0,
-       "ACK: second segment carries ring bytes 1000..1999");
+    ok((tx_flags() & 0x18) == 0x18 && tx_seq() == snd + 1400 &&
+       tx_plen() == 1400,
+       "ACK: next queued segment sent (seq=snd_una+1400)");
+    ok(memcmp(&last_frame[PAY_OFF], data + 1400, 1400) == 0,
+       "ACK: second segment carries ring bytes 1400..2799");
 
     /* ---- 2. hors-sequence, donnees normales, sonde keep-alive du pair ---- */
     const uint8_t bad[5] = { 'b', 'a', 'd', '!', '!' };
     last_len = 0;
-    inject(0x18, rcv + 100, snd + 1000, bad, 5, dport);
+    inject(0x18, rcv + 100, snd + 1400, bad, 5, dport);
     ok(last_len > 0 && (tx_flags() & 0x10) && tx_plen() == 0 &&
        tx_ack() == rcv,
        "out-of-order: duplicate ACK for expected rcv_nxt");
@@ -211,18 +211,18 @@ int main(void)
 
     const uint8_t hello[5] = { 'h', 'e', 'l', 'l', 'o' };
     last_len = 0;
-    inject(0x18, rcv, snd + 1000, hello, 5, dport);
+    inject(0x18, rcv, snd + 1400, hello, 5, dport);
     ok(last_len > 0 && (tx_flags() & 0x10) && tx_ack() == rcv + 5,
        "in-order: ACK advances rcv_nxt by 5");
     int nr = tcp_read_conn(h, buf, (int)sizeof buf);
     ok(nr == 5 && memcmp(buf, hello, 5) == 0,
        "in-order: application reads the 5 bytes");
     rcv += 5;
-    inject(0x10, rcv, snd + 2000, NULL, 0, dport);   /* solde le 2e segment */
+    inject(0x10, rcv, snd + 2800, NULL, 0, dport);   /* solde le 2e segment */
 
     /* Sonde keep-alive du pair : seq = rcv_nxt - 1, zero octet. */
     last_len = 0;
-    inject(0x10, rcv - 1, snd + 2000, NULL, 0, dport);
+    inject(0x10, rcv - 1, snd + 2800, NULL, 0, dport);
     ok(last_len > 0 && (tx_flags() & 0x10) && tx_plen() == 0 &&
        tx_ack() == rcv,
        "keep-alive probe from peer answered with ACK");
@@ -235,10 +235,10 @@ int main(void)
     ticks += 1;
     tcp_pump_all();
     ok(last_len > 0 && (tx_flags() & 0x10) && tx_plen() == 0 &&
-       tx_seq() == snd + 2000 - 1,
+       tx_seq() == snd + 2800 - 1,
        "keep-alive: zero-payload probe with seq=snd_nxt-1");
     /* Le pair repond : la connexion reste etablie, compteur remis a zero. */
-    inject(0x10, rcv, snd + 2000, NULL, 0, dport);
+    inject(0x10, rcv, snd + 2800, NULL, 0, dport);
     ok(tcp_connected_conn(h) && !tcp_failed_conn(h),
        "keep-alive: peer answer keeps connection alive");
     int probes = 0;

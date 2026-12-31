@@ -280,6 +280,7 @@ def run_rtl8139(iso, echo):
         wait_for(log, r"netbench: socket 12000 calls = \d+ cycles/call", 120, mark)
         wait_for(log, r"netbench: send 960 calls = \d+ cycles/call", 120, mark)
         wait_for(log, r"netbench: recv 960 calls = \d+ cycles/call", 120, mark)
+        wait_for(log, r"netbench: bulk 131072 bytes = \d+ cycles/byte \d+ KiB/s", 120, mark)
         wait_for(log, r"netbench: user selftest ok", 120, mark)
         wait_for(log, r"shell: netbench exited with 0", 30, mark)
         print("  ok  netbench: socket/send/recv mesures, selftest utilisateur OK")

@@ -11,6 +11,7 @@
 #include "io.h"
 #include "log.h"
 #include "serial.h"
+#include "string.h"
 
 /* Register offsets from the I/O BAR base (RTL8139 programming guide, and the
  * QEMU model in hw/net/rtl8139.c this driver is tested against). */
@@ -20,6 +21,7 @@
 #define R_RBSTART  0x30u   /* receive buffer physical base               */
 #define R_CMD      0x37u   /* command: reset, receive enable, TX enable  */
 #define R_CAPR     0x38u   /* receive read pointer, off by 16            */
+#define R_CBR      0x3Au   /* current receive write address (no offset)  */
 #define R_IMR      0x3Cu   /* interrupt mask (kept at zero: polled)      */
 #define R_ISR      0x3Eu   /* interrupt status (write 1 to clear)        */
 #define R_TCR      0x40u   /* transmit configuration                     */
@@ -34,6 +36,7 @@
 #define TSD_OWN    0x00002000u   /* host owns the descriptor after TX      */
 #define TSD_OK     0x00008000u   /* transmitted without error              */
 #define TSD_ABT    0x40000000u   /* transmit aborted                       */
+#define CMD_BUF_EMPTY 0x01u  /* read-only: receive ring has no frame   */
 
 #define RX_RING     8192u    /* RCR RBLEN=0: 8 KiB ring                    */
 #define TX_SLOTS    4u
@@ -51,7 +54,14 @@ static uint64_t txphys;
 static unsigned rx_off;           /* next unconsumed ring offset          */
 static unsigned tx_cur;           /* next descriptor, same order as card  */
 
-static inline void cache_sync(void) { __asm__ volatile("wbinvd"); }
+/* x86 DMA is cache-coherent (the PCI bus snoops the CPU cache): only ordering
+ * between our stores/loads and the MMIO doorbell is needed. wbinvd flushed and
+ * invalidated the whole cache on every TX and every RX poll, costing far more
+ * than the frame copy itself under emulation. */
+static inline void cache_sync(void)
+{
+    __asm__ volatile("mfence" ::: "memory");
+}
 
 static void mac_str(const uint8_t m[6], char out[18])
 {
@@ -167,10 +177,9 @@ int rtl8139_tx(const uint8_t *frame, int len)
      * the card never puts a runt on the wire. */
     int flen = len < 60 ? 60 : len;
     uint8_t *slot = txbuf + tx_cur * TX_SLOT;
-    for (int i = 0; i < len; i++)
-        slot[i] = frame[i];
-    for (int i = len; i < flen; i++)
-        slot[i] = 0;
+    memcpy(slot, frame, (size_t)len);
+    if (len < flen)
+        memset(slot + len, 0, (size_t)(flen - len));
     cache_sync();
 
     uint64_t phys = txphys + (uint64_t)tx_cur * TX_SLOT;
@@ -197,26 +206,40 @@ int rtl8139_rx(uint8_t *out, int maxlen)
 {
     if (!ready || out == 0 || maxlen <= 0)
         return 0;
+    /* Ne jamais se fier au seul bit ROK du slot courant : apres un tour de
+     * l'anneau, un octet de charge utile perime peut avoir le bit 0 a 1 et
+     * passer pour un en-tete valide. La carte expose CMD.BUFE (bit 0, lecture
+     * seule, calcule sur RxBufAddr/RxBufPtr) qui dit exactement s'il reste une
+     * trame non lue. Sans ce test, le 9e lot d'echo de netbench tombait sur
+     * des octets de payload, declarait l'en-tete corrompu et remettait
+     * l'anneau a zero, perdant toutes les trames suivantes. */
     cache_sync();
-
     volatile uint16_t *hdr = (volatile uint16_t *)(rxbuf + rx_off);
     uint16_t status = hdr[0];
-    if (!(status & 0x0001u))              /* RxStatusOK: no frame waiting     */
+    if (!(status & 0x0001u))              /* cas courant a vide : aucun I/O   */
         return 0;
-
+    if (inb((uint16_t)(io + R_CMD)) & CMD_BUF_EMPTY)
+        return 0;                         /* slot perime, pas une vraie trame */
     uint16_t total = hdr[1];              /* frame bytes + 4-byte CRC         */
     int len = (int)total - 4;
-    if (len < 0 || len > 1600) {
-        /* Corrupt header: drop the ring contents and resynchronise rather
-         * than looping on the same slot forever. */
-        rx_off = 0;
-        outw((uint16_t)(io + R_CAPR), (uint16_t)(0u - 16u));
+    if (!(status & 0x0001u) || len < 0 || len > 1600) {
+        /* En-tete invalide : repartir du pointeur d'ecriture materiel CBR
+         * plutot que de remettre l'anneau a 0 (QEMU ou le materiel a pu
+         * avancer depuis). */
+        uint16_t cbr = inw((uint16_t)(io + R_CBR)) & (RX_RING - 1u);
+        rx_off = cbr;
+        outw((uint16_t)(io + R_CAPR), (uint16_t)(cbr - 16u));
         return 0;
     }
     if (len > maxlen)
         len = maxlen;
-    for (int i = 0; i < len; i++)
-        out[i] = rxbuf[(rx_off + 4u + (unsigned)i) & (RX_RING - 1u)];
+    unsigned start = (rx_off + 4u) & (RX_RING - 1u);
+    int first = (int)(RX_RING - start);
+    if (first > len)
+        first = len;
+    memcpy(out, rxbuf + start, (size_t)first);
+    if (len > first)
+        memcpy(out + first, rxbuf, (size_t)(len - first));
 
     int adv = (4 + (int)total + 3) & ~3;
     hdr[0] = 0;                           /* consumed: do not read it again   */

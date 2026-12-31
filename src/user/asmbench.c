@@ -121,6 +121,22 @@ void _start(int argc, char **argv)
     t1 = rdtsc();
     out_line("getppid", "(SYS_GETPPID, asm fast path)", N, t1 - t0);
 
+    long uid0 = wc_getuid();
+    t0 = rdtsc();
+    long uidacc = 0;
+    for (int i = 0; i < N; i++)
+        uidacc += wc_getuid();
+    t1 = rdtsc();
+    out_line("getuid", "(SYS_GETUID)", N, t1 - t0);
+
+    long gid0 = wc_getgid();
+    t0 = rdtsc();
+    long gidacc = 0;
+    for (int i = 0; i < N; i++)
+        gidacc += wc_getgid();
+    t1 = rdtsc();
+    out_line("getgid", "(SYS_GETGID)", N, t1 - t0);
+
     t0 = rdtsc();
     long yacc = 0;
     for (int i = 0; i < N; i++)
@@ -215,6 +231,7 @@ void _start(int argc, char **argv)
 
     if (pid0 < 0 || pidacc < 0 || (lang != 0 && lang != N) ||
         acc == 0x123456789ULL || (ppid < 0 && pid0 > 0) ||
+        uid0 < 0 || uidacc != uid0 * N || gid0 < 0 || gidacc != gid0 * N ||
         yacc != 0 || wtot != (long)N * IO_SIZE ||
         rtot != (long)N * IO_SIZE || !same ||
         wbig != (long)BIG_N * BIG_SIZE || rbig != (long)BIG_N * BIG_SIZE ||

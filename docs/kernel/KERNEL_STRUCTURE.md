@@ -523,3 +523,33 @@ baisser le cout de commutation de l'ordonnanceur sans casser l'equite.
   purs (4000 commutations) et garde la meilleure pour amortir les preemptions
   de l'hote TCG ; `version.h` 0.1.840 ; `docs/CREDITS.md` credite les idees
   slab/buddy/FPU paresseux.
+
+## Noyau 0.1.856 : fusion #259/#261, identite en chemin court, memoire et reseau
+
+Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`. La PR #259 est
+fusionnee, la PR #261 etait deja dans main (revalidee par `test-net`), et le lot
+0.1.848 absent de main est fusionne (TCP robuste, `sockets_release_pid`,
+chemins courts socket/send/recv, `INITRD_MAX_FILES 1024`). Detail des mesures
+dans `docs/kernel/KERNEL_PERF.md` section 0.1.856.
+
+- **Appels systeme** (`arch/x86/stubs.asm`, `sched/proc.c`, `include/proc.h`,
+  `kernel/syscall.c`) : chemins courts asm `SYS_GETUID` (105), `SYS_GETGID`
+  (106), `SYS_RUID` (122) lisant `wc_current_uid/gid/ruid`. `proc_publish_ids()`
+  les rafraichit dans `proc_publish_current()`, apres `exec` (setuid-root) et
+  apres `SYS_SETUID`/`SYS_SETGID` ; 0 hors processus. `/bin/asmbench` mesure
+  aussi `getuid` et `getgid` (20 000 appels).
+- **Memoire** (`mm/kmalloc.c`, `mm/buddy.c`) : `class_for()` dichotomique sur
+  32 classes, `slab_free()` sans division quand `nobj == 1` ; `zone_max[2]`
+  dans le buddy (plus haut ordre libre par zone) mis a jour par les operations
+  de liste pour des recherches d'ordre en O(1) a l'entree.
+- **Ordonnanceur** : inchange au-dela de #259 (FPU paresseux, `ready_mask`).
+- **Reseau** (`drivers/rtl8139.c`, `drivers/e1000.c`, `net/tcp.c`) : RTL8139
+  verifie `CMD.BUFE` (bit 0) avant de consommer un en-tete et resynchronise un
+  en-tete invalide sur CBR (`RxBufAddr`) ; copies TX/RX par `memcpy` (anneau
+  RTL8139 avec repli) et `mfence` au lieu de `wbinvd` sur les deux cartes
+  (DMA PCI coherent) ; TCP `MSS` 1000 -> 1400. `/bin/netbench` gagne une phase
+  debit (32 lots de 4096 o en echo TCP, `cycles/byte` et `Kio/s` via
+  `wc_ticks()`) ; `tools/tests/net-linux-test.py` verifie la ligne `bulk`.
+- **Harnais** : `/bin/asmbench` (getuid/getgid), `/bin/netbench` (bulk),
+  `tests/cxx/tcp_test.c` adapte au MSS 1400 (memes 31 verifications) ;
+  `docs/dev/COORDINATION.md` ligne 0.1.856.

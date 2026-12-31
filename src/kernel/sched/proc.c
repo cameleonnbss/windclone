@@ -333,11 +333,24 @@ volatile uint64_t wc_current_pid;
  * (v0.1.801). Refreshed whenever `current` changes; adoption changes a child's
  * parent while the child is not running, so the next schedule picks it up. */
 volatile uint64_t wc_current_ppid;
+/* Identite du processus courant, exportee pour les chemins courts asm
+ * SYS_GETUID/SYS_GETGID/SYS_RUID (0.1.856). Rafraichie a chaque changement
+ * de tache, apres exec et apres setuid/setgid. */
+volatile uint64_t wc_current_uid;
+volatile uint64_t wc_current_gid;
+volatile uint64_t wc_current_ruid;
+void proc_publish_ids(void)
+{
+    wc_current_uid = current >= 0 ? (uint64_t)table[current].uid : 0;
+    wc_current_gid = current >= 0 ? (uint64_t)table[current].gid : 0;
+    wc_current_ruid = current >= 0 ? (uint64_t)table[current].ruid : 0;
+}
 static unsigned starve_reports;
 static inline void proc_publish_current(void)
 {
     wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
     wc_current_ppid = current >= 0 ? (uint64_t)table[current].parent : 0;
+    proc_publish_ids();
 }
 static int rr;              /* round-robin cursor: next index to try */
 static int sched_active;    /* non-zero while proc_run_all drives the CPU */
@@ -1618,6 +1631,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
             p->gid = 0;
         }
     }
+    proc_publish_ids();
     p->mmap_next = PROC_MMAP_BASE;
     memset(p->sig_handler, 0, sizeof p->sig_handler);
     memset(p->sig_mask, 0, sizeof p->sig_mask);

@@ -277,10 +277,19 @@ static void slab_destroy(struct slab *s)
 
 static int class_for(size_t bytes)
 {
-    for (int i = 0; i < SLAB_NCLASSES; i++)
-        if (bytes <= slab_class_size[i])
-            return i;
-    return -1;
+    /* 32 classes triees : recherche dichotomique (5 comparaisons au pire)
+     * au lieu d'un balayage lineaire a chaque kmalloc. */
+    if (bytes > slab_class_size[SLAB_NCLASSES - 1])
+        return -1;
+    int lo = 0, hi = SLAB_NCLASSES - 1;
+    while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (bytes <= slab_class_size[mid])
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    return lo;
 }
 
 static void *slab_alloc(int ci)
@@ -343,12 +352,24 @@ static int slab_free(void *ptr_v, int *handled)
     uint32_t csize = slab_class_size[s->cls];
     uint64_t chunk_va = HEAP_BASE + (uint64_t)s->first_page * FRAME_SIZE;
     uint64_t off = va - chunk_va;
-    if (off % csize != 0 || off / csize >= s->nobj) {
-        kerror("kfree: foreign pointer ignored (not an allocated heap block)");
-        *handled = 1;
-        return 1;
+    int slot;
+    if (s->nobj == 1) {
+        /* Classes >= 3072 : un objet par chunk, l'objet est a l'offset 0. */
+        if (off != 0) {
+            kerror("kfree: foreign pointer ignored (not an allocated heap block)");
+            *handled = 1;
+            return 1;
+        }
+        slot = 0;
+    } else {
+        uint64_t q = off / csize;
+        if (q * csize != off || q >= s->nobj) {
+            kerror("kfree: foreign pointer ignored (not an allocated heap block)");
+            *handled = 1;
+            return 1;
+        }
+        slot = (int)q;
     }
-    int slot = (int)(off / csize);
     uint64_t mask = 1ULL << (slot & 63);
     if (!(s->bits[slot >> 6] & mask)) {
         kerror("kfree: double free ignored (block already free)");

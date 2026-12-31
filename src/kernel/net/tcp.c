@@ -34,7 +34,7 @@
 #define FIRST_PORT    12345     /* premier port ephemere                    */
 #define RETRY_TICKS   20u       /* ~200ms entre deux retransmissions        */
 #define MAX_TRIES     100u      /* puis abandon : le pair ne repond pas     */
-#define MSS           1000      /* octets utiles par segment emis           */
+#define MSS           1400      /* octets utiles par segment emis (MTU 1500) */
 #define RX_MAX        16384     /* tampon de flux entrant par connexion     */
 #define TX_MAX        8192      /* file d'emission par connexion (lot 17)    */
 #define OUR_WINDOW    8000      /* fenetre annoncee, en octets              */

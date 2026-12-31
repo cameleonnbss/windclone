@@ -12,6 +12,7 @@
 #include "io.h"
 #include "log.h"
 #include "serial.h"
+#include "string.h"
 
 /* Register offsets, taken from the 82540EM programming reference (and matching
  * QEMU's own hw/net/e1000.c, which is the model these tests run against). */
@@ -110,15 +111,12 @@ static void cpu_delay(unsigned loops)
         __asm__ volatile("pause");
 }
 
-/* Flush the CPU caches around every DMA handoff. The card sees RAM, not our
- * cache: before it reads a frame we must push our writes out (wbinvd), and
- * before we read a descriptor or buffer it filled we must drop any stale line
- * (also wbinvd). This is the coarse version of what a real driver does with
- * cache-control instructions; it is correct, and a polled driver runs it only
- * at the ring edges, not in a hot loop. */
+/* DMA ordering around descriptor and buffer handoffs. x86 PCI DMA is
+ * cache-coherent, so only a compiler/CPU barrier is needed: no wbinvd cache
+ * flush on every TX and every RX poll (0.1.856). */
 static inline void cache_sync(void)
 {
-    __asm__ volatile("wbinvd");
+    __asm__ volatile("mfence" ::: "memory");
 }
 
 static void *mem(uint64_t phys) { return pmm_phys_to_virt(phys); }
@@ -292,8 +290,7 @@ int e1000_tx(const uint8_t *frame, int len)
         return -1;
 
     unsigned i = tdt;
-    for (int o = 0; o < len; o++)
-        tx_buf[o] = frame[o];
+    memcpy(tx_buf, frame, (size_t)len);
     tx_ring[i].buf = tx_buf_phys;
     tx_ring[i].upper = 0;                       /* clear DD before sending    */
     tx_ring[i].lower = (uint32_t)len | TXD_EOP | TXD_IFCS | TXD_RS;
@@ -348,8 +345,7 @@ int e1000_rx(uint8_t *out, int maxlen)
     if (len > maxlen)
         len = maxlen;
     uint8_t *src = rx_buf[rdh];
-    for (int o = 0; o < len; o++)
-        out[o] = src[o];
+    memcpy(out, src, (size_t)len);
 
     d->status = 0;                               /* hand the buffer back       */
     rdh = (rdh + 1) % RING;

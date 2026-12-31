@@ -64,6 +64,19 @@ static void out_line(const char *name, uint64_t calls, uint64_t cycles,
     wc_write(STDOUT_FILENO, out, out_len);
 }
 
+static void out_bulk(uint64_t bytes, uint64_t cycles, uint64_t kibs)
+{
+    out_len = 0;
+    out_s("netbench: bulk ");
+    out_u(bytes);
+    out_s(" bytes = ");
+    out_u(bytes ? cycles / bytes : 0);
+    out_s(" cycles/byte ");
+    out_u(kibs);
+    out_s(" KiB/s (echo TCP, lots de 4096 o)\n");
+    wc_write(STDOUT_FILENO, out, out_len);
+}
+
 static void out_msg(const char *s)
 {
     unsigned n = 0;
@@ -115,9 +128,16 @@ static unsigned parse_ip(const char *s)
  * suivant, donc la file RX du NIC ne depasse jamais deux petites trames. */
 #define BATCHES     8
 #define BATCH_N     (SEND_N / BATCHES)
+/* Phase debit : 32 lots de 4096 octets (128 Kio) en echo TCP. Chaque lot
+ * tient dans la file RX du NIC (5 segments de 1000 octets au plus) et chaque
+ * envoi/reception bloquant laisse la boucle d'inactivite pomper TCP. */
+#define BULK_CHUNK  4096
+#define BULK_ROUNDS 32
 
 static char payload[SEND_SZ];
 static char rbuf[RECV_SZ];
+static char bulkw[BULK_CHUNK];
+static char bulkr[BULK_CHUNK];
 
 void _start(int argc, char **argv)
 {
@@ -234,11 +254,70 @@ void _start(int argc, char **argv)
             }
         }
     }
-    wc_sock_close(fd);
     out_line("send", (uint64_t)SEND_N * ROUNDS, send_cycles,
              "(SYS_SEND 8 B, file vide)");
     out_line("recv", (uint64_t)RECV_N * ROUNDS, recv_cycles,
              "(SYS_RECV 8 B, donnees en tampon)");
+
+    /* --- debit : echo TCP par lots de 4096 octets, envoi et reception
+     * bloquants (timeout 15 s). Le temps mesure couvre les appels, les tours
+     * de la boucle d'inactivite et le reseau ; le debit est calcule sur
+     * l'horloge 100 Hz du noyau (10 ms), arrondi au Kio/s. --- */
+    for (int i = 0; i < BULK_CHUNK; i++)
+        bulkw[i] = (char)((i * 7 + 3) & 0x7F);
+    uint64_t bulk_bytes = 0, bulk_cycles = 0;
+    int bulk_ok = 1, bulk_fail_rnd = -1, bulk_fail_phase = 0;
+    long bulk_fail_r = 0, bulk_fail_sent = 0, bulk_fail_got = 0;
+    unsigned long btick0 = wc_ticks();
+    uint64_t bc0 = rdtsc();
+    for (int rnd = 0; rnd < BULK_ROUNDS && bulk_ok; rnd++) {
+        long sent = 0, got = 0;
+        while (sent < BULK_CHUNK && bulk_ok) {
+            long r = wc_send(fd, bulkw + sent, BULK_CHUNK - sent, 15000);
+            if (r <= 0) {
+                bulk_ok = 0; bulk_fail_rnd = rnd; bulk_fail_phase = 1;
+                bulk_fail_r = r; bulk_fail_sent = sent;
+                break;
+            }
+            sent += r;
+        }
+        while (got < BULK_CHUNK && bulk_ok) {
+            long r = wc_recv(fd, bulkr + got, BULK_CHUNK - got, 15000);
+            if (r <= 0) {
+                bulk_ok = 0; bulk_fail_rnd = rnd; bulk_fail_phase = 2;
+                bulk_fail_r = r; bulk_fail_sent = sent; bulk_fail_got = got;
+                break;
+            }
+            got += r;
+        }
+        for (int i = 0; i < BULK_CHUNK && bulk_ok; i++)
+            if (bulkr[i] != bulkw[i]) {
+                bulk_ok = 0; bulk_fail_rnd = rnd; bulk_fail_phase = 3;
+                bulk_fail_r = i; bulk_fail_sent = sent; bulk_fail_got = got;
+                break;
+            }
+        if (bulk_ok)
+            bulk_bytes += BULK_CHUNK;
+    }
+    uint64_t bc1 = rdtsc();
+    unsigned long btick1 = wc_ticks();
+    wc_sock_close(fd);
+    if (!bulk_ok || bulk_bytes != (uint64_t)BULK_ROUNDS * BULK_CHUNK) {
+        out_len = 0;
+        out_s("netbench: bulk failed rnd="); out_u((uint64_t)bulk_fail_rnd);
+        out_s(" phase="); out_u((uint64_t)bulk_fail_phase);
+        out_s(" r="); out_u((uint64_t)(bulk_fail_r < 0 ? -bulk_fail_r : bulk_fail_r));
+        out_s(" sent="); out_u((uint64_t)bulk_fail_sent);
+        out_s(" got="); out_u((uint64_t)bulk_fail_got);
+        out_s("\n");
+        wc_write(STDOUT_FILENO, out, out_len);
+        wc_exit(1);
+    }
+    bulk_cycles = bc1 - bc0;
+    unsigned long bticks = btick1 > btick0 ? btick1 - btick0 : 1;
+    uint64_t kibs = bulk_bytes * 100ULL / bticks / 1024ULL;
+
+    out_bulk(bulk_bytes, bulk_cycles, kibs);
 
     out_msg("netbench: user selftest ok\n");
     wc_exit(0);

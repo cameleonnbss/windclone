@@ -22,6 +22,10 @@ static uint32_t order_head[BUDDY_ZONES][BUDDY_MAX_ORDER + 1];
  * operations de liste pour que buddy_free_blocks() et les statistiques
  * soient en O(1). */
 static uint64_t order_count[BUDDY_ZONES][BUDDY_MAX_ORDER + 1];
+/* Plus haut ordre non vide par zone (-1 = zone vide), tenu a jour par les
+ * operations de liste : largest_order() et first_order() deviennent O(1) a
+ * l'entree au lieu de balayer les 15 ordres a chaque allocation. */
+static int8_t zone_max[BUDDY_ZONES];
 /* Successeur d'un bloc libre, indexe par numero de page. Ce tableau statique
  * remplace l'en-tete ecrit dans la premiere page du bloc libre : une ecriture
  * par bloc vers le direct map coutait des millisecondes sous QEMU (invalidation
@@ -43,6 +47,18 @@ static void list_insert(uint64_t frame, int order)
     next_frame[frame] = order_head[z][order];
     order_head[z][order] = (uint32_t)(frame + 1);
     order_count[z][order]++;
+    if (order > zone_max[z])
+        zone_max[z] = (int8_t)order;
+}
+
+static void zone_note_removed(int z, int order)
+{
+    if (order_count[z][order] == 0 && zone_max[z] == order) {
+        int k = order - 1;
+        while (k >= 0 && order_count[z][k] == 0)
+            k--;
+        zone_max[z] = (int8_t)k;
+    }
 }
 
 static uint64_t list_pop(int z, int order)
@@ -54,6 +70,7 @@ static uint64_t list_pop(int z, int order)
     order_head[z][order] = next_frame[f];
     block_order[f] = -1;
     order_count[z][order]--;
+    zone_note_removed(z, order);
     return f;
 }
 
@@ -67,6 +84,7 @@ static void list_remove(uint64_t frame, int order)
             *link = next_frame[f];
             block_order[f] = -1;
             order_count[z][order]--;
+            zone_note_removed(z, order);
             return;
         }
         link = &next_frame[f];
@@ -98,6 +116,7 @@ void buddy_init(uint64_t hhdm, uint64_t frames, const uint8_t *used_bits,
     cb_mark_used = mark_used;
     cb_mark_free = mark_free;
     for (int z = 0; z < BUDDY_ZONES; z++) {
+        zone_max[z] = -1;
         for (int o = 0; o <= BUDDY_MAX_ORDER; o++) {
             order_head[z][o] = 0;
             order_count[z][o] = 0;
@@ -157,7 +176,10 @@ static uint64_t alloc_zone(int z, int order, int k)
 
 static int first_order(int z, int order)
 {
-    for (int k = order; k <= BUDDY_MAX_ORDER; k++)
+    if (order < 0)
+        order = 0;
+    int top = zone_max[z];
+    for (int k = order; k <= top; k++)
         if (order_head[z][k] != 0)
             return k;
     return -1;
@@ -165,10 +187,7 @@ static int first_order(int z, int order)
 
 static int largest_order(int z)
 {
-    for (int k = BUDDY_MAX_ORDER; k >= 0; k--)
-        if (order_head[z][k] != 0)
-            return k;
-    return -1;
+    return zone_max[z];
 }
 
 uint64_t buddy_alloc_order(int order)
@@ -266,7 +285,7 @@ uint64_t buddy_free_pages_zone(int zone)
     if (zone < 0 || zone >= BUDDY_ZONES)
         return 0;
     uint64_t pages = 0;
-    for (int o = 0; o <= BUDDY_MAX_ORDER; o++)
+    for (int o = 0; o <= zone_max[zone]; o++)
         pages += order_count[zone][o] << o;
     return pages;
 }
@@ -275,8 +294,6 @@ uint64_t buddy_largest_free_pages(int zone)
 {
     if (zone < 0 || zone >= BUDDY_ZONES)
         return 0;
-    for (int o = BUDDY_MAX_ORDER; o >= 0; o--)
-        if (order_count[zone][o] != 0)
-            return 1ULL << o;
-    return 0;
+    int o = zone_max[zone];
+    return o >= 0 ? (1ULL << o) : 0;
 }

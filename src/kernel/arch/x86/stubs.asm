@@ -21,6 +21,9 @@ extern syscall_handler  ; C: void syscall_handler(struct syscall_frame *)
 extern wc_timer_ticks   ; timer.c: volatile uint64_t, read by the SYS_TICKS fast path
 extern wc_current_pid   ; proc.c: pid of the running process, read by the SYS_GETPID fast path
 extern wc_current_ppid  ; proc.c: parent pid of the running process, SYS_GETPPID fast path
+extern wc_current_uid   ; proc.c: uid of the running process, SYS_GETUID fast path
+extern wc_current_gid   ; proc.c: gid of the running process, SYS_GETGID fast path
+extern wc_current_ruid  ; proc.c: real uid of the running process, SYS_RUID fast path
 extern wc_yield_other_ready ; proc.c: non-zero when another task is READY
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
 extern syscall_fast_write ; syscall.c: tmpfs file write fast path (<= 4096 B)
@@ -360,6 +363,12 @@ syscall_stub:
     je .fast_lang
     cmp rax, 12             ; SYS_GETPPID -> wc_current_ppid
     je .fast_getppid
+    cmp rax, 105            ; SYS_GETUID -> wc_current_uid
+    je .fast_getuid
+    cmp rax, 106            ; SYS_GETGID -> wc_current_gid
+    je .fast_getgid
+    cmp rax, 122            ; SYS_RUID -> wc_current_ruid
+    je .fast_getruid
     cmp rax, 8              ; SYS_SCHED_YIELD -> 0 when no other task is READY
     je .fast_yield
     cmp rax, 1              ; SYS_WRITE -> tmpfs file helper
@@ -384,6 +393,15 @@ syscall_stub:
     iretq
 .fast_getppid:
     mov rax, [rel wc_current_ppid]
+    iretq
+.fast_getuid:
+    mov rax, [rel wc_current_uid]
+    iretq
+.fast_getgid:
+    mov rax, [rel wc_current_gid]
+    iretq
+.fast_getruid:
+    mov rax, [rel wc_current_ruid]
     iretq
 .fast_yield:
     cmp qword [rel wc_yield_other_ready], 0

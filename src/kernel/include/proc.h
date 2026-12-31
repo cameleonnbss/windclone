@@ -289,6 +289,11 @@ void proc_run_all(void);
  * process that has not run yet. Called once from kmain before ring 3. */
 void proc_fx_init(void);
 
+/* Rafraichit les globals d'identite (uid/gid/ruid) lus par les chemins
+ * courts asm SYS_GETUID/SYS_GETGID/SYS_RUID. A appeler apres exec et
+ * setuid/setgid sur le processus courant. */
+void proc_publish_ids(void);
+
 /* #NM (vecteur 7) : gere le CR0.TS paresseux du scheduler (0.1.840).
  * Retourne 1 si le piege est le notre (l'instruction est rejouee). */
 int proc_fpu_nm(void);
