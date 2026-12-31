@@ -1780,6 +1780,7 @@ void notewin_open(const char *path){
     tab_save();
     if(path){ do_open_path(path); }
     else { note_state_load(); }
+    serial_write(wrap ? "notewin: wrap on\n" : "notewin: wrap off\n");
 }
 
 int notewin_active(void){ return active; }

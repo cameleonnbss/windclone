@@ -1,0 +1,1 @@
+retour a la ligne automatique : cette phrase est volontairement tres longue pour depasser la largeur de la fenetre du Bloc-notes et passer sur plusieurs lignes visibles.
