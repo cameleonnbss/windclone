@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# need full history for git apply --3way
 git fetch -q origin freebuff/noyau-0.1.833
 for i in 00 01 02 03 04; do git show FETCH_HEAD:tools/rr833_$i.b64 > /tmp/rr_$i; done
 sed -i 's/2qvayVmOuroo/2qvWyVmOuroo/; s/azcv\/C$/azcv\/Cn/; s/^nbOxYc50cNqpb/bOxYc50cNqpb/' /tmp/rr_04
