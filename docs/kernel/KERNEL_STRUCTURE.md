@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.827)
+# Structure du noyau WindClone (0.1.840)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -28,6 +28,7 @@ rangée par responsabilité dans `src/kernel/` :
 ## Commandes shell ajoutées
 
 - `mmstats` : zones DMA/NORMAL, blocs buddy par ordre, tas, protections.
+- `heapbench` : banc d'essai memoire (0.1.840) : 4096 operations deterministes sur le tas et sur buddy, arrondi des classes, fragmentation, moyenne/p99/pire temps d'allocation et de liberation, restauration exacte des compteurs.
 - `drivers` : pilotes enregistrés (nom, classe, état, description).
 - `mounts` : montages `/` (initrd, ro), `/tmp` (tmpfs, rw), volumes FAT + inodes.
 - `modules` / `lsmod` : modules `.wcm` chargés, licence, taille, symboles.
@@ -398,3 +399,49 @@ etaient deja pris.
   verifie que `pure_user_cycles_per_switch < user_cycles_per_switch`.
 - **Harnais/docs** : `docs/kernel/KERNEL_PERF.md` section 0.1.827 (tableau
   avant/apres, chiffres de commutation et de demarrage), `version.h` 0.1.827.
+
+
+## Tas 32 classes, buddy ordre 12, banc `heapbench` et FPU paresseux (0.1.840)
+
+Lot prepare sur main 0.1.839 (`9ac6efe3`). Objectif : mesurer puis reduire la
+fragmentation apres de longues series d'allocations de tailles melangees, et
+baisser le cout de commutation de l'ordonnanceur sans casser l'equite.
+
+- **Tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 32 classes de taille (1,5x
+  jusqu'a 2048, classe 3072, puis 4096..65536 par pas de 4096). Deux hints
+  next-fit (`slab_desc_hint`, `slab_page_hint`) reutilisent le dernier slab et
+  la derniere page en O(1) au lieu de repartir du debut. `nobj = 4096/csize`
+  pour les classes <= 2048, un objet par chunk au-dela ; `npages =
+  ceil(csize/4096)`. Un slab vide est toujours rendu au PMM.
+- **Buddy** (`mm/buddy.c`, `include/buddy.h`) : `BUDDY_MAX_ORDER` passe de 10 a
+  12 (blocs contigus jusqu'a 4096 pages = 16 Mio). Compteurs `order_count[]`
+  tenus en O(1) pour `buddy_free_blocks()` et les statistiques. `modtest`
+  imprime en plus `buddy_free`, `buddy_largest` et `buddy_frag_pct =
+  (free_pages - largest_pages) * 100 / free_pages` (fragmentation physique des
+  cadres libres).
+- **Banc `heapbench`** (`kernel/heapbench.c`, `include/heapbench.h`, commande
+  shell `heapbench`, scenario QEMU `heapbench`) : 4096 operations deterministes.
+  Serie tas : 72 % petites classes (16..512), 23 % moyennes (1024..16384), 5 %
+  grandes (jusqu'a 64 Kio et arena large), avec liberation par index ; serie
+  buddy : ordres melanges 0..12. Mesure `rounding_pct` (octets arrondis /
+  demandes), `frag_pct` (formule du tas), `worst_frag_pct` (pire etat en cours
+  de serie), `alloc_avg/max/p99` et `free_avg/max` (p99 = borne basse du seau
+  d'histogramme log2 ou le cumul atteint 99 %), `largest_free`,
+  `largest_pages`, et verifie la restauration exacte des compteurs.
+- **Scheduler** (`sched/proc.c`, `arch/x86/idt.c`, `include/proc.h`) : FPU
+  paresseux. `sched_switch` et `proc_timer_preempt` ne font plus
+  FXSAVE/FXRSTOR ; ils posent CR0.TS et le vecteur 7 (#NM) appele
+  `proc_fpu_nm()` sauve l'etat du proprietaire (`fpu_owner`) puis charge celui
+  de la tache qui reprend. `fork()` copie l'etat logique du parent, `exec()`
+  oublie l'ancien et remet TS, la sortie d'un slot libere `fpu_owner`.
+  `PROC_SET_STATE` tient a jour un masque `ready_mask` et un compteur
+  `ready_count` (O(1)) qui remplacent le balayage de `wc_yield_other_ready` ;
+  `pick_ready_excluding` a un chemin rapide quand une seule tache est PRETE.
+  L'arbre rouge-noir et la politique vruntime/priorite restent inchanges.
+- **Resultats** : voir la section 0.1.840 de `docs/kernel/KERNEL_PERF.md`
+  (tableaux avant/apres `heapbench`, `modtest`, `schedtest`, `multitask`).
+- **Harnais/docs** : scenario `heapbench` et parseur `modtest` etendu dans
+  `tools/qemu/qemu-desktop.py` ; `/bin/schedbench` fait 5 passes de 2000 yields
+  purs (4000 commutations) et garde la meilleure pour amortir les preemptions
+  de l'hote TCG ; `version.h` 0.1.840 ; `docs/CREDITS.md` credite les idees
+  slab/buddy/FPU paresseux.

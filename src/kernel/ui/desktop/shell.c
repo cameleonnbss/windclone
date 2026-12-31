@@ -34,6 +34,7 @@
 #include "usermode.h"
 #include "proc.h"
 #include "perf.h"
+#include "heapbench.h"
 #include "pmm.h"
 #include "vfs.h"
 #include "tmpfs.h"
@@ -4702,6 +4703,7 @@ static void cmd_drivers(int argc, const char *const *argv);
 static void cmd_mounts(int argc, const char *const *argv);
 static void cmd_modules(int argc, const char *const *argv);
 static void cmd_modtest(int argc, const char *const *argv);
+static void cmd_heapbench(int argc, const char *const *argv);
 static void cmd_sockets(int argc, const char *const *argv);
 static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
@@ -5260,6 +5262,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_modules(argc, argv);
     else if (ci_equal(argv[0], "modtest"))
         cmd_modtest(argc, argv);
+    else if (ci_equal(argv[0], "heapbench"))
+        cmd_heapbench(argc, argv);
     else if (ci_equal(argv[0], "sockets"))
         cmd_sockets(argc, argv);
     else if (ci_equal(argv[0], "diskcache"))
@@ -10091,6 +10095,13 @@ static void cmd_modtest(int argc, const char *const *argv)
     (void)argc; (void)argv;
     int rc = module_selftest();
     serial_write(rc == 0 ? "shell: modtest done\n" : "shell: modtest failed\n");
+}
+
+static void cmd_heapbench(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    int rc = heap_bench();
+    serial_write(rc == 0 ? "shell: heapbench done\n" : "shell: heapbench failed\n");
 }
 
 static void cmd_mounts(int argc, const char *const *argv)

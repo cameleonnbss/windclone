@@ -39,17 +39,20 @@ void panic(const char *why);
 #define EXT_MAX          1024
 #define ALIGN_UP(x, a)   (((x) + (a) - 1) & ~((uint64_t)(a) - 1))
 
-/* Small classes split one 4 KiB page; 4 KiB..64 KiB classes own one
- * page-multiple chunk each (one object per chunk). 24 classes in total. */
+/* 0.1.840: 1.5x steps up to 2048 cap the rounding overhead at 1.5x instead
+ * of 2x for the small classes, plus one 3072 class. Classes <= 2048 split one
+ * 4 KiB page; larger classes own ceil(size/4096) pages with one object per
+ * chunk. 32 classes in total. */
 static const uint32_t slab_class_size[] = {
-    16, 32, 64, 128, 256, 512, 1024, 2048,
+    16, 24, 32, 48, 64, 96, 128, 192,
+    256, 384, 512, 768, 1024, 1536, 2048, 3072,
     4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768,
     36864, 40960, 45056, 49152, 53248, 57344, 61440, 65536,
 };
 #define SLAB_NCLASSES ((int)(sizeof slab_class_size / sizeof slab_class_size[0]))
 
-/* One slab exact layout: class<4096 -> 1 page shared by 4096/size objects;
- * class>=4096 -> class/4096 pages holding one object. */
+/* One slab exact layout: class<=2048 -> 1 page shared by 4096/size objects;
+ * class>2048 -> ceil(class/4096) pages holding one object. */
 struct slab {
     struct slab *next;        /* next slab of the same class with free room */
     uint16_t first_page;      /* first page index in the slab region */
@@ -83,6 +86,11 @@ static struct slab slabs[SLAB_MAX_DESCS];
 static uint16_t page_owner[SLAB_MAX_PAGES];   /* descriptor+1 or 0 when free */
 static uint64_t slab_pages_used[SLAB_MAX_PAGES / 64];
 static struct slab *class_free[SLAB_NCLASSES];
+/* Next-fit hints: after a slab is destroyed its descriptor and its pages are
+ * the first candidates again, so a mixed-size churn reuses them in O(1)
+ * instead of rescanning from index 0 on every creation. */
+static int slab_desc_hint;
+static int slab_page_hint;
 
 static struct large_hdr *large_head;
 static uint64_t large_carved;                 /* virtual high-water in large arena */
@@ -97,30 +105,45 @@ static uint64_t heap_free_calls;
 
 /* --- slab region virtual pages ---------------------------------------- */
 
-static int slab_pages_alloc(int npages)
+/* First free run of npages inside [start, SLAB_MAX_PAGES). The wrap from the
+ * end back to page 0 is never treated as contiguous. */
+static int slab_pages_find(int start, int npages)
 {
-    if (npages < 1)
-        return -1;
     int run = 0;
-    for (int p = 0; p < SLAB_MAX_PAGES; p++) {
+    for (int p = start; p < SLAB_MAX_PAGES; p++) {
         if (slab_pages_used[p >> 6] & (1ULL << (p & 63))) {
             run = 0;
             continue;
         }
-        if (++run == npages) {
-            int first = p - npages + 1;
-            for (int q = first; q <= p; q++)
-                slab_pages_used[q >> 6] |= 1ULL << (q & 63);
-            return first;
-        }
+        if (++run == npages)
+            return p - npages + 1;
     }
     return -1;
+}
+
+static int slab_pages_alloc(int npages)
+{
+    if (npages < 1 || npages > SLAB_MAX_PAGES)
+        return -1;
+    int first = slab_pages_find(slab_page_hint, npages);
+    if (first < 0 && slab_page_hint > 0)
+        first = slab_pages_find(0, npages);
+    if (first < 0)
+        return -1;
+    for (int q = first; q < first + npages; q++)
+        slab_pages_used[q >> 6] |= 1ULL << (q & 63);
+    slab_page_hint = first + npages;
+    if (slab_page_hint >= SLAB_MAX_PAGES)
+        slab_page_hint = 0;
+    return first;
 }
 
 static void slab_pages_free(int first, int npages)
 {
     for (int q = first; q < first + npages; q++)
         slab_pages_used[q >> 6] &= ~(1ULL << (q & 63));
+    if (first < slab_page_hint)
+        slab_page_hint = first;
 }
 
 static int slab_map_chunk(int first, int npages)
@@ -170,9 +193,17 @@ static void slab_unmap_chunk(int first, int npages)
 
 static struct slab *slab_desc_alloc(void)
 {
-    for (int i = 0; i < SLAB_MAX_DESCS; i++)
-        if (!slabs[i].inuse)
-            return &slabs[i];
+    for (int i = 0; i < SLAB_MAX_DESCS; i++) {
+        int k = slab_desc_hint + i;
+        if (k >= SLAB_MAX_DESCS)
+            k -= SLAB_MAX_DESCS;
+        if (!slabs[k].inuse) {
+            slab_desc_hint = k + 1;
+            if (slab_desc_hint >= SLAB_MAX_DESCS)
+                slab_desc_hint = 0;
+            return &slabs[k];
+        }
+    }
     return NULL;
 }
 
@@ -203,7 +234,7 @@ static void slab_list_add(int ci, struct slab *s)
 static struct slab *slab_create(int ci)
 {
     uint32_t csize = slab_class_size[ci];
-    int npages = (csize < FRAME_SIZE) ? 1 : (int)(csize / FRAME_SIZE);
+    int npages = (int)((csize + FRAME_SIZE - 1) / FRAME_SIZE);
     struct slab *s = slab_desc_alloc();
     if (s == NULL)
         return NULL;
@@ -219,11 +250,10 @@ static struct slab *slab_create(int ci)
     s->cls = (uint8_t)ci;
     s->first_page = (uint16_t)first;
     s->npages = (uint16_t)npages;
-    if (csize < FRAME_SIZE) {
+    if (csize <= FRAME_SIZE / 2)
         s->nobj = (uint16_t)(FRAME_SIZE / csize);
-    } else {
+    else
         s->nobj = 1;
-    }
     for (int i = 0; i < npages; i++)
         page_owner[first + i] = (uint16_t)((s - slabs) + 1);
     slab_list_add(ci, s);
@@ -233,6 +263,7 @@ static struct slab *slab_create(int ci)
 static void slab_destroy(struct slab *s)
 {
     int ci = s->cls;
+    int idx = (int)(s - slabs);
     if (s->on_list)
         slab_unlink(ci, s);
     for (int i = 0; i < s->npages; i++)
@@ -240,6 +271,7 @@ static void slab_destroy(struct slab *s)
     slab_unmap_chunk(s->first_page, s->npages);
     slab_pages_free(s->first_page, s->npages);
     memset(s, 0, sizeof *s);
+    slab_desc_hint = idx;
 }
 
 static int class_for(size_t bytes)
@@ -544,6 +576,8 @@ void kmalloc_init(void)
     memset(page_owner, 0, sizeof page_owner);
     memset(slab_pages_used, 0, sizeof slab_pages_used);
     memset(class_free, 0, sizeof class_free);
+    slab_desc_hint = 0;
+    slab_page_hint = 0;
     memset(ext_pool, 0, sizeof ext_pool);
     ext_free = NULL;
     large_head = NULL;

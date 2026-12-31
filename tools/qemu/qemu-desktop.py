@@ -8477,45 +8477,108 @@ def scenario_actions(sc, mon, W, H):
                       r"free_bytes_before=(\d+) free_bytes=(\d+) "
                       r"largest_before=(\d+) largest=(\d+) dma_before=(\d+) "
                       r"dma=(\d+) normal_before=(\d+) normal=(\d+) "
-                      r"modules=(\d+)", body)
+                      r"modules=(\d+) buddy_before=(\d+) buddy_free=(\d+) "
+                      r"buddy_largest=(\d+) buddy_frag=(\d+)", body)
         if not m:
             raise SystemExit("modtest: no PASS line: %r" % body[-400:])
         (cycles, dup, bad, free_before, free_frames, heap_before,
          heap_live, blocks_before, heap_blocks, fblocks_before, fblocks,
          fbytes_before, fbytes, largest_before, largest, dma_before, dma,
-         normal_before, normal, mods) = map(int, m.groups())
+         normal_before, normal, mods, bbefore, bfree, blargest,
+         bfrag_pct) = map(int, m.groups())
         if (cycles != 30 or dup != 30 or bad != 5 or tried != 5 or mods != 1
                 or heap_live == 0 or heap_blocks == 0
                 or heap_before != heap_live or blocks_before != heap_blocks
                 or fblocks_before != fblocks or fblocks == 0
                 or fbytes_before != fbytes or fbytes == 0
                 or largest_before != largest or largest == 0
-                or largest > fbytes or dma_before != dma or normal_before != normal):
+                or largest > fbytes or dma_before != dma or normal_before != normal
+                or bbefore != free_before or bfree != free_frames
+                or blargest == 0 or blargest > bfree or bfrag_pct > 50):
             raise SystemExit("modtest: bad PASS values cycles=%d dup=%d bad=%d "
                              "tried=%d heap %d->%d blocks %d->%d fblocks %d->%d "
                              "fbytes %d->%d largest %d->%d dma %d->%d normal "
-                             "%d->%d modules=%d"
+                             "%d->%d modules=%d buddy %d->%d largest %d frag %d%%"
                              % (cycles, dup, bad, tried, heap_before, heap_live,
                                 blocks_before, heap_blocks, fblocks_before,
                                 fblocks, fbytes_before, fbytes, largest_before,
                                 largest, dma_before, dma, normal_before, normal,
-                                mods))
+                                mods, bbefore, bfree, blargest, bfrag_pct))
         fr = re.search(r"modtest: frag blocks=(\d+) free_blocks=(\d+) "
-                       r"free_bytes=(\d+) largest_free=(\d+) frag_pct=(\d+)", body)
+                       r"free_bytes=(\d+) largest_free=(\d+) frag_pct=(\d+) "
+                       r".*?buddy_free=(\d+) buddy_largest=(\d+) "
+                       r"buddy_frag_pct=(\d+)", body)
         if not fr:
             raise SystemExit("modtest: no frag line: %r" % body[-400:])
         frag_pct = int(fr.group(5))
+        bfr_free, bfr_largest, bfr_pct = int(fr.group(6)), int(fr.group(7)), int(fr.group(8))
         if frag_pct > 50:
             raise SystemExit("modtest: heap fragmentation %d%% too high" % frag_pct)
+        if bfr_free != free_frames or bfr_largest == 0 or bfr_largest > bfr_free \
+                or bfr_pct != bfrag_pct or bfr_pct > 50:
+            raise SystemExit("modtest: bad buddy line free=%d/%d largest=%d frag=%d%%"
+                             % (bfr_free, free_frames, bfr_largest, bfr_pct))
         if "modtest: FAIL" in body or "shell: modtest failed" in body:
             raise SystemExit("modtest: FAIL marker in log")
         print("MODTEST OK: cycles=%d dup_refs=%d bad_rejected=%d "
               "free_frames=%d->%d heap_live=%d->%d blocks=%d->%d "
               "free_blocks=%d free_bytes=%d->%d largest=%d frag=%d%% "
-              "modules=%d"
+              "modules=%d buddy_free=%d buddy_largest=%d buddy_frag=%d%%"
               % (cycles, dup, bad, free_before, free_frames,
                  heap_before, heap_live, blocks_before, heap_blocks,
-                 fblocks, fbytes_before, fbytes, largest, frag_pct, mods))
+                 fblocks, fbytes_before, fbytes, largest, frag_pct, mods,
+                 bfree, blargest, bfrag_pct))
+
+    elif sc == "heapbench":
+        # Banc memoire noyau (v0.1.840): longues series d'allocations de
+        # tailles melangees sur les slabs et sur le buddy. Le scenario verifie
+        # que tout est rendu (compteurs restaures) et affiche les mesures.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("heapbench\n")
+        _, ms = wait_serial_after(
+            mark,
+            r"heapbench: slabs ops=(\d+) allocs=(\d+) frees=(\d+) fails=(\d+) "
+            r"live_objs=(\d+) requested=(\d+) live_bytes=(\d+) mapped=(\d+) "
+            r"rounding_pct=([\d.]+) frag_pct=(\d+) worst_frag_pct=(\d+) "
+            r"blocks=(\d+) free_blocks=(\d+) largest_free=(\d+) "
+            r"alloc_avg_cycles=(\d+) alloc_max_cycles=(\d+) alloc_max_size=(\d+) "
+            r"alloc_avg_us=([\d.]+) alloc_max_us=([\d.]+) "
+            r"alloc_p99_cycles=(\d+) alloc_p99_us=([\d.]+) "
+            r"free_avg_cycles=(\d+) free_max_cycles=(\d+)", timeout=90)
+        slabs = ms.groups()
+        _, mb = wait_serial_after(
+            mark,
+            r"heapbench: buddy ops=(\d+) allocs=(\d+) frees=(\d+) refusals=(\d+) "
+            r"pages_live=(\d+) free_pages=(\d+) largest_pages=(\d+) "
+            r"frag_pct=(\d+) worst_frag_pct=(\d+) alloc_avg_cycles=(\d+) "
+            r"alloc_max_cycles=(\d+) alloc_max_order=(\d+) "
+            r"alloc_avg_us=([\d.]+) alloc_max_us=([\d.]+) "
+            r"alloc_p99_cycles=(\d+) alloc_p99_us=([\d.]+) "
+            r"free_avg_cycles=(\d+) free_max_cycles=(\d+)", timeout=90)
+        buddy = mb.groups()
+        _, mp = wait_serial_after(
+            mark,
+            r"heapbench: (PASS|FAIL) free_frames=(\d+)->(\d+) "
+            r"slabs_restored=(\d) buddy_restored=(\d)", timeout=30)
+        if mp.group(1) != "PASS" or mp.group(2) != mp.group(3) \
+                or mp.group(4) != "1" or mp.group(5) != "1":
+            raise SystemExit("heapbench: restore failed %r" % (mp.group(0),))
+        if "shell: heapbench failed" in read_log()[mark:]:
+            raise SystemExit("heapbench: shell reported failure")
+        s_allocs, s_frees, s_fails = int(slabs[1]), int(slabs[2]), int(slabs[3])
+        b_ref = int(buddy[3])
+        if s_allocs < 1000 or s_frees < 800 or s_fails != 0 or b_ref > 200:
+            raise SystemExit("heapbench: bad counts slabs=%s buddy_refusals=%s"
+                             % (slabs[:4], b_ref))
+        print("HEAPBENCH OK: slabs allocs=%d avg=%s us max=%s us p99=%s us "
+              "rounding=%s%% frag=%s%% worst=%s%%; buddy allocs=%d avg=%s us "
+              "max=%s us p99=%s us frag=%s%% worst=%s%% free=%s->%s"
+              % (s_allocs, slabs[17], slabs[18], slabs[20], slabs[8], slabs[9],
+                 slabs[10], int(buddy[1]), buddy[12], buddy[13], buddy[15],
+                 buddy[7], buddy[8], mp.group(2), mp.group(3)))
 
     elif sc == "waketest":
         # Wake-up latency under a CPU-bound sibling (v0.1.812): /bin/wakebench
@@ -8558,7 +8621,7 @@ def scenario_actions(sc, mon, W, H):
         _, mu = wait_serial_after(
             mark,
             r"\[schedbench\] PASS yields=1000 switches=2000 "
-            r"cycles_per_switch=(\d+) pure_yields=500 pure_switches=1000 "
+            r"cycles_per_switch=(\d+) pure_yields=2000 pure_switches=4000 "
             r"pure_cycles_per_switch=(\d+)", timeout=60)
         per_user = int(mu.group(1))
         pure_user = int(mu.group(2))
@@ -13100,6 +13163,8 @@ MARKERS = {
                  "shell: asmbench exited with 0"],
     "modtest":  ["modtest: PASS cycles=30 dup_refs=30 bad_rejected=5",
                  "modtest: frag blocks=", "shell: modtest done"],
+    "heapbench": ["heapbench: PASS free_frames=", "heapbench: slabs ops=",
+                  "heapbench: buddy ops=", "shell: heapbench done"],
     "waketest": ["[wakebench] PASS cycles=24 mode=load",
                  "perf: sched wake_count="],
     "schedtest": ["[schedbench] PASS yields=1000 switches=2000",

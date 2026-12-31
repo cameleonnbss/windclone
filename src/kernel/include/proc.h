@@ -289,6 +289,10 @@ void proc_run_all(void);
  * process that has not run yet. Called once from kmain before ring 3. */
 void proc_fx_init(void);
 
+/* #NM (vecteur 7) : gere le CR0.TS paresseux du scheduler (0.1.840).
+ * Retourne 1 si le piege est le notre (l'instruction est rejouee). */
+int proc_fpu_nm(void);
+
 /* Called from the syscall handler when a process gives up the CPU, or exits.
  * These rewrite `f` so the stub's iretq resumes the next process, or unwind
  * back to proc_run_all() when there is none. proc_exit does not return. */

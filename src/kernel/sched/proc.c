@@ -127,25 +127,147 @@ void proc_fx_init(void)
 }
 
 static struct proc table[PROC_MAX];
+static int current = -1;    /* index into table of the running process */
+
+/* --- FPU/SSE paresseux (0.1.840) --------------------------------------
+ * Le noyau et le userland sont compiles sans SSE ; seuls Duktape et
+ * win32_math touchent aux registres XMM. Le scheduler ne sauve donc plus
+ * FXSAVE/FXRSTOR a chaque commutation : il pose CR0.TS et le processeur
+ * leve #NM (vecteur 7) au premier usage reel. Le gestionnaire sauve alors
+ * l'etat du proprietaire courant (fpu_owner) et charge celui de la tache
+ * qui reprend. Une tache qui n'utilise pas le FPU ne paie aucun FXSAVE. */
+static int fpu_owner = -1;   /* slot dont l'etat est vivant dans le CPU */
+
+static inline void fpu_set_ts(void)
+{
+    uint64_t cr0;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    cr0 |= (1ULL << 3);
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
+}
+
+static inline void fpu_clear_ts(void)
+{
+    uint64_t cr0;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~(1ULL << 3);
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
+}
+
+/* Sauve l'etat vivant du proprietaire avant d'ecraser le CPU. Appele avec
+ * TS deja efface (sinon FXSAVE lui-meme leverait #NM). */
+static void fpu_save_owner(void)
+{
+    if (fpu_owner >= 0 && fpu_owner < PROC_MAX) {
+        fx_save_area(table[fpu_owner].fxstate);
+        table[fpu_owner].fx_valid = 1;
+    }
+}
+
+/* Prepare l'etat FPU de la tache `idx` avant un retour direct en ring 3
+ * (visite de la boucle d'inactivite, reprise apres arret). */
+static void fpu_bind_process(int idx)
+{
+    if (idx < 0 || idx >= PROC_MAX)
+        return;
+    if (fpu_owner == idx) {
+        fpu_clear_ts();
+        return;
+    }
+    fpu_clear_ts();
+    fpu_save_owner();
+    if (table[idx].fx_valid)
+        fx_load_area(table[idx].fxstate);
+    else if (fx_template_valid) {
+        fx_load_area(fx_template);
+        table[idx].fx_valid = 1;
+    }
+    fpu_owner = idx;
+}
+
+/* #NM (vecteur 7) : TS leve par le scheduler. Retourne 1 quand le piege est
+ * le notre (l'instruction fautive sera rejouee par iretq), 0 sinon. */
+int proc_fpu_nm(void)
+{
+    uint64_t cr0;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    if (!(cr0 & (1ULL << 3)))
+        return 0;
+    fpu_clear_ts();
+    int owner = fpu_owner;
+    int cur = current;
+    if (owner >= 0 && owner < PROC_MAX && owner != cur) {
+        fx_save_area(table[owner].fxstate);
+        table[owner].fx_valid = 1;
+    }
+    if (cur >= 0 && cur != owner) {
+        if (table[cur].fx_valid)
+            fx_load_area(table[cur].fxstate);
+        else if (fx_template_valid) {
+            fx_load_area(fx_template);
+            table[cur].fx_valid = 1;
+        }
+    } else if (cur < 0 && fx_template_valid) {
+        fx_load_area(fx_template);
+    }
+    fpu_owner = cur;
+    return 1;
+}
+
+/* Etat FPU logique du parent copie dans l'enfant au fork(). */
+static void fpu_copy_state(struct proc *dst, int parent_idx)
+{
+    if (parent_idx >= 0 && parent_idx < PROC_MAX && fpu_owner == parent_idx) {
+        fpu_clear_ts();
+        fx_save_area(dst->fxstate);
+        dst->fx_valid = 1;
+    } else if (parent_idx >= 0 && parent_idx < PROC_MAX &&
+               table[parent_idx].fx_valid) {
+        memcpy(dst->fxstate, table[parent_idx].fxstate, sizeof dst->fxstate);
+        dst->fx_valid = 1;
+    } else {
+        dst->fx_valid = 0;
+    }
+}
+
+/* Oublie l'etat d'une tache qui sort ou dont l'image est remplacee. */
+static void fpu_forget_slot(int idx)
+{
+    if (fpu_owner == idx)
+        fpu_owner = -1;
+    if (idx >= 0 && idx < PROC_MAX)
+        table[idx].fx_valid = 0;
+}
+
 /* Exported for the assembly SYS_SCHED_YIELD short path (stubs.asm): 1 when
  * at least one task is READY, so a yield with no competitor can return 0
- * without saving the frame or entering the scheduler. Recomputed after every
- * process state change; the current task is RUNNING when it issues a syscall,
- * so any READY slot is another task. */
+ * without saving the frame or entering the scheduler. A bitmask and a count
+ * replaced the full PROC_MAX scan on every state change (0.1.840). The
+ * current task is RUNNING when it issues a syscall, so any READY bit is
+ * another task. */
 volatile uint64_t wc_yield_other_ready;
-static void proc_refresh_yield_guard(void)
+static uint32_t ready_mask;
+static int ready_count;
+static void proc_state_update(int old, int now, int idx)
 {
-    int ready = 0;
-    for (int i = 0; i < PROC_MAX; i++) {
-        if (table[i].state == PROC_READY) {
-            ready = 1;
-            break;
-        }
+    if (idx < 0 || idx >= PROC_MAX)
+        return;
+    uint32_t bit = 1u << idx;
+    if (old == PROC_READY && now != PROC_READY) {
+        ready_mask &= ~bit;
+        if (ready_count > 0)
+            ready_count--;
+    } else if (old != PROC_READY && now == PROC_READY) {
+        ready_mask |= bit;
+        ready_count++;
     }
-    wc_yield_other_ready = (uint64_t)ready;
+    wc_yield_other_ready = (uint64_t)(ready_count != 0);
 }
-#define PROC_SET_STATE(p, st) do { (p)->state = (st); \
-                                   proc_refresh_yield_guard(); } while (0)
+#define PROC_SET_STATE(p, st) do { \
+    int _prop_slot = (int)((p) - table); \
+    int _prop_old = (p)->state; \
+    (p)->state = (st); \
+    proc_state_update(_prop_old, (st), _prop_slot); } while (0)
 
 /* Wake latency: stamp the TSC when a blocked task becomes READY and account
  * it when the scheduler resumes that task. A task woken by an interrupt or by
@@ -202,7 +324,6 @@ void proc_wake_stats(uint64_t *count, uint64_t *avg_cycles,
 static uint8_t kstacks[PROC_MAX][PROC_KSTACK_SIZE] __attribute__((aligned(4096)));
 #define VRUN_SCALE 1024ULL
 static int next_pid = 1;
-static int current = -1;    /* index into table of the running process */
 /* Exported for the assembly SYS_GETPID short path (stubs.asm): the pid of the
  * task whose context is live, 0 when the scheduler is idle. Kept in step with
  * every assignment to `current` below. */
@@ -595,6 +716,10 @@ static void proc_free_mem(struct proc *p)
 
 static void proc_free_space(struct proc *p)
 {
+    /* Un slot recycle ne doit jamais etre pris pour le proprietaire de
+     * l'etat FPU encore vivant dans le CPU. */
+    if (p >= &table[0] && p < &table[PROC_MAX])
+        fpu_forget_slot((int)(p - table));
     /* Per-process descriptors, environment and cwd go with the process. */
     if (p->pid > 0)
         elf_dl_reset(p->pid);
@@ -725,6 +850,16 @@ static uint64_t proc_min_vtime(void)
  * choice is wc_sched's pick_ready(); proc.c only supplies the READY view. */
 static int pick_ready_excluding(int from, int exclude)
 {
+    /* Chemin rapide : une seule tache PRETE (cas courant d'un ping-pong ou
+     * d'une reprise apres reveil). Le masque est tenu a jour par
+     * PROC_SET_STATE, donc pas de balayage ni d'arbre a construire. */
+    uint32_t mask = ready_mask;
+    if (exclude >= 0 && exclude < PROC_MAX)
+        mask &= ~(1u << exclude);
+    if (mask == 0)
+        return -1;
+    if ((mask & (mask - 1)) == 0)
+        return __builtin_ctz(mask);
     /* File des taches PRETES dans un arbre rouge-noir, cle (vruntime, ordre
      * de scan depuis le curseur) : le minimum est la tache elue. Meme ordre
      * et meme egalite que la politique wc_sched, mais l'arbre remplace le
@@ -735,7 +870,7 @@ static int pick_ready_excluding(int from, int exclude)
     int start = ((from % PROC_MAX) + PROC_MAX) % PROC_MAX;
     int n = 0;
     for (int i = 0; i < PROC_MAX; i++) {
-        if (table[i].state != PROC_READY || i == exclude)
+        if (!(mask & (1u << i)))
             continue;
         uint64_t tie = (uint64_t)((i - start + PROC_MAX) % PROC_MAX);
         rq_insert(&rq, &nodes[n++], i, table[i].vruntime, tie);
@@ -1357,8 +1492,7 @@ int proc_fork(struct syscall_frame *f)
 
     ch->ctx = *f;
     ch->ctx.rax = 0;                 /* fork() returns 0 in the child */
-    fx_save_area(ch->fxstate);
-    ch->fx_valid = 1;
+    fpu_copy_state(ch, current);
     ch->priority = proc_prio_clamp(par->priority);
     ch->slice_left = proc_quantum_ticks(ch->priority);
     ch->vruntime = proc_min_vtime();
@@ -1501,12 +1635,10 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->in_ready = 0;
     p->in_buf = 0;
     p->in_len = 0;
-    if (fx_template_valid) {
-        fx_load_area(fx_template);
-        p->fx_valid = 1;
-    } else {
-        p->fx_valid = 0;
-    }
+    /* Nouvelle image : l'ancien etat FPU est oublie et TS force le premier
+     * usage a repartir du template propre (pas de fuite entre exec). */
+    fpu_forget_slot(current);
+    fpu_set_ts();
 
     memset(f, 0, sizeof *f);
     f->rip = rep.entry;
@@ -2299,8 +2431,10 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     int c = current;
     table[c].wait_ticks = 0;
     ctx_copy_asm(&table[c].ctx, f);
-    fx_save_area(table[c].fxstate);
-    table[c].fx_valid = 1;
+    /* FPU paresseux : on ne sauve pas ici. CR0.TS fera lever #NM au premier
+     * usage SSE/x87 de la prochaine tache, qui sauvera alors l'etat de son
+     * proprietaire (fpu_owner) avant de charger le sien. */
+    fpu_set_ts();
     if (mode == SWITCH_EXIT) {
         table[c].exit_code = code;
         PROC_SET_STATE(&table[c], PROC_EXITED);
@@ -2367,12 +2501,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
         paging_switch(q->cr3);
-        if (q->fx_valid)
-            fx_load_area(q->fxstate);
-        else if (fx_template_valid) {
-            fx_load_area(fx_template);
-            q->fx_valid = 1;
-        }
+        /* Etat FPU charge paresseusement au premier #NM de q. */
         /* ctx_resume_asm reloads q's 176-byte frame straight from the table
          * (same iretq shape as the syscall stub epilogue), so the second copy
          * - writing q->ctx back over the outgoing kernel stack - disappears.
@@ -2494,8 +2623,6 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     int c = current;
     table[c].ctx = *f;
-    fx_save_area(table[c].fxstate);
-    table[c].fx_valid = 1;
     PROC_SET_STATE(&table[c], PROC_READY);
     table[c].wait_ticks = 0;
     table[c].cpu_ticks++;
@@ -2602,12 +2729,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
     paging_switch(q->cr3);
-    if (q->fx_valid)
-        fx_load_area(q->fxstate);
-    else if (fx_template_valid) {
-        fx_load_area(fx_template);
-        q->fx_valid = 1;
-    }
+    fpu_set_ts();   /* l'etat FPU de q sera charge a son premier #NM */
     *f = q->ctx;
     wakeup_deliver(q, f);
     return 1;
@@ -3509,6 +3631,8 @@ void proc_run_all(void)
     if (fx_template_valid) {
         fx_load_area(fx_template);
         p->fx_valid = 1;
+        fpu_owner = first;
+        fpu_clear_ts();
     }
     usermode_enter(p->ctx.rip, p->ctx.user_rsp, p->ctx.rdi, p->ctx.rsi,
                    p->ctx.rdx);
@@ -3547,11 +3671,8 @@ static const char *proc_basename(const char *name)
  * first because `free_idx`'s page tables cannot be freed while its CR3 is live. */
 static void sched_unwind_to_idle(int free_idx)
 {
-    if (current >= 0 && table[current].state != PROC_FREE &&
-        table[current].state != PROC_KERNEL) {
-        fx_save_area(table[current].fxstate);
-        table[current].fx_valid = 1;
-    }
+    /* Etat FPU paresseux : s'il est vivant dans le CPU, fpu_owner pointe
+     * encore current et sera sauve au prochain #NM d'une autre tache. */
     current = -1;
     proc_publish_current();
     gdt_set_irq_stack_top(gdt_boot_stack_top());
@@ -3756,12 +3877,7 @@ void proc_sched_visit(void)
      * is the same one for both: deliver wherever a saved frame becomes a running
      * process, not only where a switch chooses one. */
     wakeup_deliver(p, &p->ctx);
-    if (p->fx_valid)
-        fx_load_area(p->fxstate);
-    else if (fx_template_valid) {
-        fx_load_area(fx_template);
-        p->fx_valid = 1;
-    }
+    fpu_bind_process(first);
     usermode_resume(&p->ctx);
 
     /* Back only when a switch or a preempt handed the CPU home. */

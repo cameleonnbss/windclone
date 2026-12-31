@@ -15,7 +15,7 @@
 
 #include <stdint.h>
 
-#define BUDDY_MAX_ORDER 10          /* jusqu'a 1024 pages = 4 MiB */
+#define BUDDY_MAX_ORDER 12          /* jusqu'a 4096 pages = 16 MiB */
 
 /* Construit les listes libres a partir du bitmap utilise fourni par pmm
  * (1 bit par page, bit a 1 = reservee). `hhdm` : decalage du direct map ;
@@ -35,7 +35,7 @@ uint64_t buddy_alloc_below(int order, uint64_t max_frame);
 /* Libere un bloc de 2^order pages (fusion avec les jumeaux libres). */
 void buddy_free_order(uint64_t first_frame, int order);
 
-/* Nombre de blocs libres par ordre (statistiques). */
+/* Nombre de blocs libres par ordre (statistiques, O(1)). */
 uint64_t buddy_free_blocks(int order);
 
 #endif

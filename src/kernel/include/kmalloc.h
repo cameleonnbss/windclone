@@ -5,9 +5,10 @@
  * actually need gets one physical frame mapped on demand through
  * paging_map_page() — so the heap grows page by page, never back.
  *
- * Allocation strategy (0.1.818): size-class slabs for requests up to 64 KiB
- * (small classes share one 4 KiB page; 4..64 KiB classes take one page-multiple
- * chunk per object) and a page-granular large arena with coalesced free extents
+ * Allocation strategy (0.1.840): 32 size-class slabs for requests up to
+ * 64 KiB (1.5x steps to 2048; classes <= 2048 share one 4 KiB page; larger
+ * classes take ceil(size/4096) pages per object) and a page-granular large
+ * arena with coalesced free extents
  * above that. An empty slab returns its frames to the PMM immediately; a freed
  * large extent unmaps its pages and keeps only the virtual range for reuse.
  *

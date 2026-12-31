@@ -15,6 +15,9 @@
 static int8_t block_order[BUDDY_MAX_FRAMES];
 /* Tete de liste par ordre : indice de page + 1 (0 = liste vide). */
 static uint32_t order_head[BUDDY_MAX_ORDER + 1];
+/* Nombre de blocs libres par ordre, tenu a jour par les operations de liste
+ * pour que buddy_free_blocks() et les statistiques soient en O(1). */
+static uint64_t order_count[BUDDY_MAX_ORDER + 1];
 /* Successeur d'un bloc libre, indexe par numero de page. Ce tableau statique
  * remplace l'en-tete ecrit dans la premiere page du bloc libre : une ecriture
  * par bloc vers le direct map coutait des millisecondes sous QEMU (invalidation
@@ -29,6 +32,7 @@ static void list_insert(uint64_t frame, int order)
     block_order[frame] = (int8_t)order;
     next_frame[frame] = order_head[order];
     order_head[order] = (uint32_t)(frame + 1);
+    order_count[order]++;
 }
 
 static uint64_t list_pop(int order)
@@ -39,6 +43,7 @@ static uint64_t list_pop(int order)
     uint64_t f = (uint64_t)(h - 1);
     order_head[order] = next_frame[f];
     block_order[f] = -1;
+    order_count[order]--;
     return f;
 }
 
@@ -50,6 +55,7 @@ static void list_remove(uint64_t frame, int order)
         if (f == frame) {
             *link = next_frame[f];
             block_order[f] = -1;
+            order_count[order]--;
             return;
         }
         link = &next_frame[f];
@@ -80,8 +86,10 @@ void buddy_init(uint64_t hhdm, uint64_t frames, const uint8_t *used_bits,
     buddy_frames = frames > BUDDY_MAX_FRAMES ? BUDDY_MAX_FRAMES : frames;
     cb_mark_used = mark_used;
     cb_mark_free = mark_free;
-    for (int o = 0; o <= BUDDY_MAX_ORDER; o++)
+    for (int o = 0; o <= BUDDY_MAX_ORDER; o++) {
         order_head[o] = 0;
+        order_count[o] = 0;
+    }
     /* Only the managed frame range can ever be looked up by alloc/free. */
     for (uint64_t f = 0; f < buddy_frames; f++)
         block_order[f] = -1;
@@ -193,11 +201,5 @@ uint64_t buddy_free_blocks(int order)
 {
     if (order < 0 || order > BUDDY_MAX_ORDER)
         return 0;
-    uint64_t n = 0;
-    uint32_t h = order_head[order];
-    while (h != 0) {
-        n++;
-        h = next_frame[h - 1];
-    }
-    return n;
+    return order_count[order];
 }

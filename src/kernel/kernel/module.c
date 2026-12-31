@@ -811,6 +811,18 @@ int module_selftest(void)
         if (warm.hs.free_bytes > 0 && warm.hs.largest_free <= warm.hs.free_bytes)
             frag = (warm.hs.free_bytes - warm.hs.largest_free) * 100ULL /
                    warm.hs.free_bytes;
+        /* Fragmentation physique du buddy : pages libres totales, plus grand
+         * bloc libre (2^ordre) et pourcentage de pages hors de ce bloc. */
+        uint64_t bfree_before = 0, bfree = 0, blarge = 0;
+        for (int o = 0; o <= BUDDY_MAX_ORDER; o++) {
+            bfree_before += start.buddy[o] << o;
+            uint64_t n = warm.buddy[o];
+            bfree += n << o;
+            if (n != 0)
+                blarge = 1ULL << o;
+        }
+        uint64_t bfrag = (bfree > 0 && blarge <= bfree)
+            ? (bfree - blarge) * 100ULL / bfree : 0;
         serial_write("modtest: frag blocks=");
         serial_write_dec(warm.hs.blocks);
         serial_write(" free_blocks=");
@@ -833,6 +845,12 @@ int module_selftest(void)
             serial_write("=");
             serial_write_dec(warm.buddy[o]);
         }
+        serial_write(" buddy_free=");
+        serial_write_dec(bfree);
+        serial_write(" buddy_largest=");
+        serial_write_dec(blarge);
+        serial_write(" buddy_frag_pct=");
+        serial_write_dec(bfrag);
         serial_write("\n");
         serial_write("modtest: PASS cycles=");
         serial_write_dec((uint64_t)cycles);
@@ -874,6 +892,14 @@ int module_selftest(void)
         serial_write_dec(warm.zones[1]);
         serial_write(" modules=");
         serial_write_dec((uint64_t)module_count());
+        serial_write(" buddy_before=");
+        serial_write_dec(bfree_before);
+        serial_write(" buddy_free=");
+        serial_write_dec(bfree);
+        serial_write(" buddy_largest=");
+        serial_write_dec(blarge);
+        serial_write(" buddy_frag=");
+        serial_write_dec(bfrag);
         serial_write("\n");
     }
     return fail ? -1 : 0;

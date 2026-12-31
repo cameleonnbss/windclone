@@ -1662,3 +1662,225 @@ unique par version, hote TCG partage) :
 - `wincraft-test.py` complet (33 min TCG) et `test-pe-seh` n'ont pas ete rejoues
   dans ce lot ; `test-pe`, Doom et les scenarios noyau couvrent le chemin
   memoire modifie.
+
+## Noyau 0.1.840 : fragmentation memoire mesuree, buddy ordre 12 et FPU paresseux
+
+Lot prepare sur main 0.1.839 (`9ac6efe3`). Deux chantiers : mesurer puis
+reduire la fragmentation apres de longues series d'allocations de tailles
+melangees (tas par classes + buddy), et reduire le cout des commutations de
+l'ordonnanceur sans toucher a l'equite. Tous les releves viennent de QEMU TCG
+sur un hote partage (4 coeurs, charge variable) ; les chiffres de temps sont
+donc a comparer a conditions voisines, les cycles noyau et les pourcentages
+sont les mesures de reference.
+
+### Banc d'essai `heapbench`
+
+Nouvelle commande shell `heapbench` (`src/kernel/kernel/heapbench.c`,
+`src/kernel/include/heapbench.h`) et scenario QEMU `heapbench`. Le banc joue
+4096 operations deterministes sur deux series, avec restauration verifiee des
+compteurs a la fin :
+
+- **tas** : 72 % de petites tailles (16..512), 23 % de moyennes
+  (1024..16384), 5 % de grandes (32 Kio, 64 Kio et arena large) ; les
+  liberations se font par index (pas forcement dans l'ordre d'allocation) et le
+  banc releve l'etat apres chaque operation pour le pire cas ;
+- **buddy** : allocations et liberations d'ordres melanges 0..12, en suivant
+  les pages libres, le plus grand bloc contigu et la fragmentation physique
+  `frag_pct = (free_pages - largest_pages) * 100 / free_pages`.
+
+Metriques : `rounding_pct` (octets arrondis a la classe / octets demandes),
+`frag_pct` (formule du tas : `(free_bytes - largest_free) * 100 /
+free_bytes`), `worst_frag_pct` (pire etat en cours de serie), `alloc_avg/max/p99`
+(le p99 est la borne basse du seau d'histogramme log2 ou le cumul atteint
+99 %), `free_avg/max`, `largest_free`, `largest_pages`. La ligne de sortie
+`heapbench: PASS free_frames=X->X slabs_restored=1 buddy_restored=1` exige le
+retour exact aux compteurs de depart.
+
+Avant : ISO 0.1.839 d'origine plus le meme banc (`/tmp/windclone-before.iso`,
+log `/tmp/before2-heapbench.log`, 4909 cadres libres au depart). Apres : ISO
+0.1.840 avec le nouvel allocateur, meme nombre de cadres libres au depart
+(`/tmp/after3-heapbench.log`, 4909 -> 4909) ; le releve final sur l'ISO
+0.1.840 (`/tmp/after4-heapbench.log`, 4925 cadres libres, 16 cadres de plus
+selon l'etat du bureau) confirme les memes pourcentages et la restauration
+exacte (`free_frames=4925->4925`).
+
+| Mesure `heapbench` (tas) | 0.1.839 avant | 0.1.840 apres |
+|---|---:|---:|
+| operations / allocations / liberations | 4096 / 2169 / 1927 | 4096 / 2169 / 1927 |
+| octets demandes | 2 144 440 | 2 144 440 |
+| `live_bytes` (delta) | 2 207 168 | **2 188 160** |
+| surcout d'arrondi `rounding_pct` | 2,92 % | **2,03 %** |
+| `alloc_avg` | 2,88 us (9934 cycles) | **2,28 us (7939 cycles)** |
+| `alloc_p99` (seau 65 536 cycles) | 19,40 us | 18,87 us |
+| `alloc_max` | 669,36 us | **111,38 us** (332,4 us au releve final, hote bruite) |
+| `free_avg` | 10 267 cycles | **7715 cycles** |
+| `frag_pct` / `worst_frag_pct` | 28 % / 69 % | 29 % / 69 % |
+| `blocks` / `free_blocks` | 680 / 429 | 819 / 568 |
+| `largest_free` | 737 216 | 737 216 |
+
+- Le surcout d'arrondi baisse de 0,89 point (-30 %) et `live_bytes` de
+  19 008 octets (-0,86 %) grace aux 32 classes. Les allocations sont 21 %
+  plus rapides en moyenne (les hints next-fit evitent de repartir du debut de
+  la table) et la liberation moyenne baisse de 25 %.
+- **La fragmentation du tas mesuree par `frag_pct` ne baisse pas** : 28 % ->
+  29 %, pire cas 69 % inchange. Cette formule compte tous les slots libres des
+  slabs partiellement utilises plus les extents libres ; avec 32 classes, les
+  slots libres sont repartis sur davantage de slabs (`blocks` 680 -> 819,
+  `free_blocks` 429 -> 568) et deux classes ne peuvent pas fusionner un slot
+  libre de l'une avec un objet de l'autre. Le gain mesurable du tas dans ce lot
+  est l'arrondi et le temps d'allocation, pas la disparition des slots libres
+  cross-class. Pour reduire ce chiffre il faudrait un allocateur qui regroupe
+  les tailles proches dans une meme classe ou compacte les slabs, ce qui est un
+  autre chantier.
+
+| Mesure `heapbench` (buddy) | 0.1.839 avant | 0.1.840 apres |
+|---|---:|---:|
+| operations / allocations / liberations / refus | 4096 / 2109 / 1987 / 0 | 4096 / 2109 / 1987 / 0 |
+| `free_pages` / `largest_pages` | 3398 / 1024 | 3393 / **2048** |
+| fragmentation physique `frag_pct` | 69 % | **39 %** |
+| pire `worst_frag_pct` | 79 % | **54 %** |
+| `alloc_avg` | 0,74 us (2564 cycles) | 0,73 us (2568 cycles) ; 0,62 us (2422 cycles) au releve final |
+| `alloc_p99` (seau 16 384 cycles) | 4,76 us | 4,71 us |
+| `alloc_max` | 39,28 us | 137,98 us (44,7 us au releve final, hote bruite) |
+| `free_avg` | 3950 cycles | **2204 cycles** (4438 cycles au releve final, hote bruite) |
+| histogramme des ordres libres | `o0=2 o1=6 o2=2 o4=3 o5=2 o6=1 o7=1 o10=3` | `o0=3 o1=3 o2=2 o4=3 o5=2 o6=1 o7=1 o10=1 o11=1` |
+
+- Passer `BUDDY_MAX_ORDER` de 10 a 12 (blocs contigus jusqu'a 4096 pages,
+  16 Mio) divise la fragmentation physique mesuree par presque deux
+  (69 % -> 39 %, pire cas 79 % -> 54 %) et double le plus grand bloc contigu
+  libre (1024 -> 2048 pages, 4 -> 8 Mio). L'histogramme montre un bloc d'ordre
+  11 la ou l'ancien s'arretait a l'ordre 10. Les compteurs `order_count[]`
+  rendent `buddy_free_blocks()` et les statistiques O(1) ; la liberation
+  moyenne passe de 3950 a 2204 cycles. Aucun refus d'allocation dans les deux
+  cas, restauration exacte des cadres et de l'histogramme.
+
+### `modtest` : 30 cycles de modules, fragmentation buddy
+
+Releves sur la meme ISO de reference (4909 cadres libres dans les deux cas) :
+`MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=4909->4909
+heap_live=12779520->12779520 blocks=10->10 free_blocks=1 free_bytes=200640
+largest=200640 frag=0% modules=1 buddy_free=4909 buddy_largest=4096
+buddy_frag=16%`.
+
+| Mesure `modtest` | 0.1.839 avant | 0.1.840 apres |
+|---|---:|---:|
+| `free_frames` avant -> apres | 4909 -> 4909 | 4909 -> 4909 |
+| `heap_live` avant -> apres | 12 779 520 -> 12 779 520 | 12 779 520 -> 12 779 520 |
+| `blocks` / `free_blocks` / `frag_pct` | 10 / 1 / 0 % | 10 / 1 / 0 % |
+| `buddy_largest` | 1024 pages (4 Mio) | **4096 pages (16 Mio)** |
+| `buddy_frag_pct` | 79 % | **16 %** |
+| zones `dma_free` / `normal_free` | 2816 / 2093 | 813 / 4096 |
+| histogramme buddy | `o0=1 o1=2 o3=1 o5=1 o8=1 o9=1 o10=4` | `o0=1 o1=2 o3=1 o5=1 o8=1 o9=1 o12=1` |
+
+- Le tas reste identique (l'extent libre unique de 200 640 octets, 0 % de
+  fragmentation) et aucun cycle ne fuit de cadre. Le gain buddy est net :
+  un bloc d'ordre 12 (4096 pages) la ou l'ordre 10 plafonnait a 1024 pages
+  utiles au moment du releve, 79 % -> 16 % de fragmentation physique.
+- Les zones DMA/NORMAL changent de repartition (`dma_free` 2816 -> 813,
+  `normal_free` 2093 -> 4096) sans changement du total (4909) : un bloc
+  d'ordre 12 est pris dans la zone NORMAL, donc les cadres DMA autrefois
+  libres sont desormais rassembles en NORMAL. Ce n'est pas une fuite ; le
+  scenario `modtest` verifie l'egalite `free_frames` avant/apres et
+  `buddy_free == free_frames`.
+
+### Ordonnanceur : FPU paresseux, masque READY et chemin rapide
+
+- **FPU paresseux** (`sched/proc.c`, `arch/x86/idt.c`, `include/proc.h`) :
+  le noyau et le userland sont compiles sans SSE ; seuls Duktape et
+  `win32_math.c` utilisent les registres XMM. `sched_switch` et
+  `proc_timer_preempt` n'executent plus FXSAVE/FXRSTOR a chaque commutation :
+  ils posent CR0.TS. Au premier usage FPU/SSE reel, le vecteur 7 (#NM) entre
+  dans `isr_handler`, appelle `proc_fpu_nm()` qui efface TS, sauve l'etat du
+  proprietaire courant (`fpu_owner`) dans son slot, charge celui de la tache
+  qui reprend (ou le template propre), puis l'instruction fautive est rejouee.
+  Une tache qui n'utilise pas le FPU ne paie aucun FXSAVE. `fork()` copie
+  l'etat logique du parent, `exec()` oublie l'ancien et remet TS, la liberation
+  d'un slot remet `fpu_owner` a -1. La visite d'inactivite et `proc_run_all()`
+  lient explicitement l'etat de la tache reprise.
+- **Etats READY en O(1)** : `PROC_SET_STATE` met a jour `ready_mask` (16 bits)
+  et `ready_count` au lieu de balayer les 16 slots a chaque changement d'etat ;
+  `wc_yield_other_ready` est derive du compteur. `pick_ready_excluding()` a un
+  chemin rapide quand une seule tache est READY (ping-pong, reprise apres
+  reveil) ; avec plusieurs taches, l'arbre rouge-noir et la politique
+  vruntime/priorite sont inchanges.
+- **Banc `schedbench`** : la phase pure fait maintenant 5 passes de 2000
+  yields par processus (4000 commutations par passe) et garde la meilleure,
+  car une passe de 20 ms est facilement gonflee par une preemption de l'hote
+  TCG. Le parseur QEMU attend `pure_yields=2000 pure_switches=4000`.
+  Avant : ISO reconstruite avec le noyau 0.1.839 et le meme `schedbench`
+  (`/tmp/windclone-before3.iso`, log `/tmp/before3-schedtest.log`). Apres :
+  ISO 0.1.840 (`/tmp/after4-schedtest.log`). Meme nombre de commutations au
+  compteur noyau (`ctx=21756` dans les deux cas).
+
+| Mesure `schedtest` | 0.1.839 avant | 0.1.840 apres |
+|---|---:|---:|
+| `ctx` (commutations comptees) | 21 756 | 21 756 |
+| `ctx_avg` (moyenne noyau de `sched_switch`) | 59 134 cycles (15 us) | **38 257 cycles (10 us)** |
+| `ctx_max` | 12 272 520 cycles (3299 us) | 10 235 238 cycles (2699 us) |
+| commutation pure ring 3, meilleur des 5 passages | 144 779 cycles (~37 us) | **62 059 cycles (~16 us)** |
+| ping-pong mixte (avec boucle d'inactivite) | 14 329 250 cycles | 24 760 171 cycles (hote plus lent) |
+
+- La moyenne noyau `sched_switch` baisse de **20 877 cycles (-35 %)** a
+  nombre de commutations egal ; la commutation pure ring 3, meilleur des cinq
+  passages, passe de 144 779 a **62 059 cycles**, soit environ 16 us a la
+  frequence TSC calibree de l'hote, contre environ 37 us avant avec le meme
+  banc. Le ping-pong mixte traverse la boucle d'inactivite et depend surtout de
+  la charge de l'hote TCG (il a augmente pendant le releve apres, alors que
+  `ctx_avg` baissait) : il n'est pas la mesure de la commutation noyau.
+- **Equite** : scenario `multitask`, deux cpuhogs de meme priorite sur 80 ticks
+  invites. Deux passes apres changement donnent **18 vs 18 ticks** et **9 vs 9
+  ticks** (100 % d'equite, seuil 80 %) ; une passe intermediaire sur hote
+  charge a donne 11 vs 7 ticks, puis deux passes de controle 9 vs 9 et 25 vs 29
+  sur l'ISO avant. La politique vruntime/priorite n'a pas change.
+- **Reveil** : `waketest` passe (`WAKETEST OK: wakes=51 ...`), mais ses temps
+  moyens dependent fortement de l'hote partage : 33 490 313 cycles (9824 us)
+  avant, 66 367 799 cycles (17588 us) au releve apres, avec un maximum a
+  150 ms ; aucune modification du chemin de reveil hors masque O(1) et
+  sauvegarde FPU paresseuse. Les chiffres de reveil ne sont pas comparables
+  d'un releve a l'autre sous TCG.
+
+### Tests
+
+- **Compilation** : `make -j4 windclone.iso` OK (ISO `windclone-0.1.840.iso`,
+  `version.h` 0.1.840). `make check-icons` OK : 89 ids, 445 tableaux
+  (16/24/32/48/64 px), aucun placeholder, aucun doublon, tous les appels
+  couverts.
+- **`make test-cxx`** : vert (RC=0), dont tar 261 checks, utimes 33 checks,
+  coreutils, sh, tmpfs et les autres tests hote.
+- **`make test-pe`** : `TEST-PE OK ...` (console PE, GUI, DLL dynamiques,
+  threads Win32, SEH, fichiers, jeux/compat, snakeqr, ressources, mappings,
+  API D/Heure) puis `python3 tools/ci/boot-check.py windclone.iso 120` :
+  `BIOS boot OK`.
+- **`make test-pe-seh`** : **non vert sur cet hote TCG lent**, en deux passes.
+  Passe 1 : sections [1] a [6] vertes (HelloSeh, HelloSehCrash, HelloUnwind,
+  HelloPropagate, HelloInput, HelloPad), puis [7] Doom : tirs, imp tue,
+  cadavre, son et score OK, echec au waypoint de la porte
+  (`DoomWad player is not within range of the door (pos (810, 425, 54))`,
+  distance 89,7 > 80) apres des mouvements de souris retardes par l'hote.
+  Passe 2 : sections [1] a [9b] vertes (y compris Doom E1M1 texturé, porte,
+  medikit, mort/restart, fusil, E1M2 et sortie E1M3, Setup.exe, Tetris,
+  Solitaire et reprise sauvegardee), [11] lot 10 vert, puis echec dans [12]
+  lot 11 : `timed out waiting for 'pe-doom: fire ammo=\d+'` alors que le
+  joueur subit des degats (`hurt dmg=6 health=20`, `DSPLPAIN`) ; le clic de
+  tir n'a pas ete vu a temps. Aucun panic noyau ni exception non geree dans
+  les deux passes ; ce sont les flakiness d'entree Doom sous TCG partage deja
+  connues, pas une regression observee du noyau. `TEST-PE-SEH OK` n'a donc pas
+  ete obtenu ici.
+- **`tools/ci/kernel-perf.py windclone.iso`** : `PERF OK` (RC=0) ;
+  `boot total 5516.618 ms` (hote tres charge a ce moment), `ctx=81
+  ctx_avg=365226 cycles (104 us)`, `wake_count=27 wake_avg=641487 cycles
+  (183 us)`, `pmm_free=4910`, `text_ui=20 ms text8=14 ms flip=1 ms`.
+- **Scenarios QEMU noyau** (meme noyau 0.1.840, releves avant le bump de
+  version qui ne change que la chaine de version) : `heapbench` PASS,
+  `modtest` PASS (30 cycles, `buddy_frag=16%`), `schedtest` PASS,
+  `waketest` PASS, `multitask` PASS (18/18 et 9/9 ticks sur 80 ticks invites
+  pour deux cpuhogs de meme priorite, seuil 80 %).
+- **Reste** : la fragmentation du tas `frag_pct` (~29 %, pire 69 %) n'est pas
+  reduite ; la fragmentation physique buddy reste a 39 % / pire 54 % dans
+  `heapbench` et 16 % dans `modtest` (pas de compactage memoire) ; les
+  cadres DMA libres baissent (2816 -> 813) au profit de NORMAL a total egal ;
+  `test-pe-seh` demande un hote plus rapide ou une troisieme passe pour
+  obtenir `TEST-PE-SEH OK` ; le bruit TCG domine les temps de reveil et le
+  ping-pong mixte ; le CPU qemu64 par defaut n'expose pas PCID (pas de gain
+  de ce cote sans changer de modele de CPU) ; le FPU paresseux ajoute un #NM
+  unique par premiere utilisation SSE par tache (Duktape, `win32_math`).
