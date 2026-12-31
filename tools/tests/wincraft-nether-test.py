@@ -214,7 +214,6 @@ def run(proc):
     except RuntimeError:
         fx, fy, fz = None, None, None
         fail("no 'wincraft: nether fortress' line in the Nether")
-    time.sleep(0.8)
 
     # ---- return portal on the arrival shelf -----------------------------------
     try:

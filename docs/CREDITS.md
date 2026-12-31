@@ -1641,3 +1641,17 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   rc=0 (2e passe ; 1re passe 159/2 flake de clic), test-python 72 marqueurs
   rc=0 ; `toybox_tests.sh` 77 ok rc=0, `tar_tests.sh` 261/0 rc=0,
   `make test-cxx` rc=0.
+  unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
+
+## Lot WinCraft 0.1.855 (montagnes, blazes, pathfinding, lumière, sauvegarde)
+
+- **Aucun nouvel asset externe.** Les textures du blaze (tête, corps, tiges)
+  sont dessinées par `tools/assets/mkwcmobs.py` (`blaze_tile`, palette propre)
+  et publiées sous **CC0 1.0**, comme le reste du projet ; le son `mob_blaze`
+  réutilise l'échantillon CC0 1.0 `creature_monster_04.ogg` déjà crédité plus
+  haut (banque OpenGameArt), décodé par `tools/assets/mkwcsfx.py`.
+- Les autres mobs, blocs, sons et textures restent ceux crédités dans les
+  lots précédents (Rosources, ambientCG, OpenGameArt, CC0 1.0 / CC-BY selon
+  les entrées ci-dessus).
+- Les biomes des montagnes, le relief, le pathfinding et les règles de
+  lumière sont du code original du projet (MIT), sans emprunt externe.

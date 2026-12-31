@@ -1368,10 +1368,19 @@ static const struct mobpart mm_villager[] = {
     { 3, -8, 12, -2, -4, 22, 2 }, { 3, 4, 12, -2, 8, 22, 2 },
     { 0, -4, 23, -4, 4, 31, 4 },
 };
-static const struct mobpart *const mob_models[MOB_TYPES] = {
-    mm_creeper, mm_zombie, mm_skeleton, mm_spider, mm_cow, mm_pig, mm_chicken, mm_sheep, mm_villager
+/* blaze: a floating head over a stack of yellow rods (leg + arm textures) */
+static const struct mobpart mm_blaze[] = {
+    { 1, -3, 8, -3, 3, 20, 3 },
+    { 2, -7, 10, -2, -3, 20, 2 }, { 2, 3, 10, -2, 7, 20, 2 },
+    { 2, -2, 10, -7, 2, 20, -3 }, { 2, -2, 10, 3, 2, 20, 7 },
+    { 2, -6, 0, -6, -2, 8, -2 },  { 2, 2, 0, -6, 6, 8, -2 },
+    { 0, -4, 20, -4, 4, 28, 4 },
 };
-static const uint8_t mob_model_n[MOB_TYPES] = { 6, 6, 6, 10, 6, 6, 4, 6, 6 };
+static const struct mobpart *const mob_models[MOB_TYPES] = {
+    mm_creeper, mm_zombie, mm_skeleton, mm_spider, mm_cow, mm_pig, mm_chicken, mm_sheep, mm_villager,
+    mm_blaze
+};
+static const uint8_t mob_model_n[MOB_TYPES] = { 6, 6, 6, 10, 6, 6, 4, 6, 6, 8 };
 
 /* One textured box of a mob model: 6 faces, back faces culled, depth-tested
  * in the same z-buffer as the world, lit by the cell light of the mob. */

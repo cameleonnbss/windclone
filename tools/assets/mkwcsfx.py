@@ -77,6 +77,7 @@ MOBS = [
     ("mob_chicken", "creature_misc_02.ogg", 400),
     ("mob_sheep", "creature_misc_03.ogg", 700),
     ("mob_villager", "creature_misc_04.ogg", 700),
+    ("mob_blaze", "creature_monster_04.ogg", 500),   # blaze (lot 0.1.852), same CC0 bank
 ]
 AMBIENCE = "crickets_1.mp3"
 AMBIENCE_LEN = RATE * 8          # 8 s loop

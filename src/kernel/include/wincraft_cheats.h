@@ -151,7 +151,7 @@ static inline int wc_cheat_alias_id(const char *name, int n)
 static inline int wc_cheat_mob_id(const char *name, int n)
 {
     static const char *const tab[] = { "creeper", "zombie", "skeleton", "spider", "cow",
-                                       "pig", "chicken", "sheep", "villager" };
+                                       "pig", "chicken", "sheep", "villager", "blaze" };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i];
         int j = 0;

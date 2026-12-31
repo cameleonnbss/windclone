@@ -38,6 +38,12 @@ int main()
           "one block above sea level is beach");
     check(wc_biome_classify(sea + 2, 80, -100, sea) == WC_BIOME_DESERT,
           "dry hot land is desert");
+    check(wc_biome_classify(sea + WC_BIOME_MOUNTAIN_H - 1, 0, 0, sea) == WC_BIOME_PLAINS,
+          "land just below the mountain line keeps its climate biome");
+    check(wc_biome_classify(sea + WC_BIOME_MOUNTAIN_H, 80, -100, sea) == WC_BIOME_MOUNTAINS,
+          "high hot dry land is a mountain range");
+    check(wc_biome_classify(sea + WC_BIOME_MOUNTAIN_H, -100, 100, sea) == WC_BIOME_MOUNTAINS,
+          "high cold wet land is a mountain range too");
 
     // Climate thresholds.
     check(wc_biome_climate(-40, 10) == WC_BIOME_SNOW, "cold air is snow");
@@ -100,7 +106,11 @@ int main()
     for (int i = 0; i < WC_BIOME_COUNT; i++) distinct += seen[i];
     check(seen[WC_BIOME_PLAINS] && seen[WC_BIOME_FOREST] && seen[WC_BIOME_DESERT] &&
           seen[WC_BIOME_SNOW], "sweep covers plains, forest, desert and snow");
-    check(distinct == WC_BIOME_COUNT - 2, "sweep covers the four land biomes");
+    check(distinct == WC_BIOME_COUNT - 3, "sweep covers the four climate land biomes");
+    check(wc_biomes[WC_BIOME_MOUNTAINS].surface == WC_B_STONE, "mountain surface is stone");
+    check(wc_biomes[WC_BIOME_MOUNTAINS].plant_pct == 0, "no grass plants on the mountain stone");
+    check(wc_biomes[WC_BIOME_MOUNTAINS].tree_pct < wc_biomes[WC_BIOME_PLAINS].tree_pct,
+          "mountains have fewer trees than plains");
 
     if (fails) {
         std::printf("wincraft_biomes_test: %d failure(s) of %d checks\n", fails, checks);
