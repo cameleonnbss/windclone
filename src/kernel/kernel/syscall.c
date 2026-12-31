@@ -2599,6 +2599,12 @@ void syscall_handler(struct syscall_frame *f)
         proc_yield(f);
         break;
 
+    case SYS_SCHED_YIELD_PURE:
+        /* Same handoff as SYS_SCHED_YIELD, but skips the idle-visit budget
+         * (0.1.818): /bin/schedbench measures pure ring-3 switch latency. */
+        proc_yield_pure(f);
+        break;
+
     case SYS_SPAWN:
         f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
         break;

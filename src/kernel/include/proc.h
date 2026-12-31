@@ -115,6 +115,7 @@ enum proc_state {
 #define SWITCH_YIELD 0
 #define SWITCH_EXIT  1
 #define SWITCH_BLOCK 2
+#define SWITCH_YIELD_PURE 3   /* yield without charging the idle-visit budget */
 
 /* What a PROC_BLOCKED slot is asleep on, and so what is allowed to wake it.
  * Without this the one state would mean two different things and `wake_parent()`
@@ -288,6 +289,7 @@ void proc_fx_init(void);
  * These rewrite `f` so the stub's iretq resumes the next process, or unwind
  * back to proc_run_all() when there is none. proc_exit does not return. */
 void proc_yield(struct syscall_frame *f);
+void proc_yield_pure(struct syscall_frame *f);
 void proc_exit(struct syscall_frame *f, int code);
 
 /* A CPU exception that came from ring 3 (v0.1.68). Ends the running program

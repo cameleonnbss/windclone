@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.817)
+# Structure du noyau WindClone (0.1.827)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -335,3 +335,66 @@ régler les dates réelles, pas seulement par chemin :
   dans la boucle des scenarios noyau. `tools/tests/wincraft-tools-test.py`
   attend la pousse du ble jusqu'a 120 s (au lieu de 45 s) : sous TCG charge,
   la ligne `wincraft: wheat grew` arrive parfois apres l'ancienne fenetre.
+
+## Tas par classes de taille et commutation ring 3 pure (0.1.827)
+
+Lot prepare sur main 0.1.817 (`cc131fe0`), rebasse sur main 0.1.826
+(`cd8a63e3`) et renumérote 0.1.827 car 0.1.819 a 0.1.826 (dont Unix 0.1.824)
+etaient deja pris.
+
+- **Allocateur du tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 24 classes de
+  taille. Les classes 16..2048 partagent une page de 4 Kio (256 a 2 objets,
+  bitmap par slab) ; les classes 4096..65536 par pas de 4096 prennent un chunk
+  de 1 a 16 pages avec un objet par chunk ; au-dela de 64 Kio, l'arène large de
+  48 Mio (`LARGE_BASE = HEAP_BASE + 16 Mio`) sert des extents alignes sur les
+  pages avec un en-tête de 64 octets et une liste d'extents libres fusionnes.
+  Un slab vide est immediatement rendu au PMM (unmap + cadres liberes), un bloc
+  large libere rend ses cadres au PMM et garde seulement son extent virtuel
+  reutilisable. Fini le pas de croissance de 64 Kio qui laissait un trou de
+  ~69 568 octets apres chaque grande allocation. `heap_stats` garde `blocks`
+  (objets de slabs actifs + blocs larges + extents libres), `free_blocks`
+  (slots libres + extents libres), `free_bytes`, `largest_free` et
+  `frag_pct = (free_bytes - largest_free) * 100 / free_bytes` ; `used` compte
+  le virtuel reserve (pages mappees + extents libres).
+- **Mesure avant/apres** (`modtest`, 30 cycles de module, releve sur ISO
+  0.1.818, revalide sur ISO 0.1.827) :
+  `free_blocks` 6 -> 1, `free_bytes` 101 568 -> 200 640, `largest_free`
+  69 568 -> 200 640, `frag_pct` 31 % -> **0 %**, `blocks` 15 -> 10,
+  `heap_live` 12 771 680 -> 12 779 520, `heap_mapped` 12 873 728 -> 12 800 000.
+  L'unique extent libre de 200 640 octets utiles vient de l'allocation
+  temporaire de 196 608 octets dont les pages sont rendues au PMM. Journal :
+  `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=5165->5165
+  heap_live=12779520->12779520 blocks=10->10 free_blocks=1
+  free_bytes=200640->200640 largest=200640 frag=0% modules=1` ; zones
+  `dma_free=2816 normal_free=2349`, buddy `o0=1 o1=2 o2=0 o3=1 o4=0 o5=1 o6=0
+  o7=0 o8=2 o9=1 o10=4`, identiques avant/apres les cycles. `memload` :
+  `heap 12800000 -> 12800000 bytes, frames 5165 -> 5165` ; `mempressure` :
+  `free_frames 5182 -> 5182`, `heap_live 12779520 -> 12779520` ; `cycle30` :
+  `pmm_free=5165 procs=0 fds=0 udp=0`. Les tables statiques de l'allocateur
+  (4096 descripteurs de slab, 1024 extents, 4096 pages owners) prennent
+  environ 300 Kio de BSS : sur le releve 0.1.818, 52 cadres libres en moins
+  que 0.1.817 (4564 -> 4512, DMA/NORMAL 2848/1664). Les lots fusionnes sur
+  main (WinCraft/icones reduisant `wctex_data.h` d'environ 2,8 Mio, Unix 0.1.824
+  ps/top/df, navigateur 0.1.826) expliquent 5213 cadres libres en 0.1.824 et
+  5165 en 0.1.827 ; la stabilite avant/apres cycles reste exacte.
+- **Commutation ring 3 pure** : nouveau syscall 138 `SYS_SCHED_YIELD_PURE`
+  (`wc_sched_yield_pure()` dans `wcuser.h`). Dans `sched_switch`, le mode
+  `SWITCH_YIELD_PURE` fait la meme transition READY/vruntime/choix du pair que
+  `SWITCH_YIELD` mais ne fait pas `++visit_slices` et ne renvoie pas a la boucle
+  d'inactivite ; `proc_timer_preempt()` continue de compter les ticks (6 ticks
+  bornent une boucle de yields purs). `/bin/schedbench` enchaine une phase
+  normale (1000 yields par processus, 2000 commutations, avec visites
+  d'inactivite) et une phase pure (500 yields purs par processus, 1000
+  commutations) ; sortie
+  `[schedbench] PASS yields=1000 switches=2000 cycles_per_switch=9238816
+  pure_yields=500 pure_switches=1000 pure_cycles_per_switch=48053`. Scenario
+  `schedtest` (ISO 0.1.827) : `ctx=2747 avg=59239 cycles/19 us max=5705 us
+  user_cycles_per_switch=9238816 pure_user_cycles_per_switch=48053` ;
+  la commutation pure ring 3 est donc ~48 053 cycles (~16 us a 3,024 GHz)
+  contre ~9 238 816 cycles (~3,1 ms) des que la boucle d'inactivite s'en mele
+  (facteur ~192). Releves precedents : 0.1.818 54 619 / 11 045 376 ; 0.1.824
+  67 859 / 9 303 974.
+  `tools/qemu/qemu-desktop.py` (scenario `schedtest`) exige la nouvelle ligne et
+  verifie que `pure_user_cycles_per_switch < user_cycles_per_switch`.
+- **Harnais/docs** : `docs/kernel/KERNEL_PERF.md` section 0.1.827 (tableau
+  avant/apres, chiffres de commutation et de demarrage), `version.h` 0.1.827.
