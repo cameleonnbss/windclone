@@ -16,6 +16,7 @@
 #include "string.h"
 #include "net.h"
 #include "disk.h"
+#include "log.h"
 
 static const char *strip(const char *p);
 
@@ -192,6 +193,7 @@ static int eq(const char *a, const char *b)
 static const char *proc_files[] = {
     "proc/cpuinfo", "proc/meminfo", "proc/processes",
     "proc/uptime", "proc/version", "proc/filesystems", "proc/mounts",
+    "proc/kmsg",
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
@@ -824,6 +826,30 @@ static unsigned generate(char *out, unsigned cap, const char *path)
             sdec(&b, list[i].ppid); sj(&b, "\t");
             sj(&b, proc_state_name(list[i].state)); sj(&b, "\t");
             sj(&b, list[i].name); sj(&b, "\n");
+        }
+        return b.n;
+    }
+    if (eq(path, "proc/kmsg")) {
+        /* Recent kernel boot/error messages from the ring in log.c (0.1.823).
+         * If the ring is longer than the procfs buffer, keep the newest lines
+         * so dmesg always ends with the most recent message. */
+        int total = log_entries();
+        char line[160];
+        int start = total, used = 0;
+        for (int i = total - 1; i >= 0; i--) {
+            if (log_copy_line(i, line, (int)sizeof line) != 0)
+                continue;
+            int need = (int)strlen(line) + 1;
+            if (used + need > (int)b.cap - 1)
+                break;
+            used += need;
+            start = i;
+        }
+        for (int i = start; i < total; i++) {
+            if (log_copy_line(i, line, (int)sizeof line) == 0) {
+                sj(&b, line);
+                sj(&b, "\n");
+            }
         }
         return b.n;
     }

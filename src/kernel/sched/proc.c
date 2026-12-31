@@ -1653,6 +1653,26 @@ void proc_poll_notify(void)
     }
 }
 
+/* True when a live process has its cwd at or below `path`.  umount uses
+ * this so a mount point that somebody is standing in is refused as busy. */
+int proc_any_cwd_under(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    size_t pl = strlen(path);
+    while (pl > 1 && path[pl - 1] == '/')
+        pl--;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->cwd[0] == '\0')
+            continue;
+        if (strncmp(p->cwd, path, pl) == 0 &&
+            (p->cwd[pl] == '\0' || p->cwd[pl] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
 int proc_list_entries(struct wc_proc_entry *out, int cap)
 {
     if (out == NULL || cap <= 0)
@@ -1666,6 +1686,8 @@ int proc_list_entries(struct wc_proc_entry *out, int cap)
         out[n].ppid = p->parent;
         out[n].state = p->state;
         out[n].reserved = 0;
+        out[n].uid = (int32_t)p->uid;
+        out[n].reserved2 = 0;
         const char *base = p->name;
         for (const char *s = p->name; *s; s++)
             if (*s == '/')
@@ -2294,7 +2316,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
          * vruntime and can monopolise an equal-priority peer — seen when the
          * reaper's three yields kept selecting the reaper instead of letting
          * the bell run, and when a worker that yields each step starved hogs. */
-        if (mode == SWITCH_YIELD)
+        if (mode == SWITCH_YIELD || mode == SWITCH_YIELD_PURE)
             table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
     }
 
@@ -2321,7 +2343,12 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * EXITED one is freed here exactly as the successor path frees it (after
      * paging away from its CR3), then named by proc_reap_live() once we are back
      * in the kernel. */
-    if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
+    /* A pure benchmark handoff (SYS_SCHED_YIELD_PURE) keeps the visit going:
+     * it does not spend the repaint/input budget, so ring 3 can time a real
+     * switch without the idle hlt loop. Timer preemption still increments
+     * visit_slices in proc_timer_preempt(), so a rogue loop is bounded. */
+    if (mode != SWITCH_YIELD_PURE && sched_idle_driven &&
+        ++visit_slices >= WC_VISIT_SLICES)
         sched_unwind_to_idle(mode == SWITCH_EXIT ? c : -1);
 
     int n = pick_ready(rr);
@@ -2429,6 +2456,19 @@ void proc_yield(struct syscall_frame *f)
         return;
     }
     sched_switch(f, SWITCH_YIELD, 0);
+}
+
+/* Syscall 138: cooperative handoff that does not count against the visit's
+ * WC_VISIT_SLICES budget. Same state transition as a normal yield, so the
+ * peer is picked by the normal scheduler; only the idle-loop return is
+ * skipped. */
+void proc_yield_pure(struct syscall_frame *f)
+{
+    if (current < 0) {
+        f->rax = 0;
+        return;
+    }
+    sched_switch(f, SWITCH_YIELD_PURE, 0);
 }
 
 /* Timer-driven preemption — the step beyond the cooperative switch.

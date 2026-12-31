@@ -159,9 +159,10 @@ static int org_x, org_z;
 static int world_ox = 64, world_oz = 64;   /* absolute centre of the spawn area */
 static uint8_t world[WX * WY * WZ];
 /* flowing water and lava: 0 for a source cell, n = steps from the source;
- * cells are created around the player by flow_tick() */
+ * cells are created around the player by flow_tick() (lot 0.1.818:
+ * Minecraft rule: water spreads 7 blocks, lava 3 blocks in the Overworld) */
 static uint8_t flow_lvl[WX * WY * WZ];
-static uint32_t flow_acc;
+static uint32_t flow_acc_w, flow_acc_l;
 /* player position at the previous frame: world_stream_tick() reads the motion
  * direction to prepare the strip of the edge the player is heading to */
 static fix stream_px, stream_pz;
@@ -203,6 +204,8 @@ enum {
     T_RTORCH_ON, T_RTORCH_OFF,
     /* lot 0.1.810: agriculture tiles (derived from dirt and tall grass) */
     T_FARMLAND, T_WHEAT_0, T_WHEAT_1, T_WHEAT_2, T_WHEAT_3,
+    /* lot 0.1.818: obsidian (dark tint of the CC0 cobblestone tile) */
+    T_OBSIDIAN,
     TEX_COUNT
 };
 
@@ -331,6 +334,9 @@ static void init_bdef(void)
     bdef[WC_B_WHEAT_1]  = (struct blockdef){ T_WHEAT_1, T_WHEAT_1, T_WHEAT_1, 0, 1 };
     bdef[WC_B_WHEAT_2]  = (struct blockdef){ T_WHEAT_2, T_WHEAT_2, T_WHEAT_2, 0, 1 };
     bdef[WC_B_WHEAT_3]  = (struct blockdef){ T_WHEAT_3, T_WHEAT_3, T_WHEAT_3, 0, 1 };
+    /* lot 0.1.818: obsidian, the block a lava source turns into when water
+     * touches it (diamond pickaxe tier, very hard, like Minecraft) */
+    bdef[WC_B_OBSIDIAN] = (struct blockdef){ T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, 1, 30 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -883,7 +889,7 @@ static void gen_world(uint32_t seed)
     gen_ox = org_x; gen_oz = org_z;
     gen_box(0, WX, 0, WZ, seed, 1);
     if (!village_count) force_village(seed);
-    flow_acc = 0;
+    flow_acc_w = flow_acc_l = 0;
     rebuild_all_faces();
 }
 
@@ -1329,6 +1335,8 @@ static void gen_textures(void)
                                    ((uint32_t)clamp255(g * 120 >> 8) << 8) |
                                    (uint32_t)clamp255(b * 95 >> 8);
     }
+    /* lot 0.1.818: obsidian = dark purple-violet tint of the CC0 cobble tile */
+    tex_tint(T_OBSIDIAN, T_COBBLE, 62, 48, 96);
     for (int st = 0; st < 4; st++) {
         int tr = st == 3 ? 255 : 120 + st * 35;
         int tg = st == 3 ? 225 : 220;
@@ -3812,11 +3820,52 @@ static void key_place_or_use(void)
     compute_target();
 }
 
-/* One flow step: water and lava cells within 8 blocks of the player fall
- * into the air below them, and spread sideways onto solid ground while
- * their distance from the source stays small (3 cells: source + 2 steps,
- * both liquids).
- * Every new cell is logged: "wincraft: water flow x,y,z" (or lava). */
+/* One flow step (Minecraft rules, lot 0.1.818): water spreads 7 blocks
+ * from a source (levels 1..7) and lava 3 blocks in the Overworld (levels
+ * 1..3). A liquid cell within 8 blocks of the player falls into the air
+ * below it, otherwise spreads sideways onto solid ground while its level
+ * is below the maximum. Water cells of level > 0 with two horizontal source
+ * neighbours and a solid block (or a source) below become a new source
+ * (infinite water source). A lava cell touching water turns into obsidian
+ * when it is a source, cobblestone when it is flowing.
+ * Every new cell is logged: "wincraft: water flow x,y,z lv=N" (or lava). */
+#define FLOW_WATER_MAX 7          /* water: 7 blocks from the source */
+#define FLOW_LAVA_MAX  3          /* Overworld lava: 3 blocks from the source */
+#define FLOW_WATER_TICKS 16384u   /* 5 game ticks = 0.25 s (dt is 1/65536 s) */
+#define FLOW_LAVA_TICKS  98304u   /* 30 game ticks = 1.5 s */
+static inline int flow_maxlv(uint8_t b)
+{
+    return b == WC_B_WATER ? FLOW_WATER_MAX : FLOW_LAVA_MAX;
+}
+
+/* Water + lava contact at one cell: a lava source becomes obsidian, a
+ * flowing lava cell becomes cobblestone. Returns 1 when the cell turned. */
+static int liquid_contact_at(int x, int y, int z)
+{
+    int idx = widx(x, y, z);
+    if (world[idx] != WC_B_LAVA) return 0;
+    static const int d6[6][3] = { {1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,1,0},{0,-1,0} };
+    int touch = 0;
+    for (int d = 0; d < 6 && !touch; d++) {
+        int nx = x + d6[d][0], ny = y + d6[d][1], nz = z + d6[d][2];
+        if (ny < 0 || ny >= WY) continue;
+        if (get_block(nx, ny, nz) == WC_B_WATER) touch = 1;
+    }
+    if (!touch) return 0;
+    uint8_t nb = flow_lvl[idx] == 0 ? WC_B_OBSIDIAN : WC_B_COBBLESTONE;
+    world[idx] = nb;
+    record_edit(x, y, z, nb);
+    flow_lvl[idx] = 0;
+    rebuild_faces_around(x, z);
+    light_update_at(x, z);
+    serial_write(nb == WC_B_OBSIDIAN ? "wincraft: water lava contact obsidian "
+                                      : "wincraft: water lava contact cobblestone ");
+    serial_write_dec((uint64_t)x); serial_write(",");
+    serial_write_dec((uint64_t)y); serial_write(",");
+    serial_write_dec((uint64_t)z); serial_write("\n");
+    return 1;
+}
+
 /* A new liquid cell made by flow_tick (seam=0) or seam_flow (seam=1): the
  * block, its flow level (after record_edit, which clears the level of a
  * fresh edit) and the serial line. */
@@ -3830,10 +3879,11 @@ static void flow_place(uint8_t b, int x, int y, int z, int lv, int seam)
     if (seam) serial_write(b == WC_B_WATER ? "water " : "lava ");
     serial_write_dec((uint64_t)x); serial_write(",");
     serial_write_dec((uint64_t)y); serial_write(",");
-    serial_write_dec((uint64_t)z); serial_write("\n");
+    serial_write_dec((uint64_t)z); serial_write(" lv=");
+    serial_write_dec((uint64_t)lv); serial_write("\n");
 }
 
-static void flow_tick(void)
+static void flow_tick(uint8_t liquid)
 {
     int pcx = px >> 16, pcz = pz >> 16;
     int x0 = pcx - 8, x1 = pcx + 8, z0 = pcz - 8, z1 = pcz + 8;
@@ -3842,16 +3892,19 @@ static void flow_tick(void)
     if (x1 > WX - 2) x1 = WX - 2;
     if (z1 > WZ - 2) z1 = WZ - 2;
     int changes = 0;
+    int maxlv = flow_maxlv(liquid);
     static const int dxs[4] = { 1, -1, 0, 0 };
     static const int dzs[4] = { 0, 0, 1, -1 };
     for (int y = 1; y < WY - 1 && changes < 8; y++) {
         for (int z = z0; z <= z1 && changes < 8; z++) {
             for (int x = x0; x <= x1 && changes < 8; x++) {
                 int idx = widx(x, y, z);
+                /* water meets lava: the lava congeals (runs on every pass so
+                 * a water source next to lava reacts at the water tick too) */
+                if (world[idx] == WC_B_LAVA && liquid_contact_at(x, y, z)) { changes++; continue; }
                 uint8_t b = world[idx];
-                if (b != WC_B_WATER && b != WC_B_LAVA) continue;
+                if (b != liquid) continue;
                 int lv = flow_lvl[idx];
-                int maxlv = 2;      /* water and lava: source + two steps */
                 if (lv > maxlv) continue;
                 uint8_t below = world[widx(x, y - 1, z)];
                 if (below == WC_B_AIR) {
@@ -3875,6 +3928,41 @@ static void flow_tick(void)
                     rebuild_faces_around(nx, nz);
                     light_update_at(nx, nz);
                     changes++;
+                }
+            }
+        }
+    }
+    /* infinite water source: a flowing water cell with 2 horizontal source
+     * neighbours (or a source below) and a solid block below becomes a
+     * source, as in Minecraft */
+    if (liquid == WC_B_WATER) {
+        int made = 0;
+        for (int y = 1; y < WY - 1 && made < 4; y++) {
+            for (int z = z0; z <= z1 && made < 4; z++) {
+                for (int x = x0; x <= x1 && made < 4; x++) {
+                    int idx = widx(x, y, z);
+                    uint8_t b = world[idx];
+                    if (b != WC_B_WATER || flow_lvl[idx] == 0) continue;
+                    int src = 0;
+                    for (int d = 0; d < 4; d++) {
+                        int nx = x + dxs[d], nz = z + dzs[d];
+                        if (nx < 0 || nx >= WX || nz < 0 || nz >= WZ) continue;
+                        int ni = widx(nx, y, nz);
+                        if (world[ni] == WC_B_WATER && flow_lvl[ni] == 0) src++;
+                    }
+                    if (src < 2) continue;
+                    uint8_t under = world[widx(x, y - 1, z)];
+                    int solid_under = (under != WC_B_AIR && under != WC_B_WATER &&
+                                       under != WC_B_LAVA && bdef[under].solid) ||
+                                      (under == WC_B_WATER && flow_lvl[widx(x, y - 1, z)] == 0);
+                    if (!solid_under) continue;
+                    flow_lvl[idx] = 0;
+                    edit_set_level(x, y, z, 0);
+                    serial_write("wincraft: water source ");
+                    serial_write_dec((uint64_t)x); serial_write(",");
+                    serial_write_dec((uint64_t)y); serial_write(",");
+                    serial_write_dec((uint64_t)z); serial_write("\n");
+                    made++;
                 }
             }
         }
@@ -3909,8 +3997,12 @@ static void update_player(fix dt, int steps)
     int in_water = feet_b == WC_B_WATER || waist_b == WC_B_WATER;
     int in_lava = feet_b == WC_B_LAVA || waist_b == WC_B_LAVA;
     if (in_water) {                 /* wading / swimming: slower, buoyant */
-        want_x = fmul(want_x, 39322);
-        want_z = fmul(want_z, 39322);
+        /* Minecraft: half speed in water (about 2.15 blocks/s walking) */
+        want_x = fmul(want_x, 32768);
+        want_z = fmul(want_z, 32768);
+    } else if (in_lava) {           /* lava: thick, much slower */
+        want_x = fmul(want_x, 22938);
+        want_z = fmul(want_z, 22938);
     }
     pvx = want_x; pvz = want_z;
     if (creative || cheat_fly) {
@@ -3924,9 +4016,14 @@ static void update_player(fix dt, int steps)
         if (cheat_fly) on_ground = 0;
     } else if (in_water) {
         /* swimming: light drag, space swims up, the body sinks slowly */
-        pvy -= fmul(9 * FQ, dt);
-        if (pvy < -3 * FQ) pvy = -3 * FQ;
-        if (jump_key) pvy = 4 * FQ;
+        pvy -= fmul(10 * FQ, dt);
+        if (pvy < -2 * FQ) pvy = -2 * FQ;
+        if (jump_key) pvy = 3 * FQ;
+    } else if (in_lava) {
+        /* lava: thick drag, space climbs slowly, the body sinks slowly */
+        pvy -= fmul(12 * FQ, dt);
+        if (pvy < -1 * FQ) pvy = -1 * FQ;
+        if (jump_key) pvy = 2 * FQ;
     } else {
         pvy -= fmul(28 * FQ, dt);
         if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
@@ -3942,18 +4039,27 @@ static void update_player(fix dt, int steps)
         if (py > fall_peak) fall_peak = py;
     } else {
         if (!was_ground) {
+            /* landing in water or lava cancels the fall damage (Minecraft) */
+            int fx = px >> 16, fy = py >> 16, fz = pz >> 16;
+            uint8_t fb = get_block(fx, fy, fz), wb = get_block(fx, fy + 1, fz);
+            int into_liquid = fb == WC_B_WATER || wb == WC_B_WATER ||
+                              fb == WC_B_LAVA || wb == WC_B_LAVA;
             fix drop = fall_peak - py;
-            int dmg = wc_surv_fall_damage((int)(drop >> 16));
+            int dmg = into_liquid ? 0 : wc_surv_fall_damage((int)(drop >> 16));
             if (dmg > 0 && creative) wincraft_log("creative fall ignored");
             else if (dmg > 0) hurt_player(dmg, "fall");
+            if (into_liquid && drop > 4 * FQ) wincraft_log("fall into liquid");
         }
         fall_peak = py;
     }
     if (py < 0) { py = 0; pvy = 0; }
     (void)before_y;
-    /* flowing water and lava: one step every 0.4 s */
-    flow_acc += (uint32_t)dt;
-    if (flow_acc >= 26214) { flow_acc = 0; flow_tick(); }
+    /* flowing water and lava: water every 0.25 s (5 game ticks), lava
+     * every 1.5 s (30 game ticks), as in Minecraft */
+    flow_acc_w += (uint32_t)dt;
+    if (flow_acc_w >= FLOW_WATER_TICKS) { flow_acc_w = 0; flow_tick(WC_B_WATER); }
+    flow_acc_l += (uint32_t)dt;
+    if (flow_acc_l >= FLOW_LAVA_TICKS) { flow_acc_l = 0; flow_tick(WC_B_LAVA); }
     /* footsteps: one per 1.75 blocks walked on the ground, sound chosen from
      * the block under the feet (step_sound) */
     if (on_ground) {
@@ -4822,6 +4928,130 @@ static void cheat_liquid(int kind, int col, int n)
     serial_write("\n");
 }
 
+/* Cheat "/digest <x> <z>": FNV hash of the 16x16x64 block column at the
+ * absolute coordinates (x, z), generated from the current seed with the real
+ * generator (window moved far away, gen_world, hash, window rebuilt at its
+ * original place). Same seed and coordinates give the same hash; another
+ * seed gives another hash: the far chunk is a pure function of the seed. */
+static void cheat_digest(int ax, int az)
+{
+    int sx = org_x, sz = org_z;
+    uint32_t seed = world_seed;
+    int ox = (ax & ~15) - ((WX / 2) & ~15);
+    int oz = (az & ~15) - ((WZ / 2) & ~15);
+    ox -= ox % SHIFT; oz -= oz % SHIFT;
+    org_x = ox; org_z = oz;
+    gen_world(seed);
+    int lx0 = ax - org_x - 8, lz0 = az - org_z - 8;
+    if (lx0 < 0) lx0 = 0;
+    if (lz0 < 0) lz0 = 0;
+    if (lx0 > WX - 16) lx0 = WX - 16;
+    if (lz0 > WZ - 16) lz0 = WZ - 16;
+    uint32_t h = 2166136261u, blocks = 0;
+    for (int y = 0; y < WY; y++)
+        for (int dz = 0; dz < 16; dz++)
+            for (int dx = 0; dx < 16; dx++) {
+                uint32_t v = world[widx(lx0 + dx, y, lz0 + dz)];
+                if (v) blocks++;
+                h ^= v + 0x9e37u + (uint32_t)(y * 131 + dz * 17 + dx);
+                h *= 16777619u;
+                h ^= h >> 13;
+            }
+    for (int dz = 0; dz < 16; dz++)
+        for (int dx = 0; dx < 16; dx++) {
+            h ^= biome_map[(lz0 + dz) * WX + lx0 + dx];
+            h *= 16777619u;
+            h ^= h >> 13;
+        }
+    serial_write("wincraft: seed digest seed=");
+    serial_write_dec((uint64_t)(seed & 0x7fffffff));
+    serial_write(" x="); serial_write_int(ax);
+    serial_write(" z="); serial_write_int(az);
+    serial_write(" hash="); serial_write_dec((uint64_t)h);
+    serial_write(" blocks="); serial_write_dec((uint64_t)blocks);
+    serial_write("\n");
+    /* put the window back where it was (edits re-applied) */
+    org_x = sx; org_z = sz;
+    gen_world(seed);
+    apply_edits_box(0, WX, 0, WZ);
+    rebuild_all_faces();
+    view_valid = 0;
+}
+
+/* Cheat "/flowtest water|lava|source|contact": a flat 19x19 stone platform
+ * at the player's feet level (air cleared above it) with liquid rigs:
+ *   water   one water source (spreads up to 7 blocks, no further)
+ *   lava    one lava source (spreads up to 3 blocks, no further)
+ *   source  two water sources with one free cell between them: the gap is
+ *           filled by the flow and then becomes a source
+ *   contact water next to a lava source (becomes obsidian) and a lava
+ *           source flowing toward a water source (becomes cobblestone)
+ */
+static void cheat_flowtest(int test)
+{
+    int cx = px >> 16, cz = pz >> 16, fy = py >> 16;
+    int R = 9;
+    if (fy < 3 || fy + 4 >= WY) return;
+    if (cx - R < 1) cx = R + 1;
+    if (cx + R >= WX - 1) cx = WX - 2 - R;
+    if (cz - R < 1) cz = R + 1;
+    if (cz + R >= WZ - 1) cz = WZ - 2 - R;
+    for (int z = cz - R; z <= cz + R; z++)
+        for (int x = cx - R; x <= cx + R; x++) {
+            world[widx(x, fy - 1, z)] = WC_B_STONE;
+            record_edit(x, fy - 1, z, WC_B_STONE);
+            flow_lvl[widx(x, fy - 1, z)] = 0;
+            for (int y = fy; y <= fy + 4; y++) {
+                world[widx(x, y, z)] = WC_B_AIR;
+                flow_lvl[widx(x, y, z)] = 0;
+            }
+        }
+    /* a source placed by the test rig (recorded edit, level 0) */
+    if (test == 0) {
+        int x = cx + 2;
+        world[widx(x, fy, cz)] = WC_B_WATER;
+        record_edit(x, fy, cz, WC_B_WATER);
+        serial_write("wincraft: flowtest water at ");
+        serial_write_dec((uint64_t)x); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)cz); serial_write("\n");
+    } else if (test == 1) {
+        int x = cx + 2;
+        world[widx(x, fy, cz)] = WC_B_LAVA;
+        record_edit(x, fy, cz, WC_B_LAVA);
+        serial_write("wincraft: flowtest lava at ");
+        serial_write_dec((uint64_t)x); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)cz); serial_write("\n");
+    } else if (test == 2) {
+        world[widx(cx + 1, fy, cz)] = WC_B_WATER; record_edit(cx + 1, fy, cz, WC_B_WATER);
+        world[widx(cx + 3, fy, cz)] = WC_B_WATER; record_edit(cx + 3, fy, cz, WC_B_WATER);
+        serial_write("wincraft: flowtest source at ");
+        serial_write_dec((uint64_t)(cx + 1)); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)cz); serial_write(",");
+        serial_write_dec((uint64_t)(cx + 3)); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)cz); serial_write("\n");
+    } else if (test == 3) {
+        /* obsidian rig: water source at (cx+2, cz-4) next to lava source (cx+3, cz-4) */
+        int ox = cx + 2, oz = cz - 4;
+        world[widx(ox, fy, oz)] = WC_B_WATER; record_edit(ox, fy, oz, WC_B_WATER);
+        world[widx(ox + 1, fy, oz)] = WC_B_LAVA; record_edit(ox + 1, fy, oz, WC_B_LAVA);
+        /* cobblestone rig: lava source (cx-3, cz+4), gap (cx-2, cz+4), water (cx-1, cz+4) */
+        int lx = cx - 3, lz = cz + 4;
+        world[widx(lx, fy, lz)] = WC_B_LAVA; record_edit(lx, fy, lz, WC_B_LAVA);
+        world[widx(lx + 2, fy, lz)] = WC_B_WATER; record_edit(lx + 2, fy, lz, WC_B_WATER);
+        serial_write("wincraft: flowtest contact obsidian=");
+        serial_write_dec((uint64_t)(ox + 1)); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)oz);
+        serial_write(" cobble=");
+        serial_write_dec((uint64_t)(lx + 1)); serial_write(","); serial_write_dec((uint64_t)fy);
+        serial_write(","); serial_write_dec((uint64_t)lz); serial_write("\n");
+    }
+    rebuild_all_faces();
+    light_rebuild_all();
+    flow_acc_w = flow_acc_l = 0;
+    view_valid = 0;
+    compute_target();
+}
+
 /* Cheat "/redstone": a redstone test rig built in front of the player on a
  * stone platform at feet level: a redstone torch, one cell to its right a
  * lever, then an iron door. The lever touches the torch and the door; the
@@ -4954,6 +5184,12 @@ static void apply_cheat_line(const char *line)
     case WC_CHEAT_LIQUID:
         cheat_liquid(c.b, c.c, c.a);
         break;
+    case WC_CHEAT_DIGEST:
+        cheat_digest(c.a, c.b);
+        break;
+    case WC_CHEAT_FLOWTEST:
+        cheat_flowtest(c.a);
+        break;
     case WC_CHEAT_GOD:
         cheat_god = !cheat_god;
         serial_write(cheat_god ? "wincraft: cheat god on\n" : "wincraft: cheat god off\n");
@@ -5016,7 +5252,7 @@ static void apply_cheat_line(const char *line)
         serial_write("\n");
         break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest\n");
         break;
     default:
         break;
@@ -5515,7 +5751,7 @@ static void seam_flow(int dx, int dz)
                     uint8_t b = world[idx];
                     if (b != WC_B_WATER && b != WC_B_LAVA) continue;
                     int lv = flow_lvl[idx];
-                    int maxlv = 2;      /* water and lava: source + two steps */
+                    int maxlv = flow_maxlv(b);
                     if (lv >= maxlv) continue;
                     if (world[widx(x, y - 1, z)] == WC_B_AIR) {
                         if (cell_hits_player(x, y - 1, z)) continue;

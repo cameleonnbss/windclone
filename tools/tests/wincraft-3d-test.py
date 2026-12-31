@@ -170,13 +170,16 @@ def run(proc):
     m.shot("/tmp/wc-3d-face.ppm")
 
     # frame rate witness in QEMU TCG (auto anti-aliasing keeps it playable)
-    fps = 0
-    for mm in re.finditer(r"wincraft: fps (\d+)", log_text()):
-        fps = int(mm.group(1))
+    # frame rate witness in QEMU TCG: the shared host can drop one sample
+    # to 1 fps, so judge on the median of the last nine samples
+    vals = [int(mm.group(1)) for mm in re.finditer(r"wincraft: fps (\d+)", log_text())]
+    vals = vals[-9:]
+    vals.sort()
+    fps = vals[len(vals) // 2] if vals else 0
     if fps >= 2:
-        print("PASS: playable frame rate in QEMU TCG (fps=%d)" % fps)
+        print("PASS: playable frame rate in QEMU TCG (fps median=%d of %s)" % (fps, vals))
     else:
-        fail("frame rate too low in QEMU TCG (fps=%d)" % fps)
+        fail("frame rate too low in QEMU TCG (fps median=%d of %s)" % (fps, vals))
 
     pc = len(log_text())
     m.qmp.key_event("c", True)

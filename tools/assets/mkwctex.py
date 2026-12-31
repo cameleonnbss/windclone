@@ -2,7 +2,7 @@
 """Bake the WinCraft texture set into C tables.
 
 Writes src/kernel/ui/games/wctex_data.h: 32-bit RGB texels (0 = transparent),
-in the tile order of the T_* enum of wincraft.c.  Since 0.1.821 every block
+in the tile order of the T_* enum of wincraft.c.  Since 0.1.825 every block
 tile, the water and lava animation frames are 16x16, exactly like Minecraft:
 
   - every tile comes from the native 16x16 Rosources CC0 1.0 textures

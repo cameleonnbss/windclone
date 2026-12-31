@@ -52,6 +52,18 @@ int main(void)
     mkrow(&c, 5, "sh", 100, 2048);
     check("tie_pid", top_row_before(TOP_KEY_CPU, 0, &c, &a), 1);
 
+    /* 0.1.823: interactive keys (q quit, p cpu, m mem, r reverse). */
+    int k = TOP_KEY_CPU, rev = 0;
+    check("key_q", top_handle_key('q', &k, &rev), TOP_ACT_QUIT);
+    check("key_Q", top_handle_key('Q', &k, &rev), TOP_ACT_QUIT);
+    check("key_m", top_handle_key('m', &k, &rev), TOP_ACT_MEM);
+    check("key_m_value", k, TOP_KEY_MEM);
+    check("key_p", top_handle_key('p', &k, &rev), TOP_ACT_CPU);
+    check("key_p_value", k, TOP_KEY_CPU);
+    check("key_r", top_handle_key('r', &k, &rev), TOP_ACT_REVERSE);
+    check("key_r_value", rev, 1);
+    check("key_x", top_handle_key('x', &k, &rev), TOP_ACT_NONE);
+
     char tb[24];
     top_fmt_time(123, tb, sizeof tb);
     check("time_fmt_123", strcmp(tb, "0:01.23") == 0, 1);

@@ -203,6 +203,7 @@ static const char *item_name(int id)
     if (id >= WC_B_BED_BASE && id < WC_B_BED_END) return "Lit";
     if (id == WC_B_FARMLAND) return "Terre labourée";
     if (id >= WC_B_WHEAT_0 && id <= WC_B_WHEAT_3) return "Blé";
+    if (id == WC_B_OBSIDIAN) return "Obsidienne";
     if (id >= WC_B_IRON_DOOR && id <= WC_B_IRON_DOOR_UP_OPEN) return "Porte en fer";
     if (id == WC_B_REDSTONE_TORCH || id == WC_B_REDSTONE_TORCH_OFF) return "Torche de redstone";
     if (id == WC_B_LEVER_OFF || id == WC_B_LEVER_ON) return "Levier";

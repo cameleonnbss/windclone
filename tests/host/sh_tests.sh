@@ -282,5 +282,24 @@ else
     echo "FAIL stdin_script: status=$st out=[$out]"
 fi
 
+# ---- 0.1.823 : command -v, type, test/[ unary & comparisons, kill signals ---
+run command_v_builtin 0 'echo' 'command -v echo'
+run command_v_path 0 'yes' 'test -x "$(command -v ls)" && echo yes'
+run command_v_missing 1 '' 'command -v wc_no_such_cmd_xyz'
+run type_builtin_ok 0 'yes' 'type true | grep -q "is " && echo yes'
+run bracket_d 0 'yes' '[ -d /tmp ] && echo yes'
+run bracket_e 0 'yes' '[ -e /etc/passwd ] && echo yes'
+run bracket_f 0 'yes' '[ -f /etc/passwd ] && echo yes'
+run bracket_z_n 0 'yes' 'e=; [ -z "$e" ] && [ -n x ] && echo yes'
+run bracket_rwx 0 'yes' 'f=/tmp/wc_sh_perm_$$; printf x > "$f"; chmod 755 "$f"; [ -r "$f" ] && [ -w "$f" ] && [ -x "$f" ] && echo yes; rm -f "$f"'
+run bracket_notx 1 '' 'f=/tmp/wc_sh_perm2_$$; printf x > "$f"; chmod 644 "$f"; [ -x "$f" ]; r=$?; rm -f "$f"; exit $r'
+run bracket_cmp 0 'yes' '[ 1 -eq 1 ] && [ 1 -ne 2 ] && [ 1 -lt 2 ] && [ 2 -le 2 ] && [ 3 -gt 2 ] && [ 3 -ge 3 ] && [ abc = abc ] && [ abc != abd ] && echo yes'
+run kill_default_term 0 '143' 'o=$(sleep 30 & p=$!; kill "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_15 0 '143' 'o=$(sleep 30 & p=$!; kill -15 "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_TERM 0 '143' 'o=$(sleep 30 & p=$!; kill -TERM "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_9 0 '137' 'o=$(sleep 30 & p=$!; kill -9 "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_KILL 0 '137' 'o=$(sleep 30 & p=$!; kill -KILL "$p"; wait "$p"; echo $?); echo "$o" | tail -n 1'
+run kill_ignored 0 'alive' 'trap "" TERM; kill -TERM $$; echo alive'
+
 echo "sh host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

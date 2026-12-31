@@ -36,7 +36,9 @@ enum {
     WC_CHEAT_WEATHER,
     WC_CHEAT_HELP,
     WC_CHEAT_REDSTONE,  /* lot 0.1.801: redstone test rig in front of the player */
-    WC_CHEAT_HOLD       /* lot 0.1.810: give an item and hold it in the hotbar */
+    WC_CHEAT_HOLD,      /* lot 0.1.810: give an item and hold it in the hotbar */
+    WC_CHEAT_DIGEST,    /* lot 0.1.818: hash of a far chunk generated from the seed */
+    WC_CHEAT_FLOWTEST   /* lot 0.1.818: flat rig for water/lava flow rules */
 };
 
 struct wc_cheat {
@@ -60,7 +62,8 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "oak_log", WC_B_OAK_LOG }, { "log", WC_B_OAK_LOG }, { "wood", WC_B_OAK_LOG },
         { "oak_leaves", WC_B_OAK_LEAVES }, { "leaves", WC_B_OAK_LEAVES },
         { "planks", WC_B_PLANKS }, { "water", WC_B_WATER }, { "lava", WC_B_LAVA },
-        { "bedrock", WC_B_BEDROCK }, { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
+        { "bedrock", WC_B_BEDROCK }, { "obsidian", WC_B_OBSIDIAN },
+        { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },
         { "crafting_table", WC_B_CRAFTING_TABLE }, { "table", WC_B_CRAFTING_TABLE },
@@ -264,6 +267,25 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (wc_cheat_tok(line, &pos, t1, sizeof t1)) {
             if (!wc_cheat_int(t1, &out->a) || out->a < 0) return 2;
         }
+        return 0;
+    }
+    if (cmd[0] == 'd' && cmd[1] == 'i' && cmd[2] == 'g' && cmd[3] == 'e' &&
+        cmd[4] == 's' && cmd[5] == 't' && cmd[6] == 0) {
+        out->kind = WC_CHEAT_DIGEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1) ||
+            !wc_cheat_tok(line, &pos, t2, sizeof t2)) return 2;
+        if (!wc_cheat_int(t1, &out->a) || !wc_cheat_int(t2, &out->b)) return 2;
+        return 0;
+    }
+    if (cmd[0] == 'f' && cmd[1] == 'l' && cmd[2] == 'o' && cmd[3] == 'w' &&
+        cmd[4] == 't' && cmd[5] == 'e' && cmd[6] == 's' && cmd[7] == 't' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_FLOWTEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 'w' && t1[1] == 'a' && t1[2] == 't' && t1[3] == 'e' && t1[4] == 'r' && t1[5] == 0) out->a = 0;
+        else if (t1[0] == 'l' && t1[1] == 'a' && t1[2] == 'v' && t1[3] == 'a' && t1[4] == 0) out->a = 1;
+        else if (t1[0] == 's' && t1[1] == 'o' && t1[2] == 'u' && t1[3] == 'r' && t1[4] == 'c' && t1[5] == 'e' && t1[6] == 0) out->a = 2;
+        else if (t1[0] == 'c' && t1[1] == 'o' && t1[2] == 'n' && t1[3] == 't' && t1[4] == 'a' && t1[5] == 'c' && t1[6] == 't' && t1[7] == 0) out->a = 3;
+        else return 2;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {

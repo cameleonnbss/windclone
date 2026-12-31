@@ -1,22 +1,21 @@
-/* WindClone — /bin/top: process and memory view from live kernel state (0.1.604).
+/* WindClone — /bin/top: process and memory view from live kernel state (0.1.823).
  *
  * Every number comes from the kernel: /proc/uptime and /proc/meminfo for the
- * header, SYS_PROC_LIST for the table of live processes, SYS_PROC_INFO for
- * each task's cpu_ticks (100 Hz ticks) and mapped pages (RSS = pages * 4 KiB),
- * and SYS_TICKS for the system tick counter that turns two cpu_ticks samples
- * into a real CPU percentage. The first snapshot compares against boot time;
- * later snapshots compare against the previous sample, so `top -n 2 -d 1`
- * shows the CPU share over that second.
+ * header, SYS_PROC_LIST for the process table (pid, ppid, state, name, uid),
+ * SYS_PROC_INFO for cpu_ticks (100 Hz ticks) and mapped pages (RSS = pages *
+ * 4 KiB), and SYS_TICKS for the system tick counter that turns two samples
+ * into a real CPU percentage.
  *
- * Options: -b (batch, accepted), -n N snapshots (1..50), -d SEC delay between
- * snapshots (1..60), -o cpu|mem|pid|name, -r (reverse order).
- * Output keeps the markers of 0.1.597 used by the pkgtop scenario: the title
- * line, "uptime:", the meminfo block and the final "top: N processes" line.
+ * Interactive mode (default on a terminal, no -b/-n): refresh every 2 seconds,
+ * q quits, m sorts by memory, p by CPU, r reverses.  Batch mode -b keeps the
+ * historical options: -n N snapshots (1..50), -d SEC delay (1..60),
+ * -o cpu|mem|pid|name, -r.  Columns match ps plus PRI and %CPU.
  *
  * SPDX-License-Identifier: MIT
  */
 #include "utools.h"
 #include "top_core.h"
+#include "proc_view.h"
 
 #define TOP_MAX_ROWS 64
 
@@ -54,6 +53,12 @@ static void pad_pct(unsigned t, int w)
     for (int k = n; k < w; k++) out(" ");
     while (n > 0) { char c = b[--n]; wc_write(STDOUT_FILENO, &c, 1); }
 }
+static void pad_left(const char *s, int w)
+{
+    int n = 0;
+    while (s[n] != '\0') { wc_write(STDOUT_FILENO, &s[n], 1); n++; }
+    for (int k = n; k < w; k++) out(" ");
+}
 static void show_file(const char *path)
 {
     char buf[1024];
@@ -78,6 +83,7 @@ static char state_letter(int s)
 static struct top_row prev[TOP_MAX_ROWS];
 static int prev_n;
 static uint64_t prev_total;
+static char users[4096];
 
 static uint64_t find_prev_ticks(int pid, int *found)
 {
@@ -103,13 +109,14 @@ static void snapshot(int first, int key, int reverse)
     out("uptime: ");
     show_file("/proc/uptime");
     show_file("/proc/meminfo");
-    out("  PID  PPID STAT PRI  %CPU    RSS NAME       TIME\n");
+    out("  PID  PPID USER     STAT PRI    VSZ    RSS  %CPU TIME     COMMAND\n");
 
     int rn = 0;
     for (long i = 0; i < n; i++) {
         struct wc_proc_info pi;
         if (wc_proc_info(list[i].pid, &pi) != 0) continue;
         struct top_row *r = &tmp[rn];
+        { char *z = (char *)r; for (unsigned k = 0; k < sizeof *r; k++) z[k] = 0; }
         r->pid = list[i].pid;
         r->ppid = list[i].ppid;
         r->prio = pi.priority;
@@ -117,7 +124,11 @@ static void snapshot(int first, int key, int reverse)
         int k = 0;
         while (k < 23 && list[i].name[k] != '\0') { r->name[k] = list[i].name[k]; k++; }
         r->name[k] = '\0';
+        pv_user_name(users, (uint32_t)(list[i].uid < 0 ? 0 : list[i].uid),
+                     r->user, (int)sizeof r->user);
+        pv_cmdline(list[i].pid, list[i].name, r->cmd, (int)sizeof r->cmd);
         r->ticks = pi.cpu_ticks;
+        r->vsz_kb = pi.pages * 4ULL;
         r->rss_kb = pi.pages * 4ULL;      /* 4 KiB frames -> KiB */
         (void)first;
         int found = 0;
@@ -142,19 +153,18 @@ static void snapshot(int first, int key, int reverse)
         struct top_row *r = &tmp[i];
         pad_s(r->pid, 5); out(" ");
         pad_s(r->ppid, 5); out(" ");
+        pad_left(r->user, 8); out(" ");
         char st[2] = { r->state, '\0' };
         out(st);
-        out("    ");
+        out(" ");
         pad_s(r->prio, 3); out(" ");
-        pad_pct(r->pct, 5); out(" ");
+        pad_u((unsigned long)r->vsz_kb, 6); out(" ");
         pad_u((unsigned long)r->rss_kb, 6); out(" ");
-        out(r->name);
-        int nlen = 0;
-        while (r->name[nlen] != '\0') nlen++;
-        while (nlen < 10) { out(" "); nlen++; }
+        pad_pct(r->pct, 5); out(" ");
         char tb[24];
         top_fmt_time(r->ticks, tb, (int)sizeof tb);
-        out(tb);
+        pad_left(tb, 8); out(" ");
+        out(r->cmd);
         out("\n");
     }
     out("top: ");
@@ -167,16 +177,50 @@ static void snapshot(int first, int key, int reverse)
     prev_total = now_ticks;
 }
 
+/* Wait up to delay seconds for a key; apply q/m/p/r actions. Returns 1 to
+ * quit. */
+static int wait_key(int delay, int *key, int *reverse)
+{
+    unsigned long remaining = (unsigned long)delay * 1000UL;
+    while (remaining > 0) {
+        unsigned long slice = remaining > 250UL ? 250UL : remaining;
+        struct wc_pollfd pfd;
+        pfd.fd = 0;
+        pfd.events = WC_POLLIN;
+        pfd.revents = 0;
+        long r = wc_poll(&pfd, 1, (long)slice);
+        if (r > 0 && (pfd.revents & (WC_POLLIN | WC_POLLHUP))) {
+            char c = 0;
+            long got = wc_read_nb(0, &c, 1);
+            if (got == 1) {
+                int act = top_handle_key((unsigned char)c, key, reverse);
+                if (act == TOP_ACT_QUIT)
+                    return 1;
+            } else if (got == 0) {
+                /* EOF (stdin closed): stop instead of spinning. */
+                return 1;
+            }
+        }
+        if (r == 0)
+            remaining = remaining > slice ? remaining - slice : 0;
+        else if (r < 0)
+            return 1;
+    }
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
+    int batch = 0;
+    int have_n = 0;
     int count = 1;
-    int delay = 1;
+    int delay = 0;
     int key = TOP_KEY_CPU;
     int reverse = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (wc_streq(a, "-b")) {
-            /* batch mode is the only mode this program has */
+            batch = 1;
         } else if (wc_streq(a, "-r")) {
             reverse = 1;
         } else if (wc_streq(a, "-n") && i + 1 < argc) {
@@ -186,6 +230,7 @@ void _start(int argc, char **argv)
                 wc_exit(2);
             }
             count = v > 50 ? 50 : v;
+            have_n = 1;
         } else if (wc_streq(a, "-d") && i + 1 < argc) {
             int v = 0;
             if (ut_parse_uint(argv[++i], &v) != 0 || v <= 0) {
@@ -208,11 +253,25 @@ void _start(int argc, char **argv)
             wc_exit(2);
         }
     }
+    int interactive = !batch && !have_n && wc_isatty(STDIN_FILENO) == 1;
+    if (delay == 0)
+        delay = interactive ? 2 : 1;
+
+    pv_read_users(users, (int)sizeof users);
     prev_total = 0;
     prev_n = 0;
-    for (int k = 0; k < count; k++) {
-        snapshot(k == 0, key, reverse);
-        if (k + 1 < count) wc_sleep((unsigned long)delay * 1000UL);
+    if (interactive) {
+        for (;;) {
+            snapshot(prev_n == 0, key, reverse);
+            if (wait_key(delay, &key, &reverse))
+                break;
+            out("\033[H\033[2J");
+        }
+    } else {
+        for (int k = 0; k < count; k++) {
+            snapshot(k == 0, key, reverse);
+            if (k + 1 < count) wc_sleep((unsigned long)delay * 1000UL);
+        }
     }
     wc_exit(0);
 }

@@ -1516,7 +1516,104 @@ struct g_style {
     uint8_t vis_hidden; /* visibility: hidden/collapse */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
+    int16_t cprop_head; /* inherited CSS custom properties: 1+index in g_cprops, 0 none */
 };
+
+/* CSS custom properties (--name: value) and var(--name[, fallback]) values.
+ * Entries are never modified: a node's chain points at its parent's chain and
+ * adds only the properties it declares, so inheritance costs one index. */
+#define GCPROP_MAX 640
+struct g_cprop_entry { int16_t next; char name[40]; char val[160]; };
+static struct g_cprop_entry g_cprops[GCPROP_MAX];
+static int g_cprops_n;
+static int g_n_vars;
+
+static int g_cprop_push(int head, const char *name, int nl, const char *val, int vl)
+{
+    if (g_cprops_n >= GCPROP_MAX || nl <= 0 || nl > 39) return head;
+    int idx = g_cprops_n++;
+    struct g_cprop_entry *e = &g_cprops[idx];
+    for (int k = 0; k < nl; k++) e->name[k] = name[k];
+    e->name[nl] = '\0';
+    if (vl > 159) vl = 159;
+    for (int k = 0; k < vl; k++) e->val[k] = val[k];
+    e->val[vl] = '\0';
+    e->next = (int16_t)head;
+    return idx + 1;
+}
+
+static const struct g_cprop_entry *g_cprop_lookup(int head, const char *name, int nl)
+{
+    for (int h = head; h > 0 && h <= g_cprops_n; h = g_cprops[h - 1].next) {
+        const struct g_cprop_entry *e = &g_cprops[h - 1];
+        if ((int)slen(e->name) != nl) continue;
+        int k = 0;
+        for (; k < nl; k++) if (e->name[k] != name[k]) break;
+        if (k == nl) return e;
+    }
+    return 0;
+}
+
+static int g_is_ident_ch(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+/* Expand var(--name[, fallback]) in one value. Returns 1 on success with a
+ * NUL-terminated result in out, 0 when a reference has no value and no
+ * fallback (the declaration is then ignored, as in CSS). */
+static int g_cprop_expand(const struct g_style *st, const char *in, char *out, int cap, int depth)
+{
+    int o = 0, i = 0;
+    while (in[i]) {
+        if (depth < 6 && (in[i] == 'v' || in[i] == 'V') &&
+            gf_ci_eq_n(in + i, "var(", 4) &&
+            (i == 0 || !g_is_ident_ch(in[i - 1]))) {
+            int j = i + 4, pd = 1, comma = -1;
+            char q = 0;
+            while (in[j] && pd > 0) {
+                char c = in[j];
+                if (q) {
+                    if (c == '\\' && in[j + 1]) { j += 2; continue; }
+                    if (c == q) q = 0;
+                } else if (c == '"' || c == '\'') q = c;
+                else if (c == '(') pd++;
+                else if (c == ')') { pd--; if (!pd) break; }
+                else if (c == ',' && pd == 1 && comma < 0) comma = j;
+                j++;
+            }
+            if (pd != 0) break;
+            int ns = i + 4, ne = comma >= 0 ? comma : j;
+            while (ns < ne && (in[ns] == ' ' || in[ns] == '\t')) ns++;
+            while (ne > ns && (in[ne - 1] == ' ' || in[ne - 1] == '\t')) ne--;
+            const struct g_cprop_entry *e = g_cprop_lookup(st->cprop_head, in + ns, ne - ns);
+            char tmp[200], tmp2[200];
+            const char *src = 0;
+            if (e) src = e->val;
+            else if (comma >= 0) {
+                int fb = comma + 1, fl = j - comma - 1;
+                while (fb < j && (in[fb] == ' ' || in[fb] == '\t')) fb++;
+                while (j > fb && (in[j - 1] == ' ' || in[j - 1] == '\t')) j--;
+                (void)fl;
+                int k = 0;
+                for (; fb + k < j && k < 199; k++) tmp[k] = in[fb + k];
+                tmp[k] = '\0';
+                src = tmp;
+            } else return 0;
+            if (!g_cprop_expand(st, src, tmp2, sizeof tmp2, depth + 1)) return 0;
+            int tl = slen(tmp2);
+            if (o + tl >= cap) return 0;
+            for (int k = 0; k < tl; k++) out[o++] = tmp2[k];
+            i = j + 1;
+            continue;
+        }
+        if (o + 1 >= cap) return 0;
+        out[o++] = in[i++];
+    }
+    out[o] = '\0';
+    return 1;
+}
 
 static int g_zoom = 100;
 static uint32_t g_page_bg = 0xffffff;
@@ -2771,6 +2868,19 @@ static int g_align_kw(const char *p, int n, int justify)
     return GFA_START;
 }
 
+/* Token comparisons for place-content (align-content 0..6 / justify-content). */
+static int g_place_tok_eq(const char *t, int tl, const char *lit)
+{
+    int n = slen(lit);
+    if (tl != n) return 0;
+    for (int k = 0; k < n; k++) {
+        char a = t[k], b = lit[k];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
 static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
 {
     int i = 0;
@@ -2808,7 +2918,24 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 while (vl > 0 && val[vl - 1] == ' ') val[--vl] = '\0';
             }
         }
-        if (prop[0] == '-' && prop[1] == '-') continue;
+        if (prop[0] == '-' && prop[1] == '-') {
+            st->cprop_head = (int16_t)g_cprop_push(st->cprop_head, prop, pl, val, vl);
+            continue;
+        }
+        {
+            int hv = 0;
+            for (int k = 0; k + 3 < vl; k++)
+                if ((val[k] == 'v' || val[k] == 'V') && gf_ci_eq_n(val + k, "var(", 4)) { hv = 1; break; }
+            if (hv) {
+                char vb[200];
+                if (!g_cprop_expand(st, val, vb, (int)sizeof vb, 0)) continue;
+                int nl2 = slen(vb);
+                if (nl2 > 199) nl2 = 199;
+                for (int k = 0; k <= nl2; k++) val[k] = k < nl2 ? vb[k] : '\0';
+                vl = nl2;
+                g_n_vars++;
+            }
+        }
         const char *v = val;
         uint32_t col;
         int bkind = 0;
@@ -3074,10 +3201,13 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         } else if (starts(prop, "margin-") || starts(prop, "padding-")) {
             int is_pad = prop[0] == 'p';
             int side = 0;
-            if (prop[slen(prop) - 1] == 'p' && prop[slen(prop) - 2] == 'o') side = 0;
-            else if (seq(prop + slen(prop) - 5, "right")) side = 1;
-            else if (seq(prop + slen(prop) - 6, "bottom")) side = 2;
-            else if (seq(prop + slen(prop) - 4, "left")) side = 3;
+            int plen = slen(prop);
+            if (g_str_has(prop, "inline")) side = g_str_has(prop, "start") ? 3 : 1;
+            else if (g_str_has(prop, "block")) side = g_str_has(prop, "start") ? 0 : 2;
+            else if (plen >= 2 && prop[plen - 1] == 'p' && prop[plen - 2] == 'o') side = 0;
+            else if (plen >= 5 && seq(prop + plen - 5, "right")) side = 1;
+            else if (plen >= 6 && seq(prop + plen - 6, "bottom")) side = 2;
+            else if (plen >= 4 && seq(prop + plen - 4, "left")) side = 3;
             int auto_m = gf_ci_eq_n(v, "auto", 4);
             int pct = 0, px = 0;
             if (!auto_m && g_is_calc(v)) {
@@ -3268,6 +3398,29 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 else if (seq(prop, "right")) { st->pos_right = (int16_t)px; st->has_right = 1; }
                 else { st->pos_bottom = (int16_t)px; st->has_bottom = 1; }
             }
+        } else if (starts(prop, "inset-")) {
+            int side = 0;
+            if (g_str_has(prop, "inline")) side = g_str_has(prop, "start") ? 3 : 1;
+            else if (g_str_has(prop, "block")) side = g_str_has(prop, "start") ? 0 : 2;
+            else if (g_str_has(prop, "right")) side = 1;
+            else if (g_str_has(prop, "bottom")) side = 2;
+            else if (g_str_has(prop, "left")) side = 3;
+            int pct = 0;
+            char vb[24];
+            int vl2 = 0;
+            const char *p = v;
+            while (*p == ' ') p++;
+            while (*p && *p != ' ' && *p != ';' && vl2 < 23) vb[vl2++] = *p++;
+            vb[vl2] = '\0';
+            if (vl2 > 0 && !gf_ci_eq_n(vb, "auto", 4)) {
+                int px = g_len_val(vb, st->fpx, &pct);
+                if (px > 400) px = 400;
+                if (px < -400) px = -400;
+                if (side == 0) { st->pos_top = (int16_t)px; st->has_top = 1; }
+                else if (side == 1) { st->pos_right = (int16_t)px; st->has_right = 1; }
+                else if (side == 2) { st->pos_bottom = (int16_t)px; st->has_bottom = 1; }
+                else { st->pos_left = (int16_t)px; st->has_left = 1; }
+            }
         } else if (seq(prop, "z-index")) {
             int z = 0, neg = 0;
             const char *p = v;
@@ -3402,6 +3555,119 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             } else {
                 st->gap = gpx[0]; st->gap_pct = gpc[0];
                 st->row_gap = gpx[0]; st->row_gap_pct = gpc[0];
+            }
+        } else if (seq(prop, "margin-inline") || seq(prop, "margin-block") ||
+                   seq(prop, "padding-inline") || seq(prop, "padding-block")) {
+            int is_pad = prop[0] == 'p';
+            int is_inline = g_str_has(prop, "inline") != 0;
+            int tpx[2] = {0, 0}, tpc[2] = {0, 0}, nv = 0;
+            const char *p = v;
+            while (*p && nv < 2) {
+                while (*p == ' ' || *p == '\t') p++;
+                if (!*p) break;
+                const char *ts = p;
+                while (*p && *p != ' ' && *p != '\t') p++;
+                char tok[32];
+                int tl = (int)(p - ts);
+                if (tl > 31) tl = 31;
+                for (int k = 0; k < tl; k++) tok[k] = ts[k];
+                tok[tl] = '\0';
+                int pct = 0;
+                int a = g_len_val(tok, st->fpx, &pct);
+                if (pct) { if (a > 100) a = 100; tpc[nv] = a; }
+                else { if (a > 400) a = 400; if (a < -400) a = -400; tpx[nv] = a; }
+                nv++;
+            }
+            if (nv > 0) {
+                for (int e = 0; e < 2; e++) {
+                    int ex = tpx[e < nv ? e : 0], ep = tpc[e < nv ? e : 0];
+                    int side = is_inline ? (e == 0 ? 3 : 1) : (e == 0 ? 0 : 2);
+                    if (is_pad) {
+                        if (side == 0) { st->pt = (int16_t)ex; st->pt_pct = (int16_t)ep; }
+                        else if (side == 1) { st->pr = (int16_t)ex; st->pr_pct = (int16_t)ep; }
+                        else if (side == 2) { st->pb = (int16_t)ex; st->pb_pct = (int16_t)ep; }
+                        else { st->pl = (int16_t)ex; st->pl_pct = (int16_t)ep; }
+                    } else {
+                        if (side == 0) { st->mt = (int16_t)ex; st->mt_pct = (int16_t)ep; }
+                        else if (side == 1) { st->mr = (int16_t)ex; st->mr_pct = (int16_t)ep; }
+                        else if (side == 2) { st->mb = (int16_t)ex; st->mb_pct = (int16_t)ep; }
+                        else { st->ml = (int16_t)ex; st->ml_pct = (int16_t)ep; }
+                    }
+                }
+            }
+        } else if (seq(prop, "inset") || seq(prop, "inset-inline") || seq(prop, "inset-block")) {
+            int is_inline = seq(prop, "inset-inline");
+            int is_block = seq(prop, "inset-block");
+            int tpx[4] = {0, 0, 0, 0}, nv = 0;
+            int auto_v[4] = {0, 0, 0, 0};
+            const char *p = v;
+            while (*p && nv < 4) {
+                while (*p == ' ' || *p == '\t') p++;
+                if (!*p) break;
+                const char *ts = p;
+                while (*p && *p != ' ' && *p != '\t') p++;
+                char tok[32];
+                int tl = (int)(p - ts);
+                if (tl > 31) tl = 31;
+                for (int k = 0; k < tl; k++) tok[k] = ts[k];
+                tok[tl] = '\0';
+                if (gf_ci_eq_n(tok, "auto", 4)) auto_v[nv] = 1;
+                else {
+                    int pct = 0;
+                    int a = g_len_val(tok, st->fpx, &pct);
+                    if (a > 400) a = 400;
+                    if (a < -400) a = -400;
+                    tpx[nv] = a;
+                }
+                nv++;
+            }
+            if (nv > 0) {
+                int val4[4];
+                for (int e = 0; e < 4; e++) val4[e] = tpx[e < nv ? e : 0];
+                if (is_inline || is_block) {
+                    int a = auto_v[0], b = auto_v[nv > 1 ? 1 : 0];
+                    int s1 = is_inline ? 3 : 0, s2 = is_inline ? 1 : 2;
+                    int vv1 = tpx[0], vv2 = tpx[nv > 1 ? 1 : 0];
+                    if (s1 == 0) { if (!a) { st->pos_top = (int16_t)vv1; st->has_top = 1; } }
+                    else { if (!a) { st->pos_left = (int16_t)vv1; st->has_left = 1; } }
+                    if (s2 == 2) { if (!b) { st->pos_bottom = (int16_t)vv2; st->has_bottom = 1; } }
+                    else { if (!b) { st->pos_right = (int16_t)vv2; st->has_right = 1; } }
+                } else {
+                    int r = nv > 1 ? val4[1] : val4[0];
+                    int b = nv > 2 ? val4[2] : val4[0];
+                    int l = nv > 3 ? val4[3] : r;
+                    if (!auto_v[0]) { st->pos_top = (int16_t)val4[0]; st->has_top = 1; }
+                    if (!auto_v[nv > 1 ? 1 : 0]) { st->pos_right = (int16_t)r; st->has_right = 1; }
+                    if (!auto_v[nv > 2 ? 2 : 0]) { st->pos_bottom = (int16_t)b; st->has_bottom = 1; }
+                    if (!auto_v[nv > 3 ? 3 : 1]) { st->pos_left = (int16_t)l; st->has_left = 1; }
+                }
+            }
+        } else if (seq(prop, "place-content")) {
+            const char *ts[2]; int tl2[2]; int nt = 0;
+            const char *ap = v;
+            while (*ap && nt < 2) {
+                while (*ap == ' ' || *ap == '\t') ap++;
+                if (!*ap) break;
+                const char *as = ap;
+                while (*ap && *ap != ' ' && *ap != '\t') ap++;
+                ts[nt] = as; tl2[nt] = (int)(ap - as); nt++;
+            }
+            if (nt >= 1) {
+                const char *a = ts[0]; int al = tl2[0];
+                if (g_place_tok_eq(a, al, "center")) st->align_content = 2;
+                else if (g_place_tok_eq(a, al, "end") || g_place_tok_eq(a, al, "flex-end")) st->align_content = 1;
+                else if (g_place_tok_eq(a, al, "space-between")) st->align_content = 3;
+                else if (g_place_tok_eq(a, al, "space-around")) st->align_content = 4;
+                else if (g_place_tok_eq(a, al, "space-evenly")) st->align_content = 6;
+                else if (g_place_tok_eq(a, al, "stretch") || g_place_tok_eq(a, al, "normal")) st->align_content = 5;
+                else st->align_content = 0;
+                const char *j = nt > 1 ? ts[1] : ts[0]; int jl = nt > 1 ? tl2[1] : tl2[0];
+                if (g_place_tok_eq(j, jl, "center")) st->flex_just = GFJ_CENTER;
+                else if (g_place_tok_eq(j, jl, "end") || g_place_tok_eq(j, jl, "flex-end") || g_place_tok_eq(j, jl, "right")) st->flex_just = GFJ_END;
+                else if (g_place_tok_eq(j, jl, "space-between")) st->flex_just = GFJ_BETWEEN;
+                else if (g_place_tok_eq(j, jl, "space-around")) st->flex_just = GFJ_AROUND;
+                else if (g_place_tok_eq(j, jl, "space-evenly")) st->flex_just = GFJ_EVENLY;
+                else st->flex_just = GFJ_START;
             }
         } else if (seq(prop, "flex-direction")) {
             if (gf_ci_eq_n(v, "column", 6)) st->flex_dir = (gf_ci_eq_n(v, "column-reverse", 14)) ? GFD_COLREV : GFD_COL;
@@ -3615,6 +3881,7 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->align_self = 0xFF;
     st->justify_items = GFA_STRETCH;
     st->justify_self = 0xFF;
+    st->cprop_head = p->cprop_head;
 }
 
 static void g_style_ua(int ni, struct g_style *st)
@@ -7012,6 +7279,7 @@ static void g_log_modern(void)
     p = g_log_txt(p, " stickyleft="); p = g_log_int(p, g_n_stickyleft);
     p = g_log_txt(p, " srcset="); p = g_log_int(p, g_n_srcset);
     p = g_log_txt(p, " tablefix="); p = g_log_int(p, g_n_tablefix);
+    p = g_log_txt(p, " vars="); p = g_log_int(p, g_n_vars);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -7046,6 +7314,8 @@ static void g_frame_reset(void)
     g_n_align = g_n_fill = 0;
     g_n_flexline = g_n_aligncont = g_n_stickyleft = g_n_srcset = g_n_tablefix = 0;
     g_calc_expr_n = 0;
+    g_cprops_n = 0;
+    g_n_vars = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
     g_inl_line = 0;

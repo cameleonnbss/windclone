@@ -1146,7 +1146,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Crimson Text (`resources/fonts/CrimsonText-*.ttf`) | The Crimson Text Project Authors (Sebastian Kosch / Google Fonts) | SIL OFL 1.1, `resources/fonts/CRIMSONTEXT-OFL.txt` |
 | Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` |
 | Contour de sélection WinCraft (`resources/games/wincraft/selection/panel-border-015.png`) | Kenney, pack Fantasy UI Borders 1.0 | CC0 1.0, `resources/games/wincraft/selection/License.txt` |
-| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, **retirées en 0.1.821** : la 0.1.821 revient aux tuiles 16×16 natives Rosources, plus aucun fichier ambientCG dans le jeu (les copies sources de l'icône restent dans `resources/icons/free/wincraft/sources/`) |
+| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, **retirées en 0.1.825** : la 0.1.825 revient aux tuiles 16×16 natives Rosources, plus aucun fichier ambientCG dans le jeu (les copies sources de l'icône restent dans `resources/icons/free/wincraft/sources/`) |
 | Fonds d'écran (`docs/wallpaper.png`, `resources/icons/NOTICE.md`) | viridivn/windows11wallpapers | Voir `resources/icons/NOTICE.md` (Bloom Windows 11, usage documenté) |
 | Freedoom (`resources/games/freedoom1.wad`) | Projet Freedoom et contributeurs | BSD modifiée, `resources/games/FREEDOOM-LICENSE.md` |
 | miniz / minigzip (`resources/freeware/minigzip.exe`) | RAD Game Tools, Valve Software, Rich Geldreich et Tenacious Software LLC | MIT, `resources/freeware/MINIZ-LICENSE.txt` |
@@ -1345,7 +1345,7 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   reelles de QEMU sur l'ISO WindClone 0.1.807, encodees en PNG par
   `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
 
-## Lot cmd 18 (0.1.802)
+## Lot cmd 18 (0.1.826)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 (`shell.c`), les tests et les scripts de preuve sont du code original
@@ -1436,4 +1436,35 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   jean, bras) dans `wcmob_player_back`, toutes copiées au plus proche voisin
   par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), sans dessin à la main.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
+  `docs/screenshots/README.md`.
+
+## Lot navigateur 0.1.826 (variables CSS et JavaScript ES2015)
+
+- Code original WindClone (MIT) du lot : `src/browser/js/js_modern.h`
+  (reecriture de syntaxe ES2015 vers ES5 avant Duktape),
+  `src/browser/js/js_prelude.h` (polyfills modernes),
+  `src/browser/render/browser_gfx.c` (variables CSS `--x` / `var()`,
+  proprietes logiques, `inset`, `place-content`),
+  `src/browser/css/browser_libcss_style.inc` (filtrage des declarations
+  `var()` avant libcss) et `tools/tests/edge-modern.py`. Aucune nouvelle
+  ressource tierce n'est ajoutee dans ce lot.
+- Le lot s'appuie sans modifier leur code sur les composants libres deja
+  credites plus haut : Duktape 2.7 (MIT, auteurs Duktape : Sami Vaarala et
+  contributeurs), NetSurf libcss/libparserutils/libwapcaplet (MIT, NetSurf
+  et contributeurs, J-M Bell) et gumbo-parser 0.10.1 (Apache-2.0, Google
+  Inc. et contributeurs). Leurs auteurs sont credites comme co-auteurs du
+  commit (`Co-authored-by:`), avec Claude.
+## Lot WinCraft 0.1.828 (graine reproductible, eau et lave façon Minecraft)
+
+- Aucun fichier tiers nouveau n'a été ajouté. La tuile de l'obsidienne (bloc
+  `WC_B_OBSIDIAN`) est le cobblestone CC0 1.0 du pack **Rosources** (auteur
+  Richie Bendall, GitHub `bshuler`, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité plus haut dans
+  `resources/games/wincraft/textures/cobblestone.png`) teinté en violet foncé
+  par `gen_textures()` dans `src/kernel/ui/games/wincraft.c` ; aucun dessin à
+  la main. Le script de test `tools/tests/wincraft-world-test.py` et la
+  commande de test `/digest` sont du code original WindClone sous licence MIT.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
   `docs/screenshots/README.md`.

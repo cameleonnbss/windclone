@@ -330,8 +330,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 203);   /* + 33 items in lot 0.1.810 */
-    CHECK((int)WC_BLOCK_COUNT == 161);
+    CHECK((int)WC_ITEM_COUNT == 204);   /* + 33 items in lot 0.1.810, obsidian 0.1.828 */
+    CHECK((int)WC_BLOCK_COUNT == 162);
     // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
     // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
     CHECK((int)WC_B_SLAB_END - (int)WC_B_SLAB_BASE == 16);
@@ -412,7 +412,14 @@ int main()
         CHECK(wc_cheat_parse_line("/give 165 1", &c) == 0 && c.item == 165);
         CHECK(wc_cheat_parse_line("/give 169 1", &c) == 0 && c.item == 169);
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
-        CHECK(wc_cheat_parse_line("/give 203 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
+        CHECK(wc_cheat_parse_line("/give 204 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give obsidian", &c) == 0 && c.item == WC_B_OBSIDIAN);
+        CHECK(wc_cheat_parse_line("/digest 123456 -987654", &c) == 0 &&
+              c.kind == WC_CHEAT_DIGEST && c.a == 123456 && c.b == -987654);
+        CHECK(wc_cheat_parse_line("/flowtest water", &c) == 0 &&
+              c.kind == WC_CHEAT_FLOWTEST && c.a == 0);
+        CHECK(wc_cheat_parse_line("/flowtest contact", &c) == 0 && c.a == 3);
         CHECK(wc_cheat_parse_line("/give diamond_sword", &c) == 0 && c.item == WC_I_DIAMOND_SWORD);
         CHECK(wc_cheat_parse_line("/give iron_axe", &c) == 0 && c.item == WC_I_IRON_AXE);
         CHECK(wc_cheat_parse_line("/give gold_shovel", &c) == 0 && c.item == WC_I_GOLD_SHOVEL);

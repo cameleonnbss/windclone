@@ -5,9 +5,11 @@
  * actually need gets one physical frame mapped on demand through
  * paging_map_page() — so the heap grows page by page, never back.
  *
- * Allocation strategy is the classic first-fit free list with block
- * splitting and forward coalescing. Simplicity beats speed here: the
- * numbers we handle at boot are KiB, not GiB.
+ * Allocation strategy (0.1.818): size-class slabs for requests up to 64 KiB
+ * (small classes share one 4 KiB page; 4..64 KiB classes take one page-multiple
+ * chunk per object) and a page-granular large arena with coalesced free extents
+ * above that. An empty slab returns its frames to the PMM immediately; a freed
+ * large extent unmaps its pages and keeps only the virtual range for reuse.
  *
  * NOT interrupt-safe: do not call kmalloc() from an IRQ handler yet.
  *
@@ -36,10 +38,10 @@ struct heap_stats {
     uint64_t peak_bytes;   /* highest live_bytes ever reached        */
     uint64_t alloc_calls;
     uint64_t free_calls;
-    uint64_t blocks;       /* total blocks in the free list          */
-    uint64_t free_blocks;
-    uint64_t free_bytes;   /* payload bytes in free blocks           */
-    uint64_t largest_free; /* payload bytes of the largest free block */
+    uint64_t blocks;       /* slab slots + large blocks + free extents */
+    uint64_t free_blocks;  /* free slab slots + free large extents   */
+    uint64_t free_bytes;   /* payload bytes in free blocks/extents   */
+    uint64_t largest_free; /* payload bytes of the largest free unit */
 };
 
 void heap_get_stats(struct heap_stats *out);

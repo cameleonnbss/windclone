@@ -14,6 +14,7 @@ Usage: python3 tools/tests/wincraft-tools-test.py [iso]
 Writes captures to /tmp/wc-tools-*.ppm.
 """
 import importlib.util
+import math
 import os
 import re
 import signal
@@ -177,21 +178,50 @@ def run(proc):
     time.sleep(0.4)
     m.move_rel(0, 70)           # look down toward the ground ahead
     time.sleep(0.4)
-    placed_dirt = False
+    def view():
+        """Current player cell and view from the V log line."""
+        pv = len(log_text())
+        m.type_text("v")
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 4, pv)
+        return tuple(int(v) for v in mv.groups())
+
+    def aim_at(bx, by, bz):
+        """Turn the real mouse until the crosshair is on block (bx,by,bz)."""
+        try:
+            for _ in range(8):
+                vx, vy, vz, yaw_v, pitch_v = view()
+                ddx = bx - (vx + 0.5); ddz = bz - (vz + 0.5)
+                ddy = by - (vy + 1.62)
+                tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi)))
+                dyaw = ((tyaw - yaw_v + 512) & 1023) - 512
+                tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
+                dp = tpitch - pitch_v
+                if abs(dyaw) <= 6 and abs(dp) <= 6:
+                    break
+                m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+                time.sleep(0.3)
+        except RuntimeError:
+            pass
+
+    placed_dirt = None
     for attempt in range(8):
         pd = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.3)
         m.qmp.button("right", False)
         try:
-            wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 3, pd)
-            placed_dirt = True
+            mp = wait_for(r"wincraft: block placed \d+ at (-?\d+),(-?\d+),(-?\d+)", 3, pd)
+            placed_dirt = tuple(int(v) for v in mp.groups())
             break
         except RuntimeError:
             m.move_rel(0, 12)
             time.sleep(0.3)
-    if not placed_dirt:
+    if placed_dirt is None:
         fail("could not place a dirt block for the hoe test")
+    else:
+        # aim at the placed dirt block itself (the random Solo world can put
+        # sand or stone under the steep starting view)
+        aim_at(placed_dirt[0] + 0.5, placed_dirt[1] + 0.5, placed_dirt[2] + 0.5)
     time.sleep(0.3)
     ph = len(log_text())
     m.type_text("/hold wood_hoe 1\n")
@@ -237,6 +267,36 @@ def run(proc):
     tools = [("wood_pickaxe", 1), ("stone_pickaxe", 2), ("iron_pickaxe", 3),
              ("diamond_pickaxe", 4), ("gold_pickaxe", 1)]
     for tok, tier in tools:
+        # put a fresh planks block on the ground ahead and aim at it: the
+        # pickaxe always has a real block in the crosshair, whatever the
+        # random Solo terrain and the holes dug by the previous pickaxes
+        pt = len(log_text())
+        m.type_text("/hold planks 4\n")
+        try:
+            wait_for(r"wincraft: cheat hold \d+ 4\b", 8, pt)
+        except RuntimeError:
+            fail("/hold planks 4")
+        time.sleep(0.3)
+        m.move_rel(0, 200)          # aim at the ground so the planks snap to its face
+        time.sleep(0.4)
+        placed = None
+        for attempt in range(6):
+            pp = len(log_text())
+            m.qmp.button("right", True)
+            time.sleep(0.3)
+            m.qmp.button("right", False)
+            try:
+                mp = wait_for(r"wincraft: block placed \d+ at (-?\d+),(-?\d+),(-?\d+)", 4, pp)
+                placed = tuple(int(v) for v in mp.groups())
+                break
+            except RuntimeError:
+                m.move_rel(35, 0)
+                time.sleep(0.4)
+        if placed is None:
+            fail("no target block placed for %s" % tok)
+        else:
+            aim_at(placed[0] + 0.5, placed[1] + 0.5, placed[2] + 0.5)
+        time.sleep(0.3)
         pt = len(log_text())
         m.type_text("/give %s 1\n" % tok)
         try:
@@ -295,13 +355,15 @@ def run(proc):
     time.sleep(0.5)
     pclick = len(log_text())
     placed = False
+    placed_block = None
     for attempt in range(6):
         pc0 = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.3)
         m.qmp.button("right", False)
         try:
-            wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 4, pc0)
+            mp = wait_for(r"wincraft: block placed \d+ at (-?\d+),(-?\d+),(-?\d+)", 4, pc0)
+            placed_block = tuple(int(v) for v in mp.groups())
             placed = True
             break
         except RuntimeError:
@@ -313,6 +375,18 @@ def run(proc):
             print("PASS: placing planks plays place_wood")
         else:
             fail("no place_wood sound when placing planks")
+        # clear the planks block again so it cannot stand between the player
+        # and the cow loot on the random Solo terrain
+        if placed_block is not None:
+            m.type_text("/hold diamond_axe 1\n")
+            time.sleep(0.4)
+            aim_at(placed_block[0] + 0.5, placed_block[1] + 0.5, placed_block[2] + 0.5)
+            time.sleep(0.3)
+            try:
+                hold_left_for(r"wincraft: block broken \d+ at %d,%d,%d" % placed_block, 10.0, len(log_text()))
+            except RuntimeError:
+                pass
+            time.sleep(0.3)
     else:
         fail("could not place planks for the sound check")
 
@@ -325,7 +399,16 @@ def run(proc):
         fail("/give diamond_sword")
     time.sleep(0.4)
     m.type_text("/mob cow 2\n")
-    check(r"wincraft: mob spawn cow dist=2", "a cow spawns in front of the player", 8, pc)
+    try:
+        mc = wait_for(r"wincraft: mob spawn cow dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pc)
+        cow = tuple(int(v) for v in mc.groups())
+        print("PASS: a cow spawns in front of the player")
+        # aim at the cow's body with the real mouse (its cell can be one or
+        # two blocks above or below the player on the random Solo terrain)
+        aim_at(cow[0] + 0.5, cow[1] + 0.7, cow[2] + 0.5)
+    except RuntimeError:
+        fail("a cow spawns in front of the player (missing 'wincraft: mob spawn cow dist=2')")
+    time.sleep(0.4)
     killed = False
     for attempt in range(10):
         pa = len(log_text())

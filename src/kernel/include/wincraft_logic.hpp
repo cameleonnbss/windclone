@@ -674,7 +674,7 @@ inline int mine_require(int block) {
         return 1;
     case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
         return 2;
-    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_OBSIDIAN:
         return 3;
     default:
         return 0;

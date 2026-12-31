@@ -80,6 +80,7 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/cpuinfo` | Detailed CPU block from `cpuid`: processor, vendor_id, family/model/stepping, model name, cpu MHz, cache size, flags, address sizes |
 | `/proc/meminfo` | Total, free, available and used memory plus Buffers, Cached, SwapTotal/Free, Dirty, Shmem, Slab, SReclaimable, CommitLimit, Committed_AS, HugePages |
 | `/proc/uptime` | Seconds since boot with two decimals |
+| `/proc/kmsg` | Anneau des 48 derniers messages du noyau (`log.c`, tronque par le plus ancien si besoin), lu par `dmesg` (0.1.824) |
 | `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
@@ -2087,3 +2088,45 @@ haut).
   `awk` reste en entiers, sans `system()` ni redirections de `print` ;
   `getline` ne lit pas les commandes `"cmd" | getline` ; le shell accepte
   `set -u` sans encore le faire appliquer.
+
+## Base Unix 0.1.824 : observer et piloter la machine (issue #237)
+
+- `ps`, `ps aux`, `ps -ef` : meme table de colonnes `PID PPID USER STAT VSZ RSS
+  TIME COMMAND` ; PID/PPID/STAT/VSZ/RSS/TIME viennent de `SYS_PROC_LIST` et
+  `SYS_PROC_INFO` (R running/ready, S sleeping, Z zombie), USER de l'uid du
+  noyau (`struct wc_proc_entry` gagne `uid`) resolu par `/etc/passwd` + overlay,
+  COMMAND de `/proc/<pid>/cmdline` avec repli sur le nom court. VSZ et RSS
+  refletent les pages mappees (le noyau n'a pas de taille virtuelle distincte).
+- `kill` : `-9`, `-15`, `-TERM`, `-KILL`, signal par defaut TERM ; les
+  handlers, `SIG_IGN`, les masques bloques et `$?` = 128+signal du pere sont
+  deja fournis par `proc_kill`/`waitpid` ; tests hotes `trap '' TERM` et
+  codes 137/143.
+- `top` : mode interactif par defaut sur terminal (rafraichissement 2 s, `q`
+  quitte, `m` trie par memoire, `p` par CPU, `r` inverse), mode lot `-b -n N
+  -d SEC -o cpu|mem|pid|name -r` conserve. Colonnes `PID PPID USER STAT PRI
+  VSZ RSS %CPU TIME COMMAND`, coherentes avec `ps`.
+- `free`/`uptime` : lisent `/proc/meminfo` et `/proc/uptime` ; `free` par
+  defaut en KiB comme Linux, en-tete complet avec colonnes buffers et cached
+  (cache noyau reellement nul, affiche 0). Nouveau `dmesg` lit `/proc/kmsg`,
+  alimente par `log_entries()`/`log_copy_line()`.
+- `mount`/`umount`/`df` : `umount` refuse aussi un point de montage ou un
+  processus a son repertoire courant (en plus des fichiers ouverts),
+  `proc_any_cwd_under` cote noyau. `df` parcourt toute la table de
+  `/proc/mounts` via le nouveau `dfd_next_mount` (tmpfs, proc, sysfs,
+  devtmpfs, FAT16/FAT32, montages runtime) avec deduplication ; les volumes
+  FAT gardent leurs compteurs de clusters alloues/libres du pilote.
+- `su`, `whoami`, `id`, `passwd` : le changement d'identite setgid/setuid est
+  deja reel cote noyau (`SYS_SETUID`/`SYS_SETGID`) et les erreurs sont
+  explicites (`su: cannot set user id`, `su: Authentication failure`) ; tests
+  hotes id/whoami et scenario QEMU unixusers existant.
+- `which`, `type`, `command -v`, `test`/`[` (`-f -d -e -r -w -x -z -n`,
+  comparaisons entieres et de chaines), `true`/`false` : `which` accepte un
+  PATH de 1024 octets (l'ancien tampon de 256 basculait sur le PATH par
+  defaut quand PATH etait long).
+- Preuves : `tests/host/coreutils_tests.sh` 228 -> 252 controles,
+  `tests/host/sh_tests.sh` 109 -> 126, `tests/host/toybox_tests.sh` 72 -> 77,
+  `top_test` 26 controles, `dfdu_host_test` 54 controles ; `make -j1 test-cxx`
+  vert ; builds freestanding de ps/top/df/dmesg/which/tb/mount/umount/su/id/
+  whoami/passwd/kill et objets noyau procfs/proc/vfs verts. `pkgtop.sh` adapte
+  aux nouvelles colonnes. QEMU, xorriso et nasm absents du bac a sable :
+  scenarios noyau/FAT16/FAT32 reels non rejoues.
