@@ -702,3 +702,127 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `captures/cmd-lot18f.png`, journaux `captures/cmd-lot18*.log` ; les 71
   anciennes captures PPM P6 renommées de `captures/` ont été converties en
   vrais PNG dans ce lot.
+
+## Lot 19 — cmd.exe/batch : HTTP/2 réel (ALPN h2, HPACK, trames, flux, multiplexage), blocs `for` sans limite, `dir /o:d` à la seconde, `tree /f` cachés/système, `schtasks /tr` complet, `pushd`/`popd`, modificateurs, `%random%`/`%time%`/`%date%`, `vol`, `verify`, `pause` en script (0.1.810)
+
+- HTTP/2 réel sur TLS : ALPN BearSSL `{"h2","http/1.1"}`, sélection `h2`
+  journalisée `tls: alpn selected h2` puis `http2: alpn=h2 negotiated` ; repli
+  HTTP/1.1 si le serveur ne choisit pas h2 ; HTTP clair conserve le message
+  lot 18 (`shell: curl http2 unsupported - using HTTP/1.1`).
+- HPACK (`src/kernel/net/hpack.c`, `src/kernel/include/hpack.h`,
+  `src/kernel/include/hpack_rfc7541.h`) : table statique et table dynamique
+  (insertion, éviction, taille SETTINGS_HEADER_TABLE_SIZE), décodage et
+  encodage Huffman RFC 7541, indexation et littéraux. Tables RFC 7541
+  Appendix A/B recopiées comme données normatives, aucun code tiers.
+- Trames binaires : préface client, SETTINGS + ACK, WINDOW_UPDATE de connexion
+  et de flux, HEADERS avec padding/priorité/CONTINUATION, DATA avec padding,
+  PING + PING ACK, RST_STREAM, GOAWAY, contrôle de flux (mise à jour de fenêtre
+  à la réception de chaque DATA) ; erreurs journalisées
+  `http2: protocol error: ...`.
+- Client multiplexé : `curl --http2 -o sortie1 URL1 -o sortie2 URL2` (deux GET
+  HTTPS même hôte/port) ouvre les flux 1 et 3 sur une seule connexion, envoie
+  les deux HEADERS, reçoit les HEADERS et DATA entrelacés, met à jour la
+  fenêtre par flux et écrit les deux fichiers (`shell: curl ... streams=2
+  http2=1`, `http2: done ... streams=2 multiplexed=1 stream_ids=1,3 alpn=h2`).
+- Blocs `for ... do (` : `BAT_LINE_MAX` porté à 1024 octets, collecte des
+  lignes jusqu'à la parenthèse fermante à la bonne profondeur (parenthèses
+  imbriquées et blocs `if` imbriqués dans le corps), plus de limite à 256
+  octets. Preuve `lot19.bat` : corps long `PAD-001-...`, items a,b,c et
+  `NESTED-a/b/c`, `COUNT=3`.
+- `dir /o:d` : tri par mtime à la seconde (RTC) puis par sous-seconde fournie
+  par le timer 100 Hz (`mtime_sub`) et par ordre d'écriture monotone
+  (`mtime_seq`) pour deux écritures dans le même tick. Preuve :
+  `names=z.txt,m.txt,a.txt` après écritures z, a, m.
+- `tree /f` : inclut les fichiers cachés et système sans option (preuves
+  `tree item secret.txt file`, `tree item driver.sys file`, fichiers=4).
+- `schtasks /tr` : accepte une commande complète avec espaces et arguments
+  jusqu'au prochain commutateur `/...` (commande de 160 octets, ruche 224
+  octets) ; preuve `cmd=echo hello world args`.
+- Batch : `pushd`/`popd` avec lecteurs et pile de répertoires
+  (`pushd depth=1`, `popd C:\tmp\l19 depth=0`), modificateurs `%~f1`,
+  `%~dp0`, `%~nx0` (script appelé par label : chemin absolu conservé),
+  `%random%` (LCG 0..32767), `%time%` localisé `HH:MM:SS,cc`, `%date%`
+  localisé français (`dim. 30/12/2026`), `vol` (`shell: vol drive=C:
+  label=...`), `verify` (`shell: verify on=0/1`), `pause` non bloquant dans
+  un script (`shell: pause non-blocking in script`).
+- Script bout en bout `rootfs/tmp/lot19.bat` : 67 commandes utilisant tout ce
+  qui précède jusqu'à `LOT19-TERMINE` ; scripts `lot19h2.bat` (HTTP/2 simple)
+  et `lot19mux.bat` (multiplexage deux flux).
+- Preuves : scénarios QEMU `lot19h2`, `lot19`, `lot19mux` verts sur l'ISO
+  0.1.810 ; captures PNG réelles `captures/cmd-lot19h2.png`,
+  `captures/cmd-lot19.png`, `captures/cmd-lot19mux.png` vérifiées à l'œil,
+  journaux `captures/cmd-lot19*.log` et `captures/cmd-lot19-server.log` ;
+  régressions lots 13 à 18 rejouées sur la même ISO avec `tar_tests`,
+  `test-cxx` et `test-python.py`.
+- Limites restantes du lot 19 :
+  - Le multiplexage `curl` est limité à deux GET HTTPS directs vers le même
+    hôte et le même port ; pas de POST/PUT multiplexé, pas de limite de flux
+    dynamique au-delà de deux flux, pas de gestion de priorité ni de
+    Push Promise (ENABLE_PUSH=0 annoncé).
+  - Le corps d'envoi `curl` reste plafonné à 4095 octets ; le corps de la
+    deuxième réponse multiplexée est plafonné à 64 Ko (tampon noyau dédié),
+    la première réponse garde le tampon applicatif existant.
+  - `curl` multiplexé refuse les options `-d`, `-T`, `-C`, `-I`, `-L` et le
+    proxy (message `shell: curl refused - multiplex options exit=2`).
+  - Les options `/o:` multiples de `dir` gardent la première clé ; les blocs
+    `for` restent limités par `BAT_LINE_MAX` (1024 octets par ligne) et la
+    profondeur de récursion du parseur batch.
+
+## Lot 20 — cmd.exe/batch : multiplexage des pipes et redirections, options curl en multiplex HTTP/2, structures batch natives (0.1.845)
+
+- Redirections et tubes (`pipeline_run` dans `src/kernel/ui/desktop/shell.c`) :
+  jusqu'à 8 étages (`PIPE_CMD_MAX` 1024 octets par étage), parsing des
+  redirections `<`, `>`, `>>`, `2>`, `2>>` par étage. Sur un étage
+  consommateur, `< fichier` remplace le tube (le producteur continue et ses
+  octets sont ignorés) ; sur un étage producteur, `> fichier` capte la sortie
+  et laisse le tube vide. Redirection en tête de ligne (`> f cmd`) acceptée,
+  redirections multiples acceptées (la dernière ouvre le fichier, la
+  précédente est refermée), `2>>` est un ajout réel en fin de fichier.
+  `type` respecte désormais la redirection de sa sortie (avant, il écrivait
+  toujours au terminal). Preuves `lot20.bat` : `LEADER`, `hi`, `err.txt`
+  contient deux erreurs `cannot open`, `type a.txt > stage.txt | findstr`
+  laisse le tube vide et le fichier complet, `sort < in.txt > sorted.txt`
+  ignore le tube, 4 étages `dir | findstr | findstr | sort`, `call :sub >
+  fichier` et `call :sub | findstr`.
+- Limite des tubes : les étages restent séquentiels (scheduler coopératif),
+  un tampon de 32 Kio par tube, 8 étages maximum ; un étage producteur
+  redirigé laisse un tube vide.
+- `curl` en multiplex HTTP/2 (deux flux 1 et 3 sur une connexion TLS h2,
+  travail HPACK/trames du lot 19 repris et étendu) : `net_start_request_h2_pair`
+  accepte corps, longueur et offset de reprise ; `tls.c` envoie
+  `content-length`/`content-type` et des trames DATA sur les deux flux pour
+  `-d` (POST) et `-T fichier` (PUT), envoie HEAD en `end_stream=1` et aucun
+  corps reçu n'est écrit pour HEAD (`bytes=0`). Le shell accepte `-d`, `-T`,
+  `-C`, `-I` et le proxy CONNECT en mode multiplex ; `-L` reste refusé en
+  multiplex (`shell: curl refused - multiplex options exit=2`).
+  Preuves `lot20mux.bat` : `post1/post2` (DATA 7 octets sur les deux flux,
+  status 200), `put1/put2` (DATA 26 octets), `head1/head2` (status 200,
+  `body=0`, `bytes=0`), reprise `-C 4` (status 206), proxy CONNECT 200
+  (`proxy=10.0.2.2:8888 streams=2 http2=1`).
+- Limites curl multiplex : deux flux maximum, corps d'envoi plafonné à
+  4095 octets, deuxième réponse plafonnée à 64 Ko, `-L` refusé, pas de
+  priorité ni Push Promise.
+- Batch (`lot20b.bat`) : `goto` dans un bloc `if/else` quitte le bloc
+  (demande `bat_goto_req` qui l'emporte sur le span du bloc), blocs
+  `if/else` imbriqués récoltés comme un seul span multi-lignes dans
+  `bat_collect` ; `setlocal EnableExtensions`/`DisableExtensions` acceptés
+  et journalisés (`shell: setlocal extensions on`) ; expansion retardée
+  `!V!`/`!COUNT!` évaluée à l'exécution dans `for /l` ; `call :label` dans un
+  bloc et hors bloc ; `for /f` `tokens=*` (ligne entière, `FULL=alpha=un
+  deux trois`) et `tokens=1,*` (`REST=alpha/un deux trois`, journal
+  `tokens=1,* usebackq=0 skip=0`). Preuves : `GOTO-BLOCK-OK`, `OUTER-1`,
+  `INNER-1`, `DELAY=iter-1-1` à `DELAY=iter-3-3`, `AFTER-FOR-V=iter-3`,
+  `AFTER-ENDLOCAL-V=1`, `DOUBLE=42`.
+- Limites batch restantes : `set /a` n'accepte pas les formes composées
+  (`+=`) ; `for /f` reste limité aux fichiers et aux tokens simples ; pas de
+  `call :label` avec arguments positionnels dans un bloc au-delà de ce que
+  le lot 18/19 fournit.
+- Scripts `rootfs/tmp/lot20.bat`, `lot20b.bat`, `lot20mux.bat` ; scénarios
+  QEMU `lot20`, `lot20b`, `lot20mux` dans `tools/tests/cmd-test.py`
+  (serveur TLS h2 8443 + proxy CONNECT 8888). Preuves : les trois scénarios
+  verts sur l'ISO 0.1.845, captures PNG réelles
+  `captures/cmd-lot20.png`, `cmd-lot20b.png`, `cmd-lot20mux.png` vérifiées
+  à l'œil, journaux `captures/cmd-lot20*.log` ; régressions lots 13 à 19
+  rejouées sur la même ISO (`lot13a`..`lot19mux`, rc=0), `make test-cxx`
+  rc=0 (dont `tar_tests` 261 passed), `test-python.py` (72 marqueurs) rc=0,
+  `test-pe.py` rc=0.

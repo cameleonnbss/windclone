@@ -1,7 +1,7 @@
 # WinCraft — spécification en 14 étapes
 
 But final : le jeu le plus proche possible de Minecraft dans WindClone, en
-application Windows 11 (fenêtre, icône libre Fluent UI Games, menu Démarrer,
+application Windows 11 (fenêtre, icône libre bloc de terre herbe, menu Démarrer,
 bureau, plein écran F11). Un commit vert par étape, une capture par étape dans
 `captures/wincraft-*.png`. Aucun fichier de Mojang : textures, sons et musique
 sont refaits par notre code (voir `docs/CREDITS.md`).
@@ -28,9 +28,10 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 ## Détail des étapes
 
 ### 1. Application Windows 11
-`WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` libre (manette
-Fluent UI Games, MIT, `resources/icons/free/fluentui/wincraft.ico`)
-dans `tools/assets/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
+`WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` libre (bloc de terre
+herbe projeté depuis les textures 64×64 CC0 du jeu, ambientCG Grass001 +
+Ground037, `resources/icons/free/wincraft/wincraft.ico`) dans
+`tools/assets/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
 `wincraft` du terminal, F11 plein écran, clic droit routé au jeu.
 
 ### 2. Monde voxel

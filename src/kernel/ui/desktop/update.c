@@ -10,6 +10,7 @@
 #include "string.h"
 #include "kassert.h"
 #include "rtc.h"
+#include "version.h"
 
 /* Update journal: copied with the payload into the persistent store at
  * var/log/update.log before the staged package is removed. */
@@ -351,10 +352,32 @@ void update_boot(void)
     /* 1. Restore the installed version (if an update changed it). */
     char ver[32];
     int vlen = state_load("/etc/version", ver, (int)sizeof ver);
-    if (vlen > 0 && wc_version_valid(ver))
-        wc_version_set(ver);
-    else
+    if (vlen > 0) {
+        /* Tolerate a trailing newline left by a manual edit or shell echo. */
+        while (vlen > 0 && (ver[vlen - 1] == '\n' || ver[vlen - 1] == '\r' ||
+                            ver[vlen - 1] == ' ' || ver[vlen - 1] == '\t'))
+            ver[--vlen] = '\0';
+    }
+    if (vlen > 0 && wc_version_valid(ver)) {
+        /* A persistent /etc/version only wins when it is newer than the
+         * image: an old installed value must not freeze About on an older
+         * release after the ISO itself has advanced. */
+        if (ver_cmp(ver, WC_VERSION) > 0) {
+            wc_version_set(ver);
+        } else if (ver_cmp(ver, WC_VERSION) < 0) {
+            serial_write("update: stale /etc/version ");
+            serial_write(ver);
+            serial_write(" ignored compiled=");
+            serial_write(WC_VERSION);
+            serial_write("\n");
+            wc_version_set(WC_VERSION);
+        } else {
+            wc_version_set(ver);
+        }
+    } else {
+        wc_version_set(WC_VERSION);
         serial_write("update: runtime version default\n");
+    }
     copy_txt(upd_current, (int)sizeof upd_current, wc_version());
 
     /* 2. Apply a staged package, if any. */

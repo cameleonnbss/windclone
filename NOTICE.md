@@ -98,3 +98,14 @@ under the MIT License; the full license text is in
 - `resources/freeware/Shiyin-demo.wav` et `Shiyin-make_media.py` sont generes
   par WindClone (code original MIT).
 
+
+
+## SQLite 3.55.0
+
+`resources/freeware/sqlite3.exe` is a compact Windows x64 build of the SQLite
+3.55.0 command-line shell made from the official public-domain amalgamation
+https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip (sha256
+`c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782`), with a
+reduced shell feature set and local UCRT shims (MIT, WindClone). Since it is a
+modified build, the source archive above is available under its public-domain
+terms; the licence text is in `resources/freeware/sqlite3-LICENSE.txt`.

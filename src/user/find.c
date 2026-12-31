@@ -345,7 +345,7 @@ static unsigned long scan_one(unsigned long len)
 /* --- complete POSIX find mode (0.1.634) -------------------------------- */
 enum fkind {
     FK_NAME = 1, FK_INAME, FK_PATH, FK_TYPE, FK_MTIME, FK_ATIME, FK_NEWER,
-    FK_PERM, FK_SIZE, FK_EMPTY, FK_PRINT, FK_PRINT0, FK_EXEC
+    FK_PERM, FK_SIZE, FK_EMPTY, FK_PRINT, FK_PRINT0, FK_EXEC, FK_DELETE
 };
 struct fpoint { int neg; int kind; const char *arg; long num; int cmp; int exec_a, exec_e; };
 #define FP_FACTORS 16
@@ -356,6 +356,7 @@ struct fopts {
     int nc;
     int maxdepth, mindepth;
     int actions;
+    int delete_mode;
     int rc;
 };
 static struct fopts fopt;
@@ -618,6 +619,9 @@ static int f_eval_clause(const struct fclause *cl, const char *path,
         case FK_EXEC:
             r = f_exec(path, p->exec_a, p->exec_e, argv);
             break;
+        case FK_DELETE:
+            r = (t == 0040000 ? wc_rmdir(path) : wc_unlink(path)) == 0;
+            break;
         }
         if (p->neg) r = !r;
         if (!r) return 0;
@@ -648,11 +652,14 @@ static void f_walk(struct fopts *o, const char *path, int depth, char **argv)
         o->rc = 1;
         return;
     }
-    if (depth >= o->mindepth)
+    int isdir = (st.mode & 0170000) == 0040000;
+    if (!o->delete_mode && depth >= o->mindepth)
         f_eval(o, path, &st, argv);
-    if ((st.mode & 0170000) != 0040000 ||
-        (o->maxdepth >= 0 && depth >= o->maxdepth))
+    if (!isdir || (o->maxdepth >= 0 && depth >= o->maxdepth)) {
+        if (o->delete_mode && depth >= o->mindepth)
+            f_eval(o, path, &st, argv);
         return;
+    }
     /* Ordered children without a fixed array: each pass asks readdir for the
      * smallest name greater than the previous one. No depth or entry ceiling. */
     char prev[WC_NAME_MAX];
@@ -684,6 +691,8 @@ static void f_walk(struct fopts *o, const char *path, int depth, char **argv)
         ut_join(child, sizeof child, path, best);
         f_walk(o, child, depth + 1, argv);
     }
+    if (o->delete_mode && depth >= o->mindepth)
+        f_eval(o, path, &st, argv);
 }
 
 static int f_parse_sign(const char *s, long *num)
@@ -754,6 +763,7 @@ static int find_posix_main(int argc, char **argv)
         else if (wc_streq(a, "-perm") && ai + 1 < argc) { fp.kind = FK_PERM; fp.arg = argv[ai + 1]; ai += 2; }
         else if (wc_streq(a, "-size") && ai + 1 < argc) { fp.kind = FK_SIZE; fp.arg = argv[ai + 1]; ai += 2; }
         else if (wc_streq(a, "-empty")) { fp.kind = FK_EMPTY; ai++; }
+        else if (wc_streq(a, "-delete")) { fp.kind = FK_DELETE; fopt.actions = 1; fopt.delete_mode = 1; ai++; }
         else if (wc_streq(a, "-print")) { fp.kind = FK_PRINT; fopt.actions = 1; ai++; }
         else if (wc_streq(a, "-print0")) { fp.kind = FK_PRINT0; fopt.actions = 1; ai++; }
         else if (wc_streq(a, "-exec")) {

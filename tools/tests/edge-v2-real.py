@@ -28,6 +28,11 @@ SITES = [
     ("wikipedia", "https://fr.wikipedia.org/wiki/Windows_11",
      r"browser: title .*Windows"),
 ]
+# Every host above serves HTTP/2; the status line must report http2=1.
+def wait_http2(log, mark, url, timeout=60.0):
+    return wait_log(log, mark,
+                    r"browser: status url=" + re.escape(url) +
+                    r" code=200 .* http2=1", timeout)
 
 def lread(log):
     try:
@@ -73,11 +78,16 @@ def main():
                     time.sleep(2.0)
             if not ok:
                 raise SystemExit("edge-v2-real: %s failed" % url)
+            try:
+                wait_http2(log, mark, url, 60)
+            except SystemExit:
+                raise SystemExit("edge-v2-real: %s did not report http2=1 (tail: %s)" %
+                                 (url, lread(log)[-600:]))
             time.sleep(2.5)
             path = os.path.join(ROOT, "captures", "edge-v2-real-%s.png" % name)
             qd._shot_png(mon, path)
-            print("    ok: %s -> %s" % (url, m.group(0)[14:]))
-        print("EDGE V2 REAL HTTPS OK")
+            print("    ok: %s -> %s (http2=1)" % (url, m.group(0)[14:]))
+        print("EDGE V2 REAL HTTPS OK (3 sites, http2=1)")
     finally:
         qd._wc_close(proc, mon)
 

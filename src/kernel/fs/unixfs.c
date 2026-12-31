@@ -10,6 +10,7 @@
 #include "initrd.h"
 #include "tmpfs.h"
 #include "procfs.h"
+#include "devfs.h"
 #include "string.h"
 
 /* The standard Linux-style directories. Children are derived from these
@@ -20,11 +21,6 @@ static const char *const std_dirs[] = {
     "/usr/local/bin", "/lib", "/var", "/var/log", "/var/tmp", "/tmp",
     "/proc", "/sys", "/dev", "/home", "/home/user", "/root", "/mnt",
     "/opt", "/run",
-};
-
-/* Virtual /dev character devices served by vfs.c. */
-static const char *const dev_nodes[] = {
-    "null", "zero", "full", "random", "urandom",
 };
 
 static int path_eq(const char *a, const char *b)
@@ -325,13 +321,16 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
         }
     }
 
-    /* 2b. /dev virtual character devices. */
+    /* 2b. /dev nodes from devtmpfs (character and block devices). */
     if (path_eq(dir, "/dev")) {
-        for (unsigned i = 0; i < sizeof dev_nodes / sizeof dev_nodes[0]; i++) {
+        for (int i = 0; ; i++) {
+            char dn[32];
+            if (devfs_at(i, dn, (int)sizeof dn, NULL) != 0)
+                break;
             if (filter_prefix != NULL && filter_prefix[0] != '\0' &&
-                strncmp(dev_nodes[i], filter_prefix, strlen(filter_prefix)) != 0)
+                strncmp(dn, filter_prefix, strlen(filter_prefix)) != 0)
                 continue;
-            add_entry(list, &n, dev_nodes[i], 0, 0);
+            add_entry(list, &n, dn, 0, 0);
         }
     }
 
@@ -406,15 +405,17 @@ int unixfs_stat(const char *path, struct wc_stat *st)
     memset(st, 0, sizeof *st);
 
     {
-        const char *db = no_slash(path);
-        if (strncmp(db, "dev/", 4) == 0) {
-            for (unsigned i = 0; i < sizeof dev_nodes / sizeof dev_nodes[0]; i++) {
-                if (strcmp(db + 4, dev_nodes[i]) == 0) {
-                    st->mode = WC_S_IFCHR | 0666u;
-                    st->type = 0;
-                    return 0;
-                }
-            }
+        struct devfs_node dn;
+        if (devfs_find(path, &dn)) {
+            st->mode = (dn.type == DEVFS_TYPE_BLOCK ? WC_S_IFBLK : WC_S_IFCHR) | 0666u;
+            st->rdev_major = (uint32_t)dn.major;
+            st->rdev_minor = (uint32_t)dn.minor;
+            st->type = 0;
+            if (dn.type == DEVFS_TYPE_BLOCK)
+                st->size = (uint64_t)dn.part_sectors * 512ULL;
+            st->blocks = st->size / 512ULL;
+            st->nlink = 1;
+            return 0;
         }
     }
 
@@ -433,6 +434,13 @@ int unixfs_stat(const char *path, struct wc_stat *st)
         }
         st->mtime = 0;
         st->ctime = 0;
+        return 0;
+    }
+    if (path_eq(path, "/tmp")) {
+        st->mode = 01777;
+        st->type = WC_ENTRY_DIR;
+        st->uid = 0;
+        st->gid = 0;
         return 0;
     }
     if (path_eq(path, "/") || unixfs_is_std_dir(path)) {

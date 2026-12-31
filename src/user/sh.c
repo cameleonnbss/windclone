@@ -21,6 +21,8 @@
  */
 #include "wcstr.h"
 #include "sh_core.h"
+#include <stddef.h>
+#include "uregex.h"
 
 #define SH_SCRIPT_MAX  32768
 #define SH_WORD_MAX    1024
@@ -54,8 +56,8 @@
 
 /* tokens */
 enum {
-    T_EOF = 0, T_WORD, T_SEMI, T_PIPE, T_AND, T_OR, T_BG,
-    T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1, T_HERESTR,
+    T_EOF = 0, T_WORD, T_SEMI, T_PIPE, T_PIPEAMP, T_AND, T_OR, T_BG,
+    T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1, T_GTA2, T_HERESTR,
     T_LPAREN, T_RPAREN, T_DSEMI,
 };
 
@@ -63,11 +65,13 @@ enum {
 enum {
     N_SIMPLE = 1, N_PIPE, N_AND, N_OR, N_LIST, N_BG, N_IF, N_WHILE,
     N_FOR, N_SELECT, N_CASE, N_FUNC, N_BRACE, N_SUBSHELL, N_REDIR, N_NOT,
+    N_DBRACKET,
 };
 
 /* redirection kinds */
 enum {
-    R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT, R_HERESTR,
+    R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT, R_OUTTOERR,
+    R_HERESTR,
 };
 
 struct sh_token {
@@ -122,6 +126,7 @@ struct listpool {
 /* --- global state ----------------------------------------------------- */
 
 static struct node nodes[SH_MAX_NODES];
+static unsigned char node_pipe_err[SH_MAX_NODES];
 static int nnodes = 1;
 static struct scmd scmds[SH_MAX_SCMDS];
 static int nscmds;
@@ -131,6 +136,12 @@ static struct wlist wlists[SH_MAX_WLISTS];
 static int nwlists;
 static struct citem citems[SH_MAX_CITEMS];
 static int ncitems;
+
+#define SH_DB_EXPR_MAX 64
+#define SH_DB_TOK_MAX  32
+struct sh_dbexpr { int n; int off[SH_DB_TOK_MAX]; };
+static struct sh_dbexpr dbexprs[SH_DB_EXPR_MAX];
+static int ndbexprs;
 static struct gredir gredirs[SH_MAX_GREDIRS];
 static int ngredirs;
 static char spool[SH_SPOOL_SIZE];
@@ -275,6 +286,8 @@ struct sh_job {
     int npids;
     int reaped;
     int done;
+    int stopped;
+    int stop_sig;
     int last_code;
     char cmd[80];
 };
@@ -779,6 +792,7 @@ static void lex_token(struct lexer *lx, struct sh_token *t)
     }
     if (c == '&' && lx->s[lx->i + 1] == '&') { lx->i += 2; t->type = T_AND; return; }
     if (c == '|' && lx->s[lx->i + 1] == '|') { lx->i += 2; t->type = T_OR; return; }
+    if (c == '|' && lx->s[lx->i + 1] == '&') { lx->i += 2; t->type = T_PIPEAMP; return; }
     if (c == '|') { lx->i++; t->type = T_PIPE; return; }
     if (c == '&') { lx->i++; t->type = T_BG; return; }
     if (c == '(') { lx->i++; t->type = T_LPAREN; return; }
@@ -794,8 +808,17 @@ static void lex_token(struct lexer *lx, struct sh_token *t)
         return;
     }
     if (c == '>') {
-        if (lx->s[lx->i + 1] == '>') { lx->i += 2; t->type = T_GTGT; }
+        if (lx->s[lx->i + 1] == '&' && lx->s[lx->i + 2] == '2') {
+            lx->i += 3;
+            t->type = T_GTA2;
+        } else if (lx->s[lx->i + 1] == '>') { lx->i += 2; t->type = T_GTGT; }
         else { lx->i++; t->type = T_GT; }
+        return;
+    }
+    if (c == '1' && lx->s[lx->i + 1] == '>' && lx->s[lx->i + 2] == '&' &&
+        lx->s[lx->i + 3] == '2') {
+        lx->i += 4;
+        t->type = T_GTA2;
         return;
     }
     if (c == '2' && lx->s[lx->i + 1] == '>') {
@@ -938,11 +961,13 @@ static void par_err(struct parser *p, const char *what)
 
 static int parse_list(struct parser *p, const char *const *stops, int nstops);
 static int parse_command(struct parser *p);
+static int parse_dbracket(struct parser *p);
 
 static int is_redir_token(int type)
 {
     return type == T_LT || type == T_GT || type == T_GTGT || type == T_2GT ||
-           type == T_2GTGT || type == T_2GTA1 || type == T_HERESTR;
+           type == T_2GTGT || type == T_2GTA1 || type == T_GTA2 ||
+           type == T_HERESTR;
 }
 
 static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
@@ -959,6 +984,7 @@ static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
         else if (tp == T_HERESTR) r.type = R_HERESTR;
         else if (tp == T_GT) r.type = R_OUT;
         else if (tp == T_GTGT) r.type = R_APPEND;
+        else if (tp == T_GTA2) r.type = R_OUTTOERR;
         else if (tp == T_2GT || tp == T_2GTGT || tp == T_2GTA1) {
             if (tp == T_2GT) r.type = R_ERR;
             else if (tp == T_2GTGT) r.type = R_ERRAPPEND;
@@ -967,7 +993,7 @@ static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
             r.type = R_IN;
         }
         par_advance(p);
-        if (r.type != R_ERRTOOUT) {
+        if (r.type != R_ERRTOOUT && r.type != R_OUTTOERR) {
             if (p->cur.type != T_WORD) {
                 par_err(p, "redirection");
                 return;
@@ -1387,6 +1413,11 @@ static int parse_command(struct parser *p)
     }
     p->depth++;
     int result = -1;
+    if (tok_is_word(&p->cur, "[[")) {
+        result = parse_dbracket(p);
+        p->depth--;
+        return result;
+    }
     if (p->cur.type == T_LPAREN || tok_is_word(&p->cur, "if") ||
         tok_is_word(&p->cur, "for") || tok_is_word(&p->cur, "while") ||
         tok_is_word(&p->cur, "until") || tok_is_word(&p->cur, "case") ||
@@ -1455,7 +1486,10 @@ static int parse_pipeline(struct parser *p)
     if (p->err)
         return -1;
     stages[ns++] = first;
-    while (p->cur.type == T_PIPE) {
+    while (p->cur.type == T_PIPE || p->cur.type == T_PIPEAMP) {
+        int amp = p->cur.type == T_PIPEAMP;
+        if (amp)
+            node_pipe_err[stages[ns - 1]] = 1;
         par_advance(p);
         if (ns >= SH_MAX_STAGES) {
             par_err(p, "too many pipeline stages");
@@ -1554,6 +1588,59 @@ static int parse_list(struct parser *p, const char *const *stops, int nstops)
         return -1;
     }
     return n;
+}
+
+/* `[[ expr ]]`: collect the raw tokens up to `]]` into a dbexpr. Each token
+ * keeps its quoting so expansion can strip it at run time. */
+static int parse_dbracket(struct parser *p)
+{
+    par_advance(p);                         /* [[ */
+    if (ndbexprs >= SH_DB_EXPR_MAX) {
+        par_err(p, "too many [[ ]]");
+        return -1;
+    }
+    int ei = ndbexprs++;
+    dbexprs[ei].n = 0;
+    for (;;) {
+        if (p->cur.type == T_EOF) {
+            par_err(p, "]]");
+            return -1;
+        }
+        if (tok_is_word(&p->cur, "]]"))
+            break;
+        const char *raw = 0;
+        if (p->cur.type == T_WORD)
+            raw = p->cur.raw;
+        else if (p->cur.type == T_AND)
+            raw = "&&";
+        else if (p->cur.type == T_OR)
+            raw = "||";
+        else if (p->cur.type == T_LT)
+            raw = "<";
+        else if (p->cur.type == T_GT)
+            raw = ">";
+        else if (p->cur.type == T_LPAREN)
+            raw = "(";
+        else if (p->cur.type == T_RPAREN)
+            raw = ")";
+        else {
+            par_err(p, "]]");
+            return -1;
+        }
+        if (dbexprs[ei].n >= SH_DB_TOK_MAX) {
+            par_err(p, "[[ ]] too long");
+            return -1;
+        }
+        int off = spool_add(raw, -1);
+        if (off < 0) {
+            par_err(p, "script too long");
+            return -1;
+        }
+        dbexprs[ei].off[dbexprs[ei].n++] = off;
+        par_advance(p);
+    }
+    par_advance(p);                         /* ]] */
+    return node_new(N_DBRACKET, ei, 0, 0);
 }
 
 static int parse_script_text(const char *text)
@@ -3207,6 +3294,9 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
         case R_ERRTOOUT:
             wc_dup2(STDOUT_FILENO, STDERR_FILENO);
             break;
+        case R_OUTTOERR:
+            wc_dup2(STDERR_FILENO, STDOUT_FILENO);
+            break;
         }
     }
     return 0;
@@ -3234,7 +3324,7 @@ static int expand_redir_targets(const struct gredir *rs, int nr,
 {
     for (int i = 0; i < nr; i++) {
         targets[i][0] = '\0';
-        if (rs[i].type == R_ERRTOOUT)
+        if (rs[i].type == R_ERRTOOUT || rs[i].type == R_OUTTOERR)
             continue;
         const char *raw = spool_get(rs[i].target);
         if (expand_single(raw, targets[i], SH_FIELD_MAX) == 0 && raw[0] != '\0') {
@@ -3568,6 +3658,16 @@ static int builtin_shift(int argc, char **argv)
     return 0;
 }
 
+static int wait_code_stopped(int code)
+{
+    return (code & 0xff00) == WC_WAIT_STOPPED;
+}
+
+static int wait_code_continued(int code)
+{
+    return (code & 0xff00) == WC_WAIT_CONTINUED;
+}
+
 static void reap_jobs(void)
 {
     for (int j = 0; j < SH_JOB_MAX; j++) {
@@ -3576,9 +3676,19 @@ static void reap_jobs(void)
             continue;
         while (jb->reaped < jb->npids) {
             int code = 0;
-            long r = wc_waitpid(-(long)jb->pgid, &code, WC_WNOHANG);
+            long r = wc_waitpid(-(long)jb->pgid, &code,
+                                WC_WNOHANG | WC_WUNTRACED | WC_WCONTINUED);
             if (r <= 0)
                 break;
+            if (wait_code_stopped(code)) {
+                jb->stopped = 1;
+                jb->stop_sig = code & 0xff;
+                continue;
+            }
+            if (wait_code_continued(code)) {
+                jb->stopped = 0;
+                continue;
+            }
             jb->reaped++;
             jb->last_code = code;
         }
@@ -3621,15 +3731,51 @@ static void job_print(int j, const char *state)
     out_str(STDOUT_FILENO, "\n");
 }
 
+static const char *job_state(int j)
+{
+    if (jobs[j].done)
+        return "Done";
+    if (jobs[j].stopped)
+        return "Stopped";
+    return "Running";
+}
+
+static void job_print_long(int j)
+{
+    struct sh_job *jb = &jobs[j];
+    out_str(STDOUT_FILENO, "[");
+    wc_put_dec(STDOUT_FILENO, (unsigned long)(j + 1));
+    out_str(STDOUT_FILENO, "] ");
+    wc_put_dec(STDOUT_FILENO, (unsigned long)jb->pgid);
+    out_str(STDOUT_FILENO, " ");
+    out_str(STDOUT_FILENO, job_state(j));
+    if (jb->done) {
+        out_str(STDOUT_FILENO, " exit=");
+        wc_put_dec(STDOUT_FILENO,
+                   (unsigned long)status_from_code(jb->last_code));
+    } else if (jb->stopped) {
+        out_str(STDOUT_FILENO, " signal=");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)jb->stop_sig);
+    }
+    out_str(STDOUT_FILENO, "  ");
+    out_str(STDOUT_FILENO, jb->cmd);
+    out_str(STDOUT_FILENO, "\n");
+}
+
 static int builtin_jobs(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    int long_fmt = 0;
+    for (int i = 1; i < argc; i++)
+        if (wc_streq(argv[i], "-l"))
+            long_fmt = 1;
     reap_jobs();
     for (int j = 0; j < SH_JOB_MAX; j++) {
         if (!jobs[j].used)
             continue;
-        job_print(j, jobs[j].done ? "Done" : "Running");
+        if (long_fmt)
+            job_print_long(j);
+        else
+            job_print(j, job_state(j));
         if (jobs[j].done)
             jobs[j].used = 0;
     }
@@ -3651,21 +3797,42 @@ static int builtin_fg(int argc, char **argv)
         jb->used = 0;
         return st;
     }
+    if (jb->stopped) {
+        (void)wc_kill(-(long)jb->pgid, SIGCONT);
+        jb->stopped = 0;
+    }
     if (interactive_shell)
         (void)wc_tcsetpgrp(0, jb->pgid);
     int code = 0;
+    int stopped_now = 0;
     while (jb->reaped < jb->npids) {
-        long r = wc_waitpid(-(long)jb->pgid, &code, 0);
+        long r = wc_waitpid(-(long)jb->pgid, &code,
+                            WC_WUNTRACED | WC_WCONTINUED);
         if (r < 0) {
             if (r == WC_EAGAIN)
                 continue;
             break;
+        }
+        if (wait_code_stopped(code)) {
+            jb->stopped = 1;
+            jb->stop_sig = code & 0xff;
+            stopped_now = 1;
+            break;
+        }
+        if (wait_code_continued(code)) {
+            jb->stopped = 0;
+            continue;
         }
         jb->reaped++;
         jb->last_code = code;
     }
     if (interactive_shell)
         (void)wc_tcsetpgrp(0, shell_pgid);
+    if (stopped_now) {
+        job_print_long(j);
+        last_status = 128 + jb->stop_sig;
+        return last_status;
+    }
     int st = status_from_code(jb->last_code);
     jb->used = 0;
     if (jb->last_code < 0)
@@ -3686,6 +3853,12 @@ static int builtin_bg(int argc, char **argv)
         job_print(j, "Done");
         jobs[j].used = 0;
         return 0;
+    }
+    if (jobs[j].stopped) {
+        long r = wc_kill(-(long)jobs[j].pgid, SIGCONT);
+        if (r < 0)
+            (void)wc_kill((long)jobs[j].pgid, SIGCONT);
+        jobs[j].stopped = 0;
     }
     job_print(j, "Running");
     return 0;
@@ -3804,6 +3977,7 @@ static int sh_parse_sig(const char *s, int *out)
     if (wc_streq(s, "CHLD")) { *out = SIGCHLD; return 1; }
     if (wc_streq(s, "CONT")) { *out = SIGCONT; return 1; }
     if (wc_streq(s, "STOP")) { *out = SIGSTOP; return 1; }
+    if (wc_streq(s, "TSTP")) { *out = SIGTSTP; return 1; }
     return 0;
 }
 
@@ -4475,7 +4649,7 @@ static int is_builtin(const char *name)
 {
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
            wc_streq(name, "export") || wc_streq(name, "echo") ||
-           wc_streq(name, "exit") || wc_streq(name, "unset") ||
+           wc_streq(name, "exit") || wc_streq(name, "logout") || wc_streq(name, "unset") ||
            wc_streq(name, "umask") || wc_streq(name, "ulimit") ||
            wc_streq(name, "getopts") || wc_streq(name, "times") ||
            wc_streq(name, "jobs") ||
@@ -4506,6 +4680,7 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "export")) return builtin_export(argc, argv);
     if (wc_streq(n, "echo")) return builtin_echo(argc, argv);
     if (wc_streq(n, "exit")) return builtin_exit(argc, argv);
+    if (wc_streq(n, "logout")) return builtin_exit(argc, argv);
     if (wc_streq(n, "unset")) return builtin_unset(argc, argv);
     if (wc_streq(n, "umask")) return builtin_umask(argc, argv);
     if (wc_streq(n, "ulimit")) return builtin_ulimit(argc, argv);
@@ -4642,6 +4817,10 @@ static void exec_external(int argc, char **argv)
 
 static int status_from_code(int code)
 {
+    if ((code & 0xff00) == WC_WAIT_STOPPED)
+        return 128 + (code & 0xff);
+    if ((code & 0xff00) == WC_WAIT_CONTINUED)
+        return 0;
     if (code < 0)
         return 128 + (-code);
     return code & 0xFF;
@@ -4905,18 +5084,31 @@ static int job_add(long pgid, const long *pids, int npids, int node)
     jb->npids = npids;
     jb->reaped = 0;
     jb->done = 0;
+    jb->stopped = 0;
+    jb->stop_sig = 0;
     jb->last_code = 0;
     for (int k = 0; k < npids && k < SH_MAX_STAGES; k++)
         jb->pids[k] = (int)pids[k];
     int o = 0;
-    const char *s = "job";
+    int have_cmd = 0;
     if (node >= 0 && node < nnodes && nodes[node].type == N_SIMPLE) {
         struct scmd *sc = &scmds[nodes[node].a];
-        if (sc->nw > 0)
-            s = spool_get(sc->woff[0]);
+        for (int w = 0; w < sc->nw; w++) {
+            const char *s = spool_get(sc->woff[w]);
+            if (s == 0)
+                continue;
+            if (have_cmd && o + 2 < (int)sizeof jb->cmd)
+                jb->cmd[o++] = ' ';
+            for (int k = 0; s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
+                jb->cmd[o++] = s[k];
+            have_cmd = 1;
+        }
     }
-    for (int k = 0; s != 0 && s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
-        jb->cmd[o++] = s[k];
+    if (!have_cmd) {
+        const char *s = "job";
+        for (int k = 0; s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
+            jb->cmd[o++] = s[k];
+    }
     if (o + 2 < (int)sizeof jb->cmd) {
         jb->cmd[o++] = ' ';
         jb->cmd[o++] = '&';
@@ -4954,8 +5146,11 @@ static int exec_pipeline(int ni, int cond_mode)
             (void)wc_setpgid(0, k == 0 ? 0 : first_pid);
             if (k > 0)
                 wc_dup2(pipes[k - 1][0], STDIN_FILENO);
-            if (k < ns - 1)
+            if (k < ns - 1) {
                 wc_dup2(pipes[k][1], STDOUT_FILENO);
+                if (node_pipe_err[stages[k]])
+                    wc_dup2(pipes[k][1], STDERR_FILENO);
+            }
             for (int j = 0; j < ns - 1; j++) {
                 wc_close(pipes[j][0]);
                 wc_close(pipes[j][1]);
@@ -5042,8 +5237,11 @@ static int exec_background(int ni)
                 (void)wc_setpgid(0, k == 0 ? 0 : pgid);
                 if (k > 0)
                     wc_dup2(pipes[k - 1][0], STDIN_FILENO);
-                if (k < ns - 1)
+                if (k < ns - 1) {
                     wc_dup2(pipes[k][1], STDOUT_FILENO);
+                    if (node_pipe_err[stages[k]])
+                        wc_dup2(pipes[k][1], STDERR_FILENO);
+                }
                 for (int j = 0; j < ns - 1; j++) {
                     wc_close(pipes[j][0]);
                     wc_close(pipes[j][1]);
@@ -5294,6 +5492,170 @@ static int exec_case(int ni, int cond_mode)
     return 0;
 }
 
+/* --- [[ expr ]]: recursive descent on the collected tokens ------------- */
+struct dbctx { int ei; int pos; int bad; };
+
+static const char *db_raw(struct dbctx *c, int k)
+{
+    if (k < 0 || k >= dbexprs[c->ei].n)
+        return 0;
+    return spool_get(dbexprs[c->ei].off[k]);
+}
+
+static int db_is(struct dbctx *c, const char *s)
+{
+    const char *t = db_raw(c, c->pos);
+    return t != 0 && wc_streq(t, s);
+}
+
+static int db_word(struct dbctx *c, char *out, int cap)
+{
+    const char *t = db_raw(c, c->pos);
+    if (t == 0) { c->bad = 1; return 0; }
+    c->pos++;
+    expand_single(t, out, cap);
+    return 1;
+}
+
+static int db_or(struct dbctx *c);
+
+static int db_primary(struct dbctx *c)
+{
+    char lhs[SH_FIELD_MAX], rhs[SH_FIELD_MAX];
+    if (db_is(c, "(")) {
+        c->pos++;
+        int v = db_or(c);
+        if (!db_is(c, ")")) { c->bad = 1; return 0; }
+        c->pos++;
+        return v;
+    }
+    if (db_is(c, "-n") || db_is(c, "-z") || db_is(c, "-e") ||
+        db_is(c, "-f") || db_is(c, "-d") || db_is(c, "-r") ||
+        db_is(c, "-w") || db_is(c, "-x") || db_is(c, "-s") ||
+        db_is(c, "-L") || db_is(c, "-h") || db_is(c, "-p")) {
+        char op[8];
+        for (int k = 0; db_raw(c, c->pos)[k] != '\0' && k < 7; k++)
+            op[k] = db_raw(c, c->pos)[k];
+        int ol = 0;
+        while (db_raw(c, c->pos)[ol] != '\0' && ol < 7) ol++;
+        op[ol] = '\0';
+        c->pos++;
+        if (!db_word(c, lhs, (int)sizeof lhs)) return 0;
+        struct wc_stat st;
+        int have = wc_stat(lhs, &st) == 0;
+        if (wc_streq(op, "-n")) return lhs[0] != '\0';
+        if (wc_streq(op, "-z")) return lhs[0] == '\0';
+        if (wc_streq(op, "-e")) return have;
+        if (wc_streq(op, "-f")) return have && st.type != WC_ENTRY_DIR &&
+                                       st.type != WC_ENTRY_LINK;
+        if (wc_streq(op, "-d")) return have && st.type == WC_ENTRY_DIR;
+        if (wc_streq(op, "-r")) return wc_access(lhs, WC_R_OK) == 0;
+        if (wc_streq(op, "-w")) return wc_access(lhs, WC_W_OK) == 0;
+        if (wc_streq(op, "-x")) return wc_access(lhs, WC_X_OK) == 0;
+        if (wc_streq(op, "-s")) return have && st.size > 0;
+        if (wc_streq(op, "-L") || wc_streq(op, "-h"))
+            return have && st.type == WC_ENTRY_LINK;
+        if (wc_streq(op, "-p")) return have && (st.mode & 0170000u) == 0010000u;
+        return 0;
+    }
+    if (!db_word(c, lhs, (int)sizeof lhs)) return 0;
+    if (db_is(c, "=~")) {
+        const char *rraw = db_raw(c, c->pos + 1);
+        int quoted = rraw != 0 && (rraw[0] == '"' || rraw[0] == '\'');
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        if (quoted)
+            return wc_streq(lhs, rhs);
+        char bre[SH_FIELD_MAX * 2];
+        ur_ere_to_bre(rhs, bre, (int)sizeof bre);
+        int ms = 0, me = 0;
+        return ur_bre_search(lhs, bre, 0, 0, &ms, &me);
+    }
+    if (db_is(c, "==") || db_is(c, "=") || db_is(c, "!=")) {
+        int ne = db_is(c, "!=");
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        int m = shc_wild_match(rhs, lhs);
+        return ne ? !m : m;
+    }
+    if (db_is(c, "-eq") || db_is(c, "-ne") || db_is(c, "-lt") ||
+        db_is(c, "-le") || db_is(c, "-gt") || db_is(c, "-ge")) {
+        char op[8];
+        int ol = 0;
+        while (db_raw(c, c->pos)[ol] != '\0' && ol < 7) { op[ol] = db_raw(c, c->pos)[ol]; ol++; }
+        op[ol] = '\0';
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        long a = parse_long(lhs), b = parse_long(rhs);
+        if (wc_streq(op, "-eq")) return a == b;
+        if (wc_streq(op, "-ne")) return a != b;
+        if (wc_streq(op, "-lt")) return a < b;
+        if (wc_streq(op, "-le")) return a <= b;
+        if (wc_streq(op, "-gt")) return a > b;
+        return a >= b;
+    }
+    if (db_is(c, "<") || db_is(c, ">")) {
+        int gt = db_is(c, ">");
+        c->pos++;
+        if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
+        int i = 0;
+        while (lhs[i] != '\0' && lhs[i] == rhs[i]) i++;
+        int cmp = (unsigned char)lhs[i] - (unsigned char)rhs[i];
+        return gt ? cmp > 0 : cmp < 0;
+    }
+    return lhs[0] != '\0';
+}
+
+static int db_not(struct dbctx *c)
+{
+    if (db_is(c, "!")) {
+        c->pos++;
+        return !db_not(c);
+    }
+    return db_primary(c);
+}
+
+static int db_and(struct dbctx *c)
+{
+    int v = db_not(c);
+    while (db_is(c, "&&")) {
+        c->pos++;
+        int r = db_not(c);
+        v = v && r;
+    }
+    return v;
+}
+
+static int db_or(struct dbctx *c)
+{
+    int v = db_and(c);
+    while (db_is(c, "||")) {
+        c->pos++;
+        int r = db_and(c);
+        v = v || r;
+    }
+    return v;
+}
+
+static int exec_dbracket(int ni)
+{
+    ur_set_utf8(0);
+    struct dbctx c;
+    c.ei = nodes[ni].a;
+    c.pos = 0;
+    c.bad = 0;
+    int v = db_or(&c);
+    if (c.pos != dbexprs[c.ei].n) {
+        err_str("sh: [[: unexpected operand\n");
+        return 2;
+    }
+    if (c.bad) {
+        err_str("sh: [[: missing operand\n");
+        return 2;
+    }
+    return v ? 0 : 1;
+}
+
 static int exec_node(int ni, int cond_mode)
 {
     if (ni <= 0 || ni >= nnodes)
@@ -5304,6 +5666,8 @@ static int exec_node(int ni, int cond_mode)
     switch (n->type) {
     case N_SIMPLE:
         return exec_simple(n->a, cond_mode);
+    case N_DBRACKET:
+        return exec_dbracket(ni);
     case N_LIST:
         return exec_list(n->a, cond_mode);
     case N_PIPE:
@@ -5406,6 +5770,7 @@ static int run_script_text(const char *text)
     int saved_nlsts = nlsts;
     int saved_nwlists = nwlists;
     int saved_ncitems = ncitems;
+    int saved_ndb = ndbexprs;
     int saved_ngredirs = ngredirs;
     int saved_nspool = nspool;
     int saved_hd = hd_count;
@@ -5423,6 +5788,7 @@ static int run_script_text(const char *text)
         nlsts = saved_nlsts;
         nwlists = saved_nwlists;
         ncitems = saved_ncitems;
+        ndbexprs = saved_ndb;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
         for (int h = saved_hd; h < hd_count; h++) {
@@ -5445,6 +5811,7 @@ static int run_script_text(const char *text)
         nlsts = saved_nlsts;
         nwlists = saved_nwlists;
         ncitems = saved_ncitems;
+        ndbexprs = saved_ndb;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
     }

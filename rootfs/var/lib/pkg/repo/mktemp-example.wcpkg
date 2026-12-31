@@ -1,0 +1,11 @@
+wcpkg-v1
+name: mktemp-example
+version: 1.0.0
+description: Exemple wcpkg : creer un fichier temporaire
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/mktemp.sh 0755 93 6eeace83aa2beea15a1faaa6e42e90b9d57b6ff885e25be8e98dae35d592e219
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IG1rdGVtcApmPSQobWt0ZW1wIC90bXAvd2NfZXhh
+bXBsZS5YWFhYWFgpICYmIGVjaG8gJGYgJiYgcm0gLWYgJGYK
+endfile
+endpkg

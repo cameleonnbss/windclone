@@ -1,2 +1,0 @@
-    ok: unixusers -> sh /tmp/unixusers.sh (ALL OK)
-    ok: unixusers -> reboot on same disk PERSIST OK

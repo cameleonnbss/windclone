@@ -73,7 +73,7 @@ struct js_script {
 /* DOM and scripts descriptors live in BSS; the big shared string, network,
  * transform and module buffers are mmap'd on demand (wcbig.h), as is
  * Duktape's heap (duk_port.c). */
-static struct js_node nodes[JS_NODE_MAX];
+static struct js_node *nodes;
 static int node_count;
 static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
 
@@ -89,6 +89,7 @@ static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
 static int dom_dirty;
+static int title_dirty;
 /* 1 when the page HTML overflowed the small JS DOM (JS_NODE_MAX nodes). */
 static int dom_truncated;
 static const char *base_url = "";
@@ -2701,8 +2702,28 @@ static duk_ret_t js_doc_set_title(duk_context *ctx)
     }
     if (title_id >= 0)
         set_text_content(title_id, s, (unsigned long)l);
-    dom_dirty = 1;
+    title_dirty = 1;
     return 0;
+}
+
+/* document.title changed since the last poll: copy it into buf without
+ * serializing the DOM (a serialized live DOM drops the page's stylesheets). */
+int br_js_take_title(char *buf, int cap)
+{
+    if (!title_dirty) return 0;
+    title_dirty = 0;
+    if (!buf || cap <= 0) return 1;
+    buf[0] = '\0';
+    if (title_id < 0)
+        title_id = find_tag(0, "title");
+    if (title_id < 0) return 1;
+    unsigned long l = 0;
+    char tbuf[256];
+    collect_text(title_id, tbuf, sizeof tbuf, &l);
+    if (l >= (unsigned long)cap) l = (unsigned long)cap - 1;
+    for (unsigned long i = 0; i < l; i++) buf[i] = tbuf[i];
+    buf[l] = '\0';
+    return 1;
 }
 
 /* --- console, alert, localStorage, fetch --------------------------------- */
@@ -3563,184 +3584,7 @@ static int utf8_seq_len(const char *s, unsigned n, unsigned i)
     return 0;
 }
 
-/* Minimal async/await source rewrite. Our fetch/Promise path is synchronous,
- * so `await x` can become __wc_await(x), and `async function` becomes a normal
- * function returning Promise.resolve(). It keeps every newline so reported
- * line numbers stay meaningful. */
-static int xform_async(const char *in, unsigned len, char *out, unsigned cap,
-                       unsigned *outlen)
-{
-    unsigned o = 0, i = 0;
-    int async_pending = 0, want_body = 0, body_depth = 0;
-    int in_await = 0, await_depth = 0;
-    if (len >= 3 && (unsigned char)in[0] == 0xEF && (unsigned char)in[1] == 0xBB &&
-        (unsigned char)in[2] == 0xBF)
-        i = 3;                          /* strip UTF-8 BOM */
-    while (i < len) {
-        char c = in[i];
-        if ((unsigned char)c >= 0x80 || c == 0) {
-            if (c == 0) {
-                if (o + 1 >= cap) return 0;
-                out[o++] = ' ';
-                i++;
-                continue;
-            }
-            int ul = utf8_seq_len(in, len, i);
-            if (ul > 0) {
-                if (o + (unsigned)ul + 1 >= cap) return 0;
-                for (int k = 0; k < ul; k++) out[o++] = in[i + (unsigned)k];
-                i += (unsigned)ul;
-            } else {
-                if (o + 1 >= cap) return 0;
-                out[o++] = '?';
-                i++;
-            }
-            continue;
-        }
-        if (c == '"' || c == '\'' || c == '`') {
-            char q = c;
-            if (o + 1 >= cap) return 0;
-            out[o++] = in[i++];
-            while (i < len) {
-                char d = in[i];
-                if (o + 1 >= cap) return 0;
-                out[o++] = d;
-                i++;
-                if (d == '\\' && i < len) {
-                    if (o + 1 >= cap) return 0;
-                    out[o++] = in[i++];
-                    continue;
-                }
-                if (d == q) break;
-            }
-            continue;
-        }
-        if (c == '/' && i + 1 < len && in[i + 1] == '/') {
-            while (i < len && in[i] != '\n') {
-                if (o + 1 >= cap) return 0;
-                out[o++] = in[i++];
-            }
-            continue;
-        }
-        if (c == '/' && i + 1 < len && in[i + 1] == '*') {
-            if (o + 2 >= cap) return 0;
-            out[o++] = in[i++];
-            out[o++] = in[i++];
-            while (i < len) {
-                if (o + 1 >= cap) return 0;
-                out[o++] = in[i++];
-                if (i >= 2 && out[o - 2] == '*' && out[o - 1] == '/') break;
-            }
-            continue;
-        }
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$') {
-            unsigned st = i;
-            while (i < len && ((in[i] >= 'a' && in[i] <= 'z') ||
-                               (in[i] >= 'A' && in[i] <= 'Z') ||
-                               (in[i] >= '0' && in[i] <= '9') ||
-                               in[i] == '_' || in[i] == '$'))
-                i++;
-            unsigned wl = i - st;
-            int is_async = (wl == 5 && jseq_ci_n(in + st, "async", 5));
-            int is_await = (wl == 5 && jseq_ci_n(in + st, "await", 5));
-            int is_func = (wl == 8 && jseq_ci_n(in + st, "function", 8));
-            if (is_async) {
-                unsigned j = i;
-                while (j < len && (in[j] == ' ' || in[j] == '\t' || in[j] == '\r' || in[j] == '\n'))
-                    j++;
-                if (j + 8 <= len && jseq_ci_n(in + j, "function", 8) &&
-                    (j + 8 >= len || !((in[j + 8] >= 'a' && in[j + 8] <= 'z') ||
-                                       (in[j + 8] >= 'A' && in[j + 8] <= 'Z') ||
-                                       in[j + 8] == '_' || in[j + 8] == '$'))) {
-                    for (; i < j; i++) {
-                        if (o + 1 >= cap) return 0;
-                        out[o++] = in[i];
-                    }
-                    async_pending = 1;
-                    continue;
-                }
-            }
-            if (is_func && async_pending) {
-                want_body = 1;
-                async_pending = 0;
-            }
-            if (is_await) {
-                const char *ins = "__wc_await(";
-                for (unsigned k = 0; ins[k]; k++) {
-                    if (o + 1 >= cap) return 0;
-                    out[o++] = ins[k];
-                }
-                in_await = 1;
-                await_depth = 0;
-                continue;
-            }
-            for (unsigned k = 0; k < wl; k++) {
-                if (o + 1 >= cap) return 0;
-                out[o++] = in[st + k];
-            }
-            continue;
-        }
-        if (in_await) {
-            if (c == '(' || c == '[' || c == '{') {
-                await_depth++;
-            } else if (c == ')' || c == ']' || c == '}') {
-                if (await_depth == 0) {
-                    if (o + 2 >= cap) return 0;
-                    out[o++] = ')';
-                    out[o++] = c;
-                    i++;
-                    in_await = 0;
-                    continue;
-                }
-                await_depth--;
-            } else if (await_depth == 0 && (c == ';' || c == ',')) {
-                if (o + 2 >= cap) return 0;
-                out[o++] = ')';
-                out[o++] = c;
-                i++;
-                in_await = 0;
-                continue;
-            }
-            if (o + 1 >= cap) return 0;
-            out[o++] = c;
-            i++;
-            continue;
-        }
-        if (want_body && c == '{') {
-            const char *pre = "{var __wc_this=this,__wc_args=arguments;return Promise.resolve().then(function(){return (function(){";
-            for (unsigned k = 0; pre[k]; k++) {
-                if (o + 1 >= cap) return 0;
-                out[o++] = pre[k];
-            }
-            i++;
-            want_body = 0;
-            body_depth = 1;
-            continue;
-        }
-        if (body_depth > 0) {
-            if (c == '{') body_depth++;
-            else if (c == '}') {
-                body_depth--;
-                if (body_depth == 0) {
-                    const char *post = "}).apply(__wc_this,__wc_args);});}";
-                    for (unsigned k = 0; post[k]; k++) {
-                        if (o + 1 >= cap) return 0;
-                        out[o++] = post[k];
-                    }
-                    i++;
-                    continue;
-                }
-            }
-        }
-        if (o + 1 >= cap) return 0;
-        out[o++] = c;
-        i++;
-    }
-    if (o >= cap) return 0;
-    out[o] = '\0';
-    *outlen = o;
-    return 1;
-}
+#include "js_modern.h"
 
 static int mod_is_relative(const char *s)
 {
@@ -4106,30 +3950,54 @@ static int eval_script(const char *code, unsigned len, int idx,
 
 void br_js_live_reset(void);
 
+static int js_bufs_mapped;
+
+static int js_buf_map_one(void *slotp, unsigned long bytes)
+{
+    void **slot = (void **)slotp;
+    if (!*slot) {
+        if (!wc_big_alloc(slot, bytes)) return 0;
+        return 1;
+    }
+    if (js_bufs_mapped) return 1;
+    void *p = wc_mmap(*slot, bytes, WC_PROT_READ | WC_PROT_WRITE,
+                      WC_MAP_PRIVATE | WC_MAP_ANONYMOUS | WC_MAP_FIXED, -1, 0);
+    if (p == WC_MAP_FAILED || (long)p < 0) return 0;
+    return 1;
+}
+
 static int js_bufs_init(void)
 {
-    if (!netbuf)
-        netbuf = (char *)wc_big_alloc((void **)(void *)&netbuf, JS_NET_MAX);
-    if (!xform_buf)
-        xform_buf = (char *)wc_big_alloc((void **)(void *)&xform_buf, JS_XFORM_MAX);
-    if (!module_buf)
-        module_buf = (char *)wc_big_alloc((void **)(void *)&module_buf,
-                                          JS_MODULE_LIMIT + 16u);
-    if (!js_str)
-        js_str = (char *)wc_big_alloc((void **)(void *)&js_str, JS_STR_MAX);
-    return netbuf && xform_buf && module_buf && js_str;
+    if (!js_buf_map_one(&nodes, JS_NODE_MAX * (unsigned long)sizeof *nodes)) return 0;
+    if (!js_buf_map_one(&netbuf, JS_NET_MAX)) return 0;
+    if (!js_buf_map_one(&xform_buf, JS_XFORM_MAX)) return 0;
+    if (!js_buf_map_one(&module_buf, JS_MODULE_LIMIT + 16u)) return 0;
+    if (!js_buf_map_one(&js_str, JS_STR_MAX)) return 0;
+    js_bufs_mapped = 1;
+    return nodes && netbuf && xform_buf && module_buf && js_str;
+}
+
+static void js_bufs_release(void)
+{
+    if (!js_bufs_mapped) return;
+    if (nodes) wc_munmap(nodes, JS_NODE_MAX * (unsigned long)sizeof *nodes);
+    if (netbuf) wc_munmap(netbuf, JS_NET_MAX);
+    if (xform_buf) wc_munmap(xform_buf, JS_XFORM_MAX);
+    if (module_buf) wc_munmap(module_buf, JS_MODULE_LIMIT + 16u);
+    if (js_str) wc_munmap(js_str, JS_STR_MAX);
+    js_bufs_mapped = 0;
 }
 
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap)
 {
     unsigned long start = wc_ticks();
+    br_js_live_reset();
     if (!js_bufs_init()) {
         log_js_error(1, "memoire JavaScript insuffisante", url ? url : "", 1);
         return 0;
     }
     js_str[0] = '\0';
-    br_js_live_reset();
     node_count = 0;
     js_str_used = 1;
     body_id = head_id = html_id = title_id = -1;
@@ -4165,6 +4033,8 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
 
     if (script_count == 0) {
         /* Nothing to execute: leave the raw HTML and its digest untouched. */
+        duk_port_release();
+        js_bufs_release();
         return 0;
     }
 
@@ -4311,31 +4181,83 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     while (*pz) stats[sn++] = *pz++;
     wc_write(1, stats, sn);
 
-    /* Keep the Duktape heap alive after load: timers, requestAnimationFrame
-     * and canvas 2D keep running while the page stays on screen. */
-    live_active = 1;
-    live_root = root;
-    live_t0 = wc_ticks();
-    live_steps = 0;
-    live_cb_total = 0;
+    /* Keep the Duktape heap alive only when timers, requestAnimationFrame or
+     * canvas 2D still need it. On a large real page (Wikipedia) with no live
+     * callbacks left, unmap the heap before layout so PMM keeps enough frames
+     * on the 0.1.817 rootfs (32 MiB available). */
+    int live_pending = 1;
+    if (duk_peval_string(ctx, "__wc_live_pending()") == 0) {
+        live_pending = duk_get_int(ctx, -1);
+        duk_pop(ctx);
+    }
+    /* Small pages keep the Duktape context alive even without timers: form
+     * onsubmit/preventDefault and other event handlers call back into it
+     * (edge-forms). Only big pages (Wikipedia, >100 KiB) or truncated JS
+     * DOMs give the heap and JS buffers back before layout. */
+    int release_heap = (live_pending <= 0) &&
+                       (dom_truncated || plen > 100000u);
+    if (release_heap) {
+        duk_destroy_heap(ctx);
+        g_ctx = 0;
+        duk_port_release();
+        live_active = 0;
+        live_root = root;
+        live_t0 = wc_ticks();
+        live_steps = 0;
+        live_cb_total = 0;
+        char ll[64];
+        unsigned ln = 0;
+        const char *pp = "js: heap released pending=";
+        while (*pp) ll[ln++] = *pp++;
+        ll[ln++] = '0';
+        ll[ln++] = '\n';
+        wc_write(1, ll, ln);
+    } else {
+        live_active = 1;
+        live_root = root;
+        live_t0 = wc_ticks();
+        live_steps = 0;
+        live_cb_total = 0;
+        char ll[64];
+        unsigned ln = 0;
+        const char *pp = "js: heap kept pending=";
+        while (*pp) ll[ln++] = *pp++;
+        char num2[16];
+        int n2 = 0; int v2 = live_pending;
+        while (v2 > 0 && n2 < 16) { num2[n2++] = (char)('0' + v2 % 10); v2 /= 10; }
+        while (n2 > 0) ll[ln++] = num2[--n2];
+        ll[ln++] = '\n';
+        wc_write(1, ll, ln);
+    }
 
-    if (!dom_dirty)
+    if (!dom_dirty) {
+        if (release_heap) js_bufs_release();
         return 0;
+    }
     dom_dirty = 0;
     /* The JS DOM holds only JS_NODE_MAX nodes. On a big real page its
      * serialization is just the start of the document (Wikipedia: the
      * sidebar menu), so do not overwrite the raw HTML in pagebuf with it. */
-    if (dom_truncated)
+    if (dom_truncated) {
+        if (release_heap) js_bufs_release();
         return 0;
+    }
 
     ser_reset(pagebuf, cap);
     serialize_children(root);
+    unsigned outn;
     if (ser_len < cap) {
         pagebuf[ser_len] = '\0';
-        return (unsigned)ser_len;
+        outn = (unsigned)ser_len;
+    } else {
+        pagebuf[cap ? cap - 1 : 0] = '\0';
+        outn = cap ? cap - 1 : 0;
     }
-    pagebuf[cap ? cap - 1 : 0] = '\0';
-    return cap ? cap - 1 : 0;
+    /* Serialization is finished: the JS node pool and string buffers are no
+     * longer needed when no timer/rAF keeps the page alive. Keeping them
+     * mapped starved PMM during the following layout on the 32 MiB rootfs. */
+    if (release_heap) js_bufs_release();
+    return outn;
 }
 
 /* 1 when the page HTML did not fit in the JS DOM: its serialization is then
@@ -4367,6 +4289,25 @@ unsigned br_js_take_navigation(char *out, unsigned cap)
     return n;
 }
 
+int br_js_submit_event(int form_index, const char *form_id)
+{
+    if (!g_ctx || !live_active) return -1;
+    duk_get_global_string(g_ctx, "__wc_dispatch_submit");
+    if (!duk_is_function(g_ctx, -1)) { duk_pop(g_ctx); return -1; }
+    duk_push_int(g_ctx, form_index);
+    duk_push_string(g_ctx, form_id ? form_id : "");
+    int rv = -1;
+    if (duk_pcall(g_ctx, 2) == 0) {
+        rv = duk_get_int(g_ctx, -1);
+    } else {
+        const char *msg = duk_safe_to_string(g_ctx, -1);
+        js_err_total++;
+        js_log_line("js: erreur submit: ", msg ? msg : "?");
+    }
+    duk_pop(g_ctx);
+    return rv;
+}
+
 unsigned br_js_take_push(char *out, unsigned cap)
 {
     unsigned n = 0;
@@ -4386,6 +4327,8 @@ void br_js_live_reset(void)
         duk_destroy_heap(g_ctx);
         g_ctx = 0;
     }
+    duk_port_release();
+    js_bufs_release();
     live_active = 0;
     live_root = 0;
     live_steps = 0;

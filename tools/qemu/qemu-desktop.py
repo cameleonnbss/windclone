@@ -1353,6 +1353,11 @@ class Monitor:
                 self.key(KEYMAP.get(ch, ch))
 
     def shot(self, path):
+        # A .png destination is always encoded as a real PNG: QEMU writes
+        # Netpbm PPM P6, which must never be renamed to .png in captures/.
+        if path.lower().endswith(".png"):
+            _shot_png(self, path)
+            return
         self.cmd("screendump %s" % path)
         time.sleep(1.5)
 
@@ -2966,7 +2971,7 @@ def scenario_actions(sc, mon, W, H):
         # Use the file's own desktop context menu, like Windows.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted EssaiSuppr")
         # open Explorer, go to Corbeille and restore all
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -5401,7 +5406,7 @@ def scenario_actions(sc, mon, W, H):
         # Send it to the trash through the file's own context menu.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted DossierTest")
     elif sc == "winsearch":
         mon.qmp.chord("meta_l")
@@ -8412,36 +8417,213 @@ def scenario_actions(sc, mon, W, H):
               "guard switches %d, frames %d -> %d"
               % (hi, lo, len(guards), before_frames, after_frames))
 
+    elif sc == "sysbench":
+        # Syscall short-path benchmark launched as a real child of the shell
+        # (current pid != 0), so SYS_SCHED_YIELD and small-file IO take the
+        # same path as ordinary programs. Prints the raw cycles/call for the
+        # before/after table in docs/kernel/KERNEL_PERF.md (v0.1.807).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("asmbench\n")
+        wait_serial_after(mark, r"shell: asmbench exited with 0", timeout=120)
+        body = read_log()[mark:]
+        need = ["asmbench: ticks ", "asmbench: getpid ", "asmbench: lang ",
+                "asmbench: getppid ", "asmbench: yield ",
+                "asmbench: file_write ", "asmbench: file_read ",
+                "asmbench: file_write_big ", "asmbench: file_read_big ",
+                "asmbench: user selftest ok"]
+        missing = [n for n in need if n not in body]
+        if missing:
+            raise SystemExit("sysbench: missing markers %r in %r"
+                             % (missing, body[-500:]))
+        rows = re.findall(r"asmbench: (\w+) \d+ calls = (\d+) cycles/call", body)
+        if len(rows) < 9:
+            raise SystemExit("sysbench: short benchmark output: %r" % (rows,))
+        print("SYSBENCH OK: " + " ".join("%s=%s" % r for r in rows[:9]))
+
     elif sc == "modtest":
-        # Module loader: 16 load/unload cycles with no free-frame drift, plus
-        # five malformed ELF files refused cleanly (v0.1.799).
+        # Module loader: 30 cycles, each loading the same module twice (the
+        # second load only takes a reference: init runs once), unloading twice
+        # (the first unload releases the reference, the second frees the
+        # module), plus five malformed ELF files refused cleanly. Heap and PMM
+        # arena snapshots (fragmentation, zones, buddy orders) must match
+        # before and after (v0.1.815).
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark = len(read_log())
         mon.type_fast("modtest\n")
-        end, _ = wait_serial_after(mark, r"shell: modtest done", timeout=90)
+        end, _ = wait_serial_after(mark, r"shell: modtest done", timeout=120)
         body = read_log()[mark:]
         inits = len(re.findall(r"wctest: init ok", body))
         exits = len(re.findall(r"wctest: exit ok", body))
         loaded = len(re.findall(r"module: loaded /modules/wctest\.wcm", body))
         unloaded = len(re.findall(r"module: unloaded wctest", body))
+        dups = len(re.findall(r"module: already loaded wctest", body))
+        released = len(re.findall(r"module: released wctest refs=1", body))
         tried = len(re.findall(r"modtest: try malformed ", body))
-        if inits != 16 or exits != 16 or loaded != 16 or unloaded != 16:
+        if (inits != 30 or exits != 30 or loaded != 30 or unloaded != 30
+                or dups != 30 or released != 30):
             raise SystemExit("modtest: hooks/counts wrong init=%d exit=%d "
-                             "loaded=%d unloaded=%d" % (inits, exits, loaded, unloaded))
-        m = re.search(r"modtest: PASS cycles=(\d+) bad_rejected=(\d+) "
-                      r"free_frames=(\d+) modules=(\d+)", body)
+                             "loaded=%d unloaded=%d dups=%d released=%d"
+                             % (inits, exits, loaded, unloaded, dups, released))
+        m = re.search(r"modtest: PASS cycles=(\d+) dup_refs=(\d+) "
+                      r"bad_rejected=(\d+) free_frames_before=(\d+) "
+                      r"free_frames=(\d+) heap_before=(\d+) heap_live=(\d+) "
+                      r"blocks_before=(\d+) heap_blocks=(\d+) "
+                      r"free_blocks_before=(\d+) free_blocks=(\d+) "
+                      r"free_bytes_before=(\d+) free_bytes=(\d+) "
+                      r"largest_before=(\d+) largest=(\d+) dma_before=(\d+) "
+                      r"dma=(\d+) normal_before=(\d+) normal=(\d+) "
+                      r"modules=(\d+)", body)
         if not m:
             raise SystemExit("modtest: no PASS line: %r" % body[-400:])
-        cycles, bad, free_frames, mods = map(int, m.groups())
-        if cycles != 16 or bad != 5 or tried != 5 or mods != 1:
-            raise SystemExit("modtest: bad PASS values cycles=%d bad=%d "
-                             "tried=%d modules=%d" % (cycles, bad, tried, mods))
+        (cycles, dup, bad, free_before, free_frames, heap_before,
+         heap_live, blocks_before, heap_blocks, fblocks_before, fblocks,
+         fbytes_before, fbytes, largest_before, largest, dma_before, dma,
+         normal_before, normal, mods) = map(int, m.groups())
+        if (cycles != 30 or dup != 30 or bad != 5 or tried != 5 or mods != 1
+                or heap_live == 0 or heap_blocks == 0
+                or heap_before != heap_live or blocks_before != heap_blocks
+                or fblocks_before != fblocks or fblocks == 0
+                or fbytes_before != fbytes or fbytes == 0
+                or largest_before != largest or largest == 0
+                or largest > fbytes or dma_before != dma or normal_before != normal):
+            raise SystemExit("modtest: bad PASS values cycles=%d dup=%d bad=%d "
+                             "tried=%d heap %d->%d blocks %d->%d fblocks %d->%d "
+                             "fbytes %d->%d largest %d->%d dma %d->%d normal "
+                             "%d->%d modules=%d"
+                             % (cycles, dup, bad, tried, heap_before, heap_live,
+                                blocks_before, heap_blocks, fblocks_before,
+                                fblocks, fbytes_before, fbytes, largest_before,
+                                largest, dma_before, dma, normal_before, normal,
+                                mods))
+        fr = re.search(r"modtest: frag blocks=(\d+) free_blocks=(\d+) "
+                       r"free_bytes=(\d+) largest_free=(\d+) frag_pct=(\d+)", body)
+        if not fr:
+            raise SystemExit("modtest: no frag line: %r" % body[-400:])
+        frag_pct = int(fr.group(5))
+        if frag_pct > 50:
+            raise SystemExit("modtest: heap fragmentation %d%% too high" % frag_pct)
         if "modtest: FAIL" in body or "shell: modtest failed" in body:
             raise SystemExit("modtest: FAIL marker in log")
-        print("MODTEST OK: cycles=%d bad_rejected=%d free_frames=%d modules=%d"
-              % (cycles, bad, free_frames, mods))
+        print("MODTEST OK: cycles=%d dup_refs=%d bad_rejected=%d "
+              "free_frames=%d->%d heap_live=%d->%d blocks=%d->%d "
+              "free_blocks=%d free_bytes=%d->%d largest=%d frag=%d%% "
+              "modules=%d"
+              % (cycles, dup, bad, free_before, free_frames,
+                 heap_before, heap_live, blocks_before, heap_blocks,
+                 fblocks, fbytes_before, fbytes, largest, frag_pct, mods))
+
+    elif sc == "waketest":
+        # Wake-up latency under a CPU-bound sibling (v0.1.812): /bin/wakebench
+        # sleeps 24 times with a forked spinner alive, then the shell `perf`
+        # command reports the kernel's wake counters. The average must stay
+        # under one 10 ms tick plus scheduling overhead.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("wakebench load\n")
+        wait_serial_after(mark, r"\[wakebench\] PASS cycles=24 mode=load", timeout=30)
+        wait_serial_after(mark, r"shell: wakebench exited with 0", timeout=20)
+        mark2 = len(read_log())
+        mon.type_fast("perf\n")
+        _, m = wait_serial_after(
+            mark2,
+            r"perf: sched wake_count=(\d+) wake_avg_cycles=(\d+) "
+            r"wake_max_cycles=(\d+) wake_avg_us=(\d+) wake_max_us=(\d+)",
+            timeout=20)
+        wcount, avgc, maxc, avgu, maxu = (int(x) for x in m.groups())
+        if wcount < 24:
+            raise SystemExit("waketest: only %d wakes accounted" % wcount)
+        if avgu > 30000:
+            raise SystemExit("waketest: wake average %d us over 30000 us" % avgu)
+        print("WAKETEST OK: wakes=%d avg=%d cycles/%d us max=%d us"
+              % (wcount, avgc, avgu, maxu))
+
+    elif sc == "schedtest":
+        # Context-switch latency (v0.1.815, pure phase v0.1.818):
+        # /bin/schedbench runs two ping-pong phases. The normal yield phase
+        # includes the idle-loop visits every WC_VISIT_SLICES handoffs; the
+        # pure phase uses SYS_SCHED_YIELD_PURE so the measured ring-3 time is
+        # the switch itself. `perf` adds the kernel's own ctx counters.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_fast("schedbench\n")
+        _, mu = wait_serial_after(
+            mark,
+            r"\[schedbench\] PASS yields=1000 switches=2000 "
+            r"cycles_per_switch=(\d+) pure_yields=500 pure_switches=1000 "
+            r"pure_cycles_per_switch=(\d+)", timeout=60)
+        per_user = int(mu.group(1))
+        pure_user = int(mu.group(2))
+        wait_serial_after(mark, r"shell: schedbench exited with 0", timeout=20)
+        mark2 = len(read_log())
+        mon.type_fast("perf\n")
+        _, m = wait_serial_after(
+            mark2,
+            r"perf: syscalls=\d+ .*?ctx=(\d+) ctx_avg=(\d+) cycles "
+            r"ctx_max=(\d+) ctx_avg_us=(\d+) ctx_max_us=(\d+)", timeout=20)
+        ccount, avgc, maxc, avgu, maxu = (int(x) for x in m.groups())
+        if ccount < 1000:
+            raise SystemExit("schedtest: only %d context switches accounted" % ccount)
+        if avgc == 0 or avgu == 0 or avgu > 5000 or per_user == 0:
+            raise SystemExit("schedtest: bad latency avg=%d cycles/%d us "
+                             "max=%d us user=%d" % (avgc, avgu, maxu, per_user))
+        if pure_user == 0 or pure_user >= per_user:
+            raise SystemExit("schedtest: pure switch %d not isolated from "
+                             "idle-including %d" % (pure_user, per_user))
+        print("SCHEDTEST OK: ctx=%d avg=%d cycles/%d us max=%d us "
+              "user_cycles_per_switch=%d pure_user_cycles_per_switch=%d"
+              % (ccount, avgc, avgu, maxu, per_user, pure_user))
+
+    elif sc == "cycle30":
+        # Combined leak check (v0.1.807): 30 module load/unload cycles with a
+        # duplicate load refused each time (`modtest`), then 30 process
+        # spawn/wait cycles (`/bin/cycle30`). Two identical rounds run after a
+        # warm-up and meminfo (pmm_free, procs, fds, udp) must match exactly.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mre = re.compile(r"meminfo: pmm_free (\d+) procs (\d+) fds (\d+) udp (\d+)")
+
+        def run_meminfo():
+            mark = len(read_log())
+            mon.type_fast("meminfo\n")
+            wait_serial_after(mark, r"shell: meminfo done", timeout=30)
+            ms = mre.findall(read_log()[mark:])
+            if not ms:
+                raise SystemExit("cycle30: no meminfo line")
+            return tuple(map(int, ms[-1]))
+
+        def run_round(tag):
+            mark = len(read_log())
+            mon.type_fast("modtest\n")
+            wait_serial_after(mark, r"modtest: PASS cycles=30 dup_refs=30 ", timeout=120)
+            wait_serial_after(mark, r"shell: modtest done", timeout=30)
+            m2 = len(read_log())
+            mon.type_fast("cycle30\n")
+            wait_serial_after(m2, r"\[cycle30\] PASS cycles=30 spawns=30", timeout=120)
+            wait_serial_after(m2, r"shell: cycle30 exited with 0", timeout=30)
+            return run_meminfo()
+
+        warm = run_round("warm")
+        before = run_round("measured")
+        after = run_meminfo()
+        if before != after:
+            raise SystemExit("cycle30: leak before=%r after=%r" % (before, after))
+        if warm != after:
+            raise SystemExit("cycle30: drift warm=%r final=%r" % (warm, after))
+        mark2 = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark2, r"shell: echo exited with 0", timeout=20)
+        print("CYCLE30 OK: 2 rounds x (30 module cycles + 30 spawn/wait), "
+              "meminfo pmm_free=%d procs=%d fds=%d udp=%d unchanged" % after)
 
     elif sc == "procstress":
         # Stability under load: two procstress runs (64 forks + 24 spawns each,
@@ -11898,6 +12080,13 @@ def scenario_actions(sc, mon, W, H):
 
 
 MARKERS = {
+    "about801": ["version: runtime " + wc_version(),
+                 "wm: about version " + wc_version(),
+                 "update: stale /etc/version 0.1.742 ignored compiled=" + wc_version()],
+    "flouapp":  ["settings: blur radius 10 gaussian app=terminal",
+                 "settings: blur radius 2 gaussian app=explorer",
+                 "settings: blur radius 8 gaussian app=settings",
+                 "wm: mica app sign window=", "wm: acrylic app sign window="],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -12905,8 +13094,19 @@ MARKERS = {
     "kstability": ["[fault] writing to read-only .rodata",
                    "proc: pid ", "cowtest: PASS COW",
                    "proc: cow copy pid", "shell: echo exited with 0"],
-    "modtest":  ["modtest: PASS cycles=16 bad_rejected=5",
-                 "shell: modtest done"],
+    "sysbench": ["asmbench: yield ", "asmbench: file_write ",
+                 "asmbench: file_read ", "asmbench: file_write_big ",
+                 "asmbench: file_read_big ", "asmbench: user selftest ok",
+                 "shell: asmbench exited with 0"],
+    "modtest":  ["modtest: PASS cycles=30 dup_refs=30 bad_rejected=5",
+                 "modtest: frag blocks=", "shell: modtest done"],
+    "waketest": ["[wakebench] PASS cycles=24 mode=load",
+                 "perf: sched wake_count="],
+    "schedtest": ["[schedbench] PASS yields=1000 switches=2000",
+                  "cycles ctx_max=", "shell: schedbench exited with 0"],
+    "cycle30": ["[cycle30] PASS cycles=30 spawns=30",
+                "modtest: PASS cycles=30 dup_refs=30 ",
+                "shell: modtest done", "shell: echo exited with 0"],
     "procstress": ["[procstress] PASS forks=64 spawns=24",
                    "shell: echo exited with 0"],
     "starvguard": ["proc: starvation guard switched to pid",
@@ -13231,7 +13431,7 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 456)
+        mon.click(205, 438)
         _settings_wait(log1, r"settings: page time_language", 30)
         time.sleep(0.3)
         mon.click(526, 204)
@@ -13652,7 +13852,7 @@ def _ui_open_settings_page(mon, log, page_index, key):
     time.sleep(0.3)
     if page_index != 1:
         mark = _log_size(log)
-        mon.click(191, 88 + 120 + page_index * 33 + 17)
+        mon.click(191, 88 + 112 + page_index * 30 + 15)
         _settings_wait_after(log, mark, r"settings: page " + key, 30)
     time.sleep(0.3)
 
@@ -14070,7 +14270,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000"):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -14096,7 +14296,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
     if net:
-        args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+        # The NIC model is a parameter so the network-lot test can boot the same
+        # ISO on the RTL8139 (QEMU's simple PCI card) without a second harness.
+        args += ["-device", "%s,netdev=n0" % nic, "-netdev", "user,id=n0"]
     if second_display:
         # Second physical screen: QEMU bochs-display on its own PCI BAR, 800x600
         # so its resolution and mode differ from the Limine 1024x768 screen.
@@ -16772,7 +16974,7 @@ def run_deskgests_scenario(iso, shot=None):
         if int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1]) < 5:
             raise SystemExit("deskgests: right click after drag lost the selection")
         time.sleep(0.3)
-        mon.click(rx + 40, ry + 4 + 5 * 22 + 11)
+        mon.click(rx + 40, ry + 4 + 6 * 22 + 11)
         time.sleep(0.8)
         tail = open(log, errors="replace").read()[mark:]
         for name in ("un.txt", "deux.txt", "trois.txt"):
@@ -17658,7 +17860,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 456)
+        mon.click(205, 438)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -17671,7 +17873,7 @@ def run_datelangue_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-datelangue-heure.png")
         mark = _log_size(log1)
-        mon.click(191, 266)
+        mon.click(191, 245)
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-datelangue-images.png")
@@ -18860,13 +19062,13 @@ def run_trashsort_scenario(iso, shot=None):
             _settings_wait(log, r"wm: explorer select " + re.escape(name), 15)
             mark = _log_size(log)
             mon.click(667, 138)
-            _settings_wait_after(log, mark, r"wm: explorer recycle docs/ts/" + sub + "/" + re.escape(name) + r" -> Corbeille/" + re.escape(name), 15)
+            _settings_wait_after(log, mark, r"wm: explorer recycle docs/ts/" + sub + "/" + re.escape(name) + r" -> (?:Corbeille|Recycle Bin)/" + re.escape(name), 15)
             _settings_wait_after(log, mark, r"trash: count %d" % (i + 1), 15)
             if i < 2:
                 time.sleep(1.3)
         mark = _log_size(log)
         mon.click(142, 391)                    # Corbeille sidebar
-        _settings_wait_after(log, mark, r"wm: explorer address Corbeille", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address (?:Corbeille|Recycle Bin)", 15)
         _settings_wait_after(log, mark, r"wm: explorer rows 3", 15)
         time.sleep(0.4)
         mon.shot("/tmp/wc-trashsort.png")
@@ -18905,8 +19107,8 @@ def run_trashsort_scenario(iso, shot=None):
         mon.click(798, 138)                    # Restaurer
         _settings_wait_after(log, mark, r"wm: explorer restore btn", 15)
         _settings_wait_after(log, mark, r"trash: restore selected ok=2 failed=0", 20)
-        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/alpha\.txt -> docs/ts/b/alpha\.txt", 15)
-        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/zeta\.txt -> docs/ts/a/zeta\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer restore (?:Corbeille|Recycle Bin)/alpha\.txt -> docs/ts/b/alpha\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer restore (?:Corbeille|Recycle Bin)/zeta\.txt -> docs/ts/a/zeta\.txt", 15)
         _settings_wait_after(log, mark, r"trash: count 1", 15)
         time.sleep(0.4)
         mon.shot("/tmp/wc-trashsort-restauration.png")
@@ -19374,7 +19576,7 @@ def run_navpane_scenario(iso, shot=None):
         mon.shot("/tmp/wc-navpane-expanded.png")
         # First child appears one row below Documents: click it to open at right.
         mark = _log_size(log)
-        mon.click(150, 271)
+        mon.click(150, 275)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         time.sleep(0.5)
@@ -20302,7 +20504,7 @@ def run_navsearch_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(150, 271)
+        mon.click(150, 275)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
@@ -20480,7 +20682,7 @@ def run_accountphoto_scenario(iso, shot=None):
             time.sleep(0.4)
             # Privacy page: list two browser cookies, then clear them.
             mark = _log_size(log1)
-            mon.click(191, 88 + 120 + 11 * 33 + 17)
+            mon.click(191, 88 + 112 + 11 * 30 + 15)
             _settings_wait_after(log1, mark, r"settings: page Confidentialit", 20)
             time.sleep(0.5)
             mon.shot("/tmp/wc-accountphoto-privacy.png")
@@ -21981,6 +22183,38 @@ def run_edgechrome_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: menu click 2", 15)
         _settings_wait_after(log, mark, r"browser: favorites page", 20)
         time.sleep(0.4)
+        # 6b. Edge internal URLs: edge://version, unknown edge:// error page,
+        #     and the three-dot menu's About entry.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("edge://version\n")
+        _settings_wait_after(log, mark, r"browser: edge url edge://version", 15)
+        _settings_wait_after(log, mark, r"browser: version page edge://version", 20)
+        _settings_wait_after(log, mark, r"browser: title Version", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgechrome-version.png")
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("edge://inconnu\n")
+        _settings_wait_after(log, mark, r"browser: edge unknown edge://inconnu", 15)
+        _settings_wait_after(
+            log, mark, r"browser: error CODE=ERR_INVALID_URL url=edge://inconnu", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(574, 43)
+        _settings_wait_after(log, mark, r"browser: menu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(500, 206)             # row 6 = Plus d'outils
+        _settings_wait_after(log, mark, r"browser: menu submenu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(313, 252)             # submenu item 3 = A propos de WindClone
+        _settings_wait_after(log, mark, r"browser: menu sub click 13", 15)
+        _settings_wait_after(log, mark, r"browser: version page edge://version", 20)
+        time.sleep(0.4)
         # 7. Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+Tab.
         mark = _log_size(log)
         mon.qmp.chord("ctrl-t")
@@ -22862,7 +23096,7 @@ def run_settingssearch_scenario(iso, shot=None):
         mon.type_text("zz")
         _settings_wait_after(log, mark, r"settings: search zz matches 0", 20)
         mark = _log_size(log)
-        mon.click(191, 266)
+        mon.click(191, 245)
         _settings_wait_after(log, mark, r"settings: page personalization", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-settingssearch-apres.png")
@@ -24670,7 +24904,6 @@ def run_uninstall_scenario(iso, shot=None):
                 if attempt == 2:
                     raise
                 time.sleep(0.5)
-        _settings_wait_after(log, mark, r"start: uninstalled skipped audiotest", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-uninstall-menu.png")
         mark = _log_size(log)
@@ -24701,7 +24934,7 @@ def run_uninstall_scenario(iso, shot=None):
                 if attempt == 2:
                     raise
                 time.sleep(0.5)
-        _settings_wait_after(log2, mark, r"start: uninstalled skipped audiotest", 20)
+        _settings_wait_after(log2, mark, r"settings: app whiteout /bin/audiotest", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-uninstall-redemarrage.png")
     finally:
@@ -25470,7 +25703,10 @@ def run_startpin_scenario(iso, shot=None):
         # Search calc and pin it back from the all-apps result menu (item 1).
         mon.type_text("calc")
         _settings_wait(log1, r"wm: start search calc apps=1", 20)
-        mh = MENU_HEADER_H + 34 + MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+        txt = open(log1, errors="replace").read()
+        hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
+        content_h = int(hs[-1]) if hs else MENU_ITEM_H
+        mh = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
         top2 = H - TASKBAR_H - mh - MENU_GAP
         rx = left + 10 + MENU_W // 4
         ry = top2 + MENU_HEADER_H + 34 + MENU_ITEM_H // 2
@@ -25573,7 +25809,7 @@ def run_quickaccess_scenario(iso, shot=None):
         time.sleep(0.5)
         mon2.shot("/tmp/wc-quickaccess-redemarrage.png")
         mark = _log_size(log2)
-        mon2.click(150, 482)                    # AaaProjets row in Accès rapide
+        mon2.click(150, 455)                    # AaaProjets row in Accès rapide
         _settings_wait_after(log2, mark, r"explorer: quick open docs/AaaProjets", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-quickaccess-ouvert.png")
@@ -27998,7 +28234,7 @@ def run_ctx85_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(108 + 40, 28 + 40)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 7 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop properties Dossier85b", 20)
         _settings_wait_after(log, mark, r"props: general name=Dossier85b type=Dossier de fichiers", 20)
         time.sleep(0.4)
@@ -28007,11 +28243,11 @@ def run_ctx85_scenario(iso, shot=None):
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
         time.sleep(0.3)
-        # Supprimer (ligne 5) : le dossier part a la Corbeille, reellement.
+        # Supprimer (ligne 6) : le dossier part a la Corbeille, reellement.
         mark = _log_size(log)
         mon.right_click(108 + 40, 28 + 40)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop file deleted Dossier85b", 20)
         time.sleep(0.4)
 
@@ -28362,7 +28598,7 @@ def run_appdefault_scenario(iso, shot=None):
         mon.shot("/tmp/wc-appdefault-applications.png")
         # Switch to Applications par defaut and choose an option for all 9 extensions.
         mark = _log_size(log1)
-        mon.click(191, 88 + 120 + 9 * 33 + 17)
+        mon.click(191, 88 + 112 + 9 * 30 + 15)
         _settings_wait_after(log1, mark, r"settings: page applications_par_defaut", 20)
         time.sleep(0.4)
         choices = [("txt", 652, 252), ("png", 652, 356), ("mp4", 652, 460),
@@ -29039,7 +29275,7 @@ def run_extermtree_scenario(iso, shot=None):
 
         # Back to Documents from the sidebar, then context menu -> Terminal.
         mark = _log_size(log)
-        mon.click(150, 247)
+        mon.click(150, 245)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         time.sleep(0.5)
         mark = _log_size(log)
@@ -31899,7 +32135,7 @@ def run_w11fid2_scenario(iso, shot=None):
         body_y = 56 + TITLE_H
         def side(idx, key):
             mark = _log_size(log)
-            mon.click(191, body_y + 104 + idx * 33 + 17)
+            mon.click(191, body_y + 112 + idx * 30 + 15)
             _settings_wait_after(log, mark, r"settings: page " + key, 20)
             time.sleep(0.3)
         side(0, r"system")
@@ -32043,22 +32279,22 @@ def run_w11fid_scenario(iso, shot=None):
             if pat not in txt:
                 raise SystemExit("w11fid: missing %s" % pat)
         mx, my = W - 70, H // 3
-        # Desktop context menu: row 8 Proprietes opens the desktop folder properties.
+        # Desktop context menu: row 9 Proprietes opens the desktop folder properties.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 9 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
+        time.sleep(0.25)
+        mon.key("esc")
+        time.sleep(0.25)
+        # Row 8 Ouvrir dans le Terminal opens/focuses the terminal window.
         mark = _log_size(log)
         mon.right_click(mx, my)
         _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
         time.sleep(0.2)
         mon.click(W - 100, my + 4 + 8 * 22 + 11)
-        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
-        time.sleep(0.25)
-        mon.key("esc")
-        time.sleep(0.25)
-        # Row 7 Ouvrir dans le Terminal opens/focuses the terminal window.
-        mark = _log_size(log)
-        mon.right_click(mx, my)
-        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
-        time.sleep(0.2)
-        mon.click(W - 100, my + 4 + 7 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop open terminal", 20)
         _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
         time.sleep(0.3)
@@ -32099,6 +32335,304 @@ def run_w11fid_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches, pastille de recherche ouverte et fermee")
+
+
+def run_w11fid804_scenario(iso, shot=None):
+    """Windows 11 fidelity 0.1.808: 1) menu contextuel fichier/dossier du bureau
+    avec les 8 entrees et Coller, 2) proprietes fichier avec onglets et boutons
+    OK/Annuler, 3) barre des taches (Ouvrir une nouvelle fenetre, apercu au
+    survol, calendrier), 4) fenetres (double-clic, snap au bord, confirmation
+    de fermeture, animations), 5) raccourcis clavier (Win, Win+E/D/L, Alt+F4,
+    Alt+Tab, Ctrl+C/V/X/S/Z dans Paint)."""
+    disk = _fresh_disk("w11fid804")
+    log, monp, qmpp = ("/tmp/wc-w11fid804.log", "/tmp/wc-w11fid804-mon", "/tmp/wc-w11fid804-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Prepare a real file and folder on the desktop.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /Bureau/Dossier804\n")
+        _settings_wait_after(log, mark, r"shell: md Bureau/Dossier804", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour804 > /Bureau/fichier804.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /Bureau/fichier804\.txt", 30)
+        _settings_wait(log, r"wm: bureau file fichier804\.txt at \d+,\d+", 20)
+        _settings_wait(log, r"wm: bureau file Dossier804 at \d+,\d+", 20)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        txt = open(log, errors="replace").read()
+        mf = re.findall(r"wm: bureau file fichier804\.txt at (\d+),(\d+)", txt)
+        md = re.findall(r"wm: bureau file Dossier804 at (\d+),(\d+)", txt)
+        if not mf or not md:
+            raise SystemExit("w11fid804: desktop file positions not logged")
+        fx, fy = int(mf[-1][0]), int(mf[-1][1])
+        dx, dy = int(md[-1][0]), int(md[-1][1])
+
+        # 1) Desktop file context menu: all 8 entries, capture, then Copier +
+        #    Coller into the folder through the same menus.
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt ouvrir ouvrir-avec renommer copier couper coller supprimer proprietes", 20)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-1-menu-fichier.png")
+        mark = _log_size(log)
+        mon.click(fx + 80, fy + 40 + 4 + 3 * 22 + 11)
+        _settings_wait_after(log, mark, r"desk: copy", 20)
+        mark = _log_size(log)
+        mon.right_click(dx + 40, dy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Dossier804 .*coller", 20)
+        mon.click(dx + 80, dy + 40 + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file menu paste Dossier804", 20)
+        _settings_wait_after(log, mark, r"desk: paste", 20)
+        time.sleep(0.4)
+
+        # 2) Properties: general values, tabs, OK, then Annuler.
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt", 20)
+        mon.click(fx + 80, fy + 40 + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties fichier804\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=fichier804\.txt type=.* size=\d+ date=.* tabs general details security", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-2-proprietes.png")
+        pw, ph = 460, 320
+        px = (W - pw) // 2
+        py = (H - TASKBAR_H - ph) // 2
+        mark = _log_size(log)
+        mon.click(px + 18 + 122 + 58, py + 46 + 12)
+        _settings_wait_after(log, mark, r"wm: desktop properties tab details", 20)
+        mark = _log_size(log)
+        mon.click(px + 18 + 58, py + 46 + 12)
+        _settings_wait_after(log, mark, r"wm: desktop properties tab general", 20)
+        mark = _log_size(log)
+        mon.click(px + pw - 112 + 46, py + ph - 44 + 14)
+        _settings_wait_after(log, mark, r"wm: desktop properties ok", 20)
+        _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
+        mark = _log_size(log)
+        mon.right_click(fx + 40, fy + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file menu fichier804\.txt", 20)
+        mon.click(fx + 80, fy + 40 + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties fichier804\.txt", 20)
+        mark = _log_size(log)
+        mon.click(px + pw - 204 + 42, py + ph - 44 + 14)
+        _settings_wait_after(log, mark, r"wm: desktop properties cancel", 20)
+        _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
+
+        # 3) Taskbar: right-click icon -> Ouvrir une nouvelle fenetre, hover
+        #    preview, and the clock calendar.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+E", 20)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(4.6)
+        sx, tb_y = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app Explorateur", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches.png")
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 64)
+        _settings_wait_after(log, mark, r"wm: jumplist action new", 20)
+        _settings_wait_after(log, mark, r"wm: explorer window new 2", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches-apercu.png")
+        mark = _log_size(log)
+        cxp, cyp = tray_pos("clock", W, H)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-804-3-barre-taches-calendrier.png")
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        time.sleep(0.25)
+        # Close the two Explorer windows with Alt+F4.
+        for _ in range(2):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 ", 20)
+            _settings_wait_after(log, mark, r"wm: window closed", 20)
+            time.sleep(0.35)
+
+        # 4) Notepad window: double-click maximise/restore, real mouse snap to
+        #    the left edge, close button asking confirmation (capture), then
+        #    discard with short close animation.
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        _settings_wait_after(log, mark, r"wm: anim open ", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("brouillon804")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.double_click(350, 79)
+        _settings_wait_after(log, mark, r"wm: title double-click maximised 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W, H - TASKBAR_H), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.double_click(350, 19)
+        _settings_wait_after(log, mark, r"wm: title double-click restored 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: title rect 120,60,700,500", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        gx, gy = 350, 79
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.move_rel(6 - gx, H // 2 - gy)
+        _settings_wait_after(log, mark, r"wm: snap preview 1", 20)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: snapped 1 %dx%d at 0,0" % (W // 2, H - TASKBAR_H), 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        bx, by = title_button((0, 0, W // 2, H - TASKBAR_H), 2)
+        mon.click(bx, by)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-804-4-fermeture.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(bx, by)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closing 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Win opens and closes the Start menu.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu closed", 20)
+        time.sleep(0.25)
+
+        # 5) Paint keyboard shortcuts: Ctrl+Z, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+S,
+        #    then Win+D and the unsaved-close confirmation of Paint.
+        mark = _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.45)
+        ox, oy = 310, 236
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 60, oy + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-z")
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 60, oy + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 50, oy + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"paint: copy 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"paint: cut 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"paint: paste 101x81 at 58,48", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-804-5-raccourcis.png")
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"paint: shortcut Ctrl\+S", 20)
+        _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
+        mon.type_text("/docs/w11804.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: saved docs/w11804\.png \(png\)", 20)
+        # Win+D hides and restores the Paint window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+        time.sleep(0.35)
+        # Dirty the canvas again, close button -> confirm, Esc cancels, then N
+        # discards and the close animation runs.
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"paint: tool pencil", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 20, oy + 20, 60, 0)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        px2, py2 = title_button((150, 70, 640, 500), 2)
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"paint: close cancel", 20)
+        mark = _log_size(log)
+        mon.click(px2, py2)
+        _settings_wait_after(log, mark, r"paint: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"paint: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closing 'Paint'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Alt+Tab between two real windows (Calculator and Notepad).
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.3)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-tab")
+        _settings_wait_after(log, mark, r"wm: switcher '", 20)
+        _settings_wait_after(log, mark, r"wm: switched to 'Calculatrice'", 20)
+        time.sleep(0.3)
+        for _ in range(2):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, r"wm: window closed", 20)
+            time.sleep(0.35)
+        # Win+L locks, Enter unlocks the session.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+L", 20)
+        _settings_wait_after(log, mark, r"wm: login locked", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        _settings_wait_after(log, mark, r"wm: login session user=user", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11fid804 -> menu fichier 8 entrees + Coller, proprietes OK/Annuler, barre des taches nouvelle fenetre + apercu + calendrier, fenetres double-clic/snap/confirmation/animation, raccourcis Win/Alt+Tab/Paint Ctrl+Z/X/C/V/S")
 
 
 def run_gauss684_scenario(iso, shot=None):
@@ -33290,6 +33824,182 @@ def run_taskbar766_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
 
 
+def run_flouapp_scenario(iso, shot=None):
+    """0.1.818 : flou gaussien par application (Terminal, Explorateur,
+    Parametres) choisi dans Parametres > Personnalisation, Mica signe par
+    application et par moniteur, persistant apres redemarrage."""
+    disk = _fresh_disk("w11flouapp")
+    log, monp, qmpp = ("/tmp/wc-w11flouapp.log", "/tmp/wc-w11flouapp-mon", "/tmp/wc-w11flouapp-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    sig_settings = sig_explorer = sig_terminal = -1
+    try:
+        # Terminal ouvert au demarrage : Acrylique app=terminal, rayon global 4.
+        _settings_wait(log, r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 40)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, 0, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, 0, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, 0, r"settings: page personalization", 30)
+        time.sleep(0.3)
+        # Selecteur de portee (cx+334..470, ty+14..42) -> Terminal, preset 10.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope terminal", 20)
+        mark = _log_size(log)
+        mon.click(766, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 10 gaussian app=terminal", 20)
+        # Explorateur : preset 2.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope explorer", 20)
+        mark = _log_size(log)
+        mon.click(614, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 2 gaussian app=explorer", 20)
+        # Parametres : preset 8, la fenetre Parametres se redessine avec blur=8.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope settings", 20)
+        mark = _log_size(log)
+        mon.click(728, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 8 gaussian app=settings", 20)
+        _, ms = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
+        sig_settings = int(ms.group(1))
+        if not re.search(r"wm: mica app sign window=.* app=settings mon=0 sig=" + str(sig_settings),
+                         open(log, errors="replace").read()):
+            raise SystemExit("flouapp: missing settings app sign log")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-flou-app-selecteur.png")
+        if shot:
+            mon.shot(shot)
+        # Reduire Parametres : le terminal repasse au premier plan et applique
+        # son propre rayon (10).
+        mark = _log_size(log)
+        mon.click(*title_button((90, 56, 820, 660), 0))
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        mon.click(676, 299)                  # barre de titre du terminal
+        _, mt = _settings_wait_after(log, mark,
+            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=terminal", 20)
+        sig_terminal = int(mt.group(1))
+        if not re.search(r"wm: acrylic app sign window=.* app=terminal mon=0 sig=" + str(sig_terminal),
+                         open(log, errors="replace").read()):
+            raise SystemExit("flouapp: missing terminal app sign log")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-flou-app-terminal.png")
+        # Explorateur depuis l'icone du bureau : rayon 2 et signature propre.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _, me = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=2 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
+        sig_explorer = int(me.group(1))
+        _settings_wait_after(log, mark, r"wm: mica app sign window=.* app=explorer mon=0 sig=" + str(sig_explorer), 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-flou-app-explorateur.png")
+        if len({sig_settings, sig_explorer, sig_terminal}) != 3:
+            raise SystemExit("flouapp: app signatures not distinct: %r" % ((sig_settings, sig_explorer, sig_terminal),))
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Redemarrage : les trois rayons par application sont relus et appliques,
+    # et les signatures Mica sont identiques pour la meme application.
+    log2, monp2, qmpp2 = ("/tmp/wc-w11flouappb.log", "/tmp/wc-w11flouappb-mon", "/tmp/wc-w11flouappb-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 30)
+        _settings_wait(log2, r"settings: blur app terminal=10 explorer=2 settings=8", 20)
+        _, mt2 = _settings_wait_after(log2, 0,
+            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=terminal", 30)
+        if int(mt2.group(1)) != sig_terminal:
+            raise SystemExit("flouapp reboot: terminal signature changed")
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log2, mark, r"wm: settings opened", 30)
+        _, ms2 = _settings_wait_after(log2, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
+        if int(ms2.group(1)) != sig_settings:
+            raise SystemExit("flouapp reboot: settings signature changed")
+        mon2.click(191, 264)                 # rail Personnalisation
+        _settings_wait_after(log2, mark, r"settings: page personalization", 20)
+        # Revenir sur la portee Parametres : le preset 8 relu est surligne.
+        for key in ("terminal", "explorer", "settings"):
+            mark = _log_size(log2)
+            mon2.click(749, 511)
+            _settings_wait_after(log2, mark, r"settings: blur scope " + key, 20)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-w11-837-flou-app-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: flouapp -> flou par application terminal=10 explorer=2 settings=8, mica signe app+mon (sig %d/%d/%d), persistant apres redemarrage"
+          % (sig_terminal, sig_explorer, sig_settings))
+
+
+def run_about801_scenario(iso, shot=None):
+    """About reports the current WC_VERSION and a stale persistent
+    /etc/version from an older release is ignored after reboot. Captures
+    are checked as real PNG files."""
+    cur = wc_version()
+    disk = _fresh_disk("about801")
+    log1, mon1, qmp1 = ("/tmp/wc-about801-1.log", "/tmp/wc-about801-1-mon", "/tmp/wc-about801-1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _settings_wait(log1, r"version: runtime " + re.escape(cur), 30)
+        _settings_wait(log1, r"wm: about version " + re.escape(cur), 20)
+        time.sleep(0.4)
+        png1 = "/tmp/wc-about801-fresh.png"
+        _shot_png(mon, png1)
+        with open(png1, "rb") as fh:
+            head = fh.read(24)
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+            raise SystemExit("about801: fresh capture is not a real PNG")
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "echo 0.1.742 > /etc/version\n")
+        _settings_wait_after(log1, mark, r"shell: redirect closed fd \d+", 30)
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "reboot\n")
+        _settings_wait_after(log1, mark, r"power: reboot requested", 20)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("about801: reboot command did not reset the machine")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # A file created from the session shell is owned by the user and hidden
+    # from the boot-time kernel context. Real update files are shared
+    # (owner ""), so clear the owner field of etc/version in the store to
+    # make the stale-version fixture identical to a previously installed one.
+    with open(disk, "r+b") as fh:
+        img = bytearray(fh.read(4096))
+        if img[:14] == b"WINDCLONE-DISK":
+            count = struct.unpack_from("<I", img, 20)[0]
+            for i in range(count):
+                off = 512 + i * 128
+                name = bytes(img[off:off + 64]).split(b"\x00", 1)[0]
+                if name == b"etc/version":
+                    fh.seek(off + 84)
+                    fh.write(b"\x00" * 32)
+    log2, mon2p, qmp2p = ("/tmp/wc-about801-2.log", "/tmp/wc-about801-2-mon", "/tmp/wc-about801-2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2p, qmp2p)
+    try:
+        _settings_wait(log2, r"update: stale /etc/version 0\.1\.742 ignored compiled=" + re.escape(cur), 30)
+        _settings_wait(log2, r"version: runtime " + re.escape(cur), 30)
+        _settings_wait(log2, r"wm: about version " + re.escape(cur), 20)
+        txt = open(log2, errors="replace").read()
+        if "wm: about version 0.1.742" in txt or "version: runtime 0.1.742" in txt:
+            raise SystemExit("about801: stale 0.1.742 still displayed by About")
+        time.sleep(0.4)
+        png2 = "/tmp/wc-about801-stale.png"
+        _shot_png(mon2, png2)
+        with open(png2, "rb") as fh:
+            head = fh.read(24)
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+            raise SystemExit("about801: stale capture is not a real PNG")
+        print("ABOUT801 OK: About shows " + cur + " on fresh boot and ignores stale /etc/version 0.1.742, captures real PNG")
+    finally:
+        _wc_close(proc2, mon2)
+
+
 def run_lang_en_scenario(iso, shot=None):
     """Lot fin de l'anglais et notifications : libelles du bureau et menu
     contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
@@ -33406,6 +34116,11 @@ def run_lang_en_scenario(iso, shot=None):
         mark2 = _log_size(log)
         mon.key("ret")
         _settings_wait_after(log, mark2, r"wm: lock screen enter", 20)
+        _settings_wait_after(log, mark2, r"wm: unlock code required", 20)
+        mark2 = _log_size(log)
+        mon.type_text("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark2, r"wm: unlock code set ok", 20)
         _settings_wait_after(log, mark2, r"wm: unlocked", 20)
         _settings_wait_after(log, mark2, r"wm: login session layout=qwerty", 20)
         seg = open(log, encoding="utf-8", errors="replace").read()[mark:]
@@ -34050,7 +34765,7 @@ def run_w11apps87_scenario(iso, shot=None):
         _shot_png(mon, "/tmp/wc-w11apps87-personnalisation.png")
         # 3) System: device name, volume and brightness change real state.
         mark = _log_size(log)
-        mon.click(191, 225)                    # rail Systeme
+        mon.click(191, 215)                    # rail Systeme
         _settings_wait_after(log, mark, r"settings: page system", 20)
         _settings_wait_after(log, mark,
                              r"settings: system state device=WINDCLONE-PC volume=\d+ brightness=\d+", 20)
@@ -34074,10 +34789,10 @@ def run_w11apps87_scenario(iso, shot=None):
         time.sleep(0.4)
         _shot_png(mon, "/tmp/wc-w11apps87-systeme.png")
         mark = _log_size(log)
-        mon.click(191, 258)                    # retour Personnalisation
+        mon.click(191, 245)                    # retour Personnalisation
         _settings_wait_after(log, mark, r"settings: page personalization", 20)
         mark = _log_size(log)
-        mon.click(191, 225)                    # Systeme : relit l'etat
+        mon.click(191, 215)                    # Systeme : relit l'etat
         _settings_wait_after(log, mark, r"settings: page system", 20)
         _settings_wait_after(log, mark,
                              r"settings: system state device=W11-LOT87 volume=(?!54)\d+ brightness=(?!100)\d+", 20)
@@ -34171,6 +34886,414 @@ def run_w11apps87_scenario(iso, shot=None):
     print("    ok: w11apps87 -> Mica/coins arrondis/barre de titre clair-sombre, Personnalisation, Systeme (nom, volume, luminosite), Bloc-notes (Ctrl+F/H/S/O, retour a la ligne), Calculatrice (%, memoire, historique), Corbeille localisee")
 
 
+def run_w11837maj_scenario(iso, shot=None):
+    """Mise a jour Windows : recherche, telechargement avec pourcentage,
+    paquet verifie et execute, redemarrage propose et declenche."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-w11837maj-")
+    cur_ver = wc_version()
+    nxt_ver = wc_next_version(cur_ver)
+    subprocess.run([sys.executable, os.path.join(HERE, "..", "build", "mkupdate.py"),
+                    "--version", nxt_ver, "--outdir", webdir], check=True)
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18085", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11837maj")
+    log, monp, qmpp = ("/tmp/wc-w11837maj.log", "/tmp/wc-w11837maj-mon", "/tmp/wc-w11837maj-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18085/version.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        _settings_wait(log, r"settings: update page installed=" + re.escape(cur_ver), 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + re.escape(cur_ver) +
+                             r" remote=" + re.escape(nxt_ver) + r" available=1", 40)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(808, 374)
+        _settings_wait_after(log, mark, r"settings: update download start http://10\.0\.2\.2:18085/update\.wcup", 20)
+        _settings_wait_after(log, mark, r"settings: update progress pct=0", 20)
+        _settings_wait_after(log, mark, r"settings: update download ok version=" + re.escape(nxt_ver) +
+                             r" verified=1 sha256=ok source=checksum-file staged=1 path=/update/staged\.pkg", 60)
+        _settings_wait_after(log, mark, r"settings: update progress pct=100", 20)
+        _settings_wait_after(log, mark, r"settings: update staged for reboot", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-837-maj-pourcentage.png")
+        mark = _log_size(log)
+        try:
+            mon.click(808, 374)   # Redemarrer pour mettre a jour
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log, mark, r"settings: update apply requested", 20)
+        _settings_wait_after(log, mark, r"settings: update reboot requested", 20)
+        _settings_wait_after(log, mark, r"power: reboot requested", 20)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("w11837maj: bouton Redemarrer pour mettre a jour sans effet")
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+        _wc_close(proc, mon)
+    print("    ok: w11837maj -> recherche MAJ %s -> %s, telechargement 0%%..100%%, paquet verifie, redemarrage propose puis declenche" % (cur_ver, nxt_ver))
+
+
+def run_w11837_scenario(iso, shot=None):
+    """Lot 0.1.837 : Parametres (desinstallation reelle, Bluetooth appairer/
+    retirer, historique des mises a jour, ecran de verrouillage), barre des
+    taches (info-bulle nom et etat, Fermer), Explorateur (tuiles, details,
+    F2 extension conservee), Bloc-notes (Ctrl+F, Ctrl+H, remplacer tout, zoom),
+    bureaux virtuels (creation, changement, fermeture, deplacement de fenetre)."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-w11837-")
+    cur_ver = wc_version()
+    nxt_ver = wc_next_version(cur_ver)
+    subprocess.run([sys.executable, os.path.join(HERE, "..", "build", "mkupdate.py"),
+                    "--version", nxt_ver, "--outdir", webdir], check=True)
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18084", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11837")
+    log, monp, qmpp = ("/tmp/wc-w11837.log", "/tmp/wc-w11837-mon", "/tmp/wc-w11837-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18084/version.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/w11837f2\n")
+        _settings_wait_after(log, mark, r"shell: md docs/w11837f2", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/w11837f2/note.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        # 1) Parametres > Applications : desinstallation reelle d'audiotest.
+        _ui_open_settings_page(mon, log, 4, "applications")
+        _settings_wait(log, r"settings: app audiotest size=\d+ system=0", 20)
+        mark = _log_size(log)
+        mon.click(556, 355)
+        _settings_wait_after(log, mark, r"settings: uninstall confirm audiotest", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(700, 429)
+        _settings_wait_after(log, mark, r"settings: app uninstalled audiotest", 20)
+        _settings_wait_after(log, mark, r"settings: app files hidden /bin/audiotest initrd=1", 20)
+        _settings_wait_after(log, mark, r"settings: app menu entry removed audiotest", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-apps-desinstallee.png")
+        # 2) Bluetooth et appareils.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 15 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page bluetooth_et_appareils", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth state on=0 devices=5 paired=3 connected=0", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(835, 212)
+        _settings_wait_after(log, mark, r"settings: bluetooth on", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth state on=1 devices=5 paired=3 connected=2", 20)
+        # Appairer puis retirer la Manette WindPad (ligne 4).
+        mark = _log_size(log)
+        mon.click(850, 465)
+        _settings_wait_after(log, mark, r"settings: bluetooth paired Manette WindPad", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth state on=1 devices=5 paired=4 connected=2", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth device Manette WindPad status=associe", 20)
+        mark = _log_size(log)
+        mon.click(850, 465)
+        _settings_wait_after(log, mark, r"settings: bluetooth removed Manette WindPad", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth state on=1 devices=5 paired=3 connected=2", 20)
+        _settings_wait_after(log, mark, r"settings: bluetooth device Manette WindPad status=disponible", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-bluetooth.png")
+        # 3) Mises a jour : bouton Rechercher + historique.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 13 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page mise_a_jour", 20)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online start", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + re.escape(cur_ver) +
+                             r" remote=" + re.escape(nxt_ver) + r" available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update history add ", 20)
+        _settings_wait_after(log, mark, r"settings: update journal ", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-w11-837-maj-historique.png")
+        # 4) Ecran de verrouillage : message, delai auto, code obligatoire.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 16 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page ecran_de_verrouillage", 20)
+        _settings_wait_after(log, mark, r"settings: lock state welcome=Bienvenue sur WindClone auto=0 code_required=1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(500, 226)
+        _settings_wait_after(log, mark, r"settings: lock message edit", 20)
+        mon.type_text("Bonjour WindClone")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: lock message Bonjour WindClone", 20)
+        mark = _log_size(log)
+        mon.click(520, 425)                   # 1 minute
+        _settings_wait_after(log, mark, r"settings: lock auto 1 min", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-verrouillage-parametres.png")
+        mark = _log_size(log)
+        mon.click(450, 499)                   # Verrouiller maintenant
+        _settings_wait_after(log, mark, r"settings: lock now requested", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen welcome Bonjour WindClone auto=1", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=\d+ notifs=\d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-837-ecran-verrouillage.png")
+        # Enter vide refuse, code a 4 chiffres accepte et devient le PIN.
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code required", 20)
+        mark = _log_size(log)
+        mon.type_text("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code set ok", 20)
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        time.sleep(0.4)
+        # Second verrouillage : le PIN est exige.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-alt-l")
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=\d+ notifs=\d+", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock password required", 20)
+        mark = _log_size(log)
+        mon.type_text("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: login pin ok", 20)
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-deverrouille.png")
+        # Fermer Parametres puis ouvrir l'Explorateur.
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.5)
+
+        # 5) Barre des taches : info-bulle nom + etat, clic droit Fermer.
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show ", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip state (active|open)", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-barre-infobulle.png")
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 16)      # Fermer
+        _settings_wait_after(log, mark, r"wm: taskbar close ", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Epingler whoami depuis le menu Demarrer, puis survoler son bouton
+        # ferme : info-bulle avec nom et etat "epingle - ferme".
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned whoami", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.5)
+        gxs = re.findall(r"wm: start x (\d+)", open(log, errors="replace").read())
+        gx = int(gxs[-1]) if gxs else max(8, (W - tb_group_w(1)) // 2)
+        px = gx + tb_first_app_off() + TB_BTN // 2
+        py = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(px, py)
+        _settings_wait_after(log, mark, r"wm: tasktip state pinned closed", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip show whoami", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-barre-epingle.png")
+        mark = _log_size(log)
+        mon.click(px, py)
+        _settings_wait_after(log, mark, r"wm: taskbar app launch whoami", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'whoami' pid", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: program window closed 'whoami'", 20)
+        time.sleep(0.4)
+
+        # 6) Explorateur : vue tuiles (taille et date) puis details.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mark = _log_size(log)
+        mon.click(777, 280)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view tuiles", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name tuiles", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 3", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-837-explorateur-tuiles.png")
+        mark = _log_size(log)
+        mon.click(575, 109)
+        _settings_wait_after(log, mark, r"wm: explorer view name details", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-explorateur-details.png")
+        # F2 : renommer note.txt en ren sans perdre l'extension .txt.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/w11837f2")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.3)
+        mon.click(400, 245)
+        _settings_wait(log, r"wm: explorer select note\.txt", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("ren")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/w11837f2/note\.txt -> docs/w11837f2/ren\.txt", 20)
+        time.sleep(0.3)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.3)
+
+        # 7) Bloc-notes : Ctrl+F, Ctrl+H, remplacer tout, zoom Ctrl+plus/moins.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mon.type_text("bonjour monde\nbonjour")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-f")
+        _settings_wait_after(log, mark, r"notewin: find dialog opened", 20)
+        mon.type_text("bonjour")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find bonjour at 0 \(2 occurrences\)", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-bloc-notes-recherche.png")
+        mon.key("esc")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-h")
+        _settings_wait_after(log, mark, r"notewin: replace dialog opened", 20)
+        mon.key("tab")
+        mon.type_text("salut")
+        mark = _log_size(log)
+        mon.click(297, 216)
+        _settings_wait_after(log, mark, r"notewin: replace all 2 occurrences", 20)
+        mon.key("esc")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-shift-equal")
+        _settings_wait_after(log, mark, r"notewin: zoom ctrl\+plus/minus 125", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-minus")
+        _settings_wait_after(log, mark, r"notewin: zoom ctrl\+plus/minus 100", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 8) Bureaux virtuels : Win+Tab, second bureau, deplacement.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Tab", 20)
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-bureaux-virtuels.png")
+        mark = _log_size(log)
+        mon.click(578, 95)
+        _settings_wait_after(log, mark, r"wm: virtual desktop created", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 2", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        time.sleep(0.3)
+        mon.click(380, 95)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 1", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        time.sleep(0.4)
+        mon.click(900, 373)
+        _settings_wait_after(log, mark, r"wm: window moved desktop id=\d+ desktop=2", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-deplacement-bureau.png")
+        mark = _log_size(log)
+        mon.click(510, 95)
+        _settings_wait_after(log, mark, r"wm: virtual desktop switched", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 2", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-837-bureau-2.png")
+        # Fermeture du bureau 2 : bouton x de la vignette du bureau.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(559, 73)
+        _settings_wait_after(log, mark, r"wm: virtual desktop closed", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-837-bureau-ferme.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Redemarrage : message, delai, historique et appli masquee persistent.
+    log2, monp2, qmpp2 = ("/tmp/wc-w11837b.log", "/tmp/wc-w11837b-mon", "/tmp/wc-w11837b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"settings: lock loaded welcome=Bonjour WindClone auto=1", 30)
+        _settings_wait(log2, r"settings: update history restored n=[1-9]", 30)
+        _settings_wait(log2, r"settings: app whiteout /bin/audiotest", 30)
+        _settings_wait(log2, r"settings: loaded", 30)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: w11837 -> desinstallation reelle, Bluetooth appairer/retirer, historique MAJ, ecran de verrouillage, barre des taches (info-bulle/Fermer), tuiles, details, F2 extension conservee, Bloc-notes Ctrl+F/H/remplacer tout, bureaux virtuels creer/changer/fermer/deplacer, persistance")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -34193,6 +35316,12 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "w11837":
+        run_w11837_scenario(iso, shot)
+        return
+    if sc == "w11837maj":
+        run_w11837maj_scenario(iso, shot)
+        return
     if sc == "gauss684":
         run_gauss684_scenario(iso, shot)
         return
@@ -34261,6 +35390,9 @@ def main():
         return
     if sc == "w11fid":
         run_w11fid_scenario(iso, shot)
+        return
+    if sc == "w11fid804":
+        run_w11fid804_scenario(iso, shot)
         return
     if sc == "w11fid2":
         run_w11fid2_scenario(iso, shot)
@@ -34464,6 +35596,14 @@ def main():
 
     if sc == "w11desktop":
         run_w11desktop_scenario(iso, shot)
+        return
+
+    if sc == "about801":
+        run_about801_scenario(iso, shot)
+        return
+
+    if sc == "flouapp":
+        run_flouapp_scenario(iso, shot)
         return
 
     if sc == "lang-en":
@@ -34733,6 +35873,8 @@ def main():
             ("stickynotes", run_stickynotes_scenario),
             ("startsearch", run_startsearch_scenario),
             ("quotidien", run_quotidien_scenario),
+            ("w11837", run_w11837_scenario),
+            ("w11837maj", run_w11837maj_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),

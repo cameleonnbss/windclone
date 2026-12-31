@@ -45,7 +45,7 @@ for f in selawk.ttf CrimsonText-Regular.ttf CrimsonText-Bold.ttf CrimsonText-Ita
         echo "[mkinitrd] WARNING: resources/fonts/$f is missing" >&2
     fi
 done
-for prog in js hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami id su login orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep cowtest procstress calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv install rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk less vi tar gzip gunzip make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test [ uniq cut tr paste comm join split dd od diff timeout file xargs md5sum sha256sum sha1sum sha512sum cal nohup nice mkfifo top tb xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime printenv unlink clear usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 truncate tsort pidof mount umount apt winget sha512sum pwd tty nproc hostname chgrp sync killall at atq atrm atd useradd userdel passwd sudo groups getent; do    if [ ! -f "build/$prog" ]; then
+for prog in js md2html hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami id su login orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep cowtest procstress cycle30 calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench wakebench schedbench sh cp mv install rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk less more vi nano tar gzip gunzip zcat make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test [ uniq cut tr paste comm join split csplit dd od diff timeout file xargs md5sum sha256sum sha1sum sha512sum cal nohup nice mkfifo top tb xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime dmesg printenv unlink clear usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 truncate tsort pidof mount umount lsblk blkid fdisk mknod mkfs.vfat fsck.vfat apt winget sha512sum pwd tty nproc hostname chgrp sync killall at atq atrm atd useradd userdel passwd sudo groups getent getty pstree pgrep pkill renice ifconfig ip route ping dns wget; do    if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
     fi
@@ -75,6 +75,21 @@ for lib in libwc.so libgnu.so libver.so ld-wc.so; do
     fi
 done
 
+# The Win32 Setup.exe installer and winget write to /var/lib/winget/installed.db
+# (the parent check of vfs_open_flags needs the directory to exist; the
+# initrd only keeps regular files, so a .keep marker holds the directory).
+mkdir -p "$STAGE/var/lib/winget"
+: > "$STAGE/var/lib/winget/.keep"
+
+# Lot 10 (0.1.801): the side DLL lives under /tests, not /apps, so a probe
+# copied to /tmp can prove the LoadLibrary search of the exe's own directory.
+if [ -d build/apps ]; then
+    mkdir -p "$STAGE/tests"
+    if [ -f build/apps/Lot10Side.dll ]; then
+        cp build/apps/Lot10Side.dll "$STAGE/tests/Lot10Side.dll"
+    fi
+fi
+
 # Minimal Win32 runtime DLL and the two PE example programs (v0.1.508).
 if [ -f build/win32.dll ]; then
     mkdir -p "$STAGE/win32"
@@ -84,7 +99,7 @@ else
 fi
 if [ -d build/apps ]; then
     mkdir -p "$STAGE/apps"
-    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
+    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe Lot10Child.exe Lot10Parent.exe Lot10DllProbe.exe Lot10MapProbe.exe Lot10GrowMap.exe Lot10FaultMap.exe Lot10SyncProbe.exe Lot10SyncChild.exe Lot11Threads.exe Lot11SharedReader.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe sqlite3.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
         if [ -f "build/apps/$exe" ]; then
             cp "build/apps/$exe" "$STAGE/apps/$exe"
         elif [ -f "resources/freeware/$exe" ]; then

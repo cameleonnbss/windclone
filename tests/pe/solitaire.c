@@ -216,6 +216,11 @@ static struct card g_tab[7][24];
 static int g_ntab[7];
 
 static int g_score, g_moves;
+static int g_won;                /* 1 when the four foundations are complete */
+static int g_test_lot12;         /* --test-lot12: win + double click self-test */
+static DWORD g_last_click_ms;    /* double click: time of the previous click */
+static int g_last_click_slot;
+static int g_last_click_idx;
 static int g_sel_kind;           /* 0 none, 1 waste, 2 tableau */
 static int g_sel_pile;           /* tableau pile 0..6 */
 static int g_sel_index;          /* first selected card in the pile */
@@ -223,6 +228,13 @@ static int g_sel_count;
 static int g_cursor;             /* 0 stock, 1 waste, 2..5 found, 6..12 tableau */
 static int g_vx = 256, g_vy = 160;   /* virtual pointer, client coordinates */
 static int g_mouse_down;
+/* Lot 11: real drag and drop.  A press on a card starts a pending drag;
+ * moving the pointer 5 px or more selects the card stack and follows the
+ * pointer; releasing on another pile plays the move.  A press/release
+ * without movement stays a plain click (select, then click the target). */
+static int g_drag_pending;
+static int g_dragging;
+static int g_drag_x0, g_drag_y0;
 static int g_synced;            /* first poll only records the key states */
 static int g_quit;
 static int g_ok = 1;
@@ -248,14 +260,14 @@ static char suit_char(int suit)
 
 /* --- persistent best score: scores.ini (0.1.733) -------------------------
  * The best score lives in a small text file on the first readable disk
- * volume: D:/scores.ini, E:/scores.ini, F:/scores.ini, else /tmp/scores.ini
- * (RAM tmpfs). The file holds key=value lines shared by the games
+ * volume: D:/scores.ini, E:/scores.ini, F:/scores.ini (never /tmp).
+ * The file holds key=value lines shared by the games
  * (solitaire=..., tetris=..., doom=...); every line not owned by this game
  * is preserved when the file is rewritten. */
 static const char *const SCORE_CAND[] = {
-    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini"
 };
-#define NSCORE 4
+#define NSCORE 3
 #define SCORE_BUF 512
 
 static char g_scores_raw[SCORE_BUF];
@@ -418,14 +430,20 @@ static void best_update(void)
         say("pe-sol: highscore new score=");
         say_dec(g_best);
         say("\r\n");
-        scores_save("solitaire", g_best);
+        if (g_test_lot12) {
+            say("pe-sol: highscore saved solitaire=");
+            say_dec(g_best);
+            say(" (test mode, disk untouched)\r\n");
+        } else {
+            scores_save("solitaire", g_best);
+        }
     }
 }
 
 /* --- saved game: solitaire.sav (0.1.740) -------------------------------
  * The game in progress is written to a small binary file on the first disk
- * volume: D:/solitaire.sav, E:/solitaire.sav, F:/solitaire.sav, else
- * /tmp/solitaire.sav (RAM tmpfs). Layout (little-endian, fixed 360 bytes):
+ * volume: D:/solitaire.sav, E:/solitaire.sav, F:/solitaire.sav (never
+ * /tmp). Layout (little-endian, fixed 360 bytes):
  *   0   "WCS1" magic
  *   4   u16 version (1)          6   u16 total length (360)
  *   8   u8 nstock, u8 nwaste, u8 nfound[4], u8 ntab[7]   (offsets 8..20)
@@ -436,10 +454,9 @@ static void best_update(void)
  * A file with a bad magic/version/length/checksum, out-of-range counts or
  * duplicate cards is ignored and a fresh deal is used. */
 static const char *const SAVE_CAND[] = {
-    "D:/solitaire.sav", "E:/solitaire.sav", "F:/solitaire.sav",
-    "/tmp/solitaire.sav"
+    "D:/solitaire.sav", "E:/solitaire.sav", "F:/solitaire.sav"
 };
-#define NSAVE 4
+#define NSAVE 3
 #define SAVE_LEN 360
 #define SAVE_OFF_CARDS 21
 #define SAVE_OFF_FOUND (SAVE_OFF_CARDS + 104)
@@ -646,6 +663,10 @@ static int load_game(void)
 static void save_game(void)
 {
     unsigned char b[SAVE_LEN];
+    if (g_test_lot12) {
+        say("pe-sol: test mode, save skipped\r\n");
+        return;
+    }
     save_build(b);
     for (int pass = 0; pass < 2; pass++) {
         for (int c = 0; c < NSAVE; c++) {
@@ -777,6 +798,9 @@ static void deal_game(void)
     g_sel_kind = 0;
     g_cursor = 0;
     g_undo_n = 0;
+    g_won = 0;
+    g_last_click_ms = 0;
+    g_last_click_slot = -1;
     int d = 0;
     for (int p = 0; p < 7; p++) {
         g_ntab[p] = 0;
@@ -1011,7 +1035,20 @@ static void render_frame(void)
         h = put_d(h, g_moves);
         h = put_s(h, "  BEST ");
         h = put_d(h, best_score());
+        if (g_won)
+            h = put_s(h, "  YOU WIN");
         g_hud_len = (int)(h - g_hud);
+    }
+    if (g_dragging && g_sel_kind) {
+        struct card dc;
+        if (g_sel_kind == 1)
+            dc = g_waste[g_nwaste - 1];
+        else if (g_sel_pile >= 0 && g_sel_pile < 7 && g_sel_index >= 0 &&
+                 g_sel_index < g_ntab[g_sel_pile])
+            dc = g_tab[g_sel_pile][g_sel_index];
+        else
+            dc = g_waste[0];
+        draw_card(g_vx - CARD_W / 2, g_vy - 12, dc);
     }
     draw_pointer(g_vx, g_vy);
 }
@@ -1061,16 +1098,21 @@ static int total_found(void)
     return t;
 }
 
-/* Returns 1 when the game is won; a won board deals and saves a fresh game. */
+/* Returns 1 when the game is won: the four foundations hold all 52 cards.
+ * The board stays on screen with the YOU WIN message, the best score is
+ * recorded, and N deals a fresh game. */
 static int check_win(void)
 {
     if (total_found() == 52) {
+        g_won = 1;
+        g_sel_kind = 0;
         say("pe-sol: win moves=");
         say_dec(g_moves);
         say(" score=");
         say_dec(g_score);
         say("\r\n");
-        deal_game();
+        best_update();
+        say("pe-sol: win message YOU WIN\r\n");
         return 1;
     }
     return 0;
@@ -1271,6 +1313,38 @@ static void activate_slot(int slot, int card_idx)
     }
 }
 
+/* Lot 11 drag and drop: pressing on a movable stack selects it without
+ * logging a click; the card then follows the pointer until it is dropped. */
+static int hit_test(int x, int y, int *card_idx);
+static void drag_begin(int x, int y)
+{
+    if (g_sel_kind)
+        clear_sel();
+    int card_idx = -1;
+    int slot = hit_test(x, y, &card_idx);
+    if (slot == 1) {
+        if (g_nwaste > 0) {
+            g_sel_kind = 1;
+            g_sel_count = 1;
+        }
+    } else if (slot >= 6) {
+        int p = slot - 6;
+        int k = card_idx >= 0 ? card_idx : g_ntab[p] - 1;
+        if (k >= 0 && k < g_ntab[p] && g_tab[p][k].up && valid_run(p, k)) {
+            g_sel_kind = 2;
+            g_sel_pile = p;
+            g_sel_index = k;
+            g_sel_count = g_ntab[p] - k;
+        }
+    }
+    if (!g_sel_kind)
+        return;
+    g_dragging = 1;
+    say("pe-sol: drag begin slot=");
+    say_dec(slot);
+    say("\r\n");
+}
+
 /* Hit test: returns slot 0..12 or -1; *card_idx is the tableau card. */
 static int hit_test(int x, int y, int *card_idx)
 {
@@ -1315,6 +1389,53 @@ static void handle_click(int x, int y)
     say("\r\n");
     int card_idx = -1;
     int slot = hit_test(x, y, &card_idx);
+    DWORD now = GetTickCount();
+    /* Double click: a second click on the same pile within 450 ms sends the
+     * top card to its foundation when the foundation accepts it. */
+    if (!g_won && slot >= 0 && slot == g_last_click_slot &&
+        (DWORD)(now - g_last_click_ms) <= 450) {
+        int ok = 0;
+        if (slot == 1 && g_nwaste > 0) {
+            struct card c = g_waste[g_nwaste - 1];
+            int f = c.suit;
+            if (found_can(f, c)) {
+                g_sel_kind = 1;
+                g_sel_count = 1;
+                say("pe-sol: double click waste -> foundation");
+                say_dec(f + 1);
+                say("\r\n");
+                do_move_found(f);
+                ok = 1;
+            }
+        } else if (slot >= 6) {
+            int p = slot - 6;
+            if (g_ntab[p] > 0) {
+                struct card c = g_tab[p][g_ntab[p] - 1];
+                int f = c.suit;
+                if (c.up && found_can(f, c)) {
+                    g_sel_kind = 2;
+                    g_sel_pile = p;
+                    g_sel_index = g_ntab[p] - 1;
+                    g_sel_count = 1;
+                    say("pe-sol: double click tableau");
+                    say_dec(p + 1);
+                    say(" -> foundation");
+                    say_dec(f + 1);
+                    say("\r\n");
+                    do_move_found(f);
+                    ok = 1;
+                }
+            }
+        }
+        g_last_click_ms = 0;
+        g_last_click_slot = -1;
+        g_last_click_idx = -1;
+        if (ok)
+            return;
+    }
+    g_last_click_ms = now;
+    g_last_click_slot = slot;
+    g_last_click_idx = card_idx;
     activate_slot(slot, card_idx);
 }
 
@@ -1470,8 +1591,35 @@ static void poll_input(void)
                 say_dec(g_vy);
                 say("\r\n");
             }
-            if (down && !g_mouse_down)
-                handle_click(g_vx, g_vy);
+            if (g_drag_pending && !g_dragging &&
+                (g_vx - g_drag_x0 >= 5 || g_drag_x0 - g_vx >= 5 ||
+                 g_vy - g_drag_y0 >= 5 || g_drag_y0 - g_vy >= 5))
+                drag_begin(g_drag_x0, g_drag_y0);
+            if (down && !g_mouse_down) {
+                g_drag_pending = 1;
+                g_dragging = 0;
+                g_drag_x0 = g_vx;
+                g_drag_y0 = g_vy;
+            } else if (!down && g_mouse_down) {
+                g_drag_pending = 0;
+                if (g_dragging) {
+                    int card_idx = -1;
+                    int slot = hit_test(g_vx, g_vy, &card_idx);
+                    say("pe-sol: drop slot=");
+                    say_dec(slot);
+                    say(" x=");
+                    say_dec(g_vx);
+                    say(" y=");
+                    say_dec(g_vy);
+                    say("\r\n");
+                    if (slot >= 0 && g_sel_kind)
+                        activate_slot(slot, card_idx);
+                    clear_sel();
+                    g_dragging = 0;
+                } else {
+                    handle_click(g_drag_x0, g_drag_y0);
+                }
+            }
             g_mouse_down = down;
         }
     }
@@ -1526,10 +1674,78 @@ static void cleanup(void)
 }
 
 /* --- main --------------------------------------------------------------- */
+static int has_arg(const char *flag)
+{
+    const char *cl = GetCommandLineA();
+    if (!cl)
+        return 0;
+    for (const char *p = cl; *p; p++) {
+        const char *a = p, *b = flag;
+        while (*a && *b && *a == *b) { a++; b++; }
+        if (*b == '\0')
+            return 1;
+    }
+    return 0;
+}
+
+/* Lot 12 self-test (--test-lot12): three complete foundations, the fourth
+ * has rank 1..12 and the king of clubs waits in the waste. Two clicks within
+ * 450 ms on the waste must send the king to foundation 4 and win the game. */
+static void run_lot12_tests(void)
+{
+    say("pe-sol: test-lot12\r\n");
+    g_nstock = 0;
+    g_nwaste = 0;
+    for (int f = 0; f < 4; f++)
+        g_nfound[f] = 0;
+    for (int p = 0; p < 7; p++)
+        g_ntab[p] = 0;
+    for (int f = 0; f < 3; f++)
+        for (int r = 1; r <= 13; r++) {
+            struct card c;
+            c.rank = (unsigned char)r;
+            c.suit = (unsigned char)f;
+            c.up = 1;
+            g_found[f][g_nfound[f]++] = c;
+        }
+    for (int r = 1; r <= 12; r++) {
+        struct card c;
+        c.rank = (unsigned char)r;
+        c.suit = 3;
+        c.up = 1;
+        g_found[3][g_nfound[3]++] = c;
+    }
+    struct card k;
+    k.rank = 13;
+    k.suit = 3;
+    k.up = 1;
+    g_waste[g_nwaste++] = k;
+    g_score = 0;
+    g_moves = 0;
+    g_sel_kind = 0;
+    g_won = 0;
+    g_undo_n = 0;
+    g_last_click_ms = 0;
+    g_last_click_slot = -1;
+    g_last_click_idx = -1;
+    int x = COL_X(1) + CARD_W / 2;
+    int y = TOP_Y + CARD_H / 2;
+    say("pe-sol: lot12 board foundations=3 full, 12 clubs, king of clubs in waste\r\n");
+    handle_click(x, y);          /* first click: selects the waste */
+    handle_click(x, y);          /* second click: double click to foundation */
+    if (!g_won)
+        fail_line("lot12 double click win");
+    say("pe-sol: test-lot12 done won=");
+    say_dec(g_won);
+    say("\r\n");
+}
+
 int WINAPI WinMainCRTStartup(void)
 {
     g_out = GetStdHandle(STD_OUTPUT_HANDLE);
     say("pe-sol: start\r\n");
+    if (has_arg("--test-lot12"))
+        g_test_lot12 = 1;
 
     g_fb = (unsigned long *)VirtualAlloc(0, (unsigned long)FB_W * FB_H * 4,
                                          0x3000, 0x04);
@@ -1540,6 +1756,8 @@ int WINAPI WinMainCRTStartup(void)
     scores_load("solitaire");
     if (!load_game())
         deal_game();
+    if (g_test_lot12)
+        run_lot12_tests();
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
@@ -1625,8 +1843,10 @@ int WINAPI WinMainCRTStartup(void)
 
     cleanup();
     best_update();
-    save_game();
-    scores_save("solitaire", g_best);
+    if (!g_test_lot12) {
+        save_game();
+        scores_save("solitaire", g_best);
+    }
     say("pe-sol: exit score=");
     say_dec(g_score);
     say(" moves=");

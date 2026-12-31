@@ -96,6 +96,27 @@ enum {
     WC_B_BIRCH_DOOR, WC_B_BIRCH_DOOR_UP, WC_B_BIRCH_DOOR_OPEN, WC_B_BIRCH_DOOR_UP_OPEN,
     WC_B_SPRUCE_DOOR, WC_B_SPRUCE_DOOR_UP, WC_B_SPRUCE_DOOR_OPEN, WC_B_SPRUCE_DOOR_UP_OPEN,
     WC_B_ACACIA_DOOR, WC_B_ACACIA_DOOR_UP, WC_B_ACACIA_DOOR_OPEN, WC_B_ACACIA_DOOR_UP_OPEN,
+    /* lot 0.1.801: redstone. Iron door: same four states as the wood doors,
+     * wood index 4 in door_wood(); the door never opens by hand. Lever:
+     * off/on, right click toggles it and it powers its six neighbours. Redstone
+     * torch: lit by default, turns off when a lit lever touches it; a lit
+     * lever or lit redstone torch opens an adjacent iron door. */
+    WC_B_IRON_DOOR, WC_B_IRON_DOOR_UP, WC_B_IRON_DOOR_OPEN, WC_B_IRON_DOOR_UP_OPEN,
+    WC_B_REDSTONE_TORCH, WC_B_REDSTONE_TORCH_OFF,
+    WC_B_LEVER_OFF, WC_B_LEVER_ON,
+    /* lot 0.1.810: agriculture. Farmland is the tilled soil (a hoe on dirt or
+     * grass), wheat grows through four stages (0 planted .. 3 ripe). */
+    WC_B_FARMLAND,
+    WC_B_WHEAT_0, WC_B_WHEAT_1, WC_B_WHEAT_2, WC_B_WHEAT_3,
+    /* lot 0.1.818: obsidian (a lava source that touches water) */
+    WC_B_OBSIDIAN,
+    /* lot 0.1.831: Nether blocks (portal frame, netherrack, soul sand,
+     * glowstone, nether quartz ore and the portal itself) */
+    WC_B_NETHERRACK,
+    WC_B_SOUL_SAND,
+    WC_B_GLOWSTONE,
+    WC_B_NETHER_QUARTZ_ORE,
+    WC_B_NETHER_PORTAL,
     WC_BLOCK_COUNT
 };
 
@@ -108,10 +129,32 @@ enum {
     WC_I_COAL,
     WC_I_IRON_INGOT,
     WC_I_GOLD_INGOT,
+    /* lot 0.1.807: stone, iron and diamond pickaxes and the diamond item */
+    WC_I_STONE_PICKAXE,
+    WC_I_IRON_PICKAXE,
+    WC_I_DIAMOND_PICKAXE,
+    WC_I_DIAMOND,
+    /* lot 0.1.810: all Minecraft tools. Pickaxes are above; here the gold
+     * pickaxe, then swords, axes, shovels and hoes in wood, stone, iron, gold
+     * and diamond order. */
+    WC_I_GOLD_PICKAXE,
+    WC_I_STONE_SWORD, WC_I_IRON_SWORD, WC_I_GOLD_SWORD, WC_I_DIAMOND_SWORD,
+    WC_I_WOOD_AXE, WC_I_STONE_AXE, WC_I_IRON_AXE, WC_I_GOLD_AXE, WC_I_DIAMOND_AXE,
+    WC_I_WOOD_SHOVEL, WC_I_STONE_SHOVEL, WC_I_IRON_SHOVEL, WC_I_GOLD_SHOVEL, WC_I_DIAMOND_SHOVEL,
+    WC_I_WOOD_HOE, WC_I_STONE_HOE, WC_I_IRON_HOE, WC_I_GOLD_HOE, WC_I_DIAMOND_HOE,
+    /* agriculture and food: wheat and seeds, raw and cooked meats */
+    WC_I_WHEAT, WC_I_WHEAT_SEEDS,
+    WC_I_RAW_BEEF, WC_I_COOKED_BEEF, WC_I_RAW_PORK, WC_I_COOKED_PORK,
+    WC_I_RAW_CHICKEN, WC_I_COOKED_CHICKEN,
     /* lot 0.1.669: buckets (empty, water, lava) */
     WC_I_BUCKET,
     WC_I_WATER_BUCKET,
     WC_I_LAVA_BUCKET,
+    /* lot 0.1.831: flint, flint and steel (lights a Nether portal) and the
+     * nether quartz drop of the quartz ore */
+    WC_I_FLINT,
+    WC_I_FLINT_AND_STEEL,
+    WC_I_QUARTZ,
     WC_ITEM_COUNT
 };
 
@@ -135,7 +178,7 @@ enum {
     WC_SC_FURNACE,
     WC_SC_PAUSE,
     WC_SC_DEAD,
-    WC_SC_WIN
+    WC_SC_WORLDS
 };
 
 /* Menu actions returned by wcui_click() to the C engine. */
@@ -162,8 +205,13 @@ enum {
     WC_ACT_INV_ITEM,
     WC_ACT_CRAFT_RECIPE,
     WC_ACT_CLOSE,
-    WC_ACT_WIN_NEXT,
-    WC_ACT_WIN_TITLE
+    /* lot 0.1.807: no levels any more, the game is one endless world by seed.
+     * "Multijoueur" is the title's 2nd button: it opens the saved world list. */
+    WC_ACT_TITLE_WORLDS,
+    WC_ACT_WORLDS_CREATE,
+    WC_ACT_WORLDS_LOAD,
+    WC_ACT_WORLDS_DELETE,
+    WC_ACT_WORLDS_BACK
 };
 
 #endif

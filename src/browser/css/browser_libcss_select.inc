@@ -13,7 +13,7 @@
 #define LCSS_BLKS 16
 #define LCSS_MAX_NODES GD_MAX
 
-static char lcss_pool[LCSS_POOL_CAP];
+static char *lcss_pool;
 static int lcss_pool_n, lcss_nblk;
 static struct { int off, len, ua; } lcss_blk[LCSS_BLKS];
 static int lcss_active, lcss_sheets, lcss_selected, lcss_failed;

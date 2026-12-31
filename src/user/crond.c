@@ -3,8 +3,8 @@
  *   crond [-n] [-f]
  *
  * A normal ring-3 program (no kernel or scheduler changes): once a minute it
- * reads the CMOS clock (wc_rtc), reloads /etc/crontab and the named crontabs
- * in /etc/cron.d/NAME files (parsed by src/user/cron_core.h), runs matching jobs
+ * reads the CMOS clock (wc_rtc), reloads /etc/crontab, the named crontabs
+ * in /etc/cron.d/NAME files and /var/spool/cron[/crontabs]/USER (parsed by src/user/cron_core.h), runs matching jobs
  * through /bin/sh -c and appends a timestamped line per job to /var/log/cron.
  * @reboot jobs run once when a source is first loaded.  A missing or invalid
  * crontab is logged once and retried every minute, so `crontab FILE` or a new
@@ -214,27 +214,72 @@ static void report_err(const struct wc_rtc *t, const char *msg)
     ut_err("\n");
 }
 
-/* Run one job command through /bin/sh -c.  When the crontab command had an
- * unescaped %, the stdin text was stored in cron_stdin: it is written to a
- * temporary file and the command runs inside a brace group redirected from
- * that file, so every line of the command sees the same stdin. */
-static int shell_run(const struct cron_job *j, const char *user)
+/* Active background jobs spawned by crond.  Each job runs through
+ * /bin/sh -c in its own process; crond never blocks on a job and reaps
+ * finished children between minute ticks. */
+#define CRON_ACTIVE_MAX 8
+struct cron_active {
+    int used;
+    long pid;
+    char prefix[CRON_SOURCE_MAX + CRON_CMD_MAX + 40];
+    char stdin_path[48];
+};
+static struct cron_active cron_active[CRON_ACTIVE_MAX];
+static int cron_stdin_seq;
+
+static void cron_prefix(char *out, int cap, const struct cron_job *j, int reboot)
 {
-    char copy[CRON_CMD_MAX + 64];
+    out[0] = '\0';
+    if (j->source[0] != '\0') {
+        ca(out, cap, j->source);
+        ca(out, cap, ": ");
+    }
+    if (reboot)
+        ca(out, cap, "@reboot ");
+    ca(out, cap, "CMD ");
+    ca(out, cap, j->command);
+    if (j->cron_stdin[0] != '\0')
+        ca(out, cap, " [stdin]");
+}
+
+static void cron_log_result(const struct wc_rtc *t, const char *prefix,
+                            const char *verb, int value)
+{
+    char line[CRON_LINE_BUF];
+    line[0] = '\0';
+    cron_append_ts(line, (int)sizeof line, t);
+    ca(line, (int)sizeof line, prefix);
+    ca(line, (int)sizeof line, " -> ");
+    ca(line, (int)sizeof line, verb);
+    ca(line, (int)sizeof line, " ");
+    ca_num(line, (int)sizeof line, (unsigned long)value, 1);
+    ca(line, (int)sizeof line, "\n");
+    cron_log(line);
+}
+
+static long shell_start(const struct cron_job *j, const char *user,
+                        char *stdin_path, int stdout_cap)
+{
+    char copy[CRON_CMD_MAX + 96];
     copy[0] = '\0';
-    const char *stdin_path = "/tmp/.cron-stdin";
+    stdin_path[0] = '\0';
     int has_stdin = j->cron_stdin[0] != '\0';
     if (has_stdin) {
+        ca(stdin_path, stdout_cap, "/tmp/.cron-stdin-");
+        ca_num(stdin_path, stdout_cap,
+               (unsigned long)wc_getpid() * 131UL +
+               (unsigned long)(cron_stdin_seq++), 1);
         long sf = wc_open_flags(stdin_path, WC_O_WRONLY | WC_O_CREAT |
-                                             WC_O_TRUNC);
+                                            WC_O_TRUNC);
         if (sf < 0)
-            return 127;
+            return -1;
         int sl = (int)wc_strlen(j->cron_stdin);
         int wr = ut_write_all(sf, j->cron_stdin, sl);
         wc_close(sf);
         if (wr != 0) {
             wc_unlink(stdin_path);
-            return 127;
+            stdin_path[0] = '\0';
+            return -1;
         }
         ca(copy, (int)sizeof copy, "{ ");
         ca(copy, (int)sizeof copy, j->command);
@@ -259,55 +304,90 @@ static int shell_run(const struct cron_job *j, const char *user)
         av[3] = NULL;
         pid = wc_spawn_args("/bin/sh", 3, av);
     }
-    if (pid < 0) {
-        if (has_stdin)
-            wc_unlink(stdin_path);
-        return 127;
-    }
-    int code = 0;
-    long r = wc_waitpid(pid, &code, 0);
-    if (has_stdin)
+    if (pid < 0 && has_stdin) {
         wc_unlink(stdin_path);
-    if (r < 0)
-        return 128;
-    if (code < 0)
-        return 128 + (-code);
-    return code & 0xFF;
+        stdin_path[0] = '\0';
+    }
+    return pid;
 }
 
 static void cron_run_job(const struct wc_rtc *t, const struct cron_table *tab,
                          const struct cron_job *j, int reboot, int dry_run,
                          const char *user)
 {
-    int code = 0;
+    char prefix[CRON_SOURCE_MAX + CRON_CMD_MAX + 40];
+    cron_prefix(prefix, (int)sizeof prefix, j, reboot);
+    if (dry_run) {
+        char line[CRON_LINE_BUF];
+        line[0] = '\0';
+        cron_append_ts(line, (int)sizeof line, t);
+        ca(line, (int)sizeof line, prefix);
+        ca(line, (int)sizeof line, " -> dry-run\n");
+        cron_log(line);
+        return;
+    }
     /* crontab NAME=VALUE lines are exported to the job environment. */
     for (int e = 0; e < tab->env_count; e++)
         (void)wc_setenv(tab->env[e].name, tab->env[e].value);
-    if (!dry_run)
-        code = shell_run(j, user);
+    char stdin_path[48];
+    long pid = shell_start(j, user, stdin_path, (int)sizeof stdin_path);
     for (int e = 0; e < tab->env_count; e++)
         (void)wc_setenv(tab->env[e].name, 0);
-    char line[CRON_LINE_BUF];
-    line[0] = '\0';
-    cron_append_ts(line, (int)sizeof line, t);
-    if (j->source[0] != '\0') {
-        ca(line, (int)sizeof line, j->source);
-        ca(line, (int)sizeof line, ": ");
+    if (pid < 0) {
+        cron_log_result(t, prefix, "exit", 127);
+        return;
     }
-    if (reboot)
-        ca(line, (int)sizeof line, "@reboot ");
-    ca(line, (int)sizeof line, "CMD ");
-    ca(line, (int)sizeof line, j->command);
-    if (j->cron_stdin[0] != '\0')
-        ca(line, (int)sizeof line, " [stdin]");
-    if (dry_run) {
-        ca(line, (int)sizeof line, " -> dry-run\n");
-    } else {
-        ca(line, (int)sizeof line, " -> exit ");
-        ca_num(line, (int)sizeof line, (unsigned long)code, 1);
-        ca(line, (int)sizeof line, "\n");
+    int slot = -1;
+    for (int i = 0; i < CRON_ACTIVE_MAX; i++)
+        if (!cron_active[i].used) { slot = i; break; }
+    if (slot < 0) {
+        int code = 0;
+        long r;
+        do { r = wc_waitpid(pid, &code, 0); } while (r == WC_EAGAIN);
+        if (stdin_path[0] != '\0')
+            wc_unlink(stdin_path);
+        int rc = (r < 0) ? 127 : (code < 0 ? 128 + (-code) : (code & 0xFF));
+        cron_log_result(t, prefix, "exit", rc);
+        return;
     }
-    cron_log(line);
+    struct cron_active *a = &cron_active[slot];
+    a->used = 1;
+    a->pid = pid;
+    cron_copy(a->prefix, (int)sizeof a->prefix, prefix);
+    cron_copy(a->stdin_path, (int)sizeof a->stdin_path, stdin_path);
+    cron_log_result(t, prefix, "started", (int)pid);
+}
+
+/* Reap finished background jobs and log their exit status. */
+static void cron_reap(void)
+{
+    for (;;) {
+        int code = 0;
+        long r = wc_waitpid(-1, &code, WC_WNOHANG);
+        if (r <= 0)
+            break;
+        int found = -1;
+        for (int i = 0; i < CRON_ACTIVE_MAX; i++)
+            if (cron_active[i].used && cron_active[i].pid == (long)r) {
+                found = i;
+                break;
+            }
+        if (found < 0)
+            continue;
+        struct cron_active *a = &cron_active[found];
+        int rc = code < 0 ? 128 + (-code) : (code & 0xFF);
+        struct wc_rtc now;
+        if (wc_rtc(&now) != 0) {
+            for (unsigned k = 0; k < sizeof now; k++)
+                ((char *)&now)[k] = 0;
+        }
+        cron_log_result(&now, a->prefix, "exit", rc);
+        if (a->stdin_path[0] != '\0')
+            wc_unlink(a->stdin_path);
+        a->used = 0;
+        a->pid = 0;
+        a->stdin_path[0] = '\0';
+    }
 }
 
 static int csrc_cmp(const char *a, const char *b)
@@ -397,6 +477,7 @@ void _start(int argc, char **argv)
     int last_key = -1;
 
     for (;;) {
+        cron_reap();
         struct wc_rtc t;
         if (wc_rtc(&t) != 0) {
             ut_err("crond: no clock (RTC unavailable)\n");
@@ -518,6 +599,39 @@ void _start(int argc, char **argv)
                     }
                 }
             }
+            /* Also accept flat /var/spool/cron/NAME files (in addition to
+             * the /var/spool/cron/crontabs subdirectory). */
+            {
+                static const char *flat = "/var/spool/cron";
+                static char pwb2[ACCOUNT_BUF_MAX];
+                account_read_users(pwb2, (int)sizeof pwb2);
+                struct wc_dirent fde;
+                for (unsigned long i = 0; ; i++) {
+                    if (wc_readdir(flat, i, &fde) != 0)
+                        break;
+                    if (wc_streq(fde.name, "crontabs") || !cron_file_name_ok(fde.name))
+                        continue;
+                    if (nslots >= CRON_MAX_FILES) {
+                        report_err(&t, "too many crontabs (8 files max)");
+                        break;
+                    }
+                    struct wp_user wu;
+                    if (!wp_find_user_name(pwb2, fde.name, &wu))
+                        continue;
+                    char path[sizeof CRON_DIR + WP_NAME_MAX + 2];
+                    char src[CRON_SOURCE_MAX];
+                    path[0] = '\0';
+                    ca(path, (int)sizeof path, flat);
+                    ca(path, (int)sizeof path, "/");
+                    ca(path, (int)sizeof path, fde.name);
+                    cron_copy(src, CRON_SOURCE_MAX, "user/");
+                    ca(src, CRON_SOURCE_MAX, fde.name);
+                    if (load_one(nslots, path, src, &t)) {
+                        cron_copy(cron_users[nslots], WP_NAME_MAX, fde.name);
+                        nslots++;
+                    }
+                }
+            }
             cron_slot_count = nslots;
 
             /* Load transitions and @reboot (once per source name). */
@@ -596,6 +710,11 @@ void _start(int argc, char **argv)
         unsigned long ms = (unsigned long)(60 - second) * 1000UL;
         if (ms == 0 || ms > 60000UL)
             ms = 60000UL;
-        (void)wc_sleep(ms);
+        while (ms > 0) {
+            unsigned long step = ms > 1000UL ? 1000UL : ms;
+            (void)wc_sleep(step);
+            ms -= step;
+            cron_reap();
+        }
     }
 }

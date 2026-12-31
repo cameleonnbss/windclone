@@ -53,10 +53,15 @@ static void lcss_fl_add(lcss_blk *b)
 
 static void lcss_arena_init(void)
 {
-    if (lcss_map_tried) return;
+    if (lcss_map_ok) return;
     lcss_map_tried = 1;
-    void *p = wc_mmap(0, WC_LCSS_ARENA, WC_PROT_READ | WC_PROT_WRITE,
-                      WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+    void *p;
+    if (lcss_arena)
+        p = wc_mmap(lcss_arena, WC_LCSS_ARENA, WC_PROT_READ | WC_PROT_WRITE,
+                    WC_MAP_PRIVATE | WC_MAP_ANONYMOUS | WC_MAP_FIXED, -1, 0);
+    else
+        p = wc_mmap(0, WC_LCSS_ARENA, WC_PROT_READ | WC_PROT_WRITE,
+                    WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
     if (p == 0 || p == WC_MAP_FAILED || (long)p < 0) return;
     lcss_arena = (unsigned char *)p;
     lcss_arena_size = WC_LCSS_ARENA;
@@ -120,6 +125,18 @@ void *wc_lcss_calloc(size_t n, size_t sz)
     unsigned char *b = (unsigned char *)p;
     for (size_t i = 0; i < t; i++) b[i] = 0;
     return p;
+}
+
+void wc_lcss_release(void)
+{
+    if (lcss_map_ok && lcss_arena)
+        wc_munmap(lcss_arena, lcss_arena_size);
+    lcss_arena_size = 0;
+    lcss_free = 0;
+    lcss_live = 0;
+    lcss_peak = 0;
+    lcss_map_tried = 0;
+    lcss_map_ok = 0;
 }
 
 void wc_lcss_free(void *p)

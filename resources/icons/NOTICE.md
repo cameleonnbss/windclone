@@ -2,12 +2,15 @@
 
 ## Icons: the Windows ICO pack
 
-`resources/icons/windows/` holds 49 ICO files selected from the 521-icon pack at
-https://github.com/HaydenReeve/WindowsIcons, which is the catalogue this
-project was given. Each file is committed unchanged, with every frame it
-shipped with (16, 24, 32, 48 and 256 px where the artist drew them). The
-shell's icons for files, folders, drives, the Recycle Bin, This PC, the
-programs and the status badges all come from these files.
+`resources/icons/windows/` holds the complete 521-icon pack from
+https://github.com/HaydenReeve/WindowsIcons (all six folders: applications,
+devices, emblems, files, folders, objects; 521 ICO files, about 81 MB, plus
+the pack's own `README-WindowsIcons.md`). Each file is committed unchanged,
+with every frame it shipped with (16, 24, 32, 48 and 256 px where the artist
+drew them). 63 of them are drawn by WindClone today; the rest are kept so the
+catalogue stays complete. The shell's icons for files, folders, drives, the
+Recycle Bin, This PC, the programs and the status badges all come from these
+files.
 
 `tools/assets/mkicons.py` converts them into the kernel's ARGB arrays at 16, 24, 32,
 48 and 64 px, using the ICO's own frame whenever it exists at that size, so a
@@ -53,25 +56,30 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### Freedoom - DOOM (`resources/icons/free/freedoom/`)
+### DOOM wordmark (`resources/icons/free/doom/`)
 
-The official Freedoom project favicon, a 25×25 pixel-art face of the free
-Doom-compatible game, from https://github.com/freedoom/freedoom.github.io
-(`favicon.png`, commit `0e7f8ca9d75b11ba7d7840a6658e98e6ffd8422f`, 2025-05-21,
-"Add new, more appropriate favicon image"). It is distributed under the
-Freedoom BSD 3-Clause modified licence, © 2001-2024 Contributors to the
-Freedoom project; the full text is copied as `COPYING.adoc` and the source
-provenance is in `SOURCES.md`. The original PNG is committed unchanged in
-`sources/favicon.png`:
+The real DOOM logo, from Wikimedia Commons:
+https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg
+(`Doom – Game's logo.svg`, uploaded 2016-05-07; authors id Software and
+Bethesda Softworks, LLC). Wikimedia Commons marks it **public domain**
+(`PD-textlogo`): it consists only of simple geometric shapes and text and does
+not meet the threshold of originality. The DOOM wordmark is a trademark of
+its owner; the public-domain copyright status grants no trademark rights.
+The notice is copied as `LICENSE-PUBLIC-DOMAIN.txt` and the provenance is in
+`SOURCES.md`. The committed source `sources/doom_logo.svg` is the Commons SVG
+with its fill changed from `#000000` to Doom red `#E03A3E` (the drawing is
+unchanged):
 
-| ICO | Original file | Icon drawn |
+| File | Original | Icon drawn |
 |---|---|---|
-| `doom.ico` | `sources/favicon.png` (`favicon.png` of freedoom.github.io) | Freedoom face for the free DOOM port (`WC_ICON_DOOM_APP`) |
+| `doom.ico`, `doom_logo.png` | `sources/doom_logo.svg` (Commons `Doom – Game's logo.svg`) | DOOM wordmark for the DOOM application (`WC_ICON_DOOM_APP`) |
 
-No id Software resource or artwork is used. The same Freedoom project
-provides the game data in `resources/games/freedoom1.wad`.
+The 1680x869 wordmark is centred on a transparent square at every size
+(16, 24, 32, 48, 64 and 256 px); `doom_logo.png` is the 256x256 PNG. No
+Freedoom favicon or id Software game artwork is used; the game data in
+`resources/games/freedoom1.wad` still comes from the Freedoom project.
 
-### Fluent UI System Icons - Tetris and WinCraft (`resources/icons/free/fluentui/`)
+### Fluent UI System Icons - Tetris and PDF viewer (`resources/icons/free/fluentui/`)
 
 Two icons from Microsoft's open-source Fluent UI System Icons:
 https://github.com/microsoft/fluentui-system-icons (commit
@@ -82,13 +90,28 @@ committed in `sources/`:
 | ICO | Original SVG (path in the Fluent repository) | Icon drawn |
 |---|---|---|
 | `tetris.ico` | `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` | Falling tetrominoes for Tetris (`WC_ICON_TETRIS_APP`) |
-| `wincraft.ico` | `assets/Games/SVG/ic_fluent_games_48_filled.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
+| `pdf.ico` | `assets/Document PDF/SVG/ic_fluent_document_pdf_32_filled.svg` | PDF page with "PDF" for the PDF viewer (`WC_ICON_PDF_APP`) |
 
 Only the fill colour of each SVG is changed, from the original `#212121` to
 the Windows accent blue `#0078D4`, so the icons stay readable on the dark
 taskbar. The drawing itself is unchanged. `tools/assets/mkfreeicons.py`
 renders every ICO frame from the SVG at that exact size (16, 24, 32, 48, 64
-and 256 px), so no size is a resample of another.
+and 256 px), so no size is a resample of another. Microsoft Fluent UI has no
+application icon for the PDF viewer because Windows 11 opens PDF files in
+Edge, so the open-source Document PDF glyph is the Microsoft-drawn PDF page.
+
+### WinCraft - grass block from the CC0 textures (`resources/icons/free/wincraft/`)
+
+WinCraft is an original game with no official icon, and no Mojang or
+Microsoft Minecraft file is used. Its icon is the game's own grass block in
+isometric view, projected at every size from the two real 64x64 textures the
+game uses (`sources/grass_top.png`, `sources/grass_side.png`, copied from
+`resources/games/wincraft/hires/`). Those textures are ambientCG **Grass001**
+and **Ground037** (https://ambientcg.com, CC0 1.0 Universal; licence text in
+`LICENCE-ambientCG.txt`, provenance in `sources/SOURCES.md`). The top face
+samples `grass_top`, the two side faces sample `grass_side` with the game's
+block shading (256 / 224 / 160); the cube coordinates are the same as the
+in-game block icons in `wincraft.c`. No pixel is painted by hand.
 
 ## Rights
 

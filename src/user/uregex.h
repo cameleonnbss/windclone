@@ -381,17 +381,64 @@ static inline const char *ur_match_here(const char *s, const char *p,
         int gnum = ur_next_group++;
         if (gnum >= 10)
             return NULL;
-        const char *mid = ur_match_here(s, inner, icase, line);
-        if (mid == NULL)
-            return NULL;
-        ur_caps[gnum][0] = (int)(s - line);
-        ur_caps[gnum][1] = (int)(mid - line);
-        const char *rr = ur_match_here(mid, p + i + 2, icase, line);
-        if (rr == NULL) {
+        int next_after = ur_next_group;
+        const char *tail = p + i + 2;
+        const char *best_rr = NULL;
+        const char *best_mid = NULL;
+        int pos = 0;
+        while (pos <= inner_len) {
+            int end = inner_len;
+            int bdepth = 0, bbracket = 0;
+            for (int k = pos; k < inner_len; k++) {
+                if (inner[k] == '\\' && k + 1 < inner_len) {
+                    if (!bbracket && inner[k + 1] == '(')
+                        bdepth++;
+                    else if (!bbracket && inner[k + 1] == ')' && bdepth > 0)
+                        bdepth--;
+                    else if (!bbracket && bdepth == 0 && inner[k + 1] == '|') {
+                        end = k;
+                        break;
+                    }
+                    k++;
+                    continue;
+                }
+                if (inner[k] == '[')
+                    bbracket = 1;
+                else if (inner[k] == ']')
+                    bbracket = 0;
+            }
+            char branch[UR_PAT_MAX];
+            int bl = end - pos;
+            if (bl > UR_PAT_MAX - 1)
+                bl = UR_PAT_MAX - 1;
+            for (int k = 0; k < bl; k++)
+                branch[k] = inner[pos + k];
+            branch[bl] = '\0';
+            ur_next_group = next_after;
+            const char *mid = ur_match_here(s, branch, icase, line);
+            if (mid != NULL) {
+                const char *rr = ur_match_here(mid, tail, icase, line);
+                if (rr != NULL &&
+                    (best_rr == NULL ||
+                     (rr - line) > (best_rr - line) ||
+                     ((rr - line) == (best_rr - line) &&
+                      (mid - line) > (best_mid - line)))) {
+                    best_rr = rr;
+                    best_mid = mid;
+                }
+            }
+            if (end >= inner_len)
+                break;
+            pos = end + 2;           /* skip the \| separator */
+        }
+        if (best_rr == NULL) {
             ur_caps[gnum][0] = -1;
             ur_caps[gnum][1] = -1;
+            return NULL;
         }
-        return rr;
+        ur_caps[gnum][0] = (int)(s - line);
+        ur_caps[gnum][1] = (int)(best_mid - line);
+        return best_rr;
     }
 
     const char *atom = p;
@@ -519,10 +566,14 @@ static inline int ur_bre_search_cap(const char *line, const char *pat,
     int have = 0, best_s = 0, best_e = 0;
     while (1) {
         char branch[UR_PAT_MAX];
-        int bn = 0, bracket = 0;
+        int bn = 0, bracket = 0, gdepth = 0;
         while (*p != '\0') {
             if (*p == '\\' && p[1] != '\0') {
-                if (!bracket && p[1] == '|')
+                if (!bracket && p[1] == '(')
+                    gdepth++;
+                else if (!bracket && p[1] == ')' && gdepth > 0)
+                    gdepth--;
+                else if (!bracket && gdepth == 0 && p[1] == '|')
                     break;
                 if (bn < UR_PAT_MAX - 2) {
                     branch[bn++] = *p;

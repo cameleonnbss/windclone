@@ -70,7 +70,8 @@ static int r_blend;
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
 {
-    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || is_torch(b);
+    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER ||
+           (b >= WC_B_WHEAT_0 && b <= WC_B_WHEAT_3) || is_torch(b);
 }
 
 /* is_door() comes from wincraft.c (also used by the ray cast) */
@@ -78,6 +79,10 @@ static inline int is_liquid(int b)
 {
     return b == WC_B_WATER || b == WC_B_LAVA;
 }
+
+/* the Nether portal is drawn in the blended pass like the liquids, but it
+ * is not a liquid for the flow rules (bdef solid = 0, so it is passable) */
+static inline int is_portal(int b) { return b == WC_B_NETHER_PORTAL; }
 
 static inline int face_transparent(int nb, int blk)
 {
@@ -144,7 +149,8 @@ static void fill_chunk(int cx, int cz)
                      * +z, -z, 5 hangs from the ceiling head down */
                     int tk = blk == WC_B_TORCH ? 0 : blk == WC_B_TORCH_PX ? 1 :
                              blk == WC_B_TORCH_NX ? 2 : blk == WC_B_TORCH_PZ ? 3 :
-                             blk == WC_B_TORCH_NZ ? 4 : 5;
+                             blk == WC_B_TORCH_NZ ? 4 : blk == WC_B_TORCH_CEIL ? 5 :
+                             blk == WC_B_REDSTONE_TORCH ? 6 : 7;
                     if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
                         chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (tk << 12));
                     if (y < ymin) ymin = y;
@@ -154,7 +160,7 @@ static void fill_chunk(int cx, int cz)
                 if (is_door(blk)) {
                     /* no cube face: a door is one flat quad (draw_door) */
                     int kind = door_state(blk) | (door_wood(blk) << 2) |
-                               ((int)door_dir[x + z * WX] << 4);
+                               ((int)door_dir[x + z * WX] << 5);
                     if (chunk_ndoor[ci] < DOOR_PER_CHUNK)
                         chunk_door[ci][chunk_ndoor[ci]++] = (uint32_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
                     if (y < ymin) ymin = y;
@@ -169,12 +175,12 @@ static void fill_chunk(int cx, int cz)
                     if (y > ymax) ymax = y;
                     continue;
                 }
-                if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
+                if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA && !is_portal(blk))) {
                     /* tall grass, flower: two crossed cut-out quads (torches
                      * took the billboard branch above) */
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
@@ -183,32 +189,32 @@ static void fill_chunk(int cx, int cz)
                 int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
                 if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx + 2] - 3) &&
                     x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx] - 3) &&
                     x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 2][lx + 1] - 3) &&
                     z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz][lx + 1] - 3) &&
                     z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
-                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || is_portal(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
                 if (y < ymin) ymin = y;
@@ -419,26 +425,26 @@ static int clip_side(const struct pvert *in, int n, struct pvert *out,
 static const uint32_t *r_tex;
 static int r_tile;         /* atlas tile of r_tex, selects the mip chain */
 
-/* Mip level pointer of a 64x64 tile (level 0 = 64x64, 1 = 32x32 ... 5 = 2x2). */
+/* Mip level pointer of a 16x16 tile (level 0 = 16x16, 1 = 8x8, 2 = 4x4,
+ * 3 = 2x2, 4 = 1x1 averaged texel). */
 static inline const uint32_t *mip_level(int t, int lv)
 {
     if (lv <= 0) return tex_atlas[t];
     if (lv == 1) return tex_m1[t];
     if (lv == 2) return tex_m2[t];
     if (lv == 3) return tex_m3[t];
-    if (lv == 4) return tex_m4[t];
-    return tex_m5[t];
+    return tex_m4[t];
 }
 
-/* Bilinear sample of one mip level of a 64x64 tile. tu and tv are Q8 texel
- * coordinates in the 64x64 base tile (0..64*256): the level position is
- * tu * n / 64 in Q8, so every level samples the same point of the tile. */
+/* Bilinear sample of one mip level of a 16x16 tile. tu and tv are Q8 texel
+ * coordinates in the 16x16 base tile (0..16*256): the level position is
+ * tu * n / 16 in Q8, so every level samples the same point of the tile. */
 static inline __attribute__((always_inline)) uint32_t bilin_lv(const uint32_t *mt, int lv, int32_t tu, int32_t tv)
 {
-    int n = 64 >> lv;                    /* texels per side at this level */
-    int sh = 6 - lv;
-    int32_t fx = (tu * n) >> 6;          /* Q8 position in level texels */
-    int32_t fy = (tv * n) >> 6;
+    int n = 16 >> lv;                    /* texels per side at this level */
+    int sh = 4 - lv;
+    int32_t fx = (tu * n) >> 4;          /* Q8 position in level texels */
+    int32_t fy = (tv * n) >> 4;
     int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
     int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
     int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
@@ -581,20 +587,20 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int32_t tu = ((ctu >> 8) * zq8) >> 8;
                     int32_t tv = ((ctv >> 8) * zq8) >> 8;
                     uint32_t tc;
-                    /* Footprint of one rendered pixel in the 64x64 tile: tsx
-                     * along x (known from du/dv), tsy along y (from the
-                     * interpolated du/dy, dv/dy), in texels. Filtering: mip
-                     * chain + bilinear inside each level + blend of the two
-                     * neighbouring levels (trilinear) when the footprint is
-                     * stretched more than 2:1. When the footprint is stretched
-                     * more than 2:1 (grazing ground, far walls) four bilinear
-                     * taps are spread along the LONG axis at the mip of the
-                     * SHORT axis (4x anisotropic filtering). Cut-out tiles and
-                     * 16x16 sprites stay on nearest. */
+                    /* Footprint of one rendered pixel in the 16x16 tile:
+                     * tsx along x (known from du/dv), tsy along y (from the
+                     * interpolated du/dy, dv/dy), in texels. Filtering:
+                     * bilinear inside each level of the 5-level mip chain
+                     * (16, 8, 4, 2, 1), trilinear blend between the two
+                     * neighbouring levels; the full tier adds four bilinear
+                     * taps along the LONG axis at the mip of the SHORT axis
+                     * when the footprint is stretched 3:1 or more (4x
+                     * anisotropic filtering). Cut-out tiles and 16x16 sprites
+                     * stay on nearest so their transparent texels stay clean. */
                     if (r_small) {
                         tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                     } else if (rcut) {
-                        tc = r_tex[(((tv >> 8) & 63) << 6) | ((tu >> 8) & 63)];
+                        tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                     } else {
                         int tsx = (int)(((int64_t)tstep * zq8) >> 14);
                         int32_t duy = syl + (int32_t)fmul((fix)cw, (fix)dsy);
@@ -603,66 +609,57 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                         int32_t tstepy = (suy > svy ? suy : svy) >> 8;
                         int tsy = (int)(((int64_t)tstepy * zq8) >> 14);
                         int tsmin = tsx < tsy ? tsx : tsy, tsmax = tsx > tsy ? tsx : tsy;
-                        if (r_fast) {
-                            /* fast tier (edge-filter AA, low-end host): near
-                             * pixels get trilinear (bilinear on levels 0 and
-                             * 1, weighted blend), far pixels one nearest texel
-                             * from the mip of tsmax, so the emulated CPU keeps
-                             * about 3 fps. */
-                            if (tsmax < 2) {
-                                uint32_t c0 = bilin_lv(mip_level(rtl, 0), 0, tu, tv);
-                                if (tsmax <= 1) {
-                                    tc = c0;
-                                } else {
-                                    uint32_t c1 = bilin_lv(mip_level(rtl, 1), 1, tu, tv);
-                                    int w0 = (tsmax - 1) << 8, iw = 256 - w0;
-                                    int r_ = ((int)((c0 >> 16) & 255) * iw + (int)((c1 >> 16) & 255) * w0) >> 8;
-                                    int g_ = ((int)((c0 >> 8) & 255) * iw + (int)((c1 >> 8) & 255) * w0) >> 8;
-                                    int b_ = ((int)(c0 & 255) * iw + (int)(c1 & 255) * w0) >> 8;
-                                    tc = ((uint32_t)r_ << 16) | ((uint32_t)g_ << 8) | (uint32_t)b_;
-                                }
-                            } else {
-                                (void)tstep; (void)dsy; (void)dsvy; (void)tsmin;
-                                int lv = tsmax < 3 ? 1 : tsmax < 6 ? 2 : tsmax < 12 ? 3 : tsmax < 23 ? 4 : 5;
-                                int msk = (64 >> lv) - 1;
-                                tc = mip_level(rtl, lv)[((((tv >> (8 + lv)) & msk) << (6 - lv)) | ((tu >> (8 + lv)) & msk))];
-                            }
+                        if (tsmax < 1) {
+                            /* magnified tile: one texel per pixel or more,
+                             * nearest keeps the 16x16 pixel art crisp, exactly
+                             * like Minecraft close up */
+                            tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
+                        } else if (r_fast) {
+                            /* fast tier (edge-filter AA, low-end host):
+                             * nearest texel of the mip of the footprint
+                             * (16x16 at 1:1, then 8x8, 4x4, 2x2, 1x1):
+                             * crisp pixel art close up like Minecraft with
+                             * mipmaps, already-averaged far texels, one load
+                             * per pixel and no anisotropic taps, which keeps
+                             * the frame rate on the emulated CPU. */
+                            int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
+                                     tsmax < 16 ? 3 : 4;
+                            int msk = (16 >> lv) - 1;
+                            tc = mip_level(rtl, lv)[((tv >> (8 + lv)) & msk) |
+                                                    (((tu >> (8 + lv)) & msk) << (4 - lv))];
+                        } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
+                            /* anisotropic 4x: mip of the short axis, 4 bilinear
+                             * taps along the long axis at +-1/8 and +-3/8 of
+                             * the pixel step */
+                            int lv = tsmin < 2 ? 0 : tsmin < 4 ? 1 : tsmin < 8 ? 2 :
+                                     tsmin < 16 ? 3 : 4;
+                            const uint32_t *mt = mip_level(rtl, lv);
+                            int32_t sx_ = (int32_t)(((int64_t)(tsx >= tsy ? du32 : duy) * zq8) >> 16);
+                            int32_t sy_ = (int32_t)(((int64_t)(tsx >= tsy ? dv32 : dvy) * zq8) >> 16);
+                            int32_t ox = sx_ >> 3, oy = sy_ >> 3;
+                            uint32_t c0 = bilin_lv(mt, lv, tu - 3 * ox, tv - 3 * oy);
+                            uint32_t c1 = bilin_lv(mt, lv, tu - ox, tv - oy);
+                            uint32_t c2 = bilin_lv(mt, lv, tu + ox, tv + oy);
+                            uint32_t c3 = bilin_lv(mt, lv, tu + 3 * ox, tv + 3 * oy);
+                            int r_ = (int)((c0 >> 16) & 255) + (int)((c1 >> 16) & 255) + (int)((c2 >> 16) & 255) + (int)((c3 >> 16) & 255);
+                            int g_ = (int)((c0 >> 8) & 255) + (int)((c1 >> 8) & 255) + (int)((c2 >> 8) & 255) + (int)((c3 >> 8) & 255);
+                            int b_ = (int)(c0 & 255) + (int)(c1 & 255) + (int)(c2 & 255) + (int)(c3 & 255);
+                            tc = ((uint32_t)(r_ >> 2) << 16) | ((uint32_t)(g_ >> 2) << 8) | (uint32_t)(b_ >> 2);
                         } else {
-                            if (tsmax < 1) {
-                                /* magnified tile (one texel or more per pixel):
-                                 * nearest keeps the 64x64 texels crisp and costs
-                                 * one load */
-                                tc = r_tex[(((tv >> 8) & 63) << 6) | ((tu >> 8) & 63)];
-                            } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 8) {
-                                /* anisotropic 4x: strongly stretched footprint
-                                 * (ratio 3:1 or more, at least 8 texels long):
-                                 * mip of the short axis, 4 bilinear taps along the
-                                 * long axis at +-1/8 and +-3/8 of the pixel step */
-                                int lv = tsmin < 2 ? 0 : tsmin < 4 ? 1 : tsmin < 8 ? 2 :
-                                         tsmin < 16 ? 3 : 4;
-                                const uint32_t *mt = mip_level(rtl, lv);
-                                int32_t sx_ = (int32_t)(((int64_t)(tsx >= tsy ? du32 : duy) * zq8) >> 16);
-                                int32_t sy_ = (int32_t)(((int64_t)(tsx >= tsy ? dv32 : dvy) * zq8) >> 16);
-                                int32_t ox = sx_ >> 3, oy = sy_ >> 3;
-                                uint32_t c0 = bilin_lv(mt, lv, tu - 3 * ox, tv - 3 * oy);
-                                uint32_t c1 = bilin_lv(mt, lv, tu - ox, tv - oy);
-                                uint32_t c2 = bilin_lv(mt, lv, tu + ox, tv + oy);
-                                uint32_t c3 = bilin_lv(mt, lv, tu + 3 * ox, tv + 3 * oy);
-                                int r_ = (int)((c0 >> 16) & 255) + (int)((c1 >> 16) & 255) + (int)((c2 >> 16) & 255) + (int)((c3 >> 16) & 255);
-                                int g_ = (int)((c0 >> 8) & 255) + (int)((c1 >> 8) & 255) + (int)((c2 >> 8) & 255) + (int)((c3 >> 8) & 255);
-                                int b_ = (int)(c0 & 255) + (int)(c1 & 255) + (int)(c2 & 255) + (int)(c3 & 255);
-                                tc = ((uint32_t)(r_ >> 2) << 16) | ((uint32_t)(g_ >> 2) << 8) | (uint32_t)(b_ >> 2);
-                            } else if (tsmax < 2) {
-                                tc = bilin_lv(mip_level(rtl, 0), 0, tu, tv);
+                            /* full tier: bilinear inside each level of the
+                             * 5-level mip chain (16, 8, 4, 2, 1), trilinear
+                             * blend between the two neighbouring levels */
+                            int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
+                                     tsmax < 16 ? 3 : 4;
+                            if (lv == 4) {
+                                tc = mip_level(rtl, 4)[0];
                             } else {
-                                int lv = tsmax < 4 ? 1 : tsmax < 8 ? 2 : tsmax < 16 ? 3 : tsmax < 32 ? 4 : 5;
-                                int w = ((tsmax - (1 << lv)) << 8) >> lv;   /* blend toward level lv+1, Q8 */
-                                if (lv >= 5 || w < 56) {
+                                int w = tsmax < 2 ? ((tsmax - 1) << 8) : (((tsmax - (1 << lv)) << 8) >> lv);
+                                if (w < 42) {
                                     tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
-                                } else if (w > 200) {
+                                } else if (w > 214) {
                                     tc = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
                                 } else {
-                                    /* trilinear: bilinear on both levels, weighted blend */
                                     uint32_t c0 = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
                                     uint32_t c1 = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
                                     int iw = 256 - w;
@@ -865,11 +862,11 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
         in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
         in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
         in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
-        /* texel units: the rasterizer maps u, v = 0..64 onto the 64x64 tile
-         * ((tu >> 8) & 63); scaled from 0..1 this way a full face shows the
+        /* texel units: the rasterizer maps u, v = 0..16 onto the 16x16 tile
+         * (Q8 0..16*256); scaled from 0..1 this way a full face shows the
          * whole texture instead of a single texel */
-        in[k].u = (fix)c->u << 22;
-        in[k].v = (fix)c->v << 22;
+        in[k].u = (fix)c->u << 20;
+        in[k].v = (fix)c->v << 20;
     }
     raster_poly(in);
 }
@@ -1017,10 +1014,11 @@ static void draw_door(int bx, int by, int bz, int kind)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 2) & 3;
-    int wood = (kind >> 4) & 3;
-    static const uint8_t dlo[4] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW };
-    static const uint8_t dup[4] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP };
+    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 5) & 3;
+    int wood = (kind >> 2) & 7;
+    static const uint8_t dlo[5] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW, T_IRON_DOOR_LOW };
+    static const uint8_t dup[5] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP, T_IRON_DOOR_UP };
+    if (wood > 4) wood = 4;
     r_tile = upper ? dup[wood] : dlo[wood];
     r_tex = tex_atlas[r_tile];
     /* the door cell itself blocks light: take the brightest of the cell and
@@ -1067,7 +1065,7 @@ static void draw_door(int bx, int by, int bz, int kind)
     wx[2] = wx[1]; wz[2] = wz[1];
     wx[3] = wx[0]; wz[3] = wz[0];
     wy[0] = y0; wy[1] = y0; wy[2] = y0 + FQ; wy[3] = y0 + FQ;
-    const fix T16 = 64 * FQ;
+    const fix T16 = 16 * FQ;
     /* The door is one quad seen from both sides. On the back side the U
      * coordinates are swapped, so the artwork (panels, window, handle) keeps
      * its true orientation from either side instead of a mirror image. */
@@ -1134,8 +1132,8 @@ static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
         if (tex_rot == 1) v = 1 - v;
         else if (tex_rot == 2) { int t = u; u = v; v = t; }
         else if (tex_rot == 3) { int t = u; u = v; v = 1 - t; }
-        in[k].u = (fix)u << 22;
-        in[k].v = (fix)v << 22;
+        in[k].u = (fix)u << 20;
+        in[k].v = (fix)v << 20;
     }
     raster_poly(in);
 }
@@ -1337,7 +1335,7 @@ static const uint8_t mob_model_n[MOB_TYPES] = { 6, 6, 6, 10, 6, 6, 4, 6, 6 };
 
 /* One textured box of a mob model: 6 faces, back faces culled, depth-tested
  * in the same z-buffer as the world, lit by the cell light of the mob. */
-static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
+static void draw_mob_box(const uint32_t *tex, const uint32_t *btex, fix mx, fix my, fix mz,
                          fix x0, fix y0, fix z0, fix x1, fix y1, fix z1,
                          int cs, int sn, int light)
 {
@@ -1369,7 +1367,7 @@ static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
             in[k].u = (fix)c->u << 20;
             in[k].v = (fix)c->v << 20;
         }
-        r_tex = tex;
+        r_tex = (btex && dir != 4) ? btex : tex;   /* player: front tile on the front face only, skin back on the other faces */
         r_m = (bshade[dir] * light) >> 8;
         r_cut = 1;                     /* nearest texels, no mip chain */
         r_small = 1;                   /* 16x16 face tile */
@@ -1424,6 +1422,32 @@ static void draw_mob_shadow(struct mob *m)
     raster_poly(in);
 }
 
+/* Player model for the third-person camera: the same blocky layout as the
+ * humanoid mobs (legs, body, arms, head in 1/16 block units, 1.875 blocks
+ * tall), textured with the player's own skin (steve.png, WCMOB_PLAYER). */
+static const struct mobpart mm_player[] = {
+    { 2, -4, 0, -2, 0, 11, 2 },  { 2, 0, 0, -2, 4, 11, 2 },
+    { 1, -4, 11, -2, 4, 22, 2 },
+    { 3, -8, 11, -2, -4, 21, 2 }, { 3, 4, 11, -2, 8, 21, 2 },
+    { 0, -4, 22, -4, 4, 30, 4 },
+};
+static void draw_player_model(void)
+{
+    int cs = qcos(yaw), sn = qsin(yaw);
+    int lr, lg, lb;
+    light_sample(px >> 16, (py >> 16) + 1, pz >> 16, &lr, &lg, &lb);
+    int light = (lr * 2 + lg * 3 + lb) / 6;
+    if (light > 255) light = 255;
+    if (light < 24) light = 24;
+    for (int i = 0; i < 6; i++) {
+        const struct mobpart *p = &mm_player[i];
+        draw_mob_box(mob_tex[WCMOB_PLAYER][p->part], player_back_tex[p->part], px, py, pz,
+                     (fix)p->x0 << 12, (fix)p->y0 << 12, (fix)p->z0 << 12,
+                     (fix)p->x1 << 12, (fix)p->y1 << 12, (fix)p->z1 << 12,
+                     cs, sn, light);
+    }
+}
+
 static void draw_mob_model(struct mob *m)
 {
     int cs = qcos(m->yaw), sn = qsin(m->yaw);
@@ -1435,7 +1459,7 @@ static void draw_mob_model(struct mob *m)
     const struct mobpart *pp = mob_models[m->type];
     int n = mob_model_n[m->type];
     for (int i = 0; i < n; i++) {
-        draw_mob_box(mob_tex[m->type][pp[i].part], m->x, m->y, m->z,
+        draw_mob_box(mob_tex[m->type][pp[i].part], (const uint32_t *)0, m->x, m->y, m->z,
                      (fix)pp[i].x0 << 12, (fix)pp[i].y0 << 12, (fix)pp[i].z0 << 12,
                      (fix)pp[i].x1 << 12, (fix)pp[i].y1 << 12, (fix)pp[i].z1 << 12,
                      cs, sn, light);
@@ -1453,7 +1477,13 @@ static void draw_drop(struct drop *d)
     if (dx * dx + dy * dy + dz * dz > md * md) return;
     fix bob = (fix)(((timer_ticks() >> 1) & 15) << 11);
     fix cx = d->x, cy = d->y + (fix)(FQ / 6) + bob, cz = d->z;
-    fix hw = FQ / 8, hh = FQ / 4;
+    /* spin around the vertical axis: the billboard width follows |cos| and
+     * the texture mirrors past the half turn, like a turning Minecraft item */
+    int ang = (int)((timer_ticks() * 4) & 1023);
+    fix cs = qcos(ang);
+    fix wsc = cs < 0 ? -cs : cs;
+    fix hw = fmul(FQ / 8, wsc), hh = FQ / 4;
+    int flip = cs < 0;
     int lr, lg, lb;
     light_sample(bx, by + 1, bz, &lr, &lg, &lb);
     int l = (lr * 2 + lg * 3 + lb) / 6;
@@ -1471,10 +1501,11 @@ static void draw_drop(struct drop *d)
     fix hx = fmul(cam_rx, hw), hz = fmul(cam_rz, hw);
     const fix T16 = 16 * FQ;
     struct cpoly in[4];
-    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
-    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
-    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
-    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    fix u0 = flip ? T16 : 0, u1 = flip ? 0 : T16;
+    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = u0; in[0].v = T16;
+    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = u1; in[1].v = T16;
+    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = u1; in[2].v = 0;
+    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = u0; in[3].v = 0;
     for (int k = 0; k < 4; k++) {
         fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
         fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
@@ -1682,6 +1713,60 @@ static void draw_particles(void)
     }
 }
 
+/* Edge filter (FXAA-like) on a wxh image: at a pixel whose luminance jumps
+ * against its 4 neighbours the edge axis is the one with the larger luminance
+ * step; the pixel is then blended half way with the two neighbours ON that
+ * edge (the other axis). Flat areas keep their exact colour. Luminance is
+ * computed once per pixel into three rolling rows, so the pass is cheap on
+ * the emulated CPU. No tonemap here: the caller applies it. */
+static void fxaa_filter(const uint32_t *src, uint32_t *dst, int w, int h)
+{
+    static uint16_t lrow[3][MAX_RW];
+    int lf = -1;
+    for (int y = 0; y < h; y++) {
+        int y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < h ? y + 1 : h - 1;
+        while (lf < y1) {
+            lf++;
+            const uint32_t *lr = &src[lf * w];
+            uint16_t *ld = lrow[lf % 3];
+            for (int x = 0; x < w; x++) ld[x] = (uint16_t)aa_lum(lr[x]);
+        }
+        const uint32_t *row = &src[y * w];
+        const uint32_t *rown = &src[y0 * w];
+        const uint32_t *rows = &src[y1 * w];
+        const uint16_t *lc_ = lrow[y % 3];
+        const uint16_t *ln_ = lrow[y0 % 3];
+        const uint16_t *ls_ = lrow[y1 % 3];
+        uint32_t *d = &dst[y * w];
+        for (int x = 0; x < w; x++) {
+            int x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < w ? x + 1 : w - 1;
+            uint32_t c = row[x];
+            int lc = lc_[x], ln = ln_[x], ls = ls_[x], lw = lc_[x0], le = lc_[x1];
+            int lo = lc, hi = lc;
+            if (ln < lo) lo = ln; else if (ln > hi) hi = ln;
+            if (ls < lo) lo = ls; else if (ls > hi) hi = ls;
+            if (lw < lo) lo = lw; else if (lw > hi) hi = lw;
+            if (le < lo) lo = le; else if (le > hi) hi = le;
+            uint32_t res = c;
+            if (hi - lo > 28) {
+                int dh = ln - ls; if (dh < 0) dh = -dh;
+                int dv = lw - le; if (dv < 0) dv = -dv;
+                uint32_t a, b; int la, lb;
+                if (dh >= dv) { a = row[x0]; b = row[x1]; la = lw; lb = le; }
+                else { a = rown[x]; b = rows[x]; la = ln; lb = ls; }
+                int ld = la - lb; if (ld < 0) ld = -ld;
+                if (ld < hi - lo) {
+                    int r = ((int)((c >> 16) & 255) * 2 + (int)((a >> 16) & 255) + (int)((b >> 16) & 255)) >> 2;
+                    int g = ((int)((c >> 8) & 255) * 2 + (int)((a >> 8) & 255) + (int)((b >> 8) & 255)) >> 2;
+                    int bl = ((int)(c & 255) * 2 + (int)(a & 255) + (int)(b & 255)) >> 2;
+                    res = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+                }
+            }
+            d[x] = tone_px(res);
+        }
+    }
+}
+
 static void render_world(int ww, int wh)
 {
     /* Anti-aliasing mode (aa_ssaa in wincraft.c, /aa and auto fallback):
@@ -1697,9 +1782,9 @@ static void render_world(int ww, int wh)
     if (ow > MAX_OW) ow = MAX_OW;
     if (oh > MAX_OH) oh = MAX_OH;
     int ssaa = aa_ssaa;
-    int half = aa_half && !ssaa;   /* auto fallback tier: half-res, upscaled 2x */
     int ssf = ssaa ? (aa_ssf >= 3 ? 3 : 2) : 0;   /* supersampling factor: 2x or 3x */
     if (ssf > 2 && (ow * ssf > MAX_RW || oh * ssf > MAX_RH)) ssf = 2;
+    int half = aa_half && !ssaa;   /* last-resort slow host tier: half res + FXAA + bilinear 2x upscale */
     r_fast = !ssaa;                /* full trilinear + 4x aniso with SSAA, fast tier otherwise */
     int rw = ssf ? ow * ssf : half ? (ow + 1) / 2 : ow;
     int rh = ssf ? oh * ssf : half ? (oh + 1) / 2 : oh;
@@ -1721,14 +1806,14 @@ static void render_world(int ww, int wh)
     }
 
     compute_sky();
-    if (weather_rain) {
+    if (weather_rain && !dim) {
         /* rainy sky: darker zenith and horizon, greyer clouds */
         sky_r = fmul(sky_r, 53000); sky_g = fmul(sky_g, 53000); sky_b = fmul(sky_b, 53000);
         horizon_r = fmul(horizon_r, 53000); horizon_g = fmul(horizon_g, 53000); horizon_b = fmul(horizon_b, 53000);
     }
     {
         int l = (int)(day_light >> 16);
-        if (weather_rain) l = l * 4 / 5;
+        if (weather_rain && !dim) l = l * 4 / 5;
         if (l > 235) l = 235;
         int cr = l + 18, cg = l + 18, cb = l + 24;
         if (cr > 255) cr = 255;
@@ -1741,6 +1826,32 @@ static void render_world(int ww, int wh)
     fix vox = pano_mode ? pano_x : px;
     fix voy = (pano_mode ? pano_y : py) + EYE_HEIGHT;
     fix voz = pano_mode ? pano_z : pz;
+    /* third-person camera (lot 0.1.814): the eye stays the ray-cast origin,
+     * the camera moves 4 blocks back (mode 1) or 4 blocks in front and turns
+     * around to face the player (mode 2). The boom stops before a solid
+     * block so the camera never sits inside terrain. */
+    if (!pano_mode && cam_mode) {
+        int sy = qsin(yaw), cy = qcos(yaw), sp = qsin(pitch), cp = qcos(pitch);
+        fix fx = fmul(sy, cp), fy = sp, fz = -fmul(cy, cp);
+        fix dx = cam_mode == 1 ? -fx : fx;
+        fix dy = cam_mode == 1 ? -fy : fy;
+        fix dz = cam_mode == 1 ? -fz : fz;
+        fix dist = 4 * FQ;
+        fix ey = py + EYE_HEIGHT;
+        for (fix d = FQ / 4; d <= 4 * FQ; d += FQ / 8) {
+            int bx = (int)((px + fmul(dx, d)) >> 16);
+            int by = (int)((ey + fmul(dy, d)) >> 16);
+            int bz = (int)((pz + fmul(dz, d)) >> 16);
+            if (bx < 0 || bx >= WX || by < 0 || by >= WY || bz < 0 || bz >= WZ) { dist = d - FQ / 8; break; }
+            uint8_t b = world[widx(bx, by, bz)];
+            if (bdef[b].solid && !is_liquid(b) && !is_plant(b)) { dist = d - FQ / 8; break; }
+        }
+        if (dist < FQ / 4) dist = FQ / 4;
+        vox = px + fmul(dx, dist);
+        voy = ey + fmul(dy, dist);
+        voz = pz + fmul(dz, dist);
+        if (cam_mode == 2) { vyaw = (yaw + 512) & 1023; vpitch = -pitch; }
+    }
     {
         int sy = qsin(vyaw), cy = qcos(vyaw), sp = qsin(vpitch), cp = qcos(vpitch);
         cam_fx = fmul(sy, cp); cam_fy = sp; cam_fz = -fmul(cy, cp);
@@ -1755,7 +1866,9 @@ static void render_world(int ww, int wh)
     if (maxdist > 48) maxdist = 48;
     r_maxd = maxdist;
     fix max_t = maxdist << 16;
-    fix fogstart = fmul(max_t, 43000);
+    /* lot 0.1.841: dense crimson haze in the Nether (fog colour comes from
+     * the horizon colour set by compute_sky) */
+    fix fogstart = fmul(max_t, dim ? 30000 : 43000);
     r_fogstart0 = fogstart;
     r_fogmaxt = max_t;
     r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
@@ -1792,9 +1905,9 @@ static void render_world(int ww, int wh)
             fix s1 = fmul(dx1, sun_dx) + sdy + fmul(dz1, sun_dz);
             sky_row_sun0 = s0;
             sky_row_dsun = (fix)(((int64_t)(s1 - s0) * 128) / rw);
-            sky_row_sunctr = sun_dy > 0 ? ((s0 > 60000 || s1 > 60000)) : ((s0 < -60000 || s1 < -60000));
-            sky_row_stars = (is_night_now && row_dy > 0) ? 1 : 0;
-            if (CLOUDS_ON && row_dy > 6000) {
+            sky_row_sunctr = (!dim && sun_dy > 0) ? ((s0 > 60000 || s1 > 60000)) : ((s0 < -60000 || s1 < -60000));
+            sky_row_stars = (!dim && is_night_now && row_dy > 0) ? 1 : 0;
+            if (!dim && CLOUDS_ON && row_dy > 6000) {
                 fix invh = fdiv((fix)(56 << 16), row_dy);
                 fix cx0 = fmul(dx0, invh) + cloud_x, cx1 = fmul(dx1, invh) + cloud_x;
                 fix cz0 = fmul(dz0, invh) + cloud_z, cz1 = fmul(dz1, invh) + cloud_z;
@@ -1891,13 +2004,16 @@ static void render_world(int ww, int wh)
         int nt = chunk_ntorch[ci];
         for (int i = 0; i < nt; i++) {
             uint16_t t = chunk_torch[ci][i];
-            draw_torch(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7),
-                       (int)((t >> 12) & 7), ttex);
+            {
+                int tk = (int)((t >> 12) & 7);
+                const uint32_t *tt = tk == 6 ? rt_torch_tex[0] : tk == 7 ? rt_torch_tex[1] : ttex;
+                draw_torch(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), tk, tt);
+            }
         }
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {
             uint32_t t = chunk_door[ci][i];
-            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 63));
+            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 127));
         }
         int nb = chunk_nbox[ci];
         for (int i = 0; i < nb; i++) {
@@ -1947,7 +2063,8 @@ static void render_world(int ww, int wh)
         for (int k = 0; k < ntf; k++) {
             uint32_t f = tf_f[k];
             int blk = (int)((f >> 15) & 255);
-            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA : LAVA_ALPHA;
+            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA :
+                      is_portal(blk) ? GLASS_ALPHA : LAVA_ALPHA;
             int bx_ = tf_x0[k] + (int)(f & 7), by_ = (int)((f >> 6) & 63), bz_ = tf_z0[k] + (int)((f >> 3) & 7);
             int fdir = (int)((f >> 12) & 7);
             draw_face(bx_, by_, bz_, fdir, blk);
@@ -2007,7 +2124,8 @@ static void render_world(int ww, int wh)
             draw_mob_shadow(m);
             draw_mob_model(m);
         }
-        draw_arm_view();
+        if (cam_mode) draw_player_model();
+        if (cam_mode == 0) draw_arm_view();
         for (int i = 0; i < MAX_DROPS; i++)
             if (drops[i].alive) draw_drop(&drops[i]);
         for (int i = 0; i < MAX_ARROWS; i++) {
@@ -2032,6 +2150,8 @@ static void render_world(int ww, int wh)
         }
         draw_particles();
     }
+    int tm_inline = 0;
+    if (!tm_ready) tonemap_init();
     if (ssaa) {
         /* Supersampling resolve: box average of the ssf x ssf internal samples
          * (view_fb is rw x rh = ssf*ow x ssf*oh). 2x by default, 3x with
@@ -2057,13 +2177,46 @@ static void render_world(int ww, int wh)
             }
         }
     } else if (half) {
-        /* slow-host auto tier: the scene was rendered at half resolution;
-         * each internal pixel is repeated 2x2 into the output frame */
+        /* slow-host tier (auto only): the 3D view was rendered at half
+         * resolution; FXAA smooths its edges and applies the tonemap at that
+         * resolution (scratch in view_zb, no longer needed), then the frame is
+         * upscaled 2x with a separable bilinear filter (vertical blend into
+         * one row, horizontal blend onto the output row; no tonemap per output
+         * pixel, the half-res pixels are already toned). The 2x2 block copy of
+         * the old fallback is gone: the upscaled view is soft, never pixelated
+         * blocks, and the HUD stays at full resolution. */
+        static uint32_t vrow[MAX_RW];
+        fxaa_filter(view_fb, view_zb, rw, rh);
         for (int y = 0; y < oh; y++) {
-            const uint32_t *sr = &view_fb[(y >> 1) * rw];
+            int vy = y * 32768 - 16384;          /* (y+0.5)/2 - 0.5 in Q16 */
+            int y0 = vy >> 16, fy = (vy >> 8) & 255;
+            if (y0 < 0) { y0 = 0; fy = 0; }
+            int y1 = y0 + 1 < rh ? y0 + 1 : rh - 1;
+            const uint32_t *r0 = &view_zb[y0 * rw];
+            const uint32_t *r1 = &view_zb[y1 * rw];
+            int iy = 256 - fy;
+            for (int x = 0; x < rw; x++) {
+                uint32_t a = r0[x], b = r1[x];
+                int rr = ((int)((a >> 16) & 255) * iy + (int)((b >> 16) & 255) * fy) >> 8;
+                int gg = ((int)((a >> 8) & 255) * iy + (int)((b >> 8) & 255) * fy) >> 8;
+                int bb = ((int)(a & 255) * iy + (int)(b & 255) * fy) >> 8;
+                vrow[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+            }
             uint32_t *d = &view_out[y * ow];
-            for (int x = 0; x < ow; x++) d[x] = sr[x >> 1];
+            for (int x = 0; x < ow; x++) {
+                int vx = x * 32768 - 16384;
+                int x0 = vx >> 16, fx = (vx >> 8) & 255;
+                if (x0 < 0) { x0 = 0; fx = 0; }
+                int x1 = x0 + 1 < rw ? x0 + 1 : rw - 1;
+                uint32_t a = vrow[x0], b = vrow[x1];
+                int ix = 256 - fx;
+                int rr = ((int)((a >> 16) & 255) * ix + (int)((b >> 16) & 255) * fx) >> 8;
+                int gg = ((int)((a >> 8) & 255) * ix + (int)((b >> 8) & 255) * fx) >> 8;
+                int bb = ((int)(a & 255) * ix + (int)(b & 255) * fx) >> 8;
+                d[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+            }
         }
+        tm_inline = 1;
     } else {
         /* Edge filter (FXAA-like, one pass at output resolution, no extra
          * framebuffer): used when 2x supersampling is not active (/aa fxaa,
@@ -2072,43 +2225,59 @@ static void render_world(int ww, int wh)
          * the edge axis is the one with the larger luminance step; the pixel
          * is then blended half way with the two neighbours ON that edge (the
          * other axis), which smooths stair-stepped block silhouettes, water
-         * edges and thin sprites while flat areas keep their exact colour. */
+         * edges and thin sprites while flat areas keep their exact colour.
+         * Luminance is computed once per internal pixel into three rolling
+         * rows (cheaper on the emulated CPU), and the filmic tonemap is
+         * applied inline so the frame is not walked a second time. */
+        static uint16_t lrow[3][MAX_RW];
+        int lf = -1;
         for (int y = 0; y < oh; y++) {
             int y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < rh ? y + 1 : rh - 1;
+            while (lf < y1) {
+                lf++;
+                const uint32_t *lr = &view_fb[lf * rw];
+                uint16_t *ld = lrow[lf % 3];
+                for (int x = 0; x < rw; x++) ld[x] = (uint16_t)aa_lum(lr[x]);
+            }
             const uint32_t *row = &view_fb[y * rw];
             const uint32_t *rown = &view_fb[y0 * rw];
             const uint32_t *rows = &view_fb[y1 * rw];
+            const uint16_t *lc_ = lrow[y % 3];
+            const uint16_t *ln_ = lrow[y0 % 3];
+            const uint16_t *ls_ = lrow[y1 % 3];
             uint32_t *d = &view_out[y * ow];
             for (int x = 0; x < ow; x++) {
                 int x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < rw ? x + 1 : rw - 1;
                 uint32_t c = row[x];
-                uint32_t nc = rown[x], sc = rows[x], wc = row[x0], ec = row[x1];
-                int lc = aa_lum(c), ln = aa_lum(nc), ls = aa_lum(sc), lw = aa_lum(wc), le = aa_lum(ec);
+                int lc = lc_[x], ln = ln_[x], ls = ls_[x], lw = lc_[x0], le = lc_[x1];
                 int lo = lc, hi = lc;
                 if (ln < lo) lo = ln; else if (ln > hi) hi = ln;
                 if (ls < lo) lo = ls; else if (ls > hi) hi = ls;
                 if (lw < lo) lo = lw; else if (lw > hi) hi = lw;
                 if (le < lo) lo = le; else if (le > hi) hi = le;
+                uint32_t res = c;
                 if (hi - lo > 28) {
                     int dh = ln - ls; if (dh < 0) dh = -dh;
                     int dv = lw - le; if (dv < 0) dv = -dv;
                     uint32_t a, b; int la, lb;
-                    if (dh >= dv) { a = wc; b = ec; la = lw; lb = le; }   /* horizontal edge: blend along x */
-                    else { a = nc; b = sc; la = ln; lb = ls; }
+                    if (dh >= dv) { a = row[x0]; b = row[x1]; la = lw; lb = le; }   /* horizontal edge: blend along x */
+                    else { a = rown[x]; b = rows[x]; la = ln; lb = ls; }
                     int ld = la - lb; if (ld < 0) ld = -ld;
                     if (ld < hi - lo) {
                         int r = ((int)((c >> 16) & 255) * 2 + (int)((a >> 16) & 255) + (int)((b >> 16) & 255)) >> 2;
                         int g = ((int)((c >> 8) & 255) * 2 + (int)((a >> 8) & 255) + (int)((b >> 8) & 255)) >> 2;
                         int bl = ((int)(c & 255) * 2 + (int)(a & 255) + (int)(b & 255)) >> 2;
-                        d[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
-                    } else d[x] = c;
-                } else d[x] = c;
+                        res = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+                    }
+                }
+                d[x] = tone_px(res);
             }
         }
+        tm_inline = 1;
     }
-    /* filmic tonemap + saturation pass on the output frame */
-    if (!tm_ready) tonemap_init();
-    {
+    /* filmic tonemap + saturation pass on the output frame (SSAA resolve
+     * only; the edge-filter path applies it inline above) */
+    if (!tm_inline) {
         int np = ow * oh;
         for (int i = 0; i < np; i++) view_out[i] = tone_px(view_out[i]);
     }

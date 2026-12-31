@@ -176,6 +176,53 @@ static inline int dfd_next_fat_mount(const char *text, const char **cursor,
     return 0;
 }
 
+/* Generic /proc/mounts parser (0.1.823): every line is
+ * device mountpoint fstype options dump pass.  Copies mountpoint and fstype
+ * into the caller buffers.  Returns 1 on a mount entry, 0 at end of text. */
+static inline int dfd_next_mount(const char *text, const char **cursor,
+                                 char *mp, int mp_cap, char *fstype, int ft_cap)
+{
+    const char *p = cursor && *cursor ? *cursor : text;
+    while (p && *p) {
+        const char *e = p;
+        while (*e && *e != '\n')
+            e++;
+        const char *fields[3];
+        int flens[3];
+        int nf = 0;
+        const char *q = p;
+        while (q < e && nf < 3) {
+            while (q < e && (*q == ' ' || *q == '\t'))
+                q++;
+            if (q >= e)
+                break;
+            const char *b = q;
+            while (q < e && *q != ' ' && *q != '\t')
+                q++;
+            fields[nf] = b;
+            flens[nf] = (int)(q - b);
+            nf++;
+        }
+        p = e;
+        if (*p == '\n')
+            p++;
+        if (cursor)
+            *cursor = p;
+        if (nf >= 3 && flens[1] > 0) {
+            int n = flens[1] < mp_cap - 1 ? flens[1] : mp_cap - 1;
+            for (int k = 0; k < n; k++) mp[k] = fields[1][k];
+            mp[n] = '\0';
+            n = flens[2] < ft_cap - 1 ? flens[2] : ft_cap - 1;
+            for (int k = 0; k < n; k++) fstype[k] = fields[2][k];
+            fstype[n] = '\0';
+            return 1;
+        }
+    }
+    if (cursor)
+        *cursor = p;
+    return 0;
+}
+
 static inline int dfd_key(const char *p, const char *colon, const char *key)
 {
     const char *k = key;
@@ -238,4 +285,11 @@ static inline int dfd_meminfo(const char *text, uint64_t *total_kb,
     return have_total;
 }
 
+
+/* Bytes reported by du: FAT reports allocated clusters in st.blocks; other
+ * filesystems leave blocks at 0 and du falls back to st.size. */
+static inline uint64_t dfd_du_bytes(uint64_t size, uint64_t blocks)
+{
+    return blocks > 0 ? blocks * 512ULL : size;
+}
 #endif

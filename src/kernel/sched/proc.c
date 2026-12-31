@@ -127,6 +127,74 @@ void proc_fx_init(void)
 }
 
 static struct proc table[PROC_MAX];
+/* Exported for the assembly SYS_SCHED_YIELD short path (stubs.asm): 1 when
+ * at least one task is READY, so a yield with no competitor can return 0
+ * without saving the frame or entering the scheduler. Recomputed after every
+ * process state change; the current task is RUNNING when it issues a syscall,
+ * so any READY slot is another task. */
+volatile uint64_t wc_yield_other_ready;
+static void proc_refresh_yield_guard(void)
+{
+    int ready = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state == PROC_READY) {
+            ready = 1;
+            break;
+        }
+    }
+    wc_yield_other_ready = (uint64_t)ready;
+}
+#define PROC_SET_STATE(p, st) do { (p)->state = (st); \
+                                   proc_refresh_yield_guard(); } while (0)
+
+/* Wake latency: stamp the TSC when a blocked task becomes READY and account
+ * it when the scheduler resumes that task. A task woken by an interrupt or by
+ * another task carries wake_boost so the next timer tick does not keep the
+ * current task for the rest of its quantum while the new one waits. */
+#ifndef WC_WAKE_BOOST
+#define WC_WAKE_BOOST 1
+#endif
+static uint64_t wake_count;
+static uint64_t wake_tsc_total;
+static uint64_t wake_tsc_max;
+
+static void wake_mark(struct proc *p)
+{
+    if (p->wake_tsc == 0)
+        p->wake_tsc = perf_rdtsc();
+#if WC_WAKE_BOOST
+    p->wake_boost = 1;
+#else
+    p->wake_boost = 0;
+#endif
+}
+
+static void wake_account(struct proc *p)
+{
+    if (p->wake_tsc != 0) {
+        uint64_t now = perf_rdtsc();
+        if (now > p->wake_tsc) {
+            uint64_t d = now - p->wake_tsc;
+            wake_count++;
+            wake_tsc_total += d;
+            if (d > wake_tsc_max)
+                wake_tsc_max = d;
+        }
+        p->wake_tsc = 0;
+    }
+    p->wake_boost = 0;
+}
+
+void proc_wake_stats(uint64_t *count, uint64_t *avg_cycles,
+                     uint64_t *max_cycles)
+{
+    if (count != NULL)
+        *count = wake_count;
+    if (avg_cycles != NULL)
+        *avg_cycles = wake_count ? wake_tsc_total / wake_count : 0;
+    if (max_cycles != NULL)
+        *max_cycles = wake_tsc_max;
+}
 /* One private 16 KiB kernel stack per table slot. The CPU loads a task's stack
  * top from TSS.RSP0 on every ring 3 -> ring 0 transition, so two tasks never
  * share a kernel stack, and the bottom 64 bytes hold a canary checked on every
@@ -552,6 +620,8 @@ static void proc_free_space(struct proc *p)
     memset(p->env, 0, sizeof p->env);
     p->cwd[0] = '\0';
     p->sleep_until = 0;
+    p->wake_tsc = 0;
+    p->wake_boost = 0;
     p->pipe_armed = 0;
     p->pipe_id = -1;
     p->pipe_wait = 0;
@@ -829,7 +899,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->pipe_id = -1;
     p->npages = 0;
     p->ntables = 0;
-    p->state = PROC_FREE;
+    PROC_SET_STATE(p, PROC_FREE);
 
     uint64_t *old_working = paging_get_working();
     paging_set_table_sink(p->tables, &p->ntables, PROC_TABLES_MAX);
@@ -934,7 +1004,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
      * up with the existing tasks — a long-running hog lost most of its share
      * right after a normal process was spawned. */
     uint64_t born_vtime = proc_min_vtime();
-    p->state = PROC_READY;
+    PROC_SET_STATE(p, PROC_READY);
     p->vruntime = born_vtime;
     name_copy(p->name, path);
 
@@ -978,6 +1048,7 @@ const char *proc_state_name(int state)
     case PROC_RUNNING: return "running";
     case PROC_EXITED:  return "zombie";
     case PROC_BLOCKED: return "blocked";
+    case PROC_STOPPED: return "stopped";
     case PROC_KERNEL:  return "kernel";
     default:           return "unknown";
     }
@@ -1179,7 +1250,7 @@ int proc_fork(struct syscall_frame *f)
         return WC_ENOMEM;
     struct proc *ch = &table[slot];
     memset(ch, 0, sizeof *ch);
-    ch->state = PROC_FREE;
+    PROC_SET_STATE(ch, PROC_FREE);
     ch->pipe_id = -1;
     fds_clone(ch->fds, par->fds);
     memcpy(ch->env, par->env, sizeof ch->env);
@@ -1280,7 +1351,7 @@ int proc_fork(struct syscall_frame *f)
         proc_free_mem(ch);
         proc_mmap_fork_cleanup(ch);
         fds_release_all(ch->fds);
-        ch->state = PROC_FREE;
+        PROC_SET_STATE(ch, PROC_FREE);
         return WC_ENOMEM;
     }
 
@@ -1292,7 +1363,7 @@ int proc_fork(struct syscall_frame *f)
     ch->slice_left = proc_quantum_ticks(ch->priority);
     ch->vruntime = proc_min_vtime();
     ch->pid = next_pid++;
-    ch->state = PROC_READY;
+    PROC_SET_STATE(ch, PROC_READY);
     kstack_bind(ch, slot);
     elf_dl_fork(par->pid, ch->pid);
 
@@ -1420,6 +1491,8 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->cmdline_len = tmp.cmdline_len;
     name_copy(p->name, path);
     p->sleep_until = 0;
+    p->wake_tsc = 0;
+    p->wake_boost = 0;
     p->pipe_armed = 0;
     p->pipe_wait = 0;
     p->pipe_id = -1;
@@ -1477,7 +1550,8 @@ void proc_sleep_tick(void)
         if (p->blocked_on == BLOCK_SLEEP) {
             if (p->sleep_until > now)
                 continue;
-            p->state = PROC_READY;
+            PROC_SET_STATE(p, PROC_READY);
+            wake_mark(p);
             p->blocked_on = BLOCK_NONE;
             p->sleep_until = 0;
             p->ctx.rax = 0;
@@ -1486,7 +1560,8 @@ void proc_sleep_tick(void)
         }
         if (p->blocked_on == BLOCK_POLL && p->poll_armed &&
             p->poll_deadline != 0 && p->poll_deadline <= now) {
-            p->state = PROC_READY;
+            PROC_SET_STATE(p, PROC_READY);
+            wake_mark(p);
             p->blocked_on = BLOCK_NONE;
             p->vruntime = proc_min_vtime();
         }
@@ -1521,7 +1596,8 @@ void proc_pipe_wake(int pipe_id, int for_write)
             continue;
         if (p->pipe_wait != (for_write ? 2 : 1))
             continue;
-        p->state = PROC_READY;
+        PROC_SET_STATE(p, PROC_READY);
+        wake_mark(p);
         p->blocked_on = BLOCK_NONE;
         p->vruntime = v;
         if (p->blocked_on == BLOCK_NONE && !p->poll_armed)
@@ -1555,7 +1631,8 @@ void proc_fcntl_wake_pid(int pid)
         if (p->pid != pid || p->state != PROC_BLOCKED ||
             p->blocked_on != BLOCK_FCNTL || !p->fcntl_armed)
             continue;
-        p->state = PROC_READY;
+        PROC_SET_STATE(p, PROC_READY);
+        wake_mark(p);
         p->blocked_on = BLOCK_NONE;
         p->vruntime = proc_min_vtime();
     }
@@ -1570,10 +1647,31 @@ void proc_poll_notify(void)
             continue;
         if (unix_poll_ready(p) <= 0)
             continue;
-        p->state = PROC_READY;
+        PROC_SET_STATE(p, PROC_READY);
+        wake_mark(p);
         p->blocked_on = BLOCK_NONE;
         p->vruntime = proc_min_vtime();
     }
+}
+
+/* True when a live process has its cwd at or below `path`.  umount uses
+ * this so a mount point that somebody is standing in is refused as busy. */
+int proc_any_cwd_under(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    size_t pl = strlen(path);
+    while (pl > 1 && path[pl - 1] == '/')
+        pl--;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->cwd[0] == '\0')
+            continue;
+        if (strncmp(p->cwd, path, pl) == 0 &&
+            (p->cwd[pl] == '\0' || p->cwd[pl] == '/'))
+            return 1;
+    }
+    return 0;
 }
 
 int proc_list_entries(struct wc_proc_entry *out, int cap)
@@ -1589,6 +1687,8 @@ int proc_list_entries(struct wc_proc_entry *out, int cap)
         out[n].ppid = p->parent;
         out[n].state = p->state;
         out[n].reserved = 0;
+        out[n].uid = (int32_t)p->uid;
+        out[n].reserved2 = 0;
         const char *base = p->name;
         for (const char *s = p->name; *s; s++)
             if (*s == '/')
@@ -1647,7 +1747,7 @@ int proc_shell_start(void)
         kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */
         p->pgid = p->pid;
-        p->state = PROC_KERNEL;
+        PROC_SET_STATE(p, PROC_KERNEL);
         p->priority = PROC_PRIO_DEFAULT;
         name_copy(p->name, "shell");
         shell_pid = p->pid;
@@ -1698,14 +1798,15 @@ static int sig_first(uint64_t m)
 
 static int sig_default_fatal(int sig)
 {
-    if (sig == SIGCHLD || sig == SIGCONT)
+    if (sig == SIGCHLD || sig == SIGCONT || sig == SIGSTOP || sig == SIGTSTP)
         return 0;
     return 1;
 }
 
 static void sig_wake_blocked(struct proc *p)
 {
-    p->state = PROC_READY;
+    PROC_SET_STATE(p, PROC_READY);
+    wake_mark(p);
     p->blocked_on = BLOCK_NONE;
     p->vruntime = proc_min_vtime();
 }
@@ -2085,7 +2186,8 @@ static void wake_parent(int c, int code)
                 return;         /* waiting for a different child */
             int pid = cc->pid;
             uint64_t v = proc_min_vtime();
-            pp->state = PROC_READY;
+            PROC_SET_STATE(pp, PROC_READY);
+            wake_mark(pp);
             pp->vruntime = v;
             pp->ctx.rax = (uint64_t)pid;
             pp->wake_code = code;
@@ -2095,7 +2197,7 @@ static void wake_parent(int c, int code)
             /* The promise has been made, so the zombie has been answered.
              * Everything a slot kept alive for — its pid and its exit code — is
              * on its way to the one process allowed to collect them. */
-            cc->state = PROC_FREE;
+            PROC_SET_STATE(cc, PROC_FREE);
             cc->parent = 0;
             cc->exit_code = 0;
             cc->wait_out = 0;
@@ -2201,13 +2303,13 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     table[c].fx_valid = 1;
     if (mode == SWITCH_EXIT) {
         table[c].exit_code = code;
-        table[c].state = PROC_EXITED;
+        PROC_SET_STATE(&table[c], PROC_EXITED);
         record_exit(table[c].pid, code);
         proc_release_keys(&table[c]);
     } else if (mode == SWITCH_BLOCK) {
-        table[c].state = PROC_BLOCKED;
+        PROC_SET_STATE(&table[c], PROC_BLOCKED);
     } else {
-        table[c].state = PROC_READY;
+        PROC_SET_STATE(&table[c], PROC_READY);
         table[c].ctx.rax = 0;      /* sched_yield() returns 0 when resumed */
         /* A voluntary yield hands back the rest of its quantum, so charge a
          * quantum of virtual time just like a timer preemption would. Without
@@ -2215,7 +2317,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
          * vruntime and can monopolise an equal-priority peer — seen when the
          * reaper's three yields kept selecting the reaper instead of letting
          * the bell run, and when a worker that yields each step starved hogs. */
-        if (mode == SWITCH_YIELD)
+        if (mode == SWITCH_YIELD || mode == SWITCH_YIELD_PURE)
             table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
     }
 
@@ -2242,7 +2344,12 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * EXITED one is freed here exactly as the successor path frees it (after
      * paging away from its CR3), then named by proc_reap_live() once we are back
      * in the kernel. */
-    if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
+    /* A pure benchmark handoff (SYS_SCHED_YIELD_PURE) keeps the visit going:
+     * it does not spend the repaint/input budget, so ring 3 can time a real
+     * switch without the idle hlt loop. Timer preemption still increments
+     * visit_slices in proc_timer_preempt(), so a rogue loop is bounded. */
+    if (mode != SWITCH_YIELD_PURE && sched_idle_driven &&
+        ++visit_slices >= WC_VISIT_SLICES)
         sched_unwind_to_idle(mode == SWITCH_EXIT ? c : -1);
 
     int n = pick_ready(rr);
@@ -2252,7 +2359,8 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
         proc_publish_current();
-        q->state = PROC_RUNNING;
+        PROC_SET_STATE(q, PROC_RUNNING);
+        wake_account(q);
         q->slice_left = proc_quantum_ticks(q->priority);
         q->wait_ticks = 0;
         rr = (n + 1) % PROC_MAX;
@@ -2351,6 +2459,19 @@ void proc_yield(struct syscall_frame *f)
     sched_switch(f, SWITCH_YIELD, 0);
 }
 
+/* Syscall 138: cooperative handoff that does not count against the visit's
+ * WC_VISIT_SLICES budget. Same state transition as a normal yield, so the
+ * peer is picked by the normal scheduler; only the idle-loop return is
+ * skipped. */
+void proc_yield_pure(struct syscall_frame *f)
+{
+    if (current < 0) {
+        f->rax = 0;
+        return;
+    }
+    sched_switch(f, SWITCH_YIELD_PURE, 0);
+}
+
 /* Timer-driven preemption — the step beyond the cooperative switch.
  *
  * A tick that lands on a ring-3 process interrupts it mid-instruction, and the
@@ -2375,7 +2496,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     table[c].ctx = *f;
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
-    table[c].state = PROC_READY;
+    PROC_SET_STATE(&table[c], PROC_READY);
     table[c].wait_ticks = 0;
     table[c].cpu_ticks++;
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
@@ -2435,7 +2556,7 @@ int proc_timer_preempt(struct syscall_frame *f)
         }
     }
     int n = pick_ready_excluding(rr, c);
-    if (n >= 0) {
+    if (n >= 0 && !table[n].wake_boost) {
         int cur_level = sched_level(table[c].priority);
         int new_level = sched_level(table[n].priority);
         if (sched_keep_current(cur_level, new_level, table[c].slice_left))
@@ -2466,14 +2587,15 @@ int proc_timer_preempt(struct syscall_frame *f)
          * arrival does not preempt instantly on a stale zero slice. */
         if (table[c].slice_left <= 0)
             table[c].slice_left = proc_quantum_ticks(table[c].priority);
-        table[c].state = PROC_RUNNING;
+        PROC_SET_STATE(&table[c], PROC_RUNNING);
         return 0;
     }
 
     struct proc *q = &table[n];
     current = n;
     proc_publish_current();
-    q->state = PROC_RUNNING;
+    PROC_SET_STATE(q, PROC_RUNNING);
+    wake_account(q);
     q->slice_left = proc_quantum_ticks(q->priority);
     q->wait_ticks = 0;
     rr = (n + 1) % PROC_MAX;
@@ -2589,7 +2711,7 @@ int proc_wait(struct syscall_frame *f, uint64_t uout)
                     return WC_EFAULT;
                 memcpy((void *)(uintptr_t)uout, &code, sizeof code);
             }
-            z->state = PROC_FREE;
+            PROC_SET_STATE(z, PROC_FREE);
             z->parent = 0;
             z->wait_out = 0;
             z->wake_pending = 0;
@@ -2632,9 +2754,30 @@ int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
 
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *z = &table[i];
-        if (z->state != PROC_EXITED || z->parent != p->pid)
+        if (z->parent != p->pid || !wait_filter_matches(filter, z))
             continue;
-        if (!wait_filter_matches(filter, z))
+        if (z->state == PROC_STOPPED && (options & WC_WUNTRACED) &&
+            !z->stop_reported) {
+            int code = WC_WAIT_STOPPED | (z->stop_sig & 0xFF);
+            if (uout != 0) {
+                if (!user_write_ok(uout, sizeof code))
+                    return WC_EFAULT;
+                memcpy((void *)(uintptr_t)uout, &code, sizeof code);
+            }
+            z->stop_reported = 1;
+            return z->pid;
+        }
+        if ((options & WC_WCONTINUED) && z->cont_reported) {
+            int code = WC_WAIT_CONTINUED | (SIGCONT & 0xFF);
+            if (uout != 0) {
+                if (!user_write_ok(uout, sizeof code))
+                    return WC_EFAULT;
+                memcpy((void *)(uintptr_t)uout, &code, sizeof code);
+            }
+            z->cont_reported = 0;
+            return z->pid;
+        }
+        if (z->state != PROC_EXITED)
             continue;
         int zpid = z->pid, code = z->exit_code;
         if (uout != 0) {
@@ -2642,7 +2785,7 @@ int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
                 return WC_EFAULT;
             memcpy((void *)(uintptr_t)uout, &code, sizeof code);
         }
-        z->state = PROC_FREE;
+        PROC_SET_STATE(z, PROC_FREE);
         z->parent = 0;
         z->wait_out = 0;
         z->wake_pending = 0;
@@ -2655,7 +2798,7 @@ int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
         if (c->parent != p->pid || !wait_filter_matches(filter, c))
             continue;
         if (c->state == PROC_READY || c->state == PROC_RUNNING ||
-            c->state == PROC_BLOCKED)
+            c->state == PROC_BLOCKED || c->state == PROC_STOPPED)
             live = 1;
     }
     if (!live)
@@ -2809,7 +2952,8 @@ static void proc_keyboard_claim(struct proc *p)
             continue;
         o->in_ready = 2;
         o->blocked_on = BLOCK_NONE;
-        o->state = PROC_READY;
+        PROC_SET_STATE(o, PROC_READY);
+        wake_mark(o);
         serial_write("proc: pid ");
         serial_write_dec((uint64_t)prev);
         serial_write(" lost the keyboard to pid ");
@@ -2923,7 +3067,8 @@ void proc_input_wake(int pid)
             p->blocked_on = BLOCK_NONE;
             p->in_ready = 1;
             p->vruntime = proc_min_vtime();
-            p->state = PROC_READY;
+            PROC_SET_STATE(p, PROC_READY);
+            wake_mark(p);
         }
         break;
     }
@@ -2977,6 +3122,29 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
 
     struct proc *v = &table[t];
     uint64_t bit = WC_KILL_BIT(sig);
+    if (sig == SIGCONT) {
+        if (v->state == PROC_STOPPED) {
+            PROC_SET_STATE(v, PROC_READY);
+            v->stop_reported = 0;
+            v->cont_reported = 1;
+            v->vruntime = proc_min_vtime();
+            wake_mark(v);
+        }
+        v->sig_pending &= ~WC_KILL_BIT(SIGSTOP);
+        v->sig_pending &= ~WC_KILL_BIT(SIGTSTP);
+        return 0;
+    }
+    if ((sig == SIGSTOP || sig == SIGTSTP) &&
+        v->sig_handler[sig] == WC_SIG_DFL && !(v->sig_blocked & bit)) {
+        if (t != current && v->state != PROC_STOPPED) {
+            PROC_SET_STATE(v, PROC_STOPPED);
+            v->stop_sig = sig;
+            v->stop_reported = 0;
+            v->cont_reported = 0;
+            wake_parent(t, 0);
+        }
+        return 0;
+    }
     int fatal_default = (v->sig_handler[sig] == WC_SIG_DFL &&
                          sig_default_fatal(sig));
     int waited = (v->sig_wait_mode == 1 && (v->sig_wait_set & bit));
@@ -3011,7 +3179,7 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
         return WC_EPERM;        /* not reached */
     }
 
-    v->state = PROC_EXITED;
+    PROC_SET_STATE(v, PROC_EXITED);
     v->exit_code = -sig;
     record_exit(v->pid, -sig);
     v->wait_out = 0;
@@ -3310,7 +3478,7 @@ static void proc_table_sweep(void)
         }
 
         proc_free_space(p);
-        p->state = PROC_FREE;
+        PROC_SET_STATE(p, PROC_FREE);
         p->parent = 0;
         p->wait_out = 0;
         p->wake_pending = 0;
@@ -3330,7 +3498,8 @@ void proc_run_all(void)
     sched_active = 1;
     current = first;
     proc_publish_current();
-    table[first].state = PROC_RUNNING;
+    PROC_SET_STATE(&table[first], PROC_RUNNING);
+    wake_account(&table[first]);
     rr = (first + 1) % PROC_MAX;
 
     struct proc *p = &table[first];
@@ -3429,7 +3598,7 @@ static void proc_reap_live(void)
             shell_set_errorlevel(p->exit_code);
 
         proc_free_space(p);
-        p->state = PROC_FREE;
+        PROC_SET_STATE(p, PROC_FREE);
         p->parent = 0;
         p->wait_out = 0;
         p->wake_pending = 0;
@@ -3566,7 +3735,8 @@ void proc_sched_visit(void)
     current = first;
     proc_publish_current();
     struct proc *p = &table[first];
-    p->state = PROC_RUNNING;
+    PROC_SET_STATE(p, PROC_RUNNING);
+    wake_account(p);
     p->slice_left = proc_quantum_ticks(p->priority);
     p->wait_ticks = 0;
     rr = (first + 1) % PROC_MAX;
@@ -3632,7 +3802,7 @@ static int proc_kill_kernel_sig(int pid, int sig, const char *who)
     serial_write("\n");
 
     struct proc *v = &table[t];
-    v->state = PROC_EXITED;
+    PROC_SET_STATE(v, PROC_EXITED);
     v->exit_code = -sig;
     record_exit(v->pid, -sig);
     v->wait_out = 0;
@@ -3644,7 +3814,7 @@ static int proc_kill_kernel_sig(int pid, int sig, const char *who)
     /* If no parent was waiting, the slot stays EXITED; retire it now so
      * callers like taskmgr see the process gone. */
     if (table[t].state == PROC_EXITED) {
-        table[t].state = PROC_FREE;
+        PROC_SET_STATE(&table[t], PROC_FREE);
         table[t].parent = 0;
         table[t].exit_code = 0;
         table[t].wait_out = 0;
@@ -3676,6 +3846,32 @@ int proc_signal_group_kernel(int pgid, int sig)
             continue;
         if (v->pgid == pgid)
             pids[n++] = v->pid;
+    }
+    if (sig == SIGTSTP || sig == SIGSTOP) {
+        int stopped = 0;
+        for (int k = 0; k < n; k++) {
+            for (int i = 0; i < PROC_MAX; i++) {
+                struct proc *v = &table[i];
+                if (v->state == PROC_FREE || v->state == PROC_EXITED ||
+                    v->state == PROC_KERNEL || v->pid != pids[k])
+                    continue;
+                if (v->state != PROC_STOPPED) {
+                    PROC_SET_STATE(v, PROC_STOPPED);
+                    v->stop_sig = sig;
+                    v->stop_reported = 0;
+                    v->cont_reported = 0;
+                    wake_parent(i, 0);
+                }
+                stopped++;
+                break;
+            }
+        }
+        serial_write("proc: stop signal ");
+        serial_write_dec((uint64_t)sig);
+        serial_write(" to group ");
+        serial_write_dec((uint64_t)pgid);
+        serial_write("\n");
+        return stopped > 0 ? 0 : WC_ESRCH;
     }
     int killed = 0;
     for (int i = 0; i < n; i++)

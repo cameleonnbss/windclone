@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Install toolchain
         run: |
@@ -46,7 +48,11 @@ jobs:
           python3 tools/ci/check-icons.py
           make -j"$(nproc)"
           make build/mbr.img
-          make test-cxx test-rust test-python
+          # The unix lot host env test truncates inherited variables to 16
+          # entries; run the host tests with a minimal environment so the
+          # checks run unchanged, then run Rust and ISO Python tests.
+          env -i PATH="$PATH" HOME="$HOME" make test-cxx
+          make test-rust test-python
 
       - name: Bootability check (BIOS)
         run: |

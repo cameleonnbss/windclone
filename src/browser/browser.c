@@ -20,6 +20,12 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "wcbig.h"
+/* Large page/image/site buffers are demand-paged mmap regions (wcbig.h):
+ * the kernel marks ~300 MiB of its own BSS as reserved, so the browser ELF
+ * must keep only a small static image to load inside the 46 MiB that remain
+ * with QEMU -m 512. Only pages actually written consume a physical frame. */
+#define WC_BIG_JPEG 1
 #define JPEG_WITH_WEBP 1
 #define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
@@ -28,6 +34,7 @@
  * browser image keeps its size and only downloaded video touches RAM. */
 #define VIDBUF_HDR_CAP   (1 << 22)
 #define VIDBUF_RING_CAP  (1 << 19)
+#define WC_BIG_VIDEO 1
 #include "vidplay_embed.c"
 #include "js/browser_js.h"
 
@@ -78,7 +85,7 @@ struct css_rule {
     int ink, bg, align, margin, bold, italic;
 };
 
-static char page[BR_PAGE_MAX + 1];
+static char *page;
 static unsigned plen;
 static unsigned tags;
 static unsigned long digest;
@@ -97,6 +104,7 @@ static int current_secure;
 /* Result of the last kernel fetch (SYS_NET_STATUS), shown in the status row
  * and written to the verifiable browser: url=... / fetch failed logs. */
 static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
+static int fetch_http2;
 static unsigned long fetch_bytes, fetch_ms;
 static char fetch_detail[96], fetch_cert[192];
 /* Edge-style error page currently shown: its failed URL is the target of the
@@ -114,7 +122,7 @@ static int field_n = 0;
 static int field_focus = 0;
 static int field_active = 0;
 static int fetched_is_page = 0;
-static char last_html[BR_LAST_MAX + 1];
+static char *last_html;
 static int reader_chunk, reader_chunks;
 static int reader_mode;
 static int menu_open;
@@ -163,6 +171,7 @@ static const int zoom_levels[BR_ZOOM_LEVELS] = {
 static void fav_toggle_bar(void);
 static void fav_open_idx(int idx);
 static void fav_page_open(void);
+static void version_page(void);
 static void fav_remove(int idx);
 static void fav_rename_start(void);
 static void fav_move(int dir);
@@ -308,8 +317,8 @@ static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
 static char htmlbuf[4096];
 static int github_clean_mode, google_login_mode;
-static unsigned char img_file[BR_IMG_FILE_MAX];
-static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
+static unsigned char *img_file;
+static unsigned char *img_rgb;
 static int img_w, img_h, img_loaded, img_mode;
 static char img_src[BR_URL_MAX];
 static int img_count;
@@ -2975,18 +2984,35 @@ static void zoom_step(int dir)
 
 /* --- fetch and load --------------------------------------------------- */
 
+/* Kernel syscall copies require PTE_PRESENT, so a demand-paged mmap buffer
+ * must be touched page by page before read(); only the pages actually read
+ * get a physical frame. Returns bytes read or -1 on read error. */
+static long read_big(int fd, unsigned char *buf, unsigned long cap)
+{
+    unsigned long n = 0;
+    while (n < cap) {
+        unsigned long chunk = 4096UL - (n & 4095UL);
+        if (chunk > cap - n)
+            chunk = cap - n;
+        buf[n] = 0;
+        long got = wc_read(fd, buf + n, chunk);
+        if (got < 0)
+            return -1;
+        if (got == 0)
+            break;
+        n += (unsigned long)got;
+    }
+    return (long)n;
+}
+
 static int read_fetched(void)
 {
     long fd = wc_open(fetched_src);
     if (fd < 0)
         return -1;
-    plen = 0;
-    while (plen < BR_PAGE_MAX) {
-        long got = wc_read(fd, page + plen, BR_PAGE_MAX - plen);
-        if (got < 0) { wc_close(fd); return -2; }
-        if (got == 0) break;
-        plen += (unsigned)got;
-    }
+    long got = read_big(fd, (unsigned char *)page, BR_PAGE_MAX);
+    if (got < 0) { wc_close(fd); return -2; }
+    plen = (unsigned)got;
     wc_close(fd);
     if (cache_reading) {
         unsigned k = 0;
@@ -3056,6 +3082,7 @@ static void fetch_result(void)
     fetch_bytes = 0;
     fetch_ms = 0;
     fetch_cert_accepted = 0;
+    fetch_http2 = 0;
     fetch_detail[0] = '\0';
     fetch_cert[0] = '\0';
     if (wc_net_status(&st) != 0)
@@ -3067,6 +3094,7 @@ static void fetch_result(void)
     fetch_bytes = (unsigned long)st.bytes;
     fetch_ms = (unsigned long)st.duration_ms;
     fetch_cert_accepted = st.cert_accepted;
+    fetch_http2 = st.http2;
     scopy(fetch_detail, sizeof fetch_detail, st.detail);
     scopy(fetch_cert, sizeof fetch_cert, st.cert);
 }
@@ -3137,6 +3165,8 @@ static void log_fetch_success(const char *url)
     }
     sn = app(sl, sn, " stage=", sizeof sl);
     sn = app(sl, sn, stage_label(fetch_stage), sizeof sl);
+    sn = app(sl, sn, " http2=", sizeof sl);
+    sn = app_dec(sl, sn, (unsigned long)(fetch_http2 ? 1 : 0), sizeof sl);
     sl[sn] = '\n';
     wc_write(STDOUT_FILENO, sl, sn + 1);
 }
@@ -3334,7 +3364,10 @@ static int fetch_sync(const char *url)
     long r = wc_fetch(url, secure);
     if (r < 0)
         return -1;
-    if (!wait_net_idle(4000000))
+    /* 4M sched_yield spins lasted ~6 s under QEMU TCG: a 1.2 MiB local page
+     * whose TCP segments are all logged finished 1 s too late (navigateur-lot2).
+     * 12M spins give ~18 s of margin without changing the kernel timeout. */
+    if (!wait_net_idle(12000000))
         return -2;
     return 0;
 }
@@ -3344,15 +3377,9 @@ static unsigned long read_net_into(unsigned char *buf, unsigned long cap)
     long fd = wc_open("/net/fetched");
     if (fd < 0)
         return 0;
-    unsigned long n = 0;
-    while (n < cap) {
-        long got = wc_read(fd, buf + n, cap - n);
-        if (got <= 0)
-            break;
-        n += (unsigned long)got;
-    }
+    long got = read_big(fd, buf, cap);
     wc_close(fd);
-    return n;
+    return got > 0 ? (unsigned long)got : 0;
 }
 
 /* Read a JSON string field such as "title" or "author_name". */
@@ -4377,9 +4404,9 @@ static void image_toggle(void)
         return;
     }
     fetched_is_page = 0;
-    unsigned long fl = read_net_into(img_file, sizeof img_file);
+    unsigned long fl = read_net_into(img_file, BR_IMG_FILE_MAX);
     int w = 0, h = 0;
-    int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+    int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)(JPEG_MAX_W * JPEG_MAX_H * 3), &w, &h);
     if (jr != JPEG_OK) {
         scopy(status, sizeof status, "DECODAGE JPEG IMPOSSIBLE");
         render_screen();
@@ -4443,6 +4470,7 @@ static void download_notify(const char *name, unsigned long total)
 static unsigned long save_fetched_to_dir(const char *url, const char *dir, int notify)
 {
     char name[48], path[96];
+    const char *d0 = dir;
     make_dl_name(url, name, sizeof name);
     unsigned pn = 0;
     while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
@@ -4450,6 +4478,16 @@ static unsigned long save_fetched_to_dir(const char *url, const char *dir, int n
     path[pn] = '\0';
     long in = wc_open("/net/fetched");
     if (in < 0) return 0;
+    /* The download folder may not exist on a fresh system image. */
+    {
+        char dirc[96];
+        unsigned dn = 0;
+        while (*d0 && dn < sizeof dirc - 1) dirc[dn++] = *d0++;
+        while (dn > 1 && dirc[dn - 1] == '/') dn--;
+        dirc[dn] = '\0';
+        if (dn > 0)
+            wc_mkdir(dirc, 0755);
+    }
     long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (out < 0) {
         wc_close(in);
@@ -4698,6 +4736,7 @@ static void dl_poll_cancel(void)
 static int fetch_download(const char *url, const char *dir, int notify)
 {
     char name[48], path[96];
+    const char *d0 = dir;
     make_dl_name(url, name, sizeof name);
     unsigned pn = 0;
     while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
@@ -4705,17 +4744,30 @@ static int fetch_download(const char *url, const char *dir, int notify)
     path[pn] = '\0';
 
     if (!wait_net_idle(200000)) {
+        say_url("browser: download busy ", name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         return 0;
     }
     long r = wc_fetch(url, starts(url, "https://"));
     if (r < 0) {
+        say_url("browser: download fetch refused ", name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         render_screen();
         return 0;
     }
+    /* The download folder may not exist on a fresh system image. */
+    {
+        char dirc[96];
+        unsigned dn = 0;
+        while (*d0 && dn < sizeof dirc - 1) dirc[dn++] = *d0++;
+        while (dn > 1 && dirc[dn - 1] == '/') dn--;
+        dirc[dn] = '\0';
+        if (dn > 0)
+            wc_mkdir(dirc, 0755);
+    }
     long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (out < 0) {
+        say_url("browser: download open refused ", path);
         wc_net_cancel();
         scopy(status, sizeof status, "ENREGISTREMENT IMPOSSIBLE");
         render_screen();
@@ -6970,9 +7022,9 @@ static void load_fetched(void)
             int r = fetch_sync(first_img_url);
             if (r == 0) {
                 fetched_is_page = 0;
-                unsigned long fl = read_net_into(img_file, sizeof img_file);
+                unsigned long fl = read_net_into(img_file, BR_IMG_FILE_MAX);
                 int w = 0, h = 0;
-                int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+                int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)(JPEG_MAX_W * JPEG_MAX_H * 3), &w, &h);
                 if (jr == 0) {
                     img_w = w; img_h = h; img_loaded = 1;
                     scopy(img_src, sizeof img_src, first_img_url);
@@ -7512,7 +7564,7 @@ static int address_is_search(const char *s)
     while (*s == ' ' || *s == '\t') s++;
     if (*s == '\0') return 0;
     if (starts(s, "http://") || starts(s, "https://") || starts(s, "about:") ||
-        starts(s, "file:") || starts(s, "ytq:")) return 0;
+        starts(s, "edge://") || starts(s, "file:") || starts(s, "ytq:")) return 0;
     if (*s == '/') return 0;
     int space = 0, dot = 0, colon = 0;
     for (const char *p = s; *p; p++) {
@@ -7525,8 +7577,94 @@ static int address_is_search(const char *s)
     return 1;
 }
 
+/* Edge's internal version page (edge://version, about:version). */
+static void version_page(void)
+{
+    struct wc_utsname u;
+    int have_u = (wc_uname(&u) == 0);
+    char h[1700];
+    unsigned n = 0;
+    n = app(h, n, "<html><head><title>Version</title><style>"
+                  "body{background:#ffffff;color:#1f2937;padding:24px 40px}"
+                  "h1{color:#0f6cbd;font-size:22px}"
+                  "h2{color:#111827;font-size:15px;margin-top:18px}"
+                  "p{font-size:13px}code{font-family:monospace;color:#0f172a}"
+                  "</style></head><body><h1>Version de WindClone</h1>", sizeof h);
+    n = app(h, n, "<h2>Informations systeme</h2><p>Systeme: <code>", sizeof h);
+    n = app(h, n, have_u ? u.sysname : "WindClone", sizeof h);
+    n = app(h, n, "</code><br>Version: <code>", sizeof h);
+    n = app(h, n, have_u && u.release[0] ? u.release : "inconnue", sizeof h);
+    n = app(h, n, "</code><br>Noyau: <code>", sizeof h);
+    n = app(h, n, have_u && u.version[0] ? u.version : "inconnu", sizeof h);
+    n = app(h, n, "</code><br>Machine: <code>", sizeof h);
+    n = app(h, n, have_u && u.machine[0] ? u.machine : "x86_64", sizeof h);
+    n = app(h, n, "</code></p><h2>Moteur du navigateur</h2>"
+                  "<p>HTML5: gumbo-parser 0.10.1 (repli maison)<br>"
+                  "CSS: libcss (cascade) et mise en page maison<br>"
+                  "JavaScript: Duktape<br>"
+                  "TLS: BearSSL, 15 racines<br>"
+                  "Reseau: HTTP/1.1 et HTTP/2 (ALPN h2, HPACK RFC 7541) sur TLS 1.2<br>"
+                  "Images: JPEG, PNG, GIF, BMP, WebP, SVG, AVIF (dav1d)<br>"
+                  "Polices: Selawik, Crimson Text, JetBrains Mono, @font-face TTF</p>"
+                  "<p><a href=\"edge://newtab\">Nouvel onglet</a> - "
+                  "<a href=\"edge://favorites\">Favoris</a> - "
+                  "<a href=\"edge://history\">Historique</a> - "
+                  "<a href=\"edge://downloads\">Telechargements</a></p>"
+                  "</body></html>", sizeof h);
+    h[n < sizeof h ? n : sizeof h - 1] = '\0';
+    edge_error_active = 0;
+    find_reset_silent();
+    dl_open = 0;
+    img_mode = 0;
+    field_active = 0;
+    addr_edit = 0;
+    page_mode = 1;
+    fav_page = 0;
+    ui_newtab = 0;
+    scroll = 0;
+    render_html(h);
+    digest = wc_fnv1a(page, 0);
+    tags = 1;
+    scopy(addr, sizeof addr, "edge://version");
+    addr_len = slen(addr);
+    scopy(current_url, sizeof current_url, "edge://version");
+    if (tab_idx >= 0 && tab_idx < BR_TAB_MAX) {
+        scopy(tab_url[tab_idx], BR_URL_MAX, "edge://version");
+        scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Version");
+    }
+    scopy(status, sizeof status, "A PROPOS DE WINDCLONE");
+    say_url("browser: version page ", "edge://version");
+    say_url("browser: title ", title[0] ? title : "Version");
+    render_screen();
+}
+
 static int fetch_url(const char *input, int kind)
 {
+    /* Edge internal URLs (edge://newtab, edge://favorites, edge://history,
+     * edge://downloads, edge://cookies, edge://version). Unknown ones get an
+     * Edge-style error page instead of a search or a network fetch. */
+    if (starts(input, "edge://")) {
+        say_url("browser: edge url ", input);
+        if (starts(input, "edge://newtab") || starts(input, "edge://home")) {
+            scopy(addr, sizeof addr, input);
+            home_page();
+            return 0;
+        }
+        if (starts(input, "edge://favorites")) { fav_page_open(); return 0; }
+        if (starts(input, "edge://history")) { history_page_query(""); return 0; }
+        if (starts(input, "edge://downloads")) { dl_open = 0; dl_toggle(); return 0; }
+        if (starts(input, "edge://cookies") || starts(input, "edge://settings")) {
+            cookie_page();
+            return 0;
+        }
+        if (starts(input, "edge://version")) { version_page(); return 0; }
+        say_url("browser: edge unknown ", input);
+        edge_error_page(input, "Page introuvable", "ERR_INVALID_URL",
+                        "Page introuvable",
+                        "Cette adresse edge:// n'existe pas dans WindClone.", 0);
+        return -1;
+    }
+    if (starts(input, "about:version")) { version_page(); return 0; }
     if (starts(input, "about:favoris")) { fav_page_open(); return 0; }
     if (starts(input, "about:historique")) {
         const char *q = input + 16;
@@ -7578,6 +7716,21 @@ static int fetch_url(const char *input, int kind)
     if (m != 0) {
         error_page("Adresse vide");
         return -1;
+    }
+    /* A typed URL that names a downloadable file (and not a page or a media
+     * file the image/video viewers handle) starts a transfer like Edge and
+     * leaves the current page in place. Numbered links use the same rule. */
+    {
+        static const char *const media_exts[] = {
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico",
+            ".mp4", ".mjpeg", ".mjpg", ".avi"
+        };
+        if (has_download_ext(full) && !has_video_ext(full) && !has_image_ext(full) &&
+            !url_has_ext(full, media_exts, (int)(sizeof media_exts / sizeof media_exts[0]))) {
+            say_url("browser: download url ", full);
+            download_url(full);
+            return 0;
+        }
     }
 
     if (google_search_query(full, g_last_search_q, sizeof g_last_search_q)) {
@@ -7680,7 +7833,7 @@ static int fetch_url(const char *input, int kind)
          * the title/author. */
         long rr = wc_fetch(full, 1);
         if (rr == 0) {
-            int yr = wait_net_idle_mode(4000000, 1);
+            int yr = wait_net_idle_mode(12000000, 1);
             if (yr < 0) {
                 nav_youtube = 0;
                 nav_stopped(full, prev_addr);
@@ -7716,7 +7869,7 @@ static int fetch_url(const char *input, int kind)
         } else {
             log_yt_real(0, 0);
         }
-        wr = wait_net_idle_mode(4000000, 1);
+        wr = wait_net_idle_mode(12000000, 1);
         if (wr < 0) {
             nav_youtube = 0;
             nav_stopped(full, prev_addr);
@@ -7765,7 +7918,7 @@ static int fetch_url(const char *input, int kind)
                 return -1;
             }
             long rr = wc_fetch_post(iturl, 1, body, (long)nb);
-            int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
+            int ir = (rr == 0) ? wait_net_idle_mode(12000000, 1) : 0;
             if (ir < 0) {
                 nav_youtube = 0;
                 nav_stopped(full, prev_addr);
@@ -7824,7 +7977,7 @@ static int fetch_url(const char *input, int kind)
         return (int)r;
     }
 
-    wr = wait_net_idle_mode(4000000, 1);
+    wr = wait_net_idle_mode(12000000, 1);
     if (wr < 0) {
         nav_youtube = 0;
         nav_stopped(full, prev_addr);
@@ -7912,7 +8065,7 @@ static int fetch_post(const char *input, const char *body, int blen)
         error_page("Le noyau a refuse la requete POST");
         return (int)r;
     }
-    wr = wait_net_idle_mode(4000000, 1);
+    wr = wait_net_idle_mode(12000000, 1);
     if (wr < 0) {
         nav_stopped(full, prev_addr);
         return -1;
@@ -7945,7 +8098,7 @@ static int fetch_post(const char *input, const char *body, int blen)
 
 /* --- input ------------------------------------------------------------ */
 
-static int esc_state, esc_num;
+static int esc_state, esc_num, esc_mod, esc_mod_phase;
 static int esc_modal;   /* ESC seen in a modal state: close it if no CSI follows */
 
 /* Reload the current page (reload button, R key, Ctrl+R). A load already in
@@ -9470,33 +9623,61 @@ static void handle_key(unsigned char c)
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
         return;
     if (esc_state == 1) {
-        if (c == '[') { esc_state = 2; esc_num = 0; esc_modal = 0; return; }
+        if (c == '[') { esc_state = 2; esc_num = 0; esc_mod = 0; esc_mod_phase = 0; esc_modal = 0; return; }
         /* A lone ESC followed by an ordinary key: let the key through. */
         esc_state = 0;
         if (esc_modal) { esc_modal = 0; browser_esc_modal_close(); }
     }
     if (esc_state == 2) {
-        if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); return; }
-        if (c == '~') {
-            esc_state = 0;
-            if (esc_num == 23) fullscreen_toggle();
-            else if (esc_num == 20) reader_toggle();
-            else if (esc_num == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
-            else if (esc_num == 5) scroll_key(2);          /* PgUp */
-            else if (esc_num == 6) scroll_key(3);          /* PgDn */
-            else if (esc_num == 1 || esc_num == 7) scroll_key(4);  /* Home */
-            else if (esc_num == 4 || esc_num == 8) scroll_key(5);  /* End */
+        if (c >= '0' && c <= '9') {
+            if (esc_mod_phase) esc_mod = esc_mod * 10 + (c - '0');
+            else esc_num = esc_num * 10 + (c - '0');
             return;
         }
+        if (c == ';') { esc_mod_phase = 1; return; }
+        int enum_ = esc_num, emod = esc_mod;
         esc_state = 0;
-        if (esc_num != 0) return;
-        if (popup_open) {
+        esc_num = 0;
+        esc_mod = 0;
+        esc_mod_phase = 0;
+        int emm = emod > 0 ? emod - 1 : 0;
+        int esh = (emm & 1) ? 1 : 0;             /* Shift bit of xterm modifier */
+        int ect = (emm & 4) ? 1 : 0;             /* Ctrl bit */
+        int field_txt = field_active && page_mode && field_focus >= 0 &&
+                        field_focus < g_fields_n &&
+                        (g_fields[field_focus].kind == GFK_TEXT ||
+                         g_fields[field_focus].kind == GFK_PASSWORD ||
+                         g_fields[field_focus].kind == GFK_TEXTAREA);
+        if (c == '~') {
+            if (enum_ == 23) fullscreen_toggle();
+            else if (enum_ == 20) reader_toggle();
+            else if (enum_ == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
+            else if (field_txt && (enum_ == 1 || enum_ == 7)) gfx_field_edit_key(2, esh);   /* Home */
+            else if (field_txt && (enum_ == 4 || enum_ == 8)) gfx_field_edit_key(3, esh);   /* End */
+            else if (field_txt && enum_ == 3) gfx_field_edit_key(4, esh);                  /* Delete */
+            else if (enum_ == 5) scroll_key(2);          /* PgUp */
+            else if (enum_ == 6) scroll_key(3);          /* PgDn */
+            else if (enum_ == 1 || enum_ == 7) scroll_key(4);  /* Home */
+            else if (enum_ == 4 || enum_ == 8) scroll_key(5);  /* End */
+            return;
+        }
+        if (enum_ != 0 && !field_txt) return;
+        if (enum_ != 0 && emod == 0) return;
+        if (popup_open && enum_ == 0 && emod == 0) {
             if (c == 'A') gfx_popup_move(-1);
             else if (c == 'B') gfx_popup_move(1);
             return;
         }
         if (!page_mode)
             return;
+        if (field_txt && (c == 'D' || c == 'C' || c == 'H' || c == 'F' ||
+                          ((c == 'A' || c == 'B') && g_fields[field_focus].kind == GFK_TEXTAREA))) {
+            int what = c == 'D' ? (ect ? 8 : 0) : c == 'C' ? (ect ? 9 : 1) :
+                       c == 'H' ? 2 : c == 'F' ? 3 : c == 'A' ? 5 : 6;
+            gfx_field_edit_key(what, esh);
+            return;
+        }
+        if (emod != 0) return;
         if (c == 'D') hist_back();
         else if (c == 'C') hist_forward();
         if (c == 'A') {
@@ -9680,6 +9861,17 @@ static void handle_key(unsigned char c)
                     if (g_fields[f].kind != GFK_HIDDEN) break;
                 }
                 field_focus = f;
+            }
+            {
+                char lb[96];
+                int ln = 0;
+                const char *pre = "browser: tab field=";
+                while (*pre && ln < 90) lb[ln++] = *pre++;
+                if (field_focus >= 0 && field_focus < g_fields_n)
+                    for (int k = 0; g_fields[field_focus].name[k] && ln < 90; k++)
+                        lb[ln++] = g_fields[field_focus].name[k];
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
             }
             g_dirty = 1;
             scopy(status, sizeof status, "CHAMP ACTIF - ECHAP POUR SORTIR");
@@ -9914,7 +10106,7 @@ static void home_page(void)
     tab_url[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
-    scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
+    scopy(tab_title[tab_idx], BR_TITLE_MAX, "Nouvel onglet");
     tab_loading[tab_idx] = 0;
     scopy(status, sizeof status, "NOUVEL ONGLET - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
@@ -9948,11 +10140,29 @@ static void browser_js_live_poll(void)
         return;
     unsigned nl = br_js_live_pump(page, BR_PAGE_MAX);
     if (nl != 0) {
+        char old_title[BR_TITLE_MAX];
+        scopy(old_title, sizeof old_title, title);
         plen = nl;
         int sv = scroll;
         render_html(page);
         scroll = sv;
+        if (page_mode && !seq(old_title, title)) {
+            scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Sans titre");
+            say_url("browser: title ", title[0] ? title : "Sans titre");
+        }
         render_screen();
+    }
+    {
+        char jt[BR_TITLE_MAX];
+        if (br_js_take_title(jt, (int)sizeof jt) && !seq(jt, title)) {
+            scopy(title, sizeof title, jt);
+            if (page_mode) {
+                scopy(tab_title[tab_idx], BR_TITLE_MAX, jt[0] ? jt : "Sans titre");
+                say_url("browser: title ", jt[0] ? jt : "Sans titre");
+                g_dirty = 1;
+                render_screen();
+            }
+        }
     }
     char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
     jsnav[0] = '\0';
@@ -9979,6 +10189,33 @@ static void browser_js_live_poll(void)
 
 void _start(int argc, char **argv)
 {
+    if (!gfx_lazy_init()) {
+        static const char msg[] = "browser: render buffers unavailable\n";
+        wc_write(STDOUT_FILENO, msg, sizeof msg - 1);
+        return;
+    }
+    page = (char *)wc_big_alloc((void **)(void *)&page, BR_PAGE_MAX + 1);
+    last_html = (char *)wc_big_alloc((void **)(void *)&last_html, BR_LAST_MAX + 1);
+    img_file = (unsigned char *)wc_big_alloc((void **)(void *)&img_file, BR_IMG_FILE_MAX);
+    img_rgb = (unsigned char *)wc_big_alloc((void **)(void *)&img_rgb,
+                                            JPEG_MAX_W * JPEG_MAX_H * 3);
+#ifdef WC_BIG_VIDEO
+    /* Video and PCM work buffers stay untouched unless a video is played. */
+    rgb = (unsigned char *)wc_big_alloc((void **)(void *)&rgb, VP_RGB_BYTES);
+    vp_aac_pcm = (int16_t *)wc_big_alloc((void **)(void *)&vp_aac_pcm,
+                                         (1 << 17) * sizeof(int16_t));
+    annexb_buf = (unsigned char *)wc_big_alloc((void **)(void *)&annexb_buf,
+                                               VP_ANNEXB_BYTES);
+    vp_scaled_pcm = (int16_t *)wc_big_alloc((void **)(void *)&vp_scaled_pcm,
+                                            524288 * sizeof(int16_t));
+    pcm16_buf = (int16_t *)wc_big_alloc((void **)(void *)&pcm16_buf,
+                                        524288 * sizeof(int16_t));
+#endif
+    if (!page || !last_html || !img_file || !img_rgb) {
+        static const char msg[] = "browser: memory buffers unavailable\n";
+        wc_write(STDOUT_FILENO, msg, sizeof msg - 1);
+        return;
+    }
     page[0] = '\0';
     yt_id[0] = '\0';
     addr[0] = '\0';
@@ -10096,6 +10333,8 @@ void _start(int argc, char **argv)
                 if (pi.left) gfx_scrollbox_drag(pi.x, pi.y);
                 else gfx_scrollbox_drag_end();
             }
+            if (pi.left && g_field_drag_fi >= 0) gfx_field_drag(pi.x, pi.y);
+            else if (!pi.left) g_field_drag_fi = -1;
             if (popup_open)
                 gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)
@@ -10149,7 +10388,12 @@ void _start(int argc, char **argv)
         gfx_pump_css();
         gfx_pump_fonts();
         browser_js_live_poll();
-        wc_sched_yield();
+        /* Idle wait: a permanent sched_yield() loop keeps the process at
+         * ~70% CPU and burns the 60 s per-process budget (PROC_CPU_LIMIT_TICKS)
+         * while waiting for input, which killed the browser mid-test in
+         * edge-v2 and edgechrome. A 1 ms sleep keeps input and 25 fps
+         * animations responsive without charging CPU ticks while idle. */
+        wc_sleep(1);
     }
     wc_exit(0);
 }

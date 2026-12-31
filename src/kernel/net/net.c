@@ -20,7 +20,7 @@
 #include "tls.h"
 #include "dns.h"
 #include "rtc.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "timer.h"
 #include "log.h"
 #include "serial.h"
@@ -160,6 +160,10 @@ static void st_finish(int ok, int stage, int code, const char *detail)
             serial_write("\n");
         }
     }
+    /* The request is over (or failed): the next HTTPS exchange must not
+     * inherit this request's opt-in HTTP/2 offer. */
+    tls_set_http2(0);
+    tls_set_http2_second(NULL, NULL);
 }
 
 void net_status_info(struct wc_net_status *out)
@@ -171,7 +175,7 @@ void net_status_info(struct wc_net_status *out)
     out->http_code = st_code;
     out->secure = st_secure;
     out->cert_accepted = st_cert_ok;
-    out->reserved = 0;
+    out->http2 = st_secure ? tls_http2_used() : 0;
     out->bytes = st_bytes;
     out->duration_ms = st_duration_ms;
     out->total_bytes = (uint64_t)(http_progress_total() > 0 ? http_progress_total() : 0);
@@ -208,6 +212,9 @@ static int      lease_valid;
 static uint64_t last_send;
 static int      tries;
 static int      seq;
+/* Set while net_dhcp_run() re-negotiates a lease from userland: the ACK then
+ * ends in NET_DONE instead of kicking off the boot page fetch. */
+static int      manual_dhcp_rerun;
 
 #define RETRY_TICKS 50u          /* half a second between requests     */
 #define MAX_TRIES   40u          /* then give up: nothing is answering  */
@@ -719,7 +726,7 @@ int net_udp_send(int sock, int pid, uint32_t dst_ip, uint16_t dst_port,
     uint16_t uck = udp_cksum(ip, udp, udp_len);
     put16(udp + 6, uck ? uck : 0xFFFF);
 
-    int sent = e1000_tx(f, 14 + ip_total);
+    int sent = netnic_tx(f, 14 + ip_total);
     if (sent < 0)
         return WC_EAGAIN;
     char ds[16];
@@ -812,7 +819,7 @@ static void net_idle_rx(void)
 {
     uint8_t f[1600];
     for (int drained = 0; drained < 8; drained++) {
-        int n = e1000_rx(f, (int)sizeof f);
+        int n = netnic_rx(f, (int)sizeof f);
         if (n <= 0)
             break;
         if (n >= 14 + 20 && f[12] == 0x08 && f[13] == 0x00 &&
@@ -972,7 +979,7 @@ const uint8_t *net_dns_server(void)
 }
 
 int net_card_enabled(void) { return net_enabled; }
-int net_link_up(void) { return net_inited && net_enabled && e1000_present() == 0; }
+int net_link_up(void) { return net_inited && net_enabled && netnic_present() == 0; }
 void net_set_enabled(int on)
 {
     on = on ? 1 : 0;
@@ -987,14 +994,14 @@ void net_set_enabled(int on)
 
 void net_init(void)
 {
-    if (e1000_present() != 0) {
-        serial_write("net: no e1000 - arp/icmp/dhcp client stays offline\n");
+    if (netnic_present() != 0) {
+        serial_write("net: no network card - arp/icmp/dhcp client stays offline\n");
         state = NET_OFF;
         return;
     }
     memset(usocks, 0, sizeof usocks);
     udp_ephemeral = 49152;
-    e1000_mac(our_mac);
+    netnic_mac(our_mac);
     req_busy = 0;
     req_pending = 0;
     req_dns_pending = 0;
@@ -1002,7 +1009,8 @@ void net_init(void)
     net_inited = 1;
     net_apply_active(0);
     last_addr[0] = '\0';
-    klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
+    klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of %s",
+         netnic_name());
     if (!net_enabled)
         serial_write("net: card disabled by settings - pump stays off\n");
 }
@@ -1292,6 +1300,19 @@ int net_start_request(const char *method, int secure, const char *url,
                          method, resume_offset > 0);
 }
 
+/* Lot 19/20 : two requests multiplexed on one HTTP/2 connection. */
+int net_start_request_h2_pair(const char *method, const char *url1,
+                              const char *dest1, const char *body, int len,
+                              uint64_t resume_offset,
+                              const char *path2, const char *dest2)
+{
+    tls_set_http2_second(path2, dest2);
+    int r = queue_request(1, url1, dest1, body, len, resume_offset, 0,
+                          method, resume_offset > 0);
+    if (r == 0) tls_set_http2_second(NULL, NULL);
+    return r;
+}
+
 int net_fetch_busy(void)
 {
     return req_busy || req_pending;
@@ -1461,7 +1482,7 @@ void net_visit(void)
 
         uint8_t drain[340];
         for (int i = 0; i < 8; i++)
-            if (e1000_rx(drain, (int)sizeof drain) <= 0)
+            if (netnic_rx(drain, (int)sizeof drain) <= 0)
                 break;
         req_pending = 0;
         req_dns_done = 0;
@@ -1501,7 +1522,7 @@ void net_visit(void)
     /* Drain a few received frames, routing each by ethertype. We never loop
      * forever: the point is to hand the CPU back to hlt for SLIRP's next turn. */
     for (int drained = 0; drained < 4; drained++) {
-        int n = e1000_rx(buf, (int)sizeof buf);
+        int n = netnic_rx(buf, (int)sizeof buf);
         if (n <= 0)
             break;
         if (state == NET_ARP && arp_reply_for_us(buf, n)) {
@@ -1561,6 +1582,11 @@ void net_visit(void)
                 klog("dhcp: ack %s from 10.0.2.2 - lease bound %u s", s,
                      (unsigned)lease_secs);
                 klog("dhcp: netmask %s gateway %s dns 10.0.2.3", ms, gs);
+                if (manual_dhcp_rerun) {
+                    manual_dhcp_rerun = 0;
+                    state = NET_DONE;
+                    return;
+                }
                 int td = 0, tm = 0, ty = 0;
                 int old_clock = rtc_today(&td, &tm, &ty) && ty < 2026;
                 if (old_clock) {
@@ -1608,7 +1634,7 @@ void net_visit(void)
                 klog("dhcp: request %s from 10.0.2.2", s);
             len = build_dhcp_request(buf, offered_ip, GW_IP);
         }
-        if (e1000_tx(buf, len) < 0) {
+        if (netnic_tx(buf, len) < 0) {
             klog("net: frame %d not sent - card refused it", tries + 1);
             tries = (int)MAX_TRIES;                         /* stop hammering dead TX */
             return;
@@ -1691,9 +1717,10 @@ static int parse_ping_reply(const uint8_t *f, int n, const uint8_t peer_ip[4],
     return 1;
 }
 
-int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
-                int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
-                int *reply_ttl, int *is_loopback)
+static int net_ping_impl(const char *ip, int count, int timeout_ms, int size,
+                         int ttl, int *sent_out, int *recv_out, int *rtt_min,
+                         int *rtt_max, int *reply_ttl, int *is_loopback,
+                         int *rtts, int rtts_cap)
 {
     uint8_t dst[4];
     if (!parse_ipv4_str(ip, dst)) return -1;
@@ -1727,7 +1754,7 @@ int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
     for (int s = 1; s <= count; s++) {
         int len = build_ping_echo(fb, dst, dst_mac, src, ident, (uint16_t)s, size, ttl);
         if (len <= 0) return -3;
-        if (!loop && e1000_tx(fb, len) < 0) return -3;
+        if (!loop && netnic_tx(fb, len) < 0) return -3;
         sent++;
         uint64_t t0 = timer_ticks();
         uint64_t deadline = t0 + wait_ticks;
@@ -1745,7 +1772,7 @@ int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
                 put16(&rb[36], cksum(&rb[34], len - 34));
                 n = len;
             } else {
-                n = e1000_rx(rb, (int)sizeof rb);
+                n = netnic_rx(rb, (int)sizeof rb);
             }
             if (n > 0 && parse_ping_reply(rb, n, dst, src, ident, (uint16_t)s,
                                           &ttl_r, &bytes_r)) {
@@ -1761,6 +1788,8 @@ int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
             if (recv == 0 || rtt < rmin) rmin = rtt;
             if (recv == 0 || rtt > rmax) rmax = rtt;
             recv++;
+            if (rtts != 0 && s >= 1 && s <= rtts_cap)
+                rtts[s - 1] = rtt;
             last_ttl = ttl_r;
             char ips[16];
             net_ip_str(dst, ips);
@@ -1783,6 +1812,117 @@ int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
     if (rtt_max) *rtt_max = rmax;
     if (reply_ttl) *reply_ttl = last_ttl;
     return 0;
+}
+
+int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
+                int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                int *reply_ttl, int *is_loopback)
+{
+    return net_ping_impl(ip, count, timeout_ms, size, ttl, sent_out, recv_out,
+                         rtt_min, rtt_max, reply_ttl, is_loopback, 0, 0);
+}
+
+int net_ping_ip_rtts(const char *ip, int count, int timeout_ms, int size, int ttl,
+                     int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                     int *reply_ttl, int *is_loopback, int *rtts, int rtts_cap)
+{
+    return net_ping_impl(ip, count, timeout_ms, size, ttl, sent_out, recv_out,
+                         rtt_min, rtt_max, reply_ttl, is_loopback, rtts, rtts_cap);
+}
+
+/* Wait until the ARP/ICMP/DHCP bring-up has reached NET_DONE with a lease (or
+ * a manual address) in place. Pumps the stack itself because the caller is a
+ * syscall, not the desktop idle loop. 0 once online, -1 on timeout. */
+int net_wait_online(int timeout_ms)
+{
+    if (net_inited && net_enabled && state == NET_DONE && lease_valid)
+        return 0;
+    if (timeout_ms <= 0)
+        timeout_ms = 2000;
+    uint64_t deadline = timer_ticks() + (uint64_t)((timeout_ms + 9) / 10);
+    while (timer_ticks() < deadline) {
+        net_visit();
+        if (state == NET_DONE && lease_valid)
+            return 0;
+        if (state == NET_OFF)
+            return -1;
+        __asm__ volatile("sti; hlt");
+    }
+    return (state == NET_DONE && lease_valid) ? 0 : -1;
+}
+
+/* Re-run the real DHCP exchange (DISCOVER/OFFER/REQUEST/ACK) on demand, as
+ * `ifconfig eth0 dhcp` and `ip addr dhcp` ask. The lease is dropped first so
+ * the address shown afterwards is the one this exchange bound, not a cached
+ * one. 0 once bound, -1 when nothing answered in time. */
+int net_dhcp_run(int timeout_ms)
+{
+    if (!net_inited || !net_enabled)
+        return -1;
+    if (netnic_present() != 0)
+        return -1;
+    manual_dhcp_rerun = 1;
+    serial_write("dhcp: client restart\n");
+    net_config_set(1, 0, 0, 0, 0);
+    if (timeout_ms <= 0)
+        timeout_ms = 5000;
+    uint64_t deadline = timer_ticks() + (uint64_t)((timeout_ms + 9) / 10);
+    while (timer_ticks() < deadline) {
+        net_visit();
+        if (manual_dhcp_rerun == 0 && state == NET_DONE && lease_valid)
+            return 0;
+        if (state == NET_OFF)
+            break;
+        __asm__ volatile("sti; hlt");
+    }
+    manual_dhcp_rerun = 0;
+    serial_write("dhcp: client restart failed\n");
+    return -1;
+}
+
+/* Resolve `name` with a real DNS query to the server DHCP announced (or the
+ * manual one) and copy the dotted quad into out. An IPv4 literal is returned
+ * as-is without touching the wire. 0 on success, WC_ENOENT when the server
+ * said no such name, WC_EAGAIN when the network is not ready or time ran out. */
+int net_dns_lookup(const char *name, char *out, int cap, int timeout_ms)
+{
+    if (name == 0 || name[0] == '\0' || out == 0 || cap < 8)
+        return WC_EINVAL;
+    uint8_t ip[4];
+    if (parse_ipv4_str(name, ip)) {
+        net_ip_str(ip, out);
+        return 0;
+    }
+    if (!net_inited || !net_enabled || !lease_valid)
+        return WC_EAGAIN;
+    if (net_wait_online(timeout_ms > 0 ? timeout_ms : 2000) != 0)
+        return WC_EAGAIN;
+    if (timeout_ms <= 0)
+        timeout_ms = 4000;
+    uint64_t deadline = timer_ticks() + (uint64_t)((timeout_ms + 9) / 10);
+    int started = 0;
+    while (timer_ticks() < deadline) {
+        if (!started) {
+            if (dns_resolve(name))
+                started = 1;
+        } else {
+            dns_visit();
+            net_visit();
+            if (dns_done() && dns_result() != 0) {
+                net_ip_str(dns_result(), out);
+                return 0;
+            }
+            if (dns_failed())
+                return WC_ENOENT;
+            if (!dns_busy() && !dns_done())
+                started = 0;
+        }
+        __asm__ volatile("sti; hlt");
+    }
+    serial_write("dns: lookup timed out for ");
+    serial_write(name);
+    serial_write("\n");
+    return WC_EAGAIN;
 }
 
 int net_renew(void)

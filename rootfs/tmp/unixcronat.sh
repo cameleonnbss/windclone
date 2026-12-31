@@ -71,6 +71,10 @@ check carol_remove_rc "$?" 0
 sudo crontab -u carol -l > /dev/null 2>&1
 check carol_removed_rc "$?" 1
 
+# /var/spool/cron/NAME flat format (0.1.830): carol has no crontabs/carol file
+echo '* * * * * echo flat-ok > /tmp/cron_flat_out' > /var/spool/cron/carol
+check flat_spool_written "$?" 0
+
 # start both daemons as root (allowed by /etc/sudoers)
 sudo crond > /tmp/crond.log 2>&1 &
 sudo atd > /tmp/atd.log 2>&1 &
@@ -88,6 +92,10 @@ check cron_edit_file "$(cat /tmp/cron_edit_out 2>/dev/null)" edit-ok
 stat /tmp/cron_alice_out > /tmp/ca/alice.stat 2>/dev/null
 check cron_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/alice.stat)" 1
 check cron_log_has_job "$(grep -c 'root-ok' /var/log/cron)" 1
+n=0
+while [ ! -f /tmp/cron_flat_out ] && [ $n -lt 20 ]; do sleep 1; n=$((n + 1)); done
+check cron_flat_file "$(cat /tmp/cron_flat_out 2>/dev/null)" flat-ok
+check cron_flat_log "$(grep -c 'user/carol' /var/log/cron)" 1
 
 # at: immediate job
 printf 'echo at-now-ok > /tmp/at_now_out\n' | at now > /dev/null 2>&1
@@ -142,11 +150,22 @@ atq > /tmp/ca/atq.out
 o=$(cat /tmp/ca/atq.out); echo "cronat: atqdbg=[$o]"
 o=$(wc -l < /tmp/ca/atq.out); check atq_persist_count "$o" 1
 
+# at 14:30 parse and spool, then remove (0.1.830)
+echo 'echo at1430 > /tmp/at_1430_out' | at 14:30 > /tmp/ca_at1430.out 2>&1
+check at_1430_rc "$?" 0
+atq > /tmp/ca/atq.out
+check at_1430_queued "$(grep -c '14:30' /tmp/ca/atq.out)" 1
+jid=$(grep '14:30' /tmp/ca/atq.out | head -n 1 | cut -f1)
+atrm "$jid" > /dev/null 2>&1
+atq > /tmp/ca/atq.out
+check at_1430_removed "$(grep -c '14:30' /tmp/ca/atq.out)" 0
+
 # Clean scratch files so the 64 tmpfs slots stay free on reboot; keep the
 # crontabs, the pending at job and alice for the persistence check.
 /bin/rm -rf /tmp/ca
 /bin/rm -f /tmp/cron_reboot_out /tmp/cron_root_out /tmp/cron_alice_out
 /bin/rm -f /tmp/cron_edit_out /tmp/at_now_out /tmp/at_alice_out /tmp/at_later_out
+/bin/rm -f /tmp/cron_flat_out /tmp/ca_at1430.out
 /bin/rm -f /tmp/crond.log /tmp/atd.log
 /bin/sync
 if [ $bad = 0 ]; then

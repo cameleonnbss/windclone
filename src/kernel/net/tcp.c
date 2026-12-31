@@ -25,7 +25,7 @@
 #include <stddef.h>
 
 #include "tcp.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "timer.h"
 #include "log.h"
 #include "serial.h"
@@ -304,14 +304,14 @@ static void send_ack_quiet(struct tcp_conn *c)
 {
     uint8_t f[64];
     int len = build_into(f, c, 0x10, c->snd_nxt, c->rcv_nxt, 0, 0);
-    e1000_tx(f, len < 60 ? 60 : len);
+    netnic_tx(f, len < 60 ? 60 : len);
 }
 
 static void send_ack(struct tcp_conn *c)
 {
     uint8_t f[64];
     int len = build_into(f, c, 0x10, c->snd_nxt, c->rcv_nxt, 0, 0);
-    int r = e1000_tx(f, len < 60 ? 60 : len);
+    int r = netnic_tx(f, len < 60 ? 60 : len);
     klog("tcp: ack sent seq=%u ack=%u win=%d tx=%d", (unsigned)c->snd_nxt,
          (unsigned)c->rcv_nxt, RX_MAX - c->rx_len, r);
 }
@@ -469,7 +469,7 @@ static int tcp_send_raw(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 {
     uint8_t frame[14 + 20 + 20 + MSS];
     int len = build_into(frame, c, flags, seq, ack, payload, plen);
-    return e1000_tx(frame, len < 60 ? 60 : len);
+    return netnic_tx(frame, len < 60 ? 60 : len);
 }
 
 static void pump(struct tcp_conn *c)
@@ -615,7 +615,7 @@ void tcp_poll(void)
 {
     uint8_t frame[2048];
     for (int i = 0; i < 8; i++) {
-        int n = e1000_rx(frame, (int)sizeof frame);
+        int n = netnic_rx(frame, (int)sizeof frame);
         if (n <= 0)
             break;
         tcp_input(frame, n);
@@ -647,7 +647,7 @@ int tcp_open(const uint8_t *src_ip, const uint8_t *dst_ip,
     for (int i = 0; i < 4; i++) c->our_ip[i] = src_ip[i];
     for (int i = 0; i < 4; i++) c->srv_ip[i] = dst_ip[i];
     for (int i = 0; i < 6; i++) c->gw_mac[i] = gw_mac[i];
-    e1000_mac(our_mac);
+    netnic_mac(our_mac);
     c->local_port = alloc_local_port();
     c->srv_port = port;
     c->iss = next_iss();
@@ -671,7 +671,7 @@ int tcp_listen_open(const uint8_t *src_ip, uint16_t port)
         return -1;
     for (int i = 0; i < 4; i++)
         c->our_ip[i] = src_ip ? src_ip[i] : 0;
-    e1000_mac(our_mac);
+    netnic_mac(our_mac);
     c->local_port = port;
     c->state = TCPC_LISTEN;
     return conn_index(c);

@@ -379,6 +379,97 @@ static inline long wc_udp_close(long sock)
     return wc_call1(SYS_UDP_CLOSE, sock);
 }
 
+/* --- Lot 0.1.842 : sockets generiques, configuration et outils reseau -----
+ * Les appels bloquants prennent un delai en millisecondes : 0 teste une fois
+ * et rend -WC_EAGAIN si rien n'est pret, une valeur positive attend jusque
+ * la. La pile pompe les trames pendant l'attente. */
+static inline long wc_socket(long domain, long type, long protocol)
+{
+    return wc_call3(SYS_SOCKET, domain, type, protocol);
+}
+
+static inline long wc_bind(long sock, long port)
+{
+    return wc_call2(SYS_BIND, sock, port);
+}
+
+static inline long wc_listen(long sock, long backlog)
+{
+    return wc_call2(SYS_LISTEN, sock, backlog);
+}
+
+static inline long wc_accept(long sock, struct wc_udp_addr *peer, long timeout_ms)
+{
+    return wc_call3(SYS_ACCEPT, sock, (long)peer, timeout_ms);
+}
+
+static inline long wc_connect(long sock, unsigned dst_ip, unsigned dst_port,
+                              long timeout_ms)
+{
+    return wc_call4(SYS_CONNECT, sock, (long)dst_ip, (long)dst_port, timeout_ms);
+}
+
+static inline long wc_send(long sock, const void *buf, long len, long timeout_ms)
+{
+    return wc_call4(SYS_SEND, sock, (long)buf, len, timeout_ms);
+}
+
+static inline long wc_recv(long sock, void *buf, long cap, long timeout_ms)
+{
+    return wc_call4(SYS_RECV, sock, (long)buf, cap, timeout_ms);
+}
+
+static inline long wc_sendto(long sock, unsigned dst_ip, unsigned dst_port,
+                             const void *buf, unsigned long len)
+{
+    struct wc_udp_msg m;
+    m.dst_ip = dst_ip;
+    m.dst_port = (uint16_t)dst_port;
+    m.reserved = 0;
+    m.buf = (uint64_t)(unsigned long)buf;
+    m.len = (uint64_t)len;
+    return wc_call2(SYS_SENDTO, sock, (long)&m);
+}
+
+static inline long wc_recvfrom(long sock, void *buf, unsigned long cap,
+                               struct wc_udp_addr *from, long timeout_ms)
+{
+    struct wc_recvfrom_req r;
+    r.buf = (uint64_t)(unsigned long)buf;
+    r.cap = (uint64_t)cap;
+    r.from = (uint64_t)(unsigned long)from;
+    r.timeout_ms = (int32_t)timeout_ms;
+    r.reserved = 0;
+    return wc_call2(SYS_RECVFROM, sock, (long)&r);
+}
+
+static inline long wc_sock_close(long sock)
+{
+    return wc_call1(SYS_SOCK_CLOSE, sock);
+}
+
+static inline long wc_net_getconfig(struct wc_netcfg *out)
+{
+    return wc_call1(SYS_NET_GETCONFIG, (long)out);
+}
+
+static inline long wc_net_setconfig(const struct wc_netcfg *in)
+{
+    return wc_call1(SYS_NET_SETCONFIG, (long)in);
+}
+
+static inline long wc_net_ping(const struct wc_ping_req *req,
+                               struct wc_ping_result *out)
+{
+    return wc_call2(SYS_NET_PING, (long)req, (long)out);
+}
+
+static inline long wc_dns_resolve(const char *name, char *out,
+                                  unsigned long cap, long timeout_ms)
+{
+    return wc_call4(SYS_DNS_RESOLVE, (long)name, (long)out, (long)cap, timeout_ms);
+}
+
 static inline long wc_mount(const char *source, const char *target, const char *fstype)
 {
     return wc_call3(SYS_MOUNT, (long)source, (long)target, (long)fstype);
@@ -566,6 +657,14 @@ static inline long wc_sched_yield(void)
     return wc_call1(SYS_SCHED_YIELD, 0);
 }
 
+/* Like wc_sched_yield(), but the handoff skips the idle-visit slice budget:
+ * the scheduler picks the next READY process directly. Used to measure pure
+ * ring-3 switch latency without the idle loop (0.1.818). */
+static inline long wc_sched_yield_pure(void)
+{
+    return wc_call1(SYS_SCHED_YIELD_PURE, 0);
+}
+
 /* Start another program from the archive; returns its pid, or a -WC_* error.
  * The new process shares nothing with us but the CPU: it gets its own address
  * space and its own copy of the argv convention we were handed. */
@@ -632,10 +731,6 @@ static inline long wc_stdin_piped(void)
 
 /* Flush the VFS state files to the data disk now, so a browser state file
  * written just before an abrupt power-off is on disk at the next boot. */
-static inline long wc_disk_sync(void)
-{
-    return wc_call1(SYS_DISK_SYNC, 0);
-}
 
 /* --- Unix/Linux compatibility wrappers (v0.1.467+) -------------------- */
 static inline long wc_fork(void)
@@ -828,6 +923,40 @@ static inline long wc_mkfifo(const char *path)
 {
     return wc_call1(SYS_MKFIFO, (long)path);
 }
+static inline long wc_mount_flags(const char *source, const char *target,
+                                   const char *fstype, long readonly)
+{
+    return wc_call4(SYS_MOUNT_FLAGS, (long)source, (long)target,
+                    (long)fstype, readonly ? 1 : 0);
+}
+
+static inline long wc_remount(const char *target, long readonly)
+{
+    return wc_call2(SYS_REMOUNT, (long)target, readonly ? 1 : 0);
+}
+
+static inline long wc_mknod(const char *path, long mode,
+                            long major, long minor)
+{
+    long dev = ((major & 0xFFFF) << 16) | (minor & 0xFFFF);
+    return wc_call3(SYS_MKNOD, (long)path, mode, dev);
+}
+
+static inline long wc_disk_scan(void)
+{
+    return wc_call1(SYS_DISK_SCAN, 0);
+}
+
+static inline long wc_disk_reload(void)
+{
+    return wc_call1(SYS_DISK_RELOAD, 0);
+}
+
+static inline long wc_disk_sync(void)
+{
+    return wc_call1(SYS_DISK_SYNC, 0);
+}
+
 
 static inline long wc_chown(const char *path, long uid, long gid)
 {
@@ -886,6 +1015,11 @@ static inline long wc_poll(struct wc_pollfd *fds, unsigned long nfds,
 static inline long wc_waitpid(long pid, int *code_out, long options)
 {
     return wc_call3(SYS_WAITPID, pid, (long)code_out, options);
+}
+
+static inline long wc_setpriority(long pid, long priority)
+{
+    return wc_call2(SYS_SETPRIORITY, pid, priority);
 }
 
 static inline long wc_setpgid(long pid, long pgid)

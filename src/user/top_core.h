@@ -68,10 +68,38 @@ struct top_row {
     int32_t  prio;
     char     state;
     char     name[24];
+    char     user[16];
+    char     cmd[64];
+    uint64_t vsz_kb;
     uint64_t rss_kb;
     uint64_t ticks;
     unsigned pct;              /* tenths of a percent, 0..1000 */
 };
+
+/* Interactive key handling for top (0.1.823): q/Q quits, p/P sorts by CPU,
+ * m/M sorts by memory, r/R reverses the order.  Returns 0 when the key is
+ * not an action. */
+enum top_action { TOP_ACT_NONE = 0, TOP_ACT_QUIT, TOP_ACT_CPU, TOP_ACT_MEM,
+                  TOP_ACT_REVERSE };
+
+static inline int top_handle_key(int ch, int *key, int *reverse)
+{
+    if (ch == 'q' || ch == 'Q')
+        return TOP_ACT_QUIT;
+    if (ch == 'p' || ch == 'P') {
+        if (key != 0) *key = TOP_KEY_CPU;
+        return TOP_ACT_CPU;
+    }
+    if (ch == 'm' || ch == 'M') {
+        if (key != 0) *key = TOP_KEY_MEM;
+        return TOP_ACT_MEM;
+    }
+    if (ch == 'r' || ch == 'R') {
+        if (reverse != 0) *reverse = !*reverse;
+        return TOP_ACT_REVERSE;
+    }
+    return TOP_ACT_NONE;
+}
 
 static inline int top_strcmp(const char *a, const char *b)
 {

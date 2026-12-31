@@ -66,6 +66,8 @@ static int was_left = 0;
 static int stroke_pixels = 0;
 static int paint_dirty = 0;
 static int drop_pending = 0;
+static int close_pending = 0;
+static int close_after_save = 0;
 static char drop_path[160];
 static int stroking = 0;
 static int shape_x0, shape_y0;
@@ -1307,6 +1309,33 @@ static void sel_copy(void) {
     serial_write("\n");
 }
 
+static void sel_cut(void) {
+    if (!clip_valid || clip_w <= 0 || clip_h <= 0) { serial_write("paint: cut empty\n"); return; }
+    for (int y = 0; y < clip_h; y++)
+        for (int x = 0; x < clip_w; x++)
+            clip_buf[y * clip_w + x] = canvas[(clip_y0 + y) * CW + clip_x0 + x];
+    clip_data_valid = 1;
+    clip_data_x0 = clip_x0; clip_data_y0 = clip_y0;
+    clip_data_w = clip_w; clip_data_h = clip_h;
+    undo_push();
+    for (int y = 0; y < clip_h; y++)
+        for (int x = 0; x < clip_w; x++) {
+            int dx = clip_x0 + x, dy = clip_y0 + y;
+            if (dx < 0 || dy < 0 || dx >= CW || dy >= CH) continue;
+            canvas[dy * CW + dx] = 0xFFFFFF;
+        }
+    serial_write("paint: cut ");
+    serial_write_dec((uint64_t)clip_w);
+    serial_write("x");
+    serial_write_dec((uint64_t)clip_h);
+    serial_write(" at ");
+    serial_write_dec((uint64_t)clip_x0);
+    serial_write(",");
+    serial_write_dec((uint64_t)clip_y0);
+    serial_write("\n");
+    paint_dirty = 1; serial_write("paint: changed\n");
+}
+
 static void sel_paste(void) {
     if (!clip_data_valid || clip_data_w <= 0 || clip_data_h <= 0) { serial_write("paint: paste empty\n"); return; }
     int w = clip_data_w, h = clip_data_h;
@@ -1426,6 +1455,7 @@ void paint_open(void) {
     redo_n = 0;
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
     esc_state = 0;
+    close_pending = 0; close_after_save = 0;
     paint_restore();
     paint_dirty = 0;
     drop_pending = 0;
@@ -1439,7 +1469,24 @@ void paint_open_file(const char *path) {
 }
 int paint_active(void) { return active; }
 int paint_capturing(void) { return active && (stroking || was_left); }
-void paint_close(void) { if (!active) return; paint_autosave(); active = 0; stroking = 0; dialog = 0; size_dlg = 0; text_edit = 0; sel_dragging = 0; serial_write("paint: closed\n"); }
+void paint_close(void) { if (!active) return; close_pending = 0; close_after_save = 0; paint_autosave(); active = 0; stroking = 0; dialog = 0; size_dlg = 0; text_edit = 0; sel_dragging = 0; serial_write("paint: closed\n"); }
+static void paint_close_discard(void) {
+    if (!active) return;
+    close_pending = 0; close_after_save = 0; paint_dirty = 0;
+    vfs_remove(PAINT_AUTOSAVE);
+    vfs_remove(PAINT_META);
+    active = 0; stroking = 0; dialog = 0; size_dlg = 0; text_edit = 0; sel_dragging = 0;
+    serial_write("paint: closed\n");
+}
+int paint_request_close(void) {
+    if (!active) return 0;
+    if (paint_dirty) {
+        close_pending = 1;
+        serial_write("paint: close confirm\n");
+        return 1;
+    }
+    return 0;
+}
 
 
 static int dialog_is_dir(const char *path) {
@@ -1525,6 +1572,7 @@ static void dlg_accept(void) {
         }
         save_paint_path(target);
         dlg_close();
+        if (close_after_save) { close_after_save = 0; paint_close(); }
     } else if (dialog == 2) {
         load_paint_path(target);
         dlg_close();
@@ -1537,13 +1585,14 @@ static void dlg_key(int ch) {
             dlg_overwrite = 0;
             save_paint_path(dlg_overwrite_target);
             dlg_close();
+            if (close_after_save) { close_after_save = 0; paint_close(); }
         } else if (ch == 'n' || ch == 'N' || ch == 27) {
             dlg_overwrite = 0;
         }
         return;
     }
     if (ch == 14) { dlg_new_folder(); return; }
-    if (ch == 27) { dlg_close(); return; }
+    if (ch == 27) { close_after_save = 0; dlg_close(); return; }
     if (ch == '\n') { dlg_accept(); return; }
     if (ch == '\b') {
         if (dlg_len > 0) { dlg_len--; dlg_buf[dlg_len] = '\0'; }
@@ -1563,6 +1612,33 @@ static void dlg_key(int ch) {
 
 void paint_key(int ch) {
     if (!active) return;
+    if (close_pending) {
+        if (ch == 'y' || ch == 'Y' || ch == '\n') {
+            close_pending = 0;
+            serial_write("paint: close save\n");
+            if (has_file) {
+                save_paint_path(filename);
+                paint_close();
+            } else {
+                close_after_save = 1;
+                dlg_open(1, dlg_dir);
+            }
+            return;
+        }
+        if (ch == 'n' || ch == 'N') {
+            close_pending = 0;
+            serial_write("paint: close discard\n");
+            paint_close_discard();
+            return;
+        }
+        if (ch == 27) {
+            close_pending = 0;
+            close_after_save = 0;
+            serial_write("paint: close cancel\n");
+            return;
+        }
+        return;
+    }
     if (drop_pending) {
         if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O' || ch == '\n') {
             drop_pending = 0;
@@ -1636,14 +1712,16 @@ void paint_key(int ch) {
     if (ch == '8' || ch == 'i' || ch == 'I') { tool_select(7); return; }
     if (ch == 3 || ch == 'y' || ch == 'Y') { sel_copy(); return; }
     if (ch == 22 || ch == 'v' || ch == 'V') { sel_paste(); return; }
-    if (ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
+    if (ch == 24) { sel_cut(); return; }
+    if (ch == 26 || ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
     if (ch == 25 || ch == 'j' || ch == 'J') { redo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
     if (ch == 'h' || ch == 'H') { flip_canvas(1); return; }
     if (ch == 'p' || ch == 'P') { flip_canvas(0); return; }
     if (ch == 'g' || ch == 'G') { crop_to_selection(); return; }
     if (ch == 'n' || ch == 'N') { undo_push(); canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; paint_dirty = 0; serial_write("paint: new\n"); return; }
     if (ch == 'o' || ch == 'O') { dlg_open(2, dlg_dir); return; }
-    if (ch == 's' || ch == 'S') {
+    if (ch == 19 || ch == 's' || ch == 'S') {
+        if (ch == 19) serial_write("paint: shortcut Ctrl+S\n");
         if (has_file) save_paint_path(filename);
         else dlg_open(1, dlg_dir);
         return;
@@ -2419,5 +2497,15 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 12, dy + 10, "Remplacer le document non enregistre ?", P_INK);
         gfx_text_ui(dx + 12, dy + 32, drop_path, P_MUTED);
         gfx_text_ui(dx + 12, dy + 60, "O/N : remplacer l'image ouverte", P_INK);
+    }
+    if (close_pending) {
+        int dx = x + (w - 360) / 2, dy = y + (h - 116) / 2;
+        if (dx < x + 4) dx = x + 4;
+        if (dy < y + 4) dy = y + 4;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 80);
+        gfx_fill(dx, dy, 360, 116, P_DIALOG);
+        gfx_frame(dx, dy, 360, 116, P_EDGE);
+        gfx_text_ui(dx + 12, dy + 12, "Enregistrer les modifications ?", P_INK);
+        gfx_text_ui(dx + 12, dy + 40, "Y: Enregistrer  N: Ne pas enregistrer  Echap: Annuler", P_MUTED);
     }
 }

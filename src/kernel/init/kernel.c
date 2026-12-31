@@ -33,7 +33,7 @@
 #include "log.h"
 #include "perf.h"
 #include "pci.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "audio.h"
 #include "net.h"
 #include "dns.h"
@@ -46,6 +46,7 @@
 #include "module.h"
 #include "tmpfs.h"
 #include "disk.h"
+#include "devfs.h"
 #include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
@@ -76,6 +77,7 @@
 #include "state.h"
 #include "mouse.h"
 #include "shell.h"
+#include "win32.h"
 #include "string.h"
 
 /* Boundaries of our own image, straight from the linker script. */
@@ -525,15 +527,6 @@ void kmain_c(void)
         serial_write_dec(initrd_count());
         serial_write(" files\n");
 
-        for (unsigned i = 0; i < initrd_count(); i++) {
-            const struct initrd_file *f = initrd_at(i);
-            serial_write("initrd: /");
-            serial_write(f->name);
-            serial_write(" (");
-            serial_write_dec(f->size);
-            serial_write(" bytes)\n");
-        }
-
         const struct initrd_file *motd = initrd_find("/etc/motd");
         if (motd != NULL) {
             serial_write("initrd: /etc/motd, straight out of the archive:\n");
@@ -562,6 +555,7 @@ void kmain_c(void)
          * read files through one door - and it is why `motd` above, taken
          * straight out of the tar, is now only useful as a second opinion. */
         vfs_init();
+        devfs_init();
         modules_init();
 
         int64_t fd = vfs_open("/etc/motd");
@@ -723,10 +717,6 @@ void kmain_c(void)
     }
 
     serial_write("boot complete - CPU is in long mode, paging active\n");
-    if (gfx_up) {
-        perf_calibrate();
-        perf_report_boot();
-    }
     kprint("\nboot complete: interrupts + timer + heap + pci + kbd online.\n");
 
     /* The icons before the screen: every one of them is a real file from the
@@ -762,6 +752,10 @@ void kmain_c(void)
         }
         desktop_frame();
         perf_mark("desktop");
+        /* Calibrate after the first frame: the 50 ms wait no longer delays
+         * the desktop, and the marks before it are already on the screen. */
+        perf_calibrate();
+        perf_report_boot();
         if (boot_installer_mode) {
             if (boot_autoinstall)
                 installer_set_auto(wc_boot_cmdline(), boot_auto_cfg, boot_auto_cfg_len);
@@ -781,6 +775,19 @@ void kmain_c(void)
         serial_write("gfx: no framebuffer - text console only\n");
     }
 
+    /* The archive listing is diagnostic output, not work the desktop waits
+     * for: print it after the first frame so the boot-desktop milestone and
+     * the time to a usable screen no longer include hundreds of serial lines.
+     * Tests that need the names still read them from the log before typing. */
+    for (unsigned i = 0; i < initrd_count(); i++) {
+        const struct initrd_file *f = initrd_at(i);
+        serial_write("initrd: /");
+        serial_write(f->name);
+        serial_write(" (");
+        serial_write_dec(f->size);
+        serial_write(" bytes)\n");
+    }
+
     /* The icon self-check, the NIC, audio, the network stack and the benchmark
      * run after the first frame is on screen: the desktop is usable before
      * these diagnostics and device bring-ups, and the boot-desktop milestone
@@ -790,7 +797,7 @@ void kmain_c(void)
         kprint("icons: a placeholder or an empty icon is in the image!\n");
     if (gfx_up) perf_mark("icons");
     if (!wc_safe_mode()) {
-        e1000_init();
+        netnic_init();
         if (gfx_up) perf_mark("e1000");
         audio_init();
         /* Queue the startup chime asynchronously: the blocking beep held the
@@ -843,6 +850,13 @@ void kmain_c(void)
          * WAV track advances a 4 KiB block at a time while ring-3 programs run
          * and the compositor paints. No syscall ever waits for the card. */
         audio_pump();
+
+        /* Lot 10 (0.1.801): a Win32 program queued by CreateProcess, the
+         * shell's START or Explorer has no one waiting on it: it runs here,
+         * once the parent has returned to the idle loop, and the desktop
+         * keeps painting around it. */
+        if (win32_pending_run_one())
+            shell_clear_dirty();
 
         /* Input-driven redraw: the drivers only queue state, the idle loop
          * decides when to repaint. It has to happen on every wake-up, not
@@ -946,6 +960,15 @@ void kmain_c(void)
                 if (ch == 3 && fgpg > 0 && proc_pgid_of_pid(target) != fgpg &&
                     proc_signal_group_kernel(fgpg, SIGINT) == 0) {
                     serial_write("shell: ctrl-c group ");
+                    serial_write_dec((uint64_t)fgpg);
+                    serial_write("\n");
+                    continue;
+                }
+                /* Ctrl+Z suspends the foreground job group; the shell sees
+                 * the Stopped status through waitpid(WUNTRACED). */
+                if (ch == 26 && fgpg > 0 && proc_pgid_of_pid(target) != fgpg &&
+                    proc_signal_group_kernel(fgpg, SIGTSTP) == 0) {
+                    serial_write("shell: ctrl-z group ");
                     serial_write_dec((uint64_t)fgpg);
                     serial_write("\n");
                     continue;
@@ -1196,11 +1219,14 @@ void kmain_c(void)
                         "sh", "-c",
                         "/bin/java -jar /lib/java/primecount.jar"
                         " && /bin/java -jar /lib/java/argsinfo.jar WindClone Java"
+                        " && /bin/java -jar /lib/java/textstats.jar 42 WindClone Java VM"
+                        " && /bin/md2html /etc/wc-md.md"
                     };
                     if (proc_create("/bin/sh", 3, sh6_argv, 0) < 0)
                         panic("java: cannot create /bin/sh process (java tools)");
                     proc_run_all();
-                    serial_write("step: java ok (JVM /bin/java, jars primecount et argsinfo)\n");
+                    serial_write("step: java ok (JVM /bin/java, jars primecount, argsinfo et textstats)\n");
+                    serial_write("step: md2html ok (Markdown -> HTML C++ /bin/md2html, /etc/wc-md.md)\n");
                 }
 
                 /* Phase 5's real prize: two programs alive at the same time.

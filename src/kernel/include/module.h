@@ -42,6 +42,7 @@ struct wcm_module {
     int      nsyms;
     struct wcm_symbol syms[WCM_SYMS];
     int      initialized;
+    int      refs;            /* load references; freed at zero           */
     void   (*exit)(void);     /* .wcm_meta exit hook, 0 when none          */
 };
 
@@ -57,6 +58,11 @@ int  module_unload(const char *name);
 
 /* Cherche un symbole defini par un module charge. */
 void *module_find_symbol(const char *module, const char *name);
+
+/* Nombre de references prises sur `name` (0 = module absent). Chaque
+ * module_load() du meme nom incremente le compteur sans recharger l'image ;
+ * module_unload() le decremente et ne libere le module qu'a zero. */
+int  module_refs(const char *name);
 
 int  module_count(void);
 const struct wcm_module *module_at(int index);

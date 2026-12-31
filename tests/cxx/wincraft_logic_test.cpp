@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 53);
+    CHECK(c.n == 81);   /* 56 + stone, iron and diamond pickaxes (0.1.807) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -195,6 +195,81 @@ int main()
     CHECK(mine_ticks(1, 0) == 6 && mine_ticks(0, 0) == 4);     // floor of 4 ticks (0.04 s)
     CHECK(mine_tool_of(WC_I_WOOD_PICKAXE) == 1);
     CHECK(mine_tool_of(WC_B_STONE) == 0 && mine_tool_of(WC_I_STICK) == 0);
+    // lot 0.1.807: stone, iron and diamond pickaxes, Minecraft tool tiers
+    CHECK(mine_tool_of(WC_I_STONE_PICKAXE) == 2);
+    CHECK(mine_tool_of(WC_I_IRON_PICKAXE) == 3);
+    CHECK(mine_tool_of(WC_I_DIAMOND_PICKAXE) == 4);
+    CHECK(mine_ticks(15, 2) == 18 && mine_ticks(15, 3) == 11 && mine_ticks(15, 4) == 7);
+    CHECK(mine_ticks(6, 4) == 36);               // soft blocks: no tool bonus
+    CHECK(mine_require(WC_B_COAL_ORE) == 1 && mine_require(WC_B_STONE) == 1);
+    CHECK(mine_require(WC_B_IRON_ORE) == 2 && mine_require(WC_B_GOLD_ORE) == 2);
+    CHECK(mine_require(WC_B_DIAMOND_ORE) == 3 && mine_require(WC_B_REDSTONE_ORE) == 3);
+    CHECK(mine_require(WC_B_DIRT) == 0 && mine_require(WC_B_OAK_LOG) == 0);
+    // lot 0.1.810: every tool (kind + material), damage, durability, speed
+    CHECK(tool_kind(WC_I_STONE_SWORD) == 4 && tool_mat(WC_I_STONE_SWORD) == 2);
+    CHECK(tool_kind(WC_I_DIAMOND_AXE) == 2 && tool_mat(WC_I_DIAMOND_AXE) == 5);
+    CHECK(tool_kind(WC_I_IRON_SHOVEL) == 3 && tool_kind(WC_I_GOLD_HOE) == 5);
+    CHECK(tool_kind(WC_I_GOLD_PICKAXE) == 1 && mine_tool_of(WC_I_GOLD_PICKAXE) == 1);
+    CHECK(tool_kind(WC_B_STONE) == 0 && !is_tool(WC_I_STICK));
+    CHECK(tool_durability(WC_I_WOOD_PICKAXE) == 60 && tool_durability(WC_I_STONE_PICKAXE) == 132);
+    CHECK(tool_durability(WC_I_IRON_PICKAXE) == 251 && tool_durability(WC_I_GOLD_PICKAXE) == 33);
+    CHECK(tool_durability(WC_I_DIAMOND_PICKAXE) == 1562);
+    CHECK(tool_damage(WC_I_WOOD_SWORD) == 6 && tool_damage(WC_I_DIAMOND_SWORD) == 9);
+    CHECK(tool_damage(WC_I_STONE_AXE) == 9 && tool_damage(WC_I_DIAMOND_PICKAXE) == 7);
+    CHECK(tool_damage(WC_I_STICK) == 4);            // hand
+    // speed per material: stone by hand 90, wood pick 30, stone 18, iron 11, diamond 7
+    CHECK(mine_ticks_item(WC_B_STONE, 15, WC_I_WOOD_PICKAXE) == 30);
+    CHECK(mine_ticks_item(WC_B_STONE, 15, WC_I_STONE_PICKAXE) == 18);
+    CHECK(mine_ticks_item(WC_B_STONE, 15, WC_I_IRON_PICKAXE) == 11);
+    CHECK(mine_ticks_item(WC_B_STONE, 15, WC_I_DIAMOND_PICKAXE) == 7);
+    CHECK(mine_ticks_item(WC_B_STONE, 15, WC_I_GOLD_PICKAXE) == 7);
+    CHECK(mine_ticks_item(WC_B_OAK_LOG, 7, WC_I_WOOD_AXE) < mine_ticks_item(WC_B_OAK_LOG, 7, WC_I_STICK));
+    CHECK(mine_ticks_item(WC_B_DIRT, 5, WC_I_WOOD_SHOVEL) < mine_ticks_item(WC_B_DIRT, 5, WC_I_STICK));
+    // a sword wears faster on leaves than the hand
+    CHECK(mine_ticks_item(WC_B_OAK_LEAVES, 3, WC_I_WOOD_SWORD) < mine_ticks_item(WC_B_OAK_LEAVES, 3, WC_I_STICK));
+    // durability: a tool wears 1 per use and breaks at 0, the stack is removed
+    { Inventory ti; ti.clear(); ti.set_slot(27, WC_I_WOOD_PICKAXE, 1);
+      CHECK(ti.sid[27] == WC_I_WOOD_PICKAXE && ti.sdur[27] == 60);
+      ti.sel = 0;
+      for (int i = 0; i < 59; i++) CHECK(ti.wear_selected(1) == 0);
+      CHECK(ti.sdur[27] == 1 && ti.sid[27] == WC_I_WOOD_PICKAXE);
+      CHECK(ti.wear_selected(1) == 1 && ti.sid[27] == 0 && ti.sn[27] == 0); }
+    // food values and furnace cooking of raw meats
+    CHECK(food_value(WC_I_BREAD) == 5 && food_value(WC_I_COOKED_BEEF) == 8);
+    CHECK(food_value(WC_I_RAW_CHICKEN) == 2 && food_value(WC_B_STONE) == 0);
+    CHECK(Furnace::result_of(WC_I_RAW_BEEF) == WC_I_COOKED_BEEF);
+    CHECK(Furnace::result_of(WC_I_RAW_PORK) == WC_I_COOKED_PORK);
+    CHECK(Furnace::result_of(WC_I_RAW_CHICKEN) == WC_I_COOKED_CHICKEN);
+    CHECK(Furnace::result_of(WC_I_WHEAT) == 0);
+    // new tool recipes: stone axe, iron shovel, gold hoe, diamond sword, bread
+    { clear_grid(gid, gn);
+      int p[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_B_COBBLESTONE, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = p[i]; gn[i] = p[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_STONE_AXE && on == 1); }
+    { clear_grid(gid, gn);
+      int p[9] = { 0, WC_I_IRON_INGOT, 0, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = p[i]; gn[i] = p[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_IRON_SHOVEL && on == 1); }
+    { clear_grid(gid, gn);
+      int p[9] = { WC_I_GOLD_INGOT, WC_I_GOLD_INGOT, 0, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = p[i]; gn[i] = p[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_GOLD_HOE && on == 1); }
+    { clear_grid(gid, gn);
+      int p[9] = { WC_I_DIAMOND, 0, 0, 0, WC_I_DIAMOND, 0, 0, 0, WC_I_STICK };
+      for (int i = 0; i < 9; i++) { gid[i] = p[i]; gn[i] = p[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_DIAMOND_SWORD && on == 1); }
+    { clear_grid(gid, gn);
+      for (int i = 0; i < 3; i++) { gid[i] = WC_I_WHEAT; gn[i] = 1; }
+      CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BREAD && on == 1); }
+    { clear_grid(gid, gn);
+      int p9[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = p9[i]; gn[i] = p9[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_STONE_PICKAXE && on == 1);
+      for (int i = 0; i < 9; i++) gid[i] = p9[i] == WC_B_COBBLESTONE ? WC_I_DIAMOND : p9[i];
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_DIAMOND_PICKAXE && on == 1);
+      for (int i = 0; i < 9; i++) gid[i] = p9[i] == WC_B_COBBLESTONE ? WC_I_IRON_INGOT : p9[i];
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_IRON_PICKAXE && on == 1); }
 
     // ---- lot 0.1.669: planks per wood, slabs, stairs, doors, bed, bucket --
     clear_grid(gid, gn); gid[0] = WC_B_SPRUCE_LOG; gn[0] = 1;
@@ -237,6 +312,25 @@ int main()
     gid[4] = WC_I_IRON_INGOT; gn[4] = 1;
     CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
     CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BUCKET && on == 1);
+    // lot 0.1.801 redstone: lever (stick over cobblestone), redstone torch
+    // (redstone over stick), iron door (2x3 iron ingots -> 3 doors)
+    clear_grid(gid, gn); gid[1] = WC_I_STICK; gn[1] = 1; gid[4] = WC_B_COBBLESTONE; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_LEVER_OFF && on == 1);
+    clear_grid(gid, gn); gid[1] = WC_B_REDSTONE_ORE; gn[1] = 1; gid[4] = WC_I_STICK; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_REDSTONE_TORCH && on == 1);
+    clear_grid(gid, gn);
+    for (int i = 0; i < 6; i++) { gid[(i / 2) * 3 + (i % 2)] = WC_I_IRON_INGOT; gn[(i / 2) * 3 + (i % 2)] = 1; }
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_IRON_DOOR && on == 3);
+    // lot 0.1.831: flint and steel (shapeless iron ingot + flint), mine tier of quartz ore
+    clear_grid(gid, gn);
+    gid[0] = WC_I_IRON_INGOT; gn[0] = 1; gid[1] = WC_I_FLINT; gn[1] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_I_FLINT_AND_STEEL && on == 1);
+    CHECK(wc::mine_require(WC_B_NETHER_QUARTZ_ORE) == 1);
+    CHECK(wc::mine_require(WC_B_OBSIDIAN) == 4);   /* diamond pickaxe only */
+    CHECK(wc::mine_tool_of(WC_I_IRON_PICKAXE) < wc::mine_require(WC_B_OBSIDIAN));
+    CHECK(wc::mine_tool_of(WC_I_DIAMOND_PICKAXE) >= wc::mine_require(WC_B_OBSIDIAN));
+    CHECK(wc::mine_require(WC_B_NETHERRACK) == 0);
 
     // Options defaults and bounds.
     Options o;
@@ -245,8 +339,12 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 158);
-    CHECK((int)WC_BLOCK_COUNT == 148);
+    CHECK((int)WC_ITEM_COUNT == 212);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831 */
+    CHECK((int)WC_BLOCK_COUNT == 167);
+    CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
+    CHECK((int)WC_I_FLINT == (int)WC_I_LAVA_BUCKET + 1);
+    CHECK((int)WC_I_FLINT_AND_STEEL == (int)WC_I_FLINT + 1);
+    CHECK((int)WC_I_QUARTZ == (int)WC_I_FLINT_AND_STEEL + 1);
     // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
     // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
     CHECK((int)WC_B_SLAB_END - (int)WC_B_SLAB_BASE == 16);
@@ -254,7 +352,12 @@ int main()
     CHECK((int)WC_B_BED_END - (int)WC_B_BED_BASE == 8);
     CHECK((int)WC_B_BIRCH_DOOR == (int)WC_B_DOOR + 95);
     CHECK((int)WC_B_PLANKS_BIRCH == (int)WC_B_TORCH_CEIL + 1);
-    CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 7);
+    CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 39);
+    // lot 0.1.801: iron door takes the next four door states (wood index 4)
+    CHECK((int)WC_B_IRON_DOOR == (int)WC_B_ACACIA_DOOR_UP_OPEN + 1);
+    CHECK((int)WC_B_REDSTONE_TORCH == (int)WC_B_IRON_DOOR + 4);
+    CHECK((int)WC_B_LEVER_OFF == (int)WC_B_REDSTONE_TORCH + 2);
+    CHECK((int)WC_B_LEVER_ON == (int)WC_B_LEVER_OFF + 1);
     // four wall torches (+x, -x, +z, -z neighbour) then the ceiling torch
     CHECK((int)WC_B_TORCH_NZ == (int)WC_B_TORCH_PX + 3);
     CHECK((int)WC_B_TORCH_CEIL == (int)WC_B_TORCH_NZ + 1);
@@ -319,8 +422,44 @@ int main()
         CHECK(wc_cheat_parse_line("/give water_bucket", &c) == 0 && c.item == WC_I_WATER_BUCKET);
         CHECK(wc_cheat_parse_line("/give lava_bucket", &c) == 0 && c.item == WC_I_LAVA_BUCKET);
         CHECK(wc_cheat_parse_line("/give 100 1", &c) == 0 && c.item == 100);
-        CHECK(wc_cheat_parse_line("/give 157 1", &c) == 0 && c.item == 157);
-        CHECK(wc_cheat_parse_line("/give 158 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 165 1", &c) == 0 && c.item == 165);
+        CHECK(wc_cheat_parse_line("/give 169 1", &c) == 0 && c.item == 169);
+        CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
+        CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
+        CHECK(wc_cheat_parse_line("/give 212 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give obsidian", &c) == 0 && c.item == WC_B_OBSIDIAN);
+        CHECK(wc_cheat_parse_line("/digest 123456 -987654", &c) == 0 &&
+              c.kind == WC_CHEAT_DIGEST && c.a == 123456 && c.b == -987654);
+        CHECK(wc_cheat_parse_line("/flowtest water", &c) == 0 &&
+              c.kind == WC_CHEAT_FLOWTEST && c.a == 0);
+        CHECK(wc_cheat_parse_line("/flowtest contact", &c) == 0 && c.a == 3);
+        CHECK(wc_cheat_parse_line("/flowtest ebb", &c) == 0 && c.a == 4);
+        CHECK(wc_cheat_parse_line("/flowtest ebbdrain", &c) == 0 && c.a == 5);
+        CHECK(wc_cheat_parse_line("/flowtest ebbcheck", &c) == 0 && c.a == 6);
+        CHECK(wc_cheat_parse_line("/portaltest", &c) == 0 && c.kind == WC_CHEAT_PORTALTEST);
+        CHECK(wc_cheat_parse_line("/give flint_and_steel", &c) == 0 && c.item == WC_I_FLINT_AND_STEEL);
+        CHECK(wc_cheat_parse_line("/give netherrack", &c) == 0 && c.item == WC_B_NETHERRACK);
+        CHECK(wc_cheat_parse_line("/give soul_sand", &c) == 0 && c.item == WC_B_SOUL_SAND);
+        CHECK(wc_cheat_parse_line("/give glowstone", &c) == 0 && c.item == WC_B_GLOWSTONE);
+        CHECK(wc_cheat_parse_line("/give quartz_ore", &c) == 0 && c.item == WC_B_NETHER_QUARTZ_ORE);
+        CHECK(wc_cheat_parse_line("/give diamond_sword", &c) == 0 && c.item == WC_I_DIAMOND_SWORD);
+        CHECK(wc_cheat_parse_line("/give iron_axe", &c) == 0 && c.item == WC_I_IRON_AXE);
+        CHECK(wc_cheat_parse_line("/give gold_shovel", &c) == 0 && c.item == WC_I_GOLD_SHOVEL);
+        CHECK(wc_cheat_parse_line("/give hoe", &c) == 0 && c.item == WC_I_WOOD_HOE);
+        CHECK(wc_cheat_parse_line("/give wheat_seeds 4", &c) == 0 && c.item == WC_I_WHEAT_SEEDS && c.count == 4);
+        CHECK(wc_cheat_parse_line("/give raw_beef 2", &c) == 0 && c.item == WC_I_RAW_BEEF && c.count == 2);
+        CHECK(wc_cheat_parse_line("/give farmland", &c) == 0 && c.item == WC_B_FARMLAND);
+        CHECK(wc_cheat_parse_line("/hold planks 4", &c) == 0 && c.kind == WC_CHEAT_HOLD &&
+              c.item == WC_B_PLANKS && c.count == 4);
+        CHECK(wc_cheat_parse_line("HOLD wheat_seeds", &c) == 0 && c.item == WC_I_WHEAT_SEEDS && c.count == 1);
+        CHECK(wc_cheat_parse_line("/hold nope", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give stone_pickaxe", &c) == 0 && c.item == WC_I_STONE_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give iron_pickaxe", &c) == 0 && c.item == WC_I_IRON_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give diamond_pickaxe", &c) == 0 && c.item == WC_I_DIAMOND_PICKAXE);
+        CHECK(wc_cheat_parse_line("/give diamond_item", &c) == 0 && c.item == WC_I_DIAMOND);
+        CHECK(wc_cheat_parse_line("/give lever", &c) == 0 && c.item == WC_B_LEVER_OFF);
+        CHECK(wc_cheat_parse_line("/give redstone_torch", &c) == 0 && c.item == WC_B_REDSTONE_TORCH);
+        CHECK(wc_cheat_parse_line("/give iron_door", &c) == 0 && c.item == WC_B_IRON_DOOR);
         CHECK(wc_cheat_parse_line("/nope", &c) == 1);
         CHECK(wc_cheat_parse_line("", &c) == 1);
     }

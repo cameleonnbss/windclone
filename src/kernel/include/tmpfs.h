@@ -151,6 +151,8 @@ void        tmpfs_set_owner(int idx, const char *owner);
 /* Real modification time (Unix seconds), stamped on create/write and
  * restored by a copy so the destination keeps the source's date. */
 uint64_t    tmpfs_mtime(int idx);
+uint32_t    tmpfs_mtime_sub(int idx);
+uint32_t    tmpfs_mtime_seq(int idx);
 void        tmpfs_set_mtime(int idx, uint64_t mtime);
 void        tmpfs_set_hidden(int idx, int hidden);
 int         tmpfs_hidden(int idx);

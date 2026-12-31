@@ -1,9 +1,11 @@
 # DOOM
 
 DOOM tourne dans WindClone comme une application du bureau : fenêtre Windows 11,
-icône libre du projet Freedoom (visage pixel art, BSD 3-Clause modifiée,
-`resources/icons/free/freedoom/doom.ico`) sur le bureau, dans la barre des
-tâches et dans le menu Démarrer, lancement par l'icône,
+vrai logo DOOM libre de Wikimedia Commons (wordmark « Doom – Game's logo.svg »,
+auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, marque
+déposée signalée, rouge DOOM ; `resources/icons/free/doom/doom.ico` et
+`doom_logo.png`) sur le bureau, dans la barre des tâches et dans le menu
+Démarrer, lancement par l'icône,
 par la recherche du menu Démarrer (« doom »), par la commande `doom` du
 terminal ou par la boîte Exécuter.
 
@@ -24,8 +26,8 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 | `src/kernel/include/doom.h` | API C pour le bureau |
 | `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
-| `resources/icons/free/freedoom/` | Icône libre du jeu : `doom.ico` (favicon du projet Freedoom, BSD 3-Clause modifiée, `COPYING.adoc`, `SOURCES.md`) et sa source `sources/favicon.png` (`favicon.png` de https://github.com/freedoom/freedoom.github.io, commit `0e7f8ca9d75b11ba7d7840a6658e98e6ffd8422f`, 2025-05-21), convertie par `tools/assets/mkfreeicons.py` |
-| `tools/assets/mkicons.py` | Tableau noyau de `WC_ICON_DOOM_APP` à partir de `resources/icons/free/freedoom/doom.ico` (plus de glyphe de remplacement) |
+| `resources/icons/free/doom/` | Icône libre du jeu : `doom.ico` (16 à 256 px) et `doom_logo.png` (256×256), le wordmark DOOM de Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg, auteurs id Software et Bethesda Softworks, domaine public `PD-textlogo`, `LICENSE-PUBLIC-DOMAIN.txt`, `SOURCES.md`), source `sources/doom_logo.svg` en rouge `#E03A3E`, convertie par `tools/assets/mkfreeicons.py` |
+| `tools/assets/mkicons.py` | Tableau noyau de `WC_ICON_DOOM_APP` à partir de `resources/icons/free/doom/doom.ico` (plus de glyphe de remplacement) |
 | `tools/tests/doom-test.py` | Test de bout en bout dans QEMU |
 
 ## Comment le moteur est construit
@@ -158,8 +160,9 @@ frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`,
 ## Licence
 
 Moteur : GPL-2.0 (`vendor/doom/LICENSE`). Données : Freedoom, BSD modifiée.
-Portage WindClone : MIT. Icône d'application : favicon du projet Freedoom
-(BSD 3-Clause modifiée, `resources/icons/free/freedoom/COPYING.adoc`).
+Portage WindClone : MIT. Icône d'application : logo DOOM de Wikimedia Commons
+(domaine public `PD-textlogo`, marque déposée id Software / Bethesda Softworks,
+`resources/icons/free/doom/LICENSE-PUBLIC-DOMAIN.txt`).
 Voir `docs/CREDITS.md`.
 
 ## Remise au vert du test (lot 0.1.637, issue #77)
@@ -303,10 +306,12 @@ maintenant atteint en marchant jusqu'a l'interrupteur reel de la carte.
   guide donc le joueur avec de vraies fleches (tourner, avancer, Maj pour
   courir) depuis son point courant jusqu'a l'alcove de sortie en noclip
   (`idspispopd`, triche standard de Doom 1, en plus de `iddqd`). Arrive, il
-  quitte le noclip, s'oriente vers le mur et appuie sur Espace : c'est la
-  ligne 737 elle-meme (special 11) qui declenche `G_ExitLevel()` dans le
-  moteur, sans aucun appel direct. Si l'interrupteur disparait ou ne se
-  declenche pas, le test echoue.
+  reste en noclip (Doom applique la poussee des degats avant son test de
+  mode dieu : un monstre proche pourrait sinon le repousser hors de
+  l'alcove), s'oriente vers le mur et appuie sur Espace : c'est la ligne 737
+  elle-meme (special 11) qui declenche `G_ExitLevel()` dans le moteur, sans
+  aucun appel direct (`P_UseLines` ne teste pas le noclip). Si
+  l'interrupteur disparait ou ne se declenche pas, le test echoue.
 - **Ecran de fin de niveau** : l'intermission du moteur (Freedoom
   « COMMUNICATIONS CENTER — FINISHED », tueurs/objets/secrets/temps) est
   maintenant capturee apres la transition :
@@ -320,3 +325,49 @@ maintenant atteint en marchant jusqu'a l'interrupteur reel de la carte.
 - **Limite** : le trajet complet sans noclip (cartes, ascenseurs,
   teleporteur) n'est pas scripte ; le hook F9 reste dans le moteur comme
   outil de debogage manuel et n'est plus appele par le test.
+
+## Lot jeux 0.1.802 : souris dans les menus, sauvegarde rapide, campagne E1M3 -> E1M4 -> E1M5
+
+- **Souris dans les menus et les options** (`src/kernel/ui/games/doom_wc.c`) :
+  hors d'un niveau (`menuactive` ou `gamestate != GS_LEVEL`) la souris relative
+  ne va plus au moteur mais pilote les memes touches que le clavier : 14 px de
+  mouvement = une ligne (haut/bas) ou une valeur d'option (gauche/droite), le
+  bouton gauche confirme (`Entree`), le bouton droit revient en arriere
+  (`Retour arriere`, le `key_menu_back` de Doom : Options -> menu pause). Le
+  moteur (`vendor/doom`) n'est pas modifie. Journaux : `doom: menu mouse
+  down|up|left|right|select|back`. Dans un niveau, la souris relative reste la
+  visee (`doom: mouse dx= dy= btn=`).
+- **F9 rendu au moteur** : le crochet de test F9 qui appelait `G_ExitLevel()`
+  (`wc_doom_debug_exit`, `vendor/doom/wc_port.c`) est supprime ; F9 est de
+  nouveau le chargement rapide de Doom (`M_QuickLoad`), et le test n'utilisait
+  deja plus ce crochet depuis 0.1.798. La file de touches du port passe de 32
+  a 128 entrees (`KEYQ_N`), pour ne pas perdre de touches quand l'hote est
+  lent.
+- **Sauvegarde de partie testee** : dans E1M3, F6 (sauvegarde rapide) -> liste
+  des emplacements -> Entree -> un caractere -> Entree : le moteur ecrit
+  `temp.dsg` puis le renomme en `/Doom/.savegame/doomsav0.dsg` (journal
+  `doom: saved /Doom/.savegame/temp.dsg bytes=...` puis `doom: renamed ... ->
+  /Doom/.savegame/doomsav0.dsg`). F9 -> confirmation -> `y` : le moteur relit
+  le fichier (`doom: vfs read /Doom/.savegame/doomsav0.dsg bytes=...) et le
+  joueur reprend a la position sauvegardee. F2 et F3 sont des raccourcis
+  globaux du bureau (renommer, recherche) ; ce sont donc F6/F9, les touches de
+  sauvegarde rapide de Doom, qui servent ici.
+- **Campagne apres E1M3** : le harnais marche (noclip `idspispopd` + fleches
+  reelles) jusqu'aux interrupteurs reels de E1M3 puis de E1M4, lus dans le WAD
+  par `tools/tests/_doom_map.py` (E1M3 : ligne 1367, E1M4 : ligne 1996),
+  quitte le noclip, vise le mur et appuie sur Espace. Chaque intermission
+  charge la carte suivante : E1M3 -> E1M4 -> E1M5, avec musique propre
+  (`doom: music e1m4`, `e1m5`). Captures : `docs/screenshots/doom-e1m4.png`
+  (E1M4 apres l'intermission de E1M3) et `docs/screenshots/doom-options-souris.png`
+  (ecran Options de Doom ouvert par un clic gauche de la souris dans le menu
+  pause).
+- **Sons et musique** : deja ceux de Freedoom (WAD phase 1, BSD modifiee,
+  musique MIDI et effets DMX synthetises et credites dans `docs/CREDITS.md`),
+  rien de nouveau.
+- **Etat des essais sur l'ISO 0.1.802** : `tools/tests/doom-test.py` couvre
+  maintenant ces points (59 PASS observes sur le deroulement complet, 0 echec
+  fonctionnel ; les derniers echecs vus portaient sur deux attentes du harnais
+  elles-memes, corrigees : l'ecran de titre cede vite la place a la demo
+  d'attraction, et la marge de portee de l'interrupteur). Le pilotage par
+  fleches en noclip reste sensible a la vitesse de l'hote : selon les
+  executions, une etape de marche peut echouer et faire echouer le test.

@@ -80,6 +80,7 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/cpuinfo` | Detailed CPU block from `cpuid`: processor, vendor_id, family/model/stepping, model name, cpu MHz, cache size, flags, address sizes |
 | `/proc/meminfo` | Total, free, available and used memory plus Buffers, Cached, SwapTotal/Free, Dirty, Shmem, Slab, SReclaimable, CommitLimit, Committed_AS, HugePages |
 | `/proc/uptime` | Seconds since boot with two decimals |
+| `/proc/kmsg` | Anneau des 48 derniers messages du noyau (`log.c`, tronque par le plus ancien si besoin), lu par `dmesg` (0.1.824) |
 | `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
@@ -1913,6 +1914,53 @@ haut).
   `unixcronat` (+PERSIST), `unixmem` ; captures PNG réelles avec terminal
   lisible dans `captures/*-0.1.800.png`, journaux QEMU dans `/tmp/wc-*.log`.
 
+### Lot 0.1.806 — coreutils, shell POSIX, droits et paquets
+
+- **Coreutils** : `env -i` / `env -` / `--ignore-environment` (environnement
+  vide, affectations `A=1`, recherche de commande via le `PATH` fourni ; les
+  variables trop longues sont ignorees proprement), `SYS_SPAWN` du banc hote
+  implemente (`fork`+`execv`, code 127 si echec). `uniq`, `cut`, `tr`, `paste`,
+  `nl`, `od`, `xxd`, `base64`, `mktemp`, `timeout`, `xargs`, `nice`, `env`,
+  `sort` sont couverts par `tests/host/coreutils_tests.sh` (122/122, dont 21
+  nouveaux controles 0.1.806).
+- **Shell POSIX** : `[[ ]]` ajoute (`!`, `&&`, `||`, parentheses, `-n -z -e -f
+  -d -r -w -x -s -L -h -p`, `==`/`=`/`!=` avec motif, comparaisons entieres,
+  `<`/`>`), ici-documents `<<`, `<<\EOF`, `<<-` (tabulations), deux
+  ici-documents et pipeline testes ; `tests/host/sh_tests.sh` passe a 100/100
+  (11 nouveaux controles). Limites : pas de `=~` regex dans `[[ ]]` ; le cote
+  droit entre guillemets n'est pas distingue du motif non quote.
+- **Utilisateurs et droits** : `src/kernel/include/perm.h` ajoute
+  `perm_sticky_ok` ; `/tmp` est un repertoire sticky 1777 possede par root
+  (`stat /tmp` affiche `Mode: 01777`), les operations `unlink`, `rmdir` et
+  `rename` refusent la suppression par un autre utilisateur, tandis que le
+  proprietaire du fichier ou root peut supprimer. La creation de fichiers et
+  de repertoires applique l'`umask` (`0666 & ~umask`, `0777 & ~umask`). Regle
+  sudoers `alice ALL=(root) /bin/id` sans `NOPASSWD` : `sudo` demande le mot
+  de passe, refuse un mauvais mot de passe avec `1 incorrect password
+  attempt` ; `tests/cxx/users_test.c` 64/64 et scenario `unixusers` (48
+  controles + PERSIST 6).
+- **Paquets `.wcpkg`** : `wcpkg_version_conflict()` et refus `pkg: version
+  conflict: NOM (X installe, Y propose)` quand une autre version du meme nom
+  est deja installee (utiliser `pkg upgrade`). Avant remplacement, `pkg add`
+  et `pkg upgrade` sauvegardent les anciens fichiers dans `/tmp/.pkgbak_*` et
+  les restaurent si l'ecriture, la base installee ou l'enregistrement echoue
+  (`pkg: rolled back NOM`) ; les sauvegardes sont nettoyees en cas de succes.
+  `tools/packages/build-tool-packages.py` genere 14 paquets d'exemple
+  (`sort-example`, `cut-example`, `uniq-example`, `tr-example`,
+  `paste-example`, `nl-example`, `od-example`, `xxd-example`,
+  `base64-example`, `mktemp-example`, `timeout-example`, `xargs-example`,
+  `env-example`, `nice-example`), chacun installe un script de demonstration
+  dans `/usr/share/wcpkg-examples/<outil>.sh` ; l'index local passe de 5 a 19
+  entrees. Scenario `unixpkg2` : 97 controles (dont conflit de version, rollback
+  sur un paquet 3.0.0 corrompu qui laisse wapp 2.0.0 et libbase intacts,
+  installation/execution/suppression des paquets d'exemple) + PERSIST 18 ;
+  `wcpkg_host_test` 49/0. Limite : le rollback s'appuie sur des sauvegardes
+  temporaires dans `/tmp` (taille limitee par `PKG_BUF_MAX`) ; un `pkg add`
+  d'une autre version doit passer par `pkg upgrade`.
+- **Scenarios QEMU sur l'ISO 0.1.806** : `unixusers` (+PERSIST), `unixpkg2`
+  (+PERSIST), `unixsh2`, `unixcu2` ; captures reelles dans
+  `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
@@ -1938,3 +1986,290 @@ haut).
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the
   `x86_64-unknown-none` target; only one Rust program is included.
+
+## Base Unix 0.1.819 : outils de texte et shell, modele GNU (issue #232)
+
+- `grep` : `-m N` limite les lignes correspondantes par fichier ; `-A N`,
+  `-B N`, `-C N` ajoutent des lignes de contexte (prefixe `-` pour le
+  contexte, `:` pour une correspondance, `--` entre groupes non
+  contigus) ; `--color=auto|always|never` et `--colour` sont acceptes et
+  ignores sans sequence d'echappement. `-o`, `-w`, `-x`, `-c` combine a
+  `-r`, `-E`, `-F`, `-P` restent disponibles.
+- `sed` : adresses a pas `N~M` (`1~2` = lignes 1, 3, 5 ; `0~2` = lignes 2,
+  4), en plus des plages `N,M`, `$`, de la negation `!`, de `-n` avec `p`,
+  de `d`, de `s///` avec `g`, `I`, `\1` et `&`, de `a`/`i` et de `q`.
+- `sort` : `-t DELIM` choisit le separateur de champs (blancs par defaut),
+  `-k F[.C][,F[.C]]` prend une borne de debut et de fin en champs et
+  caracteres (fin de ligne ou fin de champ si omise), avec `-n` (entiers
+  signes et fractions), `-r`, `-u` et `-h`.
+- `uniq -c -d -u`, `cut -d -f` (listes et intervalles, ordre d'entree),
+  `tr -d -s` (options groupees) et classes `[:upper:] [:lower:] [:digit:]
+  [:alpha:] [:alnum:] [:space:]`, `find` (`-name`, `-path`, `-type`,
+  `-size`, `-mtime`, `-maxdepth`, `-exec {} \;`) et `xargs -n N -I MOTIF`
+  sont verifies par les tests hotes.
+- Shell : `$?`, `$#`, `$@`, `$0`, `for x in ...`, `while read` sur un
+  fichier ou un pipe, `case`, `&&`/`||` dans `if`, `>>`, `2>&1` et tubes
+  entre plusieurs commandes.
+- Preuves : `tests/host/text_tests.sh` 244 -> 279 controles,
+  `tests/host/coreutils_tests.sh` 125 -> 152, `tests/host/sh_tests.sh`
+  100 -> 108 ; `make test-cxx` vert.
+
+## Base Unix 0.1.822 : compression, empreintes et outils de fichiers (issue #234)
+
+- `gzip`, `gunzip`, `zcat` : format gzip reel (en-tete, DEFLATE, CRC32,
+  ISIZE), `-d`, `-c`, `-k`, `-f`, `-t`, `-1` a `-9` acceptes, suffixe `.gz`
+  ajoute a la compression et retire a la decompression (avec `-d`/`gunzip`).
+  `zcat` est le meme binaire appellé par son nom et ecrit le flux decompresse
+  sur stdout. Interop verifiee avec le `gzip`/`gunzip` de l'hote dans les deux
+  sens (`tests/host/gzip_host_tests.sh`).
+- `md5sum`, `sha1sum`, `sha256sum` : sortie `hash  nom`, `-c`/`--check` pour
+  verifier un fichier de sommes (stdin accepte), `--quiet` pour n'afficher que
+  les echecs, code 1 si une somme differe ou si un fichier manque. Valeurs
+  comparees au systeme sur texte, binaire, fichier vide et fichier de plus de
+  1 Mio (1 200 000 octets).
+- `base64` : `-d`, `-w N` (`-w 0` n'ajoute aucun saut de ligne), `-i`, et
+  l'argument `-` pour l'entree standard ; `base32` partage le meme code.
+- `head`/`tail` : `-n N`, `-c N`, `-q` (pas d'en-tete), `-v` (en-tete force) ;
+  `tail -f` relit le fichier toutes les 100 ms et recopie les octets ajoutes.
+- `split` : `-b`, `-l`, `-n N` (N fichiers de tailles equilibrees), `-d`
+  (suffixes numeriques `00`, `01`). `csplit` : motif `/re/` (moteur BRE
+  partage), repetition `{N}`, fichiers `xx00`, `xx01`, ... ; sans motif
+  correspondant, le reste part dans le dernier fichier.
+- `tee -a`, `dd` `bs= count= skip= conv=notrunc status=none`, `wc` `-l -w -m
+  -c` (`-m` compte les caracteres UTF-8, `-c` les octets) et ligne `total`
+  avec plusieurs fichiers, `du -s -h` et `df -h` (compteurs statfs live des
+  volumes FAT). Limites : `du` additionne les tailles de fichiers (pas les
+  clusters alloues) et les scenarios FAT16/FAT32 reels demandent QEMU.
+- `env`, `printenv`, `id`, `whoami`, `uname -a`, `sleep N.M` (fractions de
+  seconde) verifies par les tests hotes.
+- Preuves : `tests/host/gzip_host_tests.sh` 15 controles et
+  `tests/host/coreutils_tests.sh` 152 -> 216 controles ; `make -j1 test-cxx`
+  vert ; les builds freestanding des outils modifies sont verts. QEMU,
+  xorriso et nasm ne sont pas disponibles dans le bac a sable.
+
+## Suite base Unix 0.1.823 : finitions des outils de texte et du shell
+
+- `grep` : les motifs multiples `-e` sont cherches separement et le motif le
+  plus a gauche gagne (le cas `-F -e A -e B` qui joignait `A\|B` en texte
+  fixe est corrige) ; `-E -e A -e B` convertit chaque motif avant de les
+  combiner ; `-f FICHIER` lit un motif par ligne (`-f -` lit l'entree
+  standard) ; `-L` liste les fichiers sans correspondance ; `-a` accepte.
+- `sort` : le tri POSIX s'applique aussi a un chemin absolu sans option
+  (seul le commutateur cmd `/r` garde l'ancien mode) ; `-f` ignore la casse
+  (y compris dans les cles `-k`), `-c` verifie que l'entree est deja triee
+  (code 0 si oui, 1 avec `sort: disorder` sinon). Les lignes sont stockees
+  comme positions dans un tampon de 64 Kio : une ligne longue n'est plus
+  coupee a 159 caracteres et 4096 lignes sont acceptees ; un fichier plus
+  grand ou avec plus de lignes est refuse avec une erreur au lieu d'un tri
+  partiel silencieux.
+- `tr` : `-c`/`-C` (complement de SET1, ex. `tr -cd '[:digit:]'`,
+  `tr -cs 'a-z' '\n'`) ; lecture et ecriture par blocs de 4 Kio, donc les
+  entrees de plus de 64 Kio ne sont plus tronquees.
+- `uniq` : `-i` (comparaison sans tenir compte de la casse) et `-f N`
+  (ignorer les N premiers champs separes par des blancs).
+- `xargs` : `-r` n'execute pas la commande si l'entree ne produit aucun
+  argument ; une entree plus grande que le tampon ou plus de 128 jetons est
+  signalee par une erreur au lieu d'etre coupee.
+- `find` : `-delete` supprime fichiers et repertoires vides en parcours
+  post-ordre (les enfants avant le repertoire parent).
+- `sed` : espace de reserve `h`, `H`, `g`, `G`, `x`.
+- `awk` : `getline [var] [< FICHIER]` avec mise a jour de `NR`, `FNR`,
+  `FILENAME`, `$0`/`NF` (sans variable) ou de la seule variable, et
+  `close(FICHIER)` ; jusqu'a 8 fichiers ouverts par `getline`.
+- Shell : `[[ chaine =~ ERE ]]` (moteur d'expressions regulieres etendues
+  partage avec grep/sed/awk) ; un motif entierement quote a droite compare
+  la chaine litteralement, un motif non quote est une ERE.
+- Preuves : `tests/host/text_tests.sh` 279 -> 289 controles,
+  `tests/host/coreutils_tests.sh` 216 -> 228, `tests/host/sh_tests.sh`
+  108 -> 109 ; `awk_host_test` 91/0 ; builds freestanding `grep`, `sed`,
+  `sort`, `cu`, `find`, `awk`, `sh` verts.
+- Limites restantes : `sed` n'a pas l'espace multi-lignes (`n`, `N`, `D`,
+  `P`) ni les blocs `{}` ; `grep` n'a pas `--include`/`--exclude` ;
+  `awk` reste en entiers, sans `system()` ni redirections de `print` ;
+  `getline` ne lit pas les commandes `"cmd" | getline` ; le shell accepte
+  `set -u` sans encore le faire appliquer.
+
+## Base Unix 0.1.824 : observer et piloter la machine (issue #237)
+
+- `ps`, `ps aux`, `ps -ef` : meme table de colonnes `PID PPID USER STAT VSZ RSS
+  TIME COMMAND` ; PID/PPID/STAT/VSZ/RSS/TIME viennent de `SYS_PROC_LIST` et
+  `SYS_PROC_INFO` (R running/ready, S sleeping, Z zombie), USER de l'uid du
+  noyau (`struct wc_proc_entry` gagne `uid`) resolu par `/etc/passwd` + overlay,
+  COMMAND de `/proc/<pid>/cmdline` avec repli sur le nom court. VSZ et RSS
+  refletent les pages mappees (le noyau n'a pas de taille virtuelle distincte).
+- `kill` : `-9`, `-15`, `-TERM`, `-KILL`, signal par defaut TERM ; les
+  handlers, `SIG_IGN`, les masques bloques et `$?` = 128+signal du pere sont
+  deja fournis par `proc_kill`/`waitpid` ; tests hotes `trap '' TERM` et
+  codes 137/143.
+- `top` : mode interactif par defaut sur terminal (rafraichissement 2 s, `q`
+  quitte, `m` trie par memoire, `p` par CPU, `r` inverse), mode lot `-b -n N
+  -d SEC -o cpu|mem|pid|name -r` conserve. Colonnes `PID PPID USER STAT PRI
+  VSZ RSS %CPU TIME COMMAND`, coherentes avec `ps`.
+- `free`/`uptime` : lisent `/proc/meminfo` et `/proc/uptime` ; `free` par
+  defaut en KiB comme Linux, en-tete complet avec colonnes buffers et cached
+  (cache noyau reellement nul, affiche 0). Nouveau `dmesg` lit `/proc/kmsg`,
+  alimente par `log_entries()`/`log_copy_line()`.
+- `mount`/`umount`/`df` : `umount` refuse aussi un point de montage ou un
+  processus a son repertoire courant (en plus des fichiers ouverts),
+  `proc_any_cwd_under` cote noyau. `df` parcourt toute la table de
+  `/proc/mounts` via le nouveau `dfd_next_mount` (tmpfs, proc, sysfs,
+  devtmpfs, FAT16/FAT32, montages runtime) avec deduplication ; les volumes
+  FAT gardent leurs compteurs de clusters alloues/libres du pilote.
+- `su`, `whoami`, `id`, `passwd` : le changement d'identite setgid/setuid est
+  deja reel cote noyau (`SYS_SETUID`/`SYS_SETGID`) et les erreurs sont
+  explicites (`su: cannot set user id`, `su: Authentication failure`) ; tests
+  hotes id/whoami et scenario QEMU unixusers existant.
+- `which`, `type`, `command -v`, `test`/`[` (`-f -d -e -r -w -x -z -n`,
+  comparaisons entieres et de chaines), `true`/`false` : `which` accepte un
+  PATH de 1024 octets (l'ancien tampon de 256 basculait sur le PATH par
+  defaut quand PATH etait long).
+- Preuves : `tests/host/coreutils_tests.sh` 228 -> 252 controles,
+  `tests/host/sh_tests.sh` 109 -> 126, `tests/host/toybox_tests.sh` 72 -> 77,
+  `top_test` 26 controles, `dfdu_host_test` 54 controles ; `make -j1 test-cxx`
+  vert ; builds freestanding de ps/top/df/dmesg/which/tb/mount/umount/su/id/
+  whoami/passwd/kill et objets noyau procfs/proc/vfs verts. `pkgtop.sh` adapte
+  aux nouvelles colonnes. QEMU, xorriso et nasm absents du bac a sable :
+  scenarios noyau/FAT16/FAT32 reels non rejoues.
+
+
+## Base Unix 0.1.830 : shell, jobs et taches planifiees (issue #239)
+
+- Shell et jobs : `jobs -l` affiche PID, etat (`Running`, `Stopped`, `Done`),
+  signal/exit et la commande complete ; `SIGTSTP` (Ctrl+Z) suspend vraiment
+  le groupe au premier plan cote noyau (`PROC_STOPPED`, `proc_signal_group_kernel`),
+  `waitpid` remonte les arrets/reprises (`WC_WUNTRACED`/`WC_WCONTINUED`,
+  codes `WC_WAIT_STOPPED`/`WC_WAIT_CONTINUED`), `fg` reprend et attend, `bg`
+  renvoie `SIGCONT` et affiche `Running`, `kill %1`/`wait %1`/`$!` operent sur
+  le groupe. `logout` est un builtin d'exit.
+- Tuyaux et redirections : `|&` connecte stdout et stderr au tuyau suivant,
+  `>&2`/`1>&2` envoient stdout vers stderr, `2>&1`, `2>`, `>>`, `<<` restent
+  disponibles, `tee` s'utilise dans un tuyau, `set -o pipefail` et `$?` apres
+  tuyau sont verifies.
+- `cron` : `crond` lance chaque tache en arriere-plan (`sh -c`/`su USER -c`)
+  et suit jusqu'a 8 processus actifs (`-> started PID`, `-> exit N` dans
+  `/var/log/cron`, relecture toutes les secondes pour reaper) ; il lit
+  `/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/crontabs/USER` et les
+  fichiers plats `/var/spool/cron/USER` ; `crontab -l/-e/-u/-r` inchanges.
+- `at` : file unique `/var/spool/at` partagee par `at`, `atq`, `atrm` et
+  `atd` (fichiers d'ID avec en-tete `# at KEY USER DATE`) ; `at 14:30`,
+  `at now + N minutes`, `at midnight`, `atq`/`atrm` ; atd lance les taches
+  dues en arriere-plan et retire le fichier apres execution.
+- Comptes : `/etc/passwd` et `/etc/shadow` sont lus (`account_shadow_get`
+  consulte l'overlay `/var/lib/users/shadow` puis `/etc/shadow` de l'initrd) ;
+  `login` verifie le mot de passe sauf `-f`, puis pose `USER`, `HOME`,
+  `SHELL` et lance le shell du compte ; `getty [-f] [USER] [-c CMD]` verifie
+  le compte et remplace le processus par `/bin/login` ; `logout` ferme
+  proprement.
+- Suivi des taches : nouveaux `pstree [-p] [PID]` (arbre depuis
+  `SYS_PROC_LIST`), `pgrep`/`pkill` (`-x`, `-f`, `-l`, `-n`, signaux
+  `-TERM`/`-KILL`/`-9`...), `renice [-n] PRIORITE PID...` ; `nice` appelle
+  maintenant `SYS_SETPRIORITY` dans l'enfant (priorite noyau -5..7, nice
+  -20..19) et `nice` seul affiche la niceness courante.
+- Preuves : `tests/host/sh_tests.sh` 126 -> 147 controles, `tests/host/coreutils_tests.sh`
+  252 -> 272, `tests/cxx/cron_test.c` 299 -> 306 (parse `at 14:30`, report,
+  erreurs) ; scenarios invites enrichis `unixbgjobs.sh`, `unixcronat.sh`,
+  `unixusers.sh` (non executes ici : QEMU absent).
+- Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios invites
+  reels n'ont pas ete lances ; Ctrl+Z n'agit que sur le groupe au premier plan
+  et pas sur un programme qui possede deja le clavier ; `pkill`/`pgrep`
+  cassent le motif en sous-chaine (pas d'ERE POSIX complete).
+
+## Base Unix 0.1.831 : editeurs et traitement de texte complet (issue #246)
+
+- `vi` : modes normal et insertion, `i a I A o O`, `dd`, `yy`, `p`, `P`, `x`,
+  `u`, `:w`, `:q`, `:q!`, `:wq`, `:set number`, `/motif` et `n`/`N`,
+  `h j k l`, `w b`, `gg G`, `:N` ; les tabs sont etales sur des colonnes de
+  8 et les accents UTF-8 sont traites comme un seul caractere (deplacement,
+  effacement `x`/`Backspace`/`Delete`, largeur d'affichage et curseur colore
+  ne coupent plus une sequence UTF-8).
+- `nano [-w]` : nouvel editeur plein ecran simple ; texte, Entree,
+  Retour arriere/Suppr, fleches, `Ctrl+O` ecrit (ou demande un nom si non
+  nomme), `Ctrl+X` quitte et propose d'enregistrer un tampon modifie,
+  `Ctrl+K` coupe la ligne, `Ctrl+U` la recolle, ligne d'etat (fichier,
+  ligne/colonne, Modified, wrap/nowrap) et ligne de raccourcis ; par defaut
+  les lignes longues sont repliees a l'ecran, `-w` desactive ce repli et
+  garde une seule ligne logique (defilement horizontal autour du curseur).
+- `less`/`more` : `less` ne charge plus le fichier en memoire ; il le
+  balaie une fois par blocs de 8 Kio pour construire une table compacte
+  d'offsets/de longueurs (262144 lignes max), puis chaque ligne n'est lue
+  qu'a la demande par `lseek`/`read` pour l'affichage et la recherche
+  (`/`, `?`, `n`, `N`, ERE POSIX) ; `gg`/`G`, `+N`, `:N`, `-N`, `-S`, `q`
+  inchanges, fichier de plus de 4 Mio verifie ; `more` est le meme binaire
+  sous un autre nom, et un tuyau `cmd | less` recopie le flux vers stdout.
+  Limite : une ligne unique est lue dans un tampon de 64 Kio.
+- `grep` : `--include GLOB` (et `--include=GLOB`, motifs `* ? [...]`,
+  plusieurs filtres) restreint `-r`/`-R` au nom de base des fichiers ;
+  les groupes ERE avec alternance et ancres (`^(Apple|banana)$`) sont
+  maintenant coupes correctement au niveau superieur (le separateur `\|`
+  interne a un groupe n'est plus pris pour une alternative de premier
+  niveau) ; `-i -n -v -c -l -r -E`, `-e` multiple, `-A -B -C`, classes et
+  ancres restent disponibles.
+- `sed` : `-n`, `p`, `d`, `s///`, `s///g`, `s///I`/`s///i`, plages `2,4`,
+  `$`, `-i[.suffixe]` avec copie de sauvegarde ; `awk` : `$1`..`$NF`, `-F`,
+  `BEGIN`/`END`, `NR`, `NF`, conditions, `printf`, sommes et moyennes
+  (arithmetique entiere).
+- Outils de texte : `sort` (`-n -r -k -u -t`), `uniq` (`-c -d -u`), `cut`
+  (`-d -f -c`), `tr`, `paste`, `diff` (`-u`, code 1 si different, 0 si
+  identique), `patch` qui applique un diff unifie genere par `diff -u`.
+- Preuves : `tests/host/text_tests.sh` 289 -> 327 controles,
+  `tests/host/coreutils_tests.sh` 272 -> 281 ; `make -j1 test-cxx` vert ;
+  builds freestanding `nano`, `less`, `more`, `vi`, `grep`, `sed`, `awk`
+  verts. Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios
+  invites reels n'ont pas ete lances ; `awk` reste en entiers.
+
+
+## Base Unix 0.1.840 : peripheriques et disques comme sous Linux (issue #257)
+
+- Disques et partitions : `/proc/partitions` expose les disques ATA/AHCI et
+  leurs partitions MBR/GPT reelles ; `/dev/sda..sde` et `/dev/sda1..` sont des
+  noeuds bloc devtmpfs (majeur 8, mineur slot*16 + index+1). `lsblk [-fln]`,
+  `blkid [DEV...]` et `fdisk -l [DISK...]` lisent les tables MBR et GPT et les
+  secteurs de boot FAT reels via les noeuds bloc.
+- Montage : `mount /dev/sdX1 /mnt` (ou `-o ro`) monte le volume FAT par nom
+  d'appareil, `umount /mnt` ou `/dev/sdX1` le demonte ; `mount -o remount,ro`
+  passe le volume et le montage en lecture seule (`WC_EROFS` sur open en
+  ecriture, creation, suppression, renommage et ecriture sur fd ouvert).
+- FAT16/FAT32 : `mkfs.vfat [-F 16|32] [-n LABEL] DEVICE` formate reellement
+  (BPB, deux copies FAT, FSInfo FAT32, secteur de secours) et recharge les
+  volumes noyau ; `fsck.vfat` compare les copies FAT, repare les entrees
+  reservees, les liens hors volume/boucles et recopie la FAT de reference ;
+  `du` compte les clusters alloues (`st.blocks`) au lieu de la taille des
+  fichiers.
+- Hotplug et synchro : `SYS_DISK_SCAN` (appele par `lsblk`/`blkid`/`fdisk`/
+  `df`) re-scanne les slots ATA/AHCI absents, monte les volumes FAT trouves,
+  met a jour `/proc/partitions`, `/dev` et `/proc/mounts` et ecrit un message
+  noyau `sdX: new disk on ...` visible dans `dmesg`. `sync` appelle
+  `disk_sync_all()` (FAT + store persistant).
+- `/dev` : `mknod NAME b|c MAJEUR MINEUR` ajoute un noeud devtmpfs (les
+  noeuds standard null 1:3, zero 1:5, full 1:7, random 1:8, urandom 1:9 et
+  tty 5:0 sont pre-crees) ; `ls -l` affiche `c`/`b` et `majeur, mineur` ;
+  `/dev/null` et `/dev/zero` se lisent, `/dev/tty` ecrit sur la console.
+- Preuves : `tests/cxx/devices_test.c` (MBR/GPT, mkfs FAT16/FAT32, fsck,
+  du clusters), `part_test`, `dfdu_host_test`, controles hotes ls/dev dans
+  `coreutils_tests.sh` ; objects noyau et binaires freestanding compiles.
+  QEMU/xorriso/nasm absents du bac a sable : les scenarios invites reels
+  (hotplug compris) n'ont pas ete rejoues ici.
+
+## Reseau (0.1.843, facon Linux)
+
+- Cartes : RTL8139 (QEMU `-device rtl8139,netdev=n0 -netdev user,id=n0`) et
+  Intel e1000, derriere l'abstraction `netnic` (`src/kernel/drivers/netnic.c`).
+  Le pilote RTL8139 est en I/O porte, DMA 16 Kio (anneau RX 8 Kio, 4
+  descripteurs TX), sonde TX au demarrage.
+- Couche IP : ARP, ICMP echo avec mesure du temps aller-retour par echo,
+  adresse/masque/passerelle/DNS configurables a chaud (le noyau valide et
+  reapplique la configuration a la pile vivante).
+- Sockets noyau : UDP et TCP (port source, poignee de main en trois temps,
+  `recv`/`send` bloquants avec delai en ms, fermeture propre). Appels systeme
+  145 a 159 (`src/kernel/include/wcabi.h`).
+- DHCP : client sur `-net user` (DISCOVER/OFFER/REQUEST/ACK), applique IP,
+  masque, passerelle et DNS ; `ifconfig eth0 dhcp` ou `ip addr dhcp` relance
+  un vrai echange.
+- Outils `/bin` : `ifconfig`, `ip` (`ip addr`, `ip route add default via`),
+  `route`, `ping` (`-c`, temps par echo), `dns` (requete A reelle vers le
+  serveur annonce), `wget` (HTTP/1.0, ecrit la page dans un fichier, affiche
+  `wget: url=... code=200 bytes=... file=...`). Les builtins `ping`, `dns`,
+  `ipconfig`, `fetch`, `curl` du shell restent disponibles.
+- Test : `make test-net` lance `tools/tests/net-linux-test.py` (boot RTL8139
+  complet + non-regression e1000, serveur HTTP local sur 127.0.0.1:8080 vu
+  comme 10.0.2.2:8080 depuis l'invite).

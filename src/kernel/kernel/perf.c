@@ -35,6 +35,7 @@ static uint64_t calib_end_tsc;
 static uint64_t syscall_count;
 static uint64_t ctx_count;
 static uint64_t ctx_tsc_total;
+static uint64_t ctx_tsc_max;
 static uint64_t frame_count;
 static uint64_t frame_tsc_total;
 static uint64_t frame_tsc_max;
@@ -142,6 +143,8 @@ void perf_count_ctx(uint64_t cycles)
 {
     ctx_count++;
     ctx_tsc_total += cycles;
+    if (cycles > ctx_tsc_max)
+        ctx_tsc_max = cycles;
 }
 
 void perf_count_frame(uint64_t ns)
@@ -204,11 +207,42 @@ void perf_report(void)
     serial_write_dec(hs.free_calls);
     serial_write(" heap_blocks=");
     serial_write_dec(hs.blocks);
+    uint64_t ctx_avg = ctx_count ? ctx_tsc_total / ctx_count : 0;
+    uint64_t ctx_avg_us = 0, ctx_max_us = 0;
+    if (tsc_per_ms) {
+        ctx_avg_us = ctx_avg * 1000ULL / tsc_per_ms;
+        ctx_max_us = ctx_tsc_max * 1000ULL / tsc_per_ms;
+    }
     serial_write(" ctx=");
     serial_write_dec(ctx_count);
     serial_write(" ctx_avg=");
-    serial_write_dec(ctx_count ? ctx_tsc_total / ctx_count : 0);
-    serial_write(" cycles\n");
+    serial_write_dec(ctx_avg);
+    serial_write(" cycles ctx_max=");
+    serial_write_dec(ctx_tsc_max);
+    serial_write(" ctx_avg_us=");
+    serial_write_dec(ctx_avg_us);
+    serial_write(" ctx_max_us=");
+    serial_write_dec(ctx_max_us);
+    serial_write("\n");
+
+    uint64_t wake_count = 0, wake_avg_cycles = 0, wake_max_cycles = 0;
+    proc_wake_stats(&wake_count, &wake_avg_cycles, &wake_max_cycles);
+    uint64_t wake_avg_us = 0, wake_max_us = 0;
+    if (tsc_per_ms) {
+        wake_avg_us = wake_avg_cycles * 1000ULL / tsc_per_ms;
+        wake_max_us = wake_max_cycles * 1000ULL / tsc_per_ms;
+    }
+    serial_write("perf: sched wake_count=");
+    serial_write_dec(wake_count);
+    serial_write(" wake_avg_cycles=");
+    serial_write_dec(wake_avg_cycles);
+    serial_write(" wake_max_cycles=");
+    serial_write_dec(wake_max_cycles);
+    serial_write(" wake_avg_us=");
+    serial_write_dec(wake_avg_us);
+    serial_write(" wake_max_us=");
+    serial_write_dec(wake_max_us);
+    serial_write("\n");
 
     uint64_t free_frames = pmm_free_frames();
     serial_write("perf: pmm_free=");

@@ -1,0 +1,17 @@
+version: runtime 0.1.841
+settings: loaded
+settings: blur app terminal=10 explorer=2 settings=8
+settings: values iconsize=1 timeformat=24 accent=0 lang=1 privacy_cookies=1 theme=light wall=1 tz=0 def_txt=0 def_png=0 def_mp4=0 def_md=0 def_csv=0 def_jpg=0 def_bmp=0 def_pdf=0 def_zip=0 access=100 contrast=off
+settings: loaded
+wm: about version 0.1.841
+wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=10 bg=944119 w=600 h=380 mon=0 sig=9646154 app=terminal
+wm: mica monitor sign window=C:\Windows\System32\cmd.exe mon=0 x=0 w=1024 sig=9646154 app=terminal
+wm: acrylic app sign window=C:\Windows\System32\cmd.exe app=terminal mon=0 sig=9646154
+wm: settings opened
+wm: mica offset x=90 y=82 dx=22 dy=20 blur=8 bg=3094859 w=820 h=660 mon=0 sig=8543500 app=settings
+wm: mica monitor sign window=Settings mon=0 x=0 w=1024 sig=8543500 app=settings
+wm: mica app sign window=Settings app=settings mon=0 sig=8543500
+wm: mica offset x=90 y=56 dx=22 dy=14 blur=8 bg=3555408 w=820 h=660 mon=0 sig=8543500 app=settings
+settings: blur scope terminal
+settings: blur scope explorer
+settings: blur scope settings

@@ -12,6 +12,10 @@
 #include "rtc.h"
 #include "mount.h"
 #include "pipes.h"
+#include "timer.h"
+
+static uint32_t mtime_sub_now(void);
+static uint32_t mtime_seq_next(void);
 
 struct tfile {
     int      used;
@@ -23,6 +27,8 @@ struct tfile {
     char     owner[32];  /* user that owns this entry; "" = shared/system */
     uint64_t size;
     uint64_t mtime;      /* Unix seconds: source date kept across a copy */
+    uint32_t mtime_sub;  /* sub-second stamp from the 100 Hz timer (0..990000 us) */
+    uint32_t mtime_seq;  /* monotonic order for writes inside one timer tick */
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
     uint64_t atime;      /* Unix seconds: last read                         */
     uint8_t  hidden;     /* set by ATTRIB +H */
@@ -425,6 +431,8 @@ int tmpfs_create(const char *name)
         pool[i].uid = normal_user ? 1000u : 0u;
         pool[i].gid = normal_user ? 1000u : 0u;
         pool[i].mtime = rtc_unix_now();
+        pool[i].mtime_sub = mtime_sub_now();
+        pool[i].mtime_seq = mtime_seq_next();
         pool[i].ctime = pool[i].mtime;
         pool[i].atime = pool[i].mtime;
         stores[sid].used_slots++;
@@ -762,6 +770,8 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
         st->used_bytes = base_used + len;
         f->size = len;
         f->mtime = rtc_unix_now();
+        f->mtime_sub = mtime_sub_now();
+        f->mtime_seq = mtime_seq_next();
         f->atime = f->mtime;
         return 0;
     }
@@ -796,6 +806,8 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
     st->used_bytes = base_used + len;
     f->size = len;
     f->mtime = rtc_unix_now();
+        f->mtime_sub = mtime_sub_now();
+        f->mtime_seq = mtime_seq_next();
     f->atime = f->mtime;
     return 0;
 }
@@ -826,6 +838,18 @@ void tmpfs_set_owner(int idx, const char *owner)
     f->owner[k] = '\0';
 }
 
+static uint32_t mtime_sub_now(void)
+{
+    return (uint32_t)((timer_ticks() % 100u) * 10000u);
+}
+static uint32_t mtime_seq_next(void)
+{
+    static uint32_t serial;
+    serial++;
+    if (serial == 0) serial = 1;
+    return serial;
+}
+
 uint64_t tmpfs_mtime(int idx)
 {
     const struct tfile *f = slot(idx);
@@ -835,8 +859,23 @@ uint64_t tmpfs_mtime(int idx)
 void tmpfs_set_mtime(int idx, uint64_t mtime)
 {
     struct tfile *f = slot(idx);
-    if (f)
+    if (f) {
         f->mtime = mtime;
+        f->mtime_sub = 0;
+        f->mtime_seq = 0;
+    }
+}
+
+uint32_t tmpfs_mtime_sub(int idx)
+{
+    const struct tfile *f = slot(idx);
+    return f ? f->mtime_sub : 0;
+}
+
+uint32_t tmpfs_mtime_seq(int idx)
+{
+    const struct tfile *f = slot(idx);
+    return f ? f->mtime_seq : 0;
 }
 
 uint64_t tmpfs_ctime(int idx)
@@ -1011,6 +1050,8 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
             st->used_bytes = st->used_bytes - old_size + f->size;
         if (n > 0)
             f->mtime = rtc_unix_now();
+        f->mtime_sub = mtime_sub_now();
+        f->mtime_seq = mtime_seq_next();
         f->atime = f->mtime;
         return (int64_t)n;
     }
@@ -1045,8 +1086,11 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         f->size = end;
     if (st->used_bytes >= old_size)
         st->used_bytes = st->used_bytes - old_size + f->size;
-    if (written > 0)
+    if (written > 0) {
         f->mtime = rtc_unix_now();
+        f->mtime_sub = mtime_sub_now();
+        f->mtime_seq = mtime_seq_next();
+    }
     f->atime = f->mtime;
     return (int64_t)written;
 }

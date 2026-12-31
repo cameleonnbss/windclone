@@ -403,7 +403,7 @@ static void ucrt_build_args(void)
         if (!u_read(st.cmdline + i, &c, 1))
             c = 0;
         if (c == '"') { quote = !quote; continue; }
-        if (c == ' ' || c == '\t' || c == '\0') {
+        if ((c == ' ' || c == '\t' || c == '\0') && !quote) {
             if (tl > 0 && argc < 63) {
                 tok[tl] = '\0';
                 uint64_t cp = heap_alloc_user((uint64_t)tl + 1, 1);
@@ -781,11 +781,18 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         if (a2 != 0) { uint32_t fl = 1; if (!u_write(a2, &fl, 4)) return 0; }
         return 1;
     case WIN32_API_GetThreadPriority:
-        return 0;
+        return st.thread_priority;
     case WIN32_API_GetTimeZoneInformation:
         if (a1 != 0) {
             uint8_t z[172];
             memset(z, 0, sizeof z);
+            /* UTC: zero bias, standard name at offset 0, no daylight rule. */
+            const char *nm = "Coordinated Universal Time";
+            uint16_t w[64];
+            unsigned k = 0;
+            while (nm[k] && k < 63) { w[k] = (uint16_t)nm[k]; k++; }
+            w[k] = 0;
+            memcpy(z + 4, w, (k + 1) * 2);
             u_write(a1, z, sizeof z);
         }
         return 0;
@@ -821,8 +828,13 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return 1;
     case WIN32_API_SetProcessAffinityMask:
         return 1;
-    case WIN32_API_SetThreadPriority:
+    case WIN32_API_SetThreadPriority: {
+        int pr = (int32_t)a2;
+        if (pr < -15) pr = -15;
+        if (pr > 15) pr = 15;
+        st.thread_priority = pr;
         return 1;
+    }
     case WIN32_API_TerminateProcess:
         ucrt_exit_logged((int)(uint32_t)a2);
         return 1;
@@ -878,8 +890,12 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         r[0] -= 8; r[1] -= 31; r[2] += 8; r[3] += 31;
         return u_write(a1, r, 16);
     }
-    case WIN32_API_CreateFontA:
-        return 0x04000000ULL;
+    case WIN32_API_CreateFontA: {
+        int h = (int)(int32_t)a1;
+        if (h < 0) h = -h;
+        if (h > 255) h = 255;
+        return (int64_t)(0x04000000ULL | ((uint64_t)(unsigned)h << 8));
+    }
     case WIN32_API_RoundRect: {
         struct win32_window *w = win_for_dc(a1);
         if (w == NULL) return 0;
@@ -1488,7 +1504,10 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return (int64_t)h;
     }
     case WIN32_API__endthreadex:
-        ucrt_exit_logged((int)(uint32_t)a1);
+        serial_write("ucrt: _endthreadex code ");
+        serial_write_signed((int)(uint32_t)a1);
+        serial_write("\n");
+        wt_exit_current(f, (int)(uint32_t)a1, upcalled);
         return 0;
 
     /* --- UCRT : temps -------------------------------------------------- */

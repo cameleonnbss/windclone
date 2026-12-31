@@ -18,6 +18,7 @@ void *memcpy(void *dst, const void *src, unsigned long n);
 
 static unsigned char *duk_heap;
 static int duk_heap_ready;
+static int duk_heap_mapped;
 static unsigned long wc_deadline;
 
 struct duk_blk {
@@ -31,9 +32,16 @@ struct duk_blk {
 
 static void duk_heap_init(void)
 {
-    if (!duk_heap)
+    if (!duk_heap) {
         duk_heap = (unsigned char *)wc_big_alloc((void **)(void *)&duk_heap,
                                                  DUK_HEAP_BYTES);
+        if (duk_heap) duk_heap_mapped = 1;
+    } else if (!duk_heap_mapped) {
+        void *p = wc_mmap(duk_heap, DUK_HEAP_BYTES, WC_PROT_READ | WC_PROT_WRITE,
+                          WC_MAP_PRIVATE | WC_MAP_ANONYMOUS | WC_MAP_FIXED, -1, 0);
+        if (p == WC_MAP_FAILED || (long)p < 0) return;
+        duk_heap_mapped = 1;
+    }
     if (!duk_heap)
         return;
     struct duk_blk *b = (struct duk_blk *)(void *)duk_heap;
@@ -75,6 +83,13 @@ void *duk_port_alloc(void *udata, unsigned long size)
         b = b->next;
     }
     return 0;
+}
+
+void duk_port_release(void)
+{
+    if (duk_heap && duk_heap_mapped) wc_munmap(duk_heap, DUK_HEAP_BYTES);
+    duk_heap_mapped = 0;
+    duk_heap_ready = 0;
 }
 
 void *duk_port_realloc(void *udata, void *ptr, unsigned long size)

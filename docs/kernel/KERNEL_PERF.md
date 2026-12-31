@@ -738,6 +738,30 @@ puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
 `tools/tests/test-python.py`.
 
 
+## Lot 7 — Java etendu et md2html C++ (0.1.829)
+
+`src/user/jvm.cpp` couvre maintenant les champs statiques (avec `ConstantValue`
+et `putstatic`), `tableswitch`/`lookupswitch`, les tableaux primitifs et de
+references (`newarray`/`anewarray`, chargement/stockage, `arraylength`), les
+methodes `String` (`equals`, `charAt`, `substring`, `toUpperCase`,
+`toLowerCase`, `isEmpty`, `indexOf`, `startsWith`, `endsWith`, `concat`,
+`toString`), `StringBuilder.append` pour `char`/`boolean`/`long`/`int`/`String`,
+`Integer.parseInt`/`toString`, `String.valueOf`, `Math.abs`/`max`/`min`,
+`System.err` et `System.exit`, `ifnull`/`ifnonnull`, `instanceof` et les
+conversions `i2l`/`l2i`/`i2b`/`i2c`/`i2s`. Un troisieme jar outil,
+`lib/java/textstats.jar` (source `tools/java/TextStats.java`), exerce ces
+fonctions au boot : sortie `java textstats: lines=3 words=3 chars=15
+vowels=5 consonants=10 other=0`, `cmd=inconnu/reponse` (tableswitch +
+lookupswitch), `num=42 abs=7 max=9 version=829`, `err ok last=vm`.
+
+`/bin/md2html` (C++ freestanding, coeur `src/user/cxx/md_core.hpp`) convertit
+le Markdown des documents WindClone en HTML hors navigateur : titres,
+paragraphes, gras/italique/code, liens, listes, citations, blocs de code et
+regles. Test hote `build/md2html_test` (12 cas), et au boot
+`/bin/md2html /etc/wc-md.md` produit `<h1>WindClone Langages</h1>` puis
+`step: md2html ok`.
+
+
 ## Mica local par cache quart de resolution, memoire et reactivite (0.1.691)
 
 - Cause des echecs CI : le flou Mica/Acrylique local introduit en 0.1.681/0.1.682
@@ -1048,3 +1072,593 @@ avant / 201 ms apres, `boot total` 5265 ms / 4563 ms, `ctx_avg` 299155 /
   (milliers de processus, pression memoire) pourraient etre ajoutes.
 - Mesurer sur un hote dedie ou KVM pour reduire le bruit TCG sur les cycles
   bruts.
+
+
+## Noyau 0.1.813 : chargeur, chemins courts asm, memoire, reveil, demarrage et harnais
+
+### Chargeur de modules : refus d'un nom deja charge
+
+- `module_load` verifie maintenant qu'aucun module charge de la table `mods[]`
+  ne porte deja le nom lu dans `.wcm_meta` (`module_name_loaded`). Le refus a
+  lieu apres la lecture et la validation du fichier, avant le journal
+  `module: loaded`, avant l'enregistrement du module et avant `meta->init()` :
+  il ecrit `module: already loaded <nom> path=<chemin>` et passe par `fail:`,
+  qui libere `sec_base` et `mem` et laisse la table et le symbole existants
+  inchanges.
+- `module_selftest` (commande shell `modtest`) fait maintenant 30 cycles
+  chargement/dechargement de `wctest.wcm`. Chaque cycle demande une seconde
+  fois le meme module : le second chargement doit rendre -1, ne pas rappeler
+  `init`, ne pas changer `module_count()` ni `wctest_ping`, et rendre le meme
+  nombre de cadres libres qu'avant la tentative. Le compteur `dup_rejected`
+  est imprime dans la ligne PASS.
+- Scenario QEMU `modtest` vert : `MODTEST OK: cycles=30 dup_rejected=30
+  bad_rejected=5 free_frames=4606->4606 heap_live=12771680->12771680
+  blocks=15->15 modules=1`. Le journal contient 30 `init ok`, 30 `exit ok`,
+  30 chargements, 30 dechargements, 30 `already loaded`, et les 5 ELF
+  malformes sont refuses.
+
+### Stabilisation des harnais sur QEMU TCG lent
+
+- `tools/tests/wincraft-test.py` et `tools/tests/doom-test.py` gardent un cache
+  incrementiel du journal serie : `reset_log_cache()` au demarrage, puis
+  lectures binaires `seek(_log_pos)` et decodeur UTF-8 incremental (`codecs`).
+  Le journal WinCraft depasse 1 Mo et etait relu en entier plusieurs fois par
+  clic ; la boucle de clic du balayage passait plusieurs secondes par clic sur
+  TCG et paraissait bloquee. Les attentes fixes de `place_expect` et
+  `place_solid` sont aussi ramenees de 0,10-0,12 s a 0,04-0,05 s, le temps
+  restant mesure sur les lignes `gfx: flip` et `wincraft: fps`.
+- `steer()` de `doom-test.py` attend maintenant la telemetrie de frames
+  `doom: pos` : `wait_stopped_frames()` exige deux nouvelles frames
+  consecutives a la meme position, car un sommeil de 0,7 s real est trompe
+  par un client a 1-2 fps (deux lignes peuvent etre espacees de plus de
+  0,7 s). Les longues etapes (> 250 unites) courent avec Shift puis
+  relachent et attendent l'arret ; la derniere approche fait des tapes `up`
+  de 0,03 s depuis l'arret, suivies de `wait_stopped_frames()`, avec
+  allongement du tape si une frame lente a manque la touche. Le joueur est
+  donc vraiment immobile avant que le harnais coupe le noclip, et les
+  rotations attendent une nouvelle ligne avant de relire l'angle. Delai par
+  carte porte a 90 s.
+- Le test `tests/cxx/wincraft_caves_test.cpp` de la main est aligne sur le
+  bloc `WC_B_REDSTONE_TORCH` ajoute par 0.1.803 (lumiere 7) ; ce lot le laisse
+  tel quel et `make test-cxx` passe avec 195 checks / 0 echec.
+- Resultats sur l'ISO 0.1.813 finale (main 0.1.812 + lot) : `make test-cxx`
+  vert (dont le test WinCraft caves, 195 checks / 0 echec), `make test-rust`
+  vert (4 tests), `make test-python` vert (59 marqueurs), `make test-pe` vert
+  (apres alignement sur le lancement Explorer asynchrone de 0.1.812),
+  `DOOM TEST OK` 59 PASS / 0 FAIL (E1M2 a E1M5, sauvegarde F6/F9 et souris,
+  interrupteurs quittes en restant en noclip), `WINCRAFT TEST OK` 167 PASS /
+  0 FAIL (releve du lot precedent sur l'ISO 0.1.812 avant le rebasage final,
+  33 min sur TCG).
+
+### 30 cycles de modules et de processus sans fuite
+
+- Nouveau `/bin/cycle30` : 30 cycles `wc_spawn_args("/bin/true")` +
+  `wc_waitpid`, verifie le pid et le code de sortie, imprime
+  `[cycle30] PASS cycles=30 spawns=30`.
+- Scenario QEMU `cycle30` : deux tours complets, chacun avec `modtest`
+  (30 cycles chargement/dechargement + 30 doublons refuses) puis `cycle30`
+  (30 creations de processus), et un `meminfo` apres chaque tour plus un
+  dernier a la fin. Echauffement, mesure et final donnent exactement
+  `pmm_free=4606 procs=0 fds=0 udp=0` ; `echo alive` repond ensuite. Aucun
+  cadre de page, processus, descripteur ni socket UDP ne fuit.
+
+### Vitesse : SYS_SCHED_YIELD, SYS_READ et SYS_WRITE sur chemins courts asm
+
+- `SYS_SCHED_YIELD` (8) : `stubs.asm` rend 0 sans sauver les GPR ni entrer
+  dans le C quand le global `wc_yield_other_ready` vaut 0. Ce global de
+  `proc.c` est recalcule par `PROC_SET_STATE` apres chaque transition d'etat
+  d'un processus (toutes les affectations directes de `table[].state` sont
+  passees par cette macro) ; s'il existe une autre tache READY, le stub
+  repart sur `.slow` et `proc_yield()` fait la commutation complete.
+- `SYS_WRITE` (1) et `SYS_READ` (4) : pour une longueur de 1 a 256 octets, le
+  stub sauve `rax, rcx, rdx, rsi, rdi, r8-r11`, appelle
+  `syscall_fast_write`/`syscall_fast_read`, puis restaure tous les registres
+  (ABI user inchangee, seul `rax` porte le resultat). Le helper C ne traite
+  que les descripteurs `PFD_VFS` d'un vrai processus : copie par `sys_bounce`
+  et `vfs_write`/`vfs_read`, avec les memes validations de pointeur. Pour tout
+  le reste (console, tube, clavier, demo de boot pid 0, `len` hors bornes,
+  mauvais fd, pointeur invalide) il rend la sentinelle `-2147483647` ; le stub
+  restaure les registres et bascule sur `.slow`, qui garde le comportement
+  complet.
+- `/bin/asmbench` mesure aussi `SYS_SCHED_YIELD`, puis 20 000 ecritures et
+  20 000 lectures de 64 octets sur `/tmp/asmbench.io` (1,28 Mo au total, relu
+  et supprime apres). Le scenario QEMU `sysbench` lance `/bin/asmbench` comme
+  enfant du shell (pid != 0), pour mesurer le vrai chemin processus pour les
+  fichiers et le rendu ; la ligne de boot hors scheduler ne suffit pas pour
+  ces deux appels.
+
+Mesures QEMU TCG, meme hote partage, 20 000 appels par ligne, deux releves
+avant sur l'ISO 0.1.803 (asmbench seul, sans les chemins courts) et deux
+releves apres sur l'ISO 0.1.813 construite avec ce lot ; le tableau donne la
+moyenne des deux releves
+(les deux valeurs sont dans le texte) :
+
+| Mesure (scenario `sysbench`) | Avant 0.1.803 | Apres 0.1.813 | Variation |
+|---|---:|---:|---:|
+| `SYS_TICKS` cycles/appel (temoin inchange) | 1967 | 1922 | -2,3 % |
+| `SYS_GETPID` cycles/appel (temoin inchange) | 1964 | 1954 | -0,5 % |
+| `SYS_LANG` cycles/appel (temoin inchange) | 1991 | 1981 | -0,5 % |
+| `SYS_GETPPID` cycles/appel (temoin inchange) | 2221 | 1995 | -10,2 % |
+| `SYS_SCHED_YIELD` cycles/appel | 11 139 597 | 1 825 | -99,98 % |
+| `SYS_WRITE` 64 octets cycles/appel | 103 468 | 90 714 | -12,3 % |
+| `SYS_READ` 64 octets cycles/appel | 103 376 | 88 431 | -14,5 % |
+
+- `SYS_SCHED_YIELD` : 11 265 601 / 11 013 593 avant, 1 782 / 1 867 apres,
+  soit un facteur d'environ 6 100. Le cas courant sans autre tache READY ne
+  sauve plus de contexte ni ne passe par l'idle ; la moyenne apres inclut
+  encore quelques commutations reelles declenchees par les taches de fond (le
+  chemin court seul coute environ le meme prix qu'un `SYS_GETPID`).
+- `SYS_WRITE` de 64 octets : 114 668 / 92 268 avant, 99 842 / 81 586 apres.
+  `SYS_READ` : 92 743 / 114 009 avant, 70 884 / 105 977 apres. Le reste du
+  temps est domine par le VFS et l'horodatage RTC tmpfs, commun aux deux
+  chemins. Sur cette paire de releves les temoins ne derivent que de -0,5 %
+  (`SYS_GETPID`) a -2,3 % (`SYS_TICKS`) ; rapporte a `SYS_GETPID`, le gain
+  normalise est d'environ -12 % en ecriture et -14 % en lecture (ou -10 % et
+  -12 % rapportes a `SYS_TICKS`). La lecture varie de 70 884 a 105 977 selon
+  l'hote partage ; la tendance reste un gain net sur les deux appels.
+- Aucune regression de boot : les scenarios `sysbench`, `modtest` et `cycle30`
+  sont verts sur l'ISO 0.1.813.
+- `SYS_GETPID` et les autres appels deja courts servent de temoins : leur code
+  n'a pas change dans ce lot, seule la charge de l'hote fait varier leurs
+  cycles.
+
+### Correctif du job noyau (ENV_MAX)
+
+- Cause de l'echec `coreutils host tests` du job noyau : `src/user/env.c`
+  declarait `ENV_MAX 16` et `collect_env()` s'arretait au 16e environnement.
+  Le runner GitHub exporte plus de 16 variables ; `/bin/env` (et
+  `build/env_host_bin`) perdait `FOO=bar` situe apres l'index 16, puis
+  `env_set` echouait avec `FAIL env_set got "" want FOO=baz`. Reproduit
+  localement avec 20 variables exportees avant correctif.
+- Correctif : `ENV_MAX 64` dans `src/user/env.c` (collecte, affectations et
+  tableau `envp`). Test de regression `env_many` dans
+  `tests/host/coreutils_tests.sh` : 20 variables hotes plus `a20=changed`,
+  verifie `a20=changed`. `make test-cxx` vert avec plus de 16 variables :
+  `coreutils host tests: 123 passed, 0 failed` ; `make test-rust` vert
+  (4 tests).
+
+### Chargeur de modules et allocateur
+
+- La validation des bornes des tables ELF (en-tete, sections, symboles,
+  relocations, chaines `.wcm_meta` et pointeurs `init`/`exit`), le refus d'un
+  nom deja charge, la liberation de `sec_base`/`mem` sur le chemin `fail:` et
+  les chemins courts asm (`SYS_SCHED_YIELD`, `SYS_WRITE`, `SYS_READ`) restent
+  en place. `module_selftest` ajoute un 5e ELF malforme (pointeur `.wcm_meta`
+  hors bornes) et expose les compteurs du tas avant et apres les cycles via
+  `heap_get_stats()`.
+- `modtest` (30 chargements/dechargements + 30 doublons refuses + 5 ELF
+  malformes) :
+  `MODTEST OK: cycles=30 dup_rejected=30 bad_rejected=5 free_frames=4606->4606 heap_live=12771680->12771680 blocks=15->15 modules=1`.
+  Les 30 `init ok`, 30 `exit ok`, 30 chargements, 30 dechargements et 30
+  `already loaded` sont comptes ; aucun cadre PMM, octet vivant ni bloc du
+  tas ne change. Les 5 ELF malformes rendent -1 sans modification des
+  compteurs.
+- `cycle30` : 2 tours x (30 cycles modules + 30 spawn/wait), `meminfo`
+  identique a chaque tour (`pmm_free=4606 procs=0 fds=0 udp=0`).
+- `memload` : 30 ouvertures/fermetures de fenetres, `heap` 12873728 ->
+  12873728 octets, `free_frames` 4606 -> 4606.
+- `procstress` : 2 x (64 forks + 24 spawns + 1024 fd + 256 tubes), meminfo
+  `pmm_free=4606 procs=0 fds=0 udp=0` inchange.
+- `mempressure` : 60 tentatives, 6 ouvertes, 54 refusees proprement,
+  `free_frames` 4606 -> 4606, `heap_live` 12771680 -> 12771680, procs 0 -> 0.
+- Verification `sysbench` (chemins courts asm) : OK sur l'ISO 0.1.813 finale,
+  `ticks=1151 getpid=1217 lang=1198 getppid=1186 yield=1238
+  file_write=42176 file_read=51455` cycles/appel (releve unique sur hote
+  partage ; les valeurs brutes varient avec TCG, les chemins courts restent
+  actifs et le test de boot utilisateur passe).
+
+### Ordonnanceur et interruptions : latence de reveil
+
+- `struct proc` porte `wake_tsc` et `wake_boost`. `wake_mark()` estampille le
+  TSC quand une tache bloquee passe READY (sommeil, poll, tube, attente
+  parent, clavier, signal) ; `wake_account()` calcule la latence au moment
+  ou le scheduler la reprend (`sched_switch`, `proc_timer_preempt`,
+  `proc_sched_visit`, `proc_run_all`). `proc_wake_stats()` expose le nombre,
+  la moyenne et le maximum ; `perf_report()` imprime
+  `perf: sched wake_count=... wake_avg_cycles=... wake_max_cycles=...
+  wake_avg_us=... wake_max_us=...`.
+- `wake_boost` : une tache reveillee n'est plus retenue par
+  `sched_keep_current()` au tick suivant ; elle prend le CPU au lieu
+  d'attendre la fin du quantum d'une tache limitee au calcul.
+- Nouveau `/bin/wakebench` : 24 `wc_sleep(10)` ; en mode `load`, un enfant
+  `fork` tourne en boucle CPU. Scenario QEMU `waketest` : lance
+  `wakebench load`, attend `[wakebench] PASS cycles=24 mode=load`, puis
+  `perf` et lit les compteurs (seuil de garde : moyenne < 30 000 us).
+
+Mesures sur le meme code noyau du lot (avant rebasage de version, drapeau
+`WC_WAKE_BOOST` a 0 puis a 1), QEMU TCG sur hote partage :
+
+| Mesure (`waketest`, 24 reveils sous charge) | Sans boost | Avec `wake_boost` (ISO finale) | Variation |
+|---|---:|---:|---:|
+| `wake_count` | 49 | 49 | identique |
+| `wake_avg_cycles` | 54 675 687 | 22 455 975 | -58,9 % |
+| `wake_avg_us` | 16 828 us | 6 524 us | -61,2 % |
+| `wake_max_us` | 71 986 us | 67 578 us | max TCG (peinture de frame) |
+
+- Un releve anterieur du meme lot donnait 6 235 us de moyenne et 75 223 us
+  de maximum ; les deux relevés confirment la baisse de la moyenne d'environ
+  60 % et un maximum domine par la peinture de frame sur TCG.
+- Au boot (hors charge, `kernel-perf.py`) : 25 reveils, moyenne 140 puis
+  169 us, maximum 1,5 a 1,9 ms sur les deux derniers relevés de l'ISO
+  finale (le maximum suit la charge de l'hote TCG) ; les compteurs restent
+  disponibles via la commande shell `perf`.
+- Comportement sous charge : `procstress` vert (2 x 64 forks + 24 spawns +
+  1024 fd + 256 tubes, `pmm_free=4606`, meminfo inchange), `schedprio` vert
+  (ordre hi/mid/lo 46/45/44, frames 98 -> 104), `multitask` vert (partage CPU
+  cpuhog 44=28 ticks, 45=32 ticks sur 80), `mempressure` vert.
+
+### Temps de demarrage
+
+- `src/kernel/init/kernel.c` : la liste `initrd: /...` de 418 fichiers est
+  differee apres la premiere frame (diagnostic seulement ; les tests lisent
+  toujours les noms avant de taper). `perf_calibrate()` et
+  `perf_report_boot()` passent apres `desktop_frame()` et
+  `perf_mark("desktop")` : l'attente de calibration de 50 ms ne retarde plus
+  l'affichage du bureau.
+- Mesures `python3 tools/ci/kernel-perf.py` sur QEMU TCG, ISO 0.1.811 de la
+  main initiale avant le lot puis ISO 0.1.813 finale apres rebase sur main
+  0.1.812 (qui n'ajoute qu'un crochet Win32 dans la boucle idle) :
+
+| Repere de boot | 0.1.811 | 0.1.813 (dernier releve) | Variation |
+|---|---:|---:|---:|
+| `initrd` (analyse tar) | 37,3 ms (+22,3) | 18,2 ms (+4,6) | -19,1 ms (-51,3 %) |
+| `desktop` (premiere frame) | 137,9 ms | 115,1 ms | -22,8 ms (-16,5 %) |
+| `wallpaper` | 80,2 ms (+19,8) | 59,8 ms (+19,4) | -20,4 ms |
+| `wallblit` | 85,5 ms (+5,3) | 64,8 ms (+5,0) | -20,7 ms |
+| `winpaint` | 125,0 ms (+39,6) | 103,1 ms (+38,4) | -21,9 ms |
+| `boot total` (demo inclus) | 3353,5 ms | 4061,4 ms | demo synchrone variable |
+
+- La charge de l'hote TCG fait varier `desktop` : les releves de l'ISO
+  finale donnent 104,8 ms (releve peu charge), 115,1 ms (dernier releve) et
+  137,0 ms (releve charge), avec `initrd` entre 16,9 et 18,7 ms. Le gain
+  structurel de la liste initrd differee est net sur tous les releves
+  (37,3 ms -> 16,9-18,7 ms, environ -50 %). La calibration deplacee apres
+  la frame retire 50 ms d'attente reelle avant le bureau ; le `boot total`
+  est domine par le demo synchrone (~4,06 s sur le dernier releve contre
+  ~3,17-3,24 s, variation de l'hote).
+- `bootfast` vert : `BOOTFAST OK: boot desktop 134.2 ms (< 300)` sur le
+  dernier passage de l'ISO 0.1.813 ; les releves `kernel-perf.py` donnent
+  `perf: boot desktop 115.060 ms`, `perf: boot initrd 18.155 ms` au dernier
+  passage.
+
+### Harnais et tests
+
+- Vert sur l'ISO 0.1.813 finale : `make test-cxx` (123 checks coreutils
+  dont `env_many`, 195 checks WinCraft caves), `make test-rust` (4),
+  `make test-python` (59 marqueurs MicroPython via `/bin/sh`), `make test-pe`
+  (console/GUI/Explorer/DLL/threads, y compris `boot-check` BIOS).
+- QEMU : `typing`, `memload`, `kerneltask`, `kerr`, `kpanic`, `fault`,
+  `stacks`, `multitask`, `procinfo`, `schedprio`, `memisol`, `killclean`,
+  `bootfast`, `mempressure`, `procstress`, `cycle30`, `sysbench`, `modtest`,
+  `waketest` et `kernel-perf.py` verts sur l'ISO finale.
+- `DOOM TEST OK` (59 PASS / 0 FAIL) sur l'ISO finale (E1M2 a E1M5,
+  sauvegarde F6/F9, souris, fermeture Alt+F4, relance par le menu Demarrer).
+  Deux corrections de harnais : `doom-test.py` reste en noclip pour viser et
+  utiliser l'interrupteur de sortie, car Doom applique la poussee des degats
+  avant son test de mode dieu (un monstre proche pouvait repousser le joueur
+  hors de l'alcove) ; `test-pe.py` accepte la ligne `win32: child done
+  'apps/HelloConsole.exe' exit 7` du lancement Explorer asynchrone ajoute par
+  la main 0.1.812.
+- `WINCRAFT TEST OK` (167 PASS / 0 FAIL) est le releve du lot precedent sur
+  l'ISO 0.1.812 avant le rebasage final ; il n'a pas ete rejoue apres le
+  rebasage (33 min sur TCG).
+
+### Reste
+
+- `module_load` refuse un doublon par nom ; un compteur de references par
+  module et le chargement de plusieurs instances du meme nom resteraient a
+  faire si le besoin apparait.
+- Les fichiers de plus de 256 octets et les tubes/console gardent le chemin C
+  complet ; elargir le seuil demande de mesurer le cout de sauvegarde des
+  registres et des copies.
+- Mesurer sur un hote dedie ou KVM pour reduire le bruit TCG sur les cycles
+  bruts et les temps de boot.
+
+
+## Noyau 0.1.817 : references de modules, fichiers rapides, fragmentation et commutation
+
+Base : main 0.1.816 (`cb01f0c3`, jeux 0.1.816), rebase avec conflit `version.h`
+resolu en 0.1.817 (l'autre lot noyau occupe deja 0.1.815). Mesures QEMU 8.2.2
+TCG sur hote partage, ISO 0.1.817.
+
+### Chargeur de modules : compteur de references
+
+- `struct wcm_module` porte `refs` (`module_refs()` l'expose). Un deuxieme
+  `module_load()` du meme nom valide le fichier, libere ses tampons temporaires
+  et fait `refs++` : `module: already loaded wctest path=/modules/wctest.wcm
+  refs=2`. `init` n'est pas rappele et l'image du module n'est pas dupliquee.
+- `module_unload()` avec `refs > 1` fait `refs--` et journalise
+  `module: released wctest refs=1` ; le module, son symbole et son etat restent
+  en place. Au dernier dechargement (`refs == 1`), `exit` est appele, l'image
+  est liberee, la table compactee et `module: unloaded wctest size=232` emis.
+- `modtest` : 30 cycles, chacun avec deux chargements puis deux dechargements.
+  Journal : 30 `init ok`, 30 `exit ok`, 30 `loaded`, 30 `already loaded ... refs=2`,
+  30 `released ... refs=1`, 30 `unloaded`, 5 ELF malformes refuses.
+  `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=4564->4564
+  heap_live=12771680->12771680 blocks=15->15 free_blocks=6
+  free_bytes=101568->101568 largest=69568 frag=31% modules=1`.
+
+### Memoire : arenes et fragmentation apres 30 cycles
+
+- `heap_stats` expose maintenant `free_bytes` et `largest_free`. A chaque cycle,
+  `module_selftest` compare un instantane complet des arenes (`heap_stats`,
+  `zones_stats` DMA/NORMAL, `buddy_free_blocks` pour chaque ordre 0..10) :
+  apres le deuxieme chargement l'arene doit egaler celle du premier chargement
+  seul (pas de fuite du tampon temporaire), apres les deux dechargements elle
+  doit egaler celle d'avant le cycle, et apres les 30 cycles elle doit egaler
+  l'etat initial. Toute difference fait echouer `modtest`.
+- Etat mesure (identique avant et apres les cycles) :
+  - tas : 15 blocs, 6 blocs libres, 101 568 octets libres, plus gros bloc libre
+    69 568 octets (>= 64 KiB), fragmentation `frag_pct=31` (forme de base du tas
+    au moment du test : 6 trous libres, aucune derive due aux cycles) ;
+  - zones PMM : DMA 2 772 cadres libres, NORMAL 1 792 cadres libres, identiques
+    avant/apres ; total 4 564 cadres libres ;
+  - buddy : ordres `o0=2 o1=1 o2=0 o3=0 o4=1 o5=0 o6=1 o7=1 o8=1 o9=2 o10=3`,
+    histogramme identique avant/apres.
+- La preuve est la ligne `modtest: frag ...` plus l'egalite exacte exigee par
+  le harnais QEMU `modtest` (`free_blocks`, `free_bytes`, `largest`, `dma`,
+  `normal`) ; `duplicate`, `leak` et `heap changed` sont des echecs explicites.
+
+### Chemin rapide des fichiers au-dela de 256 octets
+
+- `stubs.asm` aiguille `SYS_WRITE`/`SYS_READ` jusqu'a **4096 octets** (un appel
+  `USER_BUF_MAX` complet) vers `syscall_fast_write`/`syscall_fast_read`.
+- `user_buf_ok()` valide la zone utilisateur page par page, puis le pointeur
+  ring 3 est transmis directement au VFS : `tmpfs_read`/`tmpfs_write` copient
+  entre la page utilisateur et les blocs tmpfs de 4 KiB. L'ancien chemin
+  (copie dans `sys_bounce` puis copie vers les blocs) disparait pour les
+  descripteurs `PFD_VFS` d'un processus ; les autres cas (console, tubes,
+  clavier, pid 0, taille > 4096, mauvais fd) gardent le chemin C complet.
+- `/bin/asmbench` mesure maintenant 512 ecritures puis 512 lectures de 4096
+  octets (2 MiB, contenu relu et compare hors boucle chronometree ; fichier
+  supprime). Scenario QEMU `sysbench` vert.
+
+Mesures sur l'ISO 0.1.817 (un releve, 20 000 appels pour les petits appels,
+512 appels pour 4096 octets ; hotes TCG partage, valeurs variables) :
+
+| Mesure (`sysbench`) | Cycles/appel | Cycles/octet |
+|---|---:|---:|
+| `SYS_WRITE` 64 octets | 78 395 | 1 225 |
+| `SYS_READ` 64 octets | 45 694 | 714 |
+| `SYS_WRITE` 4096 octets (`file_write_big`) | 31 740 | 7,7 |
+| `SYS_READ` 4096 octets (`file_read_big`) | 28 666 | 7,0 |
+| `SYS_TICKS` (temoin) | 1 234 | - |
+| `SYS_GETPID` (temoin) | 1 263 | - |
+| `SYS_GETPPID` (temoin) | 1 673 | - |
+| `SYS_LANG` (temoin) | 1 513 | - |
+| `SYS_SCHED_YIELD` | 2 148 | - |
+
+Le cout fixe par appel (entree syscall, VFS, horodatage RTC tmpfs) domine les
+petits transferts ; a 4 KiB il est amorti et le debit atteint 7,0-7,7
+cycles/octet (le precedent lot 0.1.813 ne traitait en chemin rapide que 1 a 256
+octets ; au-dela, `SYS_WRITE`/`SYS_READ` passaient par le chemin C et la copie
+intermediaire `sys_bounce`). A ce releve les temoins montent a 1 234-2 148
+cycles/appel (hote TCG partage), sans changer l'ordre de grandeur.
+
+### Ordonnanceur : latence de reveil et de changement de contexte
+
+- `perf.c` poursuit les compteurs `ctx_*` : `perf: syscalls=... ctx=1746
+  ctx_avg=65088 cycles ctx_max=7151952 ctx_avg_us=21 ctx_max_us=2349`.
+- Nouveau `/bin/schedbench` (scenario `schedtest`) : un enfant `fork` et le
+  parent font chacun 1000 `wc_sched_yield()` en ping-pong (2000 commutations) ;
+  le parent mesure RDTSC autour de ses yields. Sortie :
+  `[schedbench] PASS yields=1000 switches=2000 cycles_per_switch=8998032`.
+  Ce chiffre ring 3 inclut les retours periodiques a la boucle d'inactivite
+  (peinture du bureau tous les `WC_VISIT_SLICES=6` changements de contexte) ;
+  le compteur noyau `ctx_avg` mesure la commutation seule (`sched_switch`).
+- Mesures sur l'ISO 0.1.817 (releve final et plage observee sur le meme
+  binaire noyau, hote TCG partage) :
+
+| Mesure | Releve 0.1.817 | Plage observee |
+|---|---:|---:|
+| commutations comptees (`ctx`) | 1 746 | 1 746-1 747 |
+| `ctx_avg` | 65 088 cycles (21 us) | 54 085-65 088 cycles (14-21 us) |
+| `ctx_max` | 7 151 952 cycles (2 349 us) | 564-2 635 us |
+| `cycles_per_switch` ring 3 | 8 998 032 | 8 471 231-8 998 032 |
+
+- Au demarrage sans charge (`kernel-perf.py`, ISO 0.1.817) : 77 commutations,
+  `ctx_avg=255 591 cycles` (70 us), `ctx_max=2 059 716 cycles` (572 us) ;
+  `wake_count=25`, `wake_avg=466 241 cycles` (129 us), `wake_max=1 413 us` ;
+  `perf: boot desktop 133.096 ms`, `boot total 3 534 ms` (hote TCG charge a ce
+  releve ; `bootfast` mesure 134,1 ms de desktop).
+- Reveil sous charge (`waketest`, 24 `wc_sleep(10)` avec un enfant CPU qui
+  tourne) : 49 reveils, `wake_avg=28 454 728 cycles` = **8 765 us**,
+  `wake_max=121 939 us`. Les releves precedents du lot donnaient 7 532 us de
+  moyenne, et 0.1.813 6 524 us ; l'ecart est dans la variation de l'hote TCG,
+  le chemin `wake_boost` est inchange.
+- Le noyau mesure donc une commutation de contexte a **14-21 us de moyenne**
+  (54 085-65 088 cycles) et un reveil sous charge a **~8 ms** (dont ~6,5 ms
+  disparus grace a `wake_boost` en 0.1.813, le reste etant le pas de 10 ms et
+  la peinture de frame sur TCG).
+
+### Tests
+
+- `make test-cxx` vert (dont coreutils 123 checks, tar 261, utimes 33, tmpfs
+  266, sh 100), `make test-rust` vert (4/4), `make test-python` vert (59
+  marqueurs), `make test-pe` vert + `BIOS boot OK`, `make test-pe-seh` vert
+  (`TEST-PE-SEH OK`, 4e reboot et seconde boot compris), `kernel-perf.py`
+  `PERF OK` (text_ui=15 ms, text8=9 ms, flip=1 ms).
+- Scenarios QEMU verts sur l'ISO 0.1.817 : `modtest`, `sysbench`, `schedtest`,
+  `waketest`, `cycle30` (meminfo `pmm_free=4564 procs=0 fds=0 udp=0` inchange),
+  `mempressure` (6 ouvertes, 54 refusees, `free_frames 4564 -> 4564`,
+  `heap_live 12771680 -> 12771680`, `frames 62 -> 86`), `bootfast`
+  (`134.1 ms < 300`), `multitask` (28/32 ticks), `schedprio` (46/45/44),
+  `typing`, `memload` (30 fenetres, `heap 12873728 -> 12873728`,
+  `frames 4564 -> 4564`).
+- Jeux : `DOOM TEST OK` 59 PASS / 0 FAIL (E1M2 a E1M5, sauvegarde F6/F9,
+  souris, Alt+F4, menu Demarrer) ; `WINCRAFT 3D TEST OK` 13 PASS / 0 FAIL ;
+  `WINCRAFT TOOLS TEST OK` 19 PASS / 0 FAIL. Le test outils attend la pousse
+  du ble jusqu'a 120 s au lieu de 45 s : sur TCG charge, la ligne
+  `wincraft: wheat grew stage=1 ...` arrivait apres l'ancienne fenetre (le
+  journal la montrait deja), sans changement du jeu. Le harnais complet
+  `wincraft-test.py` (33 min TCG) n'a pas ete rejoue ; les tests 3D et outils
+  couvrent le rendu, la camera, les outils et la generation.
+
+### Reste
+
+- Le chemin rapide s'arrete a 4096 octets par appel (`USER_BUF_MAX`) ; les
+  transferts plus grands restent decoupes par le programme appelant.
+- La fragmentation de base du tas (31 % au moment de `modtest`, 6 blocs libres
+  pour un plus gros bloc de 69 568 octets) n'est pas reduite par ce lot : elle
+  est seulement prouvee stable apres les cycles ; un compactage ou un
+  allocateur par tailles serait un lot separe.
+- `cycles_per_switch` ring 3 reste domine par les visites a la boucle
+  d'inactivite ; reduire `WC_VISIT_SLICES` ou mesurer sur KVM/hote dedie
+  donnerait une valeur plus proche de la commutation pure.
+
+
+## Noyau 0.1.827 : tas par classes de taille, fragmentation reduite et commutation ring 3 pure
+
+Base : main 0.1.826 (`cd8a63e3`) apres rebase. Le lot a ete prepare sur main
+0.1.817 (`cc131fe0`) sous le numero 0.1.818 ; les lots 0.1.819 a 0.1.826
+(dont Unix 0.1.827) etant arrives sur main entre-temps, il est renumérote
+0.1.827. Mesures QEMU 8.2.2 TCG sur hote partage : releve initial sur ISO
+0.1.818 (code noyau identique), revalide sur ISO 0.1.827 avant le second
+rebase, puis sur ISO 0.1.827.
+
+### Tas : allocateur par classes de taille et pages rendues au PMM
+
+- `src/kernel/mm/kmalloc.c` remplace la liste libre first-fit (et son pas de
+  croissance de 64 Kio) par un allocateur segrege :
+  - **petites classes** 16, 32, 64, 128, 256, 512, 1024 et 2048 octets : une
+    page de 4 Kio est decoupee en 256 a 2 objets fixes, bitmap d'occupation par
+    slab ;
+  - **classes moyennes** de 4096 a 65536 octets par pas de 4096 (16 classes) :
+    un objet par chunk de 1 a 16 pages, donc aucune decoupe interieure ;
+  - **grandes allocations** (> 64 Kio) : arène virtuelle de 48 Mio (`LARGE_BASE`
+    = `HEAP_BASE + 16 Mio`, en-tête de bloc de 64 octets dans la premiere page),
+    extents alignes sur les pages, fusion des extents libres voisins. Un bloc
+    libere demande l'unmap de ses pages et rend ses cadres au PMM ; l'extent
+    virtuel reste dans la liste libre pour etre reutilise.
+- Un slab vide est immediatement rendu au PMM (unmap de ses pages + libération
+  des cadres, descripteur libere) : aucune page ne reste piegee dans un trou.
+  L'allocateur definit 24 classes (`kmalloc: heap live at 0x4000000000, 0 KiB
+  mapped, 24 size classes`) ; `heap_selftest` alloue et libere sans laisser de
+  slab mappe.
+- `heap_stats` garde ses champs : `blocks` = objets de slabs actifs + blocs
+  larges actifs + extents libres ; `free_blocks` = slots libres dans les slabs +
+  extents libres ; `free_bytes` = somme des slots libres et des capacites des
+  extents (`taille extent - 64`) ; `largest_free` = plus grand de ces elements.
+  `frag_pct = (free_bytes - largest_free) * 100 / free_bytes`.
+
+Mesure avant/apres sur le meme scenario `modtest` (30 cycles de
+chargement/dechargement du module wctest, 5 ELF malformes refuses ; releve
+unique par version, hote TCG partage) :
+
+| Mesure (`modtest`) | 0.1.817 first-fit + pas 64 Kio | 0.1.827 slabs + arène page-granulaire |
+|---|---:|---:|
+| blocs totaux `blocks` | 15 | 10 |
+| blocs libres `free_blocks` | 6 | 1 |
+| octets libres `free_bytes` | 101 568 | 200 640 |
+| plus gros bloc libre `largest_free` | 69 568 | 200 640 |
+| fragmentation `frag_pct` | 31 % | **0 %** |
+| `heap_live` (avant -> apres) | 12 771 680 -> 12 771 680 | 12 779 520 -> 12 779 520 |
+| `free_frames` (avant -> apres) | 4 564 -> 4 564 | 5 165 -> 5 165 |
+| `heap_mapped` (`perf`) | 12 873 728 | 12 800 000 |
+| zones PMM DMA / NORMAL | 2772 / 1792 | 2816 / 2349 |
+| buddy (ordres 0..10) | `o0=2 o1=1 o2=0 o3=0 o4=1 o5=0 o6=1 o7=1 o8=1 o9=2 o10=3` | `o0=1 o1=2 o2=0 o3=1 o4=0 o5=1 o6=0 o7=0 o8=2 o9=1 o10=4` |
+
+- L'ancien allocateur laissait un trou d'environ 69 568 octets apres chaque
+  grande allocation (pas de croissance de 64 Kio) ; d'ou 6 blocs libres et 31 %
+  de fragmentation. Dans ce lot, le seul extent libre au moment du releve est
+  l'extent contigu de 200 704 octets (49 pages, capacite utile 200 640) laisse
+  par l'allocation temporaire de 196 608 octets, dont les pages ont ete rendues
+  au PMM ; les slabs actifs sont pleins (image du module 4048 octets, tampons
+  d'historique 60 984, 25 200 et 24 800 octets). D'ou 1 bloc libre de 200 640
+  octets et `frag_pct=0`. `blocks` baisse a 10 et `heap_live` augmente de
+  7 840 octets (arrondi aux classes de 4096 octets pour les trois tampons
+  moyens).
+- `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=5165->5165
+  heap_live=12779520->12779520 blocks=10->10 free_blocks=1
+  free_bytes=200640->200640 largest=200640 frag=0% modules=1` ; ligne detail :
+  `modtest: frag blocks=10 free_blocks=1 free_bytes=200640 largest_free=200640
+  frag_pct=0 dma_free=2816 normal_free=2349 buddy_o0=1 o1=2 o2=0 o3=1 o4=0 o5=1
+  o6=0 o7=0 o8=2 o9=1 o10=4`. Les instantanes d'arenes restent identiques avant
+  et apres chaque cycle. Le releve initial sur ISO 0.1.818 donnait
+  `free_frames=4512->4512` (DMA/NORMAL 2848/1664), soit 52 cadres de moins que
+  0.1.817 (4564) : la difference venait des tables du nouvel allocateur en BSS
+  (environ 300 Kio reservees par `pmm_init`). Les releves suivants donnent 5213
+  cadres libres en 0.1.824 et 5165 en 0.1.827 : les lots fusionnes sur main
+  entre-temps (donnees WinCraft reduites d'environ 2,8 Mio, lot Unix 0.1.824
+  ps/top/df, navigateur 0.1.826) changent la taille du noyau ; seule la
+  stabilite avant/apres cycles est attribuable a l'allocateur.
+- Preuve sur les autres cycles memoire (ISO 0.1.827) : `MEMLOAD OK: 30 windows,
+  heap 12800000 -> 12800000 bytes, frames 5165 -> 5165` ; `MEMPRESSURE OK:
+  attempts 60 opened 6 refused 54 closed 6, free_frames 5182 -> 5182, heap_live
+  12779520 -> 12779520, procs 0 -> 0, frames 58 -> 78` ; `CYCLE30 OK: ...
+  meminfo pmm_free=5165 procs=0 fds=0 udp=0 unchanged`.
+
+### Ordonnanceur : commutation ring 3 pure, separee de la boucle d'inactivite
+
+- Nouveau syscall 138 `SYS_SCHED_YIELD_PURE` (`wc_sched_yield_pure()` dans
+  `wcuser.h`) : meme transition d'etat que `SYS_SCHED_YIELD` (le processus
+  passe READY, `vruntime` est charge, le pair READY est choisi), mais
+  `sched_switch` en mode `SWITCH_YIELD_PURE` ne fait pas `++visit_slices` et ne
+  renvoie pas a la boucle d'inactivite. La prevention par tick continue de
+  compter `visit_slices` dans `proc_timer_preempt()` (6 ticks), donc un boucle
+  de yields purs reste bornee.
+- `/bin/schedbench` fait deux phases ping-pong : la phase normale (1000
+  `wc_sched_yield()` par processus, 2000 commutations) qui inclut les visites
+  d'inactivite, puis la phase pure (500 `wc_sched_yield_pure()` par processus,
+  1000 commutations) qui chronometre la commutation ring 3 seule (entree int
+  0x80 + `sched_switch` + iretq). Sortie :
+  `[schedbench] PASS yields=1000 switches=2000 cycles_per_switch=9238816
+  pure_yields=500 pure_switches=1000 pure_cycles_per_switch=48053`.
+- `schedtest` (ISO 0.1.827) : `SCHEDTEST OK: ctx=2747 avg=59239 cycles/19 us
+  max=5705 us user_cycles_per_switch=9238816
+  pure_user_cycles_per_switch=48053` ; ligne noyau : `perf: syscalls=46063 ...
+  ctx=2747 ctx_avg=59239 cycles ctx_max=17258095 ctx_avg_us=19
+  ctx_max_us=5705`. TSC calibre a 3024 MHz a ce releve : la commutation pure
+  ring 3 est de **48 053 cycles (environ 16 us)**, contre **9 238 816 cycles
+  (environ 3,1 ms)** pour le ping-pong qui traverse la boucle d'inactivite
+  (facteur ~192). `ctx_avg=59 239 cycles (19,6 us)` est la moyenne noyau de
+  `sched_switch` sur tous les types de commutation (yield, blocage, sortie,
+  preemption). Les releves precedents donnaient 54 619 / 11 045 376 en 0.1.818
+  et 67 859 / 9 303 974 en 0.1.824 ; l'ordre de grandeur est stable, la
+  variation vient de l'hote TCG partage.
+- Au demarrage sans charge (`kernel-perf.py`, ISO 0.1.827) : `perf: boot desktop
+  169.838 ms`, `perf: boot total 171.149 ms`, `bench text_ui=400 reps 17 ms
+  text8=400 reps 10 ms flip=8x320x200 1 ms` ; `ctx=77 ctx_avg=574555 cycles
+  ctx_max=8028186 cycles` (159 us / 2 229 us), `wake_count=25`,
+  `wake_avg=1242156 cycles` (345 us), `wake_max=10414982 cycles` (2 892 us) ;
+  `bootfast` : `BOOTFAST OK: boot desktop 242.1 ms (< 300)` (releve fait en
+  parallele d'autres QEMU sur l'hote TCG partage). Les chiffres de
+  reveil/commutation au demarrage varient avec la charge de l'hote ; le
+  releve `schedtest` ci-dessus est le chiffre de reference du lot.
+
+### Tests
+
+- `make test-cxx` vert (dont coreutils 123 checks, tar 261, utimes 33, tmpfs
+  266, sh 100), `make test-rust` vert (4/4), `make test-python` vert (59
+  marqueurs), `make test-pe` vert + `BIOS boot OK` ; `kernel-perf.py` `PERF
+  OK` ; scenarios QEMU verts sur l'ISO 0.1.827 : `modtest`, `schedtest`,
+  `memload`, `mempressure`, `cycle30`, `kerr`, `bootfast`, `kerneltask`,
+  `schedprio` ; sur l'ISO 0.1.818 (meme code noyau) : `multitask`, `waketest`,
+  `memisol`, `typing` ; `DOOM TEST OK` 59 PASS / 0 FAIL (ISO 0.1.818, 0.1.824
+  et 0.1.827).
+- `modtest` : 30 cycles, `dup_refs=30`, `bad_rejected=5`, arenes identiques.
+  `schedtest` : `ctx=2748`, commutation pure 67 859 cycles contre 9 303 974
+  cycles avec boucle d'inactivite. `memload` : 30 fenetres, tas et cadres
+  exactement rendus (12 800 000 -> 12 800 000 octets, 5188 -> 5188 cadres).
+  `mempressure` : 6 ouvertes, 54 refusees, `free_frames 5188 -> 5188`,
+  `heap_live 12779520 -> 12779520`. `cycle30` : `pmm_free=5188 procs=0 fds=0
+  udp=0`. `kerr` : `kerrtest: PASS` (double liberation et pointeur etranger
+  ignores via `kfree`).
+
+### Reste
+
+- L'arrondi aux classes ajoute jusqu'a 2x pour les petites tailles (16..2048)
+  et jusqu'a 4 Kio pour les tailles moyennes ; `heap_live` augmente de 7 840
+  octets au demarrage. Des classes plus fines ou un compteur de gaspillage
+  interne seraient un lot separe.
+- Le taux de fragmentation repose sur les extents libres de l'arène large et
+  les slots libres des slabs ; il ne mesure pas la fragmentation physique des
+  cadres (voir les histogrammes buddy). Les tables statiques de l'allocateur
+  (slabs + extents) occupent environ 300 Kio de BSS, soit 52 cadres reserves en
+  moins pour le PMM sur l'ISO 0.1.818 par rapport a 0.1.817 (4512 contre 4564).
+- Mesurer la commutation pure sur KVM ou un hote dedie pour reduire le bruit TCG
+  (la valeur ring 3 pure 67 859 cycles / ~19 us reste dominee par le modele TCG
+  de QEMU, pas par le noyau).
+- `wincraft-test.py` complet (33 min TCG) et `test-pe-seh` n'ont pas ete rejoues
+  dans ce lot ; `test-pe`, Doom et les scenarios noyau couvrent le chemin
+  memoire modifie.

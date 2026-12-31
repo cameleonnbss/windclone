@@ -363,6 +363,16 @@ static inline int wcpkg_ver_ok(const char *ver)
     return 1;
 }
 
+/* Installing a package over another version of the same name is a version
+ * conflict: use pkg upgrade to replace it (0.1.804). */
+static inline int wcpkg_version_conflict(int installed, const char *installed_ver,
+                                         const char *new_ver)
+{
+    if (!installed)
+        return 0;
+    return !wcpkg_streq(installed_ver, new_ver);
+}
+
 static inline int wcpkg_parse_dec(const char *s, size_t n, unsigned long *out)
 {
     if (n == 0 || n > 12) return -1;

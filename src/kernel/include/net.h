@@ -94,6 +94,13 @@ int net_start_https_post(const char *url, const char *dest, const char *body, in
 int net_start_request(const char *method, int secure, const char *url,
                       const char *dest, const char *body, int len,
                       uint64_t resume_offset);
+/* Lot 19/20 : two requests multiplexed as streams 1 and 3 of one HTTP/2
+ * connection (same host/port; path2 is the second request path). Lot 20 adds
+ * an optional body (POST/PUT), resume offset and HEAD. */
+int net_start_request_h2_pair(const char *method, const char *url1,
+                              const char *dest1, const char *body, int len,
+                              uint64_t resume_offset,
+                              const char *path2, const char *dest2);
 
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
@@ -130,6 +137,23 @@ void net_clear_proxy(void);
 int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
                 int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
                 int *reply_ttl, int *is_loopback);
+
+/* Lot 0.1.842 : meme ping, et remplit `rtts[0..count-1]` avec la duree de
+ * reponse en millisecondes de chaque echo (0 pour un echo perdu). */
+int net_ping_ip_rtts(const char *ip, int count, int timeout_ms, int size, int ttl,
+                     int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                     int *reply_ttl, int *is_loopback, int *rtts, int rtts_cap);
+
+/* --- Lot 0.1.842 : configuration et resolutions pilotees par les outils ---- */
+/* Pompe la pile jusqu'a ce que le reseau soit en ligne (bail ou config
+ * manuelle). 0 quand c'est pret, -1 en cas de delai depasse. */
+int  net_wait_online(int timeout_ms);
+/* Relance le client DHCP (DECOUVERTE/OFFRE/DEMANDE/ACCUSE) et attend le bail.
+ * 0 si l'adresse est liee, -1 si aucun serveur ne repond. */
+int  net_dhcp_run(int timeout_ms);
+/* Resolution DNS reelle d'un nom ; rend 0 et ecrit le quadripode dans out,
+ * WC_ENOENT si le nom n'existe pas, WC_EAGAIN si le reseau/delai manque. */
+int  net_dns_lookup(const char *name, char *out, int cap, int timeout_ms);
 
 int net_lease_valid(void);
 /* Renew the current lease: gives the machine a new address in the same

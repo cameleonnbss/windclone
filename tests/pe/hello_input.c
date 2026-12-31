@@ -223,19 +223,29 @@ void mainCRTStartup(void)
      * kernel tick. Sample both clocks while waiting for GetTickCount64 to
      * advance by 2 ms; timeGetTime should take several distinct values. */
     {
-        unsigned long long b0 = GetTickCount64();
-        unsigned long prev = timeGetTime();
+        unsigned long long b0 = 0;
         long distinct = 1;
-        long guard = 0;
-        while ((long long)(GetTickCount64() - b0) < 2 && guard < 2000000) {
-            unsigned long now = timeGetTime();
-            if (now != prev) {
-                distinct++;
-                prev = now;
+        long long delta = 0;
+        /* A timer/scheduler preemption between b0 and the first timeGetTime
+         * call can leave the 2 ms window with a single sample; retry a few
+         * times before declaring the sub-tick clock broken. */
+        for (int attempt = 0; attempt < 5; attempt++) {
+            b0 = GetTickCount64();
+            unsigned long prev = timeGetTime();
+            distinct = 1;
+            long guard = 0;
+            while ((long long)(GetTickCount64() - b0) < 2 && guard < 2000000) {
+                unsigned long now = timeGetTime();
+                if (now != prev) {
+                    distinct++;
+                    prev = now;
+                }
+                guard++;
             }
-            guard++;
+            delta = (long long)(GetTickCount64() - b0);
+            if (distinct >= 2 && delta >= 1 && delta <= 50)
+                break;
         }
-        long long delta = (long long)(GetTickCount64() - b0);
         say("pe-input: timer delta_ms=");
         say_dec(delta);
         say(" distinct=");

@@ -1,9 +1,60 @@
-# Crédits et licences de WindClone
+﻿# Crédits et licences de WindClone
 
 Ce document recense les auteurs, projets et ressources tierces utilisés par
 WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
+
+## README, bannière et image de partage (0.1.809)
+
+- **Logo Windows 11** : `docs/windows-logo.svg`, repris tel quel de
+  `Windows_logo_-_2021.svg` sur Wikimedia Commons
+  (https://upload.wikimedia.org/wikipedia/commons/8/87/Windows_logo_-_2021.svg).
+  Quatre carrés bleus `#0078d4`, géométrie simple du domaine public ; le logo
+  et le nom Windows sont des marques de Microsoft, utilisées ici comme
+  référence visuelle dans un projet amateur non affilié ni approuvé par
+  Microsoft. Le logo remplace l'ancien médaillon « W » dessiné à la main dans
+  `docs/banner-light.svg`, `docs/banner-dark.svg`, `docs/social-preview.svg` et
+  `docs/social-preview.png`. Le générateur est `tools/ci/readme-assets.py`.
+- **Police des titres** : Crimson Text (The Crimson Text Project Authors,
+  Sebastian Kosch / Google Fonts, SIL OFL 1.1,
+  `resources/fonts/CRIMSONTEXT-OFL.txt`), fichiers `CrimsonText-Bold.ttf` et
+  `CrimsonText-Italic.ttf` déjà présents dans `resources/fonts/`. Elle est
+  intégrée en base64 dans les bannières, l'image de partage et les SVG du
+  README, et reste la police serif du moteur du navigateur et des thèmes UI
+  concernés (`tools/build/mkinitrd.sh`).
+- **Police des libellés** : Selawik (Microsoft, SIL OFL 1.1,
+  `resources/fonts/SELAWIK-LICENSE.txt`), fichier `resources/fonts/selawk.ttf`
+  déjà utilisé par l'interface et le navigateur, intégré de la même façon dans
+  les bannières, l'image de partage et les graphiques d'activité.
+- **Captures README** : `docs/screenshots/*-0.1.809.png`, copies d'écran réelles
+  de QEMU (1024×768, entrée PS/2) sur l'ISO 0.1.809, produites par
+  `tools/shots/readme-shots.py` ; le harnais TinyNotebook.exe s'appuie sur le
+  logiciel libre TinyNotebook (Isaac Hronopoulos, MIT, déjà crédité pour
+  0.1.782).
+- **Mise à jour** : `make readme-captures` enchaîne les captures puis
+  `tools/ci/update-readme.py`, avec la date et la version de `version.h`.
+
+## Lot noyau 0.1.813
+
+- Aucun code libre tiers n'a ete recupere pour ce lot : le refus des doublons
+  de module (`module_name_loaded`, `module_selftest` a 30 cycles, 5 ELF
+  malformes dont un pointeur `.wcm_meta` hors bornes et compteurs tas
+  avant/apres), `/bin/cycle30`, `/bin/wakebench`, le scenario QEMU
+  `waketest`, les compteurs de latence de reveil et `wake_boost`
+  (`include/proc.h`, `sched/proc.c`, `kernel/perf.c`), le report de la liste
+  initrd et de la calibration apres la premiere frame (`init/kernel.c`), le
+  correctif `ENV_MAX 64` de `src/user/env.c` et son test `env_many`, les
+  scenarios QEMU `cycle30`/`modtest`/`waketest`, les chemins courts asm
+  `SYS_SCHED_YIELD`, `SYS_WRITE` et `SYS_READ` (`stubs.asm`,
+  `syscall_fast_write`, `syscall_fast_read`, garde `wc_yield_other_ready`),
+  le cache incremental des journaux et l'attente sur les frames `doom: pos`
+  des harnais `wincraft-test.py`/`doom-test.py`, les corrections des harnais
+  `test-pe.py` (lancement Explorer asynchrone) et `doom-test.py`
+  (interrupteurs utilises en noclip contre le recul des degats), ainsi que
+  les tests et les sections `docs/kernel/KERNEL_PERF.md` et
+  `docs/kernel/KERNEL_STRUCTURE.md` sont du code original WindClone sous
+  licence MIT. Claude est credite comme co-auteur du commit.
 
 ## Lot noyau 0.1.799
 
@@ -229,7 +280,7 @@ fichier d'asset. Le code du jeu est le nôtre ; les images viennent du pack libr
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Son d'éclaboussure `splash` (entrée dans l'eau, 0.1.640) | Réutilise `sfx100v2_footstep_wet_03.ogg` de la banque **100 CC0 SFX #2** de rubberduck (OpenGameArt, CC0 1.0, https://opengameart.org/content/100-cc0-sfx-2), déjà présente dans `resources/games/wincraft/sounds/` ; converti par `tools/assets/mkwcsfx.py` (`wcsfx_splash` dans `wcsfx_data.h`) | CC0 1.0 |
 | Ambiance de fond (grillons, boucle de 8 s, PCM 8 bits 8 000 Hz) | Enregistrement libre **Crickets Ambient Noise - loopable** de wolfgang (OpenGameArt, https://opengameart.org/content/crickets-ambient-noise-loopable), `resources/games/wincraft/sounds/crickets_1.mp3`, bouclé par `tools/assets/mkwcsfx.py` (`wcmusic_data` dans `wcsfx_data.h`) | CC0 1.0 |
-| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Fluent UI System Icons (Microsoft), `assets/Games/SVG/ic_fluent_games_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331`), manette remplie en bleu d'accent `#0078D4` (original `#212121`) ; source dans `resources/icons/free/fluentui/sources/games.svg`, convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | MIT (copyright 2020 Microsoft Corporation ; `LICENSE` dans `resources/icons/free/fluentui/`) |
+| Icône d'application dans le menu Démarrer et sur le bureau (`WC_ICON_WINCRAFT_APP`) | Bloc de terre herbe isométrique projeté depuis les deux vraies textures 64×64 du jeu, `resources/games/wincraft/hires/grass_top.png` et `grass_side.png` (**ambientCG Grass001** et **Ground037**, https://ambientcg.com, CC0 1.0), copiées dans `resources/icons/free/wincraft/sources/` ; géométrie du cube de `wincraft.c` (faces haut/gauche/droite, ombrage 256/224/160), sur-échantillonnage 4× (2× pour 256 px) + LANCZOS dans `tools/assets/mkfreeicons.py`, ICO multi-tailles `resources/icons/free/wincraft/wincraft.ico` puis tableau noyau par `tools/assets/mkicons.py` | CC0 1.0 (`LICENCE-ambientCG.txt`, `SOURCES.md` dans le dossier) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié
 ni approuvé par Mojang ou Microsoft.
@@ -248,7 +299,7 @@ Voir `docs/games/DOOM.md`.
 | Données de jeu (`resources/games/freedoom1.wad`, 28 Mo, phases 1) — y compris les musiques des niveaux et du titre (lumps `d_*`, fichiers MIDI, lus par `vendor/doom/i_wcsound.c`) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/ui/games/doom_wc.c` : clavier, trame, temps ; `src/kernel/ui/games/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série ; `vendor/doom/i_wcsound.c` : mélangeur DMX 8 voix vers le SB16 du noyau) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/ui/desktop/desktop.c`, `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Favicon officiel du projet Freedoom, https://github.com/freedoom/freedoom.github.io (`favicon.png`, commit `0e7f8ca9d75b11ba7d7840a6658e98e6ffd8422f`, 2025-05-21), visage pixel art 25×25 ; source dans `resources/icons/free/freedoom/sources/favicon.png`, convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` ; aucune ressource ni artwork de id Software | BSD 3-Clause modifiée (© 2001-2024 Contributors to the Freedoom project ; `COPYING.adoc` dans `resources/icons/free/freedoom/`, https://github.com/freedoom/freedoom.github.io/blob/master/COPYING.adoc) |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Logo DOOM (`Doom – Game's logo.svg`) de Wikimedia Commons, https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg (téléversé le 2016-05-07) ; auteurs **id Software** et **Bethesda Softworks, LLC** ; source `resources/icons/free/doom/sources/doom_logo.svg` (remplissage `#000000` remplacé par le rouge DOOM `#E03A3E`, tracé inchangé), centrée sur carré transparent ; `doom_logo.png` (256×256) et `doom.ico` (16 à 256 px) générés par `tools/assets/mkfreeicons.py`, tableau noyau par `tools/assets/mkicons.py` ; aucune ressource de jeu id Software | Domaine public `PD-textlogo` (formes géométriques et texte simples, sous le seuil d'originalité ; `resources/icons/free/doom/LICENSE-PUBLIC-DOMAIN.txt`) ; **marque déposée** de son titulaire, aucun droit de marque concédé |
 | Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
@@ -283,8 +334,9 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 | Icône | Source | Licence |
 | --- | --- | --- |
 | Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
-| WinCraft (`WC_ICON_WINCRAFT_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : manette `assets/Games/SVG/ic_fluent_games_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), remplie en bleu d'accent `#0078D4` pour rester lisible sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
-| DOOM (`WC_ICON_DOOM_APP`) | Favicon du projet Freedoom, `resources/icons/free/freedoom/` : `favicon.png` de https://github.com/freedoom/freedoom.github.io (commit `0e7f8ca9`), visage pixel art du jeu libre | BSD 3-Clause modifiée (© 2001-2024 Contributors to the Freedoom project ; `COPYING.adoc` dans le dossier) |
+| WinCraft (`WC_ICON_WINCRAFT_APP`) | Bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu, `resources/icons/free/wincraft/` : **ambientCG Grass001 + Ground037** (https://ambientcg.com, copies dans `resources/games/wincraft/hires/` et `resources/icons/free/wincraft/sources/`) | CC0 1.0 Universal (`LICENCE-ambientCG.txt`, `SOURCES.md`) |
+| Visionneuse PDF (`WC_ICON_PDF_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : `assets/Document PDF/SVG/ic_fluent_document_pdf_32_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), rempli en bleu d'accent `#0078D4` | MIT (copyright 2020 Microsoft Corporation) |
+| DOOM (`WC_ICON_DOOM_APP`) | Logo DOOM de Wikimedia Commons, `resources/icons/free/doom/` : `Doom – Game's logo.svg` (https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg, auteurs id Software ; Bethesda Softworks, LLC), rempli en rouge DOOM `#E03A3E` ; `doom_logo.png` et `doom.ico` | Domaine public `PD-textlogo` ; marque déposée (voir « DOOM » ci-dessus et `LICENSE-PUBLIC-DOMAIN.txt`) |
 | Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : blocs tombants `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` (https://github.com/microsoft/fluentui-system-icons, commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` pour rester lisibles sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
 
 Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
@@ -300,11 +352,52 @@ réelles déjà listées dans le tableau ci-dessus — `WC_ICON_PHOTOS`,
 `WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` (pack Windows
 HaydenReeve/WindowsIcons, artwork Microsoft) et `WC_ICON_PAINT_APP`
 (vraie icône Windows `paint.ico` du même pack HaydenReeve/WindowsIcons,
-artwork Microsoft). Le pack Windows et son `NOTICE.md` portent à 49 ICO ;
-`wincraft.ico` et `tetris.ico` sont des icônes Fluent UI System Icons
-(Microsoft, MIT) et `doom.ico` le favicon libre du projet Freedoom
-(BSD 3-Clause modifiée). Détail des
-fonctions et des preuves dans `docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
+artwork Microsoft). Le pack Windows est désormais committé au complet : les
+521 ICO de HaydenReeve/WindowsIcons, dont 63 sont utilisés par WindClone
+(artwork Microsoft) ; `tetris.ico` et `pdf.ico` sont des icônes Fluent UI
+System Icons (Microsoft, MIT), `wincraft.ico` est le bloc de terre herbe
+projeté depuis les textures CC0 ambientCG de WinCraft, et `doom.ico` le vrai
+logo DOOM de Wikimedia Commons (domaine public `PD-textlogo`, marque déposée
+id Software / Bethesda Softworks). Détail des fonctions et des preuves dans
+`docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
+
+## Lot icônes et applis 0.1.805
+
+Revue complète des icônes listées dans `docs/ICONS.md` et `docs/ICONES.md` :
+les applis qui réutilisaient une icône de fichier ou un glyphe de remplacement
+reçoivent leur vraie icône Windows du pack HaydenReeve/WindowsIcons (artwork
+Microsoft, 521 ICO committés, 63 utilisés) : Météo (`applications/weather.ico`),
+Magnétophone (`applications/voice.ico`), Lecteur multimédia
+(`applications/groove2.ico`), Lecteur vidéo (`applications/movies.ico`),
+Gestionnaire des tâches (`applications/taskmanager.ico`), Observateur
+d'événements (`files/history.ico`), WordPad
+(`files/office/worddocument.ico`), Panneau de configuration
+(`applications/controlpanel.ico`), Éditeur de registre
+(`emblems/admintools.ico`), Gestionnaire de périphériques
+(`devices/computerchip.ico`), Bloc-notes autocollants
+(`applications/stickynotes.ico`), Installateur WindClone
+(`applications/package.ico`), dossiers Musique et Vidéos
+(`folders/music.ico`, `folders/videos.ico`). La Visionneuse PDF utilise
+l'icône libre Fluent UI Document PDF (MIT, `resources/icons/free/fluentui/`) et
+WinCraft son bloc de terre herbe CC0 (ambientCG, `resources/icons/free/wincraft/`).
+Aucune icône n'est dessinée à la main ; les crédits complets sont dans
+`docs/ICONES.md` et `resources/icons/NOTICE.md`.
+
+## Étape vraie icône Doom libre (0.1.820)
+
+L'icône de DOOM passe du favicon du projet Freedoom au **vrai logo DOOM**
+libre de Wikimedia Commons : `Doom – Game's logo.svg`
+(https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg,
+auteurs id Software et Bethesda Softworks, LLC, téléversé le 2016-05-07),
+classé **domaine public** (`PD-textlogo`) par Commons et signalé comme **marque
+déposée**. Le Wordmark est committé dans `resources/icons/free/doom/` :
+`sources/doom_logo.svg` (tracé d'origine inchangé, remplissage `#E03A3E`),
+`doom_logo.png` (PNG 256×256) et `doom.ico` (16, 24, 32, 48, 64 et 256 px).
+Le wordmark large est centré sur un carré transparent à chaque taille par
+`tools/assets/mkfreeicons.py` ; `tools/assets/mkicons.py` régénère le tableau
+noyau et `docs/ICONS.md`. L'ancien dossier `resources/icons/free/freedoom/`
+(favicon Freedoom) est supprimé ; le WAD `resources/games/freedoom1.wad` reste
+sous licence Freedoom BSD 3-Clause modifiée.
 
 ## Ressources libres du bureau
 
@@ -313,7 +406,7 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface, sans), `CrimsonText-Regular.ttf`, `CrimsonText-Bold.ttf`, `CrimsonText-Italic.ttf` (serif), `JetBrainsMono-Regular.ttf` (mono), `DejaVuSansMono.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), Crimson Text (Sebastian Kosch / Google Fonts), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1 (`SELAWIK-LICENSE.txt`, `CRIMSONTEXT-OFL.txt`, `JETBRAINSMono-OFL.txt`, `MINECRAFT-FONT-OFL.txt`), licence DejaVu (`DEJAVU-LICENSE.txt`), EULA Microsoft |
-| `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (3 icônes libres : Fluent UI System Icons pour Tetris et WinCraft, favicon du projet Freedoom pour DOOM) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; BSD 3-Clause modifiée) |
+| `resources/icons/` | `windows/` (pack complet : 521 ICO HaydenReeve/WindowsIcons), `free/fluentui/` (Tetris, Visionneuse PDF), `free/wincraft/` (bloc de terre herbe, textures ambientCG CC0), `free/doom/` (logo DOOM, Wikimedia Commons, `doom.ico` + `doom_logo.png`), `NOTICE.md` | Pack HaydenReeve/WindowsIcons (artwork Microsoft), Microsoft Fluent UI System Icons, ambientCG, id Software / Bethesda Softworks (logo Doom) | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; MIT ; CC0 1.0 ; domaine public `PD-textlogo`, marque déposée) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Le moteur de rendu du navigateur embarque les polices libres dans l'initrd
@@ -628,7 +721,9 @@ ChaCha20 sont omis.
   droit (4×12 texels : manche bleue puis peau) est copiée dans `wchand_arm`
   (tuile 16×16, `wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée en
   deux quads 3D en espace caméra par `draw_arm_view()` de
-  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640).
+  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640). La même peau fournit
+  depuis 0.1.814 le modèle 3D du joueur en troisième personne (faces avant
+  dans `wcmob_tex[WCMOB_PLAYER]`, faces arrière dans `wcmob_player_back`).
 - Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)
@@ -868,6 +963,7 @@ crédités ci-dessus qui sont réutilisés tels quels :
 | `src/user/js.c` (`/bin/js`), `lib/js/*.js` (jsonfmt, findword, stats) | Équipe WindClone ; moteur **Duktape** déjà crédité ci-dessus (déjà embarqué pour le navigateur), portage freestanding et scripts outils maison | MIT |
 | `src/kernel/arch/x86/string_asm.asm` (memmove arrière par mots de 8 octets) et mesure `src/kernel/arch/x86/asmproof.c` | Équipe WindClone | MIT |
 | `src/user/jvm.cpp` (`/bin/java`) : machine Java libre maison (lecture ZIP/JAR via `src/user/inflate.h` maison, pool de constantes, interpréteur de bytecode, natifs System.out/PrintStream/StringBuilder, concat `makeConcatWithConstants`, arguments) | Équipe WindClone, écrit pour ce dépôt ; aucune ligne reprise d'OpenJDK ou d'une autre JVM | MIT |
+| `src/user/md2html.cpp` (`/bin/md2html`), `src/user/cxx/md_core.hpp`, `tests/cxx/md2html_test.cpp`, `rootfs/etc/wc-md.md` : convertisseur Markdown -> HTML en C++ freestanding pour les documents hors navigateur | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `tools/java/PrimeCount.java`, `tools/java/ArgsInfo.java` et jars `lib/java/primecount.jar`, `lib/java/argsinfo.jar` (outils internes en Java) | Sources WindClone (MIT) compilées avec **Eclipse Temurin JDK 17** (`javac`/`jar`), outil de compilation uniquement, non distribué dans l'ISO ; les jars livrés contiennent uniquement nos classes (pas de bibliothèque tierce) | MIT |
 | Fichiers de test `rootfs/etc/wc-langues.json` | Équipe WindClone | MIT |
 
@@ -1051,7 +1147,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Crimson Text (`resources/fonts/CrimsonText-*.ttf`) | The Crimson Text Project Authors (Sebastian Kosch / Google Fonts) | SIL OFL 1.1, `resources/fonts/CRIMSONTEXT-OFL.txt` |
 | Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` |
 | Contour de sélection WinCraft (`resources/games/wincraft/selection/panel-border-015.png`) | Kenney, pack Fantasy UI Borders 1.0 | CC0 1.0, `resources/games/wincraft/selection/License.txt` |
-| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, `resources/games/wincraft/LICENCE-ambientCG.txt`, `hires/SOURCES.txt` |
+| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, **retirées en 0.1.837** : la 0.1.837 revient aux tuiles 16×16 natives Rosources, plus aucun fichier ambientCG dans le jeu (les copies sources de l'icône restent dans `resources/icons/free/wincraft/sources/`) |
 | Fonds d'écran (`docs/wallpaper.png`, `resources/icons/NOTICE.md`) | viridivn/windows11wallpapers | Voir `resources/icons/NOTICE.md` (Bloom Windows 11, usage documenté) |
 | Freedoom (`resources/games/freedoom1.wad`) | Projet Freedoom et contributeurs | BSD modifiée, `resources/games/FREEDOOM-LICENSE.md` |
 | miniz / minigzip (`resources/freeware/minigzip.exe`) | RAD Game Tools, Valve Software, Rich Geldreich et Tenacious Software LLC | MIT, `resources/freeware/MINIZ-LICENSE.txt` |
@@ -1231,11 +1327,255 @@ composants deja credits (Limine, Musl/compilateur croise, etc.).
   `docs/screenshots/doom-intermission.png` (intermission Freedoom apres
   l'interrupteur de sortie d'E1M2).
 
+## Lot navigateur 0.1.801 (issue #222, integre dans 0.1.807)
 
-## Lot cmd 18 (0.1.802)
+- Aucune nouvelle bibliotheque, police, image ou ressource tierce n'a ete
+  ajoutee pour ce lot. Les corrections memoire (`wc_mmap` via `wcbig.h`),
+  les ajustements de fidelite Edge, les tests et la documentation sont du
+  code original WindClone sous licence MIT.
+- Les composants tiers deja credites restent seuls embarques : libcss,
+  libparserutils, libwapcaplet (MIT, NetSurf), gumbo-parser (Apache-2.0),
+  Duktape (MIT), BearSSL (MIT), dav1d 1.5.0 (BSD-2-Clause), simplewebp
+  (BSD-3-Clause), Monocypher (BSD-2-Clause/CC0), les polices Selawik,
+  Crimson Text et JetBrains Mono (licences dans `resources/fonts/` et
+  `docs/CREDITS.md`) ; aucun code tiers n'a ete modifie pour ce lot.
+- Les captures du lot 0.1.801 (`captures/edge-v2-*.png`,
+  `captures/edge-v2-real-*.png`, `captures/edge-fidelite-*.png`,
+  `captures/navigateur-lot2-*.png`, `captures/navigateur-lot3-*.png` et les
+  copies `captures/edgechrome-0.1.801-*.png`) sont des captures d'ecran
+  reelles de QEMU sur l'ISO WindClone 0.1.807, encodees en PNG par
+  `_shot_png` ; aucune image PPM renommee ni ressource proprietaire.
+
+## Lot cmd 18 (0.1.826)
 
 Aucun code tiers nouveau n'est ajoute dans ce lot : les ajouts `cmd.exe`/batch
 (`shell.c`), les tests et les scripts de preuve sont du code original
 WindClone sous licence MIT. Le tunnel proxy HTTPS CONNECT utilise le moteur TLS
 BearSSL (MIT, `vendor/bearssl/`, deja credite ci-dessus) et les composants
 reseau du noyau deja presents. Aucune nouvelle licence tierce.
+
+## Lot cmd 19 (0.1.810)
+
+Aucun code tiers nouveau n'est ajoute dans ce lot : le client HTTP/2
+(`src/kernel/net/tls.c`), l'encodeur/decodeur HPACK
+(`src/kernel/net/hpack.c`, `src/kernel/include/hpack.h`), les tests, les
+scripts de preuve et les ajouts `cmd.exe`/batch (`shell.c`, `tmpfs.c`,
+`vfs.c`) sont du code original WindClone sous licence MIT. Les tables
+statiques et de Huffman de `src/kernel/include/hpack_rfc7541.h` sont les
+tables de donnees normatives de la RFC 7541 (Appendix A et B, IETF, editee
+par R. Peon et H. Ruellan, 2015) recopiees comme constantes du protocole ;
+aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
+`vendor/bearssl/`, deja credite ci-dessus). Aucune nouvelle licence tierce.
+## Lot jeux 0.1.810
+
+- Aucune ressource tierce nouvelle : levier, torche de redstone et porte en
+  fer utilisent des textures procedurales derivees des tuiles CC0 deja
+  creditees (Rosources, voir NOTICE.md) ou dessinees par le code ; le banc de
+  test `/redstone`, les tests `wincraft-redstone-test.py`,
+  `wincraft-worlds-test.py`, `wincraft-cycle-test.py` (complete) et
+  `tools/shots/wincraft-803-shots.py` sont du code original WindClone sous
+  licence MIT.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.810 :
+  `docs/screenshots/wincraft-0.1.810-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+- Captures reelles de QEMU sur l'ISO publiee 0.1.803 :
+  `docs/screenshots/wincraft-0.1.803-{titre,mondes,redstone,redstone-off,squelette,araignee,nuit}.png`.
+
+## Lot Unix 0.1.806
+
+- Aucun code tiers nouveau : les ajouts `env -i`, `[[ ]]`, ici-documents
+  testes, sticky bit `/tmp`, `umask`, conflit de version et rollback `.wcpkg`,
+  le generateur `tools/packages/build-tool-packages.py` et les 14 paquets
+  d'exemple sont du code original WindClone sous licence MIT. Claude est
+  credite comme co-auteur des commits.
+- Captures reelles de QEMU sur l'ISO 0.1.806 :
+  `docs/screenshots/{unixusers,unixpkg2,unixsh2,unixcu2}-0.1.806.png`.
+- Outils de construction utilises hors ISO (non livres) : NASM, xorriso,
+  QEMU/SeaBIOS/OVMF et la chaine mingw-w64, paquets Ubuntu standards.
+
+## Lot base Unix 0.1.823
+
+- Aucun code libre tiers ni fichier de ressource tiers n'a ete repris pour ce
+  lot : les corrections et ajouts a `grep`, `sort`, `tr`, `uniq`, `xargs`,
+  `find`, `sed`, `awk` et au shell (`[[ =~ ]]`) sont du code original
+  WindClone sous licence MIT, ecrit pour ce depot. Le comportement suit les
+  specifications POSIX et GNU coreutils comme reference, sans ligne copiee de
+  ces projets. Claude est credite comme co-auteur du commit
+  (`Co-authored-by: Claude <noreply@anthropic.com>`).
+- Aucune nouvelle capture : les tests de ce lot sont les bancs hotes
+  `tests/host/text_tests.sh`, `tests/host/coreutils_tests.sh`,
+  `tests/host/sh_tests.sh` et `tests/cxx/awk_test.c` (pas de QEMU ni d'ISO
+  dans l'environnement de verification).
+
+## Lot WinCraft 0.1.811 (outils complets, butins, agriculture, faim, sons par matière)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Les 28 icônes 16×16 des
+  nouveaux objets (pioche en or, épées, haches, pelles et houes des cinq
+  matières, blé, graines, six viandes) sont produites par programme dans
+  `tools/assets/mkwctex.py` à partir des artworks 16×16 CC0 1.0 Rosources
+  déjà présents dans `resources/games/wincraft/textures/` (`wood_pickaxe`,
+  `wood_sword`, `stick`, `bread`, `tallgrass`), par recoloration ou
+  combinaison de pixels, sans dessin à la main. Les tuiles de terre labourée
+  et de blé (4 stades) dérivent dans `gen_textures()` des tuiles CC0 terre
+  et herbes hautes déjà chargées.
+- Les sons `break_wood`, `break_stone`, `break_dirt`, `break_glass`,
+  `break_sand`, `break_metal`, `place_wood`, `place_stone`, `place_dirt`,
+  `place_glass`, `place_sand`, `place_metal` réutilisent les enregistrements
+  CC0 1.0 des banques OpenGameArt de rubberduck déjà créditées plus haut
+  (`wood_close_01.ogg`, `bfh1_rock_breaking_01.ogg`, `bfh1_rock_hit_01.ogg`,
+  `bfh1_glass_hit_01.ogg`, `sfx100v2_*.ogg`, `item_stone_02.ogg`), convertis
+  par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`, 37 sons).
+- Captures réelles QEMU sur l'ISO WindClone 0.1.811 listées dans
+  `docs/screenshots/README.md`.
+
+## Lot WinCraft 0.1.814 (caméra à la troisième personne, modèle 3D du joueur)
+
+- Aucun fichier tiers nouveau. Le modèle 3D du joueur en troisième personne
+  réutilise la peau CC0 1.0 `entity/steve.png` du pack Rosources déjà
+  créditée plus haut (`resources/games/wincraft/mobs/steve.png`) : les faces
+  avant (tête, corps, jambe, bras) dans `wcmob_tex[WCMOB_PLAYER]` et les
+  faces arrière et latérales (cheveux du dos de la tête, dos de la chemise,
+  jean, bras) dans `wcmob_player_back`, toutes copiées au plus proche voisin
+  par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), sans dessin à la main.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
+  `docs/screenshots/README.md`.
+
+## Étape applis Windows 11 (0.1.835)
+
+- Code original WindClone sous licence MIT : nouvelle fenêtre Store
+  (`src/kernel/ui/apps/storewin.c`, `src/kernel/include/storewin.h`), intégration
+  au gestionnaire de fenêtres, au menu Démarrer, au bureau, à la boîte Exécuter
+  et aux libellés FR/EN (`src/kernel/ui/desktop/desktop.c`,
+  `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/i18n.c`), tests
+  de fumée et documentation (`docs/ICONES.md`, `docs/ICONS.md`, ce fichier).
+  Aucun code tiers nouveau n'est ajouté dans ce lot.
+- Icônes : réutilisation du pack Windows déjà présent et crédité plus haut
+  (`resources/icons/windows/applications/`), provenant du catalogue
+  HaydenReeve/WindowsIcons (https://github.com/HaydenReeve/WindowsIcons) dont
+  les fichiers ICO sont l'oeuvre de Microsoft (artwork Windows 11) :
+  `notepad.ico`, `paint.ico`, `calculator.ico`, `settings.ico`, `photos.ico`,
+  `groove2.ico`, `terminal.ico`, `taskmanager.ico`, `store.ico`. Aucune icône
+  n'est remplacée ni ajoutée ; le pack reste à 89 identifiants et 445 tableaux.
+- Auteurs crédités en co-auteurs du commit pour ce lot : Microsoft (artwork des
+  icônes Windows), HaydenReeve (catalogue WindowsIcons), avec Claude
+  (`Co-authored-by:`), en plus des mainteneurs du dépôt.
+
+## Lot navigateur 0.1.826 (variables CSS et JavaScript ES2015)
+
+- Code original WindClone (MIT) du lot : `src/browser/js/js_modern.h`
+  (reecriture de syntaxe ES2015 vers ES5 avant Duktape),
+  `src/browser/js/js_prelude.h` (polyfills modernes),
+  `src/browser/render/browser_gfx.c` (variables CSS `--x` / `var()`,
+  proprietes logiques, `inset`, `place-content`),
+  `src/browser/css/browser_libcss_style.inc` (filtrage des declarations
+  `var()` avant libcss) et `tools/tests/edge-modern.py`. Aucune nouvelle
+  ressource tierce n'est ajoutee dans ce lot.
+- Le lot s'appuie sans modifier leur code sur les composants libres deja
+  credites plus haut : Duktape 2.7 (MIT, auteurs Duktape : Sami Vaarala et
+  contributeurs), NetSurf libcss/libparserutils/libwapcaplet (MIT, NetSurf
+  et contributeurs, J-M Bell) et gumbo-parser 0.10.1 (Apache-2.0, Google
+  Inc. et contributeurs). Leurs auteurs sont credites comme co-auteurs du
+  commit (`Co-authored-by:`), avec Claude.
+## Lot WinCraft 0.1.828 (graine reproductible, eau et lave façon Minecraft)
+
+- Aucun fichier tiers nouveau n'a été ajouté. La tuile de l'obsidienne (bloc
+  `WC_B_OBSIDIAN`) est le cobblestone CC0 1.0 du pack **Rosources** (auteur
+  Richie Bendall, GitHub `bshuler`, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité plus haut dans
+  `resources/games/wincraft/textures/cobblestone.png`) teinté en violet foncé
+  par `gen_textures()` dans `src/kernel/ui/games/wincraft.c` ; aucun dessin à
+  la main. Le script de test `tools/tests/wincraft-world-test.py` et la
+  commande de test `/digest` sont du code original WindClone sous licence MIT.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
+  `docs/screenshots/README.md`.
+## Lot WinCraft 0.1.842 (Nether réel, obsidienne, brouillard et eau évaporée)
+
+- Aucun fichier tiers nouveau n'a été ajouté. Les tuiles du Nether
+  (`T_NETHERRACK`, `T_SOUL_SAND`, `T_GLOWSTONE`, `T_QUARTZ_ORE`,
+  `T_NETHER_PORTAL`) sont des teintes calculées par `gen_textures()` à partir
+  des tuiles CC0 1.0 du pack **Rosources** (auteur Richie Bendall, GitHub
+  `bshuler`, commit `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité
+  plus haut et dans `resources/games/wincraft/NOTICE.md`) ; les icônes de
+  silex, briquet et quartz sont des sprites 16×16 procéduraux écrits pour ce
+  dépôt. Le briquet, le portail, le Nether, le recul des liquides, l'eau qui
+  s'évapore dans le Nether, le brouillard et le ciel rouge du Nether (rendu
+  `render_world`/`compute_sky`), la règle de la pioche en diamant pour
+  l'obsidienne et les harnais `wincraft-nether-test.py` /
+  `wincraft-world-test.py` sont du code original WindClone sous licence MIT ;
+  l'idée et les règles suivent Minecraft sans reprendre d'image, de son ni de
+  fichier de Mojang.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.842 listées dans
+  `docs/screenshots/README.md`.
+
+## Lot 7 Langages — suite 0.1.829 : JVM etendue et md2html C++
+
+Tout le code de cette etape est ecrit pour ce depot (MIT) : `src/user/jvm.cpp`
+(champs statiques, `switch`/`lookupswitch`, tableaux, methodes `String`,
+`Integer.parseInt`/`toString`, `Math`, `System.err`/`exit`, `instanceof`),
+`tools/java/TextStats.java` et `lib/java/textstats.jar`, `src/user/md2html.cpp`
+et `src/user/cxx/md_core.hpp`. Aucune bibliotheque tierce nouvelle n'entre
+dans l'ISO.
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| `tools/java/TextStats.java`, jar `lib/java/textstats.jar` (outil interne Java : statistiques de texte, `switch`, tableaux, chaines) | Sources WindClone (MIT), compilees avec **Eclipse Temurin JDK 17** (`javac`/`jar`) d'Eclipse Adoptium / Eclipse Foundation ; outil de compilation seulement, non livre dans l'ISO ; le jar ne contient que notre classe | MIT |
+| Moteur JavaScript Duktape (deja embarque pour `/bin/js` et le navigateur) | Duktape authors (Sami Vaarala et contributeurs) | MIT, `vendor/duktape/LICENSE.txt` |
+| JVM `/bin/java` et convertisseur Markdown C++ `/bin/md2html` | Equipe WindClone, ecrit pour ce depot ; aucune ligne reprise d'OpenJDK, de HotSpot ou d'un autre projet | MIT |
+
+Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
+## Lot jeux et compatibilite .exe 0.1.838
+
+- **SQLite 3.55.0** : client en ligne de commande `sqlite3.exe` (Windows x64),
+  domaine public (auteur D. Richard Hipp et contributeurs). Construit depuis
+  l'amalgamation officielle <https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip>
+  (archive sha256 `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782`)
+  avec mingw-w64/UCRT (`-Os`, fonctionnalites shell reduites, shims UCRT
+  locaux pour les appels absents de WIN32.DLL) afin de tenir dans l'initrd sans
+  affamer les autres applications libres en RAM 512 Mio. Binaire livre
+  `resources/freeware/sqlite3.exe` (sha256
+  `90629782c758f6afe51cb718c93717b19de0b27bd74524e5c85f6a6633de2804`,
+  907 264 octets) ; texte de licence dans
+  `resources/freeware/sqlite3-LICENSE.txt`.
+- Les correctifs Win32 (registre en noyau, tas, E/S positionnees,
+  `ReadFile` sur tube, PEB/parametres de processus), le solitaire (annulation
+  `U`, sauvegarde et reprise du plateau) et les tests associes sont du code
+  original WindClone sous licence MIT.
+- Captures PNG reelles de QEMU sur l'ISO 0.1.838 :
+  `captures/freeware-sqlite-01.png` a `04.png` et
+  `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.
+
+## Lot navigateur 0.1.844 (issue #262)
+
+- Aucun fichier tiers nouveau n'a été ajouté ce lot. Le client HTTP/2 du
+  navigateur réutilise le client HTTP/2/HPACK/BearSSL du lot cmd 19 (0.1.810)
+  déjà présent dans le noyau (`src/kernel/net/{tls.c,hpack.c,http.c}`), sans
+  nouvelle dépendance. Duktape (MIT), gumbo-parser 0.10.1 (Apache-2.0),
+  libcss/libparserutils/libwapcaplet (NetSurf, MIT), BearSSL (MIT) et dav1d
+  (BSD-2-Clause) sont déjà crédités plus haut.
+- Le code ajouté (pages internes `edge://`, menu « À propos de WindClone »,
+  mémoire paresseuse du navigateur, journaux et tests) est du code original
+  WindClone sous licence MIT. Claude (Anthropic) et Freebuff sont crédités
+  comme co-auteurs des commits de ce lot.
+- Captures PNG réelles de QEMU sur l'ISO 0.1.844 (vérifiées à l'œil) :
+  `captures/gap-before/before-{edge-version,about-submenu}.png` (ISO publiée
+  v0.1.841), `captures/gap-after/after-{edge-version,about-submenu}.png`
+  (ISO 0.1.844), et les captures des scénarios rejoués (`edge-v2-*.png`,
+  `edge-v2-real-*.png`, `edge-fidelite-*.png`, `edge-forms-*.png`,
+  `navigateur-lot2-*.png`, `navigateur-lot3-*.png`).
+
+## Lot cmd 0.1.845 (issue lot 20)
+
+- Aucun fichier tiers nouveau n'a été ajouté ce lot. Le multiplexage HTTP/2
+  étendu réutilise HPACK/BearSSL/trames du lot cmd 19 (0.1.810) déjà
+  crédités plus haut (BearSSL MIT, tables RFC 7541 comme données
+  normatives). Le code ajouté (pipes/redirections par étage, options curl
+  `-d`/`-T`/`-C`/`-I`/proxy en multiplex, structures batch `goto` en bloc,
+  blocs imbriqués, `setlocal`, expansion retardée, `call :label`, `for /f
+  tokens=*`) et les tests sont du code original WindClone sous licence MIT.
+- Captures PNG réelles de QEMU sur l'ISO 0.1.845 (vérifiées à l'œil) :
+  `captures/cmd-lot20.png`, `captures/cmd-lot20b.png`,
+  `captures/cmd-lot20mux.png`, avec journaux `captures/cmd-lot20*.log` et
+  `captures/cmd-lot20-server.log`.

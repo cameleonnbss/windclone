@@ -1,8 +1,9 @@
-# WinCraft
+﻿# WinCraft
 
 WinCraft est un jeu de survie voxel 3D, écrit pour WindClone. C'est une
 application du bureau comme une autre : fenêtre Windows 11, icône libre
-Fluent UI Games (manette, MIT, `resources/icons/free/fluentui/wincraft.ico`),
+bloc de terre herbe isométrique projeté depuis les textures 64×64 CC0 du jeu
+(`resources/icons/free/wincraft/wincraft.ico`, ambientCG Grass001 + Ground037),
 lancement par l'icône du bureau, par le menu Démarrer (recherche « wincraft »)
 ou par la commande `wincraft` du terminal, plein écran avec F11.
 
@@ -10,8 +11,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 64×64 (pack ambientCG + Rosources CC0, `wctex_data.h`, torche et icônes 16×16), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
-| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures : 64×64 depuis 0.1.666 (56 tuiles, 8 images d'eau, 8 images de lave), torche et 7 objets 16×16, sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/hires/` (ambientCG CC0) et `resources/games/wincraft/textures/` |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 (pack Rosources CC0, `wctex_data.h`, torche et icônes 16×16), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures : 16×16 natifs depuis 0.1.837 (56 tuiles de blocs, 8 images d'eau, 8 images de lave, torche, 39 icônes d'objets), copiés texel pour texel par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` (Rosources CC0) ; les tuiles 64×64 ambientCG de 0.1.666 à 0.1.820 sont retirées |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 image Rosources), options, pause, mort, conteneurs à cases (panneaux image 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie avec flamme et flèche en image), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre d'expérience, barre rapide 364×44 en image à 9 cases de 40 px, réticule « + » 18×18 en image, flash de dégât en tuile rouge) |
 | `src/kernel/ui/games/wcgui_data.h` | C généré | Panneaux 176×166, boutons 200×20, barre rapide 182×22, cadre sélectionné 24×24, réticule 9×9, flamme et flèche du four, tuile de flash 16×16, sortis par `tools/assets/mkwcgui.py` depuis les PNG de `resources/games/wincraft/gui/` |
@@ -52,7 +53,10 @@ loin et le z-buffer 1/z rejette les pixels cachés.
 
 La main du joueur et l'objet tenu sont dessinés en bas à droite par-dessus la
 vue 3D : un bras en blocs avec manche, et pour un bloc un cube isométrique
-texturé (sinon l'icône de l'objet).
+texturé (sinon l'icône de l'objet). La touche `C` passe en troisième
+personne : la caméra recule de 4 blocs derrière le joueur (ou se place devant
+et se retourne) et le joueur lui-même est dessiné dans le monde en boîtes 3D
+texturées (lot 0.1.814, voir plus bas).
 
 Le rendu se fait à la résolution native de la fenêtre : le tampon interne fait
 exactement la taille de la zone cliente (818×581 pour la fenêtre 820×620,
@@ -446,6 +450,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 | Clic gauche | Casser le bloc visé / frapper un mob |
 | Clic droit | Poser le bloc sélectionné, ouvrir une table ou un coffre, manger du pain |
 | Molette, touches 1 à 9 | Changer de case de la barre rapide (dans un conteneur : 1 à 9 envoient la pile tenue dans la case de barre rapide) |
+| C | Caméra : première personne → troisième personne derrière → troisième personne face au joueur → première personne |
 | Clic gauche dans une case | Prendre, poser, fusionner ou échanger la pile tenue |
 | Clic droit dans une case | Poser 1 objet (ou prendre la moitié d'une pile avec la main vide) |
 | Glisser-déposer | Prendre une pile et la lâcher sur une autre case |
@@ -2407,3 +2412,513 @@ bit par pixel, dessinee a l'echelle entiere (aucun flou, aucune pixelisation).
   du niveau 3, 3/3).
 
 Lot rebase sur main `0.1.798` (version `src/kernel/include/version.h`).
+
+## Lot jeux 0.1.803 : redstone simple, selection de monde, squelettes et araignees
+
+### Redstone simple (levier, torche de redstone, porte en fer)
+
+Nouveaux blocs dans `WC_BLOCK_COUNT` (156) : porte en fer (quatre etats comme
+les portes en bois, indice de bois 4), torche de redstone allumee/eteinte et
+levier eteint/allume. Textures procedurales dans `gen_textures()` : porte en
+fer = teinte gris-bleu de l'artwork de porte CC0 deja credite, levier = tuile
+cobblestone avec poignee en bois et bouton rouge allume, torche de redstone =
+sprite 16x16 (tige et tete rouge allumee ou sombre). Aucune ressource tierce
+nouvelle. Trois recettes (56 recettes au total, testees dans
+`wincraft_logic_test`) : levier (baton sur cobblestone), torche de redstone
+(redstone sur baton), porte en fer (6 lingots de fer en 2 colonnes -> 3).
+Alias `/give` : `lever`, `redstone_torch`, `iron_door`.
+
+Regles reelles (`redstone_update_around()` dans `wincraft.c`), recalculees
+autour de chaque bloc pose, casse ou actionne :
+
+- un levier allume alimente ses six voisins ; un clic droit sur le levier le
+  bascule (`wincraft: redstone lever on|off at x,y,z`, son de clic) ;
+- une torche de redstone est allumee par defaut (lumiere de bloc 7) et
+  s'eteint quand un levier allume la touche ; eteinte, elle n'alimente plus
+  (`wincraft: redstone torch on|off at x,y,z`) ;
+- une porte en fer s'ouvre tant qu'un levier allume ou une torche de redstone
+  allumee touche l'une de ses deux moities, et se referme quand l'alimentation
+  disparait, jamais sur le joueur (`wincraft: redstone door open|close at
+  x,y,z`, sons `door_open`/`door_close`) ; un clic droit a main nue la refuse
+  (`wincraft: iron door locked by hand`).
+
+La porte en fer se place, se casse (un seul objet) et se sauvegarde comme les
+portes en bois (etats dans l'identifiant de bloc). Le rendu de porte porte
+maintenant l'indice de bois sur 3 bits (kind sur 7 bits, `draw_door`).
+
+Le cheat `/redstone` construit un banc de test devant le joueur sur une
+plateforme de pierre : torche de redstone, levier a sa droite, porte en fer a
+droite du levier (le levier touche la torche et la porte, la torche ne touche
+pas la porte). Etat initial : levier eteint, torche allumee, porte fermee.
+Ligne journal : `wincraft: redstone rig torch=x,y,z lever=x,y,z door=x,y,z`.
+
+Test dedie `tools/tests/wincraft-redstone-test.py` (19 PASS, code 0 sur l'ISO
+0.1.803 de travail) : clic droit reel sur le levier -> `redstone lever on`,
+`redstone torch off`, `redstone door open`, `sfx door_open` ; second clic ->
+`redstone lever off`, `redstone torch on`, `redstone door close`,
+`sfx door_close` ; `/give` des trois objets.
+
+### Selection de monde au menu (Mondes)
+
+Le menu titre a un quatrieme bouton « Mondes » (Solo, Options, Quitter
+inchanges). L'ecran `WC_SC_WORLDS` (`wincraft_ui.cpp`) liste les mondes
+sauvegardes (bouton nom + bouton « Supprimer »), un champ de nom pour un
+nouveau monde et le bouton « Creer », puis « Retour ». Les noms sont saisis
+au clavier (caracteres imprimables, Retour arriere, Entree = creer, Echap =
+retour au titre).
+
+- Fichiers : `/Users/user/WinCraft/world.wcd` (Monde principal, Continue de
+  Solo) et `/Users/user/WinCraft/worlds/<nom>.wcd` pour les mondes nommes
+  (nom de fichier derive du nom, suffixe `-2`..`-9` si deja pris).
+- Sauvegarde version 11 : le nom du monde (24 octets) est ecrit apres le
+  numero de version ; les sauvegardes version 10 et anterieures restent
+  lisibles (nom par defaut). Les lignes `saved`/`loaded` gardent leur format
+  et ajoutent ` name=<nom>`.
+- Solo continue le dernier monde utilise (au demarrage `world.wcd`) ; creer
+  ou charger depuis « Mondes » ecrit le nom et le chemin
+  (`wincraft: world create name=... path=...`, `wincraft: world load ...`,
+  `wincraft: world delete name=... path=...`, `wincraft: worlds list count=N`).
+
+Test dedie `tools/tests/wincraft-worlds-test.py` (20 PASS, code 0 sur l'ISO
+0.1.803 de travail) : Mondes, nom `alpha` saisi au clavier (8 Retour arriere
+pour effacer le nom par defaut), Creer, sauvegarde `worlds/alpha.wcd` avec
+`name=alpha`, retour au titre, liste, chargement avec le nom relu, suppression,
+liste vide, Retour.
+
+### Squelettes et araignees, jour/nuit, sons, HUD, menus
+
+Les squelettes (20 PV, modele 3D, tir de fleche et recul) et les araignees
+(16 PV, modele 3D, poursuite, saut, escalade) existaient deja avec leurs
+propres sons (`mob_skeleton`, `mob_spider`). Le test `wincraft-cycle-test.py`
+est complete : definitions (`mobdef skeleton`/`mobdef spider`), `/mob
+skeleton 3` et `/mob spider 2` avec `mob spawn` et leurs sons, puis toujours le
+cycle jour/nuit (`/time set night` -> `wincraft: night`, apparition de mobs
+hostiles, attaque du zombie, `/time set day` -> `wincraft: day`). Resultat :
+29 PASS, 0 FAIL, code 0 sur l'ISO 0.1.803 de travail. Le HUD (biome, coeurs,
+faim, bulles d'air, barre d'experience, hotbar), les menus (titre, options,
+pause, mort, fin de niveau, inventaire, table de craft, coffre, four) sont
+couverts par `wincraft-test.py`, `wincraft-fidelite-test.py`,
+`wincraft-cheats-test.py` et `wincraft-level-test.py`, rejoues sur l'ISO
+publiee (voir ci-dessous).
+
+### Captures et essais sur l'ISO publiee
+
+Captures reelles QEMU sur l'ISO publiee v0.1.803 (ISO de la release, pas
+l'ISO de travail) :
+`docs/screenshots/wincraft-0.1.803-titre.png` (bouton Mondes),
+`docs/screenshots/wincraft-0.1.803-mondes.png` (liste avec le monde `demo`),
+`docs/screenshots/wincraft-0.1.803-redstone.png` (levier allume, torche
+eteinte, porte en fer ouverte), `docs/screenshots/wincraft-0.1.803-redstone-off.png`
+(levier eteint, torche allumee, porte fermee),
+`docs/screenshots/wincraft-0.1.803-squelette.png`,
+`docs/screenshots/wincraft-0.1.803-araignee.png`,
+`docs/screenshots/wincraft-0.1.803-nuit.png`.
+
+Essais rejoues sur l'ISO publiee v0.1.803 (sha256 dans le rapport de lot) :
+voir les journaux `captures/wincraft-0.1.803-*.log` commites apres la release.
+
+## Lot jeux 0.1.809 : plus de niveaux, monde sans fin par graine, vraie boucle Minecraft et pioches par matière
+
+Decision du lot : WinCraft est Minecraft, pas un jeu a niveaux. Les niveaux 1
+a 3, l'objectif « N diamants », l'ecran « NIVEAU TERMINE » et le bouton
+« Niveau suivant » sont supprimes. Il ne reste qu'un seul monde, sans fin,
+genere par sa graine.
+
+- **Niveaux supprimes** (`wincraft.c`, `wincraft_ui.cpp`, `wincraft_items.h`) :
+  plus de `wc_level`, de `level_check`, de `WC_SC_WIN`, de `draw_win`, de
+  `wcui_win_info`, ni des actions `WC_ACT_WIN_NEXT` / `WC_ACT_WIN_TITLE`. Le
+  journal n'ecrit plus `level N start goal` ni `level complete`. La case du
+  compteur reste dans la sauvegarde (toujours 1), donc les sauvegardes
+  version 10 et 11 se relisent comme avant. `tools/tests/wincraft-level-test.py`
+  est supprime.
+- **Ecran titre** (`wincraft_ui.cpp`) : les quatre boutons sont maintenant
+  dans l'ordre Minecraft : Solo, Multijoueur, Options, Quitter.
+  « Multijoueur » ouvre la liste des mondes sauvegardes (meme ecran que
+  l'ancien bouton Mondes, memes journaux `wincraft: worlds ...`). Le panorama
+  et le texte jaune incline restent.
+- **Creation d'un monde avec nom et graine** : le formulaire a deux champs,
+  « Nouveau monde » (nom) et « Graine ». Un clic dans un champ le selectionne
+  (cadre blanc), Tab passe de l'un a l'autre. Graine vide = graine aleatoire ;
+  graine numerique = ce nombre ; texte = hachage FNV-1a stable. Journal
+  `wincraft: world create name=... path=... seed=N seedtext=...`, puis
+  `wincraft: world created seed=N` ; la graine est sauvegardee et relue
+  (`loaded ... seed=N`).
+- **Pioches par matiere** (`wincraft_items.h`, `wincraft_logic.hpp`,
+  `wincraft.c`, `wincraft_ui.cpp`, `tools/assets/mkwctex.py`) : quatre
+  materiaux de pioche : main (0), bois (1), pierre (2), fer (3), diamant (4).
+  Temps de minage des blocs durs (hard >= 8) : main x1, bois x3, pierre x5,
+  fer x8, diamant x12 (regle `mine_ticks`). Trois nouvelles recettes 3x3
+  (pierre = 3 cobblestone + 2 batons, fer = 3 lingots de fer + 2 batons,
+  diamant = 3 diamants + 2 batons), 59 recettes au total. Nouvel objet
+  « Diamant » (`WC_I_DIAMOND`), lache par le minerai de diamant. Regle de
+  l'outil (`mine_require`) : pierre, cobblestone, sandstone et charbon
+  exigent une pioche en bois ; fer et or exigent une pioche en pierre ;
+  diamant et redstone exigent une pioche en fer. Un outil trop faible casse
+  quand meme le bloc, lentement, sans rien faire tomber ; journal
+  `wincraft: block needs a stronger pickaxe <bloc> need=N tool=N`. Les
+  textures des pioches en pierre, fer et diamant sont l'artwork CC0
+  `wood_pickaxe` recolore sur la tete (outil `mkwctex.py`) ; l'icone de
+  diamant est generee par programme a partir des teintes cyan de
+  `diamond_ore` CC0. Aucune resource tierce nouvelle, `docs/CREDITS.md` inchangé.
+- **Deja en place et verifie avant ce lot** : chunks sans fin par graine avec
+  chargement/dechargement, biomes (plaines, foret, desert, ocean, montagne,
+  neige), grottes, minerais, eau, lave, arbres, ciel et brouillard par biome ;
+  inventaires creatif et survie, barre rapide, etabli 3x3, four, coffre,
+  faim, degats, mort et reapparition, cycle de 10 minutes, lits ; 9 mobs
+  (vache, cochon, mouton, poulet, villageois ; zombie, squelette, araignee,
+  creeper) ; sons libres ; Doom (souris dans les menus, F6/F9, campagne
+  E1M3 a E1M5).
+
+## Lot jeux 0.1.811 : outils complets, butins au sol, agriculture, faim et sons par matière
+
+- **Butins au sol** (`wincraft.c`, `wincraft_draw.inc`) : un bloc cassé ou un
+  mob tué laisse son ou ses objets au sol (position, vitesse initiale
+  dispersée, chute et repos). L'item flotte (bobbing), tourne sur son axe
+  vertical (largeur × |cos|, texture retournée après le demi-tour) et se
+  ramasse en marchant dessus (`wincraft: picked up`). Les butins sont
+  sauvegardés et relus (`drops=N`, version 9+), suivent la fenêtre glissante.
+  Butins des mobs : vache → 2 bœufs crus, cochon → 2 porcs crus, poulet → 1
+  poulet cru, mouton → 1 laine blanche, squelette → 1 bâton ;
+  journal `wincraft: mob drop <item> count=N`. Blé mûr → 1 blé + 1 graine,
+  blé jeune → graine, herbes hautes → graine, terre labourée → terre.
+- **Tous les outils Minecraft** (`wincraft_items.h`, `wincraft_logic.hpp`) :
+  épée, hache, pelle et pioche en bois, pierre, fer, or et diamant, plus la
+  houe dans les cinq matières (pioche en or comprise). Chaque outil a un
+  type (`tool_kind`), une matière (`tool_mat`), des dégâts (`tool_damage` :
+  main 4, épée 6/7/8/6/9, hache 7/9/9/7/9, pioche 4/5/6/4/7, pelle 3/4/5/3/6)
+  et une durabilité (`tool_durability` : 60, 132, 251, 33, 1562). La
+  durabilité est stockée par case (`Inventory::sdur`), usée à chaque bloc
+  cassé et chaque coup porté, sauvegardée dans le blob d'inventaire (version
+  6, les versions 5 et antérieures restent relues) ; à zéro l'outil casse
+  (`wincraft: tool broke <nom>`). Temps de minage par matière
+  (`mine_ticks_item`) : pioche sur bloc dur (3/5/8/12/12), hache sur bois
+  (2/4/6/12/8), pelle sur terre/sable/gravier/neige/terre labourée
+  (2/3/4/8/6), épée sur feuilles et cultures (÷2). La règle du bon outil
+  (`mine_require`) reste : seul un outil du bon type et du bon palier fait
+  tomber le butin. 21 nouvelles recettes (80 au total) : épées, haches,
+  pelles, houes des cinq matières, pioche en or, pain (3 blés à l'établi). `/give <outil>` place l'outil dans la case tenue.
+- **Faim et agriculture** : la faim baisse plus vite en marchant et plus
+  encore en courant (`wc_surv_step_ex`, effort 0/1/2 dans
+  `wincraft_survival.h`) ; manger restaure selon l'aliment (`food_value` :
+  pain 5, bœuf/porc cru 3, cuit 8, poulet cru 2, cuit 6). Houe sur herbe ou
+  terre → terre labourée (`wincraft: farmland tilled at x,y,z`) ; graines
+  sur terre labourée → blé stade 0 (`wincraft: wheat planted at x,y,z`) ;
+  le blé pousse en 4 stades (`wincraft: wheat grew stage=N at x,y,z`) sur
+  terre labourée ; four : bœuf/porc/poulet crus → cuits. Nouveaux blocs
+  `WC_B_FARMLAND`, `WC_B_WHEAT_0..3` (icônes et tuiles dérivées par
+  `gen_textures` de la terre et des herbes hautes CC0) ; nouveaux objets
+  blé, graines, six viandes.
+- **Sons par matière** (`wincraft.c`, `tools/assets/mkwcsfx.py`) : casser et
+  poser un bloc jouent le son de sa matière — bois, pierre, terre, verre,
+  sable, métal — (`break_wood` … `place_metal`, 37 sons), tous depuis les
+  mêmes banques CC0 (OpenGameArt, rubberduck) déjà créditées.
+- **Textures 16×16 libres** : les 28 nouvelles icônes sont produites par
+  programme dans `tools/assets/mkwctex.py` depuis l'art CC0 Rosources déjà
+  présent (pioches et épées recolorées, têtes de hache/houe/pelle depuis
+  `stick` + `wood_pickaxe`, viandes depuis `bread`, blé/graines depuis
+  `tallgrass`) ; `wctex_data.h` régénéré (39 objets). Rien n'est dessiné à
+  la main, aucune ressource propriétaire.
+- **Harnais** : `tools/tests/wincraft-tools-test.py` vérifie sous QEMU le
+  minage avec chaque pioche, le butin et le ramassage, le labour, le blé qui
+  pousse, le butin de la vache, les sons par matière et la pose, plus la
+  commande de test `/hold <objet> [n]` (donne et tient l'objet en main).
+  Les harnais WinCraft et Doom existants sont rejoués sur l'ISO reconstruite.
+
+## Lot jeux 0.1.814 : caméra 3D à la troisième personne, modèle 3D du joueur, harnais 3D
+
+Le monde était déjà rastérisé en vraie perspective (champ de vision 70°,
+projection perspective Q16.16, z-buffer 1/z, faces texturées, lumière par
+face, bloc visé encadré, casser et poser dans les trois dimensions) ; ce lot
+ajoute la vue à la troisième personne et le modèle du joueur dans le monde,
+comme F5 dans Minecraft.
+
+- **Caméra à la troisième personne** (`wincraft.c`, `wincraft_draw.inc`) : la
+  touche `C` fait tourner la caméra — première personne, troisième personne
+  derrière le joueur, troisième personne face au joueur, puis retour
+  (`wincraft: camera first|third|front`). L'œil reste l'origine du rayon de
+  visée (`compute_target`) dans les trois modes : le surlignage du bloc visé,
+  le minage et la pose restent ceux du réticule. En troisième personne, la
+  caméra recule de 4 blocs le long du regard ; si un bloc solide est sur le
+  trajet, la perche s'arrête juste avant lui (jamais dans le terrain). La vue
+  de face retourne la caméra (`yaw+512`, `pitch` inversé). La main de première
+  personne est masquée dans ces deux modes.
+- **Modèle 3D du joueur** (`wincraft_draw.inc`, `wcmob_data.h`,
+  `tools/assets/mkwcmobs.py`) : en troisième personne, le joueur est dessiné
+  dans le monde par six boîtes texturées (jambes, corps, bras, tête, même
+  gabarit que les mobs humanoïdes, 1,875 bloc), éclairées par la lumière de
+  la case et testées au z-buffer comme les mobs. Les tuiles viennent de la
+  peau CC0 `steve.png` du pack Rosources : `WCMOB_PLAYER` (10e entrée de
+  `wcmob_tex`, 4 parties) pour les faces avant, et le nouveau tableau
+  `wcmob_player_back` (4 parties) pour le dos et les côtés (cheveux au dos et
+  sur les côtés de la tête, dos de la chemise, jean). `draw_mob_box()` reçoit
+  une tuile de dos optionnelle ; les mobs gardent leurs quatre tuiles
+  d'origine. `mkwcmobs.py` émet les deux tableaux dans `wcmob_data.h`.
+- **Performances** : le coût d'une image ne change pas en première personne ;
+  en troisième personne, six boîtes de plus (36 quads) passent dans le même
+  rastériseur. Relevé dans le harnais sous QEMU TCG : 7 à 10 images par
+  seconde, avec la baisse automatique d'anti-aliasing déjà en place.
+- **Harnais** `tools/tests/wincraft-3d-test.py` (13 contrôles, vraie souris et
+  vrai clavier PS/2) : ouverture et monde Solo, capture de la souris, butées
+  de regard haut et bas (pitch ±185), cycle `C` complet (third, front,
+  first), cadence d'images ≥ 2 ips, pose puis casse d'un bloc en vue
+  troisième personne. Résultat sur l'ISO 0.1.814 : `WINCRAFT 3D TEST OK`.
+  Les harnais existants sont rejoués sur la même ISO : `WINCRAFT TOOLS TEST
+  OK` 19/0 et `DOOM TEST OK` 59/0 (Doom inchangé).
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.814-tiers.png`
+  (derrière le joueur, modèle 3D dos cheveux), `wincraft-0.1.814-face.png`
+  (caméra face au joueur), `wincraft-0.1.814-cible.png` (bloc posé et encadré
+  de blanc en troisième personne).
+
+## Lot jeux 0.1.828 : graine unique et reproductible, eau et lave façon Minecraft
+
+- **Graine unique et reproductible** : tout le monde dépend d'une seule graine
+  32 bits (`world_seed`) réglable au lancement — le champ « graine » du
+  formulaire de nouveau monde (0.1.807 : chiffres = ce nombre, autre texte =
+  hachage FNV-1a stable, vide = tirage aléatoire) et la commande `/seed <n>`.
+  Terrain, biomes, climat, grottes, ravines, minerais, arbres (essence et
+  forme), villages, herbes, fleurs, cactus, gravier et glace dérivent de cette
+  graine par des bruits et des hachages calculés sur les coordonnées absolues :
+  une colonne donnée est la même où que soit la fenêtre. Le monde reste sans
+  fin, sans bord et sans niveau : la fenêtre 128×64×128 glisse par bandes de
+  16 blocs générées à la demande (`window_slide`, `gen_box`).
+- **Preuve reproductible** : nouvelle commande de test `/digest <x> <z>` qui
+  déplace la fenêtre à la colonne absolue (x, z), régénère le monde avec le
+  vrai générateur, calcule un hachage FNV de la colonne 16×16×64 (blocs +
+  biomes) puis remet la fenêtre en place. Journal :
+  `wincraft: seed digest seed=S x=X z=Z hash=H blocks=N`. Même graine et mêmes
+  coordonnées → même H ; autre graine → autre H.
+- **Écoulement** (`flow_tick` prenant le liquide, `seam_flow`) : règles
+  Minecraft — l'eau se propage jusqu'à 7 blocs d'une source (niveaux 1 à 7),
+  la lave jusqu'à 3 blocs en surface (niveaux 1 à 3), au lieu de 2 pas pour
+  les deux. Une cellule tombe d'abord dans l'air en dessous, sinon s'étend
+  latéralement sur un sol solide. Cadence : eau toutes les 5 ticks de jeu
+  (0,25 s), lave toutes les 30 ticks (1,5 s). Chaque cellule journalise son
+  niveau : `wincraft: water flow x,y,z lv=N`, `wincraft: lava flow x,y,z lv=N`.
+- **Sources** : une cellule d'eau courante (niveau > 0) avec au moins deux
+  voisins horizontaux qui sont des sources d'eau et un bloc solide (ou une
+  source) en dessous devient une source à son tour (`wincraft: water source
+  x,y,z`) : source d'eau infinie comme dans Minecraft. Un seau vide ne prend
+  toujours qu'une source (niveau 0).
+- **Contact eau/lave** : une cellule de lave qui touche de l'eau devient de
+  l'**obsidienne** si c'est une source, du **cobblestone** si c'est de la lave
+  courante (`wincraft: water lava contact obsidian|cobblestone x,y,z`). Nouveau
+  bloc `WC_B_OBSIDIAN` (162 blocs), tuile dérivée par `gen_textures()` du
+  cobblestone CC0 teinté violet foncé, dureté 30, pioche en diamant exigée
+  (`mine_require` 4 depuis le lot 0.1.842 ; le fer suffisait avant), nom
+  « Obsidienne », alias `/give obsidian`.
+- **Gravité, nage et chute** : dans l'eau, vitesse horizontale divisée par 2
+  (environ 2,15 blocs/s à pied contre 4,3 sur terre, 5,6 en sprint), gravité
+  divisée par ~3 (descente plafonnée à 2 blocs/s), Espace nage vers le haut
+  (3 blocs/s). Dans la lave, déplacement à 35 % (environ 1,5 bloc/s), gravité
+  réduite, Espace remonte lentement (2 blocs/s), descente plafonnée à
+  1 bloc/s, brûlure comme avant. Une chute qui se termine dans l'eau ou la
+  lave ne fait aucun dégât (`wincraft: fall into liquid`) ; hors liquide la
+  règle reste 1 point par bloc au-delà de 4 (`wincraft_survival.h`).
+- **Harnais** `tools/tests/wincraft-world-test.py` (16 contrôles, QEMU réel) :
+  graine 2024 générée deux fois → même hachage de la colonne lointaine
+  (32000, −24000), graine 2025 → hachage différent, retour à 2024 → même
+  hachage, colonne à un million de blocs de l'origine générée ; l'eau s'arrête
+  à 7 blocs, la lave à 3, jamais au-delà ; deux sources d'eau transforment
+  l'écart en source ; l'eau contre une source de lave donne l'obsidienne, la
+  lave courante contre l'eau donne le cobblestone ; une chute de 8 blocs dans
+  l'eau ne blesse pas. Résultat : `WINCRAFT WORLD TEST OK` 16/0. Les harnais
+  existants restent verts sur la même ISO : `WINCRAFT 3D TEST OK`,
+  `WINCRAFT TOOLS TEST OK` 19/0, `DOOM TEST OK`, `wincraft_logic_test`,
+  `wincraft_survival_test`, `mkwcmobs.py --check`.
+- **Limites** : l'eau courante ne recule pas encore quand la source est
+  retirée (une cellule d'eau courante persiste) ; pas de tick de lave dans le
+  Nether (3 blocs en surface seulement) ; l'obsidienne n'a pas de recette ni
+  de butin (casse à la pioche en diamant seulement depuis 0.1.842) ; le harnais complet
+  `wincraft-test.py` (environ 35 min TCG) n'est pas rejoué dans ce lot.
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.828-eau-flux.png`
+  (l'eau étalée sur la plateforme de test du harnais) et
+  `wincraft-0.1.828-contact.png` (plateforme après l'essai de contact
+  eau/lave, eau visible à gauche).
+
+## Lot jeux 0.1.837 : fidélité Minecraft exacte, textures 16×16 natives, rendu lissé
+
+Ce lot termine la fidélité de WinCraft et corrige le rendu jugé trop pixelisé :
+les textures redeviennent les tuiles 16×16 natives de Minecraft (copiées texel
+pour texel depuis le pack Rosources CC0), et l'image est lissée à l'affichage
+(filtrage des textures, mipmaps, anisotropie, anti-crénelage) ; l'ancien repli
+« copie de blocs 2×2 au plus proche » qui pixelisait l'image sur hôte lent est
+remplacé par un agrandissement bilinéaire doux.
+
+- **Textures 16×16 natives** (`tools/assets/mkwctex.py`, `wctex_data.h`) :
+  fin des upscales 64×64 ambientCG de 0.1.666 à 0.1.820. Les 56 tuiles de blocs,
+  les 8 images d'eau, les 8 images de lave, la torche et les 39 icônes
+  d'objets sont des images **16×16** (`WCTEX_TILE_W 16`) copiées sans
+  interpolation depuis `resources/games/wincraft/textures/` (Rosources, Richie
+  Bendall, CC0 1.0). `resources/games/wincraft/hires/` (19 PNG + `SOURCES.txt`),
+  `tools/assets/mkwchires.py` et `resources/games/wincraft/LICENCE-ambientCG.txt`
+  sont supprimés ; l'icône du jeu garde ses copies sources propres dans
+  `resources/icons/free/wincraft/sources/`. Aucun fichier Mojang.
+- **Tuiles procédurales sur la grille 16** (`wincraft.c`) : levier, torche de
+  redstone, porte en fer teintée, blé, terre labourée, lit et fond du titre
+  (16 tuiles en travers) sont redessinés ou recopiés en 16×16, sans
+  agrandissement.
+- **Filtrage des textures** (`wincraft_draw.inc`) : chaîne de mipmaps à
+  5 niveaux (16, 8, 4, 2, 1). Un texel fait au moins un pixel (texture
+  agrandie) : échantillonnage au plus proche, l'art pixel 16×16 reste net comme
+  dans Minecraft de près. Texture réduite : bilinéaire dans le niveau de mip de
+  l'empreinte, puis trilinéaire entre les deux niveaux voisins en étage complet,
+  avec 4 prises anisotropes (4×) quand l'empreinte est allongée. Étage rapide
+  (repli automatique sur hôte lent) : le texel le plus proche du mip de
+  l'empreinte (16×16 à l'échelle 1:1, puis 8×8, 4×4, 2×2, 1×1), une seule
+  lecture par pixel, sans prises anisotropes ni mélange de niveaux, ce qui tient
+  la cadence sur le processeur émulé. Journaux : `wincraft: render tex 16x16
+  bilinear mips 5 trilinear aniso 4x` (complet), `... fast trilinear` (rapide)
+  et `render aa ...`.
+- **Anti-crénelage et qualité d'image** : SSAA 2× (ou 3× avec `/aa ssaa3`)
+  rendu en pleine résolution puis moyenne, repli automatique sur le filtre
+  d'arêtes FXAA si l'hôte est trop lent (`render aa ssaa2x|ssaa3x|fxaa aniso on`).
+  Le filtre d'arêtes calcule la luminance une seule fois par pixel (trois lignes
+  roulantes) et applique le tonemap dans la même passe. Sur un hôte qui reste
+  sous 4,5 images par seconde en FXAA pleine résolution, le mode auto passe la
+  vue 3D en demi-résolution : FXAA à cette résolution, puis agrandissement 2×
+  **bilinéaire séparable** (le tonemap est appliqué une seule fois à
+  demi-résolution dans le filtre d'arêtes, puis une rangée verticale est
+  interpolée et mélangée horizontalement par pixel de sortie ; image douce, HUD
+  en pleine résolution) — journal `render aa half-res bilinear upscale (auto:
+  slow host, fxaa + bilinear 2x)`.
+  Un hôte qui tient 4,5 ips ou plus en FXAA reste en pleine résolution, et
+  `/aa ssaa` ou `/aa ssaa3` force le rendu natif supersamplé.
+- **Correctif hôte CI** (`tests/host/toybox_tests.sh`) : le test `free` lisait
+  `Mem:16078392` (16 Go, sans espace) avec `awk '{print $2}'` et prenait la
+  colonne « used » pour le total ; l'analyse découpe maintenant après
+  `Mem:` — 77 contrôles ok. Ce défaut faisait échouer `make test-cxx` sur les
+  coureurs GitHub à 16 Go, indépendamment de WinCraft.
+- **Déjà en place, vérifié par ce lot** : sons PCM, police pixel 8 px, menus
+  (titre, mondes, options, pause), HUD (cœurs, faim, barre rapide, réticule),
+  inventaire et fabrication, survie/créatif, mobs (cow, pig, creeper,
+  squelette, araignée, villageois, joueur 3D), monde (biomes, eau, lave, ciel,
+  jour/nuit, météo, redstone, coffres, four, agriculture). Ce lot ne change ni
+  les mobs, ni l'interface, ni la logique : il remet les textures en 16×16 et
+  refait le filtrage.
+- **Captures** (QEMU, ISO 0.1.837 publiée, `tools/shots/wincraft-837-shots.py`,
+  PNG réels ouverts et relus) : sur cet hôte QEMU lent, le mode auto a appliqué
+  le repli demi-résolution bilinéaire (journal `render aa half-res bilinear
+  upscale`), le HUD reste net.
+  `docs/screenshots/wincraft-0.1.837-titre.png` (titre, police pixel, splash),
+  `wincraft-0.1.837-jeu.png` (monde Solo graine 2024 : herbe, arbres, eau,
+  lave, cadre d'objet, HUD, main),
+  `wincraft-0.1.837-vache.png` (vache à 3 blocs : peau 16×16 sur le modèle 3D),
+  `wincraft-0.1.837-redstone.png` (manette allumée, torche de redstone
+  éteinte, bloc assombri) et `wincraft-0.1.837-redstone-off.png` (manette
+  éteinte, torche rallumée),
+  `wincraft-0.1.837-inventaire.png` (inventaire, grille 2×2, icônes 16×16),
+  `wincraft-0.1.837-nuit.png` (nuit, torche de redstone rallumée).
+
+Testés sur l'ISO 0.1.837 **publiée** (téléchargée depuis la release, sha256
+`ec09212981e338db49757d21f2c168f8caef9924538366f73d08e73e59356d2c`,
+`sha256sum -c SHA256SUMS` et `update.wcup.sha256` OK), journaux dans
+`captures/wincraft-0.1.837-*.log` :
+
+| Test | Résultat |
+| --- | --- |
+| `tools/tests/wincraft-fidelite-test.py` | `WINCRAFT FIDELITE TEST OK` 59 PASS / 0 FAIL, rc=0 ; ips `[2, 4, 5, 4, 5, 5, 5]` (repli demi-résolution actif) |
+| `tools/tests/wincraft-cheats-test.py` | `WINCRAFT CHEATS TEST OK` 36 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-redstone-test.py` | `WINCRAFT REDSTONE TEST OK` 19 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-worlds-test.py` | `WINCRAFT WORLDS TEST OK` 22 PASS / 0 FAIL, rc=0 |
+| `tools/tests/wincraft-test.py` | `WINCRAFT TEST OK`, 165 PASS / 0 FAIL, dont `frames rendered continuously (45 samples, median 7 fps)` et `night frames rendered continuously (5 samples, median 11 fps)` ; le lanceur a rendu 143 (SIGTERM reçu après l'impression de `WINCRAFT TEST OK`, journal complet) |
+| `tools/tests/test-python.py` | `PYTHON TEST OK (72 script markers, MicroPython via /bin/sh)`, rc=0 |
+| `make test-cxx` | rc=0 : `wincraft_logic_test: OK`, `wincraft_survival_test`, `wincraft_biomes_test: 723 checks ok`, `tar_tests.sh` 261 passed / 0 failed, `tar_host_test` 94 checks, `toybox_tests.sh` 77 checks ok |
+| `make test-rust` | rc=0, 4 passed / 0 failed |
+| `tools/tests/wincraft-837-shots.py` | `WINCRAFT 837 SHOTS OK`, rc=0, 7 captures PNG sur l'ISO publiée |
+
+- **Limites** : sur ce bac à sable QEMU (processeur émulé), le mode auto
+  applique le repli demi-résolution bilinéaire : les captures et les cadences
+  ci-dessus montrent cet étage, pas le rendu SSAA/FXAA pleine résolution d'un
+  hôte rapide ; `/aa ssaa` et `/aa ssaa3` n'ont pas été capturés ici. Le rendu
+  reste un raster logiciel (pas de GPU) : le filtrage anisotrope 4× et le
+  trilinéaire ne sont actifs qu'en étage complet. Le correctif
+  `tests/host/toybox_tests.sh` n'a pas été rejoué sur un coureur GitHub à
+  16 Go, seulement en local (77 contrôles ok). Les cadences (médiane 7 ips
+  jour, 11 ips nuit) sont celles de cet hôte émulé avec le repli
+  demi-résolution, pas celles de l'étage SSAA/FXAA pleine résolution.
+## Lot jeux 0.1.842 : Nether réel, obsidienne, brouillard et eau évaporée
+
+- **Recul de l'eau et de la lave courantes** (`flow_tick`, `flow_set_level`,
+  `flow_ebb`) : à chaque tick de flux, une cellule courante (niveau > 0)
+  recalcule son niveau à partir de ses voisins, comme dans Minecraft. Sous le
+  même liquide elle continue de tomber avec le niveau de la cellule du
+  dessus ; sinon son niveau vaut un de plus que le voisin horizontal le plus
+  bas (0 source → 1 … 7 pour l'eau, 3 pour la lave). Sans voisin liquide elle
+  redevient de l'air : journal `wincraft: water ebb x,y,z` ou
+  `wincraft: lava ebb x,y,z`. Le banc `/flowtest ebb|ebbdrain|ebbcheck` pose
+  une source d'eau et une source de lave éloignées, retire les deux sources
+  puis compte les cellules restantes. Limite : une cellule en chute sous une
+  source garde le niveau 0 et reste considérée comme source.
+- **Le Nether** : deuxième dimension générée par la même graine (`gen_dim`,
+  `gen_nether_box`, `enter_nether`, `enter_overworld`) — sol de netherrack,
+  mer de lave au niveau 29, sable des âmes sur les rives, minerai de quartz du
+  Nether dans la roche, plafond de netherrack fermé avec des grappes de
+  glowstone. La fenêtre 128×64×128 glisse par bandes comme dans l'Overworld ;
+  les modifications du Nether ont leur propre liste d'éditions
+  (`edits_n`). La sauvegarde est ignorée dans le Nether (journal
+  `wincraft: save skipped in nether`), les éditions du Nether ne sont pas
+  encore enregistrées.
+- **Portail** : cadre d'obsidienne 4 large × 5 haut (intérieur 2×3) allumé au
+  briquet (`WC_I_FLINT_AND_STEEL`) par clic droit sur un bloc du cadre :
+  `wincraft: nether portal lit x=… y=… z=… axis=x|z`. Rester 2 s dans les
+  blocs de portail voyage vers l'autre dimension (`wincraft: nether enter`,
+  `wincraft: dimension nether netherrack=… soul_sand=… glowstone=… quartz=…
+  lava=…`), avec 3 s de recharge. L'arrivée dans le Nether place une plateforme
+  de netherrack et un portail de retour
+  (`wincraft: nether portal arrived x=… y=… z=…`) ; le retraverser ramène dans
+  l'Overworld (`wincraft: nether leave`, `wincraft: dimension overworld org
+  x=… z=…`). Casser un bloc du cadre referme les portails voisins
+  (`wincraft: nether portal closed`). Nouveaux blocs (167 blocs, 212 objets) :
+  `WC_B_NETHERRACK`, `WC_B_SOUL_SAND`, `WC_B_GLOWSTONE`,
+  `WC_B_NETHER_QUARTZ_ORE`, `WC_B_NETHER_PORTAL` et objets `WC_I_FLINT`,
+  `WC_I_FLINT_AND_STEEL`, `WC_I_QUARTZ` ; tuiles et icônes dérivées par
+  `gen_textures()` des tuiles CC0 existantes, sans nouveau dessin.
+- **Recette et butin** : briquet (`Briquet`) par recette sans forme au craft
+  (1 lingot de fer + 1 silex, 2×2 ou établi) ; le gravier donne parfois du
+  silex (25 %, décidé par la colonne absolue) ; le minerai de quartz du Nether
+  donne du quartz (pioche en bois exigée) ; l'obsidienne exige la **pioche en
+  diamant** (`mine_require(WC_B_OBSIDIAN) == 4`) : avec une pioche plus faible
+  le bloc se casse mais ne donne rien
+  (`wincraft: block needs a stronger pickaxe … need=4`). Alias de test :
+  `/give netherrack|soul_sand|glowstone|quartz_ore|nether_portal|flint|flint_and_steel|quartz`.
+- **Eau qui s'évapore dans le Nether** : un seau d'eau vidé dans le Nether
+  rend le seau vide sans poser d'eau (`wincraft: water evaporates at x,y,z`) ;
+  un bloc d'eau posé s'évapore aussitôt ; `flow_tick` ne fait jamais couler
+  d'eau dans le Nether et retire toute cellule d'eau du voisinage au tick
+  suivant (`wincraft: water evaporates at x,y,z`). La lave, elle, coule
+  normalement ; au contact de l'eau (Overworld) une source de lave devient de
+  l'obsidienne et une lave courante de la pierre
+  (`water lava contact obsidian|cobblestone`).
+- **Rendu du Nether** : ciel rouge sombre sans soleil, lune, étoiles, nuages
+  ni pluie (mêmes gardes dans `render_world`, `compute_sky` force
+  `sky_r/g/b` et `horizon_r/g/b` quand `dim == 1`) ; brouillard cramoisi plus
+  proche qu'en Overworld (`fogstart = 0,20 × distance` contre `0,43 ×`).
+- **Seau vide** : son rayon vise une source (niveau 0) et traverse l'eau/lave
+  courante ainsi que les plantes (herbe haute, fleurs), comme un rayon qui
+  passe dans l'herbe dans Minecraft ; un seau plein vise toujours le premier
+  bloc ou liquide rencontré.
+- **Harnais** : `tools/tests/wincraft-world-test.py` passe à 22 contrôles avec
+  le recul (niveaux 7 et 3 atteints, sources retirées, lignes `water ebb` /
+  `lava ebb`, zéro cellule restante). Nouveau
+  `tools/tests/wincraft-nether-test.py` (15 contrôles, QEMU réel, souris et
+  clavier PS/2) : cadre d'obsidienne, briquet tenu et clic droit réel, portail
+  allumé, entrée dans le Nether, blocs du Nether générés, portail de retour,
+  eau posée dans le Nether puis évaporée, retour dans l'Overworld. Résultats :
+  `WINCRAFT WORLD TEST OK` 22/0,
+  `WINCRAFT NETHER TEST OK` 15/0 ; `wincraft_logic_test`,
+  `wincraft_survival_test`, `mkwcmobs.py --check` verts.
+- **Harnais fiabilisé pour un hôte lent** : le contrôle du recul attend
+  20 s de temps de jeu (compté sur les lignes `wincraft: fps`, 13 ticks de
+  lave) au lieu de 40 s réelles ; la reprise du seau plein essaie l'axe
+  exact puis un balayage autour de la source ; le four laisse une frame
+  entre chaque clic et attend jusqu'à 4 s ; quand le bloc miné a déjà été
+  ramassé avant la sauvegarde, le contrôle d'inventaire après rechargement
+  couvre l'objet (plus de recherche d'un butin déjà ramassé).
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.842-nether.png`
+  (le Nether après le voyage par le portail). La galerie du README est
+  régénérée pour 0.1.842 par `tools/shots/readme-shots.py all` et
+  `tools/ci/update-readme.py`.
+- **Limites** : pas de forteresse du Nether ni de blocs de briques du Nether ;
+  les éditions du Nether ne sont pas sauvegardées ; une cellule en chute sous
+  une source ne recule pas ; le recul traverse les bandes au passage de la
+  fenêtre sans rattrapage rétroactif.

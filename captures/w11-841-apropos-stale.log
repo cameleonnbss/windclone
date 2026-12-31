@@ -1,0 +1,7 @@
+boot: windclone 0.1.841, firmware x86 BIOS, usable RAM 46 MiB
+update: stale /etc/version 0.1.742 ignored compiled=0.1.841
+version: runtime 0.1.841
+update: no staged package
+settings: loaded
+settings: loaded
+wm: about version 0.1.841

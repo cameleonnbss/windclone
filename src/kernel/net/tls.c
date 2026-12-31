@@ -27,6 +27,7 @@
 #include "log.h"
 #include "string.h"
 #include "bearssl.h"
+#include "hpack.h"
 
 #define TLS_PORT     8443
 #define APP_MAX      8454144    /* decrypted response (8 MiB+ scripts/pages) */
@@ -463,6 +464,485 @@ static int build_request(uint8_t *b, int cap)
     return n;
 }
 
+
+/* --- Lot 19 : HTTP/2 client over ALPN h2 ------------------------------- */
+static int      h2_asked, h2_selected, h2_used_last;
+static int      h2_complete, h2_failed;
+static int      h2_status, h2_end_stream, h2_hdr_wait, h2_hdr_stream;
+static int      h2_peer_goaway;
+static char     h2_err[96];
+
+static struct hpack_ctx h2_enc;
+static struct hpack_ctx h2_dec;
+static uint8_t  h2_q[16384];
+static int      h2_qlen;
+static uint8_t  h2_in[65536];
+static int      h2_inlen;
+static uint8_t  h2_hdrbuf[16384];
+static int      h2_hdrlen;
+static uint8_t  h2_hblk[16384];
+/* Lot 19 : two concurrent streams (ids 1 and 3) on one connection. */
+static int      h2_nstreams = 1, h2_second_armed, h2_cur_idx;
+static int      h2_st[2], h2_ended[2];
+static char     h2_path2[512], h2_dest2[64];
+static uint8_t  h2_body2[65536];
+static int      h2_body2_len;
+
+void tls_set_http2(int on) { h2_asked = on ? 1 : 0; }
+void tls_set_http2_second(const char *path, const char *dest)
+{
+    int i = 0;
+    while (path && path[i] && i < (int)sizeof h2_path2 - 1) { h2_path2[i] = path[i]; i++; }
+    h2_path2[i] = '\0';
+    i = 0;
+    while (dest && dest[i] && i < (int)sizeof h2_dest2 - 1) { h2_dest2[i] = dest[i]; i++; }
+    h2_dest2[i] = '\0';
+    h2_second_armed = path != NULL && path[0] != '\0';
+}
+int tls_http2_used(void) { return h2_used_last; }
+
+static void h2_wrdec(uint64_t v)
+{
+    char b[24]; int n = 0;
+    if (!v) b[n++] = '0';
+    while (v) { b[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n) serial_write((char[]){ b[--n], 0 });
+}
+static int h2_atoi(const char *s)
+{
+    int v = 0, n = 0;
+    while (*s >= '0' && *s <= '9' && n < 6) { v = v * 10 + (*s - '0'); s++; n++; }
+    return v;
+}
+static void h2_fail(const char *why)
+{
+    if (h2_failed) return;
+    h2_failed = 1;
+    int i = 0;
+    while (why[i] && i + 1 < (int)sizeof h2_err) { h2_err[i] = why[i]; i++; }
+    h2_err[i] = '\0';
+    serial_write("http2: protocol error: ");
+    serial_write(why);
+    serial_write("\n");
+}
+static int h2_queue_frame(int type, int flags, uint32_t sid,
+                          const uint8_t *payload, int len)
+{
+    if (len < 0 || h2_qlen + 9 + len > (int)sizeof h2_q) {
+        h2_fail("outgoing frame queue full");
+        return -1;
+    }
+    uint8_t *p = h2_q + h2_qlen;
+    p[0] = (uint8_t)((len >> 16) & 0xff);
+    p[1] = (uint8_t)((len >> 8) & 0xff);
+    p[2] = (uint8_t)(len & 0xff);
+    p[3] = (uint8_t)type;
+    p[4] = (uint8_t)flags;
+    p[5] = (uint8_t)((sid >> 24) & 0x7f);
+    p[6] = (uint8_t)((sid >> 16) & 0xff);
+    p[7] = (uint8_t)((sid >> 8) & 0xff);
+    p[8] = (uint8_t)(sid & 0xff);
+    for (int i = 0; i < len; i++) p[9 + i] = payload ? payload[i] : 0;
+    h2_qlen += 9 + len;
+    return 0;
+}
+static int h2_add_header(const char *name, const char *value)
+{
+    char lower[128];
+    int i = 0;
+    for (; name[i] && i < (int)sizeof lower - 1; i++) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        lower[i] = c;
+    }
+    lower[i] = '\0';
+    int n = hpack_encode_field(&h2_enc, h2_hblk + h2_hdrlen,
+                               (int)sizeof h2_hblk - h2_hdrlen, lower, value);
+    if (n < 0) { h2_fail("HPACK encode failed"); return -1; }
+    h2_hdrlen += n;
+    return 0;
+}
+static int h2_send_request(void)
+{
+    static const char pre[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    h2_qlen = 0;
+    h2_hdrlen = 0;
+    for (int i = 0; pre[i]; i++) {
+        if (h2_qlen + 1 > (int)sizeof h2_q) return -1;
+        h2_q[h2_qlen++] = (uint8_t)pre[i];
+    }
+    hpack_ctx_init(&h2_enc);
+    hpack_ctx_init(&h2_dec);
+    uint8_t set[6 * 3];
+    uint16_t ids[3] = { 2, 1, 4 };
+    uint32_t vals[3] = { 0, 4096, 65535 };
+    for (int i = 0; i < 3; i++) {
+        set[i * 6 + 0] = (uint8_t)(ids[i] >> 8);
+        set[i * 6 + 1] = (uint8_t)(ids[i] & 0xff);
+        set[i * 6 + 2] = (uint8_t)(vals[i] >> 24);
+        set[i * 6 + 3] = (uint8_t)(vals[i] >> 16);
+        set[i * 6 + 4] = (uint8_t)(vals[i] >> 8);
+        set[i * 6 + 5] = (uint8_t)(vals[i] & 0xff);
+    }
+    if (h2_queue_frame(4, 0, 0, set, sizeof set) != 0) return -1;
+    serial_write("http2: send preface + SETTINGS streams=");
+    h2_wrdec((uint64_t)h2_nstreams);
+    serial_write("\n");
+    /* A connection-level WINDOW_UPDATE exercises flow control from the start. */
+    uint8_t wu[4] = { 0x00, 0x10, 0x00, 0x00 };
+    h2_queue_frame(8, 0, 0, wu, 4);
+    const char *m = req_method[0] ? req_method : (post_len > 0 ? "POST" : "GET");
+    for (int si = 0; si < h2_nstreams; si++) {
+    uint32_t sid = (uint32_t)(si * 2 + 1);
+    const char *reqpath = si == 0 ? url : h2_path2;
+    h2_hdrlen = 0;
+    h2_add_header(":method", m);
+    h2_add_header(":scheme", "https");
+    h2_add_header(":authority", host);
+    h2_add_header(":path", reqpath);
+    h2_add_header("user-agent", "WindClone/0.1.803");
+    h2_add_header("accept", "*/*");
+    if (range_hi > range_lo || range_lo > 0) {
+        char rv[64]; int rn = 0;
+        const char *rp = "bytes=";
+        for (int i = 0; rp[i]; i++) rv[rn++] = rp[i];
+        char tmp[24]; int tn = 0; uint64_t lo = range_lo;
+        if (!lo) tmp[tn++] = '0';
+        while (lo) { tmp[tn++] = (char)('0' + lo % 10); lo /= 10; }
+        while (tn) rv[rn++] = tmp[--tn];
+        rv[rn++] = '-';
+        if (range_hi > range_lo) {
+            tn = 0; uint64_t hi = range_hi;
+            if (!hi) tmp[tn++] = '0';
+            while (hi) { tmp[tn++] = (char)('0' + hi % 10); hi /= 10; }
+            while (tn) rv[rn++] = tmp[--tn];
+        }
+        rv[rn] = '\0';
+        h2_add_header("range", rv);
+    }
+    int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
+    if (post_len > 0 && !h2_head) {
+        char cl[16]; int cn = 0;
+        int v = post_len; char tmp[12]; int tn = 0;
+        if (!v) tmp[tn++] = '0';
+        while (v) { tmp[tn++] = (char)('0' + v % 10); v /= 10; }
+        while (tn) cl[cn++] = tmp[--tn];
+        cl[cn] = '\0';
+        h2_add_header("content-length", cl);
+        h2_add_header("content-type", post_body[0] == '{' ?
+                      "application/json" : "application/x-www-form-urlencoded");
+    }
+    const char *ck = http_cookie_header();
+    if (ck != 0 && ck[0] != '\0') h2_add_header("cookie", ck);
+    for (int e = 0; e < http_extra_header_count(); e++) {
+        const char *eh = http_extra_header_at(e);
+        char nm[128], vl[384]; int nn = 0, vn = 0;
+        while (eh[nn] && eh[nn] != ':' && nn < (int)sizeof nm - 1) { nm[nn] = eh[nn]; nn++; }
+        nm[nn] = '\0';
+        if (eh[nn] == ':') {
+            const char *v = eh + nn + 1;
+            while (*v == ' ' || *v == '\t') v++;
+            while (*v && vn < (int)sizeof vl - 1) vl[vn++] = *v++;
+        }
+        vl[vn] = '\0';
+        if (nn > 0) h2_add_header(nm, vl);
+    }
+    int end = (post_len == 0 || h2_head) ? 0x1 : 0;
+    if (h2_queue_frame(1, 0x4 | end, sid, h2_hblk, h2_hdrlen) != 0) return -1;
+    serial_write("http2: send HEADERS stream=");
+    h2_wrdec((uint64_t)sid);
+    serial_write(" hpack=");
+    h2_wrdec((uint64_t)h2_hdrlen);
+    serial_write(end ? " end_stream=1\n" : " end_stream=0\n");
+    if (post_len > 0 && !h2_head) {
+        int off = 0;
+        while (off < post_len) {
+            int n = post_len - off;
+            if (n > 16384) n = 16384;
+            uint8_t flags = (off + n >= post_len) ? 0x1 : 0;
+            if (h2_queue_frame(0, flags, sid, (const uint8_t *)post_body + off, n) != 0) return -1;
+            serial_write("http2: send DATA stream=");
+            h2_wrdec((uint64_t)sid);
+            serial_write(" bytes=");
+            h2_wrdec((uint64_t)n);
+            serial_write("\n");
+            off += n;
+        }
+    }
+    } /* si */
+    return 0;
+}
+static void h2_hdr_cb(void *ctx, const char *name, const char *value)
+{
+    (void)ctx;
+    if (strcmp(name, ":status") == 0) {
+        int sv = h2_atoi(value);
+        if (h2_cur_idx >= 0 && h2_cur_idx < 2) h2_st[h2_cur_idx] = sv;
+        if (h2_cur_idx == 0) h2_status = sv;
+        return;
+    }
+    /* Browser responses need redirects and cookies handled like the HTTP/1.1
+     * path (http_store/http_cookie_observe) so a page can follow a 3xx or
+     * keep a session cookie learned over HTTP/2. */
+    if (h2_cur_idx == 0 && strcmp(name, "location") == 0) {
+        http_set_redirect(value, h2_status ? h2_status : h2_st[0]);
+    }
+    if (h2_cur_idx == 0 && strcmp(name, "set-cookie") == 0) {
+        http_cookie_observe_value(value);
+    }
+    if (strcmp(name, "content-encoding") == 0) {
+        /* logged below; body stays raw if compressed */
+    }
+    serial_write("http2: header ");
+    serial_write(name);
+    serial_write("=");
+    for (int i = 0; value[i] && i < 120; i++) serial_write((char[]){ value[i], 0 });
+    serial_write("\n");
+}
+static void h2_handle_headers_block(const uint8_t *b, int n, int end_stream, uint32_t sid)
+{
+    int idx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+    if (idx < 0) return;
+    h2_cur_idx = idx;
+    int nh = hpack_decode_block(&h2_dec, b, n, h2_hdr_cb, 0);
+    h2_cur_idx = 0;
+    if (nh < 0) { h2_fail("HPACK decode failed"); return; }
+    serial_write("http2: recv HEADERS stream=");
+    h2_wrdec((uint64_t)sid);
+    serial_write(" status=");
+    h2_wrdec((uint64_t)h2_st[idx]);
+    serial_write(" headers=");
+    h2_wrdec((uint64_t)nh);
+    serial_write(end_stream ? " end_stream=1\n" : "\n");
+    if (h2_st[idx] == 0) h2_fail("missing :status header");
+    if (end_stream) h2_ended[idx] = 1;
+    h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+}
+static void h2_process_frames(void)
+{
+    while (!h2_failed && h2_inlen >= 9) {
+        uint8_t *p = h2_in;
+        int len = (p[0] << 16) | (p[1] << 8) | p[2];
+        int type = p[3], flags = p[4];
+        uint32_t sid = ((uint32_t)(p[5] & 0x7f) << 24) | ((uint32_t)p[6] << 16) |
+                       ((uint32_t)p[7] << 8) | p[8];
+        if (len > (int)sizeof h2_in - 9) { h2_fail("frame too large"); return; }
+        if (h2_inlen < 9 + len) return;
+        const uint8_t *pl = p + 9;
+        static const char *names[] = { "DATA","HEADERS","PRIORITY","RST_STREAM",
+            "SETTINGS","PUSH_PROMISE","PING","GOAWAY","WINDOW_UPDATE","CONTINUATION" };
+        serial_write("http2: recv frame ");
+        if (type >= 0 && type <= 9) serial_write(names[type]);
+        else serial_write("UNKNOWN");
+        serial_write(" stream="); h2_wrdec(sid);
+        serial_write(" len="); h2_wrdec((uint64_t)len);
+        serial_write(" flags=0x"); 
+        { char hx[] = "0123456789abcdef"; char c1[2] = { hx[(flags >> 4) & 15], 0 }; char c2[2] = { hx[flags & 15], 0 }; serial_write(c1); serial_write(c2); }
+        serial_write("\n");
+        if (type == 0) { /* DATA */
+            const uint8_t *bp = pl; int blen = len;
+            if (flags & 0x8) {
+                if (len < 1) { h2_fail("padded DATA too short"); return; }
+                int pad = pl[0];
+                if (pad + 1 > len) { h2_fail("bad DATA padding"); return; }
+                bp = pl + 1; blen = len - 1 - pad;
+            }
+            int didx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+            if (didx >= 0 && blen > 0) {
+                int k = blen;
+                if (didx == 0) {
+                    if (app_len + k > APP_MAX) k = APP_MAX - app_len;
+                    if (k > 0) { memcpy(app + app_len, bp, (size_t)k); app_len += k; }
+                } else {
+                    if (h2_body2_len + k > (int)sizeof h2_body2) k = (int)sizeof h2_body2 - h2_body2_len;
+                    if (k > 0) { memcpy(h2_body2 + h2_body2_len, bp, (size_t)k); h2_body2_len += k; }
+                }
+                serial_write("http2: recv DATA stream=");
+                h2_wrdec((uint64_t)sid);
+                serial_write(" body=");
+                h2_wrdec((uint64_t)k);
+                serial_write("\n");
+            }
+            if (len > 0) {
+                uint8_t inc[4] = { (uint8_t)((len >> 24) & 0x7f), (uint8_t)((len >> 16) & 0xff),
+                                   (uint8_t)((len >> 8) & 0xff), (uint8_t)(len & 0xff) };
+                h2_queue_frame(8, 0, 0, inc, 4);
+                if (didx >= 0) h2_queue_frame(8, 0, sid, inc, 4);
+                serial_write("http2: send WINDOW_UPDATE stream=0,");
+                h2_wrdec((uint64_t)sid);
+                serial_write(" inc=");
+                h2_wrdec((uint64_t)len);
+                serial_write("\n");
+            }
+            if (didx >= 0 && (flags & 0x1)) {
+                h2_ended[didx] = 1;
+                h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+            }
+        } else if (type == 1) { /* HEADERS */
+            const uint8_t *bp = pl; int blen = len;
+            if (flags & 0x8) {
+                if (len < 1) { h2_fail("padded HEADERS too short"); return; }
+                int pad = pl[0];
+                if (pad + 1 > len) { h2_fail("bad HEADERS padding"); return; }
+                bp = pl + 1; blen = len - 1 - pad;
+            }
+            if (flags & 0x20) {
+                if (blen < 5) { h2_fail("priority HEADERS too short"); return; }
+                bp += 5; blen -= 5;
+            }
+            int hidx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+            if (hidx < 0) { /* ignore other streams */ }
+            else if (flags & 0x4) {
+                h2_handle_headers_block(bp, blen, (flags & 0x1) != 0, sid);
+            } else {
+                if (h2_hdr_wait || blen > (int)sizeof h2_hdrbuf) { h2_fail("HEADERS continuation overflow"); return; }
+                memcpy(h2_hdrbuf, bp, (size_t)blen);
+                h2_hdrlen = blen;
+                h2_hdr_wait = 1;
+                h2_hdr_stream = (int)sid;
+            }
+            if (hidx >= 0 && (flags & 0x1) && (flags & 0x4)) {
+                h2_ended[hidx] = 1;
+                h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+            }
+        } else if (type == 9) { /* CONTINUATION */
+            if (!h2_hdr_wait || (int)sid != h2_hdr_stream) { h2_fail("unexpected CONTINUATION"); return; }
+            if (h2_hdrlen + len > (int)sizeof h2_hdrbuf) { h2_fail("header block too large"); return; }
+            memcpy(h2_hdrbuf + h2_hdrlen, pl, (size_t)len);
+            h2_hdrlen += len;
+            if (flags & 0x4) {
+                h2_hdr_wait = 0;
+                h2_handle_headers_block(h2_hdrbuf, h2_hdrlen, 0, (uint32_t)h2_hdr_stream);
+            }
+        } else if (type == 4) { /* SETTINGS */
+            if (len % 6) { h2_fail("bad SETTINGS length"); return; }
+            if (!(flags & 0x1)) {
+                for (int i = 0; i < len; i += 6) {
+                    int id = get16(pl + i);
+                    uint32_t v = ((uint32_t)pl[i + 2] << 24) | ((uint32_t)pl[i + 3] << 16) |
+                                 ((uint32_t)pl[i + 4] << 8) | pl[i + 5];
+                    if (id == 1) hpack_ctx_set_max(&h2_enc, v);
+                    serial_write("http2: setting id="); h2_wrdec((uint64_t)id);
+                    serial_write(" value="); h2_wrdec((uint64_t)v);
+                    serial_write("\n");
+                }
+                h2_queue_frame(4, 0x1, 0, 0, 0);
+                serial_write("http2: send SETTINGS ACK\n");
+            }
+        } else if (type == 6) { /* PING */
+            if (len != 8) { h2_fail("bad PING length"); return; }
+            if (!(flags & 0x1)) {
+                h2_queue_frame(6, 0x1, 0, pl, 8);
+                serial_write("http2: send PING ACK\n");
+            }
+        } else if (type == 7) { /* GOAWAY */
+            if (len < 8) { h2_fail("bad GOAWAY length"); return; }
+            uint32_t ecode = ((uint32_t)pl[4] << 24) | ((uint32_t)pl[5] << 16) |
+                             ((uint32_t)pl[6] << 8) | pl[7];
+            h2_peer_goaway = 1;
+            serial_write("http2: GOAWAY error="); h2_wrdec((uint64_t)ecode);
+            serial_write("\n");
+            if (ecode != 0) h2_fail("server sent GOAWAY with error");
+        } else if (type == 3) { /* RST_STREAM */
+            if (len < 4) { h2_fail("bad RST_STREAM length"); return; }
+            uint32_t ecode = ((uint32_t)pl[0] << 24) | ((uint32_t)pl[1] << 16) |
+                             ((uint32_t)pl[2] << 8) | pl[3];
+            if (sid == 1 || (sid == 3 && h2_nstreams == 2)) {
+                serial_write("http2: RST_STREAM error="); h2_wrdec((uint64_t)ecode);
+                serial_write("\n");
+                h2_fail("server reset stream");
+            }
+        } else if (type == 8) { /* WINDOW_UPDATE */
+            if (len < 4) { h2_fail("bad WINDOW_UPDATE length"); return; }
+            uint32_t inc = ((uint32_t)(pl[0] & 0x7f) << 24) | ((uint32_t)pl[1] << 16) |
+                           ((uint32_t)pl[2] << 8) | pl[3];
+            serial_write("http2: window_update stream="); h2_wrdec(sid);
+            serial_write(" inc="); h2_wrdec((uint64_t)inc);
+            serial_write("\n");
+        } else if (type == 2) { /* PRIORITY */
+            /* ignore */
+        } else if (type == 5) { /* PUSH_PROMISE */
+            /* we advertised ENABLE_PUSH=0; ignore defensively */
+        }
+        int used = 9 + len;
+        h2_inlen -= used;
+        if (h2_inlen > 0) memmove(h2_in, h2_in + used, (size_t)h2_inlen);
+    }
+}
+static void h2_feed(const uint8_t *data, int len)
+{
+    if (h2_failed || len <= 0) return;
+    int k = len;
+    if (h2_inlen + k > (int)sizeof h2_in) { h2_fail("input frame buffer overflow"); return; }
+    memcpy(h2_in + h2_inlen, data, (size_t)k);
+    h2_inlen += k;
+    h2_process_frames();
+}
+static void h2_log_dec(uint64_t v)
+{
+    char b[24]; int n = 0;
+    if (!v) b[n++] = '0';
+    while (v) { b[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n) serial_write((char[]){ b[--n], 0 });
+}
+static int finish_h2_response(void)
+{
+    h2_used_last = 1;
+    int total = 0;
+    int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
+    for (int si = 0; si < h2_nstreams; si++) {
+        const char *d = si == 0 ? dest : h2_dest2;
+        const uint8_t *bodyp = si == 0 ? app : h2_body2;
+        int blen = si == 0 ? app_len : h2_body2_len;
+        if (h2_head) blen = 0;
+        int idx = tmpfs_lookup(d);
+        if (idx < 0) idx = tmpfs_create(d);
+        if (idx < 0) {
+            http_record_result(h2_status, total);
+            tcp_close();
+            tstate = TLS_DONE;
+            return 1;
+        }
+        tmpfs_truncate(idx);
+        int64_t wrote = tmpfs_write(idx, 0, bodyp, (uint64_t)blen);
+        int bytes = wrote > 0 ? (int)wrote : 0;
+        total += bytes;
+        if (h2_nstreams > 1) {
+            serial_write("http2: done stream=");
+            h2_wrdec((uint64_t)(si * 2 + 1));
+            serial_write(" status=");
+            h2_log_dec((uint64_t)(h2_st[si] ? h2_st[si] : 200));
+            serial_write(" body="); h2_log_dec((uint64_t)bytes);
+            serial_write(" file=/"); serial_write(d);
+            serial_write("\n");
+        }
+        if (si == 0) {
+            serial_write("http2: done status="); h2_log_dec((uint64_t)(h2_status ? h2_status : 200));
+            serial_write(" body="); h2_log_dec((uint64_t)bytes);
+            serial_write(" file=/"); serial_write(d);
+            if (h2_nstreams == 1) serial_write(" alpn=h2\n");
+            else serial_write("\n");
+            serial_write("https: status ");
+            h2_log_dec((uint64_t)(h2_status ? h2_status : 200));
+            serial_write(", "); h2_log_dec((uint64_t)bytes);
+            serial_write(" bytes read - h2\n");
+            serial_write("https: stored "); h2_log_dec((uint64_t)bytes);
+            serial_write(" body bytes into /"); serial_write(d);
+            serial_write(" - a page installed from HTTP/2\n");
+        }
+    }
+    if (h2_nstreams > 1) {
+        serial_write("http2: done status="); h2_log_dec((uint64_t)(h2_status ? h2_status : 200));
+        serial_write(" body="); h2_log_dec((uint64_t)total);
+        serial_write(" streams="); h2_wrdec((uint64_t)h2_nstreams);
+        serial_write(" multiplexed=1 stream_ids=1,3 alpn=h2\n");
+    }
+    http_record_result(h2_status ? h2_status : 200, total);
+    tcp_close();
+    tstate = TLS_DONE;
+    return 1;
+}
+
 static int app_str(char *out, int n, int cap, const char *s)
 {
     while (*s && n + 1 < cap) out[n++] = *s++;
@@ -640,6 +1120,18 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     tls_cipher = 0;
     srvhello_logged = cert_logged = 0;
     app_len = 0;
+    h2_selected = 0;
+    h2_used_last = 0;
+    h2_complete = h2_failed = h2_end_stream = 0;
+    h2_status = h2_hdr_wait = 0;
+    h2_nstreams = h2_second_armed ? 2 : 1;
+    h2_second_armed = 0;
+    h2_st[0] = h2_st[1] = 0;
+    h2_ended[0] = h2_ended[1] = 0;
+    h2_body2_len = 0;
+    h2_qlen = h2_inlen = 0;
+    h2_peer_goaway = 0;
+    h2_err[0] = '\0';
     rx_off = rx_len = 0;
     sn_hdr_n = sn_rem = sn_skip = sn_rec_len = 0;
     sn_hs_len = sn_hs_need = 0;
@@ -775,6 +1267,10 @@ static int start_engine(void)
     }
     if (digits_only && dots == 3)
         sni = 0;
+    if (h2_asked) {
+        static const char *alpn_names[] = { "h2", "http/1.1" };
+        br_ssl_engine_set_protocol_names(&sc.eng, alpn_names, 2);
+    }
     if (!br_ssl_client_reset(&sc, sni, 0)) {
         fail_bearssl(br_ssl_engine_last_error(&sc.eng));
         return -1;
@@ -934,6 +1430,32 @@ int tls_visit(void)
             cert_valid = 1;
 
         if ((st & BR_SSL_SENDAPP) && !get_sent) {
+            if (h2_asked) {
+                const char *sel = br_ssl_engine_get_selected_protocol(&sc.eng);
+                serial_write("tls: alpn selected ");
+                serial_write(sel ? sel : "none");
+                serial_write("\n");
+                h2_selected = (sel && strcmp(sel, "h2") == 0);
+                if (h2_selected) serial_write("http2: alpn=h2 negotiated\n");
+                else serial_write("http2: fallback HTTP/1.1\n");
+            }
+            if (h2_selected) {
+                if (h2_send_request() != 0) {
+                    fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 request build failed");
+                    return 1;
+                }
+                get_sent = 1;
+                tstate = TLS_APP;
+                if (xc.err == BR_ERR_X509_OK && !tls_insecure) cert_valid = 1;
+                make_summary();
+                serial_write("http2: request queued method=");
+                serial_write(req_method[0] != '\0' ? req_method : "GET");
+                serial_write(" path=");
+                serial_write(url);
+                serial_write("\n");
+                progress = 1;
+                continue;
+            }
             uint8_t req[4608];
             int rlen = build_request(req, (int)sizeof req);
             for (int off = 0; off < rlen; ) {
@@ -957,18 +1479,51 @@ int tls_visit(void)
             continue;
         }
 
+        if (h2_selected && h2_qlen > 0 && (st & BR_SSL_SENDAPP)) {
+            while (h2_qlen > 0) {
+                size_t cap = 0;
+                unsigned char *b = br_ssl_engine_sendapp_buf(&sc.eng, &cap);
+                if (b == 0 || cap == 0) break;
+                int chunk = h2_qlen;
+                if ((size_t)chunk > cap) chunk = (int)cap;
+                memcpy(b, h2_q, (size_t)chunk);
+                br_ssl_engine_sendapp_ack(&sc.eng, (size_t)chunk);
+                h2_qlen -= chunk;
+                if (h2_qlen > 0) memmove(h2_q, h2_q + chunk, (size_t)h2_qlen);
+                br_ssl_engine_flush(&sc.eng, 0);
+                progress = 1;
+                if ((int)cap > chunk) break;
+            }
+        }
+
         if (st & BR_SSL_RECVAPP) {
             size_t cap = 0;
             unsigned char *b = br_ssl_engine_recvapp_buf(&sc.eng, &cap);
             if (b != 0 && cap > 0) {
-                int k = (int)cap;
-                if (app_len + k > APP_MAX) k = APP_MAX - app_len;
-                if (k > 0) {
-                    memcpy(app + app_len, b, (size_t)k);
-                    app_len += k;
+                if (h2_selected) {
+                    int k = (int)cap;
+                    if (k > 0) h2_feed(b, k);
+                } else {
+                    int k = (int)cap;
+                    if (app_len + k > APP_MAX) k = APP_MAX - app_len;
+                    if (k > 0) {
+                        memcpy(app + app_len, b, (size_t)k);
+                        app_len += k;
+                    }
                 }
                 br_ssl_engine_recvapp_ack(&sc.eng, cap);
                 progress = 1;
+            }
+        }
+
+        if (h2_selected && tstate == TLS_APP) {
+            if (h2_failed) {
+                fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 protocol error");
+                return 1;
+            }
+            if (h2_end_stream) {
+                if (h2_qlen > 0) progress = 1;   /* flush ACKs/WINDOW_UPDATE first */
+                else return finish_h2_response();
             }
         }
 
@@ -987,6 +1542,16 @@ int tls_visit(void)
 
         if (st & BR_SSL_CLOSED) {
             unsigned err = br_ssl_engine_last_error(&sc.eng);
+            if (h2_selected && tstate == TLS_APP) {
+                if (h2_failed) {
+                    fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 protocol error");
+                    return 1;
+                }
+                if (h2_end_stream)
+                    return finish_h2_response();
+                fail_at(WC_NET_STAGE_HTTP, "HTTP/2 connection closed before END_STREAM");
+                return 1;
+            }
             if (err == 0 && tstate == TLS_APP) {
                 int body = http_body_start(app, app_len);
                 int is_head = (req_method[0] == 'H' && req_method[1] == 'E');
@@ -1008,6 +1573,16 @@ int tls_visit(void)
     }
 
     if (peer_closed && tstate != TLS_DONE) {
+        if (h2_selected && tstate == TLS_APP) {
+            if (h2_failed) {
+                fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 protocol error");
+                return 1;
+            }
+            if (h2_end_stream)
+                return finish_h2_response();
+            fail_at(WC_NET_STAGE_HTTP, "peer closed before HTTP/2 END_STREAM");
+            return 1;
+        }
         if (tstate == TLS_APP && http_status(app, app_len) == 0)
             fail_at(WC_NET_STAGE_HTTP, "the peer closed before a complete response arrived");
         else if (tstate != TLS_APP)

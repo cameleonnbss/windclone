@@ -1,8 +1,0 @@
-PASS: snakeqr.exe enregistre la classe SNAKE (Win32 GDI)
-PASS: snakeqr.exe cree sa fenetre 640x480 'SNAKE'
-PASS: snakeqr.exe arme le timer 150 ms
-PASS: snakeqr.exe peint par WM_PAINT ring 3
-PASS: fleche droite livree a Snake QR
-PASS: snakeqr.exe ferme proprement (exit 0) apres alt-f4
-PASS: les captures avant/apres la touche droite different
-SNAKEQR TEST OK

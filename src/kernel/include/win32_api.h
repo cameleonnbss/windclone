@@ -821,6 +821,75 @@
 #define WIN32_API_GlobalLock                     732 /* kernel32 */
 #define WIN32_API_GlobalUnlock                   733 /* kernel32 */
 
-#define WIN32_API_COUNT 733
+/* Lot 10 (0.1.798): real child processes. */
+#define WIN32_API_CreateProcessA                 734 /* kernel32 */
+#define WIN32_API_CreateProcessW                 735 /* kernel32 */
+#define WIN32_API_GetExitCodeProcess             736 /* kernel32 */
+
+/* Lot 0.1.813: named sync objects shared between Win32 processes. */
+#define WIN32_API_OpenEventA                     737 /* kernel32 */
+#define WIN32_API_OpenMutexA                     738 /* kernel32 */
+#define WIN32_API_OpenSemaphoreA                 739 /* kernel32 */
+
+/* Lot 0.1.830: fils preemptifs, memoire partagee nommee ouverte par nom. */
+#define WIN32_API_OpenFileMappingA               740 /* kernel32 */
+
+/* Lot jeux/compat 0.1.838 : imports Win32 etendus (SQLite, registre, tas, GDI). */
+#define WIN32_API_AcquireSRWLockExclusive                741 /* kernel32 */
+#define WIN32_API_CompareStringW                         742 /* kernel32 */
+#define WIN32_API_CreateFileMappingW                     743 /* kernel32 */
+#define WIN32_API_DebugBreak                             744 /* kernel32 */
+#define WIN32_API_EncodePointer                          745 /* kernel32 */
+#define WIN32_API_EnumSystemLocalesW                     746 /* kernel32 */
+#define WIN32_API_FindFirstFileExW                       747 /* kernel32 */
+#define WIN32_API_FindFirstFileW                         748 /* kernel32 */
+#define WIN32_API_FindNextFileW                          749 /* kernel32 */
+#define WIN32_API_FlsAlloc                               750 /* kernel32 */
+#define WIN32_API_FlsFree                                751 /* kernel32 */
+#define WIN32_API_FlsGetValue                            752 /* kernel32 */
+#define WIN32_API_FlsSetValue                            753 /* kernel32 */
+#define WIN32_API_FlushViewOfFile                        754 /* kernel32 */
+#define WIN32_API_FormatMessageW                         755 /* kernel32 */
+#define WIN32_API_FreeLibraryAndExitThread               756 /* kernel32 */
+#define WIN32_API_GetACP                                 757 /* kernel32 */
+#define WIN32_API_GetCPInfo                              758 /* kernel32 */
+#define WIN32_API_GetDriveTypeW                          759 /* kernel32 */
+#define WIN32_API_GetFileSizeEx                          760 /* kernel32 */
+#define WIN32_API_GetLocaleInfoW                         761 /* kernel32 */
+#define WIN32_API_GetModuleHandleExW                     762 /* kernel32 */
+#define WIN32_API_GetOEMCP                               763 /* kernel32 */
+#define WIN32_API_GetOverlappedResult                    764 /* kernel32 */
+#define WIN32_API_GetStringTypeW                         765 /* kernel32 */
+#define WIN32_API_GetUserDefaultLCID                     766 /* kernel32 */
+#define WIN32_API_HeapCompact                            767 /* kernel32 */
+#define WIN32_API_HeapCreate                             768 /* kernel32 */
+#define WIN32_API_HeapDestroy                            769 /* kernel32 */
+#define WIN32_API_HeapValidate                           770 /* kernel32 */
+#define WIN32_API_InitializeCriticalSectionEx            771 /* kernel32 */
+#define WIN32_API_InitializeSListHead                    772 /* kernel32 */
+#define WIN32_API_InitializeSRWLock                      773 /* kernel32 */
+#define WIN32_API_InterlockedFlushSList                  774 /* kernel32 */
+#define WIN32_API_InterlockedPushEntrySList              775 /* kernel32 */
+#define WIN32_API_IsThreadAFiber                         776 /* kernel32 */
+#define WIN32_API_IsValidCodePage                        777 /* kernel32 */
+#define WIN32_API_IsValidLocale                          778 /* kernel32 */
+#define WIN32_API_LCMapStringW                           779 /* kernel32 */
+#define WIN32_API_LockFileEx                             780 /* kernel32 */
+#define WIN32_API_OutputDebugStringW                     781 /* kernel32 */
+#define WIN32_API_PeekNamedPipe                          782 /* kernel32 */
+#define WIN32_API_ReleaseSRWLockExclusive                783 /* kernel32 */
+#define WIN32_API_SetEnvironmentVariableW                784 /* kernel32 */
+#define WIN32_API_SetFileAttributesW                     785 /* kernel32 */
+#define WIN32_API_SetFilePointerEx                       786 /* kernel32 */
+#define WIN32_API_SetStdHandle                           787 /* kernel32 */
+#define WIN32_API_SystemTimeToTzSpecificLocalTime        788 /* kernel32 */
+#define WIN32_API_TryAcquireSRWLockExclusive             789 /* kernel32 */
+#define WIN32_API_UnhandledExceptionFilter               790 /* kernel32 */
+#define WIN32_API_UnlockFileEx                           791 /* kernel32 */
+#define WIN32_API_WaitForSingleObjectEx                  792 /* kernel32 */
+#define WIN32_API_RtlPcToFileHeader                      793 /* kernel32 */
+#define WIN32_API_RtlCaptureContext                      794 /* kernel32 */
+
+#define WIN32_API_COUNT 794
 
 #endif

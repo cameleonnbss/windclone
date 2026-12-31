@@ -1,0 +1,5 @@
+LIBRARY Lot10Side.dll
+EXPORTS
+  SideAdd @1
+  SideHello @2
+  SideOrd @7 NONAME

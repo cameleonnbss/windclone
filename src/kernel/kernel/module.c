@@ -11,6 +11,8 @@
 #include "idt.h"
 #include "pmm.h"
 #include "paging.h"
+#include "mm.h"
+#include "buddy.h"
 
 /* --- table des symboles exportes par le noyau ------------------------- */
 
@@ -131,6 +133,27 @@ void *module_find_symbol(const char *module, const char *name)
                 return (void *)(uintptr_t)mods[i].syms[s].addr;
     }
     return NULL;
+}
+
+/* Un module porte un nom unique dans .wcm_meta. Un second module_load() du
+ * meme nom ne recharge pas l'image : il valide le fichier, libere ses tampons
+ * temporaires et incremente le compteur de references du module deja charge.
+ * Le module n'est libere (exit, image, table) qu'au dernier module_unload(). */
+static int module_index(const char *name)
+{
+    for (int i = 0; i < n_mods; i++) {
+        if (mods[i].used && strcmp(mods[i].name, name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+int module_refs(const char *name)
+{
+    if (name == NULL)
+        return 0;
+    int i = module_index(name);
+    return i < 0 ? 0 : mods[i].refs;
 }
 
 int module_load(const char *path)
@@ -462,6 +485,24 @@ int module_load(const char *path)
         goto fail;
     }
 
+    int existing = module_index(m->name);
+    if (existing >= 0) {
+        struct wcm_module *ex = &mods[existing];
+        ex->refs++;
+        serial_write("module: already loaded ");
+        serial_write(m->name);
+        serial_write(" path=");
+        serial_write(path);
+        serial_write(" refs=");
+        serial_write_dec((uint64_t)ex->refs);
+        serial_write("\n");
+        kfree(sec_base);
+        kfree(mem);
+        memset(m, 0, sizeof *m);
+        return 0;
+    }
+
+    m->refs = 1;
     m->exit = meta->exit;
     serial_write("module: loaded ");
     serial_write(path);
@@ -509,6 +550,15 @@ int module_unload(const char *name)
     if (idx < 0)
         return -1;
     struct wcm_module *m = &mods[idx];
+    if (m->refs > 1) {
+        m->refs--;
+        serial_write("module: released ");
+        serial_write(m->name);
+        serial_write(" refs=");
+        serial_write_dec((uint64_t)m->refs);
+        serial_write("\n");
+        return 0;
+    }
     if (m->initialized && m->exit != NULL)
         m->exit();
     serial_write("module: unloaded ");
@@ -526,21 +576,100 @@ int module_unload(const char *name)
 
 /* Kernel self-test for the module loader (shell command `modtest`).
  *
- * 1. Load /modules/wctest.wcm and unload it 16 times. The first cycle warms
- *    the heap (kmalloc may keep its page), then every later cycle must return
- *    the exact same free-frame count. module_count and the exported symbol
- *    must come and go each time.
- * 2. Offer four malformed ELF files to module_load: bad header, bad section
- *    table, relocation outside its section, and bad relocation symbol index.
- *    Every one must return -1, leave module_count unchanged, keep the free
- *    frame count unchanged, and leave the kernel running.
+ * 1. Load /modules/wctest.wcm and unload it 30 times. Every cycle also asks
+ *    for the same module a second time: the duplicate name must be refused
+ *    with module_count, the exported symbol and the free-frame count
+ *    unchanged, and init must not run again. The first cycle warms the heap
+ *    (kmalloc may keep its page), then every later cycle must return the exact
+ *    same free-frame count after unload.
+ * 2. Offer five malformed ELF files to module_load: bad header, bad section
+ *    table, relocation outside its section, bad relocation symbol index and
+ *    bad metadata pointer. Every one must return -1, leave module_count
+ *    unchanged, keep the free-frame count unchanged, and leave the kernel
+ *    running.
  */
+/* Snapshot of the memory arenas used to prove that repeated module
+ * load/unload cycles leave both the heap and the PMM zones exactly as they
+ * were, with the same fragmentation shape. */
+struct mod_arena {
+    struct heap_stats hs;
+    uint64_t zones[MM_ZONE_COUNT];
+    uint64_t buddy[BUDDY_MAX_ORDER + 1];
+};
+
+static int arena_same(const struct mod_arena *a, const struct mod_arena *b)
+{
+    if (a->hs.live_bytes != b->hs.live_bytes ||
+        a->hs.blocks != b->hs.blocks ||
+        a->hs.free_blocks != b->hs.free_blocks ||
+        a->hs.free_bytes != b->hs.free_bytes ||
+        a->hs.largest_free != b->hs.largest_free)
+        return 0;
+    for (int i = 0; i < MM_ZONE_COUNT; i++)
+        if (a->zones[i] != b->zones[i])
+            return 0;
+    for (int o = 0; o <= BUDDY_MAX_ORDER; o++)
+        if (a->buddy[o] != b->buddy[o])
+            return 0;
+    return 1;
+}
+
+static void arena_snap(struct mod_arena *out)
+{
+    memset(out, 0, sizeof *out);
+    heap_get_stats(&out->hs);
+    struct mm_zone_stats z[MM_ZONE_COUNT];
+    zones_stats(z);
+    for (int i = 0; i < MM_ZONE_COUNT; i++)
+        out->zones[i] = z[i].free_frames;
+    for (int o = 0; o <= BUDDY_MAX_ORDER; o++)
+        out->buddy[o] = buddy_free_blocks(o);
+}
+
+static void mod_mismatch(const char *what, int c, const struct mod_arena *a,
+                         const struct mod_arena *b)
+{
+    serial_write("modtest: FAIL ");
+    serial_write(what);
+    serial_write(" cycle ");
+    serial_write_dec((uint64_t)c);
+    serial_write(" free_frames=");
+    serial_write_dec(pmm_free_frames());
+    serial_write(" heap_live ");
+    serial_write_dec(b->hs.live_bytes);
+    serial_write(" want ");
+    serial_write_dec(a->hs.live_bytes);
+    serial_write(" heap_blocks ");
+    serial_write_dec(b->hs.blocks);
+    serial_write(" want ");
+    serial_write_dec(a->hs.blocks);
+    serial_write(" free_blocks ");
+    serial_write_dec(b->hs.free_blocks);
+    serial_write(" want ");
+    serial_write_dec(a->hs.free_blocks);
+    serial_write(" free_bytes ");
+    serial_write_dec(b->hs.free_bytes);
+    serial_write(" want ");
+    serial_write_dec(a->hs.free_bytes);
+    serial_write(" largest_free ");
+    serial_write_dec(b->hs.largest_free);
+    serial_write(" want ");
+    serial_write_dec(a->hs.largest_free);
+    serial_write("\n");
+}
+
 int module_selftest(void)
 {
     const char *good = "/modules/wctest.wcm";
-    const int cycles = 16;
+    const int cycles = 30;
     int base = module_count();
+    struct mod_arena start, warm, after_load;
+    memset(&warm, 0, sizeof warm);
+    memset(&after_load, 0, sizeof after_load);
+    arena_snap(&start);
+    uint64_t free_start = pmm_free_frames();
     uint64_t warm_free = 0;
+    int dup_refs = 0;
     int fail = 0;
 
     for (int c = 0; c < cycles && !fail; c++) {
@@ -552,11 +681,45 @@ int module_selftest(void)
             break;
         }
         if (module_count() != base + 1 ||
+            module_refs("wctest") != 1 ||
             module_find_symbol("wctest", "wctest_ping") == NULL) {
             serial_write("modtest: FAIL symbols cycle ");
             serial_write_dec((uint64_t)c);
             serial_write("\n");
             fail = 1;
+        }
+        if (!fail) {
+            arena_snap(&after_load);
+            uint64_t dup_free = pmm_free_frames();
+            int drc = module_load(good);
+            if (drc != 0 || module_count() != base + 1 ||
+                module_refs("wctest") != 2 ||
+                module_find_symbol("wctest", "wctest_ping") == NULL ||
+                pmm_free_frames() != dup_free) {
+                serial_write("modtest: FAIL duplicate cycle ");
+                serial_write_dec((uint64_t)c);
+                serial_write(" rc=");
+                serial_write_signed((int64_t)drc);
+                serial_write(" refs=");
+                serial_write_dec((uint64_t)module_refs("wctest"));
+                serial_write(" free=");
+                serial_write_dec(pmm_free_frames());
+                serial_write(" want=");
+                serial_write_dec(dup_free);
+                serial_write("\n");
+                fail = 1;
+            } else {
+                /* The duplicate load validated and freed its temporary
+                 * image: the arena must hold only the first instance. */
+                struct mod_arena dup_now;
+                arena_snap(&dup_now);
+                if (!arena_same(&after_load, &dup_now)) {
+                    mod_mismatch("duplicate", c, &after_load, &dup_now);
+                    fail = 1;
+                } else {
+                    dup_refs++;
+                }
+            }
         }
         if (!fail && module_unload("wctest") != 0) {
             serial_write("modtest: FAIL unload cycle ");
@@ -564,7 +727,22 @@ int module_selftest(void)
             serial_write("\n");
             fail = 1;
         }
+        if (!fail && (module_count() != base + 1 ||
+                      module_refs("wctest") != 1 ||
+                      module_find_symbol("wctest", "wctest_ping") == NULL)) {
+            serial_write("modtest: FAIL refcount cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+        }
+        if (!fail && module_unload("wctest") != 0) {
+            serial_write("modtest: FAIL unload2 cycle ");
+            serial_write_dec((uint64_t)c);
+            serial_write("\n");
+            fail = 1;
+        }
         if (!fail && (module_count() != base ||
+                      module_refs("wctest") != 0 ||
                       module_find_symbol("wctest", "wctest_ping") != NULL)) {
             serial_write("modtest: FAIL after unload cycle ");
             serial_write_dec((uint64_t)c);
@@ -572,17 +750,14 @@ int module_selftest(void)
             fail = 1;
         }
         if (!fail) {
+            struct mod_arena now;
+            arena_snap(&now);
             uint64_t fr = pmm_free_frames();
-            if (c == 0)
+            if (c == 0) {
+                warm = now;
                 warm_free = fr;
-            else if (fr != warm_free) {
-                serial_write("modtest: FAIL leak cycle ");
-                serial_write_dec((uint64_t)c);
-                serial_write(" free ");
-                serial_write_dec(fr);
-                serial_write(" want ");
-                serial_write_dec(warm_free);
-                serial_write("\n");
+            } else if (fr != warm_free || !arena_same(&warm, &now)) {
+                mod_mismatch("leak", c, &warm, &now);
                 fail = 1;
             }
         }
@@ -597,6 +772,8 @@ int module_selftest(void)
     };
     int bad_n = (int)(sizeof bad / sizeof bad[0]);
     int bad_rejected = 0;
+    struct mod_arena before_bad;
+    arena_snap(&before_bad);
     uint64_t free_before_bad = pmm_free_frames();
     for (int i = 0; i < bad_n && !fail; i++) {
         serial_write("modtest: try malformed ");
@@ -615,25 +792,86 @@ int module_selftest(void)
             fail = 1;
             break;
         }
+        struct mod_arena after_bad;
+        arena_snap(&after_bad);
         uint64_t fr = pmm_free_frames();
-        if (fr != free_before_bad) {
-            serial_write("modtest: FAIL malformed leak ");
-            serial_write_dec(fr);
-            serial_write(" want ");
-            serial_write_dec(free_before_bad);
-            serial_write("\n");
+        if (fr != free_before_bad || !arena_same(&before_bad, &after_bad)) {
+            mod_mismatch("malformed leak", i, &before_bad, &after_bad);
             fail = 1;
             break;
         }
         bad_rejected++;
     }
+    if (!fail && !arena_same(&start, &warm)) {
+        mod_mismatch("heap changed before/after cycles", cycles, &start, &warm);
+        fail = 1;
+    }
     if (!fail) {
+        uint64_t frag = 0;
+        if (warm.hs.free_bytes > 0 && warm.hs.largest_free <= warm.hs.free_bytes)
+            frag = (warm.hs.free_bytes - warm.hs.largest_free) * 100ULL /
+                   warm.hs.free_bytes;
+        serial_write("modtest: frag blocks=");
+        serial_write_dec(warm.hs.blocks);
+        serial_write(" free_blocks=");
+        serial_write_dec(warm.hs.free_blocks);
+        serial_write(" free_bytes=");
+        serial_write_dec(warm.hs.free_bytes);
+        serial_write(" largest_free=");
+        serial_write_dec(warm.hs.largest_free);
+        serial_write(" frag_pct=");
+        serial_write_dec(frag);
+        serial_write(" dma_free=");
+        serial_write_dec(warm.zones[0]);
+        serial_write(" normal_free=");
+        serial_write_dec(warm.zones[1]);
+        serial_write(" buddy_o0=");
+        serial_write_dec(warm.buddy[0]);
+        for (int o = 1; o <= BUDDY_MAX_ORDER; o++) {
+            serial_write(" o");
+            serial_write_dec((uint64_t)o);
+            serial_write("=");
+            serial_write_dec(warm.buddy[o]);
+        }
+        serial_write("\n");
         serial_write("modtest: PASS cycles=");
         serial_write_dec((uint64_t)cycles);
+        serial_write(" dup_refs=");
+        serial_write_dec((uint64_t)dup_refs);
         serial_write(" bad_rejected=");
         serial_write_dec((uint64_t)bad_rejected);
+        serial_write(" free_frames_before=");
+        serial_write_dec(free_start);
         serial_write(" free_frames=");
         serial_write_dec(warm_free);
+        serial_write(" heap_before=");
+        serial_write_dec(start.hs.live_bytes);
+        serial_write(" heap_live=");
+        serial_write_dec(warm.hs.live_bytes);
+        serial_write(" blocks_before=");
+        serial_write_dec(start.hs.blocks);
+        serial_write(" heap_blocks=");
+        serial_write_dec(warm.hs.blocks);
+        serial_write(" free_blocks_before=");
+        serial_write_dec(start.hs.free_blocks);
+        serial_write(" free_blocks=");
+        serial_write_dec(warm.hs.free_blocks);
+        serial_write(" free_bytes_before=");
+        serial_write_dec(start.hs.free_bytes);
+        serial_write(" free_bytes=");
+        serial_write_dec(warm.hs.free_bytes);
+        serial_write(" largest_before=");
+        serial_write_dec(start.hs.largest_free);
+        serial_write(" largest=");
+        serial_write_dec(warm.hs.largest_free);
+        serial_write(" dma_before=");
+        serial_write_dec(start.zones[0]);
+        serial_write(" dma=");
+        serial_write_dec(warm.zones[0]);
+        serial_write(" normal_before=");
+        serial_write_dec(start.zones[1]);
+        serial_write(" normal=");
+        serial_write_dec(warm.zones[1]);
         serial_write(" modules=");
         serial_write_dec((uint64_t)module_count());
         serial_write("\n");
@@ -664,6 +902,8 @@ void modules_list(void)
         serial_write_dec(m->size);
         serial_write(" symbols=");
         serial_write_dec((uint64_t)m->nsyms);
+        serial_write(" refs=");
+        serial_write_dec((uint64_t)m->refs);
         serial_write(m->initialized ? " state=live" : " state=loaded");
         serial_write("\n");
     }

@@ -6,7 +6,7 @@
  *   /heal                        /tp <x> <y> <z>
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
- *   /mob <name> [dist]           /kill
+ *   /mob <name> [dist]           /kill       /redstone
  *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
  *   /weather clear|rain          /help
  *                                (springs along a column or row of the window)
@@ -34,7 +34,12 @@ enum {
     WC_CHEAT_KILL,
     WC_CHEAT_LIQUID,
     WC_CHEAT_WEATHER,
-    WC_CHEAT_HELP
+    WC_CHEAT_HELP,
+    WC_CHEAT_REDSTONE,  /* lot 0.1.801: redstone test rig in front of the player */
+    WC_CHEAT_HOLD,      /* lot 0.1.810: give an item and hold it in the hotbar */
+    WC_CHEAT_DIGEST,    /* lot 0.1.818: hash of a far chunk generated from the seed */
+    WC_CHEAT_FLOWTEST,  /* lot 0.1.818: flat rig for water/lava flow rules */
+    WC_CHEAT_PORTALTEST /* lot 0.1.831: obsidian Nether portal rig */
 };
 
 struct wc_cheat {
@@ -58,7 +63,16 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "oak_log", WC_B_OAK_LOG }, { "log", WC_B_OAK_LOG }, { "wood", WC_B_OAK_LOG },
         { "oak_leaves", WC_B_OAK_LEAVES }, { "leaves", WC_B_OAK_LEAVES },
         { "planks", WC_B_PLANKS }, { "water", WC_B_WATER }, { "lava", WC_B_LAVA },
-        { "bedrock", WC_B_BEDROCK }, { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
+        { "bedrock", WC_B_BEDROCK }, { "obsidian", WC_B_OBSIDIAN },
+        /* lot 0.1.831: Nether blocks and items */
+        { "netherrack", WC_B_NETHERRACK }, { "soul_sand", WC_B_SOUL_SAND },
+        { "glowstone", WC_B_GLOWSTONE }, { "quartz_ore", WC_B_NETHER_QUARTZ_ORE },
+        { "nether_quartz_ore", WC_B_NETHER_QUARTZ_ORE },
+        { "nether_portal", WC_B_NETHER_PORTAL },
+        { "flint", WC_I_FLINT }, { "silex", WC_I_FLINT },
+        { "flint_and_steel", WC_I_FLINT_AND_STEEL }, { "briquet", WC_I_FLINT_AND_STEEL },
+        { "quartz", WC_I_QUARTZ },
+        { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },
         { "crafting_table", WC_B_CRAFTING_TABLE }, { "table", WC_B_CRAFTING_TABLE },
@@ -73,7 +87,29 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "acacia_log", WC_B_ACACIA_LOG }, { "acacia_leaves", WC_B_ACACIA_LEAVES },
         { "door", WC_B_DOOR }, { "stick", WC_I_STICK },
         { "wood_pickaxe", WC_I_WOOD_PICKAXE }, { "pickaxe", WC_I_WOOD_PICKAXE },
+        { "stone_pickaxe", WC_I_STONE_PICKAXE }, { "iron_pickaxe", WC_I_IRON_PICKAXE },
+        { "diamond_pickaxe", WC_I_DIAMOND_PICKAXE }, { "diamond_item", WC_I_DIAMOND },
         { "wood_sword", WC_I_WOOD_SWORD }, { "sword", WC_I_WOOD_SWORD },
+        /* lot 0.1.810: all tools, agriculture and food */
+        { "gold_pickaxe", WC_I_GOLD_PICKAXE },
+        { "stone_sword", WC_I_STONE_SWORD }, { "iron_sword", WC_I_IRON_SWORD },
+        { "gold_sword", WC_I_GOLD_SWORD }, { "diamond_sword", WC_I_DIAMOND_SWORD },
+        { "wood_axe", WC_I_WOOD_AXE }, { "axe", WC_I_WOOD_AXE },
+        { "stone_axe", WC_I_STONE_AXE }, { "iron_axe", WC_I_IRON_AXE },
+        { "gold_axe", WC_I_GOLD_AXE }, { "diamond_axe", WC_I_DIAMOND_AXE },
+        { "wood_shovel", WC_I_WOOD_SHOVEL }, { "shovel", WC_I_WOOD_SHOVEL },
+        { "stone_shovel", WC_I_STONE_SHOVEL }, { "iron_shovel", WC_I_IRON_SHOVEL },
+        { "gold_shovel", WC_I_GOLD_SHOVEL }, { "diamond_shovel", WC_I_DIAMOND_SHOVEL },
+        { "wood_hoe", WC_I_WOOD_HOE }, { "hoe", WC_I_WOOD_HOE },
+        { "stone_hoe", WC_I_STONE_HOE }, { "iron_hoe", WC_I_IRON_HOE },
+        { "gold_hoe", WC_I_GOLD_HOE }, { "diamond_hoe", WC_I_DIAMOND_HOE },
+        { "wheat", WC_I_WHEAT }, { "seeds", WC_I_WHEAT_SEEDS },
+        { "wheat_seeds", WC_I_WHEAT_SEEDS },
+        { "raw_beef", WC_I_RAW_BEEF }, { "cooked_beef", WC_I_COOKED_BEEF },
+        { "raw_pork", WC_I_RAW_PORK }, { "cooked_pork", WC_I_COOKED_PORK },
+        { "raw_chicken", WC_I_RAW_CHICKEN }, { "cooked_chicken", WC_I_COOKED_CHICKEN },
+        { "farmland", WC_B_FARMLAND },
+        { "wheat_crop", WC_B_WHEAT_0 }, { "wheat_ripe", WC_B_WHEAT_3 },
         { "bread", WC_I_BREAD }, { "coal", WC_I_COAL },
         { "iron_ingot", WC_I_IRON_INGOT }, { "gold_ingot", WC_I_GOLD_INGOT },
         /* lot 0.1.669: planks per wood, slabs, stairs, bed, doors, buckets */
@@ -96,6 +132,9 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "acacia_door", WC_B_ACACIA_DOOR },
         { "bucket", WC_I_BUCKET }, { "water_bucket", WC_I_WATER_BUCKET },
         { "lava_bucket", WC_I_LAVA_BUCKET },
+        /* lot 0.1.801: redstone items */
+        { "lever", WC_B_LEVER_OFF }, { "redstone_torch", WC_B_REDSTONE_TORCH },
+        { "iron_door", WC_B_IRON_DOOR },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;
@@ -190,6 +229,18 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         }
         return 0;
     }
+    if (cmd[0] == 'h' && cmd[1] == 'o' && cmd[2] == 'l' && cmd[3] == 'd' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_HOLD;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int isnum = 0;
+        out->item = wc_cheat_item(t1, &isnum);
+        if (out->item < 0) return 3;
+        out->count = 1;
+        if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
+            if (!wc_cheat_int(t2, &out->count) || out->count < 1 || out->count > 64) return 2;
+        }
+        return 0;
+    }
     if (cmd[0] == 't' && cmd[1] == 'i' && cmd[2] == 'm' && cmd[3] == 'e' && cmd[4] == 0) {
         out->kind = WC_CHEAT_TIME;
         if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
@@ -225,6 +276,33 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (wc_cheat_tok(line, &pos, t1, sizeof t1)) {
             if (!wc_cheat_int(t1, &out->a) || out->a < 0) return 2;
         }
+        return 0;
+    }
+    if (cmd[0] == 'd' && cmd[1] == 'i' && cmd[2] == 'g' && cmd[3] == 'e' &&
+        cmd[4] == 's' && cmd[5] == 't' && cmd[6] == 0) {
+        out->kind = WC_CHEAT_DIGEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1) ||
+            !wc_cheat_tok(line, &pos, t2, sizeof t2)) return 2;
+        if (!wc_cheat_int(t1, &out->a) || !wc_cheat_int(t2, &out->b)) return 2;
+        return 0;
+    }
+    if (cmd[0] == 'f' && cmd[1] == 'l' && cmd[2] == 'o' && cmd[3] == 'w' &&
+        cmd[4] == 't' && cmd[5] == 'e' && cmd[6] == 's' && cmd[7] == 't' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_FLOWTEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 'w' && t1[1] == 'a' && t1[2] == 't' && t1[3] == 'e' && t1[4] == 'r' && t1[5] == 0) out->a = 0;
+        else if (t1[0] == 'l' && t1[1] == 'a' && t1[2] == 'v' && t1[3] == 'a' && t1[4] == 0) out->a = 1;
+        else if (t1[0] == 's' && t1[1] == 'o' && t1[2] == 'u' && t1[3] == 'r' && t1[4] == 'c' && t1[5] == 'e' && t1[6] == 0) out->a = 2;
+        else if (t1[0] == 'c' && t1[1] == 'o' && t1[2] == 'n' && t1[3] == 't' && t1[4] == 'a' && t1[5] == 'c' && t1[6] == 't' && t1[7] == 0) out->a = 3;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 0) out->a = 4;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 'd' && t1[4] == 'r' && t1[5] == 'a' && t1[6] == 'i' && t1[7] == 'n' && t1[8] == 0) out->a = 5;
+        else if (t1[0] == 'e' && t1[1] == 'b' && t1[2] == 'b' && t1[3] == 'c' && t1[4] == 'h' && t1[5] == 'e' && t1[6] == 'c' && t1[7] == 'k' && t1[8] == 0) out->a = 6;
+        else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'r' && cmd[3] == 't' && cmd[4] == 'a' &&
+        cmd[5] == 'l' && cmd[6] == 't' && cmd[7] == 'e' && cmd[8] == 's' && cmd[9] == 't' && cmd[10] == 0) {
+        out->kind = WC_CHEAT_PORTALTEST;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {
@@ -297,6 +375,11 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else if (t1[0] == 'c' && t1[1] == 'l' && t1[2] == 'e' && t1[3] == 'a' &&
                  t1[4] == 'r' && t1[5] == 0) out->a = 0;
         else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'd' && cmd[3] == 's' && cmd[4] == 't' &&
+        cmd[5] == 'o' && cmd[6] == 'n' && cmd[7] == 'e' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_REDSTONE;
         return 0;
     }
     if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'l' && cmd[3] == 'p' && cmd[4] == 0) {

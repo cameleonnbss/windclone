@@ -42,7 +42,10 @@ static int g_vw = GFX_MAX_W, g_vh = GFX_MAX_H;
 #define GFX_PAGE_W (GFX_W - GFX_PAGE_X)
 
 /* --- canvas ----------------------------------------------------------- */
-static uint32_t gfx_fb[GFX_MAX_W * GFX_MAX_H];
+/* Large render buffers live in zero-demand anonymous mmap regions: the
+ * 0.1.817 rootfs leaves only 32 MiB to PMM (initrd grew), so keeping the
+ * 9 MiB browser BSS eagerly mapped at exec starves Wikipedia rendering. */
+static uint32_t *gfx_fb;
 static int gfx_cx0, gfx_cy0, gfx_cx1, gfx_cy1;
 static int g_dry;
 static int gf_ox;
@@ -577,12 +580,12 @@ struct gd_node {
     int16_t field;           /* input field index, -1 none */
 };
 
-static struct gd_node gd[GD_MAX];
+static struct gd_node *gd;
 static int gd_n, gd_root;
 static int g_dom_gumbo;       /* 1 when the DOM comes from gumbo-parser */
 static char gd_txt[GD_TXT_MAX];
 static unsigned gd_txt_n;
-static char gd_attr[GD_ATTR_MAX];
+static char *gd_attr;
 static unsigned gd_attr_n;
 
 static int gd_attr_store(const char *s, int len)
@@ -872,7 +875,7 @@ static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
 static int g_css_media_depth;
 static char g_sel_pool[GR_SEL_POOL];
-static char g_decl_pool[GR_DECL_POOL];
+static char *g_decl_pool;
 static unsigned g_sel_n = 1, g_decl_n = 1;
 static int g_css_order;
 static const char *g_extra_css;
@@ -1000,7 +1003,7 @@ static int str_contains_ci(const char *s, const char *w);
 #define GCSS_CAP (256 * 1024)
 static char g_css_links[GCSS_LINKS][BR_URL_MAX];
 static int g_css_links_n;
-static char g_css_cache[GCSS_LINKS][GCSS_CAP];
+static char (*g_css_cache)[GCSS_CAP];
 static int g_css_cache_len[GCSS_LINKS];
 static char g_css_cache_url[GCSS_LINKS][BR_URL_MAX];
 /* URL of the sheet being parsed, for relative @import resolution. */
@@ -1516,7 +1519,104 @@ struct g_style {
     uint8_t vis_hidden; /* visibility: hidden/collapse */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
+    int16_t cprop_head; /* inherited CSS custom properties: 1+index in g_cprops, 0 none */
 };
+
+/* CSS custom properties (--name: value) and var(--name[, fallback]) values.
+ * Entries are never modified: a node's chain points at its parent's chain and
+ * adds only the properties it declares, so inheritance costs one index. */
+#define GCPROP_MAX 640
+struct g_cprop_entry { int16_t next; char name[40]; char val[160]; };
+static struct g_cprop_entry g_cprops[GCPROP_MAX];
+static int g_cprops_n;
+static int g_n_vars;
+
+static int g_cprop_push(int head, const char *name, int nl, const char *val, int vl)
+{
+    if (g_cprops_n >= GCPROP_MAX || nl <= 0 || nl > 39) return head;
+    int idx = g_cprops_n++;
+    struct g_cprop_entry *e = &g_cprops[idx];
+    for (int k = 0; k < nl; k++) e->name[k] = name[k];
+    e->name[nl] = '\0';
+    if (vl > 159) vl = 159;
+    for (int k = 0; k < vl; k++) e->val[k] = val[k];
+    e->val[vl] = '\0';
+    e->next = (int16_t)head;
+    return idx + 1;
+}
+
+static const struct g_cprop_entry *g_cprop_lookup(int head, const char *name, int nl)
+{
+    for (int h = head; h > 0 && h <= g_cprops_n; h = g_cprops[h - 1].next) {
+        const struct g_cprop_entry *e = &g_cprops[h - 1];
+        if ((int)slen(e->name) != nl) continue;
+        int k = 0;
+        for (; k < nl; k++) if (e->name[k] != name[k]) break;
+        if (k == nl) return e;
+    }
+    return 0;
+}
+
+static int g_is_ident_ch(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+/* Expand var(--name[, fallback]) in one value. Returns 1 on success with a
+ * NUL-terminated result in out, 0 when a reference has no value and no
+ * fallback (the declaration is then ignored, as in CSS). */
+static int g_cprop_expand(const struct g_style *st, const char *in, char *out, int cap, int depth)
+{
+    int o = 0, i = 0;
+    while (in[i]) {
+        if (depth < 6 && (in[i] == 'v' || in[i] == 'V') &&
+            gf_ci_eq_n(in + i, "var(", 4) &&
+            (i == 0 || !g_is_ident_ch(in[i - 1]))) {
+            int j = i + 4, pd = 1, comma = -1;
+            char q = 0;
+            while (in[j] && pd > 0) {
+                char c = in[j];
+                if (q) {
+                    if (c == '\\' && in[j + 1]) { j += 2; continue; }
+                    if (c == q) q = 0;
+                } else if (c == '"' || c == '\'') q = c;
+                else if (c == '(') pd++;
+                else if (c == ')') { pd--; if (!pd) break; }
+                else if (c == ',' && pd == 1 && comma < 0) comma = j;
+                j++;
+            }
+            if (pd != 0) break;
+            int ns = i + 4, ne = comma >= 0 ? comma : j;
+            while (ns < ne && (in[ns] == ' ' || in[ns] == '\t')) ns++;
+            while (ne > ns && (in[ne - 1] == ' ' || in[ne - 1] == '\t')) ne--;
+            const struct g_cprop_entry *e = g_cprop_lookup(st->cprop_head, in + ns, ne - ns);
+            char tmp[200], tmp2[200];
+            const char *src = 0;
+            if (e) src = e->val;
+            else if (comma >= 0) {
+                int fb = comma + 1, fl = j - comma - 1;
+                while (fb < j && (in[fb] == ' ' || in[fb] == '\t')) fb++;
+                while (j > fb && (in[j - 1] == ' ' || in[j - 1] == '\t')) j--;
+                (void)fl;
+                int k = 0;
+                for (; fb + k < j && k < 199; k++) tmp[k] = in[fb + k];
+                tmp[k] = '\0';
+                src = tmp;
+            } else return 0;
+            if (!g_cprop_expand(st, src, tmp2, sizeof tmp2, depth + 1)) return 0;
+            int tl = slen(tmp2);
+            if (o + tl >= cap) return 0;
+            for (int k = 0; k < tl; k++) out[o++] = tmp2[k];
+            i = j + 1;
+            continue;
+        }
+        if (o + 1 >= cap) return 0;
+        out[o++] = in[i++];
+    }
+    out[o] = '\0';
+    return 1;
+}
 
 static int g_zoom = 100;
 static uint32_t g_page_bg = 0xffffff;
@@ -2771,6 +2871,19 @@ static int g_align_kw(const char *p, int n, int justify)
     return GFA_START;
 }
 
+/* Token comparisons for place-content (align-content 0..6 / justify-content). */
+static int g_place_tok_eq(const char *t, int tl, const char *lit)
+{
+    int n = slen(lit);
+    if (tl != n) return 0;
+    for (int k = 0; k < n; k++) {
+        char a = t[k], b = lit[k];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
 static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
 {
     int i = 0;
@@ -2808,7 +2921,24 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 while (vl > 0 && val[vl - 1] == ' ') val[--vl] = '\0';
             }
         }
-        if (prop[0] == '-' && prop[1] == '-') continue;
+        if (prop[0] == '-' && prop[1] == '-') {
+            st->cprop_head = (int16_t)g_cprop_push(st->cprop_head, prop, pl, val, vl);
+            continue;
+        }
+        {
+            int hv = 0;
+            for (int k = 0; k + 3 < vl; k++)
+                if ((val[k] == 'v' || val[k] == 'V') && gf_ci_eq_n(val + k, "var(", 4)) { hv = 1; break; }
+            if (hv) {
+                char vb[200];
+                if (!g_cprop_expand(st, val, vb, (int)sizeof vb, 0)) continue;
+                int nl2 = slen(vb);
+                if (nl2 > 199) nl2 = 199;
+                for (int k = 0; k <= nl2; k++) val[k] = k < nl2 ? vb[k] : '\0';
+                vl = nl2;
+                g_n_vars++;
+            }
+        }
         const char *v = val;
         uint32_t col;
         int bkind = 0;
@@ -3074,10 +3204,13 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         } else if (starts(prop, "margin-") || starts(prop, "padding-")) {
             int is_pad = prop[0] == 'p';
             int side = 0;
-            if (prop[slen(prop) - 1] == 'p' && prop[slen(prop) - 2] == 'o') side = 0;
-            else if (seq(prop + slen(prop) - 5, "right")) side = 1;
-            else if (seq(prop + slen(prop) - 6, "bottom")) side = 2;
-            else if (seq(prop + slen(prop) - 4, "left")) side = 3;
+            int plen = slen(prop);
+            if (g_str_has(prop, "inline")) side = g_str_has(prop, "start") ? 3 : 1;
+            else if (g_str_has(prop, "block")) side = g_str_has(prop, "start") ? 0 : 2;
+            else if (plen >= 2 && prop[plen - 1] == 'p' && prop[plen - 2] == 'o') side = 0;
+            else if (plen >= 5 && seq(prop + plen - 5, "right")) side = 1;
+            else if (plen >= 6 && seq(prop + plen - 6, "bottom")) side = 2;
+            else if (plen >= 4 && seq(prop + plen - 4, "left")) side = 3;
             int auto_m = gf_ci_eq_n(v, "auto", 4);
             int pct = 0, px = 0;
             if (!auto_m && g_is_calc(v)) {
@@ -3268,6 +3401,29 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 else if (seq(prop, "right")) { st->pos_right = (int16_t)px; st->has_right = 1; }
                 else { st->pos_bottom = (int16_t)px; st->has_bottom = 1; }
             }
+        } else if (starts(prop, "inset-")) {
+            int side = 0;
+            if (g_str_has(prop, "inline")) side = g_str_has(prop, "start") ? 3 : 1;
+            else if (g_str_has(prop, "block")) side = g_str_has(prop, "start") ? 0 : 2;
+            else if (g_str_has(prop, "right")) side = 1;
+            else if (g_str_has(prop, "bottom")) side = 2;
+            else if (g_str_has(prop, "left")) side = 3;
+            int pct = 0;
+            char vb[24];
+            int vl2 = 0;
+            const char *p = v;
+            while (*p == ' ') p++;
+            while (*p && *p != ' ' && *p != ';' && vl2 < 23) vb[vl2++] = *p++;
+            vb[vl2] = '\0';
+            if (vl2 > 0 && !gf_ci_eq_n(vb, "auto", 4)) {
+                int px = g_len_val(vb, st->fpx, &pct);
+                if (px > 400) px = 400;
+                if (px < -400) px = -400;
+                if (side == 0) { st->pos_top = (int16_t)px; st->has_top = 1; }
+                else if (side == 1) { st->pos_right = (int16_t)px; st->has_right = 1; }
+                else if (side == 2) { st->pos_bottom = (int16_t)px; st->has_bottom = 1; }
+                else { st->pos_left = (int16_t)px; st->has_left = 1; }
+            }
         } else if (seq(prop, "z-index")) {
             int z = 0, neg = 0;
             const char *p = v;
@@ -3402,6 +3558,119 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             } else {
                 st->gap = gpx[0]; st->gap_pct = gpc[0];
                 st->row_gap = gpx[0]; st->row_gap_pct = gpc[0];
+            }
+        } else if (seq(prop, "margin-inline") || seq(prop, "margin-block") ||
+                   seq(prop, "padding-inline") || seq(prop, "padding-block")) {
+            int is_pad = prop[0] == 'p';
+            int is_inline = g_str_has(prop, "inline") != 0;
+            int tpx[2] = {0, 0}, tpc[2] = {0, 0}, nv = 0;
+            const char *p = v;
+            while (*p && nv < 2) {
+                while (*p == ' ' || *p == '\t') p++;
+                if (!*p) break;
+                const char *ts = p;
+                while (*p && *p != ' ' && *p != '\t') p++;
+                char tok[32];
+                int tl = (int)(p - ts);
+                if (tl > 31) tl = 31;
+                for (int k = 0; k < tl; k++) tok[k] = ts[k];
+                tok[tl] = '\0';
+                int pct = 0;
+                int a = g_len_val(tok, st->fpx, &pct);
+                if (pct) { if (a > 100) a = 100; tpc[nv] = a; }
+                else { if (a > 400) a = 400; if (a < -400) a = -400; tpx[nv] = a; }
+                nv++;
+            }
+            if (nv > 0) {
+                for (int e = 0; e < 2; e++) {
+                    int ex = tpx[e < nv ? e : 0], ep = tpc[e < nv ? e : 0];
+                    int side = is_inline ? (e == 0 ? 3 : 1) : (e == 0 ? 0 : 2);
+                    if (is_pad) {
+                        if (side == 0) { st->pt = (int16_t)ex; st->pt_pct = (int16_t)ep; }
+                        else if (side == 1) { st->pr = (int16_t)ex; st->pr_pct = (int16_t)ep; }
+                        else if (side == 2) { st->pb = (int16_t)ex; st->pb_pct = (int16_t)ep; }
+                        else { st->pl = (int16_t)ex; st->pl_pct = (int16_t)ep; }
+                    } else {
+                        if (side == 0) { st->mt = (int16_t)ex; st->mt_pct = (int16_t)ep; }
+                        else if (side == 1) { st->mr = (int16_t)ex; st->mr_pct = (int16_t)ep; }
+                        else if (side == 2) { st->mb = (int16_t)ex; st->mb_pct = (int16_t)ep; }
+                        else { st->ml = (int16_t)ex; st->ml_pct = (int16_t)ep; }
+                    }
+                }
+            }
+        } else if (seq(prop, "inset") || seq(prop, "inset-inline") || seq(prop, "inset-block")) {
+            int is_inline = seq(prop, "inset-inline");
+            int is_block = seq(prop, "inset-block");
+            int tpx[4] = {0, 0, 0, 0}, nv = 0;
+            int auto_v[4] = {0, 0, 0, 0};
+            const char *p = v;
+            while (*p && nv < 4) {
+                while (*p == ' ' || *p == '\t') p++;
+                if (!*p) break;
+                const char *ts = p;
+                while (*p && *p != ' ' && *p != '\t') p++;
+                char tok[32];
+                int tl = (int)(p - ts);
+                if (tl > 31) tl = 31;
+                for (int k = 0; k < tl; k++) tok[k] = ts[k];
+                tok[tl] = '\0';
+                if (gf_ci_eq_n(tok, "auto", 4)) auto_v[nv] = 1;
+                else {
+                    int pct = 0;
+                    int a = g_len_val(tok, st->fpx, &pct);
+                    if (a > 400) a = 400;
+                    if (a < -400) a = -400;
+                    tpx[nv] = a;
+                }
+                nv++;
+            }
+            if (nv > 0) {
+                int val4[4];
+                for (int e = 0; e < 4; e++) val4[e] = tpx[e < nv ? e : 0];
+                if (is_inline || is_block) {
+                    int a = auto_v[0], b = auto_v[nv > 1 ? 1 : 0];
+                    int s1 = is_inline ? 3 : 0, s2 = is_inline ? 1 : 2;
+                    int vv1 = tpx[0], vv2 = tpx[nv > 1 ? 1 : 0];
+                    if (s1 == 0) { if (!a) { st->pos_top = (int16_t)vv1; st->has_top = 1; } }
+                    else { if (!a) { st->pos_left = (int16_t)vv1; st->has_left = 1; } }
+                    if (s2 == 2) { if (!b) { st->pos_bottom = (int16_t)vv2; st->has_bottom = 1; } }
+                    else { if (!b) { st->pos_right = (int16_t)vv2; st->has_right = 1; } }
+                } else {
+                    int r = nv > 1 ? val4[1] : val4[0];
+                    int b = nv > 2 ? val4[2] : val4[0];
+                    int l = nv > 3 ? val4[3] : r;
+                    if (!auto_v[0]) { st->pos_top = (int16_t)val4[0]; st->has_top = 1; }
+                    if (!auto_v[nv > 1 ? 1 : 0]) { st->pos_right = (int16_t)r; st->has_right = 1; }
+                    if (!auto_v[nv > 2 ? 2 : 0]) { st->pos_bottom = (int16_t)b; st->has_bottom = 1; }
+                    if (!auto_v[nv > 3 ? 3 : 1]) { st->pos_left = (int16_t)l; st->has_left = 1; }
+                }
+            }
+        } else if (seq(prop, "place-content")) {
+            const char *ts[2]; int tl2[2]; int nt = 0;
+            const char *ap = v;
+            while (*ap && nt < 2) {
+                while (*ap == ' ' || *ap == '\t') ap++;
+                if (!*ap) break;
+                const char *as = ap;
+                while (*ap && *ap != ' ' && *ap != '\t') ap++;
+                ts[nt] = as; tl2[nt] = (int)(ap - as); nt++;
+            }
+            if (nt >= 1) {
+                const char *a = ts[0]; int al = tl2[0];
+                if (g_place_tok_eq(a, al, "center")) st->align_content = 2;
+                else if (g_place_tok_eq(a, al, "end") || g_place_tok_eq(a, al, "flex-end")) st->align_content = 1;
+                else if (g_place_tok_eq(a, al, "space-between")) st->align_content = 3;
+                else if (g_place_tok_eq(a, al, "space-around")) st->align_content = 4;
+                else if (g_place_tok_eq(a, al, "space-evenly")) st->align_content = 6;
+                else if (g_place_tok_eq(a, al, "stretch") || g_place_tok_eq(a, al, "normal")) st->align_content = 5;
+                else st->align_content = 0;
+                const char *j = nt > 1 ? ts[1] : ts[0]; int jl = nt > 1 ? tl2[1] : tl2[0];
+                if (g_place_tok_eq(j, jl, "center")) st->flex_just = GFJ_CENTER;
+                else if (g_place_tok_eq(j, jl, "end") || g_place_tok_eq(j, jl, "flex-end") || g_place_tok_eq(j, jl, "right")) st->flex_just = GFJ_END;
+                else if (g_place_tok_eq(j, jl, "space-between")) st->flex_just = GFJ_BETWEEN;
+                else if (g_place_tok_eq(j, jl, "space-around")) st->flex_just = GFJ_AROUND;
+                else if (g_place_tok_eq(j, jl, "space-evenly")) st->flex_just = GFJ_EVENLY;
+                else st->flex_just = GFJ_START;
             }
         } else if (seq(prop, "flex-direction")) {
             if (gf_ci_eq_n(v, "column", 6)) st->flex_dir = (gf_ci_eq_n(v, "column-reverse", 14)) ? GFD_COLREV : GFD_COL;
@@ -3615,6 +3884,7 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->align_self = 0xFF;
     st->justify_items = GFA_STRETCH;
     st->justify_self = 0xFF;
+    st->cprop_head = p->cprop_head;
 }
 
 static void g_style_ua(int ni, struct g_style *st)
@@ -4038,6 +4308,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
 enum { GI_FILL = 1, GI_BORDER, GI_TEXT, GI_IMG, GI_FIELD, GI_VIDEO, GI_SHADOW, GI_CANVAS };
 extern int br_js_canvas_find(const char *id, int *w, int *h);
 extern const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
+extern int br_js_submit_event(int form_index, const char *form_id);
 
 struct g_item {
     uint8_t type, flags, link, radius;
@@ -4161,7 +4432,7 @@ struct g_hover_rect {
 static struct g_hover_rect g_hover_rects[96];
 static int g_hover_rects_n;
 
-static struct g_item g_items[GI_MAX];
+static struct g_item *g_items;
 static int g_items_n;
 static char g_pool[GP_MAX];
 static unsigned g_pool_n;
@@ -4171,6 +4442,12 @@ static struct g_hit g_hits[512];
 static int g_hits_n;
 static int g_last_hit;
 static int g_page_h;
+
+/* Clickable <label> text rectangles (label activation). */
+struct g_lbl_hit { int16_t x, y, w, h, node; };
+static struct g_lbl_hit g_lbl_hits[128];
+static int g_lbl_n;
+static int g_lbl_node = -1;
 
 static int g_pool_add(const char *s, int len)
 {
@@ -4333,9 +4610,9 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
 /* --- images ----------------------------------------------------------- */
 #define GIMG_SLOTS 32
 #define GIMG_POOL (1024 * 1024)
-static uint8_t g_img_pool[GIMG_POOL];
+static uint8_t *g_img_pool;
 static unsigned g_img_pool_n;
-static unsigned char g_img_file[BR_IMG_FILE_MAX];
+static unsigned char *g_img_file;
 
 #include "browser_gifanim.h"
 
@@ -4528,7 +4805,7 @@ static int gfx_img_load(const char *url, int mw, int mh)
         gfx_img_mark_failed(url, "reseau");
         return 0;
     }
-    unsigned long fl = read_net_into(g_img_file, sizeof g_img_file);
+    unsigned long fl = read_net_into(g_img_file, BR_IMG_FILE_MAX);
     if (fl < 16) {
         gfx_img_mark_failed(url, "vide");
         return 0;
@@ -4793,6 +5070,12 @@ static void g_emit_text_run(struct g_inl *in, const char *s, int len, const stru
         g_emit(it);
     }
     if (link >= 0) g_hit_add(in->x, in->y, w, g_line_h(st), link);
+    if (g_lbl_node >= 0 && !g_dry && g_lbl_n < 128) {
+        struct g_lbl_hit *lh = &g_lbl_hits[g_lbl_n++];
+        lh->x = (int16_t)in->x; lh->y = (int16_t)in->y;
+        lh->w = (int16_t)w; lh->h = (int16_t)g_line_h(st);
+        lh->node = (int16_t)g_lbl_node;
+    }
     if (in->x + w > in->line_max) in->line_max = in->x + w;
 }
 
@@ -4962,11 +5245,19 @@ struct gf_field {
     char minv[16], maxv[16];
     char fname[96];                   /* chosen file path (input type=file) */
     char fmsg[40];                    /* validation message, empty when valid */
+    int16_t cur, sel;                 /* caret byte index, selection anchor (-1 none) */
 };
-struct gf_form { char action[BR_URL_MAX]; uint8_t post; };
+struct gf_form { char action[BR_URL_MAX]; char id[48]; uint8_t post; };
 static struct gf_field g_fields[GF_FIELD_MAX];
 static struct gf_form g_forms[GF_FORM_MAX];
 static int g_fields_n, g_forms_n;
+
+/* Layout box of each form field (mouse caret placement and drag selection). */
+struct g_field_box { int x, y, w, h; uint8_t valid; };
+static struct g_field_box g_field_box[GF_FIELD_MAX];
+static int g_field_drag_fi = -1;
+static int16_t g_field_drag_anchor;
+static int g_field_drag_x, g_field_drag_y, g_field_drag_moved;
 
 /* Dynamic pseudo-class backing for :invalid, :valid, :required and :optional
  * on form controls (libcss does not know these pseudo-classes). */
@@ -4988,6 +5279,7 @@ static char g_keep_name[GF_FIELD_MAX][48];
 static uint8_t g_keep_kind[GF_FIELD_MAX], g_keep_checked[GF_FIELD_MAX], g_keep_sel[GF_FIELD_MAX];
 static uint16_t g_keep_bits[GF_FIELD_MAX];
 static char g_keep_file[GF_FIELD_MAX][96];
+static int16_t g_keep_cur[GF_FIELD_MAX], g_keep_selcur[GF_FIELD_MAX];
 static char g_form_error[64]; /* submit error banner text */
 /* Open file picker state for <input type=file>: lists entries of one WindClone
  * directory; clicks pick a directory or a file. */
@@ -5006,6 +5298,7 @@ static int gfx_file_pick_click(int x, int y);
 static void gfx_draw_file_picker(void);
 static void gfx_file_pick_load(const char *dir);
 static int gf_cat(char *b, int n, const char *s, int cap);
+static void gf_cur_clamp(struct gf_field *f);
 static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw);
 static int fetch_post(const char *input, const char *body, int blen);
 
@@ -5225,6 +5518,17 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
                 g_emit(bd);
             }
         }
+        if (!g_dry && fi >= 0 && fi < GF_FIELD_MAX) {
+            g_field_box[fi].x = x; g_field_box[fi].y = y;
+            g_field_box[fi].w = w; g_field_box[fi].h = h;
+            g_field_box[fi].valid = 1;
+        }
+        if (g_lbl_node >= 0 && !g_dry && g_lbl_n < 128) {
+            struct g_lbl_hit *lh = &g_lbl_hits[g_lbl_n++];
+            lh->x = (int16_t)x; lh->y = (int16_t)y;
+            lh->w = (int16_t)w; lh->h = (int16_t)h;
+            lh->node = (int16_t)g_lbl_node;
+        }
         if (link >= 0) g_hit_add(x, y, w, h, link);
     } else if (kind == BX_CANVAS) {
         char cid[40];
@@ -5308,12 +5612,15 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         ib.type = GI_FILL; ib.color = st.bg; ib.radius = (uint8_t)st.radius;
         ibg_idx = g_emit(ib);
     }
+    int save_lbl = g_lbl_node;
+    if (gd_tag_is(ni, "label")) g_lbl_node = (int16_t)ni;
     for (int c = n->first; c >= 0; c = gd[c].next) {
         if (g_inline_node(c, &st, in, ctx, mylink, depth + 1)) {
             /* nested block: flush a newline and continue after it is ignored here */
             g_inl_break(in);
         }
     }
+    g_lbl_node = save_lbl;
     if (ibg_idx >= 0) {
         int rx0[24], ry0[24], rx1[24], ry1[24], rln[24];
         int nr = 0;
@@ -6806,6 +7113,7 @@ static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_sty
 /* --- page build / paint ----------------------------------------------- */
 static int g_dirty = 1;
 static int g_built_len;
+static unsigned long g_built_digest;
 static int g_built_focus;
 static const char *g_title_for_theme;
 static char g_log_key[200];
@@ -7012,6 +7320,7 @@ static void g_log_modern(void)
     p = g_log_txt(p, " stickyleft="); p = g_log_int(p, g_n_stickyleft);
     p = g_log_txt(p, " srcset="); p = g_log_int(p, g_n_srcset);
     p = g_log_txt(p, " tablefix="); p = g_log_int(p, g_n_tablefix);
+    p = g_log_txt(p, " vars="); p = g_log_int(p, g_n_vars);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -7019,6 +7328,8 @@ static void g_log_modern(void)
 static void g_frame_reset(void)
 {
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
+    g_lbl_n = 0; g_lbl_node = -1;
+    for (int i = 0; i < GF_FIELD_MAX; i++) g_field_box[i].valid = 0;
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
     g_pending_n = 0;
     g_bgurls_n = 0;
@@ -7046,6 +7357,8 @@ static void g_frame_reset(void)
     g_n_align = g_n_fill = 0;
     g_n_flexline = g_n_aligncont = g_n_stickyleft = g_n_srcset = g_n_tablefix = 0;
     g_calc_expr_n = 0;
+    g_cprops_n = 0;
+    g_n_vars = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
     g_inl_line = 0;
@@ -7543,7 +7856,12 @@ static void g_build_dom(const char *s, int len)
         gd[k].field = (int16_t)(fseq < BR_FIELD_MAX ? fseq : -1);
         fseq++;
     }
+    size_t gused = wc_gumbo_used();
     wc_gumbo_reset();
+    /* Same-page rebuilds reuse the mapped arena (no unmap/remap page faults
+     * on every keypress or hover); only big real pages such as Wikipedia
+     * give their 4.6 MiB back to PMM before layout. */
+    if (gused > 512u * 1024u) wc_gumbo_release();
 }
 
 static void g_layout_page(void)
@@ -7600,8 +7918,8 @@ static void g_layout_page(void)
     } else {
         bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_PAGE_W - 16, rp, &ctx, -1, 0);
     }
-    if (bottom < GFX_H) bottom = GFX_H;
     g_page_h = bottom + 12;
+    if (g_page_h < GFX_BODY_H) g_page_h = GFX_BODY_H;
 }
 
 static void gf_text_collect(int ni, char *out, int *on, int cap, int depth)
@@ -7647,6 +7965,8 @@ static void g_forms_walk(int ni, int form_cur, int depth)
         if (g_forms_n < GF_FORM_MAX) {
             cur = g_forms_n++;
             g_forms[cur].action[0] = '\0';
+            g_forms[cur].id[0] = '\0';
+            gd_get_attr(ni, "id", g_forms[cur].id, sizeof g_forms[cur].id);
             g_forms[cur].post = 0;
             char act[BR_URL_MAX], meth[24];
             if (gd_get_attr(ni, "action", act, sizeof act) && act[0]) {
@@ -7790,8 +8110,10 @@ static void g_forms_walk(int ni, int form_cur, int depth)
         if (f->kind == GFK_HIDDEN && !f->name[0]) {
             /* still keep the index stable but hide it */
         }
+        int restored = 0;
         if (!g_forms_reset_pending && fi < g_keep_n && g_keep_kind[fi] == f->kind &&
             seq(g_keep_name[fi], f->name)) {
+            restored = 1;
             if (f->kind == GFK_CHECKBOX || f->kind == GFK_RADIO)
                 f->checked = g_keep_checked[fi];
             else if (f->kind == GFK_SELECT) {
@@ -7799,11 +8121,18 @@ static void g_forms_walk(int ni, int form_cur, int depth)
                 if (f->multi) f->opt_sel = g_keep_bits[fi];
             } else {
                 scopy(f->value, sizeof f->value, g_keep_val[fi]);
+                f->cur = g_keep_cur[fi];
+                f->sel = g_keep_selcur[fi];
                 if (f->kind == GFK_FILE) scopy(f->fname, sizeof f->fname, g_keep_file[fi]);
             }
             if (f->kind == GFK_SELECT && f->opt_n > 0 && !f->multi)
                 scopy(f->value, sizeof f->value, f->opt_val[f->selected]);
         }
+        if (!restored) {
+            f->cur = (int16_t)slen(f->value);
+            f->sel = -1;
+        }
+        gf_cur_clamp(f);
         gd[ni].field = (int16_t)fi;
         g_fields_n++;
     }
@@ -7826,6 +8155,8 @@ static void g_forms_build(void)
             g_keep_sel[i] = g_fields[i].selected;
             g_keep_bits[i] = g_fields[i].opt_sel;
             scopy(g_keep_file[i], 96, g_fields[i].fname);
+            g_keep_cur[i] = g_fields[i].cur;
+            g_keep_selcur[i] = g_fields[i].sel;
         }
     }
     g_keep_n = keep;
@@ -8165,6 +8496,14 @@ static void gfx_submit_form(int fi, int with_submit)
         int vn = gf_cat(vb, 0, "browser: form valid\n", sizeof vb);
         wc_write(STDOUT_FILENO, vb, (unsigned)vn);
     }
+    if (form >= 0 && form < g_forms_n) {
+        int prev = br_js_submit_event(form, g_forms[form].id);
+        if (prev == 1) {
+            wc_puts("browser: form submit prevented\n");
+            g_dirty = 1;
+            return;
+        }
+    }
     const char *base = (form >= 0 && g_forms[form].action[0]) ? g_forms[form].action : current_url;
     int post = (form >= 0) ? g_forms[form].post : 0;
     static char enc[4096];
@@ -8220,6 +8559,199 @@ static void gfx_submit_form(int fi, int with_submit)
         say_url("browser: form ", target);
         fetch_url(target, 0);
     }
+}
+
+/* --- text caret and selection in form fields --------------------------- */
+static void gf_val_del(struct gf_field *f, int a, int b)
+{
+    int l = (int)slen(f->value);
+    if (a < 0) a = 0;
+    if (b > l) b = l;
+    if (b <= a) return;
+    for (int k = b; k <= l; k++) f->value[a + (k - b)] = f->value[k];
+}
+
+static int gf_val_ins(struct gf_field *f, int pos, char ch)
+{
+    int l = (int)slen(f->value);
+    if (l >= (int)sizeof f->value - 2) return 0;
+    if (pos < 0) pos = 0;
+    if (pos > l) pos = l;
+    for (int k = l; k >= pos; k--) f->value[k + 1] = f->value[k];
+    f->value[pos] = ch;
+    return 1;
+}
+
+static void gf_cur_clamp(struct gf_field *f)
+{
+    int l = (int)slen(f->value);
+    if (f->cur < 0) f->cur = 0;
+    if (f->cur > l) f->cur = (int16_t)l;
+    if (f->sel < -1) f->sel = -1;
+    if (f->sel > l) f->sel = (int16_t)l;
+}
+
+static void gf_sel_range(const struct gf_field *f, int *a, int *b)
+{
+    if (!f || f->sel < 0 || f->sel == f->cur) { *a = *b = -1; return; }
+    int x = f->sel, y = f->cur;
+    if (x > y) { int t = x; x = y; y = t; }
+    *a = x; *b = y;
+}
+
+/* Byte index of the caret nearest to relx inside a field line starting at
+ * byte start; rely gives the textarea line for multi-line values. */
+static int gf_caret_at(const struct gf_field *f, int relx, int rely, int multiline)
+{
+    const char *s = f->value;
+    int l = (int)slen(s);
+    int line = 0;
+    if (multiline) { line = rely >= 0 ? rely / 13 : 0; }
+    int start = 0;
+    for (int k = 0; k < line && start < l; k++) {
+        while (start < l && s[start] != '\n') start++;
+        if (start < l) start++;
+    }
+    int end = start;
+    while (end < l && s[end] != '\n') end++;
+    int col = start, cw = 0;
+    while (col < end) {
+        int w = gf_text_w(s + col, 1, 1, 0);
+        if (w < 1) w = 1;
+        if (cw + w / 2 > relx) break;
+        cw += w;
+        col++;
+    }
+    return col;
+}
+
+/* Insert, delete and select inside a text/password/textarea field. */
+static int gf_text_input(int fi, unsigned char c, int multiline)
+{
+    struct gf_field *f = &g_fields[fi];
+    gf_cur_clamp(f);
+    int l = (int)slen(f->value), a, b;
+    gf_sel_range(f, &a, &b);
+    if (c == 1) {                 /* Ctrl+A: select all */
+        f->sel = 0;
+        f->cur = (int16_t)l;
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (c == 8 || c == 127) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        else if (f->cur > 0) { gf_val_del(f, f->cur - 1, f->cur); f->cur--; }
+        gf_cur_clamp(f);
+        gf_validate_field(fi);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (c == '\n' && !multiline) return 0;
+    if ((c >= 32 && c < 127) || (c == '\n' && multiline)) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        if (gf_val_ins(f, f->cur, (char)c)) f->cur++;
+        gf_cur_clamp(f);
+        gf_validate_field(fi);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    return 1;
+}
+
+/* Arrow/Home/End/Delete keys on the focused field. what: 0 left, 1 right,
+ * 2 home, 3 end, 4 delete forward, 5 up (textarea), 6 down (textarea),
+ * 7 select all, 8 word left, 9 word right. shift extends the selection. */
+static int gfx_field_edit_key(int what, int shift)
+{
+    if (!field_active || field_focus < 0 || field_focus >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[field_focus];
+    if (f->kind != GFK_TEXT && f->kind != GFK_PASSWORD && f->kind != GFK_TEXTAREA) return 0;
+    if (f->kind == GFK_TEXTAREA && (what == 5 || what == 6)) {
+        /* Move by one visual line, keeping the byte column when possible. */
+        int l = (int)slen(f->value);
+        int base = 0, line = 0;
+        int starts[128], nlines = 0;
+        starts[nlines++] = 0;
+        for (int i = 0; i < l; i++) if (f->value[i] == '\n' && nlines < 128) starts[nlines++] = i + 1;
+        while (line + 1 < nlines && starts[line + 1] <= f->cur) line++;
+        base = starts[line];
+        int col = f->cur - base;
+        int nl = line + (what == 5 ? -1 : 1);
+        if (nl < 0) nl = 0;
+        if (nl >= nlines) nl = nlines - 1;
+        int len = (nl + 1 < nlines ? starts[nl + 1] - 1 : l) - starts[nl];
+        if (col > len) col = len;
+        int ncur = starts[nl] + col;
+        if (shift) { if (f->sel < 0) f->sel = f->cur; f->cur = (int16_t)ncur; }
+        else { f->cur = (int16_t)ncur; f->sel = -1; }
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    gf_cur_clamp(f);
+    int l = (int)slen(f->value), a, b, ncur = f->cur;
+    gf_sel_range(f, &a, &b);
+    if (what == 7) { f->sel = 0; f->cur = (int16_t)l; g_dirty = 1; render_screen(); return 1; }
+    if (what == 4) {
+        if (a >= 0) { gf_val_del(f, a, b); f->cur = (int16_t)a; f->sel = -1; }
+        else if (f->cur < l) gf_val_del(f, f->cur, f->cur + 1);
+        gf_cur_clamp(f);
+        gf_validate_field(field_focus);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    if (what == 0 || what == 8) {
+        if (what == 8) { while (ncur > 0 && f->value[ncur - 1] == ' ') ncur--; while (ncur > 0 && f->value[ncur - 1] != ' ') ncur--; }
+        else ncur--;
+    } else if (what == 1 || what == 9) {
+        if (what == 9) { while (ncur < l && f->value[ncur] != ' ') ncur++; while (ncur < l && f->value[ncur] == ' ') ncur++; }
+        else ncur++;
+    } else if (what == 2) ncur = 0;
+    else if (what == 3) ncur = l;
+    if (ncur < 0) ncur = 0;
+    if (ncur > l) ncur = l;
+    if (shift) {
+        if (f->sel < 0) f->sel = (int16_t)f->cur;
+        f->cur = (int16_t)ncur;
+    } else if (a >= 0) {
+        f->cur = (int16_t)((what == 0 || what == 2 || what == 8) ? a : b);
+        f->sel = -1;
+    } else {
+        f->cur = (int16_t)ncur;
+        f->sel = -1;
+    }
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
+/* Field activated by a <label>: for=id first, else a control inside it. */
+static int gf_label_field(int label_node)
+{
+    char forid[48];
+    forid[0] = '\0';
+    gd_get_attr(label_node, "for", forid, sizeof forid);
+    for (int i = 0; i < g_fields_n; i++) {
+        struct gf_field *f = &g_fields[i];
+        if (f->kind == GFK_HIDDEN) continue;
+        if (forid[0]) {
+            char id[48];
+            id[0] = '\0';
+            gd_get_attr(f->node, "id", id, sizeof id);
+            if (id[0] && seq(id, forid)) return i;
+        } else {
+            int p = gd[f->node].parent, d = 0;
+            while (p >= 0 && d++ < 64) {
+                if (p == label_node) return i;
+                p = gd[p].parent;
+            }
+        }
+    }
+    return -1;
 }
 
 static int gfx_forms_key(unsigned char c)
@@ -8286,32 +8818,9 @@ static int gfx_forms_key(unsigned char c)
             }
             return 0;
         }
-        if (f->kind == GFK_TEXTAREA) {
-                            int l = (int)slen(f->value);
-            if (c == 8 || c == 127) {
-                if (l > 0) f->value[l - 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
-            if (c == '\n' && l < (int)sizeof f->value - 2) {
-                f->value[l] = '\n';
-                f->value[l + 1] = '\0';
-                g_dirty = 1; render_screen(); return 1;
-            }
-            if (c >= 32 && c < 127 && l < (int)sizeof f->value - 2) {
-                f->value[l] = (char)c;
-                f->value[l + 1] = '\0';
-                g_dirty = 1; render_screen(); return 1;
-            }
-            return 0;
-        }
+        if (f->kind == GFK_TEXTAREA)
+            return gf_text_input(field_focus, c, 1);
         if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD) {
-            int l = (int)slen(f->value);
-            if (c == 8 || c == 127) {
-                if (l > 0) f->value[l - 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
             if (c == '\n') {
                 /* Enter submits the form when there is a submit button. */
                 for (int i = 0; i < g_fields_n; i++)
@@ -8323,16 +8832,38 @@ static int gfx_forms_key(unsigned char c)
                 gfx_submit_form(field_focus, 0);
                 return 1;
             }
-            if (c >= 32 && c < 127 && l < (int)sizeof f->value - 2) {
-                f->value[l] = (char)c;
-                f->value[l + 1] = '\0';
-                gf_validate_field(field_focus);
-                g_dirty = 1; render_screen(); return 1;
-            }
-            return 1;
+            return gf_text_input(field_focus, c, 0);
         }
     }
     return 0;
+}
+
+/* Allocate the big render arrays as zero-demand anonymous mappings. */
+static int gfx_lazy_init(void)
+{
+    if (!gfx_fb)
+        (void)wc_big_alloc((void **)(void *)&gfx_fb,
+                           GFX_MAX_W * GFX_MAX_H * (unsigned long)sizeof(uint32_t));
+    if (!gd)
+        (void)wc_big_alloc((void **)(void *)&gd, GD_MAX * (unsigned long)sizeof *gd);
+    if (!gd_attr)
+        (void)wc_big_alloc((void **)(void *)&gd_attr, GD_ATTR_MAX);
+    if (!g_decl_pool)
+        (void)wc_big_alloc((void **)(void *)&g_decl_pool, GR_DECL_POOL);
+    if (!g_css_cache)
+        (void)wc_big_alloc((void **)(void *)&g_css_cache,
+                           GCSS_LINKS * (unsigned long)GCSS_CAP);
+    if (!g_items)
+        (void)wc_big_alloc((void **)(void *)&g_items,
+                           GI_MAX * (unsigned long)sizeof *g_items);
+    if (!g_img_pool)
+        (void)wc_big_alloc((void **)(void *)&g_img_pool, GIMG_POOL);
+    if (!g_img_file)
+        (void)wc_big_alloc((void **)(void *)&g_img_file, BR_IMG_FILE_MAX);
+    if (!lcss_pool)
+        (void)wc_big_alloc((void **)(void *)&lcss_pool, LCSS_POOL_CAP);
+    return gfx_fb && gd && gd_attr && g_decl_pool && g_css_cache && g_items &&
+           g_img_pool && g_img_file && lcss_pool;
 }
 
 /* Rebuild the display list from last_html. Called from gfx_present when dirty. */
@@ -8342,13 +8873,22 @@ static void gfx_rebuild(void)
     if (fav_page && page_mode) { g_dirty = 0; return; }
     if (s[0] == '\0') { g_dirty = 0; return; }
     unsigned long pf0 = wc_ticks(), pf1, pf2, pf3;
-    g_frame_reset();
-    g_lcss_frame_reset();
-    scopy(g_css_base, sizeof g_css_base, current_url);
-    g_zoom = zoom_pct;
     int len = (int)last_html_len;
     if (len > 400000) len = 400000;
     if (len < 0) len = 0;
+    int doc_changed = (len != (int)g_built_len) || (digest != g_built_digest);
+    size_t lused = wc_lcss_used();
+    g_frame_reset();
+    g_lcss_frame_reset();
+    /* Small-page rebuilds (typing, hover, scroll, menus) keep the ~177 KiB
+     * libcss arena mapped: unmapping 16 MiB and faulting its pages again on
+     * every keypress spent CPU until the 60 s per-process limit killed the
+     * browser. A new document, or a big page such as Wikipedia (1.6 MiB
+     * arena that is rebuilt when its external CSS arrives), gives the arena
+     * back before Gumbo parses so PMM frames stay available. */
+    if (doc_changed || lused > 512u * 1024u) wc_lcss_release();
+    scopy(g_css_base, sizeof g_css_base, current_url);
+    g_zoom = zoom_pct;
     g_lcss_src_add(g_ua_css, slen(g_ua_css), 1);
     g_css_parse(g_ua_css, slen(g_ua_css), 0);
     if (g_extra_css) { g_lcss_src_add(g_extra_css, slen(g_extra_css), 1); g_css_parse(g_extra_css, slen(g_extra_css), 0); }
@@ -8397,6 +8937,7 @@ static void gfx_rebuild(void)
     g_perf_rebuilt = 1;
     g_log_modern();
     g_built_len = len;
+    g_built_digest = digest;
     g_built_focus = field_focus;
     g_dirty = 0;
 }
@@ -8461,7 +9002,7 @@ static void gfx_pump_fonts(void)
         if (g_fontfaces[i].state != 0) continue;
         g_fontfaces[i].state = 2;
         if (fetch_sync(g_fontfaces[i].url) != 0) continue;
-        unsigned long fl = read_net_into((unsigned char *)g_img_file, sizeof g_img_file);
+        unsigned long fl = read_net_into((unsigned char *)g_img_file, BR_IMG_FILE_MAX);
         if (fl < 12) continue;
         const unsigned char *d = g_img_file;
         int kind = 0;
@@ -8760,20 +9301,34 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             if (f) {
                 int lx = x + 7, ly = y + 4;
                 const char *s = f->value;
-                while (*s && ly + 12 < y + h - 2) {
-                    const char *e = s;
+                int l = (int)slen(s), base = 0, sa = -1, sb = -1, caret_drawn = 0;
+                if (focused) { gf_sel_range(f, &sa, &sb); gf_cur_clamp(f); }
+                while (ly + 12 < y + h - 2) {
+                    const char *e = s + base;
                     while (*e && *e != '\n') e++;
-                    if (e > s) gf_draw_text(lx, ly, s, (int)(e - s), 1, 0x1f2328, 0, 0, 0);
-                    if (focused && *e == '\0') {
-                        int cw = gf_text_w(s, (int)(e - s), 1, 0);
-                        gf_fill(lx + cw + 1, ly + 2, 1, 12, 0x0969da);
+                    int elen = (int)(e - (s + base));
+                    if (sa >= 0 && sb > base && sa < base + elen && elen > 0) {
+                        int q0 = sa > base ? sa - base : 0;
+                        int q1 = sb < base + elen ? sb - base : elen;
+                        if (q1 > q0) {
+                            int x1 = lx + gf_text_w(s + base, q0, 1, 0);
+                            int x2 = lx + gf_text_w(s + base, q1, 1, 0);
+                            gf_fill(x1, ly - 1, x2 - x1, 13, 0xbcd7fb);
+                        }
+                    }
+                    if (elen > 0) gf_draw_text(lx, ly, s + base, elen, 1, 0x1f2328, 0, 0, 0);
+                    if (focused && !caret_drawn && f->cur >= base && f->cur <= base + elen) {
+                        int cx = lx + gf_text_w(s + base, f->cur - base, 1, 0);
+                        gf_fill(cx, ly + 1, 1, 12, 0x0969da);
+                        caret_drawn = 1;
                     }
                     if (*e == '\0') break;
-                    s = e + 1;
+                    base += elen + 1;
                     ly += 13;
                 }
                 if (!f->value[0] && f->ph[0])
                     gf_draw_text(lx, ly, f->ph, slen(f->ph), 1, 0x8c959f, 0, 0, 0);
+                (void)l;
             }
             break;
         }
@@ -8791,16 +9346,26 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             shown[n] = '\0';
             txt = shown;
         }
-        if (txt) {
-            gf_draw_text(x + 7, ty, txt, slen(txt), 1, 0x1f2328, 0, 0, 0);
-            if (focused) {
-                int cw = gf_text_w(txt, slen(txt), 1, 0);
-                gf_fill(x + 7 + cw, ty + 2, 1, font->line_h - 4, 0x0969da);
+        {
+            int sa = -1, sb = -1;
+            if (focused && f) { gf_sel_range(f, &sa, &sb); gf_cur_clamp(f); }
+            if (txt && sa >= 0 && sb > sa) {
+                int x1 = x + 7 + gf_text_w(txt, sa, 1, 0);
+                int x2 = x + 7 + gf_text_w(txt, sb, 1, 0);
+                gf_fill(x1, y + 4, x2 - x1, h - 8, 0xbcd7fb);
             }
-        } else if (it->len && it->off + it->len <= g_pool_n) {
-            gf_draw_text(x + 7, ty, &g_pool[it->off], it->len, 1, 0x8c959f, 0, 0, 0);
-        } else if (focused) {
-            gf_fill(x + 7, ty + 2, 1, font->line_h - 4, 0x0969da);
+            if (txt) {
+                gf_draw_text(x + 7, ty, txt, slen(txt), 1, 0x1f2328, 0, 0, 0);
+                if (focused && f) {
+                    int cx = x + 7 + gf_text_w(txt, f->cur, 1, 0);
+                    gf_fill(cx, ty + 2, 1, font->line_h - 4, 0x0969da);
+                }
+            } else {
+                if (it->len && it->off + it->len <= g_pool_n)
+                    gf_draw_text(x + 7, ty, &g_pool[it->off], it->len, 1, 0x8c959f, 0, 0, 0);
+                if (focused)
+                    gf_fill(x + 7, ty + 2, 1, font->line_h - 4, 0x0969da);
+            }
         }
         break;
     }
@@ -9029,6 +9594,7 @@ static void g_scroll_reset_page(void)
     for (int i = 0; i < GSCROLL_MAX; i++) { g_scroll_sy[i] = 0; g_scroll_sx[i] = 0; }
     g_scroll_focus = -1;
     g_sb_drag = -1;
+    g_field_drag_fi = -1;
     g_n_scrollkey = g_n_scrolldrag = 0;
 }
 

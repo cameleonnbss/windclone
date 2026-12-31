@@ -794,6 +794,18 @@ void http_cookie_observe(const uint8_t *r, int n)
     }
 }
 
+/* One Set-Cookie value decoded from an HTTP/2 HEADERS block. */
+void http_cookie_observe_value(const char *value)
+{
+    cookie_ensure_user();
+    if (!value || !value[0]) return;
+    if (!settings_cookies_enabled()) {
+        serial_write("http: cookies blocked by privacy\n");
+        return;
+    }
+    cookie_store_line(value);
+}
+
 int http_cookie_count(void)
 {
     cookie_ensure_user();
@@ -957,6 +969,27 @@ void http_clear_redirect(void)
 {
     redirect_pending = 0;
     redirect_to[0] = '\0';
+}
+
+/* HTTP/2 response headers arrive decoded (name/value pairs). Record a 3xx
+ * Location with the same hand-off http_store() uses for HTTP/1.1. */
+void http_set_redirect(const char *loc, int status)
+{
+    if (!loc || !loc[0]) return;
+    if (!(status == 301 || status == 302 || status == 303 ||
+          status == 307 || status == 308)) return;
+    int llen = 0;
+    while (loc[llen] && llen < URL_MAX - 1) {
+        redirect_to[llen] = loc[llen];
+        llen++;
+    }
+    redirect_to[llen] = '\0';
+    if (llen > 0) {
+        redirect_pending = 1;
+        serial_write("https: redirect to ");
+        serial_write(redirect_to);
+        serial_write("\n");
+    }
 }
 
 static int build_request(uint8_t *out, int cap)

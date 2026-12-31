@@ -30,6 +30,8 @@
 #include "audio_aac.c"
 
 #define VIDEO_FILE_MAX  (VIDBUF_HDR_CAP + VIDBUF_RING_CAP)
+#define VP_ANNEXB_BYTES (VIDEO_FILE_MAX + 4096)
+#define VP_RGB_BYTES    (JPEG_MAX_W * JPEG_MAX_H * 3)
 #define VIDEO_PATH_MAX  2048
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
@@ -47,7 +49,11 @@ static unsigned long first_frame_bytes = 0;
 static unsigned long last_parse_flen = 0;
 static long     fetch_fd = -1;
 static int      download_done = 0;
+#ifdef WC_BIG_VIDEO
+static unsigned char *rgb;
+#else
 static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
+#endif
 static int h264_nal_len = H264_NAL_LEN;
 static unsigned char sps_pps_buf[1024];
 static int sps_pps_len = 0;
@@ -62,7 +68,11 @@ static long     audio_total_samples = 0;
 static int      audio_decoded = 0;
 static int16_t *aac_pcm_buf = 0;
 /* Shared PCM storage for AAC (in-file or separate audio stream). */
+#ifdef WC_BIG_VIDEO
+static int16_t *vp_aac_pcm;
+#else
 static int16_t  vp_aac_pcm[1 << 17];
+#endif
 struct vp_cue { unsigned long start_ms, end_ms; char text[72]; };
 static struct vp_cue vp_cues[32];
 static int vp_cue_n = 0;
@@ -1028,7 +1038,11 @@ static int parse_mp4(void)
 /* --- playback ----------------------------------------------------------- */
 static storage_t h264_storage;
 static int h264_storage_init = 0;
+#ifdef WC_BIG_VIDEO
+static unsigned char *annexb_buf;
+#else
 static unsigned char annexb_buf[VIDEO_FILE_MAX + 4096];
+#endif
 static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_size,
                                unsigned char *out, int outcap, int maxw, int maxh,
                                int *ow, int *oh)
@@ -1050,7 +1064,7 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
         nal_offsets[nal_count] = ab_pos;
         nal_sizes[nal_count] = sps_pps_nal_sz[si];
         nal_count++;
-        for (int i = 0; i < sps_pps_nal_sz[si] && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+        for (int i = 0; i < sps_pps_nal_sz[si] && ab_pos < (int)VP_ANNEXB_BYTES - 4; i++) {
             annexb_buf[ab_pos++] = sps_pps_buf[sps_pps_nal_off[si] + i];
         }
     }
@@ -1076,8 +1090,8 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
         annexb_buf[ab_pos++] = 0;
         annexb_buf[ab_pos++] = 0;
         annexb_buf[ab_pos++] = 1;
-        if (ab_pos < (int)sizeof(annexb_buf) - 4) {
-            unsigned int room = (unsigned int)((int)sizeof(annexb_buf) - 4 - ab_pos);
+        if (ab_pos < (int)VP_ANNEXB_BYTES - 4) {
+            unsigned int room = (unsigned int)((int)VP_ANNEXB_BYTES - 4 - ab_pos);
             unsigned int take = nl < room ? nl : room;
             memcpy(annexb_buf + ab_pos, data + pos, take);
             ab_pos += (int)take;
@@ -1254,10 +1268,10 @@ static int decode_frame(int idx)
     if (v_h264)
         r = h264_decode_frame(fptr,
                               (int)vframes[idx].size, h264_nal_len, rgb,
-                              (int)sizeof rgb, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
+                              (int)VP_RGB_BYTES, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
     else
         r = jpeg_decode(fptr,
-                        (int)vframes[idx].size, rgb, (int)sizeof rgb, &w, &h);
+                        (int)vframes[idx].size, rgb, (int)VP_RGB_BYTES, &w, &h);
     if (r != JPEG_OK) {
         unsigned n = app_str(logline, 0, "vidplay: decode failed frame ",
                              sizeof logline);
@@ -1401,7 +1415,13 @@ static uint64_t vp_clock_tick = 0;
 static int vp_key_esc = 0;
 static int vp_key_esc_num = 0;
 static int vp_ui_dirty = 0;
+#ifdef WC_BIG_VIDEO
+static int16_t *vp_scaled_pcm;
+static int16_t *pcm16_buf;
+#else
 static int16_t vp_scaled_pcm[VP_PCM_SCRATCH];
+static int16_t pcm16_buf[524288];
+#endif
 
 static int vp_step_for_rate(unsigned rate)
 {
@@ -2775,7 +2795,7 @@ void vidplay_main(int argc, char **argv)
              * audio-master clock can drive the frames (sync mid/end). */
             unsigned long nsamples = 480UL * 22050UL;
             if (nsamples > 524288UL) nsamples = 524288UL;
-            static int16_t pcm16[524288];
+            int16_t *pcm16 = pcm16_buf;
             for (unsigned long i = 0; i < nsamples; i++)
                 pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
             long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);

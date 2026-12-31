@@ -21,6 +21,7 @@ static void fav_add_current(void);
 static void fav_remove(int idx);
 static void fav_open_idx(int idx);
 static void fav_page_open(void);
+static int gfx_theme_dark(void);
 
 /* gfx_present() only wants to know whether the window is still mapped, but
  * wc_wm_pointer() hands out the latched clicks exactly once. Keep any click
@@ -835,15 +836,22 @@ static void gfx_draw_suggest(void)
     int y0 = ui_newtab ? 192 : 60;
     if (n == 0) return;
     int h = n * 24 + 6;
-    gf_rrect_fill(x + 3, y0 + 4, w, h, 8, 0x0b0b0b);
-    gf_rrect_fill(x, y0, w, h, 8, 0x2d2d2d);
-    gf_rrect_border(x, y0, w, h, 8, 1, 0x4a4a4a);
+    int dark = gfx_theme_dark();
+    uint32_t s_bg = dark ? 0x2d2d2d : 0xffffff;
+    uint32_t s_bd = dark ? 0x4a4a4a : 0xcfcfcf;
+    uint32_t s_sel = dark ? 0x3d3d3d : 0xe8f1fb;
+    uint32_t s_ink = dark ? 0xe0e0e0 : 0x1a1a1a;
+    uint32_t s_dim = dark ? 0x8a8a8a : 0x5a5a5a;
+    uint32_t s_acc = dark ? 0x9ad8ff : 0x0f6cbd;
+    gf_rrect_fill(x + 3, y0 + 4, w, h, 8, dark ? 0x0b0b0b : 0xc9ced4);
+    gf_rrect_fill(x, y0, w, h, 8, s_bg);
+    gf_rrect_border(x, y0, w, h, 8, 1, s_bd);
     for (int i = 0; i < n; i++) {
         int ry = y0 + 3 + i * 24;
-        if (i == 0) gf_rrect_fill(x + 4, ry, w - 8, 23, 5, 0x3d3d3d);
-        gfx_mask(x + 10, ry + 7, ico_page, 9, i == 0 ? 0x9ad8ff : 0x8a8a8a);
-        gfx_text_clip(x + 26, ry + 5, s[i].title, 1, i == 0 ? 0xffffff : 0xe0e0e0, 180);
-        gfx_text_clip(x + 210, ry + 6, s[i].url, 0, i == 0 ? 0x9ad8ff : 0x8a8a8a, w - 220);
+        if (i == 0) gf_rrect_fill(x + 4, ry, w - 8, 23, 5, s_sel);
+        gfx_mask(x + 10, ry + 7, ico_page, 9, i == 0 ? s_acc : s_dim);
+        gfx_text_clip(x + 26, ry + 5, s[i].title, 1, i == 0 ? (dark ? 0xffffff : 0x0f3d66) : s_ink, 180);
+        gfx_text_clip(x + 210, ry + 6, s[i].url, 0, i == 0 ? s_acc : s_dim, w - 220);
     }
     gf_clip_set(0, 0, GFX_W, GFX_H);
 }
@@ -892,7 +900,7 @@ static const char *const gfx_menu_symbol[GFX_MENU_N] = {
 };
 static const char *const gfx_sub_label[2][3] = {
     { "Zoom +", "Zoom -", "Zoom 100%" },
-    { "Mode lecture", "Plein écran", "" }
+    { "Mode lecture", "Plein écran", "À propos de WindClone" }
 };
 static const char *const gfx_sub_key[2][3] = {
     { "Ctrl++", "Ctrl+-", "Ctrl+0" },
@@ -919,22 +927,27 @@ static void menu_toggle(void)
 static void gfx_draw_submenu(void)
 {
     if (ui_submenu < 0) return;
-    int n = ui_submenu == 0 ? 3 : 2;
+    int n = 3;
     int w = 170, h = n * GFX_MENU_ROW + 8;
     int x = GFX_MENU_X - w - 2;
     int y = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
     if (y + h > GFX_H - 4) y = GFX_H - 4 - h;
-    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0b0b);
-    gf_rrect_fill(x, y, w, h, 8, 0x2d2d2d);
-    gf_rrect_border(x, y, w, h, 8, 1, 0x4a4a4a);
+    int dark = gfx_theme_dark();
+    uint32_t mbg = dark ? 0x2d2d2d : 0xffffff;
+    uint32_t mbd = dark ? 0x4a4a4a : 0xcfcfcf;
+    uint32_t mink = dark ? 0xf0f0f0 : 0x1a1a1a;
+    uint32_t mdim = dark ? 0x9a9a9a : 0x5a5a5a;
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, dark ? 0x0b0b0b : 0xc9ced4);
+    gf_rrect_fill(x, y, w, h, 8, mbg);
+    gf_rrect_border(x, y, w, h, 8, 1, mbd);
     for (int i = 0; i < n; i++) {
         int ry = y + 4 + i * GFX_MENU_ROW;
         const char *lab = gfx_sub_label[ui_submenu][i];
-        gf_draw_text(x + 12, ry + 5, lab, slen(lab), 1, 0xf0f0f0, 0, 0, 0);
+        gf_draw_text(x + 12, ry + 5, lab, slen(lab), 1, mink, 0, 0, 0);
         const char *k = gfx_sub_key[ui_submenu][i];
         if (k[0]) {
             int kw = gf_text_w(k, slen(k), 0, 0);
-            gf_draw_text(x + w - 10 - kw, ry + 5, k, slen(k), 0, 0x9a9a9a, 0, 0, 0);
+            gf_draw_text(x + w - 10 - kw, ry + 5, k, slen(k), 0, mdim, 0, 0, 0);
         }
     }
 }
@@ -943,30 +956,40 @@ static void gfx_draw_menu(void)
 {
     gf_clip_reset();
     int x = GFX_MENU_X, y = GFX_MENU_Y, w = GFX_MENU_W, h = GFX_MENU_H;
-    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0b0b);
-    gf_rrect_fill(x, y, w, h, 8, 0x2b2b2b);
-    gf_rrect_border(x, y, w, h, 8, 1, 0x4a4a4a);
+    int dark = gfx_theme_dark();
+    uint32_t mbg = dark ? 0x2b2b2b : 0xffffff;
+    uint32_t mbd = dark ? 0x4a4a4a : 0xcfcfcf;
+    uint32_t mink = dark ? 0xf0f0f0 : 0x1a1a1a;
+    uint32_t mdim = dark ? 0x9a9a9a : 0x5a5a5a;
+    uint32_t macc = dark ? 0x9ad8ff : 0x0f6cbd;
+    uint32_t mwarn = dark ? 0xfbbf24 : 0xb45309;
+    uint32_t msymbg = dark ? 0x3a3a3a : 0xedf1f5;
+    uint32_t msym = dark ? 0xd0d0d0 : 0x333333;
+    uint32_t msep = dark ? 0x3f3f3f : 0xe5e5e5;
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, dark ? 0x0b0b0b : 0xc9ced4);
+    gf_rrect_fill(x, y, w, h, 8, mbg);
+    gf_rrect_border(x, y, w, h, 8, 1, mbd);
     for (int i = 0; i < GFX_MENU_N; i++) {
         int ry = gfx_menu_row_y(i);
         const char *label = gfx_menu_label[i];
-        int col = 0xf0f0f0;
-        if (i == 1 && fav_page) col = 0x4cc2ff;
-        if (i == 4 && cookie_site[0] && cookie_blocked(cookie_site)) col = 0xfbbf24;
-        if (i == 5 || i == 6) col = ui_submenu >= 0 ? 0x9ad8ff : 0xf0f0f0;
-        gf_rrect_fill(x + 12, ry + 4, 14, 14, 4, 0x3a3a3a);
-        gf_draw_text(x + 16, ry + 5, gfx_menu_symbol[i], 1, 0, 0xd0d0d0, 1, 0, 0);
+        int col = mink;
+        if (i == 1 && fav_page) col = macc;
+        if (i == 4 && cookie_site[0] && cookie_blocked(cookie_site)) col = mwarn;
+        if (i == 5 || i == 6) col = ui_submenu >= 0 ? macc : mink;
+        gf_rrect_fill(x + 12, ry + 4, 14, 14, 4, msymbg);
+        gf_draw_text(x + 16, ry + 5, gfx_menu_symbol[i], 1, 0, msym, 1, 0, 0);
         gf_draw_text(x + 34, ry + 5, label, slen(label), 1, col, 0, 0, 0);
         const char *k = gfx_menu_key[i];
         if (k[0]) {
             int kw = gf_text_w(k, slen(k), 0, 0);
-            gf_draw_text(x + w - 12 - kw, ry + 5, k, slen(k), 0, 0x9a9a9a, 0, 0, 0);
+            gf_draw_text(x + w - 12 - kw, ry + 5, k, slen(k), 0, mdim, 0, 0, 0);
         } else if (i == 5 || i == 6) {
             const char *arrow = ">";
-            gf_draw_text(x + w - 18, ry + 5, arrow, 1, 0, 0x9a9a9a, 0, 0, 0);
+            gf_draw_text(x + w - 18, ry + 5, arrow, 1, 0, mdim, 0, 0, 0);
         }
         if (i == 0 || i == 4) {
             int sy = ry + GFX_MENU_ROW - 1;
-            gf_fill(x + 10, sy, w - 20, 1, 0x3f3f3f);
+            gf_fill(x + 10, sy, w - 20, 1, msep);
         }
     }
     gfx_draw_submenu();
@@ -975,7 +998,7 @@ static void gfx_draw_menu(void)
 static int gfx_submenu_click(int x, int y)
 {
     if (ui_submenu < 0) return 0;
-    int n = ui_submenu == 0 ? 3 : 2;
+    int n = 3;
     int w = 170, h = n * GFX_MENU_ROW + 8;
     int sx = GFX_MENU_X - w - 2;
     int sy = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
@@ -1001,7 +1024,8 @@ static int gfx_submenu_click(int x, int y)
         else zoom_step(0);
     } else {
         if (idx == 0) reader_toggle();
-        else fullscreen_toggle();
+        else if (idx == 1) fullscreen_toggle();
+        else version_page();
     }
     render_screen();
     return 1;
@@ -1112,21 +1136,27 @@ static void gfx_popup_open(int kind, int tab, int x, int y)
 static void gfx_draw_popup(void)
 {
     gf_clip_reset();
+    int dark = gfx_theme_dark();
     int x = popup_x, y = popup_y, w = POPUP_W, h = gfx_popup_height();
-    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0f16);
-    gf_rrect_fill(x, y, w, h, 8, 0x232a36);
-    gf_rrect_border(x, y, w, h, 8, 1, 0x4b5568);
+    uint32_t pbg = dark ? 0x232a36 : 0xffffff;
+    uint32_t pbd = dark ? 0x4b5568 : 0xcfcfcf;
+    uint32_t psel = dark ? 0x35506b : 0xe8f1fb;
+    uint32_t pink = dark ? CH_TEXT : 0x1a1a1a;
+    uint32_t psep = dark ? 0x3f4a5c : 0xe5e5e5;
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, dark ? 0x0b0f16 : 0xc9ced4);
+    gf_rrect_fill(x, y, w, h, 8, pbg);
+    gf_rrect_border(x, y, w, h, 8, 1, pbd);
     int n = gfx_popup_rows();
     for (int i = 0; i < n; i++) {
         int ry = y + 4 + i * POPUP_ROW;
         const char *label = gfx_popup_label(i);
         int on = (i == popup_sel);
         if (on)
-            gf_rrect_fill(x + 4, ry, w - 8, POPUP_ROW - 2, 4, 0x35506b);
+            gf_rrect_fill(x + 4, ry, w - 8, POPUP_ROW - 2, 4, psel);
         gf_draw_text(x + 12, ry + 4, label, slen(label), 1,
-                     on ? 0xffffff : CH_TEXT, 0, 0, 0);
+                     on ? (dark ? 0xffffff : 0x0f3d66) : pink, 0, 0, 0);
         if (i + 1 < n && gfx_popup_sep_after(i))
-            gf_fill(x + 10, ry + POPUP_ROW - 1, w - 20, 1, 0x3f4a5c);
+            gf_fill(x + 10, ry + POPUP_ROW - 1, w - 20, 1, psep);
     }
 }
 
@@ -1560,7 +1590,7 @@ static void gfx_draw_newtab(void)
         }
     }
     const char *hint = "Ctrl+T nouvel onglet  -  Ctrl+L adresse  -  Ctrl+D favori  -  F5 actualiser";
-    gf_draw_text(16, GFX_H - 16, hint, slen(hint), 0, dim, 0, 0, 0);
+    gf_draw_text(44, GFX_H - 24, hint, slen(hint), 0, dim, 0, 0, 0);
 }
 
 static int gfx_newtab_click(int x, int y)
@@ -2171,6 +2201,18 @@ static int gfx_select_option_at(int x, int y)
         f->selected = (uint8_t)idx;
         scopy(f->value, sizeof f->value, f->opt_val[idx]);
         g_select_fi = -1;
+        {
+            char lb[128];
+            int ln = 0;
+            const char *pre = "browser: select pick name=";
+            while (*pre && ln < 110) lb[ln++] = *pre++;
+            for (int k = 0; f->name[k] && ln < 110; k++) lb[ln++] = f->name[k];
+            pre = " value=";
+            while (*pre && ln < 120) lb[ln++] = *pre++;
+            for (int k = 0; f->opt_val[idx][k] && ln < 124; k++) lb[ln++] = f->opt_val[idx][k];
+            lb[ln++] = '\n';
+            wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+        }
         g_dirty = 1;
         render_screen();
         return 1;
@@ -2269,6 +2311,7 @@ static void gfx_scrollbox_drag_end(void) { g_sb_drag = -1; }
 
 static int gfx_click(int x, int y)
 {
+    int raw_x = x, raw_y = y;
     if (img_mode) return 0;
     if (g_file_pick_fi >= 0) return gfx_file_pick_click(x, y);
     if (g_select_fi >= 0) {
@@ -2436,6 +2479,15 @@ static int gfx_click(int x, int y)
             g_select_x = GFX_PAGE_X + it->x;
             g_select_y = oy + it->y;
             g_select_w = it->w;
+            {
+                char lb[96];
+                int ln = 0;
+                const char *pre = "browser: select open name=";
+                while (*pre && ln < 90) lb[ln++] = *pre++;
+                for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+            }
             g_dirty = 1;
             render_screen();
             return 1;
@@ -2465,10 +2517,57 @@ static int gfx_click(int x, int y)
         field_focus = fi;
         field_active = 1;
         addr_edit = 0;
+        if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD || f->kind == GFK_TEXTAREA) {
+            int oldcur = f->cur;
+            int ta = (f->kind == GFK_TEXTAREA);
+            f->cur = (int16_t)gf_caret_at(f, (qx - it->x) - 7, (qy - it->y) - (ta ? 4 : 0), ta);
+            if (click_mods & 2) { if (f->sel < 0) f->sel = (int16_t)oldcur; }
+            else f->sel = -1;
+            g_field_drag_fi = fi;
+            g_field_drag_anchor = f->sel >= 0 ? f->sel : f->cur;
+            g_field_drag_x = raw_x; g_field_drag_y = raw_y; g_field_drag_moved = 0;
+        } else {
+            g_field_drag_fi = -1;
+        }
         scopy(status, sizeof status, "CHAMP ACTIF - ENTREE POUR VALIDER");
         g_dirty = 1;
         render_screen();
         return 1;
+    }
+    /* labels activate their field: for=id or a control inside the label */
+    if (scroll_clip == 0) {
+        for (int i = g_lbl_n - 1; i >= 0; i--) {
+            struct g_lbl_hit *lh = &g_lbl_hits[i];
+            if (qx < lh->x || qx >= lh->x + lh->w || qy < lh->y || qy >= lh->y + lh->h) continue;
+            int fi = gf_label_field(lh->node);
+            if (fi < 0) continue;
+            struct gf_field *f = &g_fields[fi];
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            g_field_drag_fi = -1;
+            if (f->kind == GFK_CHECKBOX) f->checked = !f->checked;
+            else if (f->kind == GFK_RADIO) {
+                f->checked = 1;
+                for (int k = 0; k < g_fields_n; k++)
+                    if (k != fi && g_fields[k].kind == GFK_RADIO &&
+                        g_fields[k].form == f->form && seq(g_fields[k].name, f->name))
+                        g_fields[k].checked = 0;
+            } else if (f->kind == GFK_TEXT || f->kind == GFK_PASSWORD || f->kind == GFK_TEXTAREA) {
+                f->cur = (int16_t)slen(f->value);
+                f->sel = -1;
+            }
+            char lb[96];
+            int ln = 0;
+            const char *pre = "browser: label click field=";
+            while (*pre && ln < 90) lb[ln++] = *pre++;
+            for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
+            lb[ln++] = '\n';
+            wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+            g_dirty = 1;
+            render_screen();
+            return 1;
+        }
     }
     /* links (topmost first) */
     {
@@ -2543,6 +2642,39 @@ static int gfx_click(int x, int y)
         return 1;
     }
     return 0;
+}
+
+/* Mouse drag inside the focused text field extends the selection from the
+ * anchor set by the click (used by the main loop while the left button is
+ * held). Returns 1 when the point is over the field. */
+static int gfx_field_drag(int sx, int sy)
+{
+    if (!page_mode || addr_edit || img_mode || !field_active) return 0;
+    if (g_field_drag_fi < 0 || g_field_drag_fi != field_focus || g_field_drag_fi >= g_fields_n) return 0;
+    if (!g_field_drag_moved) {
+        int dx = sx - g_field_drag_x, dy = sy - g_field_drag_y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx <= 2 && dy <= 2) return 1;
+        g_field_drag_moved = 1;
+    }
+    int fi = g_field_drag_fi;
+    struct gf_field *f = &g_fields[fi];
+    if (f->kind != GFK_TEXT && f->kind != GFK_PASSWORD && f->kind != GFK_TEXTAREA) return 0;
+    struct g_field_box *b = &g_field_box[fi];
+    if (!b->valid) return 0;
+    int qx = sx - GFX_PAGE_X;
+    int qy = sy - (GFX_BODY_Y - g_page_scroll) - g_body_shift;
+    if (qy < b->y || qy >= b->y + b->h || qx < b->x || qx >= b->x + b->w) return 0;
+    int ta = (f->kind == GFK_TEXTAREA);
+    int idx = gf_caret_at(f, qx - b->x - 7, qy - b->y - (ta ? 4 : 0), ta);
+    if (idx != f->cur || f->sel != g_field_drag_anchor) {
+        f->sel = g_field_drag_anchor;
+        f->cur = (int16_t)idx;
+        g_dirty = 1;
+        render_screen();
+    }
+    return 1;
 }
 
 /* --- lazy image pump -------------------------------------------------- */

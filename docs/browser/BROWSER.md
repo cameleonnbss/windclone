@@ -168,9 +168,11 @@ persistants, formulaires POST, historique et favoris persistants dans
 
 ## Differences connues avec Edge
 
-- Le rendu reste un moteur HTML/CSS interne (pas Chromium) : pas de
-  `background-image: url(...)`, pas de police web telechargee (`@font-face`
-  reconnu mais police bitmap interne), `calc()` ne melange pas px et %.
+- Le rendu reste un moteur HTML/CSS interne (pas Chromium) : la liste exacte
+  de ce qui est supporte et de ce qui manque, tenue a jour pour l'ISO 0.1.807,
+  est en fin de document (section « Rendu exact : supporte et manquant ») ;
+  les limitations historiques des sections precedentes peuvent avoir ete
+  levees par les lots suivants.
 - Les URL longues en gras (titre h1) peuvent perdre une espace a cause du
   retour a la ligne du moteur ; les titres de page d'erreur sont gardes courts.
 - Le noyau ne mene qu'une requete reseau a la fois : le chargement des onglets
@@ -182,8 +184,8 @@ persistants, formulaires POST, historique et favoris persistants dans
   correspond au site courant ; les cookies sont stockes par le noyau dans
   `/Users/<user>/cookies.txt` et l'ecran passe par `SYS_COOKIE_CTL 109`.
   Cache : cache disque simple des pages HTTP GET hors YouTube, TTL 120 s,
-  pas de cache pour HTTPS ni pour les images. Telechargements : pas de
-  dossier ni de reprise de telechargement ; le bouton Supprimer efface le
+  pas de cache pour HTTPS ni pour les images. Telechargements : le dossier `/Telechargements` est cree a la demande depuis
+  0.1.801 ; pas de reprise de telechargement ; le bouton Supprimer efface le
   fichier. Restauration de session : l'onglet actif peut etre une page
   `about:` (`about:historique`, `about:cookies`), les onglets
   d'arriere-plan ne reprennent que les URL HTTP(S) ; pas d'etat de
@@ -978,13 +980,10 @@ persistants, formulaires POST, historique et favoris persistants dans
   CONNECT, `-k` pour un certificat auto-signe), journal
   `shell: curl url=https://... proxy=...`; scenario `cmd-test.py lot17d`
   (serveur proxy avec vrai `do_CONNECT`).
-- **HTTP/2** : non implemente volontairement. Le noyau a un TCP mono-flux et
-  le client TLS BearSSL est epingle TLS 1.2/HTTP/1.1 ; un vrai HTTP/2 exige
-  ALPN, trames binaires, HPACK, multiplexage et controle de flux, soit un
-  nouveau transport complet pour un gain nul sur les pages locales et le
-  budget RAM de 72 Mio. `curl --http2` continue donc a le dire clairement
-  (`shell: curl http2 unsupported - using HTTP/1.1`) et sert la page en
-  HTTP/1.1 ; le proxy HTTPS CONNECT est livre a la place.
+- **HTTP/2** : etat 0.1.780 (non implemente). Voir le lot 0.1.844 ci-dessous :
+  le navigateur utilise maintenant un vrai HTTP/2 sur TLS (ALPN h2, trames
+  binaires, HPACK), `curl --http2` garde son repli HTTP/1.1 explicite
+  (`shell: curl http2 unsupported - using HTTP/1.1`).
 - **Favoris editables (0.1.780)** : `about:favoris` affiche une ligne par
   favori avec boutons `[<] [>] [R] [X]` (zones cliquables) et clavier
   (fleches haut/bas pour selectionner, `R` renommer avec saisie en ligne,
@@ -1222,6 +1221,229 @@ Lecture :
   pastille « N alertes » le signale sans bloquer.
 
 
+## Lot navigateur 0.1.801 : memoire, fidelite Edge et rendu exact (integre sur main 0.1.807)
+
+- **Lancement sous la main 0.1.800** : sur l'ISO 0.1.800 construite avec la
+  carte memoire courante (~46 Mio utilisables en QEMU `-m 512`), le binaire
+  `browser` decomposait encore environ 33 Mio de bss et echouait au chargement
+  ELF (`out of physical frames`, puis `exceeds the per-process memory limit`).
+  Sans toucher au noyau ni aux autres lots, les grands tampons du navigateur
+  passent a la demande par `wc_mmap` (`src/user/wcbig.h`) : `page`,
+  `last_html`, `img_file` et `img_rgb` dans `src/browser/browser.c`
+  (`WC_BIG_JPEG`), `jpg_planes` dans `src/user/jpeg.h`, `png_dec_raw` dans
+  `src/user/png.h` ; `read_big()` touche les pages par morceaux avant de lire
+  `/net/fetched` (les copies noyau exigent des pages presentes). Les tampons
+  video, H.264 et PCM du lecteur integre (`annexb_buf`, `h264bsd_heap`, `rgb`,
+  `vp_scaled_pcm`, `vp_aac_pcm`, `pcm16_buf`) sont aussi des `wc_mmap` a la
+  demande sous `WC_BIG_VIDEO` (`src/user/vidplay_embed.c`,
+  `src/user/h264bsd_freestanding.h`, `src/browser/browser.c`) : le rendu d'une
+  page reelle HTTPS longue (Wikipedia, 400 913 octets) ne epuise plus les
+  ~46 Mio de RAM utilisables (avant ce deplacement : `OOM pmm_alloc_frame
+  exhausted (free 0 frames)` pendant le rendu). Taille finale mesuree : texte
+  2 957 022, donnees 44 952, bss 9 304 336, total `dec` 12 306 310 octets
+  (contre 36 231 606 avant). Les captures de cette section sont des PNG reels
+  produits par QEMU (`_shot_png`, en-tete PNG verifiee).
+- **Fidelite Edge corrigee** : l'onglet Nouvel onglet s'intitule « Nouvel
+  onglet » (et non « Accueil ») ; l'aide en bas du nouvel onglet est remontee
+  dans la fenetre et decalee apres le rail lateral ; la barre de defilement de page n'apparait plus sur une
+  page plus courte que la zone de contenu (`g_page_h` borne a `GFX_BODY_H`) ;
+  les menus trois points, sous-menus, suggestions de l'omnibox et menus
+  contextuels suivent le theme clair/sombre (blanc sous theme clair, sombre
+  sous theme sombre) ; une URL saisie dans la barre d'adresse qui designe un
+  fichier telechargeable (`.txt`, archive, document, sans etre une image ou
+  une video) lance le telechargement sans quitter la page, par le meme chemin
+  que les liens numerotes ; le dossier de destination est cree s'il manque
+  (`wc_mkdir`), journal `browser: download url ...`, `browser: download start
+  ...`, `browser: downloaded N bytes to /Telechargements/fichier.txt`.
+- **HTTP/2** : etat 0.1.801 (non implemente). Voir le lot 0.1.844 ci-dessous :
+  le navigateur fait maintenant du HTTP/2 reel sur TLS (ALPN h2, HPACK,
+  `http2=1`) ; `curl --http2` garde son repli HTTP/1.1.
+- **Preuves ISO 0.1.807** : main avait avance pendant le lot (0.1.804
+  `4334e8e0`, 0.1.805 `8bb9ddd4`, 0.1.806 `ae1d8a16`, autres lots) ; la
+  branche a fusionne `origin/main` jusqu'a 0.1.806 sans reecriture, puis
+  `WC_VERSION` passe a 0.1.807 et le commit `5fb4ec99` est pousse sur main.
+  ISO finale `windclone-0.1.807.iso` SHA-256
+  `25c72d29632e7daede91801899ca566f740bc10e3b0cd9a6399cedfa8193b1a1`
+  (164 409 344 octets, build `make -j4` rc=0 ; la documentation n'entre pas
+  dans l'ISO). Les 13 scenarios navigateur rejoues sur cette ISO finale
+  donnent tous rc=0 : `edge-v2.py` (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py`
+  (`EDGE V2 REAL HTTPS OK`, 3 ok : example.com, github.com,
+  fr.wikipedia.org/wiki/Windows_11) ; `edgechrome` (1 ok, 0 echec) ;
+  `edgecss` (rc=0, `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6
+  fontface=1`, 66 items) ; `edge-fidelite` (`EDGE FIDELITE TEST OK`, 6 groupes
+  ok, 0 echec, Wikipedia 400 913 octets rendue et defilee) ; `browserjs`
+  (`scripts=3 ok=2 erreurs=1` attendu, `title JS WindClone`) ; `tls` (rc=0,
+  TLS 1.2) ; `tlscert` (rc=0, certificat auto-signe rejete) ; `browserhttps`
+  (rc=0, `https: status 2`) ; `https_real` (rc=0, example.com et github.com en
+  TLS 1.2 valide) ; `navigateur-lot2` (`NAVIGATEUR LOT2 TEST OK`, 7 ok) ;
+  `navigateur-lot3` (`NAVIGATEUR LOT3 TEST OK`, 5 ok) ; `dlprogress` (barre,
+  pourcentage, vitesse, Annuler supprime le partiel, telechargement normal
+  termine). `test-python.py` rc=0 : `PYTHON TEST OK (59 script markers,
+  MicroPython via /bin/sh)`.
+  `make test-cxx` rc=2 : un seul echec, preexistant de l'autre lot unix 0.1.806
+  dans `coreutils host tests` (`FAIL env_set`, `got: (vide)`, `want: FOO=baz`,
+  121 passed, 1 failed ; zone unix non touchee par ce lot) ; tous les autres
+  tests passent : pax 14/0, part 13/0, htmlui/expr/explorer nat/filter/detail/
+  notewin OK, browser_layout 329 ok, taskmgr 23 ok, wincraft_logic OK,
+  wincraft_survival OK, awk 91/0, tar 94/0, make 189/189, cron 299/299,
+  dfdu 47/0, locale 143/143, wincraft_biomes 723 ok, wincraft_caves 194/0,
+  cu 39/0, users 64/0, wcpkg 49/0, win32_seh 43/0, tmpfs 266 ok, sh_core
+  57/0, top 17/0, utime 38 ok, sh 100/0, text 244/0, toybox 72 ok, tar 261/0,
+  utimes 33/0.
+  Captures : les captures du lot (`edge-v2-*.png`, `edge-v2-real-*.png`,
+  `edge-fidelite-*.png`, `navigateur-lot2/3-*.png`, `edgechrome-0.1.801-*.png`,
+  `edgecss-0.1.801.png`) et les 396 PNG de `captures/` scannes ont un en-tete
+  PNG valide (`\x89PNG\r\n\x1a\n`) ; aucun PPM renomme. Captures cles ouvertes
+  a l'oeil (edgechrome newtab/menus, edge-v2 tabs, edge-v2-real Wikipedia,
+  edge-fidelite Wikipedia defilee) : pages ouvertes et lisibles.
+
+### Rendu exact : supporte et manquant
+
+Etat verifie par les scenarios de l'ISO 0.1.807 (les compteurs de chaque
+scenario sont donnes avec les preuves ci-dessus). Cette liste est la reference
+pour ce qui s'affiche ou non ; une fonction absente n'est pas simulee.
+
+#### HTML
+
+Supporte :
+- HTML5 via gumbo-parser 0.10.1 (repli analyseur maison), documents, titres,
+  paragraphes, blocs et lignes, listes, liens, tableaux (bordures, en-tetes,
+  `colspan`/`rowspan`), sauts et entites courantes.
+- Formulaires : `form` GET/POST `application/x-www-form-urlencoded`, `input`
+  texte/mot de passe/cache/case/radio/nombre/e-mail/envoye, `select` simple et
+  multiple (Ctrl+clic), `textarea`, `button`, `label`, `input type=file` avec
+  selecteur de fichier du VFS ; validation HTML5 de base (`required`, `email`,
+  `number` min/max, `pattern`, message d'erreur et `:invalid`).
+- Images `img` (`src`, `alt`, `srcset`), feuilles `<style>`, `<link>` et
+  `@import`, `meta http-equiv="refresh"` (2 sauts max, delai <= 5 s, schemas
+  `javascript:`/`data:` refuses), pages `about:` internes, pages `edge://`
+  internes (`edge://newtab`, `home`, `favorites`, `history`, `downloads`,
+  `cookies`, `settings`, `version`, alias `about:version`) et page d'erreur
+  `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.844), lecture
+  video YouTube via lecteur integre.
+
+Manque :
+- `iframe`, `frame`, `object`/`embed`, `canvas`, `audio`/`video` HTML natifs,
+  SVG inline, MathML, `template`/Shadow DOM, composants web, `contenteditable`,
+  glisser-deposer, `details`/`summary` interactifs, `dialog`, Geolocation et
+  APIs d'application ; les balises inconnues sont rendues comme blocs/lignes
+  generiques sans comportement.
+
+#### CSS
+
+Supporte :
+- Cascade, styles en ligne, feuilles internes/externes/importees, libcss
+  (1 024 premiers elements selectionnes, repli maison au-dela), selecteurs
+  element/classe/id/descendants/groupe, `:hover`, `:focus`, `:link`/`:visited`
+  et attributs simples ; couleurs, fonds couleur et `background-image: url()`
+  avec `cover`/`contain`/`repeat`/position en pourcentage et coins arrondis
+  rognant l'image.
+- Boite : `margin`/`padding`/`border` par cote, `border-radius`, `box-shadow`,
+  largeurs/hauteurs en px/%/em/rem/vw/vh, `min/max-width/height`, `box-sizing`
+  content-box/border-box, `display` block/inline/inline-block/none/table/
+  flex/grid, `float`, `clear`, `vertical-align`, `overflow` visible/hidden et
+  `auto`/`scroll` vertical et horizontal des boites a taille fixe (barre
+  dessinee, molette, clavier, glisser du pouce).
+- Flex : lignes/colonnes, `wrap`, `grow`/`shrink`/`basis`, `justify-content`,
+  `align-items`, `align-content`, `gap` ; grille : colonnes fr/auto/px/%,
+  lignes px, `grid-template-areas`, placement explicite, `span`, `minmax`,
+  `gap`, `dense`, `auto-fill`/`auto-fit` (8 pistes max).
+- Positionnement : static, relative, absolute, fixed, sticky (top/left et
+  bornes du conteneur), `z-index` (tri, negatif ramene a 0), `visibility:
+  hidden/collapse`.
+- Texte et polices : familles embarquees et `@font-face`, tailles, gras,
+  italique, couleur, alignement, `line-height`, `list-style-type`,
+  `text-decoration`, `white-space` simple, `@keyframes`/`animation` et
+  `transform`/`transition` simples, `opacity`, `calc()` simple et mixte dans
+  les cas documentes, `min()`/`max()`/`clamp()` partiels, unites `vw`/`vh`/
+  `ch` hors `calc()`, `@media` (`min/max-width/height` en px/em/rem,
+  `orientation`, `prefers-*`, `hover`, `pointer`) reevalue au redimensionnement.
+
+Manque :
+- `calc()` avec unites melangees non documentees (les variables CSS `--nom`
+  et `var(--nom, repli)`, les proprietes logiques et ES2015 sont traites
+  depuis 0.1.826, voir section dediee), `@supports`, `:checked` (les menus a
+  case a cocher CSS ne s'ouvrent pas),
+  `:nth-child`/pseudo-elements avances, `content`, compteurs, filtres,
+  `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
+  complexes, transitions animees de proprietes non gerees, `position: sticky`
+  hors blocs/tableaux pris en charge, isolation des contextes d'empilement,
+  defilement horizontal de la page entiere, barres de defilement des iframes,
+  `select` avec recherche, validation HTML5 avancee (`setCustomValidity`,
+  `novalidate`), `background-attachment`, `background-clip`, mosaique fine
+  d'images de fond, `@page` et impression.
+
+#### JavaScript
+
+Supporte :
+- Duktape (MIT) : scripts inline et externes, exceptions sans tuer la page
+  (`js: scripts=... ok=... erreurs=...`), DOM JavaScript jusqu'a 8 192 noeuds
+  (arene de chaines 1,125 Mio), lecture/ecriture du DOM et evenements de base,
+  `XMLHttpRequest`, `fetch` asynchrone local (HTTP/HTTPS via le noyau), JSON,
+  transformations ES modules et `async`/`await` (tampon 2 Mio), syntaxe
+  ES2015 transpilee vers ES5 (0.1.826), reponse gzip/deflate,
+  minuterie/rendu apres script.
+
+Manque :
+- Pas de moteur ES2020+ complet : WebAssembly, Workers, SharedArrayBuffer,
+  modules natifs dynamiques, `Proxy`/`Reflect` complets, APIs navigateur
+  modernes (Canvas 2D/WebGL, IndexedDB, Service Worker, Geolocation,
+  Notifications, Shadow DOM, ResizeObserver/IntersectionObserver), chargeurs
+  de bundles type V8/Chromium. Les scripts au-dela de 7 Mio, modules au-dela
+  de 2 Mio et pages dont le script depasse ~5 s sont refuses/tronques ; les
+  sites qui exigent un bundle JS moderne (Google Search, applications SPA
+  lourdes) ne s'affichent pas et gardent le repli documente.
+
+#### Images
+
+Supporte :
+- JPEG (decodeur interne, orientations de base), PNG (RGBA/palette/transparence,
+  decodeur interne), GIF (palette, transparence, entrelacement, animation
+  multi-images horodatee), BMP 24/32 bits non compresse, WebP lossy/lossless
+  simple (arene 6 Mio, environ 480x300 et 64 Kio par image, 24 images par
+  page), SVG statique (sous-ensemble fixed-point : viewBox, groupes,
+  transformations, chemins M/L/H/V/C/S/Q/T/A/Z, rect arrondi, circle, ellipse,
+  polyline, polygon, line, remplissages, opacites, evenodd, degrades
+  approximants), AVIF 8 bits via dav1d 1.5.0 (conteneur ISOBMFF, flux AV1,
+  conversion YUV vers RGB), favicons `.ico` simples, `srcset`.
+
+Manque :
+- SVG dynamique : `<text>`, `clipPath`, filtres, CSS interne, animations SMIL
+  et scripts SVG ; GIF anime uniquement en sequence d'images (pas de
+  transparence dispose avancee), pas de WebP anime ni APNG ; JPEG progressif
+  ou 12 bits, JPEG 2000, JPEG XL, HEIC/HEIF, TIFF, PSD, RAW ; AVIF 10/12 bits,
+  sequences AVIF animees et alpha AVIF non garantis ; images de plus de
+  256 Kio, WebP au-dela de l'arene, plus de 24 images chargees par page ;
+  decodeurs `data:`/`about:` non geres pour les fonds.
+
+#### Polices
+
+Supporte :
+- Trois familles vectorielles embarquees (Selawik pour `sans-serif`/systeme,
+  Crimson Text pour `serif`, JetBrains Mono pour `monospace`) avec rasteriseur
+  TrueType interne (point fixe 16.16, courbes quadratiques, gras/italique
+  synthetiques ou faces reelles, cache de glyphes en `mmap` 16 Mio).
+- `@font-face` : telechargement TTF/OTF/WOFF/WOFF2, chargement vectoriel TTF
+  direct, conversion WOFF 1.0 en sfnt, journal `gfx: font ok ... vector`,
+  repli police bitmap/embarquee si absent ou invalide.
+
+Manque :
+- OTF/CFF non decode, WOFF2/Brotli non decompresse (repli documente), polices
+  variables, fontes couleur/emoji, kerning/ligatures avances, sous-ensemble
+  Unicode au-dela des tables `cmap` 4/12 lues, telechargement de polices
+  au-dela des 8 familles `@font-face` par page.
+
+#### Limites generales connues
+
+- Navigateur monotache, une seule requete reseau a la fois, pas de
+  parallelisme des ressources ; rendu moderne dimensionne pour une page de
+  ~400 Kio et un DOM de 12 288 noeuds (8 192 cote JS).
+- Pas de cache disque HTTPS, cache HTTP GET TTL 120 s, pas de reprise de
+  telechargement, pas de choix de dossier ; session restauree sans etat de
+  formulaire ni defilement.
+- Rendu non Chromium : pas de moteur de composition GPU, pas de composants
+  natifs Edge (Collections/PDF/lecteur PDF), pas de DRM, pas de synchronisation
+  de compte ; HTTP/2 navigateur livre en 0.1.844 (voir lot 0.1.844 ci-dessous).
 
 ## Lot 0.1.801 : trame partielle, repli Google confirme, Duktape non bloquant, sites reels
 
@@ -1310,3 +1532,289 @@ les pages degradees ou avec overlays gardent la trame pleine.
 | Google Search | repli DDG propre (voir section 2) | pas de resultats Google natifs sans JS moderne |
 
 - Aucune ressource tierce ajoutee ce lot : `docs/CREDITS.md` inchange.
+
+
+## Lot 0.1.826 : CSS moderne (variables `var()`) et JavaScript ES2015
+
+### 1. Variables CSS `--nom`, `var(--nom, repli)` et proprietes logiques
+
+- `src/browser/render/browser_gfx.c` : chaque style garde une liste de
+  proprietes personnalisees heritees (`struct g_style`, champ `cprop_head`).
+  `g_apply_decl` capture les declarations `--nom: valeur` dans un pool de
+  640 entrees (reinitialise par `g_frame_reset` avec le compteur `g_n_vars`)
+  et etend `var(--nom, repli)` avant le traitement des proprietes ; les
+  `var()` imbriques sont resolus recursivement (profondeur 6) avec repli si
+  la variable est absente. Le nombre de variables vues est journalise en fin
+  de `browser: gfx modern` (`vars=N`).
+- `src/browser/css/browser_libcss_style.inc` : `g_lcss_src_add` recopie la
+  feuille vers libcss en suivant chaines, commentaires et parentheses, et
+  remplace par des espaces toute declaration contenant `var(` (libcss ne la
+  connait pas et aurait garde une valeur invalide) ; les blocs `@media`
+  restent traites par le chemin existant.
+- Proprietes logiques et modernes ajoutees aux branches de `g_apply_decl` :
+  `margin-inline`, `margin-block`, `padding-inline`, `padding-block` (et
+  `-start`/`-end`), `inset`, `inset-inline`, `inset-block`,
+  `place-content` (`g_place_tok_eq`).
+- Limite connue : une variable redefinie dans `@media` n'est visible que
+  dans les regles de ce meme `@media` ; les regles ordinaires deja etendues
+  gardent la valeur de `:root`. Le rendu reste correct, sans cascade fine.
+
+### 2. Moteur JavaScript : syntaxe ES2015 vers ES5
+
+- Duktape 2.7 ne comprend aucune syntaxe ES6 (fleches, gabarits, `let`/`const`,
+  classes, affectations par defaut, `for..of`, `?.`, `??`) : la reecriture
+  se fait dans `src/browser/js/js_modern.h`, inclus par `browser_js.c` a la
+  place de l'ancienne `xform_async`.
+- `xform_async` reecrit : `let`/`const` en `var` ; litteraux gabarit en
+  concatenation de chaines (gabarits imbriques, echappements `\n`) ;
+  fonctions flechees (parametre simple, parenthese, corps bloc ou expression,
+  parametres par defaut, `async`) en `(function(...){...}).bind(this)` ;
+  virgules terminales avant `)`/`]` ; commentaires, chaines et regex suivis
+  pour ne pas etre modifies. `async function`/`await` restent confies au
+  wrapper Promise existant (`__wc_await`).
+- `src/browser/js/js_prelude.h` : polyfills `globalThis`,
+  `Array.prototype.flatMap`/`at`, `String.prototype.includes`/`at`,
+  `Object.is`/`hasOwn`, `requestIdleCallback`/`cancelIdleCallback`.
+- `tools/tests/edge-modern.py` : page locale `modern.html` avec variables
+  `:root`, repli, `var()` imbrique, `@media`, proprietes logiques,
+  `place-content` et script ES2015 (fleches, gabarits, defaut, `this`
+  lexical, `async`/`await`) ; attend titre « Page moderne »,
+  `js: scripts=1 ok=1 erreurs=0`, `vars>=4`, capture
+  `captures/edge-modern.png`.
+
+### 3. Verifications en QEMU (ISO 0.1.826)
+
+| Test | Resultat |
+|---|---|
+| `make test-cxx` | vert |
+| `make test-rust` | vert (4 tests) |
+| `GAMES TEST` (`tools/tests/games-test.py windclone.iso`) | `GAMES TEST OK` |
+| `tools/tests/edge-modern.py windclone.iso` | `EDGE MODERN TEST OK`, `vars=22`, `js: scripts=1 ok=1 erreurs=0` |
+| `tools/tests/edge-bgimage.py windclone.iso` | `EDGE BGIMAGE TEST OK`, `bgimg=9` |
+| `tools/tests/edge-libcss.py windclone.iso` | `EDGE LIBCSS TEST OK`, `grid=5/15 media=2/4 bgimg=4` |
+
+Sites reels verifies avec RTC reelle dans cette version :
+- GitHub `https://github.com/cameleonnbss/windclone` : titre GitHub, rendu
+  propre du depot (en-tete, boutons `Code`, liste de fichiers) avec les
+  variables de Primer ; capture `/tmp/real_github.png` (non versionnee).
+- franceinfo `https://www.franceinfo.fr/` : titre « franceinfo - Actualites
+  en temps reel et info en direct », 676 variables CSS vues, rendu encore
+  degrade (grand titre bleu « nouveau », pas de grille de cartes) et
+  `js: scripts=64 ok=19 erreurs=45`.
+- Google `https://www.google.com/` : page d'accueil avec logo et liens ;
+  la recherche passe toujours par le repli DuckDuckGo.
+
+### 4. Ce qui reste
+
+- YouTube : lecture video non rejouee dans ce lot ; le moteur JS moderne
+  (polyfills + reecriture ES2015) est en place mais les bundles YouTube
+  restent volumineux et partiellement hors limites.
+- CSS : cascade fine des variables dans `@media`, `@layer`, `:is()`/
+  `:where()`, `clamp()`/`min()`/`max()`, conteneurs et grilles complexes.
+- Franceinfo : erreurs JS restantes (45) et mise en page degradee.
+- Aucune nouvelle ressource tierce ajoutee ; voir `docs/CREDITS.md`.
+## Lot 0.1.817 : formulaires reels et CSS restant
+
+Base : main 0.1.837 (`d5a76e8`), lot integre sur main en 0.1.838. Page de demonstration locale servie par
+`tools/tests/edge-forms.py` (port 8086) et test QEMU complet
+(`python3 tools/tests/edge-forms.py windclone.iso`), captures
+`captures/edge-forms-*.png`.
+
+### 1. Saisie dans les champs
+
+- `gf_field.cur` et `gf_field.sel` (curseur et ancre de selection) sont
+  conserves d'un rebuild a l'autre (`g_keep_cur`, `g_keep_selcur` dans
+  `browser_gfx.c`), bornes par `gf_cur_clamp()`.
+- Edition : `gf_text_input()` (caractere, Retour arriere, Ctrl+A = octet 1),
+  `gfx_field_edit_key()` (gauche/droite, Home/End, Delete, haut/bas dans un
+  textarea, Ctrl+gauche/droite par mot ; Maj etend la selection).
+- Peinture : dans `GI_FIELD` texte/mot de passe/textarea, la selection est
+  surlignee (0xbcd7fb) et le curseur dessine (0x0969da) a la colonne calculee
+  par `gf_caret_at()`.
+- Souris : un clic place le curseur (`browser_gfx_ui.c`, `gfx_click`), un
+  glisser (seuil de 2 px) selectionne du point de clic au curseur
+  (`gfx_field_drag`, `g_field_drag_fi/anchor/x/y/moved`). Le seuil evite
+  qu'un clic sur un champ vide remplace le premier caractere tape.
+- Clavier : `browser.c` analyse les modificateurs CSI (`ESC [ 1 ; n D/C/H/F`,
+  `ESC [ n ~`, `esc_mod`, `esc_mod_phase`) et route les fleches, Home/End,
+  Delete et Ctrl+fleche vers `gfx_field_edit_key()` quand un champ texte est
+  actif ; sans champ actif, le comportement precedent est conserve.
+- `<label>` : les rectangles des mots d'un label sont enregistres
+  (`g_lbl_hits`, `g_lbl_node`) ; un clic sur le label active le champ designe
+  par `for=id`, ou le controle contenu dans le label
+  (`gf_label_field()`) ; journal `browser: label click field=<nom>`. Une case
+  a cocher ou un radio est coche/decoche, un champ texte prend le focus.
+- Tab passe de champ en champ (journal `browser: tab field=<nom>`), la liste
+  deroulante s'ouvre au clic et se choisit au clic sur une option
+  (`browser: select open name=...`, `browser: select pick name=... value=...`).
+
+### 2. Envoi de formulaire, onsubmit, document.title
+
+- GET construit la chaine de requete sur l'URL d'action, POST envoie le corps
+  (`gfx_submit_form`, `gfx_add_field_enc`, `fetch_post`) ; le serveur de test
+  verifie la ligne recue (`GET /result?...` et `POST /post msg=...`).
+- `onsubmit` : le prelude JS expose `__wc_dispatch_submit(idx, id)` qui
+  appelle le gestionnaire `onsubmit` de l'element et annule le defaut si
+  `preventDefault()` est appele (`defaultPrevented` ou retour `false`) ;
+  `browser_js.c` expose `br_js_submit_event(form_index, form_id)` et
+  `gfx_submit_form()` journalise `browser: form submit prevented` et n'envoie
+  rien dans ce cas.
+- `document.title` : `js_doc_set_title()` leve `title_dirty` ; a chaque poll
+  `browser_js_live_poll()` appelle `br_js_take_title()` et, si le titre a
+  change, met a jour `title`, `tab_title[tab_idx]`, l'onglet et journalise
+  `browser: title <t>` sans re-serialiser le DOM (la copie serialisee du DOM
+  live perd les feuilles de style de la page). Le titre HTML `<title>` met
+  aussi a jour l'onglet.
+- Un clic sur `<a href>` navigue vers la page cible (`browser: link click`).
+
+### 3. CSS restant
+
+Deja en place et verifies par la page de demonstration : `position:relative`
+avec enfants `absolute` ancres au parent, `overflow:scroll` avec barre
+verticale dont le pouce se glisse a la souris, `float`/`clear`,
+`text-align:center/right`, `line-height`, `font-weight:bold`,
+`text-decoration:underline`, `letter-spacing`, `white-space:nowrap/pre`,
+listes `ul`/`ol` avec puces et numeros alignes. Le glissement du pouce
+journalise `browser: scrollbox 1 scroll=<n> max=<m> drag`.
+
+### 4. Historique
+
+Boutons precedent/suivant/recharger de la barre d'outils et gestes clavier
+associes (journal `browser: back`, `browser: forward`, `browser: reload`).
+Le test ouvre `page2.html` par le lien, revient, avance et recharge.
+
+### 5. Tests et limites
+
+- `tools/tests/edge-forms.py` : test QEMU complet (page demo + serveur HTTP
+  local), resultat et captures detailles dans le rapport du lot.
+- Le navigateur a une limite CPU par processus (6000 ticks) : un scenario
+  trop long ou trop de reconstructions de page le font tuer par le noyau
+  (`proc: pid .. exceeded the per-process CPU limit`). Le test garde des
+  saisies courtes et des clics directs pour rester sous cette limite.
+- Non traite dans ce lot : glisser-deposer de texte, copier/coller dans les
+  champs, `<select multiple>` a la souris, `position:relative` sur tableaux.
+
+## Lot navigateur 0.1.844 : HTTP/2 reel, pages edge://, memoire et deux ecarts Edge
+
+Base : main 0.1.843 (noyau reseau #261, release publique 0.1.841 `87a9df84` ;
+lots navigateur 0.1.826/0.1.838 conserves), branche
+`freebuff/navigateur-edge-0.1.844`, issue #262. ISO finale
+ISO publiee de la release v0.1.844 `windclone-v0.1.844.iso` (167 903 232 o,
+sha256 `812b39664f63aad7d1a38bc4c8929c8dc0dc93ffb7a7849577a42b9e781fb27f`,
+construite par GitHub Actions sur le tag ; build local `make -j4` rc=0).
+Les ameliorations de 0.1.826 (`var()`, ES2015) et 0.1.817/0.1.838
+(formulaires reels, `document.title`, `onsubmit`) restent en place : la
+matrice « Rendu exact : supporte et manquant » ci-dessus est completee par
+ces sections et par les deux ecarts fermes ci-dessous.
+
+### 1. Deux ecarts Edge corriges (captures avant/apres reelles)
+
+- **Ecart 1 : adresse interne `edge://version`.** Sur l'ISO publiee 0.1.841,
+  taper `edge://version` dans la barre d'adresse etait traite comme une URL
+  relative au site courant (`browser: navigate http://10.0.2.2:8080/edge://version`)
+  et finissait en `Connexion refusee` / `ERR_CONNECTION_REFUSED`
+  (`captures/gap-before/before-edge-version.png`). En 0.1.844, `edge://` est
+  reconnu avant la recherche et le reseau : `edge://version` (alias
+  `about:version`) ouvre la page interne « Version de WindClone » (systeme,
+  version 0.1.844, noyau, machine, moteur HTML5/CSS/JS/TLS/reseau/images/
+  polices) avec journal `browser: edge url edge://version`,
+  `browser: version page edge://version`, `browser: title Version`
+  (`captures/gap-after/after-edge-version.png`). Les autres adresses internes
+  suivent le schema Edge : `edge://newtab`/`edge://home`,
+  `edge://favorites`, `edge://history`, `edge://downloads`,
+  `edge://cookies`, `edge://settings` ; une adresse inconnue affiche la page
+  d'erreur Edge `ERR_INVALID_URL` (`browser: edge unknown ...`) au lieu d'une
+  requete reseau.
+- **Ecart 2 : entree « A propos de WindClone » du sous-menu Plus d'outils.**
+  Sur l'ISO 0.1.841, le sous-menu Plus d'outils ne contenait que deux lignes
+  (« Mode lecture » et « Plein ecran »,
+  `captures/gap-before/before-about-submenu.png`). En 0.1.844, la troisieme
+  ligne « A propos de WindClone » ouvre la page `edge://version`
+  (`browser: menu sub click 13`, puis `browser: version page edge://version`) ;
+  capture `captures/gap-after/after-about-submenu.png`. Les deux captures
+  avant/apres sont des PNG 1024x768 reels produits par QEMU et ouvertes a
+  l'oeil.
+
+### 2. HTTP/2 reel cote navigateur (preuve `http2=1`)
+
+- Le client HTTP/2 du noyau (lot cmd 19, 0.1.810 : ALPN h2, trames binaires,
+  HPACK RFC 7541, multiplexage) est active uniquement pour les requetes
+  navigateur en HTTPS via `tls_set_http2(secure ? 1 : 0)` ; l'etat est remis a
+  zero dans `st_finish` (`net.c`). `wc_net_status.reserved` devient `http2`,
+  le journal navigateur ajoute `http2=N` a chaque statut et
+  `fetch_http2` est lu dans `browser.c`.
+- Les en-tetes HTTP/2 passent par les memes crochets que HTTP/1.1 :
+  `http_cookie_observe_value()` pour `set-cookie` et `http_set_redirect()`
+  pour les 3xx. Les limites HPACK sont explicites (`HPACK_DYN_MAX` 72,
+  `HPACK_NAME_MAX` 128, `HPACK_VALUE_MAX` 256 : valeurs tronquees au-dela).
+- Limites precises du HTTP/2 navigateur : un seul flux actif a la fois cote
+  navigateur (le multiplexage 2 flux du client est utilise par `curl`), pas
+  de PUSH_PROMISE ni de priorite, pas d'`Accept-Encoding` HTTP/2 (corps
+  identity), POST borne comme en HTTP/1.1, repli HTTP/1.1 si ALPN ne negocie
+  pas h2 ; `curl --http2` garde son repli documente.
+- Preuves sur l'ISO finale : `edge-v2-real.py` rc=0, 3 sites HTTPS reels
+  `http2=1` (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)` : example.com,
+  github.com/cameleonnbss/windclone, fr.wikipedia.org/wiki/Windows_11) ;
+  `browserhttps` rc=0 avec `https: status 200, 577 bytes read - h2` puis
+  `https: stored ... a page installed from HTTP/2` ; Wikipedia dans
+  `edge-fidelite` 400 914 o en `alpn=h2` avec `http2=1`.
+
+### 3. Memoire, CPU et fenetres sans cadre
+
+- Les gros tableaux du navigateur (framebuffer 1024x768, DOM, attributs,
+  declarations CSS, cache CSS, items, pool images, tampon image, pool libcss,
+  noeuds/buffers JS, tas Duktape) passent en mmap paresseux initialise par
+  `gfx_lazy_init()` au demarrage : la BSS du navigateur descend de ~9,3 Mio a
+  ~2 Mio et laisse assez de frames PMM pour Wikipedia sur le rootfs 32 Mio.
+- Les arenes Gumbo (4,6 Mio), libcss (16 Mio), Duktape et les buffers JS sont
+  liberees (`wc_gumbo_release`, `wc_lcss_release`, `duk_port_release`,
+  `js_bufs_release`) sur changement de document ou page lourde ; les petits
+  rebuilds (frappe, survol, menus) gardent l'arene libcss mappee et les
+  remaps se font a la meme adresse (`WC_MAP_FIXED`). Le tas Duktape et les
+  buffers JS ne sont liberes que pour les pages > 100 Kio ou DOM JS tronque
+  sans minuterie/rAF en attente : les petites pages gardent leur contexte pour
+  `onsubmit`/`preventDefault` (edge-forms).
+- `jpeg_decode_ex()` ne mappe les plans JPEG (2,7 Mio) qu'apres le test de
+  signature JPEG (les PNG/SVG/GIF/BMP/WebP n'y touchent plus) et l'arene WebP
+  (6 Mio) est demappee apres copie RGB24 (`webp.h`).
+- La boucle principale du navigateur utilise `wc_sleep(1)` au lieu de
+  `wc_sched_yield()` permanent : environ 70 % de CPU en moins au repos et plus
+  de mort par limite `PROC_CPU_LIMIT_TICKS` (6000 ticks) pendant edge-v2 et
+  edgechrome. L'attente de fin de requete passe de 4M a 12M de tours afin
+  qu'une page locale de 1,2 Mio (navigateur-lot2) ne soit plus declaree en
+  timeout avant les derniers segments TCP.
+- `desktop.c` : le survol du bouton agrandir d'une fenetre sans cadre
+  (`wins[i].frameless`) n'ouvre plus le snap layout du WM, qui interceptait le
+  clic Edge `caption max` (edgechrome).
+
+### 4. Suite complete sur l'ISO finale 0.1.844
+
+Tous les scenarios sont rejoues sur l'ISO publiee de la release v0.1.844
+(`windclone-v0.1.844.iso`, telechargee depuis la release, sha256
+`812b3966...fb27f`) :
+- `sh tests/host/tar_tests.sh build` rc=0 (261 passed, 0 failed) ;
+  `test-python.py` rc=0 (`PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`).
+- `edge-v2.py` rc=0 (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py` rc=0
+  (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`) ; `edgechrome` rc=0 (nouvel
+  onglet, barre laterale, menu, sous-menu, info-bulle, menu contextuel,
+  raccourcis, `edge://version`, `edge://inconnu`, A propos, onglets, boutons
+  sans cadre) ; `edgecss` rc=0 (`flex=1/6 grid=1/6 media=1/2 abs=0 fixed=1
+  sticky=1 rel=0 shadow=6 gradient=0 transform=0 transition=0 fontface=1`) ;
+  `edge-fidelite.py` rc=0 (`EDGE FIDELITE TEST OK`, 6 groupes ok, Wikipedia
+  lourde chargee et defilee) ; `browserjs` rc=0 (`BROWSERJS OK: scripts=3
+  ok=2 erreurs=1, DOM mutations visible, XHR local, external script port
+  8081, async fetch, gzip 600K and deflate`) ; `tls` rc=0 (`TLS CERT REJECT
+  OK`) ; `tlscert` rc=0 (`TLS CERT BROWSER OK`) ; `browserhttps` rc=0 ;
+  `https_real` rc=0 ; `navigateur-lot2.py` rc=0 (AVIF, HTML 1,16 Mio, script
+  1,70 Mio, Ctrl+F, sticky, mute, zoom 110 %) ; `navigateur-lot3.py` rc=0
+  (`NAVIGATEUR LOT3 TEST OK`) ; `dlprogress` rc=0 ; `edge-forms.py` rc=0
+  (`EDGE FORMS TEST OK`, 9 ok).
+- Captures : toutes les captures citees sont des PNG reels 1024x768 (en-tete
+  PNG verifie, aucun PPM renomme) ; les captures avant/apres
+  `captures/gap-before/*` et `captures/gap-after/*` et les captures cles
+  `edge-v2-real-*`, `edge-fidelite-*` ont ete ouvertes a l'oeil.
+- Reste hors lot (matrice inchangee sur ces points) : `iframe`, `canvas`,
+  `audio`/`video` HTML natifs, SVG inline, Shadow DOM, `:checked`, `@supports`,
+  filtres/masques, transformations 3D, APIs navigateur modernes, moteur
+  Chromium/GPU/PDF/DRM/synchronisation de compte ; HTTP/2 navigateur limite au
+  mono-flux decrit ci-dessus.

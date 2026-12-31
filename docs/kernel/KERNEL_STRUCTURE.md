@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.702)
+# Structure du noyau WindClone (0.1.827)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -227,3 +227,174 @@ régler les dates réelles, pas seulement par chemin :
   `MemAvailable = MemFree` et `delta=0 kB`. Les correctifs de fuite antérieurs
   (`gfx_alloc_*`, `kfree` sûr, compteur `min_free_frames`) restent couverts
   par leurs tests.
+
+## Chargeur, allocateur, reveil et demarrage (0.1.813)
+
+- **Correctif CI** : `src/user/env.c` passe `ENV_MAX` de 16 a 64 ; le test
+  `env_many` de `tests/host/coreutils_tests.sh` couvre 20 variables hotes et
+  une affectation apres l'ancien seuil. Le job noyau echouait sur
+  `FAIL env_set got "" want FOO=baz` parce que le runner exporte plus de 16
+  variables.
+- **Modules `.wcm`** : `module_load` valide les bornes des tables ELF
+  (en-tete, sections, symboles, relocations, chaines `.wcm_meta`), refuse un
+  nom deja charge (`module_name_loaded`) et libere `sec_base` et `mem` sur
+  tout chemin d'echec. `module_selftest` (commande `modtest`) fait 30 cycles
+  chargement/dechargement + 30 doublons refuses + 5 ELF malformes (dont un
+  pointeur `.wcm_meta` hors bornes) et affiche avant/apres les compteurs
+  `heap_get_stats()` : sur l'ISO 0.1.813 finale,
+  `free_frames 4606 -> 4606`, `heap_live 12771680 -> 12771680`,
+  `blocks 15 -> 15`, `modules=1`.
+- **Memoire** : `memload` (30 fenetres) rend `heap 12873728 -> 12873728` et
+  `free_frames 4606 -> 4606` ; `procstress` (2 x 64 forks + 24 spawns +
+  1024 fd + 256 tubes) rend `pmm_free=4606 procs=0 fds=0 udp=0` inchange ;
+  `mempressure` (60 tentatives, 6 ouvertes, 54 refusees) rend
+  `free_frames 4606 -> 4606`, `heap_live 12771680 -> 12771680`, `procs 0 ->
+  0` ; `cycle30` fait deux tours de 30 cycles modules + 30 spawn/wait avec
+  `meminfo pmm_free=4606 procs=0 fds=0 udp=0` inchange.
+- **Chemins courts asm** : `stubs.asm` garde les entrees rapides
+  `SYS_SCHED_YIELD`, `SYS_WRITE` et `SYS_READ` (sentinelle
+  `-2147483647` et repli `.slow` pour le reste) ; le scenario `sysbench`
+  lance `/bin/asmbench` comme enfant du shell et verifie les sept mesures
+  plus `asmbench: user selftest ok` (releve final : `ticks=1151 getpid=1217
+  lang=1198 getppid=1186 yield=1238 file_write=42176 file_read=51455`).
+- **Ordonnanceur et reactivite** : `struct proc` (`include/proc.h`) gagne
+  `wake_tsc` et `wake_boost` ; `sched/proc.c` estampille le TSC dans
+  `wake_mark()` sur chaque transition BLOCKED -> READY et l'additionne dans
+  `wake_account()` a la reprise (`sched_switch`, `proc_timer_preempt`,
+  `proc_sched_visit`, `proc_run_all`). `proc_wake_stats()` publie les
+  compteurs et `kernel/perf.c` imprime `perf: sched wake_count=...
+  wake_avg_cycles=... wake_max_cycles=... wake_avg_us=... wake_max_us=...`.
+  `wake_boost` contourne `sched_keep_current()` au tick suivant pour une
+  tache reveillee. Mesure sous charge (`/bin/wakebench`, scenario
+  `waketest`, 24 sommeils de 10 ms avec un enfant CPU) : moyenne 16 828 us
+  sans boost a 6 524 us avec boost (-61,2 %), max 67 578 us, `wake_count=49`.
+- **Demarrage** : dans `init/kernel.c`, la liste serie des fichiers initrd
+  est differee apres la premiere frame et `perf_calibrate()` /
+  `perf_report_boot()` passent apres `desktop_frame()` et
+  `perf_mark("desktop")`. `perf: boot desktop` passe de 137,9 ms (0.1.811)
+  a 115,1 ms au dernier releve (104,8 a 137,0 ms selon la charge TCG),
+  `initrd` de 37,3 ms a 18,2 ms (16,9 a 18,7 ms), et l'attente de
+  calibration de 50 ms ne retarde plus l'affichage. `bootfast` vert :
+  `BOOTFAST OK: boot desktop 134.2 ms (< 300)`.
+- **Harnais** : `tools/qemu/qemu-desktop.py` ajoute le scenario `waketest`
+  et parse les compteurs tas de `modtest` ; `/bin/wakebench` et
+  `/bin/cycle30` sont construits par le `Makefile` et inclus par
+  `tools/build/mkinitrd.sh`. Le harnais `test-pe.py` accepte le lancement
+  Explorer asynchrone de 0.1.812 (`win32: child done ... exit 7`) et
+  `doom-test.py` reste en noclip pour viser et utiliser les interrupteurs
+  de sortie (la poussee des degats s'applique avant le test de mode dieu).
+  Mesures et tableau avant/apres dans `docs/kernel/KERNEL_PERF.md`.
+
+## Modules a compteur de references, fichiers rapides, fragmentation et commutation (0.1.817)
+
+- **Compteur de references par module** : `struct wcm_module` (`include/module.h`)
+  porte `refs` et `module_refs(nom)` expose le compteur. Un second `module_load()`
+  du meme nom valide le fichier, libere ses tampons temporaires (`sec_base`, image)
+  et incremente `refs` sans rappeler `init` ni changer la table ; `module_unload()`
+  decremente `refs` et journalise `module: released <nom> refs=N`. Le dernier
+  dechargement (`refs == 1`) appelle `exit`, libere l'image et compacte la table
+  (`module: unloaded <nom> size=...`). `modules` affiche `refs=N`.
+- **Auto-test `modtest`** : 30 cycles, chacun avec deux chargements (le second
+  doit rendre 0, `refs=2`, meme nombre de cadres libres et meme tas) puis deux
+  dechargements (le premier laisse le module charge avec `refs=1` et son symbole,
+  le second libere). Cinq ELF malformes restent refuses proprement. Le test
+  capture avant/apres un instantane complet des arenes (`struct mod_arena` :
+  `heap_stats`, zones DMA/NORMAL et blocs buddy par ordre) et exige l'egalite
+  exacte apres chaque cycle et a la fin : sur l'ISO 0.1.817,
+  `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=4564->4564
+  heap_live=12771680->12771680 blocks=15->15 free_blocks=6
+  free_bytes=101568->101568 largest=69568 frag=31% modules=1` ; zones
+  `dma=2772 normal=1792` et ordres buddy inchanges. La ligne
+  `modtest: frag ... frag_pct=31 dma_free=2772 normal_free=1792 buddy_o0=2 o1=1
+  o2=0 o3=0 o4=1 ...` documente la forme de l'arene : 6 blocs libres, plus gros
+  bloc libre 69 568 octets, fragmentation identique avant et apres les cycles
+  (pas de derive).
+- **Tas** : `struct heap_stats` (`include/kmalloc.h`) expose `free_bytes` (somme
+  des blocs libres) et `largest_free` (plus gros bloc libre), calcules par
+  `heap_get_stats()`. `module_selftest` s'en sert pour prouver que 30 cycles de
+  charge/decharge ne changent ni le nombre de blocs, ni les octets libres, ni le
+  plus gros bloc libre (donc aucune fragmentation nouvelle).
+- **Chemin rapide des fichiers** : `stubs.asm` envoie `SYS_WRITE`/`SYS_READ`
+  jusqu'a 4096 octets (un appel utilisateur complet, `USER_BUF_MAX`) vers
+  `syscall_fast_write`/`syscall_fast_read`. Le helper valide la zone utilisateur
+  page par page (`user_buf_ok`) puis transmet le pointeur directement au VFS :
+  `tmpfs_read`/`tmpfs_write` copient entre la page ring 3 et les blocs tmpfs de
+  4 KiB sans `sys_bounce` ni copie intermediaire. Console, tubes, clavier, pid 0
+  et tailles hors bornes gardent le chemin C complet (`WC_FAST_FALLBACK`).
+- **Ordonnanceur** : `perf.c` publie aussi `ctx_max`, `ctx_avg_us` et `ctx_max_us`
+  dans la ligne `perf: syscalls=... ctx=N ctx_avg=X cycles ctx_max=Y
+  ctx_avg_us=Z ctx_max_us=W`. Nouveau `/bin/schedbench` : `fork` d'un enfant,
+  1000 `wc_sched_yield()` par processus (2000 commutations ping-pong), mesure
+  RDTSC cote ring 3 ; scenario QEMU `schedtest` (ajoute au job noyau CI). Mesures
+  dans `docs/kernel/KERNEL_PERF.md`.
+- **Harnais** : `tools/qemu/qemu-desktop.py` parse les nouveaux champs de
+  `modtest`, exige `dup_refs=30`, les instantanes d'arenes identiques et une
+  fragmentation <= 50 %, lance `asmbench` avec les lignes `file_write_big` /
+  `file_read_big` (512 appels de 4096 octets, 2 MiB relus identiques) et ajoute
+  le scenario `schedtest`. `.github/workflows/build.yml` execute `schedtest`
+  dans la boucle des scenarios noyau. `tools/tests/wincraft-tools-test.py`
+  attend la pousse du ble jusqu'a 120 s (au lieu de 45 s) : sous TCG charge,
+  la ligne `wincraft: wheat grew` arrive parfois apres l'ancienne fenetre.
+
+## Tas par classes de taille et commutation ring 3 pure (0.1.827)
+
+Lot prepare sur main 0.1.817 (`cc131fe0`), rebasse sur main 0.1.826
+(`cd8a63e3`) et renumérote 0.1.827 car 0.1.819 a 0.1.826 (dont Unix 0.1.824)
+etaient deja pris.
+
+- **Allocateur du tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 24 classes de
+  taille. Les classes 16..2048 partagent une page de 4 Kio (256 a 2 objets,
+  bitmap par slab) ; les classes 4096..65536 par pas de 4096 prennent un chunk
+  de 1 a 16 pages avec un objet par chunk ; au-dela de 64 Kio, l'arène large de
+  48 Mio (`LARGE_BASE = HEAP_BASE + 16 Mio`) sert des extents alignes sur les
+  pages avec un en-tête de 64 octets et une liste d'extents libres fusionnes.
+  Un slab vide est immediatement rendu au PMM (unmap + cadres liberes), un bloc
+  large libere rend ses cadres au PMM et garde seulement son extent virtuel
+  reutilisable. Fini le pas de croissance de 64 Kio qui laissait un trou de
+  ~69 568 octets apres chaque grande allocation. `heap_stats` garde `blocks`
+  (objets de slabs actifs + blocs larges + extents libres), `free_blocks`
+  (slots libres + extents libres), `free_bytes`, `largest_free` et
+  `frag_pct = (free_bytes - largest_free) * 100 / free_bytes` ; `used` compte
+  le virtuel reserve (pages mappees + extents libres).
+- **Mesure avant/apres** (`modtest`, 30 cycles de module, releve sur ISO
+  0.1.818, revalide sur ISO 0.1.827) :
+  `free_blocks` 6 -> 1, `free_bytes` 101 568 -> 200 640, `largest_free`
+  69 568 -> 200 640, `frag_pct` 31 % -> **0 %**, `blocks` 15 -> 10,
+  `heap_live` 12 771 680 -> 12 779 520, `heap_mapped` 12 873 728 -> 12 800 000.
+  L'unique extent libre de 200 640 octets utiles vient de l'allocation
+  temporaire de 196 608 octets dont les pages sont rendues au PMM. Journal :
+  `MODTEST OK: cycles=30 dup_refs=30 bad_rejected=5 free_frames=5165->5165
+  heap_live=12779520->12779520 blocks=10->10 free_blocks=1
+  free_bytes=200640->200640 largest=200640 frag=0% modules=1` ; zones
+  `dma_free=2816 normal_free=2349`, buddy `o0=1 o1=2 o2=0 o3=1 o4=0 o5=1 o6=0
+  o7=0 o8=2 o9=1 o10=4`, identiques avant/apres les cycles. `memload` :
+  `heap 12800000 -> 12800000 bytes, frames 5165 -> 5165` ; `mempressure` :
+  `free_frames 5182 -> 5182`, `heap_live 12779520 -> 12779520` ; `cycle30` :
+  `pmm_free=5165 procs=0 fds=0 udp=0`. Les tables statiques de l'allocateur
+  (4096 descripteurs de slab, 1024 extents, 4096 pages owners) prennent
+  environ 300 Kio de BSS : sur le releve 0.1.818, 52 cadres libres en moins
+  que 0.1.817 (4564 -> 4512, DMA/NORMAL 2848/1664). Les lots fusionnes sur
+  main (WinCraft/icones reduisant `wctex_data.h` d'environ 2,8 Mio, Unix 0.1.824
+  ps/top/df, navigateur 0.1.826) expliquent 5213 cadres libres en 0.1.824 et
+  5165 en 0.1.827 ; la stabilite avant/apres cycles reste exacte.
+- **Commutation ring 3 pure** : nouveau syscall 138 `SYS_SCHED_YIELD_PURE`
+  (`wc_sched_yield_pure()` dans `wcuser.h`). Dans `sched_switch`, le mode
+  `SWITCH_YIELD_PURE` fait la meme transition READY/vruntime/choix du pair que
+  `SWITCH_YIELD` mais ne fait pas `++visit_slices` et ne renvoie pas a la boucle
+  d'inactivite ; `proc_timer_preempt()` continue de compter les ticks (6 ticks
+  bornent une boucle de yields purs). `/bin/schedbench` enchaine une phase
+  normale (1000 yields par processus, 2000 commutations, avec visites
+  d'inactivite) et une phase pure (500 yields purs par processus, 1000
+  commutations) ; sortie
+  `[schedbench] PASS yields=1000 switches=2000 cycles_per_switch=9238816
+  pure_yields=500 pure_switches=1000 pure_cycles_per_switch=48053`. Scenario
+  `schedtest` (ISO 0.1.827) : `ctx=2747 avg=59239 cycles/19 us max=5705 us
+  user_cycles_per_switch=9238816 pure_user_cycles_per_switch=48053` ;
+  la commutation pure ring 3 est donc ~48 053 cycles (~16 us a 3,024 GHz)
+  contre ~9 238 816 cycles (~3,1 ms) des que la boucle d'inactivite s'en mele
+  (facteur ~192). Releves precedents : 0.1.818 54 619 / 11 045 376 ; 0.1.824
+  67 859 / 9 303 974.
+  `tools/qemu/qemu-desktop.py` (scenario `schedtest`) exige la nouvelle ligne et
+  verifie que `pure_user_cycles_per_switch < user_cycles_per_switch`.
+- **Harnais/docs** : `docs/kernel/KERNEL_PERF.md` section 0.1.827 (tableau
+  avant/apres, chiffres de commutation et de demarrage), `version.h` 0.1.827.

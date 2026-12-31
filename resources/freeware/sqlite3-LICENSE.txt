@@ -1,0 +1,16 @@
+SQLite is in the Public Domain.
+https://www.sqlite.org/copyright.html
+
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   May you do good and not evil.
+   May you find forgiveness for yourself and forgive others.
+   May you share freely, never taking more than you give.
+
+sqlite3.exe 3.55.0, compact Windows x64 rebuild made for WindClone from the
+official public-domain amalgamation
+https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+Archive sha256: c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
+Binary: resources/freeware/sqlite3.exe (907264 bytes)
+Binary sha256: 90629782c758f6afe51cb718c93717b19de0b27bd74524e5c85f6a6633de2804

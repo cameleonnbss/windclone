@@ -56,14 +56,14 @@ static const struct pin {
     { "app_calc", WC_ICON_CALC_APP, SM_ACT_PROGRAM,  "calc" },
     { "app_explorer",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
     { "settings",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
-    { "app_media", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
-    { "app_recorder", WC_ICON_FILE_AUDIO, SM_ACT_PROGRAM, "recorder" },
+    { "app_media", WC_ICON_MEDIA_APP, SM_ACT_PROGRAM, "media" },
+    { "app_recorder", WC_ICON_RECORDER_APP, SM_ACT_PROGRAM, "recorder" },
     { "app_note",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
     { "app_browser",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
     { "app_photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
-    { "app_taskmgr", WC_ICON_SYSTEM, SM_ACT_PROGRAM, "tasklist" },
-    { "app_wordpad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
-    { "app_weather",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
+    { "app_taskmgr", WC_ICON_TASKMGR_APP, SM_ACT_PROGRAM, "tasklist" },
+    { "app_wordpad",      WC_ICON_WORDPAD_APP,  SM_ACT_PROGRAM,  "wordpad" },
+    { "app_weather",        WC_ICON_WEATHER_APP, SM_ACT_PROGRAM, "weather" },
     { "app_paint",        WC_ICON_PAINT_APP, SM_ACT_PAINT,     NULL },
 };
 #define PIN_N ((int)(sizeof pins / sizeof pins[0]))
@@ -187,6 +187,8 @@ static const char *display_name(const char *name, char *buf, int cap)
     static const struct { const char *bin; const char *key; } names[] = {
         { "calc", "app_calc" }, { "note", "app_note" },
         { "tasklist", "app_taskmgr" },
+        { "store", "app_store" },
+        { "terminal", "app_terminal" },
         { "paint", "app_paint" },
         { "media", "app_media" },
         { "wordpad", "app_wordpad" }, { "weather", "app_weather" }, { "view", "app_view" }, { "imgview", "app_photos" },
@@ -212,6 +214,10 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "doom", "app_doom" },
         { "tetris", "app_tetris" },
         { "solitaire", "app_solitaire" },
+        { "sticky", "app_sticky" },
+        { "eventlog", "app_eventlog" }, { "eventvwr", "app_eventlog" },
+        { "devmgr", "app_devmgr" }, { "gestionnaire", "app_devmgr" },
+        { "installer", "app_installer" },
         { "certutil", "app_certutil" }, { "whoami", "app_whoami" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -293,7 +299,7 @@ static int unix_only_bin(const char *base)
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
         "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
-        "posixdemo", "sleep", "awk", "less", "vi", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
+        "posixdemo", "sleep", "awk", "less", "more", "vi", "nano", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
         "yes", "basename", "dirname", "realpath", "mktemp", "seq", "printf", "test", "[",
         "uniq", "cut", "tr", "paste", "comm", "join", "split", "dd", "od", "diff",
         "md5sum", "sha256sum", "top",
@@ -321,11 +327,11 @@ static int menu_priority(const char *name)
         /* Kernel windows. */
         "paint", "control", "regedit", "snip", "calendar", "clock", "video",
         "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris",
-        "solitaire", "tasklist",
+        "solitaire", "tasklist", "store", "terminal",
         /* /bin applications. */
         "calc", "note", "browser", "imgview", "wordpad", "media", "weather",
         "recorder", "pdf", "view", "audiotest", "pkg", "certutil", "unzip",
-        "wed", "wguess", "wtool",
+        "wed", "wguess", "wtool", "sticky", "eventlog", "devmgr", "installer",
         /* Programs clicked by the launcher scenarios. */
         "hello", "whoami", "hold",
     };
@@ -382,7 +388,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "media", "wordpad", "weather", "recorder" };
+        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "store", "terminal", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && all_n < MENU_MAX; a++) {
             const char *v = kernel_apps[a];
             int k = 0;
@@ -2043,15 +2049,15 @@ static enum wc_icon program_icon(const char *name)
         enum wc_icon icon;
     } table[] = {
         { "calc",     WC_ICON_CALC_APP },
-        { "media",    WC_ICON_FILE_VIDEO },
+        { "media",    WC_ICON_MEDIA_APP },
         { "note",     WC_ICON_NOTEPAD },
         { "browser",  WC_ICON_BROWSER },
         { "imgview",  WC_ICON_PHOTOS },
         { "paint",    WC_ICON_PAINT_APP },
-        { "wordpad",  WC_ICON_NOTEPAD },
-        { "weather",  WC_ICON_NETWORK_GLOBE },
-        { "recorder", WC_ICON_FILE_AUDIO },
-        { "pdf",      WC_ICON_FILE_DOC },
+        { "wordpad",  WC_ICON_WORDPAD_APP },
+        { "weather",  WC_ICON_WEATHER_APP },
+        { "recorder", WC_ICON_RECORDER_APP },
+        { "pdf",      WC_ICON_PDF_APP },
         { "view",     WC_ICON_FILE_TEXT },
         { "cat",      WC_ICON_FILE_TEXT },
         { "ls",       WC_ICON_FOLDER },
@@ -2065,12 +2071,23 @@ static enum wc_icon program_icon(const char *name)
         { "pkg",      WC_ICON_STORE },
         { "apt",      WC_ICON_STORE },
         { "winget",   WC_ICON_STORE },
-        { "control",  WC_ICON_SETTINGS },
-        { "regedit",  WC_ICON_FILE_GENERIC },
+        { "control",  WC_ICON_CONTROL_APP },
+        { "panneau",  WC_ICON_CONTROL_APP },
+        { "regedit",  WC_ICON_REGEDIT_APP },
+        { "reg",      WC_ICON_REGEDIT_APP },
+        { "devmgr",   WC_ICON_DEVMGR_APP },
+        { "gestionnaire", WC_ICON_DEVMGR_APP },
+        { "eventlog", WC_ICON_EVENTLOG_APP },
+        { "eventvwr", WC_ICON_EVENTLOG_APP },
+        { "sticky",   WC_ICON_STICKY_APP },
+        { "installer", WC_ICON_SETUP_APP },
         { "snip",     WC_ICON_SNIP_APP },
+        { "snippingtool", WC_ICON_SNIP_APP },
         { "calendar", WC_ICON_CALENDAR },
         { "clock",    WC_ICON_CLOCK },
-        { "video",    WC_ICON_FILE_VIDEO },
+        { "video",    WC_ICON_VIDEO_APP },
+        { "vidplay",  WC_ICON_VIDEO_APP },
+        { "lecteurvideo", WC_ICON_VIDEO_APP },
         { "camera",   WC_ICON_CAMERA },
         { "contacts", WC_ICON_CONTACTS },
         { "phone",    WC_ICON_PHONE },
@@ -2079,6 +2096,11 @@ static enum wc_icon program_icon(const char *name)
         { "doom", WC_ICON_DOOM_APP },
         { "tetris", WC_ICON_TETRIS_APP },
         { "solitaire", WC_ICON_SOLITAIRE_APP },
+        { "tasklist", WC_ICON_TASKMGR_APP },
+        { "taskmgr",  WC_ICON_TASKMGR_APP },
+        { "store",    WC_ICON_STORE },
+        { "terminal", WC_ICON_TERMINAL },
+        { "wt",       WC_ICON_TERMINAL },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {

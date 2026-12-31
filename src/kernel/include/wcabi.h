@@ -344,7 +344,44 @@
 #define SYS_FCHMODAT   135 /* (dirfd, path, mode, flags) -> 0 or -err         */
 #define SYS_FCHOWNAT   136 /* (dirfd, path, uid, gid, flags) -> 0 or -err     */
 #define SYS_MEM_LIMIT  137 /* (bytes, 0 = query) -> current/old limit bytes or -err; per-process address-space limit */
+/* sched_yield_pure() — the 138th call (0.1.818). A cooperative handoff like
+ * SYS_SCHED_YIELD, but this one handoff does not count toward the idle-visit
+ * slice budget: the scheduler switches straight to the next READY process
+ * instead of returning to the idle loop when the budget is reached. Used by
+ * /bin/schedbench to measure pure ring-3 switch latency apart from the idle
+ * loop's hlt/repaint work; timer ticks still bound the visit normally. */
+#define SYS_SCHED_YIELD_PURE 138
+#define SYS_SETPRIORITY 139 /* (pid, -5..7) -> 0 or -err; scheduler priority (-5 runs first) */
+/* --- devices and disks (0.1.840) --------------------------------------- */
+#define SYS_MKNOD       140 /* (path, mode, dev) -> 0 or -err; dev=major<<16|minor */
+#define SYS_MOUNT_FLAGS 141 /* (source, target, fstype, flags) flags=1 readonly      */
+#define SYS_REMOUNT     142 /* (target, flags) flags=1 readonly, 0 read-write        */
+#define SYS_DISK_SCAN   143 /* () -> 0; rescan ATA/AHCI hotplug disks and devtmpfs   */
+#define SYS_DISK_RELOAD 144 /* re-probe FAT volumes after mkfs/fsck          */
+
+/* --- Lot 0.1.842 : le reseau sous WindClone, facon Linux ------------------
+ * Sockets generiques pour l'espace utilisateur (les appels bloquants portent
+ * un delai en millisecondes), configuration IP, ping ICMP avec temps par
+ * echo, et resolution DNS reelle. */
+#define SYS_SOCKET        145 /* (domain, type, proto) -> socket ou -err       */
+#define SYS_BIND          146 /* (sock, port) -> 0 ou -err                     */
+#define SYS_LISTEN        147 /* (sock, backlog) -> 0 ou -err                  */
+#define SYS_ACCEPT        148 /* (sock, struct wc_udp_addr *peer, timeout_ms)  */
+#define SYS_CONNECT       149 /* (sock, ip, port, timeout_ms) -> 0 ou -err     */
+#define SYS_SEND          150 /* (sock, buf, len, timeout_ms) -> octets ou -err */
+#define SYS_RECV          151 /* (sock, buf, cap, timeout_ms) -> octets/0/-err */
+#define SYS_SENDTO        152 /* (sock, struct wc_udp_msg *msg) -> octets/-err */
+#define SYS_RECVFROM      153 /* (sock, struct wc_recvfrom_req *) -> octets/-err */
+#define SYS_SOCK_CLOSE    154 /* (sock) -> 0 ou -err                           */
+#define SYS_NET_GETCONFIG 155 /* (struct wc_netcfg *out) -> 0 ou -err          */
+#define SYS_NET_SETCONFIG 156 /* (struct wc_netcfg *in) -> 0 ou -err           */
+#define SYS_NET_PING      158 /* (struct wc_ping_req *, struct wc_ping_result *) */
+#define SYS_DNS_RESOLVE   159 /* (name, buf, len, timeout_ms) -> 0 ou -err     */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
+#define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
+#define WC_WCONTINUED  4    /* waitpid: report continued children             */
+#define WC_WAIT_STOPPED   0x7f00 /* wait status prefix: low byte = stop signal */
+#define WC_WAIT_CONTINUED 0x7e00 /* wait status prefix: low byte = SIGCONT     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
 #define WC_F_DUPFD     0
@@ -455,6 +492,7 @@ struct wc_timespec {
 #define WC_S_IFREG 0100000u
 #define WC_S_IFLNK 0120000u
 #define WC_S_IFCHR 0020000u
+#define WC_S_IFBLK 0060000u
 #define WC_S_IFIFO 0010000u
 
 struct wc_stat {
@@ -469,6 +507,9 @@ struct wc_stat {
     uint64_t ino;                   /* file identity (0 when not exposed)     */
     uint32_t nlink;                 /* hard-link count (0 when unknown)       */
     uint32_t reserved;              /* keep the layout 8-byte aligned         */
+    uint64_t blocks;                /* allocated 512-byte blocks (0 unknown)  */
+    uint32_t rdev_major;            /* device major (char/block nodes)        */
+    uint32_t rdev_minor;            /* device minor (char/block nodes)        */
 };
 
 /* File system counters filled by SYS_STATFS (statfs).  Mirrors the fields of
@@ -506,6 +547,8 @@ struct wc_proc_entry {
     int32_t state;
     int32_t reserved;
     char    name[24];
+    int32_t uid;      /* owner uid, 0.1.823: ps USER column */
+    int32_t reserved2;
 };
 
 #define WC_SEEK_SET 0
@@ -531,7 +574,7 @@ struct wc_net_status {
     int32_t  http_code;             /* last HTTP status code, 0 if none         */
     int32_t  secure;                /* 1 for https://                           */
     int32_t  cert_accepted;         /* 1 when hostname/issuer checks passed     */
-    int32_t  reserved;
+    int32_t  http2;                 /* 1 when the response came over HTTP/2     */
     uint64_t bytes;                 /* body bytes received (decoded for chunked)*/
     uint64_t duration_ms;           /* transfer time, 100 Hz ticks * 10         */
     char     detail[96];            /* failure message or empty                 */
@@ -562,6 +605,51 @@ struct wc_udp_msg {
     uint16_t reserved;
     uint64_t buf;
     uint64_t len;
+};
+
+/* Requete de reception bloquante sur un socket (UDP ou TCP). */
+struct wc_recvfrom_req {
+    uint64_t buf;
+    uint64_t cap;
+    uint64_t from;              /* struct wc_udp_addr * ou 0 */
+    int32_t  timeout_ms;
+    int32_t  reserved;
+};
+
+/* Etat de l'interface tel que `ifconfig`, `ip addr` et `route` le lisent. */
+struct wc_netcfg {
+    uint8_t  ip[4];
+    uint8_t  mask[4];
+    uint8_t  gw[4];
+    uint8_t  dns[4];
+    uint8_t  mac[6];
+    uint8_t  dhcp;              /* 1 = bail DHCP, 0 = adresse manuelle       */
+    uint8_t  link;              /* 1 = carte prete + adresse en place       */
+    uint8_t  up;                /* 1 = carte active                         */
+    uint8_t  reserved;
+    uint16_t reserved2;
+    uint32_t lease_secs;
+    uint32_t lease_age;
+};
+
+/* Requete du ping ICMP reel : adresse ou nom deja resolu en quadripode. */
+struct wc_ping_req {
+    char     ip[16];
+    int32_t  count;             /* 1..10                                   */
+    int32_t  timeout_ms;        /* attente par echo                        */
+    int32_t  size;              /* octets de donnees (0..256)              */
+    int32_t  ttl;
+};
+
+/* Resultat du ping : compteurs, bornes et duree de chaque echo en ms. */
+struct wc_ping_result {
+    int32_t  sent;
+    int32_t  recv;
+    int32_t  rtt_min;
+    int32_t  rtt_max;
+    int32_t  ttl;
+    int32_t  loopback;
+    int32_t  rtts[10];
 };
 
 struct wc_pointer_info {
@@ -619,7 +707,8 @@ struct wc_rtc {
 #define SIGSEGV      11
 #define SIGALRM      14
 #define SIGCONT      18
-#define SIGSTOP      19                /* page fault, protection fault */
+#define SIGSTOP      19
+#define SIGTSTP      20                /* interactive stop (Ctrl+Z)       */
 #define SIGPIPE      13
 #define SIGTERM      15
 #define SIGCHLD      17
@@ -678,6 +767,7 @@ struct wc_dirent {
 #define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
+#define WC_EROFS   (-30)                /* read-only file system        */
 #define WC_EOPNOTSUPP (-95)
 #define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)

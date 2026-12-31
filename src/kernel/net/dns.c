@@ -4,7 +4,7 @@
 
 #include "dns.h"
 #include "net.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "timer.h"
 #include "log.h"
 #include "serial.h"
@@ -183,7 +183,7 @@ static int send_query(void)
     for (int i = 0; i < 6; i++) frame[6 + i] = 0; /* filled below */
     /* our mac */
     /* net module hides mac; use e1000_mac */
-    e1000_mac(frame + 6);
+    netnic_mac(frame + 6);
     frame[12] = 0x08; frame[13] = 0x00;
 
     uint8_t *ip = frame + 14;
@@ -217,7 +217,7 @@ static int send_query(void)
 
     for (int i = 0; i < dnlen; i++) udp[8 + i] = dnsbuf[i];
 
-    int r = e1000_tx(frame, framelen);
+    int r = netnic_tx(frame, framelen);
     if (r < 0) return 0;
     return 1;
 }
@@ -376,7 +376,7 @@ void dns_visit(void)
         /* receive */
         for (int drained = 0; drained < 8; drained++) {
             uint8_t buf[600];
-            int n = e1000_rx(buf, (int)sizeof buf);
+            int n = netnic_rx(buf, (int)sizeof buf);
             if (n <= 0) break;
             if (parse_response(buf, n)) {
                 state = DNS_DONE;

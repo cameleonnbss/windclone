@@ -166,6 +166,8 @@ int vfs_exists(const char *path);
 /* Real modification time (Unix seconds) for an archive file (from the ustar
  * header) or a tmpfs entry, 0 when the path has none. */
 uint64_t vfs_mtime(const char *path);
+uint32_t vfs_mtime_sub(const char *path);
+uint32_t vfs_mtime_seq(const char *path);
 
 /* Creation time (Unix seconds), same sources and 0 when unknown. */
 uint64_t vfs_ctime(const char *path);
@@ -250,6 +252,7 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st);
  * of the opened path. */
 int64_t vfs_fstatfs(int fd, struct wc_statfs *st);
 int64_t vfs_chmod(const char *path, uint32_t mode);
+int64_t vfs_mknod(const char *path, uint32_t mode, uint32_t major, uint32_t minor);
 int64_t vfs_rmdir(const char *path);
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
 int64_t vfs_seek(int fd, int64_t off, int whence);

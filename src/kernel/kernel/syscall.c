@@ -48,7 +48,11 @@
 #include "i18n.h"
 #include "string.h"
 #include "net.h"
+#include "socket.h"
+#include "dns.h"
+#include "netnic.h"
 #include "http.h"
+#include "tls.h"
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
@@ -259,6 +263,27 @@ static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
         if (!user_ptr_ok(uaddr + done, chunk, 0))
             return 0;
         memcpy(d + done, (const void *)(uintptr_t)(uaddr + done), (size_t)chunk);
+        done += chunk;
+    }
+    return 1;
+}
+
+/* Validate a whole user buffer page by page without copying it. The fast
+ * file path uses it to hand the user pointer straight to the VFS/tmpfs, which
+ * copies directly between the user page and the 4 KiB tmpfs blocks. */
+static int user_buf_ok(uint64_t uaddr, uint64_t len, int writable)
+{
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, writable))
+            return 0;
         done += chunk;
     }
     return 1;
@@ -563,6 +588,52 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         return WC_ENOSYS;
     }
     return WC_EBADF;
+}
+
+/* --- chemin rapide des fichiers (v0.1.807, etendu 0.1.815) -------------
+ * Appeles directement par stubs.asm pour SYS_WRITE/SYS_READ avec 1..4096
+ * octets (un appel utilisateur complet ; USER_BUF_MAX reste la borne des
+ * autres appels). Le stub ne sauve que les registres appelant et bascule sur
+ * le chemin complet si le helper rend WC_FAST_FALLBACK. On ne traite ici que
+ * les descripteurs PFD_VFS d'un vrai processus : console, tube, entree
+ * clavier et demos de boot gardent le chemin C complet.
+ *
+ * Au-dela de 256 octets l'ancien chemin passait par sys_bounce (copie
+ * intermediaire) puis par une seconde copie vers les blocs tmpfs. Le buffer
+ * utilisateur est ici valide page par page (user_buf_ok) puis transmis
+ * directement au VFS : tmpfs_read/tmpfs_write copient entre la page ring 3 et
+ * les blocs de 4 KiB sans buffer intermediaire. */
+#define WC_FAST_IO_MAX 4096ULL
+#define WC_FAST_FALLBACK (-2147483647LL)
+
+int64_t syscall_fast_write(uint64_t fd, uint64_t buf, uint64_t len)
+{
+    if (len == 0 || len > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_FAST_FALLBACK;
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_FAST_FALLBACK;
+    if (!user_buf_ok(buf, len, 0))
+        return WC_EFAULT;
+    return vfs_write(pf->arg, (const void *)(uintptr_t)buf, len);
+}
+
+int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
+{
+    if (len == 0 || len > WC_FAST_IO_MAX)
+        return WC_FAST_FALLBACK;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_FAST_FALLBACK;
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_FAST_FALLBACK;
+    if (!user_buf_ok(buf, len, 1))
+        return WC_EFAULT;
+    return vfs_read(pf->arg, (void *)(uintptr_t)buf, len);
 }
 
 /* Install a VFS descriptor in the process's fd table. Legacy boot demos
@@ -1784,6 +1855,7 @@ static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
     int64_t gone = vfs_remove("net/fetched");
     if (gone < 0 && gone != WC_ENOENT)
         return gone;
+    tls_set_http2(secure ? 1 : 0);
     int queued = secure ? net_start_https_post(path, "net/fetched", body, (int)blen)
                         : net_start_post(path, "net/fetched", body, (int)blen);
     return queued ? 0 : WC_EAGAIN;
@@ -1866,6 +1938,7 @@ static int64_t sys_fetch_range(uint64_t upath, uint64_t secure,
     int64_t gone = vfs_remove("net/fetched");
     if (gone < 0 && gone != WC_ENOENT)
         return gone;
+    tls_set_http2(secure ? 1 : 0);
     int queued = net_start_range(path, "net/fetched", (int)secure,
                                  (uint64_t)start, (uint64_t)end);
     return queued ? 0 : WC_EAGAIN;
@@ -1887,6 +1960,7 @@ static int64_t sys_fetch(uint64_t upath, uint64_t secure)
     if (gone < 0 && gone != WC_ENOENT)
         return gone;               /* still open somewhere: no silent replace */
 
+    tls_set_http2(secure ? 1 : 0);
     int queued = secure ? net_start_https(path, "net/fetched")
                         : net_start_fetch(path, "net/fetched");
     return queued ? 0 : WC_EAGAIN;
@@ -2023,6 +2097,23 @@ static int64_t sys_spawn_common(uint64_t upath, uint64_t argc, uint64_t uargv,
 static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
 {
     return sys_spawn_common(upath, argc, uargv, 0);
+}
+
+/* --- Lot 0.1.842 : sockets et outils reseau ---------------------------- */
+static uint64_t net_ticks_deadline(int timeout_ms)
+{
+    if (timeout_ms <= 0)
+        return timer_ticks();
+    return timer_ticks() + (uint64_t)((timeout_ms + 9) / 10);
+}
+
+/* Un tour d'attente reseau : on pompe ce qui est arrive, puis on dort jusqu'au
+ * prochain tick pour que le reseau utilisateur de QEMU recoive le CPU. */
+static void net_wait_slice(void)
+{
+    net_visit();
+    dns_visit();
+    __asm__ volatile("sti; hlt");
 }
 
 void syscall_handler(struct syscall_frame *f)
@@ -2177,7 +2268,7 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_DISK_SYNC:
-        disk_save();
+        disk_sync_all();
         f->rax = 0;
         break;
 
@@ -2532,6 +2623,12 @@ void syscall_handler(struct syscall_frame *f)
         proc_yield(f);
         break;
 
+    case SYS_SCHED_YIELD_PURE:
+        /* Same handoff as SYS_SCHED_YIELD, but skips the idle-visit budget
+         * (0.1.818): /bin/schedbench measures pure ring-3 switch latency. */
+        proc_yield_pure(f);
+        break;
+
     case SYS_SPAWN:
         f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
         break;
@@ -2828,6 +2925,26 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_SETPRIORITY: {
+        int spid = (int)f->rdi;
+        int sprio = (int)f->rsi;
+        if (spid == 0)
+            spid = proc_current_pid();
+        struct proc *scur = proc_current_proc();
+        if (scur != NULL && scur->uid != 0) {
+            if (spid != scur->pid) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+            if (sprio < scur->priority) {
+                f->rax = (uint64_t)(int64_t)WC_EPERM;
+                break;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)proc_set_priority(spid, sprio);
+        break;
+    }
+
     case SYS_MEM_LIMIT: {
         /* Per-process address-space limit in bytes: 0 queries, -1 restores
          * the default (no explicit limit), a positive value rounds up to a
@@ -3120,6 +3237,385 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)vfs_umount(tgt, f->rsi != 0);
         break;
     }
+    case SYS_MOUNT_FLAGS: {
+        char src[USER_PATH_MAX], tgt[USER_PATH_MAX], fstype[32];
+        int64_t er = copy_user_path_resolved(f->rdi, src, sizeof src);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_cstr(f->rdx, fstype, sizeof fstype, 0);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_mount_flags(src, tgt, fstype, 0,
+                                           (int)(f->r10 & 1));
+        break;
+    }
+
+    case SYS_REMOUNT: {
+        char tgt[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_remount(tgt, (int)(f->rsi & 1));
+        break;
+    }
+
+    case SYS_MKNOD: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        uint32_t mode = (uint32_t)f->rsi;
+        uint32_t dev = (uint32_t)f->rdx;
+        uint32_t major = (dev >> 16) & 0xFFFFu;
+        uint32_t minor = dev & 0xFFFFu;
+        f->rax = (uint64_t)vfs_mknod(path, mode, major, minor);
+        break;
+    }
+
+    case SYS_DISK_SCAN:
+        disk_rescan();
+        f->rax = 0;
+        break;
+
+    case SYS_DISK_RELOAD:
+        disk_reload_volumes();
+        f->rax = 0;
+        break;
+
+    /* --- Lot 0.1.842 : le reseau sous WindClone, facon Linux ------------- */
+    case SYS_SOCKET:
+        f->rax = (uint64_t)(int64_t)wc_socket((int)f->rdi, (int)f->rsi, (int)f->rdx);
+        break;
+
+    case SYS_BIND:
+        f->rax = (uint64_t)(int64_t)wc_bind((int)f->rdi, (uint16_t)f->rsi);
+        break;
+
+    case SYS_LISTEN:
+        f->rax = (uint64_t)(int64_t)wc_listen((int)f->rdi, (int)f->rsi);
+        break;
+
+    case SYS_ACCEPT: {
+        int fd = (int)f->rdi;
+        int timeout = (int)f->rdx;
+        uint64_t deadline = net_ticks_deadline(timeout);
+        struct wc_sockaddr peer;
+        int r;
+        for (;;) {
+            r = wc_accept(fd, &peer);
+            if (r != WC_EAGAIN)
+                break;
+            if (timeout <= 0 || timer_ticks() >= deadline)
+                break;
+            net_wait_slice();
+        }
+        if (r >= 0 && f->rsi != 0) {
+            struct wc_udp_addr from;
+            from.ip = peer.addr;
+            from.port = peer.port;
+            from.reserved = 0;
+            if (!copy_to_user_buf(f->rsi, &from, sizeof from)) {
+                wc_close(r);
+                r = WC_EFAULT;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_CONNECT: {
+        int fd = (int)f->rdi;
+        uint32_t ip = (uint32_t)f->rsi;
+        uint16_t port = (uint16_t)f->rdx;
+        int timeout = (int)f->r10;
+        int r = wc_connect(fd, ip, port);
+        if (r == 0 && wc_is_stream(fd)) {
+            uint64_t deadline = net_ticks_deadline(timeout);
+            for (;;) {
+                int st = wc_tcp_connected(fd);
+                if (st == 1) { r = 0; break; }
+                if (st < 0) { r = WC_EAGAIN; break; }
+                if (timeout <= 0 || timer_ticks() >= deadline) { r = WC_EAGAIN; break; }
+                net_wait_slice();
+            }
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SEND: {
+        int fd = (int)f->rdi;
+        uint64_t ubuf = f->rsi;
+        int len = (int)f->rdx;
+        int timeout = (int)f->r10;
+        if (len < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        uint64_t deadline = net_ticks_deadline(timeout);
+        int result = 0, done = 0;
+        while (done < len) {
+            int chunk = len - done;
+            if (chunk > (int)sizeof sys_bounce)
+                chunk = (int)sizeof sys_bounce;
+            if (!copy_from_user_buf(sys_bounce, ubuf + (uint64_t)done,
+                                    (uint64_t)chunk)) {
+                result = WC_EFAULT;
+                break;
+            }
+            int r = wc_send(fd, sys_bounce, chunk);
+            if (r > 0) {
+                done += r;
+                continue;
+            }
+            if (r < 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (timeout <= 0 || timer_ticks() >= deadline) {
+                result = done > 0 ? done : WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        if (result == 0)
+            result = done;
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_RECV: {
+        int fd = (int)f->rdi;
+        uint64_t ubuf = f->rsi;
+        int cap = (int)f->rdx;
+        int timeout = (int)f->r10;
+        if (cap <= 0 || !user_ptr_ok(ubuf, 1, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (cap > (int)sizeof sys_bounce)
+            cap = (int)sizeof sys_bounce;
+        uint64_t deadline = net_ticks_deadline(timeout);
+        int result;
+        for (;;) {
+            int r = wc_recv(fd, sys_bounce, cap);
+            if (r > 0) {
+                if (!copy_to_user_buf(ubuf, sys_bounce, (uint64_t)r))
+                    result = WC_EFAULT;
+                else
+                    result = r;
+                break;
+            }
+            if (wc_is_stream(fd)) {
+                if (r == -1) { result = 0; break; }
+                if (r == -2) { result = WC_EPIPE; break; }
+            }
+            if (r != 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (timeout <= 0 || timer_ticks() >= deadline) {
+                result = WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_SENDTO: {
+        struct wc_udp_msg msg;
+        if (!copy_from_user_buf(&msg, f->rsi, sizeof msg)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (msg.len == 0 || msg.len > sizeof sys_bounce || msg.dst_port == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_bounce, msg.buf, msg.len)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = wc_sendto((int)f->rdi, sys_bounce, (int)msg.len,
+                          msg.dst_ip, msg.dst_port);
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_RECVFROM: {
+        struct wc_recvfrom_req req;
+        if (!copy_from_user_buf(&req, f->rsi, sizeof req)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (req.buf == 0 || req.cap == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int cap = req.cap > sizeof sys_bounce ? (int)sizeof sys_bounce : (int)req.cap;
+        uint64_t deadline = net_ticks_deadline(req.timeout_ms);
+        int result;
+        for (;;) {
+            uint32_t sip = 0;
+            uint16_t sport = 0;
+            int r = wc_recvfrom((int)f->rdi, sys_bounce, cap, &sip, &sport);
+            if (r > 0) {
+                if (!copy_to_user_buf(req.buf, sys_bounce, (uint64_t)r)) {
+                    result = WC_EFAULT;
+                    break;
+                }
+                if (req.from != 0) {
+                    struct wc_udp_addr from;
+                    from.ip = sip;
+                    from.port = sport;
+                    from.reserved = 0;
+                    if (!copy_to_user_buf(req.from, &from, sizeof from)) {
+                        result = WC_EFAULT;
+                        break;
+                    }
+                }
+                result = r;
+                break;
+            }
+            if (wc_is_stream((int)f->rdi) && r == -1) {
+                result = 0;
+                break;
+            }
+            if (r != 0 && r != WC_EAGAIN) {
+                result = r;
+                break;
+            }
+            if (req.timeout_ms <= 0 || timer_ticks() >= deadline) {
+                result = WC_EAGAIN;
+                break;
+            }
+            net_wait_slice();
+        }
+        f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_SOCK_CLOSE:
+        f->rax = (uint64_t)(int64_t)wc_close((int)f->rdi);
+        break;
+
+    case SYS_NET_GETCONFIG: {
+        struct wc_netcfg c;
+        memset(&c, 0, sizeof c);
+        const uint8_t *ip = net_lease_ip();
+        const uint8_t *mk = net_lease_mask();
+        const uint8_t *gw = net_lease_gateway();
+        const uint8_t *dn = net_dns_server();
+        for (int i = 0; i < 4; i++) {
+            c.ip[i] = ip[i];
+            c.mask[i] = mk[i];
+            c.gw[i] = gw[i];
+            c.dns[i] = dn[i];
+        }
+        netnic_mac(c.mac);
+        c.dhcp = (uint8_t)(net_dhcp_enabled() ? 1 : 0);
+        c.link = (uint8_t)(net_link_up() ? 1 : 0);
+        c.up = (uint8_t)(net_card_enabled() ? 1 : 0);
+        c.lease_secs = net_lease_secs();
+        c.lease_age = (uint32_t)net_lease_age_secs();
+        if (!copy_to_user_buf(f->rdi, &c, sizeof c))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
+
+    case SYS_NET_SETCONFIG: {
+        struct wc_netcfg c;
+        if (!copy_from_user_buf(&c, f->rdi, sizeof c)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (c.dhcp) {
+            int r = net_dhcp_run(5000);
+            f->rax = (uint64_t)(int64_t)(r == 0 ? 0 : WC_EAGAIN);
+            break;
+        }
+        char ips[16], mks[16], gws[16], dns[16];
+        net_ip_str(c.ip, ips);
+        net_ip_str(c.mask, mks);
+        net_ip_str(c.gw, gws);
+        net_ip_str(c.dns, dns);
+        int r = net_config_set(0, ips, mks, gws, dns);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (net_wait_online(2000) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+            break;
+        }
+        f->rax = 0;
+        break;
+    }
+
+    case SYS_NET_PING: {
+        struct wc_ping_req req;
+        struct wc_ping_result res;
+        if (!copy_from_user_buf(&req, f->rdi, sizeof req)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        req.ip[15] = '\0';
+        memset(&res, 0, sizeof res);
+        for (int k = 0; k < 10; k++)
+            res.rtts[k] = -1;
+        int loop = (req.ip[0] == '1' && req.ip[1] == '2' && req.ip[2] == '7' &&
+                    req.ip[3] == '.');
+        if (!loop && net_wait_online(2000) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+            break;
+        }
+        int r = net_ping_ip_rtts(req.ip, req.count, req.timeout_ms, req.size,
+                                 req.ttl, &res.sent, &res.recv, &res.rtt_min,
+                                 &res.rtt_max, &res.ttl, &res.loopback,
+                                 res.rtts, 10);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)(r == -1 ? WC_EINVAL : WC_EAGAIN);
+            break;
+        }
+        if (!copy_to_user_buf(f->rsi, &res, sizeof res))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
+
+    case SYS_DNS_RESOLVE: {
+        char name[128], out[20];
+        int64_t er = copy_user_cstr(f->rdi, name, sizeof name, 0);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        int cap = (int)f->rdx;
+        if (cap > (int)sizeof out)
+            cap = (int)sizeof out;
+        if (cap < 8) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int r = net_dns_lookup(name, out, cap, (int)f->r10);
+        if (r != 0) {
+            f->rax = (uint64_t)(int64_t)r;
+            break;
+        }
+        uint64_t n = 0;
+        while (n + 1 < (uint64_t)cap && out[n] != '\0')
+            n++;
+        n++;
+        if (!copy_to_user_buf(f->rsi, out, n))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = 0;
+        break;
+    }
+
 
     /* --- symlink dates and *at file calls (0.1.724) ---------------------- */
     case SYS_LUTIMES: {

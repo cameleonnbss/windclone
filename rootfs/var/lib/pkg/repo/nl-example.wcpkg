@@ -1,0 +1,10 @@
+wcpkg-v1
+name: nl-example
+version: 1.0.0
+description: Exemple wcpkg : numeroter des lignes
+license: MIT
+maintainer: WindClone
+file: usr/share/wcpkg-examples/nl.sh 0755 52 e56ee4b09e348e11e84dc4e9d58ff447bbee6b09e799f57e2e1c7c4d91072ae1
+IyEvYmluL3NoCiMgRXhlbXBsZSB3Y3BrZyA6IG5sCnByaW50ZiAnYVxuYlxuJyB8IG5sCg==
+endfile
+endpkg

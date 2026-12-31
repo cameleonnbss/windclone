@@ -48,7 +48,7 @@ jobs:
         timeout-minutes: 45
         run: |
           set -eo pipefail
-          for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
+          for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure modtest waketest schedtest; do
             echo "=== kernel scenario: $sc"
             rm -f /tmp/wc-wm.log
             if [ "$sc" = "schedprio" ]; then

@@ -28,7 +28,7 @@ struct syscall_frame;
 #define PE_LOAD_BASE    0x40000000ULL   /* exe image, relocated here if needed */
 #define PE_DLL_BASE     0x50000000ULL   /* WIN32.DLL                            */
 #define PE_HEAP_BASE    0x60000000ULL   /* HeapAlloc bump region                */
-#define PE_HEAP_SIZE    0x00800000ULL   /* 8 MiB, mapped as user RW pages       */
+#define PE_HEAP_SIZE    0x00400000ULL   /* 4 MiB, mapped as user RW pages       */
 #define PE_PARAM_BASE   0x62000000ULL   /* one page: command line string        */
 #define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
 #define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */
@@ -45,16 +45,17 @@ struct syscall_frame;
 #define PE_DLL_DYN_STRIDE 0x00800000ULL   /* 8 MiB per module                  */
 #define PE_MAX_DYNDLLS    8
 
-/* Win32 threads (v0.1.554): each thread gets its own 256 KiB user stack
- * (slot i at PE_THREAD_STACK_BASE + i * PE_THREAD_STACK_STRIDE), a private
- * TEB/TLS block pair (PE_THREAD_META_BASE + i * 0x4000) and a 64-byte entry
- * thunk in a shared page (PE_THREAD_THUNK_BASE). */
+/* Win32 threads (v0.1.554): each thread gets its own 16 KiB user stack
+ * (slot i at PE_WTHREAD_STACK_START + i * PE_WTHREAD_STACK_STRIDE), a private
+ * TEB/TLS block pair (PE_WTHREAD_META_BASE + i * 0x3000) and a 64-byte entry
+ * thunk in a shared page (PE_WTHREAD_THUNK_BASE). Small stacks keep enough
+ * frames for a parent + cooperative child under 32 MiB of usable RAM. */
 #define PE_MAX_WTHREADS         8
 #define PE_WTHREAD_STACK_START  0x70000000ULL
 #define PE_WTHREAD_STACK_STRIDE 0x00040000ULL
-#define PE_WTHREAD_STACK_PAGES  64
+#define PE_WTHREAD_STACK_PAGES  16
 #define PE_WTHREAD_META_BASE    0x66000000ULL
-#define PE_WTHREAD_META_STRIDE  0x00004000ULL
+#define PE_WTHREAD_META_STRIDE  0x00003000ULL
 #define PE_WTHREAD_THUNK_BASE   0x65000000ULL
 
 /* Timer-tick hook (v0.1.554): preempts between Win32 threads when more than
@@ -95,6 +96,28 @@ int64_t win32_syscall_ret(struct syscall_frame *f);
  * and run `path` in ring 3. Returns 0 after a completed run, -1 on refusal. */
 int pe_win32_run(const char *path, int *exit_code, int argc,
                  const char *const *argv);
+
+/* Lot 10 (0.1.798): CreateProcess and real child programs. pe_exe_path()
+ * returns the VFS path of the exe currently running (empty when none), so a
+ * bare DLL name can be looked up next to the program first. */
+const char *pe_exe_path(void);
+
+/* Run a PE program while its parent is inside a Win32 call: the parent's
+ * Win32 runtime state and its loader bookkeeping are saved, the child gets
+ * its own private address space (cloned page table), and everything is put
+ * back after the child exits. Cooperative, one level per waiting parent. */
+int pe_win32_run_child(const char *path, int *exit_code, int argc,
+                       const char *const *argv);
+int win32_child_begin(void);
+void win32_child_end(void);
+
+/* Queue a Win32 program (CreateProcess / shell start / Explorer). The job runs
+ * from the kernel idle loop, or immediately when its parent waits on it. */
+int win32_spawn(const char *path, int argc, const char *const *argv);
+int win32_pending_run_one(void);
+/* Lot 11: wheel notch routed by the desktop to a Win32 program window
+ * (its surface has pid 0, so it is queued here for the next mouse poll). */
+void win32_wheel_push(int dz);
 
 /* Dynamic DLL loading (v0.1.547). A module handle is the image base where the
  * DLL was mapped. pe_load_dll maps, relocates, binds imports against

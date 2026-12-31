@@ -35,6 +35,18 @@ static void g_lcss_frame_reset(void)
     wc_lcss_reset();
 }
 
+static int lcss_has_var_kw(const char *s, int len)
+{
+    for (int i = 0; i + 3 < len; i++)
+        if ((s[i] == 'v' || s[i] == 'V') && gf_ci_eq_n(s + i, "var(", 4)) return 1;
+    return 0;
+}
+
+static void lcss_blank(char *s, int len)
+{
+    for (int i = 0; i < len; i++) if (s[i] != '\n' && s[i] != '\r') s[i] = ' ';
+}
+
 static void g_lcss_src_add(const char *css, int len, int ua)
 {
     if (!css || len <= 0) return;
@@ -44,29 +56,67 @@ static void g_lcss_src_add(const char *css, int len, int ua)
         return;
     }
     int off = lcss_pool_n, n = 0, k = 0;
+    int seg = -1, pd = 0;
+    char q = 0;
     while (k < len) {
         /* libcss applies author @media blocks whatever the viewport: they are
          * evaluated by g_media_match in browser_gfx.c and re-applied after the
          * libcss bridge, so keep them out of the libcss sheets. */
         if (css[k] == '@' && k + 6 <= len && gf_ci_eq_n(css + k + 1, "media", 5) &&
             (css[k + 6] == ' ' || css[k + 6] == '\t' || css[k + 6] == '(' || css[k + 6] == '\n')) {
-            int q = k + 6;
-            while (q < len && css[q] != '{' && css[q] != ';') q++;
-            if (q < len && css[q] == '{') {
+            int qq = k + 6;
+            while (qq < len && css[qq] != '{' && css[qq] != ';') qq++;
+            if (qq < len && css[qq] == '{') {
                 int d = 1;
-                q++;
-                while (q < len && d > 0) {
-                    if (css[q] == '{') d++;
-                    else if (css[q] == '}') d--;
-                    q++;
+                qq++;
+                while (qq < len && d > 0) {
+                    if (css[qq] == '{') d++;
+                    else if (css[qq] == '}') d--;
+                    qq++;
                 }
-            } else if (q < len) {
-                q++;
+            } else if (qq < len) {
+                qq++;
             }
-            k = q;
+            k = qq;
+            seg = -1;
+            pd = 0;
+            q = 0;
             continue;
         }
-        lcss_pool[off + n++] = css[k++];
+        char c = css[k++];
+        if (q) {
+            lcss_pool[off + n++] = c;
+            if (c == '\\' && k < len) { lcss_pool[off + n++] = css[k++]; continue; }
+            if (c == q) q = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            q = c;
+            lcss_pool[off + n++] = c;
+            continue;
+        }
+        if (c == '/' && k < len && css[k] == '*') {
+            lcss_pool[off + n++] = c;
+            lcss_pool[off + n++] = css[k++];
+            while (k < len) {
+                char d = css[k++];
+                lcss_pool[off + n++] = d;
+                if (d == '*' && k < len && css[k] == '/') { lcss_pool[off + n++] = css[k++]; break; }
+            }
+            continue;
+        }
+        if (c == '(') pd++;
+        else if (c == ')' && pd > 0) pd--;
+        if (pd == 0 && (c == '{' || c == ';' || c == '}')) {
+            /* libcss has no CSS custom properties: drop declarations that use
+             * var() here; the WindClone cascade expands them itself. */
+            if (c != '{' && seg >= 0 && lcss_has_var_kw(lcss_pool + seg, (off + n) - seg))
+                lcss_blank(lcss_pool + seg, (off + n) - seg);
+            lcss_pool[off + n++] = c;
+            seg = off + n;
+            continue;
+        }
+        lcss_pool[off + n++] = c;
     }
     lcss_pool_n += n;
     lcss_blk[lcss_nblk].off = off;

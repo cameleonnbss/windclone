@@ -16,6 +16,7 @@
 #include "string.h"
 #include "net.h"
 #include "disk.h"
+#include "log.h"
 
 static const char *strip(const char *p);
 
@@ -192,6 +193,7 @@ static int eq(const char *a, const char *b)
 static const char *proc_files[] = {
     "proc/cpuinfo", "proc/meminfo", "proc/processes",
     "proc/uptime", "proc/version", "proc/filesystems", "proc/mounts",
+    "proc/kmsg", "proc/partitions",
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
@@ -827,6 +829,60 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         }
         return b.n;
     }
+    if (eq(path, "proc/partitions")) {
+        disk_rescan();
+        sj(&b, "major minor  #blocks  name\n\n");
+        for (int i = 0; i < disk_hw_count(); i++) {
+            struct wc_disk_info di;
+            if (disk_hw_get(i, &di) != 0)
+                continue;
+            sj(&b, "   8  ");
+            sd(&b, (uint64_t)di.slot * 16);
+            sj(&b, "  ");
+            sd(&b, di.sectors / 2);
+            sj(&b, " ");
+            sj(&b, di.name);
+            sj(&b, "\n");
+        }
+        for (int i = 0; i < disk_part_count(); i++) {
+            struct wc_part_info pi;
+            if (disk_part_get(i, &pi) != 0)
+                continue;
+            sj(&b, "   8  ");
+            sd(&b, (uint64_t)pi.slot * 16 + (uint64_t)pi.index + 1);
+            sj(&b, "  ");
+            sd(&b, (uint64_t)pi.sectors / 2);
+            sj(&b, " ");
+            sj(&b, pi.name);
+            sj(&b, "\n");
+        }
+        return b.n;
+    }
+    if (eq(path, "proc/kmsg")) {
+        disk_rescan();
+        /* Recent kernel boot/error messages from the ring in log.c (0.1.823).
+         * If the ring is longer than the procfs buffer, keep the newest lines
+         * so dmesg always ends with the most recent message. */
+        int total = log_entries();
+        char line[160];
+        int start = total, used = 0;
+        for (int i = total - 1; i >= 0; i--) {
+            if (log_copy_line(i, line, (int)sizeof line) != 0)
+                continue;
+            int need = (int)strlen(line) + 1;
+            if (used + need > (int)b.cap - 1)
+                break;
+            used += need;
+            start = i;
+        }
+        for (int i = start; i < total; i++) {
+            if (log_copy_line(i, line, (int)sizeof line) == 0) {
+                sj(&b, line);
+                sj(&b, "\n");
+            }
+        }
+        return b.n;
+    }
     if (eq(path, "proc/uptime")) {
         fmt_uptime(&b); sj(&b, " "); fmt_uptime(&b); sj(&b, "\n");
         return b.n;
@@ -857,6 +913,20 @@ static unsigned generate(char *out, unsigned cap, const char *path)
             if (mm == NULL || strcmp(mm->path, "/") == 0 ||
                 strcmp(mm->path, "/tmp") == 0)
                 continue;
+            if (strncmp(mm->path, "/fat", 4) == 0)
+                continue;
+            if (mm->fat_vol >= 0) {
+                if (mm->device != NULL && strncmp(mm->device, "/dev/", 5) == 0)
+                    sj(&b, mm->device);
+                else
+                    sj(&b, mm->type);
+                sj(&b, " ");
+                sj(&b, mm->path);
+                sj(&b, " ");
+                sj(&b, mm->type);
+                sj(&b, mm->readonly ? " ro 0 0\n" : " rw 0 0\n");
+                continue;
+            }
             sj(&b, mm->type);
             sj(&b, " ");
             sj(&b, mm->path);

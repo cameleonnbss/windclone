@@ -18,6 +18,7 @@
 #include "gfx.h"
 #include "icons.h"
 #include "i18n.h"
+#include "initrd.h"
 #include "audio.h"
 #include "log.h"
 #include "mouse.h"
@@ -89,6 +90,12 @@ static int dns_len;
 static int net_test_active;
 static char net_test_status[40];
 static void settings_dns_commit(void);
+static void settings_lockmsg_commit(void);
+static void upd_hist_load(void);
+static void bt_devices_log(void);
+#define UPD_HIST_MAX 5
+static char upd_hist[UPD_HIST_MAX][96];
+static int upd_hist_n = 0;
 
 /* Simulated Wi-Fi adapter: deterministic detected networks, a password
  * check and one remembered network restored at boot. */
@@ -109,6 +116,7 @@ static char setting_wifi_ssid[32];
 static char setting_wifi_pw[32];
 static int setting_wifi_on = 1;
 static int setting_bt_on = 0;
+static int bt_paired_mask = 7; /* bit i : appareil Bluetooth i associe */
 static int setting_airplane = 0;
 static int setting_saver = 0;
 static int setting_accessibility = 0;
@@ -144,6 +152,33 @@ static char wall_imgs[WALL_IMG_MAX][64];
 static int wall_img_n = 0;
 static int setting_accent = 0;
 static int setting_blur = 4;     /* Gauss blur radius 2..10 (default 4) */
+static int setting_blur_scope = 0;    /* UI scope: 0 all, 1 terminal, 2 explorer, 3 settings */
+static int setting_blur_terminal = 0; /* 0 = inherit global setting_blur */
+static int setting_blur_explorer = 0;
+static int setting_blur_settings = 0;
+static const char *const blur_scope_keys[4] = { "toutes", "terminal", "explorer", "settings" };
+static const char *const blur_scope_labels[4] = { "Toutes", "Terminal", "Explorateur", "Paramètres" };
+
+static int blur_scope_radius(int scope)
+{
+    int v = scope == 1 ? setting_blur_terminal
+          : scope == 2 ? setting_blur_explorer
+          : scope == 3 ? setting_blur_settings : 0;
+    return v > 0 ? v : setting_blur;
+}
+
+int settings_blur_radius_for(const char *app)
+{
+    if (app != NULL && app[0] != '\0') {
+        if (strcmp(app, "terminal") == 0 && setting_blur_terminal > 0)
+            return setting_blur_terminal;
+        if (strcmp(app, "explorer") == 0 && setting_blur_explorer > 0)
+            return setting_blur_explorer;
+        if (strcmp(app, "settings") == 0 && setting_blur_settings > 0)
+            return setting_blur_settings;
+    }
+    return setting_blur;
+}
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
@@ -184,6 +219,10 @@ static int setting_app_pdf = 0; /* 0 Visionneuse PDF, 1 Navigateur */
 static int setting_app_zip = 0; /* 0 Decompresseur, 1 Explorateur */
 static int setting_cookies = 1; /* privacy: autoriser les cookies du navigateur */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
+static char setting_lock_msg[64] = "Bienvenue sur WindClone";
+static int setting_lock_min = 0; /* 0 jamais, 1/5/10 minutes */
+static int lockmsg_editing = 0, lockmsg_len = 0, lockmsg_fresh = 0;
+static char lockmsg_buf[64];
 static int setting_taskbar_auto = 0; /* taskbar auto-hide */
 static int setting_mt_snap = 1;      /* Snap Layouts */
 static int setting_mt_alttab = 1;    /* Alt+Tab thumbnails */
@@ -270,6 +309,7 @@ static char upd_sha_url[200];
 static char upd_source[12];      /* "github" or "server" */
 static char upd_ver_url[192];    /* URL used for the version check */
 static int  upd_dl_stage = 0;    /* 1 = package, 2 = checksum file */
+static int  upd_pct = 0;          /* download progress 0..100 */
 static int  upd_pkg_have = 0;
 static uint8_t upd_pkg_buf[128 * 1024];
 static int  city_editing = 0;
@@ -296,16 +336,30 @@ static const struct {
     { "securite",         WC_ICON_WARNING },
     { "mise_a_jour",      WC_ICON_UPDATE },
     { "notifications",    WC_ICON_INFO },
+    { "bluetooth_et_appareils", WC_ICON_BLUETOOTH },
+    { "ecran_de_verrouillage", WC_ICON_SCREENSAVER },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
+/* Pages fixes hors rail : 15 stockage, 16 alimentation, 17 date/heure. Les
+ * deux entrees ajoutees du rail ouvrent les pages 18 et 19. */
+static int nav_page(int i) { return i == 15 ? 18 : (i == 16 ? 19 : i); }
+static int search_page_id(int id)
+{
+    if (id < 15) return id;
+    if (id == 15) return 18;
+    if (id == 16) return 19;
+    if (id == 17) return 15;
+    if (id == 18) return 16;
+    return 17;
+}
 
 static int nav_y(int y, int i)
 {
-    return y + 120 + i * 33;
+    return y + 112 + i * 30;
 }
 
 /* ---- Recherche de parametres (champ en haut du rail) ---- */
-#define SEARCH_PAGES 18
+#define SEARCH_PAGES 20
 #define SEARCH_MAX 8
 static int search_focus = 0;
 static char search_buf[32];
@@ -326,6 +380,8 @@ static const char *const search_keywords[SEARCH_PAGES] = {
     "securite security protection analyse antivirus",
     "mise a jour update windows",
     "notifications alertes ne pas deranger",
+    "bluetooth et appareils devices souris clavier casque imprimante manette associer connecter",
+    "ecran de verrouillage lock screen message accueil verrouillage automatique inactivite code pin mot de passe",
     "stockage storage disque espace",
     "alimentation power batterie veille ecran",
     "date et heure date_heure horloge"
@@ -340,11 +396,11 @@ static char search_lc(char c)
 static const char *search_page_key(int id)
 {
     if (id < NAV_N) return nav[id].key;
-    return id == 15 ? "stockage" : (id == 16 ? "alimentation" : "date_heure");
+    return id == 17 ? "stockage" : (id == 18 ? "alimentation" : "date_heure");
 }
 static void search_label(int id, char *out, int cap)
 {
-    const char *s = id < NAV_N ? tr(nav[id].key) : tr(search_extra_labels[id - 15]);
+    const char *s = id < NAV_N ? tr(nav[id].key) : tr(search_extra_labels[id - NAV_N]);
     int i = 0;
     while (s && s[i] && i < cap - 1) { out[i] = s[i]; i++; }
     out[i] = '\0';
@@ -388,9 +444,10 @@ static void settings_search_log(void)
 static void settings_search_open(int id)
 {
     search_focus = 0; search_len = 0; search_buf[0] = '\0';
-    settings_open_page(id);
-    if (id == 15) serial_write("settings: page stockage\n");
-    if (id == 16) serial_write("settings: page power\n");
+    int p = search_page_id(id);
+    settings_open_page(p);
+    if (p == 15) serial_write("settings: page stockage\n");
+    if (p == 16) serial_write("settings: page power\n");
 }
 
 /* A section heading with the Windows 11 spacing: 20 px semibold, muted
@@ -750,12 +807,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     {
         static const int bl_opts[5] = { 2, 4, 6, 8, 10 };
         static const char *const bl_lbl[5] = { "2", "4", "6", "8", "10" };
+        int cur_blur = blur_scope_radius(setting_blur_scope);
         for (int i = 0; i < 5; i++) {
             int bx = x + 250 + i * 38, by = ey + 22;
-            uint32_t bg = (setting_blur == bl_opts[i]) ? C_ACCENT_S : C_CARD_S;
-            uint32_t fg = (setting_blur == bl_opts[i]) ? C_WHITE_S : C_INK_S;
+            uint32_t bg = (cur_blur == bl_opts[i]) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (cur_blur == bl_opts[i]) ? C_WHITE_S : C_INK_S;
             gfx_round_rect(bx, by, 34, 26, 4, bg);
-            if (setting_blur != bl_opts[i]) gfx_round_rect(bx, by, 34, 26, 4, C_BORDER_S);
+            if (cur_blur != bl_opts[i]) gfx_round_rect(bx, by, 34, 26, 4, C_BORDER_S);
             gfx_text_ui(bx + (34 - gfx_text_ui_width(bl_lbl[i])) / 2, by + 6, bl_lbl[i], fg);
         }
     }
@@ -775,6 +833,23 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int thx = x + w - 52, thy = ty + 18;
     gfx_round_rect(thx, thy, 44, 24, 12, setting_theme ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(thx + (setting_theme ? 22 : 2), thy + 2, 20, 20, 10, C_WHITE_S);
+    /* Per-app blur scope: the chip cycles Toutes / Terminal / Explorateur /
+     * Parametres and routes the five radius presets above to that app. */
+    {
+        int sbx = x + 334, sby = ty + 14, sbw = 136, sbh = 28;
+        int hov = mx >= sbx && mx < sbx + sbw && my >= sby && my < sby + sbh;
+        gfx_round_rect(sbx, sby, sbw, sbh, 4, setting_blur_scope ? C_CARD_S : C_ACCENT_S);
+        gfx_round_rect(sbx, sby, sbw, sbh, 4,
+                       hov || !setting_blur_scope ? C_ACCENT_S : C_BORDER_S);
+        char sbuf[48]; int sn = 0;
+        const char *pre = "Flou : ";
+        while (pre[sn]) { sbuf[sn] = pre[sn]; sn++; }
+        const char *lab = blur_scope_labels[setting_blur_scope];
+        for (int k = 0; lab[k]; k++) sbuf[sn++] = lab[k];
+        sbuf[sn] = '\0';
+        gfx_text_ui(sbx + (sbw - gfx_text_ui_width(sbuf)) / 2, sby + 7, sbuf,
+                    setting_blur_scope ? C_INK_S : C_WHITE_S);
+    }
 
     int sy = ty + 60;
     gfx_text_ui_bold(x, sy, tr("Taille de l'interface"), C_INK_S);
@@ -824,7 +899,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(tgax + (setting_taskbar_auto ? 22 : 2), tgay + 2, 20, 20, 10, C_WHITE_S);
 }
 
-#define APPS_MAX 160
+#define APPS_MAX 256
 static char app_names[APPS_MAX][32];
 static uint32_t app_sizes[APPS_MAX];
 static int app_count = 0;
@@ -870,7 +945,21 @@ static void app_uninst_load(void)
                 l++;
             }
             app_uninstalled[app_uninstalled_n][l] = '\0';
-            if (l > 0) app_uninstalled_n++;
+            if (l > 0) {
+                /* Masque aussi le fichier de l'archive : l'appli reste
+                 * reellement absente de /bin apres redemarrage. */
+                char hp[48]; int hn = 0;
+                const char *pre = "/bin/";
+                for (int k = 0; pre[k]; k++) hp[hn++] = pre[k];
+                for (int k = 0; app_uninstalled[app_uninstalled_n][k] && hn < 47; k++)
+                    hp[hn++] = app_uninstalled[app_uninstalled_n][k];
+                hp[hn] = '\0';
+                initrd_hide(hp);
+                serial_write("settings: app whiteout ");
+                serial_write(hp);
+                serial_write("\n");
+                app_uninstalled_n++;
+            }
         }
         while (*p && *p != '\n') p++;
     }
@@ -878,7 +967,7 @@ static void app_uninst_load(void)
 
 static void app_uninst_save(void)
 {
-    char buf[APPS_MAX * 40 + 16];
+    static char buf[APPS_MAX * 40 + 16];
     int p = 0;
     for (int i = 0; i < app_uninstalled_n; i++) {
         const char *pre = "app=";
@@ -911,6 +1000,36 @@ int settings_app_uninstall(const char *name)
     app_uninstalled_n++;
     apps_gen++;
     app_uninst_save();
+    /* Desinstallation reelle : le fichier de l'appli quitte /bin (suppression
+     * dans le magasin inscriptible, ou masquage de l'entree de l'archive) et
+     * l'entree du menu Demarrer disparait via /uninstalled.ini. */
+    char path[48]; int pn = 0;
+    const char *pre = "/bin/";
+    for (int k = 0; pre[k]; k++) path[pn++] = pre[k];
+    for (int k = 0; name[k] && pn < 47; k++) path[pn++] = name[k];
+    path[pn] = '\0';
+    const char *iname = name;
+    if (initrd_find(iname) != NULL || initrd_find(path) != NULL) {
+        initrd_hide(path);
+        serial_write("settings: app files hidden ");
+        serial_write(path);
+        serial_write(" initrd=1\n");
+        klog("settings: app files hidden %s", path);
+    } else if (vfs_remove(path) == 0) {
+        serial_write("settings: app files removed ");
+        serial_write(path);
+        serial_write("\n");
+        klog("settings: app files removed %s", path);
+    } else if (vfs_exists(path)) {
+        initrd_hide(path);
+        serial_write("settings: app files hidden ");
+        serial_write(path);
+        serial_write(" initrd=1\n");
+        klog("settings: app files hidden %s", path);
+    }
+    serial_write("settings: app menu entry removed ");
+    serial_write(name);
+    serial_write("\n");
     return 1;
 }
 
@@ -934,7 +1053,11 @@ static void app_add(const char *name, uint32_t size)
 static void apps_build(void)
 {
     app_count = 0;
-    char all[APPS_MAX][32]; uint32_t all_sizes[APPS_MAX]; int nall = 0;
+    /* Charge la liste des applis desinstallees avant de parcourir /bin :
+     * la lecture du magasin ne doit pas changer le nombre d'entrees en
+     * cours d'enumeration. */
+    app_uninst_load();
+    static char all[APPS_MAX][32]; static uint32_t all_sizes[APPS_MAX]; int nall = 0;
     struct wc_dirent de;
     for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
         if (de.namelen <= 4 || de.name[0] != 'b' || de.name[1] != 'i' ||
@@ -1707,6 +1830,24 @@ static void settings_log_page_state(int p)
     }
     if (p == 2) settings_net_state_log();
     if (p == 3) settings_account_state_log();
+    if (p == 13) {
+        serial_write("settings: update history n=");
+        serial_write_dec((uint64_t)upd_hist_n);
+        serial_write("\n");
+        for (int i = 0; i < upd_hist_n && i < UPD_HIST_MAX; i++) {
+            serial_write("settings: update history ");
+            serial_write(upd_hist[i]);
+            serial_write("\n");
+        }
+    }
+    if (p == 18) bt_devices_log();
+    if (p == 19) {
+        serial_write("settings: lock state welcome=");
+        serial_write(setting_lock_msg);
+        serial_write(" auto=");
+        serial_write_dec((uint64_t)setting_lock_min);
+        serial_write(" code_required=1\n");
+    }
     if (p == 7) {
         serial_write("settings: time_language state time24=");
         serial_write(setting_time24 ? "24" : "12");
@@ -2529,8 +2670,8 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_fill(x + 22, y + 118, SIDE_W - 44, 1, C_BORDER_S);
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
-        int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
-        rail_row(x, ry, nav[i].icon, tr(nav[i].key), i == page, hot);
+        int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 30;
+        rail_row(x, ry, nav[i].icon, tr(nav[i].key), nav_page(i) == page, hot);
     }
 
     /* Champ de recherche en haut du rail et liste des resultats filtres. */
@@ -2566,7 +2707,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
                     if (hot) gfx_round_rect(px + 2, ry, pw - 4, 30, 5, C_HOT_S);
                     int id = ids[i];
                     enum wc_icon ic = id < NAV_N ? nav[id].icon
-                        : (id == 15 ? WC_ICON_DRIVE : (id == 16 ? WC_ICON_POWER : WC_ICON_CLOCK));
+                        : (id == 17 ? WC_ICON_DRIVE : (id == 18 ? WC_ICON_POWER : WC_ICON_CLOCK));
                     gfx_blit_argb(wc_icon_pixels(ic, 16), 16, px + 8, ry + 7);
                     char lbl[48];
                     search_label(id, lbl, (int)sizeof lbl);
@@ -2732,6 +2873,12 @@ static void settings_save(void)
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\nflou=");
     settings_append_int(buf, &p, setting_blur);
+    settings_append(buf, &p, "\nflou_terminal=");
+    settings_append_int(buf, &p, setting_blur_terminal);
+    settings_append(buf, &p, "\nflou_explorer=");
+    settings_append_int(buf, &p, setting_blur_explorer);
+    settings_append(buf, &p, "\nflou_settings=");
+    settings_append_int(buf, &p, setting_blur_settings);
     settings_append(buf, &p, "\nanimations=");
     ni=0; v=setting_anim;
     if (v == 0) nbuf[ni++] = '0';
@@ -2776,6 +2923,10 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_notif_sound);
     settings_append(buf, &p, "\nssmin=");
     settings_append_int(buf, &p, setting_ss_min);
+    settings_append(buf, &p, "\nlock_min=");
+    settings_append_int(buf, &p, setting_lock_min);
+    settings_append(buf, &p, "\nlock_msg=");
+    settings_append(buf, &p, setting_lock_msg);
     settings_append(buf, &p, "\npower_screen=");
     settings_append_int(buf, &p, setting_screen_off);
     settings_append(buf, &p, "\npower_sleep=");
@@ -2838,6 +2989,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_wifi_on ? 1 : 0);
     settings_append(buf, &p, "\nbt=");
     settings_append_int(buf, &p, setting_bt_on ? 1 : 0);
+    settings_append(buf, &p, "\nbt_paired=");
+    settings_append_int(buf, &p, bt_paired_mask);
     settings_append(buf, &p, "\nairplane=");
     settings_append_int(buf, &p, setting_airplane ? 1 : 0);
     settings_append(buf, &p, "\nsaver=");
@@ -2962,6 +3115,9 @@ void settings_load(void)
     uninstall_name[0] = '\0';
     app_uninstalled_loaded = 0;
     app_uninstalled_n = 0;
+    lockmsg_editing = 0; lockmsg_len = 0; lockmsg_fresh = 0; lockmsg_buf[0] = '\0';
+    set_copy(setting_lock_msg, "Bienvenue sur WindClone", (int)sizeof setting_lock_msg);
+    setting_lock_min = 0;
     setting_wall = 1;
     setting_wall_image[0] = '\0';
     setting_tz = 0;
@@ -3015,6 +3171,7 @@ void settings_load(void)
     setting_wifi_pw[0] = '\0';
     setting_wifi_on = 1;
     setting_bt_on = 0;
+    bt_paired_mask = 7;
     setting_airplane = 0;
     setting_saver = 0;
     setting_accessibility = 0;
@@ -3061,6 +3218,7 @@ void settings_load(void)
     upd_source[0] = '\0';
     upd_ver_url[0] = '\0';
     upd_dl_stage = 0;
+    upd_pct = 0;
     upd_pkg_have = 0;
     upd_staged = (vfs_exists("/update/staged.pkg") != 0);
 
@@ -3232,6 +3390,11 @@ void settings_load(void)
             else if (strncmp(q, "wifi=", 5) == 0) set_copy_line(setting_wifi_ssid, q + 5, (int)sizeof setting_wifi_ssid);
             else if (strncmp(q, "wifi_pw=", 8) == 0) set_copy_line(setting_wifi_pw, q + 8, (int)sizeof setting_wifi_pw);
             else if (strncmp(q, "wifi_on=", 8) == 0) setting_wifi_on = (q[8] == '1') ? 1 : 0;
+            else if (strncmp(q, "bt_paired=", 10) == 0) {
+                int v = 0;
+                for (const char *r = q + 10; *r >= '0' && *r <= '9'; r++) v = v * 10 + (*r - '0');
+                bt_paired_mask = v & 31;
+            }
             else if (strncmp(q, "bt=", 3) == 0) setting_bt_on = (q[3] == '1') ? 1 : 0;
             else if (strncmp(q, "airplane=", 9) == 0) setting_airplane = (q[9] == '1') ? 1 : 0;
             else if (strncmp(q, "saver=", 6) == 0) setting_saver = (q[6] == '1') ? 1 : 0;
@@ -3310,6 +3473,18 @@ void settings_load(void)
                 while (*q >= '0' && *q <= '9') { setting_blur = setting_blur * 10 + (*q - '0'); q++; }
                 if (setting_blur < 1) setting_blur = 1;
                 if (setting_blur > 12) setting_blur = 12;
+            } else if (strncmp(q, "flou_terminal=", 14) == 0) {
+                q += 14; setting_blur_terminal = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_terminal = setting_blur_terminal * 10 + (*q - '0'); q++; }
+                if (setting_blur_terminal > 12) setting_blur_terminal = 12;
+            } else if (strncmp(q, "flou_explorer=", 14) == 0) {
+                q += 14; setting_blur_explorer = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_explorer = setting_blur_explorer * 10 + (*q - '0'); q++; }
+                if (setting_blur_explorer > 12) setting_blur_explorer = 12;
+            } else if (strncmp(q, "flou_settings=", 14) == 0) {
+                q += 14; setting_blur_settings = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur_settings = setting_blur_settings * 10 + (*q - '0'); q++; }
+                if (setting_blur_settings > 12) setting_blur_settings = 12;
             } else if (strncmp(q, "animations=", 11) == 0) {
                 q += 11; setting_anim = 0;
                 while (*q >= '0' && *q <= '9') { setting_anim = setting_anim * 10 + (*q - '0'); q++; }
@@ -3362,6 +3537,13 @@ void settings_load(void)
                 q += 6; setting_ss_min = 0;
                 while (*q >= '0' && *q <= '9') { setting_ss_min = setting_ss_min * 10 + (*q - '0'); q++; }
                 if (setting_ss_min != 1 && setting_ss_min != 5 && setting_ss_min != 10) setting_ss_min = 5;
+            } else if (strncmp(q, "lock_min=", 9) == 0) {
+                q += 9; setting_lock_min = 0;
+                while (*q >= '0' && *q <= '9') { setting_lock_min = setting_lock_min * 10 + (*q - '0'); q++; }
+                if (setting_lock_min != 0 && setting_lock_min != 1 && setting_lock_min != 5 && setting_lock_min != 10) setting_lock_min = 0;
+            } else if (strncmp(q, "lock_msg=", 9) == 0) {
+                set_copy_line(setting_lock_msg, q + 9, (int)sizeof setting_lock_msg);
+                if (setting_lock_msg[0] == '\0') set_copy(setting_lock_msg, "Bienvenue sur WindClone", (int)sizeof setting_lock_msg);
             } else if (strncmp(q, "power_screen=", 13) == 0) {
                 q += 13; setting_screen_off = 0;
                 while (*q >= '0' && *q <= '9') { setting_screen_off = setting_screen_off * 10 + (*q - '0'); q++; }
@@ -3593,6 +3775,13 @@ void settings_load(void)
     serial_write(setting_account_photo[0] ? setting_account_photo : "none");
     serial_write("\n");
     setting_cookies = tmpfs_lookup("privacy_cookies_off") >= 0 ? 0 : 1;
+    serial_write("settings: blur app terminal=");
+    serial_write_dec((uint64_t)setting_blur_terminal);
+    serial_write(" explorer=");
+    serial_write_dec((uint64_t)setting_blur_explorer);
+    serial_write(" settings=");
+    serial_write_dec((uint64_t)setting_blur_settings);
+    serial_write("\n");
     serial_write("settings: values iconsize=");
     serial_write_dec((uint64_t)desktop_icon_size);
     serial_write(" timeformat=");
@@ -3697,6 +3886,16 @@ void settings_load(void)
     serial_write(setting_night_light ? "on" : "off");
     serial_write(" dnd=");
     serial_write_dec((uint64_t)(setting_dnd_on ? 1 : 0));
+    serial_write("\n");
+    app_uninst_load();
+    upd_hist_load();
+    serial_write("settings: lock loaded welcome=");
+    serial_write(setting_lock_msg);
+    serial_write(" auto=");
+    serial_write_dec((uint64_t)setting_lock_min);
+    serial_write("\n");
+    serial_write("settings: update history restored n=");
+    serial_write_dec((uint64_t)upd_hist_n);
     serial_write("\n");
     serial_write("settings: loaded\n");
 }
@@ -3855,11 +4054,34 @@ static void settings_device_commit(void)
 
 int settings_typing(void)
 {
-    return search_focus || dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit || dev_editing;
+    return search_focus || dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit || dev_editing || lockmsg_editing;
 }
 
 int settings_key(int ch)
 {
+    if (lockmsg_editing) {
+        if (ch == 27) {
+            lockmsg_editing = 0;
+            lockmsg_fresh = 0;
+            serial_write("settings: lock message edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_lockmsg_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (lockmsg_fresh) { lockmsg_fresh = 0; lockmsg_len = 0; lockmsg_buf[0] = '\0'; }
+            else if (lockmsg_len > 0) { lockmsg_len--; lockmsg_buf[lockmsg_len] = '\0'; }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && lockmsg_len < 63) {
+            if (lockmsg_fresh) { lockmsg_fresh = 0; lockmsg_len = 0; lockmsg_buf[0] = '\0'; }
+            lockmsg_buf[lockmsg_len++] = (char)ch;
+            lockmsg_buf[lockmsg_len] = '\0';
+        }
+        return 1;
+    }
     if (dev_editing) {
         if (ch == 27) {
             dev_editing = 0;
@@ -4357,6 +4579,62 @@ static void upd_stamp_now(char *out, int cap)
     }
 }
 
+static void upd_hist_load(void)
+{
+    upd_hist_n = 0;
+    char buf[1024];
+    int n = state_load("/update_history.ini", buf, (int)sizeof buf);
+    if (n <= 0) return;
+    char *p = buf;
+    while (*p && upd_hist_n < UPD_HIST_MAX) {
+        while (*p == '\n' || *p == '\r') p++;
+        if (!*p) break;
+        if (strncmp(p, "entry=", 6) == 0) {
+            p += 6;
+            int l = 0;
+            while (p[l] && p[l] != '\n' && p[l] != '\r' && l < 95) {
+                upd_hist[upd_hist_n][l] = p[l];
+                l++;
+            }
+            upd_hist[upd_hist_n][l] = '\0';
+            if (l > 0) upd_hist_n++;
+        }
+        while (*p && *p != '\n') p++;
+    }
+}
+
+static void upd_hist_save(void)
+{
+    char buf[UPD_HIST_MAX * 104 + 16];
+    int p = 0;
+    for (int i = 0; i < upd_hist_n; i++) {
+        const char *pre = "entry=";
+        for (int k = 0; pre[k]; k++) buf[p++] = pre[k];
+        for (int k = 0; upd_hist[i][k] && p < (int)sizeof buf - 2; k++)
+            buf[p++] = upd_hist[i][k];
+        buf[p++] = '\n';
+    }
+    state_save("/update_history.ini", buf, p);
+}
+
+static void upd_hist_add(const char *stamp, const char *result)
+{
+    for (int i = UPD_HIST_MAX - 1; i > 0; i--) {
+        for (int k = 0; k < 96; k++) upd_hist[i][k] = upd_hist[i - 1][k];
+    }
+    int l = 0;
+    const char *parts[3] = { stamp && stamp[0] ? stamp : "date inconnue", " - ", result && result[0] ? result : "resultat inconnu" };
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; parts[i][k] && l < 95; k++) upd_hist[0][l++] = parts[i][k];
+    upd_hist[0][l] = '\0';
+    if (upd_hist_n < UPD_HIST_MAX) upd_hist_n++;
+    upd_hist_save();
+    serial_write("settings: update history add ");
+    serial_write(upd_hist[0]);
+    serial_write("\n");
+    klog("settings: update journal %s", upd_hist[0]);
+}
+
 static int upd_extract_ver(const char *buf, char *out, int cap)
 {
     const char *p = buf;
@@ -4530,6 +4808,8 @@ static void settings_update_fail(const char *why, int code)
     serial_write(" result=");
     serial_write(upd_result);
     serial_write("\n");
+    upd_hist_add(upd_last, upd_result);
+    klog("settings: update check failed");
     desktop_request_paint();
 }
 
@@ -4563,7 +4843,9 @@ static void upd_build_pkg_url(const char *ver_url, const char *remote, int githu
 static void upd_stage_result(int sha_checked, const char *pver)
 {
     /* Persist the verified package in the store; update_boot applies it on
-     * the next boot. */
+     * the next boot. A fresh ISO has no empty /update directory in the
+     * initrd, so create it before staging the package. */
+    if (!vfs_exists("/update")) vfs_mkdir("/update");
     int64_t sf = vfs_open_flags("/update/staged.pkg", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     int wrote = 0;
     if (sf >= 0) {
@@ -4590,6 +4872,8 @@ static void upd_stage_result(int sha_checked, const char *pver)
     for (int i = 0; pver[i] && ml < (int)sizeof msg - 1; i++) msg[ml++] = pver[i];
     msg[ml] = '\0';
     set_copy(upd_result, msg, (int)sizeof upd_result);
+    upd_pct = 100;
+    serial_write("settings: update progress pct=100\n");
     serial_write("settings: update download ok version=");
     serial_write(pver);
     serial_write(" verified=1 sha256=ok");
@@ -4619,6 +4903,8 @@ static void settings_update_download_start(void)
     vfs_remove("/net/updpkg");
     vfs_remove("/net/updsha");
     set_copy(upd_result, "Téléchargement de la mise à jour...", (int)sizeof upd_result);
+    upd_pct = 0;
+    serial_write("settings: update progress pct=0\n");
     serial_write("settings: update download start ");
     serial_write(upd_pkg_url);
     serial_write(" source=");
@@ -4646,7 +4932,23 @@ static int upd_hexval(char c)
 static void settings_update_download_poll(void)
 {
     if (!upd_dl_pending) return;
-    if (net_fetch_busy()) return;
+    if (net_fetch_busy()) {
+        if (upd_dl_stage == 1) {
+            int got = http_progress_bytes();
+            int tot = http_progress_total();
+            int pct = tot > 0 ? (got * 100) / tot : 0;
+            if (pct < 0) pct = 0;
+            if (pct > 99) pct = 99;
+            if (pct != upd_pct) {
+                upd_pct = pct;
+                serial_write("settings: update progress pct=");
+                serial_write_dec((uint64_t)pct);
+                serial_write("\n");
+                desktop_request_paint();
+            }
+        }
+        return;
+    }
     upd_dl_pending = 0;
     int code = http_last_code();
     if (upd_dl_stage == 1) {
@@ -4892,6 +5194,8 @@ static void settings_update_poll(void)
         serial_write(" result=");
         serial_write(upd_result);
         serial_write("\n");
+        upd_hist_add(upd_last, upd_result);
+        klog("settings: update check done");
         desktop_request_paint();
         return;
     }
@@ -4918,6 +5222,7 @@ static void settings_update_start(void)
     serial_write("settings: update online start ");
     serial_write(url);
     serial_write("\n");
+    klog("settings: update search started");
     if (!net_start_fetch(url, "net/updver")) {
         settings_update_fail(tr("reseau non pret"), 0);
         return;
@@ -5027,6 +5332,18 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui_bold(x + 22, y + 194, tr("État :"), C_INK_S);
     gfx_text_ui_ellipsis(x + 90, y + 194, upd_result_show(), w - 112,
                          upd_result[0] ? C_INK_S : C_MUTED_S);
+    if (upd_dl_pending || upd_staged) {
+        int pct = upd_staged ? 100 : upd_pct;
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        char pb[12]; int pn = 0;
+        if (pct >= 100) { pb[pn++] = '1'; pb[pn++] = '0'; pb[pn++] = '0'; }
+        else { if (pct >= 10) pb[pn++] = (char)('0' + pct / 10); pb[pn++] = (char)('0' + pct % 10); }
+        pb[pn++] = ' '; pb[pn++] = '%'; pb[pn++] = '\0';
+        gfx_text_ui(x + w - gfx_text_ui_width(pb), y + 194, pb, C_ACCENT_S);
+        gfx_round_rect(x, y + 222, w, 8, 4, C_BORDER_S);
+        if (pct > 0) gfx_round_rect(x, y + 222, w * pct / 100, 8, 4, C_ACCENT_S);
+    }
     gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
     const char *btn = tr("Rechercher des mises à jour");
     gfx_text_ui(x + (270 - gfx_text_ui_width(btn)) / 2, y + 253, btn, C_WHITE_S);
@@ -5044,6 +5361,15 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 300, tr("Vérifie la dernière version en ligne (GitHub ou serveur configuré)."), C_MUTED_S);
     gfx_text_ui(x, y + 324, upd_staged ? tr("La mise à jour vérifiée s'installe au redémarrage.") :
                                           tr("Téléchargez la mise à jour, puis redémarrez pour l'installer."), C_MUTED_S);
+    /* Historique des recherches de mises a jour (journal persistant). */
+    gfx_text_ui_bold(x, y + 364, tr("Historique des mises à jour"), C_INK_S);
+    int hn = upd_hist_n > 4 ? 4 : upd_hist_n;
+    if (hn == 0) {
+        gfx_text_ui(x, y + 390, tr("Aucune recherche enregistrée."), C_MUTED_S);
+    } else {
+        for (int i = 0; i < hn; i++)
+            gfx_text_ui_ellipsis(x, y + 390 + i * 24, upd_hist[i], w, C_MUTED_S);
+    }
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
@@ -5078,6 +5404,208 @@ static void page_security(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x + 270, y + 325, tr("Dossiers : Bureau, Documents, Images..."), C_MUTED_S);
 }
 
+static const char *bt_dev_name(int i)
+{
+    static const char *const names[5] = {
+        "Souris sans fil", "Clavier Bluetooth", "Casque WH-1000",
+        "Manette WindPad", "Imprimante Bureau"
+    };
+    return names[i];
+}
+
+static int bt_dev_paired(int i) { return (bt_paired_mask >> i) & 1; }
+
+static void bt_devices_log(void)
+{
+    int on = settings_bt();
+    int paired = 0, connected = 0;
+    for (int i = 0; i < 5; i++) if (bt_dev_paired(i)) paired++;
+    if (on) {
+        if (bt_dev_paired(0)) connected++;
+        if (bt_dev_paired(1)) connected++;
+    }
+    serial_write("settings: bluetooth state on=");
+    serial_write(on ? "1" : "0");
+    serial_write(" devices=5 paired=");
+    serial_write_dec((uint64_t)paired);
+    serial_write(" connected=");
+    serial_write_dec((uint64_t)connected);
+    serial_write("\n");
+    for (int i = 0; i < 5; i++) {
+        serial_write("settings: bluetooth device ");
+        serial_write(bt_dev_name(i));
+        serial_write(" status=");
+        if (!bt_dev_paired(i)) serial_write("disponible\n");
+        else if (!on) serial_write("deconnecte\n");
+        else if (i < 2) serial_write("connecte\n");
+        else serial_write("associe\n");
+    }
+    klog("settings: bluetooth devices on=%d paired=%d connected=%d", on, paired, connected);
+}
+
+static void bt_pair_dev(int i)
+{
+    if (i < 0 || i >= 5) return;
+    if (!settings_bt()) {
+        serial_write("settings: bluetooth pair refused off ");
+        serial_write(bt_dev_name(i));
+        serial_write("\n");
+        return;
+    }
+    if (!bt_dev_paired(i)) {
+        bt_paired_mask |= (1 << i);
+        settings_save();
+        serial_write("settings: bluetooth paired ");
+        serial_write(bt_dev_name(i));
+        serial_write("\n");
+        klog("settings: bluetooth paired %s", bt_dev_name(i));
+    }
+    bt_devices_log();
+}
+
+static void bt_remove_dev(int i)
+{
+    if (i < 0 || i >= 5) return;
+    if (bt_dev_paired(i)) {
+        bt_paired_mask &= ~(1 << i);
+        settings_save();
+        serial_write("settings: bluetooth removed ");
+        serial_write(bt_dev_name(i));
+        serial_write("\n");
+        klog("settings: bluetooth removed %s", bt_dev_name(i));
+    }
+    bt_devices_log();
+}
+
+static void page_bluetooth(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    int on = settings_bt();
+    int paired = 0;
+    for (int i = 0; i < 5; i++) if (bt_dev_paired(i)) paired++;
+    heading(x, y, tr("bluetooth_et_appareils"), tr("appareils_associes_et_actifs"));
+    card(x, y + 64, w, 72);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_BLUETOOTH, 32), 32, x + 20, y + 84);
+    gfx_text_ui_bold(x + 68, y + 80, tr("Bluetooth"), C_INK_S);
+    char sub[64]; int sn = 0;
+    const char *pre = on ? tr("Actif - ") : tr("Desactive");
+    while (*pre && sn < 50) sub[sn++] = *pre++;
+    if (on) {
+        char num[12]; int nn = 0; int v = paired;
+        if (v == 0) num[nn++] = '0';
+        while (v > 0) { num[nn++] = (char)('0' + v % 10); v /= 10; }
+        while (nn > 0 && sn < 52) sub[sn++] = num[--nn];
+        const char *suf = tr(" appareils associes");
+        while (*suf && sn < 62) sub[sn++] = *suf++;
+    }
+    sub[sn] = '\0';
+    gfx_text_ui(x + 68, y + 102, sub, C_MUTED_S);
+    int sx = x + w - 64, sy = y + 88;
+    gfx_round_rect(sx, sy, 44, 24, 12, on ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(sx + (on ? 22 : 2), sy + 2, 20, 20, 10, C_WHITE_S);
+
+    gfx_text_ui_bold(x, y + 152, tr("Appareils"), C_INK_S);
+    card(x, y + 176, w, 260);
+    for (int i = 0; i < 5; i++) {
+        int ry = y + 186 + i * 48;
+        if (i > 0) gfx_fill(x + 16, ry - 2, w - 32, 1, C_BORDER_S);
+        static const enum wc_icon dev_ic[5] = {
+            WC_ICON_BLUETOOTH, WC_ICON_PERSONALIZATION, WC_ICON_TRAY_VOLUME,
+            WC_ICON_WINCRAFT_APP, WC_ICON_DOCUMENTS
+        };
+        enum wc_icon ic = dev_ic[i];
+        gfx_blit_argb(wc_icon_pixels(ic, 24), 24, x + 20, ry + 10);
+        gfx_text_ui_bold(x + 58, ry + 7, bt_dev_name(i), C_INK_S);
+        int pr = bt_dev_paired(i);
+        const char *st = !pr ? tr("disponible") : (!on ? tr("deconnecte") : (i < 2 ? tr("connecte") : tr("associe")));
+        gfx_text_ui(x + 58, ry + 25, st, C_MUTED_S);
+        if (on && pr && i < 2)
+            gfx_text_ui(x + w - 190, ry + 15, i == 0 ? "82 %" : "64 %", C_MUTED_S);
+        int bw = 92, bx = x + w - bw - 12, by = ry + 11;
+        int bhot = mx >= bx && mx < bx + bw && my >= by && my < by + 24;
+        gfx_round_rect(bx, by, bw, 24, 4, bhot ? C_HOVER_S : C_CARD_S);
+        gfx_frame(bx, by, bw, 24, pr ? C_BORDER_S : C_ACCENT_S);
+        const char *bl = pr ? tr("Retirer") : tr("Associer");
+        gfx_text_ui(bx + (bw - gfx_text_ui_width(bl)) / 2, by + 6, bl,
+                    pr ? C_INK_S : C_ACCENT_S);
+    }
+    gfx_text_ui(x, y + 456, on ? tr("Les appareils associes se connectent automatiquement.")
+                               : tr("Activez le Bluetooth pour associer un appareil."), C_MUTED_S);
+}
+
+static void settings_lockmsg_commit(void)
+{
+    if (!lockmsg_editing) return;
+    lockmsg_buf[lockmsg_len] = '\0';
+    settings_set_lock_msg(lockmsg_buf);
+    lockmsg_editing = 0;
+    lockmsg_fresh = 0;
+}
+
+static void settings_lockmsg_start(void)
+{
+    lockmsg_editing = 1;
+    lockmsg_fresh = 1;
+    int l = 0;
+    const char *cur = settings_lock_msg();
+    while (cur[l] && l < 63) { lockmsg_buf[l] = cur[l]; l++; }
+    lockmsg_buf[l] = '\0';
+    lockmsg_len = l;
+    serial_write("settings: lock message edit\n");
+}
+
+static const int lock_min_opts[4] = { 0, 1, 5, 10 };
+
+static void page_lock(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, tr("ecran_de_verrouillage"), tr("message_d_accueil_et_verrouillage_automatique"));
+    card(x, y + 64, w, 152);
+    gfx_text_ui_bold(x + 18, y + 80, tr("Message d'accueil"), C_INK_S);
+    gfx_round_rect(x + 18, y + 100, w - 36, 28, 4, C_FIELD_S);
+    gfx_round_rect(x + 18, y + 100, w - 36, 28, 4, lockmsg_editing ? C_ACCENT_S : C_BORDER_S);
+    const char *shown = lockmsg_editing ? lockmsg_buf : settings_lock_msg();
+    gfx_text_ui(x + 26, y + 107, shown, C_INK_S);
+    if (lockmsg_editing)
+        gfx_fill(x + 26 + gfx_text_ui_width(shown), y + 105, 1, 18, C_INK_S);
+    gfx_round_rect(x + 18, y + 140, 140, 28, 4, C_ACCENT_S);
+    const char *bl = lockmsg_editing ? tr("Enregistrer") : tr("Modifier le message");
+    gfx_text_ui(x + 18 + (140 - gfx_text_ui_width(bl)) / 2, y + 148, bl, C_WHITE_S);
+    gfx_text_ui(x + 172, y + 148, lockmsg_editing ? tr("Entree pour valider, Echap pour annuler.")
+                                                   : tr("Affiche sur l'ecran de verrouillage."), C_MUTED_S);
+
+    card(x, y + 232, w, 172);
+    gfx_text_ui_bold(x + 18, y + 248, tr("Verrouillage automatique apres inactivite"), C_INK_S);
+    gfx_text_ui(x + 18, y + 270, tr("Un mot de passe ou un code a 4 chiffres est obligatoire pour deverrouiller."), C_MUTED_S);
+    for (int i = 0; i < 4; i++) {
+        int bx = x + 18 + i * 106, by = y + 298;
+        int sel = settings_lock_min() == lock_min_opts[i];
+        gfx_round_rect(bx, by, 100, 30, 5, sel ? C_ACCENT_S : C_CARD_S);
+        if (!sel) gfx_round_rect(bx, by, 100, 30, 5, C_BORDER_S);
+        const char *lbl = lock_min_opts[i] == 0 ? tr("Jamais") :
+                          (lock_min_opts[i] == 1 ? tr("1 minute") :
+                          (lock_min_opts[i] == 5 ? tr("5 minutes") : tr("10 minutes")));
+        gfx_text_ui(bx + (100 - gfx_text_ui_width(lbl)) / 2, by + 8, lbl, sel ? C_WHITE_S : C_INK_S);
+    }
+    int m = settings_lock_min();
+    if (m == 0) gfx_text_ui(x + 18, y + 342, tr("Verrouillage automatique : desactive"), C_MUTED_S);
+    else {
+        char sb[64]; int sn = 0;
+        const char *pre = tr("Verrouillage automatique : ");
+        while (pre[sn]) { sb[sn] = pre[sn]; sn++; }
+        if (m >= 10) sb[sn++] = '1';
+        if (m >= 10) sb[sn++] = '0';
+        else sb[sn++] = (char)('0' + m);
+        const char *suf = " min";
+        for (int k = 0; suf[k]; k++) sb[sn++] = suf[k];
+        sb[sn] = '\0';
+        gfx_text_ui(x + 18, y + 342, sb, C_MUTED_S);
+    }
+    gfx_round_rect(x + 18, y + 372, 190, 30, 5, C_ACCENT_S);
+    gfx_text_ui(x + 18 + (190 - gfx_text_ui_width(tr("Verrouiller maintenant"))) / 2, y + 380,
+                tr("Verrouiller maintenant"), C_WHITE_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -5105,7 +5633,9 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 14) page_notifications(cx, y + 24, cw, h, mx, my);
     else if (page == 15) page_storage(cx, y + 24, cw, h);
     else if (page == 16) page_power(cx, y + 24, cw, h, mx, my);
-    else page_datetime(cx, y + 24, cw, h, mx, my);
+    else if (page == 17) page_datetime(cx, y + 24, cw, h, mx, my);
+    else if (page == 18) page_bluetooth(cx, y + 24, cw, h, mx, my);
+    else page_lock(cx, y + 24, cw, h, mx, my);
 
     if (uninstall_confirm && page == 4) {
         int mw = 380, mh = 160;
@@ -5116,7 +5646,7 @@ void settings_draw(int x, int y, int w, int h)
         gfx_round_rect(mx0, my0, mw, mh, 8, C_BORDER_S);
         gfx_text_ui_bold(mx0 + 20, my0 + 18, tr("Desinstaller cette application ?"), C_INK_S);
         gfx_text_ui_ellipsis(mx0 + 20, my0 + 48, uninstall_name, mw - 40, C_INK_S);
-        gfx_text_ui(mx0 + 20, my0 + 70, tr("L'application sera retiree du menu Demarrer."), C_MUTED_S);
+        gfx_text_ui(mx0 + 20, my0 + 70, tr("L'application et ses fichiers seront supprimes."), C_MUTED_S);
         int by = my0 + mh - 48;
         int hov = mx >= mx0 + 24 && mx < mx0 + 24 + 130 && my >= by && my < by + 30;
         gfx_round_rect(mx0 + 24, by, 130, 30, 5, hov ? C_HOVER_S : C_CARD_S);
@@ -5221,18 +5751,19 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         for (int i = 0; i < NAV_N; i++) {
             int ry = nav_y(y, i);
             if (my >= ry && my < ry + 36) {
-                page = i;
+                page = nav_page(i);
                 scroll = 0;
                 uninstall_confirm = 0;
                 dev_editing = 0;
+                lockmsg_editing = 0;
                 dt_focus = 0;
-                klog("wm: settings page %d", i);
+                klog("wm: settings page %d", page);
                 serial_write("settings: page ");
                 serial_write(nav[i].key);
                 serial_write("\n");
                 if (i == 5) settings_log_about();
                 if (i == 4) apps_log_list();
-                settings_log_page_state(i);
+                settings_log_page_state(page);
                 return 1;
             }
         }
@@ -5580,6 +6111,53 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    if (page == 18) {
+        int cy = y + 24;
+        for (int i = 0; i < 5; i++) {
+            int ry = cy + 186 + i * 48;
+            int bw = 92, bx = cx + cw - bw - 12, by = ry + 11;
+            if (mx >= bx && mx < bx + bw && my >= by && my < by + 24) {
+                if (bt_dev_paired(i)) bt_remove_dev(i);
+                else bt_pair_dev(i);
+                return 1;
+            }
+        }
+        if (mx >= cx && mx < cx + cw && my >= cy + 64 && my < cy + 136) {
+            settings_set_bt(!settings_bt());
+            bt_devices_log();
+            return 1;
+        }
+        return 1;
+    }
+
+    if (page == 19) {
+        int cy = y + 24;
+        if (my >= cy + 100 && my < cy + 128 && mx >= cx + 18 && mx < cx + cw - 18) {
+            if (lockmsg_editing) settings_lockmsg_commit();
+            else settings_lockmsg_start();
+            return 1;
+        }
+        if (my >= cy + 140 && my < cy + 168 && mx >= cx + 18 && mx < cx + 158) {
+            if (lockmsg_editing) settings_lockmsg_commit();
+            else settings_lockmsg_start();
+            return 1;
+        }
+        for (int i = 0; i < 4; i++) {
+            int bx = cx + 18 + i * 106, by = cy + 298;
+            if (mx >= bx && mx < bx + 100 && my >= by && my < by + 30) {
+                settings_set_lock_min(lock_min_opts[i]);
+                return 1;
+            }
+        }
+        if (mx >= cx + 18 && mx < cx + 208 && my >= cy + 372 && my < cy + 402) {
+            serial_write("settings: lock now requested\n");
+            klog("settings: lock now requested");
+            desktop_lock_now();
+            return 1;
+        }
+        return 1;
+    }
+
     if (page == 13) {
         int bx = cx, by = y + 24 + 244;
         if (mx >= bx && mx < bx + 270 && my >= by && my < by + 36) {
@@ -5686,17 +6264,39 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             for (int i = 0; i < 5; i++) {
                 int bx = cx + 250 + i * 38, by = ey + 22;
                 if (mx >= bx && mx < bx + 34 && my >= by && my < by + 26) {
-                    setting_blur = bl_opts[i];
-                    gfx_blur_set_radius(setting_blur);
-                    settings_save();
-                    serial_write("settings: blur radius ");
-                    serial_write_dec((uint64_t)setting_blur);
-                    serial_write(" gaussian\n");
+                    if (setting_blur_scope == 0) {
+                        setting_blur = bl_opts[i];
+                        gfx_blur_set_radius(setting_blur);
+                        settings_save();
+                        serial_write("settings: blur radius ");
+                        serial_write_dec((uint64_t)setting_blur);
+                        serial_write(" gaussian\n");
+                    } else {
+                        if (setting_blur_scope == 1) setting_blur_terminal = bl_opts[i];
+                        else if (setting_blur_scope == 2) setting_blur_explorer = bl_opts[i];
+                        else setting_blur_settings = bl_opts[i];
+                        settings_save();
+                        serial_write("settings: blur radius ");
+                        serial_write_dec((uint64_t)bl_opts[i]);
+                        serial_write(" gaussian app=");
+                        serial_write(blur_scope_keys[setting_blur_scope]);
+                        serial_write("\n");
+                    }
                     return 1;
                 }
             }
         }
         int ty = ey + 60;
+        {
+            int sbx = cx + 334, sby = ty + 14, sbw = 136, sbh = 28;
+            if (mx >= sbx && mx < sbx + sbw && my >= sby && my < sby + sbh) {
+                setting_blur_scope = (setting_blur_scope + 1) & 3;
+                serial_write("settings: blur scope ");
+                serial_write(blur_scope_keys[setting_blur_scope]);
+                serial_write("\n");
+                return 1;
+            }
+        }
         for (int i = 0; i < 2; i++) {
             int bx = cx + 150 + i * 84, by = ty + 14;
             if (mx >= bx && mx < bx + 76 && my >= by && my < by + 28) {
@@ -6292,16 +6892,21 @@ void settings_open_page(int p)
 {
     search_focus = 0; search_len = 0; search_buf[0] = '\0';
     if (p < 0) p = 0;
-    if (p > 17) p = 13;
+    if (p > 19) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
     dt_focus = 0;
+    lockmsg_editing = 0;
     klog("wm: settings page %d", p);
-    if (p < NAV_N) {
+    if (p < 15) {
         serial_write("settings: page ");
         serial_write(nav[p].key);
         serial_write("\n");
+    } else if (p == 18) {
+        serial_write("settings: page bluetooth_et_appareils\n");
+    } else if (p == 19) {
+        serial_write("settings: page ecran_de_verrouillage\n");
     }
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
@@ -6435,6 +7040,28 @@ void settings_set_ss_min(int v)
     serial_write("settings: screensaver delay ");
     serial_write_dec((uint64_t)v);
     serial_write("\n");
+}
+const char *settings_lock_msg(void) { return setting_lock_msg; }
+void settings_set_lock_msg(const char *msg)
+{
+    if (msg == NULL || msg[0] == '\0') set_copy(setting_lock_msg, "Bienvenue sur WindClone", (int)sizeof setting_lock_msg);
+    else set_copy(setting_lock_msg, msg, (int)sizeof setting_lock_msg);
+    settings_save();
+    serial_write("settings: lock message ");
+    serial_write(setting_lock_msg);
+    serial_write("\n");
+    klog("settings: lock message %s", setting_lock_msg);
+}
+int  settings_lock_min(void) { return setting_lock_min; }
+void settings_set_lock_min(int v)
+{
+    if (v != 0 && v != 1 && v != 5 && v != 10) v = 0;
+    setting_lock_min = v;
+    settings_save();
+    serial_write("settings: lock auto ");
+    serial_write_dec((uint64_t)v);
+    serial_write(v == 0 ? " min (off)\n" : " min\n");
+    klog("settings: lock auto %d min", v);
 }
 int  settings_res(void) { return setting_res; }
 void settings_set_res(int v) { if (v < 0 || v > 3) v = 0; setting_res = v; settings_save(); }

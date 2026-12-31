@@ -45,13 +45,19 @@ static inline int wc_surv_eat(int hunger, int food)
 /* One game tick of the survival clocks. Returns the starvation damage taken
  * this tick (1 when a starving player loses a point, else 0); *regen is set
  * to 1 when a point of health was regenerated this tick. */
-static inline int wc_surv_step(int *health, int *hunger, int *hunger_timer,
-                               int *regen_timer, int *regen)
+/* Same clock, with the effort of the player this tick: effort 0 = resting,
+ * 1 = walking, 2 = sprinting (Minecraft exhaustion: moving costs hunger
+ * faster, sprinting fastest). */
+static inline int wc_surv_step_ex(int *health, int *hunger, int *hunger_timer,
+                                  int *regen_timer, int *regen, int effort)
 {
     int hurt = 0;
     *regen = 0;
-    if (++*hunger_timer >= WC_SURV_HUNGER_TICKS) {
-        *hunger_timer = 0;
+    if (effort < 0) effort = 0;
+    *hunger_timer += 1 + effort * 2;
+    if (*hunger_timer >= WC_SURV_HUNGER_TICKS) {
+        *hunger_timer -= WC_SURV_HUNGER_TICKS;
+        if (*hunger_timer >= WC_SURV_HUNGER_TICKS) *hunger_timer = WC_SURV_HUNGER_TICKS - 1;
         if (*hunger > 0) (*hunger)--;
     }
     if (*hunger >= WC_SURV_REGEN_MIN && *health < WC_SURV_MAX) {
@@ -73,6 +79,13 @@ static inline int wc_surv_step(int *health, int *hunger, int *hunger_timer,
         *regen_timer = 0;
     }
     return hurt;
+}
+
+/* Resting tick: the plain clock, one hunger point every 2500 ticks. */
+static inline int wc_surv_step(int *health, int *hunger, int *hunger_timer,
+                               int *regen_timer, int *regen)
+{
+    return wc_surv_step_ex(health, hunger, hunger_timer, regen_timer, regen, 0);
 }
 
 /* One game tick of the air meter. `submerged` is 1 while the eyes are under
