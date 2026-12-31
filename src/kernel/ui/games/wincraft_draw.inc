@@ -1166,8 +1166,31 @@ static void draw_shape(int bx, int by, int bz, int blk)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int b0[18], b1[18], bt[5] = { 0, 0, 0, 0, 0 }, n = 0, rot = 0;
-    if (is_slab(blk)) {
+    int b0[27], b1[27], bt[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, n = 0, rot = 0;
+    if (is_fence(blk)) {
+        /* lot 0.1.844: nether brick fence - a 4/16 post, 16 high, and two
+         * rails (2/16 wide, at heights 6/16 and 12/16) to each neighbour
+         * that is solid or a partial shape, like the Minecraft fence */
+        b0[0] = 6; b0[1] = 0; b0[2] = 6;
+        b1[0] = 10; b1[1] = 16; b1[2] = 10;
+        n = 1;
+        static const int8_t fdx[4] = { 1, -1, 0, 0 }, fdz[4] = { 0, 0, 1, -1 };
+        for (int d = 0; d < 4 && n <= 7; d++) {
+            int nx = bx + fdx[d], nz = bz + fdz[d];
+            if (nx < 0 || nx >= WX || nz < 0 || nz >= WZ) continue;
+            uint8_t nb = world[widx(nx, by, nz)];
+            if (nb == WC_B_AIR || !bdef[nb].solid) continue;
+            for (int r = 0; r < 2 && n < 8; r++) {
+                int y0 = r ? 12 : 6, y1 = y0 + 3;
+                int x0 = 6, x1 = 10, z0 = 6, z1 = 10;
+                if (fdx[d] > 0) { x1 = 16; } else if (fdx[d] < 0) { x0 = 0; }
+                else if (fdz[d] > 0) { z1 = 16; } else { z0 = 0; }
+                b0[n * 3] = x0; b0[n * 3 + 1] = y0; b0[n * 3 + 2] = z0;
+                b1[n * 3] = x1; b1[n * 3 + 1] = y1; b1[n * 3 + 2] = z1;
+                n++;
+            }
+        }
+    } else if (is_slab(blk)) {
         int top = (blk - WC_B_SLAB_BASE) & 1;
         b0[0] = 0; b0[1] = top ? 8 : 0; b0[2] = 0;
         b1[0] = 16; b1[1] = top ? 16 : 8; b1[2] = 16;

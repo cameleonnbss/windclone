@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""WinCraft 0.1.841 E2E test inside QEMU (ISO boot, real PS/2 input).
+"""WinCraft 0.1.847 E2E test inside QEMU (ISO boot, real PS/2 input).
 
-Checks the lot "Nether and obsidian":
+Checks the lot "Nether fortress and Nether save":
   - /portaltest builds an obsidian Nether portal frame (4x5, 2x3 interior);
   - flint and steel (held item, real right click aimed at the frame) lights
     the portal: "wincraft: nether portal lit";
   - standing in the portal travels to the Nether: "wincraft: nether enter"
-    and the dimension log lists netherrack, soul sand, glowstone, quartz ore
-    and lava;
+    and the dimension log lists netherrack, soul sand, glowstone, quartz ore,
+    lava and the fortress blocks (nether bricks and fences);
+  - a Nether fortress stands near the origin ("wincraft: nether fortress");
   - the arrival shelf has a return portal ("wincraft: nether portal arrived");
   - water dropped in the Nether evaporates at once ("water evaporates");
   - standing in the return portal brings the player back to the Overworld
-    ("wincraft: dimension overworld") with the Overworld edits intact.
+    ("wincraft: dimension overworld") with the Overworld edits intact;
+  - a save stores the Nether edits ("nether_edits=N"), a reload restores
+    them and travelling back to the Nether applies them again
+    ("wincraft: nether edits=N applied=M").
 
 Usage: python3 tools/tests/wincraft-nether-test.py [iso]
 Writes a capture to /tmp/wc-nether.ppm.
@@ -190,14 +194,26 @@ def run(proc):
         print("PASS: standing in the portal enters the Nether")
     except RuntimeError:
         fail("the player did not enter the Nether from the portal")
-    if check(r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+)",
-             "the Nether dimension is generated", 15, pe):
-        mn = wait_for(r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+)", 2, pe)
-        nr, ss, gl, qz, lv = [int(v) for v in mn.groups()]
+    DIM_RE = r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+) bricks=(\d+) fence=(\d+)"
+    if check(DIM_RE, "the Nether dimension is generated", 15, pe):
+        mn = wait_for(DIM_RE, 2, pe)
+        nr, ss, gl, qz, lv, nb, nf = [int(v) for v in mn.groups()]
         if nr > 0 and gl > 0 and qz > 0 and lv > 0:
             print("PASS: Nether blocks generated (netherrack=%d soul_sand=%d glowstone=%d quartz=%d lava=%d)" % (nr, ss, gl, qz, lv))
         else:
             fail("Nether generation incomplete: netherrack=%d soul_sand=%d glowstone=%d quartz=%d lava=%d" % (nr, ss, gl, qz, lv))
+        # the forced fortress at (96,96) has its arms inside the first window
+        if nb > 0 and nf > 0:
+            print("PASS: Nether fortress generated (bricks=%d fence=%d)" % (nb, nf))
+        else:
+            fail("no Nether fortress in the first window: bricks=%d fence=%d" % (nb, nf))
+    try:
+        mf = wait_for(r"wincraft: nether fortress x=(-?\d+) y=(-?\d+) z=(-?\d+)", 5, pe)
+        fx, fy, fz = [int(v) for v in mf.groups()]
+        print("PASS: a Nether fortress is located at local %d,%d,%d" % (fx, fy, fz))
+    except RuntimeError:
+        fx, fy, fz = None, None, None
+        fail("no 'wincraft: nether fortress' line in the Nether")
     time.sleep(0.8)
 
     # ---- return portal on the arrival shelf -----------------------------------
@@ -215,6 +231,39 @@ def run(proc):
         m.move_rel(300, 0)
         time.sleep(1.6)
         m.shot("/tmp/wc-nether.ppm")
+        # ---- a lava column edit in the Nether (saved with the world) ---------
+        plv = len(log_text())
+        m.type_text("/liquid lava col %d\n" % (ax - 6))
+        check(r"wincraft: cheat liquid lava col=%d cells=[1-9]\d*" % (ax - 6),
+              "lava cells are placed in the Nether (Nether edits)", 8, plv)
+        # ---- fortress capture: stand in the central room of the fortress ------
+        if fx is not None:
+            pf = len(log_text())
+            m.type_text("/tp %d %d %d\n" % (fx, fy + 1, fz))
+            try:
+                wait_for(r"wincraft: cheat tp %d,%d,%d" % (fx, fy + 1, fz), 8, pf)
+                # the fortress lies near the window edge: the window slides
+                # when the player arrives; track the new origin so the aim,
+                # the shelf, the columns and the return portal use it
+                time.sleep(0.8)
+                mo = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text()[pf:])
+                ox = int(mo[-1][0]) if mo else 0
+                oz = int(mo[-1][1]) if mo else 0
+                # aim at a nether brick wall of the central room (3 blocks left
+                # of the centre, 2 across, 2 high): bricks fill the capture
+                aim_at(fx - ox - 3 + 0.5, fy + 2.0, fz - oz + 2.5)
+                time.sleep(0.6)
+                m.shot("/tmp/wc-nether-fortress.ppm")
+            except RuntimeError:
+                mo = []
+            if mo:
+                ax -= ox; az -= oz
+            pt2 = len(log_text())
+            m.type_text("/tp %d %d %d\n" % (ax - 3, ay, az + 2))
+            try:
+                wait_for(r"wincraft: cheat tp %d,%d,%d" % (ax - 3, ay, az + 2), 8, pt2)
+            except RuntimeError:
+                pass
         # ---- water evaporates at once in the Nether --------------------------
         pw = len(log_text())
         m.type_text("/liquid water col %d\n" % (ax - 3))
@@ -236,6 +285,41 @@ def run(proc):
         check(r"wincraft: dimension overworld org x=-?\d+ z=-?\d+", "the Overworld is restored", 15, pb)
     except RuntimeError:
         fail("no return portal on the arrival shelf")
+
+    # ---- Nether edits persist across save and reload --------------------------
+    ps = len(log_text())
+    m.qmp.chord("esc")
+    check(r"wincraft: pause", "Escape opens the pause screen", 6, ps)
+    time.sleep(0.4)
+    m.click(512, 340)  # Sauvegarder
+    SAVED_N = r"wincraft: saved \S+ edits=\d+ .*?nether_edits=(\d+)"
+    if check(SAVED_N, "the save stores the Nether edits", 8, ps):
+        ns = int(wait_for(SAVED_N, 4, ps).group(1))
+        if ns > 0:
+            print("PASS: the save holds %d Nether edits (nether_edits)" % ns)
+        else:
+            fail("the save holds no Nether edit (nether_edits=0)")
+    m.click(512, 436)  # Retour au titre
+    check(r"wincraft: title\n", "back to the title screen after the save", 6, ps)
+    time.sleep(0.5)
+    m.click(512, 333)  # Solo -> reload the world
+    LOADED_N = r"wincraft: loaded \S+ edits=\d+ .*?nether_edits=(\d+)"
+    if check(LOADED_N, "Solo reloads the saved world with its Nether edits", 8, ps):
+        nl = int(wait_for(LOADED_N, 4, ps).group(1))
+        if nl > 0:
+            print("PASS: the reload restores %d Nether edits (nether_edits)" % nl)
+        else:
+            fail("the reload restores no Nether edit (nether_edits=0)")
+    # the player was saved inside the portal: standing there travels to the
+    # Nether again and the saved Nether edits are applied in the window
+    check(r"wincraft: nether enter", "the portal travels to the Nether again after the reload", 40, ps)
+    NE_RE = r"wincraft: nether edits=(\d+) applied=(\d+)"
+    if check(NE_RE, "the Nether logs its saved edits after the reload", 15, ps):
+        ne = wait_for(NE_RE, 4, ps)
+        if int(ne.group(2)) > 0:
+            print("PASS: the saved Nether edits are applied again (%s total, %s in the window)" % (ne.group(1), ne.group(2)))
+        else:
+            fail("no saved Nether edit is applied in the Nether window (applied=0)")
 
     print("log:", LOG)
 

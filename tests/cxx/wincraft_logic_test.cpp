@@ -331,6 +331,8 @@ int main()
     CHECK(wc::mine_tool_of(WC_I_IRON_PICKAXE) < wc::mine_require(WC_B_OBSIDIAN));
     CHECK(wc::mine_tool_of(WC_I_DIAMOND_PICKAXE) >= wc::mine_require(WC_B_OBSIDIAN));
     CHECK(wc::mine_require(WC_B_NETHERRACK) == 0);
+    CHECK(wc::mine_require(WC_B_NETHER_BRICKS) == 1);
+    CHECK(wc::mine_require(WC_B_NETHER_BRICK_FENCE) == 1);
 
     // Options defaults and bounds.
     Options o;
@@ -339,9 +341,11 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 212);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831 */
-    CHECK((int)WC_BLOCK_COUNT == 167);
+    CHECK((int)WC_ITEM_COUNT == 214);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831, 2 fortress blocks 0.1.844 */
+    CHECK((int)WC_BLOCK_COUNT == 169);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
+    CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
+    CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
     CHECK((int)WC_I_FLINT == (int)WC_I_LAVA_BUCKET + 1);
     CHECK((int)WC_I_FLINT_AND_STEEL == (int)WC_I_FLINT + 1);
     CHECK((int)WC_I_QUARTZ == (int)WC_I_FLINT_AND_STEEL + 1);
@@ -426,7 +430,8 @@ int main()
         CHECK(wc_cheat_parse_line("/give 169 1", &c) == 0 && c.item == 169);
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
-        CHECK(wc_cheat_parse_line("/give 212 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
+        CHECK(wc_cheat_parse_line("/give 214 1", &c) == 3);
         CHECK(wc_cheat_parse_line("/give obsidian", &c) == 0 && c.item == WC_B_OBSIDIAN);
         CHECK(wc_cheat_parse_line("/digest 123456 -987654", &c) == 0 &&
               c.kind == WC_CHEAT_DIGEST && c.a == 123456 && c.b == -987654);
@@ -442,6 +447,8 @@ int main()
         CHECK(wc_cheat_parse_line("/give soul_sand", &c) == 0 && c.item == WC_B_SOUL_SAND);
         CHECK(wc_cheat_parse_line("/give glowstone", &c) == 0 && c.item == WC_B_GLOWSTONE);
         CHECK(wc_cheat_parse_line("/give quartz_ore", &c) == 0 && c.item == WC_B_NETHER_QUARTZ_ORE);
+        CHECK(wc_cheat_parse_line("/give nether_bricks 4", &c) == 0 && c.item == WC_B_NETHER_BRICKS && c.count == 4);
+        CHECK(wc_cheat_parse_line("/give nether_brick_fence", &c) == 0 && c.item == WC_B_NETHER_BRICK_FENCE);
         CHECK(wc_cheat_parse_line("/give diamond_sword", &c) == 0 && c.item == WC_I_DIAMOND_SWORD);
         CHECK(wc_cheat_parse_line("/give iron_axe", &c) == 0 && c.item == WC_I_IRON_AXE);
         CHECK(wc_cheat_parse_line("/give gold_shovel", &c) == 0 && c.item == WC_I_GOLD_SHOVEL);

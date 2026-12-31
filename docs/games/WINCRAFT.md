@@ -2836,6 +2836,78 @@ Testés sur l'ISO 0.1.837 **publiée** (téléchargée depuis la release, sha256
   16 Go, seulement en local (77 contrôles ok). Les cadences (médiane 7 ips
   jour, 11 ips nuit) sont celles de cet hôte émulé avec le repli
   demi-résolution, pas celles de l'étage SSAA/FXAA pleine résolution.
+## Lot jeux 0.1.847 : forteresse du Nether, sauvegarde du Nether et recul de l'eau
+
+- **Forteresse du Nether** (`fort_anchor`, `fort_room`, `build_fortress`,
+  `generate_fortresses`, appelées par `gen_nether_box`) : générée par la même
+  graine sur une grille absolue de 256×256 blocs, une cellule sur quatre
+  environ (la cellule (0,0) en a toujours une, au (96,96), à portée du
+  portail de départ). Chaque forteresse est en briques du Nether : une salle
+  centrale 7×7 (sol, murs de 4 blocs, toit, ouverte sur ses quatre côtés le
+  long des ponts), quatre ponts de 3 blocs de large et 80 blocs de long avec
+  une barrière en briques du Nether sur chaque bord, une salle 7×7 au bout de
+  chaque pont (porte de 3 blocs vers le pont, meurtrière sur les deux autres
+  murs) et des piliers 1×1 sous les ponts jusqu'au sol. Le plancher est à
+  Y 37..40, au-dessus de la mer de lave et sous le plafond. Les écritures
+  sont bornées à la boîte générée, donc une bande préparée pour un
+  glissement contient la même forteresse. Journal à l'arrivée dans le Nether :
+  `wincraft: dimension nether netherrack=… soul_sand=… glowstone=… quartz=…
+  lava=… bricks=… fence=…`, plus `wincraft: nether fortress x=… y=… z=…`
+  (coordonnées locales de la fenêtre).
+- **Nouveaux blocs** (169 blocs, 214 objets) : `WC_B_NETHER_BRICKS` et
+  `WC_B_NETHER_BRICK_FENCE`. La barrière est une forme partielle (poste de
+  4/16 et deux rails vers chaque voisin solide, `draw_shape` dans
+  `wincraft_draw.inc`), solide comme dans Minecraft ; les deux blocs se
+  minent à la pioche en bois (`mine_require` 1). Tuiles `T_NETHER_BRICKS` et
+  `T_NETHER_FENCE` : teintes par `gen_textures()` des tuiles CC0 `brick` et
+  `planks` du pack Rosources, sans nouveau dessin. Alias `/give` :
+  `nether_bricks`, `nether_brick`, `nether_fence`, `nether_brick_fence`.
+- **Sauvegarde des éditions du Nether** : le format passe en version 12
+  (`WC_SAVE_VER` 12). Les éditions du Nether (`edits_n`) sont écrites en fin
+  de fichier, après le blob de l'interface, avec le même enregistrement de
+  3 mots que celles de l'Overworld ; le niveau de flux est stocké sur 4 bits
+  (0..8, `FLOW_FALL` compris). La sauvegarde depuis le Nether n'est plus
+  ignorée : elle enregistre la position et l'origine de l'Overworld gardées
+  dans `ow_*`, si bien qu'un rechargement rouvre toujours le monde dans
+  l'Overworld, au bord du portail. Journaux : `nether_edits=N` en fin de
+  ligne `saved` / `loaded`, et `wincraft: nether edits=N applied=M` à
+  l'entrée dans le Nether (M éditions du Nether rejouées dans la fenêtre).
+  Les anciennes sauvegardes (v2..v11) se chargent comme avant, sans éditions
+  du Nether.
+- **Cellule en chute sous une source** (`FLOW_FALL`, niveau 8) : toute
+  cellule de liquide qui a du liquide au-dessus est une cellule en chute,
+  plus jamais une source de niveau 0. Au tick de flux, elle reste en chute
+  tant que le liquide du dessus est là ; quand la source disparaît, elle
+  recalcule son niveau avec ses voisins horizontaux (1 en bas de chute) et
+  redevient de l'air sans voisin (`water ebb` / `lava ebb`), comme dans
+  Minecraft. `seam_flow` applique la même règle de l'autre côté d'une bande.
+- **Rattrapage du recul au passage de bande** (`flow_ebb_catchup`, appelée
+  par `window_slide` après `seam_flow`) : après un glissement de la fenêtre,
+  toutes les cellules courantes de la fenêtre (et pas seulement les 8 blocs
+  autour du joueur) recalculent leur niveau ou reculent, en 4 passes bornées
+  à 128 cellules ; journal `wincraft: ebb catchup water=… lava=…`.
+- **Harnais** : `tools/tests/wincraft-nether-test.py` (27 contrôles) ajoute la
+  forteresse (briques et barrières comptées, position journalisée) et la
+  persistance : une colonne de lave est posée dans le Nether, une sauvegarde
+  écrite depuis l'Overworld journalise `nether_edits=205`, le rechargement
+  restaure les 205 éditions, le portail renvoie dans le Nether et
+  `wincraft: nether edits=205 applied=196` montre les éditions rejouées dans
+  la fenêtre. Résultats : `WINCRAFT NETHER TEST OK` 27/0 sur l'ISO 0.1.846
+  (rejoué sur l'ISO 0.1.847 : même code, seul `version.h` change d'une ISO à
+  l'autre), `WINCRAFT WORLD TEST OK` 22/0, `WINCRAFT 3D TEST OK` 13/0,
+  `WINCRAFT TEST OK` 166/0 sur l'ISO 0.1.844 (même code), puis
+  `tools/ci/check-icons.py` OK et `make test-cxx` vert.
+- **Captures** (QEMU 1024×768) : `docs/screenshots/wincraft-0.1.847.png` et
+  la galerie du README régénérée en 0.1.847 (`tools/shots/readme-shots.py
+  all`, `tools/ci/update-readme.py --date 2026-12-31`), avec
+  `wincraft-0.1.847-fortress.png` (intérieur de la forteresse) et
+  `wincraft-0.1.847-nether.png` (le Nether après le portail).
+- **Limites** : pas encore de champs de verrues du Nether, de blocs de
+  verrue du Nether ni de Blazes dans la forteresse ; une seule forteresse
+  par cellule de 256 blocs ; le rattrapage du recul est borné à 128
+  cellules par glissement ; la sauvegarde rouvre toujours dans l'Overworld
+  (pas encore de reprise directe dans le Nether).
+
 ## Lot jeux 0.1.842 : Nether réel, obsidienne, brouillard et eau évaporée
 
 - **Recul de l'eau et de la lave courantes** (`flow_tick`, `flow_set_level`,

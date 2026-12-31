@@ -117,6 +117,9 @@ enum {
     WC_B_GLOWSTONE,
     WC_B_NETHER_QUARTZ_ORE,
     WC_B_NETHER_PORTAL,
+    /* lot 0.1.844: Nether fortress blocks */
+    WC_B_NETHER_BRICKS,
+    WC_B_NETHER_BRICK_FENCE,
     WC_BLOCK_COUNT
 };
 

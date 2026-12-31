@@ -1489,6 +1489,30 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
   les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.828 listées dans
   `docs/screenshots/README.md`.
+## Lot WinCraft 0.1.847 (forteresse du Nether, sauvegarde du Nether, recul de l'eau)
+
+- Aucun fichier tiers nouveau n'a été ajouté et rien n'a été récupéré en ligne.
+  Les tuiles des briques du Nether (`T_NETHER_BRICKS`) et de la barrière en
+  briques du Nether (`T_NETHER_FENCE`) sont des teintes calculées par
+  `gen_textures()` dans `src/kernel/ui/games/wincraft.c` à partir des tuiles
+  CC0 1.0 du pack **Rosources** (auteur Richie Bendall, GitHub `bshuler`,
+  commit `34750d94af81dedf25aab2642b97da24f494e12e`, déjà crédité plus haut)
+  : `brick.png` et `planks.png`. Aucun dessin à la main.
+- La génération des forteresses du Nether (salles 7×7, ponts de 3 blocs avec
+  barrières, piliers), les blocs `WC_B_NETHER_BRICKS` et
+  `WC_B_NETHER_BRICK_FENCE` (forme partielle poste + rails dans
+  `draw_shape`, `wincraft_draw.inc`), la sauvegarde des éditions du Nether
+  (version 12 du format, `edits_n`), la cellule en chute (`FLOW_FALL`) qui
+  recule quand sa source disparaît, le rattrapage du recul au passage de
+  bande (`flow_ebb_catchup`) et les harnais `tools/tests/wincraft-nether-test.py`
+  / `wincraft-world-test.py` sont du code original WindClone sous licence MIT.
+  Les règles suivent Minecraft sans reprendre d'image, de son ni de fichier
+  de Mojang.
+- Auteurs crédités en co-auteur des commits : Claude (Anthropic) et Freebuff ;
+  les ressources libres réutilisées restent créditées à leurs auteurs ci-dessus.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.847 listées dans
+  `docs/screenshots/README.md`.
+
 ## Lot WinCraft 0.1.842 (Nether réel, obsidienne, brouillard et eau évaporée)
 
 - Aucun fichier tiers nouveau n'a été ajouté. Les tuiles du Nether
@@ -1547,7 +1571,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `captures/freeware-sqlite-01.png` a `04.png` et
   `captures/solitaire-0.1.838.png` / `solitaire-0.1.838-2.png`.
 
-## Lot navigateur 0.1.844 (issue #262)
+## Lot navigateur 0.1.847 (issue #262)
 
 - Aucun fichier tiers nouveau n'a été ajouté ce lot. Le client HTTP/2 du
   navigateur réutilise le client HTTP/2/HPACK/BearSSL du lot cmd 19 (0.1.810)
@@ -1559,10 +1583,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   mémoire paresseuse du navigateur, journaux et tests) est du code original
   WindClone sous licence MIT. Claude (Anthropic) et Freebuff sont crédités
   comme co-auteurs des commits de ce lot.
-- Captures PNG réelles de QEMU sur l'ISO 0.1.844 (vérifiées à l'œil) :
+- Captures PNG réelles de QEMU sur l'ISO 0.1.847 (vérifiées à l'œil) :
   `captures/gap-before/before-{edge-version,about-submenu}.png` (ISO publiée
   v0.1.841), `captures/gap-after/after-{edge-version,about-submenu}.png`
-  (ISO 0.1.844), et les captures des scénarios rejoués (`edge-v2-*.png`,
+  (ISO 0.1.847), et les captures des scénarios rejoués (`edge-v2-*.png`,
   `edge-v2-real-*.png`, `edge-fidelite-*.png`, `edge-forms-*.png`,
   `navigateur-lot2-*.png`, `navigateur-lot3-*.png`).
 
