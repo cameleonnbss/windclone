@@ -136,6 +136,23 @@ int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
                 int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
                 int *reply_ttl, int *is_loopback);
 
+/* Lot 0.1.842 : meme ping, et remplit `rtts[0..count-1]` avec la duree de
+ * reponse en millisecondes de chaque echo (0 pour un echo perdu). */
+int net_ping_ip_rtts(const char *ip, int count, int timeout_ms, int size, int ttl,
+                     int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                     int *reply_ttl, int *is_loopback, int *rtts, int rtts_cap);
+
+/* --- Lot 0.1.842 : configuration et resolutions pilotees par les outils ---- */
+/* Pompe la pile jusqu'a ce que le reseau soit en ligne (bail ou config
+ * manuelle). 0 quand c'est pret, -1 en cas de delai depasse. */
+int  net_wait_online(int timeout_ms);
+/* Relance le client DHCP (DECOUVERTE/OFFRE/DEMANDE/ACCUSE) et attend le bail.
+ * 0 si l'adresse est liee, -1 si aucun serveur ne repond. */
+int  net_dhcp_run(int timeout_ms);
+/* Resolution DNS reelle d'un nom ; rend 0 et ecrit le quadripode dans out,
+ * WC_ENOENT si le nom n'existe pas, WC_EAGAIN si le reseau/delai manque. */
+int  net_dns_lookup(const char *name, char *out, int cap, int timeout_ms);
+
 int net_lease_valid(void);
 /* Renew the current lease: gives the machine a new address in the same
  * subnet, keeps mask/gateway/DNS, and logs the old and new addresses. */

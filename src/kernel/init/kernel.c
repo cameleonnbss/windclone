@@ -33,7 +33,7 @@
 #include "log.h"
 #include "perf.h"
 #include "pci.h"
-#include "e1000.h"
+#include "netnic.h"
 #include "audio.h"
 #include "net.h"
 #include "dns.h"
@@ -797,7 +797,7 @@ void kmain_c(void)
         kprint("icons: a placeholder or an empty icon is in the image!\n");
     if (gfx_up) perf_mark("icons");
     if (!wc_safe_mode()) {
-        e1000_init();
+        netnic_init();
         if (gfx_up) perf_mark("e1000");
         audio_init();
         /* Queue the startup chime asynchronously: the blocking beep held the
