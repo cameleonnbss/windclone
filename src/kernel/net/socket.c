@@ -276,6 +276,29 @@ int wc_close(int fd)
     return 0;
 }
 
+/* 1 quand un socket TCP est etabli (ou un socket UDP, toujours "connecte"),
+ * 0 pendant la poignee de main, -1 en echec ou socket inconnu. Sert aux
+ * syscalls bloquants de connect() pour attendre le troisieme ACK. */
+int wc_tcp_connected(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return -1;
+    if (s->type != WC_SOCK_STREAM)
+        return 1;
+    if (s->tcp_id < 0)
+        return 0;
+    if (tcp_failed_conn(s->tcp_id))
+        return -1;
+    return tcp_connected_conn(s->tcp_id) ? 1 : 0;
+}
+
+int wc_is_stream(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    return s != NULL && s->type == WC_SOCK_STREAM;
+}
+
 int wc_getsockname(int fd, struct wc_sockaddr *out)
 {
     struct wc_socket *s = sock_of(fd);

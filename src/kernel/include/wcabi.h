@@ -358,6 +358,25 @@
 #define SYS_REMOUNT     142 /* (target, flags) flags=1 readonly, 0 read-write        */
 #define SYS_DISK_SCAN   143 /* () -> 0; rescan ATA/AHCI hotplug disks and devtmpfs   */
 #define SYS_DISK_RELOAD 144 /* re-probe FAT volumes after mkfs/fsck          */
+
+/* --- Lot 0.1.842 : le reseau sous WindClone, facon Linux ------------------
+ * Sockets generiques pour l'espace utilisateur (les appels bloquants portent
+ * un delai en millisecondes), configuration IP, ping ICMP avec temps par
+ * echo, et resolution DNS reelle. */
+#define SYS_SOCKET        145 /* (domain, type, proto) -> socket ou -err       */
+#define SYS_BIND          146 /* (sock, port) -> 0 ou -err                     */
+#define SYS_LISTEN        147 /* (sock, backlog) -> 0 ou -err                  */
+#define SYS_ACCEPT        148 /* (sock, struct wc_udp_addr *peer, timeout_ms)  */
+#define SYS_CONNECT       149 /* (sock, ip, port, timeout_ms) -> 0 ou -err     */
+#define SYS_SEND          150 /* (sock, buf, len, timeout_ms) -> octets ou -err */
+#define SYS_RECV          151 /* (sock, buf, cap, timeout_ms) -> octets/0/-err */
+#define SYS_SENDTO        152 /* (sock, struct wc_udp_msg *msg) -> octets/-err */
+#define SYS_RECVFROM      153 /* (sock, struct wc_recvfrom_req *) -> octets/-err */
+#define SYS_SOCK_CLOSE    154 /* (sock) -> 0 ou -err                           */
+#define SYS_NET_GETCONFIG 155 /* (struct wc_netcfg *out) -> 0 ou -err          */
+#define SYS_NET_SETCONFIG 156 /* (struct wc_netcfg *in) -> 0 ou -err           */
+#define SYS_NET_PING      158 /* (struct wc_ping_req *, struct wc_ping_result *) */
+#define SYS_DNS_RESOLVE   159 /* (name, buf, len, timeout_ms) -> 0 ou -err     */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 #define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
 #define WC_WCONTINUED  4    /* waitpid: report continued children             */
@@ -586,6 +605,51 @@ struct wc_udp_msg {
     uint16_t reserved;
     uint64_t buf;
     uint64_t len;
+};
+
+/* Requete de reception bloquante sur un socket (UDP ou TCP). */
+struct wc_recvfrom_req {
+    uint64_t buf;
+    uint64_t cap;
+    uint64_t from;              /* struct wc_udp_addr * ou 0 */
+    int32_t  timeout_ms;
+    int32_t  reserved;
+};
+
+/* Etat de l'interface tel que `ifconfig`, `ip addr` et `route` le lisent. */
+struct wc_netcfg {
+    uint8_t  ip[4];
+    uint8_t  mask[4];
+    uint8_t  gw[4];
+    uint8_t  dns[4];
+    uint8_t  mac[6];
+    uint8_t  dhcp;              /* 1 = bail DHCP, 0 = adresse manuelle       */
+    uint8_t  link;              /* 1 = carte prete + adresse en place       */
+    uint8_t  up;                /* 1 = carte active                         */
+    uint8_t  reserved;
+    uint16_t reserved2;
+    uint32_t lease_secs;
+    uint32_t lease_age;
+};
+
+/* Requete du ping ICMP reel : adresse ou nom deja resolu en quadripode. */
+struct wc_ping_req {
+    char     ip[16];
+    int32_t  count;             /* 1..10                                   */
+    int32_t  timeout_ms;        /* attente par echo                        */
+    int32_t  size;              /* octets de donnees (0..256)              */
+    int32_t  ttl;
+};
+
+/* Resultat du ping : compteurs, bornes et duree de chaque echo en ms. */
+struct wc_ping_result {
+    int32_t  sent;
+    int32_t  recv;
+    int32_t  rtt_min;
+    int32_t  rtt_max;
+    int32_t  ttl;
+    int32_t  loopback;
+    int32_t  rtts[10];
 };
 
 struct wc_pointer_info {

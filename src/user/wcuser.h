@@ -379,6 +379,97 @@ static inline long wc_udp_close(long sock)
     return wc_call1(SYS_UDP_CLOSE, sock);
 }
 
+/* --- Lot 0.1.842 : sockets generiques, configuration et outils reseau -----
+ * Les appels bloquants prennent un delai en millisecondes : 0 teste une fois
+ * et rend -WC_EAGAIN si rien n'est pret, une valeur positive attend jusque
+ * la. La pile pompe les trames pendant l'attente. */
+static inline long wc_socket(long domain, long type, long protocol)
+{
+    return wc_call3(SYS_SOCKET, domain, type, protocol);
+}
+
+static inline long wc_bind(long sock, long port)
+{
+    return wc_call2(SYS_BIND, sock, port);
+}
+
+static inline long wc_listen(long sock, long backlog)
+{
+    return wc_call2(SYS_LISTEN, sock, backlog);
+}
+
+static inline long wc_accept(long sock, struct wc_udp_addr *peer, long timeout_ms)
+{
+    return wc_call3(SYS_ACCEPT, sock, (long)peer, timeout_ms);
+}
+
+static inline long wc_connect(long sock, unsigned dst_ip, unsigned dst_port,
+                              long timeout_ms)
+{
+    return wc_call4(SYS_CONNECT, sock, (long)dst_ip, (long)dst_port, timeout_ms);
+}
+
+static inline long wc_send(long sock, const void *buf, long len, long timeout_ms)
+{
+    return wc_call4(SYS_SEND, sock, (long)buf, len, timeout_ms);
+}
+
+static inline long wc_recv(long sock, void *buf, long cap, long timeout_ms)
+{
+    return wc_call4(SYS_RECV, sock, (long)buf, cap, timeout_ms);
+}
+
+static inline long wc_sendto(long sock, unsigned dst_ip, unsigned dst_port,
+                             const void *buf, unsigned long len)
+{
+    struct wc_udp_msg m;
+    m.dst_ip = dst_ip;
+    m.dst_port = (uint16_t)dst_port;
+    m.reserved = 0;
+    m.buf = (uint64_t)(unsigned long)buf;
+    m.len = (uint64_t)len;
+    return wc_call2(SYS_SENDTO, sock, (long)&m);
+}
+
+static inline long wc_recvfrom(long sock, void *buf, unsigned long cap,
+                               struct wc_udp_addr *from, long timeout_ms)
+{
+    struct wc_recvfrom_req r;
+    r.buf = (uint64_t)(unsigned long)buf;
+    r.cap = (uint64_t)cap;
+    r.from = (uint64_t)(unsigned long)from;
+    r.timeout_ms = (int32_t)timeout_ms;
+    r.reserved = 0;
+    return wc_call2(SYS_RECVFROM, sock, (long)&r);
+}
+
+static inline long wc_sock_close(long sock)
+{
+    return wc_call1(SYS_SOCK_CLOSE, sock);
+}
+
+static inline long wc_net_getconfig(struct wc_netcfg *out)
+{
+    return wc_call1(SYS_NET_GETCONFIG, (long)out);
+}
+
+static inline long wc_net_setconfig(const struct wc_netcfg *in)
+{
+    return wc_call1(SYS_NET_SETCONFIG, (long)in);
+}
+
+static inline long wc_net_ping(const struct wc_ping_req *req,
+                               struct wc_ping_result *out)
+{
+    return wc_call2(SYS_NET_PING, (long)req, (long)out);
+}
+
+static inline long wc_dns_resolve(const char *name, char *out,
+                                  unsigned long cap, long timeout_ms)
+{
+    return wc_call4(SYS_DNS_RESOLVE, (long)name, (long)out, (long)cap, timeout_ms);
+}
+
 static inline long wc_mount(const char *source, const char *target, const char *fstype)
 {
     return wc_call3(SYS_MOUNT, (long)source, (long)target, (long)fstype);

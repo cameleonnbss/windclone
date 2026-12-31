@@ -36,6 +36,9 @@ int  wc_sendto(int fd, const void *data, int len, uint32_t ip, uint16_t port);
 int  wc_recvfrom(int fd, void *buf, int cap, uint32_t *ip, uint16_t *port);
 int  wc_close(int fd);
 int  wc_getsockname(int fd, struct wc_sockaddr *out);
+/* 1 etabli / UDP, 0 poignee de main en cours, -1 echec ou socket inconnu. */
+int  wc_tcp_connected(int fd);
+int  wc_is_stream(int fd);
 int  sockets_count(void);
 void sockets_list(void);
 void sockets_selftest(void);

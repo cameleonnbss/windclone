@@ -14270,7 +14270,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000"):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -14296,7 +14296,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
     if net:
-        args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+        # The NIC model is a parameter so the network-lot test can boot the same
+        # ISO on the RTL8139 (QEMU's simple PCI card) without a second harness.
+        args += ["-device", "%s,netdev=n0" % nic, "-netdev", "user,id=n0"]
     if second_display:
         # Second physical screen: QEMU bochs-display on its own PCI BAR, 800x600
         # so its resolution and mode differ from the Limine 1024x768 screen.
