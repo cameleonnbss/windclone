@@ -35294,6 +35294,92 @@ def run_w11837_scenario(iso, shot=None):
     print("    ok: w11837 -> desinstallation reelle, Bluetooth appairer/retirer, historique MAJ, ecran de verrouillage, barre des taches (info-bulle/Fermer), tuiles, details, F2 extension conservee, Bloc-notes Ctrl+F/H/remplacer tout, bureaux virtuels creer/changer/fermer/deplacer, persistance")
 
 
+def run_w11848_scenario(iso, shot=None):
+    """0.1.846 : Paint reel. Crayon, trait, rectangle, pot de peinture (zone
+    de meme couleur), gomme, couleur/taille de pinceau, annuler, enregistrement
+    PNG via le VFS puis reouverture identique par checksum du canevas."""
+    disk = _fresh_disk("w11848")
+    log, monp, qmpp = ("/tmp/wc-w11848.log", "/tmp/wc-w11848-mon", "/tmp/wc-w11848-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+
+        def close_focused(pat, timeout=20):
+            mark = _log_size(log)
+            mon.qmp.chord("alt-f4")
+            _settings_wait_after(log, mark, pat, timeout)
+            time.sleep(0.35)
+
+        mark = _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait_after(log, mark, r"paint: opened", 20)
+        time.sleep(0.5)
+
+        def pkey(key, pat, timeout=20):
+            m = _log_size(log)
+            if key == "+":
+                mon.type_text(key)
+            else:
+                mon.key(key)
+            _settings_wait_after(log, m, pat, timeout)
+
+        pkey("1", r"paint: tool pencil")
+        pkey("c", r"paint: color 1")
+        pkey("+", r"paint: brush 3")
+        mark = _log_size(log)
+        mon.drag(330, 253, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        pkey("2", r"paint: tool line")
+        mark = _log_size(log)
+        mon.drag(330, 300, 100, 0)
+        _settings_wait_after(log, mark, r"paint: shape line [1-9]\d* pixels", 20)
+        pkey("3", r"paint: tool rect")
+        mark = _log_size(log)
+        mon.drag(340, 330, 100, 50)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        pkey("c", r"paint: color 2")
+        pkey("5", r"paint: tool fill")
+        mark = _log_size(log)
+        mon.click(390, 355)
+        _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
+        pkey("1", r"paint: tool pencil")
+        pkey("e", r"paint: eraser on")
+        mark = _log_size(log)
+        mon.drag(340, 330, 0, 50)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        pkey("e", r"paint: eraser off")
+        pkey("z", r"paint: undo remaining \d+")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11848.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: saved docs/w11848\.png \(png\)", 25)
+        _, sm = _settings_wait_after(log, mark, r"paint: saved checksum ([0-9a-f]{8})", 20)
+        saved_sum = sm.group(1)
+        mark = _log_size(log)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"paint: open dialog", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11848.png")
+        mon.key("ret")
+        _, pm = _settings_wait_after(log, mark, r"paint: loaded docs/w11848\.png \((\d+) painted pixels\)", 25)
+        if int(pm.group(1)) <= 0:
+            raise SystemExit("w11848: paint reopened with 0 painted pixels")
+        _, lm = _settings_wait_after(log, mark, r"paint: loaded checksum ([0-9a-f]{8})", 20)
+        if saved_sum != lm.group(1):
+            raise SystemExit("w11848: paint checksum differs saved=%s loaded=%s" % (saved_sum, lm.group(1)))
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-w11-846-paint.png")
+        if shot:
+            mon.shot(shot)
+        close_focused(r"paint: closed")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11848 -> Paint (crayon/trait/rectangle/pot/gomme/couleur/taille/annuler, PNG enregistre via VFS et rouvert identique par checksum)")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -35321,6 +35407,9 @@ def main():
         return
     if sc == "w11837maj":
         run_w11837maj_scenario(iso, shot)
+        return
+    if sc == "w11848":
+        run_w11848_scenario(iso, shot)
         return
     if sc == "gauss684":
         run_gauss684_scenario(iso, shot)
@@ -35875,6 +35964,7 @@ def main():
             ("quotidien", run_quotidien_scenario),
             ("w11837", run_w11837_scenario),
             ("w11837maj", run_w11837maj_scenario),
+            ("w11848", run_w11848_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),
