@@ -61,6 +61,7 @@ static int swebp_abs(int x) { return x < 0 ? -x : x; }
 #define WEBP_ARENA (6u * 1024u * 1024u)
 static uint8_t *webp_arena;
 static size_t webp_arena_used;
+static int webp_arena_mapped;
 
 static void *webp_arena_alloc(size_t n)
 {
@@ -71,6 +72,13 @@ static void *webp_arena_alloc(size_t n)
         webp_arena = (uint8_t *)wc_big_alloc((void **)(void *)&webp_arena, WEBP_ARENA);
         if (!webp_arena)
             return NULL;
+        webp_arena_mapped = 1;
+    } else if (!webp_arena_mapped) {
+        void *p = wc_mmap(webp_arena, WEBP_ARENA, WC_PROT_READ | WC_PROT_WRITE,
+                          WC_MAP_PRIVATE | WC_MAP_ANONYMOUS | WC_MAP_FIXED, -1, 0);
+        if (p == WC_MAP_FAILED || (long)p < 0)
+            return NULL;
+        webp_arena_mapped = 1;
     }
     if (webp_arena_used + n > WEBP_ARENA)
         return NULL;
@@ -161,6 +169,13 @@ static int webp_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
     }
     if (ow) *ow = dw;
     if (oh) *oh = dh;
+    /* Free the 6 MiB decoder arena after copying RGB24 out: keeping it mapped
+     * ate the PMM frames needed by the next page rebuild on the 32 MiB rootfs. */
+    if (webp_arena && webp_arena_mapped) {
+        wc_munmap(webp_arena, WEBP_ARENA);
+        webp_arena_mapped = 0;
+    }
+    webp_arena_used = 0;
     return JPEG_OK;
 }
 

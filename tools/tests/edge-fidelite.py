@@ -442,7 +442,9 @@ def main():
         for _ in range(10):
             mon.wheel(1)
             time.sleep(0.25)
-        wait_log(log, mark, r"browser: wheel delta=\d+ down scroll=[1-9]", 20)
+        # Le rebuild apres les deux feuilles CSS externes de Wikipedia prend
+        # ~10 s de CPU invite (layout=8350) : 20 s de wall manquaient sous TCG.
+        wait_log(log, mark, r"browser: wheel delta=\d+ down scroll=[1-9]", 60)
         time.sleep(0.6)
         shot(mon, os.path.join(shots, "edge-fidelite-10-https-wikipedia-scroll.png"))
         print("    ok: wikipedia https lourde chargee et defilee")

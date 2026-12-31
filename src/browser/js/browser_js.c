@@ -73,7 +73,7 @@ struct js_script {
 /* DOM and scripts descriptors live in BSS; the big shared string, network,
  * transform and module buffers are mmap'd on demand (wcbig.h), as is
  * Duktape's heap (duk_port.c). */
-static struct js_node nodes[JS_NODE_MAX];
+static struct js_node *nodes;
 static int node_count;
 static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
 
@@ -3950,30 +3950,54 @@ static int eval_script(const char *code, unsigned len, int idx,
 
 void br_js_live_reset(void);
 
+static int js_bufs_mapped;
+
+static int js_buf_map_one(void *slotp, unsigned long bytes)
+{
+    void **slot = (void **)slotp;
+    if (!*slot) {
+        if (!wc_big_alloc(slot, bytes)) return 0;
+        return 1;
+    }
+    if (js_bufs_mapped) return 1;
+    void *p = wc_mmap(*slot, bytes, WC_PROT_READ | WC_PROT_WRITE,
+                      WC_MAP_PRIVATE | WC_MAP_ANONYMOUS | WC_MAP_FIXED, -1, 0);
+    if (p == WC_MAP_FAILED || (long)p < 0) return 0;
+    return 1;
+}
+
 static int js_bufs_init(void)
 {
-    if (!netbuf)
-        netbuf = (char *)wc_big_alloc((void **)(void *)&netbuf, JS_NET_MAX);
-    if (!xform_buf)
-        xform_buf = (char *)wc_big_alloc((void **)(void *)&xform_buf, JS_XFORM_MAX);
-    if (!module_buf)
-        module_buf = (char *)wc_big_alloc((void **)(void *)&module_buf,
-                                          JS_MODULE_LIMIT + 16u);
-    if (!js_str)
-        js_str = (char *)wc_big_alloc((void **)(void *)&js_str, JS_STR_MAX);
-    return netbuf && xform_buf && module_buf && js_str;
+    if (!js_buf_map_one(&nodes, JS_NODE_MAX * (unsigned long)sizeof *nodes)) return 0;
+    if (!js_buf_map_one(&netbuf, JS_NET_MAX)) return 0;
+    if (!js_buf_map_one(&xform_buf, JS_XFORM_MAX)) return 0;
+    if (!js_buf_map_one(&module_buf, JS_MODULE_LIMIT + 16u)) return 0;
+    if (!js_buf_map_one(&js_str, JS_STR_MAX)) return 0;
+    js_bufs_mapped = 1;
+    return nodes && netbuf && xform_buf && module_buf && js_str;
+}
+
+static void js_bufs_release(void)
+{
+    if (!js_bufs_mapped) return;
+    if (nodes) wc_munmap(nodes, JS_NODE_MAX * (unsigned long)sizeof *nodes);
+    if (netbuf) wc_munmap(netbuf, JS_NET_MAX);
+    if (xform_buf) wc_munmap(xform_buf, JS_XFORM_MAX);
+    if (module_buf) wc_munmap(module_buf, JS_MODULE_LIMIT + 16u);
+    if (js_str) wc_munmap(js_str, JS_STR_MAX);
+    js_bufs_mapped = 0;
 }
 
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap)
 {
     unsigned long start = wc_ticks();
+    br_js_live_reset();
     if (!js_bufs_init()) {
         log_js_error(1, "memoire JavaScript insuffisante", url ? url : "", 1);
         return 0;
     }
     js_str[0] = '\0';
-    br_js_live_reset();
     node_count = 0;
     js_str_used = 1;
     body_id = head_id = html_id = title_id = -1;
@@ -4009,6 +4033,8 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
 
     if (script_count == 0) {
         /* Nothing to execute: leave the raw HTML and its digest untouched. */
+        duk_port_release();
+        js_bufs_release();
         return 0;
     }
 
@@ -4155,31 +4181,83 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     while (*pz) stats[sn++] = *pz++;
     wc_write(1, stats, sn);
 
-    /* Keep the Duktape heap alive after load: timers, requestAnimationFrame
-     * and canvas 2D keep running while the page stays on screen. */
-    live_active = 1;
-    live_root = root;
-    live_t0 = wc_ticks();
-    live_steps = 0;
-    live_cb_total = 0;
+    /* Keep the Duktape heap alive only when timers, requestAnimationFrame or
+     * canvas 2D still need it. On a large real page (Wikipedia) with no live
+     * callbacks left, unmap the heap before layout so PMM keeps enough frames
+     * on the 0.1.817 rootfs (32 MiB available). */
+    int live_pending = 1;
+    if (duk_peval_string(ctx, "__wc_live_pending()") == 0) {
+        live_pending = duk_get_int(ctx, -1);
+        duk_pop(ctx);
+    }
+    /* Small pages keep the Duktape context alive even without timers: form
+     * onsubmit/preventDefault and other event handlers call back into it
+     * (edge-forms). Only big pages (Wikipedia, >100 KiB) or truncated JS
+     * DOMs give the heap and JS buffers back before layout. */
+    int release_heap = (live_pending <= 0) &&
+                       (dom_truncated || plen > 100000u);
+    if (release_heap) {
+        duk_destroy_heap(ctx);
+        g_ctx = 0;
+        duk_port_release();
+        live_active = 0;
+        live_root = root;
+        live_t0 = wc_ticks();
+        live_steps = 0;
+        live_cb_total = 0;
+        char ll[64];
+        unsigned ln = 0;
+        const char *pp = "js: heap released pending=";
+        while (*pp) ll[ln++] = *pp++;
+        ll[ln++] = '0';
+        ll[ln++] = '\n';
+        wc_write(1, ll, ln);
+    } else {
+        live_active = 1;
+        live_root = root;
+        live_t0 = wc_ticks();
+        live_steps = 0;
+        live_cb_total = 0;
+        char ll[64];
+        unsigned ln = 0;
+        const char *pp = "js: heap kept pending=";
+        while (*pp) ll[ln++] = *pp++;
+        char num2[16];
+        int n2 = 0; int v2 = live_pending;
+        while (v2 > 0 && n2 < 16) { num2[n2++] = (char)('0' + v2 % 10); v2 /= 10; }
+        while (n2 > 0) ll[ln++] = num2[--n2];
+        ll[ln++] = '\n';
+        wc_write(1, ll, ln);
+    }
 
-    if (!dom_dirty)
+    if (!dom_dirty) {
+        if (release_heap) js_bufs_release();
         return 0;
+    }
     dom_dirty = 0;
     /* The JS DOM holds only JS_NODE_MAX nodes. On a big real page its
      * serialization is just the start of the document (Wikipedia: the
      * sidebar menu), so do not overwrite the raw HTML in pagebuf with it. */
-    if (dom_truncated)
+    if (dom_truncated) {
+        if (release_heap) js_bufs_release();
         return 0;
+    }
 
     ser_reset(pagebuf, cap);
     serialize_children(root);
+    unsigned outn;
     if (ser_len < cap) {
         pagebuf[ser_len] = '\0';
-        return (unsigned)ser_len;
+        outn = (unsigned)ser_len;
+    } else {
+        pagebuf[cap ? cap - 1 : 0] = '\0';
+        outn = cap ? cap - 1 : 0;
     }
-    pagebuf[cap ? cap - 1 : 0] = '\0';
-    return cap ? cap - 1 : 0;
+    /* Serialization is finished: the JS node pool and string buffers are no
+     * longer needed when no timer/rAF keeps the page alive. Keeping them
+     * mapped starved PMM during the following layout on the 32 MiB rootfs. */
+    if (release_heap) js_bufs_release();
+    return outn;
 }
 
 /* 1 when the page HTML did not fit in the JS DOM: its serialization is then
@@ -4249,6 +4327,8 @@ void br_js_live_reset(void)
         duk_destroy_heap(g_ctx);
         g_ctx = 0;
     }
+    duk_port_release();
+    js_bufs_release();
     live_active = 0;
     live_root = 0;
     live_steps = 0;

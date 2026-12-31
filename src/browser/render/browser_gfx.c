@@ -42,7 +42,10 @@ static int g_vw = GFX_MAX_W, g_vh = GFX_MAX_H;
 #define GFX_PAGE_W (GFX_W - GFX_PAGE_X)
 
 /* --- canvas ----------------------------------------------------------- */
-static uint32_t gfx_fb[GFX_MAX_W * GFX_MAX_H];
+/* Large render buffers live in zero-demand anonymous mmap regions: the
+ * 0.1.817 rootfs leaves only 32 MiB to PMM (initrd grew), so keeping the
+ * 9 MiB browser BSS eagerly mapped at exec starves Wikipedia rendering. */
+static uint32_t *gfx_fb;
 static int gfx_cx0, gfx_cy0, gfx_cx1, gfx_cy1;
 static int g_dry;
 static int gf_ox;
@@ -577,12 +580,12 @@ struct gd_node {
     int16_t field;           /* input field index, -1 none */
 };
 
-static struct gd_node gd[GD_MAX];
+static struct gd_node *gd;
 static int gd_n, gd_root;
 static int g_dom_gumbo;       /* 1 when the DOM comes from gumbo-parser */
 static char gd_txt[GD_TXT_MAX];
 static unsigned gd_txt_n;
-static char gd_attr[GD_ATTR_MAX];
+static char *gd_attr;
 static unsigned gd_attr_n;
 
 static int gd_attr_store(const char *s, int len)
@@ -872,7 +875,7 @@ static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
 static int g_css_media_depth;
 static char g_sel_pool[GR_SEL_POOL];
-static char g_decl_pool[GR_DECL_POOL];
+static char *g_decl_pool;
 static unsigned g_sel_n = 1, g_decl_n = 1;
 static int g_css_order;
 static const char *g_extra_css;
@@ -1000,7 +1003,7 @@ static int str_contains_ci(const char *s, const char *w);
 #define GCSS_CAP (256 * 1024)
 static char g_css_links[GCSS_LINKS][BR_URL_MAX];
 static int g_css_links_n;
-static char g_css_cache[GCSS_LINKS][GCSS_CAP];
+static char (*g_css_cache)[GCSS_CAP];
 static int g_css_cache_len[GCSS_LINKS];
 static char g_css_cache_url[GCSS_LINKS][BR_URL_MAX];
 /* URL of the sheet being parsed, for relative @import resolution. */
@@ -4429,7 +4432,7 @@ struct g_hover_rect {
 static struct g_hover_rect g_hover_rects[96];
 static int g_hover_rects_n;
 
-static struct g_item g_items[GI_MAX];
+static struct g_item *g_items;
 static int g_items_n;
 static char g_pool[GP_MAX];
 static unsigned g_pool_n;
@@ -4607,9 +4610,9 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
 /* --- images ----------------------------------------------------------- */
 #define GIMG_SLOTS 32
 #define GIMG_POOL (1024 * 1024)
-static uint8_t g_img_pool[GIMG_POOL];
+static uint8_t *g_img_pool;
 static unsigned g_img_pool_n;
-static unsigned char g_img_file[BR_IMG_FILE_MAX];
+static unsigned char *g_img_file;
 
 #include "browser_gifanim.h"
 
@@ -4802,7 +4805,7 @@ static int gfx_img_load(const char *url, int mw, int mh)
         gfx_img_mark_failed(url, "reseau");
         return 0;
     }
-    unsigned long fl = read_net_into(g_img_file, sizeof g_img_file);
+    unsigned long fl = read_net_into(g_img_file, BR_IMG_FILE_MAX);
     if (fl < 16) {
         gfx_img_mark_failed(url, "vide");
         return 0;
@@ -7110,6 +7113,7 @@ static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_sty
 /* --- page build / paint ----------------------------------------------- */
 static int g_dirty = 1;
 static int g_built_len;
+static unsigned long g_built_digest;
 static int g_built_focus;
 static const char *g_title_for_theme;
 static char g_log_key[200];
@@ -7852,7 +7856,12 @@ static void g_build_dom(const char *s, int len)
         gd[k].field = (int16_t)(fseq < BR_FIELD_MAX ? fseq : -1);
         fseq++;
     }
+    size_t gused = wc_gumbo_used();
     wc_gumbo_reset();
+    /* Same-page rebuilds reuse the mapped arena (no unmap/remap page faults
+     * on every keypress or hover); only big real pages such as Wikipedia
+     * give their 4.6 MiB back to PMM before layout. */
+    if (gused > 512u * 1024u) wc_gumbo_release();
 }
 
 static void g_layout_page(void)
@@ -8829,6 +8838,34 @@ static int gfx_forms_key(unsigned char c)
     return 0;
 }
 
+/* Allocate the big render arrays as zero-demand anonymous mappings. */
+static int gfx_lazy_init(void)
+{
+    if (!gfx_fb)
+        (void)wc_big_alloc((void **)(void *)&gfx_fb,
+                           GFX_MAX_W * GFX_MAX_H * (unsigned long)sizeof(uint32_t));
+    if (!gd)
+        (void)wc_big_alloc((void **)(void *)&gd, GD_MAX * (unsigned long)sizeof *gd);
+    if (!gd_attr)
+        (void)wc_big_alloc((void **)(void *)&gd_attr, GD_ATTR_MAX);
+    if (!g_decl_pool)
+        (void)wc_big_alloc((void **)(void *)&g_decl_pool, GR_DECL_POOL);
+    if (!g_css_cache)
+        (void)wc_big_alloc((void **)(void *)&g_css_cache,
+                           GCSS_LINKS * (unsigned long)GCSS_CAP);
+    if (!g_items)
+        (void)wc_big_alloc((void **)(void *)&g_items,
+                           GI_MAX * (unsigned long)sizeof *g_items);
+    if (!g_img_pool)
+        (void)wc_big_alloc((void **)(void *)&g_img_pool, GIMG_POOL);
+    if (!g_img_file)
+        (void)wc_big_alloc((void **)(void *)&g_img_file, BR_IMG_FILE_MAX);
+    if (!lcss_pool)
+        (void)wc_big_alloc((void **)(void *)&lcss_pool, LCSS_POOL_CAP);
+    return gfx_fb && gd && gd_attr && g_decl_pool && g_css_cache && g_items &&
+           g_img_pool && g_img_file && lcss_pool;
+}
+
 /* Rebuild the display list from last_html. Called from gfx_present when dirty. */
 static void gfx_rebuild(void)
 {
@@ -8836,13 +8873,22 @@ static void gfx_rebuild(void)
     if (fav_page && page_mode) { g_dirty = 0; return; }
     if (s[0] == '\0') { g_dirty = 0; return; }
     unsigned long pf0 = wc_ticks(), pf1, pf2, pf3;
-    g_frame_reset();
-    g_lcss_frame_reset();
-    scopy(g_css_base, sizeof g_css_base, current_url);
-    g_zoom = zoom_pct;
     int len = (int)last_html_len;
     if (len > 400000) len = 400000;
     if (len < 0) len = 0;
+    int doc_changed = (len != (int)g_built_len) || (digest != g_built_digest);
+    size_t lused = wc_lcss_used();
+    g_frame_reset();
+    g_lcss_frame_reset();
+    /* Small-page rebuilds (typing, hover, scroll, menus) keep the ~177 KiB
+     * libcss arena mapped: unmapping 16 MiB and faulting its pages again on
+     * every keypress spent CPU until the 60 s per-process limit killed the
+     * browser. A new document, or a big page such as Wikipedia (1.6 MiB
+     * arena that is rebuilt when its external CSS arrives), gives the arena
+     * back before Gumbo parses so PMM frames stay available. */
+    if (doc_changed || lused > 512u * 1024u) wc_lcss_release();
+    scopy(g_css_base, sizeof g_css_base, current_url);
+    g_zoom = zoom_pct;
     g_lcss_src_add(g_ua_css, slen(g_ua_css), 1);
     g_css_parse(g_ua_css, slen(g_ua_css), 0);
     if (g_extra_css) { g_lcss_src_add(g_extra_css, slen(g_extra_css), 1); g_css_parse(g_extra_css, slen(g_extra_css), 0); }
@@ -8891,6 +8937,7 @@ static void gfx_rebuild(void)
     g_perf_rebuilt = 1;
     g_log_modern();
     g_built_len = len;
+    g_built_digest = digest;
     g_built_focus = field_focus;
     g_dirty = 0;
 }
@@ -8955,7 +9002,7 @@ static void gfx_pump_fonts(void)
         if (g_fontfaces[i].state != 0) continue;
         g_fontfaces[i].state = 2;
         if (fetch_sync(g_fontfaces[i].url) != 0) continue;
-        unsigned long fl = read_net_into((unsigned char *)g_img_file, sizeof g_img_file);
+        unsigned long fl = read_net_into((unsigned char *)g_img_file, BR_IMG_FILE_MAX);
         if (fl < 12) continue;
         const unsigned char *d = g_img_file;
         int kind = 0;

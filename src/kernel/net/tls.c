@@ -678,6 +678,15 @@ static void h2_hdr_cb(void *ctx, const char *name, const char *value)
         if (h2_cur_idx == 0) h2_status = sv;
         return;
     }
+    /* Browser responses need redirects and cookies handled like the HTTP/1.1
+     * path (http_store/http_cookie_observe) so a page can follow a 3xx or
+     * keep a session cookie learned over HTTP/2. */
+    if (h2_cur_idx == 0 && strcmp(name, "location") == 0) {
+        http_set_redirect(value, h2_status ? h2_status : h2_st[0]);
+    }
+    if (h2_cur_idx == 0 && strcmp(name, "set-cookie") == 0) {
+        http_cookie_observe_value(value);
+    }
     if (strcmp(name, "content-encoding") == 0) {
         /* logged below; body stays raw if compressed */
     }
@@ -908,6 +917,10 @@ static int finish_h2_response(void)
             serial_write(" file=/"); serial_write(d);
             if (h2_nstreams == 1) serial_write(" alpn=h2\n");
             else serial_write("\n");
+            serial_write("https: status ");
+            h2_log_dec((uint64_t)(h2_status ? h2_status : 200));
+            serial_write(", "); h2_log_dec((uint64_t)bytes);
+            serial_write(" bytes read - h2\n");
             serial_write("https: stored "); h2_log_dec((uint64_t)bytes);
             serial_write(" body bytes into /"); serial_write(d);
             serial_write(" - a page installed from HTTP/2\n");

@@ -49,6 +49,7 @@
 #include "string.h"
 #include "net.h"
 #include "http.h"
+#include "tls.h"
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
@@ -1851,6 +1852,7 @@ static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
     int64_t gone = vfs_remove("net/fetched");
     if (gone < 0 && gone != WC_ENOENT)
         return gone;
+    tls_set_http2(secure ? 1 : 0);
     int queued = secure ? net_start_https_post(path, "net/fetched", body, (int)blen)
                         : net_start_post(path, "net/fetched", body, (int)blen);
     return queued ? 0 : WC_EAGAIN;
@@ -1933,6 +1935,7 @@ static int64_t sys_fetch_range(uint64_t upath, uint64_t secure,
     int64_t gone = vfs_remove("net/fetched");
     if (gone < 0 && gone != WC_ENOENT)
         return gone;
+    tls_set_http2(secure ? 1 : 0);
     int queued = net_start_range(path, "net/fetched", (int)secure,
                                  (uint64_t)start, (uint64_t)end);
     return queued ? 0 : WC_EAGAIN;
@@ -1954,6 +1957,7 @@ static int64_t sys_fetch(uint64_t upath, uint64_t secure)
     if (gone < 0 && gone != WC_ENOENT)
         return gone;               /* still open somewhere: no silent replace */
 
+    tls_set_http2(secure ? 1 : 0);
     int queued = secure ? net_start_https(path, "net/fetched")
                         : net_start_fetch(path, "net/fetched");
     return queued ? 0 : WC_EAGAIN;

@@ -160,6 +160,10 @@ static void st_finish(int ok, int stage, int code, const char *detail)
             serial_write("\n");
         }
     }
+    /* The request is over (or failed): the next HTTPS exchange must not
+     * inherit this request's opt-in HTTP/2 offer. */
+    tls_set_http2(0);
+    tls_set_http2_second(NULL, NULL);
 }
 
 void net_status_info(struct wc_net_status *out)
@@ -171,7 +175,7 @@ void net_status_info(struct wc_net_status *out)
     out->http_code = st_code;
     out->secure = st_secure;
     out->cert_accepted = st_cert_ok;
-    out->reserved = 0;
+    out->http2 = st_secure ? tls_http2_used() : 0;
     out->bytes = st_bytes;
     out->duration_ms = st_duration_ms;
     out->total_bytes = (uint64_t)(http_progress_total() > 0 ? http_progress_total() : 0);

@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define HPACK_DYN_MAX 64
+#define HPACK_DYN_MAX 72
 #define HPACK_NAME_MAX 128
 #define HPACK_VALUE_MAX 256
 

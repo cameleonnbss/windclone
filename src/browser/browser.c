@@ -104,6 +104,7 @@ static int current_secure;
 /* Result of the last kernel fetch (SYS_NET_STATUS), shown in the status row
  * and written to the verifiable browser: url=... / fetch failed logs. */
 static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
+static int fetch_http2;
 static unsigned long fetch_bytes, fetch_ms;
 static char fetch_detail[96], fetch_cert[192];
 /* Edge-style error page currently shown: its failed URL is the target of the
@@ -170,6 +171,7 @@ static const int zoom_levels[BR_ZOOM_LEVELS] = {
 static void fav_toggle_bar(void);
 static void fav_open_idx(int idx);
 static void fav_page_open(void);
+static void version_page(void);
 static void fav_remove(int idx);
 static void fav_rename_start(void);
 static void fav_move(int dir);
@@ -3080,6 +3082,7 @@ static void fetch_result(void)
     fetch_bytes = 0;
     fetch_ms = 0;
     fetch_cert_accepted = 0;
+    fetch_http2 = 0;
     fetch_detail[0] = '\0';
     fetch_cert[0] = '\0';
     if (wc_net_status(&st) != 0)
@@ -3091,6 +3094,7 @@ static void fetch_result(void)
     fetch_bytes = (unsigned long)st.bytes;
     fetch_ms = (unsigned long)st.duration_ms;
     fetch_cert_accepted = st.cert_accepted;
+    fetch_http2 = st.http2;
     scopy(fetch_detail, sizeof fetch_detail, st.detail);
     scopy(fetch_cert, sizeof fetch_cert, st.cert);
 }
@@ -3161,6 +3165,8 @@ static void log_fetch_success(const char *url)
     }
     sn = app(sl, sn, " stage=", sizeof sl);
     sn = app(sl, sn, stage_label(fetch_stage), sizeof sl);
+    sn = app(sl, sn, " http2=", sizeof sl);
+    sn = app_dec(sl, sn, (unsigned long)(fetch_http2 ? 1 : 0), sizeof sl);
     sl[sn] = '\n';
     wc_write(STDOUT_FILENO, sl, sn + 1);
 }
@@ -3358,7 +3364,10 @@ static int fetch_sync(const char *url)
     long r = wc_fetch(url, secure);
     if (r < 0)
         return -1;
-    if (!wait_net_idle(4000000))
+    /* 4M sched_yield spins lasted ~6 s under QEMU TCG: a 1.2 MiB local page
+     * whose TCP segments are all logged finished 1 s too late (navigateur-lot2).
+     * 12M spins give ~18 s of margin without changing the kernel timeout. */
+    if (!wait_net_idle(12000000))
         return -2;
     return 0;
 }
@@ -7555,7 +7564,7 @@ static int address_is_search(const char *s)
     while (*s == ' ' || *s == '\t') s++;
     if (*s == '\0') return 0;
     if (starts(s, "http://") || starts(s, "https://") || starts(s, "about:") ||
-        starts(s, "file:") || starts(s, "ytq:")) return 0;
+        starts(s, "edge://") || starts(s, "file:") || starts(s, "ytq:")) return 0;
     if (*s == '/') return 0;
     int space = 0, dot = 0, colon = 0;
     for (const char *p = s; *p; p++) {
@@ -7568,8 +7577,94 @@ static int address_is_search(const char *s)
     return 1;
 }
 
+/* Edge's internal version page (edge://version, about:version). */
+static void version_page(void)
+{
+    struct wc_utsname u;
+    int have_u = (wc_uname(&u) == 0);
+    char h[1700];
+    unsigned n = 0;
+    n = app(h, n, "<html><head><title>Version</title><style>"
+                  "body{background:#ffffff;color:#1f2937;padding:24px 40px}"
+                  "h1{color:#0f6cbd;font-size:22px}"
+                  "h2{color:#111827;font-size:15px;margin-top:18px}"
+                  "p{font-size:13px}code{font-family:monospace;color:#0f172a}"
+                  "</style></head><body><h1>Version de WindClone</h1>", sizeof h);
+    n = app(h, n, "<h2>Informations systeme</h2><p>Systeme: <code>", sizeof h);
+    n = app(h, n, have_u ? u.sysname : "WindClone", sizeof h);
+    n = app(h, n, "</code><br>Version: <code>", sizeof h);
+    n = app(h, n, have_u && u.release[0] ? u.release : "inconnue", sizeof h);
+    n = app(h, n, "</code><br>Noyau: <code>", sizeof h);
+    n = app(h, n, have_u && u.version[0] ? u.version : "inconnu", sizeof h);
+    n = app(h, n, "</code><br>Machine: <code>", sizeof h);
+    n = app(h, n, have_u && u.machine[0] ? u.machine : "x86_64", sizeof h);
+    n = app(h, n, "</code></p><h2>Moteur du navigateur</h2>"
+                  "<p>HTML5: gumbo-parser 0.10.1 (repli maison)<br>"
+                  "CSS: libcss (cascade) et mise en page maison<br>"
+                  "JavaScript: Duktape<br>"
+                  "TLS: BearSSL, 15 racines<br>"
+                  "Reseau: HTTP/1.1 et HTTP/2 (ALPN h2, HPACK RFC 7541) sur TLS 1.2<br>"
+                  "Images: JPEG, PNG, GIF, BMP, WebP, SVG, AVIF (dav1d)<br>"
+                  "Polices: Selawik, Crimson Text, JetBrains Mono, @font-face TTF</p>"
+                  "<p><a href=\"edge://newtab\">Nouvel onglet</a> - "
+                  "<a href=\"edge://favorites\">Favoris</a> - "
+                  "<a href=\"edge://history\">Historique</a> - "
+                  "<a href=\"edge://downloads\">Telechargements</a></p>"
+                  "</body></html>", sizeof h);
+    h[n < sizeof h ? n : sizeof h - 1] = '\0';
+    edge_error_active = 0;
+    find_reset_silent();
+    dl_open = 0;
+    img_mode = 0;
+    field_active = 0;
+    addr_edit = 0;
+    page_mode = 1;
+    fav_page = 0;
+    ui_newtab = 0;
+    scroll = 0;
+    render_html(h);
+    digest = wc_fnv1a(page, 0);
+    tags = 1;
+    scopy(addr, sizeof addr, "edge://version");
+    addr_len = slen(addr);
+    scopy(current_url, sizeof current_url, "edge://version");
+    if (tab_idx >= 0 && tab_idx < BR_TAB_MAX) {
+        scopy(tab_url[tab_idx], BR_URL_MAX, "edge://version");
+        scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Version");
+    }
+    scopy(status, sizeof status, "A PROPOS DE WINDCLONE");
+    say_url("browser: version page ", "edge://version");
+    say_url("browser: title ", title[0] ? title : "Version");
+    render_screen();
+}
+
 static int fetch_url(const char *input, int kind)
 {
+    /* Edge internal URLs (edge://newtab, edge://favorites, edge://history,
+     * edge://downloads, edge://cookies, edge://version). Unknown ones get an
+     * Edge-style error page instead of a search or a network fetch. */
+    if (starts(input, "edge://")) {
+        say_url("browser: edge url ", input);
+        if (starts(input, "edge://newtab") || starts(input, "edge://home")) {
+            scopy(addr, sizeof addr, input);
+            home_page();
+            return 0;
+        }
+        if (starts(input, "edge://favorites")) { fav_page_open(); return 0; }
+        if (starts(input, "edge://history")) { history_page_query(""); return 0; }
+        if (starts(input, "edge://downloads")) { dl_open = 0; dl_toggle(); return 0; }
+        if (starts(input, "edge://cookies") || starts(input, "edge://settings")) {
+            cookie_page();
+            return 0;
+        }
+        if (starts(input, "edge://version")) { version_page(); return 0; }
+        say_url("browser: edge unknown ", input);
+        edge_error_page(input, "Page introuvable", "ERR_INVALID_URL",
+                        "Page introuvable",
+                        "Cette adresse edge:// n'existe pas dans WindClone.", 0);
+        return -1;
+    }
+    if (starts(input, "about:version")) { version_page(); return 0; }
     if (starts(input, "about:favoris")) { fav_page_open(); return 0; }
     if (starts(input, "about:historique")) {
         const char *q = input + 16;
@@ -7738,7 +7833,7 @@ static int fetch_url(const char *input, int kind)
          * the title/author. */
         long rr = wc_fetch(full, 1);
         if (rr == 0) {
-            int yr = wait_net_idle_mode(4000000, 1);
+            int yr = wait_net_idle_mode(12000000, 1);
             if (yr < 0) {
                 nav_youtube = 0;
                 nav_stopped(full, prev_addr);
@@ -7774,7 +7869,7 @@ static int fetch_url(const char *input, int kind)
         } else {
             log_yt_real(0, 0);
         }
-        wr = wait_net_idle_mode(4000000, 1);
+        wr = wait_net_idle_mode(12000000, 1);
         if (wr < 0) {
             nav_youtube = 0;
             nav_stopped(full, prev_addr);
@@ -7823,7 +7918,7 @@ static int fetch_url(const char *input, int kind)
                 return -1;
             }
             long rr = wc_fetch_post(iturl, 1, body, (long)nb);
-            int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
+            int ir = (rr == 0) ? wait_net_idle_mode(12000000, 1) : 0;
             if (ir < 0) {
                 nav_youtube = 0;
                 nav_stopped(full, prev_addr);
@@ -7882,7 +7977,7 @@ static int fetch_url(const char *input, int kind)
         return (int)r;
     }
 
-    wr = wait_net_idle_mode(4000000, 1);
+    wr = wait_net_idle_mode(12000000, 1);
     if (wr < 0) {
         nav_youtube = 0;
         nav_stopped(full, prev_addr);
@@ -7970,7 +8065,7 @@ static int fetch_post(const char *input, const char *body, int blen)
         error_page("Le noyau a refuse la requete POST");
         return (int)r;
     }
-    wr = wait_net_idle_mode(4000000, 1);
+    wr = wait_net_idle_mode(12000000, 1);
     if (wr < 0) {
         nav_stopped(full, prev_addr);
         return -1;
@@ -10094,6 +10189,11 @@ static void browser_js_live_poll(void)
 
 void _start(int argc, char **argv)
 {
+    if (!gfx_lazy_init()) {
+        static const char msg[] = "browser: render buffers unavailable\n";
+        wc_write(STDOUT_FILENO, msg, sizeof msg - 1);
+        return;
+    }
     page = (char *)wc_big_alloc((void **)(void *)&page, BR_PAGE_MAX + 1);
     last_html = (char *)wc_big_alloc((void **)(void *)&last_html, BR_LAST_MAX + 1);
     img_file = (unsigned char *)wc_big_alloc((void **)(void *)&img_file, BR_IMG_FILE_MAX);
@@ -10288,7 +10388,12 @@ void _start(int argc, char **argv)
         gfx_pump_css();
         gfx_pump_fonts();
         browser_js_live_poll();
-        wc_sched_yield();
+        /* Idle wait: a permanent sched_yield() loop keeps the process at
+         * ~70% CPU and burns the 60 s per-process budget (PROC_CPU_LIMIT_TICKS)
+         * while waiting for input, which killed the browser mid-test in
+         * edge-v2 and edgechrome. A 1 ms sleep keeps input and 25 fps
+         * animations responsive without charging CPU ticks while idle. */
+        wc_sleep(1);
     }
     wc_exit(0);
 }

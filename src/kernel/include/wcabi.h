@@ -555,7 +555,7 @@ struct wc_net_status {
     int32_t  http_code;             /* last HTTP status code, 0 if none         */
     int32_t  secure;                /* 1 for https://                           */
     int32_t  cert_accepted;         /* 1 when hostname/issuer checks passed     */
-    int32_t  reserved;
+    int32_t  http2;                 /* 1 when the response came over HTTP/2     */
     uint64_t bytes;                 /* body bytes received (decoded for chunked)*/
     uint64_t duration_ms;           /* transfer time, 100 Hz ticks * 10         */
     char     detail[96];            /* failure message or empty                 */

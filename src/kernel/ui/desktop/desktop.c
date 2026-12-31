@@ -17747,7 +17747,7 @@ void desktop_frame(void)
         int hover_win = -1;
         if (!snap_layout_open && settings_mt_snap()) {
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
-                if (!wins[i].open || wins[i].min) continue;
+                if (!wins[i].open || wins[i].min || wins[i].frameless) continue;
                 if (title_button_at(&wins[i], mx, my) == BTN_MAX) {
                     hover_win = i;
                     break;

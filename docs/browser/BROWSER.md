@@ -980,13 +980,10 @@ persistants, formulaires POST, historique et favoris persistants dans
   CONNECT, `-k` pour un certificat auto-signe), journal
   `shell: curl url=https://... proxy=...`; scenario `cmd-test.py lot17d`
   (serveur proxy avec vrai `do_CONNECT`).
-- **HTTP/2** : non implemente volontairement. Le noyau a un TCP mono-flux et
-  le client TLS BearSSL est epingle TLS 1.2/HTTP/1.1 ; un vrai HTTP/2 exige
-  ALPN, trames binaires, HPACK, multiplexage et controle de flux, soit un
-  nouveau transport complet pour un gain nul sur les pages locales et le
-  budget RAM de 72 Mio. `curl --http2` continue donc a le dire clairement
-  (`shell: curl http2 unsupported - using HTTP/1.1`) et sert la page en
-  HTTP/1.1 ; le proxy HTTPS CONNECT est livre a la place.
+- **HTTP/2** : etat 0.1.780 (non implemente). Voir le lot 0.1.843 ci-dessous :
+  le navigateur utilise maintenant un vrai HTTP/2 sur TLS (ALPN h2, trames
+  binaires, HPACK), `curl --http2` garde son repli HTTP/1.1 explicite
+  (`shell: curl http2 unsupported - using HTTP/1.1`).
 - **Favoris editables (0.1.780)** : `about:favoris` affiche une ligne par
   favori avec boutons `[<] [>] [R] [X]` (zones cliquables) et clavier
   (fleches haut/bas pour selectionner, `R` renommer avec saisie en ligne,
@@ -1258,15 +1255,9 @@ Lecture :
   que les liens numerotes ; le dossier de destination est cree s'il manque
   (`wc_mkdir`), journal `browser: download url ...`, `browser: download start
   ...`, `browser: downloaded N bytes to /Telechargements/fichier.txt`.
-- **HTTP/2** : non implemente, justification technique de 0.1.780 conservee
-  et applicable telle quelle : « Le noyau a un TCP mono-flux et le client TLS
-  BearSSL est epingle TLS 1.2/HTTP/1.1 ; un vrai HTTP/2 exige ALPN, trames
-  binaires, HPACK, multiplexage et controle de flux, soit un nouveau transport
-  complet pour un gain nul sur les pages locales et le budget RAM de 72 Mio.
-  `curl --http2` continue donc a le dire clairement (`shell: curl http2
-  unsupported - using HTTP/1.1`) et sert la page en HTTP/1.1 ; le proxy HTTPS
-  CONNECT est livre a la place. » Le navigateur et `curl` restent donc en
-  HTTP/1.1 sur TLS 1.2/1.3 negocie par BearSSL.
+- **HTTP/2** : etat 0.1.801 (non implemente). Voir le lot 0.1.843 ci-dessous :
+  le navigateur fait maintenant du HTTP/2 reel sur TLS (ALPN h2, HPACK,
+  `http2=1`) ; `curl --http2` garde son repli HTTP/1.1.
 - **Preuves ISO 0.1.807** : main avait avance pendant le lot (0.1.804
   `4334e8e0`, 0.1.805 `8bb9ddd4`, 0.1.806 `ae1d8a16`, autres lots) ; la
   branche a fusionne `origin/main` jusqu'a 0.1.806 sans reecriture, puis
@@ -1325,8 +1316,11 @@ Supporte :
   `number` min/max, `pattern`, message d'erreur et `:invalid`).
 - Images `img` (`src`, `alt`, `srcset`), feuilles `<style>`, `<link>` et
   `@import`, `meta http-equiv="refresh"` (2 sauts max, delai <= 5 s, schemas
-  `javascript:`/`data:` refuses), pages `about:` internes, lecture video
-  YouTube via lecteur integre.
+  `javascript:`/`data:` refuses), pages `about:` internes, pages `edge://`
+  internes (`edge://newtab`, `home`, `favorites`, `history`, `downloads`,
+  `cookies`, `settings`, `version`, alias `about:version`) et page d'erreur
+  `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.843), lecture
+  video YouTube via lecteur integre.
 
 Manque :
 - `iframe`, `frame`, `object`/`embed`, `canvas`, `audio`/`video` HTML natifs,
@@ -1366,8 +1360,10 @@ Supporte :
   `orientation`, `prefers-*`, `hover`, `pointer`) reevalue au redimensionnement.
 
 Manque :
-- `calc()` avec unites melangees non documentees, `var()`/variables CSS,
-  `@supports`, `:checked` (les menus a case a cocher CSS ne s'ouvrent pas),
+- `calc()` avec unites melangees non documentees (les variables CSS `--nom`
+  et `var(--nom, repli)`, les proprietes logiques et ES2015 sont traites
+  depuis 0.1.826, voir section dediee), `@supports`, `:checked` (les menus a
+  case a cocher CSS ne s'ouvrent pas),
   `:nth-child`/pseudo-elements avances, `content`, compteurs, filtres,
   `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
   complexes, transitions animees de proprietes non gerees, `position: sticky`
@@ -1384,8 +1380,9 @@ Supporte :
   (`js: scripts=... ok=... erreurs=...`), DOM JavaScript jusqu'a 8 192 noeuds
   (arene de chaines 1,125 Mio), lecture/ecriture du DOM et evenements de base,
   `XMLHttpRequest`, `fetch` asynchrone local (HTTP/HTTPS via le noyau), JSON,
-  transformations ES modules et `async`/`await` (tampon 2 Mio), reponse gzip/
-  deflate, minuterie/rendu apres script.
+  transformations ES modules et `async`/`await` (tampon 2 Mio), syntaxe
+  ES2015 transpilee vers ES5 (0.1.826), reponse gzip/deflate,
+  minuterie/rendu apres script.
 
 Manque :
 - Pas de moteur ES2020+ complet : WebAssembly, Workers, SharedArrayBuffer,
@@ -1446,7 +1443,7 @@ Manque :
   formulaire ni defilement.
 - Rendu non Chromium : pas de moteur de composition GPU, pas de composants
   natifs Edge (Collections/PDF/lecteur PDF), pas de DRM, pas de synchronisation
-  de compte ; HTTP/2 non implemente (justification ci-dessus).
+  de compte ; HTTP/2 navigateur livre en 0.1.843 (voir lot 0.1.843 ci-dessous).
 
 ## Lot 0.1.801 : trame partielle, repli Google confirme, Duktape non bloquant, sites reels
 
@@ -1696,3 +1693,125 @@ Le test ouvre `page2.html` par le lien, revient, avance et recharge.
   saisies courtes et des clics directs pour rester sous cette limite.
 - Non traite dans ce lot : glisser-deposer de texte, copier/coller dans les
   champs, `<select multiple>` a la souris, `position:relative` sur tableaux.
+
+## Lot navigateur 0.1.843 : HTTP/2 reel, pages edge://, memoire et deux ecarts Edge
+
+Base : main 0.1.842 (release publique 0.1.841, `87a9df84` ; lots navigateur
+0.1.826/0.1.838 conserves), branche `freebuff/navigateur-edge-0.1.843`,
+issue #262. ISO finale `windclone-0.1.843.iso` (167 747 584 o, build `make -j4`
+rc=0, sha256 `ac75b89a0ed6de014814f6c32e811e1de196174a5eea574cc6e0dba1d6d938ed`).
+Les ameliorations de 0.1.826 (`var()`, ES2015) et 0.1.817/0.1.838
+(formulaires reels, `document.title`, `onsubmit`) restent en place : la
+matrice « Rendu exact : supporte et manquant » ci-dessus est completee par
+ces sections et par les deux ecarts fermes ci-dessous.
+
+### 1. Deux ecarts Edge corriges (captures avant/apres reelles)
+
+- **Ecart 1 : adresse interne `edge://version`.** Sur l'ISO publiee 0.1.841,
+  taper `edge://version` dans la barre d'adresse etait traite comme une URL
+  relative au site courant (`browser: navigate http://10.0.2.2:8080/edge://version`)
+  et finissait en `Connexion refusee` / `ERR_CONNECTION_REFUSED`
+  (`captures/gap-before/before-edge-version.png`). En 0.1.843, `edge://` est
+  reconnu avant la recherche et le reseau : `edge://version` (alias
+  `about:version`) ouvre la page interne « Version de WindClone » (systeme,
+  version 0.1.843, noyau, machine, moteur HTML5/CSS/JS/TLS/reseau/images/
+  polices) avec journal `browser: edge url edge://version`,
+  `browser: version page edge://version`, `browser: title Version`
+  (`captures/gap-after/after-edge-version.png`). Les autres adresses internes
+  suivent le schema Edge : `edge://newtab`/`edge://home`,
+  `edge://favorites`, `edge://history`, `edge://downloads`,
+  `edge://cookies`, `edge://settings` ; une adresse inconnue affiche la page
+  d'erreur Edge `ERR_INVALID_URL` (`browser: edge unknown ...`) au lieu d'une
+  requete reseau.
+- **Ecart 2 : entree « A propos de WindClone » du sous-menu Plus d'outils.**
+  Sur l'ISO 0.1.841, le sous-menu Plus d'outils ne contenait que deux lignes
+  (« Mode lecture » et « Plein ecran »,
+  `captures/gap-before/before-about-submenu.png`). En 0.1.843, la troisieme
+  ligne « A propos de WindClone » ouvre la page `edge://version`
+  (`browser: menu sub click 13`, puis `browser: version page edge://version`) ;
+  capture `captures/gap-after/after-about-submenu.png`. Les deux captures
+  avant/apres sont des PNG 1024x768 reels produits par QEMU et ouvertes a
+  l'oeil.
+
+### 2. HTTP/2 reel cote navigateur (preuve `http2=1`)
+
+- Le client HTTP/2 du noyau (lot cmd 19, 0.1.810 : ALPN h2, trames binaires,
+  HPACK RFC 7541, multiplexage) est active uniquement pour les requetes
+  navigateur en HTTPS via `tls_set_http2(secure ? 1 : 0)` ; l'etat est remis a
+  zero dans `st_finish` (`net.c`). `wc_net_status.reserved` devient `http2`,
+  le journal navigateur ajoute `http2=N` a chaque statut et
+  `fetch_http2` est lu dans `browser.c`.
+- Les en-tetes HTTP/2 passent par les memes crochets que HTTP/1.1 :
+  `http_cookie_observe_value()` pour `set-cookie` et `http_set_redirect()`
+  pour les 3xx. Les limites HPACK sont explicites (`HPACK_DYN_MAX` 72,
+  `HPACK_NAME_MAX` 128, `HPACK_VALUE_MAX` 256 : valeurs tronquees au-dela).
+- Limites precises du HTTP/2 navigateur : un seul flux actif a la fois cote
+  navigateur (le multiplexage 2 flux du client est utilise par `curl`), pas
+  de PUSH_PROMISE ni de priorite, pas d'`Accept-Encoding` HTTP/2 (corps
+  identity), POST borne comme en HTTP/1.1, repli HTTP/1.1 si ALPN ne negocie
+  pas h2 ; `curl --http2` garde son repli documente.
+- Preuves sur l'ISO finale : `edge-v2-real.py` rc=0, 3 sites HTTPS reels
+  `http2=1` (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)` : example.com,
+  github.com/cameleonnbss/windclone, fr.wikipedia.org/wiki/Windows_11) ;
+  `browserhttps` rc=0 avec `https: status 200, 577 bytes read - h2` puis
+  `https: stored ... a page installed from HTTP/2` ; Wikipedia dans
+  `edge-fidelite` 400 914 o en `alpn=h2` avec `http2=1`.
+
+### 3. Memoire, CPU et fenetres sans cadre
+
+- Les gros tableaux du navigateur (framebuffer 1024x768, DOM, attributs,
+  declarations CSS, cache CSS, items, pool images, tampon image, pool libcss,
+  noeuds/buffers JS, tas Duktape) passent en mmap paresseux initialise par
+  `gfx_lazy_init()` au demarrage : la BSS du navigateur descend de ~9,3 Mio a
+  ~2 Mio et laisse assez de frames PMM pour Wikipedia sur le rootfs 32 Mio.
+- Les arenes Gumbo (4,6 Mio), libcss (16 Mio), Duktape et les buffers JS sont
+  liberees (`wc_gumbo_release`, `wc_lcss_release`, `duk_port_release`,
+  `js_bufs_release`) sur changement de document ou page lourde ; les petits
+  rebuilds (frappe, survol, menus) gardent l'arene libcss mappee et les
+  remaps se font a la meme adresse (`WC_MAP_FIXED`). Le tas Duktape et les
+  buffers JS ne sont liberes que pour les pages > 100 Kio ou DOM JS tronque
+  sans minuterie/rAF en attente : les petites pages gardent leur contexte pour
+  `onsubmit`/`preventDefault` (edge-forms).
+- `jpeg_decode_ex()` ne mappe les plans JPEG (2,7 Mio) qu'apres le test de
+  signature JPEG (les PNG/SVG/GIF/BMP/WebP n'y touchent plus) et l'arene WebP
+  (6 Mio) est demappee apres copie RGB24 (`webp.h`).
+- La boucle principale du navigateur utilise `wc_sleep(1)` au lieu de
+  `wc_sched_yield()` permanent : environ 70 % de CPU en moins au repos et plus
+  de mort par limite `PROC_CPU_LIMIT_TICKS` (6000 ticks) pendant edge-v2 et
+  edgechrome. L'attente de fin de requete passe de 4M a 12M de tours afin
+  qu'une page locale de 1,2 Mio (navigateur-lot2) ne soit plus declaree en
+  timeout avant les derniers segments TCP.
+- `desktop.c` : le survol du bouton agrandir d'une fenetre sans cadre
+  (`wins[i].frameless`) n'ouvre plus le snap layout du WM, qui interceptait le
+  clic Edge `caption max` (edgechrome).
+
+### 4. Suite complete sur l'ISO finale 0.1.843
+
+Tous les scenarios sont rejoues sur `windclone-0.1.843.iso` (sha256
+`ac75b89a...938ed`) :
+- `sh tests/host/tar_tests.sh build` rc=0 (261 passed, 0 failed) ;
+  `test-python.py` rc=0 (`PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`).
+- `edge-v2.py` rc=0 (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py` rc=0
+  (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`) ; `edgechrome` rc=0 (nouvel
+  onglet, barre laterale, menu, sous-menu, info-bulle, menu contextuel,
+  raccourcis, `edge://version`, `edge://inconnu`, A propos, onglets, boutons
+  sans cadre) ; `edgecss` rc=0 (`flex=1/6 grid=1/6 media=1/2 abs=0 fixed=1
+  sticky=1 rel=0 shadow=6 gradient=0 transform=0 transition=0 fontface=1`) ;
+  `edge-fidelite.py` rc=0 (`EDGE FIDELITE TEST OK`, 6 groupes ok, Wikipedia
+  lourde chargee et defilee) ; `browserjs` rc=0 (`BROWSERJS OK: scripts=3
+  ok=2 erreurs=1, DOM mutations visible, XHR local, external script port
+  8081, async fetch, gzip 600K and deflate`) ; `tls` rc=0 (`TLS CERT REJECT
+  OK`) ; `tlscert` rc=0 (`TLS CERT BROWSER OK`) ; `browserhttps` rc=0 ;
+  `https_real` rc=0 ; `navigateur-lot2.py` rc=0 (AVIF, HTML 1,16 Mio, script
+  1,70 Mio, Ctrl+F, sticky, mute, zoom 110 %) ; `navigateur-lot3.py` rc=0
+  (`NAVIGATEUR LOT3 TEST OK`) ; `dlprogress` rc=0 ; `edge-forms.py` rc=0
+  (`EDGE FORMS TEST OK`, 9 ok).
+- Captures : toutes les captures citees sont des PNG reels 1024x768 (en-tete
+  PNG verifie, aucun PPM renomme) ; les captures avant/apres
+  `captures/gap-before/*` et `captures/gap-after/*` et les captures cles
+  `edge-v2-real-*`, `edge-fidelite-*` ont ete ouvertes a l'oeil.
+- Reste hors lot (matrice inchangee sur ces points) : `iframe`, `canvas`,
+  `audio`/`video` HTML natifs, SVG inline, Shadow DOM, `:checked`, `@supports`,
+  filtres/masques, transformations 3D, APIs navigateur modernes, moteur
+  Chromium/GPU/PDF/DRM/synchronisation de compte ; HTTP/2 navigateur limite au
+  mono-flux decrit ci-dessus.

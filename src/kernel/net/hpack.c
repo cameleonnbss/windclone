@@ -140,8 +140,10 @@ int hpack_huff_decode(const uint8_t *in, int len, char *out, int cap)
             }
             if (sym >= 0) {
                 if (sym == 256) return -1;
-                if (n >= cap - 1) return -1;
-                out[n++] = (char)sym;
+                /* Long header values are truncated to the buffer; the rest
+                 * of the Huffman stream is still consumed so the block stays
+                 * in sync instead of rejecting the whole page. */
+                if (n < cap - 1) out[n++] = (char)sym;
                 cur = 0;
                 nbits = 0;
             }
@@ -149,7 +151,6 @@ int hpack_huff_decode(const uint8_t *in, int len, char *out, int cap)
     }
     if (nbits > 7) return -1;
     if (nbits > 0 && cur != ((1u << nbits) - 1u)) return -1;
-    if (n >= cap) return -1;
     out[n] = '\0';
     return n;
 }
@@ -168,9 +169,12 @@ static int read_str(const uint8_t *in, int len, int *pos, char *out, int cap)
         *pos += (int)n;
         return r;
     }
-    if (cap <= 0 || (int)n >= cap) return -1;
-    for (uint32_t i = 0; i < n; i++) out[i] = (char)in[*pos + (int)i];
-    out[n] = '\0';
+    if (cap <= 0) return -1;
+    {
+        int w = (int)n < cap - 1 ? (int)n : cap - 1;
+        for (int i = 0; i < w; i++) out[i] = (char)in[*pos + i];
+        out[w] = '\0';
+    }
     *pos += (int)n;
     return (int)n;
 }

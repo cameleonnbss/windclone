@@ -534,10 +534,6 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
     if (oh) *oh = 0;
     if (data == NULL || len < 4 || out == NULL)
         return JPEG_ERR_FORMAT;
-#ifdef WC_BIG_JPEG
-    if (!jpg_planes_ensure())
-        return JPEG_ERR_CAP;
-#endif
     if (len >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' &&
         data[3] == 'G' && data[4] == 0x0D && data[5] == 0x0A &&
         data[6] == 0x1A && data[7] == 0x0A)
@@ -596,6 +592,13 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
 #endif
     if (data[0] != 0xFF || data[1] != 0xD8)
         return JPEG_ERR_FORMAT;
+#ifdef WC_BIG_JPEG
+    /* Only a real JPEG needs the 2.7 MiB working planes: PNG/WebP/GIF/BMP/SVG
+     * thumbnails used to map and touch them for nothing, starving PMM on the
+     * 32 MiB rootfs during a Wikipedia image batch. */
+    if (!jpg_planes_ensure())
+        return JPEG_ERR_CAP;
+#endif
 
     jpg_dp = data;
     jpg_ncomp = 0;

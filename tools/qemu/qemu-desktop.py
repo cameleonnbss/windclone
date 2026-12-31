@@ -22181,6 +22181,38 @@ def run_edgechrome_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: menu click 2", 15)
         _settings_wait_after(log, mark, r"browser: favorites page", 20)
         time.sleep(0.4)
+        # 6b. Edge internal URLs: edge://version, unknown edge:// error page,
+        #     and the three-dot menu's About entry.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("edge://version\n")
+        _settings_wait_after(log, mark, r"browser: edge url edge://version", 15)
+        _settings_wait_after(log, mark, r"browser: version page edge://version", 20)
+        _settings_wait_after(log, mark, r"browser: title Version", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgechrome-version.png")
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("edge://inconnu\n")
+        _settings_wait_after(log, mark, r"browser: edge unknown edge://inconnu", 15)
+        _settings_wait_after(
+            log, mark, r"browser: error CODE=ERR_INVALID_URL url=edge://inconnu", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(574, 43)
+        _settings_wait_after(log, mark, r"browser: menu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(500, 206)             # row 6 = Plus d'outils
+        _settings_wait_after(log, mark, r"browser: menu submenu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(313, 252)             # submenu item 3 = A propos de WindClone
+        _settings_wait_after(log, mark, r"browser: menu sub click 13", 15)
+        _settings_wait_after(log, mark, r"browser: version page edge://version", 20)
+        time.sleep(0.4)
         # 7. Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+Tab.
         mark = _log_size(log)
         mon.qmp.chord("ctrl-t")

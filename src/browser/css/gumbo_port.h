@@ -5,4 +5,6 @@
 void *wc_gumbo_alloc(void *ud, size_t size);
 void wc_gumbo_free(void *ud, void *ptr);
 void wc_gumbo_reset(void);
+size_t wc_gumbo_used(void);
+void wc_gumbo_release(void);
 #endif

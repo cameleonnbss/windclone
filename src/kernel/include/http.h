@@ -61,6 +61,10 @@ void http_set_proxy_target(const char *abs);
  * request without the caller seeing the intermediate body. */
 int http_take_redirect(char *out, int cap);
 void http_clear_redirect(void);
+/* HTTP/2 header callbacks: record a 3xx Location and set one Set-Cookie line
+ * without rebuilding a textual response head. */
+void http_set_redirect(const char *loc, int status);
+void http_cookie_observe_value(const char *value);
 
 /* Advance the fetch once. Returns 1 when it is over (stored or failed). */
 int http_visit(void);

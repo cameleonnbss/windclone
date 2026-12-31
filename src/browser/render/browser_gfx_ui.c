@@ -900,7 +900,7 @@ static const char *const gfx_menu_symbol[GFX_MENU_N] = {
 };
 static const char *const gfx_sub_label[2][3] = {
     { "Zoom +", "Zoom -", "Zoom 100%" },
-    { "Mode lecture", "Plein écran", "" }
+    { "Mode lecture", "Plein écran", "À propos de WindClone" }
 };
 static const char *const gfx_sub_key[2][3] = {
     { "Ctrl++", "Ctrl+-", "Ctrl+0" },
@@ -927,7 +927,7 @@ static void menu_toggle(void)
 static void gfx_draw_submenu(void)
 {
     if (ui_submenu < 0) return;
-    int n = ui_submenu == 0 ? 3 : 2;
+    int n = 3;
     int w = 170, h = n * GFX_MENU_ROW + 8;
     int x = GFX_MENU_X - w - 2;
     int y = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
@@ -998,7 +998,7 @@ static void gfx_draw_menu(void)
 static int gfx_submenu_click(int x, int y)
 {
     if (ui_submenu < 0) return 0;
-    int n = ui_submenu == 0 ? 3 : 2;
+    int n = 3;
     int w = 170, h = n * GFX_MENU_ROW + 8;
     int sx = GFX_MENU_X - w - 2;
     int sy = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
@@ -1024,7 +1024,8 @@ static int gfx_submenu_click(int x, int y)
         else zoom_step(0);
     } else {
         if (idx == 0) reader_toggle();
-        else fullscreen_toggle();
+        else if (idx == 1) fullscreen_toggle();
+        else version_page();
     }
     render_screen();
     return 1;
