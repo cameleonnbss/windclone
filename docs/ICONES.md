@@ -236,6 +236,61 @@ Relu en détail :
   Gestionnaire de périphériques) affichent leur icône nette à 24 px ; la zone
   de notification garde ses glyphes Segoe Fluent réels.
 
+## Applis Windows 11 (0.1.835)
+
+Lot « applis Windows 11 » : les neuf applications demandées sont accessibles
+au menu Démarrer et sur le bureau, avec les vraies icônes du pack déjà présent
+dans `resources/icons/windows/applications/` (aucun nouvel ICO, aucun nouvel
+identifiant : toujours **89 ids, 445 tableaux**).
+
+| Appli | Icône réelle | Bureau | Menu Démarrer | Fenêtre |
+| --- | --- | --- | --- | --- |
+| Bloc-notes | `notepad.ico` (`WC_ICON_NOTEPAD`) | tuile `Bloc-notes` | épingle 6 + Toutes les applications | `notewin.c`, menu Fichier/Édition/Format/Affichage |
+| Paint | `paint.ico` (`WC_ICON_PAINT_APP`) | tuile `Paint` | épingle 12 + Toutes les applications | `paint.c`, barre de commandes et dialogues |
+| Calculatrice | `calculator.ico` (`WC_ICON_CALC_APP`) | tuile `Calculatrice` | épingle 1 + Toutes les applications | `calcwin.c`, modes standard à graphique |
+| Paramètres | `settings.ico` (`WC_ICON_SETTINGS`) | tuile `Paramètres` | épingle 3 + Toutes les applications | `settings.c`, rail et recherche |
+| Photos | `photos.ico` (`WC_ICON_PHOTOS`) | tuile `Photos` | épingle 8 + Toutes les applications | `photowin.c`, visionneuse |
+| Lecteur multimédia | `groove2.ico` (`WC_ICON_MEDIA_APP`) | tuile `Lecteur multimédia` | épingle 4 + Toutes les applications | `mediawin.c`, lecture WAV |
+| Terminal | `terminal.ico` (`WC_ICON_TERMINAL`) | tuile `Terminal` | Toutes les applications + recherche | `WIN_TERM`, onglets et invite |
+| Gestionnaire des tâches | `taskmanager.ico` (`WC_ICON_TASKMGR_APP`) | tuile `Gestionnaire des tâches` | épingle 9 + Toutes les applications | `taskmgr.c`, onglets et terminaison |
+| Store | `store.ico` (`WC_ICON_STORE`) | tuile `Store` | Toutes les applications + recherche | `storewin.c/.h`, nouvelle fenêtre |
+
+- **Store** (`src/kernel/ui/apps/storewin.c`, `src/kernel/include/storewin.h`) :
+  fenêtre `WIN_STORE` avec barre de menus Fichier/Affichage/Aide et vrais menus
+  déroulants (Actualiser, Fermer, Accueil/Applications/Jeux, À propos de Store),
+  rail de navigation, champ de recherche, catalogue de 15 applications (les neuf
+  ci-dessus plus WordPad, Météo, Magnétophone, WinCraft, DOOM, Tetris,
+  Solitaire), cartes avec icônes réelles 32 px, panneau de détail et bouton
+  `Ouvrir` qui lance l'application via `desktop_launch_app()`. Interface FR/EN
+  (clés `store_*` et `app_store`/`app_terminal` dans `i18n.c`). Journal
+  `store: opened/closed/menu/refresh/tab/search/select/launch/about`.
+- **Bureau** : six raccourcis ajoutés dans `icons[]` (17 -> 23), placés en haut
+  à droite (`x=588`, `x=668`, `x=748`, `y=28/108/188`) au-dessus de la fenêtre
+  Terminal ouverte au démarrage, sans masquer le fond de bureau cliqué par
+  les scénarios existants (`700,150`) : Bloc-notes, Photos, Lecteur multimédia,
+  Terminal, Store, Gestionnaire des tâches. Double-clic, touche Entrée et
+  menu contextuel `Ouvrir` passent par `desktop_open_icon_app()` et lancent la
+  vraie fonction d'ouverture de chaque appli ; icône de titre et de barre des
+  tâches via `window_icon_for()`.
+- **Menu Démarrer** : `store` et `terminal` ajoutés à `kernel_apps[]`,
+  `display_name()`, `program_icon()` et aux priorités d'affichage ; les 12
+  épingles par défaut ne changent pas. « Toutes les applications » liste 60
+  lignes visibles (dont Store et Terminal) et 74 outils en ligne de commande
+  cachés (134 entrées au total) ; la recherche `store` et `terminal` les
+  trouve et Entrée les lance.
+- **Lancement** : `store`, `terminal`/`wt`, `settings` sont acceptés par
+  `launch_program()`, `perform_menu_action()`, la boîte Exécuter (liste, exécution
+  et complétion Tab) ; le catalogue Store ouvre Paramètres et Terminal, et
+  `launch_program()` accepte aussi `store`.
+- **Vérification** : `python3 tools/ci/check-icons.py` vert (89 ids, 445
+  tableaux, 0 placeholder, 0 doublon, chaque appel couvert, chaque ICO présent) ;
+  `docs/ICONS.md` régénéré par `tools/assets/mkicons.py` avec les nouveaux appels
+  (`storewin.c`, `desktop.c`, `startmenu.c`). `make test-cxx` vert. Scénarios QEMU
+  réels sur l'ISO 0.1.835 : Store depuis le bureau (menus, Actualiser, Jeux,
+  Accueil, sélection Terminal, Ouvrir, Fermer), les six tuiles bureau ouvrent
+  leur fenêtre, recherche du menu Démarrer `store` et `terminal` avec lancement,
+  `allprograms` et `startpin` verts.
+
 ## Ce qui reste
 
 - Les pictogrammes de la barre d'outils du navigateur (précédent, suivant,

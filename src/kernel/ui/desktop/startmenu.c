@@ -187,6 +187,8 @@ static const char *display_name(const char *name, char *buf, int cap)
     static const struct { const char *bin; const char *key; } names[] = {
         { "calc", "app_calc" }, { "note", "app_note" },
         { "tasklist", "app_taskmgr" },
+        { "store", "app_store" },
+        { "terminal", "app_terminal" },
         { "paint", "app_paint" },
         { "media", "app_media" },
         { "wordpad", "app_wordpad" }, { "weather", "app_weather" }, { "view", "app_view" }, { "imgview", "app_photos" },
@@ -325,7 +327,7 @@ static int menu_priority(const char *name)
         /* Kernel windows. */
         "paint", "control", "regedit", "snip", "calendar", "clock", "video",
         "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris",
-        "solitaire", "tasklist",
+        "solitaire", "tasklist", "store", "terminal",
         /* /bin applications. */
         "calc", "note", "browser", "imgview", "wordpad", "media", "weather",
         "recorder", "pdf", "view", "audiotest", "pkg", "certutil", "unzip",
@@ -386,7 +388,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer" };
+        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "store", "terminal", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && all_n < MENU_MAX; a++) {
             const char *v = kernel_apps[a];
             int k = 0;
@@ -2096,6 +2098,9 @@ static enum wc_icon program_icon(const char *name)
         { "solitaire", WC_ICON_SOLITAIRE_APP },
         { "tasklist", WC_ICON_TASKMGR_APP },
         { "taskmgr",  WC_ICON_TASKMGR_APP },
+        { "store",    WC_ICON_STORE },
+        { "terminal", WC_ICON_TERMINAL },
+        { "wt",       WC_ICON_TERMINAL },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {

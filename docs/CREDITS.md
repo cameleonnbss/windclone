@@ -1439,6 +1439,26 @@ aucun code source tiers n'est inclus. Le moteur TLS reste BearSSL (MIT,
 - Captures réelles QEMU sur l'ISO WindClone 0.1.814 listées dans
   `docs/screenshots/README.md`.
 
+## Étape applis Windows 11 (0.1.835)
+
+- Code original WindClone sous licence MIT : nouvelle fenêtre Store
+  (`src/kernel/ui/apps/storewin.c`, `src/kernel/include/storewin.h`), intégration
+  au gestionnaire de fenêtres, au menu Démarrer, au bureau, à la boîte Exécuter
+  et aux libellés FR/EN (`src/kernel/ui/desktop/desktop.c`,
+  `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/i18n.c`), tests
+  de fumée et documentation (`docs/ICONES.md`, `docs/ICONS.md`, ce fichier).
+  Aucun code tiers nouveau n'est ajouté dans ce lot.
+- Icônes : réutilisation du pack Windows déjà présent et crédité plus haut
+  (`resources/icons/windows/applications/`), provenant du catalogue
+  HaydenReeve/WindowsIcons (https://github.com/HaydenReeve/WindowsIcons) dont
+  les fichiers ICO sont l'oeuvre de Microsoft (artwork Windows 11) :
+  `notepad.ico`, `paint.ico`, `calculator.ico`, `settings.ico`, `photos.ico`,
+  `groove2.ico`, `terminal.ico`, `taskmanager.ico`, `store.ico`. Aucune icône
+  n'est remplacée ni ajoutée ; le pack reste à 89 identifiants et 445 tableaux.
+- Auteurs crédités en co-auteurs du commit pour ce lot : Microsoft (artwork des
+  icônes Windows), HaydenReeve (catalogue WindowsIcons), avec Claude
+  (`Co-authored-by:`), en plus des mainteneurs du dépôt.
+
 ## Lot navigateur 0.1.826 (variables CSS et JavaScript ES2015)
 
 - Code original WindClone (MIT) du lot : `src/browser/js/js_modern.h`
