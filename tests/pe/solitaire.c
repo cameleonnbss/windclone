@@ -223,6 +223,13 @@ static int g_sel_count;
 static int g_cursor;             /* 0 stock, 1 waste, 2..5 found, 6..12 tableau */
 static int g_vx = 256, g_vy = 160;   /* virtual pointer, client coordinates */
 static int g_mouse_down;
+/* Lot 11: real drag and drop.  A press on a card starts a pending drag;
+ * moving the pointer 5 px or more selects the card stack and follows the
+ * pointer; releasing on another pile plays the move.  A press/release
+ * without movement stays a plain click (select, then click the target). */
+static int g_drag_pending;
+static int g_dragging;
+static int g_drag_x0, g_drag_y0;
 static int g_synced;            /* first poll only records the key states */
 static int g_quit;
 static int g_ok = 1;
@@ -248,14 +255,14 @@ static char suit_char(int suit)
 
 /* --- persistent best score: scores.ini (0.1.733) -------------------------
  * The best score lives in a small text file on the first readable disk
- * volume: D:/scores.ini, E:/scores.ini, F:/scores.ini, else /tmp/scores.ini
- * (RAM tmpfs). The file holds key=value lines shared by the games
+ * volume: D:/scores.ini, E:/scores.ini, F:/scores.ini (never /tmp).
+ * The file holds key=value lines shared by the games
  * (solitaire=..., tetris=..., doom=...); every line not owned by this game
  * is preserved when the file is rewritten. */
 static const char *const SCORE_CAND[] = {
-    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini"
 };
-#define NSCORE 4
+#define NSCORE 3
 #define SCORE_BUF 512
 
 static char g_scores_raw[SCORE_BUF];
@@ -424,8 +431,8 @@ static void best_update(void)
 
 /* --- saved game: solitaire.sav (0.1.740) -------------------------------
  * The game in progress is written to a small binary file on the first disk
- * volume: D:/solitaire.sav, E:/solitaire.sav, F:/solitaire.sav, else
- * /tmp/solitaire.sav (RAM tmpfs). Layout (little-endian, fixed 360 bytes):
+ * volume: D:/solitaire.sav, E:/solitaire.sav, F:/solitaire.sav (never
+ * /tmp). Layout (little-endian, fixed 360 bytes):
  *   0   "WCS1" magic
  *   4   u16 version (1)          6   u16 total length (360)
  *   8   u8 nstock, u8 nwaste, u8 nfound[4], u8 ntab[7]   (offsets 8..20)
@@ -436,10 +443,9 @@ static void best_update(void)
  * A file with a bad magic/version/length/checksum, out-of-range counts or
  * duplicate cards is ignored and a fresh deal is used. */
 static const char *const SAVE_CAND[] = {
-    "D:/solitaire.sav", "E:/solitaire.sav", "F:/solitaire.sav",
-    "/tmp/solitaire.sav"
+    "D:/solitaire.sav", "E:/solitaire.sav", "F:/solitaire.sav"
 };
-#define NSAVE 4
+#define NSAVE 3
 #define SAVE_LEN 360
 #define SAVE_OFF_CARDS 21
 #define SAVE_OFF_FOUND (SAVE_OFF_CARDS + 104)
@@ -1013,6 +1019,17 @@ static void render_frame(void)
         h = put_d(h, best_score());
         g_hud_len = (int)(h - g_hud);
     }
+    if (g_dragging && g_sel_kind) {
+        struct card dc;
+        if (g_sel_kind == 1)
+            dc = g_waste[g_nwaste - 1];
+        else if (g_sel_pile >= 0 && g_sel_pile < 7 && g_sel_index >= 0 &&
+                 g_sel_index < g_ntab[g_sel_pile])
+            dc = g_tab[g_sel_pile][g_sel_index];
+        else
+            dc = g_waste[0];
+        draw_card(g_vx - CARD_W / 2, g_vy - 12, dc);
+    }
     draw_pointer(g_vx, g_vy);
 }
 
@@ -1271,6 +1288,38 @@ static void activate_slot(int slot, int card_idx)
     }
 }
 
+/* Lot 11 drag and drop: pressing on a movable stack selects it without
+ * logging a click; the card then follows the pointer until it is dropped. */
+static int hit_test(int x, int y, int *card_idx);
+static void drag_begin(int x, int y)
+{
+    if (g_sel_kind)
+        clear_sel();
+    int card_idx = -1;
+    int slot = hit_test(x, y, &card_idx);
+    if (slot == 1) {
+        if (g_nwaste > 0) {
+            g_sel_kind = 1;
+            g_sel_count = 1;
+        }
+    } else if (slot >= 6) {
+        int p = slot - 6;
+        int k = card_idx >= 0 ? card_idx : g_ntab[p] - 1;
+        if (k >= 0 && k < g_ntab[p] && g_tab[p][k].up && valid_run(p, k)) {
+            g_sel_kind = 2;
+            g_sel_pile = p;
+            g_sel_index = k;
+            g_sel_count = g_ntab[p] - k;
+        }
+    }
+    if (!g_sel_kind)
+        return;
+    g_dragging = 1;
+    say("pe-sol: drag begin slot=");
+    say_dec(slot);
+    say("\r\n");
+}
+
 /* Hit test: returns slot 0..12 or -1; *card_idx is the tableau card. */
 static int hit_test(int x, int y, int *card_idx)
 {
@@ -1470,8 +1519,35 @@ static void poll_input(void)
                 say_dec(g_vy);
                 say("\r\n");
             }
-            if (down && !g_mouse_down)
-                handle_click(g_vx, g_vy);
+            if (g_drag_pending && !g_dragging &&
+                (g_vx - g_drag_x0 >= 5 || g_drag_x0 - g_vx >= 5 ||
+                 g_vy - g_drag_y0 >= 5 || g_drag_y0 - g_vy >= 5))
+                drag_begin(g_drag_x0, g_drag_y0);
+            if (down && !g_mouse_down) {
+                g_drag_pending = 1;
+                g_dragging = 0;
+                g_drag_x0 = g_vx;
+                g_drag_y0 = g_vy;
+            } else if (!down && g_mouse_down) {
+                g_drag_pending = 0;
+                if (g_dragging) {
+                    int card_idx = -1;
+                    int slot = hit_test(g_vx, g_vy, &card_idx);
+                    say("pe-sol: drop slot=");
+                    say_dec(slot);
+                    say(" x=");
+                    say_dec(g_vx);
+                    say(" y=");
+                    say_dec(g_vy);
+                    say("\r\n");
+                    if (slot >= 0 && g_sel_kind)
+                        activate_slot(slot, card_idx);
+                    clear_sel();
+                    g_dragging = 0;
+                } else {
+                    handle_click(g_drag_x0, g_drag_y0);
+                }
+            }
             g_mouse_down = down;
         }
     }

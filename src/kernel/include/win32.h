@@ -114,6 +114,9 @@ void win32_child_end(void);
  * from the kernel idle loop, or immediately when its parent waits on it. */
 int win32_spawn(const char *path, int argc, const char *const *argv);
 int win32_pending_run_one(void);
+/* Lot 11: wheel notch routed by the desktop to a Win32 program window
+ * (its surface has pid 0, so it is queued here for the next mouse poll). */
+void win32_wheel_push(int dz);
 
 /* Dynamic DLL loading (v0.1.547). A module handle is the image base where the
  * DLL was mapped. pe_load_dll maps, relocates, binds imports against

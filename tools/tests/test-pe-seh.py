@@ -821,12 +821,12 @@ def run_second_boot(iso, disk):
             img = fh.read()
         hi_exp = SAVED.get("doom_hi", 100)
         for needle in (b"solitaire=8", b"tetris=", ("doom=%d" % hi_exp).encode(),
-                       b"WCT1", b"WCS1"):
+                       b"WCT1", b"WCS1", b"WCD1"):
             if img.find(needle) < 0:
                 raise SystemExit("test-pe-seh: %r not found in the disk image %s"
                                  % (needle, disk))
-        print("  ok  host image check: solitaire=8, tetris=, doom=%d, WCT1 and WCS1 "
-              "present in %s" % (hi_exp, disk))
+        print("  ok  host image check: solitaire=8, tetris=, doom=%d, WCT1, WCS1 and "
+              "WCD1 present in %s" % (hi_exp, disk))
         print("SECOND-BOOT OK: disk scores, Tetris save and Solitaire save survive "
               "the reboot")
     finally:
@@ -2436,6 +2436,7 @@ def main():
         for wx, wy in ((670, 31), (793, -2), (916, -36), (1039, -70),
                        (1162, -103), (1224, -120)):
             doom_run2(wx, wy, "E1M2 toward the first door")
+        doom_e2_tap()
         doom_run2(1289, -113, "E1M2 through the first door", stop=16.0)
         require(r"pe-doom: door (?:open|fully open) tag=\d+", start=seg, timeout=5.0,
                 what="the first E1M2 door opened with SPACE near (1224,-120)")
@@ -2443,6 +2444,7 @@ def main():
         seg = len(log_text())
         for wx, wy in ((1355, -107), (1485, -93), (1512, -112)):
             doom_run2(wx, wy, "E1M2 toward the second door")
+        doom_e2_tap()
         doom_run2(1545, -135, "E1M2 through the second door", stop=14.0)
         require(r"pe-doom: door (?:open|fully open) tag=\d+", start=seg, timeout=5.0,
                 what="the second E1M2 door (near 1512,-112) opened with SPACE")
@@ -2451,6 +2453,7 @@ def main():
         for wx, wy in ((1616, -100), (1655, 39), (1694, 158), (1733, 277),
                        (1760, 400), (1784, 592), (1808, 784), (1832, 900)):
             doom_run2(wx, wy, "E1M2 corridor toward the exit door")
+        doom_e2_tap()
         doom_run2(1832, 1040, "E1M2 through the exit door", stop=16.0)
         require(r"pe-doom: door (?:open|fully open) tag=\d+", start=seg, timeout=5.0,
                 what="the exit door (near 1832,900) opened with SPACE")
@@ -3140,6 +3143,56 @@ def main():
         mon.qmp.key_event("u", False)
         time.sleep(0.5)
         require(r"pe-sol: key U up", start=umark, timeout=10.0, what="U released")
+        # (e) lot 11: real drag and drop of the 5H waste card onto the 6S of
+        # tableau 4 (slot 9): press at (105,56), move with the button held,
+        # release at (249,139).  Draw 5C then 5H first (waste 1 -> 3), then the
+        # move is played on release (+5), saved, and U undoes it (the move and
+        # its two draws) so the resumed state stays stock 23 waste 1.
+        if not sol_draw(r"pe-sol: draw waste=2 stock=22 score=0"):
+            raise SystemExit("test-pe-seh: Solitaire did not draw 5C before the drag")
+        if not sol_draw(r"pe-sol: draw waste=3 stock=21 score=0"):
+            raise SystemExit("test-pe-seh: Solitaire did not draw 5H before the drag")
+        if not sol_move_to(105, 56, 0, 0):
+            raise SystemExit("test-pe-seh: pointer did not reach the waste for the drag")
+        dmark = len(log_text())
+        mon.qmp.button("left", True)
+        time.sleep(0.3)
+        if not sol_move_to(180, 100, 0, 0):
+            raise SystemExit("test-pe-seh: pointer did not move while dragging")
+        if not sol_move_to(249, 139, 0, 0):
+            raise SystemExit("test-pe-seh: pointer did not reach tableau 4 while dragging")
+        time.sleep(0.3)
+        mon.qmp.button("left", False)
+        require(r"pe-sol: drag begin slot=1", start=dmark, timeout=10.0,
+                what="drag started on the waste card (button pressed)")
+        require(r"pe-sol: drop slot=9", start=dmark, timeout=10.0,
+                what="the dragged card was dropped on tableau 4 (slot 9)")
+        require(r"pe-sol: move waste -> tableau4 score=5 moves=1", start=dmark,
+                timeout=10.0, what="drag and drop moved the 5H onto the 6S (+5)")
+        require(r"pe-sol: save score=5 moves=1 stock=21 waste=2", start=dmark,
+                timeout=10.0, what="drag move saved to D:/solitaire.sav")
+        umark = len(log_text())
+        mon.qmp.key_event("u", True)
+        require(r"pe-sol: undo score=0 moves=0 stock=21 waste=3", start=umark,
+                timeout=10.0, what="U undid the drag move: 5H back to waste 3")
+        mon.qmp.key_event("u", False)
+        require(r"pe-sol: key U up", start=umark, timeout=10.0, what="U released")
+        for want in (r"pe-sol: undo score=0 moves=0 stock=22 waste=2",
+                     r"pe-sol: undo score=0 moves=0 stock=23 waste=1"):
+            umark = len(log_text())
+            for _ in range(4):
+                mon.qmp.key_event("u", True)
+                time.sleep(0.12)
+                mon.qmp.key_event("u", False)
+                time.sleep(0.3)
+                if re.search(want, log_text()[umark:]):
+                    break
+            require(want, start=umark, timeout=10.0,
+                    what="U undid the draws back to stock 23 waste 1")
+            require(r"pe-sol: key U up", start=umark, timeout=10.0, what="U released")
+        require(r"pe-sol: save score=0 moves=0 stock=23 waste=1", start=umark,
+                timeout=10.0, what="undo re-saved stock 23 waste 1")
+        print("  ok  Solitaire drag and drop: waste -> tableau 4 on button release")
         f12mark = len(log_text())
         mon.qmp.key_event("f12", True)
         require(r"pe-sol: key F12 down", start=f12mark, timeout=10.0,
@@ -3377,6 +3430,225 @@ def main():
            re.search(r"pe-sync-child: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: a lot 0.1.813 sync probe printed FAIL")
         print("  ok  named Event/Mutex/Semaphore shared with a child, WTM any/all/timeout")
+
+        # --- lot 11: Doom bestiary, chaingun, disk save, 8 children ----------
+        print("[12] lot 11 : Doom cacodemon/lost soul/baron/demon, chaingun, D:/doom.sav")
+        flush_shell()
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+        time.sleep(0.3)
+        # Park the pointer inside the DoomWad window (40,40 480x300) before
+        # the run so the shooting clicks never land on a desktop icon.
+        mon.move_to(240, 180)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/DoomWad.exe --test-lot11\n")
+        require(r"pe-doom: start", start=mark, timeout=40.0,
+                what="DoomWad lot 11 run started")
+        require(r"pe-doom: test-lot11", start=mark, timeout=10.0,
+                what="lot 11 test flag seen")
+        require(r"pe-doom: test-start-map E2M1", start=mark, timeout=10.0,
+                what="E2M1 loaded for the bestiary")
+        require(r"pe-doom: monsters imps=32 soldiers=34 sergeants=16 demons=1 "
+                r"barons=1 cacos=3 losts=10", start=mark, timeout=90.0,
+                what="WAD monsters: demon, baron, cacodemon and lost soul counted")
+        require(r"pe-doom: pickup shotgun", start=mark, timeout=20.0,
+                what="shotgun picked up at the start")
+        require(r"pe-doom: pickup chaingun", start=mark, timeout=20.0,
+                what="chaingun picked up at the start")
+        require(r"pe-doom: pickup shells shells=20", start=mark, timeout=20.0,
+                what="shell box picked up (20 shells)")
+        require(r"pe-doom: OK doom", start=mark, timeout=30.0,
+                what="DoomWad E2M1 first frame drawn")
+        print("  ok  WAD bestiary parsed on E2M1: demon, baron, cacodemon, lost soul")
+        for pat, what in [
+            (r"pe-doom: caco fire", "cacodemon threw its plasma ball"),
+            (r"pe-doom: lost charge", "lost soul charged the player"),
+            (r"pe-doom: baron fire", "baron threw its big fireball"),
+            (r"pe-doom: demon bite", "demon bit the player"),
+        ]:
+            require(pat, start=mark, timeout=35.0, what=what)
+        print("  ok  cacodemon, lost soul, baron and demon attacked with their own moves")
+        # One pistol click: gunshot noise alerts the four new monsters, the
+        # bullet hits the nearest one in the line of fire.
+        fstart = len(log_text())
+        mon.qmp.button("left", True)
+        time.sleep(0.18)
+        mon.qmp.button("left", False)
+        require(r"pe-doom: fire ammo=\d+", start=fstart, timeout=10.0,
+                what="pistol fired once")
+        for nm in ("demon", "caco", "lost", "baron"):
+            require(r"pe-doom: alert " + nm + r" ", start=fstart, timeout=10.0,
+                    what="gunshot noise alerted the " + nm)
+        require(r"pe-doom: hit (?:demon|caco|lost|baron|imp|soldier|sergeant) hp=",
+                start=fstart, timeout=10.0, what="the pistol bullet hit a monster")
+        print("  ok  gunshot noise alerted demon, cacodemon, lost soul and baron")
+        # Kill the 150 hp demon: the nearest monsters (the lost soul charges
+        # closer) fall first, then the demon; a corpse stays on the floor.
+        for _ in range(40):
+            if re.search(r"pe-doom: kill demon ", log_text()[fstart:]):
+                break
+            mon.qmp.button("left", True)
+            time.sleep(0.16)
+            mon.qmp.button("left", False)
+            time.sleep(0.24)
+        km = require(r"pe-doom: kill demon score=(\d+)", start=fstart, timeout=15.0,
+                     what="demon killed")
+        if int(km.group(1)) < 100:
+            raise SystemExit("test-pe-seh: demon kill did not add score (%s)" % km.group(1))
+        require(r"pe-doom: corpse x=-?\d+ y=-?\d+", start=fstart, timeout=10.0,
+                what="a demon corpse stays on the floor")
+        print("  ok  demon killed (150 hp), score=%s, corpse left on the floor"
+              % km.group(1))
+        # Keyboard 2 = shotgun, 3 = chaingun; wheel cycles owned weapons.
+        kstart = len(log_text())
+        mon.qmp.key_event("2", True)
+        time.sleep(0.15)
+        mon.qmp.key_event("2", False)
+        require(r"pe-doom: key 2 down", start=kstart, timeout=10.0,
+                what="key 2 pressed")
+        require(r"pe-doom: weapon shotgun", start=kstart, timeout=10.0,
+                what="key 2 selected the shotgun")
+        require(r"pe-doom: hud .*weapon=shotgun", start=kstart, timeout=10.0,
+                what="HUD shows the shotgun")
+        fstart = len(log_text())
+        mon.qmp.button("left", True)
+        time.sleep(0.16)
+        mon.qmp.button("left", False)
+        require(r"pe-doom: fire shotgun shells=19", start=fstart, timeout=10.0,
+                what="shotgun used one shell (20 -> 19)")
+        kstart = len(log_text())
+        mon.qmp.key_event("3", True)
+        time.sleep(0.15)
+        mon.qmp.key_event("3", False)
+        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0,
+                what="key 3 pressed")
+        require(r"pe-doom: weapon chaingun", start=kstart, timeout=10.0,
+                what="key 3 selected the chaingun")
+        require(r"pe-doom: hud .*weapon=chaingun", start=kstart, timeout=10.0,
+                what="HUD shows the chaingun")
+        cstart = len(log_text())
+        mon.qmp.button("left", True)
+        time.sleep(1.5)
+        mon.qmp.button("left", False)
+        time.sleep(0.2)
+        cg = re.findall(r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)",
+                        log_text()[cstart:])
+        if len(cg) < 4:
+            raise SystemExit("test-pe-seh: chaingun fired %d shots while held "
+                             "(want >= 4)" % len(cg))
+        ammos = [int(a) for a, _ in cg]
+        if any(ammos[i] - ammos[i + 1] != 1 for i in range(len(ammos) - 1)):
+            raise SystemExit("test-pe-seh: chaingun ammo did not drop by one per "
+                             "shot (%s)" % ammos)
+        spreads = sorted(set(int(s) for _, s in cg))
+        if len(spreads) < 2:
+            raise SystemExit("test-pe-seh: chaingun dispersion never changed (%s)"
+                             % spreads)
+        print("  ok  chaingun: %d shots in 1.5 s held, spread %s, ammo %d -> %d"
+              % (len(cg), spreads, ammos[0], ammos[-1]))
+        # The PS/2 wheel packet can be lost under load: send the notch again
+        # (after a short pause) until the guest logs it.
+        def wheel_notch(dz, what):
+            for _ in range(6):
+                wstart = len(log_text())
+                time.sleep(0.3)
+                mon.wheel(dz)
+                m = re.search(r"pe-doom: wheel dz=(-?120) weapon=(pistol|shotgun|chaingun)",
+                              log_text()[wstart:])
+                if m:
+                    return m
+                time.sleep(0.4)
+            raise SystemExit("test-pe-seh: timed out waiting for %s" % what)
+        mw = wheel_notch(-1, "the mouse wheel to leave the chaingun")
+        w1 = mw.group(2)
+        if w1 == "chaingun":
+            raise SystemExit("test-pe-seh: mouse wheel did not leave the chaingun")
+        mw2 = wheel_notch(1, "the mouse wheel to come back to the chaingun")
+        if mw2.group(2) != "chaingun":
+            raise SystemExit("test-pe-seh: mouse wheel did not come back to the "
+                             "chaingun (%s)" % mw2.group(2))
+        print("  ok  mouse wheel cycled chaingun -> %s -> chaingun" % w1)
+        # F5 saves the exact game to D:/doom.sav, F9 reloads it.
+        sstart = len(log_text())
+        mon.qmp.key_event("f5", True)
+        time.sleep(0.25)
+        mon.qmp.key_event("f5", False)
+        require(r"pe-doom: key F5 down", start=sstart, timeout=10.0,
+                what="F5 pressed")
+        ms = require(r"pe-doom: save file D:/doom\.sav map E2M1 x=(-?\d+) y=(-?\d+) "
+                     r"angle=(\d+) health=(\d+) armor=(\d+) ammo=(\d+) shells=(\d+) "
+                     r"weapon=chaingun sector=(\d+) monsters=(\d+) corpses=(\d+)",
+                     start=sstart, timeout=10.0,
+                     what="F5 saved position, angle, health, armor, ammo, weapon, "
+                          "sector and monsters to D:/doom.sav")
+        sx, sy, sang, shp, sarm, sammo, ssh, ssec, smon, scorps = ms.groups()
+        if int(sammo) != ammos[-1]:
+            raise SystemExit("test-pe-seh: save ammo %s does not match the last "
+                             "chaingun shot (%d)" % (sammo, ammos[-1]))
+        save_rx = (r"pe-doom: load file D:/doom\.sav map E2M1 x=%s y=%s angle=%s "
+                   r"health=%s armor=%s ammo=%s shells=%s weapon=chaingun sector=%s "
+                   r"sector_now=%s monsters=%s corpses=%s resumed" %
+                   (sx, sy, sang, shp, sarm, sammo, ssh, ssec, ssec, smon, scorps))
+        kstart = len(log_text())
+        mon.qmp.key_event("1", True)
+        time.sleep(0.15)
+        mon.qmp.key_event("1", False)
+        require(r"pe-doom: weapon pistol", start=kstart, timeout=10.0,
+                what="key 1 selected the pistol before the reload")
+        lstart = len(log_text())
+        mon.qmp.key_event("f9", True)
+        time.sleep(0.25)
+        mon.qmp.key_event("f9", False)
+        require(r"pe-doom: key F9 down", start=lstart, timeout=10.0,
+                what="F9 pressed")
+        require(save_rx, start=lstart, timeout=10.0,
+                what="F9 restored x, y, angle, health, armor, ammo, shells, "
+                     "weapon, sector and monsters exactly")
+        require(r"pe-doom: hud .*ammo=%s shells=%s weapon=chaingun" % (sammo, ssh),
+                start=lstart, timeout=10.0, what="HUD after F9 shows the saved state")
+        print("  ok  F5/F9: exact reload at (%s,%s) angle=%s sector=%s monsters=%s"
+              % (sx, sy, sang, ssec, smon))
+        xmark = len(log_text())
+        mon.qmp.key_event("f12", True)
+        time.sleep(0.2)
+        mon.qmp.key_event("f12", False)
+        require(r"pe-doom: exit frames=", start=xmark, timeout=15.0,
+                what="DoomWad exited on F12")
+        require(r"pe: exit=0", start=xmark, timeout=30.0, what="DoomWad exit=0")
+        # A fresh run reloads the same D:/doom.sav from the disk with F9.
+        # Give the keyboard focus back to the terminal (flush with ENTER,
+        # click its title) and park the pointer in the DoomWad window again.
+        time.sleep(0.4)
+        mon.qmp.key_event("ret", True)
+        time.sleep(0.1)
+        mon.qmp.key_event("ret", False)
+        time.sleep(0.6)
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+        time.sleep(0.3)
+        mon.move_to(240, 180)
+        time.sleep(0.3)
+        mark2 = len(log_text())
+        mon.type_text("perun /apps/DoomWad.exe --test-lot11\n")
+        require(r"pe-doom: OK doom", start=mark2, timeout=90.0,
+                what="DoomWad started again for the disk reload")
+        lstart = len(log_text())
+        mon.qmp.key_event("f9", True)
+        time.sleep(0.25)
+        mon.qmp.key_event("f9", False)
+        require(save_rx, start=lstart, timeout=10.0,
+                what="F9 on a fresh run reloaded D:/doom.sav from the disk")
+        require(r"pe-doom: hud .*health=%s armor=%s ammo=%s shells=%s weapon=chaingun"
+                % (shp, sarm, sammo, ssh), start=lstart, timeout=10.0,
+                what="HUD after the disk reload shows the saved state")
+        print("  ok  fresh run: F9 reloaded D:/doom.sav from the FAT disk")
+        xmark = len(log_text())
+        mon.qmp.key_event("f12", True)
+        time.sleep(0.2)
+        mon.qmp.key_event("f12", False)
+        require(r"pe: exit=0", start=xmark, timeout=30.0,
+                what="second DoomWad exit=0")
+        if re.search(r"pe-doom: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: DoomWad printed FAIL in the lot 11 run")
 
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
