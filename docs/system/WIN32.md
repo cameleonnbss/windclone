@@ -1544,9 +1544,9 @@ Base `main` 0.1.837 (les lots noyau 0.1.830 et suivants restent en place), versi
   limites a 4 Mio (pas de fichier sparse > 4 Gio), et le rendu GDI reste
   celui du lot 0.1.782.
 
-## Lot jeux et compatibilite .exe 0.1.854 : OVERLAPPED asynchrone, stubs Win32, nasm.exe
+## Lot jeux et compatibilite .exe 0.1.856 : OVERLAPPED asynchrone, stubs Win32, nasm.exe
 
-Base `main` 0.1.853, version finale 0.1.854, issue #278.
+Base `main` 0.1.855 (WinCraft 0.1.855 fusionne), version finale 0.1.856, issue #278.
 
 ### OVERLAPPED : lectures/ecritures asynchrones et offsets
 
@@ -1641,7 +1641,7 @@ Base `main` 0.1.853, version finale 0.1.854, issue #278.
 
 ### Solitaire et captures
 
-- Captures renommees avec la version publiee : `captures/solitaire-0.1.854.png`
-  et `captures/solitaire-0.1.854-2.png` (anciens noms 0.1.838) ; nouvelle
-  capture reelle `captures/solitaire-0.1.854-jeu.png` prise sur l'ISO 0.1.854
+- Captures renommees avec la version publiee : `captures/solitaire-0.1.856.png`
+  et `captures/solitaire-0.1.856-2.png` (anciens noms 0.1.838) ; nouvelle
+  capture reelle `captures/solitaire-0.1.856-jeu.png` prise sur l'ISO 0.1.856
   par `games-save-test.py` et ouverte a l'oeil.

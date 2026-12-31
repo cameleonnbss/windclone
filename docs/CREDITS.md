@@ -1642,7 +1642,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   rc=0 ; `toybox_tests.sh` 77 ok rc=0, `tar_tests.sh` 261/0 rc=0,
   `make test-cxx` rc=0.
 
-## Lot jeux et compatibilite .exe 0.1.854 (issue #278)
+## Lot jeux et compatibilite .exe 0.1.856 (issue #278)
 
 - **NASM 2.16.03** — The NASM Authors, licence 2-clause BSD (simplified BSD),
   <https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/> : binaire officiel
@@ -1658,10 +1658,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `src/kernel/compat/win32/`, 23 fonctions UCRT, tests `HelloCompat.exe
   asyncio/stubs`, sections 19 et 20 de `test-pe.py`) : code original
   WindClone sous licence MIT ; aucun fichier tiers nouveau hors NASM.
-- Captures PNG reelles de QEMU sur l'ISO 0.1.854 (verifiees a l'oeil) :
-  `captures/freeware-nasm-01.png`, `captures/solitaire-0.1.854-jeu.png` ;
+- Captures PNG reelles de QEMU sur l'ISO 0.1.856 (verifiees a l'oeil) :
+  `captures/freeware-nasm-01.png`, `captures/solitaire-0.1.856-jeu.png` ;
   captures Solitaire renommees avec la version publiee
-  `captures/solitaire-0.1.854.png` et `captures/solitaire-0.1.854-2.png`.
+  `captures/solitaire-0.1.856.png` et `captures/solitaire-0.1.856-2.png`.
   unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
 
 ## Lot WinCraft 0.1.855 (montagnes, blazes, pathfinding, lumière, sauvegarde)
