@@ -32389,7 +32389,7 @@ def run_w11fid2_scenario(iso, shot=None):
         body_y = 56 + TITLE_H
         def side(idx, key):
             mark = _log_size(log)
-            mon.click(191, body_y + 112 + idx * 30 + 15)
+            mon.click(191, body_y + 104 + idx * 29 + 15)
             _settings_wait_after(log, mark, r"settings: page " + key, 20)
             time.sleep(0.3)
         side(0, r"system")
