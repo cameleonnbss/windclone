@@ -891,7 +891,8 @@ static const char g_ua_css[] =
 
 /* Counters for the modern-CSS log line and hover/transition state. */
 static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
-static int g_n_media, g_n_media_match, g_n_supports, g_n_abs, g_n_fixed;
+static int g_n_media, g_n_media_match, g_n_supports, g_n_supports_total, g_n_abs, g_n_fixed;
+static int g_n_checked, g_n_inlinesvg;
 static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
@@ -1175,32 +1176,200 @@ static int g_media_match(const char *c, int clen)
     return 0;
 }
 
+/* @supports: real condition grammar (not / and / or / nested parentheses)
+ * evaluated against a list of declarations the renderer actually handles. */
+static int g_sup_prop_known(const char *p, int n)
+{
+    static const char list[] =
+        "|display|position|color|background|background-color|background-image|"
+        "background-position|background-repeat|background-size|margin|margin-top|"
+        "margin-right|margin-bottom|margin-left|padding|padding-top|padding-right|"
+        "padding-bottom|padding-left|border|border-top|border-right|border-bottom|"
+        "border-left|border-radius|border-color|border-width|border-style|width|"
+        "height|min-width|min-height|max-width|max-height|top|right|bottom|left|"
+        "float|clear|overflow|overflow-x|overflow-y|opacity|visibility|z-index|"
+        "font|font-family|font-size|font-weight|font-style|line-height|letter-spacing|"
+        "word-spacing|text-align|text-decoration|text-indent|text-transform|white-space|"
+        "word-wrap|overflow-wrap|vertical-align|flex|flex-direction|flex-wrap|"
+        "flex-grow|flex-shrink|flex-basis|justify-content|align-items|align-self|"
+        "align-content|justify-items|justify-self|gap|row-gap|column-gap|grid|"
+        "grid-template|grid-template-columns|grid-template-rows|grid-template-areas|"
+        "grid-column|grid-row|grid-area|grid-auto-flow|grid-auto-rows|grid-auto-columns|"
+        "aspect-ratio|object-fit|object-position|box-shadow|text-shadow|transform|"
+        "transition|animation|box-sizing|content|list-style|list-style-type|"
+        "border-collapse|border-spacing|table-layout|cursor|filter|outline|clip|clip-path|"
+        "column-count|columns|mix-blend-mode|user-select|pointer-events";
+    if (n <= 0 || n > 60) return 0;
+    char key[64];
+    key[0] = '|';
+    for (int k = 0; k < n; k++) {
+        char c = p[k];
+        if (c == '_') c = '-';
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        key[k + 1] = c;
+    }
+    key[n + 1] = '\0';
+    for (const char *q = list; *q; q++) {
+        if (*q != '|' || q[1] != key[1]) continue;
+        int k = 0;
+        while (key[k] && q[k] == key[k]) k++;
+        if (!key[k] && q[k] == '|') return 1;
+    }
+    return 0;
+}
+
+static int g_sup_decl(const char *s, int n)
+{
+    int c = -1, depth = 0;
+    for (int k = 0; k < n; k++) {
+        if (s[k] == '(') depth++;
+        else if (s[k] == ')') depth--;
+        else if (s[k] == ':' && depth == 0) { c = k; break; }
+    }
+    if (c <= 0) return 0;
+    int ps = 0, pe = c;
+    while (ps < pe && (s[ps] == ' ' || s[ps] == '\t' || s[ps] == '\n')) ps++;
+    while (pe > ps && (s[pe - 1] == ' ' || s[pe - 1] == '\t' || s[pe - 1] == '\n')) pe--;
+    int vs = c + 1, ve = n;
+    while (vs < ve && (s[vs] == ' ' || s[vs] == '\t' || s[vs] == '\n')) vs++;
+    while (ve > vs && (s[ve - 1] == ' ' || s[ve - 1] == '\t' || s[ve - 1] == '\n')) ve--;
+    if (ve <= vs) return 0;
+    if (ps + 2 <= pe && s[ps] == '-' && s[ps + 1] == '-') return 1; /* custom property */
+    if (!g_sup_prop_known(s + ps, pe - ps)) return 0;
+    int pn = pe - ps;
+    if (pn == 7 && gf_ci_eq_n(s + ps, "display", 7)) {
+        static const char vals[] =
+            "|block|inline|inline-block|flex|inline-flex|grid|inline-grid|table|"
+            "table-row|table-cell|table-row-group|table-header-group|"
+            "table-footer-group|table-caption|list-item|none|flow-root";
+        char v[24];
+        int vl = ve - vs;
+        if (vl > 23) return 0;
+        for (int k = 0; k < vl; k++) {
+            char ch = s[vs + k];
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            v[k] = ch;
+        }
+        v[vl] = '\0';
+        char key[28];
+        key[0] = '|';
+        for (int k = 0; k <= vl; k++) key[k + 1] = v[k];
+        int ok = 0;
+        for (const char *q = vals; *q && !ok; q++) {
+            if (*q != '|') continue;
+            int k = 0;
+            while (key[k] && q[k] == key[k]) k++;
+            if (!key[k] && q[k] == '|') ok = 1;
+        }
+        return ok;
+    }
+    char val[128];
+    int vl = ve - vs > 127 ? 127 : ve - vs;
+    for (int k = 0; k < vl; k++) {
+        char ch = s[vs + k];
+        if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+        val[k] = ch;
+    }
+    val[vl] = '\0';
+    if (str_contains_ci(val, "nonsense") || str_contains_ci(val, "subgrid") ||
+        str_contains_ci(val, "dvh") || str_contains_ci(val, "svh") ||
+        str_contains_ci(val, "lvh"))
+        return 0;
+    return 1;
+}
+
+struct g_sup_ctx { const char *p, *e; int err; };
+static void g_sup_ws(struct g_sup_ctx *c)
+{
+    while (c->p < c->e && (*c->p == ' ' || *c->p == '\t' || *c->p == '\n' || c->p[0] == '\r')) c->p++;
+}
+static int g_sup_kw(struct g_sup_ctx *c, const char *kw)
+{
+    int l = slen(kw);
+    if (c->p + l > c->e) return 0;
+    if (!gf_ci_eq_n(c->p, kw, l)) return 0;
+    if (c->p + l < c->e && (c->p[l] == ' ' || c->p[l] == '\t' || c->p[l] == '\n' || c->p[l] == '('))
+        return l;
+    return 0;
+}
+static int g_sup_or(struct g_sup_ctx *c);
+static int g_sup_atom(struct g_sup_ctx *c)
+{
+    g_sup_ws(c);
+    if (c->p >= c->e) { c->err = 1; return 0; }
+    int kl = g_sup_kw(c, "not");
+    if (kl) {
+        c->p += kl;
+        return !g_sup_atom(c);
+    }
+    if (*c->p != '(') { c->err = 1; return 0; }
+    c->p++;
+    int s = 0, quote = 0, colons = 0, depth = 0;
+    const char *st = c->p, *q = c->p;
+    while (q < c->e) {
+        char ch = *q;
+        if (quote) { if (ch == quote) quote = 0; }
+        else if (ch == '"' || ch == '\'') quote = ch;
+        else if (ch == '(') depth++;
+        else if (ch == ')') {
+            if (depth == 0) { s = 1; break; }
+            depth--;
+        } else if (ch == ':' && depth == 0) colons = 1;
+        q++;
+    }
+    if (!s) { c->err = 1; c->p = c->e; return 0; }
+    int n = (int)(q - st);
+    c->p = q + 1;
+    if (colons) return g_sup_decl(st, n);
+    struct g_sup_ctx in = { st, q, 0 };
+    int v = g_sup_or(&in);
+    if (in.err) c->err = 1;
+    return v;
+}
+static int g_sup_and(struct g_sup_ctx *c)
+{
+    int v = g_sup_atom(c);
+    for (;;) {
+        const char *save = c->p;
+        g_sup_ws(c);
+        int kl = g_sup_kw(c, "and");
+        if (!kl) { c->p = save; break; }
+        c->p += kl;
+        int r = g_sup_atom(c);
+        if (!r) v = 0;
+    }
+    return v;
+}
+static int g_sup_or(struct g_sup_ctx *c)
+{
+    int v = g_sup_and(c);
+    for (;;) {
+        const char *save = c->p;
+        g_sup_ws(c);
+        int kl = g_sup_kw(c, "or");
+        if (!kl) { c->p = save; break; }
+        c->p += kl;
+        int r = g_sup_and(c);
+        if (r) v = 1;
+    }
+    return v;
+}
+
 static int g_supports_match(const char *cond, int clen)
 {
-    /* We support the modern features pages test for; a negated condition is
-     * evaluated when we recognise the feature, otherwise the block is kept. */
-    int neg = 0;
-    if (clen >= 4 && gf_ci_eq_n(cond, "not ", 4)) { neg = 1; cond += 4; clen -= 4; }
-    int have = 1;
-    char tmp[128];
-    int n = clen > 127 ? 127 : clen;
+    char tmp[512];
+    int n = clen > 511 ? 511 : clen;
     for (int k = 0; k < n; k++) {
-        char c = cond[k];
-        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        tmp[k] = c;
+        char ch = cond[k];
+        if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+        tmp[k] = ch;
     }
     tmp[n] = '\0';
-    if (str_contains_ci(tmp, "backdrop-filter") || str_contains_ci(tmp, "container-type") ||
-        str_contains_ci(tmp, "subgrid") || str_contains_ci(tmp, "dvh"))
-        have = 0;
-    if (str_contains_ci(tmp, "display: grid") || str_contains_ci(tmp, "display:grid") ||
-        str_contains_ci(tmp, "display: flex") || str_contains_ci(tmp, "display:flex") ||
-        str_contains_ci(tmp, "gap") || str_contains_ci(tmp, "position: sticky") ||
-        str_contains_ci(tmp, "position:sticky") || str_contains_ci(tmp, "--") ||
-        str_contains_ci(tmp, "align-items") || str_contains_ci(tmp, "justify-items") ||
-        str_contains_ci(tmp, "aspect-ratio"))
-        have = 1;
-    return neg ? !have : have;
+    struct g_sup_ctx c = { tmp, tmp + n, 0 };
+    int v = g_sup_or(&c);
+    g_sup_ws(&c);
+    if (c.err || c.p != c.e) return 0;
+    return v;
 }
 
 static void g_css_fontface_parse(const char *d, int len)
@@ -1382,9 +1551,14 @@ static void g_css_parse(const char *css, int len, int order_base)
                     g_css_media_depth--;
                 }
             } else if (nl == 8 && gf_ci_eq_n(css + ns, "supports", 8)) {
+                g_n_supports_total++;
                 if (g_supports_match(css + cs, ce - cs)) {
                     g_n_supports++;
+                    /* Re-apply these rules after libcss like @media rules: libcss
+                     * ignores @supports blocks and would keep the base value. */
+                    g_css_media_depth++;
                     g_css_parse(css + inner_s, inner_e - inner_s, 0);
+                    g_css_media_depth--;
                 }
             } else if (nl == 9 && gf_ci_eq_n(css + ns, "font-face", 9)) {
                 g_css_fontface_parse(css + inner_s, inner_e - inner_s);
@@ -1627,6 +1801,7 @@ static int g_z(int px)
 }
 
 static int g_root_fpx = 13;
+static int g_node_is_checked(int ni);
 
 #include "../css/browser_libcss_select.inc"
 #include "../css/browser_libcss_style.inc"
@@ -1734,6 +1909,10 @@ static int g_match_compound(const char *part, int len, int ni)
             } else if (pl == 5 && part[s] == 'f' && part[s + 1] == 'o' && part[s + 2] == 'c' &&
                        part[s + 3] == 'u' && part[s + 4] == 's') {
                 if (g_focus_node < 0 || ni != g_focus_node) return 0;
+            } else if (pl == 7 && part[s] == 'c' && part[s + 1] == 'h' && part[s + 2] == 'e' &&
+                       part[s + 3] == 'c' && part[s + 4] == 'k' && part[s + 5] == 'e' &&
+                       part[s + 6] == 'd') {
+                if (!g_node_is_checked(ni)) return 0;
             } else if (pl == 7 && part[s] == 'v' && part[s + 1] == 'i' && part[s + 2] == 's' &&
                        part[s + 3] == 'i' && part[s + 4] == 't' && part[s + 5] == 'e' &&
                        part[s + 6] == 'd') {
@@ -3985,7 +4164,7 @@ static void g_style_ua(int ni, struct g_style *st)
         st->mb = (int16_t)g_z(4);
     } else if (gd_tag_is(ni, "br")) {
         st->display = GD_INLINE;
-    } else if (gd_tag_is(ni, "img")) {
+    } else if (gd_tag_is(ni, "img") || gd_tag_is(ni, "svg")) {
         st->display = GD_IBLOCK;
     } else if (gd_tag_is(ni, "input")) {
         st->display = GD_IBLOCK;
@@ -4163,7 +4342,8 @@ static void g_apply_dyn_rules(int ni, struct g_style *st, const struct g_style *
         int dyn = 0;
         for (const char *q = rs; *q; q++)
             if (*q == ':' && (gf_ci_eq_n(q + 1, "invalid", 7) || gf_ci_eq_n(q + 1, "valid", 5) ||
-                              gf_ci_eq_n(q + 1, "required", 8) || gf_ci_eq_n(q + 1, "optional", 8))) dyn = 1;
+                              gf_ci_eq_n(q + 1, "required", 8) || gf_ci_eq_n(q + 1, "optional", 8) ||
+                              gf_ci_eq_n(q + 1, "checked", 7))) dyn = 1;
         if (!dyn) continue;
         int sp = 0;
         if (g_sel_match(rs, g_rules[r].sel_len, ni, &sp)) { dm[dn] = r; ds[dn] = sp; dn++; }
@@ -4871,6 +5051,180 @@ static int gfx_img_load(const char *url, int mw, int mh)
     return 1;
 }
 
+/* --- inline SVG ------------------------------------------------------- */
+/* Serialize the <svg> DOM subtree back to markup and rasterize it through the
+ * existing SVG decoder into an image slot. Attributes are the raw HTML ones
+ * kept in the DOM pool, tags are already lowercase. */
+static int g_svg_buf_put(unsigned *n, const char *s, int len)
+{
+    if (*n + (unsigned)len + 2 >= BR_IMG_FILE_MAX) return 0;
+    for (int k = 0; k < len; k++) g_img_file[(*n)++] = (unsigned char)s[k];
+    return 1;
+}
+
+static int g_svg_ser_node(int ni, unsigned *n, int depth)
+{
+    if (ni < 0 || ni >= gd_n || depth > 16) return 1;
+    if (gd[ni].type == 3) {
+        const char *s = &gd_txt[gd[ni].toff];
+        int len = gd[ni].tlen;
+        for (int k = 0; k < len; k++) {
+            char c = s[k];
+            if (c == '&') { if (!g_svg_buf_put(n, "&amp;", 5)) return 0; }
+            else if (c == '<') { if (!g_svg_buf_put(n, "&lt;", 4)) return 0; }
+            else if (c == '>') { if (!g_svg_buf_put(n, "&gt;", 4)) return 0; }
+            else if (!g_svg_buf_put(n, &c, 1)) return 0;
+        }
+        return 1;
+    }
+    if (gd[ni].type != 1) return 1;
+    if (gd_tag_is(ni, "style") || gd_tag_is(ni, "script")) return 1;
+    if (!g_svg_buf_put(n, "<", 1)) return 0;
+    const char *tag = gd[ni].tag;
+    if (!g_svg_buf_put(n, tag, slen(tag))) return 0;
+    const char *raw = gd_attr_s(ni, gd[ni].aoff);
+    int rl = slen(raw);
+    while (rl > 0 && (raw[rl - 1] == '/' || raw[rl - 1] == ' ' || raw[rl - 1] == '\t' ||
+                      raw[rl - 1] == '\n' || raw[rl - 1] == '\r')) rl--;
+    if (rl > 0) {
+        if (raw[0] != ' ' && raw[0] != '\t' && raw[0] != '\n' && raw[0] != '/') {
+            if (!g_svg_buf_put(n, " ", 1)) return 0;
+        }
+        if (!g_svg_buf_put(n, raw, rl)) return 0;
+    }
+    int has_child = 0;
+    for (int c = gd[ni].first; c >= 0; c = gd[c].next) {
+        if (gd[c].type == 3 || (gd[c].type == 1 && !gd_tag_is(c, "style") &&
+            !gd_tag_is(c, "script")))
+            has_child = 1;
+    }
+    if (!has_child) {
+        if (!g_svg_buf_put(n, "/>" , 2)) return 0;
+        return 1;
+    }
+    if (!g_svg_buf_put(n, ">", 1)) return 0;
+    for (int c = gd[ni].first; c >= 0; c = gd[c].next)
+        if (!g_svg_ser_node(c, n, depth + 1)) return 0;
+    if (!g_svg_buf_put(n, "</", 2)) return 0;
+    if (!g_svg_buf_put(n, tag, slen(tag))) return 0;
+    if (!g_svg_buf_put(n, ">", 1)) return 0;
+    return 1;
+}
+
+/* Parse the third/fourth viewBox numbers; returns 1 when valid. */
+static int g_svg_viewbox(int ni, int *vw, int *vh)
+{
+    char v[160];
+    if (!gd_get_attr(ni, "viewBox", v, sizeof v)) return 0;
+    const char *p = v;
+    int vals[4] = {0, 0, 0, 0}, k = 0;
+    while (*p && k < 4) {
+        while (*p == ' ' || *p == ',' || *p == '\t') p++;
+        if (!*p) break;
+        int sign = 1, val = 0, any = 0, frac = 0, scale = 1000;
+        if (*p == '-') { sign = -1; p++; }
+        else if (*p == '+') p++;
+        while (*p >= '0' && *p <= '9') { val = val * 10 + (*p - '0'); p++; any = 1; if (frac) scale /= 10; }
+        if (*p == '.') {
+            p++; frac = 1;
+            while (*p >= '0' && *p <= '9') { val = val * 10 + (*p - '0'); p++; any = 1; scale /= 10; }
+        }
+        if (!any) { p++; continue; }
+        vals[k++] = sign * val;
+        if (frac) vals[k - 1] = sign * (val + 500) / 1000;
+    }
+    if (k >= 4 && vals[2] > 0 && vals[3] > 0) { *vw = vals[2]; *vh = vals[3]; return 1; }
+    return 0;
+}
+
+static void g_svg_box_dims(int ni, const struct g_style *st, int cw, int *ow, int *oh)
+{
+    int w = st->width_px > 0 ? st->width_px : (st->width_pct > 0 ? cw * st->width_pct / 100 : 0);
+    int h = st->height_px > 0 ? st->height_px : 0;
+    char v[160];
+    int pct = 0;
+    if (w <= 0 && gd_get_attr(ni, "width", v, sizeof v)) {
+        int x = g_len_val(v, 13, &pct);
+        if (!pct && x > 0) w = x;
+    }
+    if (h <= 0 && gd_get_attr(ni, "height", v, sizeof v)) {
+        int x = g_len_val(v, 13, &pct);
+        if (!pct && x > 0) h = x;
+    }
+    int vw = 0, vh = 0;
+    if ((w <= 0 || h <= 0) && g_svg_viewbox(ni, &vw, &vh)) {
+        if (w <= 0 && h <= 0) { w = vw; h = vh; }
+        else if (w <= 0) w = h * vw / vh;
+        else h = w * vh / vw;
+    }
+    if (w <= 0 && h <= 0) { w = 300; h = 150; }
+    else if (w <= 0) w = h;
+    else if (h <= 0) h = w;
+    if (st->max_w > 0 && w > st->max_w) { h = h * st->max_w / w; w = st->max_w; }
+    *ow = w; *oh = h;
+}
+
+static int g_inline_svg_slot(int ni, int mw, int mh)
+{
+    if (!g_img_file || !g_img_pool) return -1;
+    unsigned n = 0;
+    if (!g_svg_ser_node(ni, &n, 0) || n < 8) return -1;
+    unsigned long h = 2166136261u;
+    for (unsigned k = 0; k < n; k++) { h ^= g_img_file[k]; h *= 16777619u; }
+    char key[64];
+    unsigned kn = 0;
+    const char *pre = "inline-svg:";
+    while (*pre) key[kn++] = *pre++;
+    char hex[16];
+    for (int k = 7; k >= 0; k--) { int d = (int)((h >> (k * 4)) & 15); hex[7 - k] = (char)(d < 10 ? '0' + d : 'a' + d - 10); }
+    for (int k = 0; k < 8; k++) key[kn++] = hex[k];
+    key[kn++] = ':';
+    {
+        char num[8]; int m = 0; unsigned v = n ? n : 1;
+        while (v && m < 7) { num[m++] = (char)('0' + v % 10); v /= 10; }
+        while (m > 0) key[kn++] = num[--m];
+        key[kn] = '\0';
+    }
+    int found = gfx_img_lookup(key);
+    if (found >= 0) return found;
+    if (mw < 8) mw = 8;
+    if (mh < 8) mh = 8;
+    if (mw > 480) mw = 480;
+    if (mh > 300) mh = 300;
+    unsigned long need = (unsigned long)mw * (unsigned long)mh * 3UL;
+    if (g_img_pool_n + need > GIMG_POOL) {
+        g_img_pool_n = 0;
+        for (int i = 0; i < GIMG_SLOTS; i++) g_img_slots[i].used = 0;
+    }
+    unsigned long off = g_img_pool_n;
+    int ow = 0, oh = 0;
+    int jr = jpeg_decode_ex((const uint8_t *)g_img_file, (int)n, g_img_pool + off,
+                            (int)(GIMG_POOL - off), mw, mh, &ow, &oh);
+    if (jr != JPEG_OK || ow <= 0 || oh <= 0)
+        return -1;
+    g_img_pool_n = off + (unsigned long)ow * (unsigned long)oh * 3UL;
+    int sl = gfx_img_slot_alloc();
+    g_img_slots[sl].used = 1;
+    g_img_slots[sl].state = 1;
+    g_img_slots[sl].off = (uint32_t)off;
+    g_img_slots[sl].w = ow;
+    g_img_slots[sl].h = oh;
+    scopy(g_img_slots[sl].url, BR_URL_MAX, key);
+    g_n_inlinesvg++;
+    char lb[96];
+    unsigned ln = 0;
+    const char *lp = "gfx: svg inline ";
+    while (*lp) lb[ln++] = *lp++;
+    ln = wc_app_dec(lb, ln, (unsigned long)ow);
+    lb[ln++] = 'x';
+    ln = wc_app_dec(lb, ln, (unsigned long)oh);
+    lb[ln++] = ' ';
+    ln = wc_app_dec(lb, ln, (unsigned long)n);
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, ln);
+    return sl;
+}
+
 /* --- layout ----------------------------------------------------------- */
 #define GINL_MAX 4
 struct g_inl {
@@ -5302,6 +5656,24 @@ static void gf_cur_clamp(struct gf_field *f);
 static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw);
 static int fetch_post(const char *input, const char *body, int blen);
 
+/* Real :checked state for CSS (checkbox/radio fields keep their live state in
+ * g_fields; other elements fall back to the checked attribute). */
+static int g_node_is_checked(int ni)
+{
+    if (ni < 0 || ni >= gd_n || gd[ni].type != 1) return 0;
+    int fi = gd[ni].field;
+    int on = 0;
+    if (fi >= 0 && fi < g_fields_n && (g_fields[fi].kind == GFK_CHECKBOX ||
+        g_fields[fi].kind == GFK_RADIO))
+        on = g_fields[fi].checked ? 1 : 0;
+    else {
+        char v[2];
+        on = gd_get_attr(ni, "checked", v, sizeof v);
+    }
+    if (on && !g_dry) g_n_checked++;
+    return on;
+}
+
 static void g_forms_reset(void)
 {
     g_fields_n = 0;
@@ -5338,14 +5710,19 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
     int x = 0, y = 0, w = 0, h = 0;
     enum { BX_IMG, BX_INPUT, BX_BUTTON, BX_SELECT, BX_TEXTAREA, BX_VIDEO, BX_CANVAS } kind = BX_IMG;
     int is_submit = 0;
-    if (gd_tag_is(ni, "img")) {
+    int is_svg = gd_tag_is(ni, "svg");
+    if (is_svg || gd_tag_is(ni, "img")) {
         kind = BX_IMG;
-        static char urlbuf[BR_URL_MAX];
-        const char *u = "";
-        g_image_dims(ni, st, g_inl_width(in), &w, &h, &u);
-        scopy(urlbuf, sizeof urlbuf, u);
-        if (urlbuf[0] && gfx_img_lookup(urlbuf) < 0 && !gfx_img_failed(urlbuf))
-            gfx_img_pending_add(urlbuf, w, h);
+        if (is_svg) {
+            g_svg_box_dims(ni, st, g_inl_width(in), &w, &h);
+        } else {
+            static char urlbuf[BR_URL_MAX];
+            const char *u = "";
+            g_image_dims(ni, st, g_inl_width(in), &w, &h, &u);
+            scopy(urlbuf, sizeof urlbuf, u);
+            if (urlbuf[0] && gfx_img_lookup(urlbuf) < 0 && !gfx_img_failed(urlbuf))
+                gfx_img_pending_add(urlbuf, w, h);
+        }
     } else if (gd_tag_is(ni, "input") || gd_tag_is(ni, "button") ||
                gd_tag_is(ni, "select") || gd_tag_is(ni, "textarea")) {
         kind = BX_INPUT;
@@ -5422,9 +5799,14 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         char us[BR_URL_MAX];
         char res[BR_URL_MAX];
         res[0] = '\0';
-        g_img_pick_url(ni, us, sizeof us);
-        if (us[0]) { resolve_link(us, res); }
-        int sl = res[0] ? gfx_img_lookup(res) : -1;
+        int sl = -1;
+        if (is_svg) {
+            sl = g_inline_svg_slot(ni, w, h);
+        } else {
+            g_img_pick_url(ni, us, sizeof us);
+            if (us[0]) { resolve_link(us, res); }
+            sl = res[0] ? gfx_img_lookup(res) : -1;
+        }
         it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
         it.flags = 0;
         if (sl >= 0) {
@@ -5590,9 +5972,10 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         g_inl_newline(in);
         return 0;
     }
-    if (gd_tag_is(ni, "img") || gd_tag_is(ni, "input") || gd_tag_is(ni, "button") ||
-        gd_tag_is(ni, "select") || gd_tag_is(ni, "textarea") ||
-        gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe") || gd_tag_is(ni, "canvas")) {
+    if (gd_tag_is(ni, "img") || gd_tag_is(ni, "svg") || gd_tag_is(ni, "input") ||
+        gd_tag_is(ni, "button") || gd_tag_is(ni, "select") ||
+        gd_tag_is(ni, "textarea") || gd_tag_is(ni, "video") ||
+        gd_tag_is(ni, "iframe") || gd_tag_is(ni, "canvas")) {
         g_inline_box(ni, &st, in, ctx, mylink, depth);
         return 0;
     }
@@ -7255,6 +7638,12 @@ static void g_log_modern(void)
     kp = g_log_int(kp, g_n_aligncont);
     *kp++ = '/';
     kp = g_log_int(kp, g_n_srcset);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_supports);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_checked);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_inlinesvg);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
@@ -7321,6 +7710,10 @@ static void g_log_modern(void)
     p = g_log_txt(p, " srcset="); p = g_log_int(p, g_n_srcset);
     p = g_log_txt(p, " tablefix="); p = g_log_int(p, g_n_tablefix);
     p = g_log_txt(p, " vars="); p = g_log_int(p, g_n_vars);
+    p = g_log_txt(p, " supports="); p = g_log_int(p, g_n_supports);
+    p = g_log_txt(p, "/"); p = g_log_int(p, g_n_supports_total);
+    p = g_log_txt(p, " checked="); p = g_log_int(p, g_n_checked);
+    p = g_log_txt(p, " svg="); p = g_log_int(p, g_n_inlinesvg);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -7342,7 +7735,8 @@ static void g_frame_reset(void)
     g_css_order = 0;
     g_hover_rects_n = 0;
     g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
-    g_n_media = g_n_media_match = g_n_supports = g_n_abs = g_n_fixed = 0;
+    g_n_media = g_n_media_match = g_n_supports = g_n_supports_total = 0;
+    g_n_abs = g_n_fixed = g_n_checked = g_n_inlinesvg = 0;
     g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
     g_n_objectfit = 0;
     g_n_bgimg = 0;

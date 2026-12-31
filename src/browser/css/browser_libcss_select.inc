@@ -470,8 +470,7 @@ static css_error lc_node_is_checked(void *pw, void *node, bool *match)
 {
     (void)pw;
     int ni = lc_ni(node);
-    char v[2];
-    *match = ni >= 0 && gd_get_attr(ni, "checked", v, sizeof v);
+    *match = ni >= 0 && g_node_is_checked(ni);
     return CSS_OK;
 }
 
