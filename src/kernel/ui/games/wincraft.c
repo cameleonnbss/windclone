@@ -6097,6 +6097,17 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
             tex_log(0);
             view_valid = 0;
         }
+    } else if (aa_mode == 0 && !aa_half) {
+        /* still under 4.5 fps with the edge filter at full resolution: render
+         * the 3D view at half resolution, FXAA it there and upscale it 2x
+         * with a bilinear filter (soft, not blocky); the HUD stays full
+         * resolution and a host that holds 4.5 fps or more never gets here */
+        if (raw_steps > 22) aa_slow++; else aa_slow = 0;
+        if (aa_slow >= 3) {
+            aa_half = 1; aa_slow = 0;
+            serial_write("wincraft: render aa half-res bilinear upscale (auto: slow host, fxaa + bilinear 2x)\n");
+            view_valid = 0;
+        }
     }
     /* frame rate witness: one line per second */
     fps_frames++;

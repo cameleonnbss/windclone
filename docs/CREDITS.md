@@ -1147,7 +1147,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Crimson Text (`resources/fonts/CrimsonText-*.ttf`) | The Crimson Text Project Authors (Sebastian Kosch / Google Fonts) | SIL OFL 1.1, `resources/fonts/CRIMSONTEXT-OFL.txt` |
 | Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` |
 | Contour de sélection WinCraft (`resources/games/wincraft/selection/panel-border-015.png`) | Kenney, pack Fantasy UI Borders 1.0 | CC0 1.0, `resources/games/wincraft/selection/License.txt` |
-| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, **retirées en 0.1.825** : la 0.1.825 revient aux tuiles 16×16 natives Rosources, plus aucun fichier ambientCG dans le jeu (les copies sources de l'icône restent dans `resources/icons/free/wincraft/sources/`) |
+| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, **retirées en 0.1.834** : la 0.1.834 revient aux tuiles 16×16 natives Rosources, plus aucun fichier ambientCG dans le jeu (les copies sources de l'icône restent dans `resources/icons/free/wincraft/sources/`) |
 | Fonds d'écran (`docs/wallpaper.png`, `resources/icons/NOTICE.md`) | viridivn/windows11wallpapers | Voir `resources/icons/NOTICE.md` (Bloom Windows 11, usage documenté) |
 | Freedoom (`resources/games/freedoom1.wad`) | Projet Freedoom et contributeurs | BSD modifiée, `resources/games/FREEDOOM-LICENSE.md` |
 | miniz / minigzip (`resources/freeware/minigzip.exe`) | RAD Game Tools, Valve Software, Rich Geldreich et Tenacious Software LLC | MIT, `resources/freeware/MINIZ-LICENSE.txt` |

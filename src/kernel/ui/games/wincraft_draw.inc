@@ -611,23 +611,18 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                              * like Minecraft close up */
                             tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                         } else if (r_fast) {
-                            /* fast tier (edge-filter AA, low-end host): one
-                             * bilinear sample at mip 0 where a texel is a
-                             * pixel or larger; minified pixels take the nearest
-                             * texel of the mip of their footprint (8x8, 4x4,
-                             * 2x2, 1x1: already smooth averages, no shimmer),
-                             * with no anisotropic taps and no level blend.
-                             * This is the cheap path that keeps the frame rate
-                             * on the emulated CPU. */
+                            /* fast tier (edge-filter AA, low-end host):
+                             * nearest texel of the mip of the footprint
+                             * (16x16 at 1:1, then 8x8, 4x4, 2x2, 1x1):
+                             * crisp pixel art close up like Minecraft with
+                             * mipmaps, already-averaged far texels, one load
+                             * per pixel and no anisotropic taps, which keeps
+                             * the frame rate on the emulated CPU. */
                             int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
                                      tsmax < 16 ? 3 : 4;
-                            if (lv == 0) {
-                                tc = bilin_lv(mip_level(rtl, 0), 0, tu, tv);
-                            } else {
-                                int msk = (16 >> lv) - 1;
-                                tc = mip_level(rtl, lv)[((tv >> (8 + lv)) & msk) |
-                                                        (((tu >> (8 + lv)) & msk) << (4 - lv))];
-                            }
+                            int msk = (16 >> lv) - 1;
+                            tc = mip_level(rtl, lv)[((tv >> (8 + lv)) & msk) |
+                                                    (((tu >> (8 + lv)) & msk) << (4 - lv))];
                         } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
                             /* anisotropic 4x: mip of the short axis, 4 bilinear
                              * taps along the long axis at +-1/8 and +-3/8 of
@@ -1714,6 +1709,60 @@ static void draw_particles(void)
     }
 }
 
+/* Edge filter (FXAA-like) on a wxh image: at a pixel whose luminance jumps
+ * against its 4 neighbours the edge axis is the one with the larger luminance
+ * step; the pixel is then blended half way with the two neighbours ON that
+ * edge (the other axis). Flat areas keep their exact colour. Luminance is
+ * computed once per pixel into three rolling rows, so the pass is cheap on
+ * the emulated CPU. No tonemap here: the caller applies it. */
+static void fxaa_filter(const uint32_t *src, uint32_t *dst, int w, int h)
+{
+    static uint16_t lrow[3][MAX_RW];
+    int lf = -1;
+    for (int y = 0; y < h; y++) {
+        int y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < h ? y + 1 : h - 1;
+        while (lf < y1) {
+            lf++;
+            const uint32_t *lr = &src[lf * w];
+            uint16_t *ld = lrow[lf % 3];
+            for (int x = 0; x < w; x++) ld[x] = (uint16_t)aa_lum(lr[x]);
+        }
+        const uint32_t *row = &src[y * w];
+        const uint32_t *rown = &src[y0 * w];
+        const uint32_t *rows = &src[y1 * w];
+        const uint16_t *lc_ = lrow[y % 3];
+        const uint16_t *ln_ = lrow[y0 % 3];
+        const uint16_t *ls_ = lrow[y1 % 3];
+        uint32_t *d = &dst[y * w];
+        for (int x = 0; x < w; x++) {
+            int x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < w ? x + 1 : w - 1;
+            uint32_t c = row[x];
+            int lc = lc_[x], ln = ln_[x], ls = ls_[x], lw = lc_[x0], le = lc_[x1];
+            int lo = lc, hi = lc;
+            if (ln < lo) lo = ln; else if (ln > hi) hi = ln;
+            if (ls < lo) lo = ls; else if (ls > hi) hi = ls;
+            if (lw < lo) lo = lw; else if (lw > hi) hi = lw;
+            if (le < lo) lo = le; else if (le > hi) hi = le;
+            uint32_t res = c;
+            if (hi - lo > 28) {
+                int dh = ln - ls; if (dh < 0) dh = -dh;
+                int dv = lw - le; if (dv < 0) dv = -dv;
+                uint32_t a, b; int la, lb;
+                if (dh >= dv) { a = row[x0]; b = row[x1]; la = lw; lb = le; }
+                else { a = rown[x]; b = rows[x]; la = ln; lb = ls; }
+                int ld = la - lb; if (ld < 0) ld = -ld;
+                if (ld < hi - lo) {
+                    int r = ((int)((c >> 16) & 255) * 2 + (int)((a >> 16) & 255) + (int)((b >> 16) & 255)) >> 2;
+                    int g = ((int)((c >> 8) & 255) * 2 + (int)((a >> 8) & 255) + (int)((b >> 8) & 255)) >> 2;
+                    int bl = ((int)(c & 255) * 2 + (int)(a & 255) + (int)(b & 255)) >> 2;
+                    res = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+                }
+            }
+            d[x] = res;
+        }
+    }
+}
+
 static void render_world(int ww, int wh)
 {
     /* Anti-aliasing mode (aa_ssaa in wincraft.c, /aa and auto fallback):
@@ -1731,9 +1780,10 @@ static void render_world(int ww, int wh)
     int ssaa = aa_ssaa;
     int ssf = ssaa ? (aa_ssf >= 3 ? 3 : 2) : 0;   /* supersampling factor: 2x or 3x */
     if (ssf > 2 && (ow * ssf > MAX_RW || oh * ssf > MAX_RH)) ssf = 2;
+    int half = aa_half && !ssaa;   /* last-resort slow host tier: half res + FXAA + bilinear 2x upscale */
     r_fast = !ssaa;                /* full trilinear + 4x aniso with SSAA, fast tier otherwise */
-    int rw = ssf ? ow * ssf : ow;
-    int rh = ssf ? oh * ssf : oh;
+    int rw = ssf ? ow * ssf : half ? (ow + 1) / 2 : ow;
+    int rh = ssf ? oh * ssf : half ? (oh + 1) / 2 : oh;
     if (rw > MAX_RW) { rw = ow = MAX_RW / 2; }
     if (rh > MAX_RH) { rh = oh = MAX_RH / 2; }
     view_w = ow; view_h = oh;
@@ -2119,6 +2169,40 @@ static void render_world(int ww, int wh)
                 d[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
+    } else if (half) {
+        /* slow-host tier (auto only): the 3D view was rendered at half
+         * resolution; FXAA smooths its edges at that resolution (scratch in
+         * view_zb, no longer needed), then the frame is upscaled 2x with a
+         * bilinear filter and the tonemap is applied inline. The 2x2 block
+         * copy of the old fallback is gone: the upscaled view is soft, never
+         * pixelated blocks, and the HUD stays at full resolution. */
+        fxaa_filter(view_fb, view_zb, rw, rh);
+        for (int y = 0; y < oh; y++) {
+            int vy = y * 32768 - 16384;          /* (y+0.5)/2 - 0.5 in Q16 */
+            int y0 = vy >> 16, fy = (vy >> 8) & 255;
+            if (y0 < 0) { y0 = 0; fy = 0; }
+            int y1 = y0 + 1 < rh ? y0 + 1 : rh - 1;
+            const uint32_t *r0 = &view_zb[y0 * rw];
+            const uint32_t *r1 = &view_zb[y1 * rw];
+            uint32_t *d = &view_out[y * ow];
+            for (int x = 0; x < ow; x++) {
+                int vx = x * 32768 - 16384;
+                int x0 = vx >> 16, fx = (vx >> 8) & 255;
+                if (x0 < 0) { x0 = 0; fx = 0; }
+                int x1 = x0 + 1 < rw ? x0 + 1 : rw - 1;
+                uint32_t a = r0[x0], b = r0[x1], c2 = r1[x0], d2 = r1[x1];
+                int ix = 256 - fx, iy = 256 - fy;
+                int w00 = ix * iy, w10 = fx * iy, w01 = ix * fy, w11 = fx * fy;
+                int rr = ((int)((a >> 16) & 255) * w00 + (int)((b >> 16) & 255) * w10 +
+                          (int)((c2 >> 16) & 255) * w01 + (int)((d2 >> 16) & 255) * w11) >> 16;
+                int gg = ((int)((a >> 8) & 255) * w00 + (int)((b >> 8) & 255) * w10 +
+                          (int)((c2 >> 8) & 255) * w01 + (int)((d2 >> 8) & 255) * w11) >> 16;
+                int bb = ((int)(a & 255) * w00 + (int)(b & 255) * w10 +
+                          (int)(c2 & 255) * w01 + (int)(d2 & 255) * w11) >> 16;
+                d[x] = tone_px(((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb);
+            }
+        }
+        tm_inline = 1;
     } else {
         /* Edge filter (FXAA-like, one pass at output resolution, no extra
          * framebuffer): used when 2x supersampling is not active (/aa fxaa,

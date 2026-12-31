@@ -207,7 +207,7 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   `tools/assets/mkwchires.py`, cuisson dans `wctex_data.h`.
 - Aucun fichier de Mojang, aucune texture ou code proprietaire.
 
-## Lot 0.1.825 : retour aux textures 16x16 natives (aucune ressource nouvelle)
+## Lot 0.1.834 : retour aux textures 16x16 natives (aucune ressource nouvelle)
 
 - Les tuiles 64x64 de `hires/` (ambientCG, CC0 1.0), le script
   `tools/assets/mkwchires.py` et `LICENCE-ambientCG.txt` sont retires :
