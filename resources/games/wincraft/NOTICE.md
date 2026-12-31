@@ -220,3 +220,13 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   39 icones). Aucun agrandissement, aucun grain, aucun fichier Mojang.
 - Les icones procedurales (levier, torche de redstone, porte en fer teintee,
   blé, terre labouree, lit, seaux) derivent des tuiles Rosources 16x16.
+
+## Lot 0.1.852 : rendu (aucune ressource nouvelle)
+
+- Aucune image ni fichier tiers nouveau : le lot ne touche que le code de rendu
+  (plus proche voisin jusqu'a 2 texels/pixel, grille de ciel 128x96 bilineaire,
+  nuages bilineaires, brume smoothstep) et les scripts de capture. Les tuiles
+  16x16 Rosources CC0 et procedurales ci-dessus restent la seule source des
+  textures.
+- Captures reelles QEMU de ce lot : `docs/screenshots/wincraft-0.1.852-*.png`
+  et `wincraft-0.1.852-avant-*.png`.

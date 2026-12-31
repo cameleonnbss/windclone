@@ -1619,3 +1619,16 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `test-python.py` (72 marqueurs) ont aussi ete rejoues rc=0 sur l ISO
   telechargee de la release GitHub v0.1.850 (sha256
   `cf7b6335cffd7ac12341d225e989e989f35df0ab1e1f6222c985257bbaec28d2`).
+
+## Lot WinCraft 0.1.852 (issue #273)
+
+- Aucun fichier tiers nouveau ce lot : les modifications de rendu
+  (`src/kernel/ui/games/wincraft_draw.inc`, `src/kernel/ui/games/wincraft.c`)
+  et les scripts de capture (`tools/shots/wincraft-rendu-shots.py`,
+  `tools/shots/wincraft-851-shots.py`) sont du code original WindClone sous
+  licence MIT. Les textures restent les tuiles 16x16 Rosources CC0 et
+  procédurales déjà créditées plus haut; aucun fichier Mojang.
+- Captures PNG réelles de QEMU sur l'ISO 0.1.852 (vérifiées à l'œil) :
+  `docs/screenshots/wincraft-0.1.852-*.png` et les avant/après
+  `wincraft-0.1.852-avant-*.png`, avec les journaux
+  `captures/wincraft-0.1.852-{shots,avant}.log`.

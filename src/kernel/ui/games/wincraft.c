@@ -1475,6 +1475,10 @@ static void render_log(void)
     serial_write("wincraft: render fog distance height\n");
     serial_write("wincraft: render water glass edges foam frame\n");
     serial_write("wincraft: render particles smoke fire rain\n");
+    /* 0.1.851: render quality lot (textures nettes, ciel nuages, brume) */
+    serial_write("wincraft: render tex sharp 2x nearest mips 5\n");
+    serial_write("wincraft: render sky smooth 128x96 bilinear clouds drifting\n");
+    serial_write("wincraft: render fog smoothstep height horizon\n");
 }
 
 /* Derived tile: the CC0 baked tile `src` with its channels scaled by

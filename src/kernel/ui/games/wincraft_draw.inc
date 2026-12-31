@@ -314,16 +314,25 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
         }
     }
     if (sky_row_fade) {
-        int ix = ((sky_row_cx0 + ((x * sky_row_dcx) >> 7)) >> 16) & 63;
-        int iz = ((sky_row_cz0 + ((x * sky_row_dcz) >> 7)) >> 16) & 63;
-        int d = wcenv_clouds[(iz << 6) | ix];
-        if (d > 124) {
-            int al = (d - 124) * 4;
-            if (al > 170) al = 170;
+        /* clouds: bilinear sample of the 64x64 density map (soft edges, no
+         * blocky texels), drifting with cloud_x/cloud_z; the +X neighbour
+         * gives a light gradient for the cloud shading */
+        fix cu = sky_row_cx0 + ((x * sky_row_dcx) >> 7);
+        fix cv = sky_row_cz0 + ((x * sky_row_dcz) >> 7);
+        int ix = (int)((cu >> 16) & 63), iz = (int)((cv >> 16) & 63);
+        int fx = (int)((cu >> 8) & 255), fz = (int)((cv >> 8) & 255);
+        int ix1 = (ix + 1) & 63, iz1 = (iz + 1) & 63;
+        int d00 = wcenv_clouds[(iz << 6) | ix], d01 = wcenv_clouds[(iz << 6) | ix1];
+        int d10 = wcenv_clouds[(iz1 << 6) | ix], d11 = wcenv_clouds[(iz1 << 6) | ix1];
+        int d = ((d00 * (256 - fx) + d01 * fx) * (256 - fz) +
+                 (d10 * (256 - fx) + d11 * fx) * fz) >> 16;
+        if (d > 120) {
+            int al = (d - 120) * 7;
+            if (al > 225) al = 225;
             al = (al * sky_row_fade) >> 8;
-            int e = wcenv_clouds[(iz << 6) | ((ix + 1) & 63)] + wcenv_clouds[(((iz + 1) & 63) << 6) | ix];
+            int e = d01 + d10;
             int lv = d - (e >> 1);
-            int sh = 206 + (lv > 0 ? lv / 2 : lv / 4);
+            int sh = 210 + (lv > 0 ? lv / 2 : lv / 4);
             if (sh < 150) sh = 150;
             if (sh > 255) sh = 255;
             fix cr = (fix)sh * (cloud_cr >> 8), cg = (fix)sh * (cloud_cg >> 8), cb = (fix)sh * (cloud_cb >> 8);
@@ -627,6 +636,11 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                             int msk = (16 >> lv) - 1;
                             tc = mip_level(rtl, lv)[((tv >> (8 + lv)) & msk) |
                                                     (((tu >> (8 + lv)) & msk) << (4 - lv))];
+                        } else if (tsmax < 2) {
+                            /* full tier up to 2 texels per pixel: nearest texel
+                             * of the 16x16 tile keeps the pixel art sharp like
+                             * Minecraft instead of bilinear smearing it */
+                            tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
                         } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
                             /* anisotropic 4x: mip of the short axis, 4 bilinear
                              * taps along the long axis at +-1/8 and +-3/8 of
@@ -683,6 +697,9 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     if (fog_on && zq8 > fogst) {
                         int f = (int)(((int64_t)(zq8 - fogst) * fogk) >> 8);
                         if (f > 256) f = 256;
+                        /* smoothstep distance fog: gentle start near the
+                         * player, smooth arrival into the horizon colour */
+                        f = (f * f * (384 - f)) >> 15;
                         r += ((r_fr - r) * f) >> 8;
                         g += ((r_fg - g) * f) >> 8;
                         b += ((r_fb - b) * f) >> 8;
@@ -1815,6 +1832,25 @@ static void render_world(int ww, int wh)
     if (rh > MAX_RH) { rh = oh = MAX_RH / 2; }
     view_w = ow; view_h = oh;
     view_rw = rw; view_rh = rh;
+    {
+        /* render-mode proof: one line each time the active render path or
+         * the frame sizes change, so a capture log shows the real path */
+        static int plog_sig = -1, plog_w = -1, plog_h = -1;
+        int sig = ssaa ? (ssf >= 3 ? 3 : 2) : half ? 1 : 0;
+        if (sig != plog_sig || ow != plog_w || oh != plog_h) {
+            plog_sig = sig; plog_w = ow; plog_h = oh;
+            serial_write("wincraft: frame ");
+            serial_write_dec((uint64_t)ow); serial_write("x"); serial_write_dec((uint64_t)oh);
+            serial_write(" render "); serial_write_dec((uint64_t)rw); serial_write("x"); serial_write_dec((uint64_t)rh);
+            if (ssaa) {
+                serial_write(" aa ssaa"); serial_write_dec((uint64_t)ssf); serial_write("x full-res\n");
+            } else if (half) {
+                serial_write(" aa half-res bilinear fxaa\n");
+            } else {
+                serial_write(" aa fxaa full-res\n");
+            }
+        }
+    }
     rcp8_init();
     r_blend = 0;
     /* water and lava animation: 8 frames each, about 25 frames per second */
@@ -1903,10 +1939,10 @@ static void render_world(int ww, int wh)
     r_rl_g = ((int)(sky_g >> 16) + (int)(horizon_g >> 16)) / 2;
     r_rl_b = ((int)(sky_b >> 16) + (int)(horizon_b >> 16)) / 2;
 
-    /* --- sky: gradient, sun, moon, stars, clouds (coarse tiles) ----------- */
+    /* --- sky: gradient, sun, moon, stars, clouds (128x96 grid, bilinear) --- */
     fix denom = fmul(aspect, tanh);
     {
-        enum { SW = 64, SH = 48 };
+        enum { SW = 128, SH = 96 };
         static uint32_t sky_coarse[SW * SH];
         for (int j = 0; j < SH; j++) {
             int yc = (j * rh + rh / 2) / SH;                 /* pixel row of the tile centre */
@@ -1934,8 +1970,8 @@ static void render_world(int ww, int wh)
                 fix invh = fdiv((fix)(56 << 16), row_dy);
                 fix cx0 = fmul(dx0, invh) + cloud_x, cx1 = fmul(dx1, invh) + cloud_x;
                 fix cz0 = fmul(dz0, invh) + cloud_z, cz1 = fmul(dz1, invh) + cloud_z;
-                int fade = ((row_dy - 6000) * 90) >> 14;
-                if (fade > 120) fade = 120;
+                int fade = ((row_dy - 6000) * 110) >> 14;
+                if (fade > 150) fade = 150;
                 sky_row_cx0 = (fix)(cx0 >> 3);
                 sky_row_dcx = (fix)((((int64_t)(cx1 - cx0) * 128) / rw) >> 3);
                 sky_row_cz0 = (fix)(cz0 >> 3);
@@ -1952,15 +1988,37 @@ static void render_world(int ww, int wh)
                 sky_coarse[j * SW + i] = sky_pixel_color(dx, dz, xp);
             }
         }
-        /* expand the coarse tiles to the frame (nearest) */
+        /* expand the sky grid to the frame with bilinear interpolation:
+         * smooth gradient, smooth cloud shapes and soft sun halo, no
+         * blocky sky tiles */
+        static int16_t sx0[MAX_RW], sfx[MAX_RW];
+        for (int x = 0; x < rw; x++) {
+            int gx = (int)(((int64_t)((2 * x + 1) * SW - rw) * 256) / (2 * rw));
+            if (gx < 0) gx = 0;
+            sx0[x] = (int16_t)(gx >> 8);
+            sfx[x] = (int16_t)(gx & 255);
+        }
         for (int y = 0; y < rh; y++) {
-            const uint32_t *crow = &sky_coarse[(y * SH / rh) * SW];
+            int gy = (int)(((int64_t)((2 * y + 1) * SH - rh) * 256) / (2 * rh));
+            if (gy < 0) gy = 0;
+            int j0 = gy >> 8, fy = gy & 255;
+            if (j0 > SH - 1) { j0 = SH - 1; fy = 0; }
+            int j1 = j0 + 1 < SH ? j0 + 1 : SH - 1;
+            const uint32_t *r0 = &sky_coarse[j0 * SW];
+            const uint32_t *r1 = &sky_coarse[j1 * SW];
             uint32_t *rowp = &view_fb[y * rw];
-            int x = 0;
-            for (int i = 0; i < SW; i++) {
-                int xe = (i + 1) * rw / SW;
-                uint32_t c = crow[i];
-                while (x < xe) rowp[x++] = c;
+            int iy = 256 - fy;
+            for (int x = 0; x < rw; x++) {
+                int i0 = sx0[x], i1 = i0 + 1 < SW ? i0 + 1 : SW - 1;
+                int fx = sfx[x], ix = 256 - fx;
+                uint32_t a = r0[i0], b = r0[i1], c = r1[i0], d = r1[i1];
+                int rr = (((((int)((a >> 16) & 255) * ix + (int)((b >> 16) & 255) * fx) >> 8) * iy +
+                           (((int)((c >> 16) & 255) * ix + (int)((d >> 16) & 255) * fx) >> 8) * fy) >> 8);
+                int gg = (((((int)((a >> 8) & 255) * ix + (int)((b >> 8) & 255) * fx) >> 8) * iy +
+                           (((int)((c >> 8) & 255) * ix + (int)((d >> 8) & 255) * fx) >> 8) * fy) >> 8);
+                int bb = (((((int)(a & 255) * ix + (int)((b & 255) * fx)) >> 8) * iy +
+                           (((int)(c & 255) * ix + (int)((d & 255) * fx)) >> 8) * fy) >> 8);
+                rowp[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
     }

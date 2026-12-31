@@ -207,3 +207,26 @@ Captures réelles QEMU (1024×768) sur l'ISO 0.1.839, harnais
 | File | What it shows |
 |---|---|
 | `wincraft-0.1.839-nether.png` | Le Nether après le voyage par le portail d'obsidienne : sol et plafond de netherrack, mer de lave, sable des âmes, minerai de quartz, grappes de glowstone et portail de retour. |
+
+## Jeux 0.1.852 : rendu SSAA pleine résolution, textures nettes, ciel/nuages, brume
+
+Captures réelles QEMU (1024x768, client 818x581) sur l'ISO 0.1.852, prises avec
+le SSAA 2x forcé par `/aa ssaa` (journal `captures/wincraft-0.1.852-shots.log` :
+`wincraft: frame 818x581 render 1636x1162 aa ssaa2x full-res`) par
+`tools/shots/wincraft-851-shots.py` (rc=0), et paires avant/après sur l'ISO
+0.1.850 par `tools/shots/wincraft-rendu-shots.py` (rc=0).
+
+| Capture | Contenu |
+| --- | --- |
+| `wincraft-0.1.852-titre.png` | Écran titre : logo, splash, boutons, panorama du monde, aide des touches. |
+| `wincraft-0.1.852-jeu.png` | Monde Solo graine 2024 depuis le spawn : tuiles 16x16 nettes (plus proche voisin jusqu'à 2 texels/pixel), herbe, terre, pierre, feuilles, eau, lave. |
+| `wincraft-0.1.852-ciel.png` | Ciel vu vers le haut : dégradé lisse, nuages bilinéaires adoucis et en mouvement. |
+| `wincraft-0.1.852-brume.png` | Sol au spawn, dos au grand arbre, caméra légèrement vers le bas : terrain lointain fondu par la brume smoothstep. |
+| `wincraft-0.1.852-vache.png` | Vache à 3 blocs devant le joueur : peau 16x16 sur le modèle 3D. |
+| `wincraft-0.1.852-redstone.png` | Manette allumée : torche de redstone éteinte. |
+| `wincraft-0.1.852-redstone-off.png` | Manette éteinte : torche rallumée. |
+| `wincraft-0.1.852-inventaire.png` | Inventaire : grille de fabrication, grille d'objets, icônes 16x16, barre rapide. |
+| `wincraft-0.1.852-nuit.png` | Nuit : scène sombre, torche de redstone allumée. |
+| `wincraft-0.1.852-avant-jeu.png` | Avant (ISO 0.1.850, SSAA 2x) : textures lissées entre 1 et 2 texels/pixel. |
+| `wincraft-0.1.852-avant-ciel.png` | Avant (ISO 0.1.850) : nuages carrés, grille de ciel 64x48. |
+| `wincraft-0.1.852-avant-brume.png` | Avant (ISO 0.1.850) : brume linéaire sur le terrain lointain. |

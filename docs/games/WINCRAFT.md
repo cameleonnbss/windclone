@@ -2994,3 +2994,56 @@ Testés sur l'ISO 0.1.837 **publiée** (téléchargée depuis la release, sha256
   les éditions du Nether ne sont pas sauvegardées ; une cellule en chute sous
   une source ne recule pas ; le recul traverse les bandes au passage de la
   fenêtre sans rattrapage rétroactif.
+
+## Lot jeux 0.1.852 : captures SSAA pleine résolution, textures nettes, ciel et nuages, brume
+
+Lot sur `main` 0.1.850 (le lot précédent livrait 0.1.837). Issue #273, branche
+`freebuff/wincraft-rendu-lot2`, fusion directe sur `main`.
+
+- **Captures en pleine résolution avec anticrénelage actif** : le script de
+  capture force le vrai SSAA 2x avec `/aa ssaa` après la création du monde
+  (`wincraft: cheat aa ssaa`, `wincraft: render aa ssaa2x aniso on`). Le
+  moteur journalise désormais son chemin de rendu réel à chaque changement
+  (`wincraft: frame <sortie> render <rendu> aa ssaa2x full-res`,
+  `aa fxaa full-res` ou `aa half-res bilinear fxaa`). Preuve dans
+  `captures/wincraft-0.1.852-shots.log` : sur cet hôte lent le mode auto
+  tombe bien sur `frame 818x581 render 409x291 aa half-res bilinear fxaa`,
+  puis après `/aa ssaa` on lit `frame 818x581 render 1636x1162 aa ssaa2x
+  full-res` et plus aucune ligne de repli. Toutes les captures
+  `docs/screenshots/wincraft-0.1.852-*.png` sont prises dans cet état
+  (1636x1162 rendus, résolution 818x581).
+- **Textures nettes** (`wincraft_draw.inc`) : en étage complet (SSAA), les
+  tuiles 16x16 restent au plus proche voisin jusqu'à 2 texels par pixel au
+  lieu d'être lissées par le bilinéaire entre 1 et 2 texels/pixel ; au-delà,
+  mips 5 niveaux, trilinéaire et anisotrope 4x. Journal
+  `wincraft: render tex sharp 2x nearest mips 5`.
+- **Ciel et nuages** (`wincraft_draw.inc`) : la grille de ciel passe de
+  64x48 à 128x96 et est étalée par interpolation bilinéaire (plus de dalles
+  de ciel carrées) ; les nuages sont échantillonnés en bilinéaire dans la
+  carte de densité 64x64 avec seuil 120, alpha jusqu'à 225 et fondu jusqu'à
+  150, et continuent de défiler avec `cloud_x`/`cloud_z`. Journal
+  `wincraft: render sky smooth 128x96 bilinear clouds drifting`.
+- **Brume de distance** (`wincraft_draw.inc`) : courbe smoothstep
+  `f = f*f*(384-f) >> 15` entre le début de brume (0,43 x distance, 0,20 x
+  dans le Nether) et la distance de rendu, avec la brume par hauteur
+  existante et la couleur d'horizon. Journal
+  `wincraft: render fog smoothstep height horizon`.
+- **Captures réelles** (QEMU 1024x768, client 818x581, vérifiées à l'œil) :
+  `tools/shots/wincraft-851-shots.py` (rc=0) produit `wincraft-0.1.852-`
+  `{titre,jeu,ciel,brume,vache,redstone,redstone-off,inventaire,nuit}.png` ;
+  `tools/shots/wincraft-rendu-shots.py` produit les paires avant/après
+  `wincraft-0.1.852-avant-{jeu,ciel,brume}.png` (ISO 0.1.850) et
+  `wincraft-0.1.852-{jeu,ciel,brume}.png` (ISO 0.1.852). Journaux :
+  `captures/wincraft-0.1.852-shots.log`, `captures/wincraft-0.1.852-avant.log`.
+- **`tests/host/toybox_tests.sh`** : rejoué sur cette machine (15 GiB,
+  `awk` de `Mem:` déjà sur `main`), rc=0, `toybox_tests: 77 checks ok`
+  (`captures/wincraft-0.1.852-toybox.log`) ; il tourne aussi dans
+  `make test-cxx`, qui passe rc=0 (`captures/wincraft-0.1.852-test-cxx.log`).
+  Aucun échec sur le coureur GitHub 16 Go n'a été reproduit ici.
+- **`tar_tests.sh`** : rc=0, `tar host tests: 261 passed, 0 failed`
+  (`captures/wincraft-0.1.852-tar-tests.log`).
+- **Limites** : sur cet hôte émulé, les captures SSAA 2x tournent à environ
+  1 à 2 ips ; l'eau et la lave animées, les ombres douces et la qualité du
+  ciel en mode Nether n'ont pas été retravaillées ce lot ; le test
+  `wincraft-test.py` garde ses critères de cadence en mode auto, pas en
+  SSAA forcé.
