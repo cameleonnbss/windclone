@@ -23,7 +23,7 @@
 </div>
 
 <!-- readme:version:start -->
-**Beta 0.1.842** · build 31 December 2026 · [Download the latest ISO](https://github.com/cameleonnbss/windclone/releases/latest)
+**Beta 0.1.847** · build 31 December 2026 · [Download the latest ISO](https://github.com/cameleonnbss/windclone/releases/latest)
 <!-- readme:version:end -->
 
 WindClone is an x86_64 operating system that boots from one hybrid BIOS/UEFI ISO
@@ -59,23 +59,23 @@ described in [docs/screenshots/README.md](docs/screenshots/README.md).
 <!-- readme:captures:start -->
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/desktop-0.1.842.png" alt="WindClone desktop" width="100%"><br><b>Desktop</b> — Windows 11-style wallpaper, icons and taskbar.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/start-menu-0.1.842.png" alt="Start menu" width="100%"><br><b>Start menu</b> — pinned apps, search and power controls.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/desktop-0.1.847.png" alt="WindClone desktop" width="100%"><br><b>Desktop</b> — Windows 11-style wallpaper, icons and taskbar.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/start-menu-0.1.847.png" alt="Start menu" width="100%"><br><b>Start menu</b> — pinned apps, search and power controls.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/explorer-0.1.842.png" alt="File Explorer" width="100%"><br><b>Explorer</b> — navigation pane, ribbon, address bar and files.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/browser-github-0.1.842.png" alt="Browser on GitHub" width="100%"><br><b>Browser</b> — <code>github.com/cameleonnbss/windclone</code> over HTTPS.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/explorer-0.1.847.png" alt="File Explorer" width="100%"><br><b>Explorer</b> — navigation pane, ribbon, address bar and files.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-github-0.1.847.png" alt="Browser on GitHub" width="100%"><br><b>Browser</b> — <code>github.com/cameleonnbss/windclone</code> over HTTPS.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/browser-wikipedia-0.1.842.png" alt="Browser on Wikipedia" width="100%"><br><b>Browser</b> — the French Wikipedia article on Windows 11.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/wincraft-0.1.842.png" alt="WinCraft" width="100%"><br><b>WinCraft</b> — survival world with trees, water, a mob and the hotbar.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/browser-wikipedia-0.1.847.png" alt="Browser on Wikipedia" width="100%"><br><b>Browser</b> — the French Wikipedia article on Windows 11.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/wincraft-0.1.847.png" alt="WinCraft" width="100%"><br><b>WinCraft</b> — survival world with trees, water, a mob and the hotbar.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/doom-0.1.842.png" alt="DOOM" width="100%"><br><b>DOOM</b> — E1M1 with the Freedoom IWAD, pistol and status bar.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/win32-exe-0.1.842.png" alt="TinyNotebook.exe" width="100%"><br><b>Windows <code>.exe</code></b> — TinyNotebook, a real Win32 window, running over the terminal.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/doom-0.1.847.png" alt="DOOM" width="100%"><br><b>DOOM</b> — E1M1 with the Freedoom IWAD, pistol and status bar.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/win32-exe-0.1.847.png" alt="TinyNotebook.exe" width="100%"><br><b>Windows <code>.exe</code></b> — TinyNotebook, a real Win32 window, running over the terminal.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/unix-terminal-0.1.842.png" alt="Unix shell" width="100%"><br><b>Unix terminal</b> — POSIX <code>sh</code>: <code>uname</code>, <code>/etc/os-release</code>, root tree, <code>id</code> and <code>df -h</code>.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/unix-terminal-0.1.847.png" alt="Unix shell" width="100%"><br><b>Unix terminal</b> — POSIX <code>sh</code>: <code>uname</code>, <code>/etc/os-release</code>, root tree, <code>id</code> and <code>df -h</code>.</td>
 <td width="50%%" valign="top"></td>
 </tr>
 </table>

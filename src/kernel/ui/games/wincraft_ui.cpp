@@ -209,6 +209,8 @@ static const char *item_name(int id)
     if (id == WC_B_GLOWSTONE) return "Glowstone";
     if (id == WC_B_NETHER_QUARTZ_ORE) return "Minerai de quartz du Nether";
     if (id == WC_B_NETHER_PORTAL) return "Portail du Nether";
+    if (id == WC_B_NETHER_BRICKS) return "Briques du Nether";
+    if (id == WC_B_NETHER_BRICK_FENCE) return "Barrière en briques du Nether";
     if (id >= WC_B_IRON_DOOR && id <= WC_B_IRON_DOOR_UP_OPEN) return "Porte en fer";
     if (id == WC_B_REDSTONE_TORCH || id == WC_B_REDSTONE_TORCH_OFF) return "Torche de redstone";
     if (id == WC_B_LEVER_OFF || id == WC_B_LEVER_ON) return "Levier";

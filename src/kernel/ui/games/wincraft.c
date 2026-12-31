@@ -213,6 +213,8 @@ enum {
     T_OBSIDIAN,
     /* lot 0.1.831: Nether tiles, all colour shifts of CC0 baked tiles */
     T_NETHERRACK, T_SOUL_SAND, T_GLOWSTONE, T_QUARTZ_ORE, T_NETHER_PORTAL,
+    /* lot 0.1.844: Nether fortress tiles (tints of the CC0 brick and planks) */
+    T_NETHER_BRICKS, T_NETHER_FENCE,
     TEX_COUNT
 };
 
@@ -351,6 +353,10 @@ static void init_bdef(void)
     bdef[WC_B_GLOWSTONE] = (struct blockdef){ T_GLOWSTONE, T_GLOWSTONE, T_GLOWSTONE, 1, 6 };
     bdef[WC_B_NETHER_QUARTZ_ORE] = (struct blockdef){ T_QUARTZ_ORE, T_QUARTZ_ORE, T_QUARTZ_ORE, 1, 15 };
     bdef[WC_B_NETHER_PORTAL] = (struct blockdef){ T_NETHER_PORTAL, T_NETHER_PORTAL, T_NETHER_PORTAL, 0, -1 };
+    /* lot 0.1.844: Nether fortress blocks. The fence is a partial shape
+     * (post and rails, draw_shape) and a solid obstacle, like Minecraft. */
+    bdef[WC_B_NETHER_BRICKS] = (struct blockdef){ T_NETHER_BRICKS, T_NETHER_BRICKS, T_NETHER_BRICKS, 1, 15 };
+    bdef[WC_B_NETHER_BRICK_FENCE] = (struct blockdef){ T_NETHER_FENCE, T_NETHER_FENCE, T_NETHER_FENCE, 1, 10 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -776,6 +782,121 @@ static void force_village(uint32_t seed)
  * in the Overworld. */
 #define NETHER_LAVA_Y 29
 #define NETHER_CEIL_Y 51
+
+/* lot 0.1.844: Nether fortresses. They sit on a deterministic 256x256
+ * absolute grid; cell (0,0) always holds one near the origin. Each fortress
+ * is built from nether bricks: a central 7x7 room (open on its four sides
+ * along the corridors), four 3-wide bridges 80 blocks long with a nether
+ * brick fence on both edges, a 7x7 room at the end of each bridge (3-wide
+ * doorway toward the bridge, an arrow slit on the two other outer walls),
+ * and 1x1 brick pillars under the bridges. The floor is at y 37..40, above
+ * the lava sea and below the ceiling. Writes are clipped to the box being
+ * generated, so a strip prepared for a slide gets the same fortress. */
+#define FORT_CELL 256
+#define FORT_ARM 40
+static int fort_floor(int ci, int cj, uint32_t seed)
+{
+    if (ci == 0 && cj == 0) return 37;
+    uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 131, seed);
+    return 37 + (int)((hs >> 22) & 3);
+}
+static int fort_anchor(int ci, int cj, uint32_t seed, int *ax, int *az, int *fy)
+{
+    uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 137, seed);
+    if (!(ci == 0 && cj == 0) && (hs & 3) == 0) return 0;   /* one cell in four */
+    if (ci == 0 && cj == 0) { *ax = 96; *az = 96; }
+    else {
+        *ax = ci * FORT_CELL + 64 + (int)((hs >> 2) & 127);
+        *az = cj * FORT_CELL + 64 + (int)((hs >> 12) & 127);
+    }
+    *fy = fort_floor(ci, cj, seed);
+    return 1;
+}
+/* A 7x7 nether brick room, walls 4 high, roof at fy+5, interior air.
+ * open_side: 0 = -x, 1 = +x, 2 = -z, 3 = +z, 4 = all four (central room). */
+static void fort_room(int cx, int cz, int fy, int open_side)
+{
+    uint8_t nb = WC_B_NETHER_BRICKS;
+    for (int dx = -3; dx <= 3; dx++)
+        for (int dz = -3; dz <= 3; dz++) {
+            int x = cx + dx, z = cz + dz;
+            put_clip(x, fy, z, nb);
+            int edge = dx == -3 || dx == 3 || dz == -3 || dz == 3;
+            for (int y = fy + 1; y <= fy + 5; y++) {
+                uint8_t b = WC_B_AIR;
+                if (y == fy + 5) b = nb;
+                else if (edge) {
+                    int open = 0;
+                    if ((open_side == 4 || open_side == 0) && dx == -3 && dz >= -1 && dz <= 1) open = 1;
+                    if ((open_side == 4 || open_side == 1) && dx == 3 && dz >= -1 && dz <= 1) open = 1;
+                    if ((open_side == 4 || open_side == 2) && dz == -3 && dx >= -1 && dx <= 1) open = 1;
+                    if ((open_side == 4 || open_side == 3) && dz == 3 && dx >= -1 && dx <= 1) open = 1;
+                    if (open && y <= fy + 3) b = WC_B_AIR;
+                    else if (y == fy + 2 && ((dx == 0 && (dz == -3 || dz == 3)) ||
+                                             (dz == 0 && (dx == -3 || dx == 3)))) b = WC_B_AIR;
+                    else b = nb;
+                }
+                put_clip(x, y, z, b);
+            }
+        }
+}
+static void put_fort_pillar(int ax, int az, int fy)
+{
+    for (int y = fy - 1; y >= fy - 12 && y >= 1; y--) {
+        int lx = ax - gen_ox, lz = az - gen_oz;
+        if (lx < clip_x0 || lx >= clip_x1 || lz < clip_z0 || lz >= clip_z1) return;
+        uint8_t b = world[widx(lx, y, lz)];
+        if (y < fy - 1 && b != WC_B_AIR && b != WC_B_LAVA) break;   /* stops on terrain */
+        put_clip(ax, y, az, WC_B_NETHER_BRICKS);
+    }
+}
+static void build_fortress(int ax, int az, int fy)
+{
+    uint8_t nb = WC_B_NETHER_BRICKS, nf = WC_B_NETHER_BRICK_FENCE;
+    fort_room(ax, az, fy, 4);
+    for (int s = -1; s <= 1; s += 2) {
+        for (int d = -FORT_ARM; d <= FORT_ARM; d++) {
+            if (d >= -3 && d <= 3) continue;            /* inside the central room */
+            int x = ax + d, z = az + d;
+            /* bridge along x at z = az, edges z = az +- 1 */
+            for (int e = -1; e <= 1; e++) {
+                put_clip(x, fy, az + e, nb);
+                put_clip(x, fy + 1, az + e, e == 0 ? WC_B_AIR : nf);
+                for (int y = fy + 2; y <= fy + 4; y++) put_clip(x, y, az + e, WC_B_AIR);
+            }
+            /* bridge along z at x = ax, edges x = ax +- 1 */
+            for (int e = -1; e <= 1; e++) {
+                put_clip(ax + e, fy, z, nb);
+                put_clip(ax + e, fy + 1, z, e == 0 ? WC_B_AIR : nf);
+                for (int y = fy + 2; y <= fy + 4; y++) put_clip(ax + e, y, z, WC_B_AIR);
+            }
+            if ((d & 7) == 0) {                          /* pillars under the bridges */
+                put_fort_pillar(x, az, fy);
+                put_fort_pillar(ax, z, fy);
+            }
+            (void)s;
+        }
+        /* end room of each arm: 7x7 centred 3 blocks inside the arm end */
+        int end = FORT_ARM - 3;
+        fort_room(ax + s * end, az, fy, s > 0 ? 0 : 1);
+        fort_room(ax, az + s * end, fy, s > 0 ? 2 : 3);
+    }
+}
+static int fort_floor_div(int v) { return v >= 0 ? v / FORT_CELL : -((-v + FORT_CELL - 1) / FORT_CELL); }
+static void generate_fortresses(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
+{
+    int X0 = gen_ox + lx0 - FORT_ARM - 4, X1 = gen_ox + lx1 + FORT_ARM + 4;
+    int Z0 = gen_oz + lz0 - FORT_ARM - 4, Z1 = gen_oz + lz1 + FORT_ARM + 4;
+    int ca0 = fort_floor_div(X0), ca1 = fort_floor_div(X1);
+    int cb0 = fort_floor_div(Z0), cb1 = fort_floor_div(Z1);
+    for (int cj = cb0; cj <= cb1; cj++)
+        for (int ci = ca0; ci <= ca1; ci++) {
+            int ax, az, fy;
+            if (!fort_anchor(ci, cj, seed, &ax, &az, &fy)) continue;
+            build_fortress(ax, az, fy);
+        }
+}
+
 static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
 {
     for (int lz = lz0; lz < lz1; lz++) {
@@ -817,6 +938,8 @@ static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
             }
         }
     }
+    clip_x0 = lx0; clip_x1 = lx1; clip_z0 = lz0; clip_z1 = lz1;
+    generate_fortresses(lx0, lx1, lz0, lz1, seed);
     clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
 }
 
@@ -1425,6 +1548,10 @@ static void gen_textures(void)
     tex_tint(T_GLOWSTONE, T_GLASS, 330, 270, 130);
     tex_tint(T_QUARTZ_ORE, T_IRON_ORE, 285, 275, 250);
     tex_tint(T_NETHER_PORTAL, T_WATER, 190, 70, 235);
+    /* lot 0.1.844: Nether fortress tiles, colour shifts of the CC0 brick
+     * and planks tiles (dark maroon bricks), no new artwork */
+    tex_tint(T_NETHER_BRICKS, T_BRICK, 150, 105, 105);
+    tex_tint(T_NETHER_FENCE, T_PLANKS, 150, 105, 105);
     /* lot 0.1.831: item icons for flint, flint and steel and nether quartz
      * (procedural 16x16 sprites, no new asset) */
     {
@@ -2013,8 +2140,10 @@ static inline int is_iron_door(int b)
 static inline int is_slab(int b) { return b >= WC_B_SLAB_BASE && b < WC_B_SLAB_END; }
 static inline int is_stairs(int b) { return b >= WC_B_STAIRS_BASE && b < WC_B_STAIRS_END; }
 static inline int is_bed(int b) { return b >= WC_B_BED_BASE && b < WC_B_BED_END; }
+/* lot 0.1.844: the Nether brick fence is a partial shape (post + rails) */
+static inline int is_fence(int b) { return b == WC_B_NETHER_BRICK_FENCE; }
 static inline int is_crop(int b) { return b >= WC_B_WHEAT_0 && b <= WC_B_WHEAT_3; }
-static inline int wc_shape(int b) { return is_slab(b) ? 1 : is_stairs(b) ? 2 : is_bed(b) ? 3 : 0; }
+static inline int wc_shape(int b) { return is_slab(b) ? 1 : is_stairs(b) ? 2 : is_bed(b) ? 3 : is_fence(b) ? 4 : 0; }
 static inline int wc_partial(int b) { return wc_shape(b) != 0; }
 
 /* torches: the floor torch and the four wall torches (see draw_torch) */
@@ -2412,10 +2541,14 @@ static void respawn_player(void)
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
 #define WORLDS_DIR "/Users/user/WinCraft/worlds"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
-#define WC_SAVE_VER 11            /* lot 0.1.803: world name saved after the version */
+#define WC_SAVE_VER 12            /* lot 0.1.844: Nether edits saved after the UI blob */
 #define WORLD_LIST_N 8
 
 static int32_t save_words[5400];
+/* lot 0.1.831/0.1.844: the Overworld state kept while the player is in the
+ * Nether (position, window origin, view) and stored by a save made there */
+static fix ow_px, ow_py, ow_pz;
+static int ow_yaw, ow_pitch, ow_org_x, ow_org_z;
 /* lot 0.1.803: world selection. Solo (quick play) continues cur_world_path;
  * the "Mondes" screen lists world.wcd ("Monde principal") plus every
  * worlds/<name>.wcd, creates a named world in worlds/, loads one, or deletes
@@ -2581,11 +2714,6 @@ static void load_options(void)
 static void save_world(void)
 {
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WORLDS) return;
-    if (dim) {
-        /* the Nether edits are not saved: save only from the Overworld */
-        serial_write("wincraft: save skipped in nether\n");
-        return;
-    }
     vfs_mkdir(SAVE_DIR);
     vfs_mkdir(WORLDS_DIR);
     int k = 0;
@@ -2603,9 +2731,15 @@ static void save_world(void)
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = 1;                     /* reserved: old level counter */
-    save_words[k++] = org_x; save_words[k++] = org_z;
-    save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
-    save_words[k++] = yaw; save_words[k++] = pitch;
+    /* lot 0.1.844: the save always opens in the Overworld, so a save made in
+     * the Nether stores the Overworld position kept in ow_*; the Nether edits
+     * are appended after the UI blob below */
+    int sv_orgx = dim ? ow_org_x : org_x, sv_orgz = dim ? ow_org_z : org_z;
+    fix sv_px = dim ? ow_px : px, sv_py = dim ? ow_py : py, sv_pz = dim ? ow_pz : pz;
+    int sv_yaw = dim ? ow_yaw : yaw, sv_pitch = dim ? ow_pitch : pitch;
+    save_words[k++] = sv_orgx; save_words[k++] = sv_orgz;
+    save_words[k++] = sv_px; save_words[k++] = sv_py; save_words[k++] = sv_pz;
+    save_words[k++] = sv_yaw; save_words[k++] = sv_pitch;
     save_words[k++] = health; save_words[k++] = hunger;
     save_words[k++] = spawn_ax; save_words[k++] = spawn_az; save_words[k++] = spawn_ay;
     save_words[k++] = edit_count;
@@ -2615,7 +2749,7 @@ static void save_world(void)
         save_words[k++] = (int32_t)((edits[i].x & 0xffff) | ((edits[i].z & 0xffff) << 16));
         save_words[k++] = (int32_t)((edits[i].y & 0x3f) | ((int)edits[i].b << 6) |
                                     ((int)(edits[i].door & 3) << 14));
-        save_words[k++] = (int32_t)(edits[i].lvl & 3);
+        save_words[k++] = (int32_t)(edits[i].lvl & 0xf);
     }
     /* version 9: items lying on the ground: x, y, z (Q16.16), item, count */
     int ndrops = 0;
@@ -2634,6 +2768,17 @@ static void save_world(void)
     int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
     save_words[k++] = uiblob_len;
     k += uiblob_len;
+    /* version 12: the Nether edits, same 3-word record as the Overworld */
+    save_words[k++] = 0;
+    int nsave = edit_count_n;
+    while (nsave > 0 && k + nsave * 3 > 5280) nsave--;
+    save_words[k - 1] = nsave;
+    for (int i = 0; i < nsave; i++) {
+        save_words[k++] = (int32_t)((edits_n[i].x & 0xffff) | ((edits_n[i].z & 0xffff) << 16));
+        save_words[k++] = (int32_t)((edits_n[i].y & 0x3f) | ((int)edits_n[i].b << 6) |
+                                    ((int)(edits_n[i].door & 3) << 14));
+        save_words[k++] = (int32_t)(edits_n[i].lvl & 0xf);
+    }
     if (state_save(cur_world_path, (const char *)save_words, k * 4) == 0) {
         worlds_dirty = 1;
         serial_write("wincraft: saved ");
@@ -2654,6 +2799,8 @@ static void save_world(void)
         serial_write_int(pz >> 16);
         serial_write(" name=");
         serial_write(cur_world_name);
+        serial_write(" nether_edits=");
+        serial_write_dec((uint64_t)nsave);
         serial_write("\n");
     } else {
         wincraft_log("save failed");
@@ -2717,7 +2864,7 @@ static int load_world(const char *path)
             x = (int)(int16_t)(w1 & 0xffff);
             z = (int)(int16_t)((w1 >> 16) & 0xffff);
             y = w2 & 0x3f; b = (w2 >> 6) & 255; door = (w2 >> 14) & 3;
-            lvl = w3 & 3;
+            lvl = w3 & 0xf;
         } else if (sver >= 7) {
             int w1 = save_words[k++], w2 = save_words[k++];
             x = (int)(int16_t)(w1 & 0xffff);
@@ -2782,7 +2929,26 @@ static int load_world(const char *path)
             if (sver >= 6) wcui_import(save_words + k, blob);
             else if (sver >= 4) wcui_import_v4(save_words + k, blob);
             else wcui_import_old(save_words + k, blob);
+            k += blob;      /* lot 0.1.844: skip the blob so v12 data is read next */
         }
+    }
+    /* version 12: the Nether edits; the world opens in the Overworld and
+     * enter_nether() applies them again when the player travels there */
+    if (sver >= 12 && k < words) {
+        int nn = save_words[k++];
+        if (nn < 0) nn = 0;
+        if (nn > MAX_EDITS) nn = MAX_EDITS;
+        if (k + nn * 3 > words) nn = (words - k) / 3;
+        for (int i = 0; i < nn; i++) {
+            int w1 = save_words[k++], w2 = save_words[k++], w3 = save_words[k++];
+            edits_n[i].x = (int)(int16_t)(w1 & 0xffff);
+            edits_n[i].z = (int)(int16_t)((w1 >> 16) & 0xffff);
+            edits_n[i].y = (int16_t)(w2 & 0x3f);
+            edits_n[i].b = (uint8_t)((w2 >> 6) & 255);
+            edits_n[i].door = (uint8_t)((w2 >> 14) & 3);
+            edits_n[i].lvl = (uint8_t)(w3 & 0xf);
+        }
+        edit_count_n = nn;
     }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
@@ -2812,6 +2978,8 @@ static int load_world(const char *path)
     serial_write_int(pz >> 16);
     serial_write(" name=");
     serial_write(cur_world_name);
+    serial_write(" nether_edits=");
+    serial_write_dec((uint64_t)edit_count_n);
     serial_write("\n");
     return 1;
 }
@@ -4025,6 +4193,7 @@ static void key_place_or_use(void)
  * Every new cell is logged: "wincraft: water flow x,y,z lv=N" (or lava). */
 #define FLOW_WATER_MAX 7          /* water: 7 blocks from the source */
 #define FLOW_LAVA_MAX  3          /* Overworld lava: 3 blocks from the source */
+#define FLOW_FALL     8           /* lot 0.1.844: falling cell (not a source) */
 #define FLOW_WATER_TICKS 16384u   /* 5 game ticks = 0.25 s (dt is 1/65536 s) */
 #define FLOW_LAVA_TICKS  98304u   /* 30 game ticks = 1.5 s */
 static inline int flow_maxlv(uint8_t b)
@@ -4156,7 +4325,11 @@ static void flow_tick(uint8_t liquid)
                 if (lv == 0) continue;              /* source (or falling cell of a source) */
                 int want = -1;
                 uint8_t ab = world[widx(x, y + 1, z)];
-                if (ab == liquid) want = flow_lvl[widx(x, y + 1, z)];
+                /* lot 0.1.844: a cell under any liquid is a falling cell
+                 * (level FLOW_FALL), never a source; when the liquid above
+                 * disappears it looks at its horizontal neighbours again
+                 * and ebbs away with no neighbour left, like Minecraft */
+                if (ab == liquid) want = FLOW_FALL;
                 else {
                     int best = 1000;
                     for (int d = 0; d < 4; d++) {
@@ -4169,7 +4342,7 @@ static void flow_tick(uint8_t liquid)
                     }
                     if (best < maxlv) want = best + 1;
                 }
-                if (want < 0 || want > maxlv) { flow_ebb(liquid, x, y, z); changes++; continue; }
+                if (want < 0 || (want > maxlv && want != FLOW_FALL)) { flow_ebb(liquid, x, y, z); changes++; continue; }
                 if (want != lv) { flow_set_level(liquid, x, y, z, want); changes++; }
             }
         }
@@ -4182,18 +4355,19 @@ static void flow_tick(uint8_t liquid)
                 uint8_t b = world[idx];
                 if (b != liquid) continue;
                 int lv = flow_lvl[idx];
-                if (lv > maxlv) continue;
+                if (lv > maxlv && lv != FLOW_FALL) continue;
                 uint8_t below = world[widx(x, y - 1, z)];
                 if (below == WC_B_AIR) {
-                    /* fall straight down; a falling cell keeps its level */
+                    /* fall straight down: the cell below is a falling cell
+                     * (FLOW_FALL), never a source */
                     if (cell_hits_player(x, y - 1, z)) continue;
-                    flow_place(b, x, y - 1, z, lv, 0);
+                    flow_place(b, x, y - 1, z, FLOW_FALL, 0);
                     rebuild_faces_around(x, z);
                     light_update_at(x, z);
                     changes++;
                     continue;   /* falls first, spreads sideways only when supported */
                 }
-                if (lv >= maxlv) continue;
+                if (lv != FLOW_FALL && lv >= maxlv) continue;
                 for (int d = 0; d < 4 && changes < 8; d++) {
                     int nx = x + dxs[d], nz = z + dzs[d];
                     if (nx < 1 || nx >= WX - 1 || nz < 1 || nz >= WZ - 1) continue;
@@ -4201,7 +4375,7 @@ static void flow_tick(uint8_t liquid)
                     uint8_t under = world[widx(nx, y - 1, nz)];
                     if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
                     if (cell_hits_player(nx, y, nz)) continue;
-                    flow_place(b, nx, y, nz, lv + 1, 0);
+                    flow_place(b, nx, y, nz, lv == FLOW_FALL ? 1 : lv + 1, 0);
                     rebuild_faces_around(nx, nz);
                     light_update_at(nx, nz);
                     changes++;
@@ -5275,8 +5449,7 @@ static void cheat_digest(int ax, int az)
  * an obsidian frame (4 wide, 5 high, 2x3 interior) fills the interior with
  * portal blocks; standing in a portal for 2 s travels to the Nether, and
  * the return portal of the arrival shelf brings the player back. */
-static fix ow_px, ow_py, ow_pz;
-static int ow_yaw, ow_pitch, ow_org_x, ow_org_z;
+
 
 static int portal_frame_cells(int ix, int iy, int iz, int axis)
 {
@@ -5334,9 +5507,9 @@ static int try_light_portal(int bx, int by, int bz)
     return 0;
 }
 
-static void count_nether_stats(int *nr, int *ss, int *gl, int *qz, int *lv)
+static void count_nether_stats(int *nr, int *ss, int *gl, int *qz, int *lv, int *nb, int *nf)
 {
-    int a = 0, b = 0, c = 0, d = 0, e = 0;
+    int a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0;
     for (int y = 0; y < WY; y++)
         for (int z = 0; z < WZ; z++)
             for (int x = 0; x < WX; x++) {
@@ -5346,8 +5519,10 @@ static void count_nether_stats(int *nr, int *ss, int *gl, int *qz, int *lv)
                 else if (q == WC_B_GLOWSTONE) c++;
                 else if (q == WC_B_NETHER_QUARTZ_ORE) d++;
                 else if (q == WC_B_LAVA) e++;
+                else if (q == WC_B_NETHER_BRICKS) f++;
+                else if (q == WC_B_NETHER_BRICK_FENCE) g++;
             }
-    *nr = a; *ss = b; *gl = c; *qz = d; *lv = e;
+    *nr = a; *ss = b; *gl = c; *qz = d; *lv = e; *nb = f; *nf = g;
 }
 
 static void enter_nether(void)
@@ -5418,14 +5593,54 @@ static void enter_nether(void)
     light_rebuild_all();
     view_valid = 0;
     compute_target();
-    int nr, ss, gl, qz, lv;
-    count_nether_stats(&nr, &ss, &gl, &qz, &lv);
+    int nr, ss, gl, qz, lv, nb, nf;
+    count_nether_stats(&nr, &ss, &gl, &qz, &lv, &nb, &nf);
     serial_write("wincraft: dimension nether netherrack=");
     serial_write_dec((uint64_t)nr);
     serial_write(" soul_sand="); serial_write_dec((uint64_t)ss);
     serial_write(" glowstone="); serial_write_dec((uint64_t)gl);
     serial_write(" quartz="); serial_write_dec((uint64_t)qz);
-    serial_write(" lava="); serial_write_dec((uint64_t)lv); serial_write("\n");
+    serial_write(" lava="); serial_write_dec((uint64_t)lv);
+    serial_write(" bricks="); serial_write_dec((uint64_t)nb);
+    serial_write(" fence="); serial_write_dec((uint64_t)nf); serial_write("\n");
+    /* lot 0.1.844: the Nether edits restored from the save, counted in the
+     * window; the fortress anchor nearest to the window centre (local coords) */
+    {
+        int applied = 0;
+        for (int i = 0; i < edit_count_n; i++) {
+            int lx = edits_n[i].x - org_x, lz = edits_n[i].z - org_z;
+            if (lx >= 0 && lx < WX && lz >= 0 && lz < WZ) applied++;
+        }
+        serial_write("wincraft: nether edits=");
+        serial_write_dec((uint64_t)edit_count_n);
+        serial_write(" applied="); serial_write_dec((uint64_t)applied);
+        serial_write("\n");
+    }
+    {
+        int ca0 = fort_floor_div(org_x - FORT_ARM), ca1 = fort_floor_div(org_x + WX + FORT_ARM);
+        int cb0 = fort_floor_div(org_z - FORT_ARM), cb1 = fort_floor_div(org_z + WZ + FORT_ARM);
+        int found = 0, fx = 0, fy = 0, fz = 0;
+        for (int cj = cb0; cj <= cb1; cj++)
+            for (int ci = ca0; ci <= ca1; ci++) {
+                int ax, az, fyy;
+                if (!fort_anchor(ci, cj, world_seed, &ax, &az, &fyy)) continue;
+                /* nearest anchor to the window centre among those in reach */
+                int lx = ax - org_x, lz = az - org_z;
+                if (lx < -FORT_ARM || lx > WX + FORT_ARM || lz < -FORT_ARM || lz > WZ + FORT_ARM) continue;
+                int d1 = lx > WX / 2 ? lx - WX / 2 : WX / 2 - lx;
+                int d2 = lz > WZ / 2 ? lz - WZ / 2 : WZ / 2 - lz;
+                int o1 = fx > WX / 2 ? fx - WX / 2 : WX / 2 - fx;
+                int o2 = fz > WZ / 2 ? fz - WZ / 2 : WZ / 2 - fz;
+                if (!found || d1 + d2 < o1 + o2) { fx = lx; fy = fyy; fz = lz; found = 1; }
+            }
+        if (found) {
+            serial_write("wincraft: nether fortress x=");
+            serial_write_int(fx);
+            serial_write(" y="); serial_write_int(fy);
+            serial_write(" z="); serial_write_int(fz);
+            serial_write("\n");
+        }
+    }
     serial_write("wincraft: nether portal arrived x=");
     serial_write_dec((uint64_t)ix); serial_write(" y=");
     serial_write_dec((uint64_t)iy); serial_write(" z=");
@@ -6358,10 +6573,10 @@ static void seam_flow(int dx, int dz)
                     if (b != WC_B_WATER && b != WC_B_LAVA) continue;
                     int lv = flow_lvl[idx];
                     int maxlv = flow_maxlv(b);
-                    if (lv >= maxlv) continue;
+                    if (lv != FLOW_FALL && lv >= maxlv) continue;
                     if (world[widx(x, y - 1, z)] == WC_B_AIR) {
                         if (cell_hits_player(x, y - 1, z)) continue;
-                        flow_place(b, x, y - 1, z, lv, 1);
+                        flow_place(b, x, y - 1, z, FLOW_FALL, 1);
                         changes++; made++;
                         if (b == WC_B_WATER) mw++; else ml++;
                         continue;   /* falls first, spreads sideways only when supported */
@@ -6376,7 +6591,7 @@ static void seam_flow(int dx, int dz)
                          * step of the new strip on the next pass */
                         if (under == WC_B_WATER || under == WC_B_LAVA) continue;
                         if (cell_hits_player(nx, y, nz)) continue;
-                        flow_place(b, nx, y, nz, lv + 1, 1);
+                        flow_place(b, nx, y, nz, lv == FLOW_FALL ? 1 : lv + 1, 1);
                         changes++; made++;
                         if (b == WC_B_WATER) mw++; else ml++;
                     }
@@ -6392,6 +6607,60 @@ static void seam_flow(int dx, int dz)
     serial_write(" org x="); serial_write_int(org_x);
     serial_write(" z="); serial_write_int(org_z);
     serial_write("\n");
+}
+
+/* lot 0.1.844: after a slide, catch up the recession of the flowing cells
+ * across the whole window: a cell whose source is gone while the band moved
+ * ebbs or takes its new level at once instead of staying behind the player
+ * (the flow tick only looks 8 blocks around the player). */
+static void flow_ebb_catchup(void)
+{
+    static const int dxs[4] = { 1, -1, 0, 0 };
+    static const int dzs[4] = { 0, 0, 1, -1 };
+    int nw = 0, nl = 0, done = 0;
+    for (int pass = 0; pass < 4 && done < 128; pass++) {
+        int changes = 0;
+        for (int y = 1; y < WY - 1 && done < 128; y++)
+            for (int z = 1; z < WZ - 1 && done < 128; z++)
+                for (int x = 1; x < WX - 1 && done < 128; x++) {
+                    int idx = widx(x, y, z);
+                    uint8_t b = world[idx];
+                    if (b != WC_B_WATER && b != WC_B_LAVA) continue;
+                    if (b == WC_B_WATER && dim) continue;
+                    int lv = flow_lvl[idx];
+                    if (lv == 0) continue;
+                    int maxlv = flow_maxlv(b);
+                    int want = -1;
+                    if (world[widx(x, y + 1, z)] == b) want = FLOW_FALL;
+                    else {
+                        int best = 1000;
+                        for (int d = 0; d < 4; d++) {
+                            int nx = x + dxs[d], nz = z + dzs[d];
+                            if (nx < 1 || nx >= WX - 1 || nz < 1 || nz >= WZ - 1) continue;
+                            int ni = widx(nx, y, nz);
+                            if (world[ni] != b) continue;
+                            int nl2 = flow_lvl[ni];
+                            if (nl2 < best) best = nl2;
+                        }
+                        if (best < maxlv) want = best + 1;
+                    }
+                    if (want < 0) {
+                        flow_ebb(b, x, y, z);
+                        if (b == WC_B_WATER) nw++; else nl++;
+                        changes++; done++;
+                    } else if (want != lv) {
+                        flow_set_level(b, x, y, z, want);
+                        changes++;
+                    }
+                }
+        if (!changes) break;
+    }
+    if (nw || nl) {
+        serial_write("wincraft: ebb catchup water=");
+        serial_write_dec((uint64_t)nw);
+        serial_write(" lava="); serial_write_dec((uint64_t)nl);
+        serial_write("\n");
+    }
 }
 
 /* Slide the window by dx or dz (+-SHIFT); the new strip is the prepared one
@@ -6471,6 +6740,7 @@ static void window_slide(int dx, int dz)
     }
     apply_edits_box(dx ? s0 : 0, dx ? s1 : WX, dz ? s0 : 0, dz ? s1 : WZ);
     seam_flow(dx, dz);       /* water and lava run on across the seam */
+    flow_ebb_catchup();      /* lot 0.1.844: recession caught up across the band */
     /* face lists follow the blocks; then the chunks of the new strip and the
      * chunk line that borders it on the inside are filled again */
     chunk_lists_move(dx, dz);

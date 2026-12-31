@@ -69,6 +69,8 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "glowstone", WC_B_GLOWSTONE }, { "quartz_ore", WC_B_NETHER_QUARTZ_ORE },
         { "nether_quartz_ore", WC_B_NETHER_QUARTZ_ORE },
         { "nether_portal", WC_B_NETHER_PORTAL },
+        { "nether_bricks", WC_B_NETHER_BRICKS }, { "nether_brick", WC_B_NETHER_BRICKS },
+        { "nether_fence", WC_B_NETHER_BRICK_FENCE }, { "nether_brick_fence", WC_B_NETHER_BRICK_FENCE },
         { "flint", WC_I_FLINT }, { "silex", WC_I_FLINT },
         { "flint_and_steel", WC_I_FLINT_AND_STEEL }, { "briquet", WC_I_FLINT_AND_STEEL },
         { "quartz", WC_I_QUARTZ },

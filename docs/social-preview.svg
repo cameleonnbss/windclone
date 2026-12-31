@@ -32,7 +32,7 @@
 <g transform="translate(78 474)">
 <rect width="384" height="54" rx="27" fill="#ffffff"/>
 <circle cx="32" cy="27" r="6" fill="#0078d4"/>
-<text x="52" y="35" font-family="Selawik, DejaVu Sans, sans-serif" font-size="19" letter-spacing="0.6" fill="#005a9e">BETA · 0.1.842 · 31 Dec 2026</text>
+<text x="52" y="35" font-family="Selawik, DejaVu Sans, sans-serif" font-size="19" letter-spacing="0.6" fill="#005a9e">BETA · 0.1.847 · 31 Dec 2026</text>
 </g>
 <text x="78" y="586" font-family="Selawik, DejaVu Sans, sans-serif" font-size="20" fill="#c6e2ff">github.com/cameleonnbss/windclone</text>
 <text x="1202" y="586" text-anchor="end" font-family="Crimson Text, DejaVu Serif, serif" font-style="italic" font-size="22" fill="#eaf5ff">from scratch. in the open.</text>

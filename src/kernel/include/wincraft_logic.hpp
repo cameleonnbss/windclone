@@ -693,7 +693,7 @@ inline int mine_require(int block) {
         return 3;
     case WC_B_OBSIDIAN:
         return 4;               /* diamond pickaxe only, like Minecraft */
-    case WC_B_NETHER_QUARTZ_ORE:
+    case WC_B_NETHER_QUARTZ_ORE: case WC_B_NETHER_BRICKS: case WC_B_NETHER_BRICK_FENCE:
         return 1;
     default:
         return 0;

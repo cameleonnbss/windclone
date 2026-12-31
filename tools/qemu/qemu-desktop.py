@@ -35294,12 +35294,12 @@ def run_w11837_scenario(iso, shot=None):
     print("    ok: w11837 -> desinstallation reelle, Bluetooth appairer/retirer, historique MAJ, ecran de verrouillage, barre des taches (info-bulle/Fermer), tuiles, details, F2 extension conservee, Bloc-notes Ctrl+F/H/remplacer tout, bureaux virtuels creer/changer/fermer/deplacer, persistance")
 
 
-def run_w11846_scenario(iso, shot=None):
+def run_w11848_scenario(iso, shot=None):
     """0.1.846 : Paint reel. Crayon, trait, rectangle, pot de peinture (zone
     de meme couleur), gomme, couleur/taille de pinceau, annuler, enregistrement
     PNG via le VFS puis reouverture identique par checksum du canevas."""
-    disk = _fresh_disk("w11846")
-    log, monp, qmpp = ("/tmp/wc-w11846.log", "/tmp/wc-w11846-mon", "/tmp/wc-w11846-qmp")
+    disk = _fresh_disk("w11848")
+    log, monp, qmpp = ("/tmp/wc-w11848.log", "/tmp/wc-w11848-mon", "/tmp/wc-w11848-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         _wc_clean_desktop(mon, W, H)
@@ -35353,23 +35353,23 @@ def run_w11846_scenario(iso, shot=None):
         mon.key("s")
         _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
         time.sleep(0.3)
-        mon.type_text("/docs/w11846.png")
+        mon.type_text("/docs/w11848.png")
         mon.key("ret")
-        _settings_wait_after(log, mark, r"paint: saved docs/w11846\.png \(png\)", 25)
+        _settings_wait_after(log, mark, r"paint: saved docs/w11848\.png \(png\)", 25)
         _, sm = _settings_wait_after(log, mark, r"paint: saved checksum ([0-9a-f]{8})", 20)
         saved_sum = sm.group(1)
         mark = _log_size(log)
         mon.key("o")
         _settings_wait_after(log, mark, r"paint: open dialog", 20)
         time.sleep(0.3)
-        mon.type_text("/docs/w11846.png")
+        mon.type_text("/docs/w11848.png")
         mon.key("ret")
-        _, pm = _settings_wait_after(log, mark, r"paint: loaded docs/w11846\.png \((\d+) painted pixels\)", 25)
+        _, pm = _settings_wait_after(log, mark, r"paint: loaded docs/w11848\.png \((\d+) painted pixels\)", 25)
         if int(pm.group(1)) <= 0:
-            raise SystemExit("w11846: paint reopened with 0 painted pixels")
+            raise SystemExit("w11848: paint reopened with 0 painted pixels")
         _, lm = _settings_wait_after(log, mark, r"paint: loaded checksum ([0-9a-f]{8})", 20)
         if saved_sum != lm.group(1):
-            raise SystemExit("w11846: paint checksum differs saved=%s loaded=%s" % (saved_sum, lm.group(1)))
+            raise SystemExit("w11848: paint checksum differs saved=%s loaded=%s" % (saved_sum, lm.group(1)))
         time.sleep(0.45)
         _shot_png(mon, "/tmp/wc-w11-846-paint.png")
         if shot:
@@ -35377,7 +35377,7 @@ def run_w11846_scenario(iso, shot=None):
         close_focused(r"paint: closed")
     finally:
         _wc_close(proc, mon)
-    print("    ok: w11846 -> Paint (crayon/trait/rectangle/pot/gomme/couleur/taille/annuler, PNG enregistre via VFS et rouvert identique par checksum)")
+    print("    ok: w11848 -> Paint (crayon/trait/rectangle/pot/gomme/couleur/taille/annuler, PNG enregistre via VFS et rouvert identique par checksum)")
 
 
 def main():
@@ -35408,8 +35408,8 @@ def main():
     if sc == "w11837maj":
         run_w11837maj_scenario(iso, shot)
         return
-    if sc == "w11846":
-        run_w11846_scenario(iso, shot)
+    if sc == "w11848":
+        run_w11848_scenario(iso, shot)
         return
     if sc == "gauss684":
         run_gauss684_scenario(iso, shot)
@@ -35964,7 +35964,7 @@ def main():
             ("quotidien", run_quotidien_scenario),
             ("w11837", run_w11837_scenario),
             ("w11837maj", run_w11837maj_scenario),
-            ("w11846", run_w11846_scenario),
+            ("w11848", run_w11848_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),

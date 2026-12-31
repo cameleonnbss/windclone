@@ -7,24 +7,25 @@ real PS/2 mouse and keyboard input through
 monitor/QMP path as `tools/qemu/qemu-desktop.py`. They are not mock-ups.
 
 <!-- readme:captures:start -->
-## README set — version 0.1.842
+## README set — version 0.1.847
 
-Built from the `0.1.842` source tree and captured with
+Built from the `0.1.847` source tree and captured with
 `python3 tools/shots/readme-shots.py all`. Screen size is 1024×768,
 default account `user`, local date 31 December 2026.
 
 | File | What it shows |
 |---|---|
-| `desktop-0.1.842.png` | Desktop — Windows 11-style wallpaper, icons and taskbar. |
-| `start-menu-0.1.842.png` | Start menu — pinned apps, search and power controls. |
-| `explorer-0.1.842.png` | Explorer — navigation pane, ribbon, address bar and files. |
-| `browser-github-0.1.842.png` | Browser — `github.com/cameleonnbss/windclone` over HTTPS. |
-| `browser-wikipedia-0.1.842.png` | Browser — the French Wikipedia article on Windows 11. |
-| `wincraft-0.1.842.png` | WinCraft — survival world with trees, water, a mob and the hotbar. |
-| `wincraft-0.1.842-nether.png` | WinCraft — the Nether from the return-portal shelf: lava sea under the crimson fog (`tools/tests/wincraft-nether-test.py`). |
-| `doom-0.1.842.png` | DOOM — E1M1 with the Freedoom IWAD, pistol and status bar. |
-| `win32-exe-0.1.842.png` | Windows `.exe` — TinyNotebook, a real Win32 window, running over the terminal. |
-| `unix-terminal-0.1.842.png` | Unix terminal — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |
+| `desktop-0.1.847.png` | Desktop — Windows 11-style wallpaper, icons and taskbar. |
+| `start-menu-0.1.847.png` | Start menu — pinned apps, search and power controls. |
+| `explorer-0.1.847.png` | Explorer — navigation pane, ribbon, address bar and files. |
+| `browser-github-0.1.847.png` | Browser — `github.com/cameleonnbss/windclone` over HTTPS. |
+| `browser-wikipedia-0.1.847.png` | Browser — the French Wikipedia article on Windows 11. |
+| `wincraft-0.1.847.png` | WinCraft — survival world with trees, water, a mob and the hotbar. |
+| `wincraft-0.1.847-nether.png` | WinCraft — the Nether from the return-portal shelf: lava sea under the crimson fog (`tools/tests/wincraft-nether-test.py`). |
+| `wincraft-0.1.847-fortress.png` | WinCraft — inside a Nether fortress: nether brick corridor, fences and the crimson fog (`tools/tests/wincraft-nether-test.py`). |
+| `doom-0.1.847.png` | DOOM — E1M1 with the Freedoom IWAD, pistol and status bar. |
+| `win32-exe-0.1.847.png` | Windows `.exe` — TinyNotebook, a real Win32 window, running over the terminal. |
+| `unix-terminal-0.1.847.png` | Unix terminal — POSIX `sh`: `uname`, `/etc/os-release`, root tree, `id` and `df -h`. |
 
 The capture script needs a built ISO (`make`) and QEMU:
 
