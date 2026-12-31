@@ -62,6 +62,7 @@ static void put_mode(unsigned mode)
     m[0] = (mode & 0170000) == 0040000 ? 'd' :
            (mode & 0170000) == 0120000 ? 'l' :
            (mode & 0170000) == 0010000 ? 'p' :
+           (mode & 0170000) == 0060000 ? 'b' :
            (mode & 0170000) == 0020000 ? 'c' : '-';
     m[1] = mode & 0400 ? 'r' : '-';
     m[2] = mode & 0200 ? 'w' : '-';
@@ -89,7 +90,14 @@ static void print_ent(const struct ls_ent *e)
 {
     if (opt_l) {
         put_mode(e->st.mode);
-        put_dec((unsigned long)e->st.size);
+        if ((e->st.mode & 0170000) == 0020000 ||
+            (e->st.mode & 0170000) == 0060000) {
+            put_dec((unsigned long)e->st.rdev_major);
+            put_str(", ");
+            put_dec((unsigned long)e->st.rdev_minor);
+        } else {
+            put_dec((unsigned long)e->st.size);
+        }
         put_str(" ");
         put_str(e->name);
         put_str("\n");

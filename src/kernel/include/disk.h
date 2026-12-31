@@ -16,6 +16,26 @@
 #include "fat.h"
 
 #define VOLUME_MAX (1 + FAT_MAX_VOLUMES)
+#define DISK_HW_MAX 8
+#define DISK_PART_MAX 32
+
+struct wc_disk_info {
+    int      slot;
+    char     name[8];       /* sda, sdb ... */
+    uint64_t sectors;
+    char     model[41];
+};
+
+struct wc_part_info {
+    char     name[16];      /* sda1 ... */
+    int      slot;
+    int      index;         /* entry slot (MBR 0..3, GPT 0..n) */
+    uint32_t start;
+    uint32_t sectors;
+    uint8_t  type;          /* MBR type byte, 0xEE for GPT */
+    uint8_t  gpt;
+    uint8_t  type_guid[16];
+};
 
 struct wc_volume_info {
     char     letter;
@@ -43,6 +63,15 @@ int  volume_by_letter(char letter, struct wc_volume_info *out);
 /* Syntax check for "X:" / "X:/..." paths. Returns 1 and sets letter/rest. */
 int  volume_is_drive_path(const char *path, char *letter, const char **rest);
 
+int  disk_hw_count(void);
+int  disk_hw_get(int i, struct wc_disk_info *out);
+int  disk_part_count(void);
+int  disk_part_get(int i, struct wc_part_info *out);
+int  disk_find_dev(const char *dev, int *slot, uint32_t *start,
+                   uint32_t *sectors, int *is_part);
+void disk_rescan(void);
+void disk_reload_volumes(void);
+void disk_volumes_refresh(void);
 int  disk_ata_count(void);
 int  disk_data_slot(void);
 /* Forget the mounted data disk after the installer wrote a raw image over it,

@@ -26,8 +26,11 @@
 #include "perm.h"
 #include "rtc.h"
 #include "utime_core.h"
+#include "devfs.h"
+#include "ata.h"
 
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid);
+static void console_write(int fd, const void *buf, uint64_t len);
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -52,6 +55,10 @@ struct open_file {
     int             refs;      /* descriptor references (dup/fork share it) */
     int             procfs;    /* 1 = virtual /proc or /sys file               */
     int             dev;       /* virtual /dev char device kind (0=none)       */
+    int             blk;       /* 1 = raw block device (/dev/sd*)               */
+    int             blk_slot;
+    uint32_t        blk_start;
+    uint32_t        blk_sectors;
     int             append;    /* WC_O_APPEND: write at current end             */
     int             store;     /* tmpfs store id this descriptor holds          */
     char            proc_path[TMPFS_NAME_MAX];
@@ -62,16 +69,6 @@ struct open_file {
     struct wc_inode *inode;   /* inode du chemin (couche montages/inodes) */
 };
 
-static int dev_kind(const char *path)
-{
-    static const char *const names[] = { "null", "zero", "full", "random", "urandom" };
-    if (path == NULL || strncmp(path, "/dev/", 5) != 0)
-        return 0;
-    for (int i = 0; i < 5; i++)
-        if (strcmp(path + 5, names[i]) == 0)
-            return i + 1;
-    return 0;
-}
 
 static void set_open_path(struct open_file *f, const char *p)
 {
@@ -485,6 +482,35 @@ static int route_path(const char *path, char *scratch, size_t cap,
     *fatvol = -1;
     *out = path;
     if (path == NULL) return 0;
+    if (path[0] == '/') {
+        const struct wc_mount *best = NULL;
+        size_t best_len = 0;
+        for (int i = 0; i < mount_count(); i++) {
+            const struct wc_mount *m = mount_at(i);
+            if (m == NULL || m->fat_vol < 0)
+                continue;
+            size_t ml = strlen(m->path);
+            if (strncmp(path, m->path, ml) == 0 &&
+                (path[ml] == '\0' || path[ml] == '/') && ml > best_len) {
+                best = m;
+                best_len = ml;
+            }
+        }
+        if (best != NULL) {
+            const char *rest = path + best_len;
+            while (*rest == '/')
+                rest++;
+            size_t n = 0;
+            while (rest[n] && n + 1 < cap) {
+                scratch[n] = rest[n];
+                n++;
+            }
+            scratch[n] = '\0';
+            *out = scratch;
+            *fatvol = best->fat_vol;
+            return 0;
+        }
+    }
     char letter;
     const char *rest = NULL;
     if (!volume_is_drive_path(path, &letter, &rest))
@@ -515,15 +541,42 @@ static int route_path(const char *path, char *scratch, size_t cap,
     return 0;
 }
 
+/* True when a path sits on a read-only mount (or a read-only FAT volume). */
+static int path_readonly(const char *path)
+{
+    if (path == NULL)
+        return 0;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rp = NULL;
+    int fv = -1;
+    if (route_path(path, scratch, sizeof scratch, &rp, &fv) == 0 && fv >= 0) {
+        struct fat_vol *v = fat_volume_at(fv);
+        if (v != NULL && v->read_only)
+            return 1;
+    }
+    const struct wc_mount *best = NULL;
+    size_t best_len = 0;
+    for (int i = 0; i < mount_count(); i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL || strcmp(m->path, "/") == 0)
+            continue;
+        size_t ml = strlen(m->path);
+        if (strncmp(path, m->path, ml) == 0 &&
+            (path[ml] == '\0' || path[ml] == '/') && ml > best_len) {
+            best = m;
+            best_len = ml;
+        }
+    }
+    return best != NULL && best->readonly;
+}
+
 /* Real runtime mounts: tmpfs bind layers on existing directories.  The
  * kernel mount table drives /proc/mounts and mount(8); unmounting removes
  * every tmpfs entry and link that lived under the mount point. */
-int vfs_mount(const char *source, const char *target, const char *fstype,
-              uint64_t quota_bytes)
+int vfs_mount_flags(const char *source, const char *target, const char *fstype,
+                    uint64_t quota_bytes, int readonly)
 {
     if (source == NULL || target == NULL || fstype == NULL)
-        return WC_EINVAL;
-    if (strcmp(fstype, "tmpfs") != 0)
         return WC_EINVAL;
     if (unixfs_isdir(target) != 1)
         return WC_ENOENT;
@@ -533,16 +586,92 @@ int vfs_mount(const char *source, const char *target, const char *fstype,
         return WC_EBUSY;
     if (mount_exact(target))
         return WC_EBUSY;
+    if (strncmp(source, "/dev/", 5) == 0) {
+        int slot = -1, is_part = 0;
+        uint32_t start = 0, sectors = 0;
+        if (disk_find_dev(source, &slot, &start, &sectors, &is_part) != 0)
+            return WC_ENOENT;
+        int fi = -1;
+        for (int i = 0; i < fat_volume_count(); i++) {
+            struct fat_vol *v = fat_volume_at(i);
+            if (v != NULL && v->ata_slot == slot && v->part_lba == start) {
+                fi = i;
+                break;
+            }
+        }
+        int added = 0;
+        if (fi < 0) {
+            fi = fat_mount(slot, start, sectors);
+            if (fi < 0)
+                return WC_EINVAL;
+            added = 1;
+        }
+        struct fat_vol *fv = fat_volume_at(fi);
+        if (fv == NULL)
+            return WC_EINVAL;
+        if (readonly) {
+            fv->read_only = 1;
+        } else {
+            int ro_other = 0;
+            for (int i = 0; i < mount_count(); i++) {
+                const struct wc_mount *om = mount_at(i);
+                if (om != NULL && om->fat_vol == fi && om->readonly)
+                    ro_other = 1;
+            }
+            if (!ro_other)
+                fv->read_only = 0;
+        }
+        char ftype[16];
+        int ti = 0;
+        const char *ts = fv->type[0] ? fv->type : "fat16";
+        while (ts[ti] != '\0' && ti < (int)sizeof ftype - 1) {
+            char c = ts[ti];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            ftype[ti] = c;
+            ti++;
+        }
+        ftype[ti] = '\0';
+        if (mount_add_fat(target, ftype, source, readonly, fi) != 0)
+            return WC_ENOSPC;
+        if (added)
+            disk_volumes_refresh();
+        return 0;
+    }
+    if (strcmp(fstype, "tmpfs") != 0)
+        return WC_EINVAL;
     int sid = tmpfs_store_new(quota_bytes, 0);
     if (sid < 0)
         return sid;
     unsigned slots = 0;
     uint64_t bytes = 0;
     tmpfs_store_info(sid, NULL, NULL, &bytes, &slots);
-    if (mount_add_ex(target, "tmpfs", source, 0, sid, bytes, slots) != 0) {
+    if (mount_add_ex(target, "tmpfs", source, readonly, sid, bytes, slots) != 0) {
         tmpfs_store_detach(sid, 1);
         return WC_ENOSPC;
     }
+    return 0;
+}
+
+int vfs_mount(const char *source, const char *target, const char *fstype,
+              uint64_t quota_bytes)
+{
+    return vfs_mount_flags(source, target, fstype, quota_bytes, 0);
+}
+
+int vfs_remount(const char *target, int readonly)
+{
+    if (target == NULL)
+        return WC_EINVAL;
+    const struct wc_mount *m = mount_find(target);
+    if (m == NULL)
+        return WC_EINVAL;
+    if (m->fat_vol >= 0) {
+        struct fat_vol *fv = fat_volume_at(m->fat_vol);
+        if (fv != NULL)
+            fv->read_only = readonly ? 1 : 0;
+    }
+    if (mount_set_readonly(target, readonly ? 1 : 0) != 0)
+        return WC_EINVAL;
     return 0;
 }
 
@@ -555,10 +684,17 @@ int vfs_umount(const char *target, int lazy)
         strcmp(target, "/dev") == 0)
         return WC_EBUSY;
     const struct wc_mount *m = mount_find(target);
-    if (m == NULL || m->store < 2)
+    if (m == NULL)
         return WC_EINVAL;
     if (!lazy && proc_any_cwd_under(target))
         return WC_EBUSY;
+    if (m->fat_vol >= 0) {
+        if (mount_remove(target) != 0)
+            return WC_EINVAL;
+        return 0;
+    }
+    if (m->store < 2)
+        return WC_EINVAL;
     int sid = m->store;
     int dr = tmpfs_store_detach(sid, lazy);
     if (dr < 0)
@@ -884,8 +1020,16 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0)
         return rr;
-    if (fatvol >= 0)
+    if (fatvol >= 0) {
+        struct fat_vol *fv = fat_volume_at(fatvol);
+        if (fv != NULL && fv->read_only &&
+            (flags & WC_O_ACCMODE) != WC_O_RDONLY)
+            return WC_EROFS;
         return fat_vfs_open(fatvol, rpath, flags, full_path);
+    }
+    if (path_readonly(full_path) &&
+        (flags & WC_O_ACCMODE) != WC_O_RDONLY)
+        return WC_EROFS;
     path = rpath;
     if (path[0] == '\0')
         return WC_EINVAL;
@@ -902,10 +1046,10 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     const int trunc  = (flags & WC_O_TRUNC) != 0;
     const int append = (flags & WC_O_APPEND) != 0;
 
-    /* Virtual /dev character devices. */
+    /* devtmpfs nodes: character devices and raw block devices. */
     {
-        int dk = dev_kind(path);
-        if (dk > 0) {
+        struct devfs_node dn;
+        if (devfs_find(path, &dn)) {
             if (create && excl)
                 return WC_EEXIST;
             if (unixfs_isdir(path) == 1)
@@ -924,8 +1068,25 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
             f->fat = 0;
             f->fat_dirty = 0;
             f->procfs = 0;
-            f->dev = dk;
+            f->dev = 0;
+            f->blk = 0;
             f->append = 0;
+            if (dn.type == DEVFS_TYPE_BLOCK) {
+                if (want_write && (flags & WC_O_TRUNC))
+                    return WC_EINVAL;
+                f->blk = 1;
+                f->blk_slot = dn.disk_slot;
+                f->blk_start = dn.part_start;
+                f->blk_sectors = dn.part_sectors;
+                f->size = (uint64_t)dn.part_sectors * 512ULL;
+                f->writable = want_write ? (uint8_t *)1 : NULL;
+            } else {
+                f->dev = dn.kind;
+                if (f->dev == DEVFS_KIND_NONE)
+                    f->dev = DEVFS_KIND_GENERIC;
+                if (want_write)
+                    f->writable = (uint8_t *)1;
+            }
             set_open_path(f, path);
             f->inode = inode_get(path, WC_INODE_VIRT);
             return (int64_t)(3 + (int)(f - slots));
@@ -1137,10 +1298,33 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
      * loop finds EOF without special-casing the last chunk. */
     if (f->procfs)
         return procfs_read(f->proc_path, off, buf, len);
+    if (f->blk) {
+        uint64_t total = (uint64_t)f->blk_sectors * 512ULL;
+        if (off >= total)
+            return 0;
+        uint64_t n = len;
+        if (n > total - off)
+            n = total - off;
+        uint8_t sec[512];
+        uint64_t done = 0;
+        while (done < n) {
+            uint64_t pos = off + done;
+            uint64_t lba = (uint64_t)f->blk_start + pos / 512ULL;
+            uint32_t insec = (uint32_t)(pos % 512ULL);
+            uint32_t chunk = 512u - insec;
+            if (chunk > n - done)
+                chunk = (uint32_t)(n - done);
+            if (ata_dev_read(f->blk_slot, lba, 1, sec) != 0)
+                return done > 0 ? (int64_t)done : WC_EINVAL;
+            memcpy((uint8_t *)buf + done, sec + insec, chunk);
+            done += chunk;
+        }
+        return (int64_t)done;
+    }
     if (f->dev) {
-        if (f->dev == 1)
+        if (f->dev == DEVFS_KIND_NULL)
             return 0;                        /* /dev/null */
-        if (f->dev == 4) {                   /* /dev/random, /dev/urandom */
+        if (f->dev == DEVFS_KIND_RANDOM || f->dev == DEVFS_KIND_URANDOM) {
             static uint64_t rng = 0x9e3779b97f4a7c15ULL;
             unsigned char *d = (unsigned char *)buf;
             rng ^= (uint64_t)vfs_owner() * 0x2545F4914F6CDD1DULL +
@@ -1152,6 +1336,11 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
                 d[i] = (unsigned char)((rng >> ((i & 7u) * 8)) & 0xFFu);
             }
             return (int64_t)len;
+        }
+        if (f->dev == DEVFS_KIND_TTY) {
+            /* No scheduler-driven tty queue here: an idle tty read reports
+             * end-of-file until the interactive shell attaches stdin. */
+            return 0;
         }
         memset(buf, 0, (size_t)len);         /* /dev/zero and /dev/full */
         return (int64_t)len;
@@ -1574,6 +1763,8 @@ int64_t vfs_truncate(const char *path, uint64_t len)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    if (path_readonly(path))
+        return WC_EROFS;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1666,15 +1857,64 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
         return wr;
     }
     if (f->dev) {
-        if (f->dev == 3)
+        if (f->dev == DEVFS_KIND_FULL)
             return WC_ENOSPC;                /* /dev/full */
+        if (f->dev == DEVFS_KIND_TTY) {
+            console_write(fd, buf, len);
+            return (int64_t)len;
+        }
+        if (f->writable == NULL)
+            return WC_EBADF;
         return (int64_t)len;                 /* discarded */
+    }
+    if (f->blk) {
+        if (f->writable == NULL)
+            return WC_EBADF;
+        uint64_t total = (uint64_t)f->blk_sectors * 512ULL;
+        if (f->offset >= total)
+            return WC_ENOSPC;
+        uint64_t n = len;
+        if (n > total - f->offset)
+            n = total - f->offset;
+        uint8_t sec[512];
+        static uint8_t blkbuf[8192];
+        uint64_t done = 0;
+        while (done < n) {
+            uint64_t pos = f->offset + done;
+            uint64_t lba = (uint64_t)f->blk_start + pos / 512ULL;
+            uint32_t insec = (uint32_t)(pos % 512ULL);
+            if (insec == 0 && n - done >= 512) {
+                uint32_t ns = (uint32_t)((n - done) / 512ULL);
+                if (ns > 16)
+                    ns = 16;
+                memcpy(blkbuf, (const uint8_t *)buf + done, (size_t)ns * 512);
+                if (ata_dev_write(f->blk_slot, lba, ns, blkbuf) != 0)
+                    return done > 0 ? (int64_t)done : WC_EINVAL;
+                done += (uint64_t)ns * 512;
+                continue;
+            }
+            uint32_t chunk = 512u - insec;
+            if (chunk > n - done)
+                chunk = (uint32_t)(n - done);
+            if (ata_dev_read(f->blk_slot, lba, 1, sec) != 0)
+                return done > 0 ? (int64_t)done : WC_EINVAL;
+            memcpy(sec + insec, (const uint8_t *)buf + done, chunk);
+            if (ata_dev_write(f->blk_slot, lba, 1, sec) != 0)
+                return done > 0 ? (int64_t)done : WC_EINVAL;
+            done += chunk;
+        }
+        f->offset += n;
+        return (int64_t)n;
     }
     if (f->writable == NULL)
         return WC_EBADF;      /* read-only object or read-only open */
     if (f->append)
         f->offset = current_size(f);
-
+    if (f->fat) {
+        struct fat_vol *fv = fat_volume_at(f->fat_vol);
+        if (fv != NULL && fv->read_only)
+            return WC_EROFS;
+    }
     if (f->fat) {
         if (len == 0) return 0;
         if (f->offset >= VFS_FAT_FILE_MAX)
@@ -1825,6 +2065,8 @@ int64_t vfs_remove(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    if (path_readonly(path))
+        return WC_EROFS;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1884,6 +2126,8 @@ int64_t vfs_rmdir(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    if (path_readonly(path))
+        return WC_EROFS;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1926,6 +2170,8 @@ int64_t vfs_rmdir(const char *path)
 
 int64_t vfs_mkdir(const char *path)
 {
+    if (path_readonly(path))
+        return WC_EROFS;
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
@@ -2063,6 +2309,7 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
         st->size = e.is_dir ? 0 : (uint64_t)e.size;
         st->mode = e.is_dir ? 0040755u : 0100644u;
         st->type = e.is_dir ? WC_ENTRY_DIR : 0;
+        st->blocks = (uint64_t)fat_entry_alloc_blocks(fatvol, &e);
         return 0;
     }
     char lp[512];
@@ -2193,6 +2440,27 @@ int64_t vfs_fstatfs(int fd, struct wc_statfs *st)
     if (f->open_path[0] == '\0')
         return WC_EBADF;
     return vfs_statfs(f->open_path, st);
+}
+
+int64_t vfs_mknod(const char *path, uint32_t mode, uint32_t major, uint32_t minor)
+{
+    if (path == NULL || strncmp(path, "/dev/", 5) != 0 || path[5] == '\0')
+        return WC_EINVAL;
+    const char *name = path + 5;
+    for (int i = 0; name[i] != '\0'; i++)
+        if (name[i] == '/')
+            return WC_EINVAL;
+    if (devfs_find(path, NULL))
+        return WC_EEXIST;
+    int type = (int)(mode & 0170000u);
+    int created;
+    if (type == WC_S_IFCHR)
+        created = devfs_add_char(name, (int)major, (int)minor, 0);
+    else if (type == WC_S_IFBLK)
+        created = devfs_add_block(name, (int)major, (int)minor, -1, 0, 0);
+    else
+        return WC_EINVAL;
+    return created == 0 ? 0 : WC_ENOSPC;
 }
 
 int64_t vfs_chmod(const char *path, uint32_t mode)
@@ -2898,6 +3166,8 @@ int64_t vfs_remove_tree(const char *path)
 
 int64_t vfs_rename(const char *from, const char *to)
 {
+    if (path_readonly(from) || path_readonly(to))
+        return WC_EROFS;
     if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0')
         return WC_EINVAL;
     char from_scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];

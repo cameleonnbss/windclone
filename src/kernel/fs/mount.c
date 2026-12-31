@@ -63,9 +63,33 @@ int mount_add_ex(const char *path, const char *type, const char *device,
         m->store = store;
         m->quota_bytes = quota_bytes;
         m->quota_slots = quota_slots;
+        m->fat_vol = -1;
         m->used = 1;
         n_mounts++;
         return 0;
+    }
+    return -1;
+}
+
+int mount_add_fat(const char *path, const char *type, const char *device,
+                  int readonly, int fat_vol)
+{
+    int r = mount_add_ex(path, type, device, readonly, -1, 0, 0);
+    if (r != 0)
+        return r;
+    struct wc_mount *m = (struct wc_mount *)mount_find(path);
+    if (m != NULL)
+        m->fat_vol = fat_vol;
+    return 0;
+}
+
+int mount_set_readonly(const char *path, int readonly)
+{
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (mounts[i].used && strcmp(mounts[i].path, path) == 0) {
+            mounts[i].readonly = readonly ? 1 : 0;
+            return 0;
+        }
     }
     return -1;
 }
@@ -186,15 +210,26 @@ const struct wc_mount *mount_lookup(const char *path)
 void mounts_register_fat(void)
 {
     for (int i = 0; i < fat_volume_count(); i++) {
-        struct wc_volume_info v;
-        const char *label = "FAT";
-        if (volume_get(i, &v) == 0 && v.label[0] != '\0')
-            label = v.label;
+        struct fat_vol *fv = fat_volume_at(i);
+        if (fv == NULL)
+            continue;
+        const char *label = fv->label[0] ? fv->label : "FAT";
         char pathbuf[16];
         pathbuf[0] = '/'; pathbuf[1] = 'f'; pathbuf[2] = 'a';
         pathbuf[3] = 't'; pathbuf[4] = (char)('0' + i);
         pathbuf[5] = '\0';
-        mount_add(pathbuf, "fat16", label, 0);
+        char ftype[16];
+        int ti = 0;
+        const char *src = fv->type[0] ? fv->type : "fat16";
+        while (src[ti] != '\0' && ti < (int)sizeof ftype - 1) {
+            char c = src[ti];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            ftype[ti] = c;
+            ti++;
+        }
+        ftype[ti] = '\0';
+        if (!mount_exact(pathbuf))
+            mount_add_fat(pathbuf, ftype, label, 0, i);
     }
 }
 

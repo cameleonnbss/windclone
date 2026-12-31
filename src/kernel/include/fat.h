@@ -60,6 +60,7 @@ struct fat_vol {
     char     letter;
     int      check_errors;       /* mount integrity check result */
     int      check_repaired;     /* harmless metadata copies repaired */
+    int      read_only;          /* 1 while a mount is read-only (0.1.840) */
     /* one-sector FAT read cache (write-through) */
     uint8_t  fat_cache[512];
     uint32_t fat_cache_lba;
@@ -85,6 +86,9 @@ int  fat_find_letter(char letter);
 int  fat_by_letter(char letter);
 void fat_set_letter(int idx, char letter);
 void fat_sync(int idx);
+void fat_set_readonly(int idx, int ro);
+int  fat_alloc_blocks(int vidx, uint32_t first_cluster);
+int  fat_entry_alloc_blocks(int vidx, const struct fat_entry *e);
 void fat_sync_all(void);
 
 int  fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max);

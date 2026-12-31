@@ -2244,7 +2244,7 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_DISK_SYNC:
-        disk_save();
+        disk_sync_all();
         f->rax = 0;
         break;
 
@@ -3213,6 +3213,49 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)vfs_umount(tgt, f->rsi != 0);
         break;
     }
+    case SYS_MOUNT_FLAGS: {
+        char src[USER_PATH_MAX], tgt[USER_PATH_MAX], fstype[32];
+        int64_t er = copy_user_path_resolved(f->rdi, src, sizeof src);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_cstr(f->rdx, fstype, sizeof fstype, 0);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_mount_flags(src, tgt, fstype, 0,
+                                           (int)(f->r10 & 1));
+        break;
+    }
+
+    case SYS_REMOUNT: {
+        char tgt[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_remount(tgt, (int)(f->rsi & 1));
+        break;
+    }
+
+    case SYS_MKNOD: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        uint32_t mode = (uint32_t)f->rsi;
+        uint32_t dev = (uint32_t)f->rdx;
+        uint32_t major = (dev >> 16) & 0xFFFFu;
+        uint32_t minor = dev & 0xFFFFu;
+        f->rax = (uint64_t)vfs_mknod(path, mode, major, minor);
+        break;
+    }
+
+    case SYS_DISK_SCAN:
+        disk_rescan();
+        f->rax = 0;
+        break;
+
+    case SYS_DISK_RELOAD:
+        disk_reload_volumes();
+        f->rax = 0;
+        break;
+
 
     /* --- symlink dates and *at file calls (0.1.724) ---------------------- */
     case SYS_LUTIMES: {

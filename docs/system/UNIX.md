@@ -2216,3 +2216,36 @@ haut).
   builds freestanding `nano`, `less`, `more`, `vi`, `grep`, `sed`, `awk`
   verts. Limites : QEMU/xorriso/nasm absents du bac a sable, les scenarios
   invites reels n'ont pas ete lances ; `awk` reste en entiers.
+
+
+## Base Unix 0.1.840 : peripheriques et disques comme sous Linux (issue #257)
+
+- Disques et partitions : `/proc/partitions` expose les disques ATA/AHCI et
+  leurs partitions MBR/GPT reelles ; `/dev/sda..sde` et `/dev/sda1..` sont des
+  noeuds bloc devtmpfs (majeur 8, mineur slot*16 + index+1). `lsblk [-fln]`,
+  `blkid [DEV...]` et `fdisk -l [DISK...]` lisent les tables MBR et GPT et les
+  secteurs de boot FAT reels via les noeuds bloc.
+- Montage : `mount /dev/sdX1 /mnt` (ou `-o ro`) monte le volume FAT par nom
+  d'appareil, `umount /mnt` ou `/dev/sdX1` le demonte ; `mount -o remount,ro`
+  passe le volume et le montage en lecture seule (`WC_EROFS` sur open en
+  ecriture, creation, suppression, renommage et ecriture sur fd ouvert).
+- FAT16/FAT32 : `mkfs.vfat [-F 16|32] [-n LABEL] DEVICE` formate reellement
+  (BPB, deux copies FAT, FSInfo FAT32, secteur de secours) et recharge les
+  volumes noyau ; `fsck.vfat` compare les copies FAT, repare les entrees
+  reservees, les liens hors volume/boucles et recopie la FAT de reference ;
+  `du` compte les clusters alloues (`st.blocks`) au lieu de la taille des
+  fichiers.
+- Hotplug et synchro : `SYS_DISK_SCAN` (appele par `lsblk`/`blkid`/`fdisk`/
+  `df`) re-scanne les slots ATA/AHCI absents, monte les volumes FAT trouves,
+  met a jour `/proc/partitions`, `/dev` et `/proc/mounts` et ecrit un message
+  noyau `sdX: new disk on ...` visible dans `dmesg`. `sync` appelle
+  `disk_sync_all()` (FAT + store persistant).
+- `/dev` : `mknod NAME b|c MAJEUR MINEUR` ajoute un noeud devtmpfs (les
+  noeuds standard null 1:3, zero 1:5, full 1:7, random 1:8, urandom 1:9 et
+  tty 5:0 sont pre-crees) ; `ls -l` affiche `c`/`b` et `majeur, mineur` ;
+  `/dev/null` et `/dev/zero` se lisent, `/dev/tty` ecrit sur la console.
+- Preuves : `tests/cxx/devices_test.c` (MBR/GPT, mkfs FAT16/FAT32, fsck,
+  du clusters), `part_test`, `dfdu_host_test`, controles hotes ls/dev dans
+  `coreutils_tests.sh` ; objects noyau et binaires freestanding compiles.
+  QEMU/xorriso/nasm absents du bac a sable : les scenarios invites reels
+  (hotplug compris) n'ont pas ete rejoues ici.
