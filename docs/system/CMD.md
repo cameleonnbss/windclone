@@ -825,4 +825,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   à l'œil, journaux `captures/cmd-lot20*.log` ; régressions lots 13 à 19
   rejouées sur la même ISO (`lot13a`..`lot19mux`, rc=0), `make test-cxx`
   rc=0 (dont `tar_tests` 261 passed), `test-python.py` (72 marqueurs) rc=0,
-  `test-pe.py` rc=0.
+  `test-pe.py` rc=0. Suite rejouée aussi sur l'ISO publiée v0.1.845
+  téléchargée de la release (sha256 `bdbc45b2...c1904b95`, `sha256sum -c`
+  OK) : `lot20`, `lot20b`, `lot20mux`, les 33 régressions lots 13-19,
+  `test-python.py` (72 marqueurs) et `test-pe.py` tous rc=0.
