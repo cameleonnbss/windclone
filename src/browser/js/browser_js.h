@@ -21,6 +21,12 @@ unsigned br_js_take_navigation(char *out, unsigned cap);
 /* URL set by history.pushState/replaceState, or 0. Cleared on read. */
 unsigned br_js_take_push(char *out, unsigned cap);
 
+/* Dispatch a real "submit" event on the page form (by id, else by form
+ * index) in the live JS context. Returns 1 when a handler called
+ * preventDefault(), 0 when the submit may continue, -1 without a page. */
+int br_js_submit_event(int form_index, const char *form_id);
+int br_js_take_title(char *buf, int cap);
+
 /* --- live page (timers, requestAnimationFrame, canvas 2D) --------------- */
 /* Stop the live context of the previous page and free its Duktape heap. */
 void br_js_live_reset(void);
