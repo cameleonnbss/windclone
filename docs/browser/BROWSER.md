@@ -1699,8 +1699,9 @@ Le test ouvre `page2.html` par le lien, revient, avance et recharge.
 Base : main 0.1.843 (noyau reseau #261, release publique 0.1.841 `87a9df84` ;
 lots navigateur 0.1.826/0.1.838 conserves), branche
 `freebuff/navigateur-edge-0.1.844`, issue #262. ISO finale
-`windclone-0.1.844.iso` (167 903 232 o, build `make -j4` rc=0, sha256
-`4ae096e65f021cf5a0350b9aa7d1b6ab727526122af16d76402d919e5aa1519f`).
+ISO publiee de la release v0.1.844 `windclone-v0.1.844.iso` (167 903 232 o,
+sha256 `812b39664f63aad7d1a38bc4c8929c8dc0dc93ffb7a7849577a42b9e781fb27f`,
+construite par GitHub Actions sur le tag ; build local `make -j4` rc=0).
 Les ameliorations de 0.1.826 (`var()`, ES2015) et 0.1.817/0.1.838
 (formulaires reels, `document.title`, `onsubmit`) restent en place : la
 matrice « Rendu exact : supporte et manquant » ci-dessus est completee par
@@ -1788,8 +1789,9 @@ ces sections et par les deux ecarts fermes ci-dessous.
 
 ### 4. Suite complete sur l'ISO finale 0.1.844
 
-Tous les scenarios sont rejoues sur `windclone-0.1.844.iso` (sha256
-`4ae096e6...519f`) :
+Tous les scenarios sont rejoues sur l'ISO publiee de la release v0.1.844
+(`windclone-v0.1.844.iso`, telechargee depuis la release, sha256
+`812b3966...fb27f`) :
 - `sh tests/host/tar_tests.sh build` rc=0 (261 passed, 0 failed) ;
   `test-python.py` rc=0 (`PYTHON TEST OK (59 script markers, MicroPython via /bin/sh)`).
 - `edge-v2.py` rc=0 (`EDGE V2 TEST OK`, 9 ok) ; `edge-v2-real.py` rc=0

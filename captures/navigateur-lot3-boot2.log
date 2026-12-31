@@ -139,10 +139,10 @@ WindClone serial console online (COM1)
 disk_load: file /notifications
 disk_load: file /net/fetched
 disk_load: file /cache
-disk_load: file /cache/c1c613bd9.html
+disk_load: file /cache/c37080d2f.html
 disk_load: file /browser.ini
-disk_load: file /cache/c47475406.html
-disk_load: file /cache/ce711c4b3.html
+disk_load: file /cache/caa610d98.html
+disk_load: file /cache/c40fb4e05.html
 fsck: store ok
 journal: replayed
 persist: loaded
@@ -192,7 +192,7 @@ WindClone serial console online (COM1)
 settings: loaded
 wm: taskbar loaded
 boot complete - CPU is in long mode, paging active
-rtc: hardware clock 05:37:33 24h bcd
+rtc: hardware clock 05:37:32 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -201,9 +201,9 @@ WindClone serial console online (COM1)
 proc: shell is pid 1, owner of every program it starts
 shell: term restored tabs=1 active=1 hist=1
 gfx: back buffer 3145728 bytes
-wm: bureau file script.bat at 108,28
-wm: bureau file image.png at 108,108
-wm: bureau file notes.txt at 108,188
+wm: bureau file notes.txt at 108,28
+wm: bureau file script.bat at 108,108
+wm: bureau file image.png at 108,188
 wm: wallpaper cached 1024x768
 wm: wallpaper animated, 5 px/s
 wm: monitors count=1
@@ -236,540 +236,540 @@ WindClone serial console online (COM1)
 keyboard: layout qwerty
 wm: login accounts user
 wm: login ready
-perf: tsc 2757 kHz/1000 calibrated over 50 ms
-perf: boot pmm 2.686 ms (+2.686 ms)
-perf: boot paging 4.210 ms (+1.523 ms)
-perf: boot gfx 6.336 ms (+2.126 ms)
-perf: boot heap 8.125 ms (+1.788 ms)
-perf: boot interrupts 15.234 ms (+7.109 ms)
-perf: boot initrd 20.026 ms (+4.791 ms)
-perf: boot vfs 91.050 ms (+71.024 ms)
-perf: boot disk 106.838 ms (+15.788 ms)
-perf: boot rtc 167.758 ms (+60.919 ms)
-perf: boot mouse 169.647 ms (+1.889 ms)
-perf: boot shell-init 182.287 ms (+12.639 ms)
-perf: boot backbuffer 184.465 ms (+2.178 ms)
-perf: boot wallpaper 258.033 ms (+73.568 ms)
-perf: boot wallblit 276.849 ms (+18.815 ms)
-perf: boot winpaint 353.959 ms (+77.110 ms)
-perf: boot taskbar 369.779 ms (+15.819 ms)
-perf: boot desktop 388.768 ms (+18.989 ms)
-perf: boot total 390.865 ms
+perf: tsc 2810 kHz/1000 calibrated over 50 ms
+perf: boot pmm 3.490 ms (+3.490 ms)
+perf: boot paging 5.556 ms (+2.066 ms)
+perf: boot gfx 8.064 ms (+2.507 ms)
+perf: boot heap 10.380 ms (+2.315 ms)
+perf: boot interrupts 20.528 ms (+10.148 ms)
+perf: boot initrd 29.703 ms (+9.174 ms)
+perf: boot vfs 103.029 ms (+73.326 ms)
+perf: boot disk 120.470 ms (+17.440 ms)
+perf: boot rtc 192.415 ms (+71.944 ms)
+perf: boot mouse 194.196 ms (+1.781 ms)
+perf: boot shell-init 208.256 ms (+14.060 ms)
+perf: boot backbuffer 209.581 ms (+1.324 ms)
+perf: boot wallpaper 284.891 ms (+75.310 ms)
+perf: boot wallblit 304.379 ms (+19.487 ms)
+perf: boot winpaint 416.953 ms (+112.574 ms)
+perf: boot taskbar 432.005 ms (+15.051 ms)
+perf: boot desktop 451.327 ms (+19.321 ms)
+perf: boot total 452.455 ms
 boot: desktop ready
 startup: 0 entries 0 enabled
 gfx: desktop composited 1024x768 (wallpaper, taskbar, one window)
 gfx: desktop up
-initrd: /apps/Lot10Child.exe (7468 bytes)
-initrd: /apps/HelloUnwind.exe (15716 bytes)
-initrd: /apps/Shiyin-demo.wav (9966 bytes)
-initrd: /apps/jq.exe (985088 bytes)
-initrd: /apps/HelloResource.exe (11897 bytes)
-initrd: /apps/Lot10FaultMap.exe (7416 bytes)
-initrd: /apps/TinyCalc.exe (49664 bytes)
-initrd: /apps/snakeqr.exe (13935 bytes)
-initrd: /apps/TinyNotebook.exe (26112 bytes)
-initrd: /apps/Lot10GrowMap.exe (11123 bytes)
-initrd: /apps/Lot10SyncChild.exe (8855 bytes)
-initrd: /apps/HelloPad.exe (13399 bytes)
-initrd: /apps/Shiyin.exe (292531 bytes)
-initrd: /apps/HelloWin32.exe (40381 bytes)
-initrd: /apps/HelloSehCrash.exe (10315 bytes)
-initrd: /apps/HelloDynamic.exe (17873 bytes)
-initrd: /apps/HelloPropagate.exe (11010 bytes)
-initrd: /apps/Setup.exe (19720 bytes)
-initrd: /apps/HelloNX.exe (7899 bytes)
-initrd: /apps/snake.exe (24664 bytes)
-initrd: /apps/HelloFwd.dll (7406 bytes)
-initrd: /apps/Lot10DllProbe.exe (9542 bytes)
-initrd: /apps/gron.exe (7050752 bytes)
-initrd: /apps/Lot10SyncProbe.exe (12357 bytes)
-initrd: /apps/Lot10Parent.exe (11853 bytes)
-initrd: /apps/HelloThreads.exe (21387 bytes)
-initrd: /apps/sqlite3.exe (907264 bytes)
-initrd: /apps/HelloInput.exe (13096 bytes)
-initrd: /apps/DoomWad.exe (101057 bytes)
-initrd: /apps/HelloDll.dll (8638 bytes)
-initrd: /apps/Tetris.exe (31920 bytes)
-initrd: /apps/HelloCompat.exe (51560 bytes)
-initrd: /apps/HelloProtect.exe (7960 bytes)
-initrd: /apps/HelloDelay.exe (9544 bytes)
-initrd: /apps/goawk-test.awk (20 bytes)
-initrd: /apps/Lot11Threads.exe (16207 bytes)
-initrd: /apps/goawk.exe (2936320 bytes)
-initrd: /apps/fzf.exe (4522496 bytes)
-initrd: /apps/Lot11SharedReader.exe (8133 bytes)
-initrd: /apps/Solitaire.exe (44106 bytes)
-initrd: /apps/HelloSeh.exe (12761 bytes)
-initrd: /apps/HelloConsole.exe (11934 bytes)
-initrd: /apps/shfmt.exe (3129856 bytes)
-initrd: /apps/minigzip.exe (79232 bytes)
-initrd: /apps/HelloWindow.exe (11577 bytes)
-initrd: /apps/Lot10MapProbe.exe (9707 bytes)
-initrd: /apps/HelloFwd.exe (8783 bytes)
-initrd: /apps/pong.exe (19274 bytes)
-initrd: /lib/python/wcinfo.py (2039 bytes)
-initrd: /lib/python/wclib.py (185 bytes)
-initrd: /lib/python/findpkg.py (3074 bytes)
-initrd: /lib/python/findfile.py (3466 bytes)
-initrd: /lib/python/backup.py (7713 bytes)
-initrd: /lib/python/wordcount.py (340 bytes)
-initrd: /lib/python/sysinfo.py (1284 bytes)
-initrd: /lib/libver.so (13296 bytes)
-initrd: /lib/libgnu.so (13144 bytes)
-initrd: /lib/java/argsinfo.jar (1046 bytes)
-initrd: /lib/java/textstats.jar (2955 bytes)
-initrd: /lib/java/primecount.jar (1142 bytes)
-initrd: /lib/js/jsonfmt.js (360 bytes)
-initrd: /lib/js/findword.js (481 bytes)
-initrd: /lib/js/stats.js (574 bytes)
-initrd: /lib/ld-wc.so (12864 bytes)
-initrd: /lib/libwc.so (13640 bytes)
 initrd: /games/freedoom1.wad (28795076 bytes)
-initrd: /root/.profile (51 bytes)
-initrd: /modules/wctest.wcm (1800 bytes)
-initrd: /modules/bad_reloc.wcm (1800 bytes)
-initrd: /modules/bad_sym.wcm (1800 bytes)
-initrd: /modules/bad_header.wcm (96 bytes)
-initrd: /modules/bad_sections.wcm (128 bytes)
-initrd: /modules/mouse.wcm (8712 bytes)
-initrd: /modules/bad_meta.wcm (1800 bytes)
-initrd: /Vidéos/demo.srt (230 bytes)
-initrd: /Vidéos/demo.avi (61534 bytes)
-initrd: /win32/win32.dll (72501 bytes)
-initrd: /Images/aube.png (34550 bytes)
-initrd: /Images/foret.png (84621 bytes)
-initrd: /Images/ocean.png (55613 bytes)
-initrd: /Images/coucher.png (1434 bytes)
-initrd: /System/ui/about.html (330 bytes)
-initrd: /System/ui/login.html (230 bytes)
-initrd: /System/ui/widgets.html (398 bytes)
-initrd: /Musique/bonjour.wav (22094 bytes)
-initrd: /etc/sudoers (422 bytes)
-initrd: /etc/profile (179 bytes)
-initrd: /etc/wc-langues.json (115 bytes)
-initrd: /etc/passwd (71 bytes)
-initrd: /etc/hosts (48 bytes)
-initrd: /etc/reglages.ini (136 bytes)
-initrd: /etc/wc-md.md (217 bytes)
-initrd: /etc/motd (396 bytes)
-initrd: /etc/group (23 bytes)
-initrd: /etc/theme.css (634 bytes)
-initrd: /etc/hostname (10 bytes)
-initrd: /etc/apt/sources.list (32 bytes)
-initrd: /etc/shadow (75 bytes)
-initrd: /etc/keyboard (2 bytes)
-initrd: /etc/os-release (270 bytes)
-initrd: /etc/issue (30 bytes)
-initrd: /etc/fstab (232 bytes)
-initrd: /Bureau/script.bat (28 bytes)
-initrd: /Bureau/image.png (328 bytes)
-initrd: /Bureau/notes.txt (52 bytes)
-initrd: /tests/python/fail.py (164 bytes)
-initrd: /tests/python/imports.py (353 bytes)
-initrd: /tests/python/sort.py (262 bytes)
-initrd: /tests/python/hello.py (184 bytes)
-initrd: /tests/python/dict.py (306 bytes)
-initrd: /tests/python/strings.py (230 bytes)
-initrd: /tests/python/iofile.py (537 bytes)
-initrd: /tests/python/fib.py (335 bytes)
-initrd: /tests/python/modtest.py (115 bytes)
-initrd: /tests/python/float.py (360 bytes)
-initrd: /tests/python/slices.py (369 bytes)
-initrd: /tests/Lot10Side.dll (7467 bytes)
-initrd: /media/demo_long.mp4 (2218189 bytes)
-initrd: /media/demo640.jpg (14222 bytes)
-initrd: /media/demo.mp4 (56116 bytes)
-initrd: /media/demo_h264.mp4 (47086 bytes)
-initrd: /media/demo_p.mp4 (21347 bytes)
-initrd: /media/demo.jpg (2884 bytes)
-initrd: /media/demo30.mp4 (21649 bytes)
-initrd: /media/demo_fast.mp4 (21649 bytes)
-initrd: /media/demo.avi (61534 bytes)
-initrd: /media/demo.mjpeg (65318 bytes)
-initrd: /media/demo720.jpg (42457 bytes)
-initrd: /media/demo_hd.mp4 (57511 bytes)
 initrd: /usr/share/doc/windclone/unix.txt (200 bytes)
-initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
-initrd: /usr/share/locale/en_US/LC_MESSAGES/windclone.msg (973 bytes)
-initrd: /usr/share/locale/src/fr_FR.UTF-8.src (1054 bytes)
-initrd: /usr/share/locale/src/en_US.UTF-8.src (973 bytes)
-initrd: /usr/share/fonts/windclone/JetBrainsMono-Regular.ttf (270224 bytes)
 initrd: /usr/share/fonts/windclone/CrimsonText-Regular.ttf (107200 bytes)
+initrd: /usr/share/fonts/windclone/JetBrainsMono-Regular.ttf (270224 bytes)
 initrd: /usr/share/fonts/windclone/CrimsonText-Italic.ttf (110216 bytes)
 initrd: /usr/share/fonts/windclone/selawk.ttf (44224 bytes)
 initrd: /usr/share/fonts/windclone/CrimsonText-Bold.ttf (112796 bytes)
-initrd: /Users/user/.placeholder (0 bytes)
+initrd: /usr/share/locale/en_US/LC_MESSAGES/windclone.msg (973 bytes)
+initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
+initrd: /usr/share/locale/src/en_US.UTF-8.src (973 bytes)
+initrd: /usr/share/locale/src/fr_FR.UTF-8.src (1054 bytes)
+initrd: /Bureau/notes.txt (52 bytes)
+initrd: /Bureau/script.bat (28 bytes)
+initrd: /Bureau/image.png (328 bytes)
+initrd: /System/ui/widgets.html (398 bytes)
+initrd: /System/ui/about.html (330 bytes)
+initrd: /System/ui/login.html (230 bytes)
+initrd: /win32/win32.dll (72501 bytes)
+initrd: /Musique/bonjour.wav (22094 bytes)
+initrd: /media/demo.mjpeg (65318 bytes)
+initrd: /media/demo_p.mp4 (21347 bytes)
+initrd: /media/demo.avi (61534 bytes)
+initrd: /media/demo640.jpg (14222 bytes)
+initrd: /media/demo_h264.mp4 (47086 bytes)
+initrd: /media/demo.mp4 (56116 bytes)
+initrd: /media/demo_hd.mp4 (57511 bytes)
+initrd: /media/demo_fast.mp4 (21649 bytes)
+initrd: /media/demo30.mp4 (21649 bytes)
+initrd: /media/demo720.jpg (42457 bytes)
+initrd: /media/demo_long.mp4 (2218189 bytes)
+initrd: /media/demo.jpg (2884 bytes)
 initrd: /Users/user/readme.txt (18 bytes)
-initrd: /docs/lisez-moi.txt (403 bytes)
-initrd: /docs/donnees.csv (132 bytes)
-initrd: /docs/demo.pdf (1149 bytes)
+initrd: /Users/user/.placeholder (0 bytes)
+initrd: /src/logo.bmp (4662 bytes)
+initrd: /src/sub.bat (25 bytes)
+initrd: /src/call.bat (125 bytes)
+initrd: /src/sample.zip (1292 bytes)
+initrd: /src/hello.exe (2048 bytes)
+initrd: /src/hello.c (1819 bytes)
+initrd: /src/big.c (3275 bytes)
+initrd: /src/pe42.exe (1024 bytes)
+initrd: /src/blk.bat (136 bytes)
+initrd: /src/photo.jpg (1400 bytes)
+initrd: /src/logo.png (328 bytes)
+initrd: /var/log/messages (38 bytes)
+initrd: /var/lib/apt/repo/index (291 bytes)
+initrd: /var/lib/apt/repo/hello.wcpkg (11844 bytes)
+initrd: /var/lib/apt/repo/wtool.wcpkg (12388 bytes)
+initrd: /var/lib/winget/.keep (0 bytes)
+initrd: /var/lib/pkg/repo/xxd-example.wcpkg (329 bytes)
+initrd: /var/lib/pkg/repo/tr-example.wcpkg (339 bytes)
+initrd: /var/lib/pkg/repo/nice-example.wcpkg (332 bytes)
+initrd: /var/lib/pkg/repo/index (2754 bytes)
+initrd: /var/lib/pkg/repo/hello (30 bytes)
+initrd: /var/lib/pkg/repo/wapp.wcpkg (320 bytes)
+initrd: /var/lib/pkg/repo/legacy.index (63 bytes)
+initrd: /var/lib/pkg/repo/xargs-example.wcpkg (354 bytes)
+initrd: /var/lib/pkg/repo/libbase.wcpkg (287 bytes)
+initrd: /var/lib/pkg/repo/od-example.wcpkg (336 bytes)
+initrd: /var/lib/pkg/repo/wed.wcpkg (12422 bytes)
+initrd: /var/lib/pkg/repo/wapp-2.0.0.wcpkg (329 bytes)
+initrd: /var/lib/pkg/repo/sort-example.wcpkg (328 bytes)
+initrd: /var/lib/pkg/repo/base64-example.wcpkg (338 bytes)
+initrd: /var/lib/pkg/repo/uniq-example.wcpkg (341 bytes)
+initrd: /var/lib/pkg/repo/libbase-1.1.0.wcpkg (271 bytes)
+initrd: /var/lib/pkg/repo/mktemp-example.wcpkg (392 bytes)
+initrd: /var/lib/pkg/repo/nl-example.wcpkg (324 bytes)
+initrd: /var/lib/pkg/repo/env-example.wcpkg (331 bytes)
+initrd: /var/lib/pkg/repo/wguess.wcpkg (12037 bytes)
+initrd: /var/lib/pkg/repo/timeout-example.wcpkg (345 bytes)
+initrd: /var/lib/pkg/repo/paste-example.wcpkg (465 bytes)
+initrd: /var/lib/pkg/repo/cut-example.wcpkg (338 bytes)
+initrd: /var/lib/pkg/repo/wtool.wcpkg (12391 bytes)
+initrd: /var/lib/pkg/repo/demo (34 bytes)
+initrd: /Images/coucher.png (1434 bytes)
+initrd: /Images/aube.png (34550 bytes)
+initrd: /Images/foret.png (84621 bytes)
+initrd: /Images/ocean.png (55613 bytes)
+initrd: /bin/hold (8600 bytes)
+initrd: /bin/awk (86096 bytes)
+initrd: /bin/ln (8760 bytes)
+initrd: /bin/df (12928 bytes)
+initrd: /bin/cp (18864 bytes)
+initrd: /bin/tty (76480 bytes)
+initrd: /bin/view (13736 bytes)
+initrd: /bin/tar (150984 bytes)
+initrd: /bin/echo (8560 bytes)
+initrd: /bin/findpkg (3074 bytes)
+initrd: /bin/pgrep (8840 bytes)
+initrd: /bin/hexdump (151992 bytes)
+initrd: /bin/deep (12712 bytes)
+initrd: /bin/du (8648 bytes)
+initrd: /bin/paste (76480 bytes)
+initrd: /bin/motd (12720 bytes)
+initrd: /bin/where (8728 bytes)
+initrd: /bin/orphan (8632 bytes)
+initrd: /bin/env (8656 bytes)
+initrd: /bin/test (76480 bytes)
+initrd: /bin/at (13240 bytes)
+initrd: /bin/id (8672 bytes)
+initrd: /bin/schedbench (8784 bytes)
+initrd: /bin/backup (7713 bytes)
+initrd: /bin/ifconfig (13328 bytes)
+initrd: /bin/touch (8840 bytes)
+initrd: /bin/getty (8816 bytes)
+initrd: /bin/dd (76480 bytes)
+initrd: /bin/mkfifo (76480 bytes)
+initrd: /bin/lsblk (12992 bytes)
+initrd: /bin/sort (18120 bytes)
+initrd: /bin/hello (8616 bytes)
+initrd: /bin/md2html (32384 bytes)
+initrd: /bin/tsort (151992 bytes)
+initrd: /bin/findfile (3466 bytes)
+initrd: /bin/unix2dos (151992 bytes)
+initrd: /bin/usleep (151992 bytes)
+initrd: /bin/gunzip (42352 bytes)
+initrd: /bin/printenv (151992 bytes)
+initrd: /bin/expand (151992 bytes)
+initrd: /bin/uuencode (151992 bytes)
+initrd: /bin/patch (151992 bytes)
+initrd: /bin/nano (20912 bytes)
+initrd: /bin/wcinfo (2039 bytes)
+initrd: /bin/login (13320 bytes)
+initrd: /bin/mmaptest (8936 bytes)
+initrd: /bin/strings (151992 bytes)
+initrd: /bin/true (76480 bytes)
+initrd: /bin/hd (151992 bytes)
+initrd: /bin/stat (13696 bytes)
+initrd: /bin/apt (31640 bytes)
+initrd: /bin/tb (151992 bytes)
+initrd: /bin/clear (151992 bytes)
+initrd: /bin/mknod (8704 bytes)
+initrd: /bin/uniq (76480 bytes)
+initrd: /bin/chgrp (76480 bytes)
+initrd: /bin/ps (8720 bytes)
+initrd: /bin/pwd (76480 bytes)
+initrd: /bin/sleep (8608 bytes)
+initrd: /bin/localedef (14080 bytes)
+initrd: /bin/ip (13664 bytes)
+initrd: /bin/xargs (76480 bytes)
+initrd: /bin/uname (8808 bytes)
+initrd: /bin/ls (12984 bytes)
+initrd: /bin/seq (76480 bytes)
+initrd: /bin/timeout (76480 bytes)
+initrd: /bin/dirname (76480 bytes)
+initrd: /bin/udptest (8840 bytes)
+initrd: /bin/sh (119240 bytes)
+initrd: /bin/umount (8640 bytes)
+initrd: /bin/rm (14032 bytes)
+initrd: /bin/sed (34352 bytes)
+initrd: /bin/tac (151992 bytes)
+initrd: /bin/head (8760 bytes)
+initrd: /bin/fmt (151992 bytes)
+initrd: /bin/pstree (8712 bytes)
+initrd: /bin/tlstest (13280 bytes)
+initrd: /bin/pidof (151992 bytes)
+initrd: /bin/readlink (8616 bytes)
+initrd: /bin/tick (8592 bytes)
+initrd: /bin/umask (8576 bytes)
+initrd: /bin/less (25024 bytes)
+initrd: /bin/cal (76480 bytes)
+initrd: /bin/atd (8776 bytes)
+initrd: /bin/interptest (13568 bytes)
+initrd: /bin/truncate (151992 bytes)
+initrd: /bin/atq (8624 bytes)
+initrd: /bin/make (72016 bytes)
+initrd: /bin/dltest (13136 bytes)
+initrd: /bin/crond (36760 bytes)
+initrd: /bin/mtworker (8592 bytes)
+initrd: /bin/sha512sum (76480 bytes)
+initrd: /bin/wakebench (8704 bytes)
+initrd: /bin/vptest (291328 bytes)
+initrd: /bin/tr (76480 bytes)
+initrd: /bin/browser (3043720 bytes)
+initrd: /bin/od (76480 bytes)
+initrd: /bin/time (8768 bytes)
+initrd: /bin/date (18864 bytes)
+initrd: /bin/more (25024 bytes)
+initrd: /bin/expr (58976 bytes)
+initrd: /bin/factor (151992 bytes)
+initrd: /bin/hostname (76480 bytes)
+initrd: /bin/mktemp (76480 bytes)
+initrd: /bin/cat (14120 bytes)
+initrd: /bin/js (359472 bytes)
+initrd: /bin/procstress (8904 bytes)
+initrd: /bin/exit (8576 bytes)
+initrd: /bin/base64 (151992 bytes)
+initrd: /bin/which (8600 bytes)
+initrd: /bin/rev (151992 bytes)
+initrd: /bin/cowtest (8888 bytes)
+initrd: /bin/useradd (13352 bytes)
+initrd: /bin/mount (8920 bytes)
+initrd: /bin/mv (14440 bytes)
+initrd: /bin/pietest (13368 bytes)
+initrd: /bin/diff (76480 bytes)
+initrd: /bin/unlink (151992 bytes)
+initrd: /bin/fold (151992 bytes)
+initrd: /bin/kill (8744 bytes)
+initrd: /bin/vidplay (291328 bytes)
+initrd: /bin/procinfo (8712 bytes)
+initrd: /bin/nl (151992 bytes)
+initrd: /bin/blkid (8656 bytes)
+initrd: /bin/killall (76480 bytes)
+initrd: /bin/unexpand (151992 bytes)
+initrd: /bin/cycle30 (8656 bytes)
+initrd: /bin/file (76480 bytes)
+initrd: /bin/zcat (42352 bytes)
+initrd: /bin/su (13248 bytes)
+initrd: /bin/note (31936 bytes)
+initrd: /bin/posixdemo (8800 bytes)
+initrd: /bin/sudo (17560 bytes)
+initrd: /bin/whoami (8680 bytes)
+initrd: /bin/false (76480 bytes)
+initrd: /bin/chmod (8712 bytes)
+initrd: /bin/imgview (18112 bytes)
+initrd: /bin/winget (27264 bytes)
+initrd: /bin/comm (76480 bytes)
+initrd: /bin/pkg (45480 bytes)
+initrd: /bin/uptime (151992 bytes)
+initrd: /bin/fc (8904 bytes)
+initrd: /bin/mblock (8640 bytes)
+initrd: /bin/userdel (13280 bytes)
+initrd: /bin/vertest (13576 bytes)
+initrd: /bin/hog (8576 bytes)
+initrd: /bin/top (13352 bytes)
+initrd: /bin/polltest (8824 bytes)
+initrd: /bin/nice (76480 bytes)
+initrd: /bin/renice (8744 bytes)
+initrd: /bin/sigtest (8664 bytes)
+initrd: /bin/ping (13056 bytes)
+initrd: /bin/sha256sum (76480 bytes)
+initrd: /bin/split (76480 bytes)
+initrd: /bin/mkfs.vfat (17000 bytes)
+initrd: /bin/asmbench (9120 bytes)
+initrd: /bin/join (76480 bytes)
+initrd: /bin/fsck.vfat (8808 bytes)
+initrd: /bin/mkdir (14072 bytes)
+initrd: /bin/killme (8600 bytes)
+initrd: /bin/waiter (8664 bytes)
+initrd: /bin/tee (8688 bytes)
+initrd: /bin/route (9064 bytes)
+initrd: /bin/dns (8704 bytes)
+initrd: /bin/wcbackup (7713 bytes)
+initrd: /bin/atrm (8776 bytes)
+initrd: /bin/grep (30456 bytes)
+initrd: /bin/yes (76480 bytes)
+initrd: /bin/find (21816 bytes)
+initrd: /bin/sha1sum (76480 bytes)
+initrd: /bin/shuf (151992 bytes)
+initrd: /bin/certutil (9080 bytes)
+initrd: /bin/install (9312 bytes)
+initrd: /bin/cpuhog (8600 bytes)
+initrd: /bin/reaper (8744 bytes)
+initrd: /bin/calc (14720 bytes)
+initrd: /bin/nest (8600 bytes)
+initrd: /bin/crontab (20232 bytes)
+initrd: /bin/dmesg (8688 bytes)
+initrd: /bin/md5sum (76480 bytes)
+initrd: /bin/xxd (151992 bytes)
+initrd: /bin/pkill (8840 bytes)
+initrd: /bin/csplit (76480 bytes)
+initrd: /bin/sync (76480 bytes)
+initrd: /bin/java (58032 bytes)
+initrd: /bin/dos2unix (151992 bytes)
+initrd: /bin/tail (8760 bytes)
+initrd: /bin/wc (8712 bytes)
+initrd: /bin/base32 (151992 bytes)
+initrd: /bin/fault (8816 bytes)
+initrd: /bin/keys (8704 bytes)
+initrd: /bin/cmp (151992 bytes)
+initrd: /bin/vi (45488 bytes)
+initrd: /bin/fdisk (13248 bytes)
+initrd: /bin/getent (8696 bytes)
+initrd: /bin/[ (76480 bytes)
+initrd: /bin/nohup (76480 bytes)
+initrd: /bin/readelf (151992 bytes)
+initrd: /bin/chown (12864 bytes)
+initrd: /bin/crc32 (151992 bytes)
+initrd: /bin/passwd (13392 bytes)
+initrd: /bin/wget (13344 bytes)
+initrd: /bin/cksum (151992 bytes)
+initrd: /bin/audiotest (8776 bytes)
+initrd: /bin/uudecode (151992 bytes)
+initrd: /bin/texttest (14400 bytes)
+initrd: /bin/mpy (156104 bytes)
+initrd: /bin/locale (12904 bytes)
+initrd: /bin/realpath (76480 bytes)
+initrd: /bin/groups (8720 bytes)
+initrd: /bin/basename (76480 bytes)
+initrd: /bin/unzip (13616 bytes)
+initrd: /bin/libtest (13488 bytes)
+initrd: /bin/rmdir (14392 bytes)
+initrd: /bin/spin (8600 bytes)
+initrd: /bin/bell (8600 bytes)
+initrd: /bin/sysinfo (1284 bytes)
+initrd: /bin/printf (76480 bytes)
+initrd: /bin/systest (28008 bytes)
+initrd: /bin/copy (8904 bytes)
+initrd: /bin/gzip (42352 bytes)
+initrd: /bin/cut (76480 bytes)
+initrd: /bin/vanish (8616 bytes)
+initrd: /bin/badptr (8936 bytes)
+initrd: /bin/free (151992 bytes)
+initrd: /bin/save (9112 bytes)
+initrd: /bin/nproc (76480 bytes)
+initrd: /root/.profile (51 bytes)
+initrd: /modules/bad_reloc.wcm (1800 bytes)
+initrd: /modules/bad_header.wcm (96 bytes)
+initrd: /modules/mouse.wcm (8712 bytes)
+initrd: /modules/bad_sym.wcm (1800 bytes)
+initrd: /modules/wctest.wcm (1800 bytes)
+initrd: /modules/bad_meta.wcm (1800 bytes)
+initrd: /modules/bad_sections.wcm (128 bytes)
+initrd: /tests/Lot10Side.dll (7467 bytes)
+initrd: /tests/python/dict.py (306 bytes)
+initrd: /tests/python/strings.py (230 bytes)
+initrd: /tests/python/hello.py (184 bytes)
+initrd: /tests/python/modtest.py (115 bytes)
+initrd: /tests/python/fib.py (335 bytes)
+initrd: /tests/python/iofile.py (537 bytes)
+initrd: /tests/python/imports.py (353 bytes)
+initrd: /tests/python/float.py (360 bytes)
+initrd: /tests/python/sort.py (262 bytes)
+initrd: /tests/python/fail.py (164 bytes)
+initrd: /tests/python/slices.py (369 bytes)
+initrd: /home/user/.profile (71 bytes)
 initrd: /docs/commandes.txt (486 bytes)
 initrd: /docs/notes.md (341 bytes)
+initrd: /docs/lisez-moi.txt (403 bytes)
+initrd: /docs/demo.pdf (1149 bytes)
+initrd: /docs/donnees.csv (132 bytes)
 initrd: /docs/aide/interface.html (583 bytes)
 initrd: /docs/aide/index.html (609 bytes)
 initrd: /docs/aide/commandes.html (623 bytes)
-initrd: /var/lib/apt/repo/hello.wcpkg (11844 bytes)
-initrd: /var/lib/apt/repo/index (291 bytes)
-initrd: /var/lib/apt/repo/wtool.wcpkg (12388 bytes)
-initrd: /var/lib/winget/.keep (0 bytes)
-initrd: /var/lib/pkg/repo/od-example.wcpkg (336 bytes)
-initrd: /var/lib/pkg/repo/mktemp-example.wcpkg (392 bytes)
-initrd: /var/lib/pkg/repo/tr-example.wcpkg (339 bytes)
-initrd: /var/lib/pkg/repo/libbase-1.1.0.wcpkg (271 bytes)
-initrd: /var/lib/pkg/repo/uniq-example.wcpkg (341 bytes)
-initrd: /var/lib/pkg/repo/hello (30 bytes)
-initrd: /var/lib/pkg/repo/libbase.wcpkg (287 bytes)
-initrd: /var/lib/pkg/repo/wguess.wcpkg (12037 bytes)
-initrd: /var/lib/pkg/repo/wapp-2.0.0.wcpkg (329 bytes)
-initrd: /var/lib/pkg/repo/wed.wcpkg (12422 bytes)
-initrd: /var/lib/pkg/repo/index (2754 bytes)
-initrd: /var/lib/pkg/repo/wapp.wcpkg (320 bytes)
-initrd: /var/lib/pkg/repo/timeout-example.wcpkg (345 bytes)
-initrd: /var/lib/pkg/repo/env-example.wcpkg (331 bytes)
-initrd: /var/lib/pkg/repo/xargs-example.wcpkg (354 bytes)
-initrd: /var/lib/pkg/repo/demo (34 bytes)
-initrd: /var/lib/pkg/repo/wtool.wcpkg (12391 bytes)
-initrd: /var/lib/pkg/repo/legacy.index (63 bytes)
-initrd: /var/lib/pkg/repo/paste-example.wcpkg (465 bytes)
-initrd: /var/lib/pkg/repo/xxd-example.wcpkg (329 bytes)
-initrd: /var/lib/pkg/repo/cut-example.wcpkg (338 bytes)
-initrd: /var/lib/pkg/repo/nice-example.wcpkg (332 bytes)
-initrd: /var/lib/pkg/repo/sort-example.wcpkg (328 bytes)
-initrd: /var/lib/pkg/repo/base64-example.wcpkg (338 bytes)
-initrd: /var/lib/pkg/repo/nl-example.wcpkg (324 bytes)
-initrd: /var/log/messages (38 bytes)
-initrd: /src/logo.bmp (4662 bytes)
-initrd: /src/sub.bat (25 bytes)
-initrd: /src/blk.bat (136 bytes)
-initrd: /src/photo.jpg (1400 bytes)
-initrd: /src/sample.zip (1292 bytes)
-initrd: /src/hello.c (1819 bytes)
-initrd: /src/pe42.exe (1024 bytes)
-initrd: /src/call.bat (125 bytes)
-initrd: /src/hello.exe (2048 bytes)
-initrd: /src/big.c (3275 bytes)
-initrd: /src/logo.png (328 bytes)
-initrd: /home/user/.profile (71 bytes)
-initrd: /bin/cat (14120 bytes)
-initrd: /bin/vanish (8616 bytes)
-initrd: /bin/mkdir (14072 bytes)
-initrd: /bin/tee (8688 bytes)
-initrd: /bin/base32 (151992 bytes)
-initrd: /bin/csplit (76480 bytes)
-initrd: /bin/base64 (151992 bytes)
-initrd: /bin/realpath (76480 bytes)
-initrd: /bin/deep (12712 bytes)
-initrd: /bin/umask (8576 bytes)
-initrd: /bin/comm (76480 bytes)
-initrd: /bin/passwd (13392 bytes)
-initrd: /bin/uptime (151992 bytes)
-initrd: /bin/awk (86096 bytes)
-initrd: /bin/split (76480 bytes)
-initrd: /bin/view (13736 bytes)
-initrd: /bin/findpkg (3074 bytes)
-initrd: /bin/df (12928 bytes)
-initrd: /bin/mmaptest (8936 bytes)
-initrd: /bin/login (13320 bytes)
-initrd: /bin/killall (76480 bytes)
-initrd: /bin/hd (151992 bytes)
-initrd: /bin/motd (12720 bytes)
-initrd: /bin/ls (12984 bytes)
-initrd: /bin/localedef (14080 bytes)
-initrd: /bin/date (18864 bytes)
-initrd: /bin/dltest (13136 bytes)
-initrd: /bin/stat (13696 bytes)
-initrd: /bin/join (76480 bytes)
-initrd: /bin/badptr (8936 bytes)
-initrd: /bin/expand (151992 bytes)
-initrd: /bin/od (76480 bytes)
-initrd: /bin/hostname (76480 bytes)
-initrd: /bin/rm (14032 bytes)
-initrd: /bin/timeout (76480 bytes)
-initrd: /bin/fsck.vfat (8808 bytes)
-initrd: /bin/libtest (13488 bytes)
-initrd: /bin/truncate (151992 bytes)
-initrd: /bin/apt (31640 bytes)
-initrd: /bin/dmesg (8688 bytes)
-initrd: /bin/wcinfo (2039 bytes)
-initrd: /bin/mv (14440 bytes)
-initrd: /bin/unix2dos (151992 bytes)
-initrd: /bin/groups (8720 bytes)
-initrd: /bin/locale (12904 bytes)
-initrd: /bin/paste (76480 bytes)
-initrd: /bin/printenv (151992 bytes)
-initrd: /bin/ping (13056 bytes)
-initrd: /bin/calc (14720 bytes)
-initrd: /bin/ip (13664 bytes)
-initrd: /bin/nano (20912 bytes)
-initrd: /bin/getent (8696 bytes)
-initrd: /bin/exit (8576 bytes)
-initrd: /bin/cycle30 (8656 bytes)
-initrd: /bin/uuencode (151992 bytes)
-initrd: /bin/nohup (76480 bytes)
-initrd: /bin/save (9112 bytes)
-initrd: /bin/hello (8616 bytes)
-initrd: /bin/env (8656 bytes)
-initrd: /bin/du (8648 bytes)
-initrd: /bin/cut (76480 bytes)
-initrd: /bin/polltest (8824 bytes)
-initrd: /bin/hog (8576 bytes)
-initrd: /bin/sysinfo (1284 bytes)
-initrd: /bin/winget (27264 bytes)
-initrd: /bin/mktemp (76480 bytes)
-initrd: /bin/asmbench (9120 bytes)
-initrd: /bin/renice (8744 bytes)
-initrd: /bin/mkfs.vfat (17000 bytes)
-initrd: /bin/usleep (151992 bytes)
-initrd: /bin/crond (36760 bytes)
-initrd: /bin/nice (76480 bytes)
-initrd: /bin/test (76480 bytes)
-initrd: /bin/backup (7713 bytes)
-initrd: /bin/chgrp (76480 bytes)
-initrd: /bin/uname (8808 bytes)
-initrd: /bin/pkg (45480 bytes)
-initrd: /bin/procstress (8904 bytes)
-initrd: /bin/copy (8904 bytes)
-initrd: /bin/nproc (76480 bytes)
-initrd: /bin/uudecode (151992 bytes)
-initrd: /bin/java (58032 bytes)
-initrd: /bin/factor (151992 bytes)
-initrd: /bin/sed (34352 bytes)
-initrd: /bin/basename (76480 bytes)
-initrd: /bin/file (76480 bytes)
-initrd: /bin/strings (151992 bytes)
-initrd: /bin/hold (8600 bytes)
-initrd: /bin/zcat (42352 bytes)
-initrd: /bin/uniq (76480 bytes)
-initrd: /bin/sort (18120 bytes)
-initrd: /bin/time (8768 bytes)
-initrd: /bin/wcbackup (7713 bytes)
-initrd: /bin/yes (76480 bytes)
-initrd: /bin/js (359472 bytes)
-initrd: /bin/wget (13344 bytes)
-initrd: /bin/route (9064 bytes)
-initrd: /bin/getty (8816 bytes)
-initrd: /bin/top (13352 bytes)
-initrd: /bin/id (8672 bytes)
-initrd: /bin/vptest (291328 bytes)
-initrd: /bin/xxd (151992 bytes)
-initrd: /bin/mtworker (8592 bytes)
-initrd: /bin/ifconfig (13328 bytes)
-initrd: /bin/wc (8712 bytes)
-initrd: /bin/find (21816 bytes)
-initrd: /bin/less (25024 bytes)
-initrd: /bin/mkfifo (76480 bytes)
-initrd: /bin/touch (8840 bytes)
-initrd: /bin/tac (151992 bytes)
-initrd: /bin/pidof (151992 bytes)
-initrd: /bin/unlink (151992 bytes)
-initrd: /bin/note (31936 bytes)
-initrd: /bin/mknod (8704 bytes)
-initrd: /bin/whoami (8680 bytes)
-initrd: /bin/cksum (151992 bytes)
-initrd: /bin/cowtest (8888 bytes)
-initrd: /bin/nest (8600 bytes)
-initrd: /bin/hexdump (151992 bytes)
-initrd: /bin/audiotest (8776 bytes)
-initrd: /bin/fault (8816 bytes)
-initrd: /bin/cmp (151992 bytes)
-initrd: /bin/pkill (8840 bytes)
-initrd: /bin/umount (8640 bytes)
-initrd: /bin/fold (151992 bytes)
-initrd: /bin/unexpand (151992 bytes)
-initrd: /bin/atd (8776 bytes)
-initrd: /bin/schedbench (8784 bytes)
-initrd: /bin/pwd (76480 bytes)
-initrd: /bin/mblock (8640 bytes)
-initrd: /bin/sigtest (8664 bytes)
-initrd: /bin/sha256sum (76480 bytes)
-initrd: /bin/md5sum (76480 bytes)
-initrd: /bin/nl (151992 bytes)
-initrd: /bin/rmdir (14392 bytes)
-initrd: /bin/true (76480 bytes)
-initrd: /bin/sh (119240 bytes)
-initrd: /bin/fmt (151992 bytes)
-initrd: /bin/tlstest (13280 bytes)
-initrd: /bin/interptest (13568 bytes)
-initrd: /bin/printf (76480 bytes)
-initrd: /bin/lsblk (12992 bytes)
-initrd: /bin/crontab (20232 bytes)
-initrd: /bin/blkid (8656 bytes)
-initrd: /bin/tb (151992 bytes)
-initrd: /bin/more (25024 bytes)
-initrd: /bin/dns (8704 bytes)
-initrd: /bin/tsort (151992 bytes)
-initrd: /bin/grep (30456 bytes)
-initrd: /bin/mpy (156104 bytes)
-initrd: /bin/tty (76480 bytes)
-initrd: /bin/dirname (76480 bytes)
-initrd: /bin/fdisk (13248 bytes)
-initrd: /bin/md2html (32384 bytes)
-initrd: /bin/pietest (13368 bytes)
-initrd: /bin/dd (76480 bytes)
-initrd: /bin/at (13240 bytes)
-initrd: /bin/which (8600 bytes)
-initrd: /bin/crc32 (151992 bytes)
-initrd: /bin/echo (8560 bytes)
-initrd: /bin/tail (8760 bytes)
-initrd: /bin/sha512sum (76480 bytes)
-initrd: /bin/pgrep (8840 bytes)
-initrd: /bin/fc (8904 bytes)
-initrd: /bin/udptest (8840 bytes)
-initrd: /bin/spin (8600 bytes)
-initrd: /bin/gzip (42352 bytes)
-initrd: /bin/where (8728 bytes)
-initrd: /bin/ps (8720 bytes)
-initrd: /bin/rev (151992 bytes)
-initrd: /bin/pstree (8712 bytes)
-initrd: /bin/readlink (8616 bytes)
-initrd: /bin/xargs (76480 bytes)
-initrd: /bin/browser (3043704 bytes)
-initrd: /bin/make (72016 bytes)
-initrd: /bin/atrm (8776 bytes)
-initrd: /bin/vidplay (291328 bytes)
-initrd: /bin/killme (8600 bytes)
-initrd: /bin/install (9312 bytes)
-initrd: /bin/expr (58976 bytes)
-initrd: /bin/systest (28008 bytes)
-initrd: /bin/orphan (8632 bytes)
-initrd: /bin/diff (76480 bytes)
-initrd: /bin/certutil (9080 bytes)
-initrd: /bin/findfile (3466 bytes)
-initrd: /bin/useradd (13352 bytes)
-initrd: /bin/wakebench (8704 bytes)
-initrd: /bin/userdel (13280 bytes)
-initrd: /bin/texttest (14400 bytes)
-initrd: /bin/vi (45488 bytes)
-initrd: /bin/mount (8920 bytes)
-initrd: /bin/cp (18864 bytes)
-initrd: /bin/sha1sum (76480 bytes)
-initrd: /bin/reaper (8744 bytes)
-initrd: /bin/sleep (8608 bytes)
-initrd: /bin/kill (8744 bytes)
-initrd: /bin/bell (8600 bytes)
-initrd: /bin/posixdemo (8800 bytes)
-initrd: /bin/shuf (151992 bytes)
-initrd: /bin/tick (8592 bytes)
-initrd: /bin/procinfo (8712 bytes)
-initrd: /bin/readelf (151992 bytes)
-initrd: /bin/waiter (8664 bytes)
-initrd: /bin/dos2unix (151992 bytes)
-initrd: /bin/imgview (18112 bytes)
-initrd: /bin/[ (76480 bytes)
-initrd: /bin/cal (76480 bytes)
-initrd: /bin/sudo (17560 bytes)
-initrd: /bin/head (8760 bytes)
-initrd: /bin/atq (8624 bytes)
-initrd: /bin/vertest (13576 bytes)
-initrd: /bin/tr (76480 bytes)
-initrd: /bin/unzip (13616 bytes)
-initrd: /bin/chown (12864 bytes)
-initrd: /bin/tar (150984 bytes)
-initrd: /bin/patch (151992 bytes)
-initrd: /bin/clear (151992 bytes)
-initrd: /bin/false (76480 bytes)
-initrd: /bin/keys (8704 bytes)
-initrd: /bin/free (151992 bytes)
-initrd: /bin/sync (76480 bytes)
-initrd: /bin/seq (76480 bytes)
-initrd: /bin/su (13248 bytes)
-initrd: /bin/chmod (8712 bytes)
-initrd: /bin/cpuhog (8600 bytes)
-initrd: /bin/ln (8760 bytes)
-initrd: /bin/gunzip (42352 bytes)
+initrd: /Vidéos/demo.avi (61534 bytes)
+initrd: /Vidéos/demo.srt (230 bytes)
+initrd: /apps/HelloSehCrash.exe (10315 bytes)
+initrd: /apps/Lot10Child.exe (7468 bytes)
+initrd: /apps/Lot10GrowMap.exe (11123 bytes)
+initrd: /apps/goawk-test.awk (20 bytes)
+initrd: /apps/DoomWad.exe (101057 bytes)
+initrd: /apps/Lot10SyncChild.exe (8855 bytes)
+initrd: /apps/HelloCompat.exe (51560 bytes)
+initrd: /apps/HelloDelay.exe (9544 bytes)
+initrd: /apps/HelloProtect.exe (7960 bytes)
+initrd: /apps/sqlite3.exe (907264 bytes)
+initrd: /apps/Setup.exe (19720 bytes)
+initrd: /apps/TinyNotebook.exe (26112 bytes)
+initrd: /apps/HelloWin32.exe (40381 bytes)
+initrd: /apps/Lot10MapProbe.exe (9707 bytes)
+initrd: /apps/Solitaire.exe (44106 bytes)
+initrd: /apps/minigzip.exe (79232 bytes)
+initrd: /apps/fzf.exe (4522496 bytes)
+initrd: /apps/HelloThreads.exe (21387 bytes)
+initrd: /apps/gron.exe (7050752 bytes)
+initrd: /apps/goawk.exe (2936320 bytes)
+initrd: /apps/HelloPad.exe (13399 bytes)
+initrd: /apps/HelloConsole.exe (11934 bytes)
+initrd: /apps/HelloSeh.exe (12761 bytes)
+initrd: /apps/Lot10DllProbe.exe (9542 bytes)
+initrd: /apps/jq.exe (985088 bytes)
+initrd: /apps/HelloResource.exe (11897 bytes)
+initrd: /apps/HelloInput.exe (13096 bytes)
+initrd: /apps/pong.exe (19274 bytes)
+initrd: /apps/HelloUnwind.exe (15716 bytes)
+initrd: /apps/Lot10SyncProbe.exe (12357 bytes)
+initrd: /apps/HelloDynamic.exe (17873 bytes)
+initrd: /apps/HelloWindow.exe (11577 bytes)
+initrd: /apps/snake.exe (24664 bytes)
+initrd: /apps/HelloFwd.dll (7406 bytes)
+initrd: /apps/snakeqr.exe (13935 bytes)
+initrd: /apps/HelloPropagate.exe (11010 bytes)
+initrd: /apps/HelloDll.dll (8638 bytes)
+initrd: /apps/Lot11Threads.exe (16207 bytes)
+initrd: /apps/Lot10Parent.exe (11853 bytes)
+initrd: /apps/Lot11SharedReader.exe (8133 bytes)
+initrd: /apps/HelloFwd.exe (8783 bytes)
+initrd: /apps/HelloNX.exe (7899 bytes)
+initrd: /apps/TinyCalc.exe (49664 bytes)
+initrd: /apps/shfmt.exe (3129856 bytes)
+initrd: /apps/Tetris.exe (31920 bytes)
+initrd: /apps/Shiyin.exe (292531 bytes)
+initrd: /apps/Shiyin-demo.wav (9966 bytes)
+initrd: /apps/Lot10FaultMap.exe (7416 bytes)
+initrd: /lib/libver.so (13296 bytes)
+initrd: /lib/python/findfile.py (3466 bytes)
+initrd: /lib/python/findpkg.py (3074 bytes)
+initrd: /lib/python/wordcount.py (340 bytes)
+initrd: /lib/python/wcinfo.py (2039 bytes)
+initrd: /lib/python/backup.py (7713 bytes)
+initrd: /lib/python/wclib.py (185 bytes)
+initrd: /lib/python/sysinfo.py (1284 bytes)
+initrd: /lib/ld-wc.so (12864 bytes)
+initrd: /lib/libwc.so (13640 bytes)
+initrd: /lib/js/stats.js (574 bytes)
+initrd: /lib/js/jsonfmt.js (360 bytes)
+initrd: /lib/js/findword.js (481 bytes)
+initrd: /lib/libgnu.so (13144 bytes)
+initrd: /lib/java/textstats.jar (2955 bytes)
+initrd: /lib/java/argsinfo.jar (1046 bytes)
+initrd: /lib/java/primecount.jar (1142 bytes)
+initrd: /etc/issue (30 bytes)
+initrd: /etc/keyboard (2 bytes)
+initrd: /etc/motd (396 bytes)
+initrd: /etc/shadow (75 bytes)
+initrd: /etc/sudoers (422 bytes)
+initrd: /etc/theme.css (634 bytes)
+initrd: /etc/apt/sources.list (32 bytes)
+initrd: /etc/hosts (48 bytes)
+initrd: /etc/profile (179 bytes)
+initrd: /etc/os-release (270 bytes)
+initrd: /etc/hostname (10 bytes)
+initrd: /etc/fstab (232 bytes)
+initrd: /etc/wc-md.md (217 bytes)
+initrd: /etc/wc-langues.json (115 bytes)
+initrd: /etc/group (23 bytes)
+initrd: /etc/reglages.ini (136 bytes)
+initrd: /etc/passwd (71 bytes)
+initrd: /tmp/lot17a.bat (1325 bytes)
+initrd: /tmp/unixpkg2.sh (10007 bytes)
+initrd: /tmp/lot1.bat (873 bytes)
+initrd: /tmp/lot14e.bat (381 bytes)
+initrd: /tmp/unixpkgadd_persist.sh (1015 bytes)
+initrd: /tmp/lot15a.bat (1134 bytes)
+initrd: /tmp/texttest.sh (5154 bytes)
+initrd: /tmp/unixsh2.sh (4050 bytes)
+initrd: /tmp/unixfs2.sh (5930 bytes)
+initrd: /tmp/lot19mux.bat (425 bytes)
+initrd: /tmp/unixcronat.sh (6975 bytes)
 initrd: /tmp/unixusers_persist.sh (971 bytes)
 initrd: /tmp/lot13b.bat (942 bytes)
-initrd: /tmp/lot14d2.bat (242 bytes)
-initrd: /tmp/lot10.bat (1115 bytes)
-initrd: /tmp/lot14e.bat (381 bytes)
-initrd: /tmp/unixusers.sh (6911 bytes)
-initrd: /tmp/lot19h2.bat (300 bytes)
-initrd: /tmp/lot18f.bat (1191 bytes)
-initrd: /tmp/lot17d.bat (2171 bytes)
-initrd: /tmp/lot11.bat (741 bytes)
-initrd: /tmp/coreutilstest.sh (9736 bytes)
-initrd: /tmp/lot14d.bat (1115 bytes)
-initrd: /tmp/unixfs2.sh (5930 bytes)
-initrd: /tmp/unixcronat_persist.sh (1347 bytes)
-initrd: /tmp/pkgupgrade.sh (2569 bytes)
-initrd: /tmp/pkgupgrade_persist.sh (1485 bytes)
-initrd: /tmp/lot17a.bat (1325 bytes)
-initrd: /tmp/utimestest.sh (12170 bytes)
-initrd: /tmp/install.bat (348 bytes)
-initrd: /tmp/sqlq.sql (209 bytes)
-initrd: /tmp/lot6b.bat (175 bytes)
-initrd: /tmp/lot11b.bat (184 bytes)
-initrd: /tmp/lot16d.bat (2471 bytes)
-initrd: /tmp/lot17f.bat (1616 bytes)
-initrd: /tmp/lot5b.bat (266 bytes)
-initrd: /tmp/lot16a.bat (1188 bytes)
 initrd: /tmp/lot17c.bat (175 bytes)
-initrd: /tmp/lot1.bat (873 bytes)
-initrd: /tmp/lot6.bat (194 bytes)
-initrd: /tmp/unixsh2.sh (4050 bytes)
-initrd: /tmp/input.txt (6 bytes)
-initrd: /tmp/lot18d.bat (773 bytes)
-initrd: /tmp/lot2.bat (484 bytes)
-initrd: /tmp/lot15e.bat (1077 bytes)
-initrd: /tmp/unixfs2_persist.sh (1104 bytes)
-initrd: /tmp/pkgtop.sh (2895 bytes)
-initrd: /tmp/lot12.bat (363 bytes)
-initrd: /tmp/lot8.bat (1043 bytes)
-initrd: /tmp/lot19.bat (1653 bytes)
+initrd: /tmp/lot5.bat (2291 bytes)
+initrd: /tmp/lot14d.bat (1115 bytes)
+initrd: /tmp/sqlr.sql (49 bytes)
+initrd: /tmp/lot5b.bat (266 bytes)
+initrd: /tmp/utimestest.sh (12170 bytes)
+initrd: /tmp/unixpkg2_persist.sh (2058 bytes)
 initrd: /tmp/unixcu2.sh (6408 bytes)
 initrd: /tmp/jqtest.json (25 bytes)
+initrd: /tmp/lot19.bat (1653 bytes)
+initrd: /tmp/lot17d.bat (2171 bytes)
+initrd: /tmp/lot14b.bat (1131 bytes)
+initrd: /tmp/pkgupgrade_persist.sh (1485 bytes)
+initrd: /tmp/lot15c.bat (1476 bytes)
+initrd: /tmp/lot16e.bat (1020 bytes)
+initrd: /tmp/lot14a.bat (369 bytes)
+initrd: /tmp/lot18b.bat (1191 bytes)
+initrd: /tmp/lot13a.bat (1816 bytes)
+initrd: /tmp/fifotest.sh (1741 bytes)
+initrd: /tmp/lot13c.bat (570 bytes)
+initrd: /tmp/unixbasecmd.sh (3214 bytes)
+initrd: /tmp/pkgmgr_persist.sh (2203 bytes)
+initrd: /tmp/lot8.bat (1043 bytes)
+initrd: /tmp/unixpkgadd.sh (3889 bytes)
+initrd: /tmp/lot18d.bat (773 bytes)
+initrd: /tmp/pkgupgrade.sh (2569 bytes)
+initrd: /tmp/pkgtop.sh (2895 bytes)
+initrd: /tmp/demo.bat (138 bytes)
+initrd: /tmp/lot17b.bat (874 bytes)
+initrd: /tmp/lot19h2.bat (300 bytes)
+initrd: /tmp/lot12b.bat (219 bytes)
+initrd: /tmp/sqlq.sql (209 bytes)
+initrd: /tmp/lot11.bat (741 bytes)
+initrd: /tmp/lot11b.bat (184 bytes)
+initrd: /tmp/lot3.bat (354 bytes)
+initrd: /tmp/lot2.bat (484 bytes)
+initrd: /tmp/lot17e.bat (1672 bytes)
+initrd: /tmp/lot12.bat (363 bytes)
 initrd: /tmp/backup.bat (286 bytes)
+initrd: /tmp/lot13d.bat (339 bytes)
+initrd: /tmp/coreutilstest.sh (9736 bytes)
+initrd: /tmp/lot16d.bat (2471 bytes)
+initrd: /tmp/unixfs2_persist.sh (1104 bytes)
+initrd: /tmp/lot8sub.bat (59 bytes)
+initrd: /tmp/unixusers.sh (6911 bytes)
+initrd: /tmp/pax-mtime.tar (10240 bytes)
+initrd: /tmp/install.bat (348 bytes)
+initrd: /tmp/shelltest.sh (9920 bytes)
+initrd: /tmp/toytest.sh (7386 bytes)
+initrd: /tmp/lot16c.bat (681 bytes)
+initrd: /tmp/lot14c.bat (624 bytes)
+initrd: /tmp/lot18f.bat (1191 bytes)
+initrd: /tmp/lot16a.bat (1188 bytes)
 initrd: /tmp/subparams.bat (277 bytes)
+initrd: /tmp/unixmem2.sh (2542 bytes)
+initrd: /tmp/lot15e.bat (1077 bytes)
+initrd: /tmp/lot13b2.bat (218 bytes)
+initrd: /tmp/unixmem.sh (3025 bytes)
+initrd: /tmp/lot10.bat (1115 bytes)
+initrd: /tmp/obj.json (3 bytes)
+initrd: /tmp/lot18a.bat (776 bytes)
 initrd: /tmp/pkgmgr.sh (8228 bytes)
 initrd: /tmp/unixfat.sh (811 bytes)
-initrd: /tmp/l18exit.bat (37 bytes)
+initrd: /tmp/unixcronat_persist.sh (1347 bytes)
+initrd: /tmp/l18sub.bat (111 bytes)
+initrd: /tmp/input.txt (6 bytes)
+initrd: /tmp/lot17f.bat (1616 bytes)
+initrd: /tmp/lot16b.bat (168 bytes)
 initrd: /tmp/lot18c.bat (2821 bytes)
 initrd: /tmp/lot15b.bat (2495 bytes)
-initrd: /tmp/lot8sub.bat (59 bytes)
-initrd: /tmp/lot13a.bat (1816 bytes)
-initrd: /tmp/lot17b.bat (874 bytes)
-initrd: /tmp/unixbasecmd.sh (3214 bytes)
-initrd: /tmp/lot13c.bat (570 bytes)
-initrd: /tmp/l18sub.bat (111 bytes)
-initrd: /tmp/lot14c.bat (624 bytes)
-initrd: /tmp/unixpkg2_persist.sh (2058 bytes)
-initrd: /tmp/unixpkgadd.sh (3889 bytes)
 initrd: /tmp/lot15d.bat (857 bytes)
-initrd: /tmp/lot13b2.bat (218 bytes)
-initrd: /tmp/lot15a.bat (1134 bytes)
-initrd: /tmp/lot5.bat (2291 bytes)
-initrd: /tmp/unixpkgadd_persist.sh (1015 bytes)
-initrd: /tmp/shelltest.sh (9920 bytes)
-initrd: /tmp/lot12b.bat (219 bytes)
-initrd: /tmp/lot9.bat (565 bytes)
-initrd: /tmp/lot16e.bat (1020 bytes)
-initrd: /tmp/lot18a.bat (776 bytes)
-initrd: /tmp/lot19mux.bat (425 bytes)
-initrd: /tmp/lot16b.bat (168 bytes)
-initrd: /tmp/pax-mtime.tar (10240 bytes)
-initrd: /tmp/lot16c.bat (681 bytes)
-initrd: /tmp/obj.json (3 bytes)
-initrd: /tmp/demo.bat (138 bytes)
-initrd: /tmp/lot14b.bat (1131 bytes)
-initrd: /tmp/hello-src.txt (5312 bytes)
-initrd: /tmp/menu.bat (451 bytes)
-initrd: /tmp/lot15c.bat (1476 bytes)
-initrd: /tmp/sqlr.sql (49 bytes)
-initrd: /tmp/lot7.bat (798 bytes)
-initrd: /tmp/unixmem2.sh (2542 bytes)
-initrd: /tmp/lot17e.bat (1672 bytes)
-initrd: /tmp/unixcronat.sh (6975 bytes)
-initrd: /tmp/fifotest.sh (1741 bytes)
-initrd: /tmp/lot18b.bat (1191 bytes)
-initrd: /tmp/unixpkg2.sh (10007 bytes)
-initrd: /tmp/texttest.sh (5154 bytes)
-initrd: /tmp/pkgmgr_persist.sh (2203 bytes)
-initrd: /tmp/unixmem.sh (3025 bytes)
+initrd: /tmp/lot6.bat (194 bytes)
 initrd: /tmp/unixbgjobs.sh (5044 bytes)
-initrd: /tmp/lot13d.bat (339 bytes)
-initrd: /tmp/toytest.sh (7386 bytes)
-initrd: /tmp/lot14a.bat (369 bytes)
-initrd: /tmp/lot3.bat (354 bytes)
+initrd: /tmp/l18exit.bat (37 bytes)
+initrd: /tmp/lot6b.bat (175 bytes)
+initrd: /tmp/menu.bat (451 bytes)
+initrd: /tmp/lot14d2.bat (242 bytes)
+initrd: /tmp/hello-src.txt (5312 bytes)
+initrd: /tmp/lot9.bat (565 bytes)
+initrd: /tmp/lot7.bat (798 bytes)
 icons: 89 ids x 5 sizes, 445 arrays, 0 placeholders, real icons from the ISO
 e1000: found 82540EM at 00:03.0
 e1000: link up, mac 52:54:00:12:34:56
@@ -788,7 +788,7 @@ WindClone serial console online (COM1)
 rand: chacha20 selftest ok
 rand: hw selftest skipped (no hardware source)
 arp: who-has 10.0.2.2 (broadcast)
-mouse: first packet decoded (dx/dy sign bits ok)
+shell: cursor blink off
 wm: tray net icon connected
 wm: tray net icon connected
 wm: tray items chevron network volume language clock bell showdesk
@@ -796,12 +796,13 @@ WindClone serial console online (COM1)
 wm: tray battery absent
 wm: tray battery absent
 wm: frame painted
-shell: cursor blink off
+mouse: first packet decoded (dx/dy sign bits ok)
+wm: frame painted
 wm: cursor resize 4
 wm: frame painted
 wm: frame painted
-wm: cursor resize 0
 wm: frame painted
+wm: cursor resize 0
 wm: frame painted
 wm: frame painted
 wm: frame painted
@@ -894,23 +895,23 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 2875 cycles/call
-asmbench: memcpy 64B x4096 = 127 cycles/call
-asmbench: memset 4096B x256 = 1880 cycles/call
-asmbench: strlen 255B x4096 = 334 cycles/call
+asmbench: memcpy 4096B x128 = 2606 cycles/call
+asmbench: memcpy 64B x4096 = 226 cycles/call
+asmbench: memset 4096B x256 = 1407 cycles/call
+asmbench: strlen 255B x4096 = 321 cycles/call
 asmbench: ctxcopy 176B x4096 = 162 cycles/call
-asmbench: memmove 4096B x256 ref=26298 cycles/call asm=4371 cycles/call gain=83%
+asmbench: memmove 4096B x256 ref=23156 cycles/call asm=4386 cycles/call gain=81%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 5 pages (2 read-only), 2681 bytes loaded, 8480 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 1141 cycles/call (SYS_TICKS, asm fast path)
-asmbench: getpid 20000 calls = 1123 cycles/call (SYS_GETPID, asm fast path)
-asmbench: lang 20000 calls = 1168 cycles/call (SYS_LANG, asm fast path)
-asmbench: getppid 20000 calls = 1166 cycles/call (SYS_GETPPID, asm fast path)
-asmbench: yield 20000 calls = 1182 cycles/call (SYS_SCHED_YIELD)
-asmbench: file_write 20000 calls = 25617 cycles/call (SYS_WRITE 64 B tmpfs file)
-asmbench: file_read 20000 calls = 30682 cycles/call (SYS_READ 64 B tmpfs file)
-asmbench: file_write_big 512 calls = 44390 cycles/call (SYS_WRITE 4096 B tmpfs file)
-asmbench: file_read_big 512 calls = 43434 cycles/call (SYS_READ 4096 B tmpfs file)
+asmbench: ticks 20000 calls = 1011 cycles/call (SYS_TICKS, asm fast path)
+asmbench: getpid 20000 calls = 1072 cycles/call (SYS_GETPID, asm fast path)
+asmbench: lang 20000 calls = 1041 cycles/call (SYS_LANG, asm fast path)
+asmbench: getppid 20000 calls = 1049 cycles/call (SYS_GETPPID, asm fast path)
+asmbench: yield 20000 calls = 1062 cycles/call (SYS_SCHED_YIELD)
+asmbench: file_write 20000 calls = 21808 cycles/call (SYS_WRITE 64 B tmpfs file)
+asmbench: file_read 20000 calls = 22734 cycles/call (SYS_READ 64 B tmpfs file)
+asmbench: file_write_big 512 calls = 26712 cycles/call (SYS_WRITE 4096 B tmpfs file)
+asmbench: file_read_big 512 calls = 29496 cycles/call (SYS_READ 4096 B tmpfs file)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
@@ -1021,10 +1022,10 @@ WindClone serial console online (COM1)
 WindClone system report
 hostname: windclone
 kernel: Linux version 0.1.844 (WindClone Unix) #1 SMP x86_64
-uptime: 2.34 s
+uptime: 2.04 s
 memory: 47964 kB total, 30028 kB free
 report saved: /tmp/sysinfo.txt 158 bytes
-PYTEST sysinfo: windclone uptime 2.34 version ok True
+PYTEST sysinfo: windclone uptime 2.04 version ok True
 PYTEST mem: 47964 kB 30028 kB
 proc: forked pid 9 from 2
 proc: cow copy pid 2 va 0x7fdf000 old 0x20ff000 new 0x2105000
@@ -1066,10 +1067,10 @@ WindClone serial console online (COM1)
 disk_save: file /notifications
 disk_save: file /net/fetched
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -1120,7 +1121,7 @@ WindClone serial console online (COM1)
 ----------------------------------------
 Host        : windclone
 Kernel      : Linux version 0.1.844 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.90 s
+Uptime      : 2.41 s
 Processes   : 3
 Memory total: 47964 kB
 Memory free : 30028 kB
@@ -1162,10 +1163,10 @@ WindClone serial console online (COM1)
 disk_save: file /notifications
 disk_save: file /net/fetched
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -1317,10 +1318,10 @@ WindClone serial console online (COM1)
 [tick B] step 1 pid 35
 [tick A] step 2 pid 34
 [tick B] step 2 pid 35
-[tick A] step 3 pid 34
 [tick B] step 3 pid 35
-[tick A] done
+[tick A] step 3 pid 34
 [tick B] done
+[tick A] done
 sched: all processes exited
 step: scheduler ok (two processes, round-robin)
 sched: two compute-heavy procs, no yields
@@ -1397,52 +1398,54 @@ WindClone serial console online (COM1)
 shell: reaped pid 45 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 2.686 ms (+2.686 ms)
-perf: boot paging 4.210 ms (+1.523 ms)
-perf: boot gfx 6.336 ms (+2.126 ms)
-perf: boot heap 8.125 ms (+1.788 ms)
-perf: boot interrupts 15.234 ms (+7.109 ms)
-perf: boot initrd 20.026 ms (+4.791 ms)
-perf: boot vfs 91.050 ms (+71.024 ms)
-perf: boot disk 106.838 ms (+15.788 ms)
-perf: boot rtc 167.758 ms (+60.919 ms)
-perf: boot mouse 169.647 ms (+1.889 ms)
-perf: boot shell-init 182.287 ms (+12.639 ms)
-perf: boot backbuffer 184.465 ms (+2.178 ms)
-perf: boot wallpaper 258.033 ms (+73.568 ms)
-perf: boot wallblit 276.849 ms (+18.815 ms)
-perf: boot winpaint 353.959 ms (+77.110 ms)
-perf: boot taskbar 369.779 ms (+15.819 ms)
-perf: boot desktop 388.768 ms (+18.989 ms)
-perf: boot icons 438.613 ms (+49.845 ms)
-perf: boot e1000 444.123 ms (+5.509 ms)
-perf: boot audio 444.445 ms (+0.322 ms)
-perf: boot net 444.849 ms (+0.404 ms)
-perf: boot dns 445.056 ms (+0.206 ms)
-perf: boot rand 450.560 ms (+5.504 ms)
-perf: boot bench 495.967 ms (+45.406 ms)
-perf: boot demo 5706.956 ms (+5210.988 ms)
-perf: boot total 5708.586 ms
-perf: syscalls=43098 heap_live=12779520 heap_peak=12779520 heap_mapped=12800000 heap_used=13000704 heap_allocs=17 heap_frees=8 heap_blocks=10 ctx=81 ctx_avg=252825 cycles ctx_max=3432287 ctx_avg_us=91 ctx_max_us=1244
-perf: sched wake_count=27 wake_avg_cycles=464116 wake_max_cycles=4662335 wake_avg_us=168 wake_max_us=1690
-perf: pmm_free=8251 procs=0 frames=10 frame_avg=58 ms frame_max=68 ms
+perf: boot pmm 3.490 ms (+3.490 ms)
+perf: boot paging 5.556 ms (+2.066 ms)
+perf: boot gfx 8.064 ms (+2.507 ms)
+perf: boot heap 10.380 ms (+2.315 ms)
+perf: boot interrupts 20.528 ms (+10.148 ms)
+perf: boot initrd 29.703 ms (+9.174 ms)
+perf: boot vfs 103.029 ms (+73.326 ms)
+perf: boot disk 120.470 ms (+17.440 ms)
+perf: boot rtc 192.415 ms (+71.944 ms)
+perf: boot mouse 194.196 ms (+1.781 ms)
+perf: boot shell-init 208.256 ms (+14.060 ms)
+perf: boot backbuffer 209.581 ms (+1.324 ms)
+perf: boot wallpaper 284.891 ms (+75.310 ms)
+perf: boot wallblit 304.379 ms (+19.487 ms)
+perf: boot winpaint 416.953 ms (+112.574 ms)
+perf: boot taskbar 432.005 ms (+15.051 ms)
+perf: boot desktop 451.327 ms (+19.321 ms)
+perf: boot icons 490.277 ms (+38.950 ms)
+perf: boot e1000 494.264 ms (+3.986 ms)
+perf: boot audio 494.532 ms (+0.267 ms)
+perf: boot net 494.797 ms (+0.264 ms)
+perf: boot dns 494.828 ms (+0.031 ms)
+perf: boot rand 498.726 ms (+3.898 ms)
+perf: boot bench 531.883 ms (+33.156 ms)
+perf: boot demo 4270.117 ms (+3738.234 ms)
+perf: boot total 4271.301 ms
+perf: syscalls=43098 heap_live=12779520 heap_peak=12779520 heap_mapped=12800000 heap_used=13000704 heap_allocs=17 heap_frees=8 heap_blocks=10 ctx=81 ctx_avg=182770 cycles ctx_max=1802807 ctx_avg_us=65 ctx_max_us=641
+perf: sched wake_count=27 wake_avg_cycles=370211 wake_max_cycles=4503106 wake_avg_us=131 wake_max_us=1602
+perf: pmm_free=8251 procs=0 frames=11 frame_avg=46 ms frame_max=51 ms
 perf: memfree free_kb=33004 total_kb=47964 min_free_kb=29916
-perf: bench text_ui=400 reps 29 ms text8=400 reps 13 ms flip=8x320x200 1 ms
+perf: bench text_ui=400 reps 22 ms text8=400 reps 9 ms flip=8x320x200 1 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
+keyboard: layout qwerty
+wm: login layout qwerty
 shell: cursor blink off
 wm: frame painted
-uptime: 4s (ticks 488)
+uptime: 3s (ticks 383)
 icmp: echo request to 10.0.2.2 (seq 0)
 wm: frame painted
 icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
 wm: frame painted
 dhcp: discover broadcast
-shell: cursor blink on
 wm: frame painted
 dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
 wm: frame painted
 dhcp: request 10.0.2.15 from 10.0.2.2
+shell: cursor blink on
 wm: frame painted
 dhcp: ack 10.0.2.15 from 10.0.2.2 - lease bound 86400 s
 dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3
@@ -1453,51 +1456,11 @@ WindClone serial console online (COM1)
 tcp: seg flags=0x14 seq=0 ack=610804568 plen=0
 tcp: peer reset the connection
 net: fetch failed stage=tcp code=0 bytes=0 detail=connexion TCP impossible (pas de reponse ou refus)
-shell: cursor blink off
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-uptime: 5s (ticks 592)
-log ring (most recent): dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent | tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection
-wm: frame painted
-shell: cursor blink on
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-shell: cursor blink off
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-uptime: 6s (ticks 692)
-wm: frame painted
-shell: cursor blink on
-wm: frame painted
-keyboard: layout qwerty
-wm: login layout qwerty
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-wm: frame painted
-shell: cursor blink off
-wm: frame painted
-wm: frame painted
 wm: frame painted
 wm: frame painted
 wm: frame painted
 keyboard: key decoded end-to-end
 wm: frame painted
-uptime: 7s (ticks 795)
 profile: /users/user
 profile: /users/user
 disk_save: file /var/log/mount.log
@@ -1524,10 +1487,10 @@ WindClone serial console online (COM1)
 disk_save: file /notifications
 disk_save: file /net/fetched
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -1562,65 +1525,60 @@ WindClone serial console online (COM1)
 wm: login session layout=qwerty password=0
 wm: login session user=user
 wm: login session
-shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
+wm: wallpaper phase 18
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 2 rects, 384 px
+wm: wallpaper phase 17
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
+wm: wallpaper phase 16
 wm: frame painted
+uptime: 4s (ticks 483)
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 8s (ticks 895)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
+wm: wallpaper phase 15
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
+wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
+wm: wallpaper phase 13
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
+wm: wallpaper phase 12
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 9s (ticks 995)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+uptime: 5s (ticks 584)
+log ring (most recent): tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection | key: code 10 down (sc 0x1c) | wm: login session
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink on
@@ -1631,15 +1589,15 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1649,30 +1607,39 @@ WindClone serial console online (COM1)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: wallpaper phase 7
 wm: frame painted
-gfx: flip 3 rects, 15584 px
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
+wm: wallpaper phase 6
 wm: frame painted
+uptime: 6s (ticks 684)
 gfx: flip 3 rects, 15584 px
 wm: frame painted
-gfx: flip 3 rects, 15584 px
-wm: frame painted
-uptime: 10s (ticks 1098)
-log ring (most recent): tcp: peer reset the connection | wm: login layout qwerty | key: code 10 down (sc 0x1c) | wm: login session
 shell: cursor blink on
 gfx: flip 4 rects, 243584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 3 rects, 15584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 3 rects, 15584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 3
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 243584 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
 wm: frame painted
 wm: window raised pid 0
 wm: window raised id=0
@@ -1680,12 +1647,6 @@ WindClone serial console online (COM1)
 wm: window closing
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 243584 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 18
-wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
@@ -1693,20 +1654,33 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 19
+wm: wallpaper phase 1
 wm: frame painted
+uptime: 7s (ticks 784)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-uptime: 12s (ticks 1200)
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 243584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 20
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1716,14 +1690,9 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
@@ -1731,39 +1700,37 @@ WindClone serial console online (COM1)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 3
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 4
 wm: frame painted
+uptime: 8s (ticks 887)
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-uptime: 13s (ticks 1302)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
+wm: wallpaper phase 5
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: wallpaper phase 6
 wm: frame painted
 gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
@@ -1771,7 +1738,25 @@ WindClone serial console online (COM1)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+uptime: 9s (ticks 987)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1782,64 +1767,51 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-shell: cursor blink on
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
-uptime: 14s (ticks 1402)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 251184 px
+wm: wallpaper phase 13
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
+wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
+uptime: 10s (ticks 1088)
+log ring (most recent): key: code 10 down (sc 0x1c) | wm: login session | wm: window closing | wm: window closed
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 251184 px
 wm: frame painted
-uptime: 15s (ticks 1502)
-log ring (most recent): key: code 10 down (sc 0x1c) | wm: login session | wm: window closing | wm: window closed
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
+wm: wallpaper phase 15
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
+wm: wallpaper phase 17
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
 wm: frame painted
 wm: window raised pid 0
 wm: window raised id=2
@@ -1852,11 +1824,14 @@ WindClone serial console online (COM1)
 wm: frame painted
 shell: terminal resize rows=12 cols=62
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 2
 wm: frame painted
 shell: terminal resize rows=10 cols=62
 gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 19
 wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+uptime: 11s (ticks 1188)
 shell: terminal resize rows=8 cols=62
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1866,23 +1841,26 @@ WindClone serial console online (COM1)
 shell: terminal resize rows=4 cols=62
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-uptime: 16s (ticks 1602)
 shell: cursor blink on
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 0
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1895,7 +1873,10 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
+wm: wallpaper phase 18
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
 wm: frame painted
 wm: shortcut Win+R
 wm: hotkey win-r
@@ -1903,62 +1884,56 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 3 rects, 74304 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
+wm: wallpaper phase 17
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
+wm: wallpaper phase 16
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
+uptime: 12s (ticks 1288)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
-uptime: 17s (ticks 1703)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
+wm: wallpaper phase 15
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
+wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 3 rects, 74304 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
+wm: wallpaper phase 12
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
+wm: wallpaper phase 11
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
+uptime: 13s (ticks 1388)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
 wm: frame painted
-uptime: 18s (ticks 1805)
+gfx: flip 3 rects, 74304 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
+wm: wallpaper phase 9
 wm: frame painted
 wm: run dialog closed
 run: history
@@ -1990,10 +1965,10 @@ WindClone serial console online (COM1)
 disk_save: file /notifications
 disk_save: file /net/fetched
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2027,7 +2002,7 @@ WindClone serial console online (COM1)
 audio: notification sound unavailable (no card)
 wm: window raised pid 46
 wm: window raised id=33
-wm: anim open 46 start tick 1826
+wm: anim open 46 start tick 1438
 wm: program window opened 'browser' pid 46
 shell: browser started, pid 46 (running)
 wm: start x 363
@@ -2035,28 +2010,25 @@ WindClone serial console online (COM1)
 wm: tray apps 1
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-browser: tab restore http://10.0.2.2:34069/f3.html
+browser: tab restore http://10.0.2.2:41913/f3.html
 wm: routed output pid 46
-browser: navigate http://10.0.2.2:34069/f3.html
+browser: navigate http://10.0.2.2:41913/f3.html
 wm: screen cleared pid 46
 wm: image 612x368 pid 46
-tcp: connecting to 10.0.2.2:34069/f3.html from the leased address
+tcp: connecting to 10.0.2.2:41913/f3.html from the leased address
 gfx: flip 3 rects, 225600 px
 wm: frame painted
 tcp: syn sent
-wm: anim open 46 done tick 1850
-gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 12
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
 wm: frame painted
 tcp: seg flags=0x12 seq=128001 ack=610808664 plen=0
 tcp: syn-ack received - connection established
 tcp: ack sent seq=610808664 ack=128002 win=16384 tx=60
 http: GET /f3.html sent, awaiting response
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: anim open 46 done tick 1468
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 7
 wm: frame painted
 tcp: seg flags=0x10 seq=128002 ack=610808828 plen=0
 tcp: seg flags=0x18 seq=128002 ack=610808828 plen=352
@@ -2065,11 +2037,11 @@ WindClone serial console online (COM1)
 tcp: ack sent seq=610808828 ack=128355 win=16032 tx=60
 http: status 200, 352 bytes read - first web fetch over tcp: /f3.html
 http: stored 166 body bytes into /net/fetched - a page installed from http
-browser: cache store http://10.0.2.2:34069/f3.html
-browser: session absente url=http://10.0.2.2:34069/f3.html
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
+wm: wallpaper phase 6
 wm: frame painted
+browser: cache store http://10.0.2.2:41913/f3.html
+browser: session absente url=http://10.0.2.2:41913/f3.html
 browser: read 166 bytes from /net/fetched pid 46
 browser: css rules 0 bold 0 italic 0 colors 0
 browser: backgrounds 0
@@ -2097,10 +2069,10 @@ WindClone serial console online (COM1)
 disk_save: file /term.ini
 disk_save: file /notifications
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2128,21 +2100,21 @@ WindClone serial console online (COM1)
 journal: committed
 persist: saved 46 files
 disk_save: done
-tcp: seg flags=0x10 seq=128355 ack=610808829 plen=0
+uptime: 14s (ticks 1491)
 browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=11 h=290 objfit=0 html5=gumbo css=libcss sheets=2 nodes=5 arena=163984 bgimg=0 float=0 clear=0 span=0 minmax=0 import=0 focus=0 hover=0 scroll=0 gplace=0 calc=0 dense=0 tracks=0 autofit=0 text=0 aspect=0 bbox=0 gcol=0 rowfit=0 gappct=0 vunits=0 fill=0 align=0 anim=0 scrollkey=0 scrolldrag=0 flexline=0 aligncont=0 stickyleft=0 srcset=0 tablefix=0 vars=0
-browser: perf build dom=60 css=20 layout=10
-browser: perf frame paint=10 emit=0 total=100
+tcp: seg flags=0x10 seq=128355 ack=610808829 plen=0
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+browser: perf build dom=20 css=10 layout=10
+browser: perf frame paint=0 emit=40 total=90
 browser: rendered 166 bytes, 14 tags, digest 0xc33013da
 browser: links 1
-browser: at http://10.0.2.2:34069/f3.html
+browser: at http://10.0.2.2:41913/f3.html
 browser: title Page Trois
-browser: url=http://10.0.2.2:34069/f3.html code=200 bytes=166 title=Page Trois
-browser: status url=http://10.0.2.2:34069/f3.html code=200 bytes=166 duration=430ms cert=aucun (http) stage=OK http2=0
+browser: url=http://10.0.2.2:41913/f3.html code=200 bytes=166 title=Page Trois
+browser: status url=http://10.0.2.2:41913/f3.html code=200 bytes=166 duration=380ms cert=aucun (http) stage=OK http2=0
 browser: text Page Trois ------------------------------------------------------------ Page de test lot navigateur 0.1.780. [1] Lien favori deux 
 browser: layout lines=10 cols=60
-shell: cursor blink on
-gfx: flip 4 rects, 453600 px
-wm: frame painted
 browser: tab background 1/2
 disk_save: file /var/log/mount.log
 disk_save: file /clock.ini
@@ -2168,10 +2140,10 @@ WindClone serial console online (COM1)
 disk_save: file /term.ini
 disk_save: file /notifications
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2199,22 +2171,22 @@ WindClone serial console online (COM1)
 journal: committed
 persist: saved 46 files
 disk_save: done
-browser: tab loading 1/2 http://10.0.2.2:34069/f2.html
-browser: navigate http://10.0.2.2:34069/f2.html
-uptime: 19s (ticks 1909)
-tcp: connecting to 10.0.2.2:34069/f2.html from the leased address
-gfx: flip 3 rects, 225600 px
+browser: tab loading 1/2 http://10.0.2.2:41913/f2.html
+browser: navigate http://10.0.2.2:41913/f2.html
+tcp: connecting to 10.0.2.2:41913/f2.html from the leased address
+shell: cursor blink on
+gfx: flip 4 rects, 453600 px
 wm: frame painted
 tcp: syn sent
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
+wm: wallpaper phase 5
 wm: frame painted
 tcp: seg flags=0x12 seq=256001 ack=610812760 plen=0
 tcp: syn-ack received - connection established
 tcp: ack sent seq=610812760 ack=256002 win=16384 tx=60
 http: GET /f2.html sent, awaiting response
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 4
 wm: frame painted
 tcp: seg flags=0x10 seq=256002 ack=610812924 plen=0
 tcp: seg flags=0x18 seq=256002 ack=610812924 plen=186
@@ -2226,13 +2198,10 @@ WindClone serial console online (COM1)
 http: status 200, 354 bytes read - first web fetch over tcp: /f2.html
 http: stored 168 body bytes into /net/fetched - a page installed from http
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 3
 wm: frame painted
-browser: cache store http://10.0.2.2:34069/f2.html
-browser: session absente url=http://10.0.2.2:34069/f2.html
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
+browser: cache store http://10.0.2.2:41913/f2.html
+browser: session absente url=http://10.0.2.2:41913/f2.html
 browser: read 168 bytes from /net/fetched pid 46
 browser: css rules 0 bold 0 italic 0 colors 0
 browser: backgrounds 0
@@ -2260,10 +2229,10 @@ WindClone serial console online (COM1)
 disk_save: file /term.ini
 disk_save: file /notifications
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2291,12 +2260,15 @@ WindClone serial console online (COM1)
 journal: committed
 persist: saved 46 files
 disk_save: done
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 browser: rendered 168 bytes, 14 tags, digest 0x6b49f2b0
 browser: links 1
-browser: at http://10.0.2.2:34069/f2.html
+browser: at http://10.0.2.2:41913/f2.html
 browser: title Favori Deux
-browser: url=http://10.0.2.2:34069/f2.html code=200 bytes=168 title=Favori Deux
-browser: status url=http://10.0.2.2:34069/f2.html code=200 bytes=168 duration=380ms cert=aucun (http) stage=OK http2=0
+browser: url=http://10.0.2.2:41913/f2.html code=200 bytes=168 title=Favori Deux
+browser: status url=http://10.0.2.2:41913/f2.html code=200 bytes=168 duration=370ms cert=aucun (http) stage=OK http2=0
 browser: text Favori Deux ------------------------------------------------------------ Page de test lot navigateur 0.1.780. [1] Lien favori deux 
 browser: layout lines=6 cols=60
 disk_save: file /var/log/mount.log
@@ -2323,10 +2295,10 @@ WindClone serial console online (COM1)
 disk_save: file /term.ini
 disk_save: file /notifications
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2355,13 +2327,113 @@ WindClone serial console online (COM1)
 persist: saved 46 files
 disk_save: done
 browser: tab loaded 1/2 Favori Deux
-browser: perf build dom=0 css=0 layout=10
-browser: perf frame paint=0 emit=0 total=10
-browser: tab restore http://10.0.2.2:34069/f3.html
-browser: at http://10.0.2.2:34069/f3.html
+browser: perf build dom=0 css=0 layout=0
+browser: perf frame paint=0 emit=10 total=10
+browser: tab restore http://10.0.2.2:41913/f3.html
+browser: at http://10.0.2.2:41913/f3.html
 browser: title Page Trois
-tcp: seg flags=0x10 seq=256357 ack=610812925 plen=0
+tcp: seg flags=0x10 seq=256357 ack=610812925 plen=0
 gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+uptime: 15s (ticks 1591)
+log ring (most recent): tcp: seg flags=0x11 seq=256356 ack=610812924 plen=0 | tcp: ack sent seq=610812924 ack=256357 win=16030 tx=60 | http: status 200, 354 bytes read - first web fetch over tcp: /f2.html | tcp: seg flags=0x10 seq=256357 ack=610812925 plen=0
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+uptime: 16s (ticks 1691)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+uptime: 17s (ticks 1791)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+browser: shortcut ctrl+l
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+uptime: 18s (ticks 1891)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 3 rects, 225600 px
 wm: frame painted
@@ -2371,16 +2443,21 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+uptime: 19s (ticks 1991)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 20
 wm: frame painted
-uptime: 20s (ticks 2009)
-log ring (most recent): tcp: seg flags=0x11 seq=256356 ack=610812924 plen=0 | tcp: ack sent seq=610812924 ack=256357 win=16030 tx=60 | http: status 200, 354 bytes read - first web fetch over tcp: /f2.html | tcp: seg flags=0x10 seq=256357 ack=610812925 plen=0
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
@@ -2391,18 +2468,27 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+uptime: 20s (ticks 2092)
+log ring (most recent): key: 'f' down (sc 0x21) | key: 'a' down (sc 0x1e) | key: 'v' down (sc 0x2f) | key: 'o' down (sc 0x18)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
-uptime: 21s (ticks 2109)
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
@@ -2413,243 +2499,23 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-uptime: 22s (ticks 2209)
-browser: shortcut ctrl+l
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-uptime: 23s (ticks 2309)
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-uptime: 24s (ticks 2409)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-uptime: 25s (ticks 2509)
-log ring (most recent): key: 'f' down (sc 0x21) | key: 'a' down (sc 0x1e) | key: 'v' down (sc 0x2f) | key: 'o' down (sc 0x18)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
 wm: frame painted
 browser: favorites page open 1
-shell: cursor blink on
-gfx: flip 4 rects, 453600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-uptime: 26s (ticks 2609)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-uptime: 27s (ticks 2709)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-uptime: 28s (ticks 2809)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-browser: shortcut ctrl+l
 gfx: flip 3 rects, 225600 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-uptime: 29s (ticks 2911)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
+uptime: 21s (ticks 2192)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
-uptime: 30s (ticks 3014)
-log ring (most recent): key: 'o' down (sc 0x18) | key: 'u' down (sc 0x16) | key: 't' down (sc 0x14) | key: ':' down (sc 0x27)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
@@ -2660,26 +2526,18 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
+uptime: 22s (ticks 2292)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
 wm: frame painted
-uptime: 31s (ticks 3114)
-gfx: flip 3 rects, 225600 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 3
@@ -2690,25 +2548,20 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
+uptime: 23s (ticks 2392)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 0
 wm: frame painted
-uptime: 32s (ticks 3214)
-gfx: flip 3 rects, 225600 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
+browser: shortcut ctrl+l
 gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
@@ -2725,6 +2578,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
+uptime: 24s (ticks 2492)
 gfx: flip 3 rects, 225600 px
 wm: frame painted
 shell: cursor blink on
@@ -2733,7 +2587,6 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
 wm: frame painted
-uptime: 33s (ticks 3314)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
@@ -2750,9 +2603,13 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
+uptime: 25s (ticks 2592)
+log ring (most recent): key: 'b' down (sc 0x30) | key: 'o' down (sc 0x18) | key: 'u' down (sc 0x16) | key: 't' down (sc 0x14)
 gfx: flip 3 rects, 225600 px
 wm: frame painted
 shell: cursor blink on
@@ -2760,9 +2617,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
-wm: frame painted
-uptime: 34s (ticks 3414)
-gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
@@ -2775,6 +2629,8 @@ WindClone serial console online (COM1)
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
@@ -2783,13 +2639,131 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-gfx: flip 3 rects, 225600 px
-wm: frame painted
+uptime: 26s (ticks 2692)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+uptime: 27s (ticks 2792)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+uptime: 28s (ticks 2892)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+uptime: 29s (ticks 2992)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+uptime: 30s (ticks 3092)
+log ring (most recent): key: 'r' down (sc 0x13) | key: 'o' down (sc 0x18) | key: 'i' down (sc 0x17) | key: 's' down (sc 0x1f)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
 wm: frame painted
 browser: history page 3
 browser: history search Trois shown=1
@@ -2817,10 +2791,10 @@ WindClone serial console online (COM1)
 disk_save: file /term.ini
 disk_save: file /notifications
 disk_save: file /cache
-disk_save: file /cache/c1c613bd9.html
+disk_save: file /cache/c37080d2f.html
 disk_save: file /browser.ini
-disk_save: file /cache/c47475406.html
-disk_save: file /cache/ce711c4b3.html
+disk_save: file /cache/caa610d98.html
+disk_save: file /cache/c40fb4e05.html
 disk_save: file /tmp/mpy_io.txt
 disk_save: file /tmp/sysinfo.txt
 disk_save: file /tmp/backup.tar
@@ -2849,57 +2823,55 @@ WindClone serial console online (COM1)
 persist: saved 46 files
 disk_save: done
 browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=11 h=290 objfit=0 html5=gumbo css=libcss sheets=3 nodes=12 arena=172304 bgimg=0 float=0 clear=0 span=0 minmax=0 import=0 focus=0 hover=0 scroll=0 gplace=0 calc=0 dense=0 tracks=0 autofit=0 text=0 aspect=0 bbox=0 gcol=0 rowfit=0 gappct=0 vunits=0 fill=0 align=0 anim=0 scrollkey=0 scrolldrag=0 flexline=0 aligncont=0 stickyleft=0 srcset=0 tablefix=0 vars=0
-browser: perf build dom=10 css=0 layout=10
-browser: perf frame paint=0 emit=10 total=30
-uptime: 35s (ticks 3518)
-log ring (most recent): key: 'o' down (sc 0x18) | key: 'i' down (sc 0x17) | key: 's' down (sc 0x1f) | key: code 10 down (sc 0x1c)
+browser: perf build dom=20 css=0 layout=10
+browser: perf frame paint=0 emit=10 total=40
 gfx: flip 3 rects, 225600 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 4
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 3
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
+wm: wallpaper phase 1
 wm: frame painted
+uptime: 31s (ticks 3192)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-uptime: 36s (ticks 3618)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
+wm: wallpaper phase 0
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 3
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 4
 wm: frame painted
+uptime: 32s (ticks 3292)
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
+wm: wallpaper phase 5
 wm: frame painted
-uptime: 37s (ticks 3718)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
+wm: wallpaper phase 6
 wm: frame painted
 
