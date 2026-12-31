@@ -1656,6 +1656,27 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   rc=0 (2e passe ; 1re passe 159/2 flake de clic), test-python 72 marqueurs
   rc=0 ; `toybox_tests.sh` 77 ok rc=0, `tar_tests.sh` 261/0 rc=0,
   `make test-cxx` rc=0.
+
+## Lot jeux et compatibilite .exe 0.1.856 (issue #278)
+
+- **NASM 2.16.03** — The NASM Authors, licence 2-clause BSD (simplified BSD),
+  <https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/> : binaire officiel
+  Windows x64 non modifie `resources/freeware/nasm.exe` (510 880 octets,
+  sha256 `a93276636266516421cc9b422f47476c21f7a2949f1ae251556b2f1d33a3be04`),
+  source `resources/freeware/nasm-2.16.03-source.tar.xz` (desarchive :
+  `nasm-2.16.03/LICENSE`), licence `resources/freeware/nasm-LICENSE.txt`,
+  copie dans `/apps/nasm.exe` par `tools/build/mkinitrd.sh`, fichier de test
+  `rootfs/tmp/nasm-test.asm` ecrit pour ce depot. Assembleur x86-64 libre
+  execute par WindClone (`nasm.exe -v` puis `-f bin`), teste par
+  `tools/tests/freeware-test.py` (capture `captures/freeware-nasm-01.png`).
+- Code ajoute (OVERLAPPED asynchrone et stubs Win32 completes dans
+  `src/kernel/compat/win32/`, 23 fonctions UCRT, tests `HelloCompat.exe
+  asyncio/stubs`, sections 19 et 20 de `test-pe.py`) : code original
+  WindClone sous licence MIT ; aucun fichier tiers nouveau hors NASM.
+- Captures PNG reelles de QEMU sur l'ISO 0.1.856 (verifiees a l'oeil) :
+  `captures/freeware-nasm-01.png`, `captures/solitaire-0.1.856-jeu.png` ;
+  captures Solitaire renommees avec la version publiee
+  `captures/solitaire-0.1.856.png` et `captures/solitaire-0.1.856-2.png`.
   unixmem2, unixpkg2, shelltest, texttools, pkgtop, find).
 
 ## Lot WinCraft 0.1.855 (montagnes, blazes, pathfinding, lumière, sauvegarde)

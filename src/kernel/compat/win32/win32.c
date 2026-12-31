@@ -155,6 +155,8 @@ struct win32_window {
 struct win32_file {
     int used;
     int fd;
+    int overlapped;        /* opened with FILE_FLAG_OVERLAPPED */
+    uint32_t notify_flags;
     char path[128];
 };
 
@@ -208,6 +210,17 @@ struct win32_memdc {
  * the same frames mapped into their user address spaces. */
 struct win32_view { int used; uint64_t va; int sec; uint32_t npages; };
 
+/* Lot 0.1.854: pending asynchronous file I/O, cooperative locks and IOCP. */
+#define WIN32_MAX_AIO 8
+#define WIN32_MAX_LOCKS 16
+#define WIN32_IOCP_HANDLE 0x7100ULL
+struct win32_aio {
+    int used, kind;         /* kind 1 = ReadFile, 2 = WriteFile */
+    uint64_t fh, ov, buf, len, deadline;
+};
+struct win32_lock { int used; uint64_t fh, off, len; };
+struct win32_iocp_entry { uint64_t key, ov; uint32_t bytes; };
+
 struct seh_veh {
     uint32_t id;
     uint64_t fn;
@@ -242,6 +255,16 @@ struct win32_state {
     int ws_n;
     uint64_t sec_list[16];     /* v0.1.830: section handles owned by this process */
     int sec_n;
+    /* lot 0.1.854: async I/O, locks, IOCP, DLL directories */
+    struct win32_aio aio[WIN32_MAX_AIO];
+    struct win32_lock locks[WIN32_MAX_LOCKS];
+    struct win32_iocp_entry iocp_q[16];
+    int iocp_n;
+    int iocp_used;
+    char dll_dirs[4][128];
+    int dll_dir_n;
+    struct seh_veh vch[4];
+    unsigned nvch;
     int thread_priority;   /* v0.1.801: Get/SetThreadPriority per process */
     int cursor_show;
     char cwd[128];          /* v0.1.781: per-process Win32 current directory */
@@ -1229,7 +1252,7 @@ static int vfs_file_exists(const char *path)
 }
 
 static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
-                                int wide)
+                                uint64_t attrs, int wide)
 {
     char raw[128], path[128];
     if (wide) {
@@ -1276,6 +1299,8 @@ static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
         if (!st.files[i].used) {
             st.files[i].used = 1;
             st.files[i].fd = (int)fd;
+            st.files[i].overlapped = (attrs & 0x40000000ULL) ? 1 : 0;
+            st.files[i].notify_flags = 0;
             copy_str(st.files[i].path, sizeof st.files[i].path, path);
             /* v0.1.778: a new file in /Bureau (a .lnk shortcut made by an
              * installer) shows on the desktop at once. */
@@ -3272,7 +3297,8 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         return (int64_t)len;
     }
     case WIN32_API_CreateFileW: {
-        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 1);
+        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5),
+                                              arg_on_stack(f, 6), 1);
         if (fh == -1)
             st.last_error = 2;
         return fh;
@@ -3753,6 +3779,143 @@ static void win32_ov_complete(uint64_t ov, uint64_t done)
     u_write(ov + 8, &done, 8);
 }
 
+/* Lot 0.1.854: OVERLAPPED termination. A handle opened with
+ * FILE_FLAG_OVERLAPPED returns FALSE/ERROR_IO_PENDING (997) and the transfer
+ * finishes later: Internal becomes 0, InternalHigh the byte count and
+ * OVERLAPPED.hEvent is signalled. GetOverlappedResult waits for or reports
+ * that completion. Positioned synchronous I/O (ov on a normal handle) keeps
+ * the handle's current file position. */
+#define WIN32_OV_MAX_OFFSET 0x3FFFFFULL
+
+static int win32_aio_find(uint64_t ov)
+{
+    for (unsigned i = 0; i < WIN32_MAX_AIO; i++)
+        if (st.aio[i].used && st.aio[i].ov == ov)
+            return (int)i;
+    return -1;
+}
+
+static int win32_aio_pending(void)
+{
+    for (unsigned i = 0; i < WIN32_MAX_AIO; i++)
+        if (st.aio[i].used)
+            return 1;
+    return 0;
+}
+
+static void win32_ov_signal(uint64_t ov)
+{
+    uint64_t ev = 0;
+    if (!u_read(ov + 24, &ev, 8) || ev == 0)
+        return;
+    struct wsync *s = ws_find(ev);
+    if (s != NULL && s->type == WS_EVENT) {
+        s->set = 1;
+        ws_wake(ev);
+    }
+}
+
+static int win32_aio_start(uint64_t fh, int kind, uint64_t ov, uint64_t buf,
+                           uint64_t len)
+{
+    if (len > 65536)
+        len = 65536;
+    if (kind == 1 && !u_ok(buf, len, 1))
+        return 0;
+    if (kind == 2 && len > 0 && !u_ok(buf, len, 0))
+        return 0;
+    for (unsigned i = 0; i < WIN32_MAX_AIO; i++) {
+        if (st.aio[i].used)
+            continue;
+        uint64_t pending = 0x103;       /* STATUS_PENDING */
+        uint64_t zero = 0;
+        uint64_t off = 0;
+        win32_ov_offset(ov, &off);
+        u_write(ov, &pending, 8);
+        u_write(ov + 8, &zero, 8);
+        struct win32_aio *e = &st.aio[i];
+        e->used = 1;
+        e->kind = kind;
+        e->fh = fh;
+        e->ov = ov;
+        e->buf = buf;
+        e->len = len;
+        e->deadline = timer_ticks() + 4;
+        serial_write(kind == 1 ? "win32: ReadFile async pending ov " :
+                                 "win32: WriteFile async pending ov ");
+        serial_write_hex(ov);
+        serial_write(" offset ");
+        serial_write_dec(off);
+        serial_write(" len ");
+        serial_write_dec(len);
+        serial_write("\n");
+        return 1;
+    }
+    return 0;
+}
+
+static void win32_aio_finish(struct win32_aio *e)
+{
+    struct win32_file *fh = file_for(e->fh);
+    int64_t done = -1;
+    uint64_t off = 0;
+    if (fh != NULL && win32_ov_offset(e->ov, &off) &&
+        off <= WIN32_OV_MAX_OFFSET) {
+        int64_t save = vfs_seek(fh->fd, 0, 1);
+        if (vfs_seek(fh->fd, (int64_t)off, 0) >= 0) {
+            uint64_t n = e->len > 65536 ? 65536 : e->len;
+            uint8_t *tmp = (uint8_t *)kmalloc((size_t)(n ? n : 1));
+            if (tmp != NULL) {
+                if (e->kind == 1) {
+                    int64_t got = vfs_read(fh->fd, tmp, n);
+                    if (got >= 0 && u_write(e->buf, tmp, (uint64_t)got))
+                        done = got;
+                } else if (n == 0) {
+                    done = 0;
+                } else if (u_read(e->buf, tmp, n)) {
+                    int64_t w = vfs_write(fh->fd, tmp, n);
+                    if (w >= 0)
+                        done = w;
+                }
+                kfree(tmp);
+            }
+        }
+        if (save >= 0)
+            vfs_seek(fh->fd, save, 0);
+    }
+    uint64_t status = done < 0 ? 5 : 0;
+    uint64_t hi = done < 0 ? 0 : (uint64_t)done;
+    u_write(e->ov, &status, 8);
+    u_write(e->ov + 8, &hi, 8);
+    serial_write("win32: async IO complete ov ");
+    serial_write_hex(e->ov);
+    serial_write(" bytes ");
+    serial_write_dec(hi);
+    serial_write(" status ");
+    serial_write_dec(status);
+    serial_write("\n");
+    win32_ov_signal(e->ov);
+    e->used = 0;
+}
+
+/* Busy wait with timer interrupts enabled while inside a syscall. */
+static void win32_pause_irq(void)
+{
+    unsigned long flags;
+    __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+    __asm__ volatile("sti; pause");
+    if (!(flags & 0x200))
+        __asm__ volatile("cli");
+}
+
+static void win32_aio_poll(void)
+{
+    uint64_t now = timer_ticks();
+    for (unsigned i = 0; i < WIN32_MAX_AIO; i++)
+        if (st.aio[i].used && now >= st.aio[i].deadline)
+            win32_aio_finish(&st.aio[i]);
+}
+
 static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
 {
     uint64_t a1 = f->rcx, a2 = f->rdx, a3 = f->r8, a4 = f->r9;
@@ -3774,6 +3937,17 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 return 1;
             }
         }
+        for (unsigned i = 0; i < st.nvch; i++) {
+            if (st.vch[i].id == h) {
+                for (unsigned j = i; j + 1 < st.nvch; j++)
+                    st.vch[j] = st.vch[j + 1];
+                st.nvch--;
+                serial_write("win32: RemoveVectoredContinueHandler ");
+                serial_write_dec(h);
+                serial_write("\n");
+                return 1;
+            }
+        }
         return 0;
     }
     if (id == WIN32_API___C_specific_handler)
@@ -3790,6 +3964,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         (id >= WIN32_API_bsearch && id <= WIN32_API_GlobalUnlock))
         return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
     if (id >= WIN32_API_AreFileApisANSI && id < WIN32_API_AcquireSRWLockExclusive)
+        return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
+    if (id >= WIN32_API__chsize_s && id <= WIN32_API_ungetc)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
 
     switch (id) {
@@ -3832,7 +4008,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         wheap_forget(a3);
         return 1;
     case WIN32_API_CreateFileA: {
-        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 0);
+        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5),
+                                              arg_on_stack(f, 6), 0);
         if (fh == -1)
             st.last_error = 2;              /* ERROR_FILE_NOT_FOUND */
         return fh;
@@ -3886,10 +4063,27 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             return 0;
         }
         uint64_t ov = arg_on_stack(f, 5);
+        uint64_t ovoff = 0;
+        if (ov != 0 && (!win32_ov_offset(ov, &ovoff) ||
+                        ovoff > WIN32_OV_MAX_OFFSET)) {
+            if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+            st.last_error = 87;
+            return 0;
+        }
+        if (fh->overlapped) {
+            if (ov == 0 || !win32_aio_start(a1, 1, ov, a2, a3)) {
+                if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+                st.last_error = 87;
+                return 0;
+            }
+            if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+            st.last_error = 997;            /* ERROR_IO_PENDING */
+            return 0;
+        }
+        int64_t savepos = -1;
         if (ov != 0) {
-            uint64_t ovoff = 0;
-            if (!win32_ov_offset(ov, &ovoff) ||
-                vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
+            savepos = vfs_seek(fh->fd, 0, 1);
+            if (vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
                 if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
                 st.last_error = 87;
                 return 0;
@@ -3899,9 +4093,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         if (n > 65536)
             n = 65536;
         uint8_t *tmp = kmalloc((size_t)(n ? n : 1));
-        if (tmp == NULL)
+        if (tmp == NULL) {
+            if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
             return 0;
+        }
         int64_t got = vfs_read(fh->fd, tmp, n);
+        if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
         if (got < 0) {
             kfree(tmp);
             return 0;
@@ -3915,7 +4112,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (!u_write(a4, &r32, 4))
                 return 0;
         }
-        if (ov != 0) win32_ov_complete(ov, (uint64_t)got);
+        if (ov != 0) {
+            win32_ov_complete(ov, (uint64_t)got);
+            win32_ov_signal(ov);
+        }
         return 1;
     }
     case WIN32_API_WriteFile: {
@@ -3944,27 +4144,50 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             return 0;
         }
         uint64_t ov = arg_on_stack(f, 5);
+        uint64_t ovoff = 0;
+        if (ov != 0 && (!win32_ov_offset(ov, &ovoff) ||
+                        ovoff > WIN32_OV_MAX_OFFSET)) {
+            if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+            st.last_error = 87;
+            return 0;
+        }
+        if (fh->overlapped) {
+            if (ov == 0 || !win32_aio_start(a1, 2, ov, a2, a3)) {
+                if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+                st.last_error = 87;
+                return 0;
+            }
+            if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
+            st.last_error = 997;            /* ERROR_IO_PENDING */
+            return 0;
+        }
+        int64_t savepos = -1;
         if (ov != 0) {
-            uint64_t ovoff = 0;
-            if (!win32_ov_offset(ov, &ovoff) ||
-                vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
+            savepos = vfs_seek(fh->fd, 0, 1);
+            if (vfs_seek(fh->fd, (int64_t)ovoff, 0) < 0) {
                 if (a4 != 0) { uint32_t z = 0; u_write(a4, &z, 4); }
                 st.last_error = 87;
                 return 0;
             }
         }
         uint64_t len = a3;
-        if (len > 65536)
+        if (len > 65536) {
+            if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
             return 0;
+        }
         uint8_t *tmp = kmalloc((size_t)(len ? len : 1));
-        if (tmp == NULL)
+        if (tmp == NULL) {
+            if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
             return 0;
+        }
         if (!u_read(a2, tmp, len)) {
             kfree(tmp);
+            if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
             return 0;
         }
         int64_t w = vfs_write(fh->fd, tmp, len);
         kfree(tmp);
+        if (savepos >= 0) vfs_seek(fh->fd, savepos, 0);
         if (w < 0)
             return 0;
         if (a4 != 0) {
@@ -3972,7 +4195,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (!u_write(a4, &w32, 4))
                 return 0;
         }
-        if (ov != 0) win32_ov_complete(ov, (uint64_t)w);
+        if (ov != 0) {
+            win32_ov_complete(ov, (uint64_t)w);
+            win32_ov_signal(ov);
+        }
         return 1;
     }
     case WIN32_API_CloseHandle: {
@@ -3989,6 +4215,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             else    { if (p->rref > 0) p->rref--; }
             if (p->rref <= 0 && p->wref <= 0)
                 wpipe_free(pidx);
+            return 1;
+        }
+        if (a1 == WIN32_IOCP_HANDLE && st.iocp_used) {
+            st.iocp_used = 0;
+            st.iocp_n = 0;
+            serial_write("win32: CloseHandle iocp\n");
             return 1;
         }
         struct win32_section *sec = wsec_for_handle(a1);
@@ -4016,6 +4248,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 return 1;
             return 0;
         }
+        for (unsigned i = 0; i < WIN32_MAX_LOCKS; i++)
+            if (st.locks[i].used && st.locks[i].fh == a1)
+                st.locks[i].used = 0;
+        for (unsigned i = 0; i < WIN32_MAX_AIO; i++)
+            if (st.aio[i].used && st.aio[i].fh == a1)
+                st.aio[i].used = 0;
         vfs_close(fh->fd);
         fh->used = 0;
         return 1;
@@ -4119,8 +4357,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 dll_bare_candidate(exedir, raw, apps, sizeof apps) &&
                 vfs_file_exists(apps))
                 path = apps;
-            else if (dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
-                     vfs_file_exists(apps))
+            for (int di = 0; di < st.dll_dir_n && path == norm; di++) {
+                if (dll_bare_candidate(st.dll_dirs[di], raw, apps, sizeof apps) &&
+                    vfs_file_exists(apps))
+                    path = apps;
+            }
+            if (path == norm &&
+                dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
+                vfs_file_exists(apps))
                 path = apps;
         }
         uint64_t base = 0, entry = 0;
@@ -4408,12 +4652,20 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 ds = timer_ticks() + (ts ? ts : 1);
             }
             for (;;) {
+                win32_aio_poll();
                 if (ws_try(h, wt_oid())) {
                     serial_write("win32: WaitForSingleObject sync acquired\n");
                     return (int64_t)WAIT_OBJECT_0;
                 }
                 if (ms == 0)
                     return (int64_t)WAIT_TIMEOUT;
+                /* Pending async file I/O: wait for its completion deadline. */
+                if (win32_aio_pending() && ws_find(h) != NULL) {
+                    if (ds != 0 && timer_ticks() >= ds)
+                        return (int64_t)WAIT_TIMEOUT;
+                    win32_pause_irq();
+                    continue;
+                }
                 /* Cooperative child still queued: run it, then recheck. */
                 if (win32_run_pending_child())
                     continue;
@@ -6055,8 +6307,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 dll_bare_candidate(exedir, raw, apps, sizeof apps) &&
                 vfs_file_exists(apps))
                 path = apps;
-            else if (dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
-                     vfs_file_exists(apps))
+            for (int di = 0; di < st.dll_dir_n && path == norm; di++) {
+                if (dll_bare_candidate(st.dll_dirs[di], raw, apps, sizeof apps) &&
+                    vfs_file_exists(apps))
+                    path = apps;
+            }
+            if (path == norm &&
+                dll_bare_candidate("/apps/", raw, apps, sizeof apps) &&
+                vfs_file_exists(apps))
                 path = apps;
         }
         uint64_t base = 0, entry = 0;
@@ -6101,19 +6359,100 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 1;
     }
     case WIN32_API_CreateIoCompletionPort: {
-        serial_write("win32: CreateIoCompletionPort stub\n");
-        return 0x7100;
+        /* If an existing port is given, associate the file with it. */
+        if (a2 != 0) {
+            st.iocp_used = 1;
+            serial_write("win32: CreateIoCompletionPort associate file ");
+            serial_write_hex(a1);
+            serial_write(" key ");
+            serial_write_dec(a3);
+            serial_write("\n");
+            return (int64_t)a2;
+        }
+        if (a1 != (uint64_t)-1 && a1 != 0) {
+            serial_write("win32: CreateIoCompletionPort existing port\n");
+            return (int64_t)WIN32_IOCP_HANDLE;
+        }
+        st.iocp_used = 1;
+        st.iocp_n = 0;
+        serial_write("win32: CreateIoCompletionPort -> ");
+        serial_write_hex(WIN32_IOCP_HANDLE);
+        serial_write("\n");
+        return (int64_t)WIN32_IOCP_HANDLE;
+    }
+    case WIN32_API_PostQueuedCompletionStatus: {
+        if (!st.iocp_used || a1 != WIN32_IOCP_HANDLE) {
+            st.last_error = 6;
+            return 0;
+        }
+        if (st.iocp_n >= 16) {
+            st.last_error = 8;
+            return 0;
+        }
+        struct win32_iocp_entry *e = &st.iocp_q[st.iocp_n++];
+        e->bytes = (uint32_t)a2;
+        e->key = a3;
+        e->ov = a4;
+        serial_write("win32: PostQueuedCompletionStatus port ");
+        serial_write_hex(a1);
+        serial_write(" bytes ");
+        serial_write_dec(a2);
+        serial_write(" key ");
+        serial_write_dec(a3);
+        serial_write("\n");
+        return 1;
     }
     case WIN32_API_GetQueuedCompletionStatusEx: {
-        if (a4 != 0) {
-            uint32_t zero = 0;
-            u_write(a4, &zero, 4);
+        /* BOOL GetQueuedCompletionStatusEx(hPort, lpEntries, ulCount,
+         *     pulNumEntries, dwMilliseconds, fAlertable) */
+        uint64_t entries = a2;
+        uint64_t maxn = a3;
+        uint64_t nump = a4;
+        uint64_t ms = arg_on_stack(f, 5);
+        if (!st.iocp_used || a1 != WIN32_IOCP_HANDLE || entries == 0) {
+            st.last_error = 6;
+            return 0;
         }
-        st.last_error = 258;            /* WAIT_TIMEOUT */
-        return 0;
-    }
-    case WIN32_API_PostQueuedCompletionStatus:
+        if (nump != 0) { uint32_t z = 0; u_write(nump, &z, 4); }
+        uint64_t deadline = 0;
+        if (ms != WAIT_INFINITE && ms != 0)
+            deadline = timer_ticks() + (ms + 9) / 10;
+        while (st.iocp_n == 0 && ms != 0) {
+            if (deadline != 0 && timer_ticks() >= deadline)
+                break;
+            win32_pause_irq();
+        }
+        if (st.iocp_n == 0) {
+            st.last_error = 258;        /* WAIT_TIMEOUT */
+            return 0;
+        }
+        uint32_t n = 0;
+        while (n < maxn && st.iocp_n > 0) {
+            struct win32_iocp_entry *e = &st.iocp_q[0];
+            uint8_t b[32];
+            memset(b, 0, sizeof b);
+            uint64_t internal = 0;
+            memcpy(b + 0, &e->key, 8);
+            memcpy(b + 8, &e->ov, 8);
+            memcpy(b + 16, &internal, 8);
+            memcpy(b + 24, &e->bytes, 4);
+            if (!u_write(entries + (uint64_t)n * 32, b, sizeof b)) {
+                st.last_error = 87;
+                return 0;
+            }
+            n++;
+            for (int i = 0; i + 1 < st.iocp_n; i++)
+                st.iocp_q[i] = st.iocp_q[i + 1];
+            st.iocp_n--;
+        }
+        if (nump != 0) u_write(nump, &n, 4);
+        serial_write("win32: GetQueuedCompletionStatusEx port ");
+        serial_write_hex(a1);
+        serial_write(" entries ");
+        serial_write_dec(n);
+        serial_write("\n");
         return 1;
+    }
     case WIN32_API_AddVectoredExceptionHandler: {
         if (a2 == 0 || st.nveh >= 4)
             return 0;
@@ -6297,10 +6636,45 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         st.last_error = 10045;
         return -1;
     /* --- v0.1.605: optionnelles kernel32/ntdll demandées par Go ------- */
-    case WIN32_API_AddDllDirectory:
-        return 1;
-    case WIN32_API_AddVectoredContinueHandler:
-        return 1;
+    case WIN32_API_AddDllDirectory: {
+        char raw[128], path[128];
+        /* AddDllDirectory takes a PCWSTR (wide string). */
+        if (u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 87;
+            return 0;
+        }
+        unsigned n = 0;
+        while (path[n] && n + 2 < sizeof path) n++;
+        if (n == 0 || path[n - 1] != '/')
+            path[n++] = '/';
+        path[n] = '\0';
+        if (st.dll_dir_n >= 4) { st.last_error = 8; return 0; }
+        int idx = st.dll_dir_n++;
+        copy_str(st.dll_dirs[idx], sizeof st.dll_dirs[idx], path);
+        serial_write("win32: AddDllDirectory '");
+        serial_write(path);
+        serial_write("'\n");
+        return (int64_t)(0x7D00ULL + (uint64_t)idx + 1);
+    }
+    case WIN32_API_AddVectoredContinueHandler: {
+        if (a2 == 0 || st.nvch >= 4)
+            return 0;
+        unsigned pos = st.nvch;
+        if (a1 != 0)
+            pos = 0;
+        for (unsigned i = st.nvch; i > pos; i--)
+            st.vch[i] = st.vch[i - 1];
+        st.vch[pos].id = st.veh_next_id++;
+        st.vch[pos].fn = a2;
+        st.nvch++;
+        serial_write("win32: AddVectoredContinueHandler first=");
+        serial_write_dec(a1 != 0 ? 1 : 0);
+        serial_write(" handler=");
+        serial_write_hex(a2);
+        serial_write("\n");
+        return (int64_t)st.vch[pos].id;
+    }
     case WIN32_API_NtWaitForSingleObject:
         return 0;                       /* STATUS_SUCCESS */
     case WIN32_API_RtlGetCurrentPeb:
@@ -6339,8 +6713,15 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return (int64_t)st.cmdline_w;
     }
-    case WIN32_API_SetFileCompletionNotificationModes:
+    case WIN32_API_SetFileCompletionNotificationModes: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        fh->notify_flags = (uint32_t)a2;
+        serial_write("win32: SetFileCompletionNotificationModes flags ");
+        serial_write_dec((uint64_t)fh->notify_flags);
+        serial_write("\n");
         return 1;
+    }
     case WIN32_API_WerSetFlags:
         return 0;
     case WIN32_API_WerGetFlags:
@@ -6427,7 +6808,64 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return (int64_t)n;
     }
     case WIN32_API_GetFileInformationByHandleEx: {
-        st.last_error = 1;              /* ERROR_INVALID_FUNCTION */
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        struct wc_stat ws;
+        memset(&ws, 0, sizeof ws);
+        if (vfs_stat(fh->path, &ws) != 0)
+            vfs_fstat(fh->fd, &ws);
+        uint64_t out = a3, cap = a4;
+        uint64_t at = ws.atime, mt = ws.mtime, ct = ws.ctime;
+        uint64_t ft_at = (at + 11644473600ULL) * 10000000ULL;
+        uint64_t ft_mt = (mt + 11644473600ULL) * 10000000ULL;
+        uint64_t ft_ct = (ct + 11644473600ULL) * 10000000ULL;
+        int cls = (int)a2;
+        if (cls == 0) {                 /* FileBasicInfo (40 bytes) */
+            if (out == 0 || cap < 40) { st.last_error = 24; return 0; }
+            uint8_t b[40];
+            memset(b, 0, sizeof b);
+            memcpy(b + 0, &ft_ct, 8);
+            memcpy(b + 8, &ft_at, 8);
+            memcpy(b + 16, &ft_mt, 8);
+            memcpy(b + 24, &ft_mt, 8);
+            uint32_t fa = (ws.type == WC_ENTRY_DIR) ? 0x10u : 0x80u;
+            memcpy(b + 32, &fa, 4);
+            if (!u_write(out, b, sizeof b)) { st.last_error = 87; return 0; }
+            serial_write("win32: GetFileInformationByHandleEx basic size ");
+            serial_write_dec(ws.size);
+            serial_write("\n");
+            return 1;
+        }
+        if (cls == 1) {                 /* FileStandardInfo (24 bytes) */
+            if (out == 0 || cap < 24) { st.last_error = 24; return 0; }
+            uint8_t b[24];
+            memset(b, 0, sizeof b);
+            uint64_t alloc = (ws.size + 4095ULL) & ~4095ULL;
+            uint64_t eof = ws.size;
+            uint32_t links = 1;
+            memcpy(b + 0, &alloc, 8);
+            memcpy(b + 8, &eof, 8);
+            memcpy(b + 16, &links, 4);
+            if (ws.type == WC_ENTRY_DIR) b[21] = 1;
+            if (!u_write(out, b, sizeof b)) { st.last_error = 87; return 0; }
+            return 1;
+        }
+        if (cls == 2) {                 /* FileNameInfo: ULONG length + UTF-16 */
+            char name[128];
+            copy_str(name, sizeof name, fh->path);
+            unsigned n = 0;
+            while (name[n]) n++;
+            uint64_t need = 4 + (uint64_t)n * 2;
+            if (out == 0 || cap < need) { st.last_error = 24; return 0; }
+            uint32_t len = (uint32_t)(n * 2);
+            if (!u_write(out, &len, 4)) { st.last_error = 87; return 0; }
+            for (unsigned i = 0; i < n; i++) {
+                uint16_t w = (uint16_t)(uint8_t)name[i];
+                u_write(out + 4 + (uint64_t)i * 2, &w, 2);
+            }
+            return 1;
+        }
+        st.last_error = 87;             /* unsupported class */
         return 0;
     }
 
@@ -6645,14 +7083,111 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_FlsSetValue:
         if (a1 < WIN32_TLS_SLOTS) { st.tls[a1] = a2; return 1; }
         return 0;
-    case WIN32_API_LockFileEx:
-    case WIN32_API_UnlockFileEx: return 1;
-    case WIN32_API_FlushViewOfFile: return 1;
+    case WIN32_API_LockFileEx: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        uint64_t ov = arg_on_stack(f, 6);
+        uint64_t off = 0;
+        if (ov == 0 || !win32_ov_offset(ov, &off)) { st.last_error = 87; return 0; }
+        uint64_t hi = (uint32_t)arg_on_stack(f, 5);
+        uint64_t len = ((hi << 32) | (uint32_t)a4);
+        if (len == 0)
+            len = 0x7FFFFFFFULL;
+        uint64_t end = off + len;
+        if (end < off) end = 0xFFFFFFFFFFFFFFFFULL;
+        for (unsigned i = 0; i < WIN32_MAX_LOCKS; i++) {
+            struct win32_lock *l = &st.locks[i];
+            if (!l->used)
+                continue;
+            uint64_t lend = l->off + l->len;
+            if (lend < l->off) lend = 0xFFFFFFFFFFFFFFFFULL;
+            if (l->fh != a1 && off < lend && l->off < end) {
+                st.last_error = 33;     /* ERROR_LOCK_VIOLATION */
+                return 0;
+            }
+        }
+        for (unsigned i = 0; i < WIN32_MAX_LOCKS; i++) {
+            if (st.locks[i].used)
+                continue;
+            st.locks[i].used = 1;
+            st.locks[i].fh = a1;
+            st.locks[i].off = off;
+            st.locks[i].len = len;
+            serial_write("win32: LockFileEx offset ");
+            serial_write_dec(off);
+            serial_write(" len ");
+            serial_write_dec(len);
+            serial_write("\n");
+            return 1;
+        }
+        st.last_error = 8;
+        return 0;
+    }
+    case WIN32_API_UnlockFileEx: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        uint64_t ov = arg_on_stack(f, 5);
+        uint64_t off = 0;
+        if (ov == 0 || !win32_ov_offset(ov, &off)) { st.last_error = 87; return 0; }
+        uint64_t hi = (uint32_t)a4;
+        uint64_t len = ((hi << 32) | (uint32_t)a3);
+        int found = 0;
+        for (unsigned i = 0; i < WIN32_MAX_LOCKS; i++) {
+            struct win32_lock *l = &st.locks[i];
+            if (l->used && l->fh == a1 && l->off == off &&
+                (len == 0 || l->len == len)) {
+                l->used = 0;
+                found = 1;
+                break;
+            }
+        }
+        if (!found) { st.last_error = 158; /* ERROR_NOT_LOCKED */ return 0; }
+        serial_write("win32: UnlockFileEx offset ");
+        serial_write_dec(off);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_FlushViewOfFile: {
+        for (unsigned i = 0; i < 8; i++) {
+            if (!st.views[i].used || st.views[i].va != a1)
+                continue;
+            struct win32_section *sec = &wsecs[st.views[i].sec];
+            if (sec->file_backed)
+                wsec_flush_file(sec);
+            serial_write("win32: FlushViewOfFile va ");
+            serial_write_hex(a1);
+            serial_write(" bytes ");
+            serial_write_dec(a2);
+            serial_write("\n");
+            return 1;
+        }
+        st.last_error = 87;
+        return 0;
+    }
     case WIN32_API_GetOverlappedResult: {
-        if (a2 == 0) { st.last_error = 87; return 0; }
+        /* BOOL GetOverlappedResult(hFile, lpOverlapped, lpBytes, bWait) */
+        if (a2 == 0 || a3 == 0) { st.last_error = 87; return 0; }
+        win32_aio_poll();
+        if (win32_aio_find(a2) >= 0) {
+            if (a4 != 0) {
+                uint64_t start = timer_ticks();
+                while (win32_aio_find(a2) >= 0 &&
+                       timer_ticks() - start < 500) {
+                    win32_aio_poll();
+                    if (win32_aio_find(a2) >= 0)
+                        win32_pause_irq();
+                }
+            }
+            if (win32_aio_find(a2) >= 0) {
+                st.last_error = 996;    /* ERROR_IO_INCOMPLETE */
+                return 0;
+            }
+        }
         uint64_t done = 0;
         u_read(a2 + 8, &done, 8);
-        if (a4 != 0) { uint32_t n = (uint32_t)done; u_write(a4, &n, 4); }
+        uint32_t n = (uint32_t)done;
+        if (!u_write(a3, &n, 4)) { st.last_error = 87; return 0; }
+        st.last_error = 0;
         return 1;
     }
     case WIN32_API_GetFileSizeEx: {

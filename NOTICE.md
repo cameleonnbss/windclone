@@ -109,3 +109,13 @@ https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip (sha256
 reduced shell feature set and local UCRT shims (MIT, WindClone). Since it is a
 modified build, the source archive above is available under its public-domain
 terms; the licence text is in `resources/freeware/sqlite3-LICENSE.txt`.
+
+## NASM 2.16.03
+
+`resources/freeware/nasm.exe` (sha256
+a93276636266516421cc9b422f47476c21f7a2949f1ae251556b2f1d33a3be04) is the
+unmodified NASM 2.16.03 Windows x64 binary by The NASM Authors, distributed
+under the 2-clause BSD licence; the licence text is in
+`resources/freeware/nasm-LICENSE.txt` and the source archive in
+`resources/freeware/nasm-2.16.03-source.tar.xz`. Source:
+https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/

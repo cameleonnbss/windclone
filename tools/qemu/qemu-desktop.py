@@ -12150,6 +12150,15 @@ MARKERS = {
                  "settings: blur radius 2 gaussian app=explorer",
                  "settings: blur radius 8 gaussian app=settings",
                  "wm: mica app sign window=", "wm: acrylic app sign window="],
+    "flouab":   ["wm: acrylic offset x=", "app=terminal", "app=explorer", "app=settings"],
+    "ctxen":    ["settings: language en",
+                 "wm: context key row 0 Manage windows",
+                 "wm: context key row 5 Stack windows",
+                 "wm: context key row 0 Move",
+                 "wm: context key row 4 Close",
+                 "wm: context key row 0 New tab",
+                 "wm: context key row 7 Close window",
+                 "wm: text context menu notewin"],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -13496,7 +13505,7 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 438)
+        mon.click(205, 419)
         _settings_wait(log1, r"settings: page time_language", 30)
         time.sleep(0.3)
         mon.click(526, 204)
@@ -17926,7 +17935,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 438)
+        mon.click(205, 419)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -34164,7 +34173,7 @@ def run_flouapp_scenario(iso, shot=None):
             r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=settings", 20)
         if int(ms2.group(1)) != sig_settings:
             raise SystemExit("flouapp reboot: settings signature changed")
-        mon2.click(191, 264)                 # rail Personnalisation
+        mon2.click(191, 242)                 # rail Personnalisation
         _settings_wait_after(log2, mark, r"settings: page personalization", 20)
         # Revenir sur la portee Parametres : le preset 8 relu est surligne.
         for key in ("terminal", "explorer", "settings"):
@@ -34177,6 +34186,201 @@ def run_flouapp_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     print("    ok: flouapp -> flou par application terminal=10 explorer=2 settings=8, mica signe app+mon (sig %d/%d/%d), persistant apres redemarrage"
           % (sig_terminal, sig_explorer, sig_settings))
+
+
+def run_flouab_scenario(iso, shot=None):
+    """0.1.856 : paires avant/apres strictes du flou gaussien par application.
+    Chaque appli est capturee au rayon global 4 puis avec son rayon propre,
+    dans la meme fenetre et a la meme position ; seuls le rayon applique (et
+    le preset surligne pour Parametres) changent."""
+    disk = _fresh_disk("w11flouab")
+    log, monp, qmpp = ("/tmp/wc-w11flouab.log", "/tmp/wc-w11flouab-mon", "/tmp/wc-w11flouab-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # 1) Terminal avant : rayon global 4.
+        _settings_wait(log, r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 40)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-terminal.png")
+        # 2) Explorateur avant : rayon global 4, puis fermeture.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _, me0 = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-explorateur.png")
+        mark = _log_size(log)
+        mon.click(*title_button((100, 64, 760, 480), 2))
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        # 3) Parametres > Personnalisation, rayon global 4.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 30)
+        time.sleep(0.4)
+        # Avant Parametres : puce reglee sur Parametres, preset 4 actif.
+        for key in ("terminal", "explorer", "settings"):
+            mark = _log_size(log)
+            mon.click(749, 511)
+            _settings_wait_after(log, mark, r"settings: blur scope " + key, 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-parametres.png")
+        # Apres Parametres : preset 8.
+        mark = _log_size(log)
+        mon.click(728, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 8 gaussian app=settings", 20)
+        _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-parametres.png")
+        # Apres Terminal : puce Toutes->Terminal, preset 10, puis reduire Parametres.
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope toutes", 20)
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope terminal", 20)
+        mark = _log_size(log)
+        mon.click(766, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 10 gaussian app=terminal", 20)
+        mark = _log_size(log)
+        mon.click(*title_button((90, 56, 820, 660), 0))
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        _settings_wait_after(log, mark,
+            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 20)
+        mon.click(676, 299)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-terminal.png")
+        # Apres Explorateur : rouvrir Parametres, puce Explorer, preset 2.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log, mark, r"wm: settings opened", 30)
+        _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 20)
+        mark = _log_size(log)
+        mon.click(191, 242)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        mark = _log_size(log)
+        mon.click(749, 511)
+        _settings_wait_after(log, mark, r"settings: blur scope explorer", 20)
+        mark = _log_size(log)
+        mon.click(614, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 2 gaussian app=explorer", 20)
+        mark = _log_size(log)
+        mon.click(*title_button((90, 56, 820, 660), 0))
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _, me1 = _settings_wait_after(log, mark,
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=2 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-explorateur.png")
+        if int(me1.group(1)) != int(me0.group(1)):
+            raise SystemExit("flouab: explorer signature changed between before/after")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: flouab -> paires avant/apres terminal(4->10), explorateur(4->2), parametres(4->8)")
+
+
+def run_ctxen_scenario(iso, shot=None):
+    """0.1.856 : les menus contextuels du bureau (texte, terminal, barre des
+    taches, barre de titre) suivent la langue anglaise. Bascule en anglais
+    dans Parametres > Heure et langue, puis navigation clavier (journal
+    wm: context key row N <libelle>) et captures des menus."""
+    disk = _fresh_disk("w11ctxen")
+    log, monp, qmpp = ("/tmp/wc-w11ctxen.log", "/tmp/wc-w11ctxen-mon", "/tmp/wc-w11ctxen-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Fermer la fenetre A propos du demarrage, garder le terminal ouvert.
+        mon.click(493, 104)
+        time.sleep(0.5)
+        # Passer en anglais depuis Parametres > Heure et langue.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(205, 419)
+        _settings_wait_after(log, mark, r"settings: page time_language", 20)
+        mark = _log_size(log)
+        mon.click(539, 291)
+        _settings_wait_after(log, mark, r"settings: language en", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # 1) Menu de la barre des taches en anglais (6 lignes).
+        mark = _log_size(log)
+        mon.right_click(W - 420, H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        for i, lab in enumerate(("Manage windows", "Taskbar settings", "Task Manager",
+                                 "Show desktop", "Show side by side", "Stack windows")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-856-ctxen-barre.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 2) Menu systeme de la barre de titre du terminal (5 lignes).
+        mon.click(676, 299)                  # focus terminal
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
+        for i, lab in enumerate(("Move", "Size", "Minimize", "Maximize", "Close")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-856-ctxen-titre.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 3) Menu du terminal (8 lignes).
+        mark = _log_size(log)
+        mon.right_click(676, 468)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        for i, lab in enumerate(("New tab", "Close tab", "Copy", "Paste", "Split",
+                                 "Select all", "Clear", "Close window")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-856-ctxen-terminal.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 4) Menu texte du Bloc-notes en anglais (capture).
+        mark = _log_size(log)
+        mon.click(*title_button((376, 280, 600, 380), 2))
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mon.type_text("abc")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.right_click(300, 200)
+        _settings_wait_after(log, mark, r"wm: text context menu notewin couper copier coller tout-selectionner", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-856-ctxen-texte.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctxen -> menus contextuels barre des taches, barre de titre, terminal et texte en anglais")
 
 
 def run_about801_scenario(iso, shot=None):
@@ -36175,6 +36379,14 @@ def main():
 
     if sc == "flouapp":
         run_flouapp_scenario(iso, shot)
+        return
+
+    if sc == "flouab":
+        run_flouab_scenario(iso, shot)
+        return
+
+    if sc == "ctxen":
+        run_ctxen_scenario(iso, shot)
         return
 
     if sc == "lang-en":

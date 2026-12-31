@@ -287,6 +287,21 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-sqlite-04.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-sqlite4-fail.png")
+    # --- nasm : vrai assembleur x86-64 (NASM 2.16.03, BSD-2-Clause) -----
+    mark = len(log_text())
+    mon.type_text("perun /apps/nasm.exe -v\n")
+    if check(r"NASM version 2\.16\.03", "nasm.exe -v affiche sa version reelle", 40, mark):
+        check(r"pe: exit=0", "nasm.exe -v sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-nasm-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-nasm-fail.png")
+    mark = len(log_text())
+    mon.type_text("perun /apps/nasm.exe -f bin /tmp/nasm-test.asm -o /tmp/nasm-test.bin\n")
+    if check(r"pe: exit=0", "nasm.exe assemble /tmp/nasm-test.asm en binaire", 40, mark):
+        print("PASS: nasm.exe production reelle")
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-nasm2-fail.png")
     mon.close()
 
 

@@ -2152,9 +2152,10 @@ autre carte memoire ; ils sont rappeles quand c'est utile.
   `SECOND-BOOT OK`), `heapbench` PASS, `modtest` PASS, `schedtest` PASS,
   `waketest` PASS, `multitask` PASS, `kernel-perf.py` `PERF OK`.
 
-## Noyau 0.1.856 : fusion #259/#261, identite en chemin court, memoire et reseau
+## Noyau 0.1.858 : fusion #259/#261, identite en chemin court, memoire et reseau
 
-Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`, ISO 0.1.856.
+Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`, ISO 0.1.858
+(fusionnee avec main 0.1.857 des applis Windows 11 au moment du push).
 Mesures QEMU 8.2.2 TCG sur hote partage : les cycles varient de +/-10-20 %.
 
 ### Integrations

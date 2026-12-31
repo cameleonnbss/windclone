@@ -1543,3 +1543,105 @@ Base `main` 0.1.837 (les lots noyau 0.1.830 et suivants restent en place), versi
   locale renvoient les valeurs par defaut, les fichiers VFS tmpfs sont
   limites a 4 Mio (pas de fichier sparse > 4 Gio), et le rendu GDI reste
   celui du lot 0.1.782.
+
+## Lot jeux et compatibilite .exe 0.1.856 : OVERLAPPED asynchrone, stubs Win32, nasm.exe
+
+Base `main` 0.1.855 (WinCraft 0.1.855 fusionne), version finale 0.1.856, issue #278.
+
+### OVERLAPPED : lectures/ecritures asynchrones et offsets
+
+- Un handle ouvert avec `FILE_FLAG_OVERLAPPED` (bit 0x40000000 du 6e argument
+  de `CreateFileA/W`) refuse un `ReadFile`/`WriteFile` sans `OVERLAPPED`
+  (erreur 87) et rend `FALSE` avec `ERROR_IO_PENDING` (997) quand un
+  `OVERLAPPED` est fourni : `Internal` passe a `STATUS_PENDING` (0x103),
+  `lpNumberOfBytesRead/Write` recoit 0, le transfert est mis en file
+  (`st.aio`, 8 emplacements, echeance 4 ticks = 40 ms). A l'echeance
+  (`win32_aio_poll`), l'E/S VFS est executee a l'offset `Offset`/`OffsetHigh`
+  (16/20) sans ecraser l'offset, puis `Internal=0`, `InternalHigh=octets
+  transferes` et `OVERLAPPED.hEvent` est signale (`SetEvent` reel).
+  `GetOverlappedResult(h, ov, &n, bWait)` : `bWait=FALSE` rend `FALSE` avec
+  `ERROR_IO_INCOMPLETE` (996) tant que l'operation n'est pas finie, `bWait=TRUE`
+  attend l'echeance et rend le nombre d'octets ; le resultat sort dans
+  `lpNumberOfBytesTransferred` (3e argument, corrige).
+- E/S positionnee synchrone (handle normal avec `OVERLAPPED`, cas SQLite) :
+  la position courante du descripteur est sauvee puis restauree autour de
+  l'operation ; l'offset reste 16/20 lu separement, un offset > 0x3FFFFF
+  (limite tmpfs 4 Mio) rend 87 et zeroe le compteur. La completion ecrit
+  `Internal=0`/`InternalHigh=n` et signale `hEvent` s'il est fourni.
+- Preuve : `HelloCompat.exe asyncio` (section 19 de `test-pe.py`) :
+  write async a l'offset 8 -> 997/Offset=8/w=0, `GetOverlappedResult FALSE`
+  -> 996, attente de l'evenement puis completion n=6/InternalHigh=6/Offset=8,
+  relecture `ASYNC8` a l'offset 8, lecture a l'offset 0 -> completion 0 octet
+  (EOF), deux operations en vol (write offset 0 + read offset 8) gardent
+  chacune leur offset, write positionne sur handle normal a l'offset 4 ne
+  deplace pas le pointeur (lecture suivante a 0 rend `Z`). Journal noyau :
+  `win32: WriteFile async pending ov ... offset 8 len 6`,
+  `win32: async IO complete ov ... bytes 6 status 0`.
+
+### Stubs Win32 completes
+
+- **IOCP** (`CreateIoCompletionPort`, `PostQueuedCompletionStatus`,
+  `GetQueuedCompletionStatusEx`) : file reelle de 16 entrees
+  (`st.iocp_q`), handle `0x7100` ; association d'un fichier a un port
+  existant, attente avec delai, ecriture de `OVERLAPPED_ENTRY` 32 octets
+  (key, overlapped, Internal, octets) et `WAIT_TIMEOUT` (258) si vide ;
+  `CloseHandle` sur le port libere la file.
+- **Verrous de fichier** (`LockFileEx`/`UnlockFileEx`) : table de 16 verrous
+  (handle, offset, longueur 64 bits) ; un chevauchement sur un autre handle
+  echoue avec `ERROR_LOCK_VIOLATION` (33), un deverrouillage absent rend 158.
+  Les verrous sont cooperatifs (pas de blocage par un autre processus).
+- **`GetFileInformationByHandleEx`** : classes 0 `FileBasicInfo` (40 octets,
+  dates FILETIME, attribut 0x80), 1 `FileStandardInfo` (24 octets, taille,
+  allocation, liens), 2 `FileNameInfo` (longueur + chemin UTF-16) ; tampon
+  trop petit -> 24 (`ERROR_INFO_LENGTH_MISMATCH`), classe inconnue -> 87.
+- **`FlushViewOfFile`** : retrouve la vue mappee, reecrit les pages dans le
+  fichier (`win32: flushed file mapping ...`) et journalise
+  `win32: FlushViewOfFile va ... bytes N` ; ADRESSE inconnue -> 87.
+- **`AddDllDirectory`** : enregistre jusqu'a 4 repertoires normalises
+  (journal `win32: AddDllDirectory '/tmp/'`) et rend un cookie `0x7D01+` ;
+  `LoadLibraryA/W` cherche aussi ces repertoires pour un nom nu.
+- **`AddVectoredContinueHandler`** : table `st.vch` (4 entrees, `first`
+  respecte), identifiant unique, retrait par `RemoveVectoredExceptionHandler`
+  (`win32: RemoveVectoredContinueHandler`) ; les handlers sont enregistres et
+  retires, leur invocation sur `CONTINUE_EXECUTION` reste a faire.
+- **`SetFileCompletionNotificationModes`** : enregistre les drapeaux sur le
+  handle (`win32: SetFileCompletionNotificationModes flags N`) ; les modes de
+  notification n'ont pas d'effet observable tant que l'evenement est toujours
+  signale. `WaitForSingleObjectEx` passe par le vrai `WaitForSingleObject`.
+- Preuve : `HelloCompat.exe stubs` (section 20 de `test-pe.py`) : 2 entrees
+  IOCP postees puis lues (11/0x111/0x1234 et 22/0x222/0x5678) puis timeout
+  258 ; verrou exclusif 0..10 sur A, chevauchement refuse 33 sur B, verrou
+  20..25 accepte, deverrouillages ; info basic/standard/name ; tampon 4
+  octets -> 24 ; `FlushViewOfFile` relu avant `UnmapViewOfFile` ; cookie
+  `AddDllDirectory` ; VCH enregistre/retire ; mode notification.
+
+### UCRT pour nasm.exe (ids 795..817, `WIN32_API_COUNT` 817)
+
+- 23 fonctions UCRT ajoutees a `win32_api.h`/`win32_ucrt.h` :
+  `_chsize_s`, `_fseeki64`, `_ftelli64`, `_waccess`, `_wstat64`, `fgetc`,
+  `fputs`, `iscntrl`, `ispunct`, `isxdigit`, `mbrlen`, `mbsrtowcs`, `putc`,
+  `remove`, `strcspn`, `strpbrk`, `strtol`, `strtoll`, `strtoul`, `strtoull`,
+  `tolower`, `toupper`, `ungetc`. Implementations reelles (stat/access sur
+  VFS, troncature, positionnement, ctype, conversion ASCII UTF-16, `strto*`
+  avec saturation et endptr, `fputs`/`ungetc` sur flux).
+
+### Nouvel executable libre : NASM 2.16.03
+
+- `resources/freeware/nasm.exe` (binaire officiel Windows x64 non modifie,
+  510 880 octets, sha256
+  `a93276636266516421cc9b422f47476c21f7a2949f1ae251556b2f1d33a3be04`),
+  source `resources/freeware/nasm-2.16.03-source.tar.xz`, licence 2-clause
+  BSD dans `resources/freeware/nasm-LICENSE.txt`, copie dans `/apps/nasm.exe`
+  par `tools/build/mkinitrd.sh` ; credite dans `docs/CREDITS.md` et
+  `NOTICE.md`.
+- Preuve : `tools/tests/freeware-test.py` lance `perun /apps/nasm.exe -v`
+  (affiche `NASM version 2.16.03`, `pe: exit=0`, capture reelle
+  `captures/freeware-nasm-01.png`) puis assemble `/tmp/nasm-test.asm` en
+  binaire (`-f bin ... -o /tmp/nasm-test.bin`, `pe: exit=0`).
+
+### Solitaire et captures
+
+- Captures renommees avec la version publiee : `captures/solitaire-0.1.856.png`
+  et `captures/solitaire-0.1.856-2.png` (anciens noms 0.1.838) ; nouvelle
+  capture reelle `captures/solitaire-0.1.856-jeu.png` prise sur l'ISO 0.1.856
+  par `games-save-test.py` et ouverte a l'oeil.
