@@ -50,6 +50,12 @@ int  settings_startup_sound(void);
 int  settings_notif_sound(void);
 int  settings_ss_min(void);
 void settings_set_ss_min(int v);
+/* Ecran de verrouillage : message d'accueil et delai de verrouillage auto
+ * (0 = jamais, sinon minutes). */
+const char *settings_lock_msg(void);
+void settings_set_lock_msg(const char *msg);
+int  settings_lock_min(void);
+void settings_set_lock_min(int v);
 /* Per-application Gaussian blur radius. app is "terminal", "explorer" or
  * "settings"; an app without an override inherits the global radius. */
 int  settings_blur_radius_for(const char *app);

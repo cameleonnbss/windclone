@@ -85,7 +85,7 @@ static int  ex_sel_anchor = -1; /* first selected row for shift-range */
 static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 date, 2 type, 3 size */
-static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list */
+static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list, 3 tiles */
 static int  ex_show_ext = 1;    /* show file extensions in labels */
 static int  ex_show_hidden = 0; /* show dotfiles and hidden entries */
 static int  ex_preview_on = 0;   /* preview pane toggled from the ribbon */
@@ -271,6 +271,7 @@ static int  ex_props_tab;   /* 0 general, 1 details, 2 security */
 /* The name dialog. One field, two verbs, and the keyboard while it is up. */
 static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
 static int  ex_batch_rename;    /* >1: rename dialog applies to all selected rows */
+static char ex_rename_ext[24];  /* extension conservee au renommage F2 */
 static char ex_input[52];
 static int  ex_input_len;
 static int  ex_input_fresh;   /* the prefilled name is selected: typing replaces it */
@@ -1783,7 +1784,7 @@ static void ex_meta_store(const char *path)
         m->view = 0; m->sort = 0; m->asc = 1;
         m->show_ext = 1; m->show_hidden = 0;
     }
-    m->view = (unsigned char)(ex_view < 0 ? 0 : (ex_view > 2 ? 2 : ex_view));
+    m->view = (unsigned char)(ex_view < 0 ? 0 : (ex_view > 3 ? 3 : ex_view));
     m->sort = (unsigned char)(ex_sort_col < 0 ? 0 : (ex_sort_col > 3 ? 3 : ex_sort_col));
     m->asc = (unsigned char)(ex_sort_asc ? 1 : 0);
     m->show_ext = (unsigned char)(ex_show_ext ? 1 : 0);
@@ -2191,7 +2192,7 @@ static void ex_path_save(void)
     ex_buf_str(buf, &n, "path=", cap);
     ex_buf_str(buf, &n, ex_path, cap);
     ex_buf_str(buf, &n, "\nview=", cap);
-    ex_buf_dec(buf, &n, (unsigned)(ex_view < 0 ? 0 : (ex_view > 2 ? 2 : ex_view)), cap);
+    ex_buf_dec(buf, &n, (unsigned)(ex_view < 0 ? 0 : (ex_view > 3 ? 3 : ex_view)), cap);
     ex_buf_str(buf, &n, "\nsort=", cap);
     ex_buf_dec(buf, &n, (unsigned)(ex_sort_col < 0 ? 0 : (ex_sort_col > 3 ? 3 : ex_sort_col)), cap);
     ex_buf_str(buf, &n, "\nasc=", cap);
@@ -2534,6 +2535,7 @@ static void ex_dlg_open(int kind)
     ex_input_len = 0;
     ex_input[0] = '\0';
     ex_input_fresh = 1;
+    ex_rename_ext[0] = '\0';
     if (kind == 1) {
         ex_copy(ex_input, (int)sizeof ex_input, tr("new_folder"));
         ex_input_len = ex_len(ex_input);
@@ -2546,13 +2548,24 @@ static void ex_dlg_open(int kind)
             if (ex_selected[i]) nsel++;
         ex_batch_rename = nsel > 1 ? nsel : 0;
         ex_copy(ex_input, (int)sizeof ex_input, ex_rows[ex_sel].name);
+        int cut = -1;
+        for (int k = 0; ex_input[k]; k++) if (ex_input[k] == '.') cut = k;
+        if (!ex_rows[ex_sel].dir && cut > 0) {
+            int el = 0;
+            while (ex_input[cut + el] && el < (int)sizeof ex_rename_ext - 1) {
+                ex_rename_ext[el] = ex_input[cut + el];
+                el++;
+            }
+            ex_rename_ext[el] = '\0';
+            ex_input[cut] = '\0';
+        }
         if (ex_batch_rename) {
-            /* Prefill the base name (extension is preserved per file). */
-            int cut = -1;
-            for (int k = 0; ex_input[k]; k++) if (ex_input[k] == '.') cut = k;
-            if (!ex_rows[ex_sel].dir && cut > 0) ex_input[cut] = '\0';
             serial_write("wm: explorer batch rename dialog count=");
             serial_write_dec((uint64_t)ex_batch_rename);
+            serial_write("\n");
+        } else if (ex_rename_ext[0]) {
+            serial_write("wm: explorer rename ext preserved ");
+            serial_write(ex_rename_ext);
             serial_write("\n");
         }
         ex_input_len = ex_len(ex_input);
@@ -2691,7 +2704,17 @@ static void ex_dialog_commit(void)
             ex_scan();
         }
     } else if (ex_dlg == 2 && ex_sel >= 0) {
-        ex_join(target, (int)sizeof target, ex_path, ex_input);
+        char nm[128];
+        ex_copy(nm, (int)sizeof nm, ex_input);
+        if (ex_rename_ext[0]) {
+            int nl = ex_len(nm), el = ex_len(ex_rename_ext);
+            int has = nl >= el && strcmp(nm + nl - el, ex_rename_ext) == 0;
+            if (!has && nl + el < (int)sizeof nm) {
+                for (int k = 0; k < el; k++) nm[nl + k] = ex_rename_ext[k];
+                nm[nl + el] = '\0';
+            }
+        }
+        ex_join(target, (int)sizeof target, ex_path, nm);
         int64_t r = vfs_rename(ex_rows[ex_sel].full, target);
         if (r == 0) {
             ex_status_set(tr("renomme"));
@@ -5215,6 +5238,17 @@ static int ex_grid_cols(int list_cw)
     return cols;
 }
 
+/* Vues en grille : grandes icones (1) et tuiles (3). */
+static int ex_grid_mode(void)
+{
+    return ex_view == 1 || ex_view == 3;
+}
+
+static int ex_cell_h(void)
+{
+    return ex_view == 3 ? 116 : 86;
+}
+
 static void ex_log_order(void)
 {
     serial_write("wm: explorer order");
@@ -5375,7 +5409,7 @@ static void ex_rib_print(void)
 static void ex_set_view(int v)
 {
     if (v < 0) v = 0;
-    if (v > 2) v = 2;
+    if (v > 3) v = 3;
     ex_view = v;
     ex_page = 0;
     ex_path_save();
@@ -5384,7 +5418,7 @@ static void ex_set_view(int v)
     serial_write_dec((uint64_t)ex_view);
     serial_write("\n");
     serial_write("wm: explorer view name ");
-    serial_write(ex_view == 0 ? "details" : ex_view == 2 ? "liste" : "grandes icones");
+    serial_write(ex_view == 0 ? "details" : ex_view == 2 ? "liste" : (ex_view == 3 ? "tuiles" : "grandes icones"));
     serial_write("\n");
 }
 
@@ -5444,7 +5478,7 @@ static void ex_view_menu_rect(int x, int y, int w, int h, int *vx, int *vy)
     int rx = x + ex_ctx_x + menu_w - 4;
     if (rx + 140 > x + w) rx = x + ex_ctx_x - 136;
     int ry = y + ex_ctx_y + 4 + (ex_ctx_idx < 0 ? 3 : 12) * item_h;
-    if (ry + 140 > y + h) ry = y + h - 144;
+    if (ry + 162 > y + h) ry = y + h - 166;
     if (rx < x) rx = x;
     if (ry < y) ry = y;
     *vx = rx;
@@ -5456,7 +5490,7 @@ static void ex_scroll_by(int delta_rows)
     if (delta_rows == 0 || ex_count <= 0)
         return;
     int total = ex_count;
-    if (ex_view == 1) {
+    if (ex_grid_mode()) {
         int list_cw = ex_win_w - EX_SIDE_W - ex_preview_w(ex_win_w);
         int cols = ex_grid_cols(list_cw);
         total = (ex_count + cols - 1) / cols;
@@ -5791,10 +5825,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (vis < 1) vis = 1;
     int cols = ex_grid_cols(list_cw);
     int cell_w = (list_cw - 16) / cols;
-    int cell_h = 86;
+    int cell_h = ex_cell_h();
     int icon_rows = avail / cell_h;
     if (icon_rows < 1) icon_rows = 1;
-    int shown = (ex_view == 1) ? icon_rows : vis;
+    int shown = ex_grid_mode() ? icon_rows : vis;
 
     int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
     /* Column headings come from the C++ detail-view model: normal folders
@@ -5817,7 +5851,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
     ex_list_y = list_y;
     ex_vis = shown;
     {
-        int total = ex_view == 1 ? (ex_count + cols - 1) / cols : ex_count;
+        int total = ex_grid_mode() ? (ex_count + cols - 1) / cols : ex_count;
         int max_top = total > shown ? total - shown : 0;
         if (ex_page > max_top) ex_page = max_top;
         if (ex_page < 0) ex_page = 0;
@@ -5840,8 +5874,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
     const struct ex_detail_col *dc_date = ex_detail_col_key(ex_cols, ex_ndetail, 1);
     const struct ex_detail_col *dc_orig = ex_detail_col_key(ex_cols, ex_ndetail, 4);
 
-    if (ex_view == 1) {
-        /* Large icons: a grid of 48 px tiles with the name underneath. */
+    if (ex_grid_mode()) {
+        /* Large icons (48 px) and tiles (64 px + size/date). */
         int top_item = ex_page * cols;
         for (int i = top_item; i < ex_count; i++) {
             int rel = i - top_item;
@@ -5867,18 +5901,30 @@ static void explorer_draw_body(int x, int y, int w, int h)
                               ex_ends_with(ex_rows[i].full, ".txt") ||
                               ex_ends_with(ex_rows[i].full, ".md") ||
                               ex_ends_with(ex_rows[i].full, ".bat") ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
-            gfx_blit_argb(wc_icon_pixels(ic, 48), 48,
-                          rx + (cell_w - 48) / 2, ry + 6);
+            int gsz = ex_view == 3 ? 64 : 48;
+            gfx_blit_argb(wc_icon_pixels(ic, gsz), gsz,
+                          rx + (cell_w - gsz) / 2, ry + 6);
+            int name_y = ex_view == 3 ? ry + 74 : ry + 60;
             if (ex_inline && i == ex_sel) {
-                gfx_fill(rx + 3, ry + 56, cell_w - 6, 20, C_WHITE_CHROME);
-                gfx_frame(rx + 3, ry + 56, cell_w - 6, 20, C_ACCENT_CHROME);
-                gfx_text_ui_ellipsis(rx + 6, ry + 60, ex_inline_buf, cell_w - 12,
+                gfx_fill(rx + 3, name_y - 4, cell_w - 6, 20, C_WHITE_CHROME);
+                gfx_frame(rx + 3, name_y - 4, cell_w - 6, 20, C_ACCENT_CHROME);
+                gfx_text_ui_ellipsis(rx + 6, name_y, ex_inline_buf, cell_w - 12,
                                      C_INK_CHROME);
-                gfx_fill(rx + 6 + gfx_text_ui_width(ex_inline_buf), ry + 60, 1, 14,
+                gfx_fill(rx + 6 + gfx_text_ui_width(ex_inline_buf), name_y, 1, 14,
                          C_INK_CHROME);
             } else {
                 { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
-                  gfx_text_ui_ellipsis(rx + 4, ry + 60, lbuf, cell_w - 8, C_INK_CHROME); }
+                  gfx_text_ui_ellipsis(rx + 4, name_y, lbuf, cell_w - 8, C_INK_CHROME); }
+            }
+            if (ex_view == 3) {
+                char sz[20];
+                if (ex_rows[i].dir) sz[0] = '\0';
+                else ex_fmt_size(ex_rows[i].size, sz);
+                char date[24];
+                ex_fmt_date(ex_rows[i].mtime, date, (int)sizeof date);
+                if (sz[0])
+                    gfx_text_ui_ellipsis(rx + 4, ry + 90, sz, cell_w - 8, C_MUTED_CHROME);
+                gfx_text_ui_ellipsis(rx + 4, ry + 104, date, cell_w - 8, C_MUTED_CHROME);
             }
         }
     } else {
@@ -5998,7 +6044,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int sy_top = y + EX_STATUS;   /* placeholder, replaced below */
         (void)sy_top;
         int area_bottom = cy + ch - EX_STATUS;
-        int total = ex_view == 1 ? (ex_count + cols - 1) / cols : ex_count;
+        int total = ex_grid_mode() ? (ex_count + cols - 1) / cols : ex_count;
         if (total > shown && ex_count > 0) {
             int track_h = area_bottom - list_y;
             int sx = cx0 + list_cw - 12;
@@ -6432,13 +6478,13 @@ static void explorer_draw_body(int x, int y, int w, int h)
     }
     if (ex_rib_view_open) {
         int rx = x + 606, ry = y + 59, mw = 176, ih = 22;
-        const char *labs[5] = { tr("Details"), tr("Icones"), tr("Liste"), tr("Volet de details"), tr("Options du volet...") };
-        gfx_blend_rect(rx + 4, ry + 4, mw, ih * 5 + 8, C_BLACK_CHROME, 80);
-        gfx_round_rect(rx, ry, mw, ih * 5 + 8, 6, C_BORDER_CHROME);
-        gfx_round_rect(rx + 1, ry + 1, mw - 2, ih * 5 + 6, 5, C_WHITE_CHROME);
-        for (int i = 0; i < 5; i++) {
+        const char *labs[6] = { tr("Details"), tr("Icones"), tr("Liste"), tr("Volet de details"), tr("Options du volet..."), tr("Tuiles") };
+        gfx_blend_rect(rx + 4, ry + 4, mw, ih * 6 + 8, C_BLACK_CHROME, 80);
+        gfx_round_rect(rx, ry, mw, ih * 6 + 8, 6, C_BORDER_CHROME);
+        gfx_round_rect(rx + 1, ry + 1, mw - 2, ih * 6 + 6, 5, C_WHITE_CHROME);
+        for (int i = 0; i < 6; i++) {
             int iy = ry + 4 + i * ih;
-            int active = (i < 3) ? (ex_view == i) : (i == 3 ? ex_preview_on : ex_details_opts);
+            int active = (i < 3) ? (ex_view == i) : (i == 3 ? ex_preview_on : (i == 4 ? ex_details_opts : ex_view == 3));
             if (active)
                 gfx_fill(rx + 2, iy, mw - 4, ih, C_ACTIVE_CHROME);
             if (mx >= rx && mx < rx + mw && my >= iy && my < iy + ih)
@@ -6573,24 +6619,26 @@ static void explorer_draw_body(int x, int y, int w, int h)
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
-            gfx_blend_rect(vx + 4, vy + 4, 160, 140, C_BLACK_CHROME, 80);
-            gfx_round_rect(vx, vy, 160, 140, 6, C_BORDER_CHROME);
-            gfx_round_rect(vx + 1, vy + 1, 158, 138, 5, C_WHITE_CHROME);
-            const char *vlabels[6] = { tr("Volet de détails"), tr("Détails"), tr("Grandes icônes"), tr("Liste"), tr("Afficher les extensions de fichiers"), tr("Afficher les fichiers cachés") };
-            for (int i = 0; i < 6; i++) {
+            gfx_blend_rect(vx + 4, vy + 4, 160, 162, C_BLACK_CHROME, 80);
+            gfx_round_rect(vx, vy, 160, 162, 6, C_BORDER_CHROME);
+            gfx_round_rect(vx + 1, vy + 1, 158, 160, 5, C_WHITE_CHROME);
+            const char *vlabels[7] = { tr("Volet de détails"), tr("Détails"), tr("Grandes icônes"), tr("Liste"), tr("Afficher les extensions de fichiers"), tr("Afficher les fichiers cachés"), tr("Tuiles") };
+            for (int i = 0; i < 7; i++) {
                 int iy = vy + 4 + i * 22;
                 if (ex_ctx_kbd && ex_ctx_sub_sel == i)
                     gfx_fill(vx + 2, iy, 156, 21, C_HOVER_CHROME);
-                int active = (i >= 1 && i <= 3) ? (ex_view == i - 1) : (i == 0 ? ex_preview_on : (i == 4 ? ex_show_ext : ex_show_hidden));
+                int active = (i >= 1 && i <= 3) ? (ex_view == i - 1) : (i == 0 ? ex_preview_on : (i == 4 ? ex_show_ext : (i == 5 ? ex_show_hidden : ex_view == 3)));
                 if (i >= 1 && i <= 3 && ex_view == i - 1)
                     gfx_fill(vx + 2, iy, 156, 22, C_ACTIVE_CHROME);
-                if (i == 0 || i >= 4) {
+                if (i == 0 || i == 4 || i == 5) {
                     gfx_fill(vx + 10, iy + 5, 12, 12, C_WHITE_CHROME);
                     gfx_frame(vx + 10, iy + 5, 12, 12, C_MUTED_CHROME);
                     if (active) gfx_fill(vx + 13, iy + 8, 7, 7, C_ACCENT_CHROME);
                 }
-                gfx_text_ui(vx + ((i == 0 || i >= 4) ? 28 : 12), iy + 5, vlabels[i], C_INK_CHROME);
+                gfx_text_ui(vx + ((i == 0 || i == 4 || i == 5) ? 28 : 12), iy + 5, vlabels[i], C_INK_CHROME);
                 if (i >= 1 && i <= 3 && ex_view == i - 1)
+                    gfx_text_ui(vx + 138, iy + 5, "•", C_ACCENT_CHROME);
+                if (i == 6 && ex_view == 3)
                     gfx_text_ui(vx + 138, iy + 5, "•", C_ACCENT_CHROME);
             }
         }
@@ -6790,7 +6838,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
         if (ex_rib_view_open) {
             int rx = x + 606, ry = y + 59, mw = 176, ih = 22;
-            if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 5) {
+            if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 6) {
                 int it = (my - (ry + 4)) / ih;
                 ex_rib_view_open = 0;
                 if (it == 3) {
@@ -6804,9 +6852,10 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                     klog("wm: explorer details options open");
                     return 1;
                 }
-                ex_set_view(it);
+                int v = it == 5 ? 3 : it;
+                ex_set_view(v);
                 serial_write("wm: explorer ribbon view ");
-                serial_write(it == 0 ? "details" : it == 1 ? "icones" : "liste");
+                serial_write(v == 0 ? "details" : v == 1 ? "icones" : v == 2 ? "liste" : "tuiles");
                 serial_write("\n");
                 return 1;
             }
@@ -6959,7 +7008,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
-            if (mx >= vx && mx < vx + 160 && my >= vy && my < vy + 140) {
+            if (mx >= vx && mx < vx + 160 && my >= vy && my < vy + 162) {
                 int vi = (my - vy - 4) / 22;
                 if (vi == 0) {
                     ex_ctx = 0;
@@ -6987,6 +7036,13 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                     ex_ctx_view = 0;
                     ex_toggle_show_hidden();
                     klog("wm: explorer view menu show hidden");
+                    return 1;
+                }
+                if (vi == 6) {
+                    ex_ctx = 0;
+                    ex_ctx_view = 0;
+                    ex_set_view(3);
+                    klog("wm: explorer view menu 3");
                     return 1;
                 }
             }
@@ -7721,15 +7777,15 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     int cols = ex_grid_cols(list_cw);
     int vis = avail / EX_ROW_H;
     if (vis < 1) vis = 1;
-    int rows_icon = avail / 86;
+    int rows_icon = avail / ex_cell_h();
     if (rows_icon < 1) rows_icon = 1;
-    int shown = ex_view == 1 ? rows_icon : vis;
+    int shown = ex_grid_mode() ? rows_icon : vis;
     int idx = -1;
 
     /* Scroll bar click: jump to the matching part of the listing. */
     if (mx >= x + EX_SIDE_W + list_cw - 16 && mx < x + EX_SIDE_W + list_cw - 2 &&
         my >= ly && my < cy + (h - EX_CMD_H) - EX_STATUS) {
-        int total = ex_view == 1 ? (ex_count + cols - 1) / cols : ex_count;
+        int total = ex_grid_mode() ? (ex_count + cols - 1) / cols : ex_count;
         if (total > shown && ex_count > 0) {
             int track_h = cy + (h - EX_CMD_H) - EX_STATUS - ly;
             int rel = my - ly;
@@ -7744,12 +7800,13 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
     }
 
-    if (ex_view == 1) {
+    if (ex_grid_mode()) {
         int cell_w = (list_cw - 16) / cols;
-        if (my >= ly && my < ly + shown * 86 &&
+        int gch = ex_cell_h();
+        if (my >= ly && my < ly + shown * gch &&
             mx >= x + EX_SIDE_W + 8 && mx < x + EX_SIDE_W + list_cw - 8) {
             int gc = (mx - (x + EX_SIDE_W + 8)) / cell_w;
-            int gr = (my - ly) / 86;
+            int gr = (my - ly) / gch;
             if (gc >= 0 && gc < cols && gr >= 0 && gr < shown) {
                 idx = (ex_page + gr) * cols + gc;
                 if (idx >= ex_count) idx = -1;
@@ -7818,7 +7875,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     /* Status bar pager: one page = one screenful of rows. */
     int sy = y + h - EX_STATUS;
     if (my >= sy && my < y + h) {
-        int total = ex_view == 1 ? (ex_count + cols - 1) / cols : ex_count;
+        int total = ex_grid_mode() ? (ex_count + cols - 1) / cols : ex_count;
         int max_top = total > shown ? total - shown : 0;
         if (mx >= x + w - 120 && mx < x + w - 80 && ex_page > 0) {
             ex_page -= shown;
@@ -7876,7 +7933,7 @@ static int explorer_key_body(int ch)
 {
     if (ex_ctx) {
         int rows = ex_ctx_idx < 0 ? 4 : ex_ctx_count();
-        int sub_n = ex_ctx_view ? 6 : (ex_ctx_send ? 3 : 0);
+        int sub_n = ex_ctx_view ? 7 : (ex_ctx_send ? 3 : 0);
         if (ex_ctx_idx < 0 && ex_ctx_new) sub_n = 2;
         int sub_open = sub_n > 0;
         if (ch == 27) {
@@ -7946,6 +8003,7 @@ static int explorer_key_body(int ch)
                     else if (si >= 1 && si <= 3) { ex_set_view(si - 1); serial_write("wm: explorer context key activate view\n"); }
                     else if (si == 4) { ex_toggle_show_ext(); serial_write("wm: explorer context key activate view ext\n"); }
                     else if (si == 5) { ex_toggle_show_hidden(); serial_write("wm: explorer context key activate view hidden\n"); }
+                    else if (si == 6) { ex_set_view(3); serial_write("wm: explorer context key activate view\n"); }
                 } else if (ex_ctx_send) {
                     const char *tg[3] = { "Bureau", "docs", "src" };
                     const char *lb[3] = { "Bureau", "Documents", "Images" };
@@ -8615,15 +8673,16 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     int cols = ex_grid_cols(list_cw);
     int vis = avail / EX_ROW_H;
     if (vis < 1) vis = 1;
-    int rows_icon = avail / 86;
+    int rows_icon = avail / ex_cell_h();
     if (rows_icon < 1) rows_icon = 1;
     int idx = -1;
-    if (ex_view == 1) {
+    if (ex_grid_mode()) {
         int cell_w = (list_cw - 16) / cols;
+        int gch = ex_cell_h();
         if (mx >= x + EX_SIDE_W + 8 && mx < x + EX_SIDE_W + list_cw - 8 &&
-            my >= ly && my < ly + rows_icon * 86) {
+            my >= ly && my < ly + rows_icon * gch) {
             int gc = (mx - (x + EX_SIDE_W + 8)) / cell_w;
-            int gr = (my - ly) / 86;
+            int gr = (my - ly) / gch;
             if (gc >= 0 && gc < cols && gr >= 0 && gr < rows_icon) {
                 idx = (ex_page + gr) * cols + gc;
                 if (idx >= ex_count) idx = -1;
