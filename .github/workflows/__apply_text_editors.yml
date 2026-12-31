@@ -1,0 +1,26 @@
+name: Apply text editors patch
+on:
+  push:
+    branches: [freebuff/text-editors]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/text-editors
+      - name: Apply tarball and push
+        run: |
+          set -euo pipefail
+          curl -fsSL https://envs.sh/CEXonWke.gz -o /tmp/text831.tar.gz
+          echo "5c31652103087b6fca18b67af6402e7aaecf2db3a64bcf1a743ea64fc4fd1f72  /tmp/text831.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/text831.tar.gz
+          git rm -f .github/workflows/__apply_text_editors.yml
+          git config user.name "Freebuff"
+          git config user.email "freebuff@local"
+          git add -A
+          git commit -m "Base Unix 0.1.831: editeurs et traitement de texte" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:refs/heads/freebuff/text-editors
