@@ -524,14 +524,14 @@ baisser le cout de commutation de l'ordonnanceur sans casser l'equite.
   de l'hote TCG ; `version.h` 0.1.840 ; `docs/CREDITS.md` credite les idees
   slab/buddy/FPU paresseux.
 
-## Noyau 0.1.858 : fusion #259/#261, identite en chemin court, memoire et reseau
+## Noyau 0.1.859 : fusion #259/#261, identite en chemin court, memoire et reseau
 
 Base main 0.1.855 (`70ea1678`), branche `freebuff/noyau-856`, fusionnee avec
-main 0.1.857 au moment du push. La PR #259 est
+main 0.1.857 puis 0.1.858 au moment du push. La PR #259 est
 fusionnee, la PR #261 etait deja dans main (revalidee par `test-net`), et le lot
 0.1.848 absent de main est fusionne (TCP robuste, `sockets_release_pid`,
 chemins courts socket/send/recv, `INITRD_MAX_FILES 1024`). Detail des mesures
-dans `docs/kernel/KERNEL_PERF.md` section 0.1.858.
+dans `docs/kernel/KERNEL_PERF.md` section 0.1.859.
 
 - **Appels systeme** (`arch/x86/stubs.asm`, `sched/proc.c`, `include/proc.h`,
   `kernel/syscall.c`) : chemins courts asm `SYS_GETUID` (105), `SYS_GETGID`
@@ -553,4 +553,4 @@ dans `docs/kernel/KERNEL_PERF.md` section 0.1.858.
   `wc_ticks()`) ; `tools/tests/net-linux-test.py` verifie la ligne `bulk`.
 - **Harnais** : `/bin/asmbench` (getuid/getgid), `/bin/netbench` (bulk),
   `tests/cxx/tcp_test.c` adapte au MSS 1400 (memes 31 verifications) ;
-  `docs/dev/COORDINATION.md` ligne 0.1.858.
+  `docs/dev/COORDINATION.md` ligne 0.1.859.

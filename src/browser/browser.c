@@ -9554,6 +9554,10 @@ static void fullscreen_toggle(void)
  * has the focus. When no byte follows, the main loop flushes it here. */
 static void browser_esc_modal_close(void)
 {
+    if (g_select_fi >= 0) {
+        gfx_select_key(3);
+        return;
+    }
     if (popup_open) {
         popup_open = 0;
         popup_sel = -1;
@@ -9666,6 +9670,10 @@ static void handle_key(unsigned char c)
         if (popup_open && enum_ == 0 && emod == 0) {
             if (c == 'A') gfx_popup_move(-1);
             else if (c == 'B') gfx_popup_move(1);
+            return;
+        }
+        if (g_select_fi >= 0 && enum_ == 0 && emod == 0 && (c == 'A' || c == 'B')) {
+            gfx_select_key(c == 'A' ? 0 : 1);
             return;
         }
         if (!page_mode)
@@ -10350,7 +10358,10 @@ void _start(int argc, char **argv)
         if (wd != 0) {
             int delta = (int)wd;
             int before = scroll;
-            if (wm_ctrl && page_mode && !addr_edit && !img_mode && !field_active) {
+            if (g_select_fi >= 0 && page_mode && !addr_edit && !img_mode &&
+                !fav_page && !dl_open) {
+                gfx_select_wheel(delta);
+            } else if (wm_ctrl && page_mode && !addr_edit && !img_mode && !field_active) {
                 zoom_step(delta > 0 ? 1 : -1);
             } else if (page_mode && !addr_edit && !img_mode && !field_active &&
                 (wm_shift ? gfx_scroll_at_xy(wm_last_x, wm_last_y, delta, 0, scroll * 11)
