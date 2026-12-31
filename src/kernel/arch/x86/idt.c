@@ -243,6 +243,11 @@ void isr_handler(struct regs *r)
 {
     cli();
 
+    /* FPU paresseux (0.1.840) : CR0.TS pose par le scheduler. Le piege est
+     * traite ici en ring 0 comme en ring 3, puis l'instruction est rejouee. */
+    if (r->vector == 7 && proc_fpu_nm())
+        return;
+
     int from_user = (r->cs & 3) == 3;
     int recoverable = from_user && r->vector != 2 && r->vector != 8 &&
                       r->vector != 18;

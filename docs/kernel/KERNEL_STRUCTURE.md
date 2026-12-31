@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.827)
+# Structure du noyau WindClone (0.1.843)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -28,6 +28,7 @@ rangée par responsabilité dans `src/kernel/` :
 ## Commandes shell ajoutées
 
 - `mmstats` : zones DMA/NORMAL, blocs buddy par ordre, tas, protections.
+- `heapbench` : banc d'essai memoire (0.1.840) : 4096 operations deterministes sur le tas et sur buddy, arrondi des classes, fragmentation, moyenne/p99/pire temps d'allocation et de liberation, restauration exacte des compteurs.
 - `drivers` : pilotes enregistrés (nom, classe, état, description).
 - `mounts` : montages `/` (initrd, ro), `/tmp` (tmpfs, rw), volumes FAT + inodes.
 - `modules` / `lsmod` : modules `.wcm` chargés, licence, taille, symboles.
@@ -430,3 +431,95 @@ etaient deja pris.
   verifie `netfail` -> `sockets: released 8` -> table vide -> `wget` ->
   `netbench` ; `docs/kernel/KERNEL_PERF.md` section 0.1.848 (chiffres
   avant/apres).
+
+## Tas sans extents, buddy par zones, ordre 14 (0.1.843)
+
+Lot prepare sur main 0.1.842 (branche `freebuff/noyau-840`, PR #259).
+
+- **Tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 32 classes de slabs jusqu'a
+  64 Kio inchangees (`<= 2048` : plusieurs slots par page ; `3072..65536` :
+  un chunk de `ceil(taille/4096)` pages par objet). `slab_destroy()` rend les
+  pages d'un slab vide au buddy au lieu de conserver des slots libres par
+  classe. Au-dela de 64 Kio, `large_alloc()` prend des cadres au buddy et les
+  mappe dans une zone virtuelle large ; `large_free()` les demappe et les rend
+  au buddy (coalescence immediate). Descripteurs statiques :
+  `large_blocks[2048]` (taille, base virtuelle, nombre de pages),
+  bitmap `large_pages_used[192]`, `large_page_owner[12288]` pour retrouver un
+  bloc en O(1) sans en-tete dans le bloc ; plus d'extent virtuel libre ni de
+  `large_carved`. `heap_stats` expose `mapped` (octets physiques mappes),
+  `blocks` (slabs/blocs actifs), `free_blocks`/`free_bytes`/`largest_free`
+  (creux interne des slabs partiels et queue d'arrondi page), `used == mapped`.
+- **Buddy** (`mm/buddy.c`, `include/buddy.h`) : `BUDDY_MAX_ORDER` 12 -> 14
+  (blocs jusqu'a 64 Mio). Listes libres et compteurs a deux zones
+  (`order_head[2][15]`, `order_count[2][15]`) : zone 0 DMA `< 16 Mio`
+  (`BUDDY_DMA_FRAMES=4096`), zone 1 NORMAL `>= 16 Mio`. La coalescence a la
+  liberation reste immediate ; `buddy_alloc_order()` garde le plus grand bloc
+  libre de chaque zone en reserve autant que possible et prend d'abord un
+  bloc non reserve de NORMAL, puis de DMA, enfin le plus petit bloc des deux
+  (NORMAL a egalite). `buddy_alloc_below()` (SB16) cherche dans les deux
+  zones. Nouvelle API `buddy_largest_free_pages(zone)` et
+  `buddy_free_pages_zone(zone)`.
+- **Mesures** : `heapbench.c` et `module.c` calculent la fragmentation du tas
+  comme gaspillage interne `(mapped - live) / mapped` (delta par rapport au
+  depart pour le banc) et la fragmentation buddy par zone
+  `(free - (plus grand bloc DMA + plus grand bloc NORMAL)) / free` ; le banc
+  compare la restauration exacte de tous les compteurs (`mapped`, `live`,
+  `blocks`, `free_blocks`, `free_bytes`, `largest_free`, cadres). Le
+  validateur `modtest` de `tools/qemu/qemu-desktop.py` accepte `free_blocks`,
+  `free_bytes` et `largest_free` nuls quand le tas n'a aucun creux.
+- **Test Doom** (`tools/tests/test-pe-seh.py`) : `click_left_until()` tient le
+  bouton gauche jusqu'a la ligne de tir attendue (plus de clic perdu entre
+  deux images sous TCG), `doom_walk_to()` poll les lignes de position fraiches
+  pendant que W est tenu (ne conclut plus au blocage sur un pas court), la
+  porte est visee par `doom_goto(832,464,stop=18)`, delais Doom 10 -> 20 s et
+  chaingun tenue jusqu'a 4 tirs logues.
+- **Resultats** : section 0.1.843 de `docs/kernel/KERNEL_PERF.md` (tas 29/69 %
+  -> 2/22 %, buddy 39/50 % -> 10/25 %, DMA 2141 -> 3839 cadres, NORMAL 6144
+  -> 4440, total inchange 8279 par mesure) ; `version.h` 0.1.843 ;
+  `docs/CREDITS.md` credite les idees slab/buddy par zones.
+
+
+## Tas 32 classes, buddy ordre 12, banc `heapbench` et FPU paresseux (0.1.840)
+
+Lot prepare sur main 0.1.839 (`9ac6efe3`). Objectif : mesurer puis reduire la
+fragmentation apres de longues series d'allocations de tailles melangees, et
+baisser le cout de commutation de l'ordonnanceur sans casser l'equite.
+
+- **Tas** (`mm/kmalloc.c`, `include/kmalloc.h`) : 32 classes de taille (1,5x
+  jusqu'a 2048, classe 3072, puis 4096..65536 par pas de 4096). Deux hints
+  next-fit (`slab_desc_hint`, `slab_page_hint`) reutilisent le dernier slab et
+  la derniere page en O(1) au lieu de repartir du debut. `nobj = 4096/csize`
+  pour les classes <= 2048, un objet par chunk au-dela ; `npages =
+  ceil(csize/4096)`. Un slab vide est toujours rendu au PMM.
+- **Buddy** (`mm/buddy.c`, `include/buddy.h`) : `BUDDY_MAX_ORDER` passe de 10 a
+  12 (blocs contigus jusqu'a 4096 pages = 16 Mio). Compteurs `order_count[]`
+  tenus en O(1) pour `buddy_free_blocks()` et les statistiques. `modtest`
+  imprime en plus `buddy_free`, `buddy_largest` et `buddy_frag_pct =
+  (free_pages - largest_pages) * 100 / free_pages` (fragmentation physique des
+  cadres libres).
+- **Banc `heapbench`** (`kernel/heapbench.c`, `include/heapbench.h`, commande
+  shell `heapbench`, scenario QEMU `heapbench`) : 4096 operations deterministes.
+  Serie tas : 72 % petites classes (16..512), 23 % moyennes (1024..16384), 5 %
+  grandes (jusqu'a 64 Kio et arena large), avec liberation par index ; serie
+  buddy : ordres melanges 0..12. Mesure `rounding_pct` (octets arrondis /
+  demandes), `frag_pct` (formule du tas), `worst_frag_pct` (pire etat en cours
+  de serie), `alloc_avg/max/p99` et `free_avg/max` (p99 = borne basse du seau
+  d'histogramme log2 ou le cumul atteint 99 %), `largest_free`,
+  `largest_pages`, et verifie la restauration exacte des compteurs.
+- **Scheduler** (`sched/proc.c`, `arch/x86/idt.c`, `include/proc.h`) : FPU
+  paresseux. `sched_switch` et `proc_timer_preempt` ne font plus
+  FXSAVE/FXRSTOR ; ils posent CR0.TS et le vecteur 7 (#NM) appele
+  `proc_fpu_nm()` sauve l'etat du proprietaire (`fpu_owner`) puis charge celui
+  de la tache qui reprend. `fork()` copie l'etat logique du parent, `exec()`
+  oublie l'ancien et remet TS, la sortie d'un slot libere `fpu_owner`.
+  `PROC_SET_STATE` tient a jour un masque `ready_mask` et un compteur
+  `ready_count` (O(1)) qui remplacent le balayage de `wc_yield_other_ready` ;
+  `pick_ready_excluding` a un chemin rapide quand une seule tache est PRETE.
+  L'arbre rouge-noir et la politique vruntime/priorite restent inchanges.
+- **Resultats** : voir la section 0.1.840 de `docs/kernel/KERNEL_PERF.md`
+  (tableaux avant/apres `heapbench`, `modtest`, `schedtest`, `multitask`).
+- **Harnais/docs** : scenario `heapbench` et parseur `modtest` etendu dans
+  `tools/qemu/qemu-desktop.py` ; `/bin/schedbench` fait 5 passes de 2000 yields
+  purs (4000 commutations) et garde la meilleure pour amortir les preemptions
+  de l'hote TCG ; `version.h` 0.1.840 ; `docs/CREDITS.md` credite les idees
+  slab/buddy/FPU paresseux.

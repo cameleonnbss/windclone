@@ -1,21 +1,27 @@
-/* WindClone — kernel heap: size-class slabs + page-granular large blocks.
+/* WindClone — kernel heap: size-class slabs + buddy-backed large blocks.
  * SPDX-License-Identifier: MIT
  *
- * 0.1.818 replaces the first-fit free list with a segregated allocator:
+ * 0.1.843:
  *
- *  - Requests up to 64 KiB are rounded up to a size class. Small classes
- *    (16..2048 bytes) share one 4 KiB page split into fixed objects; classes
- *    from 4 KiB to 64 KiB use one page-multiple chunk per object. A chunk is
- *    backed by individually mapped frames and is returned to the PMM as soon
- *    as its slab is empty, so no frame stays trapped in a hole.
- *  - Larger requests get a page-granular extent in the large arena (header
- *    included in the first page). Free extents are coalesced and their pages
- *    are unmapped and returned to the PMM; only the virtual extent remains in
- *    the free list for reuse.
+ *  - Requests up to 64 KiB are rounded up to one of 32 size classes. Small
+ *    classes (16..2048 bytes) share one 4 KiB page split into fixed objects;
+ *    classes from 3 KiB to 64 KiB use one page-multiple chunk per object. A
+ *    slab chunk is backed by frames from the physical buddy allocator and is
+ *    unmapped and returned to the buddy as soon as its last object is freed
+ *    (an empty class never keeps a page).
+ *  - Requests above the largest class (> 64 KiB) get a page-aligned run in the
+ *    large virtual area: every block is mapped frame by frame from the buddy
+ *    allocator, described in a small static table and tracked by a page owner
+ *    array. kfree() unmaps the run and returns every frame to the buddy, which
+ *    coalesces them immediately with free neighbours (up to its maximum
+ *    order). There is no stale virtual free extent: a freed block disappears
+ *    from the heap counters and the frames are reusable by any size.
  *
- * The old 64 KiB growth step left a 64 KiB hole after every large allocation
- * (31 % fragmentation at modtest). Slabs remove the class-sized holes and the
- * page-granular large arena removes the growth step.
+ * The statistics measure the bytes actually mapped for the heap: `blocks`
+ * counts active slab slots and active large blocks, `free_bytes` is the slack
+ * inside those live units (unused slab slots and page-rounding tail) and
+ * `largest_free` is the largest single slack unit. Empty slabs and freed large
+ * blocks are not counted: they are back in the buddy allocator.
  */
 #include "kmalloc.h"
 #include "paging.h"
@@ -34,22 +40,23 @@ void panic(const char *why);
 
 #define SLAB_MAX_PAGES   ((int)(SLAB_AREA_SIZE / FRAME_SIZE))   /* 4096 */
 #define SLAB_MAX_DESCS   SLAB_MAX_PAGES
-#define LARGE_HDR_SIZE   64
-#define LARGE_MAGIC      0x5743484CULL             /* "WCHL" */
-#define EXT_MAX          1024
+#define LARGE_PAGES      ((int)(LARGE_AREA_SIZE / FRAME_SIZE))  /* 12288 */
+#define LARGE_MAX_BLOCKS 2048
 #define ALIGN_UP(x, a)   (((x) + (a) - 1) & ~((uint64_t)(a) - 1))
 
-/* Small classes split one 4 KiB page; 4 KiB..64 KiB classes own one
- * page-multiple chunk each (one object per chunk). 24 classes in total. */
+/* 32 size classes: 1.5x steps up to 2048 cap the rounding overhead at 1.5x
+ * plus one 3072 class, then page-multiple chunks up to 64 KiB. Larger requests
+ * go to the buddy-backed large area below. */
 static const uint32_t slab_class_size[] = {
-    16, 32, 64, 128, 256, 512, 1024, 2048,
+    16, 24, 32, 48, 64, 96, 128, 192,
+    256, 384, 512, 768, 1024, 1536, 2048, 3072,
     4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768,
     36864, 40960, 45056, 49152, 53248, 57344, 61440, 65536,
 };
 #define SLAB_NCLASSES ((int)(sizeof slab_class_size / sizeof slab_class_size[0]))
 
-/* One slab exact layout: class<4096 -> 1 page shared by 4096/size objects;
- * class>=4096 -> class/4096 pages holding one object. */
+/* One slab exact layout: class<=2048 -> 1 page shared by 4096/size objects;
+ * class>2048 -> ceil(class/4096) pages holding one object. */
 struct slab {
     struct slab *next;        /* next slab of the same class with free room */
     uint16_t first_page;      /* first page index in the slab region */
@@ -63,31 +70,30 @@ struct slab {
     uint64_t bits[4];         /* used bitmap: 256 objects max */
 };
 
-struct large_hdr {
-    uint64_t magic;
-    uint64_t size;            /* requested payload bytes (aligned 16) */
-    uint64_t total;           /* whole extent bytes (page multiple) */
-    struct large_hdr *next;   /* active large block list */
-    struct large_hdr *prev;
-    uint64_t pad[3];          /* header is exactly 64 bytes */
-};
-
-struct extent {
-    uint64_t off;             /* byte offset in the large arena */
-    uint64_t len;             /* byte length (page multiple) */
-    struct extent *next;      /* sorted by off, ascending */
-    uint8_t inuse;
+/* Large block descriptors: metadata lives outside the block so a request
+ * costs exactly ceil(size / 4096) pages, with no in-band header. */
+struct large_block {
+    uint64_t va;              /* start VA (LARGE_BASE + page * FRAME_SIZE) */
+    uint32_t npages;
+    uint32_t size;            /* payload bytes (aligned 16) */
+    uint8_t  inuse;
 };
 
 static struct slab slabs[SLAB_MAX_DESCS];
 static uint16_t page_owner[SLAB_MAX_PAGES];   /* descriptor+1 or 0 when free */
 static uint64_t slab_pages_used[SLAB_MAX_PAGES / 64];
 static struct slab *class_free[SLAB_NCLASSES];
+/* Next-fit hints: after a slab is destroyed its descriptor and its pages are
+ * the first candidates again, so a mixed-size churn reuses them in O(1)
+ * instead of rescanning from index 0 on every creation. */
+static int slab_desc_hint;
+static int slab_page_hint;
 
-static struct large_hdr *large_head;
-static uint64_t large_carved;                 /* virtual high-water in large arena */
-static struct extent ext_pool[EXT_MAX];
-static struct extent *ext_free;               /* sorted free extents */
+static struct large_block large_blocks[LARGE_MAX_BLOCKS];
+static uint16_t large_page_owner[LARGE_PAGES]; /* block+1 or 0 when free */
+static uint64_t large_pages_used[LARGE_PAGES / 64];
+static int large_page_hint;
+static int large_desc_hint;
 
 static uint64_t heap_mapped;      /* bytes backed by frames right now */
 static uint64_t heap_live;        /* payload/block bytes allocated */
@@ -97,30 +103,45 @@ static uint64_t heap_free_calls;
 
 /* --- slab region virtual pages ---------------------------------------- */
 
-static int slab_pages_alloc(int npages)
+/* First free run of npages inside [start, SLAB_MAX_PAGES). The wrap from the
+ * end back to page 0 is never treated as contiguous. */
+static int slab_pages_find(int start, int npages)
 {
-    if (npages < 1)
-        return -1;
     int run = 0;
-    for (int p = 0; p < SLAB_MAX_PAGES; p++) {
+    for (int p = start; p < SLAB_MAX_PAGES; p++) {
         if (slab_pages_used[p >> 6] & (1ULL << (p & 63))) {
             run = 0;
             continue;
         }
-        if (++run == npages) {
-            int first = p - npages + 1;
-            for (int q = first; q <= p; q++)
-                slab_pages_used[q >> 6] |= 1ULL << (q & 63);
-            return first;
-        }
+        if (++run == npages)
+            return p - npages + 1;
     }
     return -1;
+}
+
+static int slab_pages_alloc(int npages)
+{
+    if (npages < 1 || npages > SLAB_MAX_PAGES)
+        return -1;
+    int first = slab_pages_find(slab_page_hint, npages);
+    if (first < 0 && slab_page_hint > 0)
+        first = slab_pages_find(0, npages);
+    if (first < 0)
+        return -1;
+    for (int q = first; q < first + npages; q++)
+        slab_pages_used[q >> 6] |= 1ULL << (q & 63);
+    slab_page_hint = first + npages;
+    if (slab_page_hint >= SLAB_MAX_PAGES)
+        slab_page_hint = 0;
+    return first;
 }
 
 static void slab_pages_free(int first, int npages)
 {
     for (int q = first; q < first + npages; q++)
         slab_pages_used[q >> 6] &= ~(1ULL << (q & 63));
+    if (first < slab_page_hint)
+        slab_page_hint = first;
 }
 
 static int slab_map_chunk(int first, int npages)
@@ -170,9 +191,17 @@ static void slab_unmap_chunk(int first, int npages)
 
 static struct slab *slab_desc_alloc(void)
 {
-    for (int i = 0; i < SLAB_MAX_DESCS; i++)
-        if (!slabs[i].inuse)
-            return &slabs[i];
+    for (int i = 0; i < SLAB_MAX_DESCS; i++) {
+        int k = slab_desc_hint + i;
+        if (k >= SLAB_MAX_DESCS)
+            k -= SLAB_MAX_DESCS;
+        if (!slabs[k].inuse) {
+            slab_desc_hint = k + 1;
+            if (slab_desc_hint >= SLAB_MAX_DESCS)
+                slab_desc_hint = 0;
+            return &slabs[k];
+        }
+    }
     return NULL;
 }
 
@@ -203,7 +232,7 @@ static void slab_list_add(int ci, struct slab *s)
 static struct slab *slab_create(int ci)
 {
     uint32_t csize = slab_class_size[ci];
-    int npages = (csize < FRAME_SIZE) ? 1 : (int)(csize / FRAME_SIZE);
+    int npages = (int)((csize + FRAME_SIZE - 1) / FRAME_SIZE);
     struct slab *s = slab_desc_alloc();
     if (s == NULL)
         return NULL;
@@ -219,20 +248,23 @@ static struct slab *slab_create(int ci)
     s->cls = (uint8_t)ci;
     s->first_page = (uint16_t)first;
     s->npages = (uint16_t)npages;
-    if (csize < FRAME_SIZE) {
+    if (csize <= FRAME_SIZE / 2)
         s->nobj = (uint16_t)(FRAME_SIZE / csize);
-    } else {
+    else
         s->nobj = 1;
-    }
     for (int i = 0; i < npages; i++)
         page_owner[first + i] = (uint16_t)((s - slabs) + 1);
     slab_list_add(ci, s);
     return s;
 }
 
+/* The last object of a slab is gone: unmap its chunk and give every frame
+ * back to the physical buddy allocator right away. A size class that has no
+ * live object therefore holds no page and no frame at all. */
 static void slab_destroy(struct slab *s)
 {
     int ci = s->cls;
+    int idx = (int)(s - slabs);
     if (s->on_list)
         slab_unlink(ci, s);
     for (int i = 0; i < s->npages; i++)
@@ -240,6 +272,7 @@ static void slab_destroy(struct slab *s)
     slab_unmap_chunk(s->first_page, s->npages);
     slab_pages_free(s->first_page, s->npages);
     memset(s, 0, sizeof *s);
+    slab_desc_hint = idx;
 }
 
 static int class_for(size_t bytes)
@@ -339,117 +372,69 @@ static int slab_free(void *ptr_v, int *handled)
     return 1;
 }
 
-/* --- large page-granular arena ----------------------------------------- */
+/* --- large page-run area (buddy-backed, > largest class) ---------------- */
 
-static struct extent *ext_alloc_node(void)
+static int large_pages_find(int start, int npages)
 {
-    for (int i = 0; i < EXT_MAX; i++)
-        if (!ext_pool[i].inuse)
-            return &ext_pool[i];
-    return NULL;
+    for (int pass = 0; pass < 2; pass++) {
+        int from = pass == 0 ? start : 0;
+        int to = pass == 0 ? LARGE_PAGES : start;
+        int run = 0;
+        for (int p = from; p < to; p++) {
+            if (large_pages_used[p >> 6] & (1ULL << (p & 63))) {
+                run = 0;
+                continue;
+            }
+            if (++run == npages)
+                return p - npages + 1;
+        }
+        if (start <= 0)
+            break;
+    }
+    return -1;
 }
 
-static void ext_insert(uint64_t off, uint64_t len)
+static int large_desc_alloc(void)
 {
-    struct extent *prev = NULL, *cur = ext_free;
-    while (cur != NULL && cur->off < off) {
-        prev = cur;
-        cur = cur->next;
-    }
-    /* merge with the right neighbour first */
-    if (cur != NULL && off + len == cur->off) {
-        cur->off = off;
-        cur->len += len;
-        if (prev != NULL && prev->off + prev->len == cur->off) {
-            prev->len += cur->len;
-            prev->next = cur->next;
-            cur->inuse = 0;
-            cur->next = NULL;
+    for (int i = 0; i < LARGE_MAX_BLOCKS; i++) {
+        int k = large_desc_hint + i;
+        if (k >= LARGE_MAX_BLOCKS)
+            k -= LARGE_MAX_BLOCKS;
+        if (!large_blocks[k].inuse) {
+            large_desc_hint = k + 1;
+            if (large_desc_hint >= LARGE_MAX_BLOCKS)
+                large_desc_hint = 0;
+            return k;
         }
-        return;
     }
-    if (prev != NULL && prev->off + prev->len == off) {
-        prev->len += len;
-        if (cur != NULL && prev->off + prev->len == cur->off) {
-            prev->len += cur->len;
-            prev->next = cur->next;
-            cur->inuse = 0;
-            cur->next = NULL;
-        }
-        return;
-    }
-    struct extent *n = ext_alloc_node();
-    if (n == NULL) {
-        kerror("heap: free extent table full, %u bytes not reusable",
-               (unsigned)len);
-        return;
-    }
-    n->off = off;
-    n->len = len;
-    n->inuse = 1;
-    n->next = cur;
-    if (prev == NULL)
-        ext_free = n;
-    else
-        prev->next = n;
-}
-
-/* Find a free extent that can hold total bytes; callers use the finder before
- * mapping and update the list with ext_take_commit() once frames are backing
- * the range, so a failed allocation leaves the free list untouched. */
-static struct extent *ext_find(uint64_t total)
-{
-    for (struct extent *e = ext_free; e != NULL; e = e->next)
-        if (e->len >= total)
-            return e;
-    return NULL;
-}
-
-static void ext_take_commit(struct extent *fit, uint64_t total, uint64_t *off_out)
-{
-    if (fit != NULL) {
-        *off_out = fit->off;
-        if (fit->len == total) {
-            struct extent **pp = &ext_free;
-            while (*pp != NULL && *pp != fit)
-                pp = &(*pp)->next;
-            if (*pp == fit)
-                *pp = fit->next;
-            fit->inuse = 0;
-            fit->next = NULL;
-        } else {
-            fit->off += total;
-            fit->len -= total;
-        }
-    } else {
-        *off_out = large_carved;
-        large_carved += total;
-    }
+    return -1;
 }
 
 static void *large_alloc(uint64_t bytes)
 {
-    uint64_t total = ALIGN_UP(bytes + LARGE_HDR_SIZE, FRAME_SIZE);
-    if (total == 0 || total > LARGE_AREA_SIZE) {
-        kerror("OOM kmalloc %u bytes (large arena %u)",
+    if (bytes == 0 || bytes > LARGE_AREA_SIZE) {
+        kerror("OOM kmalloc %u bytes (large area %u)",
                (unsigned)bytes, (unsigned)LARGE_AREA_SIZE);
         return NULL;
     }
-    int npages = (int)(total / FRAME_SIZE);
-    struct extent *fit = ext_find(total);
-    uint64_t off;
-    if (fit != NULL) {
-        off = fit->off;
-    } else {
-        if (total > LARGE_AREA_SIZE - large_carved) {
-            kerror("OOM kmalloc %u bytes (large carved %u/%u)",
-                   (unsigned)bytes, (unsigned)large_carved,
-                   (unsigned)LARGE_AREA_SIZE);
-            return NULL;
-        }
-        off = large_carved;
+    int npages = (int)((bytes + FRAME_SIZE - 1) / FRAME_SIZE);
+    if (npages < 1 || npages > LARGE_PAGES) {
+        kerror("OOM kmalloc %u bytes (large pages %u)",
+               (unsigned)bytes, (unsigned)LARGE_PAGES);
+        return NULL;
     }
-    uint64_t va = LARGE_BASE + off;
+    int first = large_pages_find(large_page_hint, npages);
+    if (first < 0) {
+        kerror("OOM kmalloc %u bytes (large VA area full)", (unsigned)bytes);
+        return NULL;
+    }
+    int idx = large_desc_alloc();
+    if (idx < 0) {
+        kerror("OOM kmalloc %u bytes (large block table full)",
+               (unsigned)bytes);
+        return NULL;
+    }
+    uint64_t va = LARGE_BASE + (uint64_t)first * FRAME_SIZE;
     int done = 0;
     for (; done < npages; done++) {
         uint64_t phys = pmm_alloc_frame();
@@ -472,67 +457,74 @@ static void *large_alloc(uint64_t bytes)
         kerror("OOM kmalloc %u bytes (no frames)", (unsigned)bytes);
         return NULL;
     }
-    ext_take_commit(fit, total, &off);
-    heap_mapped += total;
-    struct large_hdr *h = (struct large_hdr *)(uintptr_t)va;
-    h->magic = LARGE_MAGIC;
-    h->size = bytes;
-    h->total = total;
-    h->prev = NULL;
-    h->next = large_head;
-    if (large_head != NULL)
-        large_head->prev = h;
-    large_head = h;
+    for (int i = 0; i < npages; i++) {
+        int p = first + i;
+        large_pages_used[p >> 6] |= 1ULL << (p & 63);
+        large_page_owner[p] = (uint16_t)(idx + 1);
+    }
+    large_page_hint = first + npages;
+    if (large_page_hint >= LARGE_PAGES)
+        large_page_hint = 0;
+    struct large_block *b = &large_blocks[idx];
+    b->va = va;
+    b->npages = (uint32_t)npages;
+    b->size = (uint32_t)bytes;
+    b->inuse = 1;
+    heap_mapped += (uint64_t)npages * FRAME_SIZE;
     heap_alloc_calls++;
     heap_live += bytes;
     if (heap_live > heap_peak)
         heap_peak = heap_live;
-    return (uint8_t *)h + LARGE_HDR_SIZE;
+    return (void *)(uintptr_t)va;
 }
 
 static int large_free(void *ptr_v)
 {
     uint64_t va = (uint64_t)(uintptr_t)ptr_v;
-    if (va < LARGE_BASE + LARGE_HDR_SIZE ||
-        va >= LARGE_BASE + LARGE_AREA_SIZE)
+    if (va < LARGE_BASE || va >= LARGE_BASE + LARGE_AREA_SIZE)
         return 0;
-    struct large_hdr *h = (struct large_hdr *)(uintptr_t)(va - LARGE_HDR_SIZE);
-    struct large_hdr *cur = large_head;
-    while (cur != NULL && cur != h)
-        cur = cur->next;
-    if (cur == NULL)
-        return 0;
-    if (h->magic != LARGE_MAGIC || h->total == 0 ||
-        (h->total % FRAME_SIZE) != 0) {
+    uint64_t rel = va - LARGE_BASE;
+    if ((rel % FRAME_SIZE) != 0) {
+        kerror("kfree: foreign pointer ignored (not an allocated heap block)");
+        return 1;
+    }
+    int page = (int)(rel / FRAME_SIZE);
+    uint16_t owner = large_page_owner[page];
+    if (owner == 0) {
+        kerror("kfree: foreign pointer ignored (not an allocated heap block)");
+        return 1;
+    }
+    struct large_block *b = &large_blocks[owner - 1];
+    if (!b->inuse || b->va != va) {
         kerror("kfree: corrupted block ignored");
         return 1;
     }
-    uint64_t off = va - LARGE_HDR_SIZE - LARGE_BASE;
-    uint64_t total = h->total;
-    uint64_t size = h->size;
-    if (h->prev != NULL)
-        h->prev->next = h->next;
-    else
-        large_head = h->next;
-    if (h->next != NULL)
-        h->next->prev = h->prev;
-    int npages = (int)(total / FRAME_SIZE);
-    uint64_t base_va = LARGE_BASE + off;
+    int first = page;
+    int npages = (int)b->npages;
+    uint64_t size = b->size;
     for (int i = 0; i < npages; i++) {
-        uint64_t v = base_va + (uint64_t)i * FRAME_SIZE;
+        uint64_t v = va + (uint64_t)i * FRAME_SIZE;
         uint64_t phys = paging_translate(v);
         paging_unmap_page(v);
         if (phys != 0)
             pmm_free_frame(phys);
+        int p = first + i;
+        large_pages_used[p >> 6] &= ~(1ULL << (p & 63));
+        large_page_owner[p] = 0;
     }
-    if (heap_mapped >= total)
-        heap_mapped -= total;
+    b->inuse = 0;
+    b->va = 0;
+    b->npages = 0;
+    b->size = 0;
+    if (first < large_page_hint)
+        large_page_hint = first;
+    if (heap_mapped >= (uint64_t)npages * FRAME_SIZE)
+        heap_mapped -= (uint64_t)npages * FRAME_SIZE;
     heap_free_calls++;
     if (heap_live >= size)
         heap_live -= size;
     else
         heap_live = 0;
-    ext_insert(off, total);
     return 1;
 }
 
@@ -544,10 +536,13 @@ void kmalloc_init(void)
     memset(page_owner, 0, sizeof page_owner);
     memset(slab_pages_used, 0, sizeof slab_pages_used);
     memset(class_free, 0, sizeof class_free);
-    memset(ext_pool, 0, sizeof ext_pool);
-    ext_free = NULL;
-    large_head = NULL;
-    large_carved = 0;
+    slab_desc_hint = 0;
+    slab_page_hint = 0;
+    memset(large_blocks, 0, sizeof large_blocks);
+    memset(large_page_owner, 0, sizeof large_page_owner);
+    memset(large_pages_used, 0, sizeof large_pages_used);
+    large_page_hint = 0;
+    large_desc_hint = 0;
     heap_mapped = 0;
     heap_live = 0;
     heap_peak = 0;
@@ -620,36 +615,49 @@ void heap_get_stats(struct heap_stats *out)
         return;
     memset(out, 0, sizeof *out);
     out->mapped = heap_mapped;
-    out->used = heap_mapped;
     out->live_bytes = heap_live;
     out->peak_bytes = heap_peak;
     out->alloc_calls = heap_alloc_calls;
     out->free_calls = heap_free_calls;
-    /* Slab slots: free slots inside active slabs. */
+    out->used = heap_mapped;
+
+    /* Active slab chunks: unused slots plus the page-rounding tail. */
     for (int i = 0; i < SLAB_MAX_DESCS; i++) {
         struct slab *s = &slabs[i];
         if (!s->inuse)
             continue;
         uint32_t csize = slab_class_size[s->cls];
         uint64_t free_slots = (uint64_t)(s->nobj - s->used);
+        uint64_t slots_cap = (uint64_t)s->nobj * csize;
+        uint64_t chunk_cap = (uint64_t)s->npages * FRAME_SIZE;
         out->blocks += s->nobj;
         out->free_blocks += free_slots;
         out->free_bytes += free_slots * csize;
         if (free_slots > 0 && csize > out->largest_free)
             out->largest_free = csize;
+        if (chunk_cap > slots_cap) {
+            uint64_t slack = chunk_cap - slots_cap;
+            out->free_bytes += slack;
+            if (slack > 0) {
+                out->free_blocks++;
+                if (slack > out->largest_free)
+                    out->largest_free = slack;
+            }
+        }
     }
-    /* Active large blocks and free large extents. */
-    for (struct large_hdr *h = large_head; h != NULL; h = h->next)
+    /* Active large blocks: their page-rounding tail is the only free part. */
+    for (int i = 0; i < LARGE_MAX_BLOCKS; i++) {
+        struct large_block *b = &large_blocks[i];
+        if (!b->inuse)
+            continue;
         out->blocks++;
-    for (struct extent *e = ext_free; e != NULL; e = e->next) {
-        out->blocks++;
-        out->free_blocks++;
-        uint64_t cap = e->len > LARGE_HDR_SIZE ? e->len - LARGE_HDR_SIZE : 0;
-        out->free_bytes += cap;
-        if (cap > out->largest_free)
-            out->largest_free = cap;
+        uint64_t cap = (uint64_t)b->npages * FRAME_SIZE;
+        if (cap > b->size) {
+            uint64_t slack = cap - b->size;
+            out->free_blocks++;
+            out->free_bytes += slack;
+            if (slack > out->largest_free)
+                out->largest_free = slack;
+        }
     }
-    out->used = heap_mapped;
-    for (struct extent *e = ext_free; e != NULL; e = e->next)
-        out->used += e->len;
 }

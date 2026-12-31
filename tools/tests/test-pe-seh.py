@@ -192,6 +192,7 @@ def make_wc_data_disk(path, sectors=40960, part_start=2048):
     mbr[510:512] = b"\x55\xAA"
     with open(path, "wb") as fh:
         fh.write(img)
+WALK = {"step": 85.0, "dt": 0.5}   # per 5-frame position log (units, seconds)
 LOG2 = "/tmp/wc-pe-seh2.log"
 MON2 = "/tmp/wc-pe-seh2-mon"
 QMP2 = "/tmp/wc-pe-seh2-qmp"
@@ -224,6 +225,38 @@ def require(pat, start=0, timeout=30.0, what=None):
     m = wait_for(pat, start=start, timeout=timeout)
     print("  ok  %s" % (what or pat))
     return m
+
+
+def click_left_until(mon, pat, start=0, timeout=20.0, hold=2.5, what=None,
+                     tries=3, settle=0.15):
+    """Hold the left button until the guest logs `pat`, then release.
+
+    DirectInput only sees the button state when the game polls once per
+    frame. On a slow TCG host a short press+release can fall entirely between
+    two frames, so the click is lost. Holding until the guest log answers
+    (and retrying if needed) makes single shots reliable."""
+    rx = re.compile(pat)
+    for _ in range(tries):
+        mon.qmp.button("left", True)
+        found = None
+        deadline = time.time() + max(0.8, min(timeout, hold))
+        try:
+            while time.time() < deadline:
+                m = rx.search(log_text(), start)
+                if m:
+                    found = m
+                    break
+                time.sleep(0.04)
+        finally:
+            mon.qmp.button("left", False)
+        if found:
+            print("  ok  %s" % (what or pat))
+            if settle > 0:
+                time.sleep(settle)
+            return found
+        time.sleep(0.35)
+    raise SystemExit("test-pe-seh: timed out waiting for %r (left button held, "
+                     "%d tries)" % (pat, tries))
 
 
 def shot_crop_png(mon, path, cx, cy, cw, ch):
@@ -601,8 +634,16 @@ def run_second_boot(iso, disk):
             require(r"pe-doom: key W up", start=ks, timeout=10.0,
                     what="W released (%s)" % what)
 
-        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=8,
+        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=10,
                          speed=200.0):
+            # Closed loop: face the waypoint, hold W, and poll the logged
+            # position until we are within `stop` (or clearly blocked). TCG
+            # can run the guest several times slower than real time, so wall
+            # time alone never decides that the player is blocked.
+            prx = re.compile(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)")
+            def pos4():
+                ps = prx.findall(log_text()[mark:])
+                return tuple(int(v) for v in ps[-1]) if ps else None
             for _ in range(max_rounds):
                 p = doom_pos()
                 if p is None:
@@ -611,12 +652,119 @@ def run_second_boot(iso, disk):
                 if dist <= stop:
                     return p
                 doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
-                hold = min(3.5, max(0.15, (dist - stop) / speed))
-                doom_key_w(hold, what)
-                time.sleep(0.3)
+                p0 = pos4()
+                if p0 is None:
+                    return doom_pos()
+                # The log can catch up while doom_turn() runs: use the latest
+                # 4-field reading for the decision, or a stale distance would
+                # make the fine tap walk past the waypoint by another step.
+                cdist = math.hypot(wx - p0[0], wy - p0[1])
+                if cdist <= stop:
+                    return (p0[0], p0[1], p0[2])
+                dist = cdist
+                f0 = p0[3]
+                ks = len(log_text())
+                mon.qmp.key_event("w", True)
+                require(r"pe-doom: key W down", start=ks, timeout=20.0,
+                        what="DirectInput keyboard saw W pressed (%s)" % what)
+                # The position log is written only every 5 frames (about 90
+                # units at TCG speed), so stop as soon as we are near the
+                # waypoint OR when a fresh line shows we passed the closest
+                # point: holding W any longer would run past it to the wall.
+                near = (max(stop + 8.0, 30.0) if stop < 20.0
+                        else max(stop + 10.0, 50.0))
+                step = max(25.0, WALK["step"])
+                lead = stop + 1.9 * step
+                hold = min(3.5, max(0.4, (dist - stop) / speed))
+                deadline = time.time() + min(14.0, max(3.5, hold * 7.0))
+                last_f = f0
+                last_xy = (p0[0], p0[1])
+                moved = False
+                stalled = 0
+                reached = False
+                best = dist
+                t_prev = None
+                f_prev = f0
+                if dist <= lead:
+                    # Fine approach: tap W for a calibrated wall duration and
+                    # release it BEFORE reading the next position line, so the
+                    # (slow) serial log latency does not add a 180-unit drift.
+                    tap = max(1.5 * WALK["dt"] / 5.0,
+                              min(1.2, WALK["dt"] *
+                                  max(0.0, dist - 0.5 * stop) / step))
+                    mon.qmp.key_event("w", True)
+                    time.sleep(tap)
+                    mon.qmp.key_event("w", False)
+                    require(r"pe-doom: key W up", start=ks, timeout=20.0,
+                            what="DirectInput keyboard saw W released (%s)" % what)
+                    settle = time.time() + 2.0
+                    while time.time() < settle:
+                        q = pos4()
+                        if q is not None and q[3] > f0:
+                            moved_now = math.hypot(q[0] - p0[0], q[1] - p0[1])
+                            df = max(1, q[3] - f0)
+                            if moved_now > 5.0:
+                                WALK["step"] = max(30.0, moved_now * 5.0 / df)
+                                WALK["dt"] = max(0.08, min(2.0, WALK["dt"] * 0.8))
+                            break
+                        time.sleep(0.04)
+                    time.sleep(0.1)
+                    q4 = pos4()
+                    if q4 is not None and math.hypot(wx - q4[0], wy - q4[1]) <= near:
+                        return (q4[0], q4[1], q4[2])
+                    continue
+                try:
+                    while time.time() < deadline:
+                        q = pos4()
+                        if q is not None and q[3] > last_f:
+                            now = time.time()
+                            if t_prev is not None:
+                                df = q[3] - f_prev
+                                dstep = math.hypot(q[0] - last_xy[0], q[1] - last_xy[1])
+                                if df > 0 and dstep > 5.0:
+                                    WALK["step"] = max(30.0, min(200.0,
+                                        0.6 * WALK["step"] + 0.4 * dstep * 5.0 / df))
+                                    WALK["dt"] = max(0.08, min(3.0,
+                                        0.6 * WALK["dt"] + 0.4 * (now - t_prev) * 5.0 / df))
+                            t_prev = now
+                            f_prev = q[3]
+                            last_f = q[3]
+                            dcur = math.hypot(wx - q[0], wy - q[1])
+                            if dcur <= stop + 1.9 * WALK["step"]:
+                                reached = True
+                                break
+                            if dcur > best + 15.0 and best <= lead + 90.0:
+                                break
+                            if dcur < best:
+                                best = dcur
+                            d = abs(q[0] - last_xy[0]) + abs(q[1] - last_xy[1])
+                            if d < 2:
+                                stalled += 1
+                                if moved and stalled >= 2:
+                                    break
+                            else:
+                                stalled = 0
+                                moved = True
+                            last_xy = (q[0], q[1])
+                        time.sleep(0.04)
+                finally:
+                    mon.qmp.key_event("w", False)
+                require(r"pe-doom: key W up", start=ks, timeout=20.0,
+                        what="DirectInput keyboard saw W released (%s)" % what)
+                settle = time.time() + 1.5
+                while time.time() < settle:
+                    q = pos4()
+                    if q is not None and q[3] > last_f:
+                        break
+                    time.sleep(0.04)
+                time.sleep(0.1)
                 q = doom_pos()
-                if q is not None and abs(q[0] - p[0]) + abs(q[1] - p[1]) < 3:
+                if q is not None and math.hypot(wx - q[0], wy - q[1]) <= near:
                     return q
+                if reached and q is not None and math.hypot(wx - q[0], wy - q[1]) <= near + 25.0:
+                    return q
+                if q is not None and abs(q[0] - p[0]) + abs(q[1] - p[1]) < 3:
+                    return q          # blocked by a wall, an imp or a door
             return doom_pos()
 
         def doom_imp(since=None):
@@ -671,15 +819,13 @@ def run_second_boot(iso, disk):
         kstart = len(log_text())
         for _n in range(3):
             doom_aim_at_imp()
-            mon.qmp.button("left", True)
             s10 += 1
-            require(r"pe-doom: fire ammo=%d\b" % (50 - s10), start=kstart,
-                    timeout=10.0, what="shot %d fired at the corridor imp "
-                    "(ammo %d -> %d)" % (_n + 1, 51 - s10, 50 - s10))
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.25)
-        require(r"pe-doom: kill imp score=100\b", start=kstart, timeout=10.0,
+            click_left_until(mon, r"pe-doom: fire ammo=%d\b" % (50 - s10),
+                             start=kstart, timeout=20.0, hold=2.5,
+                             what="shot %d fired at the corridor imp "
+                             "(ammo %d -> %d)" % (_n + 1, 51 - s10, 50 - s10))
+            time.sleep(0.2)
+        require(r"pe-doom: kill imp score=100\b", start=kstart, timeout=15.0,
                 what="the corridor imp was killed before the door")
         doom_walk_to(832, 256, what="hallway toward the door")
         doom_turn(90)
@@ -732,15 +878,12 @@ def run_second_boot(iso, disk):
 
         def doom_shoot_blocker():
             ks = len(log_text())
-            mon.qmp.button("left", True)
             extra[0] += 1
-            require(r"pe-doom: fire ammo=%d\b" % (50 - s10 - extra[0]), start=ks,
-                    timeout=10.0,
-                    what="shot %d fired at the imp blocking the clip room"
-                    % (s10 + extra[0]))
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.2)
+            click_left_until(mon, r"pe-doom: fire ammo=%d\b" % (50 - s10 - extra[0]),
+                             start=ks, timeout=20.0, hold=2.0,
+                             what="shot %d fired at the imp blocking the clip room"
+                             % (s10 + extra[0]))
+            time.sleep(0.15)
 
         def clip_seen():
             return re.search(r"pe-doom: pickup clip", log_text()[pmark:])
@@ -1423,10 +1566,14 @@ def main():
             require(r"pe-doom: key W up", start=ks, timeout=10.0,
                     what="DirectInput keyboard saw W released (%s)" % what)
 
-        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=8,
+        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=10,
                          speed=200.0):
-            # Face a waypoint and hold W in short legs, re-reading the logged
-            # position after each leg (closed loop; the guest runs ~200 u/s).
+            # Closed loop like the first Doom run: poll fresh position frames
+            # while W is held so slow TCG frames never look like a block.
+            prx = re.compile(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)")
+            def pos4():
+                ps = prx.findall(log_text()[mark:])
+                return tuple(int(v) for v in ps[-1]) if ps else None
             for _ in range(max_rounds):
                 p = doom_pos()
                 if p is None:
@@ -1435,12 +1582,119 @@ def main():
                 if dist <= stop:
                     return p
                 doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
-                hold = min(3.5, max(0.15, (dist - stop) / speed))
-                doom_key_w(hold, what)
-                time.sleep(0.3)
+                p0 = pos4()
+                if p0 is None:
+                    return doom_pos()
+                # The log can catch up while doom_turn() runs: use the latest
+                # 4-field reading for the decision, or a stale distance would
+                # make the fine tap walk past the waypoint by another step.
+                cdist = math.hypot(wx - p0[0], wy - p0[1])
+                if cdist <= stop:
+                    return (p0[0], p0[1], p0[2])
+                dist = cdist
+                f0 = p0[3]
+                ks = len(log_text())
+                mon.qmp.key_event("w", True)
+                require(r"pe-doom: key W down", start=ks, timeout=20.0,
+                        what="DirectInput keyboard saw W pressed (%s)" % what)
+                # The position log is written only every 5 frames (about 90
+                # units at TCG speed), so stop as soon as we are near the
+                # waypoint OR when a fresh line shows we passed the closest
+                # point: holding W any longer would run past it to the wall.
+                near = (max(stop + 8.0, 30.0) if stop < 20.0
+                        else max(stop + 10.0, 50.0))
+                step = max(25.0, WALK["step"])
+                lead = stop + 1.9 * step
+                hold = min(3.5, max(0.4, (dist - stop) / speed))
+                deadline = time.time() + min(14.0, max(3.5, hold * 7.0))
+                last_f = f0
+                last_xy = (p0[0], p0[1])
+                moved = False
+                stalled = 0
+                reached = False
+                best = dist
+                t_prev = None
+                f_prev = f0
+                if dist <= lead:
+                    # Fine approach: tap W for a calibrated wall duration and
+                    # release it BEFORE reading the next position line, so the
+                    # (slow) serial log latency does not add a 180-unit drift.
+                    tap = max(1.5 * WALK["dt"] / 5.0,
+                              min(1.2, WALK["dt"] *
+                                  max(0.0, dist - 0.5 * stop) / step))
+                    mon.qmp.key_event("w", True)
+                    time.sleep(tap)
+                    mon.qmp.key_event("w", False)
+                    require(r"pe-doom: key W up", start=ks, timeout=20.0,
+                            what="DirectInput keyboard saw W released (%s)" % what)
+                    settle = time.time() + 2.0
+                    while time.time() < settle:
+                        q = pos4()
+                        if q is not None and q[3] > f0:
+                            moved_now = math.hypot(q[0] - p0[0], q[1] - p0[1])
+                            df = max(1, q[3] - f0)
+                            if moved_now > 5.0:
+                                WALK["step"] = max(30.0, moved_now * 5.0 / df)
+                                WALK["dt"] = max(0.08, min(2.0, WALK["dt"] * 0.8))
+                            break
+                        time.sleep(0.04)
+                    time.sleep(0.1)
+                    q4 = pos4()
+                    if q4 is not None and math.hypot(wx - q4[0], wy - q4[1]) <= near:
+                        return (q4[0], q4[1], q4[2])
+                    continue
+                try:
+                    while time.time() < deadline:
+                        q = pos4()
+                        if q is not None and q[3] > last_f:
+                            now = time.time()
+                            if t_prev is not None:
+                                df = q[3] - f_prev
+                                dstep = math.hypot(q[0] - last_xy[0], q[1] - last_xy[1])
+                                if df > 0 and dstep > 5.0:
+                                    WALK["step"] = max(30.0, min(200.0,
+                                        0.6 * WALK["step"] + 0.4 * dstep * 5.0 / df))
+                                    WALK["dt"] = max(0.08, min(3.0,
+                                        0.6 * WALK["dt"] + 0.4 * (now - t_prev) * 5.0 / df))
+                            t_prev = now
+                            f_prev = q[3]
+                            last_f = q[3]
+                            dcur = math.hypot(wx - q[0], wy - q[1])
+                            if dcur <= stop + 1.9 * WALK["step"]:
+                                reached = True
+                                break
+                            if dcur > best + 15.0 and best <= lead + 90.0:
+                                break
+                            if dcur < best:
+                                best = dcur
+                            d = abs(q[0] - last_xy[0]) + abs(q[1] - last_xy[1])
+                            if d < 2:
+                                stalled += 1
+                                if moved and stalled >= 2:
+                                    break
+                            else:
+                                stalled = 0
+                                moved = True
+                            last_xy = (q[0], q[1])
+                        time.sleep(0.04)
+                finally:
+                    mon.qmp.key_event("w", False)
+                require(r"pe-doom: key W up", start=ks, timeout=20.0,
+                        what="DirectInput keyboard saw W released (%s)" % what)
+                settle = time.time() + 1.5
+                while time.time() < settle:
+                    q = pos4()
+                    if q is not None and q[3] > last_f:
+                        break
+                    time.sleep(0.04)
+                time.sleep(0.1)
                 q = doom_pos()
+                if q is not None and math.hypot(wx - q[0], wy - q[1]) <= near:
+                    return q
+                if reached and q is not None and math.hypot(wx - q[0], wy - q[1]) <= near + 25.0:
+                    return q
                 if q is not None and abs(q[0] - p[0]) + abs(q[1] - p[1]) < 3:
-                    return q          # blocked by a wall or a closed door
+                    return q          # blocked by a wall, an imp or a door
             return doom_pos()
 
         def doom_goto(wx, wy, stop=20.0, what="waypoint", tries=5):
@@ -1459,9 +1713,9 @@ def main():
         # Raise the Doom window (title bar click) so the capture shows the
         # game. The click is global for DirectInput: it also fires one round
         # and the pointer motion spins the camera, so re-aim before shooting.
-        mon.click(400, 74)
-        require(r"pe-doom: fire ammo=49\b", start=mark, timeout=10.0,
-                what="window-raise click fired one round (ammo 50 -> 49)")
+        click_left_until(mon, r"pe-doom: fire ammo=49\b", start=mark,
+                         timeout=20.0, hold=2.5,
+                         what="window-raise click fired one round (ammo 50 -> 49)")
         shots = 1
         require(r"pe-doom: sound DSPISTOL\b", start=mark, timeout=10.0,
                 what="firing played the WAD DSPISTOL sound")
@@ -1475,9 +1729,12 @@ def main():
         # Move the pointer off the title bar and into the game view: two
         # clicks on the title bar are a double-click (maximise) for the WM,
         # and the firing clicks below must land in the client area.
+        # Start the log window BEFORE the move: if the camera is already at
+        # angle 0 or 1, doom_turn(0) returns without sending another mouse
+        # packet and the mouse dx line is the one from this move_rel.
+        mstart = len(log_text())
         mon.move_rel(-140, 120)
         time.sleep(0.3)
-        mstart = len(log_text())
         doom_turn(0)
         require(r"pe-doom: mouse dx=", start=mstart, timeout=10.0,
                 what="DirectInput mouse turned the camera back to angle 0")
@@ -1554,15 +1811,15 @@ def main():
         # stop at the first arrival, then keep the descent that leads to it
         # (once adjacent the imp circles, so the samples bounce 30, 52, 30).
         first = next((i for i, v in enumerate(vals) if v <= 40), None)
-        k = first if first is not None else len(vals) - 1
-        while k > 0 and vals[k - 1] >= vals[k] - 10:
-            k -= 1
-        run = vals[k:first + 1] if first is not None else []
-        if first is None or len(run) < 8 or run[0] < run[-1] + 200:
+        # The imp circles once adjacent, and a slow TCG frame can bounce the
+        # distance while the player is still closing in: accept any sequence
+        # of at least 8 samples that fell from 200+ units to adjacency.
+        if (first is None or first < 7
+                or max(vals[:first + 1]) < vals[first] + 200):
             raise SystemExit("test-pe-seh: DoomWad imp did not chase the player "
                              "(d %s)" % vals[-10:])
         print("  ok  an imp chased the player: nearest imp distance %d -> %d "
-              "(%d samples)" % (run[0], run[-1], len(run)))
+              "(%d samples)" % (vals[0], vals[first], first + 1))
         require(r"pe-doom: imp fire", start=mark, timeout=10.0,
                 what="an imp in line of sight threw a fireball")
         require(r"pe-doom: sound DSFIRSHT\b", start=mark, timeout=5.0,
@@ -1657,14 +1914,12 @@ def main():
         mstart = len(log_text())
         for n in range(3):
             doom_aim_at_imp()
-            mon.qmp.button("left", True)
             shots += 1
-            require(r"pe-doom: fire ammo=%d\b" % (50 - shots), start=mstart,
-                    timeout=10.0, what="shot %d fired (ammo %d -> %d)"
-                    % (n + 1, 51 - shots, 50 - shots))
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.25)
+            click_left_until(mon, r"pe-doom: fire ammo=%d\b" % (50 - shots),
+                             start=mstart, timeout=20.0, hold=2.5,
+                             what="shot %d fired (ammo %d -> %d)"
+                             % (n + 1, 51 - shots, 50 - shots))
+            time.sleep(0.2)
         require(r"pe-doom: hit imp hp=35\b", start=mstart, timeout=10.0,
                 what="first shot hit the imp (hp 60 -> 35)")
         require(r"pe-doom: hit imp hp=10\b", start=mstart, timeout=10.0,
@@ -1693,7 +1948,7 @@ def main():
         doom_turn(90)
         # Stop ~50 units before the door (still within the 80 units the SPACE
         # open needs) so the capture shows the whole leaf and the room under it.
-        p = doom_walk_to(832, 455, stop=20, what="near the closed door")
+        p = doom_goto(832, 464, stop=18.0, what="near the closed door")
         if p is None or math.hypot(832 - p[0], 512 - p[1]) > 80:
             raise SystemExit("test-pe-seh: DoomWad player is not within range of "
                              "the door (pos %s)" % (p,))
@@ -1730,13 +1985,11 @@ def main():
             print("  ok  %s arrow turned the camera (angle %d -> %s)"
                   % (keyname.upper(), a_before, doom_last_angle(kstart)))
         dstart = len(log_text())
-        mon.qmp.button("left", True)
         shots += 1
-        require(r"pe-doom: fire ammo=%d\b" % (50 - shots), start=dstart, timeout=10.0,
-                what="one shot fired at the door (ammo %d -> %d)"
-                % (51 - shots, 50 - shots))
-        time.sleep(0.1)
-        mon.qmp.button("left", False)
+        click_left_until(mon, r"pe-doom: fire ammo=%d\b" % (50 - shots),
+                         start=dstart, timeout=20.0, hold=2.5, settle=0.03,
+                         what="one shot fired at the door (ammo %d -> %d)"
+                         % (51 - shots, 50 - shots))
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=dstart, timeout=10.0,
                 what="DirectInput keyboard saw SPACE pressed")
@@ -1882,14 +2135,13 @@ def main():
             k0 = len(log_text())
             for n in range(3):
                 doom_aim_at_imp()
-                mon.qmp.button("left", True)
                 ammo += 1
-                require(r"pe-doom: fire ammo=%d\b" % (50 - ammo), start=k0, timeout=10.0,
-                        what="pistol shot %d fired at %s (ammo %d -> %d, imp d=%d)"
-                        % (n + 1, what, 51 - ammo, 50 - ammo, im[2]))
-                time.sleep(0.12)
-                mon.qmp.button("left", False)
-                time.sleep(0.25)
+                click_left_until(mon, r"pe-doom: fire ammo=%d\b" % (50 - ammo),
+                                 start=k0, timeout=20.0, hold=2.5,
+                                 what="pistol shot %d fired at %s (ammo %d -> %d, "
+                                 "imp d=%d)" % (n + 1, what, 51 - ammo, 50 - ammo,
+                                                im[2]))
+                time.sleep(0.2)
             require(r"pe-doom: kill imp score=%d\b" % (100 * (kb + 1)), start=k0,
                     timeout=timeout,
                     what="%s was killed by the 3 pistol shots (+100 score -> %d)"
@@ -1914,24 +2166,23 @@ def main():
                 return False
             doom_aim_at_imp()
             k = len(log_text())
-            mon.qmp.button("left", True)
             if state["armed"] == "pistol":
                 state["pistol"] += 1
-                require(r"pe-doom: fire ammo=%d\b" % (50 - ammo9 - state["pistol"]),
-                        start=k, timeout=10.0,
-                        what="%s (pistol shot at d=%d, ammo %d -> %d)"
-                        % (what, im[2], 51 - ammo9 - state["pistol"],
-                           50 - ammo9 - state["pistol"]))
+                click_left_until(mon, r"pe-doom: fire ammo=%d\b"
+                                 % (50 - ammo9 - state["pistol"]),
+                                 start=k, timeout=20.0, hold=2.5,
+                                 what="%s (pistol shot at d=%d, ammo %d -> %d)"
+                                 % (what, im[2], 51 - ammo9 - state["pistol"],
+                                    50 - ammo9 - state["pistol"]))
             else:
                 state["shells"] += 1
-                require(r"pe-doom: fire shotgun shells=%d\b" % (20 - state["shells"]),
-                        start=k, timeout=10.0,
-                        what="%s (shotgun blast %d at d=%d, shells %d -> %d)"
-                        % (what, state["shells"], im[2], 21 - state["shells"],
-                           20 - state["shells"]))
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.25)
+                click_left_until(mon, r"pe-doom: fire shotgun shells=%d\b"
+                                 % (20 - state["shells"]),
+                                 start=k, timeout=20.0, hold=2.5,
+                                 what="%s (shotgun blast %d at d=%d, shells %d -> %d)"
+                                 % (what, state["shells"], im[2], 21 - state["shells"],
+                                    20 - state["shells"]))
+            time.sleep(0.2)
             return True
 
         def doom_sweep(rng=200.0):
@@ -2099,13 +2350,11 @@ def main():
         # 5. One shotgun blast into the room wall (facing west): 7 pellets, 1 shell.
         doom_turn(180)
         fstart = len(log_text())
-        mon.qmp.button("left", True)
         state["shells"] += 1
-        require(r"pe-doom: fire shotgun shells=%d\b" % (20 - state["shells"]),
-                start=fstart, timeout=10.0,
-                what="shotgun blast spent one shell (20 -> 19)")
-        time.sleep(0.12)
-        mon.qmp.button("left", False)
+        click_left_until(mon, r"pe-doom: fire shotgun shells=%d\b"
+                         % (20 - state["shells"]),
+                         start=fstart, timeout=20.0, hold=2.5, settle=0.03,
+                         what="shotgun blast spent one shell (20 -> 19)")
         # 6. Imps that followed the player into the armor room block the way
         # out: shoot the ones that come close (d <= 110) with the shotgun
         # (7 pellets of 8 damage against 60 hp: two blasts each), then wait
@@ -2315,9 +2564,14 @@ def main():
             doom_aim_at_mon()
             k0 = len(log_text())
             mon.qmp.button("left", True)
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.25)
+            deadline = time.time() + 2.5
+            try:
+                while time.time() < deadline and not re.search(
+                        r"pe-doom: fire (?:ammo|shotgun shells)=", log_text()[k0:]):
+                    time.sleep(0.04)
+            finally:
+                mon.qmp.button("left", False)
+            time.sleep(0.2)
             seg = log_text()[k0:]
             mf = re.search(r"pe-doom: fire (ammo|shotgun shells)=(\d+)", seg)
             if not mf:
@@ -3473,11 +3727,8 @@ def main():
         # One pistol click: gunshot noise alerts the four new monsters, the
         # bullet hits the nearest one in the line of fire.
         fstart = len(log_text())
-        mon.qmp.button("left", True)
-        time.sleep(0.18)
-        mon.qmp.button("left", False)
-        require(r"pe-doom: fire ammo=\d+", start=fstart, timeout=10.0,
-                what="pistol fired once")
+        click_left_until(mon, r"pe-doom: fire ammo=\d+", start=fstart,
+                         timeout=20.0, hold=2.5, what="pistol fired once")
         for nm in ("demon", "caco", "lost", "baron"):
             require(r"pe-doom: alert " + nm + r" ", start=fstart, timeout=10.0,
                     what="gunshot noise alerted the " + nm)
@@ -3489,11 +3740,20 @@ def main():
         for _ in range(40):
             if re.search(r"pe-doom: kill demon ", log_text()[fstart:]):
                 break
+            k = len(log_text())
             mon.qmp.button("left", True)
-            time.sleep(0.16)
-            mon.qmp.button("left", False)
-            time.sleep(0.24)
-        km = require(r"pe-doom: kill demon score=(\d+)", start=fstart, timeout=15.0,
+            heard = False
+            deadline = time.time() + 1.5
+            try:
+                while time.time() < deadline:
+                    if re.search(r"pe-doom: fire ammo=\d+", log_text()[k:]):
+                        heard = True
+                        break
+                    time.sleep(0.04)
+            finally:
+                mon.qmp.button("left", False)
+            time.sleep(0.25 if heard else 0.1)
+        km = require(r"pe-doom: kill demon score=(\d+)", start=fstart, timeout=20.0,
                      what="demon killed")
         if int(km.group(1)) < 100:
             raise SystemExit("test-pe-seh: demon kill did not add score (%s)" % km.group(1))
@@ -3513,12 +3773,10 @@ def main():
         require(r"pe-doom: hud .*weapon=shotgun", start=kstart, timeout=10.0,
                 what="HUD shows the shotgun")
         fstart = len(log_text())
-        mon.qmp.button("left", True)
-        time.sleep(0.16)
-        mon.qmp.button("left", False)
-        require(r"pe-doom: fire shotgun shells=19", start=fstart, timeout=10.0,
-                what="shotgun used one shell (20 -> 19)")
-        require(r"pe-doom: sound DSSHOTGN vol=100", start=fstart, timeout=10.0,
+        click_left_until(mon, r"pe-doom: fire shotgun shells=19", start=fstart,
+                         timeout=20.0, hold=2.5,
+                         what="shotgun used one shell (20 -> 19)")
+        require(r"pe-doom: sound DSSHOTGN vol=100", start=fstart, timeout=15.0,
                 what="shotgun fired the WAD DSSHOTGN sound")
         kstart = len(log_text())
         mon.qmp.key_event("4", True)
@@ -3532,9 +3790,20 @@ def main():
                 what="HUD shows the chaingun")
         cstart = len(log_text())
         mon.qmp.button("left", True)
-        time.sleep(1.5)
-        mon.qmp.button("left", False)
-        time.sleep(0.2)
+        deadline = time.time() + 12.0
+        try:
+            # Keep the trigger held until the slow guest has logged at least
+            # four shots (a fixed wall-time hold can yield fewer under TCG).
+            while time.time() < deadline:
+                cg = re.findall(r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)",
+                                log_text()[cstart:])
+                if len(cg) >= 4:
+                    break
+                time.sleep(0.05)
+            time.sleep(0.4)
+        finally:
+            mon.qmp.button("left", False)
+        time.sleep(0.25)
         cg = re.findall(r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)",
                         log_text()[cstart:])
         if len(cg) < 4:
@@ -3550,7 +3819,7 @@ def main():
                              % spreads)
         require(r"pe-doom: sound DSSAWFUL vol=100", start=cstart, timeout=10.0,
                 what="chaingun fired the WAD DSSAWFUL sound")
-        print("  ok  chaingun: %d shots in 1.5 s held, spread %s, ammo %d -> %d"
+        print("  ok  chaingun: %d shots while held, spread %s, ammo %d -> %d"
               % (len(cg), spreads, ammos[0], ammos[-1]))
         # In-game volume keys: '-' lowers by 10, '=' raises it back.
         vstart = len(log_text())

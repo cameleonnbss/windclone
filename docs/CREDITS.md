@@ -453,16 +453,18 @@ pour le détail des icônes et de leurs licences.
 
 ## Idées reprises de Linux et BSD
 
-Trois mécanismes du noyau sont des idées connues de Linux et BSD. Le code
-WindClone correspondant a été réécrit pour ce dépôt (licence MIT) ; aucune
-ligne n'est copiée des projets d'origine. Les idées et les interfaces
-générales sont créditées ici, comme demandé.
+Cinq mécanismes du noyau sont des idées connues de Linux, BSD et des noyaux
+x86. Le code WindClone correspondant a été réécrit pour ce dépôt (licence
+MIT) ; aucune ligne n'est copiée des projets d'origine. Les idées et les
+interfaces générales sont créditées ici, comme demandé.
 
 | Idée | Origine et licence | Fichiers WindClone |
 | --- | --- | --- |
 | Arbre rouge-noir pour l'ordonnanceur : taches PRETES rangées par (vruntime, ordre de scan), élection du minimum en O(log n) | Linux, `lib/rbtree.c` et `include/linux/rbtree.h` (GPL-2.0) ; algorithme CLRS, largement repris aussi par BSD | `src/kernel/include/rbtree.h`, `src/kernel/lib/rbtree.c`, `src/kernel/include/runqueue.h`, `src/kernel/sched/runqueue.c` (utilisé par `src/kernel/sched/proc.c`) |
 | Listes circulaires intrusives : le maillon est dans la structure, la tête est un anneau à deux maillons, zéro allocation | Linux, `include/linux/list.h` (GPL-2.0) | `src/kernel/include/list.h` (threads et wait queues) |
-| Allocateur buddy : pages libres par ordre 0..10, blocs alignés, fusion avec le jumeau | Linux, `mm/page_alloc.c` (GPL-2.0) ; idée d'origine BSD (allocateur de McNutt) | `src/kernel/include/buddy.h`, `src/kernel/mm/buddy.c`, branché dans `src/kernel/mm/pmm.c` |
+| Allocateur buddy : pages libres par ordre 0..12 (0.1.840), blocs alignés, fusion avec le jumeau, compteurs par ordre en O(1) | Linux, `mm/page_alloc.c` (GPL-2.0) ; idée d'origine BSD (allocateur de McNutt) | `src/kernel/include/buddy.h`, `src/kernel/mm/buddy.c`, branché dans `src/kernel/mm/pmm.c` |
+| Allocation par classes de taille (slabs) : bitmap par slab, classes fines et rendu des slabs vides au PMM | idée classique des allocateurs slab/SLUB de Linux (`mm/slub.c`, GPL-2.0) et jemalloc ; code réécrit | `src/kernel/include/kmalloc.h`, `src/kernel/mm/kmalloc.c` |
+| FPU paresseux : CR0.TS posé à la commutation, #NM (vecteur 7) sauve et recharge FXSAVE au premier usage réel | technique classique des noyaux x86 (Linux `switch_fpu`/`kernel_fpu_begin`, Intel SDM vol. 3A §13.5) ; code réécrit | `src/kernel/sched/proc.c`, `src/kernel/arch/x86/idt.c` |
 
 ## Modules `.wcm`
 
@@ -1668,3 +1670,24 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   les entrées ci-dessus).
 - Les biomes des montagnes, le relief, le pathfinding et les règles de
   lumière sont du code original du projet (MIT), sans emprunt externe.
+## Noyau 0.1.843 : tas par slabs/page et buddy par zones
+
+- Aucun code tiers n'est copie dans ce lot : `src/kernel/mm/kmalloc.c`,
+  `src/kernel/mm/buddy.c` et leurs en-tetes sont ecrits pour WindClone (MIT).
+  Les idees generales sont classiques et creditées : slabs et retour des pages
+  d'un slab vide au buddy (allocateurs par slabs des noyaux libres, Linux
+  `mm/slub.c` / BSD `uma`), zone large en pages gerees par le buddy avec
+  descripteurs hors du bloc (Linux `vmalloc`/`page_alloc`), listes libres
+  buddy separees par zone physique (`ZONE_DMA` / `ZONE_NORMAL` de Linux
+  `mm/page_alloc.c`), ordres superieurs et coalescence immediate avec le
+  jumeau (buddy de Linux et des BSD). Les noms de fonctions et le code sont
+  originaux ; aucun fichier de ces projets n'est present dans le depot pour
+  ce lot.
+- Le banc `heapbench` et ses metriques de gaspillage interne / fragmentation
+  par zone sont du code original WindClone, comme les ajustements du scenario
+  `modtest` (`tools/qemu/qemu-desktop.py`).
+- Le test Doom (`tools/tests/test-pe-seh.py`) utilise toujours Freedoom
+  (`resources/games/freedoom1.wad`) et les ressources deja creditées plus
+  haut ; les aides `click_left_until` et `doom_walk_to` sont originales et ne
+  changent pas le jeu.
+- Claude (Anthropic) est credite comme co-auteur du commit de ce lot.
