@@ -3540,7 +3540,7 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   Toucher de soie, cible de repiquage) ; sur `windclone-0.1.909.iso`
   (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
   `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
-  28 PASS rc=0 (`wart=89`), `wincraft-test.py` 167 PASS rc=0,
+  28 PASS rc=0 (`wart=96`), `wincraft-test.py` 167 PASS rc=0,
   `tools/shots/wincraft-909-shots.py` rc=0. Captures :
   `docs/screenshots/wincraft-0.1.909-enchanter.png` (table à 3 offres
   avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
