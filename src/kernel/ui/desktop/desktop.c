@@ -413,6 +413,7 @@ static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
 #define QL_PAD 8
 #define QL_ROWS 8
 static int quicklink_open = 0, quicklink_sel = 0, quicklink_kbd = 0;
+static int proj_open = 0, proj_sel = 0, proj_kbd = 0;
 /* Ecran « Arreter ou se connecter » (0.1.872) : liste des comptes + actions. */
 static int power_screen = 0;
 static int power_focus = 0;   /* account index (zone 0) or button index (zone 1) */
@@ -518,6 +519,8 @@ static void close_window(int id);
 /* Quick Link menu (Win+X) and taskbar jumplist, defined with the input code. */
 static void quicklink_close(void);
 static void quicklink_activate(int row, int W, int H);
+static void proj_close(void);
+static void proj_activate(int row, int W, int H);
 static void taskbar_ctx_new_window(void);
 /* Which snap zone the drag preview is showing, 0 for none. Only a change is
  * logged, so a drag along an edge says it once instead of once per mouse
@@ -7300,7 +7303,7 @@ static int ctx_row_at(int mx, int my)
 /* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
 int desktop_ctx_menu_open(void)
 {
-    return ctx_open || quicklink_open || tb_ctx_open;
+    return ctx_open || quicklink_open || proj_open || tb_ctx_open;
 }
 
 static void ctx_place(int mx, int my, int W, int H)
@@ -9775,7 +9778,7 @@ int desktop_typing(void)
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
-                           quicklink_open || power_screen || tb_ctx_open ||
+                           quicklink_open || proj_open || power_screen || tb_ctx_open ||
                            fileclip_modal() || uac_open || app);
 }
 
@@ -9870,6 +9873,32 @@ int desktop_key_char(int ch)
     }
     if (fileclip_modal()) {
         if (fileclip_key(ch)) { painted_once = 0; return 1; }
+    }
+    if (proj_open) {
+        if (ch == 27) {
+            serial_write("wm: project cancel\n");
+            proj_close();
+            return 1;
+        }
+        if (ch == 0x1E || ch == 0x1F) {
+            proj_kbd = 1;
+            if (ch == 0x1F) proj_sel = (proj_sel + 1) % 4;
+            else proj_sel = (proj_sel + 3) % 4;
+            serial_write("wm: project select ");
+            serial_write_dec((uint64_t)proj_sel);
+            serial_write("\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == ' ') {
+            int row = proj_sel;
+            serial_write("wm: project key activate ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+            proj_activate(row, gfx_width(), gfx_height());
+            return 1;
+        }
+        return 1;
     }
     if (quicklink_open) {
         if (ch == 27) {
@@ -11162,6 +11191,83 @@ static void quicklink_activate(int row, int W, int H)
     (void)H;
 }
 
+static void proj_rect(int W, int H, int *x, int *y, int *w, int *h)
+{
+    *w = 300;
+    *h = 24 + 32 + 4 * 42 + 10;
+    *x = W - *w - 12;
+    *y = H - TASKBAR_H - *h - 12;
+    if (*x < 4) *x = 4;
+    if (*y < 4) *y = 4;
+}
+
+static int proj_row_y(int y, int row)
+{
+    return y + 24 + 32 + row * 42;
+}
+
+static int proj_row_at(int mx, int my, int W, int H)
+{
+    int x, y, w, h;
+    proj_rect(W, H, &x, &y, &w, &h);
+    if (mx < x + 4 || mx >= x + w - 4) return -1;
+    for (int i = 0; i < 4; i++) {
+        int ry = proj_row_y(y, i);
+        if (my >= ry && my < ry + 40) return i;
+    }
+    return -1;
+}
+
+static void proj_close(void)
+{
+    if (!proj_open) return;
+    proj_open = 0;
+    proj_kbd = 0;
+    painted_once = 0;
+    serial_write("wm: project closed\n");
+}
+
+static void proj_activate(int row, int W, int H)
+{
+    static const char *const names[4] = { "pc", "duplicate", "extend", "second" };
+    if (row < 0 || row > 3) return;
+    proj_open = 0;
+    proj_kbd = 0;
+    proj_sel = row;
+    painted_once = 0;
+    settings_set_project(row);
+    serial_write("wm: project mode ");
+    serial_write(names[row]);
+    serial_write("\n");
+    serial_write("wm: project closed\n");
+    (void)W;
+    (void)H;
+}
+
+static void draw_project(int W, int H)
+{
+    static const char *const labels[4] = {
+        "proj_pc", "proj_duplicate", "proj_extend", "proj_second"
+    };
+    int x, y, w, h;
+    proj_rect(W, H, &x, &y, &w, &h);
+    int mx = mouse_x(), my = mouse_y();
+    int hot = proj_row_at(mx, my, W, H);
+    if (hot < 0 && proj_kbd) hot = proj_sel;
+    int active = settings_project();
+    gfx_shadow_round(x, y, w, h, WIN_RADIUS, 22, 7, 150);
+    gfx_round_rect(x, y, w, h, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, WIN_RADIUS - 1, C_BODY);
+    gfx_text_ui(x + 16, y + 16, tr("proj_title"), C_INK);
+    for (int i = 0; i < 4; i++) {
+        int ry = proj_row_y(y, i);
+        if (i == hot) gfx_round_rect(x + 6, ry, w - 12, 40, 5, C_HOVER);
+        if (i == active) gfx_round_rect(x + 10, ry + 11, 3, 18, 1, C_ACCENT);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_DESKTOP, 16), 16, x + 20, ry + 12);
+        gfx_text_ui(x + 46, ry + 12, tr(labels[i]), C_INK);
+    }
+}
+
 static void draw_quicklink(int W, int H)
 {
     int x, y, w, h;
@@ -11263,6 +11369,8 @@ void desktop_key(int ev)
     }
     if (quicklink_open && ev != WC_SYS_QUICKLINK && ev != WC_SYS_ALT_UP && ev != WC_SYS_ESCAPE)
         quicklink_close();
+    if (proj_open && ev != WC_SYS_PROJECT && ev != WC_SYS_ALT_UP && ev != WC_SYS_ESCAPE)
+        proj_close();
 
     if (login_active)
         return;                /* the lock screen owns every desktop chord */
@@ -11504,6 +11612,29 @@ void desktop_key(int ev)
         quicklink_kbd = 0;
         painted_once = 0;
         serial_write("wm: quicklink opened\n");
+        break;
+    }
+
+    case WC_SYS_PROJECT: {
+        serial_write("wm: shortcut Win+P\n");
+        serial_write("wm: hotkey win-p\n");
+        if (proj_open) { proj_close(); break; }
+        run_close();
+        ctx_close();
+        if (quicklink_open) quicklink_close();
+        if (tb_ctx_open) { tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; }
+        if (qs_open) qs_open = 0;
+        if (power_open) power_open = 0;
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (notif_open) notif_close();
+        if (search_open) search_close();
+        if (clip_hist_open) clip_hist_open = 0;
+        proj_open = 1;
+        proj_sel = settings_project();
+        proj_kbd = 0;
+        painted_once = 0;
+        serial_write("wm: project opened\n");
+        klog("wm: project opened mode %d", proj_sel);
         break;
     }
 
@@ -12144,6 +12275,7 @@ void desktop_key(int ev)
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
         else if (run_open) { run_close(); }
+        else if (proj_open) { serial_write("wm: project cancel\n"); proj_close(); }
         else if (quicklink_open) { serial_write("wm: quicklink cancel\n"); quicklink_close(); }
         else if (tb_ctx_open) { tb_ctx_open = 0; tb_ctx_sel = -1; tb_ctx_kbd = 0; painted_once = 0; serial_write("wm: jumplist closed\n"); }
         else if (ctx_open) { ctx_close(); }
@@ -13322,6 +13454,18 @@ static void handle_press(int mx, int my, int W, int H)
     drag_restore = 0;
     if (power_screen) {
         power_screen_press(mx, my, W, H);
+        return;
+    }
+    if (proj_open) {
+        int row = proj_row_at(mx, my, W, H);
+        if (row >= 0) {
+            serial_write("wm: project click ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+            proj_activate(row, W, H);
+        } else {
+            proj_close();
+        }
         return;
     }
     if (quicklink_open) {
@@ -19554,6 +19698,8 @@ void desktop_frame(void)
         draw_search(W, H);
     if (quicklink_open)
         draw_quicklink(W, H);
+    if (proj_open)
+        draw_project(W, H);
     if (ctx_open)
         draw_ctx(W, H);                /* the second button's menu              */
     if (clock_ctx_open)

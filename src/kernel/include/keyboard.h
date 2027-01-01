@@ -97,6 +97,7 @@ enum {
     WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
     WC_SYS_QUICKLINK,    /* Win+X: open the Quick Link menu               */
     WC_SYS_SEARCH,       /* Win+S: open global search                     */
+    WC_SYS_PROJECT,      /* Win+P: open the Project panel                 */
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
     WC_SYS_LOCK,         /* Win+L: lock the session                       */
     WC_SYS_HELP,         /* F1: open the help/cheatsheet                  */

@@ -1222,6 +1222,11 @@ static const entry_t table[] = {
     { "dlg_hint", "Entrée : valider  Flèches : choisir  Retour arrière : parent  Échap : annuler", "Enter: confirm  Arrows: choose  Backspace: parent  Esc: cancel" },
     { "dlg_places", "Emplacements", "Places" },
     { "dlg_volume", "Volume", "Volume" },
+    { "proj_title", "Projeter", "Project" },
+    { "proj_pc", "PC uniquement", "PC screen only" },
+    { "proj_duplicate", "Dupliquer", "Duplicate" },
+    { "proj_extend", "Étendre", "Extend" },
+    { "proj_second", "Deuxième écran uniquement", "Second screen only" },
     { NULL, NULL, NULL }
 };
 
