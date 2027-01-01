@@ -1,0 +1,26 @@
+name: apply w11891
+on:
+  push:
+    paths:
+      - '.github/workflows/__apply_w11891.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/freebuff/w11-891'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/w11-891
+          fetch-depth: 0
+      - name: apply
+        run: |
+          set -e
+          curl -fsSL "https://tmpfiles.org/dl/w1eoeZiXkK1W/w11891.patch" -o /tmp/w11891.patch
+          git apply --whitespace=nowarn /tmp/w11891.patch
+          git config user.name "Freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          git add src docs tools
+          git commit -m "Lot Windows 11 0.1.891 : correctif vue tuiles, journaux de preuve et un test QEMU par point (issue #305)"
+          git push origin HEAD:freebuff/w11-891
