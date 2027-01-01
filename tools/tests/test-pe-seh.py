@@ -4009,18 +4009,18 @@ def main():
             raise SystemExit("test-pe-seh: mouse wheel did not come back to the "
                              "chaingun (%s)" % mw2.group(2))
         print("  ok  mouse wheel cycled chaingun -> %s -> chaingun" % w1)
-        # F5 saves the exact game to D:/doom.sav, F9 reloads it.
+        # F6 saves the exact game to D:/doom.sav, F9 reloads it.
         sstart = len(log_text())
-        mon.qmp.key_event("f5", True)
+        mon.qmp.key_event("f6", True)
         time.sleep(0.25)
-        mon.qmp.key_event("f5", False)
-        require(r"pe-doom: key F5 down", start=sstart, timeout=10.0,
-                what="F5 pressed")
+        mon.qmp.key_event("f6", False)
+        require(r"pe-doom: key F6 down", start=sstart, timeout=10.0,
+                what="F6 pressed")
         ms = require(r"pe-doom: save file D:/doom\.sav map E2M1 x=(-?\d+) y=(-?\d+) "
                      r"angle=(\d+) health=(\d+) armor=(\d+) ammo=(\d+) shells=(\d+) "
                      r"weapon=chaingun sector=(\d+) monsters=(\d+) corpses=(\d+)",
                      start=sstart, timeout=10.0,
-                     what="F5 saved position, angle, health, armor, ammo, weapon, "
+                     what="F6 saved position, angle, health, armor, ammo, weapon, "
                           "sector and monsters to D:/doom.sav")
         sx, sy, sang, shp, sarm, sammo, ssh, ssec, smon, scorps = ms.groups()
         if int(sammo) != ammos[-1]:
@@ -4047,7 +4047,7 @@ def main():
                      "weapon, sector and monsters exactly")
         require(r"pe-doom: hud .*ammo=%s shells=%s weapon=chaingun" % (sammo, ssh),
                 start=lstart, timeout=10.0, what="HUD after F9 shows the saved state")
-        print("  ok  F5/F9: exact reload at (%s,%s) angle=%s sector=%s monsters=%s"
+        print("  ok  F6/F9: exact reload at (%s,%s) angle=%s sector=%s monsters=%s"
               % (sx, sy, sang, ssec, smon))
         xmark = len(log_text())
         mon.qmp.key_event("f12", True)

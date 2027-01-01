@@ -2886,14 +2886,14 @@ static const int DIK_F12 = 0x58, DIK_LEFT = 0xCB, DIK_RIGHT = 0xCD;
 static const int DIK_SPACE = 0x39;
 static const int DIK_1 = 0x02, DIK_2 = 0x03, DIK_3 = 0x04, DIK_4 = 0x05;
 static const int DIK_MINUS = 0x0C, DIK_EQUALS = 0x0D;
-static const int DIK_F5 = 0x3F, DIK_F9 = 0x43;
+static const int DIK_F6 = 0x40, DIK_F9 = 0x43;
 
 static struct { const char *name; int dik; int down; } g_keys[] = {
     { "W", 0x11, 0 }, { "S", 0x1F, 0 }, { "A", 0x1E, 0 }, { "D", 0x20, 0 },
     { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "F12", 0x58, 0 },
     { "SPACE", 0x39, 0 }, { "1", 0x02, 0 }, { "2", 0x03, 0 },
     { "3", 0x04, 0 }, { "4", 0x05, 0 }, { "-", 0x0C, 0 }, { "=", 0x0D, 0 },
-    { "F5", 0x3F, 0 }, { "F9", 0x43, 0 },
+    { "F6", 0x40, 0 }, { "F9", 0x43, 0 },
 };
 #define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
 
@@ -2903,7 +2903,7 @@ static int g_first_frame;
 static int g_space_prev;
 static int g_w1_prev, g_w2_prev, g_w3_prev, g_w4_prev;
 static int g_vm_prev, g_vp_prev;
-static int g_f5_prev, g_f9_prev;
+static int g_f6_prev, g_f9_prev;
 static int key_down(int dik);
 static void doom_save(void);
 static void doom_load(void);
@@ -3543,7 +3543,7 @@ static void update(float dt)
 /* --- window ------------------------------------------------------------- */
 static char g_hud[128];
 static const char g_help[] =
-    "WASD move  mouse turn  click fire  SPACE use  1/2/3/4+wheel  -/= vol  F5/F9 save/load  F12 quit";
+    "WASD move  mouse turn  click fire  SPACE use  1/2/3/4+wheel  -/= vol  F6/F9 save/load  F12 quit";
 
 /* Current sector: the side of the nearest linedef where the point stands
  * (front when the point is on the right of the a->b direction, back else). */
@@ -4456,9 +4456,9 @@ int WINAPI WinMainCRTStartup(void)
         if (g_quit)
             break;
         poll_input();
-        if (key_down(DIK_F5) && !g_f5_prev)
+        if (key_down(DIK_F6) && !g_f6_prev)
             doom_save();
-        g_f5_prev = key_down(DIK_F5);
+        g_f6_prev = key_down(DIK_F6);
         if (key_down(DIK_F9) && !g_f9_prev)
             doom_load();
         g_f9_prev = key_down(DIK_F9);
