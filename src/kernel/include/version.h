@@ -195,5 +195,11 @@
  * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
  * services et demontage, message « Arret de WindClone... », confirmation du
  * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
-#define WC_VERSION "0.1.934"
+/* 0.1.935 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.934. */
+
+#define WC_VERSION "0.1.935"
 #endif
