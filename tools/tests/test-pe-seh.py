@@ -2873,7 +2873,15 @@ def main():
         require(r"wm: desktop personalize", start=smark, timeout=15.0,
                 what="Personnaliser opened Settings")
         time.sleep(0.7)
-        mon.click(191, 88 + 120 + 4 * 33 + 17)
+        # Rail de Parametres 0.1.853+ : la hauteur et le pas des lignes ont
+        # change (nav_y(y, i) = y + 104 + i * 29) et la fenetre peut etre
+        # placee differemment. On balaie le rail (pas de 29 px pour des
+        # lignes de 36 px) jusqu'a ce que la page Applications s'ouvre.
+        for cy in range(250, 480, 29):
+            mon.click(191, cy)
+            time.sleep(0.3)
+            if "settings: page applications" in log_text()[smark:]:
+                break
         require(r"settings: page applications", start=smark, timeout=15.0,
                 what="Settings opened its Applications page")
         require(r"settings: apps count=\d+", start=smark, timeout=10.0,
@@ -4094,6 +4102,8 @@ def main():
                 what="lot 12 Solitaire self-test passed")
         require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
                 what="Solitaire first frame drawn")
+        require(r"pe-sol: victory banner drawn", start=mark, timeout=30.0,
+                what="victory banner YOU WIN! drawn on screen")
         xmark = len(log_text())
         mon.qmp.key_event("f12", True)
         time.sleep(0.2)
