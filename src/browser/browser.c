@@ -6987,6 +6987,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
     return 0;
 }
 
+#if 0
 /* Real child document in an <iframe src="...">: fetch the child HTML over
  * HTTP, keep its <style> blocks and body, and lay it out inside a bordered
  * box in place of the placeholder. No image is involved. */
@@ -7174,6 +7175,8 @@ static void iframe_expand_page(const char *base_url)
     page[o] = '\0';
     plen = o;
 }
+#endif
+#include "iframe_child.inc"
 
 static void load_fetched(void)
 {
@@ -7457,6 +7460,10 @@ static void load_fetched(void)
                 yt_fb = 2;
             }
         }
+        /* Fetch child frames and run their own scripts in an isolated heap
+         * before the parent page scripts (so the two DOMs never see each
+         * other) ; the child body is injected again after the parent run. */
+        iframe_prepare_page(display);
         /* The compact Google login form is static HTML: keep it byte-exact
          * instead of running the DOM serializer over the form controls. */
         br_js_live_reset();
@@ -7513,7 +7520,7 @@ static void load_fetched(void)
             }
         }
     }
-    iframe_expand_page(display);
+    iframe_finish_page();
     digest = wc_fnv1a(page, plen);
     yt_stream[0] = '\0';
     render_html(page);

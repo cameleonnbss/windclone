@@ -207,5 +207,9 @@
  * du shell (ls, cp, mv, rm, mkdir, tar, grep, ps, find...), option deja
  * presente non reproposee, -- seul liste tout, ligne longue redessinee sur
  * plusieurs lignes, scenario invite unixsh4 + test hote pty. */
-#define WC_VERSION "0.1.918"
+/* 0.1.920 : navigateur, iframe avec JavaScript et viewport separes : contexte
+ * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
+ * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
+ * les scripts parent, tests edge-render3 et preuves release. */
+#define WC_VERSION "0.1.920"
 #endif

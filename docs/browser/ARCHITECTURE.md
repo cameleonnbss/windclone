@@ -941,3 +941,41 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
   et repeint.
 - Preuves : `tools/tests/edge-render3.py` (iframe, canvas, SVG, details avant
   et apres clic), captures `captures/render3-{before,after}-*.png`.
+
+## Lot 0.1.920 : iframe avec JavaScript et viewport separes
+
+- `src/browser/js/browser_js.c/.h` : `br_js_set_viewport(w, h)` arme un
+  viewport one-shot pour le prochain `br_js_run_page()` ; apres le prelude,
+  `innerWidth`/`innerHeight` (80x24 par defaut) recoivent `w x h` pour ce
+  document seulement. `br_js_last_stats()` expose `scripts/ok/errors` du
+  dernier passage. Chaque appel cree son propre heap Duktape et son propre DOM ;
+  l'appelant detruit le heap avec `br_js_live_reset()`.
+- `src/browser/iframe_child.inc` (inclus par `browser.c`, ancien
+  `iframe_expand_page()` conserve sous `#if 0`) :
+  - `iframe_prepare_page(base_url)`, appelee avant `br_js_run_page()` du
+    parent : pour chaque `<iframe src>` (4 max), `fetch_sync()` telecharge le
+    document enfant dans `iframe_child_buf` (512 Kio), `br_js_set_viewport()`
+    + `br_js_run_page()` execute ses scripts dans un heap separe (journal
+    `js: scripts=...` propre a l'enfant), `br_js_live_reset()` libere le tout.
+    Les `<style>` enfants passent par `ifr_scope_css()` (selecteurs prefixes
+    `.wc-iframe-doc`, `html`/`body`/`:root` remplaces, `@media`/`@supports`/
+    `@layer` recursifs) dans `iframe_css_buf` (192 Kio). Le `<body>` enfant est
+    copie sans `<script>`/`<style>` dans `iframe_store_buf` (2 Mio). La balise
+    est remplacee par `<div class="wc-iframe" style="width:Wpx;height:Hpx;
+    box-sizing:border-box;overflow:auto;border:1px solid #94a3b8;background:
+    #ffffff;"><div class="wc-iframe-doc" style="width:100%;">__WC_IFRAME_N__
+    </div></div>` ; journal `browser: iframe child url=... bytes=... js=N
+    ok=N err=N vw=W vh=H`.
+  - `iframe_finish_page()`, appelee apres les scripts parent et avant
+    `render_html()` : remplace chaque marqueur par le corps enfant stocke,
+    insere `<style>` (CSS scope) avant `</head>` et journalise
+    `browser: iframe finish frames=N`. Le parent ne voit jamais les elements
+    enfants dans son DOM JavaScript et l'enfant ne voit jamais le parent.
+- `src/browser/browser.c` : appels `iframe_prepare_page(display)` avant
+  `br_js_run_page()` du parent et `iframe_finish_page()` a la place de
+  l'ancien `iframe_expand_page(display)`.
+- Preuves : `tools/tests/edge-render3.py` (page `/iframe2.html` + `/child2.html` :
+  logs `js: console child ... parent=null vw=300x120` et `js: console parent
+  ... child=null`, `browser: iframe child ... js=1 ok=1 err=0 vw=300 vh=120`,
+  `browser: iframe finish frames=1`, molette -> `browser: scrollbox 1 scroll=`),
+  captures `captures/render3-{before,after}-iframe-isole*.png`.

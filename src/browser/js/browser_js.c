@@ -95,7 +95,22 @@ static int title_dirty;
 /* 1 when the page HTML overflowed the small JS DOM (JS_NODE_MAX nodes). */
 static int dom_truncated;
 static const char *base_url = "";
+static int js_vw_pending, js_vh_pending;
+static int last_js_scripts, last_js_ok, last_js_errors;
 static duk_context *g_ctx;
+
+void br_js_set_viewport(int w, int h)
+{
+    js_vw_pending = w;
+    js_vh_pending = h;
+}
+
+void br_js_last_stats(int *scripts, int *ok, int *errors)
+{
+    if (scripts) *scripts = last_js_scripts;
+    if (ok) *ok = last_js_ok;
+    if (errors) *errors = last_js_errors;
+}
 
 /* localStorage backing store, persisted in /localstorage.dat (key<TAB>value
  * lines) so values survive page reloads and reboots. */
@@ -4045,6 +4060,9 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap)
 {
     unsigned long start = wc_ticks();
+    int set_vw = js_vw_pending, set_vh = js_vh_pending;
+    js_vw_pending = js_vh_pending = 0;
+    last_js_scripts = last_js_ok = last_js_errors = 0;
     br_js_live_reset();
     if (!js_bufs_init()) {
         log_js_error(1, "memoire JavaScript insuffisante", url ? url : "", 1);
@@ -4113,6 +4131,14 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         return 0;
     }
     duk_pop(ctx);
+    /* Separate iframe viewport: override the prelude 80x24 stub for this
+     * document only (the next page run keeps the default). */
+    if (set_vw > 0 && set_vh > 0) {
+        duk_push_int(ctx, set_vw);
+        duk_put_global_string(ctx, "innerWidth");
+        duk_push_int(ctx, set_vh);
+        duk_put_global_string(ctx, "innerHeight");
+    }
 
     int ok = 0, errors = 0;
     unsigned long page_deadline = start + JS_PAGE_TICKS;
@@ -4201,6 +4227,9 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     }
     wc_port_set_deadline(0);
 
+    last_js_scripts = script_count;
+    last_js_ok = ok;
+    last_js_errors = errors;
     unsigned long ms = (wc_ticks() - start) * 10UL;
     char stats[128];
     unsigned long sn = 0;
