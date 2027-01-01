@@ -23,6 +23,7 @@
 #include "desktop.h"
 #include "photowin.h"
 #include "timer.h"
+#include "state.h"
 
 #define C_INK_M     (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
 #define C_MUTED_M   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
@@ -124,6 +125,20 @@ static int      fx_hover_tile = -1;
 static int      fx_hover_logged = -1;
 static uint64_t fx_hover_since;
 static int  ctx_is_tile = 0;
+
+/* Groupes de vignettes nommes et renommables, persistes dans /startgroups. */
+#define GRP_MAX 3
+static char grp_name[GRP_MAX][24];
+static int  grp_loaded = 0;
+static char grp_keys[MENU_MAX][24];
+static int  grp_vals[MENU_MAX];
+static int  grp_key_n = 0;
+static int  grp_header_y[GRP_MAX];
+static int  grp_rename_open = 0;
+static int  grp_rename_id = 0;
+static char grp_rename_buf[24];
+static int  grp_rename_len = 0;
+static int  grp_rename_fresh = 0;
 
 /* Most-used applications: launch counts persisted in /startfreq. */
 static char freq_names[FREQ_MAX][MENU_NAME_MAX];
@@ -854,33 +869,219 @@ static int tile_size_of(int k, int idx)
     return sz;
 }
 
-/* Flow layout of the visible tiles. Medium (120x88) tiles keep the classic
- * 4-column grid; small tiles are narrower and large tiles span two columns. */
+static int grp_for_key(const char *key)
+{
+    for (int i = 0; i < grp_key_n; i++) {
+        int k = 0;
+        while (grp_keys[i][k] == key[k] && key[k] != '\0') k++;
+        if (grp_keys[i][k] == key[k]) return grp_vals[i];
+    }
+    return 0;
+}
+static void grp_save(void)
+{
+    char buf[1400];
+    int p = 0;
+    for (int g = 0; g < GRP_MAX && p < 1320; g++) {
+        if (!grp_name[g][0]) continue;
+        buf[p++] = 'N'; buf[p++] = '|';
+        buf[p++] = (char)('0' + g); buf[p++] = '|';
+        for (int k = 0; grp_name[g][k] && p < 1380; k++) buf[p++] = grp_name[g][k];
+        buf[p++] = '\n';
+    }
+    for (int i = 0; i < grp_key_n && p < 1380; i++) {
+        if (grp_vals[i] <= 0) continue;
+        buf[p++] = 'A'; buf[p++] = '|';
+        for (int k = 0; grp_keys[i][k] && p < 1390; k++) buf[p++] = grp_keys[i][k];
+        buf[p++] = '|';
+        buf[p++] = (char)('0' + grp_vals[i]);
+        buf[p++] = '\n';
+    }
+    state_save("/startgroups", buf, p);
+}
+static void grp_load(void)
+{
+    if (grp_loaded) return;
+    grp_loaded = 1;
+    for (int g = 0; g < GRP_MAX; g++) grp_name[g][0] = '\0';
+    const char *def = "Épinglées";
+    int di = 0;
+    while (def[di] && di < 23) { grp_name[0][di] = def[di]; di++; }
+    grp_name[0][di] = '\0';
+    grp_key_n = 0;
+    char buf[1400];
+    int len = state_load("/startgroups", buf, (int)sizeof buf - 1);
+    if (len <= 0) return;
+    buf[len] = '\0';
+    int i = 0;
+    while (i < len) {
+        int st = i;
+        while (i < len && buf[i] != '\n') i++;
+        int en = i;
+        if (i < len) i++;
+        if (en - st < 4) continue;
+        if (buf[st] == 'N' && buf[st + 1] == '|' && buf[st + 3] == '|') {
+            int g = buf[st + 2] - '0';
+            if (g < 0 || g >= GRP_MAX) continue;
+            int k = 0;
+            for (int q = st + 4; q < en && k < 23; q++) {
+                if (buf[q] == '\r') continue;
+                grp_name[g][k++] = buf[q];
+            }
+            grp_name[g][k] = '\0';
+        } else if (buf[st] == 'A' && buf[st + 1] == '|') {
+            int q = st + 2, k = 0;
+            while (q < en && buf[q] != '|' && k < 23) grp_keys[grp_key_n][k++] = buf[q++];
+            grp_keys[grp_key_n][k] = '\0';
+            if (q < en && buf[q] == '|' && q + 1 < en && grp_key_n < MENU_MAX) {
+                int g = buf[q + 1] - '0';
+                if (g > 0 && g < GRP_MAX) {
+                    grp_vals[grp_key_n] = g;
+                    grp_key_n++;
+                }
+            }
+        }
+    }
+}
+static void grp_assign(const char *key, int g)
+{
+    grp_load();
+    if (g < 0 || g >= GRP_MAX) return;
+    int idx = -1;
+    for (int i = 0; i < grp_key_n; i++) {
+        int k = 0;
+        while (grp_keys[i][k] == key[k] && key[k] != '\0') k++;
+        if (grp_keys[i][k] == key[k]) { idx = i; break; }
+    }
+    if (g > 0 && grp_name[g][0] == '\0') {
+        const char *pfx = "Groupe ";
+        int k = 0;
+        while (pfx[k]) { grp_name[g][k] = pfx[k]; k++; }
+        grp_name[g][k++] = (char)('0' + g + 1);
+        grp_name[g][k] = '\0';
+        serial_write("start: group created ");
+        serial_write_dec((uint64_t)g);
+        serial_write(" ");
+        serial_write(grp_name[g]);
+        serial_write("\n");
+        klog("start: group created %d %s", g, grp_name[g]);
+    }
+    if (idx < 0) {
+        if (grp_key_n >= MENU_MAX) return;
+        idx = grp_key_n++;
+        int k = 0;
+        while (key[k] && k < 23) { grp_keys[idx][k] = key[k]; k++; }
+        grp_keys[idx][k] = '\0';
+    }
+    grp_vals[idx] = g;
+    grp_save();
+    serial_write("start: group move ");
+    serial_write(key);
+    serial_write(" ");
+    serial_write_dec((uint64_t)g);
+    serial_write("\n");
+    klog("start: group move %s %d", key, g);
+}
+static void grp_remove_key(const char *key)
+{
+    grp_load();
+    for (int i = 0; i < grp_key_n; i++) {
+        int k = 0;
+        while (grp_keys[i][k] == key[k] && key[k] != '\0') k++;
+        if (grp_keys[i][k] == key[k]) {
+            grp_vals[i] = 0;
+            grp_save();
+            serial_write("start: group remove ");
+            serial_write(key);
+            serial_write("\n");
+            klog("start: group remove %s", key);
+            return;
+        }
+    }
+}
 static int layout_pins(int left, int top)
 {
+    grp_load();
+    for (int g = 0; g < GRP_MAX; g++) grp_header_y[g] = -1;
+    int any_group = 0;
+    for (int i = 0; i < PIN_N; i++)
+        if (!pin_hidden_static[i] && grp_for_key(static_pin_key(i)) > 0) any_group = 1;
+    for (int j = 0; j < extra_pin_n; j++)
+        if (grp_for_key(extra_pins[j]) > 0) any_group = 1;
     int n = 0;
-    for (int i = 0; i < PIN_N && n < MENU_MAX; i++)
-        if (!pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
-    for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
-        tile_kind[n] = 1; tile_idx[n] = j; n++;
-    }
-    tile_n = n;
     int gx = left + (MENU_W - (MENU_PIN_COLS * MENU_PIN_W + (MENU_PIN_COLS - 1) * MENU_PIN_GAP)) / 2;
     int x = gx, y = top + MENU_HEADER + 26, col = 0, row_h = 0;
-    for (int t = 0; t < n; t++) {
-        int sz = tile_size_of(tile_kind[t], tile_idx[t]);
-        int w = sz == 0 ? 84 : (sz == 2 ? 246 : 120);
-        int h = sz == 0 ? 58 : (sz == 2 ? 128 : 88);
-        int units = sz == 2 ? 2 : 1;
-        if (col + units > MENU_PIN_COLS) {
-            col = 0; x = gx; y += row_h + MENU_PIN_GAP; row_h = 0;
+    if (!any_group) {
+        for (int i = 0; i < PIN_N && n < MENU_MAX; i++)
+            if (!pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
+        for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
+            tile_kind[n] = 1; tile_idx[n] = j; n++;
         }
-        tile_tx[t] = x; tile_ty[t] = y; tile_tw[t] = w; tile_th[t] = h;
-        if (h > row_h) row_h = h;
-        x += units * (MENU_PIN_W + MENU_PIN_GAP);
-        col += units;
+        tile_n = n;
+        for (int t = 0; t < n; t++) {
+            int sz = tile_size_of(tile_kind[t], tile_idx[t]);
+            int w = sz == 0 ? 84 : (sz == 2 ? 246 : 120);
+            int h = sz == 0 ? 58 : (sz == 2 ? 128 : 88);
+            int units = sz == 2 ? 2 : 1;
+            if (col + units > MENU_PIN_COLS) { col = 0; x = gx; y += row_h + MENU_PIN_GAP; row_h = 0; }
+            tile_tx[t] = x; tile_ty[t] = y; tile_tw[t] = w; tile_th[t] = h;
+            if (h > row_h) row_h = h;
+            x += units * (MENU_PIN_W + MENU_PIN_GAP);
+            col += units;
+        }
+        grid_h = n > 0 ? (y + row_h) - (top + MENU_HEADER + 26) : MENU_PIN_H;
+        return grid_h;
     }
-    grid_h = n > 0 ? (y + row_h) - (top + MENU_HEADER + 26) : MENU_PIN_H;
+    int first_group = 1;
+    for (int g = 0; g < GRP_MAX; g++) {
+        int have = 0;
+        for (int i = 0; i < PIN_N && !have; i++)
+            if (!pin_hidden_static[i] && grp_for_key(static_pin_key(i)) == g) have = 1;
+        for (int j = 0; j < extra_pin_n && !have; j++)
+            if (grp_for_key(extra_pins[j]) == g) have = 1;
+        if (!have) continue;
+        if (!first_group) y += MENU_PIN_GAP;
+        grp_header_y[g] = y;
+        y += 18;
+        x = gx; col = 0; row_h = 0;
+        first_group = 0;
+        int start_t = n;
+        for (int i = 0; i < PIN_N && n < MENU_MAX; i++) {
+            if (pin_hidden_static[i] || grp_for_key(static_pin_key(i)) != g) continue;
+            tile_kind[n] = 0; tile_idx[n] = i; n++;
+        }
+        for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
+            if (grp_for_key(extra_pins[j]) != g) continue;
+            tile_kind[n] = 1; tile_idx[n] = j; n++;
+        }
+        for (int t = start_t; t < n; t++) {
+            int sz = tile_size_of(tile_kind[t], tile_idx[t]);
+            int w = sz == 0 ? 84 : (sz == 2 ? 246 : 120);
+            int h = sz == 0 ? 58 : (sz == 2 ? 128 : 88);
+            int units = sz == 2 ? 2 : 1;
+            if (col + units > MENU_PIN_COLS) { col = 0; x = gx; y += row_h + MENU_PIN_GAP; row_h = 0; }
+            tile_tx[t] = x; tile_ty[t] = y; tile_tw[t] = w; tile_th[t] = h;
+            if (h > row_h) row_h = h;
+            x += units * (MENU_PIN_W + MENU_PIN_GAP);
+            col += units;
+        }
+        y += row_h;
+    }
+    tile_n = n;
+    grid_h = n > 0 ? (y - (top + MENU_HEADER + 26)) : MENU_PIN_H;
+    if (left != 0) {
+        static int lg_left = -1, lg_top = -1, lg_grid = -1;
+        if (lg_left != left || lg_top != top || lg_grid != grid_h) {
+            lg_left = left; lg_top = top; lg_grid = grid_h;
+            serial_write("start: groups layout top=");
+            serial_write_dec((uint64_t)top);
+            serial_write(" grid=");
+            serial_write_dec((uint64_t)grid_h);
+            serial_write(" tiles=");
+            serial_write_dec((uint64_t)tile_n);
+            serial_write("\n");
+        }
+    }
     return grid_h;
 }
 
@@ -1202,7 +1403,7 @@ static int ctx_row_count(void)
     if (ctx_show_pin()) n++;
     if (ctx_show_tb()) n++;
     if (ctx_is_extra()) n += 2;
-    if (ctx_is_tile) n += 3;
+    if (ctx_is_tile) n += 6;
     if (ctx_show_uninstall()) n++;
     n++;
     return n;
@@ -1243,6 +1444,26 @@ void startmenu_open(int W, int H)
     freq_load();
     recent_apps_load();
     extra_pins_load();
+    grp_load();
+    {
+        int named = 0, assigned = 0;
+        for (int g = 0; g < GRP_MAX; g++) if (grp_name[g][0]) named++;
+        for (int i = 0; i < grp_key_n; i++) if (grp_vals[i] > 0) assigned++;
+        serial_write("start: groups state groups=");
+        serial_write_dec((uint64_t)named);
+        serial_write(" assigned=");
+        serial_write_dec((uint64_t)assigned);
+        serial_write("\n");
+        serial_write("start: group names");
+        for (int g = 0; g < GRP_MAX; g++) {
+            if (!grp_name[g][0]) continue;
+            serial_write(" ");
+            serial_write_dec((uint64_t)g);
+            serial_write("=");
+            serial_write(grp_name[g]);
+        }
+        serial_write("\n");
+    }
     filter_uninstalled();
     scan(H);
     open_flag = 1;
@@ -1655,6 +1876,34 @@ int startmenu_click(int mx, int my, int W, int H)
                         return SM_ACT_CONSUMED;
                     }
                 }
+                if (item == row++) {
+                    ctx_open = 0;
+                    int g = grp_for_key(ctx_payload);
+                    grp_assign(ctx_payload, (g + 1) % GRP_MAX);
+                    return SM_ACT_CONSUMED;
+                }
+                if (item == row++) {
+                    ctx_open = 0;
+                    grp_remove_key(ctx_payload);
+                    return SM_ACT_CONSUMED;
+                }
+                if (item == row++) {
+                    ctx_open = 0;
+                    grp_rename_open = 1;
+                    grp_rename_id = grp_for_key(ctx_payload);
+                    grp_rename_len = 0;
+                    const char *nm = grp_name[grp_rename_id];
+                    while (nm[grp_rename_len] && grp_rename_len < 23) {
+                        grp_rename_buf[grp_rename_len] = nm[grp_rename_len];
+                        grp_rename_len++;
+                    }
+                    grp_rename_buf[grp_rename_len] = '\0';
+                    grp_rename_fresh = 1;
+                    serial_write("start: group rename begin ");
+                    serial_write_dec((uint64_t)grp_rename_id);
+                    serial_write("\n");
+                    return SM_ACT_CONSUMED;
+                }
             }
             if (ctx_show_uninstall() && item == row++) {
                 ctx_open = 0;
@@ -1924,6 +2173,46 @@ int startmenu_key(int ch)
 {
     if (!open_flag)
         return 0;
+    if (grp_rename_open) {
+        if (ch == 27) {
+            grp_rename_open = 0;
+            serial_write("start: group rename cancel\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            grp_rename_open = 0;
+            if (grp_rename_len > 0) {
+                int g = grp_rename_id;
+                if (g >= 0 && g < GRP_MAX) {
+                    int k = 0;
+                    while (k < grp_rename_len && k < 23) { grp_name[g][k] = grp_rename_buf[k]; k++; }
+                    grp_name[g][k] = '\0';
+                    grp_save();
+                    serial_write("start: group renamed ");
+                    serial_write_dec((uint64_t)g);
+                    serial_write(" ");
+                    serial_write(grp_name[g]);
+                    serial_write("\n");
+                    klog("start: group renamed %d %s", g, grp_name[g]);
+                }
+            }
+            return 1;
+        }
+        if (ch == '\b') {
+            grp_rename_fresh = 0;
+            if (grp_rename_len > 0) grp_rename_len--;
+            grp_rename_buf[grp_rename_len] = '\0';
+            return 1;
+        }
+        if (ch >= 32 && ch < 127) {
+            if (grp_rename_fresh) { grp_rename_len = 0; grp_rename_buf[0] = '\0'; grp_rename_fresh = 0; }
+            if (grp_rename_len < 23) {
+                grp_rename_buf[grp_rename_len++] = (char)ch;
+                grp_rename_buf[grp_rename_len] = '\0';
+            }
+        }
+        return 1;
+    }
     if (ch == 27) {
         if (query_len > 0) {
             query_len = 0;
@@ -2320,6 +2609,10 @@ void startmenu_draw(int W, int H, int slide)
             }
         }
         layout_pins(left, top);
+        for (int g = 0; g < GRP_MAX; g++) {
+            if (grp_header_y[g] < 0 || !grp_name[g][0]) continue;
+            gfx_text_ui_bold(left + 26, grp_header_y[g] + 1, grp_name[g], C_MUTED_M);
+        }
         for (int t = 0; t < tile_n; t++) {
             int k = tile_kind[t], idx = tile_idx[t];
             int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
@@ -2465,6 +2758,19 @@ void startmenu_draw(int W, int H, int slide)
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16,
                        left + MENU_W - 46, fy + 14, C_INK_M);
 
+    if (grp_rename_open) {
+        int dw = 300, dh = 104;
+        int dx = left + (MENU_W - dw) / 2, dy = top + (h - dh) / 2;
+        gfx_shadow_round(dx, dy, dw, dh, 8, 20, 7, 150);
+        gfx_round_rect(dx, dy, dw, dh, 8, C_BORDER_M);
+        gfx_round_rect(dx + 1, dy + 1, dw - 2, dh - 2, 7, C_WHITE_M);
+        gfx_text_ui_bold(dx + 14, dy + 12, tr("group_rename"), C_INK_M);
+        gfx_round_rect(dx + 14, dy + 42, dw - 28, 30, 4, C_HOVER_M);
+        gfx_frame(dx + 14, dy + 42, dw - 28, 30, C_ACCENT_M);
+        gfx_text_ui(dx + 22, dy + 50, grp_rename_buf, C_INK_M);
+        gfx_text_ui(dx + 14, dy + 80, tr("group_rename_hint"), C_MUTED_M);
+    }
+
     /* Right-click context menu: rounded acrylic card with a soft shadow, a
      * separator above the last row and a hover highlight that follows the
      * pointer row by row. */
@@ -2513,6 +2819,15 @@ void startmenu_draw(int W, int H, int slide)
                 gfx_text_ui(cx + 14, y + 6, tr(szk[sz]), C_INK_M);
                 y += 24;
             }
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, tr("group_next"), C_INK_M);
+            y += 24;
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, tr("group_remove"), C_INK_M);
+            y += 24;
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, tr("group_rename"), C_INK_M);
+            y += 24;
         }
         if (ctx_show_uninstall()) {
             CTX_HOVER_ROW();

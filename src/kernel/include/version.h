@@ -203,5 +203,6 @@
 /* 0.1.917 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.917"
+/* 0.1.918 : coquille, menu Demarrer : groupes de vignettes nommes. */
+#define WC_VERSION "0.1.918"
 #endif
