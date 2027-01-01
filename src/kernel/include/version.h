@@ -105,5 +105,9 @@
 /* 0.1.896 : base Unix, correctif shell POSIX : here-doc contenant un
  * `$(case ... esac)` dans une substitution de commande, rejeu ISO release. */
 
-#define WC_VERSION "0.1.896"
+/* 0.1.897 : base Unix, commandes Linux (issue #90) : chmod -R symbolique
+ * evalue le mode de chaque entree (u+x sur un fichier 644 -> 744, pas 755)
+ * et scenario QEMU dedie linuxcmds (49 controles). */
+
+#define WC_VERSION "0.1.897"
 #endif
