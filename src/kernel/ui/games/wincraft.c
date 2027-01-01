@@ -964,13 +964,14 @@ static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
             if (h <= NETHER_LAVA_Y + 1 &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 41, seed) & 3) == 0)
                 world[widx(lx, h, lz)] = WC_B_SOUL_SAND;
-            /* lot 0.1.893: nether wart grows on soul sand in the Nether
-             * (one soul sand column in 32 carries the plant above it) */
+            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
+                world[widx(lx, y, lz)] = WC_B_LAVA;
+            /* lot 0.1.897: nether wart grows on soul sand in the Nether
+             * (one soul sand column in 32 carries the plant above it). It is
+             * placed after the lava fill so the plant is not overwritten. */
             if (world[widx(lx, h, lz)] == WC_B_SOUL_SAND && h + 1 < WY &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 61, seed) & 31) == 0)
                 world[widx(lx, h + 1, lz)] = WC_B_NETHER_WART;
-            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
-                world[widx(lx, y, lz)] = WC_B_LAVA;
             for (int y = ceil; y < WY - 1; y++)
                 world[widx(lx, y, lz)] = WC_B_NETHERRACK;
             uint32_t rg = hash_u32((uint32_t)x, (uint32_t)z, 53, seed);
