@@ -2765,7 +2765,32 @@ Lot de correction apres l'echec du rejeu `shelltest` sur l'ISO `v0.1.894`
   changement de `src/user/sh.c` par rapport a 0.1.896.
 - Preuves locales : `sh_host /tmp/shtr.sh` et les deux autres scripts
   enfants ; `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
-  `make -n windclone.iso` rc=0. ISO de release `v0.1.897`, sha256 et rejeu
+  `make -n windclone.iso` rc=0.
+- Release `v0.1.897` publiee (ISO 172916736 octets, sha256
+  `f5b3aa33fac0d234dbef02e0c2689049cc0faf11bf3d2a3b687bb7f7763bc5bc`,
+  `sha256sum -c` rc=0 ; `update.wcup` sha256
+  `86e1ce2b6e92c7a777e128f9733176d8dc3a347a37a17dc8ab8444f20a9142a1`,
+  `update.wcup.sha256` rc=0). Rejeu QEMU `shelltest` sur l'ISO telechargee :
+  rc=1 (pas de `ALL OK` en 60 s) ; le serial montre 4 echecs de tests
+  rootfs (`special_flags`, `tilde_quoted`, `trap_list`,
+  `heredoc_nested_brace`) et n'atteint pas `herestring_many` (boucle de 300
+  here-strings trop lente sous TCG). Causes : attentes de test erronees ; le
+  tag `v0.1.897` reste en place, corrige en 0.1.902.
+
+## Base Unix 0.1.902 : correctifs shelltest rootfs et rejeu ISO (issue #315)
+
+- `rootfs/tmp/shelltest.sh` : `special_flags` compare la valeur de `${#-}`
+  (0 avant `set -x`) ; `tilde_quoted` attend `~|/home/test` (tilde
+  litteral entre guillemets, etendu hors guillemets) ; `trap_list` capture
+  `trap` dans un fichier du shell parent (les traps sont reinitialises dans
+  la substitution de commande) ; `heredoc_nested_brace` fait `unset x`
+  avant `${x:-"a}b"}` ; la boucle here-string passe de 300 a 30 tours.
+  Aucun changement de `src/user/sh.c` par rapport a 0.1.896.
+- Preuves locales : `sh_host rootfs/tmp/shelltest.sh` rc=0 avec seulement
+  3 echecs propres a l'environnement hote (`alias_cmd`, `unalias_cmd`,
+  `pipefail_status`, absents en VM) et tous les controles 0.1.894/0.1.896
+  ci-dessus verts ; `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
+  `make -n windclone.iso` rc=0. ISO de release `v0.1.902`, sha256 et rejeu
   QEMU sur l'ISO telechargee notes apres publication.
 
 ## Base Unix 0.1.894 : shell POSIX (expansions, here-doc/here-string, traps) (issue #315)

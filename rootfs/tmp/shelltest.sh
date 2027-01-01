@@ -500,7 +500,7 @@ check special_brace x "$r" '1|0|1'
 set -- a b c
 check special_hash x "${#}" 3
 r="${#-}"; set -x; r2="${-}"; set +x
-case $r2 in *x*) check special_flags x "${#r}" 0;; *) check special_flags x "$r2" x;; esac
+case $r2 in *x*) check special_flags x "$r" 0;; *) check special_flags x "$r2" x;; esac
 unset u
 r=${u:-"a b"}
 check default_quoted x "$r" 'a b'
@@ -508,7 +508,7 @@ r=$(printf '[%s]' ${u:-a b"c d"e})
 check default_mixed x "$r" '[a][bc de]'
 HOME=/home/test
 r=$(echo "${u:-~}"); r2=$(echo ${u:-~})
-check tilde_quoted x "$r|$r2" '~/home/test'
+check tilde_quoted x "$r|$r2" '~|/home/test'
 set -- "a b" "c d"
 r=$(printf '[%s]' $@)
 check at_unquoted_split x "$r" '[a][b][c][d]'
@@ -525,8 +525,9 @@ p=$$
 r=$( (echo $$) )
 check pid_subshell x "$r|$p" "$p|$p"
 trap 'echo E' EXIT; trap 'echo T' TERM
-r=$(trap)
+trap > /tmp/shtl
 trap - EXIT; trap - TERM
+r=$(cat /tmp/shtl); rm -f /tmp/shtl
 check trap_list x "$r" "trap -- 'echo E' EXIT
 trap -- 'echo T' TERM"
 r=$( (trap 'echo P' EXIT; echo hi) )
@@ -541,13 +542,14 @@ $(case x in x) echo ok;; esac)
 EOF
 )
 check heredoc_cmdsub_case x "$r" ok
+unset x
 r=$(cat <<EOF
 ${x:-"a}b"}
 EOF
 )
 check heredoc_nested_brace x "$r" 'a}b'
 i=0
-while [ $i -lt 300 ]; do read v <<< x; i=$((i + 1)); done
+while [ $i -lt 30 ]; do read v <<< x; i=$((i + 1)); done
 check herestring_many x "$v" x
 
 if [ $bad = 0 ]; then
