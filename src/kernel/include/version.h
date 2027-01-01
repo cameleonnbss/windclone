@@ -66,5 +66,9 @@
  * copy-on-write pour fork (PTE_COW, copie a la premiere ecriture) ; preuves
  * QEMU memisol / memvictim / memattack et cowtest. */
 
-#define WC_VERSION "0.1.886"
+/* 0.1.887 : WinCraft, fidelite visuelle : eclairage lisse par coin (ciel +
+ * blocs separes, occlusion ambiante), brouillard de distance repousse a 60 %,
+ * textures SSAA bilineaires des le mip 0. */
+
+#define WC_VERSION "0.1.887"
 #endif

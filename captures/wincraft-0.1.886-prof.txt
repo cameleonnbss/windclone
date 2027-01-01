@@ -1,0 +1,10 @@
+scene jour seed=2024 time=6000 view=42,31,65 pitch=-38
+prof 1636x1162 sky=1 clear=0 blocks=9 liquid=0 entities=0 resolve=1 total=11
+prof 1636x1162 sky=0 clear=0 blocks=8 liquid=0 entities=0 resolve=1 total=9
+prof 1636x1162 sky=1 clear=0 blocks=9 liquid=0 entities=1 resolve=1 total=12
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=1 resolve=1 total=9
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=1 entities=0 resolve=1 total=9
+prof 1636x1162 sky=0 clear=0 blocks=9 liquid=2 entities=0 resolve=2 total=13
+frames=8 avg_total_ticks=9.88 avg_ms=98.8 fps=10.13 blocks=7.88 liquid=0.38 resolve=1.12 sky=0.25 entities=0.25

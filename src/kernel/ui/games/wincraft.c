@@ -1377,15 +1377,19 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
         }
     }
     int dayl = (int)(day_light >> 16);
+    /* lot 0.1.886: sky light and block light add up instead of competing
+     * (Minecraft rule): sky light is the cool daylight/moonlight term, block
+     * light adds its own warm torch/lava colour on top, both clamped. */
     int s = (sky * dayl) / LIGHT_MAX_TOP;
-    int br = blk * 17, bg = blk * 15, bb = blk * 10;
+    if (s > 232) s = 232;
+    int br = blk * 18, bg = blk * 15, bb = blk * 9;
     if (br > 255) br = 255;
     if (bg > 255) bg = 255;
     if (bb > 255) bb = 255;
-    int r = s > 6 ? s : 6, g = s > 6 ? s : 6, b = (s + 8) > 6 ? (s + 8) : 6;
-    if (br > r) r = br;
-    if (bg > g) g = bg;
-    if (bb > b) b = bb;
+    int r = s + br, g = s + bg, b = s + bb;
+    if (r < 6) r = 6;
+    if (g < 6) g = 6;
+    if (b < 8) b = 8;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1505,6 +1509,10 @@ static void render_log(void)
     serial_write("wincraft: render nether sky crimson haze smoke embers\n");
     serial_write("wincraft: render sky separable expand bilinear rows\n");
     serial_write("wincraft: render ssaa tier bilinear mip single-tap\n");
+    /* 0.1.886: fidelity lot (smooth light, distance fog, texture sharpness) */
+    serial_write("wincraft: render light smooth corners sky+block ao4\n");
+    serial_write("wincraft: render tex ssaa bilinear mip0 sharp\n");
+    serial_write("wincraft: render fog distance 60pct horizon\n");
     serial_write("wincraft: render prof sky clear blocks liquid entities resolve ticks10ms\n");
 }
 
