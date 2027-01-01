@@ -7,6 +7,7 @@
  * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
 
 /* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
+/* 0.1.863 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
 #define WC_VERSION "0.1.864"
 
 #endif

@@ -1859,12 +1859,12 @@ ferme le reste reel des listes deroulantes et le prouve par un second test QEMU.
   recherche par frappe dans la liste, pas de glisser-deposer de texte ni
   copier/coller dans les champs.
 
-## Lot navigateur 0.1.861 : trois manques de rendu et un ecart Edge
+## Lot navigateur 0.1.864 : trois manques de rendu et un ecart Edge
 
-Base : main 0.1.860 (`85208f9b`, rebase apres le lot DOOM), issue #282, branche
-`freebuff/navigateur-edge-0.1.861`. Test : `tools/tests/edge-render2.py`
-(serveur local port 8087, QEMU), captures reelles avant sur l'ISO 0.1.858 et
-apres sur l'ISO 0.1.861, ouvertes a l'oeil.
+Base : main 0.1.863 (`1e2aeffa`, rebase apres les lots DOOM, cmd 21, base Unix
+et WinCraft), issue #282, branche `freebuff/navigateur-edge-0.1.859`. Test :
+`tools/tests/edge-render2.py` (serveur local port 8087, QEMU), captures
+reelles avant sur l'ISO 0.1.858 et apres sur l'ISO 0.1.864, ouvertes a l'oeil.
 
 ### 1. `:checked` reel (avant/apres)
 
@@ -1922,9 +1922,9 @@ ne negocie pas h2. La limite precise reste celle du lot 0.1.844 ci-dessus.
 
 ### 6. Tests et limites
 
-- `edge-render2.py` : rc=0 sur l'ISO locale 0.1.861 (et sur l'ISO de release,
+- `edge-render2.py` : rc=0 sur l'ISO locale 0.1.864 (et sur l'ISO de release,
   voir rapport), captures avant rc=0 sur l'ISO 0.1.858.
-- Suite locale 0.1.861 : 17/17 rc=0 (`tar_tests`, `test-python.py` 72
+- Suite locale 0.1.864 : 17/17 rc=0 (`tar_tests`, `test-python.py` 72
   marqueurs, `edge-v2`, `edge-v2-real`, `edgechrome`, `edgecss`,
   `edge-fidelite`, `browserjs`, `tls`, `tlscert`, `browserhttps`,
   `https_real`, `navigateur-lot2`, `navigateur-lot3`, `dlprogress`,
