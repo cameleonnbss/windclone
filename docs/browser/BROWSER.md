@@ -1924,6 +1924,12 @@ ne negocie pas h2. La limite precise reste celle du lot 0.1.844 ci-dessus.
 
 - `edge-render2.py` : rc=0 sur l'ISO locale 0.1.861 (et sur l'ISO de release,
   voir rapport), captures avant rc=0 sur l'ISO 0.1.858.
+- Suite locale 0.1.861 : 17/17 rc=0 (`tar_tests`, `test-python.py` 72
+  marqueurs, `edge-v2`, `edge-v2-real`, `edgechrome`, `edgecss`,
+  `edge-fidelite`, `browserjs`, `tls`, `tlscert`, `browserhttps`,
+  `https_real`, `navigateur-lot2`, `navigateur-lot3`, `dlprogress`,
+  `edge-forms`, `edge-render2`) ; `edge-v2.py` suit la liste deroulante
+  clavier 0.1.858 (Espace ouvre, Bas puis Entree choisit).
 - Limites : SVG inline ne couvre que le sous-ensemble du decodeur SVG
   (pas de `<foreignObject>`, pas de styles SVG par feuille externe, texte SVG
   limite) ; `@supports` evalue une liste finie de proprietes/valeurs connues

@@ -306,7 +306,9 @@ def main():
         mon.key("tab"); time.sleep(0.2)   # checkbox
         mon.key("spc"); time.sleep(0.3)
         mon.key("tab"); time.sleep(0.2)   # select fr -> en
-        mon.key("spc"); time.sleep(0.3)
+        mon.key("spc"); time.sleep(0.3)   # ouvre la liste (0.1.858+)
+        mon.key("down"); time.sleep(0.2)
+        mon.key("ret"); time.sleep(0.3)   # choisit en
         mon.key("tab"); time.sleep(0.2)   # textarea
         mon.type_text("a b&c=d")
         mon.key("tab"); time.sleep(0.2)   # submit
