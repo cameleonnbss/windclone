@@ -1814,6 +1814,32 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Captures réelles de QEMU sur l'ISO 0.1.863 (vérifiées à l'œil) :
   `docs/screenshots/wincraft-0.1.863-{eau-a,eau-b,ombres,nether-a,nether-b}.png`
   et paires avant/après `wincraft-0.1.863-avant-{eau,ombres,nether}.png`.
+## Lot WinCraft 0.1.882 (arc, flèches, ficelle et plume)
+
+- **Nouvelles textures d'objets** : `resources/games/wincraft/textures/`
+  reçoit `bucket_empty.png`, `bucket_water.png`, `bucket_lava.png`,
+  `flint.png`, `flint_and_steel.png`, `quartz.png`, `bow_standby.png`,
+  `arrow.png`, `string.png`, `feather.png`, copies exactes des PNG 16×16
+  `assets/minecraft/textures/items/<nom>.png` du pack **Rosources**
+  (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, branche `development`,
+  Richie Bendall), licence **CC0 1.0 Universal** (texte dans
+  `resources/games/wincraft/LICENCE-Rosources.txt`, provenance dans
+  `resources/games/wincraft/NOTICE.md`). Aucun dessin maison : les anciennes
+  icônes de seau, de silex, de briquet et de quartz dessinées par programme
+  sont supprimées ; `tools/assets/mkwctex.py` cuit les 49 icônes dans
+  `src/kernel/ui/games/wctex_data.h`.
+- **Code** : arc, flèche, ficelle, plume, recettes, tir chargé, collisions de
+  la flèche du joueur, butins des mobs et libellés français sont du code
+  original WindClone (MIT), sans emprunt externe. Aucune nouvelle ressource
+  sonore : le tir de l'arc réutilise le son `arrow` (OpenGameArt, CC0 1.0)
+  déjà crédité.
+- **Captures** : `docs/screenshots/wincraft-0.1.882-arc.png` (QEMU réel,
+  arc tendu devant un villageois ; journal de capture : `bow draw`,
+  `bow shot charge=90 dmg=8`, `player arrow hit villager dmg=8`,
+  `mob hurt villager hp=12`).
+- Claude (Anthropic) et Freebuff sont co-auteurs du commit de ce lot.
+
 ## Lot fidélité Windows 11 0.1.867 (Liens rapides, jumplist clavier, menus FR/EN, dialogues)
 
 - Aucun fichier tiers nouveau n'a été ajouté. Le lot réutilise uniquement

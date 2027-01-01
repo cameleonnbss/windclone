@@ -368,6 +368,18 @@ public:
                 q.table_only = 0;
             }
         }
+        /* lot 0.1.877: bow (3 sticks in a curve, 3 string in a column, both
+         * orientations like Minecraft), arrows (flint above stick above
+         * feather, 4 arrows) and white wool from four string (shapeless). */
+        { int p[9] = { 0, WC_I_STICK, WC_I_STRING, WC_I_STICK, 0, WC_I_STRING,
+                       0, WC_I_STICK, WC_I_STRING };
+          add_shaped("Arc", WC_I_BOW, 1, p); }
+        { int p[9] = { WC_I_STRING, WC_I_STICK, 0, WC_I_STRING, 0, WC_I_STICK,
+                       WC_I_STRING, WC_I_STICK, 0 };
+          add_shaped("Arc", WC_I_BOW, 1, p); }
+        { int p[9] = { 0, WC_I_FLINT, 0, 0, WC_I_STICK, 0, 0, WC_I_FEATHER, 0 };
+          add_shaped("Flèches", WC_I_ARROW, 4, p); }
+        add_shapeless("Laine blanche", WC_B_WHITE_WOOL, 1, WC_I_STRING, 4);
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;

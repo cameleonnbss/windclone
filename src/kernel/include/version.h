@@ -50,5 +50,9 @@
  * seul. 0.1.879 : printf %s sans troncature. 0.1.880 : awk lit stdin
  * quand aucun fichier n'est donne. */
 
-#define WC_VERSION "0.1.881"
+/* 0.1.882 : WinCraft, combat a l'arc : arc, fleches, ficelle et plume (objets
+ * CC0 Rosources, recettes de l'etabli, arc charge et fleche en vol, butins
+ * des mobs : ficelle d'araignee, plume de poule, fleche de squelette). */
+
+#define WC_VERSION "0.1.882"
 #endif

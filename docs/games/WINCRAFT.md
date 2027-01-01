@@ -449,6 +449,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 | Souris | Regarder (la souris est capturée en jeu, Échap la libère) |
 | Clic gauche | Casser le bloc visé / frapper un mob |
 | Clic droit | Poser le bloc sélectionné, ouvrir une table ou un coffre, manger du pain |
+| Clic droit maintenu (arc) | Tendre l'arc ; le relâcher tire une flèche (1 flèche de l'inventaire, 1 à 9 dégâts selon la charge) |
 | Molette, touches 1 à 9 | Changer de case de la barre rapide (dans un conteneur : 1 à 9 envoient la pile tenue dans la case de barre rapide) |
 | C | Caméra : première personne → troisième personne derrière → troisième personne face au joueur → première personne |
 | Clic gauche dans une case | Prendre, poser, fusionner ou échanger la pile tenue |
@@ -3218,3 +3219,76 @@ Lot sur `main` 0.1.862 (`b18ea21c`, le lot WinCraft précédent livrait 0.1.855 
   l'ISO de la release : deux lancements coupés par la fin de session (journaux
   vides, aucun résultat) ; dernier rc connu = 0 sur la version 0.1.855, non
   rejoué ici pour 0.1.863.
+
+## Lot jeux 0.1.882 : arc, flèches, ficelle et plume
+
+Lot sur `main` 0.1.881 (`24e64d48`). Suite du chantier WinCraft (« exactement
+Minecraft ») : le combat à distance et la chaîne de butins qui y mène. Le
+monde reste infini par graine, sans niveaux.
+
+- **Quatre objets** (`wincraft_items.h`) : `WC_I_BOW`, `WC_I_ARROW`,
+  `WC_I_STRING`, `WC_I_FEATHER` (49 objets non blocs, 218 identifiants).
+  Recettes de l'établi (`wincraft_logic.hpp`, 85 recettes) : arc = 3 bâtons
+  en courbe (haut et bas du milieu, gauche du centre) et 3 ficelles dans la
+  colonne de droite, les deux sens comme dans Minecraft ; flèches = silex,
+  bâton, plume en colonne (4 flèches) ; laine blanche = 4 ficelles sans
+  forme. Noms français dans l'interface (Arc, Flèche, Ficelle, Plume), alias
+  `/give bow|arc|arrow|fleche|string|ficelle|feather|plume`.
+- **Textures CC0 Rosources** : 10 PNG 16×16 de
+  `assets/minecraft/textures/items/` du pack (commit `34750d94`, Richie
+  Bendall, CC0 1.0) ajoutés dans `resources/games/wincraft/textures/` et
+  cuits par `tools/assets/mkwctex.py` (`wctex_items`, 49 icônes) :
+  `bucket_empty`, `bucket_water`, `bucket_lava`, `flint`,
+  `flint_and_steel`, `quartz`, `bow_standby`, `arrow`, `string`, `feather`.
+  Les anciennes icônes de seau, de silex, de briquet et de quartz dessinées
+  par programme sont supprimées : plus aucun objet n'est dessiné par code.
+  Licence et provenance notées dans `docs/CREDITS.md` et
+  `resources/games/wincraft/NOTICE.md`.
+- **Tir de l'arc** (`bow_frame`, `fire_player_arrow`) : maintenir le clic
+  droit avec l'arc en main tend l'arc (`wincraft: bow draw`) ; la charge
+  monte de 0 à 100 ticks (1 s de jeu = pleine puissance, 10 ticks au plus
+  par image comme tout le jeu). Relâcher tire une flèche
+  (`wincraft: bow shot charge=N dmg=M`, dégâts 2 à 9, vitesse 12 à 48
+  blocs/s) si l'inventaire porte une flèche, consommée sauf en créatif
+  (sinon `wincraft: bow no arrow`) ; un relâchement avant 0,1 s ne tire pas
+  (`wincraft: bow released early`). Les flèches du joueur (kind 2) suivent
+  le regard, subissent la gravité, touchent les mobs
+  (`wincraft: player arrow hit <mob> dmg=N`, puis `mob hurt` / `mob killed`)
+  et se plantent dans les blocs en laissant une flèche ramassable
+  (`wincraft: arrow stuck`, `wincraft: arrow drop 215 count=1 at x,y,z`).
+  Le tir joue le son `arrow` existant (`wincraft: sfx arrow`). La flèche
+  avance par sous-pas d'au plus un quart de bloc (`update_arrows`,
+  `arrow_collide`) : à 48 blocs/s une image de 100 ms ferait 4,8 blocs, la
+  flèche traverse le mobile sans le toucher si on ne teste la collision
+  qu'une fois par image ; le défaut a été vu et corrigé sur cette ISO.
+- **Butins des mobs** (`damage_mob`) : l'araignée lâche 2 ficelles, la poule
+  1 plume en plus de son poulet cru, le squelette 1 flèche en plus de son
+  bâton ; les autres butins (bœuf, porc, laine) restent ceux de 0.1.810.
+- **Tests** : `tests/cxx/wincraft_logic_test.cpp` vérifie les recettes arc
+  (deux sens, motif faux refusé), flèches (4, établi seulement, ordre
+  inversé refusé), laine depuis 4 ficelles, les 85 recettes, les alias et
+  les bornes d'identifiants (218 objets) ; `make test-cxx` rc=0. Marqueurs
+  E2E ajoutés dans `tools/tests/wincraft-cheats-test.py` et
+  `tools/tests/wincraft-world-test.py` : `/give arrow 8`, `/give string 4`,
+  `/give feather 4`, `/hold bow 1`, `wincraft: bow draw`,
+  `wincraft: bow shot charge=`, `wincraft: player arrow hit <mob> dmg=`,
+  `wincraft: mob hurt <mob> hp=` (le tir vise le mob à 2 blocs par la
+  commande `v` puis `move_rel`, la boucle d'ajustement s'arrête quand le
+  regard tombe sur le centre du mob). Résultats QEMU sur l'ISO
+  `windclone-0.1.882.iso` (rc build 0) : `wincraft-cheats-test.py` 47 PASS
+  / 0 FAIL rc=0 (`bow draw`, `bow shot charge=90 dmg=8`, `player arrow hit
+  cow dmg=8`, `mob hurt cow hp=2`), `wincraft-world-test.py` 33 PASS / 0
+  FAIL rc=0, `wincraft-nether-test.py` 27 PASS / 0 FAIL rc=0,
+  `wincraft-test.py` 165 PASS / 0 FAIL rc=0, `make test-cxx` rc=0. Le
+  premier essai E2E a montré que la flèche traversait le mob sans le
+  toucher (`arrow stuck` 20 blocs plus loin) : la collision est maintenant
+  testée par sous-pas d'un quart de bloc, puis le tir touche bien.
+- **Captures** : `docs/screenshots/wincraft-0.1.882-arc.png` (QEMU réel,
+  arc tendu devant un villageois), script `tools/shots/wincraft-877-shots.py`
+  (rc=0, journal : `bow draw`, `bow shot charge=90 dmg=8`, `player arrow hit
+  villager dmg=8`, `mob hurt villager hp=12`).
+- **Limites** : pas de durabilité de l'arc (384 en Minecraft) ni d'icône
+  d'arc tendu animée (l'arc garde son icône de repos en main) ; une flèche
+  fichée dans un mob n'est pas rendue ni ramassable (seules celles plantées
+  dans un bloc le sont) ; pas encore de plume par cisaillement de mouton, ni
+  de poudre de Blaze, ni de verrues du Nether.

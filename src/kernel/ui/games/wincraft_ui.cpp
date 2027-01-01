@@ -227,6 +227,10 @@ static const char *item_name(int id)
     case WC_I_FLINT: return "Silex";
     case WC_I_FLINT_AND_STEEL: return "Briquet";
     case WC_I_QUARTZ: return "Quartz du Nether";
+    case WC_I_BOW: return "Arc";
+    case WC_I_ARROW: return "Flèche";
+    case WC_I_STRING: return "Ficelle";
+    case WC_I_FEATHER: return "Plume";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";

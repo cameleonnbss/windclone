@@ -148,6 +148,65 @@ def run(proc):
     m.type_text("give redstone 5\n")
     check(r"wincraft: cheat give 18 5\b", "/give redstone 5 adds 5 redstone ore", 8, pos)
 
+    # lot 0.1.877: bow, arrow, string, feather; the bow fires an arrow
+    pos = len(log_text())
+    m.type_text("/give arrow 8\n")
+    check(r"wincraft: cheat give 215 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
+    m.type_text("/give string 4\n")
+    check(r"wincraft: cheat give 216 4\b", "/give string 4 adds 4 string", 8, pos)
+    m.type_text("/give feather 4\n")
+    check(r"wincraft: cheat give 217 4\b", "/give feather 4 adds 4 feathers", 8, pos)
+    m.type_text("/mob villager 3\n")
+    check(r"wincraft: mob spawn villager dist=3", "/mob villager 3 spawns a villager 3 blocks ahead", 8, pos)
+    m.type_text("/hold bow 1\n")
+    check(r"wincraft: cheat hold 214 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
+    txt = log_text()
+    if ("wincraft: pointer captured" not in txt or
+            txt.rfind("wincraft: pointer released") > txt.rfind("wincraft: pointer captured")):
+        pos = len(log_text())
+        m.click(512, 400)
+        check(r"wincraft: pointer captured", "a click in the view captures the pointer", 8, pos)
+    pos = len(log_text())
+    m.type_text("/mob villager 2\n")  # close villager straight ahead: aim at its body
+    try:
+        ms = wait_for(r"wincraft: mob spawn villager dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
+        vx, vy, vz = [int(v) for v in ms.groups()]
+        print("PASS: a villager stands 2 blocks ahead in the line of fire")
+    except RuntimeError:
+        fail("the villager spawn for the bow test")
+        vx, vy, vz = 0, 0, 0
+    import math
+    for _ in range(8):
+        pv = len(log_text())
+        m.type_text("v")
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
+        px_v, py_v, pz_v, yaw_v, pitch_v = [int(v) for v in mv.groups()]
+        dx = vx + 0.5 - (px_v + 0.5); dz = vz + 0.5 - (pz_v + 0.5)
+        dy = vy + 1.0 - (py_v + 1.62)
+        tyaw = int(round(math.atan2(dx, -dz) * 1024 / (2 * math.pi)))
+        dyaw = ((tyaw - yaw_v + 512) & 1023) - 512
+        tpitch = int(round(math.atan2(dy, math.hypot(dx, dz)) * 1024 / (2 * math.pi)))
+        dp = tpitch - pitch_v
+        if abs(dyaw) <= 4 and abs(dp) <= 4:
+            break
+        m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+        time.sleep(0.4)
+    print("aim view: pos=%s yaw=%d pitch=%d target yaw=%d pitch=%d" %
+          ((px_v, py_v, pz_v), yaw_v, pitch_v, tyaw, tpitch))
+    bow_pos = len(log_text())
+    m.qmp.button("right", True)
+    t0 = time.time()
+    while time.time() - t0 < 6.0 and "wincraft: bow draw" not in log_text()[bow_pos:]:
+        time.sleep(0.1)
+    time.sleep(1.2)
+    m.qmp.button("right", False)
+    check(r"wincraft: bow draw", "holding the right button draws the bow", 10, bow_pos)
+    check(r"wincraft: bow shot charge=\d+ dmg=\d+", "releasing the right button fires an arrow", 15, bow_pos)
+    check(r"wincraft: player arrow hit (?:villager|cow|pig|chicken|sheep|zombie|skeleton|spider|creeper) dmg=\d+",
+          "the arrow hits a mob in its path", 15, bow_pos)
+    check(r"wincraft: mob hurt (?:villager|cow|pig|chicken|sheep|zombie|skeleton|spider|creeper) hp=\d+",
+          "the mob loses health from the arrow", 8, bow_pos)
+
     # '/' starts the prompt with a slash.
     pos = len(log_text())
     m.type_text("/time set night\n")

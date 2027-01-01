@@ -1400,7 +1400,7 @@ static uint32_t torch_anim[4][256];    /* torch sprite 16x16, 4 flame frames (0 
 static uint32_t rt_torch_tex[2][256];  /* redstone torch sprite 16x16: 0 lit, 1 unlit */
 static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
-static uint32_t item_tex[48][256];     /* 16x16 item icons, 0 = transparent */
+static uint32_t item_tex[WC_ITEM_COUNT - WC_BLOCK_COUNT][256];     /* 16x16 item icons, 0 = transparent */
 static uint32_t title_bg[256 * 256];
 /* Title panorama: the four side faces of the Rosources panorama, joined into
  * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
@@ -1420,9 +1420,9 @@ static uint32_t title_bg[256 * 256];
 #include "wcenv_data.h"
 #include "wcsel_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
-typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_BUCKET - WC_I_STICK &&
-                                  WCTEX_ITEM_COUNT <= 48 &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 45) ? 1 : -1];
+typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_FEATHER - WC_I_STICK + 1 &&
+                                  WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_I_STICK &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 49) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1520,25 +1520,6 @@ static void tex_tint(int dst, int src, int r, int g, int b)
         tex_atlas[dst][i] = (c == 0) ? 0 : (((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb);
     }
 }
-static void gen_bucket_icon(int it, int fill)
-{
-    /* 16x16 bucket: rim and body in light grey, dark inside; fill 1 = water,
-     * 2 = lava (the liquid stands in the open top) */
-    static const uint32_t rim = 0xC8CCD0, side = 0xA4A8AC, dark = 0x585C60;
-    static const uint32_t wat = 0x3C6ED2, lav = 0xE06A1E;
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++) {
-            uint32_t c = 0;
-            int inset = y >= 11 ? 1 : 0;
-            if (y == 3 && x >= 3 && x <= 12) c = rim;
-            else if (y >= 4 && y <= 13 && x >= 3 + inset && x <= 12 - inset) {
-                if (x == 3 + inset || x == 12 - inset || y == 13) c = side;
-                else if (fill && y >= 5) c = fill == 2 ? lav : wat;
-                else c = dark;
-            } else if (y == 2 && x >= 5 && x <= 10) c = side;   /* handle */
-            item_tex[it][y * 16 + x] = c;
-        }
-}
 static void gen_textures(void)
 {
     for (int t = 0; t < T_BAKED_END; t++)
@@ -1555,9 +1536,12 @@ static void gen_textures(void)
         tex_atlas[T_LAVA][i] = lava_anim[0][i];
     }
     for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
-    for (int it = 0; it < WC_ITEM_COUNT - WC_BLOCK_COUNT && it < 48; it++)
+    for (int it = 0; it < WC_ITEM_COUNT - WC_BLOCK_COUNT; it++)
         for (int i = 0; i < 256; i++)
             item_tex[it][i] = it < WCTEX_ITEM_COUNT ? wctex_items[it][i] : 0;
+    /* lot 0.1.877: item textures of buckets, flint, quartz, bow, arrow,
+     * string and feather come straight from the CC0 Rosources pack, like
+     * every other icon (no icon drawn by program any more). */
     /* lot 0.1.810: farmland (dark tilled dirt) and the four wheat stages
      * tinted from the CC0 dirt and tall grass tiles: young green to ripe
      * golden. No new artwork, only colour shifts of existing CC0 tiles. */
@@ -1583,39 +1567,8 @@ static void gen_textures(void)
      * and planks tiles (dark maroon bricks), no new artwork */
     tex_tint(T_NETHER_BRICKS, T_BRICK, 150, 105, 105);
     tex_tint(T_NETHER_FENCE, T_PLANKS, 150, 105, 105);
-    /* lot 0.1.831: item icons for flint, flint and steel and nether quartz
-     * (procedural 16x16 sprites, no new asset) */
-    {
-        static const uint32_t steel = 0xC8CCD0, steel_d = 0x8C9094, fl = 0x3A3A40, fl_h = 0x6A6A74;
-        static const uint32_t qz = 0xF0EEF8, qz_d = 0xC8C2D8;
-        int fi = WC_I_FLINT - WC_I_STICK;
-        int si = WC_I_FLINT_AND_STEEL - WC_I_STICK;
-        int qi = WC_I_QUARTZ - WC_I_STICK;
-        for (int y = 0; y < 16; y++)
-            for (int x = 0; x < 16; x++) {
-                uint32_t cf = 0, cs = 0, cq = 0;
-                /* flint: dark shard from (3,4) to (12,12) */
-                if (y >= 4 && y <= 12 && x >= 3 && x <= 12) {
-                    if (y <= 5 + (x - 3) / 2 || y >= 7 - (x - 3) / 3)
-                        cf = ((x + y) & 1) ? fl : fl_h;
-                }
-                /* flint and steel: steel C on the top left, flint at bottom right */
-                if ((x >= 2 && x <= 7 && (y == 3 || y == 6)) || (y >= 3 && y <= 6 && (x == 2 || x == 7))) cs = steel;
-                if (x >= 8 && x <= 12 && y >= 8 && y <= 12 && ((x + y) & 1)) cs = fl;
-                if (x >= 8 && x <= 12 && y >= 8 && y <= 12 && !((x + y) & 1)) cs = fl_h;
-                /* quartz: white crystal diamond in the middle */
-                {
-                    int dx = x - 8, dy = y - 8;
-                    if (dx < 0) dx = -dx;
-                    if (dy < 0) dy = -dy;
-                    if (dx + dy <= 5) cq = (dx + dy <= 2) ? qz : qz_d;
-                }
-                item_tex[fi][y * 16 + x] = cf;
-                item_tex[si][y * 16 + x] = cs;
-                item_tex[qi][y * 16 + x] = cq;
-            }
-        (void)steel_d;
-    }
+    /* four wheat stages: young green to ripe golden, tinted from the CC0
+     * tall grass tile, no new artwork */
     for (int st = 0; st < 4; st++) {
         int tr = st == 3 ? 255 : 120 + st * 35;
         int tg = st == 3 ? 225 : 220;
@@ -1714,9 +1667,9 @@ static void gen_textures(void)
             uint32_t p = tex_atlas[T_PLANKS][i];
             tex_atlas[T_BED_SIDE][i] = y < TEX_SIZE * 3 / 8 ? bl : p;
         }
-    gen_bucket_icon(WC_I_BUCKET - WC_I_STICK, 0);
-    gen_bucket_icon(WC_I_WATER_BUCKET - WC_I_STICK, 1);
-    gen_bucket_icon(WC_I_LAVA_BUCKET - WC_I_STICK, 2);
+    /* lot 0.1.877: bow, arrow, string and feather also come from the CC0
+     * Rosources pack (wctex_items); the old program-drawn bucket icons and
+     * flint/quartz sprites are gone. */
 
     /* title background: 16x16 tiles of dirt, slightly dark, cached 256x256 */
     for (int ty = 0; ty < 16; ty++)
@@ -2055,6 +2008,9 @@ static int active;
 static int g_state = WC_SC_TITLE;
 static int g_prev_screen = WC_SC_TITLE;
 static int mine_prog, mine_need, mine_x, mine_y, mine_z;   /* held left button */
+/* lot 0.1.877: bow draw state (right button held, charge in 100 Hz ticks,
+ * full power at 100 ticks = 1 s like Minecraft) */
+static int bow_drawing, bow_charge;
 static int g_focused;
 static int need_recenter;
 /* Pointer lock in the 3D view (Minecraft style): the pointer is free when the
@@ -3535,16 +3491,18 @@ static int damage_mob(int i, int dmg)
         wincraft_log("mob killed");
         log_mob("mob killed", m->type);
         /* loot on the ground (lot 0.1.810): meat, wool, skeleton stick */
-        int li = 0, ln = 0;
+        int li = 0, ln = 0, li2 = 0, ln2 = 0;
         switch (m->type) {
-        case 2: li = WC_I_STICK; ln = 1; break;
+        case 2: li = WC_I_STICK; ln = 1; li2 = WC_I_ARROW; ln2 = 1; break;
+        case 3: li = WC_I_STRING; ln = 2; break;
         case 4: li = WC_I_RAW_BEEF; ln = 2; break;
         case 5: li = WC_I_RAW_PORK; ln = 2; break;
-        case 6: li = WC_I_RAW_CHICKEN; ln = 1; break;
+        case 6: li = WC_I_RAW_CHICKEN; ln = 1; li2 = WC_I_FEATHER; ln2 = 1; break;
         case 7: li = WC_B_WHITE_WOOL; ln = 1; break;
         default: break;
         }
         if (li) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, ln, "mob drop");
+        if (li2) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li2, ln2, "mob drop");
         return 1;
     }
     serial_write("wincraft: mob hurt ");
@@ -3910,6 +3868,9 @@ static void redstone_update_around(int cx, int cy, int cz)
 static void key_place_or_use(void)
 {
     int sel = wcui_selected_item();
+    /* lot 0.1.877: the bow is drawn while the right button is held and
+     * released in bow_frame(), not on the click edge */
+    if (sel == WC_I_BOW) return;
     /* food: bread, cooked and raw meats (food_value in wincraft_logic.hpp) */
     if (wcui_is_food(sel) > 0) {
         char lb[64]; int n = 0;
@@ -4801,6 +4762,114 @@ static void update_day(int ticks)
 
 /* End of level screen removed in lot 0.1.807 (no levels: endless world). */
 
+/* lot 0.1.877: the player's bow. Right button held with the bow in hand
+ * charges (0..100 ticks, full power after 1 s); releasing fires one arrow
+ * from the inventory along the look direction, like Minecraft: speed and
+ * damage grow with the charge (1 to 9), no shot below 0.1 s or without an
+ * arrow. The arrow is the same projectile as the skeleton's (kind 2 = the
+ * player's) and is recovered when it sticks in a block. */
+static void fire_player_arrow(int charge)
+{
+    int slot = -1;
+    for (int i = 0; i < MAX_ARROWS; i++) if (!arrows[i].alive) { slot = i; break; }
+    if (slot < 0) { wincraft_log("bow no room"); return; }
+    if (!creative) {
+        if (wcui_inv_count(WC_I_ARROW) <= 0 || !wcui_inv_take(WC_I_ARROW, 1)) {
+            wincraft_log("bow no arrow");
+            return;
+        }
+    }
+    int fx, fy, fz, rx, rz, ux, uy, uz;
+    look_vectors(&fx, &fy, &fz, &rx, &rz, &ux, &uy, &uz);
+    int dmg = 2 + (charge * 7) / 100;
+    fix speed = (fix)(12 * FQ + charge * (36 * FQ) / 100);
+    struct arrow *a = &arrows[slot];
+    a->alive = 1; a->life = 1200; a->dmg = dmg; a->kind = 2;
+    a->x = px; a->y = py + EYE_HEIGHT - FQ / 16; a->z = pz;
+    a->vx = fmul(fx, speed);
+    a->vy = fmul(fy, speed);
+    a->vz = fmul(fz, speed);
+    serial_write("wincraft: bow shot charge=");
+    serial_write_dec((uint64_t)charge);
+    serial_write(" dmg=");
+    serial_write_dec((uint64_t)dmg);
+    serial_write("\n");
+    sfx(SFX_ARROW);
+}
+
+static void bow_frame(int held, int can, int steps)
+{
+    int sel = wcui_selected_item();
+    if (!can || sel != WC_I_BOW) { bow_drawing = 0; bow_charge = 0; return; }
+    if (held) {
+        if (!bow_drawing) {
+            bow_drawing = 1; bow_charge = 0;
+            wincraft_log("bow draw");
+        }
+        bow_charge += steps;
+        if (bow_charge > 100) bow_charge = 100;
+    } else if (bow_drawing) {
+        int charge = bow_charge;
+        bow_drawing = 0; bow_charge = 0;
+        if (charge >= 10) fire_player_arrow(charge);
+        else wincraft_log("bow released early");
+    }
+}
+
+/* One arrow position: returns 1 when the arrow ended (hit a mob, the player
+ * or a solid block). The projectile is tested at every substep so a fast
+ * player arrow (up to 48 blocks/s, 4.8 blocks in a 100 ms frame) cannot
+ * tunnel through a mob between two frames. */
+static int arrow_collide(struct arrow *a)
+{
+    int bx = a->x >> 16, by = a->y >> 16, bz = a->z >> 16;
+    if (a->kind == 2) {
+        /* player arrow: hits a mob, then falls as a recoverable arrow */
+        int hit = -1;
+        for (int mi = 0; mi < MAX_MOBS; mi++) {
+            struct mob *m = &mobs[mi];
+            if (!m->alive) continue;
+            fix ddx = a->x - m->x, ddz = a->z - m->z;
+            if (ddx < 0) ddx = -ddx;
+            if (ddz < 0) ddz = -ddz;
+            if (ddx < 3 * FQ / 4 && ddz < 3 * FQ / 4 &&
+                a->y >= m->y - FQ / 4 &&
+                a->y <= m->y + mobdefs[m->type].height_q + FQ / 4) { hit = mi; break; }
+        }
+        if (hit >= 0) {
+            a->alive = 0;
+            serial_write("wincraft: player arrow hit ");
+            serial_write(mob_name(mobs[hit].type));
+            serial_write(" dmg=");
+            serial_write_dec((uint64_t)a->dmg);
+            serial_write("\n");
+            damage_mob(hit, a->dmg);
+            return 1;
+        }
+        if (solid_at(bx, by, bz)) {
+            a->alive = 0;
+            wincraft_log("arrow stuck");
+            spawn_item_drop_at(a->x, a->y, a->z, WC_I_ARROW, 1, "arrow drop");
+            return 1;
+        }
+        return 0;
+    }
+    if (solid_at(bx, by, bz)) { a->alive = 0; return 1; }
+    fix dx = px - a->x, dy = (py + 1 * FQ) - a->y, dz = pz - a->z;
+    if ((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz < (int64_t)(FQ) * FQ) {
+        a->alive = 0;
+        if (a->kind == 1) {
+            wincraft_log("fireball hit");
+            hurt_player(a->dmg ? a->dmg : 5, "blaze fireball");
+        } else {
+            wincraft_log("arrow hit");
+            hurt_player(a->dmg ? a->dmg : 2, "arrow");
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void update_arrows(fix dt)
 {
     for (int i = 0; i < MAX_ARROWS; i++) {
@@ -4808,20 +4877,19 @@ static void update_arrows(fix dt)
         if (!a->alive) continue;
         a->life--;
         if (a->life <= 0) { a->alive = 0; continue; }
-        a->vy -= fmul(6 * FQ, dt);
-        a->x += fmul(a->vx, dt); a->y += fmul(a->vy, dt); a->z += fmul(a->vz, dt);
-        int bx = a->x >> 16, by = a->y >> 16, bz = a->z >> 16;
-        if (solid_at(bx, by, bz)) { a->alive = 0; continue; }
-        fix dx = px - a->x, dy = (py + 1 * FQ) - a->y, dz = pz - a->z;
-        if ((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz < (int64_t)(FQ) * FQ) {
-            a->alive = 0;
-            if (a->kind == 1) {
-                wincraft_log("fireball hit");
-                hurt_player(a->dmg ? a->dmg : 5, "blaze fireball");
-            } else {
-                wincraft_log("arrow hit");
-                hurt_player(a->dmg ? a->dmg : 2, "arrow");
-            }
+        /* substeps of at most a quarter block of travel */
+        fix mv = a->vx < 0 ? -a->vx : a->vx;
+        if (a->vy < 0 ? -a->vy > mv : a->vy > mv) mv = a->vy < 0 ? -a->vy : a->vy;
+        if (a->vz < 0 ? -a->vz > mv : a->vz > mv) mv = a->vz < 0 ? -a->vz : a->vz;
+        fix travel = fmul(mv, dt);
+        int n = (int)(travel / (FQ / 4)) + 1;
+        if (n < 1) n = 1;
+        if (n > 16) n = 16;
+        fix sdt = (fix)(dt / n);
+        for (int s = 0; s < n; s++) {
+            a->vy -= fmul(6 * FQ, sdt);
+            a->x += fmul(a->vx, sdt); a->y += fmul(a->vy, sdt); a->z += fmul(a->vz, sdt);
+            if (arrow_collide(a)) break;
         }
     }
 }
@@ -4837,7 +4905,7 @@ static void make_drop_tex(struct drop *d)
         for (int i = 0; i < 256; i++) d->tex[i] = src[i];
     } else {
         int k = id - WC_I_STICK;
-        if (k >= 0 && k < WC_ITEM_COUNT - WC_BLOCK_COUNT && k < 48)
+        if (k >= 0 && k < WC_ITEM_COUNT - WC_BLOCK_COUNT)
             for (int i = 0; i < 256; i++) d->tex[i] = item_tex[k][i];
     }
 }
@@ -7080,7 +7148,6 @@ static void world_stream_tick(void)
 int wincraft_frame(int mx, int my, int left, int right, int focused,
                    int wx, int wy, int ww, int wh)
 {
-    (void)right;
     if (!active) return 0;
     g_focused = focused;
     wcui_set_mouse(mx - wx, my - wy);
@@ -7152,6 +7219,9 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     }
     update_day(steps);
     if (g_state == WC_SC_PLAY) {
+        bow_frame(focused && pointer_locked && !cheat_open ? right : 0,
+                  g_state == WC_SC_PLAY && focused && pointer_locked && !cheat_open,
+                  steps);
         update_player(dt, steps);
         update_mobs(dt);
         update_drops(dt, steps);

@@ -158,6 +158,14 @@ enum {
     WC_I_FLINT,
     WC_I_FLINT_AND_STEEL,
     WC_I_QUARTZ,
+    /* lot 0.1.877: bow, arrow, string and feather (CC0 Rosources 16x16 art,
+     * crafted at the table: bow from sticks and string, arrows from flint,
+     * stick and feather; spiders drop string, chickens feathers, skeletons
+     * arrows) */
+    WC_I_BOW,
+    WC_I_ARROW,
+    WC_I_STRING,
+    WC_I_FEATHER,
     WC_ITEM_COUNT
 };
 

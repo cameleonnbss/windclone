@@ -98,7 +98,13 @@ ITEMS = ["stick", "wood_pickaxe", "wood_sword", "bread", "coal",
          "wood_hoe", "stone_hoe", "iron_hoe", "gold_hoe", "diamond_hoe",
          "wheat", "wheat_seeds",
          "raw_beef", "cooked_beef", "raw_pork", "cooked_pork",
-         "raw_chicken", "cooked_chicken"]
+         "raw_chicken", "cooked_chicken",
+         # lot 0.1.877: the CC0 Rosources 16x16 item art for buckets, flint,
+         # quartz and the new bow, arrow, string and feather (all copied
+         # texel for texel from the pack, no drawing by program any more)
+         "bucket_empty", "bucket_water", "bucket_lava",
+         "flint", "flint_and_steel", "quartz",
+         "bow_standby", "arrow", "string", "feather"]
 
 # lot 0.1.807: stone, iron and diamond pickaxes are the CC0 wood_pickaxe
 # artwork with the metal head re-coloured (the head is the top arc, rows

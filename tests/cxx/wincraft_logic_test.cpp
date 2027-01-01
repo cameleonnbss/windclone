@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 81);   /* 56 + stone, iron and diamond pickaxes (0.1.807) */
+    CHECK(c.n == 85);   /* 56 + stone, iron and diamond pickaxes (0.1.807), bow x2, arrows, wool (0.1.877) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -262,6 +262,38 @@ int main()
       for (int i = 0; i < 3; i++) { gid[i] = WC_I_WHEAT; gn[i] = 1; }
       CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
       CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BREAD && on == 1); }
+    /* lot 0.1.877: bow (3 sticks curve + 3 string column, both
+     * orientations, table only), arrows (flint, stick, feather -> 4) and
+     * white wool from four string. */
+    { clear_grid(gid, gn);
+      int bp[9] = { 0, WC_I_STICK, WC_I_STRING, WC_I_STICK, 0, WC_I_STRING,
+                    0, WC_I_STICK, WC_I_STRING };
+      for (int i = 0; i < 9; i++) { gid[i] = bp[i]; gn[i] = bp[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BOW && on == 1);
+      for (int i = 0; i < 9; i++) { gid[i] = bp[(i / 3) * 3 + (2 - i % 3)]; gn[i] = gid[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BOW && on == 1);
+      clear_grid(gid, gn);
+      for (int i = 0; i < 9; i++) { gid[i] = bp[i]; gn[i] = bp[i] ? 1 : 0; }
+      gid[1] = WC_I_STRING; gid[2] = WC_I_STICK;   /* wrong shape: top row swapped */
+      CHECK(!c.match_grid(gid, gn, 3, &oid, &on, &ri));
+      clear_grid(gid, gn); }
+    { clear_grid(gid, gn);
+      int ap[9] = { 0, WC_I_FLINT, 0, 0, WC_I_STICK, 0, 0, WC_I_FEATHER, 0 };
+      for (int i = 0; i < 9; i++) { gid[i] = ap[i]; gn[i] = ap[i] ? 1 : 0; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_ARROW && on == 4);
+      CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));   /* three tall: table only */
+      clear_grid(gid, gn);
+      for (int i = 0; i < 9; i++) { gid[i] = ap[i]; gn[i] = ap[i] ? 1 : 0; }
+      gid[1] = WC_I_FEATHER; gid[7] = WC_I_FLINT;   /* feather and flint swapped */
+      CHECK(!c.match_grid(gid, gn, 3, &oid, &on, &ri)); }
+    { clear_grid(gid, gn);
+      gid[0] = WC_I_STRING; gn[0] = 4;
+      CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_WHITE_WOOL && on == 1);
+      gn[0] = 3;
+      CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri)); }
+    CHECK(stack_max(WC_I_BOW) == 64 && stack_max(WC_I_ARROW) == 64 &&
+          stack_max(WC_I_STRING) == 64 && stack_max(WC_I_FEATHER) == 64);
+    CHECK(!is_tool(WC_I_BOW) && food_value(WC_I_FEATHER) == 0);
     { clear_grid(gid, gn);
       int p9[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
       for (int i = 0; i < 9; i++) { gid[i] = p9[i]; gn[i] = p9[i] ? 1 : 0; }
@@ -341,7 +373,7 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 214);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831, 2 fortress blocks 0.1.844 */
+    CHECK((int)WC_ITEM_COUNT == 218);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831, 2 fortress blocks 0.1.844, bow/arrow/string/feather 0.1.877 */
     CHECK((int)WC_BLOCK_COUNT == 169);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
@@ -431,7 +463,14 @@ int main()
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
         CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
-        CHECK(wc_cheat_parse_line("/give 214 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 214 1", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give bow", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give arc", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give arrow 8", &c) == 0 && c.item == WC_I_ARROW && c.count == 8);
+        CHECK(wc_cheat_parse_line("/give string 4", &c) == 0 && c.item == WC_I_STRING && c.count == 4);
+        CHECK(wc_cheat_parse_line("/give feather", &c) == 0 && c.item == WC_I_FEATHER);
+        CHECK(wc_cheat_parse_line("/give plume", &c) == 0 && c.item == WC_I_FEATHER);
         CHECK(wc_cheat_parse_line("/give obsidian", &c) == 0 && c.item == WC_B_OBSIDIAN);
         CHECK(wc_cheat_parse_line("/digest 123456 -987654", &c) == 0 &&
               c.kind == WC_CHEAT_DIGEST && c.a == 123456 && c.b == -987654);

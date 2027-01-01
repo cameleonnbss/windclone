@@ -74,6 +74,11 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "flint", WC_I_FLINT }, { "silex", WC_I_FLINT },
         { "flint_and_steel", WC_I_FLINT_AND_STEEL }, { "briquet", WC_I_FLINT_AND_STEEL },
         { "quartz", WC_I_QUARTZ },
+        /* lot 0.1.877: bow, arrow, string and feather */
+        { "bow", WC_I_BOW }, { "arc", WC_I_BOW },
+        { "arrow", WC_I_ARROW }, { "fleche", WC_I_ARROW },
+        { "string", WC_I_STRING }, { "ficelle", WC_I_STRING },
+        { "feather", WC_I_FEATHER }, { "plume", WC_I_FEATHER },
         { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },

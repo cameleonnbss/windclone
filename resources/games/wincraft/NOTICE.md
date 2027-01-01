@@ -207,6 +207,25 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   `tools/assets/mkwchires.py`, cuisson dans `wctex_data.h`.
 - Aucun fichier de Mojang, aucune texture ou code proprietaire.
 
+## Lot 0.1.877 : objets de l'arc (canvas Rosources)
+
+- `textures/bucket_empty.png`, `textures/bucket_water.png`,
+  `textures/bucket_lava.png`, `textures/flint.png`,
+  `textures/flint_and_steel.png`, `textures/quartz.png`,
+  `textures/bow_standby.png`, `textures/arrow.png`, `textures/string.png`,
+  `textures/feather.png` : copies exactes des PNG 16×16
+  `assets/minecraft/textures/items/<nom>.png` du pack **Rosources**
+  (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, branche `development`,
+  Richie Bendall, **CC0 1.0 Universal**, `LICENCE-Rosources.txt`).
+- `tools/assets/mkwctex.py` les cuit tels quels dans `wctex_data.h`
+  (`wctex_items`, 49 icônes) ; `wincraft.c` les affiche sans retouche. Les
+  anciennes icônes de seau, de silex et de briquet dessinées par programme
+  sont supprimées : tous les objets viennent du pack. Aucun dessin maison,
+  aucun fichier de Mojang.
+- Aucune nouvelle ressource sonore : le tir de l'arc réutilise le son
+  `arrow` (OpenGameArt, CC0 1.0) déjà crédité.
+
 ## Lot 0.1.837 : retour aux textures 16x16 natives (aucune ressource nouvelle)
 
 - Les tuiles 64x64 de `hires/` (ambientCG, CC0 1.0), le script
