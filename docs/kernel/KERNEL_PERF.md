@@ -2341,13 +2341,15 @@ avant = base 0.1.882, apres = ISO 0.1.883 du lot (memes mesures apres fusion sur
   | socket | 1 670 cycles/appel | 1 727-1 790 |
   | send 8 o | 5 014 cycles/appel | 4 231-5 290 |
   | recv 8 o | 5 075 cycles/appel | 5 813-6 400 |
-  | bulk | **100 Kio/s** (29 272 cycles/o) | **124-365 Kio/s** (23 556 a 8 177 cycles/o) |
+  | bulk | **100 Kio/s** (29 272 cycles/o) | **124-609 Kio/s** (23 556 a 4 930 cycles/o) |
 
-  Gain bulk : ~1,2 a 3,6x selon le bruit de l'hote TCG (124 Kio/s releve
-  pendant `make test-net` complet, 156-365 Kio/s en scenarios isoles). La base
-  0.1.882 reste a 100 Kio/s (4 ticks par aller-retour echo) ; apres, le
-  pompage IRQ + `tcp_pump_all()` dans `SYS_SEND` emet la rafale sans attendre
-  le tick (releves intermediaires : 290 et 365 Kio/s sur hote calme).
+  Gain bulk : ~1,2 a 6x selon le bruit de l'hote TCG (124 Kio/s pendant le
+  `make test-net` du lot 0.1.883 ; 609 Kio/s / 4 930 cycles/o releve dans
+  `make test-net` sur l'ISO 0.1.885 fusionnee ; 156-365 Kio/s en scenarios
+  isoles). La base 0.1.882 reste a 100 Kio/s (4 ticks par aller-retour echo) ;
+  apres, le pompage IRQ + `tcp_pump_all()` dans `SYS_SEND` emet la rafale sans
+  attendre le tick (releves intermediaires : 290, 365 et 609 Kio/s sur hote
+  calme).
   `send`/`recv` sont dans la variation de l'hote. `tests/cxx/tcp_test.c` :
   44 controles verts (fenetre multi-segments, go-back-N RTO, ACK differe,
   dup ACK, fenetre pair, comptabilite 65536).
@@ -2394,9 +2396,11 @@ avant = base 0.1.882, apres = ISO 0.1.883 du lot (memes mesures apres fusion sur
 
 - `make -j4 windclone.iso` : rc=0 (ISO 0.1.883 puis reconstruction 0.1.885 apres fusion main).
 - `make test-cxx` : rc=0 (`tcp_test` 44 controles, tous les bancs hote verts).
-- `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000, bulk 124 Kio/s).
+- `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000, bulk 124 Kio/s sur 0.1.883 puis 609 Kio/s sur 0.1.885 fusionnee).
 - `make test-pe` : rc=0 (`TEST-PE OK` puis `BIOS boot OK`).
 - `make test-pe-seh` : rc=0 (`TEST-PE-SEH OK`, `SECOND-BOOT OK`, tous les lots 1 a 15 et seconde boot rejoues en entier).
+
+Tous ces tests ont ete rejoues a l'identique sur l'ISO 0.1.885 apres fusion de main 0.1.884 : `test-cxx` rc=0, `test-net` rc=0 (bulk 609 Kio/s), `test-pe` rc=0, `test-pe-seh` rc=0.
 
 ### Reste
 
