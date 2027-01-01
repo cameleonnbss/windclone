@@ -1917,3 +1917,8 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code tiers ajoute : augmentation de `SH_LIST_ITEMS` dans `sh.c` et
   mise a jour des tests, code original WindClone (MIT). Aucune nouvelle
   capture ni ressource.
+
+## Base Unix 0.1.878 (issue #294)
+
+- Aucun code tiers ajoute : condition `RK_BEGIN` dans `awk.c` (comportement
+  POSIX documente par la specification awk), code original WindClone (MIT).

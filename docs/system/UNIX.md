@@ -2624,3 +2624,20 @@ liste apres les 15 controles `od` ajoutes en 0.1.873.
 - `tests/host/sh_tests.sh` reste a 204/0 ; `make -n windclone.iso` rc=0.
 - Le lot reprend les correctifs 0.1.875/0.1.876 (shell ISO, `tr '\0'`,
   regle Makefile `libmodb.a`). ISO, sha256 et rejeu final notes ci-dessous.
+
+## Base Unix 0.1.878 : awk sans entree pour un programme BEGIN seul (issue #294)
+
+Lot sur main 0.1.877 (`6e6b2f5e0`, branche `freebuff/unix-base-878`). Le tag
+`v0.1.877` reste en place ; sa release est publiee mais le scenario QEMU
+`coreutils` sur l'ISO telechargee echouait encore sur 2 controles
+(`uniq_long`, `cut_long_chars`, rc=1) : `line=$(awk 'BEGIN { ... }')` lisait
+l'entree standard du terminal et sortait `awk: no input files, and stdin here
+is the keyboard`, donc la ligne de 1050 octets etait vide.
+
+- `awk.c` : si toutes les regles sont `RK_BEGIN`, aucune entree n'est lue ni
+  exigee (POSIX) ; les regles normales/END demandent toujours l'entree.
+- Verifie sur l'ISO 0.1.878 par le scenario QEMU `coreutils` rc=0,
+  `coretest: ALL OK` (115 controles), ainsi que `shelltest`, `texttools` et
+  `toytools` rc=0.
+- Reprend 0.1.873 a 0.1.877 (fonctionnalites Unix, correctifs shell ISO,
+  `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512).

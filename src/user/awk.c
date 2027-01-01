@@ -602,18 +602,28 @@ void _start(int argc, char **argv)
     }
 
     if (!g_awk.exiting) {
-        int files = argc - i;
-        if (files <= 0 && !wc_stdin_piped())
-            awk_die("no input files, and stdin here is the keyboard");
-        char line[AW_LINE];
-        int first = 0;
-        const char *name = NULL;
-        int r;
-        while (!g_awk.exiting &&
-               (r = awk_next_line(&g_in, line, (int)sizeof line, &first, &name)) == 1) {
-            if (aw_run_record(&g_awk, line, name, first) < 0) {
-                awk_err(g_awk.err, NULL, NULL);
-                wc_exit(2);
+        /* POSIX: a program made only of BEGIN rules reads no input. */
+        int need_input = 0;
+        for (int ri = 0; ri < g_awk.nrules; ri++) {
+            if (g_awk.rules[ri].kind != RK_BEGIN) {
+                need_input = 1;
+                break;
+            }
+        }
+        int r = 0;
+        if (need_input) {
+            int files = argc - i;
+            if (files <= 0 && !wc_stdin_piped())
+                awk_die("no input files, and stdin here is the keyboard");
+            char line[AW_LINE];
+            int first = 0;
+            const char *name = NULL;
+            while (!g_awk.exiting &&
+                   (r = awk_next_line(&g_in, line, (int)sizeof line, &first, &name)) == 1) {
+                if (aw_run_record(&g_awk, line, name, first) < 0) {
+                    awk_err(g_awk.err, NULL, NULL);
+                    wc_exit(2);
+                }
             }
         }
         if (r < 0)

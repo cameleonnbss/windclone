@@ -44,8 +44,8 @@
 /* 0.1.876 : correction du build propre (regle Makefile build/libmodb.a
  * manquante depuis 0.1.874) ; reprend les correctifs shell ISO 0.1.875. */
 
-/* 0.1.877 : SH_LIST_ITEMS 256 -> 512 : coreutilstest.sh depasse 256
- * controles apres les ajouts od de 0.1.873 (syntax error list too long). */
+/* 0.1.877 : SH_LIST_ITEMS 512 pour coreutilstest. 0.1.878 : awk sans
+ * entree quand le programme n'a que des regles BEGIN. */
 
-#define WC_VERSION "0.1.877"
+#define WC_VERSION "0.1.878"
 #endif
