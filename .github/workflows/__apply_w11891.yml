@@ -17,7 +17,7 @@ jobs:
       - name: apply
         run: |
           set -e
-          curl -fsSL "https://tmpfiles.org/dl/w1eoeZiXkK1W/w11891.patch" -o /tmp/w11891.patch
+          curl -fsSL "https://tmpfiles.org/dl/1798821315.bcc535a992379066/w1eoeZiXkK1W/w11891.patch" -o /tmp/w11891.patch
           git apply --whitespace=nowarn /tmp/w11891.patch
           git config user.name "Freebuff"
           git config user.email "freebuff@users.noreply.github.com"
