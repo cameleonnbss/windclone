@@ -134,7 +134,7 @@ scripts de test.
 | `docs/apps/` | Documents des applications et de l'interface : `APPS-AUDIT.md` (et son renvoi `apps-audit.md`), `BARRE-TACHES.md`, `FINITIONS.md`, `GESTES-RACCOURCIS.md`, `HORLOGE.md`, `MEDIA.md`, `MENUS-CONTEXTE.md`, `PARAMETRES.md`, `TACHES.md`. |
 | `docs/packages/` | `WCPKG.md` : paquets, magasins `/var/lib/apt`, `/var/lib/winget` et persistance disque. |
 | `docs/games/` | Documents des jeux : `DOOM.md`, `SOLITAIRE.md`, `TETRIS.md`, `WINCRAFT.md`. |
-| `docs/system/` | Système : `CMD.md`, `UNIX.md`, `WIN32.md`, `ISO.md`, `iso-size.md`, `WINDOWS-VM-PLAN.md`. |
+| `docs/system/` | Système : `CMD.md`, `UNIX.md`, `UNIX-CMDS.md`, `WIN32.md`, `ISO.md`, `iso-size.md`, `WINDOWS-VM-PLAN.md`. |
 | `docs/dev/` | Développement : `CONTRIBUTING.md`, `COORDINATION.md`, `ROADMAP.md`. |
 | `docs/plans/` | Spécifications de travail (`wincraft-spec.md`). |
 | `docs/proposals/` | Propositions d'évolutions (`browser-followups.md`). |

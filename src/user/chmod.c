@@ -1,4 +1,6 @@
 /* WindClone — /bin/chmod: change permission bits (octal modes, -R).
+ * Un mode symbolique (-R u+x ...) est evalue pour chaque entree par rapport
+ * a son propre mode (0.1.897).
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 
@@ -85,10 +87,24 @@ static int parse_symbolic(const char *spec, long cur, int is_dir, long *out)
     return 0;
 }
 
-static int apply_tree(const char *path, long mode, int recursive)
+static int apply_tree(const char *path, long mode, const char *spec,
+                      int recursive)
 {
     int rc = 0;
-    if (wc_chmod(path, mode) != 0) {
+    long nm = mode;
+    if (spec != NULL) {
+        struct wc_stat st;
+        if (wc_stat(path, &st) != 0) {
+            ut_err2("chmod: cannot change mode of '", path);
+            return 1;
+        }
+        int is_dir = (st.mode & 0170000) == 0040000;
+        if (parse_symbolic(spec, (long)(st.mode & 07777), is_dir, &nm) != 0) {
+            ut_err2("chmod: invalid mode '", spec);
+            wc_exit(2);
+        }
+    }
+    if (wc_chmod(path, nm) != 0) {
         ut_err2("chmod: cannot change mode of '", path);
         return 1;
     }
@@ -106,7 +122,7 @@ static int apply_tree(const char *path, long mode, int recursive)
         ut_join(child, sizeof child, path, de.name);
         if (ut_is_symlink(child))
             continue;
-        if (apply_tree(child, mode, recursive) != 0)
+        if (apply_tree(child, mode, spec, recursive) != 0)
             rc = 1;
     }
     return rc;
@@ -140,27 +156,14 @@ void _start(int argc, char **argv)
     int rc = 0;
     if (!symbolic) {
         for (i++; i < argc; i++)
-            if (apply_tree(argv[i], mode, recursive) != 0)
+            if (apply_tree(argv[i], mode, NULL, recursive) != 0)
                 rc = 1;
     } else {
-        /* Symbolic modes are relative to each file's current mode. */
-        for (int a = i + 1; a < argc; a++) {
-            struct wc_stat st;
-            if (wc_stat(argv[a], &st) != 0) {
-                ut_err2("chmod: cannot change mode of '", argv[a]);
+        /* Symbolic modes are relative to each entry's own current mode,
+         * including every file reached by -R. */
+        for (int a = i + 1; a < argc; a++)
+            if (apply_tree(argv[a], 0, argv[i], recursive) != 0)
                 rc = 1;
-                continue;
-            }
-            long nm = 0;
-            int is_dir = (st.mode & 0170000) == 0040000;
-            if (parse_symbolic(argv[i], (long)(st.mode & 07777), is_dir,
-                               &nm) != 0) {
-                ut_err2("chmod: invalid mode '", argv[i]);
-                wc_exit(2);
-            }
-            if (apply_tree(argv[a], nm, recursive) != 0)
-                rc = 1;
-        }
     }
     wc_exit(rc);
 }
