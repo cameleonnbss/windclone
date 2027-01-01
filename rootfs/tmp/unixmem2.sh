@@ -60,6 +60,13 @@ before=$(mi MemFree)
 mrc=$?
 check mmaptest_rc "$mrc" 0
 check mmaptest_msg "$(grep -c 'mmaptest: ALL OK' /tmp/unixmem2.ok)" 1
+check mmaptest_probe_reread "$(grep -c 'mmaptest: probe reread=0x5a' /tmp/unixmem2.ok)" 1
+check mmaptest_probe_rowrite "$(grep -c 'mmaptest: probe ro_write=refused signal=11' /tmp/unixmem2.ok)" 1
+check mmaptest_probe_freed "$(grep -c 'mmaptest: probe pages_freed=8 mapped=8' /tmp/unixmem2.ok)" 1
+check mmaptest_addr "$(grep -c 'mmaptest: addresses aligned distinct ok' /tmp/unixmem2.ok)" 1
+check mmaptest_filero "$(grep -c 'mmaptest: file read-only refused ok' /tmp/unixmem2.ok)" 1
+check mmaptest_unmap "$(grep -c 'mmaptest: munmap reread refused ok' /tmp/unixmem2.ok)" 1
+check mmaptest_forkrights "$(grep -c 'mmaptest: fork keeps rights ok' /tmp/unixmem2.ok)" 1
 snap
 after=$(mi MemFree)
 if [ "$after" -ge "$before" ]; then delta=$((after - before)); else delta=$((before - after)); fi
