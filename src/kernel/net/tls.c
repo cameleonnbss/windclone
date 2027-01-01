@@ -28,6 +28,7 @@
 #include "string.h"
 #include "bearssl.h"
 #include "hpack.h"
+#include "kmalloc.h"
 
 #define TLS_PORT     8443
 #define APP_MAX      8454144    /* decrypted response (8 MiB+ scripts/pages) */
@@ -56,7 +57,7 @@ static int      tls_stream_chunked = 0;
 static char     url[2048];
 static char     dest[64];
 static char     host[64];
-static char     post_body[4096];
+static char     post_body[65536];
 static int      post_len;
 static uint64_t range_lo, range_hi;
 static char     req_method[8];
@@ -465,7 +466,10 @@ static int build_request(uint8_t *b, int cap)
 }
 
 
-/* --- Lot 19 : HTTP/2 client over ALPN h2 ------------------------------- */
+/* --- Lot 19/20/21 : HTTP/2 client over ALPN h2 ------------------------- */
+#define H2_MAX_STREAMS 8
+#define H2_EXTRA_MAX   4194304   /* 4 Mio par flux 2..n, alloue a la demande */
+#define H2_MAX_HOPS    5
 static int      h2_asked, h2_selected, h2_used_last;
 static int      h2_complete, h2_failed;
 static int      h2_status, h2_end_stream, h2_hdr_wait, h2_hdr_stream;
@@ -481,24 +485,42 @@ static int      h2_inlen;
 static uint8_t  h2_hdrbuf[16384];
 static int      h2_hdrlen;
 static uint8_t  h2_hblk[16384];
-/* Lot 19 : two concurrent streams (ids 1 and 3) on one connection. */
-static int      h2_nstreams = 1, h2_second_armed, h2_cur_idx;
-static int      h2_st[2], h2_ended[2];
-static char     h2_path2[512], h2_dest2[64];
-static uint8_t  h2_body2[65536];
-static int      h2_body2_len;
+/* Lot 19 : deux flux ; lot 21 : jusqu'a 8 flux, sids impairs successifs. */
+static int      h2_nstreams = 1, h2_streams_armed, h2_cur_idx;
+static int      h2_st[H2_MAX_STREAMS], h2_ended[H2_MAX_STREAMS];
+static uint32_t h2_sid[H2_MAX_STREAMS];
+static uint16_t h2_next_sid;
+static int      h2_hops[H2_MAX_STREAMS];
+static int      h2_data_off[H2_MAX_STREAMS], h2_data_pending[H2_MAX_STREAMS];
+static char     h2_paths[H2_MAX_STREAMS][512], h2_dests[H2_MAX_STREAMS][64];
+static char     h2_loc[H2_MAX_STREAMS][512];
+static int      h2_follow;
+/* Corps des flux 1..n : tampons tas qui grandissent (le flux 0 garde app). */
+static uint8_t *h2_body[H2_MAX_STREAMS];
+static int      h2_body_len[H2_MAX_STREAMS];
+static int      h2_body_cap[H2_MAX_STREAMS];
 
-void tls_set_http2(int on) { h2_asked = on ? 1 : 0; }
-void tls_set_http2_second(const char *path, const char *dest)
+static void h2_copystr(char *dst, int cap, const char *src)
 {
     int i = 0;
-    while (path && path[i] && i < (int)sizeof h2_path2 - 1) { h2_path2[i] = path[i]; i++; }
-    h2_path2[i] = '\0';
-    i = 0;
-    while (dest && dest[i] && i < (int)sizeof h2_dest2 - 1) { h2_dest2[i] = dest[i]; i++; }
-    h2_dest2[i] = '\0';
-    h2_second_armed = path != NULL && path[0] != '\0';
+    while (src && src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
 }
+
+void tls_set_http2(int on) { h2_asked = on ? 1 : 0; }
+void tls_set_http2_streams(const char *const *paths, const char *const *dests, int n)
+{
+    if (n < 1) { h2_streams_armed = 0; return; }
+    if (n > H2_MAX_STREAMS) n = H2_MAX_STREAMS;
+    h2_streams_armed = n;
+    for (int i = 1; i < n; i++) {
+        h2_copystr(h2_paths[i], (int)sizeof h2_paths[i],
+                   (paths && paths[i]) ? paths[i] : "/");
+        h2_copystr(h2_dests[i], (int)sizeof h2_dests[i],
+                   (dests && dests[i]) ? dests[i] : "net/fetched");
+    }
+}
+void tls_set_http2_follow(int on) { h2_follow = on ? 1 : 0; }
 int tls_http2_used(void) { return h2_used_last; }
 
 static void h2_wrdec(uint64_t v)
@@ -562,6 +584,114 @@ static int h2_add_header(const char *name, const char *value)
     h2_hdrlen += n;
     return 0;
 }
+static int h2_slot_for_sid(uint32_t sid)
+{
+    if (sid == 0 || (sid & 1) == 0)
+        return -1;
+    for (int i = 0; i < h2_nstreams; i++)
+        if (h2_sid[i] == sid)
+            return i;
+    return -1;
+}
+static void h2_update_end(void)
+{
+    int all = h2_nstreams > 0;
+    for (int i = 0; i < h2_nstreams; i++)
+        if (!h2_ended[i]) all = 0;
+    h2_end_stream = all;
+}
+static int h2_body_reserve(int si, int need)
+{
+    if (si <= 0 || need <= h2_body_cap[si])
+        return 1;
+    if (need > H2_EXTRA_MAX)
+        return 0;
+    int cap = h2_body_cap[si] ? h2_body_cap[si] : 16384;
+    while (cap < need && cap < H2_EXTRA_MAX)
+        cap *= 2;
+    if (cap > H2_EXTRA_MAX) cap = H2_EXTRA_MAX;
+    uint8_t *nb = (uint8_t *)kmalloc((size_t)cap);
+    if (nb == NULL)
+        return 0;
+    for (int i = 0; i < h2_body_len[si]; i++)
+        nb[i] = h2_body[si][i];
+    if (h2_body[si] != NULL)
+        kfree(h2_body[si]);
+    h2_body[si] = nb;
+    h2_body_cap[si] = cap;
+    return 1;
+}
+/* Construit et met en file les en-tetes d'un flux (si) vers reqpath, avec ou
+ * sans corps ; alloue le prochain sid impair de la connexion. */
+static int h2_build_headers(int si, const char *reqpath, int with_body, int h2_head)
+{
+    const char *m = req_method[0] ? req_method : (post_len > 0 ? "POST" : "GET");
+    uint32_t sid = h2_next_sid;
+    h2_next_sid += 2;
+    h2_sid[si] = sid;
+    h2_ended[si] = 0;
+    h2_data_off[si] = 0;
+    h2_data_pending[si] = (post_len > 0 && !h2_head && with_body) ? 1 : 0;
+    h2_hdrlen = 0;
+    h2_add_header(":method", m);
+    h2_add_header(":scheme", "https");
+    h2_add_header(":authority", host);
+    h2_add_header(":path", reqpath);
+    h2_add_header("user-agent", "WindClone/0.1.803");
+    h2_add_header("accept", "*/*");
+    if (range_hi > range_lo || range_lo > 0) {
+        char rv[64]; int rn = 0;
+        const char *rp = "bytes=";
+        for (int i = 0; rp[i]; i++) rv[rn++] = rp[i];
+        char tmp[24]; int tn = 0; uint64_t lo = range_lo;
+        if (!lo) tmp[tn++] = '0';
+        while (lo) { tmp[tn++] = (char)('0' + lo % 10); lo /= 10; }
+        while (tn) rv[rn++] = tmp[--tn];
+        rv[rn++] = '-';
+        if (range_hi > range_lo) {
+            tn = 0; uint64_t hi = range_hi;
+            if (!hi) tmp[tn++] = '0';
+            while (hi) { tmp[tn++] = (char)('0' + hi % 10); hi /= 10; }
+            while (tn) rv[rn++] = tmp[--tn];
+        }
+        rv[rn] = '\0';
+        h2_add_header("range", rv);
+    }
+    if (post_len > 0 && !h2_head && with_body) {
+        char cl[16]; int cn = 0;
+        int v = post_len; char tmp[12]; int tn = 0;
+        if (!v) tmp[tn++] = '0';
+        while (v) { tmp[tn++] = (char)('0' + v % 10); v /= 10; }
+        while (tn) cl[cn++] = tmp[--tn];
+        cl[cn] = '\0';
+        h2_add_header("content-length", cl);
+        h2_add_header("content-type", post_body[0] == '{' ?
+                      "application/json" : "application/x-www-form-urlencoded");
+    }
+    const char *ck = http_cookie_header();
+    if (ck != 0 && ck[0] != '\0') h2_add_header("cookie", ck);
+    for (int e = 0; e < http_extra_header_count(); e++) {
+        const char *eh = http_extra_header_at(e);
+        char nm[128], vl[384]; int nn = 0, vn = 0;
+        while (eh[nn] && eh[nn] != ':' && nn < (int)sizeof nm - 1) { nm[nn] = eh[nn]; nn++; }
+        nm[nn] = '\0';
+        if (eh[nn] == ':') {
+            const char *v = eh + nn + 1;
+            while (*v == ' ' || *v == '\t') v++;
+            while (*v && vn < (int)sizeof vl - 1) vl[vn++] = *v++;
+        }
+        vl[vn] = '\0';
+        if (nn > 0) h2_add_header(nm, vl);
+    }
+    int end = (post_len == 0 || h2_head || !with_body) ? 0x1 : 0;
+    if (h2_queue_frame(1, 0x4 | end, sid, h2_hblk, h2_hdrlen) != 0) return -1;
+    serial_write("http2: send HEADERS stream=");
+    h2_wrdec((uint64_t)sid);
+    serial_write(" hpack=");
+    h2_wrdec((uint64_t)h2_hdrlen);
+    serial_write(end ? " end_stream=1\n" : " end_stream=0\n");
+    return 0;
+}
 static int h2_send_request(void)
 {
     static const char pre[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -591,101 +721,65 @@ static int h2_send_request(void)
     /* A connection-level WINDOW_UPDATE exercises flow control from the start. */
     uint8_t wu[4] = { 0x00, 0x10, 0x00, 0x00 };
     h2_queue_frame(8, 0, 0, wu, 4);
-    const char *m = req_method[0] ? req_method : (post_len > 0 ? "POST" : "GET");
-    for (int si = 0; si < h2_nstreams; si++) {
-    uint32_t sid = (uint32_t)(si * 2 + 1);
-    const char *reqpath = si == 0 ? url : h2_path2;
-    h2_hdrlen = 0;
-    h2_add_header(":method", m);
-    h2_add_header(":scheme", "https");
-    h2_add_header(":authority", host);
-    h2_add_header(":path", reqpath);
-    h2_add_header("user-agent", "WindClone/0.1.803");
-    h2_add_header("accept", "*/*");
-    if (range_hi > range_lo || range_lo > 0) {
-        char rv[64]; int rn = 0;
-        const char *rp = "bytes=";
-        for (int i = 0; rp[i]; i++) rv[rn++] = rp[i];
-        char tmp[24]; int tn = 0; uint64_t lo = range_lo;
-        if (!lo) tmp[tn++] = '0';
-        while (lo) { tmp[tn++] = (char)('0' + lo % 10); lo /= 10; }
-        while (tn) rv[rn++] = tmp[--tn];
-        rv[rn++] = '-';
-        if (range_hi > range_lo) {
-            tn = 0; uint64_t hi = range_hi;
-            if (!hi) tmp[tn++] = '0';
-            while (hi) { tmp[tn++] = (char)('0' + hi % 10); hi /= 10; }
-            while (tn) rv[rn++] = tmp[--tn];
-        }
-        rv[rn] = '\0';
-        h2_add_header("range", rv);
-    }
     int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
-    if (post_len > 0 && !h2_head) {
-        char cl[16]; int cn = 0;
-        int v = post_len; char tmp[12]; int tn = 0;
-        if (!v) tmp[tn++] = '0';
-        while (v) { tmp[tn++] = (char)('0' + v % 10); v /= 10; }
-        while (tn) cl[cn++] = tmp[--tn];
-        cl[cn] = '\0';
-        h2_add_header("content-length", cl);
-        h2_add_header("content-type", post_body[0] == '{' ?
-                      "application/json" : "application/x-www-form-urlencoded");
+    h2_next_sid = 1;
+    for (int si = 0; si < h2_nstreams; si++) {
+        const char *reqpath = si == 0 ? url : h2_paths[si];
+        if (h2_build_headers(si, reqpath, 1, h2_head) != 0) return -1;
     }
-    const char *ck = http_cookie_header();
-    if (ck != 0 && ck[0] != '\0') h2_add_header("cookie", ck);
-    for (int e = 0; e < http_extra_header_count(); e++) {
-        const char *eh = http_extra_header_at(e);
-        char nm[128], vl[384]; int nn = 0, vn = 0;
-        while (eh[nn] && eh[nn] != ':' && nn < (int)sizeof nm - 1) { nm[nn] = eh[nn]; nn++; }
-        nm[nn] = '\0';
-        if (eh[nn] == ':') {
-            const char *v = eh + nn + 1;
-            while (*v == ' ' || *v == '\t') v++;
-            while (*v && vn < (int)sizeof vl - 1) vl[vn++] = *v++;
-        }
-        vl[vn] = '\0';
-        if (nn > 0) h2_add_header(nm, vl);
-    }
-    int end = (post_len == 0 || h2_head) ? 0x1 : 0;
-    if (h2_queue_frame(1, 0x4 | end, sid, h2_hblk, h2_hdrlen) != 0) return -1;
-    serial_write("http2: send HEADERS stream=");
-    h2_wrdec((uint64_t)sid);
-    serial_write(" hpack=");
-    h2_wrdec((uint64_t)h2_hdrlen);
-    serial_write(end ? " end_stream=1\n" : " end_stream=0\n");
-    if (post_len > 0 && !h2_head) {
-        int off = 0;
-        while (off < post_len) {
-            int n = post_len - off;
-            if (n > 16384) n = 16384;
+    return 0;
+}
+/* Met en file les trames DATA par morceaux : un corps de 64 Ko ne tient pas
+ * dans h2_q[16384] d'un coup. Rendu 1 si au moins une trame est partie. */
+static int h2_pump_data(void)
+{
+    int pushed = 0;
+    for (;;) {
+        int progressed = 0;
+        for (int si = 0; si < h2_nstreams; si++) {
+            if (!h2_data_pending[si]) continue;
+            int off = h2_data_off[si];
+            int rem = post_len - off;
+            if (rem <= 0) { h2_data_pending[si] = 0; continue; }
+            int room = (int)sizeof h2_q - h2_qlen - 9;
+            if (room <= 0) continue;
+            int n = rem > 16384 ? 16384 : rem;
+            if (n > room) n = room;
             uint8_t flags = (off + n >= post_len) ? 0x1 : 0;
-            if (h2_queue_frame(0, flags, sid, (const uint8_t *)post_body + off, n) != 0) return -1;
+            if (h2_queue_frame(0, flags, h2_sid[si], (const uint8_t *)post_body + off, n) != 0)
+                return -1;
             serial_write("http2: send DATA stream=");
-            h2_wrdec((uint64_t)sid);
+            h2_wrdec((uint64_t)h2_sid[si]);
             serial_write(" bytes=");
             h2_wrdec((uint64_t)n);
             serial_write("\n");
-            off += n;
+            h2_data_off[si] = off + n;
+            if (off + n >= post_len) h2_data_pending[si] = 0;
+            pushed = 1;
+            progressed = 1;
+            break;
         }
+        if (!progressed)
+            break;
     }
-    } /* si */
-    return 0;
+    return pushed;
 }
 static void h2_hdr_cb(void *ctx, const char *name, const char *value)
 {
     (void)ctx;
     if (strcmp(name, ":status") == 0) {
         int sv = h2_atoi(value);
-        if (h2_cur_idx >= 0 && h2_cur_idx < 2) h2_st[h2_cur_idx] = sv;
+        if (h2_cur_idx >= 0 && h2_cur_idx < H2_MAX_STREAMS) h2_st[h2_cur_idx] = sv;
         if (h2_cur_idx == 0) h2_status = sv;
         return;
     }
     /* Browser responses need redirects and cookies handled like the HTTP/1.1
      * path (http_store/http_cookie_observe) so a page can follow a 3xx or
      * keep a session cookie learned over HTTP/2. */
-    if (h2_cur_idx == 0 && strcmp(name, "location") == 0) {
-        http_set_redirect(value, h2_status ? h2_status : h2_st[0]);
+    if (strcmp(name, "location") == 0 && h2_cur_idx >= 0 && h2_cur_idx < H2_MAX_STREAMS) {
+        h2_copystr(h2_loc[h2_cur_idx], (int)sizeof h2_loc[h2_cur_idx], value);
+        if (h2_cur_idx == 0 && !h2_follow)
+            http_set_redirect(value, h2_status ? h2_status : h2_st[0]);
     }
     if (h2_cur_idx == 0 && strcmp(name, "set-cookie") == 0) {
         http_cookie_observe_value(value);
@@ -701,7 +795,7 @@ static void h2_hdr_cb(void *ctx, const char *name, const char *value)
 }
 static void h2_handle_headers_block(const uint8_t *b, int n, int end_stream, uint32_t sid)
 {
-    int idx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+    int idx = h2_slot_for_sid(sid);
     if (idx < 0) return;
     h2_cur_idx = idx;
     int nh = hpack_decode_block(&h2_dec, b, n, h2_hdr_cb, 0);
@@ -716,7 +810,7 @@ static void h2_handle_headers_block(const uint8_t *b, int n, int end_stream, uin
     serial_write(end_stream ? " end_stream=1\n" : "\n");
     if (h2_st[idx] == 0) h2_fail("missing :status header");
     if (end_stream) h2_ended[idx] = 1;
-    h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+    h2_update_end();
 }
 static void h2_process_frames(void)
 {
@@ -747,15 +841,25 @@ static void h2_process_frames(void)
                 if (pad + 1 > len) { h2_fail("bad DATA padding"); return; }
                 bp = pl + 1; blen = len - 1 - pad;
             }
-            int didx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+            int didx = h2_slot_for_sid(sid);
             if (didx >= 0 && blen > 0) {
                 int k = blen;
                 if (didx == 0) {
                     if (app_len + k > APP_MAX) k = APP_MAX - app_len;
                     if (k > 0) { memcpy(app + app_len, bp, (size_t)k); app_len += k; }
                 } else {
-                    if (h2_body2_len + k > (int)sizeof h2_body2) k = (int)sizeof h2_body2 - h2_body2_len;
-                    if (k > 0) { memcpy(h2_body2 + h2_body2_len, bp, (size_t)k); h2_body2_len += k; }
+                    int want = h2_body_len[didx] + k;
+                    if (want > H2_EXTRA_MAX) want = H2_EXTRA_MAX;
+                    if (!h2_body_reserve(didx, want)) {
+                        h2_fail("out of memory storing stream body");
+                        return;
+                    }
+                    k = H2_EXTRA_MAX - h2_body_len[didx];
+                    if (k > blen) k = blen;
+                    if (k > 0) {
+                        memcpy(h2_body[didx] + h2_body_len[didx], bp, (size_t)k);
+                        h2_body_len[didx] += k;
+                    }
                 }
                 serial_write("http2: recv DATA stream=");
                 h2_wrdec((uint64_t)sid);
@@ -776,7 +880,7 @@ static void h2_process_frames(void)
             }
             if (didx >= 0 && (flags & 0x1)) {
                 h2_ended[didx] = 1;
-                h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+                h2_update_end();
             }
         } else if (type == 1) { /* HEADERS */
             const uint8_t *bp = pl; int blen = len;
@@ -790,7 +894,7 @@ static void h2_process_frames(void)
                 if (blen < 5) { h2_fail("priority HEADERS too short"); return; }
                 bp += 5; blen -= 5;
             }
-            int hidx = sid == 1 ? 0 : (sid == 3 && h2_nstreams == 2 ? 1 : -1);
+            int hidx = h2_slot_for_sid(sid);
             if (hidx < 0) { /* ignore other streams */ }
             else if (flags & 0x4) {
                 h2_handle_headers_block(bp, blen, (flags & 0x1) != 0, sid);
@@ -803,7 +907,7 @@ static void h2_process_frames(void)
             }
             if (hidx >= 0 && (flags & 0x1) && (flags & 0x4)) {
                 h2_ended[hidx] = 1;
-                h2_end_stream = h2_ended[0] && (h2_nstreams < 2 || h2_ended[1]);
+                h2_update_end();
             }
         } else if (type == 9) { /* CONTINUATION */
             if (!h2_hdr_wait || (int)sid != h2_hdr_stream) { h2_fail("unexpected CONTINUATION"); return; }
@@ -847,7 +951,7 @@ static void h2_process_frames(void)
             if (len < 4) { h2_fail("bad RST_STREAM length"); return; }
             uint32_t ecode = ((uint32_t)pl[0] << 24) | ((uint32_t)pl[1] << 16) |
                              ((uint32_t)pl[2] << 8) | pl[3];
-            if (sid == 1 || (sid == 3 && h2_nstreams == 2)) {
+            if (h2_slot_for_sid(sid) >= 0) {
                 serial_write("http2: RST_STREAM error="); h2_wrdec((uint64_t)ecode);
                 serial_write("\n");
                 h2_fail("server reset stream");
@@ -885,20 +989,145 @@ static void h2_log_dec(uint64_t v)
     while (v) { b[n++] = (char)('0' + v % 10); v /= 10; }
     while (n) serial_write((char[]){ b[--n], 0 });
 }
+/* Resout un Location contre l'origine https://host[:port] de la connexion.
+ * Rendu 1 et le chemin (commencant par '/') dans out ; 0 si l'origine change
+ * ou si la valeur est inutilisable (le multiplexe reste sur une connexion). */
+static int h2_resolve_location(const char *cur, const char *loc, char *out, int cap)
+{
+    while (*loc == ' ' || *loc == '\t') loc++;
+    int len = (int)strlen(loc);
+    while (len > 0 && (loc[len - 1] == '\r' || loc[len - 1] == '\n' ||
+                       loc[len - 1] == ' ' || loc[len - 1] == '\t'))
+        len--;
+    if (len <= 0 || len >= cap - 1)
+        return 0;
+    char origin[160]; int o = 0;
+    const char *os = "https://";
+    for (int i = 0; os[i]; i++) origin[o++] = os[i];
+    for (int i = 0; host[i] && o < 120; i++) origin[o++] = host[i];
+    if (tls_port != 443) {
+        origin[o++] = ':';
+        char tmp[8]; int tn = 0; int v = tls_port;
+        if (!v) tmp[tn++] = '0';
+        while (v) { tmp[tn++] = (char)('0' + v % 10); v /= 10; }
+        while (tn && o < 150) origin[o++] = tmp[--tn];
+    }
+    origin[o] = '\0';
+    const char *path = NULL; int plen = 0;
+    if (len >= 7 && strncmp(loc, "http://", 7) == 0)
+        return 0;
+    if (len >= 8 && strncmp(loc, "https://", 8) == 0) {
+        if (len < o || strncmp(loc, origin, (size_t)o) != 0)
+            return 0;
+        if (len > o && loc[o] != '/')
+            return 0;
+        path = loc + o; plen = len - o;
+    } else if (len >= 2 && loc[0] == '/' && loc[1] == '/') {
+        const char *oh = origin + 6; int ohl = o - 6;
+        if (len < 2 + ohl || strncmp(loc + 2, oh, (size_t)ohl) != 0)
+            return 0;
+        if (len > 2 + ohl && loc[2 + ohl] != '/')
+            return 0;
+        path = loc + 2 + ohl; plen = len - 2 - ohl;
+    } else if (loc[0] == '/') {
+        path = loc; plen = len;
+    } else {
+        int base = 0;
+        for (int i = 0; cur[i]; i++)
+            if (cur[i] == '/')
+                base = i + 1;
+        if (base + len >= cap)
+            return 0;
+        for (int i = 0; i < base; i++) out[i] = cur[i];
+        for (int i = 0; i < len; i++) out[base + i] = loc[i];
+        out[base + len] = '\0';
+        return 1;
+    }
+    if (plen <= 0) { out[0] = '/'; out[1] = '\0'; return 1; }
+    if (plen >= cap)
+        return 0;
+    for (int i = 0; i < plen; i++) out[i] = path[i];
+    out[plen] = '\0';
+    return 1;
+}
+
+static int finish_h2_response(void);
+/* Rendu 1 quand la reponse est finale (finish_h2_response appele), 2 quand au
+ * moins un flux a ete relance sur un nouveau sid, -1 sur erreur. */
+static int h2_finish_or_follow(void)
+{
+    if (h2_follow) {
+        int redirecting = 0;
+        for (int si = 0; si < h2_nstreams; si++) {
+            if (h2_ended[si] && h2_st[si] >= 300 && h2_st[si] < 400 &&
+                h2_st[si] != 304 && h2_loc[si][0] != '\0')
+                redirecting = 1;
+        }
+        if (redirecting) {
+            int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
+            for (int si = 0; si < h2_nstreams; si++) {
+                if (!(h2_ended[si] && h2_st[si] >= 300 && h2_st[si] < 400 &&
+                      h2_st[si] != 304 && h2_loc[si][0] != '\0'))
+                    continue;
+                if (h2_hops[si] >= H2_MAX_HOPS) {
+                    h2_fail("redirect limit reached");
+                    return -1;
+                }
+                char cur[512], np[512];
+                h2_copystr(cur, (int)sizeof cur, si == 0 ? url : h2_paths[si]);
+                if (!h2_resolve_location(cur, h2_loc[si], np, (int)sizeof np)) {
+                    h2_fail("redirect to another origin unsupported in multiplex");
+                    return -1;
+                }
+                int oldst = h2_st[si];
+                if (si == 0) {
+                    h2_copystr(url, (int)sizeof url, np);
+                    app_len = 0;
+                } else {
+                    h2_copystr(h2_paths[si], (int)sizeof h2_paths[si], np);
+                    h2_body_len[si] = 0;
+                }
+                h2_loc[si][0] = '\0';
+                h2_st[si] = 0;
+                h2_hops[si]++;
+                if (h2_build_headers(si, np, 1, h2_head) != 0) {
+                    h2_fail("follow HEADERS failed");
+                    return -1;
+                }
+                serial_write("http2: follow stream=");
+                h2_wrdec((uint64_t)h2_sid[si]);
+                serial_write(" from_status=");
+                h2_wrdec((uint64_t)oldst);
+                serial_write(" hop=");
+                h2_wrdec((uint64_t)h2_hops[si]);
+                serial_write(" path=");
+                serial_write(np);
+                serial_write("\n");
+            }
+            h2_update_end();
+            return 2;
+        }
+    }
+    return finish_h2_response();
+}
+
 static int finish_h2_response(void)
 {
     h2_used_last = 1;
     int total = 0;
     int h2_head = (req_method[0] == 'H' && req_method[1] == 'E');
     for (int si = 0; si < h2_nstreams; si++) {
-        const char *d = si == 0 ? dest : h2_dest2;
-        const uint8_t *bodyp = si == 0 ? app : h2_body2;
-        int blen = si == 0 ? app_len : h2_body2_len;
+        const char *d = si == 0 ? dest : h2_dests[si];
+        const uint8_t *bodyp = si == 0 ? app : h2_body[si];
+        int blen = si == 0 ? app_len : h2_body_len[si];
         if (h2_head) blen = 0;
+        if (blen > 0 && bodyp == NULL) blen = 0;
         int idx = tmpfs_lookup(d);
         if (idx < 0) idx = tmpfs_create(d);
         if (idx < 0) {
             http_record_result(h2_status, total);
+            for (int k = 1; k < h2_nstreams; k++)
+                if (h2_body[k] != NULL) { kfree(h2_body[k]); h2_body[k] = NULL; }
             tcp_close();
             tstate = TLS_DONE;
             return 1;
@@ -909,7 +1138,7 @@ static int finish_h2_response(void)
         total += bytes;
         if (h2_nstreams > 1) {
             serial_write("http2: done stream=");
-            h2_wrdec((uint64_t)(si * 2 + 1));
+            h2_wrdec((uint64_t)h2_sid[si]);
             serial_write(" status=");
             h2_log_dec((uint64_t)(h2_st[si] ? h2_st[si] : 200));
             serial_write(" body="); h2_log_dec((uint64_t)bytes);
@@ -930,12 +1159,22 @@ static int finish_h2_response(void)
             serial_write(" body bytes into /"); serial_write(d);
             serial_write(" - a page installed from HTTP/2\n");
         }
+        if (si > 0 && h2_body[si] != NULL) {
+            kfree(h2_body[si]);
+            h2_body[si] = NULL;
+        }
+        if (si > 0) { h2_body_len[si] = 0; h2_body_cap[si] = 0; }
     }
     if (h2_nstreams > 1) {
         serial_write("http2: done status="); h2_log_dec((uint64_t)(h2_status ? h2_status : 200));
         serial_write(" body="); h2_log_dec((uint64_t)total);
         serial_write(" streams="); h2_wrdec((uint64_t)h2_nstreams);
-        serial_write(" multiplexed=1 stream_ids=1,3 alpn=h2\n");
+        serial_write(" multiplexed=1 stream_ids=");
+        for (int si = 0; si < h2_nstreams; si++) {
+            if (si > 0) serial_write(",");
+            h2_wrdec((uint64_t)h2_sid[si]);
+        }
+        serial_write(" alpn=h2\n");
     }
     http_record_result(h2_status ? h2_status : 200, total);
     tcp_close();
@@ -1124,11 +1363,23 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     h2_used_last = 0;
     h2_complete = h2_failed = h2_end_stream = 0;
     h2_status = h2_hdr_wait = 0;
-    h2_nstreams = h2_second_armed ? 2 : 1;
-    h2_second_armed = 0;
-    h2_st[0] = h2_st[1] = 0;
-    h2_ended[0] = h2_ended[1] = 0;
-    h2_body2_len = 0;
+    h2_nstreams = h2_streams_armed > 0 ? h2_streams_armed : 1;
+    h2_streams_armed = 0;
+    h2_next_sid = 1;
+    for (int si = 0; si < H2_MAX_STREAMS; si++) {
+        h2_st[si] = 0;
+        h2_ended[si] = 0;
+        h2_sid[si] = 0;
+        h2_hops[si] = 0;
+        h2_loc[si][0] = '\0';
+        h2_data_off[si] = 0;
+        h2_data_pending[si] = 0;
+        if (si > 0 && h2_body[si] != NULL) {
+            kfree(h2_body[si]);
+            h2_body[si] = NULL;
+        }
+        if (si > 0) { h2_body_len[si] = 0; h2_body_cap[si] = 0; }
+    }
     h2_qlen = h2_inlen = 0;
     h2_peer_goaway = 0;
     h2_err[0] = '\0';
@@ -1456,7 +1707,7 @@ int tls_visit(void)
                 progress = 1;
                 continue;
             }
-            uint8_t req[4608];
+            static uint8_t req[69632];
             int rlen = build_request(req, (int)sizeof req);
             for (int off = 0; off < rlen; ) {
                 size_t cap = 0;
@@ -1477,6 +1728,15 @@ int tls_visit(void)
                  req_method[0] != '\0' ? req_method : "GET", url);
             progress = 1;
             continue;
+        }
+
+        if (h2_selected && get_sent && h2_qlen < (int)sizeof h2_q - 9) {
+            int pr = h2_pump_data();
+            if (pr < 0) {
+                fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 DATA queue failed");
+                return 1;
+            }
+            if (pr > 0) progress = 1;
         }
 
         if (h2_selected && h2_qlen > 0 && (st & BR_SSL_SENDAPP)) {
@@ -1523,7 +1783,13 @@ int tls_visit(void)
             }
             if (h2_end_stream) {
                 if (h2_qlen > 0) progress = 1;   /* flush ACKs/WINDOW_UPDATE first */
-                else return finish_h2_response();
+                else {
+                    int fr = h2_finish_or_follow();
+                    if (fr == 1) return 1;
+                    if (fr == 2) { progress = 1; continue; }
+                    fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 redirect failed");
+                    return 1;
+                }
             }
         }
 
