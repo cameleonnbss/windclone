@@ -2991,8 +2991,14 @@ def main():
         time.sleep(0.3)
         fmark = len(log_text())
         mon.type_text("ls /bin/tetris.exe\n")
-        require(r"ls: cannot access '/bin/tetris\.exe", start=fmark, timeout=15.0,
-                what="ls confirms /bin/tetris.exe is really gone from disk")
+        require(r"ls: cannot access '", start=fmark, timeout=15.0,
+                what="ls reports /bin/tetris.exe cannot be accessed")
+        require(r"shell: ls exited with 1", start=fmark, timeout=15.0,
+                what="ls failed (exit 1): /bin/tetris.exe is really gone from disk")
+        if "tetris.exe" not in log_text()[fmark:]:
+            raise SystemExit("test-pe-seh: ls output did not name tetris.exe")
+        if "shell: ls exited with 0" in log_text()[fmark:]:
+            raise SystemExit("test-pe-seh: ls succeeded after Settings uninstall")
         # Reinstall with Setup.exe so the winget uninstall below has its package.
         rmark = len(log_text())
         mon.type_text("perun /apps/Setup.exe\n")
