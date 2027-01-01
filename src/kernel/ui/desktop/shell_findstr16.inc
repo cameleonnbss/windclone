@@ -373,8 +373,12 @@ static int findstr_scan(const char *buf, int len, const struct fs_pat *pats, int
     return matches;
 }
 
-/* Ouvre un chemin (relatif, absolu, C:\...) et le lit en entier. */
-static int findstr_read(const char *raw, char *data, int cap, char *resolved, int rcap)
+/* Lot 22 : lit le fichier entier sur le tas, sans le plafond de 4096 octets
+ * des anciens tampons statiques. Le tampon double a partir de 8 Kio jusqu'a
+ * FINDSTR_FILE_MAX (4 Mio) ; au-dela, la lecture s'arrete et le dit. Rend 0
+ * (ok), -1 (ouverture impossible) ou -2 (memoire epuisee) et pose les deux sorties. */
+#define FINDSTR_FILE_MAX 4194304
+static int findstr_read_all(const char *raw, char **out, int *outlen, char *resolved, int rcap)
 {
     char sp[192];
     const char *local = raw;
@@ -386,16 +390,40 @@ static int findstr_read(const char *raw, char *data, int cap, char *resolved, in
     }
     int64_t fd = vfs_open(local);
     if (fd < 0) return -1;
-    int len = 0;
+    uint64_t cap = 8192;
+    char *buf = (char *)kmalloc((size_t)(cap + 1));
+    if (buf == NULL) { vfs_close((int)fd); return -2; }
+    int len = 0, truncated = 0;
     for (;;) {
-        if (len >= cap - 1) break;
-        int64_t got = vfs_read((int)fd, data + len, (uint64_t)(cap - 1 - len));
+        if ((uint64_t)len >= cap) {
+            if (cap >= FINDSTR_FILE_MAX) {
+                char probe;
+                if (vfs_read((int)fd, &probe, 1) > 0) truncated = 1;
+                break;
+            }
+            uint64_t ncap = cap * 2;
+            if (ncap > FINDSTR_FILE_MAX) ncap = FINDSTR_FILE_MAX;
+            char *nb = (char *)kmalloc((size_t)(ncap + 1));
+            if (nb == NULL) break;
+            for (int i = 0; i < len; i++) nb[i] = buf[i];
+            kfree(buf);
+            buf = nb;
+            cap = ncap;
+        }
+        int64_t got = vfs_read((int)fd, buf + len, cap - (uint64_t)len);
         if (got <= 0) break;
         len += (int)got;
     }
-    data[len] = '\0';
     vfs_close((int)fd);
-    return len;
+    buf[len] = '\0';
+    if (truncated) {
+        serial_write("shell: findstr truncated at ");
+        serial_write_dec(FINDSTR_FILE_MAX);
+        serial_write(" bytes\n");
+    }
+    *out = buf;
+    *outlen = len;
+    return 0;
 }
 
 /* Le VFS accepte les chemins avec ou sans '/' initial selon l'API ; on teste
@@ -591,7 +619,6 @@ static void cmd_findstr(int argc, const char *const *argv)
                     const char *base = dn + k;
                     for (const char *q = dn + k; *q; q++) if (*q == '/') base = q + 1;
                     if (filter != NULL && !for_wild_match(filter, base)) continue;
-                    static char data[4096];
                     char local[192];
                     char rawfull[200];
                     rawfull[0] = '/';
@@ -603,11 +630,14 @@ static void cmd_findstr(int argc, const char *const *argv)
                     shown[shown_n++] = '/';
                     for (int q = 0; dn[q] && shown_n < 218; q++) shown[shown_n++] = dn[q];
                     shown[shown_n] = '\0';
-                    int len = findstr_read(rawfull, data, (int)sizeof data, local, (int)sizeof local);
-                    if (len < 0) { errors++; continue; }
+                    char *data = NULL;
+                    int len = 0;
+                    int rr = findstr_read_all(rawfull, &data, &len, local, (int)sizeof local);
+                    if (rr < 0) { errors++; continue; }
                     found_any = 1;
                     int m = findstr_scan(data, len, pats, np, icase, regex_mode,
                                          numbers, invert, shown);
+                    kfree(data);
                     matches += m;
                     serial_write("shell: findstr source=");
                     serial_write(shown);
@@ -624,9 +654,10 @@ static void cmd_findstr(int argc, const char *const *argv)
                 }
                 continue;
             }
-            static char data[4096];
-            int len = findstr_read(fp, data, (int)sizeof data, resolved, (int)sizeof resolved);
-            if (len < 0) {
+            char *data = NULL;
+            int len = 0;
+            int rr = findstr_read_all(fp, &data, &len, resolved, (int)sizeof resolved);
+            if (rr < 0) {
                 put_line("FINDSTR: FICHIER INTROUVABLE.");
                 serial_write("shell: findstr cannot open ");
                 serial_write(fp);
@@ -638,6 +669,7 @@ static void cmd_findstr(int argc, const char *const *argv)
             int with_name = rec || nf > 1;
             int m = findstr_scan(data, len, pats, np, icase, regex_mode, numbers, invert,
                                  with_name ? shown : "");
+            kfree(data);
             matches += m;
             serial_write("shell: findstr source=");
             serial_write(fp);

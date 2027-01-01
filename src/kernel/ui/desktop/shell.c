@@ -1751,7 +1751,7 @@ static void redir_end(void)
  * named row. The store holds 4 KiB per file, which is why the cap has never
  * been reached yet; the refusal exists so that it cannot be reached quietly.
  */
-#define STD_IN_MAX 4096
+#define STD_IN_MAX 65536
 static char std_in[STD_IN_MAX];
 static int  std_in_len;
 static int  std_in_pos;
@@ -8498,6 +8498,26 @@ static void cmd_curl(int argc, const char *const *argv)
         if ((ci_equal(a, "-d") || ci_equal(a, "--data") || ci_equal(a, "--data-raw") ||
              ci_equal(a, "--data-ascii")) && i + 1 < argc) {
             const char *d = argv[++i];
+            if (d[0] == '@' && d[1] != '\0') {
+                /* Lot 22 : -d @fichier lit le corps depuis un fichier, ce qui
+                 * depasse la ligne batch de 1024 octets, jusqu'a 65535 octets
+                 * (tampon form) ; un fichier plus grand est tronque et le dit. */
+                if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
+                int rd = shell_file_read(d + 1, form + form_len,
+                                         (int)sizeof form - form_len);
+                if (rd < 0) {
+                    put_line("CURL: FICHIER DE DONNEES INTROUVABLE.");
+                    serial_write("shell: curl refused - data file missing exit=26\n");
+                    curl_cleanup();
+                    shell_set_errorlevel(26);
+                    return;
+                }
+                form_len += rd;
+                if (form_len >= (int)sizeof form - 1) {
+                    serial_write("shell: curl data truncated at 65535 bytes\n");
+                }
+                continue;
+            }
             if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
             for (int k = 0; d[k] && form_len < (int)sizeof form - 1; k++) form[form_len++] = d[k];
             continue;
@@ -15163,12 +15183,48 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
             return 0;
         }
     }
-    static char fdata[4096];
-    int got = (int)vfs_read(fd, fdata, sizeof fdata - 1);
-    vfs_close(fd);
-    if (is_cmd) vfs_remove(path);
-    if (got < 0) got = 0;
-    fdata[got] = '\0';
+    /* Lot 22 : lecture du fichier entier sur le tas, sans le plafond de 4096
+     * octets : tampon qui double jusqu'a FORF_FILE_MAX (4 Mio). */
+    char *fdata = NULL;
+    int got = 0;
+    {
+        uint64_t cap = 8192;
+        fdata = (char *)kmalloc((size_t)(cap + 1));
+        if (fdata == NULL) {
+            vfs_close(fd);
+            if (is_cmd) vfs_remove(path);
+            return for_refused(who, "/F out of memory");
+        }
+        int ftrunc = 0;
+        for (;;) {
+            if ((uint64_t)got >= cap) {
+                if (cap >= 4194304) {
+                    char probe;
+                    if (vfs_read(fd, &probe, 1) > 0) ftrunc = 1;
+                    break;
+                }
+                uint64_t ncap = cap * 2;
+                if (ncap > 4194304) ncap = 4194304;
+                char *nb = (char *)kmalloc((size_t)(ncap + 1));
+                if (nb == NULL) break;
+                for (int i = 0; i < got; i++) nb[i] = fdata[i];
+                kfree(fdata);
+                fdata = nb;
+                cap = ncap;
+            }
+            int64_t r = vfs_read(fd, fdata + got, cap - (uint64_t)got);
+            if (r <= 0) break;
+            got += (int)r;
+        }
+        vfs_close(fd);
+        if (is_cmd) vfs_remove(path);
+        fdata[got] = '\0';
+        if (ftrunc) {
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" for /f truncated at 4194304 bytes\n");
+        }
+    }
     int lines = 0;
     for (int i = 0; i < got; i++) if (fdata[i] == '\n' || i == got - 1) lines++;
     if (got == 0) lines = 0;
@@ -15283,6 +15339,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     serial_write(" for ran ");
     serial_write_dec((uint64_t)executed);
     serial_write(" commands\n");
+    kfree(fdata);
     return started;
 }
 
