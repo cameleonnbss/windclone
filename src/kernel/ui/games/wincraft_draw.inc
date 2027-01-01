@@ -563,6 +563,10 @@ static int r_fog_on, r_fr, r_fg, r_fb;
  * across the face in the rasterizer, with ambient occlusion at the corners */
 static int r_smooth;
 static int r_s00, r_s10, r_s01, r_s11;
+/* lot 0.1.917: per-face light colour (Q8, 256 = neutral): cool sky light and
+ * warm torch/lava light tint the face channels; the corner smoothing above
+ * still scales the intensity. Reset to 256 by every non-face primitive. */
+static int r_lr = 256, r_lg = 256, r_lb = 256;
 /* lot 0.1.707: per-face colour tint (biome greens), water sky reflection
  * weight and colour (0..256) */
 static int r_tint_r = 256, r_tint_g = 256, r_tint_b = 256;
@@ -677,6 +681,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         int32_t tstep = (stu > stv ? stu : stv) >> 8;   /* texture step, per pixel */
         int rtl = r_tile;
         int rsmooth = r_smooth, s00 = r_s00, s01 = r_s01, s10 = r_s10, s11 = r_s11;
+        int rcol_r = r_lr, rcol_g = r_lg, rcol_b = r_lb;
         for (int px = px0; px <= px1; px++) {
             if (ciz > 0) {
                 uint32_t *zp = &zrow[px];
@@ -750,7 +755,28 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                              * Minecraft mipmapped textures). */
                             int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
                                      tsmax < 16 ? 3 : 4;
-                            tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
+                            if (lv == 4) {
+                                tc = mip_level(rtl, 4)[0];
+                            } else {
+                                /* lot 0.1.917: blend the two mip levels
+                                 * around the footprint (trilinear) instead
+                                 * of switching at one threshold, so the mip
+                                 * bands fade smoothly in the SSAA path */
+                                int w = tsmax < 2 ? ((tsmax - 1) << 8) : (((tsmax - (1 << lv)) << 8) >> lv);
+                                if (w < 42) {
+                                    tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
+                                } else if (w > 214) {
+                                    tc = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
+                                } else {
+                                    uint32_t c0 = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
+                                    uint32_t c1 = bilin_lv(mip_level(rtl, lv + 1), lv + 1, tu, tv);
+                                    int iw = 256 - w;
+                                    int r_ = ((int)((c0 >> 16) & 255) * iw + (int)((c1 >> 16) & 255) * w) >> 8;
+                                    int g_ = ((int)((c0 >> 8) & 255) * iw + (int)((c1 >> 8) & 255) * w) >> 8;
+                                    int b_ = ((int)(c0 & 255) * iw + (int)(c1 & 255) * w) >> 8;
+                                    tc = ((uint32_t)r_ << 16) | ((uint32_t)g_ << 8) | (uint32_t)b_;
+                                }
+                            }
                         } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
                             /* anisotropic 4x: mip of the short axis, 4 bilinear
                              * taps along the long axis at +-1/8 and +-3/8 of
@@ -813,6 +839,10 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int r = (int)(((tc >> 16) & 255) * mm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * mm) >> 8;
                     int b = (int)((tc & 255) * mm) >> 8;
+                    /* lot 0.1.917: per-face light colour (cool sky, warm block) */
+                    r = (r * rcol_r) >> 8; if (r > 255) r = 255;
+                    g = (g * rcol_g) >> 8; if (g > 255) g = 255;
+                    b = (b * rcol_b) >> 8; if (b > 255) b = 255;
                     if (rt_r != 256 || rt_g != 256 || rt_b != 256) {
                         r = (r * rt_r) >> 8; if (r > 255) r = 255;
                         g = (g * rt_g) >> 8; if (g > 255) g = 255;
@@ -913,8 +943,20 @@ static int face_shade_ex(int dir, int blk, int x, int y, int z, int *out_lum)
     int lr, lg, lb;
     if (dir < 6) light_sample(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2], &lr, &lg, &lb);
     else light_sample(x, y, z, &lr, &lg, &lb);
-    int light = (lr * 2 + lg * 3 + lb) / 6;
+    int lw = lr * 2 + lg * 3 + lb;
+    int light = lw / 6;
     if (out_lum) *out_lum = light;
+    /* lot 0.1.917: colour of this face's light, relative to its brightness
+     * (256 = neutral): cool sky light, warm amber torch/lava light. */
+    {
+        int d = lw > 0 ? lw : 1;
+        r_lr = (int)(((int64_t)lr * 6 * 256) / d);
+        r_lg = (int)(((int64_t)lg * 6 * 256) / d);
+        r_lb = (int)(((int64_t)lb * 6 * 256) / d);
+        if (r_lr < 96) r_lr = 96; else if (r_lr > 640) r_lr = 640;
+        if (r_lg < 96) r_lg = 96; else if (r_lg > 640) r_lg = 640;
+        if (r_lb < 96) r_lb = 96; else if (r_lb > 640) r_lb = 640;
+    }
     int m;
     if (blk == WC_B_TORCH || blk == WC_B_LAVA) m = 256;
     else {
@@ -1188,6 +1230,7 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
     }
     r_tex = tex;
     r_m = 256;
+    r_lr = r_lg = r_lb = 256;
     r_cut = 1;
     r_small = 1;
     r_fog_on = 0;
@@ -1265,6 +1308,7 @@ static void draw_door(int bx, int by, int bz, int kind)
     }
     if (m > 255) m = 255;
     r_m = m;
+    r_lr = r_lg = r_lb = 256;
     r_cut = 0;
     r_small = 0;
     r_fog_on = 1;
@@ -1497,6 +1541,7 @@ static void draw_selection_box(void)
     int save_m = r_m, save_cut = r_cut, save_fog = r_fog_on, save_blend = r_blend;
     r_tex = wcsel_frame;
     r_m = 256;
+    r_lr = r_lg = r_lb = 256;
     r_cut = 1;
     r_small = 1;
     r_fog_on = 0;
@@ -1634,6 +1679,7 @@ static void draw_mob_box(const uint32_t *tex, const uint32_t *btex, fix mx, fix 
         }
         r_tex = (btex && dir != 4) ? btex : tex;   /* player: front tile on the front face only, skin back on the other faces */
         r_m = (bshade[dir] * light) >> 8;
+        r_lr = r_lg = r_lb = 256;
         r_cut = 1;                     /* nearest texels, no mip chain */
         r_small = 1;                   /* 16x16 face tile */
         r_fog_on = 1;
@@ -1684,6 +1730,7 @@ static void draw_mob_shadow(struct mob *m)
     r_soft = 1;
     r_cut = 0;
     r_m = 0;
+    r_lr = r_lg = r_lb = 256;
     r_blend = 120;
     r_fog_on = 0;
     r_refl = 0;
@@ -1737,6 +1784,7 @@ static void draw_stuck_arrow_quad(fix cx, fix cy, fix cz, const uint32_t *tex, i
 {
     r_tex = tex;
     r_m = l;
+    r_lr = r_lg = r_lb = 256;
     r_cut = 1;
     r_small = 1;
     r_fog_on = 1;
@@ -1817,6 +1865,7 @@ static void draw_drop(struct drop *d)
     if (l < 48) l = 48;
     r_tex = d->tex;
     r_m = l;
+    r_lr = r_lg = r_lb = 256;
     r_cut = 1;
     r_small = 1;
     r_fog_on = 1;
@@ -1886,6 +1935,7 @@ static void arm_band(int t0, int t1, fix lift, fix toward,
             uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
             vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
             r_m = shade;
+            r_lr = r_lg = r_lb = 256;
         } else {
             /* top face: A+U, A+U+V, B+U+V, B+U */
             px[0] = ax;       py[0] = ay + Uy; pz[0] = az;
@@ -1895,6 +1945,7 @@ static void arm_band(int t0, int t1, fix lift, fix toward,
             uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
             vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
             r_m = 252;
+            r_lr = r_lg = r_lb = 256;
         }
         struct cpoly in[4];
         for (int k = 0; k < 4; k++) {
@@ -2240,7 +2291,7 @@ static void render_world(int ww, int wh)
     fix max_t = maxdist << 16;
     /* lot 0.1.841: dense crimson haze in the Nether (fog colour comes from
      * the horizon colour set by compute_sky) */
-    fix fogstart = fmul(max_t, dim ? 30000 : 60000);
+    fix fogstart = fmul(max_t, dim ? 34000 : 64000);   /* lot 0.1.917: 64 % (Nether 34 %) */
     r_fogstart0 = fogstart;
     r_fogmaxt = max_t;
     r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));

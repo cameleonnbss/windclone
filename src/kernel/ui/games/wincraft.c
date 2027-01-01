@@ -1414,18 +1414,21 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
      * (Minecraft rule): sky light is the cool daylight/moonlight term, block
      * light adds its own warm torch/lava colour on top, both clamped. */
     int s = (sky * dayl) / LIGHT_MAX_TOP;
-    if (s > 232) s = 232;
+    if (s > 240) s = 240;
+    /* lot 0.1.917: the sky term is cool (blue slightly above red), the block
+     * term is warm amber (torch/lava). Channels are kept up to 383 instead
+     * of being clamped to 255 one by one, so a bright sky plus a torch keeps
+     * its hue (the face brightness clamps later); the caller turns this into
+     * a per-face RGB colour factor. */
+    int sr = (s * 236) >> 8, sg = (s * 244) >> 8, sb = s;
     int br = blk * 18, bg = blk * 15, bb = blk * 9;
-    if (br > 255) br = 255;
-    if (bg > 255) bg = 255;
-    if (bb > 255) bb = 255;
-    int r = s + br, g = s + bg, b = s + bb;
+    int r = sr + br, g = sg + bg, b = sb + bb;
     if (r < 6) r = 6;
     if (g < 6) g = 6;
     if (b < 8) b = 8;
-    if (r > 255) r = 255;
-    if (g > 255) g = 255;
-    if (b > 255) b = 255;
+    if (r > 383) r = 383;
+    if (g > 383) g = 383;
+    if (b > 383) b = 383;
     *lr = r; *lg = g; *lb = b;
 }
 
@@ -1548,7 +1551,9 @@ static void render_log(void)
     /* 0.1.886: fidelity lot (smooth light, distance fog, texture sharpness) */
     serial_write("wincraft: render light smooth corners sky+block ao4\n");
     serial_write("wincraft: render tex ssaa bilinear mip0 sharp\n");
-    serial_write("wincraft: render fog distance 60pct horizon\n");
+    serial_write("wincraft: render fog distance 64pct horizon\n");
+    serial_write("wincraft: render light color face sky cool block warm\n");
+    serial_write("wincraft: render tex ssaa trilinear mip0 sharp\n");
     serial_write("wincraft: render prof sky clear blocks liquid entities resolve ticks10ms\n");
 }
 

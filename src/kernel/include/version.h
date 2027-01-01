@@ -200,5 +200,8 @@
  * pour l'historique, Ctrl+R avec apercu (Tab accepte, Echap restaure la
  * ligne), historique !-N, !prefixe et !?mot, completion des chemins avec
  * espaces echappes ou guillemets et des options connues (ls --all/--long). */
-#define WC_VERSION "0.1.916"
+/* 0.1.917 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
+ * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
+ * 64 %, textures SSAA trilineaires des le mip 0. */
+#define WC_VERSION "0.1.917"
 #endif
