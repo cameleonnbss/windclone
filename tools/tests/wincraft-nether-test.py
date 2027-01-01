@@ -259,8 +259,8 @@ def run(proc):
                 m.shot("/tmp/wc-nether-fortress.ppm")
             except RuntimeError:
                 mo = []
-            if mo:
-                ax -= ox; az -= oz
+            # /tp takes world coordinates: keep ax/az in the world frame,
+            # only the aim above uses the shifted window origin.
             pt2 = len(log_text())
             m.type_text("/tp %d %d %d\n" % (ax - 3, ay, az + 2))
             try:
