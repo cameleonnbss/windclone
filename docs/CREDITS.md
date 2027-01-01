@@ -5,6 +5,20 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Lot navigateur 0.1.861 (JS moderne, CSS libcss, glyphes Fluent)
+
+- **Glyphes d'interface** : les 14 pictogrammes 16×16 de la barre d'outils,
+  du rail latéral, des onglets et des suggestions du navigateur sont des
+  masques alpha rendus depuis `resources/fonts/Segoe Fluent Icons.ttf`
+  (police Segoe Fluent Icons, Microsoft, déjà présente pour l'interface
+  WindClone ; usage non affilié) par `tools/assets/mkbrowsericons.py`
+  (Pillow à la génération seulement) vers `src/browser/render/browser_icons.h`.
+- **CSS et JS** : correctifs du transformateur maison `js_modern.h`
+  (déclarations mixtes, clés d'objet citées) et du moteur Duktape déjà
+  crédité ; ajouts libcss (`@layer`, `:is()/:where()/:not()`, pools) dans
+  `browser_libcss_*.inc`, code original WindClone sous MIT. Aucun nouveau
+  composant tiers récupéré. Claude et Freebuff sont co-auteurs du commit.
+
 ## Étape noyau 0.1.848 (TCP robuste, fuites de sockets, appels chauds)
 
 - Aucun code libre tiers n'a été récupéré pour ce lot : le keep-alive TCP,

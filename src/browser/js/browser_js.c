@@ -17,8 +17,10 @@
 #include "duktape.h"
 #include "../render/gfxfont.h"
 #include "js_prelude.h"
+static int xform_async(const char *in, unsigned len, char *out, unsigned cap,
+                       unsigned *outlen);
 
-#define JS_NODE_MAX      8192
+#define JS_NODE_MAX      16384
 #define JS_TAG_MAX       16
 #define JS_ID_MAX        40
 #define JS_CLS_MAX       96
@@ -44,7 +46,7 @@
 #define MOD_VISIT_MAX    20
 #define JS_STACK_MAX     64
 #define JS_TIMEOUT_TICKS 300
-#define JS_PAGE_TICKS    5000
+#define JS_PAGE_TICKS    8000
 
 enum { JS_DOC = 9, JS_ELEM = 1, JS_TEXT = 3 };
 
@@ -3130,6 +3132,55 @@ static duk_ret_t js_host_pushstate(duk_context *ctx)
     return 0;
 }
 
+/* Synchronous dynamic <script src>: webpack chunk loaders (franceinfo and
+ * many real sites) create a script element, set src, then append it to head
+ * and wait for onload. Our JS runs synchronously, so appendChild calls this
+ * helper: fetch the chunk, apply the modern-syntax transform, compile and run
+ * it, then the prelude fires onload. */
+static duk_ret_t js_load_script(duk_context *ctx)
+{
+    duk_size_t ul = 0;
+    const char *url = duk_safe_to_lstring(ctx, 0, &ul);
+    (void)ul;
+    char full[512];
+    int secure = 0;
+    if (!url || !url[0] || !resolve_any_url(url, full, sizeof full, &secure)) {
+        duk_push_boolean(ctx, 0);
+        return 1;
+    }
+    if (!fetch_url_resolved("GET", full, secure, "", netbuf, JS_NET_MAX)) {
+        duk_push_boolean(ctx, 0);
+        return 1;
+    }
+    unsigned long len = fetch_total_size;
+    if (len > JS_NET_MAX - 1) len = JS_NET_MAX - 1;
+    if (len > 0 && netbuf[len] == '\0' && netbuf[len - 1] == '\0') len--;
+    const char *code = netbuf;
+    unsigned elen = (unsigned)len;
+    unsigned xl = 0;
+    if (xform_async(netbuf, elen, xform_buf, JS_XFORM_MAX, &xl)) {
+        code = xform_buf;
+        elen = xl;
+    }
+    unsigned long dl = wc_ticks() + JS_TIMEOUT_TICKS;
+    wc_port_set_deadline(dl);
+    duk_push_string(ctx, full);
+    int rc = duk_pcompile_lstring_filename(ctx, DUK_COMPILE_EVAL, code, (duk_size_t)elen);
+    if (rc == 0) rc = duk_pcall(ctx, 0);
+    wc_port_set_deadline(0);
+    if (rc != 0) {
+        const char *msg = duk_safe_to_string(ctx, -1);
+        js_log_line("js: erreur script dynamique ", msg ? msg : "?");
+        js_log_line("js: dynamique url ", full);
+        duk_pop(ctx);
+        duk_push_boolean(ctx, 0);
+        return 1;
+    }
+    duk_pop(ctx);
+    duk_push_boolean(ctx, 1);
+    return 1;
+}
+
 static duk_ret_t js_host_fetch(duk_context *ctx)
 {
     duk_size_t ml = 0, ul = 0, bl = 0;
@@ -3303,6 +3354,8 @@ static void install_globals(duk_context *ctx)
 
     duk_push_c_function(ctx, js_host_fetch, DUK_VARARGS);
     duk_put_global_string(ctx, "__wc_fetch");
+    duk_push_c_function(ctx, js_load_script, 1);
+    duk_put_global_string(ctx, "__wc_load_script");
     duk_push_c_function(ctx, js_canvas_create, 4);
     duk_put_global_string(ctx, "__wc_canvas_create");
     duk_push_c_function(ctx, js_canvas_fill, 6);

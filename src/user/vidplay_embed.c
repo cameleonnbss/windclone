@@ -1115,11 +1115,19 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     u32 isIdr = 0;
     u32 ret = H264BSD_RDY;
 
+    static int h264_dbg_calls;
+    int h264_dbg = (h264_dbg_calls < 24);
     unsigned char *bufptr = annexb_buf;
     int remaining = ab_pos;
     for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
         u32 readBytes = 0;
         ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
+        if (h264_dbg && h264_dbg_calls < 24) {
+            h264_dbg_calls++;
+            log_num("vidh: ret ", (unsigned long)ret, "");
+            log_num("vidh: read ", (unsigned long)readBytes, "");
+            log_num("vidh: rem ", (unsigned long)remaining, "");
+        }
         if (ret == H264BSD_PARAM_SET_ERROR) break;
         /* Advance buffer */
         if (readBytes > 0 && readBytes <= (u32)remaining) {
@@ -1147,6 +1155,11 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     }
 
     if (!got_picture || !yuv) {
+        log_num("vidh: fail nals ", (unsigned long)nal_count, "");
+        log_num("vidh: fail ab ", (unsigned long)ab_pos, "");
+        log_num("vidh: fail lastret ", (unsigned long)ret, "");
+        log_num("vidh: fail picw ", (unsigned long)h264bsdPicWidth(&h264_storage), "");
+        log_num("vidh: fail pich ", (unsigned long)h264bsdPicHeight(&h264_storage), "");
         return -1;
     }
     /* We take exactly one picture per call: clear the DPB output queue so its

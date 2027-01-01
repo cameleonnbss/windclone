@@ -378,11 +378,10 @@ Corrections apportées par ce lot :
   0.1.820 et montrent l'ancien wordmark DOOM ; les captures 0.1.860
   `icones-doom-0.1.860-*.png` montrent l'icône Chocolate Doom actuelle. Les
   refaire toutes n'est pas nécessaire ; ce serait un lot de captures séparé.
-- Les pictogrammes de la barre d'outils du navigateur (précédent, suivant,
-  recharger, accueil, étoile, favoris, profil…) restent de petits masques
-  internes 9×9 tracés dans `src/browser/render/browser_gfx_ui.c`. Ce ne sont
-  pas des icônes listées dans `docs/ICONS.md` ni des icônes d'application,
-  mais des symboles de l'interface du navigateur ; leur remplacement par des
-  glyphes Segoe Fluent ou des bitmaps du pack serait un lot navigateur séparé.
+- Les pictogrammes de la barre d'outils du navigateur ne sont plus des
+  masques 9×9 : le lot 0.1.861 les remplace par 14 glyphes 16×16 Segoe Fluent
+  (masques alpha générés par `tools/assets/mkbrowsericons.py` dans
+  `src/browser/render/browser_icons.h`, rendus par `gfx_icon`/`gfx_icon_s`).
+  Ils restent des symboles de l'interface, hors liste `docs/ICONS.md`.
 - Le logo du bouton Démarrer est tracé par `draw_logo` (quatre carreaux,
   comme Windows 11) et n'est pas un `WC_ICON_*`.

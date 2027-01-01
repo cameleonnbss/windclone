@@ -873,7 +873,7 @@ build/browser_gfx_layout_grid.o: src/browser/layout/browser_layout_grid.cpp src/
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
 build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os -Ivendor/libcss/include -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/shim
-build/browser.o: src/browser/render/browser_gfx.c src/browser/render/browser_gfx_ui.c src/browser/render/browser_sites.c src/browser/render/gfxfont.c src/browser/render/gfxfont.h src/browser/layout/browser_layout.h src/browser/css/browser_libcss_select.inc src/browser/css/browser_libcss_style.inc src/browser/css/libcss_port.h src/browser/css/gumbo_port.h src/browser/js/browser_js.h
+build/browser.o: src/browser/render/browser_gfx.c src/browser/render/browser_gfx_ui.c src/browser/render/browser_icons.h src/browser/render/browser_sites.c src/browser/render/gfxfont.c src/browser/render/gfxfont.h src/browser/layout/browser_layout.h src/browser/css/browser_libcss_select.inc src/browser/css/browser_libcss_style.inc src/browser/css/libcss_port.h src/browser/css/gumbo_port.h src/browser/js/browser_js.h
 build/gfxfont.o: src/browser/render/gfxfont.c src/browser/render/gfxfont.h
 	@mkdir -p build
 	$(CC) $(UCFLAGS) -c $< -o $@

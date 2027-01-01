@@ -1,3 +1,4 @@
+#include "browser_icons.h"
 /* WindClone — browser window chrome, raster emission and hit testing.
  * Included by browser.c right after browser_gfx.c. */
 
@@ -184,6 +185,32 @@ static void gf_px(int x, int y, uint32_t c)
         gfx_fb[y * GFX_MAX_W + x] = c;
 }
 
+static void gfx_icon_blend(int x, int y, uint32_t color, int a)
+{
+    if (a <= 0) return;
+    if (x < 0 || x >= GFX_W || y < 0 || y >= GFX_H) return;
+    uint32_t *d = &gfx_fb[y * GFX_MAX_W + x];
+    if (a >= 255) { *d = color; return; }
+    uint32_t bg = *d;
+    int ia = 255 - a;
+    int r = (int)((bg >> 16) & 255) * ia / 255 + (int)((color >> 16) & 255) * a / 255;
+    int g = (int)((bg >> 8) & 255) * ia / 255 + (int)((color >> 8) & 255) * a / 255;
+    int b = (int)(bg & 255) * ia / 255 + (int)(color & 255) * a / 255;
+    *d = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+/* Fluent glyph mask at native 16x16 (browser_icons.h). */
+static void gfx_icon(int x, int y, int id, uint32_t color)
+{
+    if (id < 0 || id >= BI_COUNT) return;
+    const unsigned char *m = bi_masks[id];
+    for (int r = 0; r < 16; r++)
+        for (int c = 0; c < 16; c++)
+            gfx_icon_blend(x + c, y + r, color, m[r * 16 + c]);
+}
+
+/* Legacy ASCII masks used by the built-in site mockups (browser_sites.c):
+ * the GitHub octocat mark is a brand drawing, not a toolbar pictogram. */
 static void gfx_mask(int x, int y, const char *const *rows, int n, uint32_t color)
 {
     for (int r = 0; r < n; r++) {
@@ -193,70 +220,21 @@ static void gfx_mask(int x, int y, const char *const *rows, int n, uint32_t colo
     }
 }
 
-static const char *const ico_back[] = {
-    "....##...", "...##....", "..##.....", ".##......", "##.......",
-    "##.......", ".##......", "..##.....", "...##...."
-};
-static const char *const ico_fwd[] = {
-    "...##....", "....##...", ".....##..", "......##.", ".......##",
-    ".......##", "......##.", ".....##..", "....##..."
-};
-static const char *const ico_reload[] = {
-    "..#####..", ".##...##.", "##.....##", "##.......", "##....##.",
-    ".##...##.", "..#####..", "....##...", "...##...."
-};
-static const char *const ico_stop[] = {
-    "##.....##", ".##...##.", "..##.##..", "...###...",
-    "..##.##..", ".##...##.", "##.....##"
-};
-static const char *const ico_star[] = {
-    "....#....", "...###...", "#########", ".#######.", "..#####..",
-    "..##.##..", ".##...##.", ".#.....#."
-};
-static const char *const ico_dl[] = {
-    "....#....", "....#....", ".#######.", "..#####..", "...###...",
-    "....#....", ".........", "#########"
-};
-static const char *const ico_list[] = {
-    "###.###..", "###.###..", "###.###..", ".........", "###.###..",
-    "###.###..", ".........", "###.###.."
-};
-static const char *const ico_home[] = {
-    "....##....", "...####...", "..######..", ".########.", "##########",
-    "##########", "##......##", "##..##..##", "##..##..##"
-};
-static const char *const ico_lock[] = {
-    "..###....", ".#...#...", ".#...#...", "#######..", "###.###..",
-    "###.###..", "###.###..", "#######.."
-};
-static const char *const ico_page[] = {
-    "#######..", "##...##..", "####.##..", "##...##..", "##..... .",
-    "##...##..", "##...##..", "#######.."
-};
-static const char *const ico_play[] = {
-    "##.......", "####.....", "######...", "########.", "######...",
-    "####.....", "##.......", "........."
-};
-static const char *const ico_search[] = {
-    "..####...", ".#....#..", "#......#.", "#......#.", "#......#.",
-    ".#....#..", "..####...", "......##.", ".......##"
-};
-static const char *const ico_clock[] = {
-    "..#####..", ".#..#..#.", "#...#...#", "#...#...#", "#...###.#",
-    "#.......#", ".#.....#.", "..#####..", "........."
-};
-static const char *const ico_coll[] = {
-    "#######..", "#.....#..", "#.###.#..", "#.....#..", "#.###.#..",
-    "#.....#..", "#.###.#..", "#.....#..", "#######.."
-};
-static const char *const ico_user[] = {
-    "..#####..", ".##...##.", ".##...##.", "..#####..", ".........",
-    ".#######.", "#########", "#########", "........."
-};
-static const char *const ico_plus[] = {
-    "...##....", "...##....", "...##....", "########.", "########.",
-    "...##....", "...##....", "...##....", "........."
-};
+/* Same mask scaled down by nearest neighbour for compact slots (tabs, rows). */
+static void gfx_icon_s(int x, int y, int id, int size, uint32_t color)
+{
+    if (id < 0 || id >= BI_COUNT || size <= 0) return;
+    const unsigned char *m = bi_masks[id];
+    for (int r = 0; r < size; r++) {
+        int sy = (r * 16 + 8) / size;
+        if (sy > 15) sy = 15;
+        for (int c = 0; c < size; c++) {
+            int sx = (c * 16 + 8) / size;
+            if (sx > 15) sx = 15;
+            gfx_icon_blend(x + c, y + r, color, m[sy * 16 + sx]);
+        }
+    }
+}
 
 static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw)
 {
@@ -446,7 +424,7 @@ static void gfx_tab_icon(int x, int y, const char *url, int active)
         gf_fill(x + 3, y + 3, 1, 3, 0xffffff);
         gf_fill(x + 2, y + 4, 1, 1, 0xffffff);
     } else {
-        gfx_mask(x + 1, y + 1, ico_page, 8, 0xf8fafc);
+        gfx_icon_s(x + 1, y + 1, BI_PAGE, 8, 0xf8fafc);
     }
 }
 
@@ -527,7 +505,7 @@ static void gfx_draw_chrome(void)
         int px = nx + 5;
         if (px > 480) px = 480;
         gf_rrect_fill(px, 6, 22, 18, 5, 0x2c2c2c);
-        gfx_mask(px + 7, 11, ico_plus, 9, 0xd8d8d8);
+        gfx_icon_s(px + 6, 10, BI_PLUS, 9, 0xd8d8d8);
     }
     /* Edge window caption buttons at the right of the title/tab strip.
      * The right cluster slides left when the window is narrower than 612. */
@@ -543,11 +521,11 @@ static void gfx_draw_chrome(void)
         int can_back = hist_pos[ti] > 0;
         int can_fwd = hist_pos[ti] + 1 < hist_n[ti];
         uint32_t on = 0xe6e6e6, off = 0x5a5a5a;
-        gfx_mask(9, 39, ico_back, 9, can_back ? on : off);
-        gfx_mask(35, 39, ico_fwd, 9, can_fwd ? on : off);
-        if (nav_loading) gfx_mask(61, 40, ico_stop, 7, 0xf87171);
-        else gfx_mask(61, 39, ico_reload, 9, on);
-        gfx_mask(88, 39, ico_home, 9, on);
+        gfx_icon(5, 35, BI_BACK, can_back ? on : off);
+        gfx_icon(31, 35, BI_FWD, can_fwd ? on : off);
+        if (nav_loading) gfx_icon(57, 35, BI_STOP, 0xf87171);
+        else gfx_icon(57, 35, BI_RELOAD, on);
+        gfx_icon(83, 35, BI_HOME, on);
     }
     /* omnibox */
     {
@@ -556,9 +534,9 @@ static void gfx_draw_chrome(void)
         if (omw < 100) omw = 100;
         gf_rrect_fill(114, 32, omw, 22, 11, editing ? 0x1f1f1f : 0x3b3b3b);
         gf_rrect_border(114, 32, omw, 22, 11, 1, editing ? 0x4cc2ff : 0x4a4a4a);
-        gfx_mask(123, 39, current_secure ? ico_lock : ico_page, 9,
+        gfx_icon(119, 35, current_secure ? BI_LOCK : BI_PAGE,
                  current_secure ? 0x9ae6b4 : 0xb0b0b0);
-        gfx_mask(139, 39, ico_search, 9, 0xb0b0b0);
+        gfx_icon(135, 35, BI_SEARCH, 0xb0b0b0);
         const char *u = addr;
         if (!addr[0] && current_url[0]) u = current_url;
         if (!u[0]) u = "";
@@ -576,11 +554,11 @@ static void gfx_draw_chrome(void)
             gfx_text_clip(155, 35, u, 1, 0xf0f0f0, 292 + chs);
         }
     }
-    gfx_mask(476 + chs, 39, ico_star, 9, fav_bar ? 0xfbbf24 : 0xd0d0d0);
-    gfx_mask(504 + chs, 39, ico_coll, 9, ui_sidebar == 2 ? 0x4cc2ff : 0xd0d0d0);
+    gfx_icon(472 + chs, 35, BI_STAR, fav_bar ? 0xfbbf24 : 0xd0d0d0);
+    gfx_icon(500 + chs, 35, BI_COLLECTIONS, ui_sidebar == 2 ? 0x4cc2ff : 0xd0d0d0);
     /* profile circle */
     gf_rrect_fill(524 + chs, 34, 18, 18, 9, 0x6b5bd2);
-    gfx_mask(529 + chs, 38, ico_user, 9, 0xffffff);
+    gfx_icon(525 + chs, 35, BI_CONTACT, 0xffffff);
     /* three-dot menu */
     if (menu_open) gf_rrect_fill(556 + chs, 33, 40, 20, 6, 0x3f3f3f);
     gf_rrect_fill(567 + chs, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
@@ -849,7 +827,7 @@ static void gfx_draw_suggest(void)
     for (int i = 0; i < n; i++) {
         int ry = y0 + 3 + i * 24;
         if (i == 0) gf_rrect_fill(x + 4, ry, w - 8, 23, 5, s_sel);
-        gfx_mask(x + 10, ry + 7, ico_page, 9, i == 0 ? s_acc : s_dim);
+        gfx_icon_s(x + 10, ry + 7, BI_PAGE, 9, i == 0 ? s_acc : s_dim);
         gfx_text_clip(x + 26, ry + 5, s[i].title, 1, i == 0 ? (dark ? 0xffffff : 0x0f3d66) : s_ink, 180);
         gfx_text_clip(x + 210, ry + 6, s[i].url, 0, i == 0 ? s_acc : s_dim, w - 220);
     }
@@ -1348,10 +1326,10 @@ static void gfx_draw_sidebar(void)
         if (on) gf_rrect_fill(3, iy, 28, 28, 6, 0x3d3d3d);
         if (on) gf_fill(0, iy + 6, 2, 16, 0x4cc2ff);
         uint32_t col = on ? 0xffffff : 0xc8c8c8;
-        if (i == 0) gfx_mask(12, iy + 9, ico_search, 9, col);
-        else if (i == 1) gfx_mask(12, iy + 9, ico_coll, 9, col);
-        else if (i == 2) gfx_mask(12, iy + 9, ico_clock, 9, col);
-        else gfx_mask(12, iy + 9, ico_dl, 8, col);
+        if (i == 0) gfx_icon(9, iy + 6, BI_SEARCH, col);
+        else if (i == 1) gfx_icon(9, iy + 6, BI_COLLECTIONS, col);
+        else if (i == 2) gfx_icon(9, iy + 6, BI_HISTORY, col);
+        else gfx_icon(9, iy + 6, BI_DOWNLOAD, col);
     }
     if (!ui_sidebar) return;
     int px = 35, pw = 214;
@@ -1369,7 +1347,7 @@ static void gfx_draw_sidebar(void)
     int ly = y0 + 46;
     if (ui_sidebar == 1) {
         gf_rrect_fill(px + 10, ly, pw - 20, 26, 8, dark ? 0x3b3b3b : 0xf0f0f0);
-        gfx_mask(px + 17, ly + 9, ico_search, 9, dim);
+        gfx_icon_s(px + 17, ly + 7, BI_SEARCH, 12, dim);
         const char *h = "Rechercher dans la barre";
         gf_draw_text(px + 32, ly + 8, h, slen(h), 0, dim, 0, 0, 0);
         gf_draw_text(px + 12, ly + 38, "Tapez Ctrl+L puis votre recherche.", 34, 1, dim, 0, 0, 0);
@@ -1394,7 +1372,7 @@ static void gfx_draw_sidebar(void)
         if (recent_n == 0) gf_draw_text(px + 12, ly, "Historique vide", 15, 1, dim, 0, 1, 0);
         for (int i = 0; i < recent_n && i < 9; i++) {
             int ry = ly + i * 24;
-            gfx_mask(px + 10, ry + 4, ico_clock, 9, dim);
+            gfx_icon_s(px + 10, ry + 4, BI_HISTORY, 9, dim);
             const char *tt = recent_title[i][0] ? recent_title[i] : recent_url[i];
             gfx_text_clip(px + 26, ry + 1, tt, 1, ink, pw - 36);
         }
@@ -1403,7 +1381,7 @@ static void gfx_draw_sidebar(void)
         if (dl_n == 0) gf_draw_text(px + 12, ly, "Aucun telechargement", 20, 1, dim, 0, 1, 0);
         for (int i = 0; i < dl_n && i < 9; i++) {
             int ry = ly + i * 24;
-            gfx_mask(px + 10, ry + 4, ico_dl, 8, dim);
+            gfx_icon_s(px + 10, ry + 4, BI_DOWNLOAD, 9, dim);
             gfx_text_clip(px + 26, ry + 1, dl_name[i], 1, ink, pw - 36);
             char sb[24]; int sn = 0;
             unsigned long v = dl_size[i];
@@ -1536,7 +1514,7 @@ static void gfx_draw_newtab(void)
     gf_rrect_fill(sx + 2, sy + 3, sw, sh, 16, dark ? 0x141414 : 0xd0d6dd);
     gf_rrect_fill(sx, sy, sw, sh, 16, dark ? 0x2d2d2d : 0xffffff);
     gf_rrect_border(sx, sy, sw, sh, 16, 1, focus ? 0x0f6cbd : border);
-    gfx_mask(sx + 12, sy + 11, ico_search, 9, dim);
+    gfx_icon(sx + 10, sy + 8, BI_SEARCH, dim);
     if (addr[0]) {
         gfx_text_clip(sx + 28, sy + 8, addr, 1, ink, sw - 44);
         int tw = gf_text_w(addr, slen(addr), 1, 0);
@@ -1575,7 +1553,7 @@ static void gfx_draw_newtab(void)
             gf_draw_text(cx + 40, cy + 12, ch, 1, 2, 0xffffff, 1, 0, 0);
             gfx_text_clip(cx + 5, cy + 44, tt, 0, ink, tw - 10);
         } else if (i == n) {
-            gfx_mask(cx + 40, cy + 13, ico_plus, 9, dim);
+            gfx_icon(cx + 37, cy + 10, BI_PLUS, dim);
             const char *ad = "Ajouter un favori";
             gf_draw_text(cx + 5, cy + 46, ad, slen(ad), 0, dim, 0, 0, 0);
         } else if (n == 0 && i < 8) {

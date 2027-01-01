@@ -10,7 +10,7 @@
  * are allocated from that arena for gd_n nodes at each render, not in BSS.
  */
 #define LCSS_POOL_CAP (384 * 1024)
-#define LCSS_BLKS 16
+#define LCSS_BLKS 64
 #define LCSS_MAX_NODES GD_MAX
 
 static char *lcss_pool;

@@ -1855,3 +1855,40 @@ ferme le reste reel des listes deroulantes et le prouve par un second test QEMU.
 - Limites inchangees : pas de `<select multiple>` a la molette, pas de
   recherche par frappe dans la liste, pas de glisser-deposer de texte ni
   copier/coller dans les champs.
+
+## Lot navigateur 0.1.861 (JS moderne, CSS libcss, glyphes Fluent)
+
+Base : main 0.1.860. Le moteur JavaScript maison (Duktape + transformateur
+ES2015 -> ES5) progresse sur de vraies pages, le CSS libcss couvre de nouveaux
+cas et les pictogrammes de la barre d'outils ne sont plus des masques 9x9.
+
+- Transformateur `src/browser/js/js_modern.h` : declarations mixtes
+  (`var a=..., [x]=...`), cles d'objet citees (`["key"]`), affectations par
+  motif, `@layer`, `:is()/:where()/:not()`, pools et GCSS_LINKS cote rendu.
+- Franceinfo (https://franceinfo.fr/, QEMU, 120 s) : avant ce lot
+  `js: scripts=64 ok=48 erreurs=16 time=63760ms` ; apres
+  `js: scripts=64 ok=58 erreurs=6 time=86050ms`. La page garde son CSS
+  (`css=libcss sheets=4`, 2793 noeuds, hauteur 45686) et s'affiche stylee
+  (`captures/browser-franceinfo-0.1.861.png`, capture reelle regardee).
+  Erreurs restantes : 3 composants webpack (`addBannersLoading`, `.default`),
+  `anchor-nav`, `page-2e54dba8` et module cmp ; budget JavaScript porte a
+  8000 ticks pour laisser les 64 scripts se terminer.
+- YouTube (https://www.youtube.com/) : porte d'entree 956520 octets, titre
+  `YouTube - Accueil`, texte `ytInitialData` (29 lignes), pas de rendu CSS
+  complet ni de lecture video (SPS H264 toujours hors lot) ;
+  `captures/browser-youtube-0.1.861.png`.
+- GitHub : route `github clean html` existante inchangee (page synthetique
+  stylee), toujours validee par `edge-v2-real` (HTTP/2).
+- Pictogrammes : `tools/assets/mkbrowsericons.py` genere 14 glyphes 16x16
+  (masques alpha) depuis `resources/fonts/Segoe Fluent Icons.ttf` dans
+  `src/browser/render/browser_icons.h` ; `browser_gfx_ui.c` utilise
+  `gfx_icon`/`gfx_icon_s`/`gfx_icon_blend` pour barre d'outils, rail lateral,
+  onglets et suggestions. Le masque generique `gfx_mask` reste pour le logo
+  GitHub de `browser_sites.c`. Capture `captures/edge-modern.png` regardee :
+  glyphes nets, pas de chevauchement.
+- Tests : `edge-modern` OK (vars=22), `edge-libcss` OK (`css=libcss sheets=4
+  h=1491 grid=5/15 media=2/4 bgimg=4 gplace=5 calc=3 dense=1`), `edge-forms`
+  OK, `edge-forms-select` OK, `edge-v2-real` OK (3 sites HTTPS, http2=1).
+  `edge-fidelite` echoue toujours avant le navigateur (aucune ligne
+  `browser: title Fidelite rendu`, journal limite au bureau) : defaut de
+  harnais/environnement anterieur a ce lot.

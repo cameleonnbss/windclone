@@ -83,6 +83,27 @@ static void g_lcss_src_add(const char *css, int len, int ua)
             q = 0;
             continue;
         }
+        if (css[k] == '@' && k + 6 <= len && gf_ci_eq_n(css + k + 1, "layer", 5) &&
+            (css[k + 6] == ' ' || css[k + 6] == '\t' || css[k + 6] == '(' || css[k + 6] == '\n' || css[k + 6] == '{')) {
+            /* @layer is handled by the WindClone cascade: keep it out of
+             * libcss, which treats unwrapped rules as unlayered. */
+            int qq = k + 6;
+            while (qq < len && css[qq] != '{' && css[qq] != ';') qq++;
+            if (qq < len && css[qq] == '{') {
+                int d = 1;
+                qq++;
+                while (qq < len && d > 0) {
+                    if (css[qq] == '{') d++;
+                    else if (css[qq] == '}') d--;
+                    qq++;
+                }
+            } else if (qq < len) qq++;
+            k = qq;
+            seg = -1;
+            pd = 0;
+            q = 0;
+            continue;
+        }
         char c = css[k++];
         if (q) {
             lcss_pool[off + n++] = c;

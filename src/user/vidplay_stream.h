@@ -92,6 +92,23 @@ static void sp_pend_drop(struct sp_stream *s, unsigned long n)
  * line prints them so a slow stream shows where the CPU budget goes. */
 static uint64_t sp_prof_decode, sp_prof_emit, sp_prof_audio, sp_prof_fetch, sp_prof_proc;
 
+/* Kernel read() copies need present pages: touch each chunk of the
+ * demand-paged mmap buffer before reading (same rule as read_big in the
+ * browser). Without this a fresh player process reads 0 bytes. */
+static long sp_read_big(long fd, unsigned char *buf, unsigned long cap)
+{
+    unsigned long n = 0;
+    while (n < cap) {
+        unsigned long chunk = 4096UL - (n & 4095UL);
+        if (chunk > cap - n) chunk = cap - n;
+        buf[n] = 0;
+        long got = wc_read(fd, buf + n, (long)chunk);
+        if (got <= 0) break;
+        n += (unsigned long)got;
+    }
+    return (long)n;
+}
+
 static int sp_wait_idle(void)
 {
     /* Sleep between polls instead of spinning in ring 3: the kernel pumps
@@ -123,11 +140,9 @@ static int sp_fetch_chunk(struct sp_stream *s, const char *what)
     long fd = wc_open(NET_FETCHED);
     long got = 0;
     if (fd >= 0) {
-        while (got < (long)want) {
-            long g = wc_read(fd, s->pend + s->pend_len + got, want - (unsigned long)got);
-            if (g <= 0) break;
-            got += g;
-        }
+        unsigned long room2 = s->pend_cap - s->pend_len;
+        if (want > room2) want = room2;
+        got = sp_read_big(fd, s->pend + s->pend_len, want);
         wc_close(fd);
     }
     if (got <= 0 || code == 416 || code >= 400 || (code != 200 && code != 206)) {
@@ -165,11 +180,7 @@ static long sp_read_initial_vb(const char *u, int *code_out, const char *what)
     long fd = wc_open(NET_FETCHED);
     long got = 0;
     if (fd >= 0) {
-        while (got < (long)SP_CHUNK) {
-            long g = wc_read(fd, vb_hdr + got, SP_CHUNK - (unsigned long)got);
-            if (g <= 0) break;
-            got += g;
-        }
+        got = sp_read_big(fd, (unsigned char *)vb_hdr, SP_CHUNK);
         wc_close(fd);
     }
     if (got <= 0 || code >= 400 || (code != 200 && code != 206)) {
@@ -423,32 +434,74 @@ static void sp_process_audio(void)
 
 static int sp_video_decode_front(int *pts_out)
 {
-    if (sp_vs_count <= 0) return -1;
-    struct sp_vdesc *d = &sp_vd[sp_vs_head];
-    if (d->size == 0 || d->size > 65536) return -1;
     static unsigned char sbuf[65536];
-    {
-        uint32_t pos = d->pos % (uint32_t)SP_VS_CAP;
-        uint32_t first = d->size;
-        if (first > (uint32_t)SP_VS_CAP - pos) first = (uint32_t)SP_VS_CAP - pos;
-        memcpy(sbuf, vb_ring + pos, first);
-        if (first < d->size) memcpy(sbuf + first, vb_ring, d->size - first);
+    while (sp_vs_count > 0) {
+        struct sp_vdesc *d = &sp_vd[sp_vs_head];
+        if (d->size == 0 || d->size > 65536) return -1;
+        {
+            uint32_t pos = d->pos % (uint32_t)SP_VS_CAP;
+            uint32_t first = d->size;
+            if (first > (uint32_t)SP_VS_CAP - pos) first = (uint32_t)SP_VS_CAP - pos;
+            memcpy(sbuf, vb_ring + pos, first);
+            if (first < d->size) memcpy(sbuf + first, vb_ring, d->size - first);
+        }
+        /* YouTube H.264 samples may be metadata only (SEI type 6, AUD type 9):
+         * skip them until a sample carries a VCL slice (types 1 or 5). */
+        int has_vcl = 0, has_idr = 0;
+        unsigned types_mask = 0;
+        {
+            unsigned p = 0;
+            int nls = h264_nal_len;
+            int seen = 0;
+            while (p + (unsigned)nls <= d->size) {
+                unsigned nl = 0;
+                for (int q = 0; q < nls; q++) nl = (nl << 8) | sbuf[p + q];
+                p += (unsigned)nls;
+                if (nl == 0 || p + nl > d->size) break;
+                int t = sbuf[p] & 0x1f;
+                if (seen < 16) types_mask |= 1U << t;
+                seen++;
+                if (t == 1 || t == 5) has_vcl = 1;
+                if (t == 5) has_idr = 1;
+                p += nl;
+            }
+        }
+        if (!has_vcl || (sp_images_decoded == 0 && !has_idr)) {
+            if (types_mask) { /* keep trying later samples */ }
+            sp_vs_head = (sp_vs_head + 1) % SP_VS_DESC;
+            sp_vs_count--;
+            sp_vs_used -= d->size;
+            continue;
+        }
+        int w = 0, h = 0;
+        int r = h264_decode_frame(sbuf, (int)d->size, h264_nal_len, rgb,
+                                  (int)VP_RGB_BYTES, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
+        if (r != JPEG_OK) {
+            unsigned n = app_str(logline, 0, "vidplay: stream decode failed code ", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)(r < 0 ? -r : r), sizeof logline);
+            n = app_str(logline, n, " size=", sizeof logline);
+            n = sp_put_u64(logline, n, d->size, sizeof logline);
+            n = app_str(logline, n, " nal=", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)(h264_nal_len >= 4 ? ((sbuf[0] << 24) | (sbuf[1] << 16) | (sbuf[2] << 8) | sbuf[3]) : sbuf[0]), sizeof logline);
+            n = app_str(logline, n, " type=", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)(sbuf[h264_nal_len] & 0x1f), sizeof logline);
+            n = app_str(logline, n, " count=", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)sp_vs_count, sizeof logline);
+            n = app_str(logline, n, " sps=", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)sps_pps_nal_cnt, sizeof logline);
+            n = app_str(logline, n, " types=", sizeof logline);
+            n = sp_put_u64(logline, n, (unsigned long long)types_mask, sizeof logline);
+            logline_emit(n);
+            return -1;
+        }
+        if (v_w == 0) { v_w = w; v_h = h; }
+        if (pts_out) *pts_out = (int)d->pts_ms;
+        sp_vs_head = (sp_vs_head + 1) % SP_VS_DESC;
+        sp_vs_count--;
+        sp_vs_used -= d->size;
+        return 0;
     }
-    int w = 0, h = 0;
-    int r = h264_decode_frame(sbuf, (int)d->size, h264_nal_len, rgb,
-                              (int)VP_RGB_BYTES, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
-    if (r != JPEG_OK) {
-        unsigned n = app_str(logline, 0, "vidplay: stream decode failed code ", sizeof logline);
-        n = sp_put_u64(logline, n, (unsigned long long)(r < 0 ? -r : r), sizeof logline);
-        logline_emit(n);
-        return -1;
-    }
-    if (v_w == 0) { v_w = w; v_h = h; }
-    if (pts_out) *pts_out = (int)d->pts_ms;
-    sp_vs_head = (sp_vs_head + 1) % SP_VS_DESC;
-    sp_vs_count--;
-    sp_vs_used -= d->size;
-    return 0;
+    return -1;
 }
 
 static void sp_audio_consume(uint32_t n)
@@ -564,6 +617,14 @@ static void sp_log_stats(const char *tag, uint64_t play_ms, uint64_t start_tick)
 
 static int vp_stream_play(const char *vurl, const char *aurl)
 {
+    /* Allocate the shared header/ring buffers on first use: a fresh player
+     * process that plays a split stream directly has not called vb_init()
+     * yet (the range reader writes into vb_hdr). */
+    if (!vb_hdr || !vb_ring) vb_init();
+    if (!vb_ok) {
+        log_str("vidplay: stream buffer allocation failed", "");
+        return -1;
+    }
     sp_vpend = (unsigned char *)vb_hdr + SP_VPEND_OFF;
     sp_apend = (unsigned char *)vb_hdr + SP_APEND_OFF;
     sp_apcm = (int16_t *)(void *)((unsigned char *)vb_hdr + SP_APCM_OFF);

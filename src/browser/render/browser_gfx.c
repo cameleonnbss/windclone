@@ -861,19 +861,24 @@ static int gd_autoclose(int parent, const char *tag)
 /* Real pages ship 2 000+ rules in ~250 KiB of CSS (Wikipedia fr: 1 576 rules
  * in the first load.php sheet, 626 in site.styles). Selectors and declarations
  * live in shared pools so 4 096 rules cost ~0.6 MiB instead of 1.7 MiB. */
-#define GR_MAX 1024
-#define GR_SEL_POOL (32 * 1024)
-#define GR_DECL_POOL (128 * 1024)
+#define GR_MAX 1400
+#define GR_SEL_POOL (48 * 1024)
+#define GR_DECL_POOL (192 * 1024)
 struct g_rule {
     uint32_t sel_off, decl_off;
     uint16_t sel_len, decl_len;
     uint8_t spec;
     uint8_t media;   /* rule came from a matched @media block */
+    uint8_t layer;   /* 0 unlayered, 1.. = @layer order */
     uint16_t order;
 };
 static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
 static int g_css_media_depth;
+static int g_css_layer;
+#define GLAYER_MAX 32
+static char g_layers[GLAYER_MAX][40];
+static int g_layers_n;
 static char g_sel_pool[GR_SEL_POOL];
 static char *g_decl_pool;
 static unsigned g_sel_n = 1, g_decl_n = 1;
@@ -999,8 +1004,8 @@ static int str_contains_ci(const char *s, const char *w);
 
 /* External stylesheets: collected while parsing <link rel=stylesheet>,
  * downloaded one by one from the main loop, then parsed on the next frame. */
-#define GCSS_LINKS 3
-#define GCSS_CAP (256 * 1024)
+#define GCSS_LINKS 48
+#define GCSS_CAP (32 * 1024)
 static char g_css_links[GCSS_LINKS][BR_URL_MAX];
 static int g_css_links_n;
 static char (*g_css_cache)[GCSS_CAP];
@@ -1049,6 +1054,23 @@ static void g_css_parse(const char *css, int len, int order_base);
 static void g_css_parse_sheet(const char *css, int len, int order_base);
 static void g_keyframes_parse(const char *s, int len);
 
+/* Register (or find) a cascade layer name; 1-based id, 0 when not found. */
+static int g_layer_id(const char *name, int len, int create)
+{
+    while (len > 0 && (*name == ' ' || *name == '\t' || *name == '\n' || *name == '\r')) { name++; len--; }
+    while (len > 0 && (name[len - 1] == ' ' || name[len - 1] == '\t' || name[len - 1] == '\n' || name[len - 1] == '\r')) len--;
+    if (len <= 0 || len > 39) len = len > 39 ? 39 : 0;
+    for (int i = 0; i < g_layers_n; i++) {
+        int l = slen(g_layers[i]);
+        if (l == len && (len == 0 || gf_ci_eq_n(g_layers[i], name, len))) return i + 1;
+    }
+    if (!create || g_layers_n >= GLAYER_MAX) return g_layers_n >= GLAYER_MAX ? GLAYER_MAX : 0;
+    int i = g_layers_n++;
+    for (int k = 0; k < len; k++) g_layers[i][k] = name[k];
+    g_layers[i][len] = '\0';
+    return i + 1;
+}
+
 static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen, int order)
 {
     if (g_rules_n >= GR_MAX || slen <= 0 || dlen <= 0) return;
@@ -1067,6 +1089,7 @@ static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen
     g_decl_pool[g_decl_n++] = '\0';
     r->spec = (uint8_t)g_sel_spec(&g_sel_pool[r->sel_off]);
     r->media = (uint8_t)(g_css_media_depth > 0);
+    r->layer = (uint8_t)g_css_layer;
     r->order = (uint16_t)order;
 }
 static const char *g_rule_sel(const struct g_rule *r) { return &g_sel_pool[r->sel_off]; }
@@ -1373,7 +1396,42 @@ static void g_css_parse(const char *css, int len, int order_base)
             if (depth > 0 && !g_css_trunc) g_css_err_n++;
             int inner_s = ss2, inner_e = se2 > ss2 ? se2 - 1 : ss2;
             i = se2;
-            if (nl == 5 && gf_ci_eq_n(css + ns, "media", 5)) {
+            if (nl == 5 && gf_ci_eq_n(css + ns, "layer", 5)) {
+                const char *np = css + cs;
+                int nlen = ce - cs;
+                g_css_trim(&np, &nlen);
+                if (ce >= len || css[ce] == ';') {
+                    /* @layer a, b; declares the order of layers */
+                    int q = 0;
+                    while (q <= nlen) {
+                        int e2 = q;
+                        while (e2 < nlen && np[e2] != ',') e2++;
+                        if (e2 > q) (void)g_layer_id(np + q, e2 - q, 1);
+                        if (e2 >= nlen) break;
+                        q = e2 + 1;
+                    }
+                } else {
+                    int lid = 0;
+                    if (nlen > 0) {
+                        /* @layer name { ... }; comma lists declare then use last */
+                        int q = 0, last_s = 0, last_l = 0;
+                        while (q <= nlen) {
+                            int e2 = q;
+                            while (e2 < nlen && np[e2] != ',') e2++;
+                            if (e2 > q) { lid = g_layer_id(np + q, e2 - q, 1); last_s = q; last_l = e2 - q; }
+                            if (e2 >= nlen) break;
+                            q = e2 + 1;
+                        }
+                        (void)last_s; (void)last_l;
+                    } else {
+                        lid = g_layer_id("", 0, 1);
+                    }
+                    int svl = g_css_layer;
+                    g_css_layer = lid;
+                    g_css_parse(css + inner_s, inner_e - inner_s, 0);
+                    g_css_layer = svl;
+                }
+            } else if (nl == 5 && gf_ci_eq_n(css + ns, "media", 5)) {
                 g_n_media++;
                 if (g_media_match(css + cs, ce - cs)) {
                     g_n_media_match++;
@@ -1419,8 +1477,14 @@ static void g_css_parse(const char *css, int len, int order_base)
         /* Split comma selectors into separate rules so matching stays simple. */
         int p = 0;
         while (p <= slen && g_rules_n < GR_MAX) {
-            int q = p;
-            while (q < slen && sel[q] != ',') q++;
+            int q = p, pd = 0;
+            while (q < slen) {
+                char sc = sel[q];
+                if (sc == '(' || sc == '[') pd++;
+                else if (sc == ')' || sc == ']') { if (pd > 0) pd--; }
+                else if (sc == ',' && pd == 0) break;
+                q++;
+            }
             const char *one = sel + p;
             int olen = q - p;
             g_css_trim(&one, &olen);
@@ -1652,6 +1716,29 @@ static int g_cs_ci(int *i, const char **s, const char *lit)
 
 static int gd_pseudo_field(int ni, int which);
 
+static int g_sel_match_complex(const char *sel, int len, int ni);
+static int g_sel_list_match(const char *s, int len, int ni)
+{
+    int p = 0;
+    while (p <= len) {
+        int q = p, d = 0;
+        while (q < len) {
+            char c = s[q];
+            if (c == '(' || c == '[') d++;
+            else if ((c == ')' || c == ']') && d > 0) d--;
+            else if (c == ',' && d == 0) break;
+            q++;
+        }
+        const char *one = s + p;
+        int ol = q - p;
+        g_css_trim(&one, &ol);
+        if (ol > 0 && g_sel_match_complex(one, ol, ni)) return 1;
+        if (q >= len) break;
+        p = q + 1;
+    }
+    return 0;
+}
+
 static int g_match_compound(const char *part, int len, int ni)
 {
     if (ni < 0 || ni >= gd_n || gd[ni].type != 1) return 0;
@@ -1704,6 +1791,39 @@ static int g_match_compound(const char *part, int len, int ni)
             if (i < len && part[i] == ':') {
                 /* ::before/::after never have content in our DOM. */
                 return 0;
+            }
+            if (i + 3 < len && gf_ci_eq_n(part + i, "is(", 3)) {
+                int ps = i + 3, e = ps, d = 1;
+                while (e < len && d > 0) {
+                    if (part[e] == '(') d++;
+                    else if (part[e] == ')') { d--; if (!d) break; }
+                    e++;
+                }
+                if (d != 0 || !g_sel_list_match(part + ps, e - ps, ni)) return 0;
+                i = e + 1;
+                continue;
+            }
+            if (i + 6 < len && gf_ci_eq_n(part + i, "where(", 6)) {
+                int ps = i + 6, e = ps, d = 1;
+                while (e < len && d > 0) {
+                    if (part[e] == '(') d++;
+                    else if (part[e] == ')') { d--; if (!d) break; }
+                    e++;
+                }
+                if (d != 0 || !g_sel_list_match(part + ps, e - ps, ni)) return 0;
+                i = e + 1;
+                continue;
+            }
+            if (i + 4 < len && gf_ci_eq_n(part + i, "not(", 4)) {
+                int ps = i + 4, e = ps, d = 1;
+                while (e < len && d > 0) {
+                    if (part[e] == '(') d++;
+                    else if (part[e] == ')') { d--; if (!d) break; }
+                    e++;
+                }
+                if (d != 0 || g_sel_list_match(part + ps, e - ps, ni)) return 0;
+                i = e + 1;
+                continue;
             }
             int s = i;
             while (i < len && part[i] != '#' && part[i] != '.' && part[i] != '[' &&
@@ -1780,8 +1900,23 @@ static int g_sel_match_complex(const char *sel, int len, int ni)
         while (i < len && sel[i] == ' ') i++;
         if (i >= len) break;
         if (sel[i] == '>') { i++; continue; }
-        int s = i;
-        while (i < len && sel[i] != ' ') i++;
+        int s = i, pd = 0;
+        while (i < len) {
+            char c = sel[i];
+            if (c == '"' || c == '\'') {
+                char q = c; i++;
+                while (i < len) {
+                    if (sel[i] == '\\' && i + 1 < len) { i += 2; continue; }
+                    if (sel[i] == q) { i++; break; }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '(' || c == '[') pd++;
+            else if (c == ')' || c == ']') { if (pd > 0) pd--; }
+            else if (pd == 0 && (c == ' ' || c == '>')) break;
+            i++;
+        }
         if (np < 8) { ps[np] = sel + s; pl[np] = i - s; np++; }
     }
     if (np == 0) return 0;
@@ -1945,7 +2080,57 @@ static int g_sel_spec(const char *sel)
         if (sel[i] == '#') sp += 100;
         else if (sel[i] == '.') sp += 10;
         else if (sel[i] == '[') sp += 10;
-        else if (sel[i] == ':') sp += 10;
+        else if (sel[i] == ':') {
+            if (gf_ci_eq_n(sel + i, ":where(", 7)) {
+                int j = i + 6, d = 0;
+                while (sel[j]) {
+                    if (sel[j] == '(') d++;
+                    else if (sel[j] == ')') { if (!d) break; d--; }
+                    j++;
+                }
+                i = j;
+                continue;
+            }
+            if (gf_ci_eq_n(sel + i, ":is(", 4) || gf_ci_eq_n(sel + i, ":not(", 5)) {
+                int open = (sel[i + 1] == 'i' || sel[i + 1] == 'I') ? 3 : 4;
+                int j = i + open, d = 0;
+                const char *a = sel + j;
+                while (sel[j]) {
+                    if (sel[j] == '(') d++;
+                    else if (sel[j] == ')') { if (!d) break; d--; }
+                    j++;
+                }
+                int alen = j - (i + open), best = 0, p = 0;
+                while (p <= alen) {
+                    int q = p, dd = 0;
+                    while (q < alen) {
+                        char c = a[q];
+                        if (c == '(') dd++;
+                        else if (c == ')' && dd > 0) dd--;
+                        else if (c == ',' && dd == 0) break;
+                        q++;
+                    }
+                    int sl = q - p;
+                    while (sl > 0 && a[p] == ' ') { p++; sl--; }
+                    while (sl > 0 && a[p + sl - 1] == ' ') sl--;
+                    if (sl > 0) {
+                        char tmp[256];
+                        if (sl > 255) sl = 255;
+                        for (int k = 0; k < sl; k++) tmp[k] = a[p + k];
+                        tmp[sl] = '\0';
+                        int ss = g_sel_spec(tmp);
+                        if (ss > best) best = ss;
+                    } else if (sl < 0) sl = 0;
+                    if (q >= alen) break;
+                    p = q + 1;
+                    (void)sl;
+                }
+                sp += best;
+                i = j;
+                continue;
+            }
+            sp += 10;
+        }
         else if (sel[i] != ' ' && sel[i] != '>' && sel[i] != '*' &&
                  (i == 0 || sel[i - 1] == ' ' || sel[i - 1] == '>')) sp += 1;
     }
@@ -4107,6 +4292,19 @@ static void g_style_attrs(int ni, struct g_style *st)
 
 static int g_style_for(int ni, const struct g_style *parent, struct g_style *out);
 
+/* Cascade order with @layer: unlayered rules beat layered ones, and later
+ * layers beat earlier layers; inside one layer (specificity, source order). */
+static int g_rule_before(int ra, int sa, int rb, int sb)
+{
+    int la = g_rules[ra].layer, lb = g_rules[rb].layer;
+    if (la != lb) {
+        if (la == 0) return 0;
+        if (lb == 0) return 1;
+        return la < lb;
+    }
+    return wc_browser_cascade_cmp(sa, g_rules[ra].order, sb, g_rules[rb].order) < 0;
+}
+
 /* Apply the matching rules sorted by (specificity, source order). mode: -1
  * all rules, 1 only rules from matched @media blocks (re-applied after the
  * libcss bridge so the viewport condition of our parser wins). */
@@ -4126,8 +4324,7 @@ static void g_apply_rules_ex(int ni, struct g_style *st, const struct g_style *p
     for (int a = 1; a < nm; a++) {
         int mr = matches[a], ms = specs[a];
         int b = a - 1;
-        while (b >= 0 && wc_browser_cascade_cmp(specs[b], g_rules[matches[b]].order,
-                                                ms, g_rules[mr].order) > 0) {
+        while (b >= 0 && g_rule_before(matches[b], specs[b], mr, ms)) {
             matches[b + 1] = matches[b]; specs[b + 1] = specs[b]; b--;
         }
         matches[b + 1] = mr; specs[b + 1] = ms;
@@ -4170,8 +4367,7 @@ static void g_apply_dyn_rules(int ni, struct g_style *st, const struct g_style *
     }
     for (int a = 1; a < dn; a++) {
         int mr = dm[a], ms = ds[a], b = a - 1;
-        while (b >= 0 && wc_browser_cascade_cmp(ds[b], g_rules[dm[b]].order,
-                                                ms, g_rules[mr].order) > 0) {
+        while (b >= 0 && g_rule_before(dm[b], ds[b], mr, ms)) {
             dm[b + 1] = dm[b]; ds[b + 1] = ds[b]; b--;
         }
         dm[b + 1] = mr; ds[b + 1] = ms;
@@ -7335,6 +7531,7 @@ static void g_frame_reset(void)
     g_bgurls_n = 0;
     g_css_links_n = 0;
     g_sel_n = 1; g_decl_n = 1; g_sel_pool[0] = 0; g_decl_pool[0] = 0;
+    g_layers_n = 0; g_css_layer = 0;
     g_page_h = 0;
     g_page_bg = 0xffffff;
     g_rules_n = 0;
