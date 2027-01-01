@@ -160,5 +160,11 @@
  * sendto/recvfrom, close qui retire le chemin, file listen/accept ;
  * syslogd et logger rebranches sur /dev/log AF_UNIX/SOCK_DGRAM ;
  * EADDRINUSE et ECONNREFUSED explicites. */
-#define WC_VERSION "0.1.908"
+/* 0.1.909 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.908. */
+
+#define WC_VERSION "0.1.909"
 #endif
