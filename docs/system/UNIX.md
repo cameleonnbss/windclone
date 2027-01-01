@@ -3301,3 +3301,34 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   et absence de correspondance sans casser la ligne. `sh_tests.sh` reste à
   **246 contrôles**. Le scénario invité `unixsh3` n'est pas modifié ; QEMU
   absent, il reste à rejouer sur `main`.
+
+## Base Unix 0.1.918 : options de toutes les commandes, ligne longue, unixsh4
+
+- Options par commande : table compacte d'environ 45 commandes (`ls`, `cp`,
+  `mv`, `rm`, `mkdir`, `tar`, `grep`, `ps`, `find`, `chmod`, `ln`, `du`,
+  `df`, `head`, `tail`, `wc`, `sort`, `sed`, `awk`...). Après une commande
+  connue, `--<Tab>` propose ses options courtes et longues (par exemple
+  `ls --<Tab>` -> `--all`, `--long`, `-a`, `-l`), filtre selon le préfixe
+  tapé et ne repropose jamais une option déjà présente sur la ligne. Une
+  option exacte suivie de `Tab` n'ajoute ni espace ni doublon et ne casse
+  pas la ligne. `--` seul affiche toutes les options courtes et longues de
+  la commande. Une commande sans option connue affiche
+  `sh: <commande>: no known options` puis réaffiche la ligne.
+- Ligne longue : une commande plus large que la fenêtre passe proprement à
+  la ligne suivante. Le noyau garde la ligne en cours dans un tampon
+  `pending` agrandi (4096 octets) et la redessine en direct sur plusieurs
+  lignes ; le retour arrière et les déplacements traversent les lignes
+  souples. Édition au milieu, Retour arrière, `Ctrl+A`/`Ctrl+E` et flèches
+  restent corrects sur deux lignes d'affichage.
+- Scénario invité `unixsh4` : `tools/qemu/qemu-desktop.py` lance `/bin/sh`
+  interactif dans le terminal du bureau, envoie la séquence de touches fixe
+  (édition au milieu, flèche haut, `Ctrl+R` avec aperçu puis `Tab`, `!-2`,
+  complétion `cp --rec<Tab>` -> `cp --recursive`), vérifie les sorties
+  réelles et exécute `rootfs/tmp/unixsh4.sh` pour contrôler le fichier copié
+  et les lignes numérotées de l'historique.
+- Tests hôtes sans QEMU : `tests/host/sh_line_test.py` passe à **88
+  contrôles** (16 sur les tables d'options et 6 sur la ligne longue en plus
+  des 66 précédents), `tests/host/unixsh4_test.py` rejoue la même séquence
+  de touches sur pty réel et exécute le même validateur (11 contrôles).
+  `sh_tests.sh` reste à **246 contrôles**. QEMU est absent du bac à sable,
+  le scénario invité `unixsh4` reste à rejouer sur `main` après fusion.

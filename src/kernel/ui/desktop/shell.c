@@ -65,6 +65,7 @@
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
 #define SHELL_ROWS_MAX 32   /* live grid capacity; a taller window shows more rows */
+#define SURF_PENDING_MAX 4096 /* editable output line kept across wraps */
 #define TERM_HIST_MAX  400  /* scrollback rows kept per terminal tab (issue #84)  */
 #define SHELL_CWD_MAX 72
 
@@ -120,9 +121,11 @@ struct surface {
     int     grid_rows;                  /* live rows actually shown (0 = 17) */
     int     grid_cols;                  /* logical cols, always SHELL_COLS    */
     int     next_row;                   /* where the next line goes        */
-    char    pending[SHELL_COLS + 1];     /* the line still being assembled  */
-    uint8_t pending_attr[SHELL_COLS];
+    char    pending[SURF_PENDING_MAX];   /* the line still being assembled  */
+    uint8_t pending_attr[SURF_PENDING_MAX];
     int     pending_len;
+    int     pending_row;                 /* row where the live line starts  */
+    int     pending_shown;               /* rows the live line currently uses */
     int     fg;                          /* the pen the next glyph lands in */
     int     awaiting_attr;               /* 1 = the next byte is a digit    */
     int     saw_color;                   /* 1 = a complete FS+digit pair was
@@ -509,6 +512,8 @@ static void surf_clear(struct surface *s)
     }
     s->next_row = 0;
     s->pending_len = 0;
+    s->pending_row = 0;
+    s->pending_shown = 0;
     s->sb_view = 0;
     /* The pen is deliberately not reset: a form feed says "this is a screen",
      * not "start over in green". A program that paints a frame sets its own
@@ -554,6 +559,68 @@ static void surf_row(struct surface *s, const char *str, const uint8_t *attrs)
     } while (off < n);
     if (s->raster == NULL)
         s->dirty = 1;
+}
+
+/* Redraw the editable pending line live, across as many rows as it needs.
+ * Backspace in surf_write shrinks pending_len and calls this again, so an
+ * edit in the middle of a wrapped command line overwrites the right cells. */
+static void surf_pending_render(struct surface *s)
+{
+    int cols = s->grid_cols > 0 ? s->grid_cols : SHELL_COLS;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int pr = s->pending_row;
+    if (pr < 0) pr = 0;
+    if (pr >= rows) pr = rows - 1;
+    for (int r = pr; r < pr + s->pending_shown && r < rows; r++) {
+        s->rows[r][0] = '\0';
+        for (int c = 0; c < cols; c++)
+            s->attr[r][c] = 0;
+    }
+    int row = pr, off = 0, shown = 0;
+    while (off < s->pending_len) {
+        if (row >= rows) {
+            surf_scroll(s);
+            row = rows - 1;
+            if (pr > 0) pr--;
+        }
+        int c = 0;
+        for (; off + c < s->pending_len && c < cols; c++) {
+            s->rows[row][c] = upper(s->pending[off + c]);
+            s->attr[row][c] = s->pending_attr[off + c];
+        }
+        s->rows[row][c] = '\0';
+        row++;
+        off += c;
+        shown++;
+    }
+    s->pending_row = pr;
+    s->pending_shown = shown;
+    s->next_row = pr + shown;
+    if (s->raster == NULL)
+        s->dirty = 1;
+}
+
+/* Commit the pending line at a newline (or when the buffer is full). */
+static void surf_pending_commit(struct surface *s)
+{
+    int cols = s->grid_cols > 0 ? s->grid_cols : SHELL_COLS;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int pr = s->pending_row;
+    if (pr < 0) pr = 0;
+    if (pr >= rows) pr = rows - 1;
+    for (int r = pr; r < pr + s->pending_shown && r < rows; r++) {
+        s->rows[r][0] = '\0';
+        for (int c = 0; c < cols; c++)
+            s->attr[r][c] = 0;
+    }
+    s->next_row = pr;
+    if (s->pending_len > 0) {
+        s->pending[s->pending_len] = '\0';
+        surf_row(s, s->pending, s->pending_attr);
+    }
+    s->pending_len = 0;
+    s->pending_shown = 0;
+    s->pending_row = s->next_row;
 }
 
 static void surf_put_line(struct surface *s, const char *str)
@@ -2551,11 +2618,13 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
         if (c == '\r')
             continue;
         if (c == '\b') {
-            /* Backspace moves the pending line cursor one cell left. This is
-             * what the /bin/sh line editor uses to redraw a line after an
-             * edit in the middle. */
-            if (s->pending_len > 0)
+            /* Backspace moves the pending line cursor one cell left, across
+             * wrapped rows too. This is what the /bin/sh line editor uses to
+             * redraw a line after an edit in the middle. */
+            if (s->pending_len > 0) {
                 s->pending_len--;
+                surf_pending_render(s);
+            }
             continue;
         }
         if (s->awaiting_attr) {
@@ -2588,18 +2657,17 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
             surf_clear(s);
             continue;
         }
-        if (c == '\n' || s->pending_len >= (s->grid_cols > 0 ? s->grid_cols : SHELL_COLS)) {
-            if (s->pending_len > 0) {
-                s->pending[s->pending_len] = '\0';
-                surf_row(s, s->pending, s->pending_attr);
-                s->pending_len = 0;
-            }
-            if (c != '\n')
-                s->pending[s->pending_len++] = c;   /* wrap: keep the byte */
+        if (c == '\n') {
+            surf_pending_commit(s);
             continue;
         }
+        if (s->pending_len == 0 && s->pending_shown == 0)
+            s->pending_row = s->next_row;
+        if (s->pending_len >= SURF_PENDING_MAX - 1)
+            surf_pending_commit(s);
         s->pending_attr[s->pending_len] = (uint8_t)s->fg;
         s->pending[s->pending_len++] = c;
+        surf_pending_render(s);
     }
     /* A surface that shows a raster picture ignores its text grid, so log
      * lines written by a graphics program (browser, games) must not mark the

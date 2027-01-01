@@ -4,14 +4,17 @@
 Run: python3 tests/host/sh_line_test.py build/sh_host
 SPDX-License-Identifier: MIT
 """
+import fcntl
 import os
 import pty
 import select
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import tty
 
@@ -30,23 +33,39 @@ def check(name, cond, detail=""):
         print("FAIL " + name + (" :: " + detail if detail else ""))
 
 
-def clean(out):
+def clean(out, cols=0):
     """Render terminal bytes the way a screen does (backspace, overwrite,
-    newline) so assertions see the line the user actually obtains."""
-    lines = []
-    cur = []
+    newline, soft wrap at cols) so assertions see the line the user obtains."""
+    rows = [[[], False]]  # [chars, soft_wrapped_from_previous_row]
+    r = 0
     col = 0
     for ch in out.decode("latin1"):
         if ch == "\b":
             if col > 0:
                 col -= 1
+            elif r > 0 and rows[r][1]:
+                r -= 1
+                col = cols - 1 if cols else len(rows[r][0])
+            else:
+                col = 0
         elif ch == "\r":
             col = 0
         elif ch == "\n":
-            lines.append("".join(cur))
-            cur = []
+            r += 1
             col = 0
+            if r >= len(rows):
+                rows.append([[], False])
+            else:
+                rows[r][1] = False
         else:
+            if cols and col >= cols:
+                r += 1
+                if r >= len(rows):
+                    rows.append([[], True])
+                else:
+                    rows[r][1] = True
+                col = 0
+            cur = rows[r][0]
             while len(cur) < col:
                 cur.append(" ")
             if col < len(cur):
@@ -54,13 +73,19 @@ def clean(out):
             else:
                 cur.append(ch)
             col += 1
-    lines.append("".join(cur))
-    return "\n".join(lines).encode("latin1")
+    return "\n".join("".join(x[0]) for x in rows).encode("latin1")
 
 
-def run_pty(inp, cwd, home, path, timeout=8):
+def set_winsize(fd, cols):
+    if cols:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", 24, cols, 0, 0))
+
+
+def run_pty(inp, cwd, home, path, timeout=8, cols=0):
     master, slave = pty.openpty()
     tty.setraw(slave)
+    set_winsize(slave, cols)
     env = dict(os.environ)
     env["HOME"] = home
     env["PATH"] = path
@@ -105,15 +130,16 @@ def run_pty(inp, cwd, home, path, timeout=8):
         os.close(master)
     except OSError:
         pass
-    return clean(out)
+    return clean(out, cols)
 
 
-def run_pty_steps(steps, cwd, home, path, pause=0.18, timeout=8):
+def run_pty_steps(steps, cwd, home, path, pause=0.18, timeout=8, cols=0):
     """Like run_pty but sends each step separately and records what the screen
     showed after it. Used to check the Ctrl+R live preview before it is
     accepted or cancelled."""
     master, slave = pty.openpty()
     tty.setraw(slave)
+    set_winsize(slave, cols)
     env = dict(os.environ)
     env["HOME"] = home
     env["PATH"] = path
@@ -152,7 +178,7 @@ def run_pty_steps(steps, cwd, home, path, pause=0.18, timeout=8):
             except OSError:
                 break
             drain(pause)
-            snaps.append(clean(out).decode("latin1"))
+            snaps.append(clean(out, cols).decode("latin1"))
         end = time.time() + timeout
         while time.time() < end and proc.poll() is None:
             drain(0.2)
@@ -179,6 +205,32 @@ def has_line(text, content):
         elif line.rstrip(" ") == want:
             return True
     return False
+
+
+def has_wrapped_line(text, content, cols):
+    """True when the prompt line shows exactly content wrapped at cols."""
+    full = "$ " + content
+    want = [full[i:i + cols] for i in range(0, len(full), cols)]
+    lines = [ln.rstrip(" ") for ln in text.split("\n")]
+    for i in range(len(lines) - len(want) + 1):
+        if lines[i:i + len(want)] == want:
+            return True
+    return False
+
+
+def has_wrapped_text(text, output, cols):
+    """True when a program's output appears wrapped at cols."""
+    want = [output[i:i + cols] for i in range(0, len(output), cols)]
+    lines = [ln.rstrip(" ") for ln in text.split("\n")]
+    for i in range(len(lines) - len(want) + 1):
+        if lines[i:i + len(want)] == want:
+            return True
+    return False
+
+
+def between_prompt(text, prompt_line):
+    parts = text.split(prompt_line, 2)
+    return parts[1] if len(parts) > 1 else ""
 
 
 def make_sandbox():
@@ -562,6 +614,103 @@ def test_completion_spaces_options():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_option_tables():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        inp = (
+            b"ls --\t\n"
+            b"ls --al\t\n"
+            b"ls --all\t\n"
+            b"ls --all --\t\n"
+            b"ls --lo\t\n"
+            b"cp --rec\t--help\n"
+            b"grep --ignore\t--help\n"
+            b"tar --ext\t--help\n"
+            b"mkdir --par\tzz_opt_dir\n"
+            b"ps --all\t\n"
+            b"ls --zzz\t\n"
+            b"nosuchtool --\t\n"
+            b"exit\n"
+        )
+        out = run_pty(inp, work, home, path)
+        text = out.decode("latin1")
+        all_seg = between_prompt(text, "$ ls --\n")
+        all_tokens = all_seg.replace("\n", " ").split()
+        check("opt_dashdash_lists_short",
+              "-a" in all_tokens and "-l" in all_tokens, repr(all_seg))
+        check("opt_dashdash_lists_long",
+              "--all" in all_tokens and "--long" in all_tokens, repr(all_seg))
+        check("opt_prefix_completes_ls_all", has_line(text, "ls --all "), repr(text))
+        check("opt_exact_existing_adds_nothing", "$ ls --all\n" in text, repr(text))
+        used_seg = between_prompt(text, "$ ls --all --\n")
+        used_tokens = used_seg.replace("\n", " ").split()
+        check("opt_used_not_proposed",
+              "--all" not in used_tokens and "--long" in used_tokens,
+              repr(used_seg))
+        check("opt_prefix_completes_ls_long", has_line(text, "ls --long "), repr(text))
+        check("opt_cp_recursive", has_line(text, "cp --recursive --help"), repr(text))
+        check("opt_grep_ignore_case",
+              has_line(text, "grep --ignore-case --help"), repr(text))
+        check("opt_tar_extract", has_line(text, "tar --extract --help"), repr(text))
+        check("opt_mkdir_parents",
+              has_line(text, "mkdir --parents zz_opt_dir"), repr(text))
+        check("opt_ps_exact_no_space", "$ ps --all\n" in text, repr(text))
+        check("opt_no_match_keeps_line", has_line(text, "ls --zzz"), repr(text))
+        check("opt_unknown_command_message",
+              "sh: nosuchtool: no known options" in text, repr(text))
+        check("opt_unknown_command_keeps_line",
+              has_line(text, "nosuchtool --"), repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_long_line_wrap():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    cols = 24
+    try:
+        inp = (
+            # Insert in the middle of a two-row line.
+            b"echo 12345678901234567890 tail" + LEFT * 4 + b"new \n"
+            # Backspace in the middle of a two-row line.
+            b"echo 12345678901234567890 taXil" + LEFT * 2 + BACKSPACE + b"\n"
+            # Home and End across two rows.
+            b"12345678901234567890 wrap" + b"\x01" + b"echo " + b"\x05" + b" done\n"
+            # Left across the wrap boundary before inserting a word.
+            b"echo 12345678901234567890 end" + LEFT * 3 + b"big \n"
+            b"exit\n"
+        )
+        out = run_pty(inp, work, home, path, cols=cols)
+        text = out.decode("latin1")
+        check("wrap_insert_line",
+              has_wrapped_line(text, "echo 12345678901234567890 new tail", cols),
+              repr(text))
+        check("wrap_insert_output",
+              has_wrapped_text(text, "12345678901234567890 new tail", cols),
+              repr(text))
+        check("wrap_backspace_line",
+              has_wrapped_line(text, "echo 12345678901234567890 tail", cols),
+              repr(text))
+        check("wrap_backspace_output",
+              has_wrapped_text(text, "12345678901234567890 tail", cols),
+              repr(text))
+        check("wrap_ctrl_a_e_line",
+              has_wrapped_line(text, "echo 12345678901234567890 wrap done", cols),
+              repr(text))
+        check("wrap_ctrl_a_e_output",
+              has_wrapped_text(text, "12345678901234567890 wrap done", cols),
+              repr(text))
+        check("wrap_left_insert_line",
+              has_wrapped_line(text, "echo 12345678901234567890 big end", cols),
+              repr(text))
+        check("wrap_left_insert_output",
+              has_wrapped_text(text, "12345678901234567890 big end", cols),
+              repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     test_completion()
     test_history_and_bang()
@@ -572,6 +721,8 @@ def main():
     test_ctrl_r_preview()
     test_history_extended()
     test_completion_spaces_options()
+    test_option_tables()
+    test_long_line_wrap()
     print("sh line tests: %d passed, %d failed" % (PASS, FAIL))
     return 0 if FAIL == 0 else 1
 

@@ -961,6 +961,10 @@ build/ftpd_host_bin build/ftp_host_bin: tests/host/wc_host.c tests/host/argv_hos
 
 test-sh-line: build/sh_host
 	python3 tests/host/sh_line_test.py build/sh_host
+	python3 tests/host/unixsh4_test.py build/sh_host
+
+test-unixsh4: build/sh_host
+	python3 tests/host/unixsh4_test.py build/sh_host
 
 test-ftp-host: build/unix_socket_host_test build/tcp_loopback_test build/ftpd_host_bin build/ftp_host_bin build/ss_host_bin build/netstat_host_bin build/nettest_host_bin build/sh_host
 	./build/unix_socket_host_test

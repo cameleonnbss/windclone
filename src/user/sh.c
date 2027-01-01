@@ -7729,16 +7729,154 @@ static void comp_command_before(const char *line, int ws, char *out, int cap)
     tok_unquote(raw, rl, out, cap);
 }
 
-static const char *const comp_ls_options[] = { "--all", "--long", 0 };
+/* Option tables for the system commands (0.1.917). One string per command,
+ * tokens separated by spaces: short and long options live in the same list
+ * so `--<Tab>` can list them all and the filter below picks the right kind. */
+struct comp_opt_cmd {
+    const char *cmd;
+    const char *opts;
+};
 
-static int comp_options(const char *cmd, const char *word)
+static const struct comp_opt_cmd comp_opt_cmds[] = {
+    { "ls", "-a --all -A -l --long -h --human-readable -r --reverse -R --recursive -d --directory -F --classify -t --time -S --size -1" },
+    { "cp", "-r -R --recursive -a --archive -f --force -i --interactive -n --no-clobber -u --update -v --verbose -p --preserve" },
+    { "mv", "-f --force -i --interactive -n --no-clobber -u --update -v --verbose -t --target-directory" },
+    { "rm", "-f --force -i --interactive -I --interactive=once -r -R --recursive -d --dir -v --verbose" },
+    { "mkdir", "-p --parents -m --mode -v --verbose" },
+    { "rmdir", "-p --parents -v --verbose --ignore-fail-on-non-empty" },
+    { "tar", "-c --create -x --extract -t --list -f --file -v --verbose -z --gzip -j --bzip2 -J --xz -C --directory -p --preserve-permissions" },
+    { "grep", "-i --ignore-case -v --invert-match -n --line-number -c --count -l --files-with-matches -L --files-without-match -E --extended-regexp -F --fixed-strings -r -R --recursive -q --quiet -h --no-filename -w --word-regexp -x --line-regexp" },
+    { "ps", "-a --all -e --everyone -f --full-format -l --long -u --user -x --no-header -T --tree" },
+    { "find", "-name -iname -type -maxdepth -mindepth -size -mtime -mmin -user -perm -not -print -delete -exec -empty --help" },
+    { "cat", "-n --number -b --number-nonblank -s --squeeze-blank -A --show-all -e --show-ends -t --show-tabs -v --show-nonprinting" },
+    { "head", "-n --lines -c --bytes -q --quiet -v --verbose" },
+    { "tail", "-n --lines -c --bytes -q --quiet -v --verbose -f --follow" },
+    { "wc", "-l --lines -w --words -c --bytes -m --chars -L --max-line-length" },
+    { "sort", "-r --reverse -n --numeric-sort -u --unique -f --ignore-case -k --key -t --field-separator -o --output -h --human-numeric-sort" },
+    { "uniq", "-c --count -d --repeated -D --all-repeated -u --unique -i --ignore-case -f --skip-fields -s --skip-chars" },
+    { "cut", "-b --bytes -c --characters -d --delimiter -f --fields -s --only-delimited --complement" },
+    { "tr", "-d --delete -s --squeeze-repeats -c --complement -t --truncate-set1" },
+    { "sed", "-n --quiet --silent -e --expression -f --file -i --in-place -E --regexp-extended -r" },
+    { "awk", "-F --field-separator -v --assign -f --file" },
+    { "chmod", "-R --recursive -v --verbose -f --silent --changes -c --reference" },
+    { "chown", "-R --recursive -v --verbose -f --silent --changes -h --no-dereference --reference" },
+    { "touch", "-a --atime-only -m --mtime-only -c --no-create -d --date -r --reference -v --verbose" },
+    { "ln", "-s --symbolic -f --force -n --no-dereference -v --verbose -r --relative -T --no-target-directory" },
+    { "stat", "-c --format -f --file-system -L --dereference -t --terse" },
+    { "df", "-h --human-readable -k --kilobytes -i --inodes -T --print-type -P --portability -a --all" },
+    { "du", "-h --human-readable -s --summarize -a --all -k --kilobytes -c --total -d --max-depth -x --one-file-system" },
+    { "date", "-u --utc -d --date -r --reference -R --rfc-email -I --iso-8601 -s --set" },
+    { "sleep", "--help --version" },
+    { "kill", "-l --list -s --signal -9 -KILL -15 -TERM -1 -HUP -2 -INT" },
+    { "id", "-u --user -g --group -G --groups -n --name -r --real -a --all" },
+    { "whoami", "--help --version" },
+    { "hostname", "-s --short -f --fqdn -i --ip-address -I --all-ip-addresses -d --domain" },
+    { "uname", "-a --all -s --kernel-name -n --nodename -r --kernel-release -v --kernel-version -m --machine -p --processor -o --operating-system" },
+    { "env", "-i --ignore-environment -u --unset -C --chdir -S --split-string -v --debug" },
+    { "printf", "--help --version" },
+    { "test", "-e -f -d -r -w -x -s -L -z -n -h -p -S -b -c -t --help --version" },
+    { "echo", "-n -e -E --help --version" },
+    { "sh", "-c --command -i --interactive -x --xtrace -e --errexit -u --nounset -v --verbose -n --noexec --help" },
+    { "make", "-f --file -C --directory -j --jobs -k --keep-going -n --dry-run -s --silent -B --always-make -i --ignore-errors -t --touch --debug" },
+    { "gzip", "-d --decompress -c --stdout -f --force -k --keep -r --recursive -v --verbose -1 -2 -3 -4 -5 -6 -7 -8 -9 --fast --best --list -l -t --test" },
+    { "gunzip", "-c --stdout -f --force -k --keep -r --recursive -v --verbose -l --list -t --test" },
+    { "zip", "-r --recurse-paths -q --quiet -v --verbose -d --delete -j --junk-paths -u --update -f --freshen -m --move -0 --store -9 --compress" },
+    { "unzip", "-l --list -o --overwrite -n --never-overwrite -q --quiet -v --verbose -d --directory -t --test -p --pipe" },
+    { "ping", "-c --count -i --interval -s --size -t --ttl -q --quiet -W --timeout -n --numeric" },
+    { "curl", "-s --silent -S --show-error -f --fail -L --location -o --output -O --remote-name -H --header -d --data -X --request -u --user -I --head -v --verbose -k --insecure" },
+    { "wget", "-q --quiet -O --output-document -P --directory-prefix -c --continue -T --timeout -S --server-response --no-check-certificate" },
+    { "netstat", "-a --all -n --numeric -t --tcp -u --udp -l --listening -p --program -r --route -s --statistics" },
+    { "ss", "-a --all -n --numeric -t --tcp -u --udp -l --listening -p --processes -s --summary -4 -6" },
+    { "useradd", "-m --create-home -d --home-dir -s --shell -u --uid -g --gid -G --groups -c --comment -r --system -p --password" },
+    { "userdel", "-r --remove -f --force" },
+    { "usermod", "-d --home -s --shell -u --uid -g --gid -G --groups -l --login -c --comment -L --lock -U --unlock" },
+    { "passwd", "-d --delete -l --lock -u --unlock -e --expire -S --status" },
+    { 0, 0 }
+};
+
+static int comp_option_sep(char c)
 {
-    if (!wc_streq(cmd, "ls"))
-        return 0;
-    for (int i = 0; comp_ls_options[i] != 0; i++)
-        if (sh_has_prefix(comp_ls_options[i], word))
-            comp_add(comp_ls_options[i]);
-    return 1;
+    return c == ' ' || c == '\t' || c == ';' || c == '|' || c == '&' ||
+           c == '<' || c == '>' || c == '(' || c == ')';
+}
+
+/* True when the exact option is already another word of the command line.
+ * The word being completed (starting at ws) is skipped. */
+static int comp_option_used(const char *line, int ws, const char *opt)
+{
+    int n = (int)wc_strlen(line);
+    int i = 0;
+    while (i < n) {
+        while (i < n && comp_option_sep(line[i])) i++;
+        if (i >= n) break;
+        int st = i, quote = 0, esc = 0;
+        while (i < n) {
+            char c = line[i];
+            if (esc) { esc = 0; i++; continue; }
+            if (quote == '\'') { if (c == '\'') quote = 0; i++; continue; }
+            if (quote == '"') {
+                if (c == '\\') esc = 1;
+                else if (c == '"') quote = 0;
+                i++;
+                continue;
+            }
+            if (c == '\\') { esc = 1; i++; continue; }
+            if (c == '\'' || c == '"') { quote = c; i++; continue; }
+            if (comp_option_sep(c)) break;
+            i++;
+        }
+        if (st == ws)
+            continue;
+        char val[SH_COMP_LEN];
+        tok_unquote(line + st, i - st, val, (int)sizeof val);
+        if (wc_streq(val, opt))
+            return 1;
+    }
+    return 0;
+}
+
+/* Returns 0 when cmd has a table, -1 when the command has no known options. */
+static int comp_options(const char *cmd, const char *word, const char *line, int ws)
+{
+    const struct comp_opt_cmd *ent = 0;
+    for (int i = 0; comp_opt_cmds[i].cmd != 0; i++) {
+        if (wc_streq(comp_opt_cmds[i].cmd, cmd)) {
+            ent = &comp_opt_cmds[i];
+            break;
+        }
+    }
+    if (ent == 0)
+        return -1;
+    int all = wc_streq(word, "--");
+    int want_long = word[0] == '-' && word[1] == '-';
+    int want_short = word[0] == '-' && !want_long;
+    const char *p = ent->opts;
+    while (*p != '\0') {
+        while (*p == ' ') p++;
+        if (*p == '\0') break;
+        const char *st = p;
+        while (*p != '\0' && *p != ' ') p++;
+        int ol = (int)(p - st);
+        if (ol <= 0 || ol >= SH_COMP_LEN)
+            continue;
+        char opt[SH_COMP_LEN];
+        for (int k = 0; k < ol; k++)
+            opt[k] = st[k];
+        opt[ol] = '\0';
+        int is_long = opt[0] == '-' && opt[1] == '-';
+        int match;
+        if (all)
+            match = 1;
+        else if (want_long)
+            match = is_long && sh_has_prefix(opt, word);
+        else if (want_short)
+            match = !is_long && sh_has_prefix(opt, word);
+        else
+            match = sh_has_prefix(opt, word);
+        if (match && !comp_option_used(line, ws, opt))
+            comp_add(opt);
+    }
+    return 0;
 }
 
 static void comp_replace_at(char *line, int *plen, int *pcursor, int ws,
@@ -7811,7 +7949,18 @@ static int sh_comp_tab(char *line, int *plen, int *pcursor)
     if (!cmdpos && word[0] == '-') {
         char cmd[SH_WORD_MAX];
         comp_command_before(line, ws, cmd, (int)sizeof cmd);
-        options_mode = comp_options(cmd, word);
+        int orc = comp_options(cmd, word, line, ws);
+        if (orc < 0) {
+            tab_armed = 0;
+            out_str(STDOUT_FILENO, "\nsh: ");
+            out_str(STDOUT_FILENO, cmd[0] != '\0' ? cmd : "?");
+            out_str(STDOUT_FILENO, ": no known options\n$ ");
+            if (len > 0)
+                wc_write(STDOUT_FILENO, line, len);
+            ed_move_left(len - cursor);
+            return len;
+        }
+        options_mode = 1;
     }
     if (!options_mode) {
         if (cmdpos && find_ch(word, '/') == 0)
@@ -7825,6 +7974,10 @@ static int sh_comp_tab(char *line, int *plen, int *pcursor)
     }
     comp_sort();
     if (cmn == 1) {
+        if (options_mode && wc_streq(cm[0], word)) {
+            tab_armed = 0;
+            return len;
+        }
         int sl = (int)wc_strlen(cm[0]);
         int add_space = sl == 0 || cm[0][sl - 1] != '/';
         char rep[SH_COMP_LEN * 2];
