@@ -43,6 +43,7 @@
 #include "initrd.h"
 #include "vfs.h"
 #include "account_files.h"
+#include "syslog_files.h"
 #include "mount.h"
 #include "module.h"
 #include "tmpfs.h"
@@ -698,6 +699,7 @@ void kmain_c(void)
         fat16_init();
         mounts_register_fat();
         account_files_seed();
+        syslog_files_seed();
         perf_mark("disk");
         if (!boot_recovery_mode) update_boot();
         if (!boot_recovery_mode) desktop_account_load();
@@ -834,6 +836,9 @@ void kmain_c(void)
         perf_bench();
         perf_mark("bench");
     }
+    /* Copy the completed boot ring into /var/log/messages after all device
+     * setup and services boot, so kernel messages are readable there too. */
+    syslog_messages_seed();
 
     /* 9. Idle loop: hlt lets the CPU sleep until the next interrupt;
      *    every 100 ticks (1 second) we print a heartbeat so QEMU/CI

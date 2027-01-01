@@ -97,6 +97,8 @@ static void host_store_stat(const struct stat *st, struct wc_stat *out)
         out->type = WC_ENTRY_DIR;
     else if (S_ISLNK(st->st_mode))
         out->type = WC_ENTRY_LINK;
+    else if (S_ISFIFO(st->st_mode))
+        out->type = WC_ENTRY_FIFO;
     else
         out->type = 0;
 }
@@ -331,6 +333,9 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return mkdir(host_map_path((const char *)a0), (mode_t)a1) < 0 ? neg_errno() : 0;
     case SYS_RMDIR:
         return rmdir(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
+    case SYS_MKFIFO:
+        return mkfifo(host_map_path((const char *)a0), (mode_t)a1) < 0
+                   ? neg_errno() : 0;
     case SYS_UNLINK:
         return unlink(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
     case SYS_RENAME:

@@ -2997,3 +2997,53 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `chown`, `chmod`, `sh`, `systest`, `account_files.o`, `vfs.o`, `kernel.o`
   rc=0, et test hote temporaire des helpers `account.h` (format shadow,
   mot de passe, groupes, sudo `%groupe`) rc=0.
+
+
+## Base Unix 0.1.906 : journaux système (issue #350)
+
+- `syslogd` est un démon espace utilisateur réel, lancé au boot par le service
+  SysV `/etc/init.d/syslog` (marque `/var/lib/chkconfig/syslog`, priorité 15).
+  Il reçoit les messages sur la FIFO nommée `/dev/log` (créée par le script
+  `start`, mode 0666) et les écrit dans `/var/log/syslog` au format
+  `AAAA-MM-JJ HH:MM:SS windclone programme[pid]: message`. Le PID est dans
+  `/var/run/syslogd.pid`.
+- `/etc/syslog.conf` (tmpfs, seed noyau, mode 0666) est lu au démarrage et à
+  chaque rechargement. Chaque règle `selecteur fichier` route une copie :
+  `daemon.* /var/log/daemon.log`, `auth.* /var/log/auth.log`,
+  `kern.* /var/log/kern.log` et `*.* /var/log/syslog` par défaut. Le sélecteur
+  accepte `*`, un nom de facility (`daemon`, `auth`, `kern`, `user`, `cron`,
+  `local0..7`, ...) et aussi le nom du programme (`tag`), avec `*` ou un niveau
+  (`emerg`..`debug`). `/var/log/syslog` reçoit toujours chaque message.
+- `logger [-s] [-t TAG] [-p FAC[.SEV]] [MESSAGE...]` (ou stdin piped) envoie
+  `<PRI>TAG[PID]: message` par `/dev/log`. Sans `-p`, la facility est déduite
+  du tag (`daemon*`, `auth*`, `kern*`, `mail*`, `cron*`, sinon `user`).
+- `logrotate [-f] [-d] [CONFIG]` lit `/etc/logrotate.conf` (ou CONFIG) :
+  blocs `chemin { size N | daily | weekly | monthly ; rotate N ; compress |
+  nocompress ; notifempty ; missingok ; create ; copytruncate ;
+  postrotate ... endscript }`. La rotation renomme le fichier courant en
+  `.1`, le compresse en `.1.gz` avec le moteur gzip/miniz interne (pas
+  `/bin/gzip` externe), décale les anciens `.1.gz -> .2.gz`, supprime au-delà
+  de `rotate` et recrée un fichier vide. Après rotation, `logrotate` écrit la
+  marque `/var/run/syslogd.reload` et envoie `SIGHUP` au PID de `syslogd` :
+  le démon recharge la configuration et écrit dans le nouveau fichier (et
+  chaque écriture ouvre le chemin par nom, donc une rotation sans signal est
+  aussi sûre).
+- `/var/log/messages` est un fichier tmpfs seedé par le noyau au boot à partir
+  de l'anneau `log.c` : chaque ligne est préfixée `AAAA-MM-JJ HH:MM:SS
+  windclone kernel: `. `dmesg` continue de lire `/proc/kmsg` (même anneau) et
+  `syslogd` ajoute sa ligne de démarrage/rechargement dans messages. Le filtre
+  par programme se fait avec `grep` (`grep kernel: /var/log/messages`,
+  `grep syslogd /var/log/messages`, `journalctl -u NOM`).
+- `journalctl [-u SERVICE] [--since DATE] [-n N]` relit `/var/log/messages`
+  puis `/var/log/syslog.2.gz`, `.1.gz`/`.1` et `/var/log/syslog` (les `.gz`
+  sont décompressés par le moteur inflate interne). `-u` filtre sur le tag
+  programme (`syslog` et `syslogd` sont aliasés), `--since` accepte
+  `AAAA-MM-JJ[ HH:MM[:SS]]` et compare l'horodatage des lignes, `-n N` garde
+  les N dernières lignes correspondantes.
+- Limites : le transport `/dev/log` est une FIFO nommée (le noyau n'a pas
+  encore d'`AF_UNIX`), donc un message par ligne et pas de datagrammes
+  tronqués ; `logrotate` ne lance pas les scripts `postrotate` arbitraires (il
+  recharge directement `syslogd`) et `journalctl` ne connaît que les journaux
+  syslog/messages (pas de curseur persistant). QEMU absent du bac à sable :
+  le scénario invité `unixsyslog` (`rootfs/tmp/unixsyslog.sh`) est fourni mais
+  n'a pas été rejoué ici.
