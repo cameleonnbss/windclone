@@ -2058,3 +2058,11 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `resources/games/wincraft/LICENCE-Rosources.txt`). Le bandeau de la
   table d'enchantement et l'écran à 3 offres sont dessinés par le moteur
   (rectangles et texte), sans image externe.
+
+## Lot WinCraft 0.1.894 (Fortune, Toucher de soie, verrue replantable)
+
+- **Aucune nouvelle ressource libre** : pas de nouvelle image ni de nouveau
+  son. Les captures `docs/screenshots/wincraft-0.1.894-enchanter.png` et
+  `wincraft-0.1.894-armor.png` sont des captures d'écran du jeu, qui
+  n'utilise que les ressources déjà créditées ci-dessus (pack Rosources,
+  CC0 1.0 Universal, et le travail propre du projet).

@@ -1162,7 +1162,7 @@ static void draw_container(int x, int y, int w, int h)
             wct(ox + 10, oy + 3, txt, can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x90, 0x90, 0x98));
             char cost[64]; k = 0;
             scat_num(cost, sizeof cost, &k, o->cost_levels);
-            scat(cost, sizeof cost, &k, " niveaux, ");
+            scat(cost, sizeof cost, &k, o->cost_levels > 1 ? " niveaux, " : " niveau, ");
             scat_num(cost, sizeof cost, &k, o->cost_lapis);
             scat(cost, sizeof cost, &k, " lapis");
             wct(ox + 10, oy + 20, cost, can ? gfx_rgb(0xE0, 0xFF, 0xE0) : gfx_rgb(0x80, 0x80, 0x88));
