@@ -2031,11 +2031,68 @@ static void gfx_find_scroll_current(void)
     wc_write(STDOUT_FILENO, lb, ln);
 }
 
+static void gfx_draw_print(void)
+{
+    gf_fill(0, 0, GFX_W, GFX_H, 0x4b5563);
+    gf_fill(0, 0, GFX_W, 26, 0x1f2937);
+    const char *head = "Apercu d'impression";
+    gf_draw_text(12, 8, head, slen(head), 1, 0xffffff, 1, 0, 0);
+    char info[96];
+    int n = 0;
+    n = (int)app_dec(info, 0, (unsigned long)(print_page + 1), (unsigned)sizeof info);
+    n = (int)app(info, (unsigned)n, " / ", (unsigned)sizeof info);
+    n = (int)app_dec(info, (unsigned)n, (unsigned long)print_pages, (unsigned)sizeof info);
+    n = (int)app(info, (unsigned)n, " pages A4", (unsigned)sizeof info);
+    info[n] = '\0';
+    int iw = gf_text_w(info, n, 0, 0);
+    gf_draw_text(GFX_W - 12 - iw, 8, info, n, 0, 0xe5e7eb, 0, 0, 0);
+
+    int sx = 198, sy = 26, sw = 216, sh = 306;
+    gf_rrect_fill(sx + 3, sy + 4, sw, sh, 2, 0x2b3038);
+    gf_fill(sx, sy, sw, sh, 0xffffff);
+    gf_rrect_border(sx, sy, sw, sh, 2, 1, 0x9aa3af);
+    const char *pt = title[0] ? title : "Page";
+    gfx_text_clip(sx + 10, sy + 5, pt, 1, 0x111827, sw - 20);
+    const char *pu = current_url[0] ? current_url : addr;
+    gfx_text_clip(sx + 10, sy + 16, pu, 0, 0x6b7280, sw - 20);
+    gf_fill(sx + 10, sy + 26, sw - 20, 1, 0xd1d5db);
+    int ty = sy + 29;
+    for (int row = 0; row < PRINT_ROWS; row++) {
+        int idx = print_page * PRINT_ROWS + row;
+        if (idx >= print_lines_n) break;
+        const char *ln = print_txt[idx];
+        int ll = slen(ln);
+        if (ll > 0) gf_draw_text(sx + 10, ty + row * 8, ln, ll, 0, 0x111827, 0, 0, 0);
+    }
+    gf_rrect_fill(PRINT_PREV_X, PRINT_BTN_Y, 84, 20, 4,
+                  (print_pages > 1 && print_page > 0) ? 0x374151 : 0x6b7280);
+    gf_draw_text(PRINT_PREV_X + 10, PRINT_BTN_Y + 6, "< Precedent", 11, 0, 0xffffff, 0, 0, 0);
+    gf_rrect_fill(PRINT_SAVE_X, PRINT_BTN_Y, PRINT_SAVE_W, 20, 4, 0x0f6cbd);
+    const char *sl = print_saved ? "Enregistre dans /Documents" : "Enregistrer dans /Documents";
+    int slw = gf_text_w(sl, slen(sl), 0, 0);
+    gf_draw_text(PRINT_SAVE_X + (PRINT_SAVE_W - slw) / 2, PRINT_BTN_Y + 6,
+                 sl, slen(sl), 0, 0xffffff, 0, 0, 0);
+    gf_rrect_fill(PRINT_NEXT_X, PRINT_BTN_Y, 84, 20, 4,
+                  (print_pages > 1 && print_page + 1 < print_pages) ? 0x374151 : 0x6b7280);
+    gf_draw_text(PRINT_NEXT_X + 12, PRINT_BTN_Y + 6, "Suivant >", 9, 0, 0xffffff, 0, 0, 0);
+    gf_rrect_fill(PRINT_CLOSE_X, PRINT_BTN_Y, 78, 20, 4, 0x374151);
+    int clw = gf_text_w("Fermer", 6, 0, 0);
+    gf_draw_text(PRINT_CLOSE_X + (78 - clw) / 2, PRINT_BTN_Y + 6, "Fermer", 6, 0, 0xffffff, 0, 0, 0);
+}
+
 static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
     if (!gfx_win_ok()) return 0;
     g_gfx_seen = 1;
+    if (print_open) {
+        gf_clip_reset();
+        gf_fill(0, 0, GFX_W, GFX_H, 0x4b5563);
+        gfx_draw_print();
+        gf_clip_set(0, 0, GFX_W, GFX_H);
+        gfx_emit_frame();
+        return 1;
+    }
     unsigned long pp0 = wc_ticks();
     int was_dirty = g_dirty;
     gfx_build_if_needed();
@@ -2124,7 +2181,7 @@ static int gfx_present(void)
     g_page_scroll = sp;
     gf_clip_reset();
     gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
-    gfx_draw_chrome();
+    if (!g_fullscreen) gfx_draw_chrome();
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
     if (ui_newtab && !img_mode && !dl_open && !fav_page) {
         gfx_draw_newtab();
@@ -2162,7 +2219,7 @@ static int gfx_present(void)
     } else {
         gfx_draw_suggest();
     }
-    if (!img_mode) gfx_draw_sidebar();
+    if (!img_mode && !g_fullscreen) gfx_draw_sidebar();
     if (g_select_fi >= 0) gfx_draw_select();
     if (g_file_pick_fi >= 0) gfx_draw_file_picker();
     if (g_form_error[0] && page_mode && !fav_page && !dl_open) {
@@ -2289,6 +2346,7 @@ static int gfx_link_at_screen(int x, int y, char *out, int cap);
 
 static void gfx_hover_update(const struct wc_pointer_info *pi)
 {
+    if (print_open) return;
     if (!page_mode || fav_page || dl_open || addr_edit || img_mode || g_site_kind || field_active) {
         if (g_hover_node != -1 && page_mode) {
             g_hover_node = -1;
@@ -2825,10 +2883,14 @@ static int gfx_click(int x, int y)
             int ulen = slen(u);
 #define GFX_TAIL(t) (ulen >= (int)sizeof(t) - 1 && seq(u + ulen - ((int)sizeof(t) - 1), t))
             if (GFX_TAIL("about:vider")) {
-                recent_n = 0;
-                ini_save();
-                log_str("browser: history page ", "0");
-                history_page();
+                history_clear_all();
+                return 1;
+            }
+            if (starts(u, "about:historique-del:")) {
+                int idx = 0;
+                for (const char *q = u + 21; *q >= '0' && *q <= '9'; q++)
+                    idx = idx * 10 + (*q - '0');
+                history_delete_idx(idx);
                 return 1;
             }
             if (GFX_TAIL("about:cookie-block")) { cookie_block_action(1); return 1; }
