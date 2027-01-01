@@ -3537,10 +3537,11 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   (Y 1..14, 14 chances sur 4096) est confirmée par
   `tests/cxx/wincraft_caves_test.cpp`.
 - **Tests** : `make test-cxx` rc=0 (enchantements 9, Fortune,
-  Toucher de soie, cible de repiquage) ; `wincraft-cheats-test.py`,
-  `wincraft-nether-test.py`, `wincraft-world-test.py`, `wincraft-test.py`
-  et `tools/shots/wincraft-909-shots.py` rc=0 sur
-  `windclone-0.1.909.iso` (build rc=0). Captures :
+  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.909.iso`
+  (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
+  `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
+  28 PASS rc=0 (`wart=81`), `wincraft-test.py` 167 PASS rc=0,
+  `tools/shots/wincraft-909-shots.py` rc=0. Captures :
   `docs/screenshots/wincraft-0.1.909-enchanter.png` (table à 3 offres
   avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
   et `docs/screenshots/wincraft-0.1.909-armor.png` (armure en diamant sur
