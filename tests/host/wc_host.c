@@ -287,6 +287,9 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         if (spid < 0)
             return neg_errno();
         if (spid == 0) {
+            if (sargv != NULL && sargv[1] != NULL && sargv[1][0] == '/' &&
+                strcmp(spath, "/bin/sh") == 0)
+                sargv[1] = (char *)host_map_path(sargv[1]);
             execv(spath, sargv);
             _exit(127);
         }
@@ -462,9 +465,9 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return 0;
     }
     case SYS_SYMLINK:
-        return symlink((const char *)a0, (const char *)a1) < 0 ? neg_errno() : 0;
+        return symlink((const char *)a0, host_map_path((const char *)a1)) < 0 ? neg_errno() : 0;
     case SYS_READLINK: {
-        ssize_t r = readlink((const char *)a0, (char *)a1, (size_t)a2);
+        ssize_t r = readlink(host_map_path((const char *)a0), (char *)a1, (size_t)a2);
         return r < 0 ? neg_errno() : (long)r;
     }
     case SYS_LINK:

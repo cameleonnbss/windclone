@@ -2905,3 +2905,50 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `pkg upgrade` de 1.2.10 vers 1.2.11, et refuse les archives avec `..` ou
   sans `control`. `wcpkg_host_test` 49/0 et `compress_host_tests.sh` 132/0
   restent verts.
+
+## Base Unix 0.1.904 : services au demarrage (issue #341)
+
+- `/bin/service NOM start|stop|restart|status` lit le vrai script shell
+  `/etc/init.d/NOM` et l'execute avec `/bin/sh` (argument `start` ou `stop`).
+  `status` lit `/var/run/NOM.pid` (ou `/run/NOM.pid`), verifie le PID dans la
+  table des processus (et a defaut un processus dont la ligne de commande
+  nomme `/etc/init.d/NOM`) ; code de retour `0` si le service tourne, `3` s'il
+  est arrete. `service --status-all` liste `/etc/init.d/*` trie avec
+  `[ + ]` pour un service actif et `[ - ]` pour un service arrete. `stop`
+  execute le `stop` du script puis, si le PID est encore vivant, envoie
+  `SIGKILL` : le processus est reellement termine. `restart` fait `stop` puis
+  `start`, donc le PID change.
+- `/bin/chkconfig NOM on|off` ne modifie jamais le script. `on` cree le lien
+  `/etc/rc.d/S<NN>NOM -> /etc/init.d/NOM` et enregistre l'etat dans
+  `/var/lib/chkconfig/NOM` (`on NN`), `off` supprime le lien et enregistre
+  `off`. La priorite `NN` vient de l'en-tete optionnel
+  `# chkconfig: 2345 20 80` (deuxieme nombre = priorite de demarrage), de
+  `# priority: 20`, sinon 50.
+- Au demarrage, `src/kernel/ui/desktop/services.c` recree les liens
+  `/etc/rc.d/S*` a partir des marques persistantes (la table de liens du VFS
+  est en RAM), execute les entrees `S*` par ordre numerique croissant via
+  `/bin/sh <script> start`, puis `/etc/rc.local`. Chaque etape est journalisee
+  sur la ligne serie (`services: ...`) et dans `/var/log/services.log`.
+- Le superviseur du PID 1 (`services_supervise`, appele depuis la boucle
+  inactive du shell) relit `/etc/inittab` toutes les 0,5 s et relance les
+  entrees `respawn` (format `id:runlevels:respawn:commande` ou
+  `id:respawn:commande`) quand le processus suivi meurt. La commande est
+  executee en avant-plan par `/bin/sh -c`.
+- Services d'exemple livres : `/etc/init.d/reseau` (priorite 10) et
+  `/etc/init.d/journal` (priorite 20), a activer avec `chkconfig`. Les
+  fichiers `/etc/rc.local`, `/etc/inittab` et les scripts ajoutes sont dans
+  la zone inscriptible (tmpfs) ; `/etc/rc.d`, `/var/run` et
+  `/var/lib/chkconfig` existent.
+- Limites : le superviseur suit le PID de `/bin/sh -c` lance pour chaque
+  entree `respawn` (une commande qui se met en arriere-plan et rend la main
+  sera relancee a chaque tour) ; 8 entrees `respawn`, 24 liens `rc.d` au boot,
+  16 entrees `rc.d` n'est pas une limite de format ; les liens crees par
+  `chkconfig` sont recales par les marques `/var/lib/chkconfig`, pas par un
+  stockage de liens dans le blob disque. QEMU absent localement : les scripts
+  invites `rootfs/tmp/unixservices.sh` et `unixservices_persist.sh` sont
+  fournis pour le scenario `unixservices` mais n'ont pas ete rejoues ici.
+- Preuves hotes : `tests/host/services_host_tests.sh` (50/0) compile les vrais
+  `service.c` et `chkconfig.c` avec `-DWC_HOST` dans une racine temporaire
+  (`WC_HOST_ROOT`) : liens et marques `on`/`off`, script inchange, statut
+  `0`/`3` sur processus vivant/zombie, `--status-all` `[ + ]`/`[ - ]`,
+  `start`/`stop`/`restart` et actions inconnues.

@@ -51,6 +51,7 @@
 #include "syscall.h"
 #include "usermode.h"
 #include "startup.h"
+#include "services.h"
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
@@ -764,7 +765,10 @@ void kmain_c(void)
                                           : "boot: installer mode active\n");
         }
         serial_write("boot: desktop ready\n");
-        if (!boot_recovery_mode && !boot_installer_mode) startup_run_pending();
+        if (!boot_recovery_mode && !boot_installer_mode) {
+            services_boot_run();
+            startup_run_pending();
+        }
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());
         serial_write("x");
@@ -928,6 +932,7 @@ void kmain_c(void)
          * true, and the death of a process is one of the things that must make
          * it true. */
         shell_program_pump();
+        services_supervise();
 
         int redraw = mouse_take_dirty() || shell_dirty()
                                      || shell_program_dirty_any()
