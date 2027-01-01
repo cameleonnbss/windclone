@@ -89,10 +89,30 @@
  * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
  * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
 
-/* 0.1.895 : Bloc-notes, rechercher et remplacer : Entree ou bouton passe
+/* 0.1.893 : WinCraft, suite : minerai de lapis et verrues du Nether a leur
+ * place reelle, table d'enchantement a 3 emplacements (tirage derive de la
+ * graine, cout en niveaux et en lapis, 7 enchantements aux effets reels),
+ * armure visible sur le bras en vue subjective. */
+
+/* 0.1.894 : base Unix, shell POSIX (parametres speciaux en accolades, quoting
+ * des mots de remplacement, $@ non quote et glob, here-doc/here-string,
+ * traps EXIT/INT/TERM et listing) et rejeu ISO. */
+
+/* 0.1.895 : jeux et compatibilite .exe : LISTBOX/LISTVIEW, dialogues
+ * communs et enfants, StretchBlt/AlphaBlend/TransparentBlt/SaveDC reels,
+ * executable libre c4, test-pe-seh stable ; rebase sur main 0.1.893. */
+
+/* 0.1.896 : base Unix, correctif shell POSIX : here-doc contenant un
+ * `$(case ... esac)` dans une substitution de commande, rejeu ISO release. */
+
+/* 0.1.897 : base Unix, correction du test rootfs/shelltest.sh des traps
+ * TERM/INT ($$ stable en substitution de commande, signaler un sh enfant),
+ * rejeu ISO release. */
+
+/* 0.1.899 : Bloc-notes, rechercher et remplacer : Entree ou bouton passe
  * au resultat suivant, Echap ferme la barre, Remplacer agit sur
  * l'occurrence courante, Remplacer tout change le document et le curseur
  * revient apres l'occurrence traitee. */
 
-#define WC_VERSION "0.1.895"
+#define WC_VERSION "0.1.899"
 #endif
