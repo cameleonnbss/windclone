@@ -21,6 +21,7 @@
 #define PFD_VFS     2
 #define PFD_PIPE_R  3
 #define PFD_PIPE_W  4
+#define PFD_SOCK    5
 
 struct pfd {
     int kind;      /* PFD_*                                                  */

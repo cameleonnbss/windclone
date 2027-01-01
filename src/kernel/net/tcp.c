@@ -103,6 +103,45 @@ static unsigned conn_no;
 static uint16_t port_seq = FIRST_PORT;
 static int      default_conn = -1;
 
+/* Boucle locale (0.1.909) : une trame dont la source ou la destination est
+ * 127.x, ou dont les deux bouts sont l'adresse locale, ne part pas vers le
+ * NIC. Elle est mise en file et remise a tcp_input() par la pompe, ce qui
+ * permet a httpd/telnetd et a leurs clients de vivre dans le meme noyau. */
+#define LO_Q 64
+#define LO_FRAME 1600
+static struct { uint16_t len; uint8_t data[LO_FRAME]; } lo_q[LO_Q];
+static int lo_head, lo_count, lo_draining;
+
+static int ip_is_loop(const uint8_t ip[4])
+{
+    return ip[0] == 127;
+}
+
+static int conn_is_loop(const struct tcp_conn *c)
+{
+    if (ip_is_loop(c->our_ip) || ip_is_loop(c->srv_ip))
+        return 1;
+    return memcmp(c->our_ip, c->srv_ip, 4) == 0;
+}
+
+static int tcp_tx_frame(struct tcp_conn *c, const uint8_t *frame, int len)
+{
+    if (!conn_is_loop(c)) {
+        int r = netnic_tx(frame, len);
+        return r < 0 ? r : len;
+    }
+    if (lo_count >= LO_Q)
+        return 0;                   /* file pleine : la pompe reessaiera */
+    int tail = (lo_head + lo_count) % LO_Q;
+    if (len > LO_FRAME)
+        len = LO_FRAME;
+    lo_q[tail].len = (uint16_t)len;
+    for (int i = 0; i < len; i++)
+        lo_q[tail].data[i] = frame[i];
+    lo_count++;
+    return len;
+}
+
 struct seg_info {
     uint8_t  src_mac[6];
     uint8_t  src_ip[4];
@@ -333,7 +372,7 @@ static void send_ack_quiet(struct tcp_conn *c)
     int len = build_into(f, c, 0x10, c->snd_nxt, c->rcv_nxt, 0, 0);
     c->ack_pending = 0;
     c->segs_since_ack = 0;
-    netnic_tx(f, len < 60 ? 60 : len);
+    (void)tcp_tx_frame(c, f, len < 60 ? 60 : len);
 }
 
 static void ack_advance(struct tcp_conn *c, uint32_t ack)
@@ -557,7 +596,7 @@ static int tcp_send_raw(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 {
     uint8_t frame[14 + 20 + 20 + MSS];
     int len = build_into(frame, c, flags, seq, ack, payload, plen);
-    int r = netnic_tx(frame, len < 60 ? 60 : len);
+    int r = tcp_tx_frame(c, frame, len < 60 ? 60 : len);
     if (r >= 0 && (flags & 0x10)) {
         /* Un segment sortant avec ACK acquitte implicitement ce qu'on a recu. */
         c->ack_pending = 0;
@@ -792,12 +831,37 @@ static void reap_conn(int h)
         conn_free(h);
 }
 
+static void lo_drain_one(void)
+{
+    if (lo_count <= 0 || lo_draining)
+        return;
+    uint8_t buf[LO_FRAME];
+    int n = lo_q[lo_head].len;
+    for (int i = 0; i < n; i++)
+        buf[i] = lo_q[lo_head].data[i];
+    lo_head = (lo_head + 1) % LO_Q;
+    lo_count--;
+    lo_draining = 1;
+    tcp_input(buf, n);
+    lo_draining = 0;
+}
+
 void tcp_pump_all(void)
 {
-    for (int i = 0; i < TCP_MAX_CONN; i++) {
-        if (!conns[i].used) continue;
-        pump(&conns[i]);
-        reap_conn(i);
+    if (lo_draining) {
+        for (int i = 0; i < TCP_MAX_CONN; i++)
+            if (conns[i].used) pump(&conns[i]);
+        return;
+    }
+    for (int round = 0; round < 64; round++) {
+        for (int i = 0; i < TCP_MAX_CONN; i++) {
+            if (!conns[i].used) continue;
+            pump(&conns[i]);
+            reap_conn(i);
+        }
+        if (lo_count <= 0)
+            break;
+        lo_drain_one();
     }
 }
 
@@ -1047,6 +1111,34 @@ void tcp_close_conn(int h)
     if (c->state == TCPC_SYN_SENT || c->state == TCPC_ESTAB)
         c->state = TCPC_CLOSING;
     c->fin_wanted = 1;
+}
+
+int tcp_info_conn(int h, uint8_t local_ip[4], uint16_t *local_port,
+                  uint8_t remote_ip[4], uint16_t *remote_port, int *state)
+{
+    struct tcp_conn *c = conn_of(h);
+    if (c == NULL)
+        return 0;
+    if (local_ip)
+        for (int i = 0; i < 4; i++) local_ip[i] = c->our_ip[i];
+    if (local_port)
+        *local_port = c->local_port;
+    if (remote_ip)
+        for (int i = 0; i < 4; i++) remote_ip[i] = c->srv_ip[i];
+    if (remote_port)
+        *remote_port = c->srv_port;
+    if (state) {
+        switch (c->state) {
+        case TCPC_LISTEN:   *state = 0; break;  /* LISTEN */
+        case TCPC_ESTAB:    *state = 1; break;  /* ESTABLISHED */
+        case TCPC_SYN_SENT: *state = 2; break;
+        case TCPC_SYN_RCVD: *state = 3; break;
+        case TCPC_CLOSING:  *state = 4; break;
+        case TCPC_CLOSED:   *state = 5; break;
+        default:            *state = 6; break;
+        }
+    }
+    return 1;
 }
 
 void tcp_release(int h)

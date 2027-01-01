@@ -166,5 +166,10 @@
  * VMA et refuse reellement l'ecriture en lecture seule, fork qui garde les
  * droits des zones ; sonde mmaptest (valeur relue, refus lecture seule, pages
  * liberees) et test hote du noyau mmap. */
-#define WC_VERSION "0.1.909"
+/* 0.1.910 : base Unix, serveurs reseau : inetd sur /etc/inetd.conf (socket
+ * transmis en stdin/stdout), httpd GET/HEAD avec codes 200/404/403 et
+ * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
+ * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
+ * boucle locale TCP. */
+#define WC_VERSION "0.1.910"
 #endif

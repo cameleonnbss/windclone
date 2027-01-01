@@ -40,13 +40,19 @@ void _start(int argc, char **argv)
             wc_exit(2);
         }
     }
-    if (user == NULL) {
-        ut_err("usage: login [-f] USER [-c CMD]\n");
-        wc_exit(2);
-    }
     if (wc_getuid() != 0) {
         ut_err("login: must be root\n");
         wc_exit(1);
+    }
+    char namebuf[64];
+    if (user == NULL) {
+        wc_write(STDERR_FILENO, "login: ", 7);
+        int n = account_read_secret(namebuf, (int)sizeof namebuf);
+        if (n <= 0 || namebuf[0] == '\0') {
+            ut_err("Login incorrect\n");
+            wc_exit(1);
+        }
+        user = namebuf;
     }
     char pwb[ACCOUNT_BUF_MAX];
     if (account_read_users(pwb, (int)sizeof pwb) <= 0) {
@@ -55,7 +61,7 @@ void _start(int argc, char **argv)
     }
     struct wp_user target;
     if (!wp_find_user_name(pwb, user, &target)) {
-        ut_err2("login: unknown user '", user);
+        ut_err("Login incorrect\n");
         wc_exit(1);
     }
     if (!forced) {

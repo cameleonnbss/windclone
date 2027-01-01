@@ -493,6 +493,37 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             return WC_EFAULT;
         return vfs_write(pf->arg, sys_bounce, len);
     }
+    if (pf->kind == PFD_SOCK) {
+        if (len == 0)
+            return 0;
+        if (!user_buf_ok(buf, len, 0))
+            return WC_EFAULT;
+        int sfd = pf->arg;
+        int done = 0;
+        while (done < (int)len) {
+            int chunk = (int)len - done;
+            if (chunk > 4096)
+                chunk = 4096;
+            int r = wc_send(sfd, (const void *)(uintptr_t)(buf + (uint64_t)done),
+                            chunk);
+            tcp_pump_all();
+            if (r > 0) {
+                done += r;
+                continue;
+            }
+            if (r < 0 && r != WC_EAGAIN)
+                return done > 0 ? done : r;
+            if (f != NULL && proc_scheduler_active() &&
+                proc_current_proc() != NULL) {
+                proc_net_block(f, NET_WAIT_SEND, sfd,
+                               buf + (uint64_t)done,
+                               (uint64_t)((int)len - done), (uint64_t)done, 0);
+                continue;
+            }
+            return done > 0 ? done : WC_EAGAIN;
+        }
+        return done;
+    }
     if (pf->kind == PFD_PIPE_W) {
         if (len == 0)
             return pipe_try_write(pf->arg, "", 0);
@@ -562,6 +593,34 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
             return WC_EFAULT;
         return n;
+    }
+    if (pf->kind == PFD_SOCK) {
+        if (!user_ptr_ok(buf, len, 1))
+            return WC_EFAULT;
+        int sfd = pf->arg;
+        for (;;) {
+            int r = wc_recv(sfd, sys_bounce, (int)len);
+            if (r > 0) {
+                if (!copy_to_user_buf(buf, sys_bounce, (uint64_t)r))
+                    return WC_EFAULT;
+                return r;
+            }
+            if (wc_is_stream(sfd)) {
+                if (r == -1)
+                    return 0;
+                if (r == -2)
+                    return WC_EPIPE;
+            }
+            if (r != 0 && r != WC_EAGAIN)
+                return r;
+            tcp_pump_all();
+            if (f != NULL && proc_scheduler_active() &&
+                proc_current_proc() != NULL) {
+                proc_net_block(f, NET_WAIT_RECV, sfd, buf, len, 0, 0);
+                continue;
+            }
+            return WC_EAGAIN;
+        }
     }
     if (pf->kind == PFD_PIPE_R) {
         if (!user_ptr_ok(buf, len, 1))
@@ -644,9 +703,38 @@ int64_t syscall_fast_read(uint64_t fd, uint64_t buf, uint64_t len)
 /* SYS_SOCKET (145) : chemin court asm, appele sans empiler les 15 GPRs.
  * wc_socket() reste la seule source de verite pour les erreurs (-22 EINVAL,
  * -24 EMFILE) et l'allocation du slot. */
+static int sock_slot_for(struct proc *cur, int fd)
+{
+    if (cur == NULL)
+        return fd;
+    if (fd < 0 || fd >= PROC_FD_MAX)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(cur->fds, fd);
+    if (pf == NULL || pf->kind != PFD_SOCK)
+        return WC_EBADF;
+    return pf->arg;
+}
+
+static int sock_fd_wrap(struct proc *cur, int slot)
+{
+    if (slot < 0)
+        return slot;
+    if (cur == NULL)
+        return slot;
+    int fd = fds_alloc(cur->fds, PFD_SOCK, slot, 0);
+    if (fd < 0) {
+        wc_close(slot);
+        return fd;
+    }
+    return fd;
+}
+
 int64_t syscall_fast_socket(uint64_t domain, uint64_t type, uint64_t protocol)
 {
-    return wc_socket((int)domain, (int)type, (int)protocol);
+    int slot = wc_socket((int)domain, (int)type, (int)protocol);
+    if (slot < 0)
+        return slot;
+    return sock_fd_wrap(proc_current_proc(), slot);
 }
 
 /* SYS_SEND (150) / SYS_RECV (151) non bloquants (timeout 0) : le stub asm
@@ -661,7 +749,10 @@ int64_t syscall_fast_send(uint64_t fd, uint64_t buf, uint64_t len)
         return WC_FAST_FALLBACK;
     if (!user_buf_ok(buf, len, 0))
         return WC_EFAULT;
-    int r = wc_send((int)fd, (const void *)(uintptr_t)buf, (int)len);
+    int sfd = sock_slot_for(proc_current_proc(), (int)fd);
+    if (sfd < 0)
+        return sfd;
+    int r = wc_send(sfd, (const void *)(uintptr_t)buf, (int)len);
     if (r > 0)
         return r;
     if (r == 0)
@@ -679,10 +770,13 @@ int64_t syscall_fast_recv(uint64_t fd, uint64_t buf, uint64_t cap)
         return WC_FAST_FALLBACK;
     if (!user_buf_ok(buf, cap, 1))
         return WC_EFAULT;
-    int r = wc_recv((int)fd, (void *)(uintptr_t)buf, (int)cap);
+    int sfd = sock_slot_for(proc_current_proc(), (int)fd);
+    if (sfd < 0)
+        return sfd;
+    int r = wc_recv(sfd, (void *)(uintptr_t)buf, (int)cap);
     if (r > 0)
         return r;
-    if (wc_is_stream(fd)) {
+    if (wc_is_stream(sfd)) {
         if (r == -1) return 0;
         if (r == -2) return WC_EPIPE;
     }
@@ -1107,6 +1201,8 @@ static int64_t sys_fcntl_impl(struct syscall_frame *f, uint64_t fd, uint64_t cmd
             fl = WC_O_WRONLY;
         } else if (pf->kind == PFD_CONSOLE) {
             fl = pf->arg == 0 ? WC_O_RDONLY : WC_O_WRONLY;
+        } else if (pf->kind == PFD_SOCK) {
+            fl = WC_O_RDWR;
         }
         fl |= pf->flags & WC_O_NONBLOCK;
         return fl;
@@ -1261,6 +1357,13 @@ static int fd_revents(struct proc *cur, int fd, int want_read, int want_write)
         if (pipe_readers(pf->arg) == 0)
             r |= WC_POLLERR | WC_POLLHUP;
         else if (want_write && pipe_count(pf->arg) < PIPE_BUF_SIZE)
+            r |= WC_POLLOUT;
+        return r;
+    }
+    if (pf->kind == PFD_SOCK) {
+        if (want_read && wc_recv_ready(pf->arg))
+            r |= WC_POLLIN;
+        if (want_write && wc_send_ready(pf->arg))
             r |= WC_POLLOUT;
         return r;
     }
@@ -1891,13 +1994,15 @@ void unix_net_resume(struct proc *q, struct syscall_frame *f)
     case NET_WAIT_ACCEPT: {
         struct wc_sockaddr peer;
         int r = wc_accept(fd, &peer);
+        if (r >= 0)
+            r = sock_fd_wrap(q, r);
         if (r >= 0 && buf != 0) {
             struct wc_udp_addr from;
             from.ip = peer.addr;
             from.port = peer.port;
             from.reserved = 0;
             if (!copy_to_user_buf(buf, &from, sizeof from)) {
-                wc_close(r);
+                (void)fds_close(q->fds, r);
                 r = WC_EFAULT;
             }
         }
@@ -3444,27 +3549,38 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     /* --- Lot 0.1.842 : le reseau sous WindClone, facon Linux ------------- */
-    case SYS_SOCKET:
-        f->rax = (uint64_t)(int64_t)wc_socket((int)f->rdi, (int)f->rsi, (int)f->rdx);
+    case SYS_SOCKET: {
+        int slot = wc_socket((int)f->rdi, (int)f->rsi, (int)f->rdx);
+        f->rax = (uint64_t)(int64_t)sock_fd_wrap(proc_current_proc(), slot);
         break;
+    }
 
-    case SYS_BIND:
-        if (wc_is_unix((int)f->rdi)) {
+    case SYS_BIND: {
+        struct proc *cur = proc_current_proc();
+        int fd = sock_slot_for(cur, (int)f->rdi);
+        if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
+        if (wc_is_unix(fd)) {
             char path[USER_PATH_MAX];
             int64_t er = copy_user_path_resolved(f->rsi, path, sizeof path);
             if (er < 0) { f->rax = (uint64_t)er; break; }
-            f->rax = (uint64_t)(int64_t)wc_bind_path((int)f->rdi, path);
+            f->rax = (uint64_t)(int64_t)wc_bind_path(fd, path);
         } else {
-            f->rax = (uint64_t)(int64_t)wc_bind((int)f->rdi, (uint16_t)f->rsi);
+            f->rax = (uint64_t)(int64_t)wc_bind(fd, (uint16_t)f->rsi);
         }
         break;
+    }
 
-    case SYS_LISTEN:
-        f->rax = (uint64_t)(int64_t)wc_listen((int)f->rdi, (int)f->rsi);
+    case SYS_LISTEN: {
+        int fd = sock_slot_for(proc_current_proc(), (int)f->rdi);
+        f->rax = fd < 0 ? (uint64_t)(int64_t)fd
+                        : (uint64_t)(int64_t)wc_listen(fd, (int)f->rsi);
         break;
+    }
 
     case SYS_ACCEPT: {
-        int fd = (int)f->rdi;
+        struct proc *cur = proc_current_proc();
+        int fd = sock_slot_for(cur, (int)f->rdi);
+        if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         int timeout = (int)f->rdx;
         uint64_t deadline = net_ticks_deadline(timeout);
         struct wc_sockaddr peer;
@@ -3475,15 +3591,19 @@ void syscall_handler(struct syscall_frame *f)
                 break;
             if (timeout <= 0 || timer_ticks() >= deadline)
                 break;
+            tcp_pump_all();
             proc_net_block(f, NET_WAIT_ACCEPT, fd, f->rsi, 0, 0, deadline);
         }
+        if (r >= 0)
+            r = sock_fd_wrap(cur, r);
         if (r >= 0 && f->rsi != 0) {
             struct wc_udp_addr from;
             from.ip = peer.addr;
             from.port = peer.port;
             from.reserved = 0;
             if (!copy_to_user_buf(f->rsi, &from, sizeof from)) {
-                wc_close(r);
+                if (cur != NULL) (void)fds_close(cur->fds, r);
+                else wc_close(r);
                 r = WC_EFAULT;
             }
         }
@@ -3492,7 +3612,9 @@ void syscall_handler(struct syscall_frame *f)
     }
 
     case SYS_CONNECT: {
-        int fd = (int)f->rdi;
+        struct proc *cur = proc_current_proc();
+        int fd = sock_slot_for(cur, (int)f->rdi);
+        if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         int timeout = (int)f->r10;
         if (wc_is_unix(fd)) {
             char path[USER_PATH_MAX];
@@ -3511,6 +3633,7 @@ void syscall_handler(struct syscall_frame *f)
                 if (st == 1) { r = 0; break; }
                 if (st < 0) { r = WC_EAGAIN; break; }
                 if (timeout <= 0 || timer_ticks() >= deadline) { r = WC_EAGAIN; break; }
+                tcp_pump_all();
                 proc_net_block(f, NET_WAIT_CONNECT, fd, 0, 0, 0, deadline);
             }
         }
@@ -3519,7 +3642,9 @@ void syscall_handler(struct syscall_frame *f)
     }
 
     case SYS_SEND: {
-        int fd = (int)f->rdi;
+        struct proc *cur = proc_current_proc();
+        int fd = sock_slot_for(cur, (int)f->rdi);
+        if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         uint64_t ubuf = f->rsi;
         int len = (int)f->rdx;
         int timeout = (int)f->r10;
@@ -3570,6 +3695,7 @@ void syscall_handler(struct syscall_frame *f)
             uint64_t rem = (uint64_t)(len - done);
             if (rem > sizeof sys_bounce)
                 rem = sizeof sys_bounce;
+            tcp_pump_all();
             proc_net_block(f, NET_WAIT_SEND, fd, ubuf + (uint64_t)done,
                            rem, (uint64_t)done, deadline);
         }
@@ -3581,7 +3707,9 @@ send_done:
     }
 
     case SYS_RECV: {
-        int fd = (int)f->rdi;
+        struct proc *cur = proc_current_proc();
+        int fd = sock_slot_for(cur, (int)f->rdi);
+        if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         uint64_t ubuf = f->rsi;
         int cap = (int)f->rdx;
         int timeout = (int)f->r10;
@@ -3620,6 +3748,7 @@ send_done:
                 net_wait_slice();
                 continue;
             }
+            tcp_pump_all();
             proc_net_block(f, NET_WAIT_RECV, fd, ubuf, (uint64_t)cap, 0,
                            deadline);
         }
@@ -3641,14 +3770,15 @@ send_done:
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
             break;
         }
-        if (wc_is_unix((int)f->rdi)) {
+        int sfd = sock_slot_for(proc_current_proc(), (int)f->rdi);
+        if (sfd < 0) { f->rax = (uint64_t)(int64_t)sfd; break; }
+        if (wc_is_unix(sfd)) {
             char path[USER_PATH_MAX];
             uint64_t ppath = msg.dst_path != 0 ? msg.dst_path
                                                : (uint64_t)msg.dst_ip;
             int64_t er = copy_user_path_resolved(ppath, path, sizeof path);
             if (er < 0) { f->rax = (uint64_t)er; break; }
-            int r = wc_sendto_path((int)f->rdi, path, sys_bounce,
-                                   (int)msg.len);
+            int r = wc_sendto_path(sfd, path, sys_bounce, (int)msg.len);
             f->rax = (uint64_t)(int64_t)r;
             break;
         }
@@ -3656,7 +3786,7 @@ send_done:
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
-        int r = wc_sendto((int)f->rdi, sys_bounce, (int)msg.len,
+        int r = wc_sendto(sfd, sys_bounce, (int)msg.len,
                           msg.dst_ip, msg.dst_port);
         f->rax = (uint64_t)(int64_t)r;
         break;
@@ -3668,6 +3798,8 @@ send_done:
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
             break;
         }
+        int rfd = sock_slot_for(proc_current_proc(), (int)f->rdi);
+        if (rfd < 0) { f->rax = (uint64_t)(int64_t)rfd; break; }
         if (req.buf == 0 || req.cap == 0) {
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
@@ -3678,7 +3810,7 @@ send_done:
         for (;;) {
             uint32_t sip = 0;
             uint16_t sport = 0;
-            int r = wc_recvfrom((int)f->rdi, sys_bounce, cap, &sip, &sport);
+            int r = wc_recvfrom(rfd, sys_bounce, cap, &sip, &sport);
             if (r > 0) {
                 if (!copy_to_user_buf(req.buf, sys_bounce, (uint64_t)r)) {
                     result = WC_EFAULT;
@@ -3697,7 +3829,7 @@ send_done:
                 result = r;
                 break;
             }
-            if (wc_is_stream((int)f->rdi) && r == -1) {
+            if (wc_is_stream(rfd) && r == -1) {
                 result = 0;
                 break;
             }
@@ -3709,8 +3841,8 @@ send_done:
                 result = WC_EAGAIN;
                 break;
             }
-            if (wc_is_unix((int)f->rdi)) {
-                proc_net_block(f, NET_WAIT_RECV, (int)f->rdi, req.buf,
+            if (wc_is_unix(rfd)) {
+                proc_net_block(f, NET_WAIT_RECV, rfd, req.buf,
                                (uint64_t)cap, 0, deadline);
                 continue;
             }
@@ -3727,15 +3859,62 @@ send_done:
             break;
         }
         int r = wc_socketpair((int)f->rdi, (int)f->rsi, (int)f->rdx, fds);
+        if (r == 0) {
+            struct proc *cur = proc_current_proc();
+            if (cur != NULL) {
+                int a = sock_fd_wrap(cur, fds[0]);
+                int b = a < 0 ? a : sock_fd_wrap(cur, fds[1]);
+                if (b < 0) {
+                    if (a >= 0) (void)fds_close(cur->fds, a);
+                    r = b;
+                } else {
+                    fds[0] = a;
+                    fds[1] = b;
+                }
+            }
+        }
         if (r == 0 && !copy_to_user_buf(f->r10, fds, 2 * sizeof(int)))
             r = WC_EFAULT;
         f->rax = (uint64_t)(int64_t)r;
         break;
     }
 
-    case SYS_SOCK_CLOSE:
-        f->rax = (uint64_t)(int64_t)wc_close((int)f->rdi);
+    case SYS_SOCK_CLOSE: {
+        struct proc *cur = proc_current_proc();
+        if (cur != NULL) {
+            int fd = (int)f->rdi;
+            struct pfd *pf = (fd >= 0 && fd < PROC_FD_MAX)
+                           ? fds_get(cur->fds, fd) : NULL;
+            if (pf != NULL && pf->kind == PFD_SOCK)
+                f->rax = (uint64_t)(int64_t)fds_close(cur->fds, fd);
+            else
+                f->rax = (uint64_t)(int64_t)WC_EBADF;
+        } else {
+            f->rax = (uint64_t)(int64_t)wc_close((int)f->rdi);
+        }
         break;
+    }
+
+    case SYS_NET_SOCKETS: {
+        struct wc_sock_info out[32];
+        int max = (int)f->rsi;
+        if (max < 0 || f->rdi == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (max > 32)
+            max = 32;
+        if (max > 0 && !user_ptr_ok(f->rdi, (uint64_t)max * sizeof out[0], 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int n = sockets_snapshot(out, max);
+        if (n > 0 && !copy_to_user_buf(f->rdi, out, (uint64_t)n * sizeof out[0]))
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        else
+            f->rax = (uint64_t)(int64_t)n;
+        break;
+    }
 
     case SYS_NET_GETCONFIG: {
         struct wc_netcfg c;

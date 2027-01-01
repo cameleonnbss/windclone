@@ -3088,3 +3088,68 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
 - Limites : le chemin source d'un `recvfrom` AF_UNIX n'est pas exposé
   (`ip`/`port` à 0), pas de socket abstrait `@nom`, et QEMU absent du bac à
   sable : les scénarios invités sont fournis mais n'ont pas été rejoués ici.
+
+## Base Unix 0.1.910 : serveurs réseau, inetd/httpd/telnetd, ss et netstat (issue #369)
+
+- `inetd [-c /etc/inetd.conf]` lit les lignes `port protocole attente
+  utilisateur programme [arguments]` (`tcp`/`udp`/`stream`, `nowait`/`wait`),
+  écoute tous les ports annoncés en même temps, accepte les connexions et
+  lance le programme associé par `fork`+`exec` avec le socket de connexion
+  dupliqué sur stdin et stdout. `wait`/`udp` sont acceptés ; les services
+  `stream` et `tcp` sont traités comme TCP. `/etc/inetd.conf` est fourni avec
+  un exemple commenté.
+- `httpd [-p PORT] [-r RACINE] [--inetd]` sert des fichiers depuis le dossier
+  racine (défaut `/www`, avec `index.html` et `hello.txt` seedés) :
+  `GET` et `HEAD`, réponses `200`, `404` (absent), `403` (chemin avec `..`
+  ou hors racine, sans jamais lire le fichier visé), `Content-Type` selon
+  l'extension (`html`, `txt`, `css`, `js`, `png`, `jpg`, `svg`, `json`, ...),
+  `Content-Length` exact et corps identique au fichier. En mode `--inetd`, il
+  lit la requête sur stdin et écrit la réponse sur stdout, sans ouvrir de
+  port. Une requête réelle depuis un client est vérifiée octet par octet par
+  le test hôte (`cmp` côté invité avec `nettest`).
+- `telnetd [-p PORT]` (défaut 23) accepte une connexion, lance `/bin/login`
+  sur le socket (invite `login:`, mot de passe vérifié contre `/etc/shadow`),
+  puis le shell de l'utilisateur sur la même connexion ; à la déconnexion du
+  shell (ou échec de login), le processus enfant se termine et le socket est
+  fermé proprement. `login` accepte désormais un nom d'utilisateur fourni au
+  clavier puis demande le mot de passe.
+- `ss [-l] [-t] [-u] [-n] [-a]` et `netstat [-l] [-t] [-u] [-n] [-a]` lisent
+  le noyau via le nouveau syscall `SYS_NET_SOCKETS` (161, `struct
+  wc_sock_info` : adresses locales/distantes, ports, état TCP, protocole).
+  Ils affichent les ports en écoute (`LISTEN`) et les connexions établies
+  (`ESTABLISHED`, etc.) avec adresse locale, adresse distante et état ; rien
+  n'est codé en dur. `netstat` ajoute les compteurs de sockets.
+- Noyau : les sockets AF_INET deviennent des descripteurs de processus
+  (`PFD_SOCK` dans `fds.h`/`fds.c`) avec compteur de références (`dup`/`fork`
+  partagent le socket, la fermeture du père ne coupe plus l'enfant) ; tous
+  les appels socket traduisent fd processus → slot interne ; `read`/`write`/
+  `poll`/`fcntl` acceptent un socket. Boucle locale TCP `127.0.0.1`/adresse
+  locale : file de trames `lo_q` pompée par `tcp_pump_all()` (syscalls,
+  attentes réseau et `net_visit`), `connect` vers une adresse locale ou
+  `127.x` accepté sans passer par la carte, `listen` sans bail utilise
+  `127.0.0.1`. `tcp_info_conn()` et `sockets_snapshot()` alimentent
+  `SYS_NET_SOCKETS` ; un socket en écoute et une connexion acceptée portent
+  l'adresse et le port réels.
+- `nettest` est l'outil de test client : `http`/`head HOST PORT CHEMIN
+  [SORTIE]` (affiche `code=`, `type=`, `length=`, `bytes=`, écrit le corps
+  exact dans SORTIE), `telnet HOST PORT UTILISATEUR MOTDEPASSE 'COMMANDE'`
+  (joue le login puis envoie la commande au shell), `hold HOST PORT SECONDES`
+  (garde une connexion ouverte pour observer `ss`/`netstat`).
+- Tests hôtes : `make test-netserver-host` (rc=0) exécute
+  `tests/host/unix_socket_host_test.c` (53 contrôles AF_UNIX),
+  `tests/cxx/tcp_loopback_test.c` (11 contrôles boucle locale TCP :
+  handshake, accept, données dans les deux sens, fermeture) et
+  `tests/host/net_server_host_test.py` (37 contrôles : httpd 200/HEAD/404/
+  403/`%2e%2e`, Content-Type, longueur et corps exacts, inetd deux ports avec
+  httpd `--inetd`, telnetd login shadow + shell, ss/netstat LISTEN et
+  ESTABLISHED avant/pendant/après, nettest http/telnet).
+- Invité : `rootfs/tmp/unixnet.sh` (scénario QEMU `unixnet`) démarre httpd,
+  vérifie 200/HEAD/404/403 et le corps avec `cmp`, lance inetd sur deux ports,
+  telnetd avec un compte créé via `useradd`/`passwd`, vérifie `ss`/`netstat`
+  avant, pendant et après une connexion, puis le shell telnet.
+- Limites : pas de telnet négociation d'options (IAC ignoré), pas de TLS ni de
+  répertoire par utilisateur pour httpd, `inetd` ne gère pas `wait` avec
+  partage de socket UDP réel, `ss`/`netstat` ne montrent que TCP et les
+  sockets du noyau courant (pas de `/proc/net`). QEMU absent du bac à sable :
+  le scénario invité `unixnet` est fourni mais n'a pas été rejoué ici ; les
+  tests hôtes et la boucle locale TCP sont verts.

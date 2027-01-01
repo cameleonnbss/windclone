@@ -8,6 +8,7 @@
 #include "vfs.h"
 #include "pipes.h"
 #include "proc.h"
+#include "socket.h"
 #include "string.h"
 
 void fds_init(struct pfd *t)
@@ -43,6 +44,8 @@ int fds_alloc(struct pfd *t, int kind, int arg, int flags)
             pipe_ref_read(arg);
         else if (kind == PFD_PIPE_W)
             pipe_ref_write(arg);
+        else if (kind == PFD_SOCK)
+            wc_socket_ref(arg);
         return i;
     }
     return WC_EMFILE;
@@ -56,6 +59,8 @@ static void add_ref(const struct pfd *e)
         pipe_ref_read(e->arg);
     else if (e->kind == PFD_PIPE_W)
         pipe_ref_write(e->arg);
+    else if (e->kind == PFD_SOCK)
+        wc_socket_ref(e->arg);
 }
 
 int fds_dup_from(struct pfd *t, int oldfd, int minfd)
@@ -136,6 +141,8 @@ int fds_close(struct pfd *t, int fd)
             proc_pipe_wake(arg, 0);    /* readers may now see EOF */
         if (!pipe_named(arg) && pipe_readers(arg) == 0 && pipe_writers(arg) == 0)
             pipe_destroy(arg);         /* last reference: release the slot */
+    } else if (kind == PFD_SOCK) {
+        wc_socket_unref(arg);
     }
     return 0;
 }

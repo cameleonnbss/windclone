@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/md2html build/cxxstl build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/service build/chkconfig build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/sigcheck build/sigign build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/tar build/gzip build/gunzip build/make build/crond build/crontab build/syslogd build/logger build/logrotate build/journalctl build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/groupadd build/groupdel build/usermod build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench build/unixsocktest build/memvictim build/memattack
+USER_BINS := build/js build/jvm build/md2html build/cxxstl build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/service build/chkconfig build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/sigcheck build/sigign build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/tar build/gzip build/gunzip build/make build/crond build/crontab build/syslogd build/logger build/logrotate build/journalctl build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/groupadd build/groupdel build/usermod build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench build/unixsocktest build/inetd build/httpd build/telnetd build/ss build/netstat build/nettest build/memvictim build/memattack
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -866,6 +866,10 @@ build/tcp_test: tests/cxx/tcp_test.c src/kernel/net/tcp.c src/kernel/include/tcp
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/kernel/lib -o $@ tests/cxx/tcp_test.c src/kernel/net/tcp.c
 
+build/tcp_loopback_test: tests/cxx/tcp_loopback_test.c src/kernel/net/tcp.c src/kernel/include/tcp.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/kernel/lib -o $@ tests/cxx/tcp_loopback_test.c src/kernel/net/tcp.c
+
 build/devices_test: tests/cxx/devices_test.c src/kernel/include/part.h src/user/vfat_core.h src/user/dfdu_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -Isrc/kernel/include -o $@ tests/cxx/devices_test.c
@@ -907,6 +911,35 @@ build/unix_host_argv.o: tests/host/argv_host.c
 test-unixsock-host: build/unix_socket_host_test build/unixsocktest_host_bin build/syslogd_host_bin build/logger_host_bin
 	./build/unix_socket_host_test
 	sh tests/host/unix_socket_user_host_test.sh
+
+# Host userland network server tests (0.1.909): inetd, httpd, telnetd, ss,
+# netstat and nettest against wc_host.c with real POSIX AF_INET sockets.
+NET_HOST_BINS := build/httpd_host_bin build/telnetd_host_bin build/inetd_host_bin build/ss_host_bin build/netstat_host_bin build/login_host_bin build/nettest_host_bin
+build/httpd_host_bin build/telnetd_host_bin build/inetd_host_bin build/ss_host_bin build/netstat_host_bin build/login_host_bin build/nettest_host_bin: tests/host/wc_host.c tests/host/argv_host.c tests/host/sh_host.c src/kernel/include/wcabi.h src/user/wcuser.h build/unix_host_sys.o build/unix_host_argv.o build/sh_host_main.o
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/httpd.c -o build/httpd_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/telnetd.c -o build/telnetd_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/inetd.c -o build/inetd_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/ss.c -o build/ss_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/netstat.c -o build/netstat_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/login.c -o build/login_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/nettest.c -o build/nettest_host.o
+	$(CC) -o build/httpd_host_bin build/httpd_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/telnetd_host_bin build/telnetd_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/inetd_host_bin build/inetd_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/ss_host_bin build/ss_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/netstat_host_bin build/netstat_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/login_host_bin build/login_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/nettest_host_bin build/nettest_host.o build/unix_host_sys.o build/unix_host_argv.o
+
+build/sh_host_main.o: tests/host/sh_host.c
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c $< -o $@
+
+test-netserver-host: build/unix_socket_host_test build/tcp_loopback_test build/httpd_host_bin build/telnetd_host_bin build/inetd_host_bin build/ss_host_bin build/netstat_host_bin build/login_host_bin build/nettest_host_bin build/sh_host
+	./build/unix_socket_host_test
+	./build/tcp_loopback_test
+	python3 tests/host/net_server_host_test.py
 
 # Host test noyau mmap (0.1.909): mmap.c avec stubs PMM/pagination/VFS.
 build/mmap_kernel_host.o: src/kernel/mm/mmap.c src/kernel/include/mmap.h src/kernel/include/proc.h src/kernel/include/paging.h src/kernel/include/pmm.h src/kernel/include/vfs.h src/kernel/include/wcabi.h

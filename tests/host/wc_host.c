@@ -17,6 +17,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/un.h>
 #include <poll.h>
 #include <sys/statvfs.h>
@@ -35,6 +37,27 @@ static long neg_errno(void)
 
 static int host_prio_val[4096];
 static unsigned char host_prio_set[4096];
+
+static const char *host_map_exec(const char *path)
+{
+    const char *dir = getenv("WC_HOST_BIN_DIR");
+    if (dir == NULL || dir[0] == '\0' || path == NULL || path[0] != '/')
+        return path;
+    const char *base = path;
+    for (const char *q = path; *q; q++)
+        if (*q == '/')
+            base = q + 1;
+    static char bufs[4][4096];
+    static unsigned idx;
+    char *b = bufs[idx++ % 4];
+    if (strcmp(base, "sh") == 0)
+        snprintf(b, sizeof bufs[0], "%s/sh_host", dir);
+    else
+        snprintf(b, sizeof bufs[0], "%s/%s_host_bin", dir, base);
+    if (access(b, X_OK) == 0)
+        return b;
+    return path;
+}
 
 static const char *host_map_path(const char *path)
 {
@@ -354,7 +377,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
             if (sargv != NULL && sargv[1] != NULL && sargv[1][0] == '/' &&
                 strcmp(spath, "/bin/sh") == 0)
                 sargv[1] = (char *)host_map_path(sargv[1]);
-            execv(spath, sargv);
+            execv(host_map_exec(spath), sargv);
             _exit(127);
         }
         return spid;
@@ -363,7 +386,34 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         const char *path = (const char *)a0;
         char **argv = (char **)a2;
         char **envp = (char **)a3;
-        execve(path, argv, envp);
+        extern char **environ;
+        static char *merged[256];
+        int m = 0;
+        if (environ != NULL) {
+            for (int i = 0; environ[i] != NULL && m < 250; i++) {
+                const char *eq = environ[i];
+                while (*eq && *eq != '=')
+                    eq++;
+                int over = 0;
+                if (*eq == '=' && envp != NULL) {
+                    size_t nl = (size_t)(eq - environ[i]);
+                    for (int k = 0; envp[k] != NULL; k++) {
+                        if (strncmp(envp[k], environ[i], nl) == 0 &&
+                            envp[k][nl] == '=') {
+                            over = 1;
+                            break;
+                        }
+                    }
+                }
+                if (!over)
+                    merged[m++] = environ[i];
+            }
+        }
+        if (envp != NULL)
+            for (int k = 0; envp[k] != NULL && m < 255; k++)
+                merged[m++] = envp[k];
+        merged[m] = NULL;
+        execve(host_map_exec(path), argv, merged);
         return -errno;
     }
     case SYS_PIPE: {
@@ -461,8 +511,12 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         if (getcwd((char *)a0, (size_t)a1) == NULL)
             return neg_errno();
         return 0;
-    case SYS_STDIN:
+    case SYS_STDIN: {
+        struct stat sst;
+        if (fstat(0, &sst) == 0 && S_ISSOCK(sst.st_mode))
+            return 0;               /* socket: interactive shell */
         return !isatty(0);
+    }
     case SYS_WAITPID: {
         int st = 0;
         int opts = (int)a2;
@@ -633,9 +687,14 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return 0;
     }
     case SYS_GETUID:
-        return (long)getuid();
+        return getenv("WC_HOST_FAKE_ROOT") ? 0 : (long)getuid();
     case SYS_GETGID:
         return (long)getgid();
+    case SYS_SETUID:
+    case SYS_SETGID:
+        return 0;                   /* host tests keep the caller's uid */
+    case SYS_RUID:
+        return getenv("WC_HOST_FAKE_ROOT") ? 0 : (long)getuid();
     case SYS_SCHED_YIELD:
         return 0;
     case SYS_TICKS:
@@ -750,6 +809,10 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         int fd = socket(dom, typ, 0);
         if (fd < 0)
             return neg_errno();
+        if (dom == AF_INET) {
+            int one = 1;
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        }
         host_sock_note(fd, dom, typ);
         return fd;
     }
@@ -795,6 +858,16 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
             }
             return 0;
         }
+        if (host_sock_domain(fd) == AF_INET) {
+            struct sockaddr_in sin;
+            memset(&sin, 0, sizeof sin);
+            sin.sin_family = AF_INET;
+            sin.sin_port = htons((uint16_t)a1);
+            sin.sin_addr.s_addr = htonl(INADDR_ANY);
+            if (bind(fd, (struct sockaddr *)&sin, sizeof sin) < 0)
+                return neg_errno();
+            return 0;
+        }
         return -EOPNOTSUPP;
     }
     case SYS_LISTEN:
@@ -814,16 +887,26 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
                 return neg_errno();
             if (pr == 0)
                 return -EAGAIN;
-            int child = accept(fd, NULL, NULL);
+            struct sockaddr_storage ss;
+            socklen_t sl = sizeof ss;
+            int child = accept(fd, (struct sockaddr *)&ss, &sl);
             if (child < 0) {
                 if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
                     continue;
                 return neg_errno();
             }
-            host_sock_note(child, AF_UNIX, host_sock_typ[fd]);
+            int dom = host_sock_domain(fd);
+            if (dom == 0)
+                dom = ss.ss_family == AF_INET ? AF_INET : AF_UNIX;
+            host_sock_note(child, dom, host_sock_typ[fd]);
             if (a1 != 0) {
                 struct wc_udp_addr *peer = (struct wc_udp_addr *)a1;
                 memset(peer, 0, sizeof *peer);
+                if (dom == AF_INET && ss.ss_family == AF_INET) {
+                    struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
+                    peer->ip = ntohl(sin->sin_addr.s_addr);
+                    peer->port = ntohs(sin->sin_port);
+                }
             }
             return child;
         }
@@ -840,6 +923,16 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
                     return -ECONNREFUSED;
                 return neg_errno();
             }
+            return 0;
+        }
+        if (host_sock_domain(fd) == AF_INET) {
+            struct sockaddr_in sin;
+            memset(&sin, 0, sizeof sin);
+            sin.sin_family = AF_INET;
+            sin.sin_port = htons((uint16_t)a2);
+            sin.sin_addr.s_addr = htonl((uint32_t)a1);
+            if (connect(fd, (struct sockaddr *)&sin, sizeof sin) < 0)
+                return neg_errno();
             return 0;
         }
         return -EOPNOTSUPP;
@@ -952,6 +1045,49 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
             host_sock_bound[fd][0] = '\0';
         }
         return r;
+    }
+    case SYS_NET_SOCKETS: {
+        struct wc_sock_info *out = (struct wc_sock_info *)a0;
+        long max = a1;
+        if (out == NULL || max < 0)
+            return -EINVAL;
+        FILE *fp = fopen("/proc/net/tcp", "r");
+        if (fp == NULL)
+            return 0;
+        char line[512];
+        if (fgets(line, sizeof line, fp) == NULL) {
+            fclose(fp);
+            return 0;
+        }
+        long n = 0;
+        while (n < max && fgets(line, sizeof line, fp) != NULL) {
+            unsigned lip = 0, lport = 0, rip = 0, rport = 0, st = 0;
+            if (sscanf(line, " %*d: %x:%x %x:%x %x", &lip, &lport,
+                       &rip, &rport, &st) != 5)
+                continue;
+            struct wc_sock_info info;
+            memset(&info, 0, sizeof info);
+            info.local_ip = ntohl(lip);
+            info.local_port = (uint16_t)lport;
+            info.remote_ip = ntohl(rip);
+            info.remote_port = (uint16_t)rport;
+            info.family = WC_AF_INET;
+            info.type = WC_SOCK_STREAM;
+            info.pid = 0;
+            if (st == 0x0A)
+                info.state = WC_TCP_LISTEN;
+            else if (st == 0x01)
+                info.state = WC_TCP_ESTABLISHED;
+            else if (st == 0x06)
+                info.state = WC_TCP_CLOSE_WAIT;
+            else if (st == 0x04 || st == 0x05)
+                info.state = WC_TCP_FIN_WAIT;
+            else
+                info.state = WC_TCP_CLOSED;
+            out[n++] = info;
+        }
+        fclose(fp);
+        return n;
     }
     case SYS_MKNOD: {
         const char *path = (const char *)a0;
