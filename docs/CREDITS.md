@@ -2058,3 +2058,18 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `resources/games/wincraft/LICENCE-Rosources.txt`). Le bandeau de la
   table d'enchantement et l'écran à 3 offres sont dessinés par le moteur
   (rectangles et texte), sans image externe.
+
+## Base Unix 0.1.894 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : les corrections de
+  `src/user/sh.c` (parametres speciaux en accolades, `$$` stable en
+  sous-shell, quoting des mots `${v:-word}`/`${v:+word}`, `$@` non quote,
+  globbing apres expansion, offsets arithmetiques, scanner here-doc
+  `$(...)`/`${...}`, here-string sans fuite de fichier temporaire, listing
+  `trap`, code de sortie du trap EXIT, reinitialisation des traps dans les
+  sous-shells) et les tests `tests/host/sh_tests.sh`,
+  `rootfs/tmp/shelltest.sh` sont du code original WindClone (MIT).
+- Verification differentielle seulement, sans code copie : comparaison de
+  comportements avec `/bin/sh` (dash) et `bash --posix` sur l'hote pendant
+  la mise au point. Outils de test non distribues dans l'ISO : QEMU,
+  xorriso, dash et bash de l'hote.

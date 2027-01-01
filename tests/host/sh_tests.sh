@@ -437,6 +437,49 @@ else
     fail=$((fail + 1)); echo "FAIL sh_xtrace: status=$xst out=[$xout] err=[$(cat "$TMP/xerr")]"
 fi
 
+# ---- 0.1.894 : parametres speciaux, quoting, $@, glob, trap, here-doc ----
+run sh_special_brace_q 0 '1' 'false; echo ${?}'
+run sh_special_brace_q_prev 0 '1' 'false; (exit 1); echo ${?}'
+run sh_special_brace_pid 0 'same' 'p=${$}; q=$$; if [ "$p" = "$q" ]; then echo same; fi'
+run sh_special_pid_subshell 0 'same' 'p=$$; q=$(echo $$); (echo $$ > '"$TMP"'/pid2); read s < '"$TMP"'/pid2; if [ "$p" = "$q" ] && [ "$p" = "$s" ]; then echo same; fi'
+run sh_special_brace_bang 0 'empty' 'set -- a b c; echo ${#}|${#?}|${#-}; [ -z "${!}" ] && echo empty'
+run sh_special_brace_hash_len 0 '1' 'false; echo ${#?}'
+run sh_brace_dash_flags 0 'x' 'set -x; r=${-}; set +x; case $r in *x*) echo x;; esac'
+run sh_default_quoted 0 '[a b]' 'unset u; printf "[%s]" ${u:-"a b"}; echo'
+run sh_default_squoted 0 '[a b]' 'unset u; printf "[%s]" ${u:-'\''a b'\''}; echo'
+run sh_default_mixed 0 '[a][bc de]' 'unset u; printf "[%s]" ${u:-a b"c d"e}; echo'
+run sh_default_prefix 0 '[xa][by]' 'unset u; printf "[%s]" x${u:-a b}y; echo'
+run sh_default_tilde_quoted 0 '~' 'unset u; echo "${u:-~}"'
+run sh_default_tilde_unquoted 0 '/home/test' 'unset u; HOME=/home/test; echo ${u:-~}'
+run sh_at_unquoted_split 0 '[a][b][c][d]' 'set -- "a b" "c d"; printf "[%s]" $@; echo'
+run sh_at_unquoted_concat 0 '[xa][b][c][dy]' 'set -- "a b" "c d"; printf "[%s]" x$@y; echo'
+run sh_at_unquoted_empty 0 '[a]' 'set -- a ""; printf "[%s]" $@; echo'
+run sh_glob_var 0 'a.txt b.txt' 'mkdir -p '"$TMP"'/g2; : > '"$TMP"'/g2/a.txt; : > '"$TMP"'/g2/b.txt; cd '"$TMP"'/g2; v="*.txt"; echo $v'
+run sh_glob_var_quoted 0 '*.txt' 'mkdir -p '"$TMP"'/g2; : > '"$TMP"'/g2/a.txt; cd '"$TMP"'/g2; v="*.txt"; echo "$v"'
+run sh_glob_default 0 'a.txt b.txt' 'mkdir -p '"$TMP"'/g2; : > '"$TMP"'/g2/a.txt; : > '"$TMP"'/g2/b.txt; cd '"$TMP"'/g2; unset u; echo ${u:-*.txt}'
+run sh_substr_arith_var 0 'cde' 'v=abcdef; i=2; n=3; echo "${v:$i:$n}"'
+run sh_trap_list 0 'trap -- '\''echo E'\'' EXIT
+trap -- '\''echo T'\'' TERM' 'trap "echo E" EXIT; trap "echo T" TERM; trap; trap - EXIT'
+run sh_trap_list_ignore 0 'trap -- '\'''\'' INT' 'trap "" INT; trap'
+run sh_trap_exit_override 5 '' 'trap "exit 5" EXIT; exit 0'
+run sh_trap_exit_mix 5 'E' 'trap "echo E; exit 5" EXIT; exit 3'
+run sh_trap_subshell_reset 0 'hi
+P' 'trap "echo P" EXIT; (echo hi)'
+run sh_trap_subshell_term 0 'alive
+T' 'trap "echo T" TERM; (kill -TERM $$; echo alive)'
+run sh_trap_sig_prefix 0 'T
+ok' 'trap "echo T" SIGTERM; kill -TERM $$; echo ok'
+run sh_heredoc_cmdsub_case 0 'ok' 'cat <<EOF
+$(case x in x) echo ok;; esac)
+EOF'
+run sh_heredoc_cmdsub_quote 0 'a)b' 'cat <<EOF
+$(echo "a)b")
+EOF'
+run sh_heredoc_nested_brace 0 'a}b' 'cat <<EOF
+${x:-"a}b"}
+EOF'
+run sh_herestring_many 0 'x' 'i=0; while [ $i -lt 300 ]; do read v <<< x; i=$((i + 1)); done; echo "$v"'
+
 # Differential check against the host /bin/sh (dash) on POSIX cases.
 if [ -x /bin/sh ]; then
     for scr in \

@@ -94,6 +94,10 @@
  * graine, cout en niveaux et en lapis, 7 enchantements aux effets reels),
  * armure visible sur le bras en vue subjective. */
 
+/* 0.1.894 : base Unix, shell POSIX (parametres speciaux en accolades, quoting
+ * des mots de remplacement, $@ non quote et glob, here-doc/here-string,
+ * traps EXIT/INT/TERM et listing) et rejeu ISO. */
+
 /* 0.1.895 : jeux et compatibilite .exe : LISTBOX/LISTVIEW, dialogues
  * communs et enfants, StretchBlt/AlphaBlend/TransparentBlt/SaveDC reels,
  * executable libre c4, test-pe-seh stable ; rebase sur main 0.1.893. */
