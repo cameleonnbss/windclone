@@ -49,6 +49,7 @@
 #include "string.h"
 #include "net.h"
 #include "socket.h"
+#include "tcp.h"
 #include "dns.h"
 #include "netnic.h"
 #include "http.h"
@@ -1810,6 +1811,110 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
     f->rax = (uint64_t)n;
 }
 
+/* --- attentes reseau (0.1.883) ----------------------------------------- */
+
+static int sys_net_ready(int kind, int fd)
+{
+    switch (kind) {
+    case NET_WAIT_RECV:
+        return wc_recv_ready(fd);
+    case NET_WAIT_SEND:
+        return wc_send_ready(fd);
+    case NET_WAIT_ACCEPT:
+        return wc_accept_ready(fd);
+    case NET_WAIT_CONNECT:
+        return wc_tcp_connected(fd) != 0;
+    default:
+        return 1;
+    }
+}
+
+int unix_net_ready(struct proc *p)
+{
+    if (!p->net_armed)
+        return 1;
+    return sys_net_ready(p->net_wait_kind, p->net_fd);
+}
+
+/* Termine dans le contexte du processus reveille (son CR3 est actif) le
+ * SYS_RECV/SYS_SEND/SYS_ACCEPT/SYS_CONNECT mis en attente par proc_net_block. */
+void unix_net_resume(struct proc *q, struct syscall_frame *f)
+{
+    int kind = q->net_wait_kind;
+    int fd = q->net_fd;
+    uint64_t buf = q->net_buf;
+    int len = (int)q->net_len;
+    uint64_t done = q->net_done;
+    uint64_t deadline = q->net_deadline;
+    q->net_armed = 0;
+    q->net_wait_kind = 0;
+    q->net_fd = -1;
+    q->net_buf = 0;
+    q->net_len = 0;
+    q->net_done = 0;
+    q->net_deadline = 0;
+
+    int expired = deadline != 0 && timer_ticks() >= deadline;
+    int ready = sys_net_ready(kind, fd);
+    if (!ready && expired) {
+        if (kind == NET_WAIT_SEND && done > 0)
+            f->rax = done;
+        else
+            f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+        return;
+    }
+
+    switch (kind) {
+    case NET_WAIT_RECV: {
+        int r = wc_recv(fd, (void *)(uintptr_t)buf, len);
+        if (wc_is_stream(fd)) {
+            if (r == -1)
+                r = 0;
+            else if (r == -2)
+                r = WC_EPIPE;
+            else if (r == 0)
+                r = WC_EAGAIN;
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+    case NET_WAIT_SEND: {
+        int r = wc_send(fd, (const void *)(uintptr_t)buf, len);
+        if (r > 0)
+            f->rax = done + (uint64_t)r;
+        else if (r < 0)
+            f->rax = (uint64_t)(int64_t)r;
+        else
+            f->rax = done > 0 ? done : (uint64_t)(int64_t)WC_EAGAIN;
+        break;
+    }
+    case NET_WAIT_ACCEPT: {
+        struct wc_sockaddr peer;
+        int r = wc_accept(fd, &peer);
+        if (r >= 0 && buf != 0) {
+            struct wc_udp_addr from;
+            from.ip = peer.addr;
+            from.port = peer.port;
+            from.reserved = 0;
+            if (!copy_to_user_buf(buf, &from, sizeof from)) {
+                wc_close(r);
+                r = WC_EFAULT;
+            }
+        }
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+    case NET_WAIT_CONNECT: {
+        int st = wc_tcp_connected(fd);
+        f->rax = st == 1 ? 0 : (uint64_t)(int64_t)WC_EAGAIN;
+        break;
+    }
+    default:
+        f->rax = (uint64_t)(int64_t)WC_EAGAIN;
+        break;
+    }
+}
+
 /* net_addr(buf, len) — the browser's address bar, answered from tcp.c's own
  * record of the request that went on the wire. The string is copied byte by
  * byte into a buffer the caller owns, after the pages behind it have been
@@ -2165,7 +2270,11 @@ static void net_wait_slice(void)
 {
     net_visit();
     dns_visit();
-    __asm__ volatile("sti; hlt");
+    if (!net_want_poll()) {
+        __asm__ volatile("sti; hlt");
+    } else {
+        __asm__ volatile("pause");    /* transfert actif : pas de pas de 10 ms */
+    }
 }
 
 void syscall_handler(struct syscall_frame *f)
@@ -3359,7 +3468,7 @@ void syscall_handler(struct syscall_frame *f)
                 break;
             if (timeout <= 0 || timer_ticks() >= deadline)
                 break;
-            net_wait_slice();
+            proc_net_block(f, NET_WAIT_ACCEPT, fd, f->rsi, 0, 0, deadline);
         }
         if (r >= 0 && f->rsi != 0) {
             struct wc_udp_addr from;
@@ -3388,7 +3497,7 @@ void syscall_handler(struct syscall_frame *f)
                 if (st == 1) { r = 0; break; }
                 if (st < 0) { r = WC_EAGAIN; break; }
                 if (timeout <= 0 || timer_ticks() >= deadline) { r = WC_EAGAIN; break; }
-                net_wait_slice();
+                proc_net_block(f, NET_WAIT_CONNECT, fd, 0, 0, 0, deadline);
             }
         }
         f->rax = (uint64_t)(int64_t)r;
@@ -3412,26 +3521,45 @@ void syscall_handler(struct syscall_frame *f)
         }
         uint64_t deadline = net_ticks_deadline(timeout);
         int result = 0, done = 0;
-        while (done < len) {
-            int chunk = len - done;
-            if (chunk > (int)sizeof sys_bounce)
-                chunk = (int)sizeof sys_bounce;
-            int r = wc_send(fd, (const void *)(uintptr_t)(ubuf + (uint64_t)done),
-                            chunk);
-            if (r > 0) {
-                done += r;
-                continue;
+        for (;;) {
+            while (done < len) {
+                int chunk = len - done;
+                if (chunk > (int)sizeof sys_bounce)
+                    chunk = (int)sizeof sys_bounce;
+                int r = wc_send(fd, (const void *)(uintptr_t)(ubuf + (uint64_t)done),
+                                chunk);
+                if (r > 0) {
+                    done += r;
+                    /* Segmenter tout de suite : sans ce pompage, les octets
+                     * restaient en file jusqu'au prochain tick de 10 ms. */
+                    tcp_pump_all();
+                    continue;
+                }
+                if (r < 0 && r != WC_EAGAIN) {
+                    result = r;
+                    goto send_done;
+                }
+                break;              /* file pleine : attendre ACK/window */
             }
-            if (r < 0 && r != WC_EAGAIN) {
-                result = r;
+            if (result != 0 || done >= len) {
+                result = result != 0 ? result : done;
                 break;
             }
             if (timeout <= 0 || timer_ticks() >= deadline) {
                 result = done > 0 ? done : WC_EAGAIN;
                 break;
             }
-            net_wait_slice();
+            if (!wc_is_stream(fd)) {
+                net_wait_slice();
+                continue;
+            }
+            uint64_t rem = (uint64_t)(len - done);
+            if (rem > sizeof sys_bounce)
+                rem = sizeof sys_bounce;
+            proc_net_block(f, NET_WAIT_SEND, fd, ubuf + (uint64_t)done,
+                           rem, (uint64_t)done, deadline);
         }
+send_done:
         if (result == 0)
             result = done;
         f->rax = (uint64_t)(int64_t)result;
@@ -3474,7 +3602,12 @@ void syscall_handler(struct syscall_frame *f)
                 result = WC_EAGAIN;
                 break;
             }
-            net_wait_slice();
+            if (!wc_is_stream(fd)) {
+                net_wait_slice();
+                continue;
+            }
+            proc_net_block(f, NET_WAIT_RECV, fd, ubuf, (uint64_t)cap, 0,
+                           deadline);
         }
         f->rax = (uint64_t)(int64_t)result;
         break;

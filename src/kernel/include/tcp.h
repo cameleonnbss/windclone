@@ -66,9 +66,18 @@ void tcp_release(int h);
 /* Nombre de connexions vivantes dans la table (y compris en fermeture). */
 int tcp_active_count(void);
 
-/* Octets de tampons RX/TX immobilises par ces connexions (RX_MAX+TX_MAX
- * par slot actif) : sert a mesurer les fuites de tampons de socket. */
+/* Octets de tampons RX/TX immobilises par ces connexions (32 Kio + 32 Kio
+ * par slot actif depuis 0.1.883) : sert a mesurer les fuites de tampons. */
 int tcp_buffer_bytes(void);
+
+/* 1 tant qu'une connexion a du travail a pomper (donnees, ACK differe,
+ * poignee de main, fermeture) : la boucle d'inactivite evite alors hlt. */
+int tcp_want_poll(void);
+
+/* Disponibilite sans consommation pour les attentes bloquees BLOCK_NET. */
+int tcp_read_ready_conn(int h);
+int tcp_send_room_conn(int h);
+int tcp_listen_accept_ready(int listen_id);
 
 /* --- Pompe ------------------------------------------------------------- */
 

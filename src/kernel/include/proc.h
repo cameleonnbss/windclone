@@ -132,6 +132,13 @@ enum proc_state {
 #define BLOCK_SIGNAL 5               /* asleep in sigsuspend()/sigwait()         */
 #define BLOCK_POLL   6               /* asleep in poll()/select()                */
 #define BLOCK_FCNTL  7               /* asleep in F_SETLKW() waiting on a lock   */
+#define BLOCK_NET    8               /* asleep on a socket E/S (send/recv/...)*/
+
+/* Attente reseau precise : la reprise est faite par unix_net_resume(). */
+#define NET_WAIT_RECV    1
+#define NET_WAIT_SEND    2
+#define NET_WAIT_ACCEPT  3
+#define NET_WAIT_CONNECT 4
 
 /* Signal state carried per process (v0.1.492). */
 #define PROC_SIG_MAX    32
@@ -258,6 +265,16 @@ struct proc {
     uint64_t poll_ur, poll_uw, poll_ue;
     uint64_t poll_deadline;
     int      fcntl_armed;        /* 1 = F_SETLKW blocked, resume returns 0 */
+    /* Attente BLOCK_NET (0.1.883) : condition, socket et arguments du
+     * syscall a terminer dans wakeup_deliver() quand les pages du processus
+     * sont de nouveau actives. */
+    int      net_armed;
+    int      net_wait_kind;
+    int      net_fd;
+    uint64_t net_buf;
+    uint64_t net_len;
+    uint64_t net_done;
+    uint64_t net_deadline;
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
@@ -354,6 +371,16 @@ void proc_fcntl_block(struct syscall_frame *f);
 void proc_fcntl_wake_pid(int pid);
 int  unix_poll_ready(struct proc *p);
 void unix_poll_resume(struct proc *q, struct syscall_frame *f);
+
+/* --- attentes reseau (v0.1.883) --------------------------------------- */
+void proc_net_block(struct syscall_frame *f, int kind, int fd,
+                    uint64_t buf, uint64_t len, uint64_t done,
+                    uint64_t deadline);
+void proc_net_wake(void);
+int  proc_net_waiters(void);
+int  proc_net_busy(void);
+int  unix_net_ready(struct proc *p);
+void unix_net_resume(struct proc *q, struct syscall_frame *f);
 int  proc_getpgid(int pid);
 int  proc_pgid_of_pid(int pid);
 uint32_t proc_uid_of_pid(int pid);

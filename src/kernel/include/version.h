@@ -55,5 +55,10 @@
 
 /* 0.1.883 : navigateur, iframe enfant reel, canvas 2D, details/summary, HTTP/2 mono-flux documente. */
 
-#define WC_VERSION "0.1.884"
+/* 0.1.885 : noyau, lot 0.1.883 integre sur main 0.1.884 : MSTCP a fenetre
+ * glissante 32 Kio (ACK differes, pompage dense sans hlt, RTL8139 64 Kio),
+ * tas 28 classes (fragmentation reduite), ordonnanceur (CR0.TS conditionnel,
+ * pick_ready rapide, attentes BLOCK_NET). */
+
+#define WC_VERSION "0.1.885"
 #endif

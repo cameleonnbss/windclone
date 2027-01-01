@@ -1,5 +1,5 @@
-/* WindClone — TCP multi-connexions : client, serveur en ecoute, et la meme
- * machine a etats stop-and-wait par connexion.
+/* WindClone — TCP multi-connexions : client, serveur en ecoute, fenetre
+ * glissante par connexion (0.1.883).
  *
  * v0.1.29 a construit ce fichier autour d'une seule connexion et d'un seul
  * emplacement d'etat. v0.1.629 remplace ces variables globales par une table
@@ -14,10 +14,13 @@
  * defaut, donc aucun protocole n'a eu a changer. La couche sockets parle aux
  * handles explicites.
  *
- * Le controle de flux reste volontairement simple : un segment en vol a la
- * fois, retransmission toutes les 200 ms, un compteur d'abandon. Le FIN est
- * retransmis de la meme facon et une fermeture sans reponse rend la main au
- * bout du budget au lieu de laisser un handle occupe pour toujours.
+ * Le controle de flux utilise une fenetre glissante multi-segments : jusqu'a
+ * 32 Kio peuvent etre en vol, le pump emet plusieurs segments par tour et
+ * acquitte les donnees recues par ACK differe (tous les 2 segments ou au bout
+ * d'un tick), avec piggyback sur les donnees sortantes. La retransmission
+ * repart de snd_una (go-back-N) au RTO de 200 ms ou apres 3 ACK dupliques.
+ * Le FIN est retransmis de la meme facon et une fermeture sans reponse rend
+ * la main au bout du budget.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -31,13 +34,16 @@
 #include "serial.h"
 #include "string.h"
 
+/* Reveil des taches bloquees sur une E/S reseau (sched/proc.c). */
+void proc_net_wake(void);
+
 #define FIRST_PORT    12345     /* premier port ephemere                    */
 #define RETRY_TICKS   20u       /* ~200ms entre deux retransmissions        */
 #define MAX_TRIES     100u      /* puis abandon : le pair ne repond pas     */
 #define MSS           1400      /* octets utiles par segment emis (MTU 1500) */
-#define RX_MAX        16384     /* tampon de flux entrant par connexion     */
-#define TX_MAX        8192      /* file d'emission par connexion (lot 17)    */
-#define OUR_WINDOW    8000      /* fenetre annoncee, en octets              */
+#define RX_MAX        32768     /* tampon de flux entrant par connexion     */
+#define TX_MAX        32768     /* file d'emission par connexion            */
+#define OUR_WINDOW    32768     /* fenetre annoncee, en octets              */
 #define KA_IDLE_TICKS 1000u     /* keep-alive : 10 s sans trafic entrant    */
 #define KA_INTVL_TICKS 100u     /* 1 s entre deux sondes keep-alive         */
 #define KA_MAX_PROBES 5         /* puis abandon de la connexion             */
@@ -62,6 +68,8 @@ struct tcp_conn {
     uint32_t snd_una;
     uint32_t snd_nxt;
     uint32_t rcv_nxt;
+    uint32_t snd_wnd;         /* fenetre annoncee par le pair            */
+    uint16_t last_wnd;        /* derniere fenetre qu'on a annoncee       */
 
     uint64_t last_send;
     int      tries;
@@ -71,10 +79,11 @@ struct tcp_conn {
     uint64_t ka_last;         /* derniere sonde keep-alive emise          */
     int      ka_probes;       /* sondes keep-alive sans reponse           */
     int      dup_acks;        /* ACK dupliques consecutifs                */
-    int      fast_retx;       /* ACK partiel / 3 dup ACK : renvoyer vite  */
+    int      fast_retx;       /* 3 dup ACK : renvoyer depuis snd_una      */
 
-    int      inflight;
-    uint32_t inflight_seq;
+    int      ack_pending;     /* donnees recues pas encore acquittees     */
+    int      segs_since_ack;  /* segments recus depuis le dernier ACK     */
+    uint64_t ack_due;         /* tick limite de l'ACK differe             */
 
     uint8_t  rxbuf[RX_MAX];
     int      rx_head, rx_len;
@@ -100,6 +109,7 @@ struct seg_info {
     uint16_t sport, dport;
     uint8_t  flags;
     uint32_t seq, ack;
+    uint16_t wnd;
     const uint8_t *payload;
     int      plen;
 };
@@ -119,7 +129,6 @@ static uint32_t get32(const uint8_t *p)
 }
 
 static int seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
-static int seq_le(uint32_t a, uint32_t b) { return (int32_t)(a - b) <= 0; }
 static int seq_gt(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
 
 static void ring_copy_out(const uint8_t *ring, int ring_sz, int head,
@@ -185,6 +194,7 @@ static int build_into(uint8_t *f, struct tcp_conn *c, uint8_t flags,
         if (w < 0) w = 0;
         if (w > OUR_WINDOW) w = OUR_WINDOW;
         put16(&t[14], (uint16_t)w);
+        c->last_wnd = (uint16_t)w;
     }
     put16(&t[16], 0x0000);
     put16(&t[18], 0x0000);
@@ -229,6 +239,7 @@ static int parse_segment(const uint8_t *f, int n, struct seg_info *s)
     s->seq = get32(&t[4]);
     s->ack = get32(&t[8]);
     s->flags = t[13];
+    s->wnd = get16(&t[14]);
     s->payload = t + tcp_hlen;
     s->plen = plen;
     return 1;
@@ -319,16 +330,9 @@ static void send_ack_quiet(struct tcp_conn *c)
 {
     uint8_t f[64];
     int len = build_into(f, c, 0x10, c->snd_nxt, c->rcv_nxt, 0, 0);
+    c->ack_pending = 0;
+    c->segs_since_ack = 0;
     netnic_tx(f, len < 60 ? 60 : len);
-}
-
-static void send_ack(struct tcp_conn *c)
-{
-    uint8_t f[64];
-    int len = build_into(f, c, 0x10, c->snd_nxt, c->rcv_nxt, 0, 0);
-    int r = netnic_tx(f, len < 60 ? 60 : len);
-    klog("tcp: ack sent seq=%u ack=%u win=%d tx=%d", (unsigned)c->snd_nxt,
-         (unsigned)c->rcv_nxt, RX_MAX - c->rx_len, r);
 }
 
 static void ack_advance(struct tcp_conn *c, uint32_t ack)
@@ -338,34 +342,23 @@ static void ack_advance(struct tcp_conn *c, uint32_t ack)
     uint32_t delta = ack - c->snd_una;
     if (delta > (uint32_t)c->tx_len)
         delta = (uint32_t)c->tx_len;
-    c->tx_head = (int)((c->tx_head + delta) % TX_MAX);
-    c->tx_len -= (int)delta;
-    c->snd_una = ack;
-    if (c->inflight > 0) {
-        uint32_t end = c->inflight_seq + (uint32_t)c->inflight;
-        if (seq_le(end, ack)) {
-            c->inflight = 0;
-            c->tries = 0;
-            c->fast_retx = 0;
-        } else if (seq_lt(c->inflight_seq, ack)) {
-            /* ACK partiel : le reste du segment est encore en vol, on le
-             * renvoie tout de suite au lieu d'attendre le RTO. */
-            c->inflight = (int)(end - ack);
-            c->inflight_seq = ack;
-            c->fast_retx = 1;
-            c->tries = 0;
-            klog("tcp: partial ack - %d bytes left in flight", c->inflight);
-        }
+    if (delta > 0) {
+        c->tx_head = (int)(((uint32_t)c->tx_head + delta) % TX_MAX);
+        c->tx_len -= (int)delta;
     }
+    c->snd_una = ack;
+    if (!c->fin_sent && seq_lt(c->snd_nxt, ack))
+        c->snd_nxt = ack;
+    c->dup_acks = 0;
+    c->fast_retx = 0;
+    c->tries = 0;
+    c->last_send = timer_ticks();
 }
 
 static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
 {
     uint8_t flags = s->flags;
     uint32_t seq = s->seq, ack = s->ack;
-
-    klog("tcp: seg flags=0x%02x seq=%u ack=%u plen=%d",
-         flags, (unsigned)seq, (unsigned)ack, s->plen);
 
     if (flags & 0x04) {                 /* RST */
         klog("tcp: peer reset the connection");
@@ -384,15 +377,18 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         c->rcv_nxt = seq + 1;
         c->snd_una = c->iss + 1;
         c->snd_nxt = c->iss + 1;
+        c->snd_wnd = s->wnd;
         c->tries = 0;
-        c->inflight = 0;
         c->dup_acks = 0;
         c->fast_retx = 0;
+        c->ack_pending = 0;
+        c->segs_since_ack = 0;
         c->ka_probes = 0;
         c->last_rx = timer_ticks();
+        c->last_send = c->last_rx;
         c->state = TCPC_ESTAB;
         klog("tcp: syn-ack received - connection established");
-        send_ack(c);
+        send_ack_quiet(c);
         return;
     }
 
@@ -401,11 +397,15 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
             return;
         c->snd_una = c->iss + 1;
         c->snd_nxt = c->iss + 1;
+        c->snd_wnd = s->wnd;
         c->tries = 0;
         c->dup_acks = 0;
         c->fast_retx = 0;
+        c->ack_pending = 0;
+        c->segs_since_ack = 0;
         c->ka_probes = 0;
         c->last_rx = timer_ticks();
+        c->last_send = c->last_rx;
         c->state = TCPC_ESTAB;
         c->accepted = 1;
         serial_write("tcp: accepted ");
@@ -422,44 +422,70 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         return;
 
     if (seq_lt(c->snd_una, ack)) {
-        ack_advance(c, ack);
+        uint32_t ackv = ack;
+        if (seq_gt(ackv, c->snd_nxt))
+            ackv = c->snd_nxt;
+        ack_advance(c, ackv);
+        c->snd_wnd = s->wnd;
         c->dup_acks = 0;
-    } else if (ack == c->snd_una && s->plen == 0 && c->inflight > 0 &&
-               seq == c->rcv_nxt && !(flags & 0x01)) {
-        /* ACK duplique : trois de suite declenchent un renvoi immediat. */
-        if (c->dup_acks < 1000)
-            c->dup_acks++;
-        if (c->dup_acks >= 3 && !c->fast_retx) {
-            c->fast_retx = 1;
-            c->tries = 0;
-            klog("tcp: 3 duplicate acks - fast retransmit seq=%u",
-                 (unsigned)c->inflight_seq);
+        c->fast_retx = 0;
+        c->tries = 0;
+        c->last_send = timer_ticks();
+    } else if (ack == c->snd_una) {
+        c->snd_wnd = s->wnd;
+        if (s->plen == 0 && (uint32_t)(c->snd_nxt - c->snd_una) > 0 &&
+            seq == c->rcv_nxt && !(flags & 0x01)) {
+            /* ACK duplique : trois de suite declenchent un renvoi immediat. */
+            if (c->dup_acks < 1000)
+                c->dup_acks++;
+            if (c->dup_acks >= 3 && !c->fast_retx) {
+                c->fast_retx = 1;
+                c->dup_acks = 0;
+                c->tries = 0;
+                klog("tcp: 3 duplicate acks - fast retransmit seq=%u",
+                     (unsigned)c->snd_una);
+            }
         }
     }
 
     if (s->plen == 0 && !(flags & 0x02) && seq_lt(seq, c->rcv_nxt)) {
         /* Sonde keep-alive du pair (seq = rcv_nxt - 1) : repondre ACK. */
-        send_ack(c);
+        send_ack_quiet(c);
     }
 
     if (s->plen > 0) {
         const uint8_t *pl = s->payload;
         int plen = s->plen;
         if (seq_lt(seq, c->rcv_nxt)) {
-            send_ack(c);
+            send_ack_quiet(c);
         } else if (seq == c->rcv_nxt) {
             int room = RX_MAX - c->rx_len;
-            if (plen <= room) {
+            int take = plen <= room ? plen : room;
+            if (take > 0) {
                 ring_copy_in(c->rxbuf, RX_MAX, c->rx_head, c->rx_len,
-                             pl, plen);
-                c->rx_len += plen;
-                c->rcv_nxt += (uint32_t)plen;
+                             pl, take);
+                c->rx_len += take;
+                c->rcv_nxt += (uint32_t)take;
+                c->segs_since_ack++;
+                if (c->segs_since_ack >= 2) {
+                    /* ACK differe : tous les deux segments au plus. */
+                    send_ack_quiet(c);
+                } else if (!c->ack_pending) {
+                    c->ack_pending = 1;
+                    c->ack_due = timer_ticks() + 1;
+                }
+                if (take < plen) {
+                    /* Fenetre pleine : annoncer tout de suite la place
+                     * restante pour que le pair reprenne au bon endroit. */
+                    send_ack_quiet(c);
+                }
+            } else {
+                send_ack_quiet(c);
             }
-            send_ack(c);
-        } else if (seq_gt(seq, c->rcv_nxt)) {
+        } else {
             /* Segment hors sequence : ACK duplique pour que le pair
              * retransmette le trou sans attendre son RTO. */
-            send_ack(c);
+            send_ack_quiet(c);
         }
     }
 
@@ -467,10 +493,7 @@ static void handle_segment(struct tcp_conn *c, const struct seg_info *s)
         if (seq + (uint32_t)s->plen == c->rcv_nxt) {
             c->rcv_nxt++;
             c->fin_rcvd = 1;
-            send_ack(c);
-            /* La fermeture n'est terminee que si notre FIN est parti : si
-             * l'application vient de fermer sans que pump() ait encore envoye
-             * le FIN, CLOSING reste et pump() l'emet avant de passer a CLOSED. */
+            send_ack_quiet(c);
             if (c->fin_sent)
                 c->state = TCPC_CLOSED;
         }
@@ -513,6 +536,7 @@ void tcp_input(const uint8_t *frame, int n)
     struct tcp_conn *c = find_conn(&s);
     if (c != NULL) {
         handle_segment(c, &s);
+        proc_net_wake();
         return;
     }
     if ((s.flags & 0x02) && !(s.flags & 0x10)) {
@@ -520,6 +544,7 @@ void tcp_input(const uint8_t *frame, int n)
             struct tcp_conn *l = &conns[i];
             if (l->used && l->state == TCPC_LISTEN && l->local_port == s.dport) {
                 accept_syn(l, &s);
+                proc_net_wake();
                 return;
             }
         }
@@ -531,7 +556,13 @@ static int tcp_send_raw(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 {
     uint8_t frame[14 + 20 + 20 + MSS];
     int len = build_into(frame, c, flags, seq, ack, payload, plen);
-    return netnic_tx(frame, len < 60 ? 60 : len);
+    int r = netnic_tx(frame, len < 60 ? 60 : len);
+    if (r >= 0 && (flags & 0x10)) {
+        /* Un segment sortant avec ACK acquitte implicitement ce qu'on a recu. */
+        c->ack_pending = 0;
+        c->segs_since_ack = 0;
+    }
+    return r;
 }
 
 /* Copie anneau -> linéaire. Les petits transferts (lecture/écriture de 8
@@ -620,68 +651,99 @@ static void pump(struct tcp_conn *c)
         return;
     }
 
-    if (c->inflight > 0) {
+    if (c->state != TCPC_ESTAB && c->state != TCPC_CLOSING)
+        return;
+
+    if (c->fin_sent) {
+        if (c->state == TCPC_CLOSING) {
+            if (c->tries >= (int)MAX_TRIES) {
+                serial_write("tcp: close timed out without peer fin\n");
+                c->state = TCPC_CLOSED;
+                return;
+            }
+            if (now < c->last_send + RETRY_TICKS)
+                return;
+            if (tcp_send_raw(c, 0x11, c->snd_nxt - 1, c->rcv_nxt, 0, 0) < 0) {
+                c->state = TCPC_FAILED;
+                return;
+            }
+            c->tries++;
+            c->last_send = now;
+        }
+        return;
+    }
+
+    uint32_t inflight = (uint32_t)(c->snd_nxt - c->snd_una);
+
+    if (c->fast_retx) {
+        /* Trois ACK dupliques : go-back-N depuis snd_una. */
+        c->snd_nxt = c->snd_una;
+        c->fast_retx = 0;
+        c->tries = 0;
+        c->last_send = now;
+        inflight = 0;
+    } else if (inflight > 0 && now >= c->last_send + RETRY_TICKS) {
         if (c->tries >= (int)MAX_TRIES) {
             serial_write("tcp: a sent segment was never acknowledged - giving up\n");
             c->state = TCPC_FAILED;
             return;
         }
-        if (!c->fast_retx && now < c->last_send + RETRY_TICKS)
-            return;
-        uint8_t seg[MSS];
-        int n = c->inflight;
-        ring_copy_out(c->txbuf, TX_MAX, c->tx_head, seg, n);
-        if (tcp_send_raw(c, 0x18, c->inflight_seq, c->rcv_nxt, seg, n) < 0) {
-            c->state = TCPC_FAILED;
-            return;
-        }
-        if (c->fast_retx)
-            klog("tcp: fast retransmit seq=%u len=%d",
-                 (unsigned)c->inflight_seq, n);
-        else
-            c->tries++;
-        c->fast_retx = 0;
-        c->last_send = now;
-        return;
-    }
-
-    if (c->tx_len > 0) {
-        uint8_t seg[MSS];
-        int n = c->tx_len < MSS ? c->tx_len : MSS;
-        ring_copy_out(c->txbuf, TX_MAX, c->tx_head, seg, n);
-        if (tcp_send_raw(c, 0x18, c->snd_nxt, c->rcv_nxt, seg, n) < 0) {
-            c->state = TCPC_FAILED;
-            return;
-        }
-        c->inflight = n;
-        c->inflight_seq = c->snd_nxt;
-        c->snd_nxt += (uint32_t)n;
-        c->tries = 0;
-        c->fast_retx = 0;
-        c->last_send = now;
-        return;
-    }
-
-    if (c->fin_sent) {
-        if (c->state != TCPC_CLOSING)
-            return;
-        if (c->tries >= (int)MAX_TRIES) {
-            serial_write("tcp: close timed out without peer fin\n");
-            c->state = TCPC_CLOSED;
-            return;
-        }
-        if (now < c->last_send + RETRY_TICKS)
-            return;
-        if (tcp_send_raw(c, 0x11, c->snd_nxt - 1, c->rcv_nxt, 0, 0) < 0) {
-            c->state = TCPC_FAILED;
-            return;
-        }
         c->tries++;
+        c->snd_nxt = c->snd_una;
+        c->dup_acks = 0;
         c->last_send = now;
+        inflight = 0;
+    }
+
+    /* Fenetre glissante : emettre autant de segments que la fenetre du pair
+     * et la file d'emission le permettent, sans attendre le tick suivant. */
+    int sent_any = 0;
+    for (;;) {
+        inflight = (uint32_t)(c->snd_nxt - c->snd_una);
+        if (c->tx_len <= 0 || inflight >= (uint32_t)c->tx_len)
+            break;
+        if (inflight >= c->snd_wnd)
+            break;
+        int avail = c->tx_len - (int)inflight;
+        int wavail = (int)(c->snd_wnd - inflight);
+        int n = avail < wavail ? avail : wavail;
+        if (n > MSS)
+            n = MSS;
+        if (n <= 0)
+            break;
+        uint8_t seg[MSS];
+        int pos = (c->tx_head + (int)inflight) % TX_MAX;
+        ring_copy_out(c->txbuf, TX_MAX, pos, seg, n);
+        uint32_t seq = c->snd_nxt;
+        if (tcp_send_raw(c, 0x18, seq, c->rcv_nxt, seg, n) < 0) {
+            c->state = TCPC_FAILED;
+            return;
+        }
+        c->snd_nxt += (uint32_t)n;
+        sent_any = 1;
+    }
+    if (sent_any)
+        c->last_send = now;
+
+    if (c->ack_pending && now >= c->ack_due)
+        send_ack_quiet(c);
+
+    if (c->tx_len == 0 && c->snd_una == c->snd_nxt &&
+        !c->fin_sent && c->fin_wanted) {
+        if (tcp_send_raw(c, 0x11, c->snd_nxt, c->rcv_nxt, 0, 0) < 0) {
+            c->state = TCPC_FAILED;
+            return;
+        }
+        c->snd_nxt++;
+        c->fin_sent = 1;
+        c->tries = 0;
+        c->last_send = now;
+        c->state = c->fin_rcvd ? TCPC_CLOSED : TCPC_CLOSING;
         return;
     }
 
-    if (c->state == TCPC_ESTAB) {
+    if (c->state == TCPC_ESTAB && c->tx_len == 0 &&
+        c->snd_una == c->snd_nxt) {
         /* Keep-alive : apres KA_IDLE_TICKS sans trafic du pair, une sonde
          * toutes les KA_INTVL_TICKS ; KA_MAX_PROBES sans reponse = abandon. */
         if (c->ka_probes > 0) {
@@ -705,18 +767,6 @@ static void pump(struct tcp_conn *c)
             klog("tcp: keep-alive probe sent seq=%u",
                  (unsigned)(c->snd_nxt - 1));
         return;
-    }
-
-    if (c->fin_wanted) {
-        if (tcp_send_raw(c, 0x11, c->snd_nxt, c->rcv_nxt, 0, 0) < 0) {
-            c->state = TCPC_FAILED;
-            return;
-        }
-        c->snd_nxt++;
-        c->fin_sent = 1;
-        c->tries = 0;
-        c->last_send = now;
-        c->state = c->fin_rcvd ? TCPC_CLOSED : TCPC_CLOSING;
     }
 }
 
@@ -746,7 +796,7 @@ void tcp_pump_all(void)
 void tcp_poll(void)
 {
     uint8_t frame[2048];
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 32; i++) {
         int n = netnic_rx(frame, (int)sizeof frame);
         if (n <= 0)
             break;
@@ -774,6 +824,60 @@ int tcp_buffer_bytes(void)
 {
     int n = tcp_active_count();
     return n * (RX_MAX + TX_MAX);
+}
+/* 1 tant qu'une connexion a du travail reseau a faire (donnees en file, en
+ * vol, ACK differe en attente, poignee de main ou fermeture) : la boucle
+ * d'inactivite evite alors hlt et pompe sans attendre le tick de 10 ms. */
+int tcp_want_poll(void)
+{
+    for (int i = 0; i < TCP_MAX_CONN; i++) {
+        struct tcp_conn *c = &conns[i];
+        if (!c->used)
+            continue;
+        if (c->state == TCPC_SYN_SENT || c->state == TCPC_SYN_RCVD ||
+            c->state == TCPC_CLOSING)
+            return 1;
+        if (c->state != TCPC_ESTAB)
+            continue;
+        if (c->tx_len > 0 || c->ack_pending || c->fin_wanted ||
+            c->ka_probes > 0 || c->snd_nxt != c->snd_una)
+            return 1;
+    }
+    return 0;
+}
+
+/* Disponibilite sans consommation, pour les attentes bloquees BLOCK_NET. */
+int tcp_read_ready_conn(int h)
+{
+    struct tcp_conn *c = conn_of(h);
+    if (c == NULL)
+        return 1;
+    return c->rx_len > 0 || c->fin_rcvd || c->state == TCPC_CLOSED ||
+           c->state == TCPC_FAILED;
+}
+
+int tcp_send_room_conn(int h)
+{
+    struct tcp_conn *c = conn_of(h);
+    if (c == NULL)
+        return 1;
+    if (c->state == TCPC_FAILED || c->state == TCPC_CLOSED)
+        return 1;
+    return c->tx_len < TX_MAX;
+}
+
+int tcp_listen_accept_ready(int listen_id)
+{
+    struct tcp_conn *l = conn_of(listen_id);
+    if (l == NULL || l->state != TCPC_LISTEN)
+        return 1;
+    for (int i = 0; i < TCP_MAX_CONN; i++) {
+        struct tcp_conn *c = &conns[i];
+        if (c->used && c->passive && c->accepted && !c->claimed &&
+            c->local_port == l->local_port)
+            return 1;
+    }
+    return 0;
 }
 
 /* --- API par handle ---------------------------------------------------- */
@@ -895,8 +999,13 @@ int tcp_read_conn(int h, uint8_t *out, int cap)
         ring_copy_out(c->rxbuf, RX_MAX, c->rx_head, out, n);
         c->rx_head = (c->rx_head + n) % RX_MAX;
         c->rx_len -= n;
-        if (c->rx_len == 0 && c->state == TCPC_ESTAB && !c->fin_rcvd)
-            send_ack_quiet(c);
+        if (c->state == TCPC_ESTAB && !c->fin_rcvd) {
+            int neww = RX_MAX - c->rx_len;
+            if (neww > OUR_WINDOW) neww = OUR_WINDOW;
+            if (neww >= (int)c->last_wnd + MSS ||
+                (c->rx_len == 0 && c->ack_pending))
+                send_ack_quiet(c);
+        }
         return n;
     }
     if (c->state == TCPC_FAILED)

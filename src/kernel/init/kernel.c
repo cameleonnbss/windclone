@@ -835,10 +835,31 @@ void kmain_c(void)
      *    we also replay the tail of the log ring — proof Phase 3's
      *    buffered boot messages are readable long after they fired. */
     uint64_t last_second = 0;
+    uint64_t last_paint_tick = 0;
     int dump_at_second = 5;
     int user_ran = 0;
     for (;;) {
-        hlt();
+        /* 0.1.883 : avec l'IRQ RX de la carte, on pompe une fois avant de
+         * dormir (pour emettre ce qu'un thread vient de mettre en file) puis
+         * hlt ; l'arrivee d'une trame reveille le CPU sans attendre le tick.
+         * Sans IRQ armee (e1000), on garde l'ancien pompage dense sans hlt. */
+        if (netnic_irq_armed()) {
+            int had = net_want_poll() ? proc_net_waiters() : 0;
+            if (had > 0) {
+                net_visit();
+                dns_visit();
+            }
+            int woke = had > 0 && proc_net_waiters() < had;
+            if (!woke) {
+                uint64_t iflags;
+                __asm__ volatile("pushfq; pop %0; cli" : "=r"(iflags) : : "memory");
+                if (!netnic_irq_take())
+                    __asm__ volatile("sti; hlt" : : : "memory");
+                __asm__ volatile("push %0; popfq" : : "r"(iflags) : "memory");
+            }
+        } else if (!net_want_poll()) {
+            hlt();
+        }
 
         /* The network is fed here, not at boot: a received frame only exists
          * once QEMU's user-mode network gets the CPU, and that happens while we
@@ -983,8 +1004,11 @@ void kmain_c(void)
             shell_key(ch);
             redraw = 1;
         }
-        if (gfx_up && redraw) {
+        int net_defer_paint = (net_want_poll() || proc_net_busy()) &&
+                              (timer_ticks() - last_paint_tick < 100);
+        if (gfx_up && redraw && !net_defer_paint) {
             uint64_t ft0 = perf_rdtsc();
+            last_paint_tick = timer_ticks();
             desktop_frame();
             perf_note_frame(perf_rdtsc() - ft0);
             shell_clear_dirty();

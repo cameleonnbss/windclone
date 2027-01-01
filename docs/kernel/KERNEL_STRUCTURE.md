@@ -554,3 +554,42 @@ dans `docs/kernel/KERNEL_PERF.md` section 0.1.859.
 - **Harnais** : `/bin/asmbench` (getuid/getgid), `/bin/netbench` (bulk),
   `tests/cxx/tcp_test.c` adapte au MSS 1400 (memes 31 verifications) ;
   `docs/dev/COORDINATION.md` ligne 0.1.859.
+
+## Noyau 0.1.885 (lot 0.1.883) : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
+
+Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, lot concu en 0.1.883 puis fusionne sur main 0.1.884 (`4ab76a4b`) et rebumpe en 0.1.885.
+Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.885 (lot 0.1.883).
+
+- **MSTCP** (`net/tcp.c`, `include/tcp.h`, `net/socket.c`, `net/net.c`,
+  `kernel/syscall.c`) : fenetre glissante 32 Kio (`RX_MAX`/`TX_MAX` et
+  `OUR_WINDOW`), MSS 1400, envoi de plusieurs segments par `pump` selon
+  `snd_wnd`, go-back-N depuis `snd_una` au RTO ou 3 ACK dupliques, ACK differe
+  (2 segments ou 1 tick) avec piggyback, mises a jour de fenetre a la lecture,
+  `tcp_want_poll()`. `SYS_SEND` appelle `tcp_pump_all()` des qu'un appel a
+  mis des octets en file (plus d'attente du tick de 10 ms pour segmenter).
+  `SYS_RECV`/`SYS_SEND`/`SYS_ACCEPT`/`SYS_CONNECT` bloquent via `BLOCK_NET`
+  arme sur la disponibilite, repris par `unix_net_resume()` au reveil ;
+  `proc_net_wake()` est appele par `tcp_input()` et `proc_sleep_tick()`.
+- **RTL8139** (`drivers/rtl8139.c`, `include/rtl8139.h`, `drivers/netnic.c`,
+  `arch/x86/idt.c`, `init/kernel.c`) : anneau RX 64 Kio (ordre 4, `RCR`
+  `0x1800F`), IRQ RX (ROK) armee sur la ligne PCI 11 ; le gestionnaire IRQ
+  acquitte seulement `ISR` et pose un drapeau, la boucle d'inactivite pompe
+  `net_visit()` puis dort en `hlt` (reveil immediat sur trame, plus de pas de
+  10 ms) ; les cartes sans IRQ armee (e1000) gardent le pompage dense.
+  `net_idle_rx()`/`tcp_poll()` drainent jusqu'a 32 trames.
+- **Memoire** (`mm/kmalloc.c`) : 28 classes de taille
+  `16, 24, 32, 64, 96, 128, 256, 512, 1024, 1536, 2048` puis les classes
+  page-multiples 3072..65536 ; tables de pages de l'arene provisionnees au
+  demarrage ; liberation des slabs/blocs rend les cadres a `pmm_free_frame()`
+  qui fusionne les voisins libres dans `buddy_free_order()`, et les bitmaps de
+  pages redeviennent des plages contigues pour le prochain bloc.
+- **Ordonnanceur** (`sched/proc.c`, `include/proc.h`) : `fpu_set_ts()` n'ecrit
+  CR0.TS que s'il n'est pas deja pose ; chemin rapide `pick_ready_excluding()`
+  quand <= 8 processus sont prets (balayage ordre RR equivalent) ;
+  `proc_sched_visit()` utilise `fpu_set_ts()` ; suppression de
+  `fpu_bind_process`/`fpu_save_owner` ; reprise `BLOCK_NET` dans
+  `wakeup_deliver()`.
+- **Tests** : `tests/cxx/tcp_test.c` etendu (44 verifications : fenetre
+  multi-segments, go-back-N RTO, ACK differe, dup ACK, fenetre pair,
+  comptabilite 65536) ; `tools/tests/net-linux-test.py` attend `rx ring 65536
+  bytes`. `docs/dev/COORDINATION.md` ligne 0.1.885 (lot 0.1.883).

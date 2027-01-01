@@ -819,7 +819,7 @@ static void udp_input(const uint8_t *f, int n)
 static void net_idle_rx(void)
 {
     uint8_t f[1600];
-    for (int drained = 0; drained < 8; drained++) {
+    for (int drained = 0; drained < 32; drained++) {
         int n = netnic_rx(f, (int)sizeof f);
         if (n <= 0)
             break;
@@ -1349,6 +1349,15 @@ const char *net_last_addr(void)
 const char *net_tls_info(void)
 {
     return tls_summary();
+}
+
+int proc_net_waiters(void);
+
+int net_want_poll(void)
+{
+    if (state == NET_HTTP || state == NET_TLS || dns_busy())
+        return 1;
+    return tcp_want_poll() || proc_net_waiters() > 0;
 }
 
 void net_visit(void)
