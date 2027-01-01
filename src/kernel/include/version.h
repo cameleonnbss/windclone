@@ -14,7 +14,6 @@
  * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
 
 /* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
-
 /* 0.1.867 : fidelite Windows 11 (Liens rapides Win+X, jumplist clavier, menus FR/EN, dialogues, logo Demarrer, glyphes navigateur). */
 
 /* 0.1.868 : base Unix, shell classes POSIX/UTF-8, make override et define
@@ -54,9 +53,12 @@
  * CC0 Rosources, recettes de l'etabli, arc charge et fleche en vol, butins
  * des mobs : ficelle d'araignee, plume de poule, fleche de squelette). */
 
-/* 0.1.883 : noyau, MSTCP a fenetre glissante 32 Kio (ACK differes, pompage
- * dense sans hlt, RTL8139 64 Kio), tas 28 classes (fragmentation reduite),
- * ordonnanceur (CR0.TS conditionnel, pick_ready rapide, attentes BLOCK_NET). */
+/* 0.1.883 : navigateur, iframe enfant reel, canvas 2D, details/summary, HTTP/2 mono-flux documente. */
 
-#define WC_VERSION "0.1.883"
+/* 0.1.885 : noyau, lot 0.1.883 integre sur main 0.1.884 : MSTCP a fenetre
+ * glissante 32 Kio (ACK differes, pompage dense sans hlt, RTL8139 64 Kio),
+ * tas 28 classes (fragmentation reduite), ordonnanceur (CR0.TS conditionnel,
+ * pick_ready rapide, attentes BLOCK_NET). */
+
+#define WC_VERSION "0.1.885"
 #endif

@@ -2307,11 +2307,11 @@ restent ceux du lot noyau mesures avant cette fusion (ISO 0.1.856,
 - Mesures TCG variables avec l'hote ; un releve KVM dedie stabiliserait les
   chiffres de commutation et de reveil.
 
-## Noyau 0.1.883 : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
+## Noyau 0.1.885 (lot 0.1.883) : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
 
-Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, version 0.1.883.
+Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, lot concu en 0.1.883 puis fusionne sur main 0.1.884 (`4ab76a4b`, lot cmd 22) et rebumpe en 0.1.885.
 Mesures QEMU 8.2.2 TCG sur hote partage (cycles variables de +/-10-20 %) ;
-avant = base 0.1.882, apres = ISO 0.1.883 du lot.
+avant = base 0.1.882, apres = ISO 0.1.883 du lot (memes mesures apres fusion sur 0.1.885).
 
 ### MSTCP et reseau
 
@@ -2336,7 +2336,7 @@ avant = base 0.1.882, apres = ISO 0.1.883 du lot.
   que les rafales de trames ne soient pas coupees par un repaint TCG.
 - `netbench` (echo TCP 32 lots de 4096 o = 131 072 o, TCG hote partage) :
 
-  | | avant 0.1.882 | apres 0.1.883 |
+  | | avant 0.1.882 | apres 0.1.885 |
   |---|---|---|
   | socket | 1 670 cycles/appel | 1 727-1 790 |
   | send 8 o | 5 014 cycles/appel | 4 231-5 290 |
@@ -2365,7 +2365,7 @@ avant = base 0.1.882, apres = ISO 0.1.883 du lot.
   reutilisables par le prochain slab/bloc.
 - `heapbench` (memes 4096 operations deterministes) :
 
-  | | avant 0.1.882 | apres 0.1.883 |
+  | | avant 0.1.882 | apres 0.1.885 |
   |---|---|---|
   | arrondi slabs | 2,03 % | 2,28 % |
   | fragmentation slabs | 2 %, pire 22 % | **1 %, pire 15 %** |
@@ -2392,7 +2392,7 @@ avant = base 0.1.882, apres = ISO 0.1.883 du lot.
 
 ### Tests
 
-- `make -j4 windclone.iso` : rc=0 (ISO 0.1.883).
+- `make -j4 windclone.iso` : rc=0 (ISO 0.1.883 puis reconstruction 0.1.885 apres fusion main).
 - `make test-cxx` : rc=0 (`tcp_test` 44 controles, tous les bancs hote verts).
 - `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000, bulk 124 Kio/s).
 - `make test-pe` : rc=0 (`TEST-PE OK` puis `BIOS boot OK`).

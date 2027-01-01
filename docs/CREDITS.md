@@ -18,6 +18,16 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   crédité ; ajouts libcss (`@layer`, `:is()/:where()/:not()`, pools) dans
   `browser_libcss_*.inc`, code original WindClone sous MIT. Aucun nouveau
   composant tiers récupéré. Claude et Freebuff sont co-auteurs du commit.
+## Lot navigateur 0.1.883 (iframe, canvas 2D, details/summary, HTTP/2)
+
+- Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : le
+  chargement du document enfant `iframe`, l'etat et le clic
+  `<details>/<summary>`, le compteur `canvas=N`, le test
+  `tools/tests/edge-render3.py` et la justification HTTP/2 sont du code
+  original WindClone sous licence MIT. Les briques deja creditiees
+  (gumbo-parser, libcss, libparserutils, libwapcaplet, BearSSL, etc.) restent
+  inchangees.
+
 ## Base Unix 0.1.862 (cinq manques, shell POSIX, rejeu ISO)
 
 - Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : `nl -b
@@ -1958,3 +1968,12 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 
 - Aucun code tiers ajoute : correction de `g_in.argi` dans `awk.c` (lecture
   stdin sans fichier), code original WindClone (MIT).
+
+## Lot cmd 0.1.884 (issue #298)
+
+- Aucun code ni aucune ressource tiers ajoutes : lecture sur le tas de
+  `findstr`/`for /f`, entree redirigee 64 Kio, `set /a` cible distincte et
+  `curl -d @fichier` sont du code original WindClone (MIT).
+- Outils de test seulement, non distribues dans l'ISO : QEMU 8.2.2,
+  NASM 2.16.01, xorriso 1.5.6, rustc 1.75.0 et GCC mingw-w64 13.2.0
+  (paquets Ubuntu 24.04 extraits dans `/tmp/wc-tools`, hors depot).

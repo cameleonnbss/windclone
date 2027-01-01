@@ -961,7 +961,7 @@ persistants, formulaires POST, historique et favoris persistants dans
 - Limites : `auto-fill`/`auto-fit` compte encore jusqu'a 8 pistes, pas de
   pourcentage dans `row-gap` de flex colonne au-dela du comportement 0.1.721,
   pas de defilement horizontal des boites `overflow: auto`, pas d'inertie
-  ni de barres de defilement pour les iframes.
+  ni de barres de defilement internes des iframes (cadre rogne).
 
 ## Lot navigateur 0.1.780
 
@@ -1322,14 +1322,23 @@ Supporte :
   `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.844), lecture
   video YouTube via lecteur integre, SVG inline rasterise sur place (0.1.859 :
   rectangle, cercle, ellipse, ligne, chemin, polygone, transformations, degrades
-  simples via le rasterizer SVG existant).
+  simples via le rasterizer SVG existant), `iframe` avec document enfant reel
+  charge par HTTP/HTTPS (corps et `<style>` du document enfant, substitues dans
+  un cadre borde aux dimensions demandees, journal `browser: iframe child
+  url=... bytes=...`, 0.1.883), `canvas` 2D dessine par script
+  (`getContext('2d')`, `fillRect`, `strokeRect`, `arc`/`fill`, `fillText`,
+  compteur `canvas=N`, 0.1.883), `<details>/<summary>` interactif (ferme
+  masque le contenu, clic sur `summary` bascule, fleche `>`/`v`, journal
+  `browser: details toggle open=0|1`, 0.1.883).
 
 Manque :
-- `iframe`, `frame`, `object`/`embed`, `canvas`, `audio`/`video` HTML natifs,
-  MathML, `template`/Shadow DOM, composants web, `contenteditable`,
-  glisser-deposer, `details`/`summary` interactifs, `dialog`, Geolocation et
-  APIs d'application ; les balises inconnues sont rendues comme blocs/lignes
-  generiques sans comportement.
+- `frame`, `object`/`embed`, `audio`/`video` HTML natifs, MathML,
+  `template`/Shadow DOM, composants web, `contenteditable`, glisser-deposer,
+  `dialog`, Geolocation et APIs d'application ; les balises inconnues sont
+  rendues comme blocs/lignes generiques sans comportement. Limites de
+  l'`iframe` 0.1.883 : DOM/CSS partages avec la page parente (pas de document
+  isole, pas de contexte JavaScript ni de viewport separe), pas de barres de
+  defilement internes.
 
 #### CSS
 
@@ -1971,3 +1980,84 @@ ne negocie pas h2. La limite precise reste celle du lot 0.1.844 ci-dessus.
   (pas de `<foreignObject>`, pas de styles SVG par feuille externe, texte SVG
   limite) ; `@supports` evalue une liste finie de proprietes/valeurs connues
   (une propriete inconnue est declaree non supportee, comportement voulu).
+
+## Lot navigateur 0.1.883 : iframe enfant reel, canvas 2D, SVG inline et details/summary
+
+Base : main 0.1.882 (`00d6eba2`), issue #295, branche
+`freebuff/navigateur-rendu-0.1.883`. Test : `tools/tests/edge-render3.py`
+(serveur local port 8088, QEMU), captures reelles avant sur l'ISO de release
+0.1.880 et apres sur l'ISO 0.1.883, ouvertes a l'oeil.
+
+### 1. iframe : document enfant reel (avant/apres)
+
+- Avant : la balise `iframe` tombait sur le lecteur video factice (cadre sombre
+  avec triangle de lecture), aucun document enfant n'etait demande au serveur
+  (`render3-before-iframe.png`, journal serveur sans `/child.html`).
+- Apres : `iframe_expand_page()` dans `browser.c` lit `src`, `width`, `height`,
+  telecharge le document enfant en HTTP/HTTPS (`fetch_sync`), reprend son
+  `<body>` et son `<style>` (place dans le `<head>` parent) et remplace la
+  balise par un cadre borde `div.wc-iframe` de 300x120 ; journal
+  `browser: iframe child url=http://10.0.2.2:8088/child.html bytes=340` ;
+  `/child.html` est bien recu par le serveur. Capture
+  `render3-after-iframe.png` : carte bleue, texte rouge gras et texte vert du
+  document enfant, aucun triangle de lecture.
+- Limite : DOM et CSS partages, pas de contexte JavaScript ni de viewport
+  separe ; un seul `<style>` par enfant, 4 iframes maximum par page.
+
+### 2. canvas 2D avec dessins reels
+
+- Le chemin `getContext('2d')` de `js_prelude.h`/`browser_js.c` et
+  `GI_CANVAS` du moteur de rendu etaient deja presents sur main 0.1.882 ;
+  ce lot ajoute la preuve par capture et le compteur `canvas=N` dans
+  `browser: gfx modern`.
+- Capture `render3-after-canvas.png` : fond bleu clair, carre vert a bord
+  rouge, disque violet et texte « dessin JS » dessines par le script ; journal
+  `canvas=1` (`render3-before-canvas.png` montre deja le meme rendu sur 0.1.880,
+  la matrice etant en retard).
+
+### 3. SVG inline (rappel de preuve)
+
+- Le rendu SVG inline livre en 0.1.864 reste operationnel : capture
+  `render3-after-svg.png` (fond jaune, cercle bleu, carre vert), journal
+  `gfx: svg inline 180x100` et `svg=1` (`render3-before-svg.png` sur 0.1.880
+  montre le meme rendu).
+
+### 4. Ecart Edge : `<details>/<summary>` interactif (avant/apres)
+
+- Avant : le contenu du `<details>` restait toujours visible et un clic sur
+  `summary` ne faisait rien (`render3-before-edge-details-avant.png`, aucune
+  ligne `details toggle`).
+- Apres : etat ouvert = attribut `open` XOR bit de bascule par noeud
+  (`g_details_xor`), `summary` force en bloc (`libcss` le laissait en ligne),
+  contenu masque quand ferme, fleche `>`/`v` peinte, zone de clic enregistree
+  (`g_det_hits`) et clic qui bascule avec journal
+  `browser: details toggle open=1` ; etat remis a zero quand le document
+  change. Captures `render3-after-edge-details-avant.png` (contenu masque,
+  fleche `>`) et `render3-after-edge-details.png` (contenu vert visible,
+  fleche `v` apres clic).
+
+### 5. HTTP/2 : mono-flux justifie dans `docs/browser/HTTP2.md`
+
+- Le client navigateur reste mono-flux ; la justification noir sur blanc et
+  la preuve `edge-v2-real.py` (`http2=1` sur 3 sites HTTPS reels) sont dans
+  `docs/browser/HTTP2.md`.
+
+### 6. Tests et limites
+
+- `edge-render3.py` : rc=0 sur l'ISO locale 0.1.883 ; mode avant
+  `WC_RENDER3_BEFORE=1` rc=0 sur l'ISO de release 0.1.880 (iframe sans enfant,
+  details sans bascule).
+- Rejeu sur l'ISO de release v0.1.883 telechargee
+  (`windclone-v0.1.883.iso`, sha256
+  `dcf18f2664ef4059a18892e1e0b949c3819e9b84066c2208552c589ae1e993ee`,
+  `sha256sum -c SHA256SUMS` OK) : 14/14 rc=0 :
+  `tar_tests` (261 passed, 0 failed), `test-python.py` (90 marqueurs,
+  `PYTHON TEST OK`), `edge-v2`, `edge-v2-real` (`EDGE V2 REAL HTTPS OK
+  (3 sites, http2=1)` : example.com, github.com/cameleonnbss/windclone,
+  fr.wikipedia.org/wiki/Windows_11), `edgechrome`, `edgecss`,
+  `edge-fidelite` (`EDGE FIDELITE TEST OK`), `edge-forms`
+  (`EDGE FORMS TEST OK`), `browserjs`, `tls`, `tlscert`, `browserhttps`,
+  `https_real`, `dlprogress`.
+- Limites : iframe sans document isole ni JS/viewport propre ; SVG inline
+  limite au sous-ensemble du decodeur SVG ; canvas 2D limite aux operations
+  exposees par `js_prelude.h` ; HTTP/2 navigateur mono-flux.

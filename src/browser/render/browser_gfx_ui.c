@@ -2574,6 +2574,22 @@ static int gfx_click(int x, int y)
         break;
     }
     (void)psy;
+    /* <details><summary> click toggles the open state. */
+    for (int i = g_det_hits_n - 1; i >= 0; i--) {
+        struct g_det_hit *dh = &g_det_hits[i];
+        if (qx < dh->x || qx >= dh->x + dh->w || qy < dh->y || qy >= dh->y + dh->h) continue;
+        int sp = gd[dh->node].parent;
+        if (sp < 0 || !gd_tag_is(sp, "details")) continue;
+        int now = g_details_toggle_bit(sp);
+        char lb[96];
+        unsigned ln = app(lb, 0, "browser: details toggle open=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)(now ? 1 : 0), sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
     /* form fields / buttons */
     for (int i = 0; i < g_items_n; i++) {
         struct g_item *it = &g_items[i];

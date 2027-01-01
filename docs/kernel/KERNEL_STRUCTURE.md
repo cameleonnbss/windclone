@@ -555,10 +555,10 @@ dans `docs/kernel/KERNEL_PERF.md` section 0.1.859.
   `tests/cxx/tcp_test.c` adapte au MSS 1400 (memes 31 verifications) ;
   `docs/dev/COORDINATION.md` ligne 0.1.859.
 
-## Noyau 0.1.883 : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
+## Noyau 0.1.885 (lot 0.1.883) : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
 
-Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, version 0.1.883.
-Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.883.
+Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, lot concu en 0.1.883 puis fusionne sur main 0.1.884 (`4ab76a4b`) et rebumpe en 0.1.885.
+Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.885 (lot 0.1.883).
 
 - **MSTCP** (`net/tcp.c`, `include/tcp.h`, `net/socket.c`, `net/net.c`,
   `kernel/syscall.c`) : fenetre glissante 32 Kio (`RX_MAX`/`TX_MAX` et
@@ -592,4 +592,4 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.883
 - **Tests** : `tests/cxx/tcp_test.c` etendu (44 verifications : fenetre
   multi-segments, go-back-N RTO, ACK differe, dup ACK, fenetre pair,
   comptabilite 65536) ; `tools/tests/net-linux-test.py` attend `rx ring 65536
-  bytes`. `docs/dev/COORDINATION.md` ligne 0.1.883.
+  bytes`. `docs/dev/COORDINATION.md` ligne 0.1.885 (lot 0.1.883).

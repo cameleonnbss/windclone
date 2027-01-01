@@ -419,14 +419,56 @@ static int do_set_a(const char *arg, const char *who)
             }
         }
     }
+    /* Lot 22 : `set /a x = y += 1` : la cible x est distincte de la variable
+     * modifiee y. On lit y et sa forme composee en tete de l'expression ; le
+     * resultat est range dans y PUIS affecte a x (comme cmd). */
+    char srcname[BAT_ENV_NAME];
+    int srclen = 0, src_opw = 0;
+    char src_op1 = 0, src_op2 = 0;
+    if (is_assign && opw == 1) {
+        const char *q = expr;
+        while (*q == ' ' || *q == '\t') q++;
+        const char *ns = q;
+        while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+               (*q >= '0' && *q <= '9') || *q == '_') q++;
+        int nl = (int)(q - ns);
+        const char *after = q;
+        while (*after == ' ' || *after == '\t') after++;
+        if ((after[0] == '+' || after[0] == '-' || after[0] == '*' || after[0] == '/' ||
+             after[0] == '%' || after[0] == '&' || after[0] == '|' || after[0] == '^') &&
+            after[1] == '=') { src_op1 = after[0]; src_opw = 2; }
+        else if (((after[0] == '<' && after[1] == '<') ||
+                  (after[0] == '>' && after[1] == '>')) && after[2] == '=') {
+            src_op1 = after[0]; src_op2 = after[0]; src_opw = 3;
+        }
+        if (src_opw > 0 && nl > 0 && nl < BAT_ENV_NAME) {
+            int ok = 1;
+            for (int k = 0; k < nl; k++) {
+                char ch = ns[k];
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                      (ch >= '0' && ch <= '9') || ch == '_')) ok = 0;
+            }
+            if (ok) {
+                for (int k = 0; k < nl; k++) srcname[k] = ns[k];
+                srclen = nl;
+                srcname[srclen] = '\0';
+                expr = after + src_opw;
+            }
+        }
+    }
     static char ewrap[4096];
-    if (is_assign && opw > 1) {
+    if (is_assign && (opw > 1 || srclen > 0)) {
+        /* `(variable modifiee) op (reste)` : y pour `x = y += 1`, sinon name. */
+        const char *vn = srclen > 0 ? srcname : name;
+        int vl = srclen > 0 ? srclen : nlen;
+        char vop1 = srclen > 0 ? src_op1 : op1;
+        char vop2 = srclen > 0 ? src_op2 : op2;
         int e = 0;
         ewrap[e++] = '(';
-        for (int k = 0; k < nlen && e < 60; k++) ewrap[e++] = name[k];
+        for (int k = 0; k < vl && e < 60; k++) ewrap[e++] = vn[k];
         ewrap[e++] = ')';
-        ewrap[e++] = op1;
-        if (op2 != 0) ewrap[e++] = op2;
+        ewrap[e++] = vop1;
+        if (vop2 != 0) ewrap[e++] = vop2;
         ewrap[e++] = '(';
         for (int k = 0; expr[k] != '\0' && e < (int)sizeof ewrap - 2; k++) ewrap[e++] = expr[k];
         ewrap[e++] = ')';
@@ -460,6 +502,22 @@ static int do_set_a(const char *arg, const char *who)
             return 1;
         }
         char folded[BAT_ENV_NAME];
+        if (srclen > 0) {
+            /* La variable source y recoit aussi le resultat. */
+            if (!env_set(srcname, srclen, dec)) {
+                put_line("SET IMPOSSIBLE: ENVIRONNEMENT PLEIN OU NOM VIDE");
+                shell_set_errorlevel(1);
+                return 1;
+            }
+            upper_word(folded, sizeof folded, srcname, srclen);
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" set ");
+            serial_write(folded);
+            serial_write("=");
+            serial_write(dec);
+            serial_write("\n");
+        }
         upper_word(folded, sizeof folded, name, nlen);
         serial_write("shell: ");
         serial_write(who);

@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Lot navigateur 0.1.882 : iframe (document enfant reel), canvas 2D dessine,
+SVG inline, et <details>/<summary> interactif comme Edge.
+
+    WC_RENDER3_BEFORE=1 python3 tools/tests/edge-render3.py <iso-avant>
+    python3 tools/tests/edge-render3.py <iso-apres>
+
+Captures : captures/render3-{before,after}-{iframe,canvas,svg,edge-details*}.png
+"""
+import http.server
+import importlib.util
+import os
+import re
+import socketserver
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+spec = importlib.util.spec_from_file_location(
+    "qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
+qd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qd)
+
+PORT = 8088
+BEFORE = bool(os.environ.get("WC_RENDER3_BEFORE"))
+HTTPLOG = "/tmp/wc-render3-http.log"
+
+P_IFRAME = """<html><head><title>Render3 iframe</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:0 0 8px 0}
+</style></head><body>
+<h1>iframe enfant</h1>
+<p>avant iframe</p>
+<iframe src="/child.html" width="300" height="120"></iframe>
+<p>apres iframe</p>
+</body></html>"""
+
+P_CHILD = """<html><head><title>Enfant</title><style>
+.card{background:#dbeafe;border:2px solid #2563eb;padding:8px;margin:4px}
+.t{color:#b91c1c;font-size:18px;font-weight:bold}
+.u{color:#166534;font-size:14px}
+</style></head><body>
+<div class="card"><div class="t">document enfant iframe</div><div class="u">texte enfant reel</div></div>
+</body></html>"""
+
+P_CANVAS = """<html><head><title>Render3 canvas</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:8px 0 0 0}
+</style></head><body>
+<h1>canvas 2D</h1>
+<canvas id="cv" width="300" height="130"></canvas>
+<p>apres canvas</p>
+<script>
+var cv=document.getElementById('cv');
+var g=cv.getContext('2d');
+g.fillStyle='#dbeafe'; g.fillRect(0,0,300,130);
+g.fillStyle='#16a34a'; g.fillRect(14,14,96,76);
+g.strokeStyle='#dc2626'; g.lineWidth=4; g.strokeRect(14,14,96,76);
+g.beginPath(); g.arc(220,58,40,0,6.283); g.fillStyle='#7c3aed'; g.fill();
+g.fillStyle='#111827'; g.font='16px sans-serif'; g.fillText('dessin JS', 110, 118);
+</script>
+</body></html>"""
+
+P_SVG = """<html><head><title>Render3 svg</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:8px 0 0 0}
+</style></head><body>
+<h1>SVG inline</h1>
+<svg width="180" height="100" viewBox="0 0 180 100">
+<rect x="0" y="0" width="180" height="100" fill="#fef3c7"/>
+<circle cx="48" cy="50" r="34" fill="#2563eb"/>
+<rect x="98" y="18" width="64" height="64" fill="#16a34a"/>
+</svg>
+<p>apres svg</p>
+</body></html>"""
+
+P_EDGE = """<html><head><title>Render3 details</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+details{background:#f8fafc;border:1px solid #94a3b8;padding:6px;margin:8px 0}
+summary{font-weight:bold;color:#0f6cbd}
+.secret{background:#dcfce7;color:#166534;padding:8px;margin-top:6px}
+</style></head><body>
+<h1>details Edge</h1>
+<details><summary>Plus d'informations</summary><div class="secret">contenu replie puis ouvert</div></details>
+<p>fin de page</p>
+</body></html>"""
+
+PAGES = {
+    "/iframe.html": P_IFRAME,
+    "/child.html": P_CHILD,
+    "/canvas.html": P_CANVAS,
+    "/svg.html": P_SVG,
+    "/details.html": P_EDGE,
+}
+REQS = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        REQS.append(path)
+        try:
+            with open(HTTPLOG, "a") as fh:
+                fh.write(path + "\n")
+        except OSError:
+            pass
+        body = PAGES.get(path)
+        if body is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        data = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def lread(path):
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8", "replace")
+
+
+def from_mark(path, mark):
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(mark)
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def wait_log(log, mark, pat, timeout=30.0):
+    rx = re.compile(pat)
+    end = time.time() + timeout
+    while time.time() < end:
+        m = rx.search(from_mark(log, mark))
+        if m:
+            return m
+        time.sleep(0.1)
+    raise SystemExit("edge-render3: missing %r (tail: %s)" %
+                     (pat, lread(log)[-600:]))
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    iso = args[0] if args else os.path.join(ROOT, "windclone.iso")
+    tag = "before" if BEFORE else "after"
+    try:
+        os.unlink(HTTPLOG)
+    except OSError:
+        pass
+    srv = Server(("0.0.0.0", PORT), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
+    disk = qd._fresh_disk("edger3")
+    log, monp, qmpp = ("/tmp/wc-edger3.log", "/tmp/wc-edger3-mon", "/tmp/wc-edger3-qmp")
+    try:
+        os.unlink(log)
+    except OSError:
+        pass
+    proc, mon, W, H = qd._wc_boot(iso, disk, log, monp, qmpp)
+    OX, OY = 164, 106
+    base = "http://10.0.2.2:%d" % PORT
+    pos = [None, None]
+
+    def click(cx, cy):
+        x, y = OX + cx, OY + cy
+        if pos[0] is None:
+            mon.click(x, y)
+        else:
+            mon.move_rel(x - pos[0], y - pos[1])
+            time.sleep(0.1)
+            mon.qmp.button("left", True)
+            time.sleep(0.08)
+            mon.qmp.button("left", False)
+        pos[0], pos[1] = x, y
+        time.sleep(0.12)
+
+    def shot(name):
+        path = os.path.join(ROOT, "captures", "render3-%s-%s.png" % (tag, name))
+        qd._shot_png(mon, path)
+        return path
+
+    def goto(url, title):
+        mark = qd._log_size(log)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mon.type_text(base + url + "\n")
+        wait_log(log, mark, r"browser: title " + re.escape(title), 60)
+        wait_log(log, mark, r"browser: gfx modern", 60)
+        time.sleep(0.8)
+        return mark
+
+    try:
+        qd._wc_clean_desktop(mon, W, H)
+        # ---- 1. iframe : document enfant reel ----
+        mark = qd._log_size(log)
+        qd._ui_term_type(mon, W, H, "browser %s/iframe.html\n" % base)
+        wait_log(log, mark, r"browser: title Render3 iframe", 90)
+        wait_log(log, mark, r"browser: gfx modern", 60)
+        time.sleep(0.8)
+        shot("iframe")
+        if BEFORE:
+            got = from_mark(log, mark)
+            print("before iframe: child log=%s" % bool(re.search(r"browser: iframe child", got)))
+        else:
+            wait_log(log, mark, r"browser: iframe child url=" + re.escape(base + "/child.html") +
+                     r" bytes=\d+", 15)
+            if "/child.html" not in REQS:
+                raise SystemExit("edge-render3: serveur n'a pas recu /child.html")
+            print("after iframe: document enfant charge et rendu")
+        if os.environ.get("WC_RENDER3_ONLY") == "iframe":
+            return
+
+        # ---- 2. canvas 2D ----
+        mark = goto("/canvas.html", "Render3 canvas")
+        time.sleep(0.6)
+        shot("canvas")
+        mm = re.findall(r"browser: gfx modern ([^\n]+)", from_mark(log, mark))
+        line = mm[-1] if mm else ""
+        print("canvas log: %s" % line[-120:])
+        if not BEFORE and not re.search(r"\bcanvas=[1-9]", line):
+            raise SystemExit("edge-render3: canvas 2D non rendu: %s" % line[-300:])
+
+        # ---- 3. SVG inline ----
+        mark = goto("/svg.html", "Render3 svg")
+        if not BEFORE:
+            wait_log(log, mark, r"gfx: svg inline 180x100", 15)
+            wait_log(log, mark, r"\bsvg=1\b", 15)
+        time.sleep(0.4)
+        shot("svg")
+
+        # ---- 4. ecart Edge : <details>/<summary> interactif ----
+        mark = goto("/details.html", "Render3 details")
+        shot("edge-details-avant")
+        if BEFORE:
+            got = from_mark(log, mark)
+            print("before details: toggle log=%s" % bool(re.search(r"browser: details toggle", got)))
+        else:
+            markc = qd._log_size(log)
+            hit = False
+            for (xx, yy) in ((200, 156), (140, 156), (280, 156)):
+                click(xx, yy)
+                time.sleep(0.5)
+                if re.search(r"browser: details toggle open=1", from_mark(log, markc)):
+                    hit = True
+                    break
+            if not hit:
+                raise SystemExit("edge-render3: clic sur summary non detecte")
+            time.sleep(0.5)
+            shot("edge-details")
+            print("after details: clic summary ouvre le contenu")
+        print("edge-render3 %s ok" % tag)
+    finally:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()
