@@ -230,11 +230,13 @@ def check_installed_image(qd, disk, base):
     return start, count
 
 
-def run_wizard(qd, mon, log, shot=None):
+def run_wizard(qd, mon, log, shot=None, perso=None):
     """Open the installer icon and walk every wizard screen with the default
     answers (French, AZERTY, first disk, data partition, user 'user', no
-    password, summary, write, reboot). Returns the byte offset of the
-    'installer: opened' marker."""
+    password, personalization, summary, write, reboot). `perso` is an optional
+    (theme_key, accent_key) pair such as ('s', '3') to choose a dark theme and
+    the third accent colour. Returns the byte offset of the 'installer: opened'
+    marker."""
     mark = qd._log_size(log)
     mon.double_click(qd.ICON_X + qd.ICON_W // 2, 428 + 30)
     qd._settings_wait_after(log, mark, r"installer: opened", 20)
@@ -278,6 +280,22 @@ def run_wizard(qd, mon, log, shot=None):
     m = qd._log_size(log)
     mon.key("ret")
     qd._settings_wait_after(log, m, r"installer: step summary", 10)
+    if perso:
+        tkey, akey = perso
+        m = qd._log_size(log)
+        mon.key("p")
+        qd._settings_wait_after(log, m, r"installer: step personalization", 10)
+        time.sleep(0.4)
+        if shot:
+            shot("personnalisation")
+        mon.key(tkey)
+        time.sleep(0.15)
+        mon.key(akey)
+        time.sleep(0.15)
+        mon.key("ret")
+        qd._settings_wait_after(log, m, r"installer: personalization theme=%s accent=%d" %
+                                ("dark" if tkey == "s" else "light", int(akey) - 1), 10)
+        qd._settings_wait_after(log, m, r"installer: step summary", 10)
     time.sleep(0.4)
     if shot:
         shot("resume")
