@@ -1,6 +1,7 @@
 /* WindClone — ATA PIO driver. See ata.h. */
 #include "ata.h"
 #include "ahci.h"
+#include "nvme.h"
 #include "serial.h"
 #include "io.h"
 #include "string.h"
@@ -198,7 +199,7 @@ void ata_init(void)
     memset(slots, 0, sizeof slots);
     static const char *const names[ATA_MAX_DEV] = {
         "primary master", "primary slave",
-        "secondary master", "secondary slave", "ahci0"
+        "secondary master", "secondary slave", "ahci0", "nvme0"
     };
 
     for (int s = 0; s < 4; s++) {
@@ -235,6 +236,20 @@ void ata_init(void)
     } else {
         serial_write("[ata] ahci0: absent\n");
     }
+
+    /* Slot 5 is the NVMe namespace when the machine has an NVMe controller.
+     * Same ata_dev_info shape, so disk.c and FAT treat it like any disk. */
+    nvme_init();
+    if (nvme_present()) {
+        nvme_get_info(&slots[5].info);
+        serial_write("[ata] slot nvme0: ");
+        serial_write(slots[5].info.model[0] ? slots[5].info.model : "NVMe disk");
+        serial_write(", sectors=");
+        ata_print_u64(slots[5].info.sectors);
+        serial_write(" (NVMe)\n");
+    } else {
+        serial_write("[ata] nvme0: absent\n");
+    }
 }
 
 void ata_rescan(void)
@@ -255,6 +270,11 @@ void ata_rescan(void)
         if (ahci_present())
             ahci_get_info(&slots[4].info);
     }
+    if (!nvme_present()) {
+        nvme_init();
+        if (nvme_present())
+            nvme_get_info(&slots[5].info);
+    }
     ata_quiet = 0;
 }
 
@@ -264,6 +284,8 @@ int ata_dev_present(int slot)
         return 0;
     if (slot == 4)
         return ahci_present();
+    if (slot == 5)
+        return nvme_present();
     return slots[slot].info.present;
 }
 
@@ -273,6 +295,8 @@ const struct ata_dev_info *ata_dev(int slot)
         return NULL;
     if (slot == 4)
         return ahci_present() ? &slots[4].info : NULL;
+    if (slot == 5)
+        return nvme_present() ? &slots[5].info : NULL;
     return &slots[slot].info;
 }
 
@@ -282,6 +306,8 @@ uint64_t ata_dev_sectors(int slot)
         return 0;
     if (slot == 4)
         return ahci_sectors();
+    if (slot == 5)
+        return nvme_sectors();
     return slots[slot].info.sectors;
 }
 
@@ -289,7 +315,7 @@ const char *ata_dev_slot_name(int slot)
 {
     static const char *const names[ATA_MAX_DEV] = {
         "primary master", "primary slave",
-        "secondary master", "secondary slave", "ahci0"
+        "secondary master", "secondary slave", "ahci0", "nvme0"
     };
     if (slot < 0 || slot >= ATA_MAX_DEV)
         return "none";
@@ -400,6 +426,8 @@ int ata_dev_flush(int slot)
 {
     if (slot == 4)
         return ahci_flush();
+    if (slot == 5)
+        return nvme_flush();
     if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
         return -1;
     struct ata_slot *d = &slots[slot];
@@ -420,6 +448,11 @@ static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int wri
         if (write)
             return ahci_write(lba, count, buf);
         return ahci_read(lba, count, buf);
+    }
+    if (slot == 5) {
+        if (write)
+            return nvme_write(lba, count, buf);
+        return nvme_read(lba, count, buf);
     }
     if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
         return -1;
