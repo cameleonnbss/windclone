@@ -2550,6 +2550,14 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
             continue;
         if (c == '\r')
             continue;
+        if (c == '\b') {
+            /* Backspace moves the pending line cursor one cell left. This is
+             * what the /bin/sh line editor uses to redraw a line after an
+             * edit in the middle. */
+            if (s->pending_len > 0)
+                s->pending_len--;
+            continue;
+        }
         if (s->awaiting_attr) {
             /* The byte after FS names the pen. Anything else is not a colour
              * request, so it is dropped rather than painted: a stray FS must
