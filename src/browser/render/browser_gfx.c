@@ -4861,6 +4861,7 @@ static int g_items_n;
 static char g_pool[GP_MAX];
 static unsigned g_pool_n;
 static char g_hrefs[GL_MAX][BR_URL_MAX];
+static unsigned char g_href_dl[GL_MAX];   /* link carries <a download> */
 static int g_hrefs_n;
 static struct g_hit g_hits[512];
 struct g_det_hit { int x, y, w, h, node; };
@@ -4909,12 +4910,22 @@ static void g_hit_add(int x, int y, int w, int h, int link)
     hh->clip = 0;
 }
 
-static int g_href_register(const char *href)
+static int g_href_register_ex(const char *href, int dl)
 {
-    for (int i = 0; i < g_hrefs_n; i++) if (seq(g_hrefs[i], href)) return i;
+    for (int i = 0; i < g_hrefs_n; i++) {
+        if (seq(g_hrefs[i], href)) {
+            if (dl) g_href_dl[i] = 1;
+            return i;
+        }
+    }
     if (g_hrefs_n >= GL_MAX) return -1;
     scopy(g_hrefs[g_hrefs_n], BR_URL_MAX, href);
+    g_href_dl[g_hrefs_n] = (unsigned char)(dl ? 1 : 0);
     return g_hrefs_n++;
+}
+static int g_href_register(const char *href)
+{
+    return g_href_register_ex(href, 0);
 }
 
 static int g_style_font(const struct g_style *st)
@@ -6211,9 +6222,10 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
     if (gd_tag_is(ni, "a")) {
         char h[BR_URL_MAX];
         if (gd_get_attr(ni, "href", h, sizeof h) && h[0]) {
-            char res[BR_URL_MAX];
+            char res[BR_URL_MAX], drop[8];
             resolve_link(h, res);
-            int li = g_href_register(res);
+            int isdl = gd_get_attr(ni, "download", drop, sizeof drop);
+            int li = g_href_register_ex(res, isdl);
             if (li >= 0) mylink = li;
         }
     }

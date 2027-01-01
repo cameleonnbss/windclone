@@ -150,5 +150,9 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.906"
+/* 0.1.907 : navigateur, lot telechargements/favoris/recherche : <a download>
+ * declenche un vrai telechargement vers /Telechargements avec panneau,
+ * progression et etat Termine/Echec persiste ; clic droit sur la barre de
+ * favoris supprime ; moteur de recherche local configurable ([search] url=). */
+#define WC_VERSION "0.1.907"
 #endif
