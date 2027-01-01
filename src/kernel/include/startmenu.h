@@ -49,5 +49,6 @@ const char *startmenu_payload(void);
 /* Height and top, for the window manager's damage rectangle. */
 int startmenu_height(int W, int H);
 int startmenu_top(int W, int H);
+int startmenu_pointer(int mx, int my, int left, int W, int H);
 
 #endif

@@ -185,3 +185,16 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Menu Démarrer : épinglés réordonnables par glisser-déposer — 0.1.915
+
+Les vignettes épinglées se déplacent par glisser-déposer : maintenir le clic
+sur une vignette, la déposer sur une autre position de la grille, puis
+relâcher. Le clic simple continue de lancer l'application. L'ordre des
+vignettes est enregistré dans `/startorder` et restauré au redémarrage ; le
+journal série donne `start: pinned drag <clé> <de> -> <vers>` puis
+`start: pinned reordered`.
+
+Scénario QEMU `startdrag914` : glisser Calculatrice (position 0) sur la
+position 2, vérifier que la position 0 lance l'Explorateur, puis redémarrer
+sur le même disque et vérifier que la position 0 lance toujours l'Explorateur.
