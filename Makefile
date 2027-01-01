@@ -25,8 +25,8 @@ QEMU    ?= qemu-system-x86_64
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
 KERNEL_DIRS := init arch/x86 mm sched kernel compat/win32 fs drivers net ipc crypto lib lib/media rust ui/desktop ui/apps ui/games
 KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
-KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
-KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
+KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o build/smp_trampoline_blob.o
+KERNEL_ASM := $(filter-out src/kernel/arch/x86/smp_trampoline.asm,$(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm)))
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
 KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o build/wincraft_ui.o build/htmlui.o build/htmlui_kernel.o
 
@@ -167,6 +167,15 @@ build/compat/win32/win32_math.o: src/kernel/compat/win32/win32_math.c
 build/%.asm.o: src/kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
+
+# Trampoline AP (0.1.910): blob binaire plat embarque dans le noyau.
+build/smp_trampoline.bin: src/kernel/arch/x86/smp_trampoline.asm
+	@mkdir -p build
+	$(NASM) -f bin -o $@ $<
+
+build/smp_trampoline_blob.o: build/smp_trampoline.bin
+	@mkdir -p build
+	cd build && objcopy -I binary -O elf64-x86-64 -B i386:x86-64 smp_trampoline.bin smp_trampoline_blob.o
 
 # Rust kernel module (v0.1.480): src/kernel/rust/wc_text.rs is no_std safe-code UTF-8
 # validation shared with Notepad. rustc emits one relocatable object with no

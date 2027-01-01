@@ -28,6 +28,10 @@
 #include "utime_core.h"
 #include "devfs.h"
 #include "ata.h"
+#include "spinlock.h"
+
+/* Verrou de la table globale des fichiers ouverts (0.1.910). */
+static spinlock_t vfs_lock = SPINLOCK_INIT;
 
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid);
 static void console_write(int fd, const void *buf, uint64_t len);
@@ -902,14 +906,18 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags,
  * it and a slot left half-initialised is a descriptor that points at nothing. */
 static struct open_file *reserve(void)
 {
+    uint64_t irqf;
+    spin_lock_irqsave(&vfs_lock, &irqf);
     for (int i = 0; i < VFS_MAX_OPEN; i++) {
         if (slots[i].used)
             continue;
         memset(&slots[i], 0, sizeof slots[i]);
         slots[i].used = 1;
         live++;
+        spin_unlock_irqrestore(&vfs_lock, irqf);
         return &slots[i];
     }
+    spin_unlock_irqrestore(&vfs_lock, irqf);
     return NULL;
 }
 
@@ -1935,20 +1943,29 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
     return n;
 }
 
+static int64_t vfs_close_locked(struct open_file *f);
+
 int64_t vfs_close(int fd)
 {
-    /* slot_of and not live_file: a descriptor must be releasable even when the
-     * file behind it is gone, or closing after an unlink would leak the slot and
-     * the next open would fail with EMFILE for a program that closed everything
-     * it opened. */
+    uint64_t irqf;
+    spin_lock_irqsave(&vfs_lock, &irqf);
     struct open_file *f = slot_of(fd);
-    if (f == NULL)
+    if (f == NULL) {
+        spin_unlock_irqrestore(&vfs_lock, irqf);
         return WC_EBADF;
+    }
     if (f->refs > 1) {
         f->refs--;
+        spin_unlock_irqrestore(&vfs_lock, irqf);
         return 0;
     }
+    int64_t result = vfs_close_locked(f);
+    spin_unlock_irqrestore(&vfs_lock, irqf);
+    return result;
+}
 
+static int64_t vfs_close_locked(struct open_file *f)
+{
     int64_t result = 0;
     if (f->fat && f->fat_dirty) {
         int wr = fat_write_file(f->fat_vol, f->fat_path,
@@ -1986,10 +2003,15 @@ int64_t vfs_close(int fd)
 
 int vfs_ref(int fd)
 {
+    uint64_t irqf;
+    spin_lock_irqsave(&vfs_lock, &irqf);
     struct open_file *f = slot_of(fd);
-    if (f == NULL)
+    if (f == NULL) {
+        spin_unlock_irqrestore(&vfs_lock, irqf);
         return WC_EBADF;
+    }
     f->refs++;
+    spin_unlock_irqrestore(&vfs_lock, irqf);
     return 0;
 }
 

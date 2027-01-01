@@ -3,6 +3,10 @@
  */
 #include "serial.h"
 #include "io.h"
+#include "spinlock.h"
+
+/* Un seul coeur ecrit a la fois sur COM1 (0.1.910). */
+static spinlock_t serial_lock = SPINLOCK_INIT;
 
 /* --- 16550 UART registers ------------------------------------------ */
 
@@ -40,7 +44,7 @@ static void serial_wait_ready(void)
         ;
 }
 
-void serial_putc(char c)
+static void serial_putc_raw(char c)
 {
     serial_wait_ready();
     outb(DATA, (uint8_t)c);
@@ -50,10 +54,20 @@ void serial_putc(char c)
     }
 }
 
+void serial_putc(char c)
+{
+    uint64_t irqf;
+    spin_lock_irqsave(&serial_lock, &irqf);
+    serial_putc_raw(c);
+    spin_unlock_irqrestore(&serial_lock, irqf);
+}
+
 /* Emit a chunk with at most SERIAL_FIFO bytes in the FIFO at any time. A
  * newline expands to CR+LF, so both bytes count against the limit. */
 static void serial_write_block(const char *s, size_t n)
 {
+    uint64_t irqf;
+    spin_lock_irqsave(&serial_lock, &irqf);
     size_t i = 0;
     while (i < n) {
         serial_wait_ready();
@@ -72,6 +86,7 @@ static void serial_write_block(const char *s, size_t n)
             }
         }
     }
+    spin_unlock_irqrestore(&serial_lock, irqf);
 }
 
 void serial_write(const char *s)
@@ -97,8 +112,11 @@ void serial_write_dec(uint64_t value)
         buf[i++] = (char)('0' + (value % 10));
         value /= 10;
     } while (value != 0);
+    uint64_t irqf;
+    spin_lock_irqsave(&serial_lock, &irqf);
     while (i > 0)
-        serial_putc(buf[--i]);
+        serial_putc_raw(buf[--i]);
+    spin_unlock_irqrestore(&serial_lock, irqf);
 }
 
 /* The signed form, because the interesting numbers in this kernel's log are
