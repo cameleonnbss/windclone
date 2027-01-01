@@ -2703,3 +2703,27 @@ maintenant (printf %s corrige en 0.1.879).
   (sh 204/0, text 362/0, coreutils 308/0, awk 102/0, make 209/209, etc.) ;
   `make -n windclone.iso` rc=0. Non verifie localement : `test-rust`
   (pas de rustc dans cet environnement), deja execute par la CI release.
+
+## Noyau 0.1.885 : memoire protegee par processus
+
+- **Allocation par pages et table de pages par processus.** Chaque processus a
+  son propre CR3 (`p->p4_virt`), sa liste de pages privees (`p->pages[]`) et ses
+  tables de pages dediees. Le PMM alloue les frames, `fork()` partage les pages
+  privees en lecture seule avec `PTE_COW`.
+- **Protection lecture/ecriture.** Un processus ne peut pas ecrire dans la page
+  d'un autre processus : une adresse non mappee ou non inscriptible dans son
+  espace declenche une faute de page en ring 3. `proc_page_fault_cow()` et
+  `proc_page_fault_demand()` traitent les fautes recuperables ; une faute non
+  recuperable tue seulement le processus fautif (`proc_fault_exit`, code `-11`,
+  message `proc: pid N /bin/memattack faulted at 0x12000000 ... killed with
+  signal 11`) sans corrompre le systeme ni les autres processus.
+- **Copy-on-write pour `fork`.** Les pages privees du parent et de l'enfant
+  restent partagees et marquees `PTE_COW` ; la premiere ecriture declenche une
+  copie (`proc: cow copy pid ... va ... old ... new ...`) et la page devient
+  privee. `/bin/cowtest` verifie l'isolation enfant/parent sur les donnees et la
+  pile ; le scenario `memisol` verifie aussi la ligne `proc: cow copy pid`.
+- **Preuve QEMU (`memisol`).** `/bin/memvictim` possede la page 0x12000000 et y
+  ecrit `cafebabe`. `/bin/memattack own` mappe la meme adresse virtuelle et lit
+  sa propre page zero (jamais la valeur de la victime). `/bin/memattack wild`
+  ecrit l'adresse sans la mapper et meurt seul avec le signal 11 (code `-11`) ;
+  `/bin/memvictim` relit sa page intacte (`magic cafebabe`) et rend 0.
