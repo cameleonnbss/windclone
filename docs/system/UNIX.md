@@ -2328,7 +2328,7 @@ haut).
   aussi rejoues rc=0 sur l ISO telechargee de la release GitHub v0.1.850
   (sha256 `cf7b6335cffd7ac12341d225e989e989f35df0ab1e1f6222c985257bbaec28d2`).
 
-## Base Unix 0.1.862 : cinq manques, shell POSIX et rejeu sur ISO (issue #281)
+## Base Unix 0.1.862 : cinq manques, shell POSIX et rejeu sur ISO (issue #285)
 
 - Les cinq premiers manques de ce document sont traites : (1) `nl -b pREGEX`
   (ERE, moteur `uregex.h`) ; (2) `sed` multi-lignes `n`, `N`, `P`, `D`
@@ -2351,7 +2351,7 @@ haut).
   `tests/host/text_tests.sh` 337/0, `tests/host/toybox_tests.sh` 78 ok,
   `tests/host/coreutils_tests.sh` 291/0, `tests/host/tar_tests.sh` 261/0,
   `build/make_host_test` 194/194. Dans l ISO : scenarios QEMU `shelltest`,
-  `texttools`, `toytools`, `coreutils` rc=0 (controles 0.1.860 ajoutes aux
+  `texttools`, `toytools`, `coreutils` rc=0 (controles 0.1.862 ajoutes aux
   scripts `rootfs/tmp/shelltest.sh`, `texttest.sh`, `toytest.sh`).
   QEMU/xorriso/nasm ont ete recuperes par paquets Ubuntu noble extraits
   dans `/tmp/sysroot` pour ce bac a sable (non versionnes).
