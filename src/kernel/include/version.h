@@ -75,5 +75,10 @@
  * melee (critique, recul, armure, bouclier), table d'enchantement (Puissance,
  * Protection), experience. */
 
-#define WC_VERSION "0.1.889"
+/* 0.1.890 : noyau, multitache stable (preemption par vruntime a granularite
+ * tick pour deux taches de meme niveau, issue #301) et signaux reels
+ * (SIGTERM, SIGINT, SIGCHLD, Ctrl+C sensible a SIG_IGN et aux handlers,
+ * statut recuperable via waitpid). */
+
+#define WC_VERSION "0.1.890"
 #endif
