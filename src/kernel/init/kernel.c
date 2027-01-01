@@ -42,6 +42,7 @@
 #include "icons.h"
 #include "initrd.h"
 #include "vfs.h"
+#include "account_files.h"
 #include "mount.h"
 #include "module.h"
 #include "tmpfs.h"
@@ -696,6 +697,7 @@ void kmain_c(void)
         disk_init();
         fat16_init();
         mounts_register_fat();
+        account_files_seed();
         perf_mark("disk");
         if (!boot_recovery_mode) update_boot();
         if (!boot_recovery_mode) desktop_account_load();

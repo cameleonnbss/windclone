@@ -593,7 +593,7 @@ static int test_proc_sys_more(void)
 }
 
 /* statfs (0.1.573): real counters from the live stores.  The tmpfs numbers
- * must move when a file is written and come back when it is removed; /etc/passwd
+ * must move when a file is written and come back when it is removed; /etc/motd
  * lives in the read-only archive; /proc and /sys are virtual. */
 static int test_statfs(void)
 {
@@ -648,7 +648,7 @@ static int test_statfs(void)
         st.ffree != before.ffree)
         return 23;
 
-    if (wc_statfs("/etc/passwd", &st) != 0 || !wc_streq(st.fstype, "initrd"))
+    if (wc_statfs("/etc/motd", &st) != 0 || !wc_streq(st.fstype, "initrd"))
         return 15;
     if (st.blocks == 0 || st.bfree != 0 || st.bavail != 0 || st.files == 0)
         return 16;

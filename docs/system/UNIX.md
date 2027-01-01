@@ -2952,3 +2952,48 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   (`WC_HOST_ROOT`) : liens et marques `on`/`off`, script inchange, statut
   `0`/`3` sur processus vivant/zombie, `--status-all` `[ + ]`/`[ - ]`,
   `start`/`stop`/`restart` et actions inconnues.
+
+## Base Unix 0.1.905 : comptes et droits (issue #345)
+
+- Les bases de comptes sont de vrais fichiers tmpfs inscriptibles : `/etc/passwd`
+  (`nom:x:uid:gid:gecos:home:shell`), `/etc/group` (`nom:x:gid:membres`),
+  `/etc/shadow` (`nom:$ws1$<sel>$<sha256(sel:motdepasse)>:0:0:99999:7:::`) et
+  `/etc/sudoers`. Ils sont exclus de l'initrd et seeds par le noyau
+  (`src/kernel/fs/account_files.c`) au premier boot, puis conserves par le
+  stockage disque ; une restauration disque existante n'est pas ecrasee.
+- Comptes : `useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-G GROUPES] [-m]
+  NOM` ajoute l'entree dans `/etc/passwd`, cree le groupe prive (gid libre) et
+  le dossier personnel avec `-m` (proprietaire NOM, mode 0755), ajoute les
+  groupes supplementaires avec `-G` (liste separee par des virgules).
+  `userdel [-r] NOM` retire `/etc/passwd`, `/etc/shadow`, les membres des
+  groupes et le groupe prive inutilise ; `-r` supprime le dossier personnel.
+  `passwd NOM` demande deux fois le mot de passe, stocke un sel et un SHA-256
+  au format shadow standard (mode 0600), `-l` verrouille, `-d` retire ;
+  `sudo passwd` ou root peut changer le mot de passe d'un autre compte.
+- Groupes : `groupadd [-g GID] NOM`, `groupdel NOM` (refuse le groupe primaire
+  d'un compte), `usermod -aG GROUPES NOM` (ajout) ou `-G GROUPES NOM`
+  (remplacement), `groups [NOM]` lit `/etc/group` (groupe primaire et liste de
+  membres). `id` et `getent` lisent les memes fichiers.
+- `sudo` (setuid root) lit `/etc/sudoers` : regles `NOM ALL=(ALL) ALL`,
+  `NOM ALL=(root) NOPASSWD: CMD...` et `%groupe ALL=(ALL) ALL`. Le appelant est
+  identifie par `ruid` conserve par le noyau ; une regle sans `NOPASSWD:`
+  demande le mot de passe de l'appelant et le verifie contre `/etc/shadow`.
+  `-u NOM` choisit l'utilisateur cible, `-l` liste les regles, `-n` refuse
+  l'invite. Un utilisateur non autorise recoit `sudo: NOM is not allowed to
+  run CMD` et le code 1.
+- Droits : `umask` (builtin shell et `/bin/umask`) s'applique a la creation
+  des fichiers (`0666 & ~umask`) et dossiers (`mode & ~umask`) ; `chmod`
+  accepte octal et symbolique (`u+x`, `g-w`, `o=r`, `a=...`) ; `chown
+  NOM:GROUPE` n'est permis qu'a root (le noyau refuse aussi le changement de
+  groupe par un simple proprietaire) ; un acces refuse renvoie `Permission
+  denied` (redirections shell comprises).
+- Limites : pas de table supplementaire de gids par processus (les groupes
+  sont resolus par `/etc/group`) ; pas de hachage crypt(3) systeme, le format
+  shadow utilise `$ws1$`+SHA-256 ; QEMU absent du bac a sable, le scenario
+  `unixusers` (`rootfs/tmp/unixusers.sh` + `unixusers_persist.sh`) est fourni
+  avec les nouveaux controles mais n'a pas ete rejoue ici. Preuves hotes :
+  `make test-cxx` rc=0 (`users_test` 64/0), compilation de `useradd`,
+  `userdel`, `groupadd`, `groupdel`, `usermod`, `passwd`, `sudo`, `groups`,
+  `chown`, `chmod`, `sh`, `systest`, `account_files.o`, `vfs.o`, `kernel.o`
+  rc=0, et test hote temporaire des helpers `account.h` (format shadow,
+  mot de passe, groupes, sudo `%groupe`) rc=0.

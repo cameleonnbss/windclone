@@ -1,12 +1,13 @@
 /* WindClone — /bin/sudo: run one command as another account (setuid root).
  *
  * Usage: sudo [-u USER] [-n] [-l] [--] CMD [ARGS...]
- *   Policy comes from /etc/sudoers plus the overlay /var/lib/users/sudoers:
- *     user ALL=(root) NOPASSWD: /bin/id, /bin/useradd
+ *   Policy comes from /etc/sudoers:
+ *     user ALL=(ALL) ALL
+ *     %staff ALL=(ALL) ALL
  *   The caller is identified through ruid (kept by the kernel across the
  *   setuid exec).  A rule without NOPASSWD: asks for the caller's password
- *   from /var/lib/users/shadow.  Only the listed commands run; anything else
- *   is refused.  `sudo -l` prints the caller's rules.
+ *   from /etc/shadow.  Only the listed commands run; anything else is
+ *   refused.  `sudo -l` prints the caller's rules.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -34,13 +35,15 @@ static int su_line_user_matches(const char *line, const char *caller)
         line++;
     if (*line == '\0' || *line == '#')
         return 0;
-    int i = 0;
-    while (caller[i] && line[i] == caller[i])
-        i++;
-    if (caller[i] != '\0')
-        return 0;
-    return line[i] == ' ' || line[i] == '\t' || line[i] == '\0' ||
-           line[i] == '\n';
+    char tok[64];
+    int n = 0;
+    while (*line && *line != ' ' && *line != '\t' && *line != '\n' &&
+           n < (int)sizeof tok - 1)
+        tok[n++] = *line++;
+    tok[n] = '\0';
+    if (tok[0] == '%')
+        return tok[1] != '\0' && account_in_group(caller, tok + 1);
+    return wc_streq(tok, caller) || wc_streq(tok, "ALL");
 }
 
 static int su_list(const char *caller)

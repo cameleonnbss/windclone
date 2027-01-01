@@ -344,6 +344,18 @@ static void err2(const char *a, const char *b, const char *c)
     err_str("\n");
 }
 
+static const char *sh_errno_text(long e)
+{
+    if (e == WC_EACCES) return "Permission denied";
+    if (e == WC_ENOENT) return "No such file or directory";
+    if (e == WC_EISDIR) return "Is a directory";
+    if (e == WC_ENOTDIR) return "Not a directory";
+    if (e == WC_EPERM) return "Operation not permitted";
+    if (e == WC_ENOSPC) return "No space left on device";
+    if (e == WC_EROFS) return "Read-only file system";
+    return "error";
+}
+
 static int sh_isdigit(int c) { return c >= '0' && c <= '9'; }
 static int sh_isalpha(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 static int sh_isalnum(int c) { return sh_isalpha(c) || sh_isdigit(c); }
@@ -3985,7 +3997,8 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
             int tfd = rs[i].fd >= 0 ? rs[i].fd : 0;
             long fd = wc_open(t);
             if (fd < 0) {
-                err2("sh: ", t, ": cannot open");
+                err2("sh: ", t, ": ");
+                err2(sh_errno_text(fd), NULL, NULL);
                 return -1;
             }
             if (fd != tfd) {
@@ -3999,7 +4012,8 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
             int tfd = rs[i].fd >= 0 ? rs[i].fd : 1;
             long fd = open_out(t, rs[i].type == R_APPEND);
             if (fd < 0) {
-                err2("sh: ", t, ": cannot write");
+                err2("sh: ", t, ": ");
+                err2(sh_errno_text(fd), NULL, NULL);
                 return -1;
             }
             if (fd != tfd) {
@@ -4013,7 +4027,8 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
             int tfd = rs[i].fd >= 0 ? rs[i].fd : 2;
             long fd = open_out(t, rs[i].type == R_ERRAPPEND);
             if (fd < 0) {
-                err2("sh: ", t, ": cannot write");
+                err2("sh: ", t, ": ");
+                err2(sh_errno_text(fd), NULL, NULL);
                 return -1;
             }
             if (fd != tfd) {

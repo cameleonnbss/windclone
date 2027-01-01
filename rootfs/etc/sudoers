@@ -1,7 +1,8 @@
-# WindClone sudoers — read-only base policy (root can add rules in
-# /var/lib/users/sudoers).  Format:
+# WindClone sudoers - base policy (seeded in /etc/sudoers, editable by root).
+# Format:
 #   user HOST=(runas) [NOPASSWD:] /path/to/command[, /path/to/other]
+#   %group HOST=(ALL) ALL
 root ALL=(ALL) NOPASSWD: ALL
-user ALL=(root) NOPASSWD: /bin/id, /bin/useradd, /bin/userdel, /bin/passwd, /bin/chown, /bin/chgrp, /bin/crontab, /bin/crond, /bin/atd, /bin/login, /bin/getty, /bin/tee
+user ALL=(root) NOPASSWD: /bin/id, /bin/useradd, /bin/userdel, /bin/passwd, /bin/groupadd, /bin/groupdel, /bin/usermod, /bin/chown, /bin/chgrp, /bin/crontab, /bin/crond, /bin/atd, /bin/login, /bin/getty, /bin/tee, /bin/grep
 user ALL=(alice) NOPASSWD: /bin/id
 alice ALL=(root) /bin/id

@@ -1,10 +1,10 @@
-/* WindClone — /bin/useradd: add an account to the writable user overlay.
+/* WindClone — /bin/useradd: add an account to /etc/passwd.
  *
- * Usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-c GECOS] [-m] NAME
- *   Root only (use `sudo useradd ...`).  The account is appended to
- *   /var/lib/users/passwd and a matching group is added to
- *   /var/lib/users/group.  -m creates the home directory owned by the new
- *   account.  The password stays locked until `passwd NAME` sets one.
+ * Usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-G GROUPS] [-m] NAME
+ *   Root only (use `sudo useradd ...`).  -m creates the home directory owned
+ *   by the new account, -s selects the login shell, -G adds the account to
+ *   supplementary groups (comma separated).  The password stays locked until
+ *   `passwd NAME` sets one.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -16,8 +16,7 @@ static int ua_valid_name(const char *s)
         return 0;
     if (!((s[0] >= 'a' && s[0] <= 'z') || s[0] == '_'))
         return 0;
-    int n = 0;
-    for (; s[n]; n++) {
+    for (int n = 0; s[n]; n++) {
         char c = s[n];
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
               c == '_' || c == '-'))
@@ -44,6 +43,27 @@ static int ua_parse_u32(const char *s, uint32_t *out)
     return 0;
 }
 
+static const char *ua_next_group(const char *list, char *out, int cap)
+{
+    if (list == NULL || *list == '\0')
+        return NULL;
+    const char *p = list;
+    while (*p == ',' || *p == ' ' || *p == '\t')
+        p++;
+    if (*p == '\0')
+        return NULL;
+    int n = 0;
+    while (*p && *p != ',' && *p != ' ' && *p != '\t') {
+        if (n + 1 < cap)
+            out[n++] = *p;
+        p++;
+    }
+    out[n] = '\0';
+    while (*p == ',' || *p == ' ' || *p == '\t')
+        p++;
+    return p;
+}
+
 void _start(int argc, char **argv)
 {
     if (wc_getuid() != 0) {
@@ -57,15 +77,17 @@ void _start(int argc, char **argv)
     uint32_t uid = 0, gid = 0;
     int have_uid = 0, have_gid = 0, make_home = 0;
     const char *home = NULL, *shell = "/bin/sh", *name = NULL;
+    const char *groups = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (wc_streq(a, "-h") || wc_streq(a, "--help")) {
-            ut_err("usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-m] NAME\n");
+            ut_err("usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-G GROUPS] [-m] NAME\n");
             wc_exit(0);
         } else if (wc_streq(a, "-m")) {
             make_home = 1;
         } else if (wc_streq(a, "-u") || wc_streq(a, "-g") ||
-                   wc_streq(a, "-d") || wc_streq(a, "-s")) {
+                   wc_streq(a, "-d") || wc_streq(a, "-s") ||
+                   wc_streq(a, "-G")) {
             if (i + 1 >= argc) {
                 ut_err2("useradd: option needs a value: ", a);
                 wc_exit(2);
@@ -85,8 +107,10 @@ void _start(int argc, char **argv)
                 have_gid = 1;
             } else if (wc_streq(a, "-d")) {
                 home = v;
-            } else {
+            } else if (wc_streq(a, "-s")) {
                 shell = v;
+            } else {
+                groups = v;
             }
         } else if (a[0] == '-' && a[1] != '\0') {
             ut_err3("useradd: invalid option '", a, "'");
@@ -99,7 +123,7 @@ void _start(int argc, char **argv)
         }
     }
     if (name == NULL) {
-        ut_err("usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-m] NAME\n");
+        ut_err("usage: useradd [-u UID] [-g GID] [-d HOME] [-s SHELL] [-G GROUPS] [-m] NAME\n");
         wc_exit(2);
     }
     if (!ua_valid_name(name)) {
@@ -117,7 +141,6 @@ void _start(int argc, char **argv)
         wc_exit(1);
     }
     if (!have_uid) {
-        /* first free uid starting at 1001 above the base accounts */
         uint32_t cand = 1001;
         for (;;) {
             struct wp_user u;
@@ -134,13 +157,31 @@ void _start(int argc, char **argv)
             wc_exit(1);
         }
     }
-    if (!have_gid)
+    if (!have_gid) {
+        /* Private group gid: start at the uid, skipping gids already used by
+         * another group so a supplementary group never collides. */
+        struct wp_group g;
         gid = uid;
-    else {
+        while (wp_find_group_gid(grb, gid, &g))
+            gid++;
+    } else {
         struct wp_group g;
         if (!wp_find_group_gid(grb, gid, &g)) {
             ut_err("useradd: gid does not exist\n");
             wc_exit(1);
+        }
+    }
+
+    /* Validate every supplementary group before touching the databases. */
+    if (groups != NULL) {
+        const char *rest = groups;
+        char gname[WP_NAME_MAX];
+        while ((rest = ua_next_group(rest, gname, (int)sizeof gname)) != NULL) {
+            struct wp_group g;
+            if (!wp_find_group_name(grb, gname, &g)) {
+                ut_err2("useradd: unknown group '", gname);
+                wc_exit(1);
+            }
         }
     }
 
@@ -177,11 +218,25 @@ void _start(int argc, char **argv)
     for (; shell[sk] && sk < WP_SHELL_MAX - 1; sk++) u.shell[sk] = shell[sk];
     u.shell[sk] = '\0';
     if (account_append_user(&u, 0) != 0) {
-        ut_err("useradd: cannot write /var/lib/users/passwd\n");
+        ut_err("useradd: cannot write /etc/passwd\n");
         wc_exit(1);
     }
-    if (!wp_find_group_name(grb, name, &gtmp))
-        account_append_group_name(name, gid);
+    if (!wp_find_group_name(grb, name, &gtmp)) {
+        if (account_append_group_name(name, gid) != 0) {
+            ut_err("useradd: cannot write /etc/group\n");
+            wc_exit(1);
+        }
+    }
+    if (groups != NULL) {
+        const char *rest = groups;
+        char gname[WP_NAME_MAX];
+        while ((rest = ua_next_group(rest, gname, (int)sizeof gname)) != NULL) {
+            if (account_add_user_to_group(name, gname) != 0) {
+                ut_err2("useradd: cannot add to group '", gname);
+                wc_exit(1);
+            }
+        }
+    }
     if (make_home) {
         if (ut_mkdir_p(home) != 0) {
             ut_err2("useradd: cannot create home '", home);

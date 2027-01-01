@@ -4,8 +4,8 @@
  *   No USER changes the caller's own password; another name needs root.
  *   The new password is read twice from stdin (a pipe works for scripts).
  *   -d removes the shadow entry (no password, su denies it), -l locks it.
- *   Accounts live in /etc/passwd plus /var/lib/users/passwd; hashes live in
- *   /var/lib/users/shadow (SHA-256 with a per-entry salt).
+ *   Accounts live in /etc/passwd; hashes live in /etc/shadow in the standard
+ *   name:$ws1$<salt>$<sha256(salt:password)>:... format.
  *
  * SPDX-License-Identifier: MIT
  */

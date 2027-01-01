@@ -29,15 +29,12 @@ static inline int pv_parse_uid_field(const char *s, const char **end,
     return 1;
 }
 
-/* Read /etc/passwd then /var/lib/users/passwd into buf. */
+/* Read /etc/passwd into buf. */
 static inline long pv_read_users(char *buf, int cap)
 {
     long n = ut_read_file("/etc/passwd", buf, cap - 1);
     if (n < 0)
         n = 0;
-    long o = ut_read_file("/var/lib/users/passwd", buf + n, cap - 1 - (int)n);
-    if (o > 0)
-        n += o;
     if (n >= cap)
         n = cap - 1;
     buf[n] = '\0';

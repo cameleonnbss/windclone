@@ -139,5 +139,11 @@
  * par ordre numerique puis /etc/rc.local, journalisation, et superviseur
  * PID 1 relancant les entrees respawn de /etc/inittab. */
 
-#define WC_VERSION "0.1.904"
+/* 0.1.905 : base Unix, comptes et droits : /etc/passwd, /etc/group,
+ * /etc/shadow et /etc/sudoers inscriptibles (seed noyau, hors initrd),
+ * useradd -m -s -G, userdel -r, passwd, groupadd, groupdel, usermod -aG,
+ * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
+ * umask/chmod/chown (root uniquement), refus Permission denied. */
+
+#define WC_VERSION "0.1.905"
 #endif

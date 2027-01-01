@@ -17,6 +17,7 @@
 #define WP_NAME_MAX 32
 #define WP_DIR_MAX  64
 #define WP_SHELL_MAX 64
+#define WP_MEMBERS_MAX 192
 
 struct wp_user {
     char     name[WP_NAME_MAX];
@@ -29,6 +30,7 @@ struct wp_user {
 struct wp_group {
     char     name[WP_NAME_MAX];
     uint32_t gid;
+    char     members[WP_MEMBERS_MAX];
 };
 
 static inline int wp_isdigit(char c)
@@ -128,7 +130,8 @@ static inline int wp_parse_group(const char *line, struct wp_group *g)
     if (*line == '\0' || *line == '\n' || *line == '\r' || *line == '#')
         return 0;
     struct wp_group tmp;
-    char pw[32], gidbuf[16], members[128];
+    char pw[32], gidbuf[16];
+    tmp.members[0] = '\0';
     const char *p = line;
     if (wp_field(&p, tmp.name, sizeof tmp.name) != 0 || tmp.name[0] == '\0')
         return 0;
@@ -137,7 +140,7 @@ static inline int wp_parse_group(const char *line, struct wp_group *g)
     if (wp_field(&p, gidbuf, sizeof gidbuf) != 0 ||
         wp_parse_u32(gidbuf, &tmp.gid) != 0)
         return 0;
-    if (wp_field(&p, members, sizeof members) != 0)
+    if (wp_field(&p, tmp.members, sizeof tmp.members) != 0)
         return 0;
     *g = tmp;
     return 1;

@@ -1,6 +1,6 @@
 /* WindClone — /bin/chown: change file owner and group (-R, numeric or names).
- * Names are resolved from /etc/passwd + /etc/group and their writable
- * overlays in /var/lib/users (0.1.676).
+ * Names are resolved from /etc/passwd and /etc/group; only root may change
+ * ownership (kernel enforces perm_can_chown).
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 #include "account.h"

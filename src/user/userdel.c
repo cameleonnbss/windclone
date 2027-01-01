@@ -1,9 +1,9 @@
-/* WindClone — /bin/userdel: remove an overlay account.
+/* WindClone — /bin/userdel: remove an account from /etc/passwd.
  *
  * Usage: userdel [-r] NAME
- *   Root only.  Accounts from the read-only /etc/passwd (root, user) cannot
- *   be removed; overlay accounts added by useradd are removed from
- *   /var/lib/users/{passwd,group,shadow}.  -r removes the home directory.
+ *   Root only.  The account is removed from /etc/passwd, /etc/shadow and from
+ *   every group's member list; a private group with the same name is removed
+ *   too when no other account uses its gid.  -r removes the home directory.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -28,6 +28,29 @@ static int ud_in_file(const char *path, const char *name)
                 line[k] = buf[p + k];
             line[ll] = '\0';
             if (account_line_key(line, name))
+                return 1;
+        }
+        p = (e < n) ? e + 1 : n;
+    }
+    return 0;
+}
+
+static int ud_gid_used(const char *passwd_text, uint32_t gid)
+{
+    long p = 0;
+    long n = (long)wc_strlen(passwd_text);
+    while (p < n) {
+        long e = p;
+        while (e < n && passwd_text[e] != '\n')
+            e++;
+        char line[256];
+        long ll = e - p;
+        if (ll < (long)sizeof line) {
+            for (long k = 0; k < ll; k++)
+                line[k] = passwd_text[p + k];
+            line[ll] = '\0';
+            struct wp_user u;
+            if (wp_parse_user(line, &u) && u.gid == gid)
                 return 1;
         }
         p = (e < n) ? e + 1 : n;
@@ -63,15 +86,16 @@ void _start(int argc, char **argv)
         ut_err("usage: userdel [-r] NAME\n");
         wc_exit(2);
     }
-    static char pwb[ACCOUNT_BUF_MAX];
+    static char pwb[ACCOUNT_BUF_MAX], grb[ACCOUNT_BUF_MAX];
     account_read_users(pwb, (int)sizeof pwb);
+    account_read_groups(grb, (int)sizeof grb);
     struct wp_user u;
     if (!wp_find_user_name(pwb, name, &u)) {
         ut_err2("userdel: unknown user '", name);
         wc_exit(1);
     }
-    if (!ud_in_file(ACCOUNT_PASSWD, name)) {
-        ut_err2("userdel: cannot remove base account '", name);
+    if (!ud_in_file(ACCOUNT_PASSWD, name) || wc_streq(name, "root")) {
+        ut_err2("userdel: cannot remove account '", name);
         wc_exit(1);
     }
     if (account_overlay_remove(ACCOUNT_PASSWD, name) != 0 ||
@@ -79,7 +103,19 @@ void _start(int argc, char **argv)
         ut_err("userdel: cannot update user database\n");
         wc_exit(1);
     }
-    account_overlay_remove(ACCOUNT_GROUP, name);
+    if (account_remove_user_groups(name) != 0) {
+        ut_err("userdel: cannot update /etc/group\n");
+        wc_exit(1);
+    }
+    struct wp_group g;
+    if (wp_find_group_name(grb, name, &g)) {
+        /* Re-read passwd after removal: only drop the private group when no
+         * remaining account still has it as primary group. */
+        static char left[ACCOUNT_BUF_MAX];
+        account_read_users(left, (int)sizeof left);
+        if (!ud_gid_used(left, g.gid))
+            (void)account_overlay_remove(ACCOUNT_GROUP, name);
+    }
     if (remove_home && u.dir[0] == '/' && !wc_streq(u.dir, "/")) {
         char *av[4];
         av[0] = (char *)"rm";
