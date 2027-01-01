@@ -94,5 +94,9 @@
  * graine, cout en niveaux et en lapis, 7 enchantements aux effets reels),
  * armure visible sur le bras en vue subjective. */
 
-#define WC_VERSION "0.1.893"
+/* 0.1.894 : base Unix, shell POSIX (parametres speciaux en accolades, quoting
+ * des mots de remplacement, $@ non quote et glob, here-doc/here-string,
+ * traps EXIT/INT/TERM et listing) et rejeu ISO. */
+
+#define WC_VERSION "0.1.894"
 #endif

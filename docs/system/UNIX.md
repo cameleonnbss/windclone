@@ -2727,3 +2727,41 @@ maintenant (printf %s corrige en 0.1.879).
   sa propre page zero (jamais la valeur de la victime). `/bin/memattack wild`
   ecrit l'adresse sans la mapper et meurt seul avec le signal 11 (code `-11`) ;
   `/bin/memvictim` relit sa page intacte (`magic cafebabe`) et rend 0.
+
+## Base Unix 0.1.894 : shell POSIX (expansions, here-doc/here-string, traps) (issue #315)
+
+Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
+
+- Les cinq manques traites : (1) expansions de variables : parametres
+  speciaux en accolades `${?}`, `${$}`, `${!}`, `${-}`, `${#}`, `${#?}`,
+  `${#-}` ; `$$` reste le pid du shell dans les sous-shells et les
+  substitutions de commande ; le mot de `${v:-word}` / `${v:+word}` tient
+  compte des quotes internes (les espaces quotes ne coupent pas, les espaces
+  nus coupent), `~` n'est pas expanse dans `"${v:-~}"` mais l'est hors
+  quotes ; le globbing s'applique apres expansion d'une variable ou d'un mot
+  par defaut (`v='*.txt'; echo $v`) ; `$@` non quote decoupe chaque
+  parametre sur IFS et colle le prefixe au premier champ et le suffixe au
+  dernier (`x$@y`) ; les offsets de `${v:$i:$n}` sont des expressions
+  arithmetiques preprocessees. (2) here-documents : le scanner du corps
+  expanse suit les quotes, les backslash et les parentheses de `case` dans
+  `$(...)` (et les quotes dans `${...}`), donc `$(case x in x) echo ok;;
+  esac)` et `$(echo "a)b")` s'expansent correctement. (3) here-strings :
+  le fichier temporaire `/tmp/.shhs...` est supprime juste apres son
+  ouverture, donc une boucle de 300 here-strings ne sature plus la table de
+  fichiers tmpfs. (4) traps : `trap` sans argument liste les traps actifs
+  (`trap -- 'cmd' EXIT|HUP|INT|TERM`, ignore affiche `''`), `exit N` dans un
+  trap EXIT fixe le code final, les traps sont reinitialises dans les
+  sous-shells et les enfants (le trap EXIT du parent ne s'execute plus deux
+  fois), les noms `SIGINT`/`SIGTERM`/`SIGHUP` sont acceptes. (5) tests hotes
+  et ISO mis a jour, docs et release.
+- Preuves hotes : `tests/host/sh_tests.sh` 204 -> 235/0 ; `make test-cxx`
+  rc=0 (sh 235/0, text 362/0, coreutils 308/0, awk 102/0, make 209/209,
+  sh_core 69/0, etc.) ; `make -j4 test-cxx` a echoue sur une course
+  parallele preexistante autour de `build/wc_host.o` (regles generiques
+  partagees), hors changement de ce lot ; `make -n windclone.iso` rc=0.
+- Limites restantes : pas de table Unicode complete hors script couverts,
+  motifs `${v#pat}` / `${v%pat}` limites au moteur partage, pas de
+  `trap -p`, pas de listes de traps autres que HUP/INT/TERM/EXIT, pas de
+  here-string `N<<<` avec numero de descripteur.
+- ISO de release, sha256, `sha256sum -c` et rejeu des scenarios QEMU sur
+  l'ISO telechargee notes apres publication.

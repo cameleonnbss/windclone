@@ -488,6 +488,64 @@ st=$?
 check trap_exit_real x "$st:$r" "5:A
 E"
 
+# 0.1.894 : parametres speciaux, quoting, $@, glob, trap, here-doc.
+set --
+false
+r="${?}|${#}|${#?}"
+check special_brace x "$r" '1|0|1'
+set -- a b c
+check special_hash x "${#}" 3
+r="${#-}"; set -x; r2="${-}"; set +x
+case $r2 in *x*) check special_flags x "${#r}" 0;; *) check special_flags x "$r2" x;; esac
+unset u
+r=${u:-"a b"}
+check default_quoted x "$r" 'a b'
+r=$(printf '[%s]' ${u:-a b"c d"e})
+check default_mixed x "$r" '[a][bc de]'
+HOME=/home/test
+r=$(echo "${u:-~}"); r2=$(echo ${u:-~})
+check tilde_quoted x "$r|$r2" '~/home/test'
+set -- "a b" "c d"
+r=$(printf '[%s]' $@)
+check at_unquoted_split x "$r" '[a][b][c][d]'
+r=$(printf '[%s]' x$@y)
+check at_unquoted_concat x "$r" '[xa][b][c][dy]'
+mkdir -p /tmp/shgl2; : > /tmp/shgl2/a.txt; : > /tmp/shgl2/b.txt
+v='*.txt'
+r=$(cd /tmp/shgl2; echo $v)
+check glob_var x "$r" 'a.txt b.txt'
+rm -rf /tmp/shgl2
+v=abcdef; i=2; n=3
+check substr_arith x "${v:$i:$n}" cde
+p=$$
+r=$( (echo $$) )
+check pid_subshell x "$r|$p" "$p|$p"
+trap 'echo E' EXIT; trap 'echo T' TERM
+r=$(trap)
+trap - EXIT; trap - TERM
+check trap_list x "$r" "trap -- 'echo E' EXIT
+trap -- 'echo T' TERM"
+r=$( (trap 'echo P' EXIT; echo hi) )
+check trap_subshell_reset x "$r" "hi
+P"
+r=$( (trap '' INT; trap) )
+check trap_list_ignore x "$r" "trap -- '' INT"
+(exit 0); r=$( (trap 'exit 5' EXIT; exit 0) ); st=$?
+check trap_exit_override x "$st" 5
+r=$(cat <<EOF
+$(case x in x) echo ok;; esac)
+EOF
+)
+check heredoc_cmdsub_case x "$r" ok
+r=$(cat <<EOF
+${x:-"a}b"}
+EOF
+)
+check heredoc_nested_brace x "$r" 'a}b'
+i=0
+while [ $i -lt 300 ]; do read v <<< x; i=$((i + 1)); done
+check herestring_many x "$v" x
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else
