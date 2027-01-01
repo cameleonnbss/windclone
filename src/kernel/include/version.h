@@ -80,5 +80,11 @@
  * (SIGTERM, SIGINT, SIGCHLD, Ctrl+C sensible a SIG_IGN et aux handlers,
  * statut recuperable via waitpid). */
 
-#define WC_VERSION "0.1.890"
+/* 0.1.891 : lot Windows 11 verifie et teste (issue #305) : desinstallation
+ * reelle d'une application, Explorateur tuiles/details reels et F2 avec
+ * extension conservee, Bloc-notes Ctrl+F/Ctrl+H/Remplacer tout, bureaux
+ * virtuels (vue Win+Tab, creation, changement, fermeture, fenetres reparties)
+ * avec un scenario QEMU dedie par point (w11891u, w11891e, w11891n, w11891v). */
+
+#define WC_VERSION "0.1.891"
 #endif

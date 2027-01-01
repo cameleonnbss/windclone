@@ -629,6 +629,18 @@ static void widgets_rect(int W, int H, int *x, int *y, int *w, int *h)
 #define VDESK_MAX 4
 static int current_desktop = 0;
 static int desktop_count = 1;
+
+/* Windows really visible on the current virtual desktop. */
+static int taskview_window_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open && !wins[i].min &&
+            (wins[i].desktop == -1 || wins[i].desktop == current_desktop))
+            n++;
+    return n;
+}
+
 static int prev_cursor_mask;   /* last border mask the cursor showed (for the edge) */
 static int laid_out;
 
@@ -11644,6 +11656,13 @@ void desktop_key(int ev)
         tv_open = !tv_open;
         painted_once = 0;
         klog(tv_open ? "wm: task view opened" : "wm: task view closed");
+        if (tv_open) {
+            serial_write("wm: task view windows ");
+            serial_write_dec((uint64_t)taskview_window_count());
+            serial_write(" desktop ");
+            serial_write_dec((uint64_t)(current_desktop + 1));
+            serial_write("\n");
+        }
         break;
 
     case WC_SYS_HELP:
@@ -13222,8 +13241,14 @@ static void tb_activate_id(int id)
     }
     if (id < 0 || id >= WIN_TOTAL || !wins[id].open)
         return;
-    if (wins[id].desktop != -1 && wins[id].desktop != current_desktop)
+    if (wins[id].desktop != -1 && wins[id].desktop != current_desktop) {
         current_desktop = wins[id].desktop;
+        serial_write("wm: virtual desktop follow window id=");
+        serial_write_dec((uint64_t)id);
+        serial_write(" desktop ");
+        serial_write_dec((uint64_t)(current_desktop + 1));
+        serial_write("\n");
+    }
     int gids[WIN_TOTAL];
     int gn = task_group_of(id, gids, WIN_TOTAL);
     if (gn <= 1) {
@@ -14407,6 +14432,13 @@ static void handle_press(int mx, int my, int W, int H)
             tv_open = !tv_open;
             painted_once = 0;
             klog(tv_open ? "wm: task view opened" : "wm: task view closed");
+            if (tv_open) {
+                serial_write("wm: task view windows ");
+                serial_write_dec((uint64_t)taskview_window_count());
+                serial_write(" desktop ");
+                serial_write_dec((uint64_t)(current_desktop + 1));
+                serial_write("\n");
+            }
             return;
         }
         if (id == -4) {

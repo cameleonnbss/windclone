@@ -36766,6 +36766,300 @@ def run_w11837maj_scenario(iso, shot=None):
     print("    ok: w11837maj -> recherche MAJ %s -> %s, telechargement 0%%..100%%, paquet verifie, redemarrage propose puis declenche" % (cur_ver, nxt_ver))
 
 
+def run_w11891u_scenario(iso, shot=None):
+    """Point 1 (0.1.891) : Parametres > Applications liste les programmes
+    installes, refuse les applis systeme et desinstalle reellement une appli
+    (fichier /bin retire, entree du menu Demarrer retiree, liste mise a jour)."""
+    disk = _fresh_disk("w11891u")
+    log, monp, qmpp = ("/tmp/wc-w11891u.log", "/tmp/wc-w11891u-mon", "/tmp/wc-w11891u-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 4, "applications")
+        _settings_wait(log, r"settings: apps count=\d+", 20)
+        _settings_wait(log, r"settings: app audiotest size=\d+ system=0", 20)
+        _settings_wait(log, r"settings: app note size=\d+ system=1", 20)
+        # Appli systeme : refus explicite.
+        mark = _log_size(log)
+        mon.click(556, 251)
+        _settings_wait_after(log, mark, r"settings: app system calc non desinstallable", 20)
+        # audiotest : confirmation puis desinstallation reelle.
+        mark = _log_size(log)
+        mon.click(556, 355)
+        _settings_wait_after(log, mark, r"settings: uninstall confirm audiotest", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-desinstaller.png")
+        mark = _log_size(log)
+        mon.click(700, 429)
+        _settings_wait_after(log, mark, r"settings: app uninstalled audiotest", 20)
+        _settings_wait_after(log, mark, r"settings: app files hidden /bin/audiotest", 20)
+        _settings_wait_after(log, mark, r"settings: app menu entry removed audiotest", 20)
+        time.sleep(0.3)
+        # La liste reconstruite ne contient plus l'appli.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 4 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page applications", 20)
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[mark:]
+        if re.search(r"settings: app audiotest\b", seg):
+            raise SystemExit("w11891u: audiotest encore dans la liste apres desinstallation")
+        if not re.search(r"settings: apps count=\d+", seg):
+            raise SystemExit("w11891u: liste des applications non reconstruite")
+        _shot_png(mon, "/tmp/wc-w11891-apps-apres.png")
+        # Menu Demarrer : plus d'entree audiotest.
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        for attempt in range(3):
+            sx, sy = _wc_start_button(log, H)
+            mon.click(sx, sy)
+            try:
+                _settings_wait_after(log, mark, r"wm: start menu opened", 4)
+                break
+            except SystemExit:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+        _settings_wait_after(log, mark, r"wm: menu view all", 20)
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[mark:]
+        if re.search(r"wm: menu row \d+ audiotest\b", seg):
+            raise SystemExit("w11891u: audiotest encore dans le menu Demarrer")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11891u -> liste des programmes, refus systeme, audiotest desinstalle (fichier /bin retire, entree menu retiree, liste sans audiotest)")
+
+
+def run_w11891e_scenario(iso, shot=None):
+    """Point 2 (0.1.891) : Explorateur en tuiles puis en details avec les
+    colonnes reelles Nom/Date de modification/Type/Taille, et F2 renomme un
+    fichier en gardant son extension."""
+    disk = _fresh_disk("w11891e")
+    log, monp, qmpp = ("/tmp/wc-w11891e.log", "/tmp/wc-w11891e-mon", "/tmp/wc-w11891e-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/w11891e\n")
+        _settings_wait_after(log, mark, r"shell: md docs/w11891e", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/w11891e/note.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Vue tuiles.
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mon.click(777, 280)
+        _settings_wait_after(log, mark, r"wm: explorer view name tuiles", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 3", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11891-explorateur-tuiles.png")
+        # Vue details.
+        mark = _log_size(log)
+        mon.click(575, 109)
+        _settings_wait_after(log, mark, r"wm: explorer view name details", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 0", 20)
+        time.sleep(0.3)
+        # Dossier de test puis selection d'un fichier : metadonnees reelles.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/w11891e")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select note\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer info type=[^\n]+ size=\d+ [a-zA-Z]+ date=[0-9/]+", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-explorateur-details.png")
+        # F2 : note.txt -> ren, l'extension .txt est conservee.
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("ren")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/w11891e/note\.txt -> docs/w11891e/ren\.txt", 20)
+        time.sleep(0.3)
+        # Relecture du dossier : la ligne ren.txt existe bien apres F2.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/w11891e")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select ren\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer info type=[^\n]+ size=\d+ [a-zA-Z]+ date=[0-9/]+", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-explorateur-f2.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11891e -> vues tuiles et details, metadonnees reelles type/size/date, F2 note.txt -> ren.txt avec extension .txt conservee")
+
+
+def run_w11891n_scenario(iso, shot=None):
+    """Point 3 (0.1.891) : Bloc-notes Ctrl+F cherche, Ctrl+H remplace un
+    resultat puis Remplacer tout remplace le reste."""
+    disk = _fresh_disk("w11891n")
+    log, monp, qmpp = ("/tmp/wc-w11891n.log", "/tmp/wc-w11891n-mon", "/tmp/wc-w11891n-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mon.type_text("foo foo foo")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-f")
+        _settings_wait_after(log, mark, r"notewin: find dialog opened", 20)
+        mon.type_text("foo")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find foo at 0 \(3 occurrences\)", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find foo at 4 \(3 occurrences\)", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-bloc-rechercher.png")
+        mon.key("esc")
+        mark = _log_size(log)
+        mon.key("ctrl-h")
+        _settings_wait_after(log, mark, r"notewin: replace dialog opened", 20)
+        mon.key("tab")
+        mon.type_text("bar")
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-bloc-remplacer.png")
+        mark = _log_size(log)
+        mon.click(184, 216)
+        _settings_wait_after(log, mark, r"notewin: replace one at 4 \(2 restantes\)", 20)
+        _settings_wait_after(log, mark, r"notewin: replace count 1", 20)
+        mark = _log_size(log)
+        mon.click(297, 216)
+        _settings_wait_after(log, mark, r"notewin: replace all 2 occurrences", 20)
+        _settings_wait_after(log, mark, r"notewin: replace count 3", 20)
+        mon.key("esc")
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"notewin: selected all 11", 20)
+        _shot_png(mon, "/tmp/wc-w11891-bloc-remplace-tout.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11891n -> Ctrl+F 3 occurrences, Ctrl+H Remplacer 1 puis Remplacer tout 2 (total 3), texte final 11 caracteres")
+
+
+def run_w11891v_scenario(iso, shot=None):
+    """Point 4 (0.1.891) : Win+Tab montre les bureaux, creation, changement,
+    fermeture, et les fenetres sont vraiment reparties (une fenetre deplacee
+    vers le bureau 2 disparait du bureau 1 et revient quand on ferme le 2)."""
+    disk = _fresh_disk("w11891v")
+    log, monp, qmpp = ("/tmp/wc-w11891v.log", "/tmp/wc-w11891v-mon", "/tmp/wc-w11891v-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Une vraie fenetre sur le bureau 1.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.3)
+        mon.type_text("bureau un")
+        time.sleep(0.2)
+        # Vue des bureaux ouverte par Win+Tab.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Tab", 20)
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        _settings_wait_after(log, mark, r"wm: task view windows \d+ desktop 1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11891-bureaux.png")
+        # Creation du bureau 2 (+ Nouveau).
+        mark = _log_size(log)
+        mon.click(578, 95)
+        _settings_wait_after(log, mark, r"wm: virtual desktop created", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 2", 20)
+        # Changement : retour au bureau 1.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        time.sleep(0.3)
+        mon.click(380, 95)
+        _settings_wait_after(log, mark, r"wm: virtual desktop switched", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 1", 20)
+        # Deplacement de la fenetre vers le bureau 2 depuis la vue des taches.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        _settings_wait_after(log, mark, r"wm: task view windows [1-9]\d* desktop 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(900, 373)
+        _settings_wait_after(log, mark, r"wm: window moved desktop id=\d+ desktop=2", 20)
+        time.sleep(0.3)
+        # Le bureau 1 ne montre plus aucune fenetre.
+        mon.click(510, 95)                     # passer au bureau 2
+        _settings_wait_after(log, mark, r"wm: virtual desktop switched", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 2", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view windows [1-9]\d* desktop 2", 20)
+        time.sleep(0.3)
+        mon.click(380, 95)                     # revenir au bureau 1
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 1", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view windows 0 desktop 1", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-bureau1-vide.png")
+        # Fermeture du bureau 2 : sa fenetre revient sur le bureau 1.
+        mark = _log_size(log)
+        mon.click(559, 73)
+        _settings_wait_after(log, mark, r"wm: virtual desktop closed", 20)
+        _settings_wait_after(log, mark, r"wm: virtual desktop current 1", 20)
+        # La vue des taches est restee ouverte : un premier Win+Tab la ferme,
+        # le suivant la rouvre sur le bureau 1 ou la fenetre est revenue.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view closed", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-tab")
+        _settings_wait_after(log, mark, r"wm: task view opened", 20)
+        _settings_wait_after(log, mark, r"wm: task view windows [1-9]\d* desktop 1", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-bureau-ferme.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11891v -> Win+Tab, bureau 2 cree, changement 1/2, fenetre deplacee au bureau 2 (0 fenetre sur bureau 1, 1 sur bureau 2), bureau 2 ferme et fenetre revenue au bureau 1")
+
+
 def run_w11837_scenario(iso, shot=None):
     """Lot 0.1.837 : Parametres (desinstallation reelle, Bluetooth appairer/
     retirer, historique des mises a jour, ecran de verrouillage), barre des
@@ -37451,6 +37745,18 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "w11891u":
+        run_w11891u_scenario(iso, shot)
+        return
+    if sc == "w11891e":
+        run_w11891e_scenario(iso, shot)
+        return
+    if sc == "w11891n":
+        run_w11891n_scenario(iso, shot)
+        return
+    if sc == "w11891v":
+        run_w11891v_scenario(iso, shot)
+        return
     if sc == "w11837":
         run_w11837_scenario(iso, shot)
         return
@@ -38051,6 +38357,10 @@ def main():
             ("stickynotes", run_stickynotes_scenario),
             ("startsearch", run_startsearch_scenario),
             ("quotidien", run_quotidien_scenario),
+            ("w11891u", run_w11891u_scenario),
+            ("w11891e", run_w11891e_scenario),
+            ("w11891n", run_w11891n_scenario),
+            ("w11891v", run_w11891v_scenario),
             ("w11837", run_w11837_scenario),
             ("w11837maj", run_w11837maj_scenario),
             ("w11848", run_w11848_scenario),

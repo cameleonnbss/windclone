@@ -1494,6 +1494,23 @@ static void ex_fmt_size(unsigned v, char *out)
     out[o] = '\0';
 }
 
+/* Real metadata of the selected row (type, size, date) for the serial proof. */
+static void ex_log_selected_info(const struct ex_row *r)
+{
+    char sz[20];
+    sz[0] = '\0';
+    if (!r->dir) ex_fmt_size(r->size, sz);
+    char date[24];
+    ex_fmt_date(r->mtime, date, (int)sizeof date);
+    serial_write("wm: explorer info type=");
+    serial_write(tr(ex_type_label(r)));
+    serial_write(" size=");
+    serial_write(sz[0] ? sz : "0");
+    serial_write(" date=");
+    serial_write(date);
+    serial_write("\n");
+}
+
 static void ex_ext_of(const char *path, char *out, int cap);
 static int ex_assoc_load(const char *ext);
 static void ex_assoc_save(const char *ext, int idx);
@@ -5802,7 +5819,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
 
     /* View selector button. */
     int view_x = cx0 + cw - 260;
-    const char *view_labels[3] = { "D", "G", "L" };
+    const char *view_labels[4] = { "D", "G", "L", "T" };
     w11_box(view_x, ay, 28, 30, 6, (mx>=view_x&&mx<view_x+28&&my>=ay&&my<ay+30)?w11_hover():C_WHITE_CHROME, C_BORDER_CHROME);
     gfx_text_ui(view_x + 9, ay + 7, view_labels[ex_view], C_INK_CHROME);
 
@@ -7937,6 +7954,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             serial_write("\n");
         }
         klog("wm: explorer select %s", ex_rows[idx].name);
+        ex_log_selected_info(&ex_rows[idx]);
         return 1;
     }
 
@@ -8586,6 +8604,7 @@ static int ex_list_key_body(int ch)
     else if (focus_only) serial_write(" focus");
     serial_write("\n");
     klog("wm: explorer select %s", ex_rows[next].name);
+    ex_log_selected_info(&ex_rows[next]);
     return 1;
 }
 
