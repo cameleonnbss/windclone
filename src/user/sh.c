@@ -58,7 +58,7 @@
 enum {
     T_EOF = 0, T_WORD, T_SEMI, T_PIPE, T_PIPEAMP, T_AND, T_OR, T_BG,
     T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1, T_GTA2, T_HERESTR,
-    T_LPAREN, T_RPAREN, T_DSEMI,
+    T_FDUP, T_LPAREN, T_RPAREN, T_DSEMI,
 };
 
 /* AST node kinds */
@@ -71,7 +71,7 @@ enum {
 /* redirection kinds */
 enum {
     R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT, R_OUTTOERR,
-    R_HERESTR,
+    R_HERESTR, R_DUP,
 };
 
 struct sh_token {
@@ -116,6 +116,8 @@ struct citem {
 struct gredir {
     int type;
     int target;      /* spool offset of raw target, or -1 */
+    int dup_from;    /* N>&M: source descriptor */
+    int dup_to;      /* N>&M: destination descriptor */
 };
 
 struct listpool {
@@ -344,17 +346,6 @@ static const char *find_ch(const char *s, char c)
         s++;
     }
     return 0;
-}
-
-static const char *last_ch(const char *s, char c)
-{
-    const char *last = 0;
-    while (*s != '\0') {
-        if (*s == c)
-            last = s;
-        s++;
-    }
-    return last;
 }
 
 static void copy_bounded(char *dst, int cap, const char *src)
@@ -817,6 +808,30 @@ static void lex_token(struct lexer *lx, struct sh_token *t)
         else { lx->i++; t->type = T_GT; }
         return;
     }
+    if (c >= '0' && c <= '9') {
+        int q = lx->i;
+        while (lx->s[q] >= '0' && lx->s[q] <= '9')
+            q++;
+        if (lx->s[q] == '>' && lx->s[q + 1] == '&' &&
+            lx->s[q + 2] >= '0' && lx->s[q + 2] <= '9') {
+            int r = q + 2;
+            while (lx->s[r] >= '0' && lx->s[r] <= '9')
+                r++;
+            int fo = 0, to = 0;
+            for (int k = lx->i; k < q; k++)
+                fo = fo * 10 + (lx->s[k] - '0');
+            for (int k = q + 2; k < r; k++)
+                to = to * 10 + (lx->s[k] - '0');
+            int oo = 0;
+            app_num(t->raw, &oo, SH_WORD_MAX, fo);
+            app_ch(t->raw, &oo, SH_WORD_MAX, ' ');
+            app_num(t->raw, &oo, SH_WORD_MAX, to);
+            t->raw[oo] = '\0';
+            lx->i = r;
+            t->type = T_FDUP;
+            return;
+        }
+    }
     if (c == '1' && lx->s[lx->i + 1] == '>' && lx->s[lx->i + 2] == '&' &&
         lx->s[lx->i + 3] == '2') {
         lx->i += 4;
@@ -969,7 +984,7 @@ static int is_redir_token(int type)
 {
     return type == T_LT || type == T_GT || type == T_GTGT || type == T_2GT ||
            type == T_2GTGT || type == T_2GTA1 || type == T_GTA2 ||
-           type == T_HERESTR;
+           type == T_HERESTR || type == T_FDUP;
 }
 
 static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
@@ -982,6 +997,24 @@ static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
         struct gredir r;
         int tp = p->cur.type;
         r.target = -1;
+        r.dup_from = -1;
+        r.dup_to = -1;
+        if (tp == T_FDUP) {
+            r.type = R_DUP;
+            int fv = 0, tv = 0;
+            const char *fp = p->cur.raw;
+            while (*fp >= '0' && *fp <= '9') { fv = fv * 10 + (*fp - '0'); fp++; }
+            while (*fp == ' ') fp++;
+            while (*fp >= '0' && *fp <= '9') { tv = tv * 10 + (*fp - '0'); fp++; }
+            r.dup_from = fv;
+            r.dup_to = tv;
+            par_advance(p);
+            if (*rcount == 0)
+                *rstart = ngredirs;
+            gredirs[ngredirs++] = r;
+            (*rcount)++;
+            continue;
+        }
         if (tp == T_LT) r.type = R_IN;
         else if (tp == T_HERESTR) r.type = R_HERESTR;
         else if (tp == T_GT) r.type = R_OUT;
@@ -1910,7 +1943,10 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     char name[VAR_NAME];
     int k = 0;
     int posnum = -1;
-    if (sh_isdigit((unsigned char)*p)) {
+    if (*p == '*' || *p == '@') {
+        name[k++] = *p++;
+        name[k] = '\0';
+    } else if (sh_isdigit((unsigned char)*p)) {
         int num = 0;
         while (sh_isdigit((unsigned char)*p)) {
             num = num * 10 + (*p - '0');
@@ -1947,6 +1983,14 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     }
     int is_nonempty = is_set && val[0] != '\0';
     if (show_len) {
+        if (wc_streq(name, "*") || wc_streq(name, "@")) {
+            char nb[24];
+            int o = 0;
+            app_num(nb, &o, sizeof nb, npos);
+            nb[o] = '\0';
+            append_value(e, x, b, nb);
+            return;
+        }
         if (nounset_flag && !is_set) {
             nounset_error(posnum >= 0 ? "?" : name, e, x, b);
             return;
@@ -1971,6 +2015,86 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     if (*p == ':') {
         colon = 1;
         p++;
+    }
+    /* ${var:offset[:length]} and ${@:offset:length}: a ':' followed by a
+     * digit, a blank or a signed number is a substring, not ":-". */
+    if (colon && (*p == ' ' || *p == '\t' || sh_isdigit((unsigned char)*p) ||
+                 ((*p == '-' || *p == '+') &&
+                  (sh_isdigit((unsigned char)p[1]) || p[1] == ' ' || p[1] == '\t')))) {
+        char offs[64], lens[64];
+        int oi = 0, li = 0, have_len = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        while (*p != '\0' && *p != ':' && oi < 63) offs[oi++] = *p++;
+        offs[oi] = '\0';
+        if (*p == ':') {
+            p++;
+            have_len = 1;
+            while (*p == ' ' || *p == '\t') p++;
+            while (*p != '\0' && li < 63) lens[li++] = *p++;
+            lens[li] = '\0';
+        }
+        long off = 0, lenv = 0;
+        if (oi > 0 && eval_arith(offs, &off) != 0) off = 0;
+        if (have_len && li > 0 && eval_arith(lens, &lenv) != 0) lenv = 0;
+        if (nounset_flag && !is_set) {
+            nounset_error(posnum >= 0 ? "?" : name, e, x, b);
+            return;
+        }
+        if (wc_streq(name, "@") || wc_streq(name, "*")) {
+            /* Positional slice: offset 0 starts at $0, offset 1 at $1. */
+            int total = npos + 1;
+            long start = off < 0 ? total + off : off;
+            long stop = have_len ? start + lenv : total;
+            if (lenv < 0) stop = total + lenv;
+            if (start < 0) start = 0;
+            if (stop > total) stop = total;
+            char joined[SH_FIELD_MAX];
+            int jo = 0;
+            int first = 1;
+            for (long idx = start; idx < stop; idx++) {
+                const char *pv = idx == 0 ? shell_name : param_get((int)idx);
+                if (e->quoted && wc_streq(name, "@")) {
+                    exp_apps(e, b, pv);
+                    e->started = 1;
+                    if (idx + 1 < stop)
+                        exp_flush(e, x, b, 1);
+                } else if (e->quoted) {
+                    const char *ifs = var_get("IFS");
+                    char sep = (ifs == 0) ? ' ' : ifs[0];
+                    if (!first && sep != '\0' && jo < SH_FIELD_MAX - 1)
+                        joined[jo++] = sep;
+                    app_strn(joined, &jo, sizeof joined, pv);
+                    first = 0;
+                } else {
+                    append_value(e, x, b, pv);
+                }
+            }
+            if (e->quoted && wc_streq(name, "*")) {
+                joined[jo] = '\0';
+                e->started = 1;
+                exp_apps(e, b, joined);
+            }
+            return;
+        }
+        const char *sv = (is_set && val != 0) ? val : "";
+        long slen = (long)wc_strlen(sv);
+        long start = off < 0 ? slen + off : off;
+        if (start < 0) start = 0;
+        if (start > slen) start = slen;
+        long end = slen;
+        if (have_len) {
+            if (lenv < 0) end = slen + lenv;
+            else end = start + lenv;
+        }
+        if (end < start) end = start;
+        if (end > slen) end = slen;
+        char res[SH_FIELD_MAX];
+        int ro = 0;
+        for (long idx = start; idx < end && ro < SH_FIELD_MAX - 1; idx++)
+            res[ro++] = sv[idx];
+        res[ro] = '\0';
+        append_value(e, x, b, res);
+        return;
     }
     char op[3];
     op[0] = *p;
@@ -2365,16 +2489,29 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
     if (c == '@' || c == '*') {
         e->i = j + 1;
         if (c == '*') {
-            char joined[SH_PARAM_MAX * 2];
-            int o = 0;
-            for (int n = 1; n <= npos; n++) {
-                if (n > 1)
-                    app_ch(joined, &o, sizeof joined, ' ');
-                app_strn(joined, &o, sizeof joined, param_get(n));
+            if (e->quoted || e->nosplit) {
+                const char *ifs = var_get("IFS");
+                char sep = (ifs == 0) ? ' ' : ifs[0];
+                char joined[SH_PARAM_MAX * 2];
+                int o = 0;
+                for (int n = 1; n <= npos; n++) {
+                    if (n > 1 && sep != '\0')
+                        app_ch(joined, &o, sizeof joined, sep);
+                    app_strn(joined, &o, sizeof joined, param_get(n));
+                }
+                joined[o] = '\0';
+                e->started = 1;
+                exp_apps(e, b, joined);
+                return;
             }
-            joined[o] = '\0';
-            e->started = 1;
-            append_value(e, x, b, joined);
+            /* unquoted $*: each parameter is split like $@ */
+            for (int n = 1; n <= npos; n++) {
+                append_value(e, x, b, param_get(n));
+                if (n < npos)
+                    exp_flush(e, x, b, 1);
+            }
+            if (npos == 0)
+                e->started = 1;
             return;
         }
         if (npos == 0) {
@@ -2611,70 +2748,144 @@ static int sh_strcmp(const char *a, const char *b)
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
 
-static void cmd_add_glob(char **argv, int *argc, int max, const char *pat)
+static int path_has_glob(const char *s, int n)
 {
-    const char *slash = last_ch(pat, '/');
-    char dir[SH_FIELD_MAX];
-    const char *filepat;
-    int had_slash = slash != 0;
-    if (had_slash) {
-        int dl = (int)(slash - pat);
-        if (dl == 0) {
-            copy_bounded(dir, sizeof dir, "/");
-        } else {
-            if (dl >= (int)sizeof dir) dl = (int)sizeof dir - 1;
-            for (int i = 0; i < dl; i++)
-                dir[i] = pat[i];
-            dir[dl] = '\0';
+    for (int i = 0; i < n; i++)
+        if (s[i] == '*' || s[i] == '?' || s[i] == '[')
+            return 1;
+    return 0;
+}
+
+/* Recursive pathname expansion, one path component at a time (POSIX):
+ * star-slash-x.txt and a/star/x.c expand every component, not only the
+ * last one. */
+static void glob_rec(const char *prefix, const char *rest,
+                     char out[][SH_FIELD_MAX], int max, int *count, int depth)
+{
+    if (depth > 16 || *count >= max)
+        return;
+    if (*rest == '\0') {
+        if (prefix[0] != '\0') {
+            copy_bounded(out[*count], SH_FIELD_MAX, prefix);
+            (*count)++;
         }
-        filepat = slash + 1;
-    } else {
-        copy_bounded(dir, sizeof dir, ".");
-        filepat = pat;
-    }
-    if (filepat[0] == '\0') {
-        cmd_add_arg(argv, argc, max, pat);
         return;
     }
+    const char *slash = 0;
+    for (const char *q = rest; *q != '\0'; q++)
+        if (*q == '/')
+            slash = q;
+    /* slash is the first slash: use first component, not last */
+    slash = 0;
+    for (const char *q = rest; *q != '\0'; q++)
+        if (*q == '/') { slash = q; break; }
+    int clen = slash ? (int)(slash - rest) : (int)wc_strlen(rest);
+    const char *tail = slash ? slash + 1 : 0;
+    char comp[128];
+    if (clen >= (int)sizeof comp) clen = (int)sizeof comp - 1;
+    for (int i = 0; i < clen; i++)
+        comp[i] = rest[i];
+    comp[clen] = '\0';
+    if (!path_has_glob(comp, clen)) {
+        if (clen == 0) {
+            /* empty component: keep the slash and continue */
+            char np[SH_FIELD_MAX];
+            int o = 0;
+            if (prefix[0] == '\0') app_ch(np, &o, sizeof np, '/');
+            else { app_strn(np, &o, sizeof np, prefix); app_ch(np, &o, sizeof np, '/'); }
+            np[o] = '\0';
+            glob_rec(np, tail ? tail : "", out, max, count, depth + 1);
+            return;
+        }
+        char np[SH_FIELD_MAX];
+        int o = 0;
+        if (prefix[0] == '\0') {
+            app_strn(np, &o, sizeof np, comp);
+        } else if (wc_streq(prefix, "/")) {
+            app_ch(np, &o, sizeof np, '/');
+            app_strn(np, &o, sizeof np, comp);
+        } else {
+            app_strn(np, &o, sizeof np, prefix);
+            app_ch(np, &o, sizeof np, '/');
+            app_strn(np, &o, sizeof np, comp);
+        }
+        np[o] = '\0';
+        if (tail == 0) {
+            /* final literal component: keep only if the path exists */
+            struct wc_stat st;
+            if (wc_lstat(np, &st) == 0) {
+                copy_bounded(out[*count], SH_FIELD_MAX, np);
+                (*count)++;
+            }
+        } else {
+            glob_rec(np, tail, out, max, count, depth + 1);
+        }
+        return;
+    }
+    const char *dir = prefix[0] == '\0' ? "." : prefix;
+    static char names[512][128];
+    int nn = 0;
+    for (unsigned long idx = 0; idx < 512; idx++) {
+        struct wc_dirent de;
+        if (wc_readdir(dir, idx, &de) < 0)
+            break;
+        unsigned long nl = wc_strnlen(de.name, sizeof de.name);
+        if (nl == 0 || nl >= sizeof names[0])
+            continue;
+        if (de.name[0] == '.' && comp[0] != '.')
+            continue;
+        char name[128];
+        for (unsigned long k = 0; k < nl; k++)
+            name[k] = de.name[k];
+        name[nl] = '\0';
+        if (!shc_wild_match(comp, name))
+            continue;
+        copy_bounded(names[nn++], 128, name);
+        if (nn >= 512)
+            break;
+    }
+    for (int i = 1; i < nn; i++) {
+        char key[128];
+        copy_bounded(key, sizeof key, names[i]);
+        int j = i - 1;
+        while (j >= 0 && sh_strcmp(names[j], key) > 0) {
+            copy_bounded(names[j + 1], 128, names[j]);
+            j--;
+        }
+        copy_bounded(names[j + 1], 128, key);
+    }
+    for (int i = 0; i < nn && *count < max; i++) {
+        char np[SH_FIELD_MAX];
+        int o = 0;
+        if (prefix[0] == '\0') {
+            app_strn(np, &o, sizeof np, names[i]);
+        } else if (wc_streq(prefix, "/")) {
+            app_ch(np, &o, sizeof np, '/');
+            app_strn(np, &o, sizeof np, names[i]);
+        } else {
+            app_strn(np, &o, sizeof np, prefix);
+            app_ch(np, &o, sizeof np, '/');
+            app_strn(np, &o, sizeof np, names[i]);
+        }
+        np[o] = '\0';
+        if (tail == 0)
+            glob_rec(np, "", out, max, count, depth + 1);
+        else
+            glob_rec(np, tail, out, max, count, depth + 1);
+    }
+}
+
+static void cmd_add_glob(char **argv, int *argc, int max, const char *pat)
+{
     int room = max - *argc;
     if (room > SH_ARGS_MAX) room = SH_ARGS_MAX;
     if (room < 0) room = 0;
     static char m[SH_ARGS_MAX][SH_FIELD_MAX];
     int nm = 0;
-    for (unsigned long idx = 0; ; idx++) {
-        struct wc_dirent de;
-        if (wc_readdir(dir, idx, &de) < 0)
-            break;
-        unsigned long nl = wc_strnlen(de.name, sizeof de.name);
-        if (nl == 0)
-            continue;
-        if (de.name[0] == '.' && filepat[0] != '.')
-            continue;
-        char name[128];
-        for (unsigned long k = 0; k < nl && k < sizeof name - 1; k++)
-            name[k] = de.name[k];
-        name[nl < sizeof name ? nl : sizeof name - 1] = '\0';
-        if (!shc_wild_match(filepat, name))
-            continue;
-        if (nm >= room)
-            break;
-        char full[SH_FIELD_MAX];
-        int o = 0;
-        if (had_slash) {
-            int dl = (int)(slash - pat);
-            if (dl == 0) {
-                app_ch(full, &o, sizeof full, '/');
-            } else {
-                for (int k = 0; k < dl; k++)
-                    app_ch(full, &o, sizeof full, pat[k]);
-                app_ch(full, &o, sizeof full, '/');
-            }
-        }
-        app_strn(full, &o, sizeof full, name);
-        full[o] = '\0';
-        copy_bounded(m[nm], SH_FIELD_MAX, full);
-        nm++;
-    }
+    if (pat[0] == '/')
+        glob_rec("/", pat + 1, m, room, &nm, 0);
+    else
+        glob_rec("", pat, m, room, &nm, 0);
     /* POSIX shells return glob matches sorted. */
     for (int i = 1; i < nm; i++) {
         char key[SH_FIELD_MAX];
@@ -2965,6 +3176,22 @@ static int hd_prepare(const char *in, char *out, int cap)
             }
             continue;
         }
+        if (c == '$' && (p[1] == '(' || p[1] == '{')) {
+            /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
+            char open = p[1], close = p[1] == '(' ? ')' : '}';
+            int depth = 0;
+            const char *q = p + 1;
+            while (*q != '\0') {
+                if (*q == open) depth++;
+                else if (*q == close) {
+                    depth--;
+                    if (depth == 0) { q++; break; }
+                }
+                q++;
+            }
+            while (p < q && o < cap - 1) out[o++] = *p++;
+            continue;
+        }
         if (c == '<' && p[1] == '<' && p[2] == '<') {
             if (o < cap - 3) { out[o++] = '<'; out[o++] = '<'; out[o++] = '<'; }
             p += 3;
@@ -3157,6 +3384,22 @@ static int hd_interactive_prepare(const char *in, char *out, int cap)
             }
             continue;
         }
+        if (c == '$' && (p[1] == '(' || p[1] == '{')) {
+            /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
+            char open = p[1], close = p[1] == '(' ? ')' : '}';
+            int depth = 0;
+            const char *q = p + 1;
+            while (*q != '\0') {
+                if (*q == open) depth++;
+                else if (*q == close) {
+                    depth--;
+                    if (depth == 0) { q++; break; }
+                }
+                q++;
+            }
+            while (p < q && o < cap - 1) out[o++] = *p++;
+            continue;
+        }
         if (c == '<' && p[1] == '<' && p[2] == '<') {
             if (o < cap - 3) { out[o++] = '<'; out[o++] = '<'; out[o++] = '<'; }
             p += 3;
@@ -3326,6 +3569,10 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
             }
             break;
         }
+        case R_DUP:
+            if (rs[i].dup_from >= 0 && rs[i].dup_to >= 0)
+                (void)wc_dup2(rs[i].dup_to, rs[i].dup_from);
+            break;
         case R_ERRTOOUT:
             wc_dup2(STDOUT_FILENO, STDERR_FILENO);
             break;
@@ -3359,7 +3606,8 @@ static int expand_redir_targets(const struct gredir *rs, int nr,
 {
     for (int i = 0; i < nr; i++) {
         targets[i][0] = '\0';
-        if (rs[i].type == R_ERRTOOUT || rs[i].type == R_OUTTOERR)
+        if (rs[i].type == R_ERRTOOUT || rs[i].type == R_OUTTOERR ||
+            rs[i].type == R_DUP)
             continue;
         const char *raw = spool_get(rs[i].target);
         if (expand_single(raw, targets[i], SH_FIELD_MAX) == 0 && raw[0] != '\0') {
@@ -4389,7 +4637,7 @@ static int builtin_exit(int argc, char **argv)
         code = (int)parse_long(argv[1]);
     code &= 0xFF;
     if (in_child_process)
-        wc_exit(code);
+        shell_finish(code);
     shell_exit_flag = 1;
     shell_exit_code = code;
     return code;
@@ -5482,11 +5730,13 @@ static int exec_background(int ni)
         return 1;
     }
     last_bg_pid = pgid;
-    out_str(STDOUT_FILENO, "[");
-    wc_put_dec(STDOUT_FILENO, (unsigned long)(slot + 1));
-    out_str(STDOUT_FILENO, "] ");
-    wc_put_dec(STDOUT_FILENO, (unsigned long)pgid);
-    out_str(STDOUT_FILENO, "\n");
+    if (interactive_shell) {
+        out_str(STDOUT_FILENO, "[");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)(slot + 1));
+        out_str(STDOUT_FILENO, "] ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)pgid);
+        out_str(STDOUT_FILENO, "\n");
+    }
     return 0;
 }
 
@@ -5935,6 +6185,12 @@ static int exec_node(int ni, int cond_mode)
             int st = n->a != 0 ? exec_node(n->a, 0) : 0;
             if (shell_exit_flag)
                 st = shell_exit_code;
+            if (trap_exit[0] != '\0') {
+                char cmd[SH_WORD_MAX];
+                copy_bounded(cmd, sizeof cmd, trap_exit);
+                trap_exit[0] = '\0';
+                (void)run_script_text(cmd);
+            }
             wc_exit(st & 0xFF);
         }
         if (pid < 0) {
@@ -6061,7 +6317,10 @@ static void shell_finish(int code)
         char cmd[SH_WORD_MAX];
         copy_bounded(cmd, sizeof cmd, trap_exit);
         trap_exit[0] = '\0';
+        int saved_flag = shell_exit_flag;
+        shell_exit_flag = 0;
         (void)run_script_text(cmd);
+        shell_exit_flag = saved_flag;
     }
     wc_exit(code & 0xFF);
 }

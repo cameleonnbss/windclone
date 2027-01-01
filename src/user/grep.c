@@ -18,7 +18,9 @@ struct grep_opts {
     int max_count;          /* -m N: 0 = no limit */
     int before, after;      /* -A/-B/-C context lines */
     const char *includes[GREP_MAX_INCLUDE]; /* --include globs for -r/-R */
+    const char *excludes[GREP_MAX_INCLUDE]; /* --exclude globs for -r/-R */
     int ninclude;
+    int nexclude;
 };
 
 #define GREP_CTX_MAX 32
@@ -378,12 +380,15 @@ static int grep_glob_match(const char *p, const char *s)
 
 static int grep_name_included(const char *full, const struct grep_opts *o)
 {
-    if (o->ninclude == 0)
-        return 1;
     const char *base = full;
     for (const char *q = full; *q != '\0'; q++)
         if (*q == '/')
             base = q + 1;
+    for (int k = 0; k < o->nexclude; k++)
+        if (grep_glob_match(o->excludes[k], base))
+            return 0;
+    if (o->ninclude == 0)
+        return 1;
     for (int k = 0; k < o->ninclude; k++)
         if (grep_glob_match(o->includes[k], base))
             return 1;
@@ -505,6 +510,7 @@ void _start(int argc, char **argv)
     o.max_count = 0;
     o.before = o.after = 0;
     o.ninclude = 0;
+    o.nexclude = 0;
     static char raw[GREP_MAX_PAT][UR_PAT_MAX];
     static char conv[GREP_MAX_PAT][UR_PAT_MAX * 2];
     int i = 1;
@@ -535,6 +541,27 @@ void _start(int argc, char **argv)
                 wc_exit(2);
             }
             o.includes[o.ninclude++] = glob;
+            i++;
+            continue;
+        }
+        if (argv[i][0] == '-' && argv[i][1] == '-' &&
+            argv[i][2] == 'e' && argv[i][3] == 'x' && argv[i][4] == 'c' &&
+            argv[i][5] == 'l' && argv[i][6] == 'u' && argv[i][7] == 'd' &&
+            argv[i][8] == 'e' &&
+            (argv[i][9] == '\0' || argv[i][9] == '=')) {
+            const char *glob = argv[i][9] == '=' ? argv[i] + 10 : NULL;
+            if (glob == NULL) {
+                if (i + 1 >= argc) {
+                    ut_err("grep: option --exclude needs a pattern\n");
+                    wc_exit(2);
+                }
+                glob = argv[++i];
+            }
+            if (o.nexclude >= GREP_MAX_INCLUDE) {
+                ut_err("grep: too many --exclude patterns\n");
+                wc_exit(2);
+            }
+            o.excludes[o.nexclude++] = glob;
             i++;
             continue;
         }
@@ -642,7 +669,7 @@ void _start(int argc, char **argv)
     }
     if (o.npats == 0) {
         if (i >= argc) {
-            wc_puts("usage: grep [-invcnwoqxElhFLarR] [-e PATTERN] [-f FILE] [--include GLOB] PATTERN [FILE...]\n");
+            wc_puts("usage: grep [-invcnwoqxElhFLarR] [-e PATTERN] [-f FILE] [--include GLOB] [--exclude GLOB] PATTERN [FILE...]\n");
             wc_exit(2);
         }
         int need = (int)wc_strlen(argv[i++]);

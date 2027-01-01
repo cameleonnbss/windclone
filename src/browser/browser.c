@@ -9020,6 +9020,9 @@ static void browser_pointer_map(struct wc_pointer_info *pi)
     pi->height = GFX_H;
 }
 
+static unsigned long g_tabstrip_last_tick;
+static int g_tabstrip_last_x = -1, g_tabstrip_last_y = -1;
+
 static void browser_pointer_click(const struct wc_pointer_info *pi)
 {
     if (pi->click_x < 0 || pi->click_y < 0 ||
@@ -9033,6 +9036,38 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (menu_open) {
         gfx_menu_click(x, y);
         return;
+    }
+    /* Edge: double-click on the empty part of the tab strip opens a new tab. */
+    if (!img_mode && y >= 0 && y < CH_TABS_H) {
+        int chs = GFX_W - GFX_MAX_W;
+        int on_control = 0;
+        if (x >= 512 + chs) on_control = 1;
+        if (!on_control && x >= 0 && x < GFX_W) {
+            int t = tab_at_x(x);
+            if (t >= 0 && t < tab_count) on_control = 1;
+            int nx = 6;
+            for (int k = 0; k < tab_count; k++) {
+                int sx, sw;
+                tab_slot(k, &sx, &sw);
+                nx = sx + sw;
+            }
+            if (tab_count < BR_TAB_MAX && x >= nx + 4 && x < nx + 28) on_control = 1;
+        }
+        if (!on_control) {
+            unsigned long now = wc_ticks();
+            if (g_tabstrip_last_x == x && g_tabstrip_last_y == y &&
+                now - g_tabstrip_last_tick <= 60 && now >= g_tabstrip_last_tick) {
+                g_tabstrip_last_x = -1;
+                wc_puts("browser: tab strip dblclick\n");
+                tab_new();
+                return;
+            }
+            g_tabstrip_last_tick = now;
+            g_tabstrip_last_x = x;
+            g_tabstrip_last_y = y;
+        } else {
+            g_tabstrip_last_x = -1;
+        }
     }
     if (dl_busy) {
         if (x >= 84 && x < 148 && y >= GFX_BODY_Y + 26 && y < GFX_BODY_Y + 42) {

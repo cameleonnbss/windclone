@@ -1846,6 +1846,31 @@ static void test_parallel_jobs(void)
           "parallel path reports an up-to-date goal");
 }
 
+static void test_origin_values(void)
+{
+    struct make_db db;
+    char e[MK_VAL_MAX];
+    mk_init(&db);
+    mk_set_var_origin(&db, "ENVV", "one", 1, MK_ORIGIN_ENV);
+    check(mk_parse(&db, "CMD = file\nENVV = file\nFILE = v\n", 35) == MAKE_OK,
+          "origin fixture parses");
+    mk_set_var_origin(&db, "CMD", "two", 0, MK_ORIGIN_CMDLINE);
+    check(mk_expand(&db, "$(origin CMD)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "command line") == 0,
+          "command line variable reports origin and value");
+    check(mk_expand(&db, "$(origin ENVV)", e, (int)sizeof e, NULL, NULL,
+                    NULL, 0, 0) == MAKE_OK && strcmp(e, "file") == 0,
+          "makefile overrides environment origin");
+    check(mk_expand(&db, "$(origin MAKE) $(origin FILE) $(origin NOPE) $(origin @)",
+                    e, (int)sizeof e, NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "default file undefined automatic") == 0,
+          "default, file, undefined and automatic origins");
+    mk_set_var_origin(&db, "ENV2", "x", 1, MK_ORIGIN_ENV);
+    check(mk_expand(&db, "$(origin ENV2)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "environment") == 0,
+          "environment origin reported");
+}
+
 int main(void)
 {
     test_parse_and_build();
@@ -1861,6 +1886,7 @@ int main(void)
     test_grouped_targets();
     test_call_and_eval();
     test_define_foreach_origin();
+    test_origin_values();
     test_shell_function();
     test_order_only_and_cond_recipes();
     test_real_pattern_project();

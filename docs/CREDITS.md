@@ -5,7 +5,7 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
-## Lot navigateur 0.1.861 (JS moderne, CSS libcss, glyphes Fluent)
+## Lot navigateur 0.1.865 (JS moderne, CSS libcss, glyphes Fluent)
 
 - **Glyphes d'interface** : les 14 pictogrammes 16×16 de la barre d'outils,
   du rail latéral, des onglets et des suggestions du navigateur sont des
@@ -18,6 +18,17 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   crédité ; ajouts libcss (`@layer`, `:is()/:where()/:not()`, pools) dans
   `browser_libcss_*.inc`, code original WindClone sous MIT. Aucun nouveau
   composant tiers récupéré. Claude et Freebuff sont co-auteurs du commit.
+## Base Unix 0.1.862 (cinq manques, shell POSIX, rejeu ISO)
+
+- Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : `nl -b
+  pREGEX`, `sed` multi-lignes et blocs `{ ... }`, `grep --exclude`,
+  `make $(origin)`, les extensions du shell `src/user/sh.c`, les tests hotes
+  et les controles QEMU sont du code original WindClone sous licence MIT.
+  Le moteur d'expressions regulieres partage `src/user/uregex.h` existait
+  deja dans le depot (aucune nouvelle source externe). Les paquets Ubuntu
+  noble (qemu-system-x86, xorriso, nasm, seabios, ipxe-qemu et leurs
+  dependances) ont seulement servi d'outils de test locaux dans `/tmp` et ne
+  sont ni versionnes ni distribues avec WindClone.
 
 ## Étape noyau 0.1.848 (TCP robuste, fuites de sockets, appels chauds)
 
@@ -1764,3 +1775,15 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   haut ; les aides `click_left_until` et `doom_walk_to` sont originales et ne
   changent pas le jeu.
 - Claude (Anthropic) est credite comme co-auteur du commit de ce lot.
+
+## Lot cmd 0.1.862 (lot 21 : -L multiplexe, flux et tailles curl, set /a compose, tubes etendus)
+
+- Aucune nouvelle ressource tierce : uniquement du code original WindClone
+  (licence MIT) dans `src/kernel/ui/desktop/shell.c`,
+  `shell_seta17.inc`, `src/kernel/net/tls.c`, `net.c` et leurs en-tetes.
+  Le client HTTP/2 continue d'utiliser le code HPACK/BearSSL deja credite
+  plus haut (meme depot, memes licences).
+- Scripts de preuve `rootfs/tmp/lot21.bat`, `lot21mux.bat` et serveur de
+  test Python `tools/tests/cmd-test.py` (ecrits pour ce depot).
+- Captures PNG reelles de QEMU sur l'ISO 0.1.862 (verifiees a l'oeil) :
+  `captures/cmd-lot21.png`, `captures/cmd-lot21mux.png`.

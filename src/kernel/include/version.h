@@ -1,6 +1,14 @@
 #ifndef WINDCLONE_VERSION_H
 #define WINDCLONE_VERSION_H
-/* 0.1.860 : icone DOOM libre (Chocolate Doom, GPL-2.0) sur le bureau, le menu
- * Demarrer et le Store, et audit des 89 icones de docs/ICONS.md. */
-#define WC_VERSION "0.1.861"
+/* 0.1.865 : navigateur, JS moderne (transformateur Duktape), CSS libcss et
+ * glyphes Fluent de la barre d'outils ; integre sur main 0.1.864. */
+
+/* 0.1.863 : WinCraft suite du rendu (eau et lave qui defilent, ombres douces,
+ * ciel du Nether retravaille, SSAA plus rapide). */
+
+/* 0.1.862 : base Unix, cinq manques (nl -b pREGEX, sed n/N/P/D et blocs,
+ * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
+
+/* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
+#define WC_VERSION "0.1.865"
 #endif

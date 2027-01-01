@@ -829,3 +829,84 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   téléchargée de la release (sha256 `bdbc45b2...c1904b95`, `sha256sum -c`
   OK) : `lot20`, `lot20b`, `lot20mux`, les 33 régressions lots 13-19,
   `test-python.py` (72 marqueurs) et `test-pe.py` tous rc=0.
+
+## Lot 21 — cmd.exe/batch : suivi -L multiplexe, flux et tailles curl etendus, set /a compose, tubes etendus (0.1.861)
+
+- Tubes (`pipeline_run` dans `src/kernel/ui/desktop/shell.c`) : plus de
+  plafond a 8 etages (comptage sans tableau fixe, chaque etage est execute
+  dans l'ordre) ; les deux tampons sont alloues sur le tas et doublent a
+  partir de 32 Kio jusqu'a `PIPE_BUF_MAX` = 4 Mio (4 194 304 octets). Une
+  sortie au-dela de 4 Mio est tronquee et le dit (`shell: pipe full at
+  4194304 bytes, tail dropped`), comme avant a 32 Kio. Les redirections par
+  etage du lot 20 sont inchangees. Preuves `lot21.bat` : pipeline de 10
+  etages (echo + 9 findstr), `type` d'un fichier de 500 lignes + marqueur |
+  findstr : 42 406 octets portes sans troncature ; `lot21mux.bat` :
+  `type b2.txt` (98 329 octets) | findstr : marqueur final trouve.
+- `set /a` formes composees (`shell_seta17.inc`) : `+=`, `-=`, `*=`, `/=`,
+  `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` ; le nom est lu en tete, puis
+  l'operateur, et l'expression est evaluee comme `(nom) op (expression)`
+  avec la valeur existante de la variable via l'evaluateur 64 bits (memes
+  refus depassement / division par zero). `set /a` contenant `|` n'est plus
+  pris pour un tube (`pipe_present`). Preuves `lot21.bat` : N=10 puis
+  `+=5` 15, `-=3` 12, `*=4` 48, `/=5` 9, `%=4` 1 ; N=12 puis `&=10` 8,
+  `|=1` 9, `^=3` 10, `<<=2` 40, `>>=3` 5, `+=0x10` 21 ; `Z+=7` donne 7
+  sur variable vide ; `set /a D/=0` refuse (`division by zero`,
+  errorlevel 1) ; `set /a SP *= 3` donne 6.
+  Limite : pas d'affectation du type `set /a x = y += 1`.
+- `curl` multiplex HTTP/2 (`tls.c`, `net.c`, `shell.c`) :
+  - jusqu'a 8 flux par appel (`CURL_MAX_STREAMS`/`H2_MAX_STREAMS`), sids
+    impairs 1,3,5,... ; `net_start_request_h2_multi` transmet chemins et
+    fichiers des flux 2..8, `tls_set_http2_streams` les garde ; le shell
+    accepte jusqu'a 8 URL et 8 `-o` (une sortie par URL en multiplex ;
+    meme hote et meme port https exiges, message
+    `shell: curl refused - multiplex needs same origin exit=2` sinon).
+  - corps d'envoi jusqu'a 65 535 octets (tampons `form`, `upbuf`,
+    `req_post`, `post_body` portes a 64 Ko ; `build_request` HTTP/1.1 sur
+    tampon statique 68 Ko). En HTTP/2, les trames DATA (16 384 octets max)
+    sont mises en file au fil de l'eau par `h2_pump_data` des que la file
+    de trames a de la place, avec `content-length` sur chaque flux.
+  - reponse du flux 1 : tampon `app` 8 Mio inchange ; reponses des flux
+    2..8 : tampons tas qui doublent a partir de 16 Kio jusqu'a 4 Mio par
+    flux (`H2_EXTRA_MAX`), liberes a la fin.
+  - `-L` suivi par flux : chaque flux dont la reponse est 3xx (sauf 304)
+    avec `Location` est resolu contre l'origine `https://hote[:port]` de
+    la connexion (chemin absolu, relatif ou `//hote[:port]/...`), puis
+    relance sur un nouveau sid impair de la meme connexion (5 sauts
+    maximum par flux). Une redirection vers une autre origine echoue
+    (`redirect to another origin unsupported in multiplex`). Journal
+    `http2: follow stream=<sid> from_status=302 hop=1 path=/...` ; la
+    ligne `shell: curl ... streams=N` et `stream_ids=` listent les sids
+    courants.
+  - Preuves `lot21mux.bat` : 4 flux GET (`stream_ids=1,3,5,7`, 4 fichiers
+    de 15 octets) ; 2 flux dont la deuxieme reponse fait 98 329 octets
+    (marqueur `END-LOT21-96K` en fin, lu par `type | findstr`) ; PUT de
+    9 823 octets (fichier de 100 lignes + 20 lignes FIN) envoye en DATA
+    sur les deux flux (9 823 puis 6 358 + 3 465 octets) et renvoye en
+    echo par le serveur : `fc /b` identique et marqueur final
+    `FIN-20-YYYY` present dans chaque copie ; `-L` sur deux flux :
+    302 `/final1` et `/final2` suivis sur les sids 5 et 7, status 200,
+    fichiers `final-lot21-1` et `final-lot21-2`.
+  - Limites restantes : 8 flux maximum par appel, corps d'envoi 65 535
+    octets maximum (`-T` lit au plus 64 Ko du fichier, `-d` borne par la
+    ligne batch de 1024 octets), 4 Mio par reponse des flux 2..8, `-L`
+    en multiplex limite a la meme origine et a 5 sauts, la methode et le
+    corps sont renvoyes tels quels sur un 3xx (pas de bascule POST -> GET
+    sur 303), pas de priorite ni de Push Promise (ENABLE_PUSH=0).
+- Scripts `rootfs/tmp/lot21.bat` et `lot21mux.bat` ; scenarios QEMU
+  `lot21` et `lot21mux` dans `tools/tests/cmd-test.py` (serveur TLS h2
+  8443 dedie, /tmp/wc-lot21-h2.log). Captures PNG reelles
+  `captures/cmd-lot21.png` et `captures/cmd-lot21mux.png` verifiees a
+  l'oeil, journaux `captures/cmd-lot21*.log`.
+- Resultats du lot 21 : sur l'ISO locale 0.1.861 (build apres fusion
+  main 0.1.860 + lot 21, sha256 `9dcfb704...47841477`), les 38 scenarios
+  cmd `lot13a` a `lot21mux` (lots 13 a 20, `lot20`, `lot20b`, `lot20mux`,
+  `lot21`, `lot21mux`) sont rc=0, `make test-cxx` rc=0 (dont `tar_tests`
+  261 passed, 0 failed), `test-python.py` rc=0 (72 marqueurs) et
+  `test-pe.py` rc=0. Release GitHub v0.1.861 publiee (tag pousse sur
+  `a96fd50f`, workflow release reussi) : ISO telechargee
+  `windclone-v0.1.861.iso` sha256
+  `d805123443bf76bd6883d50505aa25ceae46e50536cb8278358320c09502e446`,
+  `sha256sum -c SHA256SUMS` OK, `update.wcup` OK
+  (`sha256sum -c update.wcup.sha256`), `version.txt` = 0.1.861. Suite
+  rejouee sur cette ISO telechargee : 38 scenarios cmd rc=0,
+  `test-python.py` rc=0 (72 marqueurs), `test-pe.py` rc=0.

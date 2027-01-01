@@ -258,6 +258,59 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
 {
     fix r = sky_row_r, g = sky_row_g, b = sky_row_b;
     fix dy = sky_row_dy;
+    if (dim) {
+        /* Nether sky (lot 0.1.859): deep crimson ceiling, glowing ash haze
+         * hugging the horizon, dark and hot smoke banks drifting on the
+         * cloud density map, and sparse embers that twinkle. No sun, moon,
+         * stars or overworld clouds in the Nether. */
+        fix t = dy < 0 ? 0 : dy;
+        if (t > FQ) t = FQ;
+        int hh = (int)((FQ - t) >> 8);        /* 256 at the horizon, 0 overhead */
+        int rr = (int)(sky_row_r >> 16), gg = (int)(sky_row_g >> 16), bb = (int)(sky_row_b >> 16);
+        {
+            int glow = (hh * hh) >> 8;         /* hot band low in the sky */
+            rr += (glow * 96) >> 8;
+            gg += (glow * 34) >> 8;
+            bb += (glow * 9) >> 8;
+        }
+        uint64_t tb = timer_ticks();
+        {
+            /* smoke: bilinear sample of the 64x64 cloud density map on an
+             * ash plane stretched toward the horizon, slowly swirling */
+            fix invh = fdiv((fix)(46 << 16), dy + 9000);
+            fix cu = fmul(dx, invh) + (fix)((int64_t)tb * 262);
+            fix cv = fmul(dz, invh) - (fix)((int64_t)tb * 110);
+            int ix = (int)((cu >> 16) & 63), iz = (int)((cv >> 16) & 63);
+            int fx = (int)((cu >> 8) & 255), fz = (int)((cv >> 8) & 255);
+            int ix1 = (ix + 1) & 63, iz1 = (iz + 1) & 63;
+            int d00 = wcenv_clouds[(iz << 6) | ix], d01 = wcenv_clouds[(iz << 6) | ix1];
+            int d10 = wcenv_clouds[(iz1 << 6) | ix], d11 = wcenv_clouds[(iz1 << 6) | ix1];
+            int d = ((d00 * (256 - fx) + d01 * fx) * (256 - fz) +
+                     (d10 * (256 - fx) + d11 * fx) * fz) >> 16;
+            int hot = d - 96;
+            if (hot > 0) {
+                int k = (hot * (hh + 40)) >> 8;       /* hot smoke, brighter low */
+                rr += (k * 150) >> 8; gg += (k * 46) >> 8; bb += (k * 12) >> 8;
+            } else {
+                int c = (-hot * 72) >> 8;             /* dark smoke banks */
+                rr -= (rr * c) >> 8; gg -= (gg * c) >> 8; bb -= (bb * c) >> 8;
+            }
+        }
+        {
+            /* embers: sparse glowing flecks, twinkling and rising slowly */
+            uint32_t ph = (uint32_t)(tb & 15);
+            uint32_t e = hash_u32((uint32_t)(dx >> 8), (uint32_t)(dz >> 8) + ph * 71,
+                                  (uint32_t)(dy >> 8), 0x51ED270Bu);
+            if ((e & 511) < 6) {
+                int eb = 140 + (int)((e >> 24) & 115);
+                rr += eb; gg += (eb * 3) >> 3; bb += eb >> 3;
+            }
+        }
+        if (rr > 255) rr = 255;
+        if (gg > 255) gg = 255;
+        if (bb > 255) bb = 255;
+        return pack_rgb(rr, gg, bb);
+    }
     if (sky_row_sunctr) {
         fix dot = sky_row_sun0 + ((x * sky_row_dsun) >> 7);
         if (sun_dy > 0) {
@@ -456,15 +509,26 @@ static inline __attribute__((always_inline)) uint32_t bilin_lv(const uint32_t *m
     int32_t fy = (tv * n) >> 4;
     int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
     int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
-    int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
+    int ax = fx & 255, ay = fy & 255;
     uint32_t c00 = mt[(y0 << sh) | x0], c01 = mt[(y0 << sh) | x1];
     uint32_t c10 = mt[(y1 << sh) | x0], c11 = mt[(y1 << sh) | x1];
-    int rr = (((((int)((c00 >> 16) & 255) * iax + (int)((c01 >> 16) & 255) * ax) >> 8) * iay +
-               (((int)((c10 >> 16) & 255) * iax + (int)((c11 >> 16) & 255) * ax) >> 8) * ay) >> 8);
-    int gg = (((((int)((c00 >> 8) & 255) * iax + (int)((c01 >> 8) & 255) * ax) >> 8) * iay +
-               (((int)((c10 >> 8) & 255) * iax + (int)((c11 >> 8) & 255) * ax) >> 8) * ay) >> 8);
-    int bb = (((((int)(c00 & 255) * iax + (int)(c01 & 255) * ax) >> 8) * iay +
-               (((int)(c10 & 255) * iax + (int)(c11 & 255) * ax) >> 8) * ay) >> 8);
+    /* three lerps per channel (a + ((b - a) * t >> 8)) instead of the four
+     * weighted products: 9 multiplies instead of 18 (lot 0.1.859) */
+    int t00 = (int)((c00 >> 16) & 255), t01 = (int)((c01 >> 16) & 255);
+    int t10 = (int)((c10 >> 16) & 255), t11 = (int)((c11 >> 16) & 255);
+    int r0 = t00 + (((t01 - t00) * ax) >> 8), r1 = t10 + (((t11 - t10) * ax) >> 8);
+    int rr = r0 + (((r1 - r0) * ay) >> 8);
+    t00 = (int)((c00 >> 8) & 255); t01 = (int)((c01 >> 8) & 255);
+    t10 = (int)((c10 >> 8) & 255); t11 = (int)((c11 >> 8) & 255);
+    r0 = t00 + (((t01 - t00) * ax) >> 8); r1 = t10 + (((t11 - t10) * ax) >> 8);
+    int gg = r0 + (((r1 - r0) * ay) >> 8);
+    t00 = (int)(c00 & 255); t01 = (int)(c01 & 255);
+    t10 = (int)(c10 & 255); t11 = (int)(c11 & 255);
+    r0 = t00 + (((t01 - t00) * ax) >> 8); r1 = t10 + (((t11 - t10) * ax) >> 8);
+    int bb = r0 + (((r1 - r0) * ay) >> 8);
+    if (rr < 0) rr = 0;
+    if (gg < 0) gg = 0;
+    if (bb < 0) bb = 0;
     uint32_t tc = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
     return tc ? tc : 1;
 }
@@ -485,6 +549,12 @@ static void rcp8_init(void)
     for (int i = 1; i < RCPSZ; i++) rcptab[i] = 16777216u / ((uint32_t)i << RCPSH);
 }
 static int r_m, r_cut, r_small, r_fast;   /* r_small: 16x16 sprite; r_fast: fast filter tier */
+/* lot 0.1.859: r_alpha_tex reads the per-texel alpha (red channel) of the
+ * shadow blob; r_soft forces the bilinear sample for that blob */
+static int r_alpha_tex, r_soft;
+/* lot 0.1.859: SSAA tier: one bilinear tap at the footprint mip (see the
+ * filter in raster_tri); set by render_world when supersampling is active */
+static int r_ssaa_tier;
 static fix r_fogstart, r_fogk;
 static fix r_fogstart0, r_fogk0, r_fogmaxt;   /* base fog, before height tuning */
 static int r_fog_on, r_fr, r_fg, r_fb;
@@ -496,6 +566,22 @@ static int r_refl, r_rl_r, r_rl_g, r_rl_b;
 
 static void raster_tri(struct svert a, struct svert b, struct svert c)
 {
+    /* lot 0.1.859: water and lava tiles scroll: a continuous coordinate
+     * offset (Q8 texel units, one tile = 4096) is added after the
+     * perspective divide, so the texture wraps seamlessly inside its 16x16
+     * tile while every sampling branch stays unchanged. The 8-frame morph
+     * stays on top (atlas frame swap in render_world). */
+    int32_t sou = 0, sov = 0;
+    if (r_tile == T_WATER || r_tile == T_LAVA) {
+        uint64_t tk = timer_ticks();
+        if (r_tile == T_WATER) {
+            sou = (int32_t)((tk * 9) & 4095);       /* slight sideways drift */
+            sov = (int32_t)((tk * 34) & 4095);      /* 13.3 texels/s down */
+        } else {
+            sou = (int32_t)((tk * 5) & 4095);
+            sov = (int32_t)((tk * 17) & 4095);      /* lava flows at half speed */
+        }
+    }
     if (b.y < a.y) { struct svert t = a; a = b; b = t; }
     if (c.y < b.y) { struct svert t = b; b = c; c = t; }
     if (b.y < a.y) { struct svert t = a; a = b; b = t; }
@@ -581,6 +667,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         int rm = r_m, rcut = r_cut, rblend = r_blend;
         int rt_r = r_tint_r, rt_g = r_tint_g, rt_b = r_tint_b, rrefl = r_refl;
         int rl_r = r_rl_r, rl_g = r_rl_g, rl_b = r_rl_b;
+        int ralpha = r_alpha_tex, rsoft = r_soft, rsup = r_ssaa_tier;
         int32_t stu = du32 < 0 ? -du32 : du32, stv = dv32 < 0 ? -dv32 : dv32;
         int32_t tstep = (stu > stv ? stu : stv) >> 8;   /* texture step, per pixel */
         int rtl = r_tile;
@@ -593,8 +680,8 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     if (zi > RCPSZ - 2) zi = RCPSZ - 2;
                     int frac = ciz & ((1 << RCPSH) - 1);
                     int32_t zq8 = (int32_t)rcptab[zi] - (((int32_t)(rcptab[zi] - rcptab[zi + 1]) * frac) >> RCPSH);
-                    int32_t tu = ((ctu >> 8) * zq8) >> 8;
-                    int32_t tv = ((ctv >> 8) * zq8) >> 8;
+                    int32_t tu = (((ctu >> 8) * zq8) >> 8) + sou;
+                    int32_t tv = (((ctv >> 8) * zq8) >> 8) + sov;
                     uint32_t tc;
                     /* Footprint of one rendered pixel in the 16x16 tile:
                      * tsx along x (known from du/dv), tsy along y (from the
@@ -641,6 +728,18 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                              * of the 16x16 tile keeps the pixel art sharp like
                              * Minecraft instead of bilinear smearing it */
                             tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
+                        } else if (rsup) {
+                            /* SSAA tier (lot 0.1.859): 2x supersampling already
+                             * averages 4 samples per output pixel, so a single
+                             * bilinear tap at the mip of the footprint gives
+                             * the same final detail as the trilinear + 4x
+                             * anisotropic path (which stays for the FXAA/auto
+                             * path) for a fraction of the per-pixel work; the
+                             * render profile shows the rasterizer is ~85% of
+                             * an SSAA frame. */
+                            int lv = tsmax < 4 ? 1 : tsmax < 8 ? 2 : tsmax < 16 ? 3 : 4;
+                            if (lv == 4) tc = mip_level(rtl, 4)[0];
+                            else tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
                         } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
                             /* anisotropic 4x: mip of the short axis, 4 bilinear
                              * taps along the long axis at +-1/8 and +-3/8 of
@@ -685,6 +784,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                             }
                         }
                     }
+                    if (rsoft) tc = bilin_lv(r_tex, 0, tu, tv);
                     if (rcut && tc == 0) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
                     int r = (int)(((tc >> 16) & 255) * rm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * rm) >> 8;
@@ -721,10 +821,16 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                         uint32_t *lzp = &view_lzb[row + px];
                         if ((uint32_t)ciz <= *lzp) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
                         uint32_t dst = frow[px];
-                        int ia = 256 - rblend;
-                        r = (r * rblend + (int)((dst >> 16) & 255) * ia) >> 8;
-                        g = (g * rblend + (int)((dst >> 8) & 255) * ia) >> 8;
-                        b = (b * rblend + (int)(dst & 255) * ia) >> 8;
+                        int bl = rblend;
+                        if (ralpha) {
+                            /* soft shadow blob: per-texel alpha (red channel) */
+                            bl = (bl * (int)((tc >> 16) & 255)) >> 8;
+                            if (bl <= 0) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
+                        }
+                        int ia = 256 - bl;
+                        r = (r * bl + (int)((dst >> 16) & 255) * ia) >> 8;
+                        g = (g * bl + (int)((dst >> 8) & 255) * ia) >> 8;
+                        b = (b * bl + (int)(dst & 255) * ia) >> 8;
                         *lzp = (uint32_t)ciz;
                     } else {
                         *zp = (uint32_t)ciz;
@@ -737,30 +843,36 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
     }
 }
 
-/* Number of blocked sun rays among 4 taps around the cell (x,y,z): a soft
- * block shadow (lot 0.1.764). The taps sit in the horizontal plane around
- * the cell centre; each marches in half-block steps up to 12 blocks; glass
- * lets the sun through. */
+/* Soft sun shadow (lot 0.1.859): 6 rays in a wider disc around the cell; a
+ * ray that meets a blocker after i half-block steps contributes a weight
+ * that falls with i (a low wall gives a dark core, a high canopy a light
+ * penumbra), so block shadows get a smooth distance-softened edge instead
+ * of a few hard steps. Glass lets the sun through. */
 static int sun_occlusion(int x, int y, int z)
 {
     if (sun_dy <= 0) return 0;
-    static const int16_t tapx[4] = { 0, 15000, -15000, 0 };
-    static const int16_t tapz[4] = { 0, 15000, 15000, -18000 };
+    static const int16_t tapx[4] = { 0, 24000, -24000, 0 };
+    static const int16_t tapz[4] = { 0, 0, 0, -30000 };
     fix ox0 = (fix)((x << 16) + 32768), oy0 = (fix)((y << 16) + 32768), oz0 = (fix)((z << 16) + 32768);
     fix sx = sun_dx >> 1, sy = sun_dy >> 1, sz = sun_dz >> 1;
     int occ = 0;
     for (int t = 0; t < 4; t++) {
         fix ox = ox0 + (fix)tapx[t], oy = oy0, oz = oz0 + (fix)tapz[t];
-        for (int i = 0; i < 24; i++) {
+        for (int i = 1; i <= 24; i++) {
             ox += sx; oy += sy; oz += sz;
             int bx = ox >> 16, by = oy >> 16, bz = oz >> 16;
             if (by >= WY) break;
             if (by < 0 || bx < 0 || bx >= WX || bz < 0 || bz >= WZ) continue;
             uint8_t b = world[widx(bx, by, bz)];
-            if (b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid) { occ++; break; }
+            if (b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid) {
+                int w = 25 - i;                 /* penumbra: far blockers fade */
+                if (w < 2) w = 2;
+                occ += w;
+                break;
+            }
         }
     }
-    return occ;
+    return occ;                                 /* 0..96 */
 }
 
 /* Brightness multiplier of a face: direction, day light, per-block variation,
@@ -785,10 +897,13 @@ static int face_shade(int dir, int blk, int x, int y, int z)
         if (dir < 6 && sun_dy > 0 && dayf > 40) {
             int64_t dot = (int64_t)doff[dir][0] * sun_dx + (int64_t)doff[dir][1] * sun_dy +
                           (int64_t)doff[dir][2] * sun_dz;     /* facing the sun > 0, Q16 */
-            int occ = sun_occlusion(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2]);
-            if (occ) m = (m * (256 - occ * 26)) >> 8;        /* soft block shadow, 4 taps */
+            /* only the sunlit faces need the occlusion rays (a face turned
+             * away from the sun already gets the cool 224/256 factor) */
+            int occ = dot > 0 ? sun_occlusion(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2]) : 0;
+            int occ2 = (occ * 3) >> 1;                   /* 0..144 */
+            if (occ) m = (m * (256 - (occ2 >> 1))) >> 8;  /* penumbra: up to 50% shade */
             if (dot > 0) {
-                int warm = (int)((dot * (84 - occ * 15)) >> 16);
+                int warm = (int)((dot * (84 - ((occ2 * 15) >> 6))) >> 16);
                 if (warm < 0) warm = 0;
                 m += (m * warm) >> 8;                        /* sunlit face brighter */
             } else {
@@ -1436,6 +1551,21 @@ static uint32_t shadow_tex[256];
 static void draw_mob_shadow(struct mob *m)
 {
     if (sun_dy <= 6000) return;
+    static int shadow_init;
+    if (!shadow_init) {
+        /* lot 0.1.859: soft shadow blob, 16x16 radial smoothstep in the red
+         * channel (read as per-texel alpha by the blended pass) */
+        shadow_init = 1;
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                int ddx = 2 * x - 15, ddy = 2 * y - 15;
+                int d2 = ddx * ddx + ddy * ddy;          /* 0 centre .. 450 corners */
+                int a = d2 >= 450 ? 0 : 450 - d2;
+                a = (a * a) >> 8;                        /* squared: softer rim */
+                if (a > 255) a = 255;
+                shadow_tex[y * 16 + x] = (uint32_t)a << 16;
+            }
+    }
     fix h = mobdefs[m->type].height_q;
     int64_t den = sun_dy > 8000 ? sun_dy : 8000;
     fix offx = (fix)(-((int64_t)sun_dx * (h >> 1)) / den);
@@ -1449,10 +1579,11 @@ static void draw_mob_shadow(struct mob *m)
     if (top > m->y + 16384) top = m->y + 6144;
     fix hw = 23000 + (h >> 4);
     r_tex = shadow_tex;
-    r_small = 1;
+    r_small = 0;
+    r_soft = 1;
     r_cut = 0;
     r_m = 0;
-    r_blend = 108;
+    r_blend = 120;
     r_fog_on = 0;
     r_refl = 0;
     r_tint_r = r_tint_g = r_tint_b = 256;
@@ -1465,10 +1596,13 @@ static void draw_mob_shadow(struct mob *m)
         in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
         in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
         in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
-        in[k].u = 0;
-        in[k].v = 0;
+        in[k].u = (k < 2 ? 0 : 16 * FQ);
+        in[k].v = (k == 0 || k == 3) ? 16 * FQ : 0;
     }
+    r_alpha_tex = 1;
     raster_poly(in);
+    r_alpha_tex = 0;
+    r_soft = 0;
 }
 
 /* Player model for the third-person camera: the same blocky layout as the
@@ -1834,7 +1968,8 @@ static void render_world(int ww, int wh)
     int ssf = ssaa ? (aa_ssf >= 3 ? 3 : 2) : 0;   /* supersampling factor: 2x or 3x */
     if (ssf > 2 && (ow * ssf > MAX_RW || oh * ssf > MAX_RH)) ssf = 2;
     int half = aa_half && !ssaa;   /* last-resort slow host tier: half res + FXAA + bilinear 2x upscale */
-    r_fast = !ssaa;                /* full trilinear + 4x aniso with SSAA, fast tier otherwise */
+    r_fast = !ssaa;                /* full trilinear + 4x aniso on the FXAA path */
+    r_ssaa_tier = ssaa;            /* SSAA path: one bilinear tap at the footprint mip */
     int rw = ssf ? ow * ssf : half ? (ow + 1) / 2 : ow;
     int rh = ssf ? oh * ssf : half ? (oh + 1) / 2 : oh;
     if (rw > MAX_RW) { rw = ow = MAX_RW / 2; }
@@ -1860,6 +1995,7 @@ static void render_world(int ww, int wh)
             }
         }
     }
+    uint64_t pf0 = timer_ticks(), pf_sky, pf_clr, pf_blk, pf_liq, pf_ent, pf_end;
     rcp8_init();
     r_blend = 0;
     /* water and lava animation: 8 frames each, about 25 frames per second */
@@ -2007,32 +2143,48 @@ static void render_world(int ww, int wh)
             sx0[x] = (int16_t)(gx >> 8);
             sfx[x] = (int16_t)(gx & 255);
         }
+        /* separable expansion (lot 0.1.859): each coarse row is expanded
+         * horizontally once into sky_hrow (SH rows, 12x fewer pixels than
+         * the frame), then every output row only blends the two neighbouring
+         * expanded rows: the image is identical to the 4-tap per-pixel
+         * expansion but costs about half the work in SSAA */
+        static uint32_t sky_hrow[SH][MAX_RW];
+        for (int j = 0; j < SH; j++) {
+            const uint32_t *r0 = &sky_coarse[j * SW];
+            uint32_t *hr = sky_hrow[j];
+            for (int x = 0; x < rw; x++) {
+                int i0 = sx0[x], i1 = i0 + 1 < SW ? i0 + 1 : SW - 1;
+                int fx = sfx[x], ix = 256 - fx;
+                uint32_t a = r0[i0], b = r0[i1];
+                int rr = ((int)((a >> 16) & 255) * ix + (int)((b >> 16) & 255) * fx) >> 8;
+                int gg = ((int)((a >> 8) & 255) * ix + (int)((b >> 8) & 255) * fx) >> 8;
+                int bb = ((int)(a & 255) * ix + (int)(b & 255) * fx) >> 8;
+                hr[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+            }
+        }
         for (int y = 0; y < rh; y++) {
             int gy = (int)(((int64_t)((2 * y + 1) * SH - rh) * 256) / (2 * rh));
             if (gy < 0) gy = 0;
             int j0 = gy >> 8, fy = gy & 255;
             if (j0 > SH - 1) { j0 = SH - 1; fy = 0; }
             int j1 = j0 + 1 < SH ? j0 + 1 : SH - 1;
-            const uint32_t *r0 = &sky_coarse[j0 * SW];
-            const uint32_t *r1 = &sky_coarse[j1 * SW];
+            const uint32_t *r0 = sky_hrow[j0];
+            const uint32_t *r1 = sky_hrow[j1];
             uint32_t *rowp = &view_fb[y * rw];
             int iy = 256 - fy;
             for (int x = 0; x < rw; x++) {
-                int i0 = sx0[x], i1 = i0 + 1 < SW ? i0 + 1 : SW - 1;
-                int fx = sfx[x], ix = 256 - fx;
-                uint32_t a = r0[i0], b = r0[i1], c = r1[i0], d = r1[i1];
-                int rr = (((((int)((a >> 16) & 255) * ix + (int)((b >> 16) & 255) * fx) >> 8) * iy +
-                           (((int)((c >> 16) & 255) * ix + (int)((d >> 16) & 255) * fx) >> 8) * fy) >> 8);
-                int gg = (((((int)((a >> 8) & 255) * ix + (int)((b >> 8) & 255) * fx) >> 8) * iy +
-                           (((int)((c >> 8) & 255) * ix + (int)((d >> 8) & 255) * fx) >> 8) * fy) >> 8);
-                int bb = (((((int)(a & 255) * ix + (int)((b & 255) * fx)) >> 8) * iy +
-                           (((int)(c & 255) * ix + (int)((d & 255) * fx)) >> 8) * fy) >> 8);
+                uint32_t a = r0[x], b = r1[x];
+                int rr = ((int)((a >> 16) & 255) * iy + (int)((b >> 16) & 255) * fy) >> 8;
+                int gg = ((int)((a >> 8) & 255) * iy + (int)((b >> 8) & 255) * fy) >> 8;
+                int bb = ((int)(a & 255) * iy + (int)(b & 255) * fy) >> 8;
                 rowp[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
     }
+    pf_sky = timer_ticks();
     memset(view_zb, 0, (size_t)rw * rh * 4);
     memset(view_lzb, 0, (size_t)rw * rh * 4);
+    pf_clr = timer_ticks();
 
     /* --- block faces: walk the visible chunks ----------------------------- */
     fix limx = fmul(aspect, tanh);
@@ -2112,6 +2264,7 @@ static void render_world(int ww, int wh)
         }
     }
 
+    pf_blk = timer_ticks();
     /* --- water and lava: blended pass, far to near -------------------------
      * Nothing was written to the z-buffer for them: each pixel is depth-tested
      * against the opaque geometry only (hidden under a nearer block, drawn
@@ -2182,6 +2335,7 @@ static void render_world(int ww, int wh)
         }
     }
 
+    pf_liq = timer_ticks();
     /* --- crosshair target outline: textured frame over the targeted block -- */
     if (target_valid && !pano_mode) draw_selection_box();
 
@@ -2240,6 +2394,7 @@ static void render_world(int ww, int wh)
         }
         draw_particles();
     }
+    pf_ent = timer_ticks();
     int tm_inline = 0;
     if (!tm_ready) tonemap_init();
     if (ssaa) {
@@ -2370,6 +2525,26 @@ static void render_world(int ww, int wh)
     if (!tm_inline) {
         int np = ow * oh;
         for (int i = 0; i < np; i++) view_out[i] = tone_px(view_out[i]);
+    }
+    pf_end = timer_ticks();
+    if (ssaa) {
+        /* render phase profile (lot 0.1.859): 10 ms timer ticks spent in the
+         * sky/clear, block faces, liquid pass, entities, resolve+tonemap, and
+         * the whole frame; one line every 4 frames while SSAA is active */
+        static int prof_n;
+        prof_n++;
+        if ((prof_n & 3) == 1) {
+            serial_write("wincraft: prof ");
+            serial_write_dec((uint64_t)rw); serial_write("x"); serial_write_dec((uint64_t)rh);
+            serial_write(" sky "); serial_write_dec(pf_sky - pf0);
+            serial_write(" clear "); serial_write_dec(pf_clr - pf_sky);
+            serial_write(" blocks "); serial_write_dec(pf_blk - pf_clr);
+            serial_write(" liquid "); serial_write_dec(pf_liq - pf_blk);
+            serial_write(" entities "); serial_write_dec(pf_ent - pf_liq);
+            serial_write(" resolve "); serial_write_dec(pf_end - pf_ent);
+            serial_write(" total "); serial_write_dec(pf_end - pf0);
+            serial_write(" ticks10ms\n");
+        }
     }
     view_valid = 1;
     r_fast = 0;

@@ -1320,11 +1320,13 @@ Supporte :
   internes (`edge://newtab`, `home`, `favorites`, `history`, `downloads`,
   `cookies`, `settings`, `version`, alias `about:version`) et page d'erreur
   `ERR_INVALID_URL` pour une adresse `edge://` inconnue (0.1.844), lecture
-  video YouTube via lecteur integre.
+  video YouTube via lecteur integre, SVG inline rasterise sur place (0.1.859 :
+  rectangle, cercle, ellipse, ligne, chemin, polygone, transformations, degrades
+  simples via le rasterizer SVG existant).
 
 Manque :
 - `iframe`, `frame`, `object`/`embed`, `canvas`, `audio`/`video` HTML natifs,
-  SVG inline, MathML, `template`/Shadow DOM, composants web, `contenteditable`,
+  MathML, `template`/Shadow DOM, composants web, `contenteditable`,
   glisser-deposer, `details`/`summary` interactifs, `dialog`, Geolocation et
   APIs d'application ; les balises inconnues sont rendues comme blocs/lignes
   generiques sans comportement.
@@ -1357,13 +1359,14 @@ Supporte :
   `transform`/`transition` simples, `opacity`, `calc()` simple et mixte dans
   les cas documentes, `min()`/`max()`/`clamp()` partiels, unites `vw`/`vh`/
   `ch` hors `calc()`, `@media` (`min/max-width/height` en px/em/rem,
-  `orientation`, `prefers-*`, `hover`, `pointer`) reevalue au redimensionnement.
+  `orientation`, `prefers-*`, `hover`, `pointer`) reevalue au redimensionnement,
+  `@supports` reel (`not`/`and`/`or`, parentheses, proprietes/valeurs connues ;
+  0.1.859), `:checked` sur case/radio avec etat vivant (0.1.859).
 
 Manque :
 - `calc()` avec unites melangees non documentees (les variables CSS `--nom`
   et `var(--nom, repli)`, les proprietes logiques et ES2015 sont traites
-  depuis 0.1.826, voir section dediee), `@supports`, `:checked` (les menus a
-  case a cocher CSS ne s'ouvrent pas),
+  depuis 0.1.826, voir section dediee),
   `:nth-child`/pseudo-elements avances, `content`, compteurs, filtres,
   `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
   complexes, transitions animees de proprietes non gerees, `position: sticky`
@@ -1856,9 +1859,10 @@ ferme le reste reel des listes deroulantes et le prouve par un second test QEMU.
   recherche par frappe dans la liste, pas de glisser-deposer de texte ni
   copier/coller dans les champs.
 
-## Lot navigateur 0.1.861 (JS moderne, CSS libcss, glyphes Fluent)
+## Lot navigateur 0.1.865 (JS moderne, CSS libcss, glyphes Fluent)
 
-Base : main 0.1.860. Le moteur JavaScript maison (Duktape + transformateur
+Base : main 0.1.864. Integration du lot 0.1.861 sur main 0.1.864 ; version
+0.1.865. Le moteur JavaScript maison (Duktape + transformateur
 ES2015 -> ES5) progresse sur de vraies pages, le CSS libcss couvre de nouveaux
 cas et les pictogrammes de la barre d'outils ne sont plus des masques 9x9.
 
@@ -1892,3 +1896,78 @@ cas et les pictogrammes de la barre d'outils ne sont plus des masques 9x9.
   `edge-fidelite` echoue toujours avant le navigateur (aucune ligne
   `browser: title Fidelite rendu`, journal limite au bureau) : defaut de
   harnais/environnement anterieur a ce lot.
+## Lot navigateur 0.1.864 : trois manques de rendu et un ecart Edge
+
+Base : main 0.1.863 (`1e2aeffa`, rebase apres les lots DOOM, cmd 21, base Unix
+et WinCraft), issue #282, branche `freebuff/navigateur-edge-0.1.859`. Test :
+`tools/tests/edge-render2.py` (serveur local port 8087, QEMU), captures
+reelles avant sur l'ISO 0.1.858 et apres sur l'ISO 0.1.864, ouvertes a l'oeil.
+
+### 1. `:checked` reel (avant/apres)
+
+- Avant : `lc_node_is_checked` et `g_match_compound` ne lisaient que
+  l'attribut `checked` ; cocher une case ne changeait aucun style.
+- Apres : `g_node_is_checked()` lit l'etat vivant de `g_fields` pour
+  checkbox/radio (repli attribut), branche dans libcss et dans le selecteur
+  maison ; les regles `:checked` sont re-appliquees apres libcss et le clic
+  journalise `browser: checked field=<nom> value=<0|1>`.
+- Preuve : `render2-before-checked*.png` (radio non colore, case grise) /
+  `render2-after-checked.png` (case cochee, fond vert ; radio coche, fond
+  violet), journal `checked=1` puis `checked=2`.
+
+### 2. `@supports` correct (avant/apres)
+
+- Avant : heuristique `have=1` par defaut, `(display: nonsense)` accepte ;
+  de plus ses regles etaient perdues sous libcss.
+- Apres : grammaire reelle `not`/`and`/`or`/parentheses et evaluation par
+  declaration (liste de proprietes gerees, valeurs `display` connues, refus
+  de `nonsense`/`subgrid`/`dvh`...) ; les regles retenues sont re-appliquees
+  apres libcss comme `@media`. Journal `supports=<retenues>/<total>`.
+- Preuve : `render2-before-supports.png` (aucun bloc) /
+  `render2-after-supports.png` (vert `display:grid`, bleu
+  `not (display:nonsense)`, orange `(flex and sticky) or nonsense` ; le bloc
+  `(display:nonsense)` reste absent), journal `supports=3/4`.
+
+### 3. SVG inline (avant/apres)
+
+- Avant : `<svg>` et ses enfants etaient des elements generiques, aucun pixel.
+- Apres : le sous-arbre SVG est serialise depuis le DOM puis rasterise par le
+  decodeur SVG existant (`svg_decode` via `jpeg_decode_ex`) dans un slot image
+  (`inline-svg:<hash>`), dimensions `width`/`height`/`viewBox`, journal
+  `gfx: svg inline <l>x<h> <octets>` et compteur `svg=N`.
+- Preuve : `render2-before-svg.png` (texte seul) / `render2-after-svg.png`
+  (fond bleu clair, cercle vert, carre orange, texte apres), `svg=1`.
+
+### 4. Ecart Edge : double-clic sur la zone vide de la bande d'onglets
+
+- Avant : le double-clic sur la partie vide de la bande d'onglets ne faisait
+  rien (`render2-before-edge.png`, un onglet).
+- Apres : un double-clic (meme case, <= 600 ms) ouvre un nouvel onglet comme
+  Edge ; journal `browser: tab strip dblclick` puis `browser: tab new 2/2`
+  (`render2-after-edge.png`, deux onglets). Un clic simple et les controles
+  (onglets, `+`, boutons de fenetre) gardent leur comportement.
+
+### 5. HTTP/2 : limite documentee, pas d'extension dans ce lot
+
+Le client HTTP/2 navigateur reste mono-flux volontairement : le noyau ouvre un
+flux par requete et `http.c` ne garde qu'un flux actif pour le navigateur ; le
+multiplexage, la priorite et PUSH_PROMISE demanderaient un ordonnanceur de
+flux, le controle de flux par flux et l'ecriture des trames associees cote
+navigateur, hors d'un lot de rendu. HPACK (compression d'en-tetes) est deja
+en place ; pas d'`Accept-Encoding` HTTP/2, POST borne, repli HTTP/1.1 si ALPN
+ne negocie pas h2. La limite precise reste celle du lot 0.1.844 ci-dessus.
+
+### 6. Tests et limites
+
+- `edge-render2.py` : rc=0 sur l'ISO locale 0.1.864 (et sur l'ISO de release,
+  voir rapport), captures avant rc=0 sur l'ISO 0.1.858.
+- Suite locale 0.1.864 : 17/17 rc=0 (`tar_tests`, `test-python.py` 72
+  marqueurs, `edge-v2`, `edge-v2-real`, `edgechrome`, `edgecss`,
+  `edge-fidelite`, `browserjs`, `tls`, `tlscert`, `browserhttps`,
+  `https_real`, `navigateur-lot2`, `navigateur-lot3`, `dlprogress`,
+  `edge-forms`, `edge-render2`) ; `edge-v2.py` suit la liste deroulante
+  clavier 0.1.858 (Espace ouvre, Bas puis Entree choisit).
+- Limites : SVG inline ne couvre que le sous-ensemble du decodeur SVG
+  (pas de `<foreignObject>`, pas de styles SVG par feuille externe, texte SVG
+  limite) ; `@supports` evalue une liste finie de proprietes/valeurs connues
+  (une propriete inconnue est declaree non supportee, comportement voulu).

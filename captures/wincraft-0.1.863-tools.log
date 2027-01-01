@@ -1,0 +1,21 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+PASS: a click captures the pointer
+PASS: a hoe turns dirt/grass into farmland
+PASS: seeds plant wheat on farmland
+PASS: planted wheat grows over time
+PASS: wheat growth logged
+PASS: wood_pickaxe mines a block (tool tier 1 logged)
+PASS: stone_pickaxe mines a block (tool tier 2 logged)
+PASS: iron_pickaxe mines a block (tool tier 3 logged)
+PASS: diamond_pickaxe mines a block (tool tier 4 logged)
+PASS: a mined block leaves its item on the ground
+PASS: breaking a block plays the per-material break sound
+PASS: gold_pickaxe mines a block (tool tier 1 logged)
+PASS: placing planks plays place_wood
+PASS: a cow spawns in front of the player
+PASS: a killed cow leaves its loot on the ground (mob drop)
+PASS: loot on the ground is picked up when walking over it
+log: /tmp/wc-tools-test.log
+WINCRAFT TOOLS TEST OK

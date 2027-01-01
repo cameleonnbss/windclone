@@ -1,0 +1,30 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: mobdef: zombie is hostile with 20 hp
+PASS: mobdef: cow is passive with 10 hp
+PASS: mobdef: creeper is hostile with 20 hp
+PASS: mobdef: skeleton is hostile with 20 hp
+PASS: mobdef: spider is hostile with 16 hp
+PASS: Solo generates a world
+PASS: the world starts in daylight
+PASS: /mob cow 2 spawns a cow 2 blocks ahead
+PASS: the cow spawn is logged
+PASS: the passive cow walks around (mob move cow)
+PASS: the cow plays its own sound (sfx mob_cow)
+PASS: /mob skeleton 3 puts a skeleton 3 blocks ahead
+PASS: the skeleton spawn is logged
+PASS: the skeleton plays its own sound (sfx mob_skeleton)
+PASS: /mob spider 2 puts a spider 2 blocks ahead
+PASS: the spider spawn is logged
+PASS: the spider plays its own sound (sfx mob_spider)
+PASS: /time set night sets the night flag
+PASS: the day/night cycle switches to night (wincraft: night)
+PASS: hostile mobs spawn on their own at night
+PASS: /mob zombie 2 puts a zombie close to the player
+PASS: the zombie spawn is logged
+PASS: the zombie attacks the player at night (wincraft: zombie hit)
+PASS: the zombie hit hurts the player (wincraft: hurt)
+PASS: the zombie plays its own sound (sfx mob_zombie)
+PASS: /time set day clears the night flag
+PASS: the day/night cycle switches back to day (wincraft: day)
+WINCRAFT CYCLE TEST OK

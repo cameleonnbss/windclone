@@ -2597,6 +2597,16 @@ static int gfx_click(int x, int y)
                         g_fields[k].form == f->form && seq(g_fields[k].name, f->name))
                         g_fields[k].checked = 0;
             }
+            {
+                char lb[96];
+                unsigned ln = 0;
+                ln = wc_app_str(lb, ln, "browser: checked field=");
+                for (int k = 0; f->name[k] && ln < 80; k++) lb[ln++] = f->name[k];
+                ln = wc_app_str(lb, ln, " value=");
+                ln = wc_app_dec(lb, ln, (unsigned long)(f->checked ? 1 : 0));
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, ln);
+            }
             g_dirty = 1;
             render_screen();
             return 1;
