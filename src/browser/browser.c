@@ -6818,6 +6818,194 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
     return 0;
 }
 
+/* Real child document in an <iframe src="...">: fetch the child HTML over
+ * HTTP, keep its <style> blocks and body, and lay it out inside a bordered
+ * box in place of the placeholder. No image is involved. */
+static char *iframe_child_buf, *iframe_out_buf, *iframe_css_buf;
+static unsigned iframe_css_len;
+static int iframe_ci_eq(const char *s, int n, const char *w)
+{
+    int i = 0;
+    for (; i < n && w[i]; i++) {
+        char a = s[i], b = w[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+    }
+    return i == n && w[i] == '\0';
+}
+static int iframe_ci_find(const char *s, unsigned n, const char *pat, unsigned from)
+{
+    unsigned pl = (unsigned)slen(pat);
+    if (pl == 0 || from >= n) return -1;
+    for (unsigned i = from; i + pl <= n; i++)
+        if (iframe_ci_eq(s + i, (int)pl, pat)) return (int)i;
+    return -1;
+}
+static int iframe_tag_attr(const char *tag, int len, const char *name, char *out, int cap)
+{
+    int i = 0;
+    int nl = slen(name);
+    while (i < len) {
+        while (i < len && (tag[i] == ' ' || tag[i] == '\t' || tag[i] == '\n' || tag[i] == '\r' || tag[i] == '/')) i++;
+        int ns = i;
+        while (i < len && tag[i] != '=' && tag[i] != ' ' && tag[i] != '\t' && tag[i] != '\n' && tag[i] != '\r' && tag[i] != '>') i++;
+        int ne = i;
+        while (i < len && (tag[i] == ' ' || tag[i] == '\t')) i++;
+        int has = 0, vs = 0, ve = 0;
+        if (i < len && tag[i] == '=') {
+            i++;
+            while (i < len && (tag[i] == ' ' || tag[i] == '\t')) i++;
+            char q = 0;
+            if (i < len && (tag[i] == '"' || tag[i] == '\'')) { q = tag[i++]; }
+            vs = i;
+            if (q) { while (i < len && tag[i] != q) i++; ve = i; if (i < len) i++; }
+            else { while (i < len && tag[i] != ' ' && tag[i] != '\t' && tag[i] != '>' && tag[i] != '/') i++; ve = i; }
+            has = 1;
+        }
+        if (ne - ns == nl && iframe_ci_eq(tag + ns, ne - ns, name)) {
+            if (!has) { if (cap > 0) out[0] = '\0'; return 1; }
+            int l = ve - vs;
+            if (l > cap - 1) l = cap - 1;
+            if (l < 0) l = 0;
+            for (int k = 0; k < l; k++) out[k] = tag[vs + k];
+            out[l] = '\0';
+            return 1;
+        }
+    }
+    return 0;
+}
+static void iframe_expand_page(const char *base_url)
+{
+    if (!page || plen == 0) return;
+    int first = iframe_ci_find(page, plen, "<iframe", 0);
+    if (first < 0) return;
+    if (!iframe_child_buf) wc_big_alloc((void **)(void *)&iframe_child_buf, 512u * 1024u);
+    if (!iframe_out_buf) wc_big_alloc((void **)(void *)&iframe_out_buf, BR_PAGE_MAX);
+    if (!iframe_css_buf) wc_big_alloc((void **)(void *)&iframe_css_buf, 96u * 1024u);
+    if (!iframe_child_buf || !iframe_out_buf || !iframe_css_buf) return;
+    iframe_css_len = 0;
+    unsigned o = 0, i = 0;
+    int fetched = 0;
+    while (i < plen && o + 64 < BR_PAGE_MAX) {
+        int at = iframe_ci_find(page, plen, "<iframe", i);
+        if (at < 0) break;
+        int p = at + 7;
+        if (p < (int)plen && page[p] != ' ' && page[p] != '\t' && page[p] != '\n' && page[p] != '\r' && page[p] != '>') {
+            /* not an iframe tag (e.g. <iframes>) */
+            while (i <= (unsigned)at && o + 1 < BR_PAGE_MAX) iframe_out_buf[o++] = page[i++];
+            continue;
+        }
+        int gt = -1, q = 0;
+        for (int k = p; k < (int)plen; k++) {
+            char c = page[k];
+            if (q) { if (c == q) q = 0; }
+            else if (c == '"' || c == '\'') q = c;
+            else if (c == '>') { gt = k; break; }
+        }
+        if (gt < 0) break;
+        char src[BR_URL_MAX], wv[16], hv[16];
+        src[0] = wv[0] = hv[0] = '\0';
+        iframe_tag_attr(page + at + 7, gt - (at + 7), "src", src, sizeof src);
+        iframe_tag_attr(page + at + 7, gt - (at + 7), "width", wv, sizeof wv);
+        iframe_tag_attr(page + at + 7, gt - (at + 7), "height", hv, sizeof hv);
+        int end = gt + 1;
+        int cl = iframe_ci_find(page, plen, "</iframe>", (unsigned)end);
+        if (cl >= 0) end = cl + 9;
+        int ok = 0;
+        unsigned long bytes = 0;
+        unsigned cstart = 0, cend = 0, csty0 = 0, csty1 = 0;
+        int has_style = 0;
+        char res[BR_URL_MAX];
+        res[0] = '\0';
+        if (src[0] && fetched < 4) {
+            char save[BR_URL_MAX];
+            scopy(save, sizeof save, current_url);
+            scopy(current_url, sizeof current_url, base_url);
+            resolve_link(src, res);
+            scopy(current_url, sizeof current_url, save);
+            if (starts(res, "http://") || starts(res, "https://")) {
+                if (fetch_sync(res) == 0) {
+                    bytes = read_net_into((unsigned char *)iframe_child_buf, 512u * 1024u - 1);
+                    if (bytes > 0) {
+                        iframe_child_buf[bytes] = '\0';
+                        int bp = iframe_ci_find(iframe_child_buf, (unsigned)bytes, "<body", 0);
+                        if (bp >= 0) {
+                            int bg = bp + 5, bq = 0;
+                            while (bg < (int)bytes && iframe_child_buf[bg] != '>') {
+                                if (bq) { if (iframe_child_buf[bg] == bq) bq = 0; }
+                                else if (iframe_child_buf[bg] == '"' || iframe_child_buf[bg] == '\'') bq = iframe_child_buf[bg];
+                                bg++;
+                            }
+                            cstart = (unsigned)(bg < (int)bytes ? bg + 1 : (int)bytes);
+                            int be = iframe_ci_find(iframe_child_buf, (unsigned)bytes, "</body", cstart);
+                            cend = (unsigned)(be >= 0 ? be : (int)bytes);
+                            int sp = iframe_ci_find(iframe_child_buf, (unsigned)bytes, "<style", 0);
+                            if (sp >= 0) {
+                                int se = iframe_ci_find(iframe_child_buf, (unsigned)bytes, "</style>", (unsigned)sp);
+                                if (se >= 0) { csty0 = (unsigned)sp; csty1 = (unsigned)(se + 8); has_style = 1; }
+                            }
+                            ok = 1;
+                        }
+                    }
+                }
+            }
+        }
+        if (!ok) {
+            /* leave the original tag untouched when the child cannot load */
+            while (i < (unsigned)end && o + 1 < BR_PAGE_MAX) iframe_out_buf[o++] = page[i++];
+            continue;
+        }
+        fetched++;
+        /* copy parent HTML before the iframe */
+        while (i < (unsigned)at && o + 1 < BR_PAGE_MAX) iframe_out_buf[o++] = page[i++];
+        int wpx = 300, hpx = 150;
+        for (int k = 0; wv[k] >= '0' && wv[k] <= '9'; k++) { if (k == 0) wpx = 0; wpx = wpx * 10 + (wv[k] - '0'); }
+        for (int k = 0; hv[k] >= '0' && hv[k] <= '9'; k++) { if (k == 0) hpx = 0; hpx = hpx * 10 + (hv[k] - '0'); }
+        if (wpx < 20) wpx = 300;
+        if (hpx < 20) hpx = 150;
+        char head[160];
+        int hn = app(head, 0, "<div class=\"wc-iframe\" style=\"width:", sizeof head);
+        hn = app_dec(head, hn, (unsigned long)wpx, sizeof head);
+        hn = app(head, hn, "px;height:", sizeof head);
+        hn = app_dec(head, hn, (unsigned long)hpx, sizeof head);
+        hn = app(head, hn, "px;overflow:hidden;border:1px solid #94a3b8;background:#ffffff;\">", sizeof head);
+        o = h_app(iframe_out_buf, o, head, BR_PAGE_MAX);
+        if (has_style) {
+            for (unsigned k = csty0; k < csty1 && iframe_css_len + 1 < 96u * 1024u; k++)
+                iframe_css_buf[iframe_css_len++] = iframe_child_buf[k];
+        }
+        for (unsigned k = cstart; k < cend && o + 1 < BR_PAGE_MAX; k++) iframe_out_buf[o++] = iframe_child_buf[k];
+        o = h_app(iframe_out_buf, o, "</div>", BR_PAGE_MAX);
+        char lb[BR_URL_MAX + 96];
+        unsigned ln = app(lb, 0, "browser: iframe child url=", sizeof lb);
+        ln = app(lb, ln, res, sizeof lb);
+        ln = app(lb, ln, " bytes=", sizeof lb);
+        ln = app_dec(lb, ln, bytes, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+        i = (unsigned)end;
+    }
+    if (!fetched) return;
+    while (i < plen && o + 1 < BR_PAGE_MAX) iframe_out_buf[o++] = page[i++];
+    /* Child <style> blocks go into the parent <head>: Gumbo keeps them raw
+     * there and the CSS applies to the substituted child body. */
+    if (iframe_css_len > 0) {
+        int hc = iframe_ci_find(iframe_out_buf, o, "</head", 0);
+        if (hc >= 0) {
+            if (o + iframe_css_len + 1 < BR_PAGE_MAX) {
+                for (unsigned k = o; k > (unsigned)hc; k--) iframe_out_buf[k - 1 + iframe_css_len] = iframe_out_buf[k - 1];
+                for (unsigned k = 0; k < iframe_css_len; k++) iframe_out_buf[hc + (int)k] = iframe_css_buf[k];
+                o += iframe_css_len;
+            }
+        }
+    }
+    iframe_out_buf[o] = '\0';
+    for (unsigned k = 0; k < o; k++) page[k] = iframe_out_buf[k];
+    page[o] = '\0';
+    plen = o;
+}
+
 static void load_fetched(void)
 {
     gfx_page_issues_reset();
@@ -7156,6 +7344,7 @@ static void load_fetched(void)
             }
         }
     }
+    iframe_expand_page(display);
     digest = wc_fnv1a(page, plen);
     yt_stream[0] = '\0';
     render_html(page);

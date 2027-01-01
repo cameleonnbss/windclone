@@ -14,7 +14,6 @@
  * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
 
 /* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
-
 /* 0.1.867 : fidelite Windows 11 (Liens rapides Win+X, jumplist clavier, menus FR/EN, dialogues, logo Demarrer, glyphes navigateur). */
 
 /* 0.1.868 : base Unix, shell classes POSIX/UTF-8, make override et define
@@ -54,5 +53,7 @@
  * CC0 Rosources, recettes de l'etabli, arc charge et fleche en vol, butins
  * des mobs : ficelle d'araignee, plume de poule, fleche de squelette). */
 
-#define WC_VERSION "0.1.882"
+/* 0.1.883 : navigateur, iframe enfant reel, canvas 2D, details/summary, HTTP/2 mono-flux documente. */
+
+#define WC_VERSION "0.1.883"
 #endif

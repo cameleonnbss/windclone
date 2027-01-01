@@ -911,3 +911,33 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
 - `tools/tests/edge-forms.py` : page de demonstration locale et test QEMU
   (formulaires, GET/POST, onsubmit, titre, CSS, barre de defilement, lien et
   historique) ; captures `captures/edge-forms-*.png`.
+
+## Lot 0.1.883 : iframe enfant, canvas 2D et details/summary
+
+- `src/browser/browser.c` : `iframe_expand_page(base_url)` appelee dans
+  `load_fetched()` avant le calcul de digest et `render_html()`. Pour chaque
+  `<iframe src=...>` (4 maximum), `fetch_sync()` telecharge le document enfant
+  dans `iframe_child_buf` (512 Kio, `wc_big_alloc`), extrait `<style>...</style>`
+  (copie dans l'en-tete parent avant `</head>`) et le `<body>` (copie dans
+  `iframe_out_buf`, 4 Mio), puis remplace la balise par
+  `<div class="wc-iframe" style="width:Wpx;height:Hpx;overflow:hidden;border:1px solid #94a3b8;background:#ffffff;">...</div>`.
+  Dimensions lues dans `width`/`height` (defaut 300x150), resolution de `src`
+  contre l'URL de la page ; journal `browser: iframe child url=<res> bytes=<n>`.
+  Aucune image n'est utilisee : le DOM enfant est analyse et mis en page par
+  le moteur normal.
+- `src/browser/render/browser_gfx.c` : compteur `g_n_canvas` incremente dans
+  `g_inline_box()` quand un slot canvas 2D est emis (`GI_CANVAS`), ajoute a la
+  cle et a la ligne `browser: gfx modern ... canvas=N` (remis a zero par
+  `g_frame_reset`). Etat `<details>/<summary>` : `g_details_xor` (bit par
+  noeud, remis a zero dans `gfx_rebuild` si `doc_changed`),
+  `g_details_node_open()` = attribut `open` XOR bit, `g_details_hidden()`
+  masque les descendants hors `summary` d'un `details` ferme, `summary` force
+  en `GD_BLOCK` apres `g_lcss_apply()` (libcss le laissait en ligne), style UA
+  gras + padding gauche, fleche `>`/`v` emise dans `g_layout_block()`, zone de
+  clic `g_det_hits[]` (64 max, remise a zero par `g_frame_reset`).
+- `src/browser/render/browser_gfx_ui.c` : dans `gfx_click()`, avant les champs
+  de formulaire, un clic dans `g_det_hits[]` bascule le bit du `details`
+  parent, journalise `browser: details toggle open=0|1`, marque la page sale
+  et repeint.
+- Preuves : `tools/tests/edge-render3.py` (iframe, canvas, SVG, details avant
+  et apres clic), captures `captures/render3-{before,after}-*.png`.

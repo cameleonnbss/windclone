@@ -654,6 +654,48 @@ static int gd_tag_is(int ni, const char *want)
     return seq(gd[ni].tag, want);
 }
 
+static int gd_get_attr(int ni, const char *name, char *out, int cap);
+/* <details>/<summary> state: open attribute XOR runtime click toggle. */
+static unsigned char g_details_xor[GD_MAX / 8];
+static int g_details_bit(int ni)
+{
+    if (ni < 0 || ni >= GD_MAX) return 0;
+    return (g_details_xor[ni >> 3] >> (ni & 7)) & 1;
+}
+static int g_details_toggle_bit(int ni)
+{
+    if (ni < 0 || ni >= GD_MAX) return 0;
+    g_details_xor[ni >> 3] ^= (unsigned char)(1u << (ni & 7));
+    return g_details_bit(ni);
+}
+static int g_details_node_open(int di)
+{
+    if (!gd_tag_is(di, "details")) return 0;
+    char v[8];
+    int attr = gd_get_attr(di, "open", v, sizeof v);
+    return (attr ? 1 : 0) ^ g_details_bit(di);
+}
+static int g_details_owner_open(int summary)
+{
+    int p = gd[summary].parent;
+    if (p >= 0 && gd_tag_is(p, "details")) return g_details_node_open(p);
+    return 0;
+}
+static int g_details_hidden(int ni)
+{
+    int p = gd[ni].parent;
+    while (p >= 0) {
+        if (gd_tag_is(p, "details") && !g_details_node_open(p)) {
+            int q = ni;
+            while (q >= 0 && gd[q].parent != p) q = gd[q].parent;
+            if (q >= 0 && gd_tag_is(q, "summary")) return 0;
+            return 1;
+        }
+        p = gd[p].parent;
+    }
+    return 0;
+}
+
 static int gd_has_class(int ni, const char *cls, int clen)
 {
     const char *s = gd_attr_s(ni, gd[ni].cls_off);
@@ -897,7 +939,7 @@ static const char g_ua_css[] =
 /* Counters for the modern-CSS log line and hover/transition state. */
 static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
 static int g_n_media, g_n_media_match, g_n_supports, g_n_supports_total, g_n_abs, g_n_fixed;
-static int g_n_checked, g_n_inlinesvg;
+static int g_n_checked, g_n_inlinesvg, g_n_canvas;
 static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
@@ -4263,8 +4305,10 @@ static void g_style_ua(int ni, struct g_style *st)
                gd_tag_is(ni, "header") || gd_tag_is(ni, "footer") || gd_tag_is(ni, "main") ||
                gd_tag_is(ni, "nav") || gd_tag_is(ni, "aside") || gd_tag_is(ni, "figure") ||
                gd_tag_is(ni, "figcaption") || gd_tag_is(ni, "form") || gd_tag_is(ni, "fieldset") ||
-               gd_tag_is(ni, "details") || gd_tag_is(ni, "address") || gd_tag_is(ni, "center")) {
+               gd_tag_is(ni, "details") || gd_tag_is(ni, "summary") ||
+               gd_tag_is(ni, "address") || gd_tag_is(ni, "center")) {
         st->display = GD_BLOCK;
+        if (gd_tag_is(ni, "summary")) { st->bold = 1; st->pl = (int16_t)g_z(12); }
     } else if (gd_tag_is(ni, "p")) {
         st->display = GD_BLOCK;
         st->mt = st->mb = g_z(8);
@@ -4584,6 +4628,9 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     g_apply_rules(ni, out, parent);
     if (out->align_content == 0) out->align_content = 5; /* normal = stretch */
     if (lcss_active) g_lcss_apply(ni, parent, out);
+    /* libcss's HTML defaults can leave <summary> inline; keep it a block so
+     * the disclosure marker and its click target get a real box. */
+    if (gd_tag_is(ni, "summary")) out->display = GD_BLOCK;
     /* @media rules were kept out of the libcss sheets: apply the matching
      * ones now, after the bridge, before the inline style. */
     g_apply_rules_ex(ni, out, parent, 1);
@@ -4652,6 +4699,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
         out->border_w = (int16_t)mw;
         out->has_border = (uint8_t)(mw > 0);
     }
+    if (out->display != GD_NONE && g_details_hidden(ni)) out->display = GD_NONE;
     if (out->fpx < 8) out->fpx = 8;
     if (out->has_bg) out->eff_bg = out->bg;
     {
@@ -4815,6 +4863,9 @@ static unsigned g_pool_n;
 static char g_hrefs[GL_MAX][BR_URL_MAX];
 static int g_hrefs_n;
 static struct g_hit g_hits[512];
+struct g_det_hit { int x, y, w, h, node; };
+static struct g_det_hit g_det_hits[64];
+static int g_det_hits_n;
 static int g_hits_n;
 static int g_last_hit;
 static int g_page_h;
@@ -6117,6 +6168,7 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
         if (sl >= 0) {
             it.type = GI_CANVAS; it.field = (uint16_t)sl;
+            if (!g_dry) g_n_canvas++;
         } else {
             it.type = GI_FILL; it.color = 0xf8fafc;
         }
@@ -6144,6 +6196,7 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
     if (ni < 0 || ni >= gd_n || depth > 24) return 0;
     struct gd_node *n = &gd[ni];
     if (n->type == 3) {
+        if (g_details_hidden(ni)) return 0;
         g_inline_text_node(ni, pst, in, link);
         return 0;
     }
@@ -7466,6 +7519,19 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         }
         g_emit(it);
     }
+    if (!g_dry && gd_tag_is(ni, "summary")) {
+        const char *ag = g_details_owner_open(ni) ? "v" : ">";
+        int off = g_pool_add(ag, 1);
+        if (off >= 0) {
+            struct g_item it = {0};
+            it.type = GI_TEXT; it.x = (int16_t)(cx - 10); it.y = (int16_t)cy;
+            it.color = st.color; it.font = (uint8_t)g_style_font(&st); it.link = 0xFF;
+            it.off = (uint16_t)off; it.len = 1;
+            it.w = (int16_t)gf_text_w(ag, 1, it.font, 0);
+            it.h = (int16_t)g_line_h(&st);
+            g_emit(it);
+        }
+    }
     int bottom;
     /* list item marker */
     if (st.display == GD_LI && !st.list_none) {
@@ -7663,6 +7729,11 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
             hr->h = (int16_t)box_h;
         }
     }
+    if (!g_dry && gd_tag_is(ni, "summary") && g_det_hits_n < 64) {
+        struct g_det_hit *dh = &g_det_hits[g_det_hits_n++];
+        dh->x = x0; dh->y = y0; dh->w = bw; dh->h = (end_y > y0 ? end_y - y0 : 1);
+        dh->node = ni;
+    }
     return wc_browser_next_y(end_y, mb);
 }
 
@@ -7840,6 +7911,8 @@ static void g_log_modern(void)
     kp = g_log_int(kp, g_n_checked);
     *kp++ = '/';
     kp = g_log_int(kp, g_n_inlinesvg);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_canvas);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
@@ -7910,6 +7983,7 @@ static void g_log_modern(void)
     p = g_log_txt(p, "/"); p = g_log_int(p, g_n_supports_total);
     p = g_log_txt(p, " checked="); p = g_log_int(p, g_n_checked);
     p = g_log_txt(p, " svg="); p = g_log_int(p, g_n_inlinesvg);
+    p = g_log_txt(p, " canvas="); p = g_log_int(p, g_n_canvas);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -7917,6 +7991,7 @@ static void g_log_modern(void)
 static void g_frame_reset(void)
 {
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
+    g_det_hits_n = 0;
     g_lbl_n = 0; g_lbl_node = -1;
     for (int i = 0; i < GF_FIELD_MAX; i++) g_field_box[i].valid = 0;
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
@@ -7933,7 +8008,7 @@ static void g_frame_reset(void)
     g_hover_rects_n = 0;
     g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
     g_n_media = g_n_media_match = g_n_supports = g_n_supports_total = 0;
-    g_n_abs = g_n_fixed = g_n_checked = g_n_inlinesvg = 0;
+    g_n_abs = g_n_fixed = g_n_checked = g_n_inlinesvg = g_n_canvas = 0;
     g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
     g_n_objectfit = 0;
     g_n_bgimg = 0;
@@ -9478,6 +9553,9 @@ static void gfx_rebuild(void)
     if (len > 400000) len = 400000;
     if (len < 0) len = 0;
     int doc_changed = (len != (int)g_built_len) || (digest != g_built_digest);
+    if (doc_changed) {
+        for (unsigned di = 0; di < sizeof g_details_xor; di++) g_details_xor[di] = 0;
+    }
     size_t lused = wc_lcss_used();
     g_frame_reset();
     g_lcss_frame_reset();
