@@ -18,6 +18,16 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   crédité ; ajouts libcss (`@layer`, `:is()/:where()/:not()`, pools) dans
   `browser_libcss_*.inc`, code original WindClone sous MIT. Aucun nouveau
   composant tiers récupéré. Claude et Freebuff sont co-auteurs du commit.
+## Lot navigateur 0.1.883 (iframe, canvas 2D, details/summary, HTTP/2)
+
+- Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : le
+  chargement du document enfant `iframe`, l'etat et le clic
+  `<details>/<summary>`, le compteur `canvas=N`, le test
+  `tools/tests/edge-render3.py` et la justification HTTP/2 sont du code
+  original WindClone sous licence MIT. Les briques deja creditiees
+  (gumbo-parser, libcss, libparserutils, libwapcaplet, BearSSL, etc.) restent
+  inchangees.
+
 ## Base Unix 0.1.862 (cinq manques, shell POSIX, rejeu ISO)
 
 - Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : `nl -b

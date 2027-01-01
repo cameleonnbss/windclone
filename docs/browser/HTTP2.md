@@ -52,12 +52,14 @@ HTTPS reels :
 - `https://github.com/cameleonnbss/windclone`
 - `https://fr.wikipedia.org/wiki/Windows_11`
 
-Resultat attendu et verifie sur l'ISO de release v0.1.883 (voir
-`docs/dev/COORDINATION.md` pour le rc exact du rejeu) :
-`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`, rc=0. Le test `browserhttps`
+Resultat verifie sur l'ISO de release v0.1.883 telechargee
+(`windclone-v0.1.883.iso`, sha256
+`dcf18f2664ef4059a18892e1e0b949c3819e9b84066c2208552c589ae1e993ee`) :
+`edge-v2-real.py` rc=0 avec `EDGE V2 REAL HTTPS OK (3 sites, http2=1)` et,
+pour les trois sites, `code=200 ... http2=1`. Le test `browserhttps` (rc=0)
 verifie aussi `https: status 200 ... - h2` et `https: stored ... a page
-installed from HTTP/2` ; `edge-fidelite` charge Wikipedia en `alpn=h2` avec
-`http2=1`.
+installed from HTTP/2` ; `edge-fidelite` (rc=0) charge Wikipedia en
+`alpn=h2` avec `http2=1`.
 
 ## Limites precisees
 

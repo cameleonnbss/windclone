@@ -2047,8 +2047,17 @@ Base : main 0.1.882 (`00d6eba2`), issue #295, branche
 - `edge-render3.py` : rc=0 sur l'ISO locale 0.1.883 ; mode avant
   `WC_RENDER3_BEFORE=1` rc=0 sur l'ISO de release 0.1.880 (iframe sans enfant,
   details sans bascule).
-- Rejeu release v0.1.883 : voir `docs/dev/COORDINATION.md` (ligne du lot) pour
-  les rc exacts des 14 tests demandes et `test-python.py` (90 marqueurs).
+- Rejeu sur l'ISO de release v0.1.883 telechargee
+  (`windclone-v0.1.883.iso`, sha256
+  `dcf18f2664ef4059a18892e1e0b949c3819e9b84066c2208552c589ae1e993ee`,
+  `sha256sum -c SHA256SUMS` OK) : 14/14 rc=0 :
+  `tar_tests` (261 passed, 0 failed), `test-python.py` (90 marqueurs,
+  `PYTHON TEST OK`), `edge-v2`, `edge-v2-real` (`EDGE V2 REAL HTTPS OK
+  (3 sites, http2=1)` : example.com, github.com/cameleonnbss/windclone,
+  fr.wikipedia.org/wiki/Windows_11), `edgechrome`, `edgecss`,
+  `edge-fidelite` (`EDGE FIDELITE TEST OK`), `edge-forms`
+  (`EDGE FORMS TEST OK`), `browserjs`, `tls`, `tlscert`, `browserhttps`,
+  `https_real`, `dlprogress`.
 - Limites : iframe sans document isole ni JS/viewport propre ; SVG inline
   limite au sous-ensemble du decodeur SVG ; canvas 2D limite aux operations
   exposees par `js_prelude.h` ; HTTP/2 navigateur mono-flux.
