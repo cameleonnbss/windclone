@@ -171,5 +171,9 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-#define WC_VERSION "0.1.910"
+/* 0.1.911 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
+ * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
+ * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
+ * ftp (mode automatique/script et commandes interactives). */
+#define WC_VERSION "0.1.911"
 #endif
