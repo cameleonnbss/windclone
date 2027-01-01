@@ -30,6 +30,7 @@
 #include "mmap.h"
 #include "sched.h"      /* scheduling policy in Rust (sched.c / wc_sched.rs) */
 #include "tmpfs.h"       /* session user -> default uid/gid for new processes */
+#include "spinlock.h"    /* table des processus protegee pour SMP (0.1.910) */
 
 void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
@@ -129,6 +130,7 @@ void proc_fx_init(void)
 
 static struct proc table[PROC_MAX];
 static int current = -1;    /* index into table of the running process */
+static spinlock_t proc_table_lock = SPINLOCK_INIT;
 
 /* --- FPU/SSE paresseux (0.1.840) --------------------------------------
  * Le noyau et le userland sont compiles sans SSE ; seuls Duktape et
@@ -1423,18 +1425,23 @@ int proc_fork(struct syscall_frame *f)
     if (par->state != PROC_RUNNING)
         return WC_EINVAL;
 
+    if (par->mem_limit && proc_mem_used_bytes(par) > par->mem_limit)
+        return WC_ENOMEM;
+
     int slot = -1;
+    uint64_t irqf;
+    spin_lock_irqsave(&proc_table_lock, &irqf);
     for (int i = 0; i < PROC_MAX; i++) {
         if (table[i].state == PROC_FREE) { slot = i; break; }
     }
+    if (slot >= 0) {
+        memset(&table[slot], 0, sizeof table[slot]);
+        table[slot].state = PROC_BLOCKED;   /* slot reserve, pas encore libre */
+    }
+    spin_unlock_irqrestore(&proc_table_lock, irqf);
     if (slot < 0)
         return WC_EAGAIN;
-
-    if (par->mem_limit && proc_mem_used_bytes(par) > par->mem_limit)
-        return WC_ENOMEM;
     struct proc *ch = &table[slot];
-    memset(ch, 0, sizeof *ch);
-    PROC_SET_STATE(ch, PROC_FREE);
     ch->pipe_id = -1;
     fds_clone(ch->fds, par->fds);
     memcpy(ch->env, par->env, sizeof ch->env);
@@ -1465,6 +1472,7 @@ int proc_fork(struct syscall_frame *f)
         ch->ntables = 0;
         proc_mmap_fork_cleanup(ch);
         fds_release_all(ch->fds);
+        PROC_SET_STATE(ch, PROC_FREE);
         return WC_ENOMEM;
     }
     ch->cr3 = cr3;

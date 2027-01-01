@@ -14497,14 +14497,16 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000"):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000", mem=512, smp=0):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot"]
+    args = ["qemu-system-x86_64", "-m", str(mem), "-display", "none", "-no-reboot"]
+    if smp:
+        args += ["-smp", str(smp)]
     if not real_rtc:
         args += ["-rtc", "base=2026-08-21T05:37:13,clock=vm"]
     if use_cd:
@@ -16660,7 +16662,8 @@ def run_pkgmgr_scenario(iso, shot=None):
 
 
 def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
-                         persist=None, ppat=None, persist_timeout=180):
+                         persist=None, ppat=None, persist_timeout=180,
+                         mem=512, smp=0, need=()):
     """Unix base lot 0.1.676: one real QEMU scenario per group, running a
     rootfs/tmp script in the desktop terminal, plus an optional second boot
     on the same data disk for persistence."""
@@ -16671,7 +16674,7 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
         log, monp, qmpp = ("/tmp/wc-%s.log" % sc, "/tmp/wc-%s-mon" % sc,
                            "/tmp/wc-%s-qmp" % sc)
         LOG = log
-        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=mem, smp=smp)
         try:
             mon.click(493, 104)                     # close About, keep terminal
             time.sleep(0.35)
@@ -16683,6 +16686,10 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
             mon.type_text("sh /tmp/%s\n" % script)
             mark, _ = wait_serial_after(mark, okpat, timeout)
             mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+            full = read_log()
+            for want in need:
+                if want not in full:
+                    raise SystemExit("%s: serial proof missing: %s" % (sc, want))
             time.sleep(0.3)
             if shot:
                 _shot_png(mon, shot)
@@ -37666,6 +37673,20 @@ def main():
         run_unix770_scenario(iso, shot, sc, "unixmem2.sh",
                              r"unixmem2: ALL OK", 180)
         return
+    if sc == "smp2":
+        run_unix770_scenario(iso, shot, sc, "smp2.sh",
+                             r"smp2: ALL OK", 180, mem=1024, smp=2,
+                             need=("smp: local APIC bsp=0 cpus=2",
+                                   "smp: apic 1 online",
+                                   "smp: contention cores=2 alloc=10000 unique=10000 dup=0 free=10000",
+                                   "work0=10000 work1=10000 ok"))
+        return
+    if sc == "smp1":
+        run_unix770_scenario(iso, shot, sc, "smp1.sh",
+                             r"smp1: ALL OK", 180, mem=1024, smp=1,
+                             need=("smp: local APIC bsp=0 cpus=1",
+                                   "smp: uniprocessor mode (1 core)"))
+        return
     if sc == "unixpkg2":
         run_unix770_scenario(iso, shot, sc, "unixpkg2.sh",
                              r"unixpkg2: ALL OK", 120,
@@ -37953,6 +37974,8 @@ def main():
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
+            ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),
+            ("smp1", lambda i, s=None: run_unix770_scenario(i, s, "smp1", "smp1.sh", r"smp1: ALL OK", 180, mem=1024, smp=1)),
             ("unixpkg2", lambda i, s=None: run_unix770_scenario(i, s, "unixpkg2", "unixpkg2.sh", r"unixpkg2: ALL OK", 120, "unixpkg2_persist.sh", r"unixpkg2: PERSIST OK", 120)),
             ("unixservices", lambda i, s=None: run_unix770_scenario(i, s, "unixservices", "unixservices.sh", r"services: ALL OK", 180, "unixservices_persist.sh", r"services: PERSIST OK", 180)),
             ("unixsyslog", lambda i, s=None: run_unix770_scenario(i, s, "unixsyslog", "unixsyslog.sh", r"syslog: ALL OK", 180)),

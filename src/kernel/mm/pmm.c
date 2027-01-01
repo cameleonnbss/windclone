@@ -6,6 +6,12 @@
 #include "serial.h"
 #include "string.h"
 #include "log.h"       /* kerror: report frame exhaustion in the error journal */
+#include "spinlock.h"
+
+/* Un seul verrou pour tout l'allocateur physique (bitmap + buddy) : deux
+ * coeurs qui allouent et liberent en meme temps ne perdent ni ne doublent
+ * aucune page. */
+static spinlock_t pmm_lock = SPINLOCK_INIT;
 
 void panic(const char *why);
 
@@ -127,11 +133,15 @@ void pmm_init(struct limine_memmap_response *memmap,
 
 uint64_t pmm_alloc_order(unsigned order)
 {
+    uint64_t irqf;
+    spin_lock_irqsave(&pmm_lock, &irqf);
     uint64_t f = buddy_alloc_order((int)order);
+    uint64_t free_now = free_frames;
+    spin_unlock_irqrestore(&pmm_lock, irqf);
     if (f == 0) {
         if (order == 0)
             kerror("OOM pmm_alloc_frame exhausted (free %u frames)",
-                   (unsigned)free_frames);
+                   (unsigned)free_now);
         return 0;
     }
     return f * FRAME_SIZE;
@@ -141,7 +151,10 @@ void pmm_free_order(uint64_t phys, unsigned order)
 {
     if (phys == 0)
         return;
+    uint64_t irqf;
+    spin_lock_irqsave(&pmm_lock, &irqf);
     buddy_free_order(phys / FRAME_SIZE, (int)order);
+    spin_unlock_irqrestore(&pmm_lock, irqf);
 }
 
 uint64_t pmm_alloc_frame(void)
@@ -154,7 +167,10 @@ uint64_t pmm_alloc_frame_below(uint64_t max_phys)
     uint64_t limit = max_phys / FRAME_SIZE;
     if (limit > top_frame)
         limit = top_frame;
+    uint64_t irqf;
+    spin_lock_irqsave(&pmm_lock, &irqf);
     uint64_t f = buddy_alloc_below(0, limit);
+    spin_unlock_irqrestore(&pmm_lock, irqf);
     return f ? f * FRAME_SIZE : 0;
 }
 
@@ -165,7 +181,10 @@ void pmm_free_frame(uint64_t phys)
     uint64_t f = phys / FRAME_SIZE;
     if (f >= top_frame)
         return;                           /* outside managed RAM: ignore */
+    uint64_t irqf;
+    spin_lock_irqsave(&pmm_lock, &irqf);
     buddy_free_order(f, 0);
+    spin_unlock_irqrestore(&pmm_lock, irqf);
 }
 
 void *pmm_phys_to_virt(uint64_t phys)
@@ -179,8 +198,8 @@ uint64_t pmm_virt_to_phys(void *virt)
 }
 
 uint64_t pmm_total_frames(void) { return total_frames; }
-uint64_t pmm_free_frames(void)  { return free_frames; }
-uint64_t pmm_min_free_frames(void) { return min_free_frames; }
+uint64_t pmm_free_frames(void)  { return __atomic_load_n(&free_frames, __ATOMIC_RELAXED); }
+uint64_t pmm_min_free_frames(void) { return __atomic_load_n(&min_free_frames, __ATOMIC_RELAXED); }
 uint64_t pmm_total_bytes(void)  { return total_frames * FRAME_SIZE; }
 uint64_t pmm_free_bytes(void)   { return free_frames * FRAME_SIZE; }
 uint64_t pmm_min_free_bytes(void) { return min_free_frames * FRAME_SIZE; }
