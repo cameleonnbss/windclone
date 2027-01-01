@@ -2812,3 +2812,33 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   et de `hd_expand_stream` comptait le `)` du motif de `case` comme une
   fermeture. Le tag `v0.1.894` reste en place ; le correctif est livre en
   0.1.896 (le tag `v0.1.895` appartient a un autre lot).
+
+## Base Unix 0.1.900 : archives ZIP et compression (issue #324)
+
+- `zip [-rq] ARCHIVE FILE...` : cree une archive ZIP ou ajoute des entrees a
+  une archive existante (meme nom = remplacement). Methodes 0 (stored) et 8
+  (DEFLATE miniz 3.0.2), noms et dates DOS (mtime, UTC, resolution 2 s),
+  repertoire central avec attributs Unix ; relit les archives creees par le
+  `zip` de l'hote et les reconstruit sans les decompresser.
+- `unzip [-l] [-d DIR] ARCHIVE` : lit le repertoire central, liste (`-l`),
+  extrait dans `DIR` (ou destination positionnelle historique), cree les
+  sous-repertoires, verifie chaque CRC32, restaure le mtime (utimensat) et
+  les permissions Unix, refuse les noms absolus ou avec `..`.
+- `bzip2`/`bunzip2`/`bzcat` : format bzip2 reel via libbzip2 1.0.8
+  (`vendor/bzip2/`), options `-d -c -k -t -f -1..-9` (bloc de 100 Kio fixe,
+  les niveaux sont acceptes), stdin/stdout, suffixes `.bz2` ; fichiers vides
+  compressibles et decompressables.
+- `xz`/`unxz`/`xzcat` : format .xz reel via `src/user/xz_core.h`
+  (decompression xz-embedded 0BSD, creation en tranches LZMA2 non compressees
+  valides mais sans gain de taille), options `-d -c -k -t -f -1..-9`,
+  stdin/stdout, suffixe `.xz`.
+- `tar -z/-j/-J` (et `--gzip`/`--bzip2`/`--xz`, auto-detection a `-t`/`-x`)
+  passent par les memes moteurs gzip/miniz, bzip2 et xz ; les archives
+  ainsi creees s'extraient avec le tar de l'hote et reciproquement.
+- Limites : buffers des outils autonomes 1 Mio (sortie 1,25 Mio), archive ZIP
+  512 Kio en entree et 1 Mio en sortie, 256 entrees ; `xz` ne compresse pas
+  les donnees (format valide seulement).
+- Preuves : `tests/host/compress_host_tests.sh` (132/0) compare chaque outil
+  aux commandes `zip`, `unzip`, `bzip2`, `xz`, `tar` de l'hote et aux modules
+  Python `zipfile`, `bz2`, `lzma` ; `tar_tests.sh` 261/0, `gzip_host_tests.sh`
+  18/0. QEMU absent du bac a sable : scenarios invites non rejoues ici.

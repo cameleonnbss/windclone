@@ -114,5 +114,11 @@
  * l'occurrence courante, Remplacer tout change le document et le curseur
  * revient apres l'occurrence traitee. */
 
-#define WC_VERSION "0.1.899"
+/* 0.1.900 : base Unix, archives ZIP et compression : zip/unzip reels
+ * (creation, ajout, extraction, -l, -d, noms et dates conserves, interop
+ * avec le zip hote), bzip2/bunzip2/bzcat et xz/unxz/xzcat au format reel
+ * avec -d -c -k -t -1..-9 et interop avec les outils hotes, tar -z/-j/-J
+ * passant par ces codecs. */
+
+#define WC_VERSION "0.1.900"
 #endif
