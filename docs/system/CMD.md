@@ -910,3 +910,54 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   (`sha256sum -c update.wcup.sha256`), `version.txt` = 0.1.861. Suite
   rejouee sur cette ISO telechargee : 38 scenarios cmd rc=0,
   `test-python.py` rc=0 (72 marqueurs), `test-pe.py` rc=0.
+
+## Lot 22 — cmd.exe/batch : findstr et for /f sans plafond 4096, entree 64 Kio, set /a cible distincte, curl -d @fichier (0.1.884)
+
+- `findstr` sur fichier (`shell_findstr16.inc`) : `findstr_read_all` lit
+  le fichier entier sur le tas ; le tampon double a partir de 8 Kio
+  jusqu'a `FINDSTR_FILE_MAX` = 4 194 304 octets (4 Mio), puis s'arrete en
+  le disant (`shell: findstr truncated at 4194304 bytes`). Le chemin `/s`
+  (parcours recursif) utilise le meme lecteur. Preuve `lot22.bat` :
+  `findstr /c:"ENDLINE-LOT22" /tmp/l22/big.txt` sur un fichier de 42 406
+  octets (500 lignes + marqueur final) -> `matches=1` ; `findstr /n`
+  affiche `501: ENDLINE-LOT22`.
+- `for /f` sur fichier (`do_for_f` dans `shell.c`) : meme lecture sur le
+  tas, tampon qui double jusqu'a 4 Mio, message explicite au-dela
+  (`shell: batch for /f truncated at 4194304 bytes`). Preuves `lot22.bat` :
+  501 lignes lues (`lines=501`), `LAST=ENDLINE-LOT22`, et avec
+  `skip=499 tokens=*` la ligne 500 puis `DEEP=ENDLINE-LOT22`.
+- Entree redirigee `<` : `STD_IN_MAX` passe de 4096 a 65 536 octets (le
+  message de troncature devient `shell: input truncated at 65536 bytes`
+  au-dela). Preuve `lot22.bat` : `sort < /tmp/l22/big.txt > sorted.txt`
+  journalise `input '<' <- /tmp/l22/big.txt (42406 bytes)` et
+  `findstr /c:"ENDLINE-LOT22" sorted.txt` trouve le marqueur.
+- `set /a x = y += 1` (`shell_seta17.inc`) : quand la cible `x` differe de
+  la variable modifiee `y`, la forme composee `y op= expr` est evaluee
+  comme `(y) op (expr)`, le resultat est range dans `y` puis affecte a `x`
+  (journal des deux `set`). Preuves `lot22.bat` : `X1=15 Y1=15`,
+  `X2=30 Y2=30`, `X3=60 Y3=60`, puis `set /a X = Y + 1` donne
+  `X4=61 Y4=60` (y inchange).
+- `curl -d @fichier` (`cmd_curl` dans `shell.c`) : le corps est lu depuis
+  le fichier dans le tampon `form` (65 535 octets au total, comme `-d` et
+  `-T`), ce qui depasse la ligne batch de 1024 octets ; fichier
+  introuvable -> `shell: curl refused - data file missing exit=26` ;
+  corps plus grand -> troncature journalisee
+  `shell: curl data truncated at 65535 bytes`. Preuve `lot22mux.bat` :
+  POST HTTP/2 de 5 902 octets depuis `body.txt`, echo du serveur en 5 902
+  octets, `fc /b` identique, marqueur `FIN-10-YYYY` present par `findstr`.
+- Limites restantes : les etages d'un tube restent sequentiels (pas de
+  concurrence producteur/consommateur dans ce lot) ; `findstr` et `for /f`
+  sont plafonnes a 4 Mio par fichier ; `-d @fichier` et `-T` sont bornes a
+  65 535 octets au total et il n'y a pas de `-d @-` (entree standard) ;
+  `fc /b` garde son plafond existant de 4095 octets compares ; les limites
+  curl multiplex du lot 21 restent (8 flux, 4 Mio par reponse des flux
+  2..8, `-L` meme origine / 5 sauts, methode et corps inchanges sur 3xx,
+  pas de priorite ni de Push Promise).
+- Scripts `rootfs/tmp/lot22.bat` et `lot22mux.bat` ; scenarios QEMU
+  `lot22` et `lot22mux` dans `tools/tests/cmd-test.py` (serveur TLS h2
+  8443 dedie, /tmp/wc-lot22-h2.log). Captures PNG reelles
+  `captures/cmd-lot22.png` et `captures/cmd-lot22mux.png` verifiees a
+  l'oeil, journaux `captures/cmd-lot22*.log`.
+- Resultats locaux : sur l'ISO locale 0.1.884 (base main 0.1.883,
+  sha256 `ba636f93dfaf0d8084c7b329fe67db20fd3196f13d27e1d0500f72d3fcb92509`),
+  `lot22` rc=0 et `lot22mux` rc=0.

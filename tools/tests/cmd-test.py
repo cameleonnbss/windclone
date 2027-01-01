@@ -2287,7 +2287,7 @@ def run_lot18c(iso, shot=None):
                 r"shell: net localgroup add group=Users user=alice hive=/net\.hive",
                 r"shell: net localgroup query group=Users members=1 hive=/net\.hive",
                 r"shell: net user delete name=alice hive=/net\.hive",
-                r"shell: systeminfo version=0\.1\.861 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
+                r"shell: systeminfo version=0\.1\.884 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
                 r"shell: sc query WindCloneFS state=(RUNNING|STOPPED) real=1",
                 r"shell: schtasks create task=Lot18Task cmd=echo hive=/schtasks\.hive",
                 r"shell: schtasks query task=Lot18Task cmd=echo hive=/schtasks\.hive",
@@ -3333,6 +3333,211 @@ def run_lot21mux(iso, shot=None):
           "suivi -L par flux sur la meme connexion")
 
 
+LOT22_SERVER = r"""
+import socket, ssl
+LOG = "/tmp/wc-lot22-h2.log"
+def log(s):
+    try:
+        with open(LOG, "a") as f:
+            f.write(s + "\n")
+    except Exception:
+        pass
+def frame(t, flags, sid, payload=b""):
+    n = len(payload)
+    return bytes([(n >> 16) & 255, (n >> 8) & 255, n & 255, t, flags,
+                  (sid >> 24) & 127, (sid >> 16) & 255, (sid >> 8) & 255, sid & 255]) + payload
+def recv_exact(c, n):
+    b = b""
+    while len(b) < n:
+        d = c.recv(n - len(b))
+        if not d:
+            raise EOFError()
+        b += d
+    return b
+def read_frame(c):
+    h = recv_exact(c, 9)
+    n = (h[0] << 16) | (h[1] << 8) | h[2]
+    t = h[3]; flags = h[4]
+    sid = ((h[5] & 127) << 24) | (h[6] << 16) | (h[7] << 8) | h[8]
+    pl = recv_exact(c, n) if n else b""
+    return t, flags, sid, pl
+def send_body(c, sid, body):
+    off = 0
+    while off < len(body):
+        n = min(8192, len(body) - off)
+        flags = 1 if off + n >= len(body) else 0
+        c.sendall(frame(0, flags, sid, body[off:off + n]))
+        off += n
+    if not body:
+        c.sendall(frame(0, 1, sid, b""))
+def serve(c, idx):
+    try:
+        c.settimeout(10)
+        pre = recv_exact(c, 24)
+        log("conn=%d preface_ok=%d" % (idx, pre == b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
+        c.sendall(frame(4, 0, 0, b""))
+        c.sendall(frame(8, 0, 0, (1024).to_bytes(4, "big")))
+        while True:
+            t, flags, sid, pl = read_frame(c)
+            log("conn=%d frame type=%d flags=0x%x stream=%d len=%d" % (idx, t, flags, sid, len(pl)))
+            if t == 4 and not (flags & 1):
+                c.sendall(frame(4, 1, 0, b""))
+                continue
+            if t == 1 and (flags & 1):
+                log("echo stream=%d bytes=0" % sid)
+                c.sendall(frame(1, 4, sid, b"\x88"))
+                send_body(c, sid, b"")
+                continue
+            if t == 0:
+                # echo the stream's DATA: accumulate until END_STREAM
+                data = bytearray(pl)
+                while not (flags & 1):
+                    t2, f2, s2, pl2 = read_frame(c)
+                    if t2 == 0 and s2 == sid:
+                        data += pl2
+                    flags = f2
+                body = bytes(data)
+                log("echo stream=%d bytes=%d" % (sid, len(body)))
+                c.sendall(frame(1, 4, sid, b"\x88"))
+                send_body(c, sid, body)
+                log("echo_sent stream=%d bytes=%d" % (sid, len(body)))
+                return
+    except Exception as e:
+        log("conn=%d server error: %r" % (idx, e))
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+def main():
+    open(LOG, "w").close()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("/tmp/wc-lot16-cert.pem", "/tmp/wc-lot16-key.pem")
+    ctx.set_alpn_protocols(["h2"])
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", 8443))
+    s.listen(8)
+    log("listening 8443 alpn=h2 lot22")
+    idx = 0
+    while True:
+        c, a = s.accept()
+        try:
+            c = ctx.wrap_socket(c, server_side=True)
+        except Exception as e:
+            log("tls error: %r" % (e,))
+            try:
+                c.close()
+            except Exception:
+                pass
+            continue
+        serve(c, idx)
+        idx += 1
+main()
+"""
+
+
+def _start_lot22_server():
+    import subprocess
+    cert = "/tmp/wc-lot16-cert.pem"
+    key = "/tmp/wc-lot16-key.pem"
+    if not os.path.exists(cert) or not os.path.exists(key):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=IP:10.0.2.2"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv_path = "/tmp/wc-lot22-h2.py"
+    with open(srv_path, "w") as fh:
+        fh.write(LOT22_SERVER)
+    srv = subprocess.Popen([sys.executable, srv_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.9)
+    return srv
+
+
+def run_lot22(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot22")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot22\n")
+        wait_for(log, r"shell: batch file /tmp/lot22\.bat", 30, mark)
+        wait_for(log, r"LOT22-TERMINE", 240, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot22\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: findstr source=/tmp/l22/big\.txt matches=1",
+                r"shell: findstr pattern=\"ENDLINE-LOT22\" matches=1",
+                r"shell: batch exec 'echo LAST=ENDLINE-LOT22'",
+                r"shell: batch exec 'echo DEEP=ENDLINE-LOT22'",
+                r"shell: findstr source=/tmp/l22/sorted\.txt matches=1",
+                r"shell: batch set Y=15",
+                r"shell: batch set X=15",
+                r"shell: batch exec 'echo X1=15 Y1=15'",
+                r"shell: batch set Y=30",
+                r"shell: batch set X=30",
+                r"shell: batch exec 'echo X2=30 Y2=30'",
+                r"shell: batch set Y=60",
+                r"shell: batch set X=60",
+                r"shell: batch exec 'echo X3=60 Y3=60'",
+                r"shell: batch set X=61",
+                r"shell: batch exec 'echo X4=61 Y4=60'",
+                r"LOT22-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot22: missing proof %r\n%s" % (pat, text[-4000:]))
+        for wrong in (r"FSTR-BIG-FAIL", r"FSTR-N-FAIL", r"FORF-BIG-FAIL", r"FORF-SKIP-FAIL",
+                      r"STDIN-BIG-FAIL", r"SETA-X1-FAIL", r"SETA-Y1-FAIL", r"SETA-X2-FAIL",
+                      r"SETA-Y2-FAIL", r"SETA-X3-FAIL", r"SETA-Y3-FAIL", r"SETA-X4-FAIL",
+                      r"SETA-Y4-FAIL"):
+            if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot22: failure marker ran: %s" % wrong)
+        time.sleep(0.4)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot22.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot22 -> findstr et for /f sur fichier >4096 octets, stdin < >4096 octets, "
+          "set /a x = y += 1")
+
+
+def run_lot22mux(iso, shot=None):
+    srv = _start_lot22_server()
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot22mux", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot22mux\n")
+            wait_for(log, r"shell: batch file /tmp/lot22mux\.bat", 30, mark)
+            wait_for(log, r"LOT22MUX-TERMINE", 240, mark)
+            wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot22mux\.bat", 30, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"shell: curl url=https://10\.0\.2\.2:8443/echo22 http=200 bytes=\d+ ok=1 secure=1 .* method=POST .* exit=0",
+                    r"shell: batch exec 'echo DRC=0'",
+                    r"shell: fc /b a=tmp/l22/body\.txt b=tmp/l22/echo\.txt identical=1 bytes=\d+",
+                    r"shell: findstr source=/tmp/l22/echo\.txt matches=1",
+                    r"shell: curl refused - data file missing exit=26",
+                    r"shell: batch exec 'echo MRC=26'",
+                    r"LOT22MUX-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot22mux: missing proof %r\n%s" % (pat, text[-5000:]))
+            slog = read_log("/tmp/wc-lot22-h2.log")
+            m = re.search(r"echo_sent stream=1 bytes=(\d+)", slog)
+            if not m or int(m.group(1)) <= 4096:
+                raise SystemExit("cmd-test lot22mux: echoed body not above 4096 bytes: %s" % slog[-1500:])
+            for wrong in (r"DATA-RC-FAIL", r"DATA-FC-FAIL", r"DATA-TAIL-FAIL", r"DATA-MISSING-FAIL"):
+                if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot22mux: failure marker ran: %s" % wrong)
+            time.sleep(0.4)
+            qd._shot_png(mon, "/tmp/wc-cmd-lot22mux.png")
+            if shot:
+                qd._shot_png(mon, shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        _stop_server(srv)
+    print("    ok: lot22mux -> curl -d @fichier >4096 octets envoye en POST HTTP/2 et renvoye identique")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -3384,6 +3589,8 @@ SCENARIOS = {
     "lot20mux": run_lot20mux,
     "lot21": run_lot21,
     "lot21mux": run_lot21mux,
+    "lot22": run_lot22,
+    "lot22mux": run_lot22mux,
 }
 
 
