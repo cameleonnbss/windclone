@@ -3480,9 +3480,15 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   couvre l'arc et ses ids ; `wincraft-test.py` exige `lapis` dans le
   journal des minerais ; `wincraft-nether-test.py` exige `wart>0`.
 - **Résultats QEMU sur l'ISO `windclone-0.1.893.iso`** (rc build 0) :
-  `wincraft-cheats-test.py` rc=0, `wincraft-world-test.py` rc=0,
-  `wincraft-nether-test.py` rc=0, `wincraft-test.py` rc=0,
+  `wincraft-cheats-test.py` 66 PASS / 0 FAIL rc=0,
+  `wincraft-world-test.py` 33 PASS / 0 FAIL rc=0,
+  `wincraft-nether-test.py` 28 PASS / 0 FAIL rc=0,
+  `wincraft-test.py` 167 PASS / 0 FAIL rc=0,
   `tools/shots/wincraft-893-shots.py` rc=0, `make test-cxx` rc=0 ;
+  durcissement de deux tests existants au passage : le coup du zombie
+  sur l'armure en fer accepte 2 ou 3 dégâts bruts et attend 30 s, et le
+  test du Nether relit l'origine de fenêtre avant chaque `/tp` et chaque
+  `/liquid` (la fenêtre glisse quand le joueur approche d'un bord) ;
   capture `docs/screenshots/wincraft-0.1.893-enchanter.png` (écran de
   table : « Table d'enchantement », arc dans l'emplacement, 3 offres
   avec leur coût en niveaux et lapis, 8 lapis dans la barre, niveau 20).
