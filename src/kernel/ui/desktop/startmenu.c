@@ -75,6 +75,8 @@ static int  menu_count, menu_hidden;
  * because the pinned grid stopped at the room budget. */
 static char search_names[MENU_MAX][MENU_NAME_MAX];
 static int  search_app_n;
+static int  apps_scanned;
+static unsigned apps_scan_gen;
 /* On-demand application list: /bin is walked once, on the first menu open,
  * then kept here until an install/uninstall changes the settings generation.
  * The desktop no longer pays for the archive scan on every open. */
@@ -408,6 +410,8 @@ static void scan(int H)
             }
 
     search_app_n = all_n;
+    apps_scanned = 1;
+    apps_scan_gen = gen;
     for (int i = 0; i < all_n; i++)
         for (int k = 0; k < MENU_NAME_MAX; k++)
             search_names[i][k] = all_names[i][k];
@@ -1236,6 +1240,32 @@ static void filter_uninstalled(void)
 void startmenu_refresh_uninstalled(void)
 {
     filter_uninstalled();
+}
+
+/* The taskbar search uses the same installed-app list as the Start menu, so a
+ * real /bin program is searchable there too and an uninstalled app disappears
+ * as soon as the settings generation changes. scan() builds the list with the
+ * same filters, sort order and labels; the height only sizes the pinned grid. */
+int startmenu_app_count(void)
+{
+    if (!apps_scanned || apps_scan_gen != settings_apps_gen())
+        scan(768);
+    return search_app_n;
+}
+
+const char *startmenu_app_name(int idx)
+{
+    if (idx < 0 || idx >= search_app_n)
+        return "";
+    return search_names[idx];
+}
+
+const char *startmenu_app_label(int idx, char *buf, int cap)
+{
+    if (idx < 0 || idx >= search_app_n || buf == 0 || cap <= 0)
+        return "";
+    buf[0] = '\0';
+    return display_name(search_names[idx], buf, cap);
 }
 
 void startmenu_open(int W, int H)
