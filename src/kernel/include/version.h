@@ -160,5 +160,11 @@
  * sendto/recvfrom, close qui retire le chemin, file listen/accept ;
  * syslogd et logger rebranches sur /dev/log AF_UNIX/SOCK_DGRAM ;
  * EADDRINUSE et ECONNREFUSED explicites. */
-#define WC_VERSION "0.1.908"
+/* 0.1.909 : noyau leger, mmap/munmap/mprotect reels : mmap anonyme et fichier
+ * (lecture seule, copie privee), adresses alignees et distinctes, munmap qui
+ * rend les pages au PMM et fait fauter toute relecture, mprotect qui coupe la
+ * VMA et refuse reellement l'ecriture en lecture seule, fork qui garde les
+ * droits des zones ; sonde mmaptest (valeur relue, refus lecture seule, pages
+ * liberees) et test hote du noyau mmap. */
+#define WC_VERSION "0.1.909"
 #endif

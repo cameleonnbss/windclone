@@ -263,10 +263,18 @@ immediate wake-up. `mmap` uses per-process VMAs with demand paging, so anonymous
 or file mappings larger than 2 MiB only allocate frames on first touch.
 `MAP_SHARED` anonymous mappings are shared across `fork`; `MAP_SHARED` file
 mappings share pages between processes, are visible on both sides and are
-written back to the file on `munmap`, process exit or `msync`. `mprotect`
-changes protection (including NX unless `PROT_EXEC`) on a mapped range and
-`/bin/mmaptest` covers the large range, shared anonymous, shared file, private
-file, `msync` and mprotect cases. `/bin/pietest` covers PIE and NX,
+written back to the file on `munmap`, process exit or `msync`. `mmap`
+addresses are page aligned and distinct; a file mapping can be read-only or a
+private copy whose writes never reach the file. `munmap` returns the leaf
+frames to the PMM and a later read of the range faults. `mprotect` changes
+protection (including NX unless `PROT_EXEC`) on a mapped range, splits the
+VMA on a partial range, and a write to a read-only page raises a real
+protection fault (never a silent write). `fork` keeps the VMA protections of
+every zone. `/bin/mmaptest` covers the large range, shared anonymous, shared
+file, private copy, read-only file, aligned/distinct addresses, `munmap`
+fault, `mprotect` read-only refusal, `fork` rights and `msync`, and prints the
+probe values (reread `0x5a`, read-only write refused `signal=11`, freed pages).
+`/bin/pietest` covers PIE and NX,
 `/bin/tlstest` covers static TLS and `fork` isolation, `/bin/libtest` covers
 the shared library loader, `/bin/texttest` covers `sed` and `grep`
 (intervals, POSIX classes, `s///I`, `a`/`i`/`c`/`y`/`r`/`w`), and
