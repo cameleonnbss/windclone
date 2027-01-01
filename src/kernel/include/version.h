@@ -182,5 +182,8 @@
  * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
  * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
  * ftp (mode automatique/script et commandes interactives). */
-#define WC_VERSION "0.1.912"
+/* 0.1.913 : coquille, menu Demarrer : recommandations basees sur les vrais
+ * fichiers recents (ordre, persistance /startrec, ouverture par clic, retrait
+ * des cibles supprimees, repli sur les dossiers fixes). */
+#define WC_VERSION "0.1.913"
 #endif

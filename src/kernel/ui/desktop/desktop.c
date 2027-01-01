@@ -9668,6 +9668,99 @@ void desktop_recent_add(int id, const char *name)
     recent_count[id]++;
 }
 
+/* Fichiers reellement ouverts, pour la section Recommande du menu Demarrer. */
+#define START_REC_MAX 4
+static char start_rec[START_REC_MAX][128];
+static int start_rec_n;
+static int start_rec_loaded;
+static void start_rec_save(void)
+{
+    char buf[600];
+    int p = 0;
+    for (int i = 0; i < start_rec_n && p < 580; i++) {
+        for (int j = 0; start_rec[i][j] && p < 590; j++) buf[p++] = start_rec[i][j];
+        buf[p++] = '\n';
+    }
+    state_save("/startrec", buf, p);
+}
+static void start_rec_load(void)
+{
+    if (start_rec_loaded) return;
+    start_rec_loaded = 1;
+    char buf[600];
+    int len = state_load("/startrec", buf, (int)sizeof buf - 1);
+    if (len <= 0) return;
+    buf[len] = '\0';
+    int i = 0;
+    while (i < len && start_rec_n < START_REC_MAX) {
+        int n = 0;
+        while (i < len && buf[i] != '\n' && buf[i] != '\r' && n < 127) start_rec[start_rec_n][n++] = buf[i++];
+        start_rec[start_rec_n][n] = '\0';
+        while (i < len && buf[i] != '\n') i++;
+        if (i < len && buf[i] == '\n') i++;
+        if (n > 0) start_rec_n++;
+    }
+    serial_write("wm: start recommended restored ");
+    serial_write_dec((uint64_t)start_rec_n);
+    serial_write("\n");
+}
+static void start_rec_prune(void)
+{
+    start_rec_load();
+    int w = 0, changed = 0;
+    for (int i = 0; i < start_rec_n; i++) {
+        const char *p = start_rec[i];
+        int ok = p[0] != '\0' && vfs_isdir(p) != 1 && vfs_exists(p) == 1;
+        if (!ok) { changed = 1; continue; }
+        if (w != i) {
+            int k = 0;
+            for (; p[k] && k < 127; k++) start_rec[w][k] = p[k];
+            start_rec[w][k] = '\0';
+        }
+        w++;
+    }
+    start_rec_n = w;
+    if (changed) start_rec_save();
+}
+void desktop_start_recent_note(const char *path)
+{
+    if (path == NULL || path[0] == '\0') return;
+    start_rec_load();
+    start_rec_prune();
+    if (path[0] == '/' ? vfs_isdir(path) == 1 || vfs_exists(path) != 1
+                       : vfs_isdir(path) == 1 || vfs_exists(path) != 1) return;
+    int found = -1;
+    for (int i = 0; i < start_rec_n; i++)
+        if (strcmp(start_rec[i], path) == 0) { found = i; break; }
+    if (found == 0) return;
+    if (found < 0) {
+        if (start_rec_n >= START_REC_MAX) start_rec_n = START_REC_MAX - 1;
+        else start_rec_n++;
+        found = start_rec_n - 1;
+    }
+    for (int i = found; i > 0; i--) {
+        for (int k = 0; k < 128; k++) start_rec[i][k] = start_rec[i - 1][k];
+    }
+    int k = 0;
+    for (; path[k] && k < 127; k++) start_rec[0][k] = path[k];
+    start_rec[0][k] = '\0';
+    start_rec_save();
+    serial_write("wm: start recent note ");
+    serial_write(path);
+    serial_write("\n");
+}
+int desktop_start_recent_count(void)
+{
+    start_rec_prune();
+    return start_rec_n;
+}
+const char *desktop_start_recent_path(int idx)
+{
+    start_rec_prune();
+    if (idx < 0 || idx >= start_rec_n) return NULL;
+    return start_rec[idx];
+}
+
 int desktop_power_confirm_active(void) { return power_confirm != 0; }
 int desktop_secure_open_active(void) { return secure_open != 0; }
 int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
@@ -16498,6 +16591,7 @@ void desktop_open_file(const char *path)
         }
     }
     ext[el] = '\0';
+    if (strcmp(ext, "lnk") != 0) desktop_start_recent_note(path);
     serial_write("wm: assoc file ");
     serial_write(path);
     serial_write("\n");

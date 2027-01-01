@@ -1828,10 +1828,24 @@ int startmenu_click(int mx, int my, int W, int H)
         }
     }
 
-    /* Recommended rows: two folders, real and useful. */
+    /* Recommended rows: real recent files, or the fixed folders fallback. */
     int ry = top + MENU_HEADER + 26 + layout_pins(left, top) + 28;
     if (my >= ry && my < ry + 96) {
         int row = (my - ry) / 32;
+        int rn = desktop_start_recent_count();
+        if (rn > 0) {
+            if (row >= 0 && row < 3 && row < rn) {
+                const char *rp = desktop_start_recent_path(row);
+                if (rp != NULL && rp[0] != '\0') {
+                    serial_write("wm: start recommended click ");
+                    serial_write(rp);
+                    serial_write("\n");
+                    choose(SM_ACT_FILE, rp);
+                    return SM_ACT_FILE;
+                }
+            }
+            return SM_ACT_CONSUMED;
+        }
         if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
         if (row == 1) { choose(SM_ACT_EXPLORER, "tmp"); return SM_ACT_EXPLORER; }
         if (row == 2) { choose(SM_ACT_EXPLORER, "Corbeille"); return SM_ACT_EXPLORER; }
@@ -2367,16 +2381,33 @@ void startmenu_draw(int W, int H, int slide)
 
         int ry = top + MENU_HEADER + 26 + grid_h + 28;
         gfx_text_ui_bold(left + 20, ry - 20, tr("recommended"), C_INK_M);
-        static const char *const reckeys[] = { "documents", "downloads", "recycle_bin" };
-        static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD, WC_ICON_TRASH };
-        for (int i = 0; i < 3; i++) {
-            int rry = ry + i * 32;
-            int hot = mx >= left + 12 && mx < left + MENU_W - 12 &&
-                      my >= rry && my < rry + 30;
-            if (hot)
-                gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
-            gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
-            gfx_text_ui(left + 54, rry + 8, tr(reckeys[i]), C_INK_M);
+        int rn = desktop_start_recent_count();
+        if (rn > 0) {
+            for (int i = 0; i < 3 && i < rn; i++) {
+                const char *rp = desktop_start_recent_path(i);
+                if (rp == NULL || rp[0] == '\0') continue;
+                const char *bn = rp;
+                for (const char *q = rp; *q; q++) if (*q == '/' || *q == '\\') bn = q + 1;
+                int rry = ry + i * 32;
+                int hot = mx >= left + 12 && mx < left + MENU_W - 12 &&
+                          my >= rry && my < rry + 30;
+                if (hot)
+                    gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
+                gfx_blit_argb(wc_icon_pixels(WC_ICON_FILE_TEXT, 24), 24, left + 18, rry + 3);
+                gfx_text_ui_ellipsis(left + 54, rry + 8, bn, MENU_W - 76, C_INK_M);
+            }
+        } else {
+            static const char *const reckeys[] = { "documents", "downloads", "recycle_bin" };
+            static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD, WC_ICON_TRASH };
+            for (int i = 0; i < 3; i++) {
+                int rry = ry + i * 32;
+                int hot = mx >= left + 12 && mx < left + MENU_W - 12 &&
+                          my >= rry && my < rry + 30;
+                if (hot)
+                    gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
+                gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
+                gfx_text_ui(left + 54, rry + 8, tr(reckeys[i]), C_INK_M);
+            }
         }
 
         int fqy = freq_y(top);

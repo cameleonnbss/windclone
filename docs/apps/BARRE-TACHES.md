@@ -185,3 +185,19 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Menu Démarrer : recommandations réelles — 0.1.913
+
+La section « Recommandé » n'affiche plus trois dossiers fixes. Elle liste les
+vrais fichiers récemment ouverts depuis le Bureau ou le menu Démarrer, le plus
+récent en premier (quatre emplacements, persistés dans `/startrec` par
+`state_save`). Chaque ligne porte le nom du fichier ; un clic ouvre le fichier
+réel avec son application (`wm: start recommended click <chemin>`, puis
+`wm: start opened file <chemin>`). Une cible supprimée est retirée de la liste
+au prochain affichage ; sans aucun fichier récent, les trois dossiers fixes
+restent le repli.
+
+Scénario QEMU `startrec912` : ouverture de deux fichiers du Bureau (ordre
+inverse), clic sur la première recommandation, suppression de la cible (la
+deuxième devient première), puis redémarrage sur le même disque et clic sur la
+recommandation restaurée.

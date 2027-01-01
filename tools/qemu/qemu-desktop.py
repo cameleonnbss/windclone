@@ -37439,6 +37439,107 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+
+def _sr912_pos(log, name):
+    data = open(log, errors="replace").read()
+    m = re.search(r"wm: bureau file " + re.escape(name) + r" at (\d+),(\d+)", data)
+    if not m:
+        raise SystemExit("startrec912: desktop file %s has no position" % name)
+    return int(m.group(1)), int(m.group(2))
+
+
+def _sr912_open_start(log, mon, W, H):
+    time.sleep(0.8)
+    for attempt in range(4):
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        try:
+            _settings_wait_after(log, mark, r"wm: start menu opened", 4)
+            break
+        except SystemExit:
+            if attempt == 3:
+                raise
+            time.sleep(0.5)
+    time.sleep(0.4)
+    return mark
+
+
+def _sr912_click_rec0(mon, W, H):
+    left = menu_x()
+    top = menu_pinned_top(H)
+    ry = top + MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP + 28
+    mon.click(left + 300, ry + 15)
+
+
+def run_startrec912_scenario(iso, shot=None):
+    """Menu Demarrer 0.1.912 : Recommande liste les vrais fichiers recents,
+    persistes, ouvert par clic, et retire une cible supprimee."""
+    disk = _fresh_disk("startrec912")
+    log, monp, qmpp = ("/tmp/wc-startrec912.log", "/tmp/wc-startrec912-mon", "/tmp/wc-startrec912-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo alpha912 > /Bureau/rec912a.txt\necho beta912 > /Bureau/rec912b.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 40)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        _settings_wait(log, r"wm: bureau file rec912a\.txt at \d+,\d+", 20)
+        _settings_wait(log, r"wm: bureau file rec912b\.txt at \d+,\d+", 20)
+        ax, ay = _sr912_pos(log, "rec912a.txt")
+        bx, by = _sr912_pos(log, "rec912b.txt")
+        # Open a, then b: b becomes the first recommendation.
+        for nx, ny, nm in ((ax, ay, "rec912a.txt"), (bx, by, "rec912b.txt")):
+            mark = _log_size(log)
+            mon.double_click(nx + 26, ny + 30)
+            _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/" + re.escape(nm), 20)
+            mon.key("alt-f4")
+            time.sleep(0.4)
+        # First recommendation is b.
+        _sr912_open_start(log, mon, W, H)
+        mark = _log_size(log)
+        _sr912_click_rec0(mon, W, H)
+        _settings_wait_after(log, mark, r"wm: start recommended click /Bureau/rec912b\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: start opened file /Bureau/rec912b\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/rec912b\.txt", 20)
+        mon.key("alt-f4")
+        time.sleep(0.4)
+        # Delete b: a becomes first, b is pruned.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "rm /Bureau/rec912b.txt\n")
+        time.sleep(0.8)
+        mon.key("alt-f4")
+        time.sleep(0.4)
+        _sr912_open_start(log, mon, W, H)
+        mark = _log_size(log)
+        _sr912_click_rec0(mon, W, H)
+        _settings_wait_after(log, mark, r"wm: start recommended click /Bureau/rec912a\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: start opened file /Bureau/rec912a\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/rec912a\.txt", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Reboot same disk: recommendation a is restored from /startrec.
+    log2, monp2, qmpp2 = ("/tmp/wc-startrec912-boot2.log", "/tmp/wc-startrec912-boot2-mon", "/tmp/wc-startrec912-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        _sr912_open_start(log2, mon2, W2, H2)
+        mark = _log_size(log2)
+        _sr912_click_rec0(mon2, W2, H2)
+        _settings_wait_after(log2, mark, r"wm: start recommended click /Bureau/rec912a\.txt", 20)
+        _settings_wait_after(log2, mark, r"wm: start opened file /Bureau/rec912a\.txt", 20)
+        _settings_wait_after(log2, mark, r"wm: notewin opened /Bureau/rec912a\.txt", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startrec912 -> recommandations reelles, ordre, cible supprimee, persistance au redemarrage")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -37721,6 +37822,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "startrec912":
+        run_startrec912_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)
