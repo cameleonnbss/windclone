@@ -150,26 +150,5 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-/* 0.1.907 : navigateur, lot telechargements/favoris/recherche : <a download>
- * declenche un vrai telechargement vers /Telechargements avec panneau,
- * progression et etat Termine/Echec persiste ; clic droit sur la barre de
- * favoris supprime ; moteur de recherche local configurable ([search] url=). */
-
-/* 0.1.908 : base Unix, vrais sockets AF_UNIX (SOCK_DGRAM et SOCK_STREAM) :
- * socketpair, bind sur chemin (marqueur S_IFSOCK), connect, send/recv,
- * sendto/recvfrom, close qui retire le chemin, file listen/accept ;
- * syslogd et logger rebranches sur /dev/log AF_UNIX/SOCK_DGRAM ;
- * EADDRINUSE et ECONNREFUSED explicites. */
-/* 0.1.909 : noyau leger, mmap/munmap/mprotect reels : mmap anonyme et fichier
- * (lecture seule, copie privee), adresses alignees et distinctes, munmap qui
- * rend les pages au PMM et fait fauter toute relecture, mprotect qui coupe la
- * VMA et refuse reellement l'ecriture en lecture seule, fork qui garde les
- * droits des zones ; sonde mmaptest (valeur relue, refus lecture seule, pages
- * liberees) et test hote du noyau mmap. */
-/* 0.1.910 : base Unix, serveurs reseau : inetd sur /etc/inetd.conf (socket
- * transmis en stdin/stdout), httpd GET/HEAD avec codes 200/404/403 et
- * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
- * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
- * boucle locale TCP. */
-#define WC_VERSION "0.1.910"
+#define WC_VERSION "0.1.911"
 #endif

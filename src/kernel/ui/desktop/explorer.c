@@ -1529,6 +1529,29 @@ static void ex_open_file(const char *full)
         return;
     }
 
+    if (ex_ends_with(full, ".lnk")) {
+        char tgt[140], abs[160];
+        int an = 0;
+        if (full[0] != '/' && an < 158) abs[an++] = '/';
+        for (int i = 0; full[i] && an < 158; i++) abs[an++] = full[i];
+        abs[an] = '\0';
+        serial_write("wm: explorer shortcut ");
+        serial_write(abs);
+        serial_write("\n");
+        if (desktop_shortcut_target(abs, tgt, (int)sizeof tgt) &&
+            (vfs_exists(tgt) == 1 || vfs_isdir(tgt) == 1)) {
+            desktop_open_file(abs);
+            ex_status_set(tr("shortcut_title"));
+        } else {
+            ex_status_set(tr("shortcut_missing"));
+            serial_write("wm: shortcut missing ");
+            serial_write(tgt[0] ? tgt : abs);
+            serial_write("\n");
+            klog("wm: explorer shortcut missing %s", tgt[0] ? tgt : abs);
+        }
+        return;
+    }
+
     if (ex_ends_with(full, ".exe")) {
         /* A real PE32+ program is handed to the PE loader through the shell's
          * perun verb (v0.1.508); a file that is not an MZ image keeps the
@@ -2604,7 +2627,20 @@ static void ex_dlg_open(int kind)
     ex_input[0] = '\0';
     ex_input_fresh = 1;
     ex_rename_ext[0] = '\0';
-    if (kind == 1) {
+    if (kind == 4 && ex_sel >= 0 && ex_sel < ex_count) {
+        const char *bn = ex_rows[ex_sel].name;
+        int cut = -1;
+        for (int i = 0; bn[i]; i++) if (bn[i] == '.') cut = i;
+        int lim = (!ex_rows[ex_sel].dir && cut > 0) ? cut : 0x7fffffff;
+        int n = 0;
+        for (int i = 0; bn[i] && i < lim && n < 40; i++) ex_input[n++] = bn[i];
+        ex_input[n++] = ' '; ex_input[n++] = '-'; ex_input[n++] = ' ';
+        const char *sfx = tr("shortcut_suffix");
+        for (int i = 0; sfx[i] && n < (int)sizeof ex_input - 2; i++) ex_input[n++] = sfx[i];
+        ex_input[n] = '\0';
+        ex_input_len = n;
+        ex_input_fresh = 1;
+    } else if (kind == 1) {
         ex_copy(ex_input, (int)sizeof ex_input, tr("new_folder"));
         ex_input_len = ex_len(ex_input);
     } else if (kind == 3) {
@@ -2645,6 +2681,27 @@ static void ex_dialog_commit(void)
 {
     if (ex_input_len == 0) {
         ex_dlg = 0;
+        return;
+    }
+
+    if (ex_dlg == 4) {
+        if (ex_sel < 0 || ex_sel >= ex_count) { ex_dlg = 0; return; }
+        char out[168];
+        int r = desktop_shortcut_create(ex_path, ex_input, ex_rows[ex_sel].full, out, (int)sizeof out);
+        if (r == 0) {
+            serial_write("wm: explorer shortcut created ");
+            serial_write(out);
+            serial_write("\n");
+            ex_status_set(tr("shortcut_title"));
+            ex_dlg = 0;
+            ex_scan();
+        } else {
+            serial_write("wm: shortcut refused ");
+            serial_write_dec((uint64_t)(-r));
+            serial_write("\n");
+            klog("wm: explorer shortcut refused %s (%d)", ex_input, r);
+            ex_dlg = 0;
+        }
         return;
     }
 
@@ -4892,9 +4949,9 @@ static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
                    C_WHITE_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_INFO, 16), 16, ex_dlg_x + 20, ex_dlg_y + 13);
     gfx_text_ui_bold(ex_dlg_x + 42, ex_dlg_y + 16,
-                     ex_dlg == 1 ? tr("new_folder") : tr("rename"), C_INK_CHROME);
+                     ex_dlg == 1 ? tr("new_folder") : ex_dlg == 4 ? tr("shortcut_title") : tr("rename"), C_INK_CHROME);
     gfx_text_ui(ex_dlg_x + 20, ex_dlg_y + 40,
-                ex_dlg == 1 ? tr("Nom du dossier") : tr("Nouveau nom"), C_MUTED_CHROME);
+                ex_dlg == 1 ? tr("Nom du dossier") : ex_dlg == 4 ? tr("shortcut_label") : tr("Nouveau nom"), C_MUTED_CHROME);
 
     gfx_round_rect(ex_dlg_x + 20, ex_dlg_y + 60, ex_dlg_w - 40, 30, 4,
                    C_BTN_CHROME);
@@ -6625,7 +6682,9 @@ static void explorer_draw_body(int x, int y, int w, int h)
             gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
             gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
             gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-            const char *items[18] = { tr("exp_ctx_open"), tr("exp_ctx_open_with"), tr("exp_ctx_copy"), tr("exp_ctx_cut"), tr("exp_ctx_paste"), tr("exp_ctx_rename"), tr("exp_ctx_delete"), tr("exp_ctx_properties"), tr("exp_ctx_new_folder"), tr("exp_ctx_new_text"), tr("exp_ctx_pin_taskbar"), tr("exp_ctx_refresh"), tr("exp_ctx_view"), tr("exp_ctx_send_to"), tr("exp_ctx_copy_path"), tr("exp_ctx_pin_quick"), tr("exp_ctx_open_terminal"), tr("exp_ctx_open_cmd") };
+            const char *items[19] = { tr("exp_ctx_open"), tr("exp_ctx_open_with"), tr("exp_ctx_copy"), tr("exp_ctx_cut"), tr("exp_ctx_paste"), tr("exp_ctx_rename"), tr("exp_ctx_delete"), tr("exp_ctx_properties"), tr("exp_ctx_new_folder"), tr("exp_ctx_new_text"), tr("exp_ctx_pin_taskbar"), tr("exp_ctx_refresh"), tr("exp_ctx_view"), tr("exp_ctx_send_to"), tr("exp_ctx_copy_path"), tr("exp_ctx_pin_quick"), tr("exp_ctx_open_terminal"), tr("exp_ctx_open_cmd"), tr("ctx_shortcut") };
+            if (!(ex_ctx_idx >= 0 && ex_ctx_idx < ex_count && ex_rows[ex_ctx_idx].dir))
+                items[16] = tr("ctx_shortcut");
             for (int i = 0; i < nctx; i++) {
                 int iy = y + myr + 4 + i * item_h;
                 if (ex_ctx_kbd && ex_ctx_sel == i && !ex_ctx_view && !ex_ctx_send)
@@ -7269,7 +7328,20 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                 desktop_open_terminal_at(folder);
                 if (item == 16) klog("wm: explorer open in terminal %s", folder);
                 else klog("wm: explorer open in command prompt %s", folder);
+            } else if (item == 16) {
+                ex_dlg_open(4);
+                serial_write("wm: explorer context shortcut ");
+                serial_write(ex_input);
+                serial_write("\n");
+                klog("wm: explorer context shortcut");
             }
+        } else if (item == 18) {
+            ex_sel = ex_ctx_idx;
+            ex_dlg_open(4);
+            serial_write("wm: explorer context shortcut ");
+            serial_write(ex_input);
+            serial_write("\n");
+            klog("wm: explorer context shortcut");
         } else {
             ex_copy_path_idx(ex_ctx_idx);
             klog("wm: explorer context copy path");
@@ -8134,7 +8206,15 @@ static int explorer_key_body(int ch)
                 if (idx >= 0 && idx < ex_count && ex_rows[idx].dir) {
                     desktop_open_terminal_at(ex_rows[idx].full);
                     serial_write("wm: explorer context key activate terminal\n");
+                } else if (row == 16) {
+                    ex_sel = idx;
+                    ex_dlg_open(4);
+                    serial_write("wm: explorer context key activate shortcut\n");
                 }
+            } else if (row == 18) {
+                ex_sel = idx;
+                ex_dlg_open(4);
+                serial_write("wm: explorer context key activate shortcut\n");
             }
             return 1;
         }
@@ -8405,8 +8485,8 @@ static int explorer_key_body(int ch)
 static int ex_ctx_count(void)
 {
     if (ex_ctx_idx >= 0 && ex_ctx_idx < ex_count && ex_rows[ex_ctx_idx].dir)
-        return 18;
-    return 16;
+        return 19;
+    return 17;
 }
 
 static void ex_tree_open_side(const struct ex_side_row *sr)
@@ -8741,8 +8821,8 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
             }
         }
     }
-    /* Rows / tiles. */
-    int ly = cy + 40 + 22;
+    /* Rows / tiles (same top as the paint: the filter panel pushes them). */
+    int ly = cy + 40 + 22 + (ex_search_edit ? 78 : 0);
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
     int list_cw = (w - EX_SIDE_W) - ex_preview_w(w);
     int cols = ex_grid_cols(list_cw);
@@ -8785,8 +8865,8 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
-    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 16 + 8);
-    int ctx_n = (idx >= 0 && idx < ex_count && ex_rows[idx].dir) ? 18 : 16;
+    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 17 + 8);
+    int ctx_n = (idx >= 0 && idx < ex_count && ex_rows[idx].dir) ? 19 : 17;
     if (idx >= 0) ctx_h = 22 * ctx_n + 8;
     if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
     if (ex_ctx_y + ctx_h > h) ex_ctx_y = h - ctx_h - 4;

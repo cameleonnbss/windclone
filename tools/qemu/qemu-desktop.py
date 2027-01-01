@@ -4953,7 +4953,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxcopy":
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.right_click(400, 215)
+        mon.right_click(400, 334)
         wait_serial(r"wm: explorer context menu")
         mon.click(480, 241)
         wait_serial(r"wm: explorer copy ")
@@ -4967,7 +4967,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxrename":
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.right_click(400, 215)
+        mon.right_click(400, 334)
         wait_serial(r"wm: explorer context menu")
         mon.click(480, 307)
         wait_serial(r"wm: explorer dialog rename")
@@ -4978,7 +4978,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxdelete":
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.right_click(400, 215)
+        mon.right_click(400, 334)
         wait_serial(r"wm: explorer context menu")
         mon.click(480, 329)
         wait_serial(r"wm: explorer recycle ")
@@ -12080,7 +12080,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer opened")
         mon.click(140, 230)
         wait_serial(r"wm: explorer tab TMP")
-        mon.double_click(400, 215)
+        mon.double_click(400, 334)
         wait_serial(r"wm: explorer bat demo")
         wait_serial(r"shell: batch ran")
         mon.shot("/workspace/chats/b8659330e391d0c5ee8d2f37/docs/screenshots/bat-run.png")
@@ -37439,6 +37439,143 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+
+def _sc909_pos(log, name):
+    data = open(log, errors="replace").read()
+    m = re.search(r"wm: bureau file " + re.escape(name) + r" at (\d+),(\d+)", data)
+    if not m:
+        raise SystemExit("shortcut909: desktop file %s has no position" % name)
+    return int(m.group(1)), int(m.group(2))
+
+
+def _sc909_clear_name(mon, n=36):
+    for _ in range(n):
+        mon.key("backspace")
+        time.sleep(0.02)
+
+
+def run_shortcut909_scenario(iso, shot=None):
+    """Coquille 0.1.909: « Creer un raccourci » sur le Bureau et dans
+    l'Explorateur - dialogue de nom, vrai .lnk, ouverture de la cible (texte,
+    dossier, programme de /bin) et erreur quand la cible a disparu."""
+    disk = _fresh_disk("shortcut909")
+    log, monp, qmpp = ("/tmp/wc-shortcut909.log", "/tmp/wc-shortcut909-mon", "/tmp/wc-shortcut909-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /Bureau/cible909\nmkdir /Bureau/dossier909\necho bonjour > /Bureau/cible909.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 40)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        # 1) Bureau : raccourci vers un fichier texte.
+        cx, cy = _sc909_pos(log, "cible909.txt")
+        mark = _log_size(log)
+        mon.right_click(cx + 26, cy + 30)
+        _settings_wait_after(log, mark, r"wm: desktop file menu cible909\.txt", 20)
+        mon.key("up")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut dialog open /Bureau/cible909\.txt", 20)
+        _sc909_clear_name(mon)
+        mon.type_text("lien_txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut created /Bureau/lien_txt\.lnk -> /Bureau/cible909\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: desktop shortcut created /Bureau/lien_txt\.lnk", 20)
+        time.sleep(0.5)
+        lx, ly = _sc909_pos(log, "lien_txt.lnk")
+        mark = _log_size(log)
+        mon.double_click(lx + 26, ly + 30)
+        _settings_wait_after(log, mark, r"wm: assoc lnk /Bureau/cible909\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/cible909\.txt", 20)
+        mon.key("alt-f4")
+        time.sleep(0.4)
+        # 2) Bureau : raccourci vers un dossier.
+        fx, fy = _sc909_pos(log, "dossier909")
+        mark = _log_size(log)
+        mon.right_click(fx + 26, fy + 30)
+        _settings_wait_after(log, mark, r"wm: desktop file menu dossier909", 20)
+        mon.key("up")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut dialog open /Bureau/dossier909", 20)
+        _sc909_clear_name(mon)
+        mon.type_text("lien_dossier")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut created /Bureau/lien_dossier\.lnk -> /Bureau/dossier909", 20)
+        time.sleep(0.5)
+        dx, dy = _sc909_pos(log, "lien_dossier.lnk")
+        mark = _log_size(log)
+        mon.double_click(dx + 26, dy + 30)
+        _settings_wait_after(log, mark, r"wm: assoc lnk /Bureau/dossier909", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=0 total=0", 20)
+        time.sleep(0.5)
+        # 3) Explorateur : cible dans /bin, creation puis lancement reel.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mon.type_text("/bin\n")
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.5)
+        # Filter /bin by name so the target row is visible, then use the
+        # context menu on calc: last row « Creer un raccourci ».
+        mark = _log_size(log)
+        mon.click(760, 187)
+        _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
+        mon.type_text("calc")
+        _settings_wait_after(log, mark, r'explorer: search filter name="calc".*', 20)
+        mon.key("ret")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu calc", 20)
+        mon.key("up")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate shortcut", 20)
+        _sc909_clear_name(mon)
+        mon.type_text("lien_bin")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut created /?bin/lien_bin\.lnk -> /?bin/calc", 20)
+        _settings_wait_after(log, mark, r"wm: explorer shortcut created /?bin/lien_bin\.lnk", 20)
+        time.sleep(0.6)
+        # Copy the Explorer-made shortcut to the Bureau, then double-click it
+        # there: the .lnk must launch /bin/calc for real.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "cp /bin/lien_bin.lnk /Bureau/lien_bin.lnk\n")
+        _settings_wait_after(log, mark, r"shell: copied /bin/lien_bin\.lnk -> /Bureau/lien_bin\.lnk", 20)
+        time.sleep(0.4)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: bureau file lien_bin\.lnk at \d+,\d+", 20)
+        mon.key("alt-f4")
+        time.sleep(0.5)
+        lx, ly = _sc909_pos(log, "lien_bin.lnk")
+        mark = _log_size(log)
+        mon.double_click(lx + 26, ly + 30)
+        _settings_wait_after(log, mark, r"wm: assoc lnk /bin/calc", 20)
+        _settings_wait_after(log, mark, r"wm: shortcut run /bin/calc", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-shortcut909-bin.png")
+        mon.key("alt-f4")
+        time.sleep(0.4)
+        # 4) Cible supprimee : erreur visible sur le raccourci du Bureau.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "rm /Bureau/cible909.txt\n")
+        _settings_wait_after(log, mark, r"shell: rm exited with 0", 20)
+        time.sleep(0.4)
+        lx, ly = _sc909_pos(log, "lien_txt.lnk")
+        mark = _log_size(log)
+        mon.double_click(lx + 26, ly + 30)
+        _settings_wait_after(log, mark, r"wm: assoc lnk /Bureau/cible909\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: shortcut missing /Bureau/cible909\.txt", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: shortcut909 -> raccourci texte, dossier, programme /bin et cible manquante")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -37721,6 +37858,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "shortcut909":
+        run_shortcut909_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)

@@ -231,3 +231,24 @@ Scénario QEMU `term84`, captures `captures/term84-*.png`, détail et limites
 dans `docs/apps/APPS-AUDIT.md` (lot 0.1.701). Restent hors lot : le reflow
 horizontal sur fenêtre étroite, la sélection des lignes d'historique
 défilées, les séquences ANSI de positionnement et les couleurs étendues.
+
+## Créer un raccourci — 0.1.909
+
+Le menu contextuel d'un fichier ou dossier sur le Bureau et dans l'Explorateur
+a l'entrée « Créer un raccourci ». Elle ouvre un dialogue de nom prérempli avec
+le nom de la cible suivi de « - Raccourci » (suffixe `.lnk` ajouté si absent).
+La validation écrit un vrai fichier `.lnk` (une ligne : le chemin de la cible)
+dans le dossier courant, refuse un nom vide, un doublon ou une cible absente,
+et rafraîchit la liste. Le raccourci reprend l'icône de sa cible (dossier,
+programme, document).
+
+Un double-clic sur le `.lnk` lit la cible et l'ouvre réellement : un dossier
+s'ouvre dans l'Explorateur, un fichier avec son application, un programme de
+`/bin` est lancé par le shell, un `.exe` passe par `perun`. Si la cible a été
+supprimée, l'ouverture est refusée avec le journal `wm: shortcut missing` et le
+message « La cible du raccourci est introuvable » dans la barre d'état.
+
+Scénario QEMU `shortcut909` : raccourci texte sur le Bureau, raccourci dossier
+sur le Bureau, raccourci `/bin/calc` depuis l'Explorateur, lancement réel des
+trois et cible supprimée. Correctif associé : la zone de clic droit de la liste
+de l'Explorateur tient compte du panneau de filtres ouvert.
