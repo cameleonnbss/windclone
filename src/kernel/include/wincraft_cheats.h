@@ -98,6 +98,10 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "diamond_helmet", WC_I_DIAMOND_HELMET }, { "diamond_chestplate", WC_I_DIAMOND_CHESTPLATE },
         { "diamond_leggings", WC_I_DIAMOND_LEGGINGS }, { "diamond_boots", WC_I_DIAMOND_BOOTS },
         { "enchanting_table", WC_B_ENCHANTING_TABLE }, { "table_enchantement", WC_B_ENCHANTING_TABLE },
+        /* lot 0.1.893: lapis ore and nether wart */
+        { "lapis_ore", WC_B_LAPIS_ORE }, { "minerai_de_lapis", WC_B_LAPIS_ORE },
+        { "nether_wart", WC_B_NETHER_WART }, { "verrue_du_nether", WC_B_NETHER_WART },
+        { "nether_wart_item", WC_I_NETHER_WART }, { "verrue", WC_I_NETHER_WART },
         { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },

@@ -142,6 +142,96 @@ inline int is_durable(int id) {
            armor_slot_of(id) >= 0;
 }
 
+/* Lot 0.1.893: enchantments. A stack stores every enchantment packed in one
+ * int: 3 bits per enchantment (0 = absent, 1..7 = level), enchantment e at
+ * bits 3*e..3*e+2. Each item class accepts the enchantments of its class:
+ * bow (Power, Unbreaking), armor (Protection, Unbreaking), sword (Sharpness,
+ * Knockback, Looting, Unbreaking), tools and shears (Efficiency, Unbreaking),
+ * shield (Unbreaking). */
+struct wc_ench_def { const char *name; int max_level; };
+static inline const struct wc_ench_def *wc_ench_def_of(int e)
+{
+    static const struct wc_ench_def tab[WC_ENCH_N] = {
+        { "Puissance", 5 }, { "Protection", 4 }, { "Efficacite", 5 },
+        { "Solidite", 3 }, { "Recul", 2 }, { "Tranchant", 5 }, { "Chance", 3 },
+    };
+    return (e >= 0 && e < WC_ENCH_N) ? &tab[e] : 0;
+}
+inline int wc_ench_get(int packed, int e)
+{
+    if (e < 0 || e >= WC_ENCH_N) return 0;
+    int l = (packed >> (3 * e)) & 7;
+    const struct wc_ench_def *d = wc_ench_def_of(e);
+    return l > d->max_level ? d->max_level : l;
+}
+inline int wc_ench_set(int packed, int e, int lvl)
+{
+    if (e < 0 || e >= WC_ENCH_N) return packed;
+    const struct wc_ench_def *d = wc_ench_def_of(e);
+    if (lvl > d->max_level) lvl = d->max_level;
+    if (lvl < 0) lvl = 0;
+    packed &= ~(7 << (3 * e));
+    packed |= (lvl & 7) << (3 * e);
+    return packed;
+}
+inline int wc_ench_class(int item)
+{
+    if (item == WC_I_BOW) return 1;
+    if (armor_slot_of(item) >= 0) return 2;
+    if (tool_kind(item) == 4) return 3;
+    if (is_tool(item) || item == WC_I_SHEARS) return 4;
+    if (item == WC_I_SHIELD) return 5;
+    return 0;
+}
+inline int wc_ench_accepts(int item, int e)
+{
+    int c = wc_ench_class(item);
+    if (!c) return 0;
+    switch (e) {
+    case WC_ENCH_POWER: return c == 1;
+    case WC_ENCH_PROTECTION: return c == 2;
+    case WC_ENCH_EFFICIENCY: return c == 4;
+    case WC_ENCH_UNBREAKING: return c != 0;
+    case WC_ENCH_KNOCKBACK: case WC_ENCH_SHARPNESS: case WC_ENCH_LOOTING: return c == 3;
+    default: return 0;
+    }
+}
+/* keep only the enchantments the item accepts, at valid levels */
+inline int wc_ench_valid_packed(int item, int packed)
+{
+    int out = 0;
+    for (int e = 0; e < WC_ENCH_N; e++) {
+        int l = wc_ench_get(packed, e);
+        if (l > 0 && wc_ench_accepts(item, e)) out = wc_ench_set(out, e, l);
+    }
+    return out;
+}
+/* Unbreaking: in Minecraft a use costs durability with probability
+ * 1/(level+1). The engine uses a deterministic sequence (the n-th wear):
+ * every (L+1)-th use wears the item, the other uses are free. */
+inline unsigned wc_wear_seq(void)
+{
+    static unsigned seq = 0;
+    return seq++;
+}
+inline int wc_unbreaking_keeps(int lvl, unsigned seq)
+{
+    if (lvl <= 0) return 0;
+    return (seq % (unsigned)(lvl + 1)) != 0;
+}
+inline int wc_sharpness_bonus(int lvl) { return lvl > 0 ? (lvl + 1) / 2 : 0; }
+inline int wc_efficiency_ticks(int ticks, int lvl)
+{
+    if (lvl <= 0 || ticks <= 0) return ticks;
+    int t = ticks / (1 + lvl * lvl);
+    return t < 1 ? 1 : t;
+}
+inline int armor_tier_of(int id)
+{
+    if (armor_slot_of(id) < 0) return 0;
+    return id >= WC_I_DIAMOND_HELMET ? 3 : id >= WC_I_IRON_HELMET ? 2 : 1;
+}
+
 /* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
  * of id/count per slot, plus the remaining durability of durable stacks (0
  * for every other item), the enchant level of each stack (0 = none, else
@@ -217,6 +307,20 @@ public:
         }
         return n;
     }
+    /* add n items into an empty slot keeping durability and enchantments
+     * (lot 0.1.893: the item leaving the enchanting table) */
+    int give_kept(int id, int n, int dur, int ench) {
+        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return n;
+        for (int i = 0; i < WC_INV_SLOTS; i++) {
+            if (sid[i] == 0 || sn[i] == 0) {
+                sid[i] = id; sn[i] = n;
+                sdur[i] = is_durable(id) ? (dur > 0 ? dur : item_max_dur(id)) : 0;
+                sench[i] = is_durable(id) ? ench : 0;
+                return 0;
+            }
+        }
+        return n;
+    }
     bool take(int id, int n) {
         if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0 || count(id) < n) return false;
         for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
@@ -238,6 +342,8 @@ public:
     int wear_selected(int n) {
         int i = 27 + sel;
         if (!is_durable(sid[i])) return 0;
+        int ub = wc_ench_get(sench[i], WC_ENCH_UNBREAKING);
+        if (ub > 0 && wc_unbreaking_keeps(ub, wc_wear_seq())) return 0;
         if (sdur[i] <= 0) sdur[i] = item_max_dur(sid[i]);
         sdur[i] -= n;
         if (sdur[i] > 0) return 0;
@@ -256,13 +362,16 @@ public:
     }
     int armor_epf() const {
         int p = 0;
-        for (int i = 0; i < 4; i++) if (aid[i] > 0 && adur[i] != 0) p += aench[i];
+        for (int i = 0; i < 4; i++)
+            if (aid[i] > 0 && adur[i] != 0) p += wc_ench_get(aench[i], WC_ENCH_PROTECTION);
         return p > 20 ? 20 : p;
     }
     int wear_armor(int n) {
         int broke = 0;
         for (int i = 0; i < 4; i++) {
             if (aid[i] <= 0) continue;
+            int ub = wc_ench_get(aench[i], WC_ENCH_UNBREAKING);
+            if (ub > 0 && wc_unbreaking_keeps(ub, wc_wear_seq())) continue;
             if (adur[i] <= 0) adur[i] = item_max_dur(aid[i]);
             adur[i] -= n;
             if (adur[i] <= 0) {
@@ -816,7 +925,10 @@ inline int mine_require(int block) {
     case WC_B_OBSIDIAN:
         return 4;               /* diamond pickaxe only, like Minecraft */
     case WC_B_NETHER_QUARTZ_ORE: case WC_B_NETHER_BRICKS: case WC_B_NETHER_BRICK_FENCE:
+    case WC_B_NETHER_WART:
         return 1;
+    case WC_B_LAPIS_ORE:
+        return 2;               /* stone pickaxe, like Minecraft */
     default:
         return 0;
     }

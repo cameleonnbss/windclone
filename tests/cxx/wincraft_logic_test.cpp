@@ -387,8 +387,8 @@ int main()
         CHECK(!a.wear_selected(383) && a.sdur[27] == 1);
         CHECK(a.wear_selected(1) && a.sid[27] == 0 && a.sdur[27] == 0);   /* breaks at 0 */
         a.aid[0] = WC_I_IRON_HELMET; a.adur[0] = 165; a.aench[0] = 0;
-        a.aid[1] = WC_I_IRON_CHESTPLATE; a.adur[1] = 240; a.aench[1] = 1;
-        a.aid[2] = WC_I_IRON_LEGGINGS; a.adur[2] = 225; a.aench[2] = 2;
+        a.aid[1] = WC_I_IRON_CHESTPLATE; a.adur[1] = 240; a.aench[1] = wc_ench_set(0, WC_ENCH_PROTECTION, 1);
+        a.aid[2] = WC_I_IRON_LEGGINGS; a.adur[2] = 225; a.aench[2] = wc_ench_set(0, WC_ENCH_PROTECTION, 2);
         a.aid[3] = WC_I_IRON_BOOTS; a.adur[3] = 195; a.aench[3] = 0;
         CHECK(a.armor_points() == 2 + 6 + 5 + 2 && a.armor_epf() == 3);
         CHECK(a.wear_armor(1) == 0 && a.adur[0] == 164);
@@ -423,6 +423,78 @@ int main()
         CHECK(recipe_index(c, WC_I_DIAMOND_CHESTPLATE) >= 0 && recipe_index(c, WC_I_LEATHER_LEGGINGS) >= 0);
     }
 
+    // ---- lot 0.1.893: enchantments (packed, effects) and nether items -----
+    {
+        // packed: 3 bits per enchantment, 7 enchantments in one int
+        CHECK(WC_ENCH_N == 7 && wc_ench_def_of(WC_ENCH_POWER)->max_level == 5 &&
+              wc_ench_def_of(WC_ENCH_PROTECTION)->max_level == 4 &&
+              wc_ench_def_of(WC_ENCH_EFFICIENCY)->max_level == 5 &&
+              wc_ench_def_of(WC_ENCH_UNBREAKING)->max_level == 3 &&
+              wc_ench_def_of(WC_ENCH_KNOCKBACK)->max_level == 2 &&
+              wc_ench_def_of(WC_ENCH_SHARPNESS)->max_level == 5 &&
+              wc_ench_def_of(WC_ENCH_LOOTING)->max_level == 3);
+        int p = 0;
+        p = wc_ench_set(p, WC_ENCH_POWER, 4);
+        p = wc_ench_set(p, WC_ENCH_UNBREAKING, 3);
+        CHECK(wc_ench_get(p, WC_ENCH_POWER) == 4 && wc_ench_get(p, WC_ENCH_UNBREAKING) == 3 &&
+              wc_ench_get(p, WC_ENCH_SHARPNESS) == 0);
+        CHECK(wc_ench_set(p, WC_ENCH_POWER, 9) && wc_ench_get(wc_ench_set(p, WC_ENCH_POWER, 9), WC_ENCH_POWER) == 5);
+        // item classes: who accepts which enchantment
+        CHECK(wc_ench_accepts(WC_I_BOW, WC_ENCH_POWER) && wc_ench_accepts(WC_I_BOW, WC_ENCH_UNBREAKING) &&
+              !wc_ench_accepts(WC_I_BOW, WC_ENCH_SHARPNESS));
+        CHECK(wc_ench_accepts(WC_I_IRON_CHESTPLATE, WC_ENCH_PROTECTION) &&
+              wc_ench_accepts(WC_I_DIAMOND_BOOTS, WC_ENCH_UNBREAKING) &&
+              !wc_ench_accepts(WC_I_IRON_CHESTPLATE, WC_ENCH_POWER));
+        CHECK(wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_SHARPNESS) &&
+              wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_KNOCKBACK) &&
+              wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_LOOTING) &&
+              wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_UNBREAKING) &&
+              !wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_EFFICIENCY));
+        CHECK(wc_ench_accepts(WC_I_IRON_PICKAXE, WC_ENCH_EFFICIENCY) &&
+              wc_ench_accepts(WC_I_SHEARS, WC_ENCH_EFFICIENCY) &&
+              wc_ench_accepts(WC_I_SHIELD, WC_ENCH_UNBREAKING) &&
+              !wc_ench_accepts(WC_I_ARROW, WC_ENCH_UNBREAKING));
+        int v = wc_ench_valid_packed(WC_I_BOW, p);   /* Power 4 kept, Unbreaking 3 kept */
+        CHECK(wc_ench_get(v, WC_ENCH_POWER) == 4 && wc_ench_get(v, WC_ENCH_UNBREAKING) == 3);
+        int w = wc_ench_valid_packed(WC_I_BOW, wc_ench_set(0, WC_ENCH_SHARPNESS, 3));
+        CHECK(w == 0);                                /* a sword enchant on a bow is dropped */
+        // effects: Sharpness +1 I, +2 IV, +3 V; Efficiency divides by 1+L*L
+        CHECK(wc_sharpness_bonus(0) == 0 && wc_sharpness_bonus(1) == 1 && wc_sharpness_bonus(2) == 1 &&
+              wc_sharpness_bonus(4) == 2 && wc_sharpness_bonus(5) == 3 && wc_sharpness_bonus(7) == 4);
+        CHECK(wc_efficiency_ticks(90, 0) == 90 && wc_efficiency_ticks(90, 1) == 45 &&
+              wc_efficiency_ticks(90, 2) == 18 && wc_efficiency_ticks(90, 5) == 3);
+        // Unbreaking: only 1 use in (L+1) wears the item
+        CHECK(!wc_unbreaking_keeps(0, 0) && wc_unbreaking_keeps(2, 1) && wc_unbreaking_keeps(2, 2) &&
+              !wc_unbreaking_keeps(2, 3));
+        // wear on an Unbreaking item: the item survives more than its durability uses
+        Inventory u;
+        u.clear();
+        u.set_slot(27, WC_I_BOW, 1);
+        u.sench[27] = wc_ench_set(0, WC_ENCH_UNBREAKING, 3);
+        int wears = 0;
+        for (int k = 0; k < 40; k++) { int d0 = u.sdur[27]; u.wear_selected(1); if (u.sdur[27] != d0) wears++; }
+        CHECK(wears == 10);    /* 1 use in 4 wears a level 3 Unbreaking item */
+        // a Protection enchanted chest piece lowers damage more: EPF 4 = 16 %
+        Inventory q;
+        q.clear();
+        q.aid[1] = WC_I_DIAMOND_CHESTPLATE; q.adur[1] = 528;
+        q.aench[1] = wc_ench_set(0, WC_ENCH_PROTECTION, 4);
+        CHECK(q.armor_points() == 8 && q.armor_epf() == 4);
+        // give_kept returns an enchanted, worn item with its state
+        Inventory g;
+        g.clear();
+        CHECK(g.give_kept(WC_I_IRON_SWORD, 1, 100, p) == 0);
+        CHECK(g.sid[0] == WC_I_IRON_SWORD && g.sdur[0] == 100 && g.sench[0] == p);
+        // tier for the armor on the arm: 1 leather, 2 iron, 3 diamond
+        CHECK(armor_tier_of(WC_I_LEATHER_HELMET) == 1 && armor_tier_of(WC_I_IRON_BOOTS) == 2 &&
+              armor_tier_of(WC_I_DIAMOND_CHESTPLATE) == 3 && armor_tier_of(WC_I_BOW) == 0);
+        // nether wart item and lapis ore block appended after the old ids
+        CHECK(is_durable(WC_I_NETHER_WART) == 0 && stack_max(WC_I_NETHER_WART) == 64);
+        CHECK((int)WC_B_LAPIS_ORE == (int)WC_B_ENCHANTING_TABLE + 1 &&
+              (int)WC_B_NETHER_WART == (int)WC_B_LAPIS_ORE + 1);
+        CHECK(mine_require(WC_B_LAPIS_ORE) == 2 && mine_require(WC_B_NETHER_WART) == 1);
+    }
+
     // Options defaults and bounds.
     Options o;
     o.defaults();
@@ -430,15 +502,16 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 238);   /* 218 of 0.1.877 + enchanting table block + 19 items (leather, shears, blaze rod/powder, lapis, book, shield, 12 armor) 0.1.883 */
-    CHECK((int)WC_BLOCK_COUNT == 170);
+    CHECK((int)WC_ITEM_COUNT == 241);   /* 238 of 0.1.888 shifted by 2 new blocks + nether wart item 0.1.893 */
+    CHECK((int)WC_BLOCK_COUNT == 172);   /* 170 of 0.1.888 + lapis ore and nether wart blocks */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
           (int)WC_I_BOOK == (int)WC_I_LAPIS + 1 &&
           (int)WC_I_SHIELD == (int)WC_I_BOOK + 1 &&
           (int)WC_I_LEATHER_HELMET == (int)WC_I_SHIELD + 1 &&
           (int)WC_I_DIAMOND_BOOTS == (int)WC_I_LEATHER_HELMET + 11 &&
-          (int)WC_I_DIAMOND_BOOTS + 1 == (int)WC_ITEM_COUNT);
+          (int)WC_I_NETHER_WART == (int)WC_I_DIAMOND_BOOTS + 1 &&
+          (int)WC_I_NETHER_WART + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -527,9 +600,13 @@ int main()
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
         CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
-        CHECK(wc_cheat_parse_line("/give 215 1", &c) == 0 && c.item == WC_I_BOW);
-        CHECK(wc_cheat_parse_line("/give 216 1", &c) == 0 && c.item == WC_I_ARROW);
-        CHECK(wc_cheat_parse_line("/give 238 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 217 1", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 0 && c.item == WC_I_ARROW);
+        CHECK(wc_cheat_parse_line("/give 240 1", &c) == 0 && c.item == WC_I_NETHER_WART);
+        CHECK(wc_cheat_parse_line("/give 241 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give lapis_ore", &c) == 0 && c.item == WC_B_LAPIS_ORE);
+        CHECK(wc_cheat_parse_line("/give nether_wart", &c) == 0 && c.item == WC_B_NETHER_WART);
+        CHECK(wc_cheat_parse_line("/give verrue", &c) == 0 && c.item == WC_I_NETHER_WART);
         CHECK(wc_cheat_parse_line("/give shears", &c) == 0 && c.item == WC_I_SHEARS);
         CHECK(wc_cheat_parse_line("/give cisailles", &c) == 0 && c.item == WC_I_SHEARS);
         CHECK(wc_cheat_parse_line("/give blaze_rod", &c) == 0 && c.item == WC_I_BLAZE_ROD);

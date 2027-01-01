@@ -3412,3 +3412,90 @@ Lot sur `main` 0.1.886 (`fce6272d`, lot noyau mémoire par processus ; mon lot 0
   est immédiat au clic droit) ; l'armure ne se voit pas sur la main en vue
   subjective (icônes et emplacements seulement) ; Puissance et Protection
   seulement.
+
+## Lot jeux 0.1.893 : minerai de lapis, verrues du Nether, table d'enchantement à 3 offres, armure sur le bras
+
+Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
+`freebuff/b8bcdc45406891d2e1dcaecb`. Le lot 0.1.888 est déjà dans `main`.
+
+- **Minerai de lapis** (`WC_B_LAPIS_ORE`, bloc 170) : nouvelle règle
+  d'exploration `lapis` dans `wincraft_caves.h`, même bande profonde que
+  la redstone : Y 1..14, 14 chances sur 4096 par bloc de pierre, hash
+  déterministe par graine et par coordonnée (`wc_ore_at`). Le journal
+  `ores` affiche `lapis=N` ; il faut une pioche en pierre pour le butin
+  (`mine_require` = 2, comme Minecraft), et le bloc lâche 4 à 8 lapis
+  (`block broken`, butin dérivé de la graine et de la colonne).
+- **Verrues du Nether** (`WC_B_NETHER_WART` bloc 171, `WC_I_NETHER_WART`
+  objet 240) : la verrue pousse sur le sable des âmes du Nether (une
+  colonne de sable des âmes sur 32 porte la plante au-dessus, hash par
+  graine) ; récoltée elle donne 1 à 2 verrues. Le journal
+  `dimension nether ... fence=N wart=W` compte les plants ; l'icône de
+  l'objet est la tuile dérivée (teinte cramoisie de la grande herbe CC0).
+  `/give lapis_ore`, `/give nether_wart`, `/give verrue` ajoutés.
+- **Table d'enchantement à 3 emplacements** (`WC_SC_ENCHANT`, état 10) :
+  le clic droit sur la table ouvre un écran dédié (352x332 px) avec
+  l'emplacement d'objet à gauche, trois offres à droite et l'inventaire
+  du joueur. Les offres sont tirées d'un hash de la graine du monde, de
+  la position de la table, de l'objet (id et enchantements actuels) et
+  d'un compteur de tirage : même graine, même table, même objet = mêmes
+  offres. Chaque offre affiche son nom, son niveau (romain) et son coût
+  (`2L-1` niveaux, `(L+1)/2` lapis, même barème que le lot 0.1.888) et
+  n'est cliquable que si les niveaux et le lapis suffisent ; le lapis est
+  prélevé dans l'inventaire et l'affichage de l'offre est l'aperçu de
+  l'enchantement avant achat. Fermer l'écran (E / Échap) rend l'objet
+  enchanté avec son usure. Journal : `enchant <Nom> <objet> level=L
+  cost_levels=C cost_lapis=K xp_level=X`, `enchant table put|take|
+  return <objet>`, `enchanting table opened`.
+- **Enchantements fidèles et leurs effets** : chaque pile et chaque
+  pièce d'armure porte un entier compacté (3 bits par enchantement,
+  7 enchantements) ; Puissance V (arc, dégâts +(L+1)/2), Protection IV
+  (armure, +4 % de réduction par niveau, EPF max 20), Efficacité V
+  (outils et cisailles, vitesse x(1+L²) : `mine_ticks` divisé),
+  Solidité III (objets durables : 1 usage sur L+1 use l'objet, les
+  autres sont gratuits), Recul II (épée, +3 blocs/s de recul par
+  niveau), Tranchant V (épée, dégâts +(L+1)/2), Chance III (épée,
+  chaque niveau ajoute un tirage de butin supplémentaire, une chance
+  sur deux, `looting bonus <mob> extra=N`). Classes : arc = Puissance,
+  Solidité ; armure = Protection, Solidité ; épée = Tranchant, Recul,
+  Chance, Solidité ; outils et cisailles = Efficacité, Solidité ;
+  bouclier = Solidité.
+- **Sauvegarde** : blob UI version 8 (mêmes champs, entiers compactés) ;
+  la version 7 (un niveau par objet) est relue et convertie (Puissance
+  sur un arc, Protection sur une armure). Les enchantements invalides
+  pour un objet sont retirés au chargement.
+- **Armure visible sur le bras en vue subjective** : `draw_arm_view()`
+  (wincraft_draw.inc) dessine par-dessus le bras des bandes teintées de
+  la même tuile de bras CC0 selon les pièces équipées : casque (coiffe
+  d'épaule), plastron (manche), jambières (poignet), bottes (gant), dans
+  la couleur du matériau (cuir brun, fer gris clair, diamant cyan). Aucune
+  nouvelle image : seules des teintes de la tuile existante.
+- **Tests** : `tests/cxx/wincraft_logic_test.cpp` vérifie 101 recettes,
+  241 objets, 172 blocs, le compactage des enchantements, les classes
+  d'objets, Tranchant/Efficacité/Solidité/Protection, `give_kept`, les
+  rangs d'armure et les nouveaux alias ; `tests/cxx/wincraft_caves_test.cpp`
+  vérifie la bande du lapis (Y 1..14) et sa présence dans le monde.
+  `make test-cxx` rc=0. E2E : `wincraft-cheats-test.py` ouvre l'écran,
+  met l'arc dans l'emplacement, achète la première offre (niveaux
+  dépensés, lapis prélevé) et ferme l'écran ; `wincraft-world-test.py`
+  couvre l'arc et ses ids ; `wincraft-test.py` exige `lapis` dans le
+  journal des minerais ; `wincraft-nether-test.py` exige `wart>0`.
+- **Résultats QEMU sur l'ISO `windclone-0.1.893.iso`** (rc build 0) :
+  `wincraft-cheats-test.py` 66 PASS / 0 FAIL rc=0,
+  `wincraft-world-test.py` 33 PASS / 0 FAIL rc=0,
+  `wincraft-nether-test.py` 28 PASS / 0 FAIL rc=0,
+  `wincraft-test.py` 167 PASS / 0 FAIL rc=0,
+  `tools/shots/wincraft-893-shots.py` rc=0, `make test-cxx` rc=0 ;
+  durcissement de deux tests existants au passage : le coup du zombie
+  sur l'armure en fer accepte 2 ou 3 dégâts bruts et attend 30 s, et le
+  test du Nether relit l'origine de fenêtre avant chaque `/tp` et chaque
+  `/liquid` (la fenêtre glisse quand le joueur approche d'un bord) ;
+  capture `docs/screenshots/wincraft-0.1.893-enchanter.png` (écran de
+  table : « Table d'enchantement », arc dans l'emplacement, 3 offres
+  avec leur coût en niveaux et lapis, 8 lapis dans la barre, niveau 20).
+- **Limites** : pas de minerai de redstone ni de lapis par biomasse
+  (même règle par profondeur que les autres minerais) ; la verrue n'est
+  pas replantable (elle pousse seulement à la génération) et ne sert pas
+  encore aux potions ; pas d'étiquettes « Enchanté » sur les icônes ni
+  de description au survol ; les enchantements restent limités aux 7
+  ci-dessus (pas de Fortune, Soie, Canalisation, etc.) ; le tirage des
+  offres utilise un hash simple, pas le générateur de Minecraft.

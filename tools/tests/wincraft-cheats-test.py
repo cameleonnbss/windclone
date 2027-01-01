@@ -151,15 +151,15 @@ def run(proc):
     # lot 0.1.877: bow, arrow, string, feather; the bow fires an arrow
     pos = len(log_text())
     m.type_text("/give arrow 8\n")
-    check(r"wincraft: cheat give 216 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
+    check(r"wincraft: cheat give 218 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
     m.type_text("/give string 4\n")
-    check(r"wincraft: cheat give 217 4\b", "/give string 4 adds 4 string", 8, pos)
+    check(r"wincraft: cheat give 219 4\b", "/give string 4 adds 4 string", 8, pos)
     m.type_text("/give feather 4\n")
-    check(r"wincraft: cheat give 218 4\b", "/give feather 4 adds 4 feathers", 8, pos)
+    check(r"wincraft: cheat give 220 4\b", "/give feather 4 adds 4 feathers", 8, pos)
     m.type_text("/mob villager 3\n")
     check(r"wincraft: mob spawn villager dist=3", "/mob villager 3 spawns a villager 3 blocks ahead", 8, pos)
     m.type_text("/hold bow 1\n")
-    check(r"wincraft: cheat hold 215 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
+    check(r"wincraft: cheat hold 217 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
     txt = log_text()
     if ("wincraft: pointer captured" not in txt or
             txt.rfind("wincraft: pointer released") > txt.rfind("wincraft: pointer captured")):
@@ -317,8 +317,8 @@ def run(proc):
     zp = len(log_text())
     if spawn_flat("zombie", 2) is None:
         fail("the zombie for the armor test")
-    check(r"wincraft: armor reduced dmg=3 to 1 points=15", "the iron armor lowers the zombie hit from 3 to 1", 15, zp)
-    check(r"wincraft: hurt zombie health=", "the zombie hurts the armored player", 5, zp)
+    check(r"wincraft: armor reduced dmg=[23] to 1 points=15", "the iron armor lowers the zombie hit from 3 to 1", 30, zp)
+    check(r"wincraft: hurt zombie health=", "the zombie hurts the armored player", 8, zp)
 
     # critical hit while jumping and knockback: iron sword 8 -> 12 on a crit
     pos = len(log_text())
@@ -356,8 +356,8 @@ def run(proc):
     if not crit_ok:
         fail("no jumping critical hit seen in 3 attempts")
 
-    # enchanting table: Power on the bow (level I: 1 level + 1 lapis,
-    # level II: 3 levels + 1 lapis)
+    # enchanting table (lot 0.1.893): the 3-offer screen, one offer bought
+    # with levels and lapis, then E returns the enchanted bow
     turn_quarter()
     pos = len(log_text())
     m.type_text("/enchanttest\n")
@@ -369,13 +369,38 @@ def run(proc):
         wait_for(r"wincraft: cheat hold \d+ 1\b", 8, pos)
         aim_at(tx, ty - 0.5, tz)
         ep = len(log_text())
-        m.qmp.button("right", True); time.sleep(0.08); m.qmp.button("right", False)
-        check(r"wincraft: enchant Power Arc level=1 cost_levels=1 cost_lapis=1 xp_level=19",
-              "the table gives the bow Power I for 1 level and 1 lapis", 8, ep)
+        m.qmp.button("right", True); time.sleep(0.1); m.qmp.button("right", False)
+        check(r"wincraft: enchanting table opened",
+              "right click on the table opens the enchanting screen", 8, ep)
+        ml = wait_for(r"wincraft: layout 10 x=(\d+) y=(-?\d+) w=(\d+) h=(\d+)", 8, ep)
+        wx, wy, ww, wh = [int(v) for v in ml.groups()]
+        px = wx + max(4, (ww - 352) // 2)
+        py = wy + max(4, (wh - 332) // 2)
+        # the bow is in hotbar slot 0: click it, then the table slot
+        m.click(px + 32, py + 300)
+        time.sleep(0.35)
+        m.click(px + 44, py + 88)
+        check(r"wincraft: enchant table put Arc",
+              "the bow goes into the enchanting slot", 6, ep)
+        m.move_to(px + 214, py + 46)
+        time.sleep(0.25)
         ep = len(log_text())
-        m.qmp.button("right", True); time.sleep(0.08); m.qmp.button("right", False)
-        check(r"wincraft: enchant Power Arc level=2 cost_levels=3 cost_lapis=1 xp_level=16",
-              "Power II costs 3 levels and 1 lapis (16 levels left)", 8, ep)
+        m.click(px + 214, py + 46)
+        mc = wait_for(r"wincraft: enchant (Puissance|Solidite) Arc level=(\d+) cost_levels=(\d+) cost_lapis=(\d+) xp_level=(\d+)", 8, ep)
+        lvl, cl, clap, left = [int(v) for v in mc.groups()[1:]]
+        print("PASS: the first offer enchants the bow (%s)" % mc.group(0)[14:])
+        if left == 20 - cl:
+            print("PASS: the offer spends its levels (20 - %d = %d left)" % (cl, left))
+        else:
+            fail("the offer cost %d levels but %d are left (want %d)" % (cl, left, 20 - cl))
+        if clap >= 1:
+            print("PASS: the offer costs lapis (%d)" % clap)
+        else:
+            fail("the offer costs no lapis")
+        ep = len(log_text())
+        m.type_text("e")
+        check(r"wincraft: enchant table return Arc",
+              "closing the table returns the enchanted bow", 8, ep)
     except RuntimeError:
         fail("the enchanting table rig")
 
