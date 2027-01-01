@@ -202,6 +202,8 @@ enum {
     WC_ENCH_KNOCKBACK,       /* sword: knockback + 3 blocks/s per level */
     WC_ENCH_SHARPNESS,       /* sword: melee damage + (L+1)/2 */
     WC_ENCH_LOOTING,         /* sword: extra loot on a kill */
+    WC_ENCH_FORTUNE,         /* tools: extra ore drops, 1..(L+1) multiplier */
+    WC_ENCH_SILK_TOUCH,      /* tools: a block drops itself */
     WC_ENCH_N
 };
 

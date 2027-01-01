@@ -187,5 +187,11 @@
  * et tables partagees protegees par spinlocks (PMM, kmalloc, VFS, processus,
  * serie), test de contention 2 coeurs sur 10 000 pages sans perte ni doublon,
  * /proc/cpuinfo multi-coeurs ; preuves QEMU -smp 2 et -smp 1. */
-#define WC_VERSION "0.1.913"
+/* 0.1.914 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.913. */
+
+#define WC_VERSION "0.1.914"
 #endif
