@@ -171,34 +171,11 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-/* 0.1.911 : navigateur, lot usage quotidien (integre sur main 0.1.910) :
- * historique complet (edge://history, date par entree, filtre, suppression
- * unitaire, effacement total, persistance disque sans reactivation au
- * redemarrage), plein ecran F11 / Echap (chrome, onglets et favoris masques,
- * page sur tout l'ecran), apercu d'impression A4 pagine avec export PDF dans
- * /Documents, et ouverture d'un lien en onglet arriere-plan par Ctrl+clic ou
- * clic milieu. */
-/* 0.1.912 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
- * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
- * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
- * ftp (mode automatique/script et commandes interactives). */
-/* 0.1.913 : noyau multiprocesseur : detection ACPI MADT + APIC local, reveil
- * des AP par INIT/SIPI, trampoline reel->32->64 bits, pile par coeur, memoire
- * et tables partagees protegees par spinlocks (PMM, kmalloc, VFS, processus,
- * serie), test de contention 2 coeurs sur 10 000 pages sans perte ni doublon,
- * /proc/cpuinfo multi-coeurs ; preuves QEMU -smp 2 et -smp 1. */
-/* 0.1.914 : shell utilisable au quotidien : completion Tab (commandes du
- * PATH, fichiers, dossiers, chemin partiel, liste au second Tab), historique
- * persistant ~/.sh_history avec history, !!, !N, !$ et Ctrl+R, alias et
- * unalias avec liste, export/set/unset/fonctions, expansion ~ et ~utilisateur
- * lue dans /etc/passwd (cd, ls, redirections). */
-/* 0.1.915 : applis Windows 11 et fidelite : barres d'onglets et volet details
- * de l'Explorateur translucides, Widgets meteo par requete reseau reelle,
- * flou local en pleine resolution lisant aussi les fenetres au-dessus. */
-/* 0.1.916 : editeur de ligne du shell : curseur en milieu de ligne (fleches,
- * Debut/Fin, Ctrl+A/E, Retour arriere, Suppr, Ctrl+K/U), fleches haut/bas
- * pour l'historique, Ctrl+R avec apercu (Tab accepte, Echap restaure la
- * ligne), historique !-N, !prefixe et !?mot, completion des chemins avec
- * espaces echappes ou guillemets et des options connues (ls --all/--long). */
-#define WC_VERSION "0.1.916"
+/* 0.1.912 : noyau et pilotes : pilote NVMe reel (controleur PCI 010802,
+ * BAR0, files admin et E/S, Identify controller et namespace 1, lecture,
+ * ecriture et flush par PRP, disque slot 5, volume FAT16 en D:) ; preuve
+ * QEMU dediee (deux demarrages, fsck.vfat propre, persistance) ; nom du
+ * disque sd_name etendu a six slots ; rebase sur main 0.1.910. */
+
+#define WC_VERSION "0.1.912"
 #endif
