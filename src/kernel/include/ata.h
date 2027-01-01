@@ -12,7 +12,7 @@
 
 #include <stdint.h>
 
-#define ATA_MAX_DEV 5   /* 0..3 PIO, slot 4 = AHCI SATA disk */
+#define ATA_MAX_DEV 6   /* 0..3 PIO, slot 4 = AHCI SATA, slot 5 = NVMe */
 
 struct ata_dev_info {
     int      present;
