@@ -220,4 +220,21 @@ strlen:
     mov rax, rdi
     ret
 
+; void *memchr(const void *s, int c, size_t n)
+; The kernel's scans (paths, config lines, game tables) go through the
+; string instruction REPNE SCASB: DF is clear on entry by the kernel ABI.
+global memchr
+memchr:
+    movzx eax, sil
+    mov rcx, rdx
+    test rcx, rcx
+    jz .none
+    repne scasb
+    jne .none
+    lea rax, [rdi - 1]
+    ret
+.none:
+    xor eax, eax
+    ret
+
 section .note.GNU-stack noalloc noexec nowrite progbits

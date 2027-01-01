@@ -1842,3 +1842,21 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   jour mais QEMU, xorriso et nasm ne sont pas disponibles dans cet
   environnement.
 
+## Lot 7 Langages — suite 0.1.869 : C++ STL, Rust slices, assembleur, Python math et Java
+
+Tout le code de cette étape est ecrit pour ce depot (MIT) :
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| `src/user/cxx/stl.hpp`, `src/user/cxx/exception.hpp`, `src/user/cxxstl.cpp`, `tests/cxx/cxx_stl_test.cpp` (sous-ensemble STL freestanding, templates, exceptions) | Equipe WindClone, ecrit pour ce depot ; aucune ligne de libstdc++ reprise | MIT |
+| `src/kernel/rust/wc_slice.rs` (traits, iterateurs et slices no_std, 5 tests dans `make test-rust`) | Equipe WindClone, ecrit pour ce depot | MIT |
+| `src/kernel/arch/x86/string_asm.asm` (`memchr` REPNE SCASB), `src/kernel/arch/x86/asmproof.c` | Equipe WindClone, ecrit pour ce depot | MIT |
+| `tools/java/BaseRuntime.java` et jar `lib/java/baseruntime.jar` (classes de base du runtime Java : String, StringBuilder, Character, Integer, Long, Math, System.arraycopy) | Sources WindClone (MIT) compilees avec **Eclipse Temurin JDK 17** (`javac`/`jar`) d'Eclipse Adoptium / Eclipse Foundation ; outil de compilation seulement, non livre dans l'ISO ; le jar ne contient que notre classe | MIT |
+| `vendor/micropython/ports/windclone/math.c` et en-tetes du port (module `math` de MicroPython active, fonctions libm manquantes) | Port WindClone ecrit pour ce depot ; le coeur MicroPython 1.24.1 (MIT, Damien P. George et contributeurs) est deja credite ci-dessus | MIT |
+| `src/user/jvm.cpp` (classes de base JVM : StringBuilder, String, Character, Integer, Long, Math, System.arraycopy, `ldc2_w` et `long` en concatenation) | Equipe WindClone, ecrit pour ce depot ; aucune ligne reprise d'OpenJDK, de HotSpot ou d'un autre projet | MIT |
+
+Aucune bibliotheque tierce nouvelle n'entre dans l'ISO : Duktape (deja
+credite), MicroPython (deja credite) et le JDK Temurin (outil de compilation
+seulement, deja credite au lot 0.1.829) sont reutilises tels quels.
+Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
+

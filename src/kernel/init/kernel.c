@@ -1125,6 +1125,7 @@ void kmain_c(void)
                         "/tests/python/slices.py",
                         "/tests/python/imports.py",
                         "/tests/python/iofile.py",
+                        "/tests/python/math.py",
                     };
                     serial_write("py: MicroPython scripts\n");
                     for (unsigned pi = 0;
@@ -1220,13 +1221,16 @@ void kmain_c(void)
                         "/bin/java -jar /lib/java/primecount.jar"
                         " && /bin/java -jar /lib/java/argsinfo.jar WindClone Java"
                         " && /bin/java -jar /lib/java/textstats.jar 42 WindClone Java VM"
+                        " && /bin/java -jar /lib/java/baseruntime.jar"
                         " && /bin/md2html /etc/wc-md.md"
+                        " && /bin/cxxstl"
                     };
                     if (proc_create("/bin/sh", 3, sh6_argv, 0) < 0)
                         panic("java: cannot create /bin/sh process (java tools)");
                     proc_run_all();
-                    serial_write("step: java ok (JVM /bin/java, jars primecount, argsinfo et textstats)\n");
+                    serial_write("step: java ok (JVM /bin/java, jars primecount, argsinfo, textstats et baseruntime)\n");
                     serial_write("step: md2html ok (Markdown -> HTML C++ /bin/md2html, /etc/wc-md.md)\n");
+                    serial_write("step: cxx stl ok (C++ STL subset, templates and exceptions /bin/cxxstl)\n");
                 }
 
                 /* Phase 5's real prize: two programs alive at the same time.

@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/md2html build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench
+USER_BINS := build/js build/jvm build/md2html build/cxxstl build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -178,7 +178,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_css.rs
+build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_css.rs src/kernel/rust/wc_slice.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -486,6 +486,15 @@ build/md2html: build/md2html.o build/cxx_runtime.o linkers/user.ld
 	$(CXX) $(ULDFLAGS) -o $@ build/md2html.o build/cxx_runtime.o \
 	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
 
+# /bin/cxxstl (v0.1.869): STL subset + real exceptions in ring 3.
+build/cxxstl.o: src/user/cxxstl.cpp src/user/cxx/stl.hpp src/user/cxx/exception.hpp src/user/cxx/runtime.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/cxxstl: build/cxxstl.o build/cxx_runtime.o linkers/user.ld
+	$(CXX) $(ULDFLAGS) -o $@ build/cxxstl.o build/cxx_runtime.o \
+	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
+
 # MicroPython (vendored, MIT) for ring-3 Python scripts: /bin/mpy. The
 # port's Makefile builds the py/ core with the same no-libc/no-SSE rules as
 # the other userland programs and links it against linkers/user.ld.
@@ -673,6 +682,10 @@ build/md2html_test: tests/cxx/md2html_test.cpp src/user/cxx/md_core.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -iquote src/user/cxx -o $@ tests/cxx/md2html_test.cpp
 
+build/cxx_stl_test: tests/cxx/cxx_stl_test.cpp src/user/cxx/stl.hpp src/user/cxx/exception.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -iquote src/user/cxx -o $@ tests/cxx/cxx_stl_test.cpp
+
 build/top_test: tests/cxx/top_test.c src/user/top_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/top_test.c
@@ -771,12 +784,13 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
+test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
 	./build/pax_core_test
 	./build/devices_test
 	./build/part_test
 	./build/htmlui_test
 	./build/md2html_test
+	./build/cxx_stl_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -817,7 +831,7 @@ test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin b
 test-python: windclone.iso tools/tests/test-python.py
 	python3 tools/tests/test-python.py windclone.iso
 
-build/wc_text_test: src/kernel/rust/wc_text.rs src/kernel/rust/wc_css.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs
+build/wc_text_test: src/kernel/rust/wc_text.rs src/kernel/rust/wc_css.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_slice.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
@@ -845,7 +859,11 @@ build/wc_css_test: src/kernel/rust/wc_css.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test build/wc_update_test build/wc_json_test build/wc_css_test
+build/wc_slice_test: src/kernel/rust/wc_slice.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test build/wc_update_test build/wc_json_test build/wc_css_test build/wc_slice_test
 	./build/wc_text_test
 	./build/wc_clock_test
 	./build/wc_keys_test
@@ -853,6 +871,7 @@ test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sc
 	./build/wc_update_test
 	./build/wc_json_test
 	./build/wc_css_test
+	./build/wc_slice_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.

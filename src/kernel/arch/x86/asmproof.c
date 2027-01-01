@@ -131,6 +131,28 @@ static void ab_selftest(void)
                 ab_fail("strlen", n, off);
         }
     }
+
+    /* memchr: the REPNE SCASB scan finds the marker at every position and
+     * reports no match when the byte is absent (or the length is zero). */
+    for (unsigned off = 0; off < 16; off++) {
+        for (unsigned n = 0; n <= 150; n++) {
+            for (unsigned i = 0; i < n; i++)
+                ab_str[off + i] = 'a';
+            void *mark = 0;
+            if (n > 0) {
+                unsigned k = n / 2;
+                ab_str[off + k] = 'Z';
+                mark = ab_str + off + k;
+            }
+            ab_str[off + n] = '\0';
+            if (memchr(ab_str + off, 'Z', n) != mark)
+                ab_fail("memchr hit", n, off);
+            if (memchr(ab_str + off, 'Q', n) != 0)
+                ab_fail("memchr miss", n, off);
+            if (memchr(ab_str + off, 'Z', 0) != 0)
+                ab_fail("memchr zero", n, off);
+        }
+    }
 }
 
 static void bench_line(const char *name, unsigned size, unsigned reps,
@@ -248,5 +270,5 @@ void asmproof_boot(void)
     if (sink == 0x123456789ULL)  /* keep the volatile sink alive */
         serial_write("");
 
-    serial_write("step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)\n");
+    serial_write("step: asm copy ok (memcpy/memmove/memset/memcmp/memchr/strlen selftest)\n");
 }

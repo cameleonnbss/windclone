@@ -418,6 +418,19 @@ interpreter /bin/mpy, scripts via /bin/sh)` is required by the BIOS/UEFI
 boot checks. `backup` and `findfile` are exercised by the boot self-test
 (`PYTEST backup`, `PYTEST findfile` markers).
 
+### Base `math` module (0.1.869)
+
+`MICROPY_PY_MATH` is enabled and `py/modmath.c` is built into `/bin/mpy`.
+The missing double-precision entry points (`exp`, `log`, `sin`, `cos`,
+`tan`, `asin`, `acos`, `atan`, `atan2`, `trunc`, `ldexp`, `frexp`, `modf`)
+live in the port's `math.c` (no hosted libm). The module provides the
+constants `pi`, `e`, `tau`, `inf`, `nan`, `sqrt`, `pow`, `exp`, `log(x[, base])`,
+the trigonometric and inverse functions, `ceil`, `floor`, `trunc`, `fabs`,
+`copysign`, `fmod`, `isfinite`, `isinf`, `isnan`, `isfinite`, `frexp`,
+`ldexp`, `modf`, `radians`, `degrees`, `factorial`, `isclose`. The special
+functions (`erf`, `gamma`, `lgamma`) stay off. `tests/python/math.py` runs in
+the boot self-test and prints the `PYTEST math:` .. `PYTEST math4:` markers.
+
 ## Base tools in `/bin`
 
 New Unix tools added by the Unix base:
@@ -1461,6 +1474,59 @@ To add another Rust component:
 3. copy `build/<name>` in `tools/build/mkinitrd.sh` (guarded by `[ -f ... ]`), and
    add the name to `unix_only_bin()` in `src/kernel/ui/desktop/startmenu.c` if it is a
    Unix-only command so the Windows application menu does not change.
+
+### Kernel Rust slice helpers (0.1.869)
+
+`src/kernel/rust/wc_slice.rs` is the next no_std module of the `wc_text`
+kernel crate. It adds the shared slice layer without allocation or panic
+paths: the `ByteMatch` trait (one byte or a set of bytes), zero-copy `trim`,
+`starts_with`/`ends_with`, `find_byte`/`count_byte`, a `Words` iterator over
+whitespace-separated words built on `iter().position()`/`rposition()` and
+iterator adapters, and three C ABI helpers (`wc_slice_words`,
+`wc_slice_trim_len`, `wc_slice_has`). Every bounded subslice goes through
+`core::slice::from_raw_parts` like `wc_css.rs`, so the link keeps no
+`core::slice::index` panic stubs. `make test-rust` builds
+`build/wc_slice_test` (5 tests: trait, trim, prefix/suffix, iterator and
+slices, FFI); the module is also part of `build/wc_text_test` (38 tests).
+
+### C++ programs and STL subset (0.1.869)
+
+`src/user/cxx/stl.hpp` gives freestanding C++ user programs a small STL
+subset in namespace `wcxx`, without libstdc++: templates `vector<T>`,
+`string`, `optional<T>`, `array<T,N>`, `pair<A,B>`, `unique_ptr<T>`,
+`make_unique<T, Args...>`; raw-pointer iterators (`begin()`/`end()`) and the
+algorithms `find`, `count`, `fill`, `copy`, `equal`, `sort`, `min`, `max`,
+`clamp`, `swap`, `move`. `src/user/cxx/exception.hpp` adds the hierarchy
+`exception` -> `logic_error` -> `out_of_range`, plus `bad_alloc` and
+`runtime_error`; `vector::at`, `string::at`, `array::at` and
+`optional::value()` throw them in ring 3. `/bin/cxxstl`
+(`src/user/cxxstl.cpp`, C++ freestanding linked with `runtime.cpp`) exercises
+containers, sorting, `optional`, `string` and throw/catch at boot (markers
+`cxxstl:` and `step: cxx stl ok`), and the host test `tests/cxx/cxx_stl_test.cpp`
+(`build/cxx_stl_test`, in `make test-cxx`) covers destructors during
+unwinding, catch-by-base-class, catch(...) and rethrow.
+
+### Assembly string primitives (0.1.869)
+
+`src/kernel/arch/x86/string_asm.asm` adds `memchr` (the `REPNE SCASB` scan
+used by path/config/game-table lookups) beside the existing
+`memcpy`/`memmove`/`memset`/`memcmp`/`strlen`. `src/kernel/arch/x86/asmproof.c`
+checks it at boot for every misalignment and length 0..150 (hit, miss and
+zero length) before the microbenchmarks; the boot line is now
+`step: asm copy ok (memcpy/memmove/memset/memcmp/memchr/strlen selftest)`.
+
+### Java runtime classes (0.1.869)
+
+`src/user/jvm.cpp` covers the base runtime classes used by real `javac`
+output: `StringBuilder.reverse`/`charAt`/`length`, `String.trim`/`replace`/
+`equalsIgnoreCase`/`lastIndexOf`/`compareTo`/`toCharArray`/`valueOf(long)`,
+`Character.isDigit`/`isLetter`/`isUpperCase`/`isLowerCase`/`isWhitespace`/
+`toUpperCase`/`toLowerCase`, `Integer.toHexString`, `Long.parseLong`/`toString`,
+`Math.abs`/`max`/`min` on `long` and `Math.floorDiv`, `System.arraycopy`, plus
+`ldc2_w`/`lconst_0`/`lconst_1` and `long` values in string concatenation.
+`tools/java/BaseRuntime.java` is compiled with Temurin JDK 17 into
+`lib/java/baseruntime.jar`, run at boot after `textstats.jar`; markers
+`java base:` and `step: java ok` are checked by `tools/tests/test-python.py`.
 
 ## Build and test
 

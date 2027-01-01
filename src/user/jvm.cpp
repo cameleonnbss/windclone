@@ -19,6 +19,13 @@
  * toString, Math.abs/min/max, System.err, System.exit, ifnull/ifnonnull,
  * instanceof and the int narrowing/widening casts.
  *
+ * Since 0.1.869 the base runtime classes are covered too: StringBuilder
+ * reverse/charAt/length, String trim/replace/equalsIgnoreCase/lastIndexOf/
+ * compareTo/toCharArray/valueOf(long), Character isDigit/isLetter/isUpper/
+ * isLower/isWhitespace/toUpperCase/toLowerCase, Integer.toHexString,
+ * Long.parseLong/toString, Math long abs/min/max and floorDiv, and
+ * System.arraycopy.
+ *
  * Usage: java -jar <fichier.jar> [args...]
  *        java -version
  *
@@ -700,6 +707,21 @@ static long long do_invoke_virtual(const char *cname, unsigned clen, const char 
             stack[(*sp)++] = (long long)o->len;
             return 0;
         }
+        if (str_eq(name, nl, "reverse") && np == 0) {
+            for (unsigned i = 0; i < o->len / 2; i++) {
+                char t = o->buf[i];
+                o->buf[i] = o->buf[o->len - 1 - i];
+                o->buf[o->len - 1 - i] = t;
+            }
+            stack[(*sp)++] = (long long)o;
+            return 0;
+        }
+        if (str_eq(name, nl, "charAt") && np == 1) {
+            int ix = (int)a[0];
+            if (ix < 0 || (unsigned)ix >= o->len) { fail("StringBuilder.charAt hors limites"); return 0; }
+            stack[(*sp)++] = (long long)(unsigned char)o->buf[ix];
+            return 0;
+        }
         fail("StringBuilder: methode non supportee");
         return 0;
     }
@@ -807,6 +829,81 @@ static long long do_invoke_virtual(const char *cname, unsigned clen, const char 
             stack[(*sp)++] = (long long)s;
             return 0;
         }
+        if (str_eq(name, nl, "trim") && np == 0) {
+            unsigned b = 0, e = s->len;
+            while (b < e && (unsigned char)s->p[b] <= ' ') b++;
+            while (e > b && (unsigned char)s->p[e - 1] <= ' ') e--;
+            StrVal *r = make_str_copy(s->p + b, e - b);
+            if (!r) return 0;
+            stack[(*sp)++] = (long long)r;
+            return 0;
+        }
+        if (str_eq(name, nl, "replace") && np == 2) {
+            char from = (char)a[0], to = (char)a[1];
+            StrVal *r = make_str_copy(s->p, s->len);
+            if (!r) return 0;
+            for (unsigned i = 0; i < r->len; i++)
+                if (r->own[i] == from) r->own[i] = to;
+            stack[(*sp)++] = (long long)r;
+            return 0;
+        }
+        if (str_eq(name, nl, "equalsIgnoreCase") && np == 1) {
+            StrVal *b = (StrVal *)a[0];
+            int eq = b && b->len == s->len;
+            for (unsigned i = 0; eq && i < s->len; i++) {
+                char x = s->p[i], y = b->p[i];
+                if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+                if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+                if (x != y) eq = 0;
+            }
+            stack[(*sp)++] = eq;
+            return 0;
+        }
+        if (str_eq(name, nl, "lastIndexOf") && np == 1) {
+            int found = -1;
+            if (str_starts(desc, dl, "(Ljava/lang/String;)")) {
+                StrVal *b = (StrVal *)a[0];
+                if (b && b->len <= s->len) {
+                    for (int i = (int)(s->len - b->len); i >= 0 && found < 0; i--) {
+                        bool m = true;
+                        for (unsigned k = 0; k < b->len; k++)
+                            if (s->p[(unsigned)i + k] != b->p[k]) { m = false; break; }
+                        if (m) found = i;
+                    }
+                }
+            } else if (str_starts(desc, dl, "(I)")) {
+                unsigned char ch = (unsigned char)a[0];
+                for (int i = (int)s->len - 1; i >= 0; i--)
+                    if ((unsigned char)s->p[i] == ch) { found = i; break; }
+            } else {
+                fail("String.lastIndexOf: type non supporte");
+                return 0;
+            }
+            stack[(*sp)++] = found;
+            return 0;
+        }
+        if (str_eq(name, nl, "compareTo") && np == 1) {
+            StrVal *b = (StrVal *)a[0];
+            if (!b) { fail("String.compareTo: chaine nulle"); return 0; }
+            unsigned m = s->len < b->len ? s->len : b->len;
+            int r = 0;
+            for (unsigned i = 0; i < m && r == 0; i++)
+                r = (int)(unsigned char)s->p[i] - (int)(unsigned char)b->p[i];
+            if (r == 0) {
+                if (s->len < b->len) r = -1;
+                else if (s->len > b->len) r = 1;
+            }
+            stack[(*sp)++] = r;
+            return 0;
+        }
+        if (str_eq(name, nl, "toCharArray") && np == 0) {
+            ArrVal *arr = make_arr((int)s->len);
+            if (!arr) return 0;
+            for (unsigned i = 0; i < s->len; i++)
+                arr->e[i] = (long long)(unsigned char)s->p[i];
+            stack[(*sp)++] = (long long)arr;
+            return 0;
+        }
         fail("String: methode non supportee");
         return 0;
     }
@@ -858,6 +955,14 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 fail("ldc: type non supporte");
                 break;
             }
+        } else if (op == 0x09 || op == 0x0a) { /* lconst_0 / lconst_1 */
+            stack[sp++] = (long long)(op - 0x09);
+        } else if (op == 0x14) { /* ldc2_w: long constant (tag 5) */
+            int idx = (code[pc] << 8) | code[pc + 1];
+            pc += 2;
+            if (idx <= 0 || idx >= cls.cp_n) { fail("ldc2_w invalide"); break; }
+            if (cls.cp[idx].tag != 5) { fail("ldc2_w: constante non supportee"); break; }
+            stack[sp++] = cls.cp[idx].num;
         } else if (op == 0x15 || op == 0x16 || op == 0x17 || op == 0x18 || op == 0x19) { /* iload..aload */
             int idx = code[pc++];
             if (idx >= 64) { fail("local hors limites"); break; }
@@ -1089,6 +1194,22 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 did_exit = true;
                 return 0;
             }
+            if (str_eq(cn, cnl, "java/lang/System") && str_eq(nm, nml, "arraycopy")) {
+                if (sp < 5) { fail("pile vide (System.arraycopy)"); break; }
+                int len = (int)stack[--sp];
+                int dpos = (int)stack[--sp];
+                ArrVal *dst = (ArrVal *)stack[--sp];
+                int spos = (int)stack[--sp];
+                ArrVal *src = (ArrVal *)stack[--sp];
+                if (!src || !dst || len < 0 || spos < 0 || dpos < 0 ||
+                    spos + len > src->len || dpos + len > dst->len) {
+                    fail("System.arraycopy: bornes invalides");
+                    break;
+                }
+                for (int k = 0; k < len; k++)
+                    dst->e[dpos + k] = src->e[spos + k];
+                continue;
+            }
             if (str_eq(cn, cnl, "java/lang/Integer")) {
                 if (str_eq(nm, nml, "parseInt") && str_starts(ds, dsl, "(Ljava/lang/String;)")) {
                     if (sp <= 0) { fail("pile vide (parseInt)"); break; }
@@ -1121,6 +1242,81 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                     stack[sp++] = (long long)r;
                     continue;
                 }
+                if (str_eq(nm, nml, "toHexString") && str_starts(ds, dsl, "(I)")) {
+                    if (sp <= 0) { fail("pile vide (Integer.toHexString)"); break; }
+                    unsigned v = (unsigned)(int)stack[--sp];
+                    const char *hex = "0123456789abcdef";
+                    char t[16];
+                    int tn = 0;
+                    do { t[tn++] = hex[v & 15u]; v >>= 4; } while (v != 0);
+                    for (int i = 0; i < tn / 2; i++) {
+                        char c = t[i]; t[i] = t[tn - 1 - i]; t[tn - 1 - i] = c;
+                    }
+                    StrVal *r = make_str_copy(t, (unsigned)tn);
+                    if (!r) break;
+                    stack[sp++] = (long long)r;
+                    continue;
+                }
+            }
+            if (str_eq(cn, cnl, "java/lang/Long")) {
+                if (str_eq(nm, nml, "parseLong") && str_starts(ds, dsl, "(Ljava/lang/String;)")) {
+                    if (sp <= 0) { fail("pile vide (Long.parseLong)"); break; }
+                    StrVal *sv = (StrVal *)stack[--sp];
+                    if (!sv || sv->len == 0) { fail("Long.parseLong: chaine vide"); break; }
+                    unsigned k = 0;
+                    int sign = 1;
+                    unsigned long long r = 0;
+                    if (sv->p[0] == '-') { sign = -1; k = 1; }
+                    else if (sv->p[0] == '+') k = 1;
+                    if (k >= sv->len) { fail("Long.parseLong: nombre invalide"); break; }
+                    bool ok = true;
+                    for (; k < sv->len; k++) {
+                        char c = sv->p[k];
+                        if (c < '0' || c > '9') { ok = false; break; }
+                        r = r * 10ULL + (unsigned long long)(c - '0');
+                        if (r > 9223372036854775807ULL) { ok = false; break; }
+                    }
+                    if (!ok) { fail("Long.parseLong: nombre invalide"); break; }
+                    long long v = (long long)r;
+                    if (sign < 0) v = -v;
+                    stack[sp++] = v;
+                    continue;
+                }
+                if (str_eq(nm, nml, "toString") && str_starts(ds, dsl, "(J)")) {
+                    if (sp <= 0) { fail("pile vide (Long.toString)"); break; }
+                    long long v = stack[--sp];
+                    char t[32];
+                    int tn = fmt_long(v, t);
+                    StrVal *r = make_str_copy(t, (unsigned)tn);
+                    if (!r) break;
+                    stack[sp++] = (long long)r;
+                    continue;
+                }
+            }
+            if (str_eq(cn, cnl, "java/lang/Character")) {
+                int np = count_params(ds, dsl);
+                if (sp < np || np < 1) { fail("pile vide (Character)"); break; }
+                int ch = (int)stack[--sp];
+                unsigned char c = (unsigned char)ch;
+                if (str_eq(nm, nml, "toUpperCase")) {
+                    if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+                    stack[sp++] = (long long)c;
+                    continue;
+                }
+                if (str_eq(nm, nml, "toLowerCase")) {
+                    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+                    stack[sp++] = (long long)c;
+                    continue;
+                }
+                int yes = 0;
+                if (str_eq(nm, nml, "isDigit")) yes = (c >= '0' && c <= '9');
+                else if (str_eq(nm, nml, "isLetter")) yes = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+                else if (str_eq(nm, nml, "isUpperCase")) yes = (c >= 'A' && c <= 'Z');
+                else if (str_eq(nm, nml, "isLowerCase")) yes = (c >= 'a' && c <= 'z');
+                else if (str_eq(nm, nml, "isWhitespace")) yes = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0b || c == 0x0c);
+                else { fail("Character: methode non supportee"); break; }
+                stack[sp++] = yes ? 1 : 0;
+                continue;
             }
             if (str_eq(cn, cnl, "java/lang/String") && str_eq(nm, nml, "valueOf")) {
                 if (sp <= 0) { fail("pile vide (String.valueOf)"); break; }
@@ -1133,6 +1329,10 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 } else if (str_starts(ds, dsl, "(C)")) {
                     char ch = (char)v;
                     r = make_str_copy(&ch, 1);
+                } else if (str_starts(ds, dsl, "(J)")) {
+                    char t[32];
+                    int tn = fmt_long(v, t);
+                    r = make_str_copy(t, (unsigned)tn);
                 } else if (str_starts(ds, dsl, "(Z)")) {
                     const char *z = v ? "true" : "false";
                     r = make_str_copy(z, v ? 4 : 5);
@@ -1148,15 +1348,36 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                 int np = count_params(ds, dsl);
                 if (sp < np) { fail("pile vide (Math)"); break; }
                 if (str_eq(nm, nml, "abs") && np == 1) {
-                    int v = (int)stack[--sp];
-                    stack[sp++] = (long long)(v < 0 ? -v : v);
+                    if (str_starts(ds, dsl, "(J)")) {
+                        long long v = stack[--sp];
+                        stack[sp++] = (v < 0 ? -v : v);
+                    } else {
+                        int v = (int)stack[--sp];
+                        stack[sp++] = (long long)(v < 0 ? -v : v);
+                    }
                     continue;
                 }
                 if ((str_eq(nm, nml, "max") || str_eq(nm, nml, "min")) && np == 2) {
+                    bool mx = str_eq(nm, nml, "max");
+                    if (str_starts(ds, dsl, "(JJ)")) {
+                        long long b = stack[--sp];
+                        long long a = stack[--sp];
+                        stack[sp++] = (mx ? (a > b) : (a < b)) ? a : b;
+                    } else {
+                        int b = (int)stack[--sp];
+                        int a = (int)stack[--sp];
+                        stack[sp++] = (long long)((mx ? (a > b) : (a < b)) ? a : b);
+                    }
+                    continue;
+                }
+                if (str_eq(nm, nml, "floorDiv") && np == 2 && str_starts(ds, dsl, "(II)")) {
                     int b = (int)stack[--sp];
                     int a = (int)stack[--sp];
-                    bool mx = str_eq(nm, nml, "max");
-                    stack[sp++] = (long long)((mx ? (a > b) : (a < b)) ? a : b);
+                    if (b == 0) { fail("Math.floorDiv: division par zero"); break; }
+                    int q = a / b;
+                    int r = a % b;
+                    if (r != 0 && ((r < 0) != (b < 0))) q--;
+                    stack[sp++] = (long long)q;
                     continue;
                 }
                 fail("Math: methode non supportee");
@@ -1235,7 +1456,9 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
                         for (unsigned q = 0; q < zl && tn < sizeof tmp - 1; q++) tmp[tn++] = z[q];
                     } else {
                         char b[24];
-                        int bn = fmt_long((long long)(int)va[argno], b);
+                        int bn = kind[argno] == 'J'
+                            ? fmt_long(va[argno], b)
+                            : fmt_long((long long)(int)va[argno], b);
                         for (int q = 0; q < bn && tn < sizeof tmp - 1; q++) tmp[tn++] = b[q];
                     }
                     argno++;
@@ -1317,7 +1540,7 @@ static long long call_method(const Method *meth, long long *args, int nargs, int
 static int jvm_main(int argc, char **argv)
 {
     if (argc >= 2 && str_eq(argv[1], slen(argv[1]), "-version")) {
-        const char *v = "WindClone Java VM 0.1.829 (machine libre, classfile 45-61, jars stored/deflate)\n";
+        const char *v = "WindClone Java VM 0.1.869 (machine libre, classfile 45-61, jars stored/deflate)\n";
         out_write(1, v, slen(v));
         return 0;
     }

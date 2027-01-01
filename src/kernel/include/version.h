@@ -20,5 +20,10 @@
 /* 0.1.868 : base Unix, shell classes POSIX/UTF-8, make override et define
  * calcule, awk do/while, length(tableau) et redirections print/printf,
  * uniq/cut longues lignes, gzip multi-membres, classes grecques/cyrilliques. */
-#define WC_VERSION "0.1.868"
+/* 0.1.869 : lot langages (C++ STL/templates/exceptions /bin/cxxstl, Rust
+ * wc_slice traits/iterateurs/slices, asm memchr/strchr/strrchr, MicroPython
+ * module math, JVM classes de base String/StringBuilder/Character/Long/Math
+ * et System.arraycopy). */
+
+#define WC_VERSION "0.1.869"
 #endif

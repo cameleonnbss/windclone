@@ -168,3 +168,159 @@ double nan(const char *tag) {
     (void)tag;
     return NAN;
 }
+
+// Base math module (MicroPython 1.24.1 py/modmath.c, enabled 0.1.869):
+// exp/log/trigonometry/frexp/ldexp/modf/trunc without a hosted libm.
+#define WC_PI 3.14159265358979323846
+#define WC_TWO_PI 6.28318530717958647693
+
+double exp(double x) {
+    return wc_exp(x);
+}
+
+double log(double x) {
+    return wc_ln(x);
+}
+
+double trunc(double x) {
+    if (x != x || x == INFINITY || x == -INFINITY)
+        return x;
+    return x < 0.0 ? ceil(x) : floor(x);
+}
+
+double ldexp(double x, int e) {
+    if (x == 0.0 || x != x || x == INFINITY || x == -INFINITY)
+        return x;
+    while (e > 0) {
+        x *= 2.0;
+        e--;
+    }
+    while (e < 0) {
+        x *= 0.5;
+        e++;
+    }
+    return x;
+}
+
+double frexp(double x, int *e) {
+    *e = 0;
+    if (x == 0.0 || x != x || x == INFINITY || x == -INFINITY)
+        return x;
+    wc_du v;
+    v.d = x;
+    int e2 = (int)((v.u >> 52) & 0x7ff);
+    if (e2 == 0) {
+        v.d = x * 18014398509481984.0; // 2^54
+        e2 = (int)((v.u >> 52) & 0x7ff) - 54;
+    }
+    *e = e2 - 1022;
+    v.u = (v.u & 0x800fffffffffffffULL) | (1022ULL << 52);
+    return v.d;
+}
+
+double modf(double x, double *ip) {
+    if (x != x || x == INFINITY || x == -INFINITY) {
+        *ip = x;
+        return copysign(0.0, x);
+    }
+    double t = trunc(x);
+    *ip = t;
+    return x - t;
+}
+
+static double wc_sin_series(double r) {
+    double term = r, sum = r, r2 = r * r;
+    for (int k = 1; k <= 12; k++) {
+        term *= -r2 / (double)((2 * k) * (2 * k + 1));
+        sum += term;
+    }
+    return sum;
+}
+
+static double wc_cos_series(double r) {
+    double term = 1.0, sum = 1.0, r2 = r * r;
+    for (int k = 1; k <= 12; k++) {
+        term *= -r2 / (double)((2 * k - 1) * (2 * k));
+        sum += term;
+    }
+    return sum;
+}
+
+double sin(double x) {
+    if (x != x || x == INFINITY || x == -INFINITY)
+        return NAN;
+    double q = nearbyint(x / WC_TWO_PI);
+    return wc_sin_series(x - q * WC_TWO_PI);
+}
+
+double cos(double x) {
+    if (x != x || x == INFINITY || x == -INFINITY)
+        return NAN;
+    double q = nearbyint(x / WC_TWO_PI);
+    return wc_cos_series(x - q * WC_TWO_PI);
+}
+
+double tan(double x) {
+    if (x != x || x == INFINITY || x == -INFINITY)
+        return NAN;
+    double c = cos(x);
+    if (c == 0.0)
+        return NAN;
+    return sin(x) / c;
+}
+
+static double wc_atan_small(double z) {
+    double z2 = z * z, term = z, sum = z;
+    for (int k = 1; k <= 24; k++) {
+        term *= -z2;
+        sum += term / (double)(2 * k + 1);
+    }
+    return sum;
+}
+
+static double wc_atan_pos(double x) {
+    // Two half-angle reductions bring |x| <= 1 down to |z| <= 0.2; the
+    // 24-term series then converges to full double precision.
+    double z = x / (1.0 + sqrt(1.0 + x * x));
+    z = z / (1.0 + sqrt(1.0 + z * z));
+    return 4.0 * wc_atan_small(z);
+}
+
+double atan(double x) {
+    if (x != x)
+        return x;
+    int neg = x < 0.0;
+    double ax = neg ? -x : x;
+    double r = (ax > 1.0) ? (WC_PI / 2.0 - wc_atan_pos(1.0 / ax)) : wc_atan_pos(ax);
+    return neg ? -r : r;
+}
+
+double asin(double x) {
+    if (x != x || x > 1.0 || x < -1.0)
+        return NAN;
+    if (x == 1.0)
+        return WC_PI / 2.0;
+    if (x == -1.0)
+        return -WC_PI / 2.0;
+    return atan(x / sqrt(1.0 - x * x));
+}
+
+double acos(double x) {
+    if (x != x || x > 1.0 || x < -1.0)
+        return NAN;
+    return WC_PI / 2.0 - asin(x);
+}
+
+double atan2(double y, double x) {
+    if (x != x || y != y)
+        return NAN;
+    if (x > 0.0)
+        return atan(y / x);
+    if (x < 0.0)
+        return atan(y / x) + (y < 0.0 ? -WC_PI : WC_PI);
+    if (y > 0.0)
+        return WC_PI / 2.0;
+    if (y < 0.0)
+        return -WC_PI / 2.0;
+    return 0.0;
+}

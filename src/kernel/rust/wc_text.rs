@@ -50,6 +50,11 @@ mod wc_sched;
 #[allow(dead_code)]
 mod wc_update;
 
+// Slice helpers, the ByteMatch trait and the word iterator (0.1.869).
+#[path = "wc_slice.rs"]
+#[allow(dead_code)]
+mod wc_slice;
+
 #[cfg(not(test))]
 extern "C" {
     /// Implemented in src/kernel/rust_text.c: reports the panic and halts.

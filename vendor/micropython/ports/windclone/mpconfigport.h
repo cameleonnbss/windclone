@@ -11,10 +11,16 @@
 #define MICROPY_ROM_TEXT_COMPRESSION (0)
 #define MICROPY_ALLOC_PATH_MAX (256)
 #define MICROPY_ALLOC_PARSE_CHUNK_INIT (16)
-// Floats (double, soft-float through libgcc; no libm, math module off).
+// Floats (double, soft-float through libgcc; math module backed by math.c).
 #define MICROPY_FLOAT_IMPL (MICROPY_FLOAT_IMPL_DOUBLE)
 #define MICROPY_PY_BUILTINS_COMPLEX (0)
-#define MICROPY_PY_MATH (0)
+// Base math module (0.1.869): constants, isclose, factorial; the special
+// functions (erf/gamma/lgamma) stay off, they need a larger libm.
+#define MICROPY_PY_MATH (1)
+#define MICROPY_PY_MATH_CONSTANTS (1)
+#define MICROPY_PY_MATH_SPECIAL_FUNCTIONS (0)
+#define MICROPY_PY_MATH_FACTORIAL (1)
+#define MICROPY_PY_MATH_ISCLOSE (1)
 #define MICROPY_PY_SYS (1)
 #define MICROPY_PY_SYS_PATH_ARGV_DEFAULTS (1)
 #define MICROPY_PY_SYS_PATH (1)

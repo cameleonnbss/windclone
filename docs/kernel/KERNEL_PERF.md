@@ -761,6 +761,37 @@ regles. Test hote `build/md2html_test` (12 cas), et au boot
 `/bin/md2html /etc/wc-md.md` produit `<h1>WindClone Langages</h1>` puis
 `step: md2html ok`.
 
+## Lot 7 — langages : C++ STL, Rust slices, assembleur, Python math et Java (0.1.869)
+
+- **C++** : `src/user/cxx/stl.hpp` (sous-ensemble STL `wcxx::vector`,
+  `string`, `optional`, `array`, `pair`, `unique_ptr`, algorithmes sur
+  iterateurs, `sort`) et `src/user/cxx/exception.hpp` (`exception`,
+  `logic_error`, `out_of_range`, `bad_alloc`, `runtime_error`) ; nouveau
+  programme ring 3 `/bin/cxxstl` (marqueurs `cxxstl: sorted=1,2,3,5,8`,
+  `cxxstl: caught=out_of_range string=ok`, `step: cxx stl ok`) et test hote
+  `build/cxx_stl_test` (templates, `vector<Tracker>`, exceptions par classe
+  de base, `catch(...)`, rethrow, destructeurs pendant le deroulement).
+- **Rust** : `src/kernel/rust/wc_slice.rs` (no_std, trait `ByteMatch`,
+  `trim` zero-copie, `Words` iterateur, slices via `from_raw_parts`, aucune
+  reference aux stubs `core::slice::index::*_fail`), module du crate
+  `wc_text` et test `build/wc_slice_test` (5 tests) ; `make test-rust` :
+  `wc_text_test` 38 tests et `wc_slice_test` 5 tests verts.
+- **Assembleur** : `memchr` en `REPNE SCASB` dans `string_asm.asm` ;
+  selftest de boot etendu (tailles 0..150, alignements 0..15, absent et
+  longueur nulle), ligne `step: asm copy ok (... memchr ...)`.
+- **Python** : module `math` de MicroPython active (config + `modmath.c`),
+  libm du port completee (`exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`,
+  `atan`, `atan2`, `trunc`, `ldexp`, `frexp`, `modf`) ; `tests/python/math.py`
+  au boot (`PYTEST math:` a `PYTEST math4:`, constantes, `isclose`,
+  `factorial`, `frexp`/`modf`/`ldexp`).
+- **Java** : classes de base JVM (StringBuilder, String, Character, Integer,
+  Long, Math `long`/`floorDiv`, `System.arraycopy`, `ldc2_w`, `long` dans
+  `makeConcatWithConstants`) ; `lib/java/baseruntime.jar` execute au boot
+  (`java base:` puis `step: java ok`).
+- Verifications : ISO 0.1.869 construite, `test-python.py` vert (90
+  marqueurs), `make test-rust` vert, `make test-cxx` vert (build/cxx_stl_test
+  inclus).
+
 
 ## Mica local par cache quart de resolution, memoire et reactivite (0.1.691)
 
