@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone serveurs reseau self-test (0.1.909).
+# WindClone serveurs reseau self-test (0.1.910).
 # Run from the desktop terminal: sh /tmp/unixnet.sh
 ok=0
 bad=0

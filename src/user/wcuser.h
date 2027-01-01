@@ -494,6 +494,11 @@ static inline long wc_sock_close(long sock)
     return wc_call1(SYS_SOCK_CLOSE, sock);
 }
 
+static inline long wc_net_sockets(struct wc_sock_info *out, long max)
+{
+    return wc_call2(SYS_NET_SOCKETS, (long)out, max);
+}
+
 static inline long wc_net_getconfig(struct wc_netcfg *out)
 {
     return wc_call1(SYS_NET_GETCONFIG, (long)out);

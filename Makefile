@@ -941,8 +941,21 @@ test-netserver-host: build/unix_socket_host_test build/tcp_loopback_test build/h
 	./build/tcp_loopback_test
 	python3 tests/host/net_server_host_test.py
 
-test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin build/pkg_host_bin build/service_host_bin build/chkconfig_host_bin
+# Host test noyau mmap (0.1.909): mmap.c avec stubs PMM/pagination/VFS.
+build/mmap_kernel_host.o: src/kernel/mm/mmap.c src/kernel/include/mmap.h src/kernel/include/proc.h src/kernel/include/paging.h src/kernel/include/pmm.h src/kernel/include/vfs.h src/kernel/include/wcabi.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -I vendor -c src/kernel/mm/mmap.c -o $@
+
+build/mmap_host_test: tests/host/mmap_kernel_host_test.c build/mmap_kernel_host.o
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -I vendor -o $@ tests/host/mmap_kernel_host_test.c build/mmap_kernel_host.o
+
+test-mmap-host: build/mmap_host_test
+	./build/mmap_host_test
+
+test-cxx: check-captures build/devices_test build/part_test build/mmap_host_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin build/pkg_host_bin build/service_host_bin build/chkconfig_host_bin
 	./build/pax_core_test
+	./build/mmap_host_test
 	./build/devices_test
 	./build/part_test
 	./build/htmlui_test

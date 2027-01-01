@@ -1,4 +1,4 @@
-/* WindClone — hote: boucle locale TCP (0.1.909). Compile le vrai tcp.c avec
+/* WindClone — hote: boucle locale TCP (0.1.910). Compile le vrai tcp.c avec
  * des stubs timer/NIC : ecoute 127.0.0.1, connexion cliente sur la meme
  * adresse, handshake complet, donnees dans les deux sens, fermeture. */
 #include <stdio.h>
