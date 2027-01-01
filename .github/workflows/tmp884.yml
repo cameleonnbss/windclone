@@ -1,0 +1,13 @@
+name: tmp884
+on:
+  push:
+    branches: [freebuff/noyau-0.1.884]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Apply pending patch
+        run: sh tools/push884.sh
