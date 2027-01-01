@@ -314,3 +314,22 @@ python3 tools/tests/pkgmgr-e2e.py windclone.iso
 Real remote HTTPS from QEMU depends on the host network and TLS path; if it is
 blocked the test still passes the local HTTP checks and records the HTTPS
 attempt result.
+
+## 4. Format `.wpkg` (ZIP, 0.1.901)
+
+Le gestionnaire `pkg` ajoute un format simple base sur ZIP, distinct du format
+texte `.wcpkg` de `apt`/`winget` :
+
+- `control` : `name:`, `version:`, `description:`, `depends:` (liste separee
+  par des virgules ou des espaces ; `nom`, `nom>=1.2.10`, `nom >= 1.2.10` ou
+  `nom (>= 1.2.10)`, operateurs `>= > <= < = !=`) ;
+- `data/CHEMIN` : fichiers copies vers `/CHEMIN` (permissions Unix de l'entree
+  ZIP, 0644 par defaut).
+
+Base installee : `/var/lib/pkg/installed/NOM` (une fiche texte par paquet avec
+`name`, `version`, `description`, `dep:` et `file:`). Depot local :
+`/var/lib/pkg/repo/` avec les `.wpkg` et un index `index` ou `wpkg.index`
+(en-tete `wpkg-index-v1`, lignes `nom version fichier description`) ; cache :
+`/var/lib/pkg/lists/wpkg.index`. Les commandes sont `pkg install FICHIER.wpkg`,
+`pkg install NOM`, `pkg remove NOM`, `pkg list`, `pkg info NOM`,
+`pkg files NOM`, `pkg search MOT`, `pkg update`, `pkg upgrade [NOM...]`.
