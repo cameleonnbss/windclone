@@ -35,7 +35,19 @@ static unsigned char host_prio_set[4096];
 
 static const char *host_map_path(const char *path)
 {
-    if (path != NULL && strcmp(path, "/proc/kmsg") == 0) {
+    if (path == NULL)
+        return path;
+    {
+        const char *root = getenv("WC_HOST_ROOT");
+        if (root != NULL && root[0] != '\0' && path[0] == '/') {
+            static char mapbuf[8][4096];
+            static unsigned mapidx;
+            char *b = mapbuf[mapidx++ % 8];
+            snprintf(b, sizeof mapbuf[0], "%s%s", root, path);
+            return b;
+        }
+    }
+    if (strcmp(path, "/proc/kmsg") == 0) {
         const char *alt = getenv("WC_HOST_KMSG");
         if (alt != NULL && alt[0] != '\0')
             return alt;
@@ -57,7 +69,7 @@ static long host_open_dir(int dirfd, const char *path, long flags)
     if (flags & WC_O_DIRECTORY) f |= O_DIRECTORY;
     if (dirfd == WC_AT_FDCWD)
         return open(host_map_path(path), f, 0644);
-    return openat((int)dirfd, path, f, 0644);
+    return openat((int)dirfd, host_map_path(path), f, 0644);
 }
 
 static long host_open(const char *path, long flags)
@@ -92,7 +104,8 @@ static void host_store_stat(const struct stat *st, struct wc_stat *out)
 static long host_stat_common(const char *path, struct wc_stat *out, int follow)
 {
     struct stat st;
-    int r = follow ? stat(path, &st) : lstat(path, &st);
+    const char *mp = host_map_path(path);
+    int r = follow ? stat(mp, &st) : lstat(mp, &st);
     if (r < 0)
         return neg_errno();
     host_store_stat(&st, out);
@@ -136,7 +149,8 @@ static long host_times(const struct wc_timespec *in, struct timespec ts[2],
 static long host_readdir(const char *path, unsigned long index,
                          struct wc_dirent *out)
 {
-    DIR *d = opendir(path);
+    const char *mp = host_map_path(path);
+    DIR *d = opendir(mp);
     if (d == NULL)
         return neg_errno();
     struct dirent *de;
@@ -146,7 +160,7 @@ static long host_readdir(const char *path, unsigned long index,
             struct stat st;
             char full[4096];
             memset(out, 0, sizeof *out);
-            snprintf(full, sizeof full, "%s/%s", path, de->d_name);
+            snprintf(full, sizeof full, "%s/%s", mp, de->d_name);
             int ok = stat(full, &st) == 0;
             if (ok && S_ISDIR(st.st_mode))
                 out->flags = WC_ENTRY_DIR;
@@ -227,7 +241,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         int fl = 0;
         if (a3 & WC_AT_SYMLINK_NOFOLLOW) fl |= AT_SYMLINK_NOFOLLOW;
         if (a3 & WC_AT_EMPTY_PATH) fl |= AT_EMPTY_PATH;
-        if (fstatat((int)a0, (const char *)a1, &st, fl) < 0)
+        if (fstatat((int)a0, host_map_path((const char *)a1), &st, fl) < 0)
             return neg_errno();
         host_store_stat(&st, (struct wc_stat *)a2);
         return 0;
@@ -254,7 +268,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         int fl = 0;
         if (a4 & WC_AT_SYMLINK_NOFOLLOW) fl |= AT_SYMLINK_NOFOLLOW;
         if (a4 & WC_AT_EMPTY_PATH) fl |= AT_EMPTY_PATH;
-        if (fchownat((int)a0, (const char *)a1, (uid_t)a2, (gid_t)a3, fl) < 0)
+        if (fchownat((int)a0, host_map_path((const char *)a1), (uid_t)a2, (gid_t)a3, fl) < 0)
             return neg_errno();
         return 0;
     }
@@ -311,19 +325,20 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return host_readdir((const char *)a0, (unsigned long)a1,
                             (struct wc_dirent *)a2);
     case SYS_MKDIR:
-        return mkdir((const char *)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
+        return mkdir(host_map_path((const char *)a0), (mode_t)a1) < 0 ? neg_errno() : 0;
     case SYS_RMDIR:
-        return rmdir((const char *)a0) < 0 ? neg_errno() : 0;
+        return rmdir(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
     case SYS_UNLINK:
-        return unlink((const char *)a0) < 0 ? neg_errno() : 0;
+        return unlink(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
     case SYS_RENAME:
-        return rename((const char *)a0, (const char *)a1) < 0 ? neg_errno() : 0;
+        return rename(host_map_path((const char *)a0),
+                      host_map_path((const char *)a1)) < 0 ? neg_errno() : 0;
     case SYS_CHMOD:
-        return chmod((const char *)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
+        return chmod(host_map_path((const char *)a0), (mode_t)a1) < 0 ? neg_errno() : 0;
     case SYS_CHOWN:
-        return chown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
+        return chown(host_map_path((const char *)a0), (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
     case SYS_LCHOWN:
-        return lchown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
+        return lchown(host_map_path((const char *)a0), (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
     case SYS_UMASK:
         if ((unsigned long)a0 == ~0UL) {
             mode_t old = umask(0);
@@ -335,7 +350,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
             return (long)old;
         }
     case SYS_ACCESS:
-        return access((const char *)a0, (int)a1) < 0 ? neg_errno() : 0;
+        return access(host_map_path((const char *)a0), (int)a1) < 0 ? neg_errno() : 0;
     case SYS_GETENV_AT: {
         extern char **environ;
         unsigned long idx = (unsigned long)a0;
@@ -467,7 +482,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         if (r < 0)
             return r;
         int fl = (a2 & WC_AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
-        if (utimensat(AT_FDCWD, (const char *)a0, tp, fl) < 0)
+        if (utimensat(AT_FDCWD, host_map_path((const char *)a0), tp, fl) < 0)
             return neg_errno();
         return 0;
     }
@@ -477,7 +492,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         long r = host_times((const struct wc_timespec *)a1, ts, &tp);
         if (r < 0)
             return r;
-        if (utimensat(AT_FDCWD, (const char *)a0, tp, AT_SYMLINK_NOFOLLOW) < 0)
+        if (utimensat(AT_FDCWD, host_map_path((const char *)a0), tp, AT_SYMLINK_NOFOLLOW) < 0)
             return neg_errno();
         return 0;
     }
@@ -498,10 +513,10 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return r < 0 ? neg_errno() : (long)r;
     }
     case SYS_MKDIRAT:
-        return mkdirat((int)a0, (const char *)a1, (mode_t)a2) < 0
+        return mkdirat((int)a0, host_map_path((const char *)a1), (mode_t)a2) < 0
                ? neg_errno() : 0;
     case SYS_UNLINKAT:
-        return unlinkat((int)a0, (const char *)a1,
+        return unlinkat((int)a0, host_map_path((const char *)a1),
                         (int)a2) < 0 ? neg_errno() : 0;
     case SYS_FSTATFS: {
         struct statvfs sv;

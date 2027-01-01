@@ -596,6 +596,11 @@ build/gzip: build/gzip.o build/miniz_wc.o linkers/user.ld
 build/tar: build/tar.o build/miniz_wc.o build/bz2_wc.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/tar.o build/miniz_wc.o build/bz2_wc.o
 
+# Gestionnaire de paquets .wpkg (0.1.901, issue #336) : pkg lit les ZIP via
+# le meme moteur miniz que /bin/unzip et /bin/zip.
+build/pkg: build/pkg.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/pkg.o build/miniz_wc.o
+
 # Archives ZIP et compression bzip2/xz (0.1.900, issue #324).
 build/zip: build/zip.o build/miniz_wc.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/zip.o build/miniz_wc.o
@@ -639,6 +644,15 @@ build/gzip_host_bin: src/user/gzip.c src/user/gzip_core.h src/user/miniz_wc.c sr
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/gzip.c -o build/gzip_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -c src/user/miniz_wc.c -o build/miniz_wc_host.o
 	$(CC) -o $@ build/gzip_host.o build/miniz_wc_host.o build/gzipapp_sys.o build/gzipapp_argv.o
+
+# Real /bin/pkg host binary (0.1.901): .wpkg install/remove/update/upgrade
+# against a temporary root with WC_HOST_ROOT.
+build/pkg_host_bin: src/user/pkg.c src/user/pkg_wpkg.h src/user/wcpkg_user.h src/user/wcpkg_db.h src/user/gzip_core.h src/user/miniz_wc.h build/miniz_wc_host.o tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/pkgapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/pkgapp_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/pkg.c -o build/pkg_host.o
+	$(CC) -o $@ build/pkg_host.o build/miniz_wc_host.o build/pkgapp_sys.o build/pkgapp_argv.o
 
 # Host test for the ustar header core (/bin/tar, 0.1.546).
 # Real /bin/zip and /bin/unzip host binaries (interop with the system zip).
@@ -842,7 +856,7 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
+test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin build/pkg_host_bin
 	./build/pax_core_test
 	./build/devices_test
 	./build/part_test
@@ -869,6 +883,7 @@ test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin b
 	./build/cu_host_test
 	./build/users_host_test
 	./build/wcpkg_host_test
+	sh tests/host/pkg_host_tests.sh build
 	./build/win32_seh_host_test
 	./build/tmpfs_test
 	./build/tcp_test

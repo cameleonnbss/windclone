@@ -1186,6 +1186,8 @@ static int pkg_cmd_info(const char *name)
     return 1;
 }
 
+#include "pkg_wpkg.h"
+
 void _start(int argc, char **argv)
 {
     /* CLI package manager over the local VFS repository (/var/lib/pkg/repo):
@@ -1218,6 +1220,9 @@ void _start(int argc, char **argv)
             for (int k = 0; argv[2][k]; k++)
                 if (argv[2][k] == '/')
                     has_slash = 1;
+            if (wc_strlen(argv[2]) > 5 &&
+                wc_streq(argv[2] + wc_strlen(argv[2]) - 5, ".wpkg"))
+                wc_exit(wpkg_cmd_install_file(argv[2]));
             if (has_slash ||
                 (wc_strlen(argv[2]) > 6 &&
                  wc_streq(argv[2] + wc_strlen(argv[2]) - 6, ".wcpkg")))
@@ -1225,6 +1230,7 @@ void _start(int argc, char **argv)
         }
         if (wc_streq(cmd, "list") && argc >= 3 && wc_streq(argv[2], "--installed")) {
             pkg_print_db(1);
+            wpkg_print_installed();
             wc_exit(0);
         }
         if (wc_streq(cmd, "info")) {
@@ -1233,7 +1239,23 @@ void _start(int argc, char **argv)
                          wc_strlen("usage: pkg info NAME\n"));
                 wc_exit(2);
             }
+            int nrc = wpkg_info_try(argv[2]);
+            if (nrc >= 0) wc_exit(nrc);
             wc_exit(pkg_cmd_info(argv[2]));
+        }
+        if (wc_streq(cmd, "files")) {
+            if (argc < 3) {
+                wc_write(STDOUT_FILENO, "usage: pkg files NAME\n",
+                         wc_strlen("usage: pkg files NAME\n"));
+                wc_exit(2);
+            }
+            int frc = wpkg_cmd_files(argv[2]);
+            if (frc >= 0) wc_exit(frc);
+            ut_err2("pkg: package not installed: ", argv[2]);
+            wc_exit(1);
+        }
+        if (wc_streq(cmd, "update")) {
+            wc_exit(wpkg_cmd_update());
         }
         if (wc_streq(cmd, "remove")) {
             if (argc < 3) {
@@ -1241,9 +1263,13 @@ void _start(int argc, char **argv)
                          wc_strlen("usage: pkg remove NAME\n"));
                 wc_exit(2);
             }
+            int rrc = wpkg_cmd_remove(argv[2]);
+            if (rrc >= 0) wc_exit(rrc);
             wc_exit(pkg_cmd_remove(argv[2]));
         }
         if (wc_streq(cmd, "upgrade")) {
+            int urc = wpkg_upgrade_dispatch(argc, argv);
+            if (urc >= 0) wc_exit(urc);
             wc_exit(pkg_cmd_upgrade(argc, argv));
         }
         if (wc_streq(cmd, "list")) {
@@ -1253,7 +1279,9 @@ void _start(int argc, char **argv)
                     wc_write(STDOUT_FILENO, "\n", 1);
             }
             pkg_print_index();
+            wpkg_print_available();
             pkg_print_db(1);
+            wpkg_print_installed();
             wc_exit(0);
         }
         if (wc_streq(cmd, "search")) {
@@ -1283,6 +1311,7 @@ void _start(int argc, char **argv)
                         pkg_print_index_line(e);
                 }
             }
+            wpkg_search(w);
             wc_exit(0);
         }
         if (wc_streq(cmd, "install")) {
@@ -1295,6 +1324,9 @@ void _start(int argc, char **argv)
             int irc = pkg_cmd_install_named(name);
             if (irc >= 0)
                 wc_exit(irc);
+            int nrc = wpkg_cmd_install_named(name);
+            if (nrc >= 0)
+                wc_exit(nrc);
             /* Legacy payload entry (hello/demo): copy to /tmp/pkg/bin. */
             int found = 0;
             long p = 0;
@@ -1356,11 +1388,12 @@ void _start(int argc, char **argv)
                 wc_close(dfd);
             }
             pkg_print_db(0);
+            wpkg_print_installed();
             wc_exit(0);
         }
         wc_write(STDOUT_FILENO,
-                 "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|info NAME|installed|install NAME|remove NAME|upgrade [NAME...]]\n",
-                 wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|info NAME|installed|install NAME|remove NAME|upgrade [NAME...]]\n"));
+                 "usage: pkg [add FILE.wcpkg...|install FILE.wpkg|NAME|remove NAME|list [--installed]|info NAME|files NAME|search WORD|update|upgrade [NAME...]|installed]\n",
+                 wc_strlen("usage: pkg [add FILE.wcpkg...|install FILE.wpkg|NAME|remove NAME|list [--installed]|info NAME|files NAME|search WORD|update|upgrade [NAME...]|installed]\n"));
         wc_exit(2);
     }
 

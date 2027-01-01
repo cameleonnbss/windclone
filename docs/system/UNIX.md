@@ -2842,3 +2842,41 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   aux commandes `zip`, `unzip`, `bzip2`, `xz`, `tar` de l'hote et aux modules
   Python `zipfile`, `bz2`, `lzma` ; `tar_tests.sh` 261/0, `gzip_host_tests.sh`
   18/0. QEMU absent du bac a sable : scenarios invites non rejoues ici.
+
+## Base Unix 0.1.901 : gestionnaire de paquets .wpkg (issue #336)
+
+- Format `.wpkg` : archive ZIP reelle (creee par `zip`, lue par le meme moteur
+  central-directory + miniz que `unzip`) contenant `control` (`name`,
+  `version`, `description`, `depends` avec contraintes `>=`, `>`, `<=`, `<`,
+  `=` et `!=`, virgules ou espaces) et `data/CHEMIN` pour les fichiers.
+- `pkg install FICHIER.wpkg` : verifie et installe d'abord les dependances
+  manquantes depuis le depot local (resolution recursive, detection des
+  cycles), verifie les contraintes de version avec comparaison numerique
+  (`1.2.10 > 1.2.9`), refuse les chemins absolus, `..`, doublons et conflits de
+  fichiers, ecrit les fichiers avec leurs permissions et enregistre la fiche
+  du paquet et la liste de ses fichiers dans `/var/lib/pkg/installed/NOM`.
+- `pkg remove NOM` : refuse avec `pkg: cannot remove NOM: required by AUTRE`
+  si un paquet installe depend de NOM, sinon supprime les fichiers listes et
+  la fiche ; `pkg files NOM` liste les fichiers d'un paquet installe ou du
+  depot.
+- `pkg list`, `pkg info NOM`, `pkg search MOT` : lisent le depot local
+  (`/var/lib/pkg/repo`) et la base installee ; l'ancien format `.wcpkg` et
+  `apt`/`winget` restent pris en charge.
+- `pkg update` : lit `/var/lib/pkg/repo/index` (ou `wpkg.index`), en-tete
+  `wpkg-index-v1`, lignes `nom version fichier description`, verifie la
+  presence des archives et ecrit le cache `/var/lib/pkg/lists/wpkg.index` ;
+  sans index, scanne les `.wpkg` du dossier. `pkg upgrade [NOM...]` compare les
+  versions (numerique) et remplace les paquets installes plus anciens, en
+  installant d'abord les dependances necessaires.
+- Limites : archive `.wpkg` 512 Kio, fichier extrait 128 Kio, 32 fichiers par
+  paquet, 16 paquets dans la base locale ; les repertoires vides et liens
+  symboliques dans `data/` ne sont pas crees. QEMU absent localement : le
+  scenario invite n'est pas rejoue ici.
+- Preuves : `tests/host/pkg_host_tests.sh` (91/0) compile le vrai `pkg.c` en
+  hote dans une racine temporaire (`WC_HOST_ROOT`), fabrique les `.wpkg` avec
+  le vrai `zip`, ajoute une archive Python `zipfile`, installe `app` dependant
+  de `libbase>=1.2.9`, refuse `pkg remove libbase`, desinstalle `app` puis
+  `libbase`, teste une contrainte `>=1.3.0` insatisfaite, `pkg update` +
+  `pkg upgrade` de 1.2.10 vers 1.2.11, et refuse les archives avec `..` ou
+  sans `control`. `wcpkg_host_test` 49/0 et `compress_host_tests.sh` 132/0
+  restent verts.

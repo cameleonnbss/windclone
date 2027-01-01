@@ -120,5 +120,10 @@
  * avec -d -c -k -t -1..-9 et interop avec les outils hotes, tar -z/-j/-J
  * passant par ces codecs. */
 
-#define WC_VERSION "0.1.900"
+/* 0.1.901 : base Unix, gestionnaire de paquets .wpkg (ZIP avec control et
+ * data/) : pkg install/remove/list/info/files/search/update/upgrade,
+ * dependances et versions verifiees dans les deux sens, base locale
+ * /var/lib/pkg/installed et depot local avec index. */
+
+#define WC_VERSION "0.1.901"
 #endif
