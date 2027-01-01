@@ -192,5 +192,7 @@
  * persistant ~/.sh_history avec history, !!, !N, !$ et Ctrl+R, alias et
  * unalias avec liste, export/set/unset/fonctions, expansion ~ et ~utilisateur
  * lue dans /etc/passwd (cd, ls, redirections). */
-#define WC_VERSION "0.1.914"
+/* 0.1.915 : coquille, menu Demarrer : epingles reordonnables par
+ * glisser-deposer, ordre persiste dans /startorder. */
+#define WC_VERSION "0.1.915"
 #endif

@@ -37446,6 +37446,73 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+
+def _sd914_center(idx, W, H):
+    left = menu_x()
+    top = menu_pinned_top(H)
+    gx = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+    y = top + MENU_HEADER_H + 26 + 44
+    return gx + idx * 126 + 60, y
+
+
+def run_startdrag914_scenario(iso, shot=None):
+    """Menu Demarrer 0.1.914 : glisser-deposer des vignettes epinglees,
+    ordre persiste dans /startorder et restaure au redemarrage."""
+    disk = _fresh_disk("startdrag914")
+    log, monp, qmpp = ("/tmp/wc-startdrag914.log", "/tmp/wc-startdrag914-mon", "/tmp/wc-startdrag914-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.4)
+        x0, y0 = _sd914_center(0, W, H)
+        x2, y2 = _sd914_center(2, W, H)
+        mark = _log_size(log)
+        mon.drag(x0, y0, x2 - x0, y2 - y0)
+        _settings_wait_after(log, mark, r"start: pinned drag calc 0 -> 2", 20)
+        _settings_wait_after(log, mark, r"start: pinned reordered", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+        mon.key("esc")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(x0, y0)
+        _settings_wait_after(log, mark, r"wm: startmenu press tile 0 (Explorateur|Explorer)", 20)
+        _settings_wait_after(log, mark, r"wm: start opened Explorateur", 20)
+        time.sleep(0.3)
+        mon.key("alt-f4")
+        time.sleep(0.5)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-startdrag914-boot2.log", "/tmp/wc-startdrag914-boot2-mon", "/tmp/wc-startdrag914-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        sx2, sy2 = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx2, sy2)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        x0b, y0b = _sd914_center(0, W2, H2)
+        mon2.click(x0b, y0b)
+        _settings_wait_after(log2, mark, r"wm: startmenu press tile 0 (Explorateur|Explorer)", 20)
+        _settings_wait_after(log2, mark, r"wm: start opened Explorateur", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startdrag914 -> glisser-deposer des epingles, clic simple, ordre persiste au redemarrage")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -37746,6 +37813,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "startdrag914":
+        run_startdrag914_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)

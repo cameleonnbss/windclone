@@ -18699,6 +18699,11 @@ void desktop_frame(void)
         }
     }
 
+    if (startmenu_is_open()) {
+        int pa = startmenu_pointer(mx, my, left, W, H);
+        if (pa > SM_ACT_CONSUMED)
+            perform_menu_action(pa);
+    }
     if (press) {
         if (fileclip_modal()) {
             fileclip_click(mx, my, W, H);

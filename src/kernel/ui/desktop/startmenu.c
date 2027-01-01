@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include <stdint.h>
+#include "state.h"
 
 #include "gfx.h"
 #include "icons.h"
@@ -118,6 +119,14 @@ static int  grid_h = 276;
 static int  tile_n = 0;
 static int  tile_tx[MENU_MAX], tile_ty[MENU_MAX], tile_tw[MENU_MAX], tile_th[MENU_MAX];
 static int  tile_kind[MENU_MAX], tile_idx[MENU_MAX];
+/* Ordre des vignettes visibles, persiste dans /startorder (glisser-deposer). */
+static char pin_order[MENU_MAX][MENU_NAME_MAX];
+static int  pin_order_n = 0;
+static int  pin_order_loaded = 0;
+static int  drag_tile = -1;
+static int  drag_key_static = -1, drag_key_extra = -1;
+static char drag_key[MENU_NAME_MAX];
+static int  drag_press_x, drag_press_y, drag_active, drag_target = -1;
 /* Finition : survol anime des vignettes (0 a 100 en 100 ms), coupe si le
  * reglage « effets d'animation » est desactive. */
 static int      fx_hover_tile = -1;
@@ -854,15 +863,125 @@ static int tile_size_of(int k, int idx)
     return sz;
 }
 
+static int find_static_key(const char *key);
+static int extra_pin_index(const char *name);
+
+static int pin_order_find(const char *key)
+{
+    for (int i = 0; i < pin_order_n; i++) {
+        int k = 0;
+        while (pin_order[i][k] == key[k] && key[k] != '\0') k++;
+        if (pin_order[i][k] == key[k]) return i;
+    }
+    return -1;
+}
+static int pin_key_visible(const char *key)
+{
+    int si = find_static_key(key);
+    if (si >= 0) return !pin_hidden_static[si];
+    return extra_pin_index(key) >= 0;
+}
+static void pin_order_load(void)
+{
+    if (pin_order_loaded) return;
+    pin_order_loaded = 1;
+    pin_order_n = 0;
+    char buf[1600];
+    int len = state_load("/startorder", buf, (int)sizeof buf - 1);
+    if (len > 0) {
+        buf[len] = '\0';
+        int i = 0;
+        while (i < len && pin_order_n < MENU_MAX) {
+            int k = 0;
+            while (i < len && buf[i] != '\n' && buf[i] != '\r' && k < MENU_NAME_MAX - 1)
+                pin_order[pin_order_n][k++] = buf[i++];
+            pin_order[pin_order_n][k] = '\0';
+            while (i < len && buf[i] != '\n') i++;
+            if (i < len && buf[i] == '\n') i++;
+            if (k > 0) pin_order_n++;
+        }
+    }
+}
+static void pin_order_save(void)
+{
+    char buf[1600];
+    int p = 0;
+    for (int i = 0; i < pin_order_n && p < 1580; i++) {
+        for (int k = 0; pin_order[i][k] && p < 1590; k++) buf[p++] = pin_order[i][k];
+        buf[p++] = '\n';
+    }
+    state_save("/startorder", buf, p);
+}
+static void pin_order_reconcile(void)
+{
+    pin_order_load();
+    char next[MENU_MAX][MENU_NAME_MAX];
+    int nn = 0;
+    for (int i = 0; i < pin_order_n; i++) {
+        if (!pin_key_visible(pin_order[i])) continue;
+        int dup = 0;
+        for (int j = 0; j < nn; j++) {
+            int k = 0;
+            while (next[j][k] == pin_order[i][k] && pin_order[i][k] != '\0') k++;
+            if (next[j][k] == pin_order[i][k]) { dup = 1; break; }
+        }
+        if (dup) continue;
+        int k = 0;
+        while (pin_order[i][k] && k < MENU_NAME_MAX - 1) { next[nn][k] = pin_order[i][k]; k++; }
+        next[nn][k] = '\0';
+        nn++;
+    }
+    for (int i = 0; i < PIN_N; i++) {
+        if (pin_hidden_static[i]) continue;
+        const char *k = static_pin_key(i);
+        int dup = 0;
+        for (int j = 0; j < nn; j++) {
+            int c = 0;
+            while (next[j][c] == k[c] && k[c] != '\0') c++;
+            if (next[j][c] == k[c]) { dup = 1; break; }
+        }
+        if (!dup && nn < MENU_MAX) {
+            int c = 0;
+            while (k[c] && c < MENU_NAME_MAX - 1) { next[nn][c] = k[c]; c++; }
+            next[nn][c] = '\0';
+            nn++;
+        }
+    }
+    for (int i = 0; i < extra_pin_n; i++) {
+        const char *k = extra_pins[i];
+        int dup = 0;
+        for (int j = 0; j < nn; j++) {
+            int c = 0;
+            while (next[j][c] == k[c] && k[c] != '\0') c++;
+            if (next[j][c] == k[c]) { dup = 1; break; }
+        }
+        if (!dup && nn < MENU_MAX) {
+            int c = 0;
+            while (k[c] && c < MENU_NAME_MAX - 1) { next[nn][c] = k[c]; c++; }
+            next[nn][c] = '\0';
+            nn++;
+        }
+    }
+    pin_order_n = nn;
+    for (int i = 0; i < nn; i++)
+        for (int k = 0; k < MENU_NAME_MAX; k++) pin_order[i][k] = next[i][k];
+}
+
 /* Flow layout of the visible tiles. Medium (120x88) tiles keep the classic
  * 4-column grid; small tiles are narrower and large tiles span two columns. */
 static int layout_pins(int left, int top)
 {
+    pin_order_reconcile();
     int n = 0;
-    for (int i = 0; i < PIN_N && n < MENU_MAX; i++)
-        if (!pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
-    for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
-        tile_kind[n] = 1; tile_idx[n] = j; n++;
+    for (int o = 0; o < pin_order_n && n < MENU_MAX; o++) {
+        const char *k = pin_order[o];
+        int si = find_static_key(k);
+        if (si >= 0) {
+            if (!pin_hidden_static[si]) { tile_kind[n] = 0; tile_idx[n] = si; n++; }
+            continue;
+        }
+        int ei = extra_pin_index(k);
+        if (ei >= 0) { tile_kind[n] = 1; tile_idx[n] = ei; n++; }
     }
     tile_n = n;
     int gx = left + (MENU_W - (MENU_PIN_COLS * MENU_PIN_W + (MENU_PIN_COLS - 1) * MENU_PIN_GAP)) / 2;
@@ -1809,22 +1928,26 @@ int startmenu_click(int mx, int my, int W, int H)
     }
 
     layout_pins(left, top);
+    if (ctx_open) ctx_open = 0;
     for (int t = 0; t < tile_n; t++) {
         int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
         if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
             int k = tile_kind[t], idx = tile_idx[t];
+            drag_tile = t;
+            drag_key_static = k == 0 ? idx : -1;
+            drag_key_extra = k == 1 ? idx : -1;
+            const char *dk = k == 0 ? static_pin_key(idx) : extra_pins[idx];
+            int dj = 0;
+            while (dk[dj] && dj < MENU_NAME_MAX - 1) { drag_key[dj] = dk[dj]; dj++; }
+            drag_key[dj] = '\0';
+            drag_press_x = mx; drag_press_y = my;
+            drag_active = 0; drag_target = t;
             serial_write("wm: startmenu press tile ");
             serial_write_dec((uint64_t)t);
             serial_write(" ");
             serial_write(k == 0 ? tr(pins[idx].label) : extra_pins[idx]);
             serial_write("\n");
-            if (k == 0) {
-                choose(pins[idx].action, pins[idx].payload);
-                return pins[idx].action;
-            } else {
-                choose(SM_ACT_PROGRAM, extra_pins[idx]);
-                return SM_ACT_PROGRAM;
-            }
+            return SM_ACT_CONSUMED;
         }
     }
 
@@ -1918,6 +2041,94 @@ static void result_label(int idx, char *buf, int cap)
         while (start_settings[si][k] && k < cap - 1) { buf[k] = start_settings[si][k]; k++; }
         buf[k] = '\0';
     }
+}
+
+static int tile_at_xy(int mx, int my, int left, int top)
+{
+    layout_pins(left, top);
+    for (int t = 0; t < tile_n; t++) {
+        if (mx >= tile_tx[t] && mx < tile_tx[t] + tile_tw[t] &&
+            my >= tile_ty[t] && my < tile_ty[t] + tile_th[t])
+            return t;
+    }
+    return -1;
+}
+
+static void pin_order_move(const char *key, int to_tile)
+{
+    pin_order_reconcile();
+    int from = pin_order_find(key);
+    if (from < 0) return;
+    if (to_tile < 0) to_tile = 0;
+    if (to_tile >= pin_order_n) to_tile = pin_order_n - 1;
+    if (to_tile == from) return;
+    char tmp[MENU_NAME_MAX];
+    for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = pin_order[from][c];
+    if (from < to_tile) {
+        for (int i = from; i < to_tile; i++)
+            for (int c = 0; c < MENU_NAME_MAX; c++) pin_order[i][c] = pin_order[i + 1][c];
+    } else {
+        for (int i = from; i > to_tile; i--)
+            for (int c = 0; c < MENU_NAME_MAX; c++) pin_order[i][c] = pin_order[i - 1][c];
+    }
+    for (int c = 0; c < MENU_NAME_MAX; c++) pin_order[to_tile][c] = tmp[c];
+    pin_order_save();
+    extra_pins_save();
+    serial_write("start: pinned drag ");
+    serial_write(key);
+    serial_write(" ");
+    serial_write_dec((uint64_t)from);
+    serial_write(" -> ");
+    serial_write_dec((uint64_t)to_tile);
+    serial_write("\n");
+    serial_write("start: pinned reordered\n");
+    klog("start: pinned drag %s %d -> %d", key, from, to_tile);
+}
+
+int startmenu_pointer(int mx, int my, int left, int W, int H)
+{
+    if (!open_flag) { drag_tile = -1; drag_active = 0; return SM_ACT_NONE; }
+    if (drag_tile < 0) { drag_active = 0; return SM_ACT_NONE; }
+    int top = startmenu_top(W, H);
+    int leftx = menu_left(W);
+    if (left) {
+        int dx = mx - drag_press_x, dy = my - drag_press_y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx >= 8 || dy >= 8) drag_active = 1;
+        if (drag_active && !(view_all || query_len > 0)) {
+            int t = tile_at_xy(mx, my, leftx, top);
+            if (t >= 0) drag_target = t;
+        }
+        return SM_ACT_NONE;
+    }
+    /* Button released: a drag drops on the tile under the pointer; a plain
+     * click launches the tile it started on. */
+    int action = SM_ACT_NONE;
+    if (drag_active && !(view_all || query_len > 0)) {
+        int target = tile_at_xy(mx, my, leftx, top);
+        if (target < 0) target = drag_target;
+        if (target >= 0 && target < tile_n && target != drag_tile)
+            pin_order_move(drag_key, target);
+        action = SM_ACT_CONSUMED;
+    } else if (drag_key[0]) {
+        const char *payload = NULL;
+        if (drag_key_static >= 0) {
+            action = pins[drag_key_static].action;
+            payload = pins[drag_key_static].payload;
+        } else if (drag_key_extra >= 0 && drag_key_extra < extra_pin_n) {
+            action = SM_ACT_PROGRAM;
+            payload = extra_pins[drag_key_extra];
+        }
+        if (action != SM_ACT_NONE) {
+            choose(action, payload);
+            klog("wm: start tile click %s", drag_key);
+        }
+    }
+    drag_tile = -1;
+    drag_active = 0;
+    drag_target = -1;
+    return action;
 }
 
 int startmenu_key(int ch)
