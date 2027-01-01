@@ -105,11 +105,11 @@ def run(proc):
     m.type_text("/time set 6000\n")
     time.sleep(0.4)
     m.type_text("/give arrow 8\n")
-    wait_for(r"wincraft: cheat give 215 8\b", 10, p)
+    wait_for(r"wincraft: cheat give 216 8\b", 10, p)
     m.type_text("/mob villager 3\n")
     wait_for(r"wincraft: mob spawn villager dist=3", 10, p)
     m.type_text("/hold bow 1\n")
-    wait_for(r"wincraft: cheat hold 214 1\b", 10, p)
+    wait_for(r"wincraft: cheat hold 215 1\b", 10, p)
     time.sleep(0.6)
 
     # hold right: the bow is drawn (charge grows to 100 over 1 s of game time)

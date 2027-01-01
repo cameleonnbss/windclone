@@ -70,10 +70,20 @@
  * blocs separes, occlusion ambiante), brouillard de distance repousse a 60 %,
  * textures SSAA bilineaires des le mip 0. */
 
-/* 0.1.888 : noyau (developpe en 0.1.886, fusionne sur main 0.1.887) : IRQ RX
- * e1000 + secours de pompage dense, buddy au plus juste avec reserve des
- * grands blocs, rafales TCP bornees et ACK par lot, chemin rapide de
- * l'ordonnanceur (masque de bits, reveil sans attente). */
+/* 0.1.888 : WinCraft, suite : durabilite de l'arc et icone d'arc tendu, fleche
+ * plantee dans un mob, plume par cisaillement de mouton, poudre de Blaze,
+ * melee (critique, recul, armure, bouclier), table d'enchantement (Puissance,
+ * Protection), experience. */
 
-#define WC_VERSION "0.1.888"
+/* 0.1.890 : noyau, multitache stable (preemption par vruntime a granularite
+ * tick pour deux taches de meme niveau, issue #301) et signaux reels
+ * (SIGTERM, SIGINT, SIGCHLD, Ctrl+C sensible a SIG_IGN et aux handlers,
+ * statut recuperable via waitpid). */
+
+/* 0.1.891 : noyau (lot developpe en 0.1.886, fusionne sur main 0.1.887 puis
+ * sur main 0.1.890) : IRQ RX e1000 + secours de pompage dense, buddy au plus
+ * juste avec reserve des grands blocs, rafales TCP bornees et ACK par lot,
+ * chemin rapide de l'ordonnanceur (masque de bits, reveil sans attente). */
+
+#define WC_VERSION "0.1.891"
 #endif

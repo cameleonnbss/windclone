@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 85);   /* 56 + stone, iron and diamond pickaxes (0.1.807), bow x2, arrows, wool (0.1.877) */
+    CHECK(c.n == 101);  /* 85 of 0.1.877 + blaze powder, shears, shield, enchanting table, 12 armor (0.1.883) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -291,8 +291,10 @@ int main()
       CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_WHITE_WOOL && on == 1);
       gn[0] = 3;
       CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri)); }
-    CHECK(stack_max(WC_I_BOW) == 64 && stack_max(WC_I_ARROW) == 64 &&
+    CHECK(stack_max(WC_I_BOW) == 1 && stack_max(WC_I_ARROW) == 64 &&
           stack_max(WC_I_STRING) == 64 && stack_max(WC_I_FEATHER) == 64);
+    CHECK(stack_max(WC_I_SHIELD) == 1 && stack_max(WC_I_IRON_HELMET) == 1 &&
+          stack_max(WC_I_SHEARS) == 1 && stack_max(WC_I_LEATHER) == 64);
     CHECK(!is_tool(WC_I_BOW) && food_value(WC_I_FEATHER) == 0);
     { clear_grid(gid, gn);
       int p9[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
@@ -366,6 +368,61 @@ int main()
     CHECK(wc::mine_require(WC_B_NETHER_BRICKS) == 1);
     CHECK(wc::mine_require(WC_B_NETHER_BRICK_FENCE) == 1);
 
+    // ---- lot 0.1.883: armor, enchant, durability and new recipes ----------
+    {
+        // armor: slot, defense points, durability, Protection EPF, wear
+        CHECK(armor_slot_of(WC_I_IRON_HELMET) == 0 && armor_slot_of(WC_I_IRON_CHESTPLATE) == 1 &&
+              armor_slot_of(WC_I_IRON_LEGGINGS) == 2 && armor_slot_of(WC_I_IRON_BOOTS) == 3);
+        CHECK(armor_slot_of(WC_I_BOW) == -1 && armor_def(WC_I_IRON_CHESTPLATE) == 6 &&
+              armor_def(WC_I_DIAMOND_CHESTPLATE) == 8 && armor_def(WC_I_LEATHER_CHESTPLATE) == 3);
+        CHECK(item_max_dur(WC_I_BOW) == 384 && item_max_dur(WC_I_SHEARS) == 238 &&
+              item_max_dur(WC_I_SHIELD) == 336 && item_max_dur(WC_I_IRON_CHESTPLATE) == 240 &&
+              item_max_dur(WC_I_DIAMOND_BOOTS) == 429 && item_max_dur(WC_B_STONE) == 0);
+        CHECK(is_durable(WC_I_BOW) && is_durable(WC_I_SHIELD) && is_durable(WC_I_SHEARS) &&
+              is_durable(WC_I_IRON_BOOTS) && !is_durable(WC_I_ARROW));
+        Inventory a;
+        a.clear();
+        a.set_slot(27, WC_I_BOW, 1);
+        CHECK(a.sdur[27] == 384 && a.sench[27] == 0);
+        CHECK(!a.wear_selected(383) && a.sdur[27] == 1);
+        CHECK(a.wear_selected(1) && a.sid[27] == 0 && a.sdur[27] == 0);   /* breaks at 0 */
+        a.aid[0] = WC_I_IRON_HELMET; a.adur[0] = 165; a.aench[0] = 0;
+        a.aid[1] = WC_I_IRON_CHESTPLATE; a.adur[1] = 240; a.aench[1] = 1;
+        a.aid[2] = WC_I_IRON_LEGGINGS; a.adur[2] = 225; a.aench[2] = 2;
+        a.aid[3] = WC_I_IRON_BOOTS; a.adur[3] = 195; a.aench[3] = 0;
+        CHECK(a.armor_points() == 2 + 6 + 5 + 2 && a.armor_epf() == 3);
+        CHECK(a.wear_armor(1) == 0 && a.adur[0] == 164);
+        a.adur[3] = 1;
+        CHECK(a.wear_armor(1) == 1 && a.aid[3] == 0 && a.adur[3] == 0);
+        CHECK(a.armor_points() == 13);
+        // recipes: shears (2 iron diagonal), shield, armor, enchanting table,
+        // blaze powder
+        clear_grid(gid, gn); gid[1] = WC_I_IRON_INGOT; gn[1] = 1; gid[3] = WC_I_IRON_INGOT; gn[3] = 1;
+        CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_I_SHEARS && on == 1);
+        clear_grid(gid, gn);
+        int sp[9] = { WC_B_PLANKS, WC_I_IRON_INGOT, WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, 0 };
+        for (int i = 0; i < 9; i++) { gid[i] = sp[i]; gn[i] = sp[i] ? 1 : 0; }
+        CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+        CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_SHIELD && on == 1);
+        clear_grid(gid, gn);
+        int hp[9] = { WC_I_IRON_INGOT, WC_I_IRON_INGOT, WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, 0, 0 };
+        for (int i = 0; i < 9; i++) { gid[i] = hp[i]; gn[i] = hp[i] ? 1 : 0; }
+        CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_IRON_HELMET && on == 1);
+        CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));   /* 3 wide: table only */
+        clear_grid(gid, gn);
+        int bp[9] = { WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, 0, 0 };
+        for (int i = 0; i < 9; i++) { gid[i] = bp[i]; gn[i] = bp[i] ? 1 : 0; }
+        CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));   /* 3 wide: table only */
+        CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_IRON_BOOTS && on == 1);
+        clear_grid(gid, gn);
+        int ep[9] = { 0, WC_I_BOOK, 0, WC_I_DIAMOND, WC_B_OBSIDIAN, WC_I_DIAMOND, WC_B_OBSIDIAN, WC_B_OBSIDIAN, WC_B_OBSIDIAN };
+        for (int i = 0; i < 9; i++) { gid[i] = ep[i]; gn[i] = ep[i] ? 1 : 0; }
+        CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_ENCHANTING_TABLE && on == 1);
+        clear_grid(gid, gn); gid[0] = WC_I_BLAZE_ROD; gn[0] = 1;
+        CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_I_BLAZE_POWDER && on == 2);
+        CHECK(recipe_index(c, WC_I_DIAMOND_CHESTPLATE) >= 0 && recipe_index(c, WC_I_LEATHER_LEGGINGS) >= 0);
+    }
+
     // Options defaults and bounds.
     Options o;
     o.defaults();
@@ -373,8 +430,15 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 218);   /* + 33 items in lot 0.1.810, obsidian 0.1.828, 5 Nether blocks + 3 items 0.1.831, 2 fortress blocks 0.1.844, bow/arrow/string/feather 0.1.877 */
-    CHECK((int)WC_BLOCK_COUNT == 169);
+    CHECK((int)WC_ITEM_COUNT == 238);   /* 218 of 0.1.877 + enchanting table block + 19 items (leather, shears, blaze rod/powder, lapis, book, shield, 12 armor) 0.1.883 */
+    CHECK((int)WC_BLOCK_COUNT == 170);
+    CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
+    CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
+          (int)WC_I_BOOK == (int)WC_I_LAPIS + 1 &&
+          (int)WC_I_SHIELD == (int)WC_I_BOOK + 1 &&
+          (int)WC_I_LEATHER_HELMET == (int)WC_I_SHIELD + 1 &&
+          (int)WC_I_DIAMOND_BOOTS == (int)WC_I_LEATHER_HELMET + 11 &&
+          (int)WC_I_DIAMOND_BOOTS + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -463,8 +527,28 @@ int main()
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
         CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
-        CHECK(wc_cheat_parse_line("/give 214 1", &c) == 0 && c.item == WC_I_BOW);
-        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 215 1", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give 216 1", &c) == 0 && c.item == WC_I_ARROW);
+        CHECK(wc_cheat_parse_line("/give 238 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give shears", &c) == 0 && c.item == WC_I_SHEARS);
+        CHECK(wc_cheat_parse_line("/give cisailles", &c) == 0 && c.item == WC_I_SHEARS);
+        CHECK(wc_cheat_parse_line("/give blaze_rod", &c) == 0 && c.item == WC_I_BLAZE_ROD);
+        CHECK(wc_cheat_parse_line("/give blaze_powder 4", &c) == 0 && c.item == WC_I_BLAZE_POWDER && c.count == 4);
+        CHECK(wc_cheat_parse_line("/give lapis 8", &c) == 0 && c.item == WC_I_LAPIS && c.count == 8);
+        CHECK(wc_cheat_parse_line("/give book", &c) == 0 && c.item == WC_I_BOOK);
+        CHECK(wc_cheat_parse_line("/give shield", &c) == 0 && c.item == WC_I_SHIELD);
+        CHECK(wc_cheat_parse_line("/give bouclier", &c) == 0 && c.item == WC_I_SHIELD);
+        CHECK(wc_cheat_parse_line("/give iron_helmet", &c) == 0 && c.item == WC_I_IRON_HELMET);
+        CHECK(wc_cheat_parse_line("/give diamond_boots", &c) == 0 && c.item == WC_I_DIAMOND_BOOTS);
+        CHECK(wc_cheat_parse_line("/give enchanting_table", &c) == 0 && c.item == WC_B_ENCHANTING_TABLE);
+        CHECK(wc_cheat_parse_line("/give leather", &c) == 0 && c.item == WC_I_LEATHER);
+        CHECK(wc_cheat_parse_line("/armor iron", &c) == 0 && c.kind == WC_CHEAT_ARMOR && c.a == 2);
+        CHECK(wc_cheat_parse_line("/armor off", &c) == 0 && c.a == 0);
+        CHECK(wc_cheat_parse_line("/armor diamond", &c) == 0 && c.a == 3);
+        CHECK(wc_cheat_parse_line("/armor stone", &c) == 2);
+        CHECK(wc_cheat_parse_line("/xp 20", &c) == 0 && c.kind == WC_CHEAT_XP && c.a == 20);
+        CHECK(wc_cheat_parse_line("/xp 0", &c) == 2);
+        CHECK(wc_cheat_parse_line("/enchanttest", &c) == 0 && c.kind == WC_CHEAT_ENCHANTTEST);
         CHECK(wc_cheat_parse_line("/give bow", &c) == 0 && c.item == WC_I_BOW);
         CHECK(wc_cheat_parse_line("/give arc", &c) == 0 && c.item == WC_I_BOW);
         CHECK(wc_cheat_parse_line("/give arrow 8", &c) == 0 && c.item == WC_I_ARROW && c.count == 8);

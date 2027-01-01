@@ -257,3 +257,16 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   fumée et braises du Nether (carte de densité `wcenv_clouds` Rosources CC0
   et hachage interne), profil de rendu et script de capture.
 - Captures réelles QEMU de ce lot : `docs/screenshots/wincraft-0.1.863-*.png`.
+
+## Lot 0.1.888 : armure, bouclier, table d'enchantement
+
+- Nouvelles images 16x16 tirees du pack **Rosources** (CC0 1.0, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall) :
+  `leather.png`, `shears.png`, `blaze_rod.png`, `blaze_powder.png`,
+  `book.png` (depuis `items/book_normal.png`), `lapis.png` (depuis
+  `items/dye_powder_blue.png`), les 12 pieces d'armure cuir/fer/diamant,
+  `bow_pulling_0/1/2.png` (table separee `wctex_extra`),
+  `enchanting_table_top.png` et `enchanting_table_side.png` (depuis
+  `blocks/`). `shield.png` est une reduction au plus proche voisin 64->16
+  de `entity/shield_base.png` du meme pack. Aucun fichier Mojang.
+- Captures reelles QEMU de ce lot : `docs/screenshots/wincraft-0.1.888-*.png`.

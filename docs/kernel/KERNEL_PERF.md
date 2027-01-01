@@ -2410,13 +2410,14 @@ Tous ces tests ont ete rejoues a l'identique sur l'ISO 0.1.885 apres fusion de m
   varient avec l'hote, un releve KVM dedie stabiliserait les valeurs.
 - `test-pe-seh` complet est long (~25 min TCG) et sensible au bruit de l'hote.
 
-## Noyau 0.1.888 (lot noyau developpe en 0.1.886) : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
+## Noyau 0.1.891 (lot noyau developpe en 0.1.886) : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
 
 Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882` ; lot developpe en
 0.1.886, fusionne sur main 0.1.887 (`0b0e47f2`, memoire par processus + WinCraft)
-et rebumpe en 0.1.888.
+puis sur main 0.1.890 (`ef2d5a06`, multitache stable et signaux), et rebumpe en
+0.1.891.
 Mesures QEMU 8.2.2 TCG sur hote partage (cycles variables de +/-10-20 %) ;
-avant = ISO 0.1.885, apres = ISO 0.1.888 (memes scenarios, memes bancs).
+avant = ISO 0.1.885, apres = ISO 0.1.891 (memes scenarios, memes bancs).
 
 ### IRQ RX e1000 et secours de pompage
 
@@ -2450,7 +2451,7 @@ avant = ISO 0.1.885, apres = ISO 0.1.888 (memes scenarios, memes bancs).
   les petites allocations ; l'histogramme final contient `o12=1` et
   `largest_pages=4608` (4096 + 512) au lieu de 4096. Les refus restent a 0.
 
-  | heapbench buddy | avant 0.1.885 | apres 0.1.888 |
+  | heapbench buddy | avant 0.1.885 | apres 0.1.891 |
   |---|---|---|
   | fragmentation courante | 20 % | **10 %** |
   | fragmentation pire | 43 % (52 % au releve precedent) | **21 %** |
@@ -2475,10 +2476,10 @@ avant = ISO 0.1.885, apres = ISO 0.1.888 (memes scenarios, memes bancs).
   en place ; `tests/cxx/tcp_test.c` (44 controles) reste vert.
 - `netbench` echo TCP 32 x 4096 o :
 
-  | | avant 0.1.885 | apres 0.1.888 |
+  | | avant 0.1.885 | apres 0.1.891 |
   |---|---|---|
   | bulk, releves isoles | 120-131 Kio/s (22 409-24 402 cycles/o) | **121-752 Kio/s** (24 101-3 936 cycles/o) |
-  | bulk, `make test-net` | 124-609 Kio/s | **512 Kio/s** sur l'ISO fusionnee 0.1.888 ; 97-156 Kio/s selon charge |
+  | bulk, `make test-net` | 124-609 Kio/s | **114 Kio/s** sur l'ISO fusionnee 0.1.891 (512 Kio/s sur l'ISO 0.1.888 precedente ; 97-156 Kio/s selon charge) |
   | bulk, hote calme | jusqu'a 609 Kio/s | jusqu'a **1 422 Kio/s** (2 075 cycles/o) |
 
   La variance reste dominee par la charge de l'hote TCG : des mesures
@@ -2503,13 +2504,13 @@ avant = ISO 0.1.885, apres = ISO 0.1.888 (memes scenarios, memes bancs).
   appele que si une mesure de reveil ou un `wake_boost` est pose.
 - `schedtest` (3 releves alternes 0.1.885 / lot noyau) :
 
-  | | avant 0.1.885 | apres 0.1.888 |
+  | | avant 0.1.885 | apres 0.1.891 |
   |---|---|---|
   | commutation ring 3 pure (meilleur des 5 passes) | 37 073-39 035 cycles (13-14 us) | **32 789-36 298 cycles** (12-13 us, -4 a -12 %) |
   | ctx moyen noyau | 19 161-19 343 cycles (6-7 us) | 19 426-22 442 cycles (7-8 us, bruit hote) |
   | phase avec visites d'inactivite | 9,17-9,46 M cycles | 9,54-9,87 M cycles (bruit hote) |
 
-  Le meilleur des 5 passes pures est plus bas dans le lot 0.1.888 (32 789, 33 053,
+  Le meilleur des 5 passes pures est plus bas dans le lot 0.1.891 (32 789, 33 053,
   33 893 et 36 298 contre 37 073, 37 222, 39 035), avec un dernier releve
   final a 36 298 cycles (13 us) contre 37 073 au minimum 0.1.885.
 - `waketest` : PASS `[wakebench] PASS cycles=24 mode=load`,
@@ -2519,17 +2520,17 @@ avant = ISO 0.1.885, apres = ISO 0.1.888 (memes scenarios, memes bancs).
 
 ### Tests
 
-- `make -j4 windclone.iso` : rc=0, `windclone-0.1.888.iso` et symlink
-  `windclone.iso` (ISO fusionnee avec main 0.1.887).
+- `make -j4 windclone.iso` : rc=0, `windclone-0.1.891.iso` et symlink
+  `windclone.iso` (ISO fusionnee avec main 0.1.887 puis main 0.1.890).
 - `make test-cxx` : rc=0 (`tcp_test: 44 checks ok`, tous les bancs hote
   verts).
 - `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000 ; journal
-  `e1000: rx irq line 11 armed`, bulk rtl8139 **512 Kio/s** sur l'ISO
-  fusionnee 0.1.888 ; 97-156 Kio/s et 121-752 Kio/s selon charge sur les
-  releves anterieurs).
+  `e1000: rx irq line 11 armed`, bulk rtl8139 **114 Kio/s** sur l'ISO
+  fusionnee 0.1.891 (512 Kio/s sur l'ISO 0.1.888 precedente ; 97-156 Kio/s et
+  121-752 Kio/s selon charge sur les releves anterieurs).
 - `make test-pe` : rc=0 (`TEST-PE OK`, `BIOS boot OK`).
-- `make test-pe-seh` : rc=0 sur l'ISO fusionnee 0.1.888 (`TEST-PE-SEH OK`,
-  `SECOND-BOOT OK`, 996 `ok`, lots 1 a 15 et second boot rejoues en entier).
+- `make test-pe-seh` : rc=0 sur l'ISO fusionnee 0.1.891 (`TEST-PE-SEH OK`,
+  `SECOND-BOOT OK`, 992 `ok`, lots 1 a 15 et second boot rejoues en entier).
   Sous TCG pur, le sprint Doom du second boot (`pickup clip`) expire sur cet
   hote ralenti (~8 i/s, pas de temps du jeu plafonne a 100 ms) ; le meme echec
   se reproduit a l'identique avec l'ISO 0.1.886 d'avant fusion, donc c'est un

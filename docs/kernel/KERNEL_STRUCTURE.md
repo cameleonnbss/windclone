@@ -594,11 +594,12 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.885
   comptabilite 65536) ; `tools/tests/net-linux-test.py` attend `rx ring 65536
   bytes`. `docs/dev/COORDINATION.md` ligne 0.1.885 (lot 0.1.883).
 
-## Noyau 0.1.888 (lot developpe en 0.1.886) : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
+## Noyau 0.1.891 (lot developpe en 0.1.886) : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
 
 Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882` ; lot fusionne sur
-main 0.1.887 (`0b0e47f2`, memoire par processus + WinCraft) et rebumpe en 0.1.888.
-Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.888.
+main 0.1.887 (`0b0e47f2`, memoire par processus + WinCraft) puis sur main 0.1.890
+(`ef2d5a06`, multitache stable et signaux), et rebumpe en 0.1.891.
+Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.891.
 
 - **IRQ e1000** (`drivers/e1000.c`, `include/e1000.h`, `drivers/netnic.c`,
   `init/kernel.c`) : ligne PCI lue en `0x3C` ; si valide (< 16), `IMC` masque
@@ -617,7 +618,9 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.888
 - **TCP** (`net/tcp.c`) : `TX_BURST_SEGS` (4) borne les segments emis par
   `pump()` ; `tcp_poll()` draine 32 trames puis `tcp_flush_acks()` acquitte par
   lot les ACK differes avant `tcp_pump_all()`. `netbench` bulk 120-131 ->
-  121-752 Kio/s sur releves isoles (97-156 Kio/s dans `make test-net`), pics
+  121-752 Kio/s sur releves isoles (114 Kio/s dans `make test-net` sur l'ISO
+  fusionnee 0.1.891, 512 Kio/s sur l'ISO 0.1.888 precedente, 97-156 Kio/s
+  selon charge), pics
   1 422 Kio/s hote calme ; la variance reste dominee par l'hote TCG.
 - **Ordonnanceur** (`sched/proc.c`) : `proc_state_update()` en ligne forcee,
   `proc_publish_current()` direct (pid/ppid/uid/gid/ruid), `pick_ready_excluding()`
@@ -627,8 +630,8 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.888
   ne paie le suivi IRQ/tick que lorsqu'une tache attend le reseau. `schedtest` :
   commutation pure 37 073-39 035 -> **32 789-36 298 cycles** (-4 a -12 %) ;
   `waketest` PASS (53 wakes, 6 957 us contre 8 132 us).
-- **Version, docs et tests** : `include/version.h` 0.1.888 ; `KERNEL_PERF.md`,
+- **Version, docs et tests** : `include/version.h` 0.1.891 ; `KERNEL_PERF.md`,
   `KERNEL_STRUCTURE.md`, `COORDINATION.md` mis a jour ; aucun code tiers repris,
   `docs/CREDITS.md` inchange. ISO + `test-cxx`, `test-net` (rtl8139 + e1000),
-  `test-pe`, `test-pe-seh` complet (996 ok ; second boot KVM, le sprint Doom
+  `test-pe`, `test-pe-seh` complet (992 ok ; second boot KVM, le sprint Doom
   TCG expirant sur cet hote ralenti) : tous rc=0 sur l'ISO finale.

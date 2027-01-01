@@ -31,7 +31,7 @@
 
 #define CW 320
 #define CH 240
-#define TOOLBAR 36
+#define TOOLBAR 60
 #define DLG_MAX 48
 
 static int active = 0;
@@ -54,6 +54,7 @@ static int clip_x0, clip_y0, clip_w, clip_h;
 static int clip_data_valid = 0;
 static int clip_data_x0, clip_data_y0, clip_data_w, clip_data_h;
 static int sel_x1, sel_y1, sel_dragging = 0;
+static int sel_resizing = 0, sel_rz_handle = -1;
 static int sel_moving = 0, sel_move_dx = 0, sel_move_dy = 0;
 static int sel_src_x0 = 0, sel_src_y0 = 0;
 static uint32_t clip_buf[CW * CH];
@@ -233,7 +234,7 @@ static void crop_to_selection(void)
     for (int i = 0; i < CW * CH; i++) canvas[i] = shape_backup[i];
     img_w = sw; img_h = sh;
     img_clear_outside();
-    clip_valid = 0; sel_dragging = 0; sel_moving = 0;
+    clip_valid = 0; sel_dragging = 0; sel_moving = 0; sel_resizing = 0;
     paint_dirty = 1;
     serial_write("paint: crop ");
     serial_write_dec((uint64_t)sw);
@@ -268,7 +269,28 @@ static void flip_canvas(int horizontal)
     }
     for (int i = 0; i < CW * CH; i++) canvas[i] = shape_backup[i];
     img_clear_outside();
-    clip_valid = 0; sel_dragging = 0; sel_moving = 0;
+    /* The selection follows the pixels: flip its rectangle instead of
+     * dropping it, so a second edit (crop, move) stays where the user left it. */
+    if (clip_valid && clip_w > 0 && clip_h > 0) {
+        if (horizontal) clip_x0 = img_w - (clip_x0 + clip_w);
+        else clip_y0 = img_h - (clip_y0 + clip_h);
+        if (clip_x0 < 0) clip_x0 = 0;
+        if (clip_y0 < 0) clip_y0 = 0;
+        shape_x0 = clip_x0; shape_y0 = clip_y0;
+        sel_x1 = clip_x0 + clip_w - 1; sel_y1 = clip_y0 + clip_h - 1;
+        serial_write("paint: selection preserved ");
+        serial_write_dec((uint64_t)clip_w);
+        serial_write("x");
+        serial_write_dec((uint64_t)clip_h);
+        serial_write(" at ");
+        serial_write_dec((uint64_t)clip_x0);
+        serial_write(",");
+        serial_write_dec((uint64_t)clip_y0);
+        serial_write("\n");
+    } else {
+        clip_valid = 0;
+    }
+    sel_dragging = 0; sel_moving = 0; sel_resizing = 0;
     paint_dirty = 1;
     serial_write(horizontal ? "paint: flip horizontal\n" : "paint: flip vertical\n");
     serial_write("paint: changed\n");
@@ -2097,7 +2119,7 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         }
         was_left = left; return 1;
     }
-    if (press && dialog == 0 && mx >= wx && mx < wx + ww && my >= wy && my < wy + TOOLBAR) {
+    if (press && dialog == 0 && mx >= wx && mx < wx + ww && my >= wy && my < wy + 36) {
         if (mx >= wx + 4 && mx < wx + 52) {
             canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0;
             serial_write("paint: new\n");
@@ -2126,11 +2148,11 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         return 1;
     }
 
-    /* Status bar action buttons, right-aligned before the colour swatch:
-     * Retablir, Retour H, Retour V, Rogner. */
+    /* Action toolbar row (Retablir, Retour H, Retour V, Rogner): a real second
+     * toolbar row under the main one, no longer squeezed into the status bar. */
     if (press && dialog == 0) {
         static const int aw[4] = { 58, 58, 58, 52 };
-        int bx = wx + ww - 273, by = wy + wh - 20;
+        int bx = wx + ww - 273, by = wy + 40;
         for (int i = 0; i < 4; i++) {
             if (mx >= bx && mx < bx + aw[i] && my >= by && my < by + 17) {
                 if (i == 0) { redo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); }
@@ -2216,6 +2238,25 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
                 return 1;
             }
             if (tool == 5) {
+                if (clip_valid && clip_w > 0 && clip_h > 0) {
+                    int hx0 = clip_x0, hy0 = clip_y0;
+                    int hx1 = clip_x0 + clip_w - 1, hy1 = clip_y0 + clip_h - 1;
+                    int hxs[8] = { hx0, (hx0 + hx1) / 2, hx1, hx1, hx1, (hx0 + hx1) / 2, hx0, hx0 };
+                    int hys[8] = { hy0, hy0, hy0, (hy0 + hy1) / 2, hy1, hy1, hy1, (hy0 + hy1) / 2 };
+                    for (int hi = 0; hi < 8; hi++) {
+                        if (cx >= hxs[hi] - 4 && cx <= hxs[hi] + 4 &&
+                            cy >= hys[hi] - 4 && cy <= hys[hi] + 4) {
+                            undo_push();
+                            sel_rz_handle = hi;
+                            sel_resizing = 1;
+                            sel_moving = 0;
+                            sel_dragging = 0;
+                            stroking = 1;
+                            was_left = left;
+                            return 1;
+                        }
+                    }
+                }
                 if (clip_valid && cx >= clip_x0 && cx < clip_x0 + clip_w &&
                     cy >= clip_y0 && cy < clip_y0 + clip_h) {
                     undo_push();
@@ -2264,6 +2305,29 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         }
     } else if (left && stroking) {
         if (tool == 5) {
+            if (sel_resizing) {
+                if (cx < 0) cx = 0;
+                if (cx >= img_w) cx = img_w - 1;
+                if (cy < 0) cy = 0;
+                if (cy >= img_h) cy = img_h - 1;
+                int x0 = clip_x0, y0 = clip_y0;
+                int x1 = clip_x0 + clip_w - 1, y1 = clip_y0 + clip_h - 1;
+                if (sel_rz_handle == 0 || sel_rz_handle == 6 || sel_rz_handle == 7) x0 = cx;
+                if (sel_rz_handle == 2 || sel_rz_handle == 3 || sel_rz_handle == 4) x1 = cx;
+                if (sel_rz_handle == 0 || sel_rz_handle == 1 || sel_rz_handle == 2) y0 = cy;
+                if (sel_rz_handle == 4 || sel_rz_handle == 5 || sel_rz_handle == 6) y1 = cy;
+                if (x1 < x0) { int t = x0; x0 = x1; x1 = t; }
+                if (y1 < y0) { int t = y0; y0 = y1; y1 = t; }
+                if (x1 - x0 + 1 > CW) x1 = x0 + CW - 1;
+                if (y1 - y0 + 1 > CH) y1 = y0 + CH - 1;
+                shape_x0 = x0; shape_y0 = y0;
+                sel_x1 = x1; sel_y1 = y1;
+                clip_x0 = x0; clip_y0 = y0;
+                clip_w = x1 - x0 + 1; clip_h = y1 - y0 + 1;
+                sel_x1 = x1; sel_y1 = y1;
+                was_left = left;
+                return 1;
+            }
             if (sel_moving) {
                 sel_move_apply(cx - sel_move_dx, cy - sel_move_dy);
                 was_left = left;
@@ -2291,6 +2355,21 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         return 1;
     } else if (!left && was_left && stroking) {
         if (tool == 5) {
+            if (sel_resizing) {
+                sel_resizing = 0; sel_rz_handle = -1;
+                stroking = 0; sel_dragging = 0;
+                serial_write("paint: select resized ");
+                serial_write_dec((uint64_t)clip_w);
+                serial_write("x");
+                serial_write_dec((uint64_t)clip_h);
+                serial_write(" at ");
+                serial_write_dec((uint64_t)clip_x0);
+                serial_write(",");
+                serial_write_dec((uint64_t)clip_y0);
+                serial_write("\n");
+                prev_x = -1; prev_y = -1; was_left = 0;
+                return 1;
+            }
             if (sel_moving) {
                 sel_moving = 0; sel_dragging = 0; stroking = 0;
                 serial_write("paint: move ");
@@ -2381,6 +2460,25 @@ void paint_draw(int x, int y, int w, int h) {
     hot = mx >= tx && mx < tx + 48 && my >= y + 8 && my < y + 28;
     w11_button(tx, y + 8, 48, 20, "Effacer", hot, 0, 1);
 
+    /* Action toolbar row: same four buttons as before, moved out of the status
+     * bar into a real row under the main toolbar. */
+    {
+        gfx_fill(x, y + 36, w, 24, P_TOOLBAR);
+        w11_separator(x, y + 36, w);
+        static const char *const alab[4] = { "Retablir", "Retour H", "Retour V", "Rogner" };
+        static const int aw[4] = { 58, 58, 58, 52 };
+        int abx = x + w - 273, aby = y + 40;
+        for (int i = 0; i < 4; i++) {
+            int en = i == 0 ? redo_n > 0 : (i == 3 ? clip_valid : 1);
+            int hot = en && mx >= abx && mx < abx + aw[i] && my >= aby && my < aby + 17;
+            gfx_round_rect(abx, aby, aw[i], 17, 4, hot ? w11_hover() : P_BTN);
+            gfx_frame(abx, aby, aw[i], 17, P_EDGE);
+            int lw = gfx_text_ui_width(alab[i]);
+            gfx_text_ui(abx + (aw[i] - lw) / 2, aby + 2, alab[i], en ? P_INK : P_MUTED);
+            abx += aw[i] + 3;
+        }
+    }
+
     /* left tool sidebar */
     const char *tlabels[10] = { tr("paint_tool_pencil"), tr("paint_tool_line"),
                                 tr("paint_tool_rect"), tr("paint_tool_circle"),
@@ -2460,6 +2558,16 @@ void paint_draw(int x, int y, int w, int h) {
         if (rh2 < 1) rh2 = 1;
         gfx_frame(rx, ry, rw2, rh2, gfx_rgb(0x00, 0x60, 0xC0));
         gfx_frame(rx + 1, ry + 1, rw2, rh2, gfx_rgb(0x80, 0xC0, 0xFF));
+        if (clip_valid) {
+            int hxs[8] = { rx, rx + rw2 / 2, rx + rw2 - 1, rx + rw2 - 1,
+                           rx + rw2 - 1, rx + rw2 / 2, rx, rx };
+            int hys[8] = { ry, ry, ry, ry + rh2 / 2,
+                           ry + rh2 - 1, ry + rh2 - 1, ry + rh2 - 1, ry + rh2 / 2 };
+            for (int hi = 0; hi < 8; hi++) {
+                gfx_round_rect(hxs[hi] - 3, hys[hi] - 3, 7, 7, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
+                gfx_frame(hxs[hi] - 3, hys[hi] - 3, 7, 7, gfx_rgb(0x00, 0x60, 0xC0));
+            }
+        }
     }
     if (text_edit) {
         int tx2 = ox + text_x * zoom_pct / 100, ty2 = oy + text_y * zoom_pct / 100;
@@ -2489,20 +2597,6 @@ void paint_draw(int x, int y, int w, int h) {
     gfx_fill(x, sy - 3, w, 23, P_TOOLBAR);
     w11_separator(x, sy - 3, w);
     gfx_text_ui(x + 12, sy + 2, status, P_MUTED);
-    {
-        static const char *const alab[4] = { "Retablir", "Retour H", "Retour V", "Rogner" };
-        static const int aw[4] = { 58, 58, 58, 52 };
-        int abx = x + w - 273, aby = y + h - 20;
-        for (int i = 0; i < 4; i++) {
-            int en = i == 0 ? redo_n > 0 : (i == 3 ? clip_valid : 1);
-            int hot = en && mx >= abx && mx < abx + aw[i] && my >= aby && my < aby + 17;
-            gfx_round_rect(abx, aby, aw[i], 17, 4, hot ? w11_hover() : P_BTN);
-            gfx_frame(abx, aby, aw[i], 17, P_EDGE);
-            int lw = gfx_text_ui_width(alab[i]);
-            gfx_text_ui(abx + (aw[i] - lw) / 2, aby + 2, alab[i], en ? P_INK : P_MUTED);
-            abx += aw[i] + 3;
-        }
-    }
     gfx_round_rect(x + w - 30, sy + 2, 14, 14, 3, cur_color());
     gfx_frame(x + w - 30, sy + 2, 14, 14, P_EDGE);
     (void)W;

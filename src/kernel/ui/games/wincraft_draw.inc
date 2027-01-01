@@ -1732,6 +1732,36 @@ static void draw_player_model(void)
     }
 }
 
+/* One camera-facing cut-out quad for an arrow stuck in a mob (lot 0.1.883). */
+static void draw_stuck_arrow_quad(fix cx, fix cy, fix cz, const uint32_t *tex, int l)
+{
+    r_tex = tex;
+    r_m = l;
+    r_cut = 1;
+    r_small = 1;
+    r_fog_on = 1;
+    r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
+    r_tile = 0;
+    fix hw = FQ / 10, hh = FQ / 4;
+    fix hx = fmul(cam_rx, hw), hz = fmul(cam_rz, hw);
+    const fix T16 = 16 * FQ;
+    struct cpoly in[4];
+    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
+    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
+    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
+    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    for (int k = 0; k < 4; k++) {
+        fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
+        fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        fix qy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        fix qz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        in[k].x = qx; in[k].y = qy; in[k].z = qz;
+    }
+    raster_poly(in);
+}
+
 static void draw_mob_model(struct mob *m)
 {
     int cs = qcos(m->yaw), sn = qsin(m->yaw);
@@ -1747,6 +1777,18 @@ static void draw_mob_model(struct mob *m)
                      (fix)pp[i].x0 << 12, (fix)pp[i].y0 << 12, (fix)pp[i].z0 << 12,
                      (fix)pp[i].x1 << 12, (fix)pp[i].y1 << 12, (fix)pp[i].z1 << 12,
                      cs, sn, light);
+    }
+    /* lot 0.1.883: the player's arrows stick out of the mob, visible until
+     * the mob dies (up to four) */
+    if (m->stuck > 0) {
+        const uint32_t *atex = item_tex[WC_I_ARROW - WC_I_STICK];
+        int na = m->stuck > 4 ? 4 : m->stuck;
+        for (int k = 0; k < na; k++) {
+            fix ox = (k & 1) ? FQ / 7 : -FQ / 7;
+            fix oz = (k & 2) ? FQ / 7 : -FQ / 7;
+            fix ay = m->y + (mobdefs[m->type].height_q * 3) / 4;
+            draw_stuck_arrow_quad(m->x + ox, ay, m->z + oz, atex, light);
+        }
     }
 }
 

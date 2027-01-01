@@ -419,6 +419,7 @@ int  proc_kill(int pid, int sig, struct syscall_frame *f);
  * log line; proc_kill_from_kernel() keeps the original taskmgr spelling. */
 int  proc_kill_from_kernel(int pid);
 int  proc_kill_kernel(int pid, const char *who);
+int  proc_signal_kernel(int pid, int sig, const char *who);
 int  proc_signal_group_kernel(int pgid, int sig);
 
 /* --- the keyboard, seen from the process table -------------------------

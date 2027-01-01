@@ -3309,3 +3309,106 @@ Lot sur `main` 0.1.886 (`fce6272d`, lot noyau mémoire par processus ; mon lot 0
 - **Captures avant/après réelles** (`tools/shots/wincraft-887-shots.py`, rc=0 sur `windclone-v0.1.863.iso` et sur `windclone-v0.1.887.iso`, même scène que la perf) : `docs/screenshots/wincraft-0.1.887-jour.png` / `-avant-jour.png` (midi, spawn, herbe et troncs : dégradés lissés et coins assombris après, bords de feuilles moins bruités) ; `wincraft-0.1.887-brume.png` / `-avant-brume.png` (quart de tour vers l'eau : collines lointaines moins voilées de bleu après, brouillard repoussé) ; `wincraft-0.1.887-nuit.png` / `-avant-nuit.png` (`/time set 18000`, torches posées au sol : halo chaud plus large et plus doux, dégradé sur l'herbe le long du tronc après). Les 6 images ont été ouvertes à l'œil. Journaux : `captures/wincraft-0.1.887-{shots,avant-shots}.log`.
 - **Limites** : la couleur de lumière reste par face (seule l'intensité est interpolée par coin, pas les canaux) ; l'occlusion ambiante ne couvre que les coins de face (pas les arêtes internes des blocs partiels) ; le brouillard n'a ni volume ni rayons ; les textures restent les 16×16 Rosources CC0 (aucune nouvelle ressource, aucun fichier Mojang) ; le gain de netteté SSAA est visible surtout entre 1 et 4 texels/pixel ; l'éclairage lissé coûte ~8 à 15 % de temps d'image.
 - **Résultats** : build `make -j3 windclone.iso` rc=0 (ISO locale `windclone-0.1.886.iso` avant rebase, puis `windclone-0.1.887.iso`). Release GitHub **v0.1.887** publiée (run 53140828245 terminé avec succès) : https://github.com/cameleonnbss/windclone/releases/tag/v0.1.887 ; assets `windclone-v0.1.887.iso` (172 589 056 octets, sha256 `616af513f6a3b12c719c3680796dd288506e6eaad0d111accffe7257f90b4fd0`, `SHA256SUMS` vérifié), `update.wcup` (sha256 `5b131a8732c75e957df4ba828a862ab533b4d105c2a4e457968a433b419de9fa`, `update.wcup.sha256` vérifié), `version.txt` = 0.1.887. Suites rejouées sur l'ISO téléchargée de la release (`captures/wincraft-0.1.887-rel-*.log`) : `wincraft-fidelite-test.py` rc=0 (59 PASS, 0 FAIL, `WINCRAFT FIDELITE TEST OK`), `wincraft-cheats-test.py` rc=0 (47/0, `WINCRAFT CHEATS TEST OK`), `wincraft-redstone-test.py` rc=0 (19/0, `WINCRAFT REDSTONE TEST OK`), `wincraft-worlds-test.py` rc=0 (22/0, `WINCRAFT WORLDS TEST OK`), `test-python.py` rc=0 (`PYTHON TEST OK (90 script markers, MicroPython via /bin/sh)`), `tar_tests` (hôte) rc=0 (`tar host tests: 261 passed, 0 failed`). `tools/shots/wincraft-887-shots.py` rc=0 sur les deux ISO.
+
+## Lot jeux 0.1.888 : fin des manques de l'arc, mêlée, armure, bouclier et table d'enchantement
+
+- **Objets** : 19 nouveaux objets après la plume (`WC_I_FEATHER`, ids
+  218) : cuir (219), cisailles (220), bâton de Blaze (221), poudre de
+  Blaze (222), lapis-lazuli (223), livre (224), bouclier (225) et les
+  12 pièces d'armure cuir/fer/diamant (226..237). Le bloc table
+  d'enchantement (`WC_B_ENCHANTING_TABLE`) est inséré après la barrière
+  du Nether : 170 blocs et 238 objets au total (68 objets non blocs).
+  Tous les identifiants d'objets après `WC_I_FEATHER` sont décalés de 1
+  (arc 215, flèche 216, ficelle 217, plume 218) ; les tests E2E et les
+  scripts de capture utilisent les nouveaux numéros.
+- **Durabilité** : arc 384 points (usure d'un point par tir, `bow wear
+  dura=N`, casse à 0 : `bow broke`), cisailles 238, bouclier 336, armure
+  cuir 55/80/75/65, fer 165/240/225/195, diamant 363/528/495/429. Un
+  objet durable ne s'empile pas (pile de 1).
+- **Arc tendu** : l'icône en main suit la charge (`bow_pulling_0/1/2`
+  depuis le pack Rosources, table séparée `wctex_extra`, pas des objets).
+- **Flèche plantée dans un mob** : `mob.stuck` (jusqu'à 4) est dessinée
+  dans le modèle du mob (`draw_stuck_arrow_quad`) et reste visible après
+  le tir.
+- **Cisailles et mouton** : clic droit avec les cisailles sur un mouton
+  non tondu : 1 laine et 1 plume tombent (`sheared sheep drops wool=1
+  feather=1`), le mouton reste tondu 20 s (`sheep wool regrown`), les
+  cisailles perdent 1 point. La plume par cisaillement s'ajoute à la
+  plume de la poule (0.1.882).
+- **Poudre de Blaze** : le blaze (type 9) lâche 1 bâton de Blaze
+  (`mob drop blaze_rod count=1`) ; recette bâton de Blaze -> 2 poudres
+  (comme Minecraft). La poudre sert de composant de la table
+  d'enchantement.
+- **Mêlée** : clic gauche sur un mob : dégâts de l'arme (épée en fer 8,
+  main 4), coup critique x1,5 si le joueur est en l'air et redescend
+  (`crit <mob> dmg=N`, journal `crit` au lieu de `hit`), recul du mob
+  touché de 7 blocs/s pendant 8 ticks (`mob knockback <mob> vx= vz=`)
+  qui pousse aussi son déplacement (`update_mobs`).
+- **Armure** : 4 emplacements d'armure dans l'inventaire (casque,
+  plastron, jambières, bottes ; `SK_ARMOR`, blob UI v7 avec
+  `aid/adur/aench[4]` et `sench[36]`). Points : cuir 1/3/2/1, fer
+  2/6/5/2, diamant 3/8/6/3. Réduction : 4 % par point (max 80 %),
+  arrondi `(dmg*(100-pct)+50)/100`, minimum 1 point par coup d'armure,
+  usure 1 par coup (`armor reduced dmg=N to M points=P`, `armor broke
+  count=N`). Les recettes d'armure sont celles de Minecraft (casque 5,
+  plastron 8, jambières 7, bottes 4 en motif 3x2, établi seulement).
+- **Bouclier** : en main, bloque les flèches venant de face (produit
+  scalaire du regard avec la direction du tireur > 0) :
+  `shield blocked arrow`, les dégâts sont annulés. Recette : 6 planches
+  + 1 lingot de fer.
+- **Enchantement** : clic droit sur la table d'enchantement avec un arc
+  (Puissance, max V) ou une pièce d'armure en main (Protection, max IV)
+  même si l'arc est sélectionné (interception avant le tir). Le niveau
+  suivant L coûte `2L-1` niveaux d'expérience et `(L+1)/2` lapis
+  (1,3,5,7,9 niveaux ; 1,1,2,2,3 lapis) — **barème simplifié inspiré de
+  Minecraft**, sans les 3 emplacements ni le tirage aléatoire. Journal :
+  `enchant Power|Protection <objet> level=L cost_levels=C cost_lapis=K
+  xp_level=X`, échecs `enchant no xp need= have=`, `enchant no lapis
+  need= have=`, `enchant needs a bow or armor`, `enchant already max`.
+  Puissance : dégâts de flèche `+(niveau+1)/2` ; Protection : +4 % de
+  réduction par niveau (EPF max 20 = 80 %, `protection reduced dmg=...
+  epf=N`).
+- **Expérience** : total de points = `L²+6L` (formule Minecraft jusqu'au
+  niveau 16), barre et niveau au HUD, 5 points par mob hostile tué,
+  1-3 par animal (`xp +N level=L`). Stockée dans le blob UI v7 ; les
+  sauvegardes v6 se lisent toujours (XP 0).
+- **Butins** : la vache lâche aussi 1 cuir, la bibliothèque cassée
+  3 livres, le blaze 1 bâton de Blaze.
+- **Lapis** : pas de minerai de lapis dans la génération (inchangée pour
+  garder les digests) ; le lapis vient de `/give lapis` ou de
+  `/enchanttest`.
+- **Commandes de test** : `/armor [leather|iron|diamond|none]`,
+  `/xp <n>` (ajoute n niveaux), `/enchanttest` (8 lapis, niveau 20 et
+  table d'enchantement à 2 blocs devant le joueur), `/arena` (plateforme
+  de pierre plate 15x15 autour du joueur, air dégagé au-dessus, pour que
+  les tests de mêlée, de cisailles et d'enchantement ne dépendent plus du
+  terrain aléatoire de la graine).
+- **Textures** : toutes du pack Rosources CC0 1.0 (commit `34750d94`),
+  voir `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.md` ;
+  `mkwctex.py` cuit 58 tuiles, 68 icônes et 3 images d'arc tendu
+  (`--check` OK).
+- **Tests** : `tests/cxx/wincraft_logic_test.cpp` vérifie 101 recettes,
+  238 objets, 170 blocs, les ids décalés, la durabilité (arc 384 -> 0,
+  casse), les recettes d'armure/cisailles/bouclier/table, les points
+  d'armure, les alias de commandes ; `make test-cxx` rc=0. Marqueurs
+  E2E ajoutés dans `tools/tests/wincraft-cheats-test.py` : usure de
+  l'arc (`bow wear dura=383`), cisailles sur mouton, blocage par le
+  bouclier, armure en fer (3 -> 1), critique en saut et recul,
+  enchantement Puissance I puis II (19 puis 16 niveaux).
+- **Résultats QEMU sur l'ISO `windclone-0.1.888.iso`** (rc build 0) :
+  `wincraft-cheats-test.py` 62 PASS / 0 FAIL rc=0,
+  `wincraft-world-test.py` 33 PASS / 0 FAIL rc=0,
+  `wincraft-nether-test.py` 27 PASS / 0 FAIL rc=0,
+  `wincraft-test.py` 167 PASS / 0 FAIL rc=0,
+  `tools/tests/test-pe-seh.py` rc=0 (993 « ok », premier et second
+  démarrage), `make test-cxx` rc=0 ; capture
+  `docs/screenshots/wincraft-0.1.888-enchant.png` (script
+  `tools/shots/wincraft-884-shots.py` rc=0 : `/arena`, `/xp 20`,
+  `/enchanttest`, `enchant Power Arc level=1 ... xp_level=19`,
+  puis niveau II `xp_level=16`).
+- **Limites** : pas de minerai de lapis ni de verrues du Nether ; barème
+  d'enchantement simplifié (un clic = niveau suivant, sans les 3
+  emplacements ni tirage aléatoire) ; pas d'écran de table dédié (l'effet
+  est immédiat au clic droit) ; l'armure ne se voit pas sur la main en vue
+  subjective (icônes et emplacements seulement) ; Puissance et Protection
+  seulement.

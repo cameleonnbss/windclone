@@ -83,7 +83,13 @@ TILES = [
     ("T_ACACIA_LEAVES", "leaves_acacia"),
     ("T_DOOR_LOW", "door_wood_lower"),
     ("T_DOOR_UP", "door_wood_upper"),
+    # lot 0.1.883: enchanting table (CC0 Rosources blocks/ art)
+    ("T_ENCHANT_TOP", "enchanting_table_top"),
+    ("T_ENCHANT_SIDE", "enchanting_table_side"),
 ]
+# Extra 16x16 textures that are not item icons (lot 0.1.883): the three
+# CC0 Rosources bow-pulling stages shown in the hand while the bow is drawn.
+EXTRA = ["bow_pulling_0", "bow_pulling_1", "bow_pulling_2"]
 # Same order as WC_I_STICK .. WC_I_DIAMOND in wincraft_items.h.
 ITEMS = ["stick", "wood_pickaxe", "wood_sword", "bread", "coal",
          "iron_ingot", "gold_ingot", "stone_pickaxe", "iron_pickaxe",
@@ -104,7 +110,16 @@ ITEMS = ["stick", "wood_pickaxe", "wood_sword", "bread", "coal",
          # texel for texel from the pack, no drawing by program any more)
          "bucket_empty", "bucket_water", "bucket_lava",
          "flint", "flint_and_steel", "quartz",
-         "bow_standby", "arrow", "string", "feather"]
+         "bow_standby", "arrow", "string", "feather",
+         # lot 0.1.883: leather, shears, blaze rod and powder, lapis (CC0
+         # dye_powder_blue art), book (CC0 book_normal art), shield (CC0
+         # entity shield art downsample), leather/iron/diamond armor (CC0
+         # Rosources 16x16 items/ art, copied texel for texel)
+         "leather", "shears", "blaze_rod", "blaze_powder", "lapis",
+         "book", "shield",
+         "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots",
+         "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots",
+         "diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots"]
 
 # lot 0.1.807: stone, iron and diamond pickaxes are the CC0 wood_pickaxe
 # artwork with the metal head re-coloured (the head is the top arc, rows
@@ -327,6 +342,10 @@ def main():
     lines.append("")
     emit_table(lines, "static const uint32_t wctex_items[WCTEX_ITEM_COUNT][256]",
                [frame16(item_img(n)) for n in ITEMS], cols=16)
+    lines.append("")
+    lines.append("#define WCTEX_EXTRA_COUNT %d" % len(EXTRA))
+    emit_table(lines, "static const uint32_t wctex_extra[WCTEX_EXTRA_COUNT][256]",
+               [frame16(load_16(n)) for n in EXTRA], cols=16)
     lines.append("")
     lines.append("#endif")
     text = "\n".join(lines) + "\n"

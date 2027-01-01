@@ -269,6 +269,7 @@ static const entry_t table[] = {
     { "weather_status", "État", "Status" },
     { "weather_clear", "Ciel dégagé", "Clear sky" },
     { "weather_partly", "Partiellement nuageux", "Partly cloudy" },
+    { "widgets_no_event", "Aucun événement aujourd'hui", "No event today" },
     { "weather_overcast", "Couvert", "Overcast" },
     { "weather_fog", "Brouillard", "Fog" },
     { "weather_drizzle", "Bruine", "Drizzle" },

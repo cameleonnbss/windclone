@@ -4187,6 +4187,42 @@ static void draw_trash_content(const struct window *w)
     gfx_text_ui(tx, ty + 120, tr("ram__la_corbeille_ne_survit_pas_a_larret"), C_MUTED);
 }
 
+/* Inset of a rounded-rect row: how many pixels are outside the quarter disc at
+ * the top or bottom corner. Same rule as gfx_round_rect's corner mask. */
+static int wc_rr_inset(int row, int h, int r)
+{
+    if (r <= 0 || (row >= r && row < h - r)) return 0;
+    int yy = (row < r) ? (r - 1 - row) : (row - (h - r));
+    int ins = 0;
+    while (ins < r) {
+        int cx = r - 1 - ins;
+        if (cx * cx + yy * yy <= r * r + r) break;
+        ins++;
+    }
+    return ins;
+}
+
+/* Repaint only the 1-pixel rounded border ring, leaving the glass inside it
+ * untouched (gfx_round_rect fills the whole rectangle, so it cannot be used
+ * after the blur or it wipes the translucent body). */
+static void draw_glass_border(int x, int y, int w, int h, int r, uint32_t rgb)
+{
+    if (w <= 0 || h <= 0) return;
+    if (r <= 0) { gfx_frame(x, y, w, h, rgb); return; }
+    for (int row = 0; row < h; row++) {
+        int io = wc_rr_inset(row, h, r);
+        int oy = y + row;
+        int ol = x + io, orr = x + w - 1 - io;
+        if (ol > orr) continue;
+        if (row == 0 || row == h - 1) { gfx_fill(ol, oy, orr - ol + 1, 1, rgb); continue; }
+        int ii = 1 + wc_rr_inset(row - 1, h - 2, r - 1);
+        int il = x + ii, ir = x + w - 1 - ii;
+        if (il > ol) gfx_fill(ol, oy, il - ol, 1, rgb);
+        if (orr > ir) gfx_fill(ir + 1, oy, orr - ir, 1, rgb);
+        if (il > ir) gfx_fill(ol, oy, orr - ol + 1, 1, rgb);
+    }
+}
+
 /* `front` is passed in rather than derived from the pointer, because an
  * animating window is drawn from a shifted copy of itself: comparing that copy
  * against &wins[] would make the focused window paint as if it were behind. */
@@ -4267,8 +4303,12 @@ static void draw_window(struct window *w, int front)
         }
     }
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
-    gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
-                   console ? term_bg_color : C_BODY);
+    /* Opaque body only when Mica is off or the window has no glass (fullscreen,
+     * frameless). With Mica on, the glass below paints the blurred backdrop
+     * straight away so the wallpaper, icons and windows below show through. */
+    if (!mica_ok || w->fullscreen || w->frameless)
+        gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
+                       console ? term_bg_color : C_BODY);
     /* Real Mica / Acrylic over the whole window surface (0.1.661): copy the
      * wallpaper under the entire frame, blur it twice and tint it so every
      * translucent app surface sees the desktop behind the glass, not only the
@@ -4328,8 +4368,19 @@ static void draw_window(struct window *w, int front)
              * cannot be told apart by eye (issue #279 follow-up). */
             gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
                                  console ? gfx_rgb(0x0C, 0x0C, 0x0C) : body_tint,
-                                 console ? 96 : 80);
-            gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
+                                 console ? 112 : 112);
+            {
+                static int mica_body_logged = 0, acrylic_body_logged = 0;
+                if (console && !acrylic_body_logged) {
+                    acrylic_body_logged = 1;
+                    serial_write("wm: acrylic body translucent alpha=112\n");
+                }
+                if (!console && !mica_body_logged) {
+                    mica_body_logged = 1;
+                    serial_write("wm: mica body translucent alpha=112\n");
+                }
+            }
+            draw_glass_border(w->x, w->y, w->w, w->h, r, border);
             static int mica_surface_logged = 0, acrylic_surface_logged = 0;
             static int mica_local_logged = 0, acrylic_local_logged = 0;
             if (console && !acrylic_surface_logged) {
@@ -5498,6 +5549,116 @@ static void draw_tray_hidden(int W, int H)
  * and an empty agenda. Acrylic card in the same language as the taskbar. */
 /* Panneau Widgets rendu depuis /System/ui/widgets.html + /etc/theme.css par
  * le moteur C++ HtmlDoc (lot 7). */
+/* Weather summary for the Widgets board: the last real reading cached by the
+ * Météo app (city + temperature) when present, otherwise an explicit offline
+ * line with the configured city. */
+static void widgets_weather_line(char *out, int cap)
+{
+    char b[768], city[48], temp[16];
+    int code = -1;
+    city[0] = temp[0] = '\0';
+    int n = state_load("/weather-cache.ini", b, (int)sizeof b - 1);
+    if (n > 0) {
+        b[n] = '\0';
+        int p = 0;
+        while (p < n) {
+            int e = p; while (e < n && b[e] != '\n') e++;
+            int len = e - p;
+            if (len > 5 && b[p] == 'c' && b[p+1] == 'i' && b[p+2] == 't' && b[p+3] == 'y' && b[p+4] == '=') {
+                int k = 0; while (p + 5 + k < e && k < (int)sizeof city - 1) { city[k] = b[p + 5 + k]; k++; }
+                city[k] = '\0';
+            } else if (len > 5 && b[p] == 't' && b[p+1] == 'e' && b[p+2] == 'm' && b[p+3] == 'p' && b[p+4] == '=') {
+                int k = 0; while (p + 5 + k < e && k < (int)sizeof temp - 1) { temp[k] = b[p + 5 + k]; k++; }
+                temp[k] = '\0';
+            } else if (len > 5 && b[p] == 'c' && b[p+1] == 'o' && b[p+2] == 'd' && b[p+3] == 'e' && b[p+4] == '=') {
+                int v = 0, k = p + 5; while (k < e && b[k] >= '0' && b[k] <= '9') { v = v * 10 + (b[k] - '0'); k++; }
+                code = v;
+            }
+            p = e; if (p < n && b[p] == '\n') p++;
+        }
+    }
+    if (city[0] == '\0') {
+        const char *cfg = settings_weather_city();
+        int k = 0; while (cfg && cfg[k] && k < (int)sizeof city - 1) { city[k] = cfg[k]; k++; }
+        city[k] = '\0';
+    }
+    int o = 0;
+    for (int k = 0; city[k] && o < cap - 1; k++) out[o++] = city[k];
+    if (temp[0]) {
+        out[o++] = ' ';
+        for (int k = 0; temp[k] && o < cap - 1; k++) out[o++] = temp[k];
+        out[o++] = ' ';
+        out[o++] = 'C';
+        out[o++] = ' ';
+        out[o++] = '-';
+        out[o++] = ' ';
+        const char *cond = tr("weather_unknown");
+        if (code == 0) cond = tr("weather_clear");
+        else if (code == 1 || code == 2) cond = tr("weather_partly");
+        else if (code == 3) cond = tr("weather_overcast");
+        else if (code == 45 || code == 48) cond = tr("weather_fog");
+        else if (code >= 51 && code <= 57) cond = tr("weather_drizzle");
+        else if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) cond = tr("weather_rain");
+        else if ((code >= 71 && code <= 77) || code == 85 || code == 86) cond = tr("weather_snow");
+        else if (code >= 95) cond = tr("weather_thunder");
+        for (int k = 0; cond[k] && o < cap - 1; k++) out[o++] = cond[k];
+    } else {
+        const char *st = " - hors ligne";
+        for (int k = 0; st[k] && o < cap - 1; k++) out[o++] = st[k];
+    }
+    out[o] = '\0';
+}
+
+/* Agenda summary for the Widgets board: the real events of today stored by the
+ * Calendrier app in /Calendar/events.txt (HH:MM Titre, at most two). */
+static void widgets_agenda_line(char *out, int cap)
+{
+    int dd = 1, mo = 1, yy = 2026;
+    rtc_today(&dd, &mo, &yy);
+    char today[11];
+    today[0] = (char)('0' + (yy / 1000) % 10);
+    today[1] = (char)('0' + (yy / 100) % 10);
+    today[2] = (char)('0' + (yy / 10) % 10);
+    today[3] = (char)('0' + yy % 10);
+    today[4] = '-';
+    today[5] = (char)('0' + (mo / 10) % 10);
+    today[6] = (char)('0' + mo % 10);
+    today[7] = '-';
+    today[8] = (char)('0' + (dd / 10) % 10);
+    today[9] = (char)('0' + dd % 10);
+    today[10] = '\0';
+    char b[4096];
+    int n = state_load("/Calendar/events.txt", b, (int)sizeof b - 1);
+    int o = 0, shown = 0;
+    if (n > 0) {
+        b[n] = '\0';
+        int p = 0;
+        while (p < n && shown < 2) {
+            int e = p; while (e < n && b[e] != '\n') e++;
+            if (e - p >= 10) {
+                int same = 1;
+                for (int k = 0; k < 10; k++)
+                    if (b[p + k] != today[k]) same = 0;
+                if (same && b[p + 10] == '|') {
+                    int t0 = p + 11;
+                    int t1 = t0; while (t1 < e && b[t1] != '|') t1++;
+                    int n1 = t1 < e ? t1 + 1 : e;
+                    if (shown && o < cap - 3) { out[o++] = ','; out[o++] = ' '; }
+                    for (int k = t0; k < e && o < cap - 2; k++)
+                        out[o++] = (k == n1 - 1 && t1 < e) ? ' ' : b[k];
+                    shown++;
+                }
+            }
+            p = e; if (p < n && b[p] == '\n') p++;
+        }
+    }
+    if (!shown) {
+        const char *none = tr("widgets_no_event");
+        int k = 0; while (none && none[k] && o < cap - 1) out[o++] = none[k++];
+    }
+    out[o] = '\0';
+}
+
 static void draw_widgets(int W, int H)
 {
     if (!widgets_open) return;
@@ -5511,14 +5672,26 @@ static void draw_widgets(int W, int H)
     int hn = wc_html_read_file("/System/ui/widgets.html", whtml, (int)sizeof whtml);
     int cn = wc_html_read_file("/etc/theme.css", wcss, (int)sizeof wcss);
     if (hn > 0) {
-        char tm[32], dt[40];
+        char tm[32], dt[40], wxline[128], agline[160];
         tm[0] = '\0'; dt[0] = '\0';
         (void)rtc_fmt_time(tm, (int)sizeof tm);
         (void)rtc_fmt_date(dt, (int)sizeof dt);
-        const char *names[3] = { "time", "date", "city" };
-        const char *vals[3] = { tm[0] ? tm : "--:--", dt[0] ? dt : "date indisponible",
-                                settings_weather_city() };
-        wc_html_draw(whtml, hn, wcss, cn, x + 8, y + 8, w - 16, names, vals, 3);
+        widgets_weather_line(wxline, (int)sizeof wxline);
+        widgets_agenda_line(agline, (int)sizeof agline);
+        static int wlog_done = 0;
+        if (!wlog_done) {
+            wlog_done = 1;
+            serial_write("wm: widgets weather ");
+            serial_write(wxline);
+            serial_write("\n");
+            serial_write("wm: widgets agenda ");
+            serial_write(agline);
+            serial_write("\n");
+        }
+        const char *names[5] = { "time", "date", "city", "weather", "agenda" };
+        const char *vals[5] = { tm[0] ? tm : "--:--", dt[0] ? dt : "date indisponible",
+                                settings_weather_city(), wxline, agline };
+        wc_html_draw(whtml, hn, wcss, cn, x + 8, y + 8, w - 16, names, vals, 5);
         return;
     }
     gfx_text_ui_bold(x + 16, y + 12, "Widgets", C_INK);
@@ -18633,8 +18806,19 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
+    int glass_open = 0;
+    if (!gfx_contrast_on()) {
+        for (int i = 0; i < WIN_TOTAL; i++) {
+            struct window *gw = &wins[i];
+            if (gw->open && !gw->min && !gw->fullscreen && !gw->frameless &&
+                (gw->desktop == -1 || gw->desktop == current_desktop)) {
+                glass_open = 1;
+                break;
+            }
+        }
+    }
     int full = !painted_once || structural || motion || login_active || magnify_zoom > 100 ||
-               uac_open || install_active;
+               uac_open || install_active || glass_open;
 
     dmg_n = 0;
     dmg_overflow = 0;
