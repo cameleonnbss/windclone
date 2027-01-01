@@ -1,0 +1,49 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+PASS: /mob cow 2 spawns a cow 2 blocks ahead
+PASS: the cow spawn is logged
+PASS: T opens the cheat prompt
+PASS: /give redstone 5 adds 5 redstone ore
+PASS: /give arrow 8 adds 8 arrows
+PASS: /give string 4 adds 4 string
+PASS: /give feather 4 adds 4 feathers
+PASS: /mob villager 3 spawns a villager 3 blocks ahead
+PASS: /hold bow 1 readies the bow in hand
+PASS: a click in the view captures the pointer
+PASS: a villager stands 2 blocks ahead in the line of fire
+aim view: pos=(43, 29, 43) yaw=436 pitch=27 target yaw=436 pitch=27
+PASS: holding the right button draws the bow
+PASS: releasing the right button fires an arrow
+PASS: the arrow hits a mob in its path
+PASS: the mob loses health from the arrow
+PASS: /time set night sets 13000 and night
+PASS: /heal restores health and hunger
+PASS: /seed reports the world seed
+PASS: /god enables god mode
+PASS: /god toggles god mode off
+PASS: /fly enables flying
+PASS: /gamemode c sets creative
+PASS: /gamemode survival sets survival
+PASS: /tp teleports the player
+PASS: /aa fxaa switches to the edge anti-aliasing filter
+PASS: the edge filter is announced
+PASS: /aa ssaa switches to 2x supersampling
+PASS: 2x supersampling is announced
+PASS: /aa ssaa3 switches to 3x supersampling
+PASS: 3x supersampling is announced
+PASS: /aa auto returns to automatic anti-aliasing
+PASS: /weather rain starts rain
+PASS: rain weather is logged
+PASS: rain particles are emitted
+PASS: /weather clear stops rain
+PASS: clear weather is logged
+PASS: /weather refuses an unknown weather
+PASS: /help lists the commands
+PASS: /help lists the weather command
+PASS: water reflection and glass transparency announced
+PASS: unknown item is refused
+PASS: unknown command is refused
+PASS: /time set day returns to daylight
+PASS: /kill kills the player
+WINCRAFT CHEATS TEST OK

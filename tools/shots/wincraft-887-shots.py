@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.886 fidelity proof screenshots and render profile.
+"""Capture WinCraft 0.1.887 fidelity proof screenshots and render profile.
 
-    python3 tools/shots/wincraft-886-shots.py [iso] [prefix]
+    python3 tools/shots/wincraft-887-shots.py [iso] [prefix]
 
 Boots the ISO, opens WinCraft from its desktop icon, loads seed 2024 at noon,
 forces the real 2x SSAA renderer with /aa ssaa and writes full-screen PPM
@@ -264,7 +264,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 886 SHOTS OK")
+    print("WINCRAFT 887 SHOTS OK")
 
 
 if __name__ == "__main__":
