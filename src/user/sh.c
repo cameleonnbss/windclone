@@ -308,7 +308,13 @@ struct xw {
     struct { char s[SH_FIELD_MAX]; int glob; } f[SH_MAX_FIELDS];
 };
 
+#define SH_LOOP_POOL 8
+#define SH_SINGLE_XW_POOL 8
 static struct xw xw_tmp;
+static struct xw single_xw_pool[SH_SINGLE_XW_POOL];
+static int single_xw_depth;
+static char loop_values_pool[SH_LOOP_POOL][64][SH_FIELD_MAX];
+static int loop_values_depth;
 static char argstore[SH_ARGS_MAX][SH_FIELD_MAX];
 static char redir_targets[8][SH_FIELD_MAX];
 static int herestr_seq;
@@ -3012,19 +3018,25 @@ static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
 
 static int expand_single(const char *raw, char *out, int cap)
 {
-    struct xw tmp;
-    expand_word_mode(raw, &tmp, 1);
-    if (tmp.n == 0) {
+    if (single_xw_depth >= SH_SINGLE_XW_POOL) {
+        out[0] = '\0';
+        return 0;
+    }
+    struct xw *tmp = &single_xw_pool[single_xw_depth++];
+    expand_word_mode(raw, tmp, 1);
+    if (tmp->n == 0) {
+        single_xw_depth--;
         out[0] = '\0';
         return 0;
     }
     int o = 0;
-    for (int k = 0; k < tmp.n; k++) {
+    for (int k = 0; k < tmp->n; k++) {
         if (k > 0)
             app_ch(out, &o, cap, ' ');
-        app_strn(out, &o, cap, tmp.f[k].s);
+        app_strn(out, &o, cap, tmp->f[k].s);
     }
     out[o] = '\0';
+    single_xw_depth--;
     return o;
 }
 
@@ -3892,8 +3904,11 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
 
 static void save_fds(int saved[10])
 {
+    int was_open[10];
     for (int f = 0; f < 10; f++)
-        saved[f] = (int)wc_dup(f);
+        was_open[f] = wc_fcntl(f, WC_F_GETFD, 0) >= 0;
+    for (int f = 0; f < 10; f++)
+        saved[f] = was_open[f] ? (int)wc_dup(f) : -2;
 }
 
 static void restore_fds(int saved[10])
@@ -3905,6 +3920,9 @@ static void restore_fds(int saved[10])
             saved[f] = -1;
         }
     }
+    for (int f = 0; f < 10; f++)
+        if (saved[f] == -2)
+            (void)wc_close(f);
 }
 
 static int expand_redir_targets(const struct gredir *rs, int nr,
@@ -6152,7 +6170,11 @@ static int exec_for(int ni, int cond_mode)
     int body = nodes[ni].a;
     int wi = nodes[ni].b;
     const char *name = spool_get(nodes[ni].c);
-    char values[64][SH_FIELD_MAX];
+    if (loop_values_depth >= SH_LOOP_POOL) {
+        err_str("sh: too many nested loops\n");
+        return 1;
+    }
+    char (*values)[SH_FIELD_MAX] = loop_values_pool[loop_values_depth++];
     int nvals = 0;
     if (wi < 0) {
         for (int i = 0; i < npos && nvals < 64; i++)
@@ -6183,6 +6205,7 @@ static int exec_for(int ni, int cond_mode)
         }
     }
     loop_depth--;
+    loop_values_depth--;
     return status;
 }
 
@@ -6191,7 +6214,11 @@ static int exec_select(int ni, int cond_mode)
     int body = nodes[ni].a;
     int wi = nodes[ni].b;
     const char *name = spool_get(nodes[ni].c);
-    char values[64][SH_FIELD_MAX];
+    if (loop_values_depth >= SH_LOOP_POOL) {
+        err_str("sh: too many nested loops\n");
+        return 1;
+    }
+    char (*values)[SH_FIELD_MAX] = loop_values_pool[loop_values_depth++];
     int nvals = 0;
     if (wi < 0) {
         for (int i = 0; i < npos && nvals < 64; i++)
@@ -6299,6 +6326,7 @@ static int exec_while(int ni, int cond_mode)
         }
     }
     loop_depth--;
+    loop_values_depth--;
     return status;
 }
 
@@ -6709,8 +6737,8 @@ static void interactive_loop(void)
     shell_pgid = wc_getpid();
     (void)wc_setpgid(0, shell_pgid);
     (void)wc_tcsetpgrp(0, shell_pgid);
-    char line[SH_LINE_MAX];
-    char acc[SH_SCRIPT_MAX];
+    static char line[SH_LINE_MAX];
+    static char acc[SH_SCRIPT_MAX];
     int alen = 0;
     for (;;) {
         reap_jobs();
@@ -6768,7 +6796,7 @@ static void interactive_loop(void)
         shell_exit_flag = 0;
         {
             int hd_base = hd_count;
-            char icmd[SH_SCRIPT_MAX + 1];
+            static char icmd[SH_SCRIPT_MAX + 1];
             if (hd_interactive_prepare(acc, icmd, (int)sizeof icmd) == 0) {
                 (void)run_script_text(icmd);
             } else {

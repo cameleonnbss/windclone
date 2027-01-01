@@ -163,6 +163,7 @@ static inline int cub_tr_expand(const char *set, unsigned char *out, int cap)
             if (c == 'n') c = '\n';
             else if (c == 't') c = '\t';
             else if (c == 'r') c = '\r';
+            else if (c == '0') c = '\0';
             if (n >= cap) return -1;
             out[n++] = (unsigned char)c;
             i += 2;

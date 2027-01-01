@@ -1899,3 +1899,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   GNU coreutils 9.4 (`od`) comme reference de comparaison des 204 cas, et
   le shell `/bin/sh` (dash) pour les cas differentiels.
 - Aucune nouvelle capture ni ressource graphique.
+
+## Base Unix 0.1.875 (issue #294)
+
+- Aucun code tiers ajoute : les correctifs `sh.c`, `cu_core.h` (`tr '\0'`)
+  et le shim hote `tests/host/wc_host.c` (`SYS_FCNTL`/`WC_F_GETFD`) sont du
+  code original WindClone (MIT). Aucune nouvelle capture ni ressource.

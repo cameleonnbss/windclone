@@ -38,5 +38,8 @@
  * rotation reels, references/DllMain/GetModuleHandle des DLL, imports entre
  * DLL maison, ordinaux et ressources de DLL ; picol 2 rejoue en temoin. */
 
-#define WC_VERSION "0.1.874"
+/* 0.1.875 : correctifs shell sur ISO : gros tampons statiques (pile 512 Kio),
+ * sauvegarde des descripteurs sans fuite, tr '\0' ; relance release issue #294. */
+
+#define WC_VERSION "0.1.875"
 #endif

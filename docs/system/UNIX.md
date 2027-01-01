@@ -2564,3 +2564,31 @@ Lot sur main 0.1.872 (branche `freebuff/unix-base-873`).
   sans flottants, nettoyage des tubes seulement en sortie normale ;
   `make` sans `override` ; `od` sans types flottants ni suppression `*` ;
   `gzip` garde ses tampons de 1 Mio / 1,25 Mio.
+
+## Base Unix 0.1.875 : correctifs shell sur ISO et `tr '\0'` (issue #294)
+
+Lot sur main 0.1.874 (`5a22817`, branche `freebuff/unix-base-875`). Le tag
+`v0.1.873` reste en place ; sa release GitHub n'a pas ete publiee (echec du
+workflow a l'etape build/ISO). Ce lot corrige les causes cote shell et `tr`.
+
+- `sh` sur ISO : les limites champs/variables 4096 octets avaient cree des
+  piles locales geantes (`exec_node` 279 Kio, `expand_single` 98 Kio,
+  `interactive_loop` 86 Kio) qui debordaient la pile utilisateur de 512 Kio
+  au demarrage des scripts. Les tampons de boucles, d'expansion et de saisie
+  interactive passent dans des pools statiques (`SH_LOOP_POOL`,
+  `SH_SINGLE_XW_POOL`) ; les trames les plus grosses restent sous 46 Kio.
+- `sh` sur ISO : `save_fds`/`restore_fds` dupliquaient les descripteurs
+  qu'ils venaient de creer puis les laissaient ouverts, saturant la table de
+  descripteurs du noyau (`VFS_MAX_OPEN` 24) et faisaient echouer les
+  redirections suivantes. La sauvegarde note d'abord les descripteurs
+  ouverts (via `WC_F_GETFD`), duplique seulement ceux-la, puis restaure et
+  ferme les descripteurs nouvellement ouverts ; le shim hote
+  `tests/host/wc_host.c` repond a `SYS_FCNTL`/`WC_F_GETFD`.
+- `cu_core.h` : `cub_tr_expand` reconnait `\0` (NUL), utilise par le test
+  ISO `heredoc_3000` (`head -c 3000 /dev/zero | tr '\0' x`).
+- Preuves locales : `shelltest` QEMU sur l'ISO locale 0.1.875 -> `ALL OK
+  (85 checks)` ; `make test-cxx` (env minimal) rc=0 (sh_tests 204/0,
+  text_tests 361/0, coreutils_tests 306/0, toybox 78 ok, awk 102/0,
+  make 209/209, sh_core 69/0) ; `test-python.py windclone.iso` rc=0
+  (`PYTHON TEST OK (90 script markers)`). ISO de release, sha256 et rejeu
+  sur l'ISO telechargee notes apres publication.

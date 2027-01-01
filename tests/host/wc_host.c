@@ -297,6 +297,12 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return (long)dup((int)a0);
     case SYS_DUP2:
         return dup2((int)a0, (int)a1) < 0 ? neg_errno() : a1;
+    case SYS_FCNTL:
+        if (a1 == WC_F_GETFD) {
+            int fl = fcntl((int)a0, F_GETFD);
+            return fl < 0 ? neg_errno() : (long)fl;
+        }
+        return -EINVAL;
     case SYS_STAT:
         return host_stat_common((const char *)a0, (struct wc_stat *)a1, 1);
     case SYS_LSTAT:
