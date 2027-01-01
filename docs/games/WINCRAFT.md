@@ -3214,5 +3214,7 @@ Lot sur `main` 0.1.862 (`b18ea21c`, le lot WinCraft précédent livrait 0.1.855 
   rc=0 (36/0), `wincraft-redstone-test.py` rc=0 (19/0),
   `wincraft-worlds-test.py` rc=0 (22/0), `test-python.py` rc=0 (72 marqueurs,
   `PYTHON TEST OK (72 script markers, MicroPython via /bin/sh)`), `tar_tests`
-  rc=0 (261 passed, 0 failed) ; `wincraft-test.py` en cours sur la même ISO
-  (`captures/wincraft-0.1.863-rel-test.log`).
+  rc=0 (261 passed, 0 failed). `wincraft-test.py` n'a pas pu être terminé sur
+  l'ISO de la release : deux lancements coupés par la fin de session (journaux
+  vides, aucun résultat) ; dernier rc connu = 0 sur la version 0.1.855, non
+  rejoué ici pour 0.1.863.
