@@ -1,6 +1,7 @@
 /* WindClone — recovery console. See recovery.h.
  * SPDX-License-Identifier: MIT */
 #include "recovery.h"
+#include "restore.h"
 #include "gfx.h"
 #include "keyboard.h"
 #include "disk.h"
@@ -30,13 +31,16 @@ static void recovery_draw(const char *status, int status_kind)
     gfx_text_ui_bold(48, 150, "F   Verifier et reparer le disque (fsck)", gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_text_ui_bold(48, 186, "B   Reparer le demarrage (restaurer le MBR de secours)", gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_text_ui_bold(48, 222, "M   Restaurer l'entree MBR de la partition 0x99", gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui_bold(48, 258, "R   Redemarrer", gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui_bold(48, 294, "Echap   Continuer vers le bureau", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui_bold(48, 258, "C   Creer un point de restauration", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui_bold(48, 294, "P   Restaurer le dernier point de restauration", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui_bold(48, 330, "L   Details du point de restauration", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui_bold(48, 366, "R   Redemarrer", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui_bold(48, 402, "Echap   Continuer vers le bureau", gfx_rgb(0xFF, 0xFF, 0xFF));
     if (status && status[0]) {
         uint32_t col = status_kind == 0 ? gfx_rgb(0x9C, 0xE8, 0x9C)
                      : status_kind == 1 ? gfx_rgb(0xFF, 0x80, 0x80)
                                         : gfx_rgb(0xFF, 0xE0, 0x80);
-        gfx_text_ui_bold(48, 372, status, col);
+        gfx_text_ui_bold(48, 460, status, col);
     }
     gfx_text_ui(48, H - 64, "Journal detaille sur le port serie (recovery: ...).",
                 gfx_rgb(0xB8, 0xC8, 0xE0));
@@ -49,7 +53,7 @@ void recovery_run(void)
     status[0] = '\0';
     int kind = 2;
     serial_write("recovery: console opened\n");
-    serial_write("recovery: actions fsck(F) boot(B) mbr(M) reboot(R) continue(Esc)\n");
+    serial_write("recovery: actions fsck(F) boot(B) mbr(M) create(C) restore(P) point(L) reboot(R) continue(Esc)\n");
     recovery_draw(status, kind);
     for (;;) {
         int ch = keyboard_take_char();
@@ -121,6 +125,75 @@ void recovery_run(void)
                 status[i] = '\0';
                 kind = 1;
                 serial_write("recovery: mbr restore failed\n");
+            }
+        } else if (ch == 'c' || ch == 'C') {
+            int created = restore_point_create();
+            if (created < 0) {
+                serial_write("recovery: restore point create failed\n");
+                const char *m = "point de restauration : echec de creation";
+                int i = 0;
+                while (m[i]) { status[i] = m[i]; i++; }
+                status[i] = '\0';
+                kind = 1;
+            } else {
+                serial_write("recovery: restore point created files=");
+                serial_write_dec((uint64_t)created);
+                serial_write("\n");
+                char num[24];
+                int n = 0;
+                const char *m = "point de restauration cree, fichiers=";
+                while (m[n]) { status[n] = m[n]; n++; }
+                num_to_str((uint64_t)created, num);
+                int k = 0;
+                while (num[k]) status[n++] = num[k++];
+                status[n] = '\0';
+                kind = 0;
+            }
+        } else if (ch == 'l' || ch == 'L') {
+            char ver[32];
+            int pfiles = 0, pbytes = 0;
+            if (restore_point_info(ver, (int)sizeof ver, &pfiles, &pbytes) == 0) {
+                serial_write("recovery: restore point info version=");
+                serial_write(ver);
+                serial_write(" files=");
+                serial_write_dec((uint64_t)pfiles);
+                serial_write(" bytes=");
+                serial_write_dec((uint64_t)pbytes);
+                serial_write("\n");
+                int n = 0;
+                const char *m = "point de restauration : version ";
+                while (m[n]) { status[n] = m[n]; n++; }
+                for (int i = 0; ver[i] && n < 130; i++) status[n++] = ver[i];
+                const char *m2 = ", fichiers=";
+                for (int i = 0; m2[i] && n < 140; i++) status[n++] = m2[i];
+                num_to_str((uint64_t)pfiles, status + n);
+                kind = 2;
+            } else {
+                serial_write("recovery: restore point info none\n");
+                const char *m = "aucun point de restauration";
+                int i = 0;
+                while (m[i]) { status[i] = m[i]; i++; }
+                status[i] = '\0';
+                kind = 1;
+            }
+        } else if (ch == 'p' || ch == 'P') {
+            int restored = restore_point_restore();
+            if (restored < 0) {
+                serial_write("recovery: restore point failed\n");
+                const char *m = "restauration : aucun point de restauration valide";
+                int i = 0;
+                while (m[i]) { status[i] = m[i]; i++; }
+                status[i] = '\0';
+                kind = 1;
+            } else {
+                serial_write("recovery: restore point restored files=");
+                serial_write_dec((uint64_t)restored);
+                serial_write("\n");
+                int n = 0;
+                const char *m = "point de restauration applique, fichiers=";
+                while (m[n]) { status[n] = m[n]; n++; }
+                num_to_str((uint64_t)restored, status + n);
+                kind = 0;
             }
         } else if (ch == 'r' || ch == 'R') {
             serial_write("recovery: reboot requested\n");
