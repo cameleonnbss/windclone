@@ -38,7 +38,7 @@ static int npart_views;
 static void sd_name(int slot, char *out)
 {
     out[0] = 's'; out[1] = 'd';
-    out[2] = (char)('a' + (slot >= 0 && slot < 5 ? slot : 0));
+    out[2] = (char)('a' + (slot >= 0 && slot < 6 ? slot : 0));
     out[3] = '\0';
 }
 
