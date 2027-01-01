@@ -32,6 +32,11 @@ int sched_pick_ready(const uint8_t *ready, const uint64_t *vruntime,
 /* 1 when the running task keeps the CPU for the rest of its quantum. */
 int sched_keep_current(int cur_level, int new_level, int slice_left);
 
+/* 1 when a same-level READY peer with vruntime <= the current task's takes
+ * the CPU now, inside the quantum: weighted fairness at tick granularity. */
+int sched_peer_preempts(int cur_level, int new_level, uint64_t cur_vtime,
+                        uint64_t new_vtime);
+
 /* Boot self-test: prints markers and panics on a mismatch. */
 void sched_selftest(void);
 

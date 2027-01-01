@@ -8189,6 +8189,56 @@ def scenario_actions(sc, mon, W, H):
         if kpid not in procs_after or bpid not in procs_after:
             raise SystemExit("memisol: a surviving window died with the fault")
 
+        # Cross-process memory protection (0.1.884): memvictim owns the page
+        # at 0x12000000. memattack own maps the same virtual address and must
+        # see its own zero page (never the victim's magic value); memattack
+        # wild writes the address without mapping it and must be killed with
+        # SIGSEGV while the victim's page stays intact and the shell survives.
+        vstart = len(read_log())
+        mon.type_fast("memvictim\n")
+        vend, vm = wait_serial_after(
+            vstart, r"proc: spawned /bin/memvictim as pid (\d+)")
+        vpid = int(vm.group(1))
+        wait_serial_after(
+            vend, r"\[memvictim\] ready pid %d magic cafebabe" % vpid,
+            timeout=15)
+
+        start = len(read_log())
+        mon.type_fast("memattack own\n")
+        aend, am = wait_serial_after(
+            start, r"proc: spawned /bin/memattack as pid (\d+)")
+        wait_serial_after(
+            aend, r"\[memattack\] own copy isolated \(zero page, not victim magic\)",
+            timeout=15)
+        wait_serial_after(aend, r"shell: memattack exited with 0", timeout=15)
+
+        start = len(read_log())
+        mon.type_fast("memattack wild\n")
+        wend, wm = wait_serial_after(
+            start, r"proc: spawned /bin/memattack as pid (\d+)")
+        wpid = int(wm.group(1))
+        wend, _ = wait_serial_after(
+            start, r"CPU EXCEPTION: page fault \(ring 3\)", timeout=15)
+        wend, _ = wait_serial_after(
+            wend, r"proc: pid %d /bin/memattack faulted at 0x12000000, rip "
+                  r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)" % wpid,
+            timeout=15)
+        wait_serial_after(wend, r"shell: memattack exited with -11", timeout=15)
+        if "[memattack] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("memisol: memattack survived the wild write")
+
+        wait_serial_after(
+            vstart, r"\[memvictim\] intact pid %d magic cafebabe" % vpid,
+            timeout=20)
+        wait_serial_after(vstart, r"shell: memvictim exited with 0", timeout=15)
+        if "[memvictim] CORRUPTED" in read_log():
+            raise SystemExit("memisol: victim memory was corrupted by attacker")
+        mark = len(read_log())
+        mon.type_fast("echo memprot ok\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        print("    ok: memprot -> pid %d attacker killed (-11) at 0x12000000, "
+              "victim %d page intact" % (wpid, vpid))
+
         # The surviving window still receives its line and exits cleanly.
         sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
         ids = sigs[-1].split()
@@ -8271,6 +8321,32 @@ def scenario_actions(sc, mon, W, H):
                     timeout=10)
             except SystemExit:
                 misses += 1
+
+        # Signals (0.1.884): real SIGCHLD on child death, SIGTERM and SIGINT
+        # default kills with the child's code reported by wait() (-15 / -2),
+        # handlers that run and let the process continue, and ordinary exit
+        # codes recovered by wait() (42, 7).
+        start = len(read_log())
+        mon.type_fast("sigproof\n")
+        end, sm = wait_serial_after(
+            start, r"proc: spawned /bin/sigproof as pid (\d+)")
+        spid = int(sm.group(1))
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] wait code 42 \+ SIGCHLD handler ran", timeout=30)
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] wait code 7 recovered", timeout=20)
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] SIGTERM default killed child code -15", timeout=20)
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] SIGTERM handler ran and process survived", timeout=20)
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] SIGINT handler ran and process survived", timeout=20)
+        end, _ = wait_serial_after(
+            end, r"\[sigproof\] SIGINT default killed child code -2", timeout=20)
+        end, _ = wait_serial_after(end, r"\[sigproof\] ALL OK", timeout=20)
+        wait_serial_after(end, r"shell: sigproof exited with 0", timeout=20)
+        print("    ok: signals -> sigproof pid %d (SIGCHLD, SIGTERM, SIGINT, "
+              "wait codes) ALL OK" % spid)
 
         pmm1, procs1, fds1, udp1 = memstate()
         fd_leak = max(0, fds1 - fds0)

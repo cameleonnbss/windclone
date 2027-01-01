@@ -2703,3 +2703,41 @@ maintenant (printf %s corrige en 0.1.879).
   (sh 204/0, text 362/0, coreutils 308/0, awk 102/0, make 209/209, etc.) ;
   `make -n windclone.iso` rc=0. Non verifie localement : `test-rust`
   (pas de rustc dans cet environnement), deja execute par la CI release.
+
+## Noyau 0.1.884 : ordonnanceur, memoire protegee, signaux, Limine
+
+- **Ordonnanceur equitable au tick.** `wc_sched::peer_preempts()` (Rust, exporte par
+  `sched.c`) dit qu'une tache PRETE du meme niveau dont le vruntime est inferieur ou
+  egal a celui de la tache courante prend le CPU tout de suite, meme s'il reste des
+  ticks dans son quantum. Avant, `keep_current()` gardait la tache courante jusqu'a
+  la fin de son quantum de 4 ticks : deux boucles de meme priorite derivation d'un
+  quantum entier (scenario `multitask` : 11 vs 7 ticks sur 18 ticks charges dans une
+  fenetre de 80 ticks). Mesure apres correction : 9/9 puis 30/30 ticks sur deux
+  boots, ecart maximal d'un tick. La garde anti-famine (`PROC_STARVE_TICKS`) et les
+  niveaux de priorite restent en place ; un processus qui boucle ne gele pas le
+  systeme (budget `WC_VISIT_SLICES` rend la main a la boucle d'inactivite).
+- **Memoire protegee entre processus.** Chaque processus a son CR3 et ses pages
+  privees ; `fork()` partage les pages en copy-on-write (`PTE_COW`, `proc_cow_*`),
+  la faute de page utilisateur est traitee par `proc_page_fault_cow()` /
+  `proc_page_fault_demand()` et une faute non recuperable tue seulement le processus
+  fautif (`proc_fault_exit`, code `-11`). Preuve QEMU etendue (scenario `memisol`,
+  programmes `/bin/memvictim` et `/bin/memattack`) : `memattack own` mappe la meme
+  adresse virtuelle 0x12000000 et lit sa propre page zero (jamais la valeur magique
+  de la victime) ; `memattack wild` ecrit cette adresse sans la mapper, prend une
+  faute de page en ring 3 et meurt seul (`code -11`) ; `memvictim` relit sa page
+  intacte et rend 0 ; le shell et les autres fenetres continuent.
+- **Signaux reels.** `wake_parent()` envoie `SIGCHLD` au parent a chaque mort
+  d'enfant (pas sur un arret), apres avoir repondu a un `waitpid()` bloque : le
+  handler s'execute et `wait()` rend quand meme le pid et le code. `/bin/sigproof`
+  (scenario `killclean`) prouve : codes de sortie 42 et 7 rendus par `wait()`,
+  `SIGCHLD` delivre, `SIGTERM` par defaut tue un enfant endormi (code -15) et avec
+  handler le processus continue, `SIGINT` avec handler est delivre et par defaut
+  tue l'enfant (code -2). Ctrl+C au clavier tue le processus au premier plan
+  (`proc_signal_group_kernel`), jamais le shell : 20 cycles sans fuite ni rate dans
+  `killclean`.
+- **Recuperation Limine robuste.** `tools/build/fetch-limine.sh` essaie jusqu'a 5
+  fois, avec backoff, trois sources (archive GitHub de la branche, miroir codeload,
+  branche `limine-binary`), valide l'archive (gzip, tar, chaque fichier present et
+  non vide) avant de remplacer `limine/` par copie etagee, et laisse une copie
+  precedente intacte en cas d'echec. `build.yml` et le job `iso` ne sont pas
+  modifies ; tous les jobs qui appellent ce script en profitent.

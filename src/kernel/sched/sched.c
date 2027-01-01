@@ -21,6 +21,8 @@ extern uint64_t wc_sched_min_vtime(const uint8_t *runnable,
 extern int wc_sched_pick_ready(const uint8_t *ready, const uint64_t *vruntime,
                                int count, int from, int exclude);
 extern int wc_sched_keep_current(int cur_level, int new_level, int slice_left);
+extern int wc_sched_peer_preempts(int cur_level, int new_level,
+                                  uint64_t cur_vtime, uint64_t new_vtime);
 
 uint64_t sched_weight(int priority)
 {
@@ -52,6 +54,12 @@ int sched_pick_ready(const uint8_t *ready, const uint64_t *vruntime,
 int sched_keep_current(int cur_level, int new_level, int slice_left)
 {
     return wc_sched_keep_current(cur_level, new_level, slice_left);
+}
+
+int sched_peer_preempts(int cur_level, int new_level, uint64_t cur_vtime,
+                        uint64_t new_vtime)
+{
+    return wc_sched_peer_preempts(cur_level, new_level, cur_vtime, new_vtime);
 }
 
 static void scheck(const char *name, long long got, long long want)
@@ -97,6 +105,13 @@ void sched_selftest(void)
     scheck("higher preempts", sched_keep_current(2, 1, 3), 0);
     scheck("same keeps", sched_keep_current(2, 2, 3), 1);
     scheck("spent yields", sched_keep_current(2, 2, 0), 0);
+
+    /* Weighted fairness inside a quantum: a same-level READY peer whose
+     * vruntime is at or below ours takes the CPU at once. */
+    scheck("fair peer preempts", sched_peer_preempts(1, 1, 256, 128), 1);
+    scheck("fair peer ties", sched_peer_preempts(1, 1, 256, 256), 1);
+    scheck("peer behind waits", sched_peer_preempts(1, 1, 128, 256), 0);
+    scheck("other level holds", sched_peer_preempts(1, 0, 256, 128), 0);
     serial_write("rust: weights/levels/quanta, vruntime pick and preemption rule ok\n");
     serial_write("step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)\n");
 }

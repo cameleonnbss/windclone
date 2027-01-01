@@ -113,6 +113,15 @@ pub fn keep_current(cur_level: i32, new_level: i32, slice_left: i32) -> bool {
     new_level >= cur_level && slice_left > 0
 }
 
+/// True when a READY peer must take the CPU at once instead of letting the
+/// running task keep the rest of its quantum: same scheduling level and the
+/// peer's virtual runtime is at or below the current task's (after the tick
+/// was charged). Weighted fairness then holds at tick granularity instead of
+/// once per quantum, so equal-priority tasks cannot drift by a whole quantum.
+pub fn peer_preempts(cur_level: i32, new_level: i32, cur_vtime: u64, new_vtime: u64) -> bool {
+    new_level == cur_level && new_vtime <= cur_vtime
+}
+
 #[no_mangle]
 pub extern "C" fn wc_sched_weight(priority: i32) -> u64 {
     weight(priority)
@@ -166,6 +175,20 @@ pub extern "C" fn wc_sched_pick_ready(
 #[no_mangle]
 pub extern "C" fn wc_sched_keep_current(cur_level: i32, new_level: i32, slice_left: i32) -> i32 {
     if keep_current(cur_level, new_level, slice_left) {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wc_sched_peer_preempts(
+    cur_level: i32,
+    new_level: i32,
+    cur_vtime: u64,
+    new_vtime: u64,
+) -> i32 {
+    if peer_preempts(cur_level, new_level, cur_vtime, new_vtime) {
         1
     } else {
         0
@@ -240,5 +263,17 @@ mod tests {
         // Spent quantum lets same-or-lower level take over.
         assert!(!keep_current(2, 2, 0));
         assert!(!keep_current(2, 3, 0));
+    }
+
+    #[test]
+    fn fair_peer_preempts_inside_quantum() {
+        // Equal level and a peer at or below our vruntime: the peer runs now,
+        // even while the current quantum has ticks left.
+        assert!(peer_preempts(1, 1, 256, 128));
+        assert!(peer_preempts(1, 1, 256, 256));
+        // A peer behind on vruntime cannot preempt a same-level task.
+        assert!(!peer_preempts(1, 1, 128, 256));
+        // Different level never uses this rule: quantum hold decides.
+        assert!(!peer_preempts(1, 0, 256, 128));
     }
 }

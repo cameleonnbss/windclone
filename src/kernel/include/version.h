@@ -55,5 +55,10 @@
 
 /* 0.1.883 : navigateur, iframe enfant reel, canvas 2D, details/summary, HTTP/2 mono-flux documente. */
 
-#define WC_VERSION "0.1.883"
+/* 0.1.884 : ordonnanceur equitable au tick (multitask stable), memoire
+ * protegee prouvee entre processus (memvictim/memattack), signaux reels
+ * (SIGCHLD a la mort d'un enfant, SIGTERM/SIGINT, codes de wait),
+ * recuperation Limine retentee dans fetch-limine.sh. */
+
+#define WC_VERSION "0.1.884"
 #endif

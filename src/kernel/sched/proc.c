@@ -2352,14 +2352,18 @@ static void wake_parent(int c, int code)
     struct proc *cc = &table[c];
     if (cc->parent == 0)
         return;                 /* a boot demo has no parent to notify */
+    /* SIGCHLD (0.1.884): every death of a child queues SIGCHLD for its parent,
+     * whether or not the parent is inside wait(). The wait wake below answers
+     * a blocked wait() first; the signal stays pending and is delivered when
+     * the parent resumes, so a handler runs and wait() still returns the pid
+     * and the exit code. A stop event is not a death and sends nothing. */
+    int dead = (cc->state == PROC_EXITED);
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *pp = &table[i];
         if (pp->pid != cc->parent)
             continue;
         if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
-            !pp->wake_pending) {
-            if (!wait_filter_matches(pp->wait_pid, cc))
-                return;         /* waiting for a different child */
+            !pp->wake_pending && wait_filter_matches(pp->wait_pid, cc)) {
             int pid = cc->pid;
             uint64_t v = proc_min_vtime();
             PROC_SET_STATE(pp, PROC_READY);
@@ -2381,6 +2385,8 @@ static void wake_parent(int c, int code)
             cc->wake_code = 0;
             cc->name[0] = '\0';
         }
+        if (dead)
+            proc_sig_notify(pp, SIGCHLD);
         break;
     }
 }
@@ -2736,7 +2742,17 @@ int proc_timer_preempt(struct syscall_frame *f)
     if (n >= 0 && !table[n].wake_boost) {
         int cur_level = sched_level(table[c].priority);
         int new_level = sched_level(table[n].priority);
-        if (sched_keep_current(cur_level, new_level, table[c].slice_left))
+        /* Weighted fairness at tick granularity (0.1.884): a same-level peer
+         * whose vruntime is at or below the current task's preempts at once,
+         * even inside the quantum. Without this the quantum hold let a task
+         * run a full 4-tick burst past its share, and two equal-priority
+         * spinning tasks drifted by one whole quantum (multitask measured
+         * 11 vs 7 ticks over 18 charged ticks in an 80 tick window). */
+        int fair_peer = sched_peer_preempts(cur_level, new_level,
+                                            table[c].vruntime,
+                                            table[n].vruntime);
+        if (!fair_peer &&
+            sched_keep_current(cur_level, new_level, table[c].slice_left))
             n = -1;                 /* current keeps the CPU for its quantum */
     }
     /* Starvation guard (v0.1.786): a READY task that has waited
