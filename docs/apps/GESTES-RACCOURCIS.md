@@ -208,6 +208,27 @@ sur WordPad et Photos, Win+gauche/droite/haut/bas, collage dans les quatre
 coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
 `captures/lot47-gestes-dossier.png` et `captures/lot47-gestes-coin.png`.
 
+## Recherche récursive dans l'Explorateur — 0.1.906
+
+La barre de recherche de l'Explorateur couvre désormais le dossier affiché et
+**tous ses sous-dossiers**, comme Windows 11. Sans recherche par nom, la liste
+reste limitée au dossier courant.
+
+- Les résultats imbriqués affichent leur chemin relatif (par exemple
+  `Sous/rapport-cible.txt`) et gardent leur chemin complet pour l'ouverture,
+  la copie, la suppression et les propriétés.
+- Les filtres Type / Date / Taille restent combinés à la recherche et
+  s'appliquent aussi aux éléments des sous-dossiers ; les dossiers et fichiers
+  cachés restent masqués sauf si « Éléments masqués » est activé.
+- Journaux série : `wm: explorer search "<requête>" <n> results recursive`
+  quand au moins un résultat vient d'un sous-dossier, puis les journaux
+  existants `explorer: search filter ...`, `explorer: search results <n>` et
+  `explorer: search order <chemins relatifs>`.
+- Scénario QEMU `exdeep` : crée `/docs/Profond/Sous/rapport-cible.txt` et
+  `/docs/Profond/visible.txt`, ouvre `Profond` (2 éléments), cherche `cible`
+  et vérifie le résultat unique `Sous/rapport-cible.txt`, puis Échap revient à
+  la liste des 2 éléments.
+
 ## Fidélité Windows 11 — 0.1.867
 
 - **Win+X (menu Liens rapides)** : panneau ancré en bas à gauche (272 px,

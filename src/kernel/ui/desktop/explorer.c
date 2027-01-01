@@ -1277,15 +1277,23 @@ static void ex_scan(void)
         const char *rest = de.name + plen + 1;
         if (*rest == '\0')
             continue;
-        /* A name below a child folder is not part of this folder's list.
-         * The search field filters only the folder currently displayed. */
+        /* A name below a child folder is not part of the current listing,
+         * except while a search by name is active: Windows 11 searches the
+         * displayed folder and all of its subfolders. */
         int nested = 0;
         for (const char *p = rest; *p != '\0'; p++)
             if (*p == '/') { nested = 1; break; }
-        if (nested)
+        if (nested && ex_filter_len <= 0)
             continue;
+        if (nested && !ex_show_hidden) {
+            int hidden_seg = 0;
+            for (const char *p = rest; *p != '\0'; p++)
+                if (*p == '.' && (p == rest || p[-1] == '/')) { hidden_seg = 1; break; }
+            if (hidden_seg)
+                continue;
+        }
         /* Hide Recycle Bin sidecar files (.orig) from the listing. */
-        if (!nested && strcmp(ex_path, tr("recycle_bin")) == 0) {
+        if (strcmp(ex_path, tr("recycle_bin")) == 0) {
             int rl = ex_len(rest);
             if (rl > 5 && strcmp(rest + rl - 5, ".orig") == 0)
                 continue;
@@ -1398,11 +1406,19 @@ static void ex_scan(void)
 
     ex_count = n;
     if (ex_filter_len > 0) {
+        int deep = 0;
+        for (int i = 0; i < n; i++) {
+            for (const char *p = ex_rows[i].name; *p; p++)
+                if (*p == '/') { deep = 1; break; }
+            if (deep) break;
+        }
         serial_write("wm: explorer search \"");
         serial_write(ex_filter);
         serial_write("\" ");
         serial_write_dec((uint64_t)n);
-        serial_write(" results\n");
+        serial_write(" results");
+        if (deep) serial_write(" recursive");
+        serial_write("\n");
     }
     if (ex_filters_active()) {
         const char *scol = ex_sort_col == 0 ? "name" : ex_sort_col == 1 ? "date" :

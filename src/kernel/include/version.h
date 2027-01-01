@@ -139,5 +139,9 @@
  * par ordre numerique puis /etc/rc.local, journalisation, et superviseur
  * PID 1 relancant les entrees respawn de /etc/inittab. */
 
-#define WC_VERSION "0.1.904"
+/* 0.1.906 : coquille Windows 11, Explorateur : la recherche par nom couvre
+ * le dossier affiche et tous ses sous-dossiers (chemins relatifs dans les
+ * resultats, filtres type/date/taille conserves, parcours normal inchange). */
+
+#define WC_VERSION "0.1.906"
 #endif
