@@ -89,5 +89,10 @@
  * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
  * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
 
-#define WC_VERSION "0.1.892"
+/* 0.1.893 : Parametres > Applications, desinstallation reelle prouvee par
+ * un scenario QEMU dedie (w11891u) : installation d'une appli dans /bin,
+ * liste lue depuis le disque, bouton Desinstaller qui retire le fichier et
+ * l'entree du menu Demarrer, liste reconstruite sans l'appli. */
+
+#define WC_VERSION "0.1.893"
 #endif
