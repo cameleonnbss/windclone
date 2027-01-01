@@ -2045,3 +2045,16 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   communs et enfants, barres de defilement, `StretchBlt`/`AlphaBlend`/
   `TransparentBlt`/`SaveDC`/`RestoreDC`, tests `hello_compat.c` et
   `test-pe.py` sont du code original WindClone sous licence MIT.
+
+## Lot WinCraft 0.1.893 (lapis, verrues, table à 3 offres, armure sur le bras)
+
+- **Aucune nouvelle ressource libre** : les tuiles du minerai de lapis
+  (teinte bleue de la tuile `iron_ore` CC0), de la verrue du Nether
+  (teinte cramoisie de la tuile `tall_grass` CC0) et son icône d'objet,
+  ainsi que les bandes d'armure du bras (teintes de la tuile de bras CC0
+  `wchand_arm`) sont dérivées par calcul des PNG déjà présents du pack
+  **Rosources** (commit `34750d94af81dedf25aab2642b97da24f494e12e`,
+  licence **CC0 1.0 Universal**, texte dans
+  `resources/games/wincraft/LICENCE-Rosources.txt`). Le bandeau de la
+  table d'enchantement et l'écran à 3 offres sont dessinés par le moteur
+  (rectangles et texte), sans image externe.

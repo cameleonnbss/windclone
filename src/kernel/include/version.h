@@ -89,5 +89,10 @@
  * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
  * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
 
-#define WC_VERSION "0.1.892"
+/* 0.1.893 : WinCraft, suite : minerai de lapis et verrues du Nether a leur
+ * place reelle, table d'enchantement a 3 emplacements (tirage derive de la
+ * graine, cout en niveaux et en lapis, 7 enchantements aux effets reels),
+ * armure visible sur le bras en vue subjective. */
+
+#define WC_VERSION "0.1.893"
 #endif

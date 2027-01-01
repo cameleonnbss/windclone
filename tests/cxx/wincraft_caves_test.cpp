@@ -33,12 +33,16 @@ static int blocks_in_world(int block)
 int main(void)
 {
     /* ---- ore table ---- */
-    ck(WC_ORE_KINDS == 5, "five ore kinds");
+    ck(WC_ORE_KINDS == 6, "six ore kinds");
     ck(wc_ores[WC_ORE_COAL].block == WC_B_COAL_ORE, "coal block id");
     ck(wc_ores[WC_ORE_IRON].block == WC_B_IRON_ORE, "iron block id");
     ck(wc_ores[WC_ORE_GOLD].block == WC_B_GOLD_ORE, "gold block id");
     ck(wc_ores[WC_ORE_DIAMOND].block == WC_B_DIAMOND_ORE, "diamond block id");
     ck(wc_ores[WC_ORE_REDSTONE].block == WC_B_REDSTONE_ORE, "redstone block id");
+    ck(wc_ores[WC_ORE_LAPIS].block == WC_B_LAPIS_ORE, "lapis block id");
+    ck(wc_ores[WC_ORE_LAPIS].max_y == 14, "lapis band ends at Y 14");
+    ck(wc_ores[WC_ORE_LAPIS].max_y > wc_ores[WC_ORE_GOLD].max_y &&
+       wc_ores[WC_ORE_REDSTONE].max_y > wc_ores[WC_ORE_LAPIS].max_y, "lapis between redstone and gold");
     ck(wc_ores[WC_ORE_COAL].max_y > wc_ores[WC_ORE_IRON].max_y, "coal above iron");
     ck(wc_ores[WC_ORE_IRON].max_y > wc_ores[WC_ORE_REDSTONE].max_y, "iron above redstone");
     ck(wc_ores[WC_ORE_REDSTONE].max_y > wc_ores[WC_ORE_GOLD].max_y, "redstone above gold");
@@ -74,6 +78,7 @@ int main(void)
                 if (ore == WC_B_DIAMOND_ORE && y > 8) hi_bad++;
                 if (ore == WC_B_GOLD_ORE && y > 13) hi_bad++;
                 if (ore == WC_B_REDSTONE_ORE && y > 16) hi_bad++;
+                if (ore == WC_B_LAPIS_ORE && y > 14) hi_bad++;
                 if (ore == WC_B_IRON_ORE && y > 24) hi_bad++;
                 if (ore == WC_B_COAL_ORE && y > 36) hi_bad++;
             }

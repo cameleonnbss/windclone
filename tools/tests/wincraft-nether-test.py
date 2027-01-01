@@ -194,10 +194,10 @@ def run(proc):
         print("PASS: standing in the portal enters the Nether")
     except RuntimeError:
         fail("the player did not enter the Nether from the portal")
-    DIM_RE = r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+) bricks=(\d+) fence=(\d+)"
+    DIM_RE = r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+) bricks=(\d+) fence=(\d+) wart=(\d+)"
     if check(DIM_RE, "the Nether dimension is generated", 15, pe):
         mn = wait_for(DIM_RE, 2, pe)
-        nr, ss, gl, qz, lv, nb, nf = [int(v) for v in mn.groups()]
+        nr, ss, gl, qz, lv, nb, nf, wt = [int(v) for v in mn.groups()]
         if nr > 0 and gl > 0 and qz > 0 and lv > 0:
             print("PASS: Nether blocks generated (netherrack=%d soul_sand=%d glowstone=%d quartz=%d lava=%d)" % (nr, ss, gl, qz, lv))
         else:
@@ -207,6 +207,10 @@ def run(proc):
             print("PASS: Nether fortress generated (bricks=%d fence=%d)" % (nb, nf))
         else:
             fail("no Nether fortress in the first window: bricks=%d fence=%d" % (nb, nf))
+        if wt > 0:
+            print("PASS: nether wart grows on soul sand in the Nether (wart=%d)" % wt)
+        else:
+            fail("no nether wart plant in the first Nether window (wart=%d)" % wt)
     try:
         mf = wait_for(r"wincraft: nether fortress x=(-?\d+) y=(-?\d+) z=(-?\d+)", 5, pe)
         fx, fy, fz = [int(v) for v in mf.groups()]

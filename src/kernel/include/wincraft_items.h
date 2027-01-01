@@ -122,6 +122,10 @@ enum {
     WC_B_NETHER_BRICK_FENCE,
     /* lot 0.1.883: enchanting table (obsidian, diamonds and a book) */
     WC_B_ENCHANTING_TABLE,
+    /* lot 0.1.893: lapis ore in the stone, nether wart crop on soul sand
+     * (appended after the table so every earlier id keeps its value) */
+    WC_B_LAPIS_ORE,
+    WC_B_NETHER_WART,
     WC_BLOCK_COUNT
 };
 
@@ -182,7 +186,23 @@ enum {
     WC_I_LEATHER_HELMET, WC_I_LEATHER_CHESTPLATE, WC_I_LEATHER_LEGGINGS, WC_I_LEATHER_BOOTS,
     WC_I_IRON_HELMET, WC_I_IRON_CHESTPLATE, WC_I_IRON_LEGGINGS, WC_I_IRON_BOOTS,
     WC_I_DIAMOND_HELMET, WC_I_DIAMOND_CHESTPLATE, WC_I_DIAMOND_LEGGINGS, WC_I_DIAMOND_BOOTS,
+    /* lot 0.1.893: nether wart harvested on soul sand in the Nether */
+    WC_I_NETHER_WART,
     WC_ITEM_COUNT
+};
+
+/* Lot 0.1.893: enchantments (shared enum for the C engine log and the C++
+ * logic): level 0 = absent, 1..7 = level, three bits per enchantment in the
+ * packed integer stored per stack and per worn armor piece. */
+enum {
+    WC_ENCH_POWER = 0,       /* bow: shot damage + (L+1)/2 */
+    WC_ENCH_PROTECTION,      /* armor: +4 % less damage per level (EPF) */
+    WC_ENCH_EFFICIENCY,      /* tools, shears: mining speed x(1 + L*L) */
+    WC_ENCH_UNBREAKING,      /* durable items: only 1 use in (L+1) wears it */
+    WC_ENCH_KNOCKBACK,       /* sword: knockback + 3 blocks/s per level */
+    WC_ENCH_SHARPNESS,       /* sword: melee damage + (L+1)/2 */
+    WC_ENCH_LOOTING,         /* sword: extra loot on a kill */
+    WC_ENCH_N
 };
 
 /* Which half a stair takes from the clicked face, like Minecraft: the
@@ -205,7 +225,8 @@ enum {
     WC_SC_FURNACE,
     WC_SC_PAUSE,
     WC_SC_DEAD,
-    WC_SC_WORLDS
+    WC_SC_WORLDS,
+    WC_SC_ENCHANT   /* lot 0.1.893: enchanting table, 3 offers */
 };
 
 /* Menu actions returned by wcui_click() to the C engine. */
@@ -238,7 +259,8 @@ enum {
     WC_ACT_WORLDS_CREATE,
     WC_ACT_WORLDS_LOAD,
     WC_ACT_WORLDS_DELETE,
-    WC_ACT_WORLDS_BACK
+    WC_ACT_WORLDS_BACK,
+    WC_ACT_ENCHANT   /* lot 0.1.893: one enchantment bought at the table */
 };
 
 #endif

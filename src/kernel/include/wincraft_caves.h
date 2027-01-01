@@ -19,6 +19,7 @@ enum {
     WC_ORE_GOLD,
     WC_ORE_DIAMOND,
     WC_ORE_REDSTONE,
+    WC_ORE_LAPIS,       /* lot 0.1.893: lapis lazuli, same deep band as redstone */
     WC_ORE_KINDS
 };
 
@@ -36,7 +37,8 @@ static const struct wc_ore_rule wc_ores[WC_ORE_KINDS] = {
     /* iron     */ { "iron",     WC_B_IRON_ORE,     1, 24,  60 },
     /* gold     */ { "gold",     WC_B_GOLD_ORE,     1, 13,  10 },
     /* diamond  */ { "diamond",  WC_B_DIAMOND_ORE,  1,  8,   4 },
-    /* redstone */ { "redstone", WC_B_REDSTONE_ORE, 1, 16,  16 }
+    /* redstone */ { "redstone", WC_B_REDSTONE_ORE, 1, 16,  16 },
+    /* lapis    */ { "lapis",    WC_B_LAPIS_ORE,    1, 14,  14 }
 };
 
 /* Caves: lava lakes sit at or below this layer, the roof (top layers of a
