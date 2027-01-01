@@ -203,5 +203,9 @@
 /* 0.1.917 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.917"
+/* 0.1.918 : base Unix : options courtes et longues pour toutes les commandes
+ * du shell (ls, cp, mv, rm, mkdir, tar, grep, ps, find...), option deja
+ * presente non reproposee, -- seul liste tout, ligne longue redessinee sur
+ * plusieurs lignes, scenario invite unixsh4 + test hote pty. */
+#define WC_VERSION "0.1.918"
 #endif

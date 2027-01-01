@@ -16243,6 +16243,94 @@ def run_shelltest_scenario(iso, shot=None):
     print("    ok: shelltest -> sh /tmp/shelltest.sh (ALL OK) + interactive heredocs")
 
 
+def run_unixsh4_scenario(iso, shot=None):
+    """Interactive shell scenario (0.1.917): launches `/bin/sh` in the desktop
+    terminal and sends the fixed unixsh4 keystroke sequence (middle edit, Up
+    history, Ctrl+R preview, !-2, option completion), then runs
+    rootfs/tmp/unixsh4.sh to validate the produced files and history lines."""
+    disk = _fresh_disk("unixsh4")
+    log, monp, qmpp = ("/tmp/wc-unixsh4.log", "/tmp/wc-unixsh4-mon",
+                       "/tmp/wc-unixsh4-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_text("sh\n")
+        time.sleep(1.2)
+
+        def run_line(text):
+            mon.type_text(text)
+            time.sleep(0.4)
+
+        run_line("echo alpha_one\n")
+        run_line("echo beta_two\n")
+        run_line("echo gamma_three\n")
+        run_line("echo data > /tmp/wc_unixsh4_a\n")
+
+        # Middle edit: echo wrld + Left*3 + o -> echo world
+        mon.type_text("echo wrld")
+        time.sleep(0.2)
+        for _ in range(3):
+            mon.key("left")
+            time.sleep(0.08)
+        mon.type_text("o\n")
+        time.sleep(0.5)
+
+        # Up arrow recalls echo world; append " ok".
+        mon.key("up")
+        time.sleep(0.2)
+        mon.type_text(" ok\n")
+        time.sleep(0.5)
+
+        # Ctrl+R preview must show the candidate before Tab accepts it.
+        mark = len(read_log())
+        mon.key("ctrl-r")
+        time.sleep(0.2)
+        mon.type_text("beta")
+        wait_serial_after(mark, r"\(reverse-i-search\) beta -> echo beta_two", 15)
+        mon.key("tab")
+        time.sleep(0.25)
+        mon.type_text("\n")
+        time.sleep(0.5)
+
+        # !-2 recalls echo world ok.
+        mark = len(read_log())
+        mon.type_text("!-2\n")
+        wait_serial_after(mark, r"\nworld ok\n", 15)
+        time.sleep(0.3)
+
+        # Option completion: cp --rec<Tab> -> cp --recursive 
+        mark = len(read_log())
+        mon.type_text("cp --rec")
+        time.sleep(0.25)
+        mon.key("tab")
+        time.sleep(0.25)
+        mon.type_text("/tmp/wc_unixsh4_a /tmp/wc_unixsh4_b\n")
+        wait_serial_after(mark, r"cp --recursive /tmp/wc_unixsh4_a /tmp/wc_unixsh4_b", 15)
+        time.sleep(0.4)
+
+        mark = len(read_log())
+        mon.type_text("cat /tmp/wc_unixsh4_b\n")
+        wait_serial_after(mark, r"\ndata\n", 15)
+        time.sleep(0.3)
+        run_line("history > /tmp/wc_unixsh4_hist\n")
+
+        mark = len(read_log())
+        run_line("sh /tmp/unixsh4.sh\n")
+        wait_serial_after(mark, r"unixsh4: ALL OK", 20)
+        time.sleep(0.4)
+        mon.type_text("exit\n")
+        time.sleep(0.5)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixsh4 -> interactive sh keystrokes + validator")
+
+
 def run_texttools_scenario(iso, shot=None):
     """sed/grep/awk self-test (0.1.595): types `sh /tmp/texttest.sh` in the
     desktop terminal and waits for the marker printed by rootfs/tmp/texttest.sh."""
@@ -37748,6 +37836,9 @@ def main():
         run_unix770_scenario(iso, shot, sc, "unixsh3.sh",
                              r"unixsh3: ALL OK", 180)
         return
+    if sc == "unixsh4":
+        run_unixsh4_scenario(iso, shot)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -38060,6 +38151,7 @@ def main():
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
             ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
+            ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),
