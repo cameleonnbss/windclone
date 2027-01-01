@@ -217,6 +217,7 @@ static int g_ntab[7];
 
 static int g_score, g_moves;
 static int g_won;                /* 1 when the four foundations are complete */
+static int g_banner_painted;     /* 1 once the victory banner was drawn on screen */
 static int g_test_lot12;         /* --test-lot12: win + double click self-test */
 static DWORD g_last_click_ms;    /* double click: time of the previous click */
 static int g_last_click_slot;
@@ -799,6 +800,7 @@ static void deal_game(void)
     g_cursor = 0;
     g_undo_n = 0;
     g_won = 0;
+    g_banner_painted = 0;
     g_last_click_ms = 0;
     g_last_click_slot = -1;
     int d = 0;
@@ -1026,6 +1028,12 @@ static void render_frame(void)
     }
     frame_rect(cx - 2, cy - 2, CARD_W + 4, CARD_H + 4, C_CURS);
     frame_rect(cx - 1, cy - 1, CARD_W + 2, CARD_H + 2, C_CURS);
+    /* Victory banner behind the GDI "YOU WIN!" text (see draw_victory_text). */
+    if (g_won) {
+        fill_rect(100, 168, 312, 72, 0x102030ul);
+        frame_rect(99, 167, 314, 74, C_SEL);
+        frame_rect(100, 168, 312, 72, C_SEL);
+    }
     /* HUD updated in the same pass */
     {
         char *h = g_hud;
@@ -1627,6 +1635,30 @@ static void poll_input(void)
 }
 
 /* --- window ------------------------------------------------------------- */
+/* Draw the clear victory message over the board with a large GDI font. */
+static void draw_victory_text(HDC dc)
+{
+    if (!g_won)
+        return;
+    HFONT f = CreateFontA(-32, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, "Segoe UI");
+    HFONT old = 0;
+    if (f)
+        old = (HFONT)SelectObject(dc, f);
+    SetBkMode(dc, 1 /* TRANSPARENT */);
+    SetTextColor(dc, RGB(255, 224, 32));
+    RECT r;
+    r.left = 100; r.top = 168; r.right = 412; r.bottom = 240;
+    DrawTextA(dc, "YOU WIN!", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (f) {
+        SelectObject(dc, old);
+        DeleteObject(f);
+    }
+    if (!g_banner_painted) {
+        g_banner_painted = 1;
+        say("pe-sol: victory banner drawn\r\n");
+    }
+}
+
 static void present(void)
 {
     /* EndPaint pushes the raster (DIB + GDI text) to the window surface. */
@@ -1638,6 +1670,7 @@ static void present(void)
                   DIB_RGB_COLORS, SRCCOPY);
     if (g_hud_len > 0)
         TextOutA(dc, 8, 5, g_hud, g_hud_len);
+    draw_victory_text(dc);
     EndPaint(g_hwnd, &ps);
 }
 
@@ -1652,6 +1685,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                           &g_bmi, DIB_RGB_COLORS, SRCCOPY);
             if (g_hud_len > 0)
                 TextOutA(dc, 8, 5, g_hud, g_hud_len);
+            draw_victory_text(dc);
         }
         EndPaint(hwnd, &ps);
         return 0;
