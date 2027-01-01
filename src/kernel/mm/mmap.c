@@ -622,6 +622,48 @@ int64_t proc_munmap_region(struct proc *p, uint64_t addr, uint64_t len)
     return 0;
 }
 
+/* Split one VMA at a page-aligned address strictly inside it. The right half
+ * takes a fresh slot; both halves share the same file descriptor reference
+ * count. Returns 0 when no slot is free. */
+static int vma_split_at(struct proc *p, struct proc_vma *v, uint64_t at)
+{
+    uint64_t vend = v->start + v->pages * 0x1000ULL;
+    if (at <= v->start || at >= vend)
+        return 1;
+    int free_slot = -1;
+    for (int j = 0; j < PROC_VMA_MAX; j++)
+        if (!p->vma[j].used) { free_slot = j; break; }
+    if (free_slot < 0)
+        return 0;
+    uint64_t delta = (at - v->start) / 0x1000ULL;
+    struct proc_vma *r = &p->vma[free_slot];
+    *r = *v;
+    r->start = at;
+    r->pages = (vend - at) / 0x1000ULL;
+    r->page_index = v->page_index + delta;
+    if (r->is_file)
+        r->file_off = v->file_off + delta * 0x1000ULL;
+    if (r->vfd >= 0)
+        (void)vfs_ref(r->vfd);
+    v->pages = delta;
+    return 1;
+}
+
+/* Put a VMA boundary at `at` when a mapping spans it, so a partial mprotect
+ * changes only the requested pages and leaves the rest of the VMA alone. */
+static int vma_split_boundary(struct proc *p, uint64_t at)
+{
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t vend = v->start + v->pages * 0x1000ULL;
+        if (at > v->start && at < vend)
+            return vma_split_at(p, v, at);
+    }
+    return 1;
+}
+
 int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
                              uint64_t prot)
 {
@@ -643,12 +685,14 @@ int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
         if (!known)
             return WC_ENOMEM;
     }
+    if (!vma_split_boundary(p, addr) || !vma_split_boundary(p, end))
+        return WC_ENOMEM;
     for (int i = 0; i < PROC_VMA_MAX; i++) {
         struct proc_vma *v = &p->vma[i];
         if (!v->used)
             continue;
         uint64_t vend = v->start + v->pages * 0x1000ULL;
-        if (v->start < end && addr < vend)
+        if (v->start >= addr && vend <= end)
             v->prot = (uint8_t)prot;
     }
 
