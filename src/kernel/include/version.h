@@ -182,5 +182,10 @@
  * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
  * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
  * ftp (mode automatique/script et commandes interactives). */
-#define WC_VERSION "0.1.912"
+/* 0.1.913 : noyau multiprocesseur : detection ACPI MADT + APIC local, reveil
+ * des AP par INIT/SIPI, trampoline reel->32->64 bits, pile par coeur, memoire
+ * et tables partagees protegees par spinlocks (PMM, kmalloc, VFS, processus,
+ * serie), test de contention 2 coeurs sur 10 000 pages sans perte ni doublon,
+ * /proc/cpuinfo multi-coeurs ; preuves QEMU -smp 2 et -smp 1. */
+#define WC_VERSION "0.1.913"
 #endif
