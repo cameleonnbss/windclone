@@ -512,6 +512,8 @@ def main():
                 what="FindFirstFileA/MoveFileA/CreateDirectoryA/DeleteFileA")
         require(r"pe-win32: cwd / temp=/tmp/ type=2", start=mark,
                 what="GetCurrentDirectoryA/GetTempPathA/GetFileType")
+        require(r"pe-win32: memmap write=ok protect=ok ro_refused=ok free=ok", start=mark,
+                what="VirtualAlloc write/read, PAGE_READONLY refusal, VirtualFree")
         require(r"pe-win32: vmem ok local=ok tls=ok", start=mark,
                 what="VirtualAlloc/VirtualProtect/VirtualFree, LocalAlloc, TLS")
         require(r"pe-win32: strings ok wide=ok", start=mark,

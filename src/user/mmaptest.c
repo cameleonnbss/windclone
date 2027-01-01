@@ -230,6 +230,45 @@ static int test_mprotect(void)
     return 0;
 }
 
+static int test_ro_write_refused(void)
+{
+    unsigned char *p = (unsigned char *)wc_mmap(0, 4096,
+        WC_PROT_READ | WC_PROT_WRITE,
+        WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+    if (p == WC_MAP_FAILED)
+        return 1;
+    p[0] = 0x5A;
+    if (p[0] != 0x5A)
+        return 2;
+    if (wc_mprotect(p, 4096, WC_PROT_READ) != 0)
+        return 3;
+    if (p[0] != 0x5A)
+        return 4;
+    long pid = wc_fork();
+    if (pid < 0)
+        return 5;
+    if (pid == 0) {
+        p[0] = 0x77;             /* read-only page: this store must fault */
+        wc_exit(0);
+    }
+    int st = 0;
+    if (wc_waitpid(pid, &st, 0) != pid)
+        return 6;
+    if (st != -11)               /* -SIGSEGV */
+        return 7;
+    if (p[0] != 0x5A)
+        return 8;
+    if (wc_mprotect(p, 4096, WC_PROT_READ | WC_PROT_WRITE) != 0)
+        return 9;
+    p[0] = 0x33;
+    if (p[0] != 0x33)
+        return 10;
+    if (wc_munmap(p, 4096) != 0)
+        return 11;
+    out("mmaptest: read-only write refused ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -240,6 +279,7 @@ void _start(int argc, char **argv)
     if ((r = test_private_file()) != 0) { out("mmaptest: FAIL private\n"); wc_exit(r); }
     if ((r = test_msync()) != 0) { out("mmaptest: FAIL msync\n"); wc_exit(r); }
     if ((r = test_mprotect()) != 0) { out("mmaptest: FAIL mprotect\n"); wc_exit(r); }
+    if ((r = test_ro_write_refused()) != 0) { out("mmaptest: FAIL rowrite\n"); wc_exit(r); }
     out("mmaptest: ALL OK\n");
     wc_exit(0);
 }

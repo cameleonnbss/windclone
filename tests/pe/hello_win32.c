@@ -34,6 +34,22 @@ const char *win32_tag = "pe-win32: start\n";
 static HANDLE hout;
 static HWND g_hwnd;
 static int g_timer_hits;
+static volatile unsigned char *g_ro_page;
+static volatile LONG g_ro_faults;
+
+static LONG CALLBACK RoVeh(PEXCEPTION_POINTERS ep)
+{
+    PEXCEPTION_RECORD er = ep->ExceptionRecord;
+    if (er->ExceptionCode == 0xC0000005 && g_ro_page != 0 &&
+        er->ExceptionInformation[1] >= (ULONG_PTR)g_ro_page &&
+        er->ExceptionInformation[1] < (ULONG_PTR)g_ro_page + 4096) {
+        DWORD oldp = 0;
+        g_ro_faults++;
+        VirtualProtect((LPVOID)g_ro_page, 4096, PAGE_READWRITE, &oldp);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 static unsigned slen(const char *s)
 {
@@ -255,13 +271,36 @@ int WINAPI WinMainCRTStartup(void)
     /* --- virtual memory and TLS ---------------------------------------- */
     unsigned char *vm = (unsigned char *)VirtualAlloc(0, 4096, MEM_COMMIT | MEM_RESERVE,
                                                       PAGE_READWRITE);
-    int vmok = vm != 0 && vm[0] == 0 && vm[4095] == 0;
+    int vm_zero = vm != 0 && vm[0] == 0 && vm[4095] == 0;
+    int vm_wr = 0, vm_prot = 0, vm_ro = 0, vm_free = 0;
     if (vm) {
         vm[0] = 0x5A;
+        vm[4095] = 0xA5;
+        vm_wr = vm[0] == 0x5A && vm[4095] == 0xA5;
         DWORD oldp = 0;
-        vmok = vmok && VirtualProtect(vm, 4096, PAGE_READWRITE, &oldp) != 0;
-        vmok = vmok && VirtualFree(vm, 0, MEM_RELEASE) != 0;
+        vm_prot = VirtualProtect(vm, 4096, PAGE_READONLY, &oldp) != 0 &&
+                  oldp == PAGE_READWRITE && vm[0] == 0x5A;
+        g_ro_page = vm;
+        g_ro_faults = 0;
+        HANDLE hv = AddVectoredExceptionHandler(1, RoVeh);
+        if (vm_prot) {
+            vm[0] = 0x77;            /* read-only: this store must fault */
+            vm_ro = g_ro_faults == 1 && vm[0] == 0x77;
+        }
+        if (hv) RemoveVectoredExceptionHandler(hv);
+        g_ro_page = 0;
+        vm_free = VirtualFree(vm, 0, MEM_RELEASE) != 0;
     }
+    int vmok = vm_zero && vm_wr && vm_prot && vm_ro && vm_free;
+    say("pe-win32: memmap write=");
+    say(vm_wr ? "ok" : "FAIL");
+    say(" protect=");
+    say(vm_prot ? "ok" : "FAIL");
+    say(" ro_refused=");
+    say(vm_ro ? "ok" : "FAIL");
+    say(" free=");
+    say(vm_free ? "ok" : "FAIL");
+    say("\n");
     unsigned char *lm = (unsigned char *)LocalAlloc(LMEM_ZEROINIT, 64);
     int lmok = lm != 0 && lm[0] == 0;
     if (lm) lm[0] = 7;

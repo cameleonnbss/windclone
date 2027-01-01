@@ -109,5 +109,11 @@
  * TERM/INT ($$ stable en substitution de commande, signaler un sh enfant),
  * rejeu ISO release. */
 
-#define WC_VERSION "0.1.897"
+/* 0.1.898 : noyau, MemMap Win32 : VirtualAlloc mappe de vraies pages
+ * physiques dans le PMM, VirtualProtect change reellement les protections
+ * des PTE (lecture seule -> refus d'ecriture), VirtualFree libere les pages
+ * (MEM_DECOMMIT/MEM_RELEASE) et win32_end libere le reste ; preuves
+ * mmaptest (refus d'ecriture) et HelloWin32.exe (MemMap). */
+
+#define WC_VERSION "0.1.898"
 #endif

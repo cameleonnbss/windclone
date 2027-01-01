@@ -1965,8 +1965,7 @@ executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
 - `tools/tests/test-pe-seh.py` : cause du flake Doom identifiee — le
   pistolet et le fusil ne tirent que sur un front montant
   (`fire && !g_fire_down` dans `tests/pe/doomwad.c`) et le test relachait
-  puis rappuyait le bouton gauche apres seulement 0,15 s (ou 0,03 s) ; sur
-  un hote TCG lent, aucune image n'etait echantillonnee entre les deux, donc
+  puis rappuyait le bouton gauche apres seulement 0,15 s (ou 0,03 s) ;   sur un hote TCG lent, aucune image n'etait echantillonnee entre les deux, donc
   `g_fire_down` restait a 1 et le tir suivant etait perdu, jusqu'a un
   timeout `fire ammo=N`. Correctif : apres chaque relachement,
   `click_left_until` attend une nouvelle ligne `pe-doom: pos ... frame=N`
@@ -1991,3 +1990,30 @@ executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
   recentre dans la fenetre Doom quand les virages a la souris l'approchent
   d'un bord : sinon un clic finissait sur une icone du bureau (image.png)
   au lieu du jeu.
+
+## MemMap Win32 0.1.898 : pages physiques, protections et liberation (issue #326)
+
+- **Memoire mappee reelle.** `VirtualAlloc(0, size, MEM_COMMIT|MEM_RESERVE,
+  PAGE_*)` reserve une plage dans les arenes Win32, alloue une vraie frame
+  PMM par page engagee, la zero et la mappe avec la protection demandee
+  (`PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE_*`, `PAGE_NOACCESS`).
+  `VirtualAlloc(addr, size, MEM_COMMIT, ...)` engage des pages dans une plage
+  deja reservee.
+- **Protection reelle.** `VirtualProtect` reecrit les PTE des pages de la
+  plage : `PAGE_READONLY` retire `PTE_WRITE`, `PAGE_EXECUTE_*` retire `PTE_NX`,
+  `PAGE_NOACCESS` demappe la page en gardant sa frame pour un remappage
+  ulterieur ; l'ancienne protection est renvoyee dans `lpflOldProtect`. Une
+  ecriture dans une page `PAGE_READONLY` declenche donc une faute d'acces
+  (`0xC0000005`) reelle, catchable par un handler vecteur.
+- **Liberation reelle.** `VirtualFree(..., MEM_DECOMMIT)` rend les frames de
+  la plage au PMM, `VirtualFree(base, 0, MEM_RELEASE)` libere toute
+  l'allocation, et `win32_end()` libere les pages restantes a la fermeture.
+  `VirtualQuery` lit l'etat et la protection reels de chaque page.
+- **Preuve.** `tests/pe/hello_win32.c` (`HelloWin32.exe`, section 9 de
+  `tools/tests/test-pe.py`) ecrit `0x5A`/`0xA5`, relit, passe la page en
+  `PAGE_READONLY` (`win32: VirtualProtect va 0x... old 0x4 new 0x2`), tente
+  l'ecriture : le handler vecteur voit la faute, remet `PAGE_READWRITE` et
+  l'instruction reprend ; `VirtualFree` libere l'allocation
+  (`win32: VirtualFree release va 0x... size 65536`). Lignes attendues :
+  `pe-win32: memmap write=ok protect=ok ro_refused=ok free=ok`, puis
+  `pe-win32: vmem ok local=ok tls=ok` et `pe: exit=0`.

@@ -60,6 +60,7 @@ before=$(mi MemFree)
 mrc=$?
 check mmaptest_rc "$mrc" 0
 check mmaptest_msg "$(grep -c 'mmaptest: ALL OK' /tmp/unixmem2.ok)" 1
+check mmaptest_rowrite_msg "$(grep -c 'mmaptest: read-only write refused ok' /tmp/unixmem2.ok)" 1
 snap
 after=$(mi MemFree)
 if [ "$after" -ge "$before" ]; then delta=$((after - before)); else delta=$((before - after)); fi

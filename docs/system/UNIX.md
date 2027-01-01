@@ -2812,3 +2812,25 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   et de `hd_expand_stream` comptait le `)` du motif de `case` comme une
   fermeture. Le tag `v0.1.894` reste en place ; le correctif est livre en
   0.1.896 (le tag `v0.1.895` appartient a un autre lot).
+
+## Noyau 0.1.898 : appels mmap/munmap/mprotect reels et refus d'ecriture (issue #326)
+
+- **Appels systeme reels.** `wc_mmap`/`wc_munmap`/`wc_mprotect` (SYS_MMAP 81,
+  SYS_MUNMAP 82, SYS_MPROTECT 83) passent par les VMA du processus :
+  `proc_mmap_region` alloue les frames physiques a la demande,
+  `proc_mprotect_region` reecrit les PTE (`PTE_WRITE`, `PTE_NX`, `PTE_COW`)
+  et `proc_munmap_region` demappe et rend les frames au PMM. Cote Windows,
+  `VirtualAlloc`/`VirtualProtect`/`VirtualFree` (MemMap) font de meme avec
+  les memes primitives PMM/paging : pages physiques reelles, protections
+  `PAGE_*` appliquees aux PTE, liberation reelle et liberation a la
+  fermeture (`win32_end`).
+- **Preuve simple (`/bin/mmaptest`).** Le nouveau test
+  `test_ro_write_refused` mappe une page privee anonyme, ecrit `0x5A`, relit,
+  passe la page en `WC_PROT_READ`, puis un enfant `fork()` tente d'ecrire
+  `0x77` : la faute de page ring 3 tue seulement l'enfant (signal 11, code
+  `-11`), la page du parent reste a `0x5A`. Le parent remet
+  `WC_PROT_READ|WC_PROT_WRITE`, ecrit `0x33`, relit et appelle `munmap`.
+  Lignes : `proc: pid N /bin/mmaptest faulted ... killed with signal 11 (code
+  -11)`, `mmaptest: read-only write refused ok`, `mmaptest: ALL OK`.
+  `rootfs/tmp/unixmem2.sh` verifie aussi la ligne du refus d'ecriture ;
+  `HelloWin32.exe` couvre le meme scenario cote MemMap Win32.

@@ -2137,58 +2137,167 @@ static int console_emit_w(uint64_t ubuf, uint64_t chars, uint64_t written_ptr)
 }
 
 /* --- Win32 API implementations --------------------------------------- */
-/* --- VirtualAlloc arena (v0.1.605) ------------------------------------
+/* --- VirtualAlloc arena (v0.1.605, protections/libération 0.1.898) ----
  * Go's runtime reserves large address ranges and commits pages on demand.
  * The arena sits between the thread stacks and the end of the 2 GiB user
- * window; reserved pages cost nothing until committed. */
+ * window; reserved pages cost nothing until committed.  Committed pages own
+ * a real physical frame, carry the requested PAGE_* protection in their PTE,
+ * and are unmapped and returned to the PMM by MEM_DECOMMIT, MEM_RELEASE and
+ * win32_end(). */
 #define VALLOC_BASE      0x71000000ULL   /* small reserves, below the kernel fence */
 #define VALLOC_END       0x80000000ULL
 #define VALLOC_BIG_BASE  0x20000000ULL   /* 512 MiB gap: Go page summary reserve */
 #define VALLOC_BIG_END   0x40000000ULL
 #define VALLOC_MAX_PAGES 8192
-struct valloc_page { uint64_t va, phys; };
+#define VALLOC_MAX_ALLOC 512
+#define VALLOC_PAGE_NOACCESS       0x01u
+#define VALLOC_PAGE_READONLY       0x02u
+#define VALLOC_PAGE_READWRITE      0x04u
+#define VALLOC_PAGE_WRITECOPY      0x08u
+#define VALLOC_PAGE_EXECUTE        0x10u
+#define VALLOC_PAGE_EXECUTE_READ   0x20u
+#define VALLOC_PAGE_EXECUTE_READWRITE 0x40u
+#define VALLOC_PAGE_EXECUTE_WRITECOPY 0x80u
+struct valloc_page { uint64_t va, phys; uint32_t prot; };
 static struct valloc_page vpages[VALLOC_MAX_PAGES];
 static unsigned nvpages;
+struct valloc_alloc { uint64_t base, size; };
+static struct valloc_alloc vallas[VALLOC_MAX_ALLOC];
+static unsigned nvallas;
 static uint64_t valloc_next = VALLOC_BASE;
 static uint64_t valloc_big_next = VALLOC_BIG_BASE;
 
-static int valloc_committed(uint64_t va)
+static int valloc_addr_ok(uint64_t addr)
+{
+    return (addr >= VALLOC_BASE && addr < VALLOC_END) ||
+           (addr >= VALLOC_BIG_BASE && addr < VALLOC_BIG_END) ||
+           (addr >= 0x100000000ULL && addr < WIN32_ADDR_LIMIT);
+}
+
+static int valloc_find_page(uint64_t va)
 {
     for (unsigned i = 0; i < nvpages; i++)
         if (vpages[i].va == va)
-            return 1;
-    return 0;
+            return (int)i;
+    return -1;
 }
 
-static int valloc_commit(uint64_t start, uint64_t end)
+static int valloc_alloc_index(uint64_t va)
 {
-    start &= ~0xFFFULL;
-    end = (end + 0xFFFULL) & ~0xFFFULL;
-    if (end < start) return 0;
-    for (uint64_t va = start; va < end; va += 4096) {
-        if (valloc_committed(va))
-            continue;
-        if (nvpages >= VALLOC_MAX_PAGES)
-            return 0;
-        uint64_t phys = pmm_alloc_frame();
-        if (phys == 0)
-            return 0;
-        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
-        paging_map_page(va, phys, PTE_WRITE | PTE_USER);
-        vpages[nvpages].va = va;
-        vpages[nvpages].phys = phys;
-        nvpages++;
-    }
+    for (unsigned i = 0; i < nvallas; i++)
+        if (va >= vallas[i].base && va < vallas[i].base + vallas[i].size)
+            return (int)i;
+    return -1;
+}
+
+static int valloc_alloc_exact(uint64_t base)
+{
+    for (unsigned i = 0; i < nvallas; i++)
+        if (vallas[i].base == base)
+            return (int)i;
+    return -1;
+}
+
+static int valloc_record_alloc(uint64_t base, uint64_t size)
+{
+    if (size == 0 || base + size < base)
+        return 0;
+    if (valloc_alloc_exact(base) >= 0)
+        return 1;
+    if (nvallas >= VALLOC_MAX_ALLOC)
+        return 0;
+    vallas[nvallas].base = base;
+    vallas[nvallas].size = size;
+    nvallas++;
     return 1;
 }
 
-static void valloc_free_range(uint64_t base, uint64_t size)
+static int valloc_prot_ok(uint32_t prot)
 {
-    if (size == 0) return;
+    if (prot & ~0x7FFu)
+        return 0;
+    switch (prot & 0xFFu) {
+    case VALLOC_PAGE_NOACCESS:
+    case VALLOC_PAGE_READONLY:
+    case VALLOC_PAGE_READWRITE:
+    case VALLOC_PAGE_WRITECOPY:
+    case VALLOC_PAGE_EXECUTE:
+    case VALLOC_PAGE_EXECUTE_READ:
+    case VALLOC_PAGE_EXECUTE_READWRITE:
+    case VALLOC_PAGE_EXECUTE_WRITECOPY:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static uint64_t valloc_pte(uint32_t prot)
+{
+    uint32_t b = prot & 0xFFu;
+    int wr = b == VALLOC_PAGE_READWRITE || b == VALLOC_PAGE_WRITECOPY ||
+             b == VALLOC_PAGE_EXECUTE_READWRITE ||
+             b == VALLOC_PAGE_EXECUTE_WRITECOPY;
+    int ex = b == VALLOC_PAGE_EXECUTE || b == VALLOC_PAGE_EXECUTE_READ ||
+             b == VALLOC_PAGE_EXECUTE_READWRITE ||
+             b == VALLOC_PAGE_EXECUTE_WRITECOPY;
+    return PTE_USER | (wr ? PTE_WRITE : 0) | (ex ? 0 : PTE_NX);
+}
+
+static int valloc_apply_page(unsigned i)
+{
+    if ((vpages[i].prot & 0xFFu) == VALLOC_PAGE_NOACCESS) {
+        paging_unmap_page(vpages[i].va);
+        return 1;
+    }
+    return paging_map_page(vpages[i].va, vpages[i].phys,
+                           valloc_pte(vpages[i].prot)) == 0;
+}
+
+static int valloc_commit(uint64_t start, uint64_t end, uint32_t prot)
+{
+    start &= ~0xFFFULL;
+    end = (end + 0xFFFULL) & ~0xFFFULL;
+    if (end <= start) return 0;
+    unsigned mark = nvpages;
+    for (uint64_t va = start; va < end; va += 0x1000) {
+        if (valloc_find_page(va) >= 0)
+            continue;
+        if (nvpages >= VALLOC_MAX_PAGES)
+            goto fail;
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0)
+            goto fail;
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 0x1000);
+        if ((prot & 0xFFu) != VALLOC_PAGE_NOACCESS &&
+            paging_map_page(va, phys, valloc_pte(prot)) != 0) {
+            pmm_free_frame(phys);
+            goto fail;
+        }
+        vpages[nvpages].va = va;
+        vpages[nvpages].phys = phys;
+        vpages[nvpages].prot = prot;
+        nvpages++;
+    }
+    return 1;
+fail:
+    while (nvpages > mark) {
+        nvpages--;
+        paging_unmap_page(vpages[nvpages].va);
+        pmm_free_frame(vpages[nvpages].phys);
+    }
+    return 0;
+}
+
+static int valloc_free_range(uint64_t base, uint64_t size)
+{
+    if (size == 0) return 0;
+    uint64_t start = base & ~0xFFFULL;
     uint64_t end = base + size;
+    if (end < base) return 0;
+    end = (end + 0xFFFULL) & ~0xFFFULL;
     unsigned w = 0;
     for (unsigned i = 0; i < nvpages; i++) {
-        if (vpages[i].va >= base && vpages[i].va < end) {
+        if (vpages[i].va >= start && vpages[i].va < end) {
             paging_unmap_page(vpages[i].va);
             pmm_free_frame(vpages[i].phys);
         } else {
@@ -2196,6 +2305,38 @@ static void valloc_free_range(uint64_t base, uint64_t size)
         }
     }
     nvpages = w;
+    return 1;
+}
+
+static void valloc_query(uint64_t addr, uint64_t arena_end,
+                         uint64_t *allocbase, uint64_t *region,
+                         uint32_t *protect, uint32_t *state, uint32_t *type)
+{
+    uint64_t base = addr & ~0xFFFULL;
+    int pi = valloc_find_page(base);
+    if (pi >= 0) {
+        int ai = valloc_alloc_index(base);
+        *allocbase = ai >= 0 ? vallas[ai].base : 0;
+        *region = 0x1000;
+        *protect = vpages[pi].prot;
+        *state = 0x1000u;          /* MEM_COMMIT */
+        *type = 0x20000u;          /* MEM_PRIVATE */
+        return;
+    }
+    int ai = valloc_alloc_index(base);
+    if (ai >= 0) {
+        *allocbase = vallas[ai].base;
+        *region = vallas[ai].base + vallas[ai].size - base;
+        *protect = VALLOC_PAGE_NOACCESS;
+        *state = 0x2000u;          /* MEM_RESERVE */
+        *type = 0;
+        return;
+    }
+    *allocbase = 0;
+    *region = arena_end > base ? arena_end - base : 0;
+    *protect = VALLOC_PAGE_NOACCESS;
+    *state = 0x10000u;             /* MEM_FREE */
+    *type = 0;
 }
 
 static void valloc_reset(void)
@@ -2205,6 +2346,7 @@ static void valloc_reset(void)
         pmm_free_frame(vpages[i].phys);
     }
     nvpages = 0;
+    nvallas = 0;
     valloc_next = VALLOC_BASE;
     valloc_big_next = VALLOC_BIG_BASE;
 }
@@ -5149,45 +5291,143 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     /* --- v0.1.604: virtual memory and heaps ---------------------------- */
     case WIN32_API_VirtualAlloc: {
         uint64_t addr = a1, size = a2;
-        if (size == 0) { st.last_error = 87; return 0; }
+        uint32_t type = (uint32_t)a3, prot = (uint32_t)a4;
+        if (size == 0 || !(type & (0x1000u | 0x2000u))) {
+            st.last_error = 87;
+            return 0;
+        }
+        if ((type & 0x1000u) && !valloc_prot_ok(prot)) {
+            st.last_error = 87;
+            return 0;
+        }
+        uint64_t rounded = (size + 0xFFFULL) & ~0xFFFULL;
+        if (rounded == 0 || rounded < size) {
+            st.last_error = 8;
+            return 0;
+        }
         if (addr == 0) {
-            uint64_t rounded = (size + 0xFFFFULL) & ~0xFFFFULL;
-            int big = rounded >= 0x10000000ULL;
+            uint64_t gran = (size + 0xFFFFULL) & ~0xFFFFULL;
+            if (gran < size) { st.last_error = 8; return 0; }
+            int big = gran >= 0x10000000ULL;
             uint64_t *nxt = big ? &valloc_big_next : &valloc_next;
             uint64_t end = big ? VALLOC_BIG_END : VALLOC_END;
-            if (rounded == 0 || *nxt + rounded > end ||
-                *nxt + rounded < *nxt) {
+            if (gran == 0 || *nxt + gran > end || *nxt + gran < *nxt) {
                 st.last_error = 8;      /* ERROR_NOT_ENOUGH_MEMORY */
                 return 0;
             }
             addr = *nxt;
-            *nxt += rounded;
-        } else if (!((addr >= VALLOC_BASE && addr < VALLOC_END) ||
-                     (addr >= VALLOC_BIG_BASE && addr < VALLOC_BIG_END) ||
-                     (addr >= 0x100000000ULL && addr < WIN32_ADDR_LIMIT))) {
-            st.last_error = 487;        /* ERROR_INVALID_ADDRESS */
-            return 0;
+            *nxt += gran;
+            if (!valloc_record_alloc(addr, gran)) {
+                *nxt -= gran;
+                st.last_error = 8;
+                return 0;
+            }
+        } else {
+            if ((addr & 0xFFFULL) != 0) {
+                st.last_error = 487;
+                return 0;
+            }
+            uint64_t end = addr + size;
+            if (end < addr || !valloc_addr_ok(addr) || !valloc_addr_ok(end - 1)) {
+                st.last_error = 487;    /* ERROR_INVALID_ADDRESS */
+                return 0;
+            }
+            if (valloc_alloc_index(addr) < 0) {
+                uint64_t span = rounded;
+                if (type & 0x2000u)
+                    span = (size + 0xFFFFULL) & ~0xFFFFULL;
+                if (span < size || !valloc_record_alloc(addr, span)) {
+                    st.last_error = 8;
+                    return 0;
+                }
+            }
         }
-        if ((a3 & 0x1000) && !valloc_commit(addr, addr + size)) {
+        if ((type & 0x1000u) && !valloc_commit(addr, addr + size, prot)) {
             st.last_error = 8;
             return 0;
         }
         return (int64_t)addr;
     }
     case WIN32_API_VirtualFree: {
-        if (!((a1 >= VALLOC_BASE && a1 < VALLOC_END) ||
-              (a1 >= VALLOC_BIG_BASE && a1 < VALLOC_BIG_END) ||
-              (a1 >= 0x100000000ULL && a1 < WIN32_ADDR_LIMIT)))
+        uint64_t addr = a1, size = a2;
+        uint32_t type = (uint32_t)a3;
+        if (addr == 0) { st.last_error = 487; return 0; }
+        if (!valloc_addr_ok(addr))
             return 1;
-        if (a2 != 0)
-            valloc_free_range(a1, a2);
-        return 1;
+        if (type & 0x8000u) {             /* MEM_RELEASE */
+            if (size != 0) { st.last_error = 87; return 0; }
+            int ai = valloc_alloc_exact(addr);
+            if (ai < 0)
+                ai = valloc_alloc_index(addr);
+            if (ai < 0) { st.last_error = 487; return 0; }
+            uint64_t base = vallas[ai].base, span = vallas[ai].size;
+            valloc_free_range(base, span);
+            for (unsigned i = (unsigned)ai; i + 1 < nvallas; i++)
+                vallas[i] = vallas[i + 1];
+            nvallas--;
+            serial_write("win32: VirtualFree release va ");
+            serial_write_hex(base);
+            serial_write(" size ");
+            serial_write_dec(span);
+            serial_write("\n");
+            return 1;
+        }
+        if ((type & 0x4000u) && size != 0) { /* MEM_DECOMMIT */
+            uint64_t end = addr + size;
+            if (end < addr || !valloc_addr_ok(end - 1)) {
+                st.last_error = 487;
+                return 0;
+            }
+            valloc_free_range(addr, size);
+            serial_write("win32: VirtualFree decommit va ");
+            serial_write_hex(addr);
+            serial_write(" size ");
+            serial_write_dec(size);
+            serial_write("\n");
+            return 1;
+        }
+        st.last_error = 87;
+        return 0;
     }
     case WIN32_API_VirtualProtect: {
-        if (a4 != 0) {
-            uint32_t old = 0x40;       /* PAGE_EXECUTE_READWRITE */
-            if (!u_write(a4, &old, 4)) return 0;
+        uint64_t addr = a1, size = a2;
+        uint32_t prot = (uint32_t)a3;
+        if (size == 0 || (addr & 0xFFFULL) != 0 || !valloc_prot_ok(prot)) {
+            st.last_error = 87;
+            return 0;
         }
+        uint64_t end = addr + size;
+        if (end < addr || ((end + 0xFFFULL) & ~0xFFFULL) < end) {
+            st.last_error = 487;
+            return 0;
+        }
+        end = (end + 0xFFFULL) & ~0xFFFULL;
+        uint32_t old = 0;
+        int have_old = 0;
+        for (uint64_t va = addr; va < end; va += 0x1000) {
+            int pi = valloc_find_page(va);
+            if (pi < 0) { st.last_error = 487; return 0; }
+            if (!have_old) { old = vpages[pi].prot; have_old = 1; }
+        }
+        for (uint64_t va = addr; va < end; va += 0x1000) {
+            int pi = valloc_find_page(va);
+            vpages[pi].prot = prot;
+            if (!valloc_apply_page((unsigned)pi)) {
+                st.last_error = 8;
+                return 0;
+            }
+        }
+        if (a4 != 0 && !u_write(a4, &old, 4))
+            return 0;
+        serial_write("win32: VirtualProtect va ");
+        serial_write_hex(addr);
+        serial_write(" size ");
+        serial_write_dec(size);
+        serial_write(" old ");
+        serial_write_hex(old);
+        serial_write(" new ");
+        serial_write_hex(prot);
+        serial_write("\n");
         return 1;
     }
     case WIN32_API_LocalAlloc:
@@ -6294,32 +6534,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             region = PE_HEAP_BASE + PE_HEAP_SIZE - base;
             protect = 4; state = 0x1000u; type = 0x20000u;
         } else if (addr >= VALLOC_BASE && addr < VALLOC_END) {
-            allocbase = VALLOC_BASE;
-            if (valloc_committed(base)) {
-                region = 0x1000;
-                protect = 4; state = 0x1000u; type = 0x20000u;
-            } else {
-                region = VALLOC_END - base;
-                protect = 1; state = 0x2000u; type = 0;
-            }
+            valloc_query(addr, VALLOC_END, &allocbase, &region,
+                         &protect, &state, &type);
         } else if (addr >= VALLOC_BIG_BASE && addr < VALLOC_BIG_END) {
-            allocbase = VALLOC_BIG_BASE;
-            if (valloc_committed(base)) {
-                region = 0x1000;
-                protect = 4; state = 0x1000u; type = 0x20000u;
-            } else {
-                region = VALLOC_BIG_END - base;
-                protect = 1; state = 0x2000u; type = 0;
-            }
+            valloc_query(addr, VALLOC_BIG_END, &allocbase, &region,
+                         &protect, &state, &type);
         } else if (addr >= 0x100000000ULL && addr < WIN32_ADDR_LIMIT) {
-            allocbase = 0;
-            if (valloc_committed(base)) {
-                region = 0x1000;
-                protect = 4; state = 0x1000u; type = 0x20000u;
-            } else {
-                region = WIN32_ADDR_LIMIT - base;
-                protect = 1; state = 0x10000u; type = 0;
-            }
+            valloc_query(addr, WIN32_ADDR_LIMIT, &allocbase, &region,
+                         &protect, &state, &type);
         } else if (addr >= USER_STACK_BOTTOM && addr < USER_STACK_TOP) {
             allocbase = USER_STACK_BOTTOM;
             region = USER_STACK_TOP - base;
