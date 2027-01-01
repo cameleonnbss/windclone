@@ -25,5 +25,7 @@
  * module math, JVM classes de base String/StringBuilder/Character/Long/Math
  * et System.arraycopy). */
 
-#define WC_VERSION "0.1.869"
+/* 0.1.870 : jeux/compat .exe : invocation reelle des handlers AddVectoredContinueHandler sur CONTINUE_EXECUTION, preuve I/O overlapped a offset non nul (4096, OffsetHigh refuse 87, trou zero), PeekNamedPipe reel, picol 2 libre. */
+
+#define WC_VERSION "0.1.870"
 #endif

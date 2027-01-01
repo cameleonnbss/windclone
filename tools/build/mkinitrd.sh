@@ -99,7 +99,7 @@ else
 fi
 if [ -d build/apps ]; then
     mkdir -p "$STAGE/apps"
-    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe Lot10Child.exe Lot10Parent.exe Lot10DllProbe.exe Lot10MapProbe.exe Lot10GrowMap.exe Lot10FaultMap.exe Lot10SyncProbe.exe Lot10SyncChild.exe Lot11Threads.exe Lot11SharedReader.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe sqlite3.exe nasm.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
+    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe HelloSeh.exe HelloSehCrash.exe HelloUnwind.exe HelloPropagate.exe HelloInput.exe HelloPad.exe HelloCompat.exe HelloResource.exe HelloFwd.dll HelloFwd.exe Lot10Child.exe Lot10Parent.exe Lot10DllProbe.exe Lot10MapProbe.exe Lot10GrowMap.exe Lot10FaultMap.exe Lot10SyncProbe.exe Lot10SyncChild.exe Lot11Threads.exe Lot11SharedReader.exe DoomWad.exe Tetris.exe Solitaire.exe fzf.exe shfmt.exe jq.exe goawk.exe goawk-test.awk snake.exe pong.exe snakeqr.exe minigzip.exe gron.exe sqlite3.exe nasm.exe picol.exe Setup.exe TinyCalc.exe TinyNotebook.exe Shiyin.exe Shiyin-demo.wav; do
         if [ -f "build/apps/$exe" ]; then
             cp "build/apps/$exe" "$STAGE/apps/$exe"
         elif [ -f "resources/freeware/$exe" ]; then

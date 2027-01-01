@@ -1645,3 +1645,82 @@ Base `main` 0.1.855 (WinCraft 0.1.855 fusionne), version finale 0.1.856, issue #
   et `captures/solitaire-0.1.856-2.png` (anciens noms 0.1.838) ; nouvelle
   capture reelle `captures/solitaire-0.1.856-jeu.png` prise sur l'ISO 0.1.856
   par `games-save-test.py` et ouverte a l'oeil.
+
+## Lot jeux et compatibilite .exe 0.1.870 : AddVectoredContinueHandler reel, OVERLAPPED offset non nul, PeekNamedPipe, picol
+
+Base `main` 0.1.869 (lot langages), version finale 0.1.870, issue #291.
+
+### AddVectoredContinueHandler : invocation reelle sur CONTINUE_EXECUTION
+
+- Les handlers enregistres par `AddVectoredContinueHandler` (table `st.vch`,
+  4 entrees, `first` respecte) sont maintenant appeles en ring 3 avec
+  `EXCEPTION_POINTERS*` (`SEH_PAGE_PTRS`) apres qu'un handler (VEH, filtre
+  `__try`/`__except` ou filtre non gere) a repondu `CONTINUE_EXECUTION` et
+  avant la reprise : upcall `CB_SEH_VCH`, journal
+  `win32: seh vch call 0x...`.
+- Chaque handler peut modifier le CONTEXT ; s'il rend
+  `EXCEPTION_CONTINUE_EXECUTION`, le CONTEXT est applique et l'execution
+  reprend (`win32: seh vch continued rip=0x...`). S'il rend
+  `EXCEPTION_CONTINUE_SEARCH`, le handler suivant est appele ; quand la liste
+  est epuisee, l'execution reprend avec le CONTEXT produit par le premier
+  handler (`win32: seh continue resumed rip=0x...`). Un `CONTINUE_EXECUTION`
+  sur exception non-continuable reste refuse avant les continue handlers.
+- Preuve : `tests/pe/hello_seh.c` installe `MyVch` via
+  `AddVectoredContinueHandler(1, MyVch)`. Au premier `CONTINUE_EXECUTION`
+  (division par zero corrigee par le VEH), `MyVch` change `ctx->Rax` de
+  0x5A5A a 0x5A5B et rend `CONTINUE_EXECUTION` : HelloSeh affiche
+  `pe-seh: veh result=0x5a5b` (`win32: seh vch call`, `pe-seh: vch called
+  code=0xc0000094 count=1`, `win32: seh vch continued`). Au second (filtre
+  non gere), `MyVch` rend `CONTINUE_SEARCH` et l'execution reprend
+  (`pe-seh: vch called ... count=2`, `win32: seh continue resumed`) :
+  `pe-seh: vch removed=1 calls=2 cont=1`. Scenario
+  `tools/tests/test-pe-seh.py` section [1].
+
+### OVERLAPPED a offset non nul : preuve etendue
+
+- L'E/S asynchrone a offset non nul (0.1.856) est maintenant prouvee sur un
+  offset 4096 au-dela de la fin du fichier : write async a 4096 -> 997,
+  completion 8 octets (`win32: WriteFile async pending ov ... offset 4096
+  len 8`), relecture async a 4096 -> `TAIL4096`, lecture async dans le trou
+  a 4094 -> deux octets zero (tmpfs etend le fichier avec des zeros). Un
+  `OffsetHigh` non nul (0x100000000, hors limite tmpfs 4 Mio) sur handle
+  overlapped rend FALSE et `GetLastError()==87` avant mise en file, sans
+  toucher `Offset`/`OffsetHigh`.
+- Preuve : `HelloCompat.exe asyncio` (section 19 de `test-pe.py`) :
+  `pe-compat: async null=ok pending=ok completion=ok eof=ok overlap2=ok
+  pos=ok high87=ok at4096=ok gap=ok`.
+
+### Stub Win32 : PeekNamedPipe reel
+
+- `PeekNamedPipe` (id 782) ne rend plus 0 : sur un tube anonyme
+  `CreatePipe`/`_popen`, il copie sans consommer jusqu'a `nBufferSize`
+  octets bufferises dans `lpBuffer`, ecrit leur nombre dans `lpBytesRead`,
+  le total bufferise dans `lpTotalBytesAvail` et 0 dans
+  `lpBytesLeftThisMessage` (flux d'octets) ; un cote ecriture ou un handle
+  qui n'est pas un tube echoue avec `ERROR_INVALID_HANDLE` (6), un pointeur
+  invalide avec 87. Journal `win32: PeekNamedPipe avail N read N`.
+- Preuve : `HelloCompat.exe stubs` (section 20) : `CreatePipe`, `WriteFile`
+  `PEEK-782` (8 octets), Peek 3 octets -> got=3 avail=8 left=0 `PEE`, Peek
+  16 -> got=8 avail=8 `PEEK-782`, `ReadFile` relit 8 octets, Peek apres
+  lecture -> got=0 avail=0, Peek sur l'ecriture -> FALSE/6. Sortie
+  `peek=ok`.
+
+### Nouvel executable libre : picol 2
+
+- `resources/freeware/picol/picol.c` (source non modifie, Picol 2,
+  Salvatore Sanfilippo, BSD-3-Clause), `resources/freeware/picol/crt.c`
+  (demarrage MIT WindClone, shims `isupper`/`strtod`), licence
+  `resources/freeware/picol-LICENSE.txt`, binaire
+  `resources/freeware/picol.exe` (25 274 octets, sha256
+  `06b290446fba782b64e0869d586458b6234ec447a92abe738e6fba16bedffb56`,
+  importe `WIN32.dll` seulement), copie dans `/apps/picol.exe` par
+  `tools/build/mkinitrd.sh` ; script `rootfs/tmp/picol-test.tcl`.
+- Preuve : `tools/tests/freeware-test.py` : `perun /apps/picol.exe
+  /tmp/picol-test.tcl` affiche `hello windclone` puis `n=6` et sort avec
+  `pe: exit=0` ; capture reelle `captures/freeware-picol-01.png`.
+
+### Notes
+
+- `yq 4.30.8` (12,8 Mio) a ete retire avant livraison : ajoute a l'initrd, il
+  epuisait la RAM de la VM 512 Mio (`OOM pmm_alloc_frame exhausted`,
+  `pe: refused /apps/fzf.exe`). Rien de yq n'est conserve.

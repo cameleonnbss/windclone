@@ -317,6 +317,7 @@ struct win32_state {
 #define CB_SEH_FINALLY 9
 #define CB_ENUM_DEV  10
 #define CB_CREATE    11
+#define CB_SEH_VCH   13
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -7044,7 +7045,50 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         if (a3 != 0) { uint64_t b = st.exe_base; u_write(a3, &b, 8); }
         return 1;
     }
-    case WIN32_API_PeekNamedPipe: return 0;
+    case WIN32_API_PeekNamedPipe: {
+        /* BOOL PeekNamedPipe(h, lpBuffer, nBufferSize, lpBytesRead,
+         *                   lpTotalBytesAvail, lpBytesLeftThisMessage)
+         * v0.1.868: peeks the bytes buffered in an anonymous Win32 pipe
+         * (CreatePipe / _popen) without consuming them. A write end or a
+         * non-pipe handle fails with ERROR_INVALID_HANDLE (6). The buffer
+         * receives at most nBufferSize bytes, lpBytesRead their count,
+         * lpTotalBytesAvail the whole buffered count and
+         * lpBytesLeftThisMessage is 0 (byte stream). */
+        int pidx = 0, pwr = 0;
+        if (!wpipe_decode(a1, WIN32_PIPE_HANDLE_BASE, &pidx, &pwr) || pwr) {
+            st.last_error = 6;
+            return 0;
+        }
+        struct win32_pipe *p = &wpipes[pidx];
+        uint64_t avail = p->len;
+        uint64_t n = a2 == 0 ? 0 : a3;
+        if (n > avail)
+            n = avail;
+        if (n > 0) {
+            if (!u_ok(a2, n, 1)) { st.last_error = 87; return 0; }
+            if (!u_write(a2, p->buf, n)) { st.last_error = 87; return 0; }
+        }
+        if (a4 != 0) {
+            uint32_t r = (uint32_t)n;
+            if (!u_write(a4, &r, 4)) { st.last_error = 87; return 0; }
+        }
+        uint64_t p5 = arg_on_stack(f, 5);
+        if (p5 != 0) {
+            uint32_t tot = (uint32_t)avail;
+            if (!u_write(p5, &tot, 4)) { st.last_error = 87; return 0; }
+        }
+        uint64_t p6 = arg_on_stack(f, 6);
+        if (p6 != 0) {
+            uint32_t rest = 0;
+            if (!u_write(p6, &rest, 4)) { st.last_error = 87; return 0; }
+        }
+        serial_write("win32: PeekNamedPipe avail ");
+        serial_write_dec(avail);
+        serial_write(" read ");
+        serial_write_dec(n);
+        serial_write("\n");
+        return 1;
+    }
     case WIN32_API_HeapCreate: return (int64_t)PE_HEAP_BASE;
     case WIN32_API_HeapDestroy: return 1;
     case WIN32_API_HeapCompact: return 0;
@@ -8386,6 +8430,8 @@ struct seh_state {
     int filter_unwound;           /* walk done, CONTEXT staged for the filter */
     struct syscall_frame filter_saved;  /* fault frame saved by filter upcall */
     struct syscall_frame filter_api;    /* the filter's RtlUnwindEx call frame */
+    /* v0.1.868: vectored continue handlers (AddVectoredContinueHandler) */
+    unsigned vch_idx;
 };
 static struct seh_state seh;
 
@@ -9241,6 +9287,40 @@ static int seh_next(struct syscall_frame *f)
     return 0;
 }
 
+/* v0.1.868: run registered vectored continue handlers after a handler
+ * answered CONTINUE_EXECUTION and before execution resumes. Each handler is
+ * called in ring 3 with EXCEPTION_POINTERS*; returns 1 when an upcall was
+ * prepared, 0 when the list is exhausted. */
+static int seh_continue_run(struct syscall_frame *f)
+{
+    while (seh.vch_idx < st.nvch) {
+        uint64_t fn = st.vch[seh.vch_idx].fn;
+        seh.vch_idx++;
+        if (fn != 0 && prepare_upcall(f, fn, SEH_PAGE_PTRS, 0, 0, 0, CB_SEH_VCH)) {
+            serial_write("win32: seh vch call ");
+            serial_write_hex(fn);
+            serial_write("\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Resume with the context the handlers produced, running the vectored
+ * continue handlers first when at least one is registered. */
+static int64_t seh_resume_continue(struct syscall_frame *f)
+{
+    if (st.nvch > 0) {
+        if (seh_continue_run(f))
+            return (int64_t)f->rax;
+        serial_write("win32: seh continue resumed rip=");
+        serial_write_hex(f->rip);
+        serial_write("\n");
+    }
+    seh.active = 0;
+    return (int64_t)f->rax;
+}
+
 /* The exception stays unowned: log one clear line and end the program through
  * the ordinary fault arm, leaving the machine alive. */
 static void seh_terminate(void)
@@ -9292,13 +9372,32 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
         seh.filter_unwound = 0;
         seh.unw_kind = 0;
     }
+    if (kind == CB_SEH_VCH) {
+        /* A vectored continue handler returned. CONTINUE_EXECUTION resumes
+         * with the CONTEXT it may have edited; CONTINUE_SEARCH runs the next
+         * continue handler and then resumes anyway. */
+        if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
+            serial_write("win32: seh vch continued rip=");
+            serial_write_hex(f->rip);
+            serial_write("\n");
+            seh.active = 0;
+            return (int64_t)f->rax;
+        }
+        if (seh_continue_run(f))
+            return (int64_t)f->rax;
+        serial_write("win32: seh continue resumed rip=");
+        serial_write_hex(f->rip);
+        serial_write("\n");
+        seh.active = 0;
+        return (int64_t)f->rax;
+    }
     if (kind == CB_SEH_VEH) {
         if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
             serial_write("win32: seh veh continued rip=");
             serial_write_hex(f->rip);
             serial_write("\n");
-            seh.active = 0;
-            return (int64_t)f->rax;
+            seh.vch_idx = 0;
+            return seh_resume_continue(f);
         }
         seh.veh_idx++;
     } else if (kind == CB_SEH_FILTER) {
@@ -9350,9 +9449,9 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
             serial_write("win32: seh filter continued rip=");
             serial_write_hex(f->rip);
             serial_write("\n");
-            seh.active = 0;
             seh.unw_kind = 0;
-            return (int64_t)f->rax;
+            seh.vch_idx = 0;
+            return seh_resume_continue(f);
         }
         seh.scope_idx++;
     } else if (kind == CB_SEH_UEF) {
@@ -9360,8 +9459,8 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
             serial_write("win32: seh uef continued rip=");
             serial_write_hex(f->rip);
             serial_write("\n");
-            seh.active = 0;
-            return (int64_t)f->rax;
+            seh.vch_idx = 0;
+            return seh_resume_continue(f);
         }
         seh.uef_done = 1;
     }
@@ -9528,7 +9627,7 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
             return (int64_t)f->rax;
         return 0;
     }
-    if (kind >= CB_SEH_VEH && kind <= CB_SEH_FINALLY) {
+    if ((kind >= CB_SEH_VEH && kind <= CB_SEH_FINALLY) || kind == CB_SEH_VCH) {
         st.cb_active = 0;
         st.cb_module = 0;
         *f = saved;

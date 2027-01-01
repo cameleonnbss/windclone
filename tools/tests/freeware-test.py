@@ -302,6 +302,16 @@ def run():
         print("PASS: nasm.exe production reelle")
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-nasm2-fail.png")
+    # --- picol : interpreteur Tcl en C (picol 2, BSD-3-Clause, antirez) ---
+    mark = len(log_text())
+    mon.type_text("perun /apps/picol.exe /tmp/picol-test.tcl\n")
+    if check(r"hello windclone", "picol.exe execute une procedure Tcl et affiche son resultat", 40, mark):
+        check(r"n=6", "picol.exe evalue une variable et l'interpole dans puts", 10, mark)
+        check(r"pe: exit=0", "picol.exe sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-picol-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-picol-fail.png")
     mon.close()
 
 

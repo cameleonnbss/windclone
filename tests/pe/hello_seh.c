@@ -30,6 +30,9 @@ static volatile ULONG_PTR g_filter_info1;
 static volatile ULONG_PTR g_filter_frame;
 static volatile LONG g_uef_seen;
 static volatile LONG g_uef_code;
+static volatile LONG g_vch_calls;
+static volatile LONG g_vch_code;
+static volatile LONG g_vch_cont;
 
 extern int veh_probe(void);
 extern int uef_probe(void);
@@ -93,6 +96,32 @@ static LONG CALLBACK MyVeh(PEXCEPTION_POINTERS ep)
         say("pe-seh: veh caught divide by zero\r\n");
         ctx->Rax = 0x5A5A;
         ctx->Rip = (DWORD64)(ULONG_PTR)veh_div_after;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* v0.1.868: vectored continue handler. It must run after a handler answers
+ * CONTINUE_EXECUTION and before execution resumes. On the first continuation
+ * (the vectored handler's divide by zero) it edits the CONTEXT itself and
+ * returns CONTINUE_EXECUTION; on the next one (unhandled filter) it declines
+ * with CONTINUE_SEARCH and the runtime still resumes with the context. */
+static LONG CALLBACK MyVch(PEXCEPTION_POINTERS ep)
+{
+    PEXCEPTION_RECORD er = ep->ExceptionRecord;
+    CONTEXT *ctx = ep->ContextRecord;
+    g_vch_calls++;
+    g_vch_code = (LONG)er->ExceptionCode;
+    say("pe-seh: vch called code=0x");
+    say_hex(er->ExceptionCode);
+    say(" count=");
+    say_dec(g_vch_calls);
+    say("\r\n");
+    if (er->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO &&
+        (ULONG_PTR)er->ExceptionAddress == (ULONG_PTR)veh_div_fault &&
+        g_vch_calls == 1) {
+        ctx->Rax = 0x5A5B;
+        g_vch_cont++;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -176,6 +205,10 @@ void mainCRTStartup(void)
     say("pe-seh: veh installed handle=0x");
     say_hex((unsigned long long)(ULONG_PTR)hv);
     say("\r\n");
+    HANDLE hvc = AddVectoredContinueHandler(1, MyVch);
+    say("pe-seh: vch installed handle=0x");
+    say_hex((unsigned long long)(ULONG_PTR)hvc);
+    say("\r\n");
     int rveh = veh_probe();
     say("pe-seh: veh result=0x");
     say_hex((unsigned long long)(ULONG_PTR)rveh);
@@ -233,6 +266,9 @@ void mainCRTStartup(void)
     say_hex((unsigned long long)(unsigned long)g_uef_code);
     say("\r\n");
 
+    LONG vch_removed = RemoveVectoredExceptionHandler(hvc);
+    long vch_calls = g_vch_calls, vch_cont = g_vch_cont;
+    long vch_code = g_vch_code;
     LONG removed = RemoveVectoredExceptionHandler(hv);
     say("pe-seh: veh removed=");
     say_dec(removed);
@@ -240,9 +276,15 @@ void mainCRTStartup(void)
     say_dec(g_veh_seen);
     say(" filters=");
     say_dec(g_filter_seen);
+    say(" vch removed=");
+    say_dec(vch_removed);
+    say(" calls=");
+    say_dec(vch_calls);
+    say(" cont=");
+    say_dec(vch_cont);
     say("\r\n");
 
-    int ok = (rveh == 0x5A5A && g_veh_seen == 5 &&
+    int ok = (rveh == 0x5A5B && g_veh_seen == 5 &&
               rdiv == 777 && rav == 888 && g_filter_seen == 3 &&
               (unsigned long)av_code == EXCEPTION_ACCESS_VIOLATION &&
               av_np == 2 && av_i0 == 1 && av_i1 == 0x10 &&
@@ -252,7 +294,9 @@ void mainCRTStartup(void)
               g_filter_frame < 0x80000000UL &&
               ruef == 0x1234 && g_uef_seen == 1 &&
               (unsigned long)g_uef_code == EXCEPTION_INT_DIVIDE_BY_ZERO &&
-              removed == 1);
+              vch_removed == 1 && vch_calls == 2 &&
+              (unsigned long)vch_code == EXCEPTION_INT_DIVIDE_BY_ZERO &&
+              vch_cont == 1 && removed == 1);
     say(ok ? "pe-seh: OK all handled\r\n" : "pe-seh: FAIL\r\n");
     ExitProcess(ok ? 0 : 1);
 }

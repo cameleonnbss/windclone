@@ -1077,6 +1077,18 @@ def main():
         require(r"pe-seh: start", start=mark, timeout=40.0, what="SEH example started")
         require(r"win32: AddVectoredExceptionHandler first=1 handler=0x[0-9a-f]+",
                 start=mark, what="AddVectoredExceptionHandler")
+        require(r"win32: AddVectoredContinueHandler first=1 handler=0x[0-9a-f]+",
+                start=mark, what="AddVectoredContinueHandler registered")
+        require(r"win32: seh vch call 0x[0-9a-f]+", start=mark,
+                what="continue handler upcall on CONTINUE_EXECUTION")
+        require(r"pe-seh: vch called code=0x0*c0000094 count=1", start=mark,
+                what="continue handler saw the divide error")
+        require(r"win32: seh vch continued rip=0x[0-9a-f]+", start=mark,
+                what="continue handler CONTINUE_EXECUTION resumed its context")
+        require(r"pe-seh: vch called code=0x0*c0000094 count=2", start=mark,
+                what="continue handler called again on the unhandled filter continuation")
+        require(r"win32: seh continue resumed rip=0x[0-9a-f]+", start=mark,
+                what="continue handler CONTINUE_SEARCH fell through to resume")
         require(r"win32: exception code=0xc0000094 vector=0 rip=0x[0-9a-f]+ cr2=0x0",
                 start=mark, what="divide error reported to Win32 runtime")
         require(r"win32: seh veh call 0x[0-9a-f]+", start=mark,
@@ -1085,8 +1097,8 @@ def main():
                 what="vectored handler saw the divide error")
         require(r"win32: seh veh continued rip=0x[0-9a-f]+", start=mark,
                 what="CONTINUE_EXECUTION resumed the context")
-        require(r"pe-seh: veh result=0x0*5a5a", start=mark,
-                what="vectored handler fixed RAX/RIP")
+        require(r"pe-seh: veh result=0x0*5a5b", start=mark,
+                what="vectored handler fixed RAX/RIP and continue handler edited RAX")
         require(r"win32: seh pdata hit rip=0x[0-9a-f]+ establisher=0x7[0-9a-f]+",
                 start=mark, what=".pdata RUNTIME_FUNCTION matched")
         require(r"win32: seh filter call 0x[0-9a-f]+", start=mark,
@@ -1119,8 +1131,8 @@ def main():
                 what="unhandled filter fixed RAX/RIP")
         require(r"win32: RemoveVectoredExceptionHandler 1", start=mark,
                 what="RemoveVectoredExceptionHandler")
-        require(r"pe-seh: veh removed=1 veh seen=5 filters=3", start=mark,
-                what="vectored handler removed, counters right")
+        require(r"pe-seh: veh removed=1 veh seen=5 filters=3 vch removed=1 calls=2 cont=1",
+                start=mark, what="vectored handler removed, continue handler ran twice, counters right")
         require(r"pe-seh: OK all handled", start=mark, what="SEH example: all handled")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="SEH example exit=0")
         try:

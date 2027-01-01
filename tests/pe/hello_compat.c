@@ -1192,6 +1192,7 @@ static void test_overlap(void)
 static void test_asyncio(void)
 {
     int okerr = 0, okpend = 0, okwait = 0, okeof = 0, okov2 = 0, okpos = 0;
+    int okhi = 0, okbig = 0, okgap = 0;
     HANDLE ev = CreateEventA(0, TRUE, FALSE, 0);
     HANDLE h = CreateFileA("/tmp/compat_async.bin", GENERIC_READ | GENERIC_WRITE,
                            0, 0, CREATE_ALWAYS,
@@ -1264,6 +1265,47 @@ static void test_asyncio(void)
                 GetOverlappedResult(h, &ov2, &r, TRUE) && r == 1 && buf[0] == 'Z')
                 okov2 = 1;
         }
+        /* v0.1.868: a non-zero 64-bit offset past the end of the file is
+         * refused before queueing (ERROR_INVALID_PARAMETER, 87) and the
+         * Offset/OffsetHigh fields are not touched. */
+        ZeroMemory(&ov2, sizeof ov2);
+        ov2.Offset = 0;
+        ov2.OffsetHigh = 1;
+        r = 55;
+        if (!ReadFile(h, buf, 4, &r, &ov2) && GetLastError() == 87 &&
+            ov2.Offset == 0 && ov2.OffsetHigh == 1)
+            okhi = 1;
+        /* v0.1.868: async write at a non-zero offset 4096 extends the file
+         * with a zero-filled gap; async read at 4096 returns the bytes and
+         * a read in the gap (4094) returns two zero bytes. */
+        ResetEvent(ev);
+        ZeroMemory(&ov, sizeof ov);
+        ov.Offset = 4096;
+        ov.hEvent = ev;
+        w = 0;
+        if (!WriteFile(h, "TAIL4096", 8, &w, &ov) &&
+            GetLastError() == 997 && ov.Offset == 4096 && w == 0 &&
+            GetOverlappedResult(h, &ov, &w, TRUE) && w == 8 &&
+            ov.Offset == 4096 && ov.InternalHigh == 8 && ov.Internal == 0) {
+            ResetEvent(ev);
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 4096;
+            ov.hEvent = ev;
+            r = 0;
+            if (!ReadFile(h, buf, 8, &r, &ov) && GetLastError() == 997 &&
+                GetOverlappedResult(h, &ov, &r, TRUE) && r == 8 &&
+                memcmp(buf, "TAIL4096", 8) == 0 && ov.Offset == 4096)
+                okbig = 1;
+            ResetEvent(ev);
+            ZeroMemory(&ov, sizeof ov);
+            ov.Offset = 4094;
+            ov.hEvent = ev;
+            r = 0;
+            if (!ReadFile(h, buf, 2, &r, &ov) && GetLastError() == 997 &&
+                GetOverlappedResult(h, &ov, &r, TRUE) && r == 2 &&
+                buf[0] == 0 && buf[1] == 0 && ov.Offset == 4094)
+                okgap = 1;
+        }
         /* Positioned write on a normal handle keeps its file position. */
         HANDLE hp = CreateFileA("/tmp/compat_async.bin",
                                 GENERIC_READ | GENERIC_WRITE, 0, 0,
@@ -1296,9 +1338,16 @@ static void test_asyncio(void)
     say(okov2 ? "ok" : "FAIL");
     say(" pos=");
     say(okpos ? "ok" : "FAIL");
+    say(" high87=");
+    say(okhi ? "ok" : "FAIL");
+    say(" at4096=");
+    say(okbig ? "ok" : "FAIL");
+    say(" gap=");
+    say(okgap ? "ok" : "FAIL");
     say("\n");
     say("pe-compat: asyncio ");
-    say((okerr && okpend && okwait && okeof && okov2 && okpos) ? "ok\n" : "FAIL\n");
+    say((okerr && okpend && okwait && okeof && okov2 && okpos &&
+         okhi && okbig && okgap) ? "ok\n" : "FAIL\n");
 }
 
 /* --- 0.1.854 : previously stubbed Win32 APIs ------------------------------ */
@@ -1311,7 +1360,7 @@ static LONG CALLBACK fake_vch(EXCEPTION_POINTERS *p)
 static void test_stubs(void)
 {
     int okiocp = 0, oklock = 0, okinfo = 0, okflush = 0, okdll = 0, okvch = 0;
-    int oknotify = 0;
+    int oknotify = 0, okpeek = 0;
     /* Real IOCP queue: post two entries, dequeue them, then timeout. */
     HANDLE port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, 0, 0, 0);
     if (port != 0) {
@@ -1429,6 +1478,37 @@ static void test_stubs(void)
                 okvch = 1;
         }
     }
+    /* v0.1.868: PeekNamedPipe reports buffered bytes without consuming. */
+    {
+        HANDLE pr = 0, pw = 0;
+        if (CreatePipe(&pr, &pw, 0, 0)) {
+            DWORD w = 0, got = 99, avail = 99, left = 99;
+            char b[16];
+            if (WriteFile(pw, "PEEK-782", 8, &w, 0) && w == 8) {
+                ZeroMemory(b, sizeof b);
+                BOOL p1 = PeekNamedPipe(pr, b, 3, &got, &avail, &left);
+                int ok1 = p1 && got == 3 && avail == 8 && left == 0 &&
+                          memcmp(b, "PEE", 3) == 0;
+                got = 99; avail = 99; left = 99;
+                ZeroMemory(b, sizeof b);
+                BOOL p2 = PeekNamedPipe(pr, b, 16, &got, &avail, &left);
+                int ok2 = p2 && got == 8 && avail == 8 && left == 0 &&
+                          memcmp(b, "PEEK-782", 8) == 0;
+                DWORD rd = 0;
+                int ok3 = ReadFile(pr, b, 8, &rd, 0) && rd == 8 &&
+                          memcmp(b, "PEEK-782", 8) == 0;
+                got = 99; avail = 99;
+                int ok4 = PeekNamedPipe(pr, b, 8, &got, &avail, &left) &&
+                          got == 0 && avail == 0;
+                int ok5 = !PeekNamedPipe(pw, b, 8, &got, &avail, &left) &&
+                          GetLastError() == 6;
+                if (ok1 && ok2 && ok3 && ok4 && ok5)
+                    okpeek = 1;
+            }
+            CloseHandle(pr);
+            CloseHandle(pw);
+        }
+    }
     say("pe-compat: stubs iocp=");
     say(okiocp ? "ok" : "FAIL");
     say(" lock=");
@@ -1443,9 +1523,12 @@ static void test_stubs(void)
     say(okvch ? "ok" : "FAIL");
     say(" notify=");
     say(oknotify ? "ok" : "FAIL");
+    say(" peek=");
+    say(okpeek ? "ok" : "FAIL");
     say("\n");
     say("pe-compat: stubs ");
-    say((okiocp && oklock && okinfo && okflush && okdll && okvch && oknotify) ? "ok\n" : "FAIL\n");
+    say((okiocp && oklock && okinfo && okflush && okdll && okvch &&
+         oknotify && okpeek) ? "ok\n" : "FAIL\n");
 }
 
 void mainCRTStartup(void)

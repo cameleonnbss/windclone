@@ -1732,6 +1732,18 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `rootfs/tmp/nasm-test.asm` ecrit pour ce depot. Assembleur x86-64 libre
   execute par WindClone (`nasm.exe -v` puis `-f bin`), teste par
   `tools/tests/freeware-test.py` (capture `captures/freeware-nasm-01.png`).
+- **picol 2** — Salvatore Sanfilippo (antirez), licence BSD-3-Clause,
+  <https://github.com/antirez/picol> : interpreteur Tcl en C, source
+  `resources/freeware/picol/picol.c` (non modifie) et demarrage
+  `resources/freeware/picol/crt.c` (MIT WindClone, `mainCRTStartup` -> main
+  + `ExitProcess`, shims `strtod`/`isupper`), licence
+  `resources/freeware/picol-LICENSE.txt`, binaire
+  `resources/freeware/picol.exe` (25 274 octets, sha256
+  `06b290446fba782b64e0869d586458b6234ec447a92abe738e6fba16bedffb56`), copie
+  dans `/apps/picol.exe` par `tools/build/mkinitrd.sh`,
+  script `rootfs/tmp/picol-test.tcl`. Execute par WindClone
+  (`picol.exe /tmp/picol-test.tcl` -> `hello windclone`, `n=6`), teste par
+  `tools/tests/freeware-test.py` (capture `captures/freeware-picol-01.png`).
 - Code ajoute (OVERLAPPED asynchrone et stubs Win32 completes dans
   `src/kernel/compat/win32/`, 23 fonctions UCRT, tests `HelloCompat.exe
   asyncio/stubs`, sections 19 et 20 de `test-pe.py`) : code original

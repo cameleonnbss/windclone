@@ -841,9 +841,11 @@ def main():
         print("[19] HelloCompat asyncio (OVERLAPPED pending/completion/offset/EOF)")
         mark = len(log_text())
         mon.type_text("perun /apps/HelloCompat.exe asyncio\n")
-        require(r"pe-compat: async null=ok pending=ok completion=ok eof=ok overlap2=ok pos=ok",
-                start=mark, timeout=30.0,
-                what="async OVERLAPPED pending, completion, EOF, two ops and file position ok")
+        require(r"pe-compat: async null=ok pending=ok completion=ok eof=ok overlap2=ok pos=ok high87=ok at4096=ok gap=ok",
+                start=mark, timeout=35.0,
+                what="async OVERLAPPED pending, completion, EOF, two ops, file position, high-offset 87, offset 4096 and zero gap ok")
+        require(r"win32: WriteFile async pending ov 0x[0-9a-f]+ offset 4096 len 8",
+                start=mark, what="kernel logged pending async write at offset 4096")
         require(r"win32: WriteFile async pending ov 0x[0-9a-f]+ offset 8 len 6",
                 start=mark, what="kernel logged pending async write at offset 8")
         require(r"win32: async IO complete ov 0x[0-9a-f]+ bytes 6 status 0",
@@ -856,9 +858,11 @@ def main():
         print("[20] HelloCompat stubs (IOCP, locks, info, FlushViewOfFile, AddDllDirectory, VCH)")
         mark = len(log_text())
         mon.type_text("perun /apps/HelloCompat.exe stubs\n")
-        require(r"pe-compat: stubs iocp=ok lock=ok info=ok flush=ok dll=ok vch=ok notify=ok",
+        require(r"pe-compat: stubs iocp=ok lock=ok info=ok flush=ok dll=ok vch=ok notify=ok peek=ok",
                 start=mark, timeout=30.0,
-                what="IOCP, locks, file info, FlushViewOfFile, AddDllDirectory, VCH ok")
+                what="IOCP, locks, file info, FlushViewOfFile, AddDllDirectory, VCH and PeekNamedPipe ok")
+        require(r"win32: PeekNamedPipe avail 8 read 3", start=mark,
+                what="PeekNamedPipe reported 8 buffered bytes and copied 3")
         require(r"win32: GetQueuedCompletionStatusEx port 0x7100 entries 2",
                 start=mark, what="IOCP dequeued two posted entries")
         require(r"win32: LockFileEx offset 0 len 10", start=mark,

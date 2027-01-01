@@ -119,3 +119,12 @@ under the 2-clause BSD licence; the licence text is in
 `resources/freeware/nasm-LICENSE.txt` and the source archive in
 `resources/freeware/nasm-2.16.03-source.tar.xz`. Source:
 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/
+
+## picol 2
+
+`resources/freeware/picol.exe` is a Windows x64 build of Picol 2 by Salvatore
+Sanfilippo (antirez), distributed under the BSD-3-Clause licence; the source
+is in `resources/freeware/picol/picol.c` and the licence text in
+`resources/freeware/picol-LICENSE.txt`. The startup and shims in
+`resources/freeware/picol/crt.c` are MIT, WindClone.
+Source: https://github.com/antirez/picol
