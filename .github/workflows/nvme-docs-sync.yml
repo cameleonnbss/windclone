@@ -15,12 +15,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: freebuff/nvme-896
-      - name: Apply the NVMe 0.1.896 patch
+      - name: Apply the NVMe 0.1.898 patch
         run: |
           cat tools/dev/nvme-896.part*.b64 | base64 -d | gzip -dc > /tmp/nvme-896.patch
           git apply /tmp/nvme-896.patch
           git config user.name "Buffy"
           git config user.email "buffy@windclone.local"
           git add -A
-          git commit -m "Noyau 0.1.896 : integration disque NVMe, docs et version (issue #317)"
+          git commit -m "Noyau 0.1.898 : integration disque NVMe, docs et version (issue #317)"
           git push
