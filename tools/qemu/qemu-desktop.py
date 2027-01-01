@@ -8189,6 +8189,70 @@ def scenario_actions(sc, mon, W, H):
         if kpid not in procs_after or bpid not in procs_after:
             raise SystemExit("memisol: a surviving window died with the fault")
 
+        # Cross-process memory protection (0.1.884): memvictim owns the page
+        # at 0x12000000. memattack own maps the same virtual address and must
+        # see its own zero page (never the victim's magic value); memattack
+        # wild writes the address without mapping it and must be killed with
+        # SIGSEGV while the victim's page stays intact and the shell survives.
+        vstart = len(read_log())
+        mon.type_fast("memvictim\n")
+        vend, vm = wait_serial_after(
+            vstart, r"proc: spawned /bin/memvictim as pid (\d+)")
+        vpid = int(vm.group(1))
+        wait_serial_after(
+            vend, r"\[memvictim\] ready pid %d magic cafebabe" % vpid,
+            timeout=15)
+
+        start = len(read_log())
+        mon.type_fast("memattack own\n")
+        aend, am = wait_serial_after(
+            start, r"proc: spawned /bin/memattack as pid (\d+)")
+        wait_serial_after(
+            aend, r"\[memattack\] own copy isolated \(zero page, not victim magic\)",
+            timeout=15)
+        wait_serial_after(aend, r"shell: memattack exited with 0", timeout=15)
+
+        start = len(read_log())
+        mon.type_fast("memattack wild\n")
+        wend, wm = wait_serial_after(
+            start, r"proc: spawned /bin/memattack as pid (\d+)")
+        wpid = int(wm.group(1))
+        wend, _ = wait_serial_after(
+            start, r"CPU EXCEPTION: page fault \(ring 3\)", timeout=15)
+        wend, _ = wait_serial_after(
+            wend, r"proc: pid %d /bin/memattack faulted at 0x12000000, rip "
+                  r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)" % wpid,
+            timeout=15)
+        wait_serial_after(wend, r"shell: memattack exited with -11", timeout=15)
+        if "[memattack] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("memisol: memattack survived the wild write")
+
+        wait_serial_after(
+            vstart, r"\[memvictim\] intact pid %d magic cafebabe" % vpid,
+            timeout=20)
+        wait_serial_after(vstart, r"shell: memvictim exited with 0", timeout=15)
+        if "[memvictim] CORRUPTED" in read_log():
+            raise SystemExit("memisol: victim memory was corrupted by attacker")
+        print("    ok: memprot -> pid %d attacker killed (-11) at 0x12000000, "
+              "victim %d page intact" % (wpid, vpid))
+
+        # Copy-on-write (0.1.884): cowtest forks and writes its data and stack
+        # pages. fork shares them read-only (PTE_COW); the first write must
+        # break the sharing (serial "proc: cow copy pid"), the child sees its
+        # private copy and the parent keeps its original values.
+        cstart = len(read_log())
+        mon.type_fast("cowtest\n")
+        cend, cm = wait_serial_after(
+            cstart, r"proc: spawned /bin/cowtest as pid (\d+)")
+        wait_serial_after(
+            cend, r"\[cowtest\] child: private copy modified", timeout=20)
+        wait_serial_after(
+            cend, r"cowtest: PASS COW child/parent isolated", timeout=20)
+        wait_serial_after(cend, r"shell: cowtest exited with 0", timeout=20)
+        if "proc: cow copy pid " not in read_log()[cstart:]:
+            raise SystemExit("memisol: cowtest wrote shared pages without COW break")
+        print("    ok: cow -> fork shares pages read-only, first write breaks COW")
+
         # The surviving window still receives its line and exits cleanly.
         sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
         ids = sigs[-1].split()

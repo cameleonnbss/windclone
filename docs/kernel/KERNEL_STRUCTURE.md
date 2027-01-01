@@ -594,10 +594,11 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.885
   comptabilite 65536) ; `tools/tests/net-linux-test.py` attend `rx ring 65536
   bytes`. `docs/dev/COORDINATION.md` ligne 0.1.885 (lot 0.1.883).
 
-## Noyau 0.1.886 : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
+## Noyau 0.1.888 (lot developpe en 0.1.886) : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
 
-Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882`.
-Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.886.
+Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882` ; lot fusionne sur
+main 0.1.887 (`0b0e47f2`, memoire par processus + WinCraft) et rebumpe en 0.1.888.
+Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.888.
 
 - **IRQ e1000** (`drivers/e1000.c`, `include/e1000.h`, `drivers/netnic.c`,
   `init/kernel.c`) : ligne PCI lue en `0x3C` ; si valide (< 16), `IMC` masque
@@ -626,7 +627,8 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.886
   ne paie le suivi IRQ/tick que lorsqu'une tache attend le reseau. `schedtest` :
   commutation pure 37 073-39 035 -> **32 789-36 298 cycles** (-4 a -12 %) ;
   `waketest` PASS (53 wakes, 6 957 us contre 8 132 us).
-- **Version, docs et tests** : `include/version.h` 0.1.886 ; `KERNEL_PERF.md`,
+- **Version, docs et tests** : `include/version.h` 0.1.888 ; `KERNEL_PERF.md`,
   `KERNEL_STRUCTURE.md`, `COORDINATION.md` mis a jour ; aucun code tiers repris,
   `docs/CREDITS.md` inchange. ISO + `test-cxx`, `test-net` (rtl8139 + e1000),
-  `test-pe`, `test-pe-seh` complet : tous rc=0 sur l'ISO finale.
+  `test-pe`, `test-pe-seh` complet (996 ok ; second boot KVM, le sprint Doom
+  TCG expirant sur cet hote ralenti) : tous rc=0 sur l'ISO finale.

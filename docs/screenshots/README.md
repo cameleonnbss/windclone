@@ -305,3 +305,19 @@ Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.872, produites
 | `w11-872-power-souris.png` | Sélection de bob à la souris. |
 | `w11-872-power-en.png` | Écran en anglais : Switch user, Shut down, Restart, Cancel. |
 | `w11-872-power-switch.png` | Après Changer d'utilisateur vers bob : écran de connexion de bob. |
+
+## WinCraft 0.1.887 : fidélité visuelle (éclairage lissé, brouillard, textures)
+
+Captures réelles de QEMU (SSAA 2x forcé, 1636×1162 rendu, 818×581 affiché) via
+`tools/shots/wincraft-887-shots.py` (rc=0) : avant sur l'ISO de release
+0.1.863, après sur l'ISO de release 0.1.887, même graine 2024, même heure,
+même position. Journaux : `captures/wincraft-0.1.887-{shots,avant-shots}.log`.
+
+| File | What it shows |
+|---|---|
+| `wincraft-0.1.887-avant-jour.png` | Avant (0.1.863) : midi au spawn, herbe et troncs à éclairage plat par face. |
+| `wincraft-0.1.887-jour.png` | Après (0.1.887) : éclairage lissé par coin, coins assombris par occlusion ambiante, lumière ciel + blocs séparée. |
+| `wincraft-0.1.887-avant-brume.png` | Avant (0.1.863) : quart de tour vers l'eau, collines lointaines voilées de bleu dès 43 % de la distance. |
+| `wincraft-0.1.887-brume.png` | Après (0.1.887) : brouillard repoussé à 60 % de la distance, relief lointain plus lisible, raccord horizon conservé. |
+| `wincraft-0.1.887-avant-nuit.png` | Avant (0.1.863) : nuit, torches au sol, halo chaud étroit et bords durs. |
+| `wincraft-0.1.887-nuit.png` | Après (0.1.887) : lumière des blocs additionnée au clair de lune, halo chaud plus large et dégradé lissé sur l'herbe. |

@@ -60,9 +60,20 @@
  * tas 28 classes (fragmentation reduite), ordonnanceur (CR0.TS conditionnel,
  * pick_ready rapide, attentes BLOCK_NET). */
 
-/* 0.1.886 : noyau, IRQ RX e1000 + secours de pompage dense, buddy au plus
- * juste avec reserve des grands blocs, rafales TCP bornees et ACK par lot,
- * chemin rapide de l'ordonnanceur (masque de bits, reveil sans attente). */
+/* 0.1.886 : memoire par processus (issue #296) : pages privees et table de
+ * pages par processus (CR3, p->pages[]), ecriture hors page tuee proprement
+ * (page fault ring 3, message clair, signal 11 / code -11, systeme intact),
+ * copy-on-write pour fork (PTE_COW, copie a la premiere ecriture) ; preuves
+ * QEMU memisol / memvictim / memattack et cowtest. */
 
-#define WC_VERSION "0.1.886"
+/* 0.1.887 : WinCraft, fidelite visuelle : eclairage lisse par coin (ciel +
+ * blocs separes, occlusion ambiante), brouillard de distance repousse a 60 %,
+ * textures SSAA bilineaires des le mip 0. */
+
+/* 0.1.888 : noyau (developpe en 0.1.886, fusionne sur main 0.1.887) : IRQ RX
+ * e1000 + secours de pompage dense, buddy au plus juste avec reserve des
+ * grands blocs, rafales TCP bornees et ACK par lot, chemin rapide de
+ * l'ordonnanceur (masque de bits, reveil sans attente). */
+
+#define WC_VERSION "0.1.888"
 #endif

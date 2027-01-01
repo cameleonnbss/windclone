@@ -238,7 +238,11 @@ def run(proc):
     time.sleep(1.5)
     # A fresh ISO shows the first-run wizard: Enter accepts the default user.
     if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
-        m.qmp.chord("ret")
+        for _ in range(40):
+            if "wm: oobe complete user=" in log_text():
+                break
+            m.qmp.chord("ret")
+            time.sleep(1.5)
         wait_for(r"wm: oobe complete user=", 15)
         time.sleep(1.0)
 

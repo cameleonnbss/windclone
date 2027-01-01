@@ -558,6 +558,11 @@ static int r_ssaa_tier;
 static fix r_fogstart, r_fogk;
 static fix r_fogstart0, r_fogk0, r_fogmaxt;   /* base fog, before height tuning */
 static int r_fog_on, r_fr, r_fg, r_fb;
+/* lot 0.1.886: smooth lighting (Minecraft-style): the 4 corner light factors
+ * of the face (Q8 relative to the face centre brightness) are interpolated
+ * across the face in the rasterizer, with ambient occlusion at the corners */
+static int r_smooth;
+static int r_s00, r_s10, r_s01, r_s11;
 /* lot 0.1.707: per-face colour tint (biome greens), water sky reflection
  * weight and colour (0..256) */
 static int r_tint_r = 256, r_tint_g = 256, r_tint_b = 256;
@@ -671,6 +676,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         int32_t stu = du32 < 0 ? -du32 : du32, stv = dv32 < 0 ? -dv32 : dv32;
         int32_t tstep = (stu > stv ? stu : stv) >> 8;   /* texture step, per pixel */
         int rtl = r_tile;
+        int rsmooth = r_smooth, s00 = r_s00, s01 = r_s01, s10 = r_s10, s11 = r_s11;
         for (int px = px0; px <= px1; px++) {
             if (ciz > 0) {
                 uint32_t *zp = &zrow[px];
@@ -736,10 +742,15 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                              * anisotropic path (which stays for the FXAA/auto
                              * path) for a fraction of the per-pixel work; the
                              * render profile shows the rasterizer is ~85% of
-                             * an SSAA frame. */
-                            int lv = tsmax < 4 ? 1 : tsmax < 8 ? 2 : tsmax < 16 ? 3 : 4;
-                            if (lv == 4) tc = mip_level(rtl, 4)[0];
-                            else tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
+                             * an SSAA frame. Lot 0.1.886: the mip now starts at
+                             * 16x16 (level 0) as soon as the footprint reaches
+                             * one texel per pixel instead of jumping to the 8x8
+                             * level, so 1 to 2 texel/pixel faces keep the full
+                             * 16x16 detail with bilinear edges (sharper, like
+                             * Minecraft mipmapped textures). */
+                            int lv = tsmax < 2 ? 0 : tsmax < 4 ? 1 : tsmax < 8 ? 2 :
+                                     tsmax < 16 ? 3 : 4;
+                            tc = bilin_lv(mip_level(rtl, lv), lv, tu, tv);
                         } else if (tsmin > 0 && tsmax >= 3 * tsmin && tsmax >= 4) {
                             /* anisotropic 4x: mip of the short axis, 4 bilinear
                              * taps along the long axis at +-1/8 and +-3/8 of
@@ -786,9 +797,22 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     }
                     if (rsoft) tc = bilin_lv(r_tex, 0, tu, tv);
                     if (rcut && tc == 0) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
-                    int r = (int)(((tc >> 16) & 255) * rm) >> 8;
-                    int g = (int)(((tc >> 8) & 255) * rm) >> 8;
-                    int b = (int)((tc & 255) * rm) >> 8;
+                    int mm = rm;
+                    if (rsmooth) {
+                        /* bilinear corner-light factor across the face */
+                        int32_t fu = tu - sou, fv = tv - sov;
+                        if (fu < 0) fu = 0; else if (fu > 4096) fu = 4096;
+                        if (fv < 0) fv = 0; else if (fv > 4096) fv = 4096;
+                        int ra = s00 + (((s10 - s00) * fu) >> 12);
+                        int rb = s01 + (((s11 - s01) * fu) >> 12);
+                        int lf = ra + (((rb - ra) * fv) >> 12);
+                        if (lf < 0) lf = 0;
+                        if (lf > 512) lf = 512;
+                        mm = (rm * lf) >> 8;
+                    }
+                    int r = (int)(((tc >> 16) & 255) * mm) >> 8;
+                    int g = (int)(((tc >> 8) & 255) * mm) >> 8;
+                    int b = (int)((tc & 255) * mm) >> 8;
                     if (rt_r != 256 || rt_g != 256 || rt_b != 256) {
                         r = (r * rt_r) >> 8; if (r > 255) r = 255;
                         g = (g * rt_g) >> 8; if (g > 255) g = 255;
@@ -875,18 +899,22 @@ static int sun_occlusion(int x, int y, int z)
     return occ;                                 /* 0..96 */
 }
 
+static const int face_doff[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+
 /* Brightness multiplier of a face: direction, day light, per-block variation,
- * directional sun and block shadows. */
-static int face_shade(int dir, int blk, int x, int y, int z)
+ * directional sun and block shadows. *out_lum gets the sampled light (0..255)
+ * so the smooth-light corners can be expressed relative to the face centre. */
+static int face_shade_ex(int dir, int blk, int x, int y, int z, int *out_lum)
 {
     static const int dirshade[8] = { 153, 153, 256, 128, 204, 204, 232, 232 }; /* +X -X +Y -Y +Z -Z diagonals */
     /* light sampled in the open cell in front of the face: sky light scaled
      * by the time of day plus the warm torch/lava light (see light_sample) */
-    static const int doff[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    const int (*doff)[3] = face_doff;
     int lr, lg, lb;
     if (dir < 6) light_sample(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2], &lr, &lg, &lb);
     else light_sample(x, y, z, &lr, &lg, &lb);
     int light = (lr * 2 + lg * 3 + lb) / 6;
+    if (out_lum) *out_lum = light;
     int m;
     if (blk == WC_B_TORCH || blk == WC_B_LAVA) m = 256;
     else {
@@ -914,6 +942,66 @@ static int face_shade(int dir, int blk, int x, int y, int z)
         if (m < 8) m = 8;
     }
     return m;
+}
+
+static int face_shade(int dir, int blk, int x, int y, int z)
+{
+    return face_shade_ex(dir, blk, x, y, z, 0);
+}
+
+/* lot 0.1.886: smooth lighting helpers (Minecraft-style). A face corner
+ * averages the light of the 4 non-solid cells that meet at that corner in
+ * the open plane of the face, and ambient occlusion darkens a corner that
+ * is hemmed in by solid neighbours. Returns a Q8 factor relative to the
+ * face centre light (256 = same as the centre). */
+static int face_cell_solid(int x, int y, int z)
+{
+    if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return 0;
+    uint8_t b = world[widx(x, y, z)];
+    return b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid;
+}
+
+static int face_cell_lum(int x, int y, int z)
+{
+    int lr, lg, lb;
+    light_sample(x, y, z, &lr, &lg, &lb);
+    return (lr * 2 + lg * 3 + lb) / 6;
+}
+
+static int face_corner_factor(int bx, int by, int bz, int dir, int k, int center)
+{
+    static const int ao_lut[4] = { 128, 176, 216, 256 };
+    const struct fcorner *c = &fcorn[dir][k];
+    int t1x = 0, t1y = 0, t1z = 0, t2x = 0, t2y = 0, t2z = 0;
+    if (dir < 2) { t1y = 1; t2z = 1; }
+    else if (dir < 4) { t1x = 1; t2z = 1; }
+    else { t1x = 1; t2y = 1; }
+    int s1 = t1x ? (c->dx ? 1 : -1) : t1y ? (c->dy ? 1 : -1) : (c->dz ? 1 : -1);
+    int s2 = t2x ? (c->dx ? 1 : -1) : t2y ? (c->dy ? 1 : -1) : (c->dz ? 1 : -1);
+    int ox = s1 * t1x + s2 * t2x;
+    int oy = s1 * t1y + s2 * t2y;
+    int oz = s1 * t1z + s2 * t2z;
+    int cx = bx + face_doff[dir][0], cy = by + face_doff[dir][1], cz = bz + face_doff[dir][2];
+    int side1 = face_cell_solid(cx + s1 * t1x, cy + s1 * t1y, cz + s1 * t1z);
+    int side2 = face_cell_solid(cx + s2 * t2x, cy + s2 * t2y, cz + s2 * t2z);
+    int cornr = face_cell_solid(cx + ox, cy + oy, cz + oz);
+    int ao = (side1 && side2) ? 0 : 3 - (side1 + side2 + cornr);
+    int sum = 0, n = 0;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++) {
+            int x = cx + a * s1 * t1x + b * s2 * t2x;
+            int y = cy + a * s1 * t1y + b * s2 * t2y;
+            int z = cz + a * s1 * t1z + b * s2 * t2z;
+            if (face_cell_solid(x, y, z)) continue;
+            sum += face_cell_lum(x, y, z);
+            n++;
+        }
+    int l = n ? sum / n : 0;
+    l = (l * ao_lut[ao]) >> 8;
+    if (center < 1) center = 1;
+    int f = (l << 8) / center;
+    if (f > 384) f = 384;
+    return f;
 }
 
 static void raster_poly(const struct cpoly *cin);
@@ -950,7 +1038,9 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     r_tex = tex_atlas[tile];
     r_tile = tile;
     r_small = 0;
-    r_m = face_shade(dir, blk, bx, by, bz);
+    int face_lum = 0;
+    r_m = face_shade_ex(dir, blk, bx, by, bz, &face_lum);
+    r_smooth = 0;
     r_cut = (is_plant(blk) || tile == T_LEAVES || tile == T_GLASS) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
     if (r_fog_on) {
@@ -986,6 +1076,8 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     }
 
     struct cpoly in[4];
+    int smooth_ok = dir < 6 && !is_liquid(blk) && blk != WC_B_TORCH &&
+                    blk != WC_B_LAVA && face_lum > 0;
     for (int k = 0; k < 4; k++) {
         const struct fcorner *c = &fcorn[dir][k];
         fix wx = (fix)(((bx + c->dx) << 16) - cam_ox);
@@ -999,8 +1091,17 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
          * whole texture instead of a single texel */
         in[k].u = (fix)c->u << 20;
         in[k].v = (fix)c->v << 20;
+        if (smooth_ok) {
+            int f = face_corner_factor(bx, by, bz, dir, k, face_lum);
+            if (!c->u && !c->v) r_s00 = f;
+            else if (c->u && !c->v) r_s10 = f;
+            else if (!c->u && c->v) r_s01 = f;
+            else r_s11 = f;
+        }
     }
+    r_smooth = smooth_ok;
     raster_poly(in);
+    r_smooth = 0;
 }
 
 /* Rasterize one convex polygon given in camera space (x right, y up, z
@@ -2072,7 +2173,7 @@ static void render_world(int ww, int wh)
     fix max_t = maxdist << 16;
     /* lot 0.1.841: dense crimson haze in the Nether (fog colour comes from
      * the horizon colour set by compute_sky) */
-    fix fogstart = fmul(max_t, dim ? 30000 : 43000);
+    fix fogstart = fmul(max_t, dim ? 30000 : 60000);
     r_fogstart0 = fogstart;
     r_fogmaxt = max_t;
     r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
