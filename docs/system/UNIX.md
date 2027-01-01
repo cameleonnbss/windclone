@@ -2680,3 +2680,26 @@ maintenant (printf %s corrige en 0.1.879).
 - Reprend 0.1.873 a 0.1.879 (fonctionnalites Unix, correctifs shell ISO,
   `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512, awk BEGIN seul,
   `printf %s` sans troncature).
+
+### Preuves release v0.1.880 (issue #294)
+
+- Release publiee : https://github.com/cameleonnbss/windclone/releases/tag/v0.1.880
+  (run release `53110573521`, conclusion `success`). Cinq actifs :
+  `windclone-v0.1.880.iso` (172474368 octets), `SHA256SUMS` (89),
+  `update.wcup` (10349), `update.wcup.sha256` (78), `version.txt` (8,
+  contenu `0.1.880`). Tags precedents `v0.1.873` a `v0.1.879` conserves,
+  non deplaces ; leurs defauts sont corriges dans 0.1.880.
+- ISO telechargee : sha256 `a5d1aa6e3739639c3208e14a5c2febb4e6599cf885cbdb2bacaf9a4a5c1d16c8`
+  ; `sha256sum -c SHA256SUMS` rc=0 (`windclone-v0.1.880.iso: OK`).
+- `update.wcup` : sha256 `3bbafc65f9da186fd81601634ab228b2ca6d9e2b6fe0fefb1d0e2f5a00b7289b`
+  ; `sha256sum -c update.wcup.sha256` rc=0 (`update.wcup: OK`).
+- Rejeu sur l'ISO telechargee (scenarios QEMU `tools/qemu/qemu-desktop.py`) :
+  `shelltest` rc=0 (`ALL OK (85 checks)` + heredocs interactifs),
+  `texttools` rc=0 (`ALL OK`), `coreutils` rc=0
+  (`coretest: ALL OK (117 checks)`), `toytools` rc=0 (`ALL OK`) ;
+  `tools/tests/test-python.py` rc=0 (`PYTHON TEST OK (90 script markers,
+  MicroPython via /bin/sh)`).
+- Source final (commit de ce fichier, main) : `make -j4 test-cxx` rc=0
+  (sh 204/0, text 362/0, coreutils 308/0, awk 102/0, make 209/209, etc.) ;
+  `make -n windclone.iso` rc=0. Non verifie localement : `test-rust`
+  (pas de rustc dans cet environnement), deja execute par la CI release.
