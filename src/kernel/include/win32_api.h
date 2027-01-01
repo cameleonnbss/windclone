@@ -921,6 +921,24 @@
 #define WIN32_API_GetThreadId                           820 /* kernel32 */
 #define WIN32_API_OpenThread                            821 /* kernel32 */
 
-#define WIN32_API_COUNT 821
+/* Lot jeux/compat 0.1.890 : controles LISTBOX/LISTVIEW, dialogues communs,
+ * barres de defilement et dialogues enfants. */
+#define WIN32_API_ChooseColorA                   822 /* comdlg32 */
+#define WIN32_API_ChooseColorW                   823 /* comdlg32 */
+#define WIN32_API_ChooseFontA                    824 /* comdlg32 */
+#define WIN32_API_ChooseFontW                    825 /* comdlg32 */
+#define WIN32_API_SetScrollInfo                  826 /* user32 */
+#define WIN32_API_GetScrollInfo                  827 /* user32 */
+#define WIN32_API_SetScrollPos                   828 /* user32 */
+#define WIN32_API_GetScrollPos                   829 /* user32 */
+#define WIN32_API_SetScrollRange                 830 /* user32 */
+#define WIN32_API_GetScrollRange                 831 /* user32 */
+#define WIN32_API_ShowScrollBar                  832 /* user32 */
+#define WIN32_API_EnableScrollBar                833 /* user32 */
+#define WIN32_API_GetDlgItemTextA                834 /* user32 */
+#define WIN32_API_SetDlgItemTextA                835 /* user32 */
+#define WIN32_API_DialogBoxIndirectParamA        836 /* user32 */
+
+#define WIN32_API_COUNT 837
 
 #endif

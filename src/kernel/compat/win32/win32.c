@@ -150,6 +150,12 @@ struct win32_window {
     int edit;              /* index dans st.edits, ou -1 */
     int gdi_font_h;
     uint64_t userdata;
+    /* lot 0.1.890 : LISTBOX, LISTVIEW, barres de defilement, etat GDI sauve */
+    int lb;                /* index dans st.listboxes, ou -1 */
+    int lv;                /* index dans st.listviews, ou -1 */
+    int sb_min, sb_max, sb_page, sb_pos, sb_show, sb_enabled;
+    uint32_t sv_brush, sv_pen, sv_text, sv_bk;
+    int sv_bkmode, sv_font_h, sv_n;
 };
 
 struct win32_file {
@@ -167,7 +173,25 @@ static void copy_str(char *dst, unsigned cap, const char *src);
 #define WIN32_MAX_MSGS 256
 #define WIN32_MAX_DIBS 8
 #define WIN32_MAX_MEMDC 4
+#define WIN32_MAX_LBOXES 4
+#define WIN32_MAX_LVIEWS 2
 #define WIN32_TLS_SLOTS 64
+
+/* lot 0.1.890 : donnees reelles des controles LISTBOX (32 entrees) et
+ * LISTVIEW (4 colonnes, 32 lignes) allouees a la creation du controle. */
+struct win32_lbox {
+    int used;
+    int n, sel, top;
+    char items[32][128];
+};
+
+struct win32_lview {
+    int used;
+    int ncols, nrows, sel;
+    char cols[4][32];
+    int colw[4];
+    char cells[32][4][48];
+};
 
 struct win32_find {
     int used;
@@ -203,6 +227,9 @@ struct win32_memdc {
     int bkmode;
     int cur_x, cur_y;
     int font_h;
+    /* lot 0.1.890 : pile SaveDC/RestoreDC (4 niveaux) */
+    uint32_t sv_brush[4], sv_pen[4], sv_text[4], sv_bk[4];
+    int sv_bkmode[4], sv_font_h[4], sv_dib[4], nsave;
 };
 
 /* v0.1.764: a named (or anonymous) shared section mapped into a PE process.
@@ -301,6 +328,11 @@ struct win32_state {
     int kbd_shift;
     struct win32_edit edits[WIN32_MAX_EDITS];
     struct win32_menu menus[WIN32_MAX_MENUS];
+    struct win32_lbox lboxes[WIN32_MAX_LBOXES];
+    struct win32_lview lviews[WIN32_MAX_LVIEWS];
+    int dlg_hwnd, dlg_done;
+    int64_t dlg_result;
+    int dlg_prev_last;
     int mouse_valid, mouse_x, mouse_y, mouse_left, mouse_rleft;
     uint64_t mouse_down_hwnd, mouse_hover;
     int open_menu;         /* index d'entree du menu deroulant ouvert, -1 */
@@ -320,6 +352,7 @@ struct win32_state {
 #define CB_ENUM_DEV  10
 #define CB_CREATE    11
 #define CB_SEH_VCH   13
+#define CB_DIALOG    14
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -3994,6 +4027,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
     if (id >= WIN32_API__chsize_s && id <= WIN32_API_ungetc)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
+    /* Lot jeux/compat 0.1.890 : dialogues communs, barres de defilement et
+     * controles LISTBOX/LISTVIEW (ids 822..836) routent vers win32_gui_call. */
+    if (id >= WIN32_API_ChooseColorA && id < WIN32_API_COUNT)
+        return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
 
     switch (id) {
     case WIN32_API_GetStdHandle: {
@@ -9756,6 +9793,29 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
         st.cb_module = 0;
         *f = saved;
         return seh_after_handler(f, kind, (int64_t)result);
+    }
+    if (kind == CB_DIALOG) {
+        /* 0.1.890 : boucle modale du dialogue (DialogBoxIndirectParam). Apres
+         * chaque retour de la procedure, pomper les messages et rappeler la
+         * procedure jusqu'a EndDialog. */
+        struct syscall_frame nf = saved;
+        for (;;) {
+            if (st.dlg_done)
+                break;
+            if (gui_dialog_step(&nf)) {
+                *f = nf;
+                return 0;
+            }
+            if (st.dlg_done)
+                break;
+            gui_modal_tick();
+        }
+        int64_t dr = st.dlg_result;
+        gui_dialog_cleanup();
+        st.cb_active = 0;
+        st.cb_module = 0;
+        *f = saved;
+        return dr;
     }
     st.cb_active = 0;
     st.cb_module = 0;

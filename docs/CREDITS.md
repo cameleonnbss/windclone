@@ -2027,3 +2027,21 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `captures/wincraft-0.1.863-wincraft-test*.log` sont produits par
   WindClone (MIT). Les textures restent le pack Rosources CC0 credite plus
   haut ; aucun fichier Mojang n'est inclus.
+
+## Lot jeux et compatibilite .exe 0.1.892 (issue #304)
+
+- **c4** — « C in four functions » de Robert Swierczek, licence GPL-2.0,
+  <https://github.com/rswier/c4> : compilateur C minimal (528 lignes) en
+  source non modifiee `resources/freeware/c4/c4.c` (sha256
+  `b2c79e0dba1413faffdcce3a755aa3f2be44a95cfb9ef702a014ec6f3d203fef`), licence `resources/freeware/c4-LICENSE.txt`, demarrage et
+  shims `open/read/close` vers UCRT `resources/freeware/c4/crt.c` (MIT
+  WindClone) ; binaire `resources/freeware/c4.exe` (22 139 octets, sha256
+  `6ae03044f7cbe35d820ca5d6c9b25240d411f2aea15146d8b0335b576f9232fc`,
+  importe `WIN32.dll` seul), copie dans `/apps/c4.exe` par
+  `tools/build/mkinitrd.sh` ; exemple `rootfs/tmp/c4-test.c` (boucle C ->
+  `c4 sum=10`, `exit(0) cycle = ...`), teste par `tools/tests/freeware-test.py`
+  (capture `captures/freeware-c4-01.png`).
+- Aucun autre code tiers ajoute pour ce lot : LISTBOX/LISTVIEW, dialogues
+  communs et enfants, barres de defilement, `StretchBlt`/`AlphaBlend`/
+  `TransparentBlt`/`SaveDC`/`RestoreDC`, tests `hello_compat.c` et
+  `test-pe.py` sont du code original WindClone sous licence MIT.

@@ -877,6 +877,135 @@ def main():
         require(r"pe: exit=0", start=mark, timeout=40.0,
                 what="pe: exit=0 (stubs)")
 
+        # ---- 21. LISTBOX/LISTVIEW reels et barres de defilement (v0.1.890) --
+        print("[21] HelloCompat guictrl (LISTBOX, LISTVIEW, barres de defilement)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe guictrl\n")
+        require(r"win32: listbox select hwnd 0x[0-9a-f]+ idx 2 text 'Gamma'",
+                start=mark, timeout=30.0,
+                what="LISTBOX clue au clavier selectionne Gamma")
+        require(r"win32: SetScrollInfo hwnd 0x[0-9a-f]+ bar 1 pos 25 page 10 range 0\.\.99",
+                start=mark, what="SetScrollInfo enregistre position/page/plage")
+        require(r"win32: SetScrollPos 40", start=mark,
+                what="SetScrollPos enregistre 40")
+        require(r"win32: EnableScrollBar flags 3", start=mark,
+                what="EnableScrollBar enregistre les drapeaux")
+        require(r"pe-compat: ctrl listbox=ok listview=ok scroll=ok", start=mark,
+                timeout=30.0,
+                what="LISTBOX, LISTVIEW et barres de defilement ok")
+        require(r"pe-compat: guictrl ok", start=mark, what="guictrl ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (guictrl)")
+
+        # ---- 22. Dialogues communs Ouvrir A/W (v0.1.890) -------------------
+        print("[22] HelloCompat filedlg (GetOpenFileNameA puis W, saisie clavier)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe filedlg\n")
+        require(r"win32: GetOpenFileNameA open 'Ouvrir A' dir '/tmp/compat_dlg'",
+                start=mark, timeout=30.0,
+                what="dialogue Ouvrir A affiche avec la liste du dossier")
+        mon.type_text("un.txt\n")
+        require(r"win32: GetOpenFileNameA result '/tmp/compat_dlg/un\.txt'",
+                start=mark, timeout=20.0,
+                what="Ouvrir A renvoie le chemin saisi")
+        require(r"win32: GetOpenFileNameW open 'Ouvrir W' dir '/tmp/compat_dlg'",
+                start=mark, timeout=15.0,
+                what="dialogue Ouvrir W affiche")
+        mon.type_text("deux.txt\n")
+        require(r"win32: GetOpenFileNameW result '/tmp/compat_dlg/deux\.txt'",
+                start=mark, timeout=20.0,
+                what="Ouvrir W renvoie le chemin saisi en Unicode")
+        require(r"pe-compat: filedlg openA=ok openW=ok", start=mark,
+                timeout=15.0, what="dialogues Ouvrir A et W ok")
+        require(r"pe-compat: filedlg ok", start=mark, what="filedlg ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (filedlg)")
+
+        # ---- 23. Dialogue commun Enregistrer sous (v0.1.890) ---------------
+        print("[23] HelloCompat savedlg (GetSaveFileNameA)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe savedlg\n")
+        require(r"win32: GetSaveFileNameA open 'Enregistrer A' dir '/tmp/compat_dlg'",
+                start=mark, timeout=30.0,
+                what="dialogue Enregistrer sous affiche")
+        mon.type_text("sortie.txt\n")
+        require(r"win32: GetSaveFileNameA result '/tmp/compat_dlg/sortie\.txt'",
+                start=mark, timeout=20.0,
+                what="Enregistrer sous renvoie le chemin saisi")
+        require(r"pe-compat: savedlg result '/tmp/compat_dlg/sortie\.txt' ok",
+                start=mark, timeout=15.0, what="savedlg resultat ok")
+        require(r"pe-compat: savedlg ok", start=mark, what="savedlg ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (savedlg)")
+
+        # ---- 24. Dialogues couleur et police (v0.1.890) --------------------
+        print("[24] HelloCompat choose (ChooseColor A/W, ChooseFontA)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe choose\n")
+        require(r"win32: ChooseColorA open", start=mark, timeout=30.0,
+                what="palette ChooseColorA affichee")
+        mon.type_text("5\n")
+        require(r"win32: ChooseColor rgb=0xff0000", start=mark, timeout=20.0,
+                what="ChooseColorA renvoie rouge (case 5)")
+        require(r"win32: ChooseColorW open", start=mark, timeout=15.0,
+                what="palette ChooseColorW affichee")
+        mon.type_text("2\n")
+        require(r"win32: ChooseColor rgb=0x800000", start=mark, timeout=20.0,
+                what="ChooseColorW renvoie rouge sombre (case 2)")
+        require(r"win32: ChooseFontA open", start=mark, timeout=15.0,
+                what="liste ChooseFontA affichee")
+        mon.type_text("7\n")
+        require(r"win32: ChooseFont height 24", start=mark, timeout=20.0,
+                what="ChooseFontA renvoie 24 pt")
+        require(r"pe-compat: choose color=ok colorW=ok font=ok", start=mark,
+                timeout=15.0, what="couleur A/W et police ok")
+        require(r"pe-compat: choose ok", start=mark, what="choose ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (choose)")
+
+        # ---- 25. Dialogue enfant DLGTEMPLATE (v0.1.890) --------------------
+        print("[25] HelloCompat childdlg (DialogBoxIndirectParamA, EDIT/STATIC enfants)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe childdlg\n")
+        require(r"win32: DialogBoxIndirectParam hwnd 0x[0-9a-f]+ title 'Dialogue enfants' items 2",
+                start=mark, timeout=30.0,
+                what="DLGTEMPLATE lu : titre et 2 controles")
+        require(r"win32: dialog control id 101 ctrl 3 hwnd 0x[0-9a-f]+ text 'zone-enfant'",
+                start=mark,
+                what="controle enfant EDIT cree avec son texte")
+        require(r"win32: dialog control id 102 ctrl 2 hwnd 0x[0-9a-f]+ text 'statique'",
+                start=mark,
+                what="controle enfant STATIC cree")
+        require(r"win32: EndDialog 42", start=mark,
+                what="EndDialog 42 termine la boucle modale")
+        require(r"pe-compat: childdlg result=42 props=ok", start=mark,
+                timeout=15.0,
+                what="GetDlgItemTextA/SetDlgItemTextA sur controles enfants ok")
+        require(r"pe-compat: childdlg ok", start=mark, what="childdlg ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (childdlg)")
+
+        # ---- 26. GDI etendu : double tampon, Stretch/Alpha/Transparent (v0.1.890) --
+        print("[26] HelloCompat gdi2 (DIB independants, StretchBlt, AlphaBlend, TransparentBlt, SaveDC)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe gdi2\n")
+        require(r"win32: StretchBlt 4x4 -> 8x8", start=mark, timeout=30.0,
+                what="StretchBlt reel 4x4 -> 8x8")
+        require(r"win32: AlphaBlend alpha 128", start=mark,
+                what="AlphaBlend reel alpha 128")
+        require(r"win32: TransparentBlt key 0xff0000", start=mark,
+                what="TransparentBlt reel cle 0xff0000")
+        require(r"win32: SaveDC memdc level 1", start=mark,
+                what="SaveDC sur DC memoire")
+        require(r"win32: RestoreDC memdc level 0", start=mark,
+                what="RestoreDC sur DC memoire")
+        require(r"pe-compat: gdi2 stretch=ok alpha=ok transparent=ok save=ok independent=ok",
+                start=mark, timeout=20.0,
+                what="double tampon et operations GDI avancees ok")
+        require(r"pe-compat: gdi2 ok", start=mark, what="gdi2 ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (gdi2)")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "

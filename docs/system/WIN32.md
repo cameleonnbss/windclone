@@ -1362,17 +1362,14 @@ Base `main` 0.1.781, version finale 0.1.782.
 
 ### Ce qui manque encore
 
-- Controles LISTBOX et LISTVIEW reels, dialogues communs (ouvrir/enregistrer,
-  choisir une police ou une couleur), barres de defilement et zones de
-  dialogue enfants.
-- GDI avance et double tampon complet : le DC memoire reutilise la surface
-  de la derniere fenetre et `BitBlt`/`StretchBlt` ne composent pas encore un
-  bitmap hors ecran independant ; le rendu riche de Shiyin reste donc
-  partiel. Les DIB, polices Unicode et anticrenelage sont limitees.
 - UCRT : `__stdio_common_vfwprintf` reste un stub, donc les programmes qui
   formatent via `swprintf`/`printf` UCRT echouent encore.
 - Programmes libres non integres : archive (7-Zip), lecteur PDF
   (SumatraPDF), visionneuse d'images (voir liste des restants).
+- Les deux premiers manques de cette liste (LISTBOX/LISTVIEW/dialogues et
+  GDI double tampon) sont traites au lot 0.1.892 ; voir la section
+  « Lot jeux et compatibilite .exe 0.1.892 » en fin de document pour le
+  detail et les limites qui restent.
 
 ## Lot jeux et compatibilite .exe 0.1.812 : CreateProcess, DLL voisine, mapping ecrit sur disque
 
@@ -1837,3 +1834,152 @@ par ordinal, ressources.
   `CreateRemoteThread`.
 - Attente des sections critiques cooperative : `SpinCount` stocke mais non
   utilise pour une rotation active.
+
+## Lot jeux et compatibilite .exe 0.1.892 : LISTBOX/LISTVIEW, dialogues, GDI double tampon, c4
+
+Base `main` 0.1.891 (0.1.892 publie), issue #304. Les deux premiers manques
+de la section « Ce qui manque encore » du lot 0.1.805 sont traites, plus un
+executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
+
+### Controles LISTBOX et LISTVIEW, barres de defilement
+
+- Nouveaux IDs d'API 822..836 (`WIN32_API_COUNT` 837) dans
+  `src/kernel/include/win32_api.h` ; `api_call` route 822..836 vers
+  `win32_gui_call` (`src/kernel/compat/win32/win32.c`).
+- **LISTBOX** (classe `LISTBOX`, controle 7) : vrai etat par controle
+  (`struct win32_lbox`, 4 listboxes, 32 entrees de 127 octets max) et rendu
+  dans la fenetre parente. Messages reels : `LB_ADDSTRING`,
+  `LB_INSERTSTRING`, `LB_DELETESTRING`, `LB_RESETCONTENT`, `LB_SETCURSEL`,
+  `LB_GETCURSEL`, `LB_GETCOUNT`, `LB_GETTEXTLEN`, `LB_GETTEXT`,
+  `LB_SETTOPINDEX`, `LB_GETTOPINDEX`, `LB_SETSEL`, `LB_GETSEL` ; clic souris
+  et fleches haut/bas selectionnent, journal
+  `win32: listbox select hwnd 0x.. idx N text '...'`, notification
+  `WM_COMMAND`/`LBN_SELCHANGE` postee au parent avec `LBS_NOTIFY`.
+- **LISTVIEW** (classe `SysListView32`, controle 8) : vraie vue rapport
+  (`struct win32_lview`, 2 vues, 4 colonnes, 32 lignes, cellules de 47
+  octets) dessinee avec en-tetes, selection et defilement. Messages reels :
+  `LVM_INSERTCOLUMNA/W` (0x101B/0x1061), `LVM_INSERTITEMA/W`
+  (0x1007/0x104D), `LVM_SETITEMTEXTA/W` (0x102E/0x1074),
+  `LVM_GETITEMTEXTA/W` (0x102D/0x1073), `LVM_GETITEMCOUNT` (0x1004),
+  `LVM_DELETEALLITEMS` (0x1009), `LVM_GETNEXTITEM` (0x100C),
+  `LVM_GETSELECTEDCOUNT` (0x1032), `LVM_SETITEMSTATE` (0x102B),
+  `LVM_GETITEMSTATE` (0x102C), `LVM_SETEXTENDEDLISTVIEWSTYLE` (0x1036) ;
+  clic et fleches selectionnent (`win32: listview select hwnd 0x.. row N
+  text '...'`).
+- **Barres de defilement** : `SetScrollInfo`, `GetScrollInfo`,
+  `SetScrollPos`, `GetScrollPos`, `SetScrollRange`, `GetScrollRange`,
+  `ShowScrollBar`, `EnableScrollBar` (IDs 826..833). Etat par fenetre
+  (`sb_min/sb_max/sb_page/sb_pos/sb_show/sb_enabled`), `SCROLLINFO` x64
+  (cbSize/fMask/nMin/nMax/nPage/nPos/nTrackPos) ; une barre verticale avec
+  pouce est dessinee a droite de la fenetre quand `ShowScrollBar(TRUE)` et
+  plage non vide. Journaux `win32: SetScrollInfo ... pos N page N range A..B`,
+  `win32: SetScrollPos N`, `win32: EnableScrollBar flags N`.
+- Limites : pas de barre horizontale dessinee (l'etat est stocke), pas de
+  notification `WM_VSCROLL`/`WM_HSCROLL`, pas de fleches ni glisser de pouce,
+  pas de multi-selection, icones, cases a cocher, owner-draw, edition de
+  sous-elements ni tri de LISTVIEW.
+
+### Dialogues communs et dialogues enfants
+
+- **Dialogues communs** (IDs 594..597, 822..825) : `GetOpenFileNameA/W`,
+  `GetSaveFileNameA/W`, `ChooseColorA/W`, `ChooseFontA/W` ouvrent une vraie
+  fenetre modale synchrone (boucle clavier brut `keyboard_take_raw` + souris
+  `desktop_win32_pointer`), avec `present_window` donc visible et capturable.
+  - Ouvrir/Enregistrer : liste le dossier initial via `vfs_readdir`, saisie
+    du nom au clavier (retour arriere, Entree valide, Echap annule), clic sur
+    une entree ; chemin relatif joint au dossier ; ecriture dans
+    `lpstrFile` (A ou W) bornee par `nMaxFile` ; champs lus :
+    `lpstrFile`, `nMaxFile`, `lpstrInitialDir`, `lpstrTitle`. Journaux
+    `win32: GetOpenFileNameA/W open 'titre' dir '...'`,
+    `... result 'chemin'`, `... cancel`.
+  - `ChooseColorA/W` : palette de 8 couleurs (touches 1-8 ou clic, Entree
+    valide, Echap annule), ecrit `rgbResult` (COLORREF) ; journal
+    `win32: ChooseColor rgb=0xRRGGBB` / `cancel`.
+  - `ChooseFontA/W` : 8 tailles (8,10,12,14,16,18,24,32 ; touches 1-8,
+    haut/bas, Entree/Echap), ecrit `LOGFONT.lfHeight = -taille` et
+    `iPointSize = taille * 10` ; journal `win32: ChooseFont height N`.
+  - Limites : pas de filtres, pas de navigation de dossiers, pas de
+    multi-selection, pas de crochet/police/choix avances ; seuls les champs
+    cites sont lus ou ecrits.
+- **Dialogues enfants** : `DialogBoxIndirectParamA` (836) et
+  `DialogBoxIndirectParamW` lisent un `DLGTEMPLATE` + `DLGITEMTEMPLATE`
+  memoire (`title`, `cdit`, position/taille, classes atomes 0x80..0x83 ou
+  noms `BUTTON`/`EDIT`/`STATIC`/`LISTBOX`), creent de vrais controles
+  enfants (`win32: dialog control id N ctrl C hwnd 0x.. text '...'`) et
+  tournent une boucle modale par upcall `CB_DIALOG` (14) vers la procedure
+  de dialogue : `WM_INITDIALOG` (0x110), messages clavier/souris routieres
+  vers le controle enfant ou la procedure, `WM_COMMAND` id 1/2, Entree=1,
+  Echap=2, `WM_CLOSE`. `EndDialog` pose `dlg_done`/`dlg_result` ; le retour
+  de `DialogBoxIndirectParam` est la valeur passee a `EndDialog` (journal
+  `win32: EndDialog N`). `GetDlgItemTextA/W` et `SetDlgItemTextA/W`
+  (834/835) lisent et ecrivent le texte d'un controle enfant reel.
+- Limites : `DialogBoxParamW/A` (modele dans les ressources) reste un stub
+  qui rend 0 ; les donnees de creation des controles sont ignorees ; pas de
+  gestion complete des styles `DS_*`, `IDOK`/`IDCANCEL` par defaut au-dela
+  d'Entree/Echap, ni des controles tiers.
+
+### GDI avance et double tampon
+
+- Chaque `win32_memdc` garde son propre DIB hors ecran independant (deja
+  reel depuis 0.1.764) ; le nouveau `gui_gdi_blit`
+  (`src/kernel/compat/win32/win32_gui.inc`) compose entre deux DC reels
+  (fenetre ou DIB memoire) :
+  - `StretchBlt` (607) : etirement/redimensionnement reel, `SRCCOPY`,
+    `NOTSRCCOPY`, `BLACKNESS`, `WHITENESS` ; source/zone bornees ; journal
+    `win32: StretchBlt WxH -> WxH`.
+  - `AlphaBlend` (633) : melange reel avec `SourceConstantAlpha` (0..255) ;
+    journal `win32: AlphaBlend alpha N`.
+  - `TransparentBlt` (634) : cle de transparence RGB reelle ; journal
+    `win32: TransparentBlt key 0xRRGGBB`.
+  - `SaveDC`/`RestoreDC` : pile reelle de 4 niveaux sur les DC memoire
+    (pinceau, stylo, texte, fond, mode de fond, police, DIB) et 1 niveau sur
+    les fenetres ; journaux `win32: SaveDC memdc level N`,
+    `win32: RestoreDC memdc level N`.
+- Limites : `AlphaBlend` ne lit pas l'alpha par pixel (`AC_SRC_ALPHA`), la
+  copie fenetre -> DC memoire de `BitBlt` reste limitee (DIB source -> tout
+  DC et fenetre -> elle-meme sont reels), les polices Unicode et
+  l'anticrenelage restent limites.
+
+### Executable libre supplementaire : c4
+
+- **c4** de Robert Swierczek (« C in four functions », GPL-2.0,
+  <https://github.com/rswier/c4>), source non modifiee
+  `resources/freeware/c4/c4.c` (sha256
+  `b2c79e0dba1413faffdcce3a755aa3f2be44a95cfb9ef702a014ec6f3d203fef`),
+  licence `resources/freeware/c4-LICENSE.txt`, demarrage et shims
+  `open/read/close` vers UCRT `resources/freeware/c4/crt.c` (MIT WindClone),
+  binaire `resources/freeware/c4.exe` (22 139 octets, sha256
+  `6ae03044f7cbe35d820ca5d6c9b25240d411f2aea15146d8b0335b576f9232fc`,
+  importe `WIN32.dll` seul). Copie dans `/apps/c4.exe` par
+  `tools/build/mkinitrd.sh`, exemple `rootfs/tmp/c4-test.c`.
+- Preuve : `freeware-test.py` lance `perun /apps/c4.exe /tmp/c4-test.c` ->
+  `c4 sum=10`, `exit(0) cycle = N`, `pe: exit=0`, capture
+  `captures/freeware-c4-01.png`.
+
+### Tests et stabilisation de test-pe-seh.py
+
+- `tests/pe/hello_compat.c` gagne les modes `guictrl`, `filedlg`, `savedlg`,
+  `choose`, `childdlg`, `gdi2` ; `tools/tests/test-pe.py` gagne les sections
+  21 a 26 (un controle par point : LISTBOX/LISTVIEW/barres, Ouvrir A/W,
+  Enregistrer, couleur/police, dialogue enfant, GDI double tampon).
+- `tools/tests/test-pe-seh.py` : cause du flake Doom identifiee — le
+  pistolet et le fusil ne tirent que sur un front montant
+  (`fire && !g_fire_down` dans `tests/pe/doomwad.c`) et le test relachait
+  puis rappuyait le bouton gauche apres seulement 0,15 s (ou 0,03 s) ; sur
+  un hote TCG lent, aucune image n'etait echantillonnee entre les deux, donc
+  `g_fire_down` restait a 1 et le tir suivant etait perdu, jusqu'a un
+  timeout `fire ammo=N`. Correctif : apres chaque relachement,
+  `click_left_until` attend une nouvelle ligne `pe-doom: pos ... frame=N`
+  (preuve qu'une image a vu le bouton relache) avant de rendre la main ou de
+  reessayer, maintient le bouton au moins 3,5 s, et les attentes Doom trop
+  serrees (mort, poursuite apres redemarrage, rotation fleches, fermeture de
+  porte) sont elargies. En cas d'echec, le journal serial complet est ecrit
+  dans `captures/test-pe-seh-failure.log` avec le motif attendu et l'heure.
+- Autre flake Doom corrige pendant la validation : une seule pression souris
+  envoyee juste apres un relachement de touche (choix de l'arme chaingun)
+  peut etre perdue par le tampon de sortie 8042 quand claviers et souris
+  arrivent en meme temps ; le test attend maintenant 0,4 s apres la touche,
+  garde le bouton enfonce jusqu'a 4 tirs et reessaie apres une image vue
+  bouton relache. Le test de molette envoie un cran a la fois et attend sa
+  ligne `pe-doom: wheel ...` avant le cran suivant (fini les doubles crans
+  comptes en retard).

@@ -85,5 +85,9 @@
  * juste avec reserve des grands blocs, rafales TCP bornees et ACK par lot,
  * chemin rapide de l'ordonnanceur (masque de bits, reveil sans attente). */
 
-#define WC_VERSION "0.1.891"
+/* 0.1.892 : jeux et compatibilite .exe : LISTBOX/LISTVIEW, barres de
+ * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
+ * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
+
+#define WC_VERSION "0.1.892"
 #endif

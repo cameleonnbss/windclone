@@ -128,3 +128,12 @@ is in `resources/freeware/picol/picol.c` and the licence text in
 `resources/freeware/picol-LICENSE.txt`. The startup and shims in
 `resources/freeware/picol/crt.c` are MIT, WindClone.
 Source: https://github.com/antirez/picol
+
+## c4 (C in four functions)
+
+`resources/freeware/c4.exe` is a Windows x64 build of c4 by Robert Swierczek,
+distributed under the GNU General Public License v2.0; the unmodified source is
+in `resources/freeware/c4/c4.c`, the licence text in
+`resources/freeware/c4-LICENSE.txt` (`GPL-2.0`), and the startup and UCRT fd
+shims in `resources/freeware/c4/crt.c` are MIT, WindClone.
+Source: https://github.com/rswier/c4

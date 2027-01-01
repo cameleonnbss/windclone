@@ -377,6 +377,70 @@ static void gui_draw_control(struct win32_window *top, struct win32_window *c)
         int bx = x0 + c->w * 3 / 5;
         gui_fill(top, bx - 1, y0 + 3, bx, y1 - 2, 0xC0C0C0);
         gui_text_at(top, bx + 5, y0 + (c->h - 8) / 2, b, 0x202020, 1, x1 - 2);
+    } else if (c->ctrl == 7) { /* LISTBOX reel (0.1.890) */
+        gui_fill(top, x0, y0, x1, y1, 0xFFFFFF);
+        gui_frame(top, x0, y0, x1 - 1, y1 - 1, 0x808080);
+        struct win32_lbox *lb = (c->lb >= 0 && c->lb < WIN32_MAX_LBOXES &&
+                                 st.lboxes[c->lb].used) ? &st.lboxes[c->lb] : NULL;
+        int rowh = 16;
+        int vis = (c->h - 4) / rowh;
+        if (vis < 1) vis = 1;
+        int barw = (lb && lb->n > vis) ? 12 : 0;
+        if (lb != NULL) {
+            for (int i = 0; i < vis; i++) {
+                int idx = lb->top + i;
+                if (idx >= lb->n) break;
+                int ry = y0 + 2 + i * rowh;
+                int selected = idx == lb->sel;
+                if (selected)
+                    gui_fill(top, x0 + 1, ry, x1 - 1 - barw, ry + rowh, 0x3399FF);
+                gui_text_at(top, x0 + 4, ry + 4, lb->items[idx],
+                            selected ? 0xFFFFFFu : 0x000000u, 1, x1 - 2 - barw);
+            }
+            if (barw > 0) {
+                int bx0 = x1 - barw;
+                gui_fill(top, bx0, y0 + 1, x1 - 1, y1 - 1, 0xE0E0E0);
+                int track = c->h - 4;
+                int thumb = track * vis / lb->n;
+                if (thumb < 8) thumb = 8;
+                int tpos = (lb->n > vis)
+                               ? (track - thumb) * lb->top / (lb->n - vis) : 0;
+                gui_fill(top, bx0 + 1, y0 + 2 + tpos, x1 - 2,
+                         y0 + 2 + tpos + thumb, 0x909090);
+            }
+        }
+    } else if (c->ctrl == 8) { /* LISTVIEW reel, vue rapport (0.1.890) */
+        gui_fill(top, x0, y0, x1, y1, 0xFFFFFF);
+        gui_frame(top, x0, y0, x1 - 1, y1 - 1, 0x808080);
+        struct win32_lview *lv = (c->lv >= 0 && c->lv < WIN32_MAX_LVIEWS &&
+                                  st.lviews[c->lv].used) ? &st.lviews[c->lv] : NULL;
+        if (lv != NULL) {
+            int hh = 20;
+            gui_fill(top, x0 + 1, y0 + 1, x1 - 1, y0 + hh, 0xE8E8E8);
+            gui_fill(top, x0 + 1, y0 + hh, x1 - 1, y0 + hh + 1, 0xA0A0A0);
+            int cx0 = x0 + 1;
+            for (int col = 0; col < lv->ncols && col < 4; col++) {
+                int cw = lv->colw[col] > 0 ? lv->colw[col] : 100;
+                gui_text_at(top, cx0 + 4, y0 + 6, lv->cols[col], 0x000000, 1, cx0 + cw);
+                gui_fill(top, cx0 + cw, y0 + 1, cx0 + cw + 1, y1 - 1, 0xC0C0C0);
+                cx0 += cw;
+            }
+            int rowh = 18;
+            for (int r = 0; r < lv->nrows; r++) {
+                int ry = y0 + hh + 2 + r * rowh;
+                if (ry + rowh > y1 - 1) break;
+                int selected = r == lv->sel;
+                if (selected)
+                    gui_fill(top, x0 + 1, ry, x1 - 1, ry + rowh, 0x3399FF);
+                int cx = x0 + 1;
+                for (int col = 0; col < lv->ncols && col < 4; col++) {
+                    int cw = lv->colw[col] > 0 ? lv->colw[col] : 100;
+                    gui_text_at(top, cx + 4, ry + 5, lv->cells[r][col],
+                                selected ? 0xFFFFFFu : 0x000000u, 1, cx + cw);
+                    cx += cw;
+                }
+            }
+        }
     }
 }
 
@@ -393,6 +457,25 @@ static void gui_render_overlays(struct win32_window *w)
     }
     if (w->menu != 0 && st.open_menu >= 0)
         gui_draw_popup(w);
+    /* barre de defilement verticale de la fenetre (0.1.890) */
+    if (w->sb_show && w->sb_max > w->sb_min) {
+        int bx = w->w - 14;
+        if (bx > 0) {
+            gui_fill(w, bx, w->client_dy, w->w, w->h, 0xE0E0E0);
+            int track = w->h - w->client_dy;
+            int span = w->sb_max - w->sb_min;
+            int thumb = w->sb_page > 0 ? track * w->sb_page / (span + w->sb_page)
+                                       : track / 8;
+            if (thumb < 12) thumb = 12;
+            if (thumb > track) thumb = track;
+            int pos = w->sb_pos - w->sb_min;
+            int tpos = span > 0 ? (track - thumb) * pos / span : 0;
+            if (tpos < 0) tpos = 0;
+            if (tpos > track - thumb) tpos = track - thumb;
+            gui_fill(w, bx + 2, w->client_dy + tpos, w->w - 2,
+                     w->client_dy + tpos + thumb, 0x909090);
+        }
+    }
 }
 
 /* --- messages --------------------------------------------------------- */
@@ -466,6 +549,10 @@ static void gui_destroy_window(struct win32_window *w)
             if (st.edits[w->edit].text) kfree(st.edits[w->edit].text);
             memset(&st.edits[w->edit], 0, sizeof st.edits[w->edit]);
         }
+        if (w->ctrl == 7 && w->lb >= 0 && w->lb < WIN32_MAX_LBOXES)
+            st.lboxes[w->lb].used = 0;
+        if (w->ctrl == 8 && w->lv >= 0 && w->lv < WIN32_MAX_LVIEWS)
+            st.lviews[w->lv].used = 0;
         if (st.focus_hwnd == w->hwnd) st.focus_hwnd = 0;
         w->used = 0;
         struct win32_window *p = win_for(par);
@@ -1032,6 +1119,358 @@ static int64_t gui_status_proc(struct win32_window *w, uint32_t msg, uint64_t wp
     }
 }
 
+/* --- LISTBOX et LISTVIEW reels (0.1.890) ----------------------------- */
+static struct win32_lbox *gui_lbox_for(struct win32_window *w)
+{
+    if (w == NULL || w->lb < 0 || w->lb >= WIN32_MAX_LBOXES ||
+        !st.lboxes[w->lb].used)
+        return NULL;
+    return &st.lboxes[w->lb];
+}
+
+static struct win32_lview *gui_lview_for(struct win32_window *w)
+{
+    if (w == NULL || w->lv < 0 || w->lv >= WIN32_MAX_LVIEWS ||
+        !st.lviews[w->lv].used)
+        return NULL;
+    return &st.lviews[w->lv];
+}
+
+static void gui_child_repaint(struct win32_window *w)
+{
+    if (w != NULL && w->parent != 0) {
+        struct win32_window *p = win_for(w->parent);
+        if (p) present_window(p);
+    }
+}
+
+static void gui_lbox_select(struct win32_window *w, struct win32_lbox *lb,
+                            int idx, int notify)
+{
+    if (w == NULL || lb == NULL || idx < 0 || idx >= lb->n)
+        return;
+    lb->sel = idx;
+    int vis = (w->h - 4) / 16;
+    if (vis < 1) vis = 1;
+    if (idx < lb->top) lb->top = idx;
+    if (idx >= lb->top + vis) lb->top = idx - vis + 1;
+    if (lb->top < 0) lb->top = 0;
+    serial_write("win32: listbox select hwnd ");
+    serial_write_hex(w->hwnd);
+    serial_write(" idx ");
+    serial_write_dec((uint64_t)idx);
+    serial_write(" text '");
+    serial_write(lb->items[idx]);
+    serial_write("'\n");
+    gui_child_repaint(w);
+    if (notify && w->parent != 0)
+        gui_post_message(w->parent, WM_COMMAND,
+                         (w->ctrl_id & 0xFFFF) | ((uint64_t)1 << 16), w->hwnd);
+}
+
+static int64_t gui_lbox_proc(struct win32_window *w, uint32_t msg, uint64_t wp,
+                             uint64_t lp)
+{
+    struct win32_lbox *lb = gui_lbox_for(w);
+    if (lb == NULL) return 0;
+    int wide = gui_wide;
+    switch (msg) {
+    case 0x0180: /* LB_ADDSTRING */
+    case 0x0181: { /* LB_INSERTSTRING */
+        char txt[128];
+        if (gui_read_text(lp, wide, txt, sizeof txt, NULL, 0) < 0)
+            return -1;
+        int at = (msg == 0x0181 && (int)wp >= 0) ? (int)wp : lb->n;
+        if (at > lb->n) at = lb->n;
+        if (at < 0) at = 0;
+        if (lb->n >= 32) return -1;
+        for (int i = lb->n; i > at; i--)
+            memcpy(lb->items[i], lb->items[i - 1], sizeof lb->items[i]);
+        copy_str(lb->items[at], sizeof lb->items[at], txt);
+        lb->n++;
+        if (lb->sel >= at) lb->sel++;
+        gui_child_repaint(w);
+        return at;
+    }
+    case 0x0182: { /* LB_DELETESTRING */
+        int idx = (int)wp;
+        if (idx < 0 || idx >= lb->n) return -1;
+        for (int i = idx; i + 1 < lb->n; i++)
+            memcpy(lb->items[i], lb->items[i + 1], sizeof lb->items[i]);
+        lb->n--;
+        if (lb->sel == idx) lb->sel = -1;
+        else if (lb->sel > idx) lb->sel--;
+        gui_child_repaint(w);
+        return lb->n;
+    }
+    case 0x0184: /* LB_RESETCONTENT */
+        lb->n = 0; lb->sel = -1; lb->top = 0;
+        gui_child_repaint(w);
+        return 0;
+    case 0x0186: { /* LB_SETCURSEL */
+        int old = lb->sel;
+        if ((int)wp < 0) lb->sel = -1;
+        else if ((int)wp < lb->n) {
+            lb->sel = (int)wp;
+            int vis = (w->h - 4) / 16;
+            if (vis < 1) vis = 1;
+            if (lb->sel < lb->top) lb->top = lb->sel;
+            if (lb->sel >= lb->top + vis) lb->top = lb->sel - vis + 1;
+        }
+        gui_child_repaint(w);
+        return old;
+    }
+    case 0x0188: /* LB_GETCURSEL */
+        return lb->sel;
+    case 0x018B: /* LB_GETCOUNT */
+        return lb->n;
+    case 0x018A: { /* LB_GETTEXTLEN */
+        int idx = (int)wp;
+        if (idx < 0 || idx >= lb->n) return -1;
+        return (int64_t)strlen(lb->items[idx]);
+    }
+    case 0x0189: { /* LB_GETTEXT */
+        int idx = (int)wp;
+        if (idx < 0 || idx >= lb->n || lp == 0) return -1;
+        const char *s = lb->items[idx];
+        if (wide) {
+            for (unsigned i = 0; s[i]; i++) {
+                uint16_t ch = (uint8_t)s[i];
+                if (!u_write(lp + (uint64_t)i * 2, &ch, 2)) return -1;
+            }
+            uint16_t z = 0;
+            u_write(lp + (uint64_t)strlen(s) * 2, &z, 2);
+        } else {
+            u_write(lp, s, strlen(s) + 1);
+        }
+        return (int64_t)strlen(s);
+    }
+    case 0x0197: /* LB_SETTOPINDEX */
+        lb->top = (int)wp < 0 ? 0 : (int)wp;
+        if (lb->top > lb->n - 1) lb->top = lb->n > 0 ? lb->n - 1 : 0;
+        gui_child_repaint(w);
+        return 0;
+    case 0x018E: /* LB_GETTOPINDEX */
+        return lb->top;
+    case 0x0185: { /* LB_SETSEL */
+        int idx = (int)lp;
+        if (idx >= 0 && idx < lb->n) {
+            if ((int)wp == 1) lb->sel = idx;
+            else if (lb->sel == idx) lb->sel = -1;
+        }
+        return 1;
+    }
+    case 0x0187: /* LB_GETSEL */
+        return (int)wp == lb->sel ? 1 : 0;
+    case WM_LBUTTONDOWN: {
+        st.focus_hwnd = w->hwnd;
+        int ly = (int)((lp >> 16) & 0xFFFF);
+        int idx = lb->top + (ly - 2) / 16;
+        if (ly >= 2 && idx >= 0 && idx < lb->n)
+            gui_lbox_select(w, lb, idx, 1);
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        int vk = (int)wp;
+        if (vk == 0x28 || vk == 0x26) { /* VK_DOWN / VK_UP */
+            int idx = lb->sel;
+            if (idx < 0) idx = vk == 0x28 ? 0 : lb->n - 1;
+            else idx += vk == 0x28 ? 1 : -1;
+            if (idx >= 0 && idx < lb->n)
+                gui_lbox_select(w, lb, idx, 1);
+        }
+        return 0;
+    }
+    case WM_PAINT:
+    case WM_ERASEBKGND:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int64_t gui_lview_proc(struct win32_window *w, uint32_t msg, uint64_t wp,
+                              uint64_t lp)
+{
+    struct win32_lview *lv = gui_lview_for(w);
+    if (lv == NULL) return 0;
+    int wide = gui_wide;
+    switch (msg) {
+    case 0x101B: /* LVM_INSERTCOLUMNA */
+    case 0x1061: { /* LVM_INSERTCOLUMNW */
+        if (lv->ncols >= 4) return -1;
+        int col = lv->ncols;
+        if (lp != 0) {
+            int32_t cx = 0;
+            uint64_t txt = 0;
+            uint32_t mask = 0;
+            u_read(lp, &mask, 4);
+            u_read(lp + 8, &cx, 4);
+            u_read(lp + 16, &txt, 8);
+            lv->colw[col] = (cx > 8 && cx < 600) ? cx : 100;
+            if (txt != 0)
+                gui_read_text(txt, (msg == 0x1061) ? 1 : wide,
+                              lv->cols[col], sizeof lv->cols[col], NULL, 0);
+            else
+                lv->cols[col][0] = '\0';
+        }
+        lv->ncols++;
+        gui_child_repaint(w);
+        return col;
+    }
+    case 0x1007: /* LVM_INSERTITEMA */
+    case 0x104D: { /* LVM_INSERTITEMW */
+        int row = lv->nrows;
+        int sub = 0;
+        uint64_t txt = 0;
+        if (lp != 0) {
+            int32_t it = 0, si = 0;
+            u_read(lp + 4, &it, 4);
+            u_read(lp + 8, &si, 4);
+            u_read(lp + 24, &txt, 8);
+            if (it >= 0 && it < 32) row = it;
+            sub = si >= 0 && si < 4 ? si : 0;
+        }
+        if (row >= 32) return -1;
+        if (row >= lv->nrows) lv->nrows = row + 1;
+        if (lv->ncols < 1) lv->ncols = 1;
+        if (lv->colw[0] <= 0) lv->colw[0] = 100;
+        if (txt != 0)
+            gui_read_text(txt, (msg == 0x104D) ? 1 : wide,
+                          lv->cells[row][sub], sizeof lv->cells[row][sub], NULL, 0);
+        gui_child_repaint(w);
+        return row;
+    }
+    case 0x102E: /* LVM_SETITEMTEXTA */
+    case 0x1074: { /* LVM_SETITEMTEXTW */
+        int row = (int)wp;
+        int sub = 0;
+        uint64_t txt = 0;
+        if (lp != 0) {
+            int32_t si = 0;
+            u_read(lp + 8, &si, 4);
+            u_read(lp + 24, &txt, 8);
+            sub = si >= 0 && si < 4 ? si : 0;
+        }
+        if (row < 0 || row > lv->nrows) return 0;
+        if (row == lv->nrows) lv->nrows++;
+        if (txt != 0)
+            gui_read_text(txt, (msg == 0x1074) ? 1 : wide,
+                          lv->cells[row][sub], sizeof lv->cells[row][sub], NULL, 0);
+        gui_child_repaint(w);
+        return 1;
+    }
+    case 0x102D: /* LVM_GETITEMTEXTA */
+    case 0x1073: { /* LVM_GETITEMTEXTW */
+        int row = (int)wp;
+        int sub = 0;
+        uint64_t txt = 0;
+        int32_t cap = 0;
+        if (lp == 0 || row < 0 || row >= lv->nrows) return 0;
+        u_read(lp + 8, &sub, 4);
+        u_read(lp + 24, &txt, 8);
+        u_read(lp + 32, &cap, 4);
+        if (sub < 0 || sub >= 4) sub = 0;
+        const char *s = lv->cells[row][sub];
+        int n = (int)strlen(s);
+        if (txt == 0) return 0;
+        if (msg == 0x1073) {
+            if (cap <= 0 || cap > 256) cap = 256;
+            if (n > cap - 1) n = (int)cap - 1;
+            for (int i = 0; i < n; i++) {
+                uint16_t ch = (uint8_t)s[i];
+                u_write(txt + (uint64_t)i * 2, &ch, 2);
+            }
+            uint16_t z = 0;
+            u_write(txt + (uint64_t)n * 2, &z, 2);
+        } else {
+            if (cap <= 0 || cap > 256) cap = 256;
+            if (n > cap - 1) n = (int)cap - 1;
+            u_write(txt, s, (uint64_t)n);
+            char z = 0;
+            u_write(txt + (uint64_t)n, &z, 1);
+        }
+        return n;
+    }
+    case 0x1004: /* LVM_GETITEMCOUNT */
+        return lv->nrows;
+    case 0x1009: /* LVM_DELETEALLITEMS */
+        lv->nrows = 0; lv->sel = -1;
+        gui_child_repaint(w);
+        return 1;
+    case 0x100C: { /* LVM_GETNEXTITEM */
+        uint32_t flags = (uint32_t)lp;
+        int start = (int32_t)wp;
+        if ((flags & 2) && lv->sel > start) return lv->sel; /* LVNI_SELECTED */
+        return -1;
+    }
+    case 0x1032: /* LVM_GETSELECTEDCOUNT */
+        return lv->sel >= 0 ? 1 : 0;
+    case 0x102B: { /* LVM_SETITEMSTATE */
+        int row = (int)wp;
+        uint32_t state = 0, mask = 0;
+        if (lp != 0) {
+            u_read(lp + 12, &state, 4);
+            u_read(lp + 16, &mask, 4);
+        }
+        if (row >= 0 && row < lv->nrows && (mask & 2)) {
+            if (state & 2) lv->sel = row;
+            else if (lv->sel == row) lv->sel = -1;
+        }
+        return 1;
+    }
+    case 0x102C: { /* LVM_GETITEMSTATE */
+        int row = (int)wp;
+        uint32_t mask = (uint32_t)lp;
+        return (mask & 2) && row == lv->sel ? 2 : 0;
+    }
+    case 0x1036: /* LVM_SETEXTENDEDLISTVIEWSTYLE */
+        return 1;
+    case WM_LBUTTONDOWN: {
+        st.focus_hwnd = w->hwnd;
+        int ly = (int)((lp >> 16) & 0xFFFF);
+        int row = (ly - 22) / 18;
+        if (ly >= 22 && row >= 0 && row < lv->nrows) {
+            lv->sel = row;
+            serial_write("win32: listview select hwnd ");
+            serial_write_hex(w->hwnd);
+            serial_write(" row ");
+            serial_write_dec((uint64_t)row);
+            serial_write(" text '");
+            serial_write(lv->cells[row][0]);
+            serial_write("'\n");
+            gui_child_repaint(w);
+        }
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        int vk = (int)wp;
+        if (vk == 0x28 || vk == 0x26) {
+            int row = lv->sel;
+            if (row < 0) row = vk == 0x28 ? 0 : lv->nrows - 1;
+            else row += vk == 0x28 ? 1 : -1;
+            if (row >= 0 && row < lv->nrows) {
+                lv->sel = row;
+                serial_write("win32: listview select hwnd ");
+                serial_write_hex(w->hwnd);
+                serial_write(" row ");
+                serial_write_dec((uint64_t)row);
+                serial_write(" text '");
+                serial_write(lv->cells[row][0]);
+                serial_write("'\n");
+                gui_child_repaint(w);
+            }
+        }
+        return 0;
+    }
+    case WM_PAINT:
+    case WM_ERASEBKGND:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static int64_t gui_control_proc(struct win32_window *w, uint32_t msg,
                                 uint64_t wp, uint64_t lp)
 {
@@ -1039,6 +1478,8 @@ static int64_t gui_control_proc(struct win32_window *w, uint32_t msg,
     if (w->ctrl == 3) return gui_edit_proc(w, msg, wp, lp);
     if (w->ctrl == 4) return gui_tab_proc(w, msg, wp, lp);
     if (w->ctrl == 5) return gui_status_proc(w, msg, wp, lp);
+    if (w->ctrl == 7) return gui_lbox_proc(w, msg, wp, lp);
+    if (w->ctrl == 8) return gui_lview_proc(w, msg, wp, lp);
     if (w->ctrl == 1) { /* BUTTON */
         if (msg == WM_LBUTTONDOWN) {
             w->pressed = 1;
@@ -1079,7 +1520,9 @@ static int gui_builtin_ctrl(const char *cls)
     if (lcase_eq(cls, "systabcontrol32")) return 4;
     if (lcase_eq(cls, "msctls_statusbar32")) return 5;
     if (lcase_eq(cls, "statusclassname")) return 5;
-    if (lcase_eq(cls, "combobox") || lcase_eq(cls, "listbox")) return 6;
+    if (lcase_eq(cls, "listbox")) return 7;
+    if (lcase_eq(cls, "syslistview32")) return 8;
+    if (lcase_eq(cls, "combobox")) return 6;
     return 0;
 }
 
@@ -1149,6 +1592,11 @@ static uint64_t gui_create_window(struct syscall_frame *f, uint64_t exstyle,
         win->exstyle = exstyle;
         win->slot = -1;
         win->edit = -1;
+        win->lb = -1;
+        win->lv = -1;
+        win->sb_enabled = 1;
+        win->sb_min = 0; win->sb_max = 100; win->sb_page = 10; win->sb_pos = 0;
+        win->sb_show = (style & 0x00200000u) != 0;
         win->gdi_brush = 0;
         win->gdi_pen = 0xFFFFFF;
         win->gdi_text = 0xFFFFFF;
@@ -1193,6 +1641,28 @@ static uint64_t gui_create_window(struct syscall_frame *f, uint64_t exstyle,
                         st.edits[e].sel = n;
                         st.edits[e].sel_end = n;
                         win->edit = (int)e;
+                        break;
+                    }
+                }
+            }
+            if (ctrl == 7) {
+                for (unsigned e = 0; e < WIN32_MAX_LBOXES; e++) {
+                    if (!st.lboxes[e].used) {
+                        memset(&st.lboxes[e], 0, sizeof st.lboxes[e]);
+                        st.lboxes[e].used = 1;
+                        st.lboxes[e].sel = -1;
+                        win->lb = (int)e;
+                        break;
+                    }
+                }
+            }
+            if (ctrl == 8) {
+                for (unsigned e = 0; e < WIN32_MAX_LVIEWS; e++) {
+                    if (!st.lviews[e].used) {
+                        memset(&st.lviews[e], 0, sizeof st.lviews[e]);
+                        st.lviews[e].used = 1;
+                        st.lviews[e].sel = -1;
+                        win->lv = (int)e;
                         break;
                     }
                 }
@@ -1517,7 +1987,7 @@ static void gui_pump_mouse(void)
             serial_write(" y ");
             serial_write_dec((uint64_t)(uint32_t)ly);
             serial_write("\n");
-            if (tc != top && tc->ctrl == 3)
+            if (tc != top && tc->ctrl != 0)
                 st.focus_hwnd = tc->hwnd;
             gui_queue_mouse(tc->hwnd, WM_LBUTTONDOWN, lx, ly);
         }
@@ -1913,6 +2383,736 @@ static int w32_reg_val_find(int ki, const char *name)
     return -1;
 }
 
+/* --- lot 0.1.890 : dialogues modaux, controles et GDI etendus -------- */
+static void gui_modal_tick(void)
+{
+    if (desktop_wants_frame() || shell_program_dirty_any()) {
+        desktop_frame();
+        shell_program_clear_dirty_all();
+    }
+    uint64_t t0 = timer_ticks();
+    unsigned long fl;
+    __asm__ volatile("pushfq; pop %0" : "=r"(fl));
+    __asm__ volatile("sti");
+    while (timer_ticks() == t0)
+        __asm__ volatile("pause");
+    if (!(fl & 0x200))
+        __asm__ volatile("cli");
+}
+
+static int gui_modal_key(int *out_vk, int *out_ch)
+{
+    int ev;
+    while ((ev = keyboard_take_raw()) >= 0) {
+        int down = (ev & 0x100) != 0;
+        uint8_t sc = (uint8_t)(ev & 0xFF);
+        if (sc == 0x2A || sc == 0x36) {
+            st.kbd_shift = down;
+            continue;
+        }
+        if (!down)
+            continue;
+        uint32_t vk = win32_vk_from_scancode(sc);
+        if (vk == 0)
+            continue;
+        *out_vk = (int)vk;
+        *out_ch = (int)gui_vk_char(vk);
+        return 1;
+    }
+    return 0;
+}
+
+/* Ouvre une fenetre modale simple (surface bureau, pas de wndproc). */
+static int gui_modal_open(const char *title, int w, int h, uint64_t proc)
+{
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        if (st.wins[i].used)
+            continue;
+        struct win32_window *win = &st.wins[i];
+        memset(win, 0, sizeof *win);
+        win->used = 1;
+        win->hwnd = i + 1;
+        win->proc = proc;
+        win->x = 60; win->y = 60;
+        win->w = w; win->h = h;
+        win->slot = shell_win32_surface_open(title);
+        win->bg = 0xF0F0F0;
+        win->visible = 1;
+        win->enabled = 1;
+        win->edit = -1;
+        win->lb = -1;
+        win->lv = -1;
+        win->sb_enabled = 1;
+        win->gdi_text = 0x000000;
+        win->gdi_bk = 0xFFFFFF;
+        copy_str(win->title, sizeof win->title, title);
+        st.dlg_prev_last = st.last_win;
+        st.last_win = (int)i;
+        st.focus_hwnd = win->hwnd;
+        st.interactive = 1;
+        raster_fill(win, 0, 0, w, h, 0xF0F0F0);
+        present_window(win);
+        /* Les frappes qui ont lance le programme (ou tape avant l'ouverture)
+         * ne doivent pas entrer dans le dialogue modal. */
+        while (keyboard_take_raw() >= 0) { }
+        return (int)i;
+    }
+    return -1;
+}
+
+static void gui_modal_close(int idx)
+{
+    if (idx < 0 || idx >= WIN32_MAX_WINDOWS)
+        return;
+    struct win32_window *w = &st.wins[idx];
+    if (!w->used)
+        return;
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        struct win32_window *c = &st.wins[i];
+        if (c->used && c->is_child && c->parent == w->hwnd)
+            gui_destroy_window(c);
+    }
+    if (w->slot >= 0) {
+        shell_win32_surface_close(w->slot);
+        w->slot = -1;
+    }
+    w->used = 0;
+    st.last_win = st.dlg_prev_last;
+    /* Les touches saisies dans le dialogue ne doivent pas rester dans les
+     * files clavier du shell apres sa fermeture. */
+    while (keyboard_take_raw() >= 0) { }
+    while (keyboard_take_char() >= 0) { }
+}
+
+/* Dialogue commun Ouvrir/Enregistrer sous : liste le dossier, saisie au
+ * clavier (Entree valide, Echap annule), clic sur une entree. */
+static int gui_file_dialog(uint64_t ofnptr, int save, int wide)
+{
+    if (ofnptr == 0)
+        return 0;
+    uint64_t fptr = 0, dirptr = 0, titleptr = 0;
+    uint32_t nmax = 0;
+    if (!u_read(ofnptr + 48, &fptr, 8) || !u_read(ofnptr + 56, &nmax, 4) ||
+        fptr == 0 || nmax == 0)
+        return 0;
+    u_read(ofnptr + 80, &dirptr, 8);
+    u_read(ofnptr + 88, &titleptr, 8);
+    char dir[160], title[64], name[160];
+    dir[0] = 0;
+    title[0] = 0;
+    if (dirptr == 0 || (wide ? u_wstr_ascii(dirptr, dir, sizeof dir)
+                             : u_cstr(dirptr, dir, sizeof dir)) < 0)
+        dir[0] = 0;
+    if (titleptr == 0 || (wide ? u_wstr_ascii(titleptr, title, sizeof title)
+                               : u_cstr(titleptr, title, sizeof title)) < 0 ||
+        title[0] == 0)
+        copy_str(title, sizeof title, save ? "Enregistrer sous" : "Ouvrir");
+    if (dir[0] == 0)
+        copy_str(dir, sizeof dir, st.cwd[0] ? st.cwd : "/");
+    char names[16][64];
+    int n = 0;
+    for (uint64_t idx = 0; n < 16; idx++) {
+        struct wc_dirent de;
+        memset(&de, 0, sizeof de);
+        if (vfs_readdir(dir, idx, &de) != 0 || de.name[0] == 0)
+            break;
+        if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
+            continue;
+        copy_str(names[n], sizeof names[n], de.name);
+        n++;
+    }
+    int idx = gui_modal_open(title, 420, 260, 0);
+    if (idx < 0)
+        return 0;
+    struct win32_window *w = &st.wins[idx];
+    name[0] = 0;
+    if (wide) {
+        uint16_t tmp[160];
+        int i = 0;
+        for (; i < 159; i++) {
+            uint16_t ch = 0;
+            if (!u_read(fptr + (uint64_t)i * 2, &ch, 2) || ch == 0)
+                break;
+            tmp[i] = ch;
+        }
+        tmp[i] = 0;
+        wtext_to_ascii(tmp, name, sizeof name);
+    } else {
+        u_cstr(fptr, name, sizeof name);
+    }
+    int namelen = (int)strlen(name);
+    int sel = -1, prev_left = 0, done = 0, accepted = 0;
+    serial_write("win32: ");
+    serial_write(save ? "GetSaveFileName" : "GetOpenFileName");
+    serial_write(wide ? "W" : "A");
+    serial_write(" open '");
+    serial_write(title);
+    serial_write("' dir '");
+    serial_write(dir);
+    serial_write("'\n");
+    while (!done) {
+        raster_fill(w, 0, 0, w->w, w->h, 0xF0F0F0);
+        gui_text_at(w, 10, 8, title, 0x000000, 1, w->w - 10);
+        gui_text_at(w, 10, 24, dir, 0x202020, 1, w->w - 10);
+        gui_fill(w, 10, 40, w->w - 10, 200, 0xFFFFFF);
+        gui_frame(w, 10, 40, w->w - 11, 199, 0x808080);
+        for (int i = 0; i < n; i++) {
+            int yy = 44 + i * 18;
+            if (yy + 18 > 199)
+                break;
+            if (i == sel)
+                gui_fill(w, 11, yy, w->w - 11, yy + 17, 0x3399FF);
+            gui_text_at(w, 16, yy + 5, names[i], i == sel ? 0xFFFFFFu : 0x000000u,
+                        1, w->w - 16);
+        }
+        gui_fill(w, 10, 212, w->w - 10, 236, 0xFFFFFF);
+        gui_frame(w, 10, 212, w->w - 11, 235, 0x3A7BD5);
+        gui_text_at(w, 14, 219, name, 0x000000, 1, w->w - 20);
+        gui_text_at(w, 10, 242, "Entree = valider, Echap = annuler", 0x606060,
+                    1, w->w - 10);
+        present_window(w);
+        int vk = 0, ch = 0;
+        if (gui_modal_key(&vk, &ch)) {
+            if (vk == 0x0D) {
+                if (namelen > 0) {
+                    done = 1;
+                    accepted = 1;
+                }
+            } else if (vk == 0x1B) {
+                done = 1;
+            } else if (vk == 0x08) {
+                if (namelen > 0)
+                    name[--namelen] = '\0';
+            } else if (ch >= 0x20 && ch < 0x7F && namelen < 150) {
+                name[namelen++] = (char)ch;
+                name[namelen] = '\0';
+            }
+            continue;
+        }
+        struct wc_pointer_info pi;
+        if (desktop_win32_pointer(w->slot, &pi) == 0) {
+            if (pi.left && !prev_left) {
+                prev_left = 1;
+                if (pi.y >= 44 && pi.y < 199 && pi.x >= 10 && pi.x < w->w - 10) {
+                    int r = (pi.y - 44) / 18;
+                    if (r >= 0 && r < n) {
+                        sel = r;
+                        copy_str(name, sizeof name, names[r]);
+                        namelen = (int)strlen(name);
+                    }
+                }
+            } else if (!pi.left) {
+                prev_left = 0;
+            }
+        } else {
+            prev_left = 0;
+        }
+        gui_modal_tick();
+    }
+    int ret = 0;
+    if (accepted) {
+        char full[256];
+        if (name[0] == '/' || (name[0] != '\0' && name[1] == ':')) {
+            copy_str(full, sizeof full, name);
+        } else {
+            unsigned o = 0;
+            for (unsigned k = 0; dir[k] && o + 80 < sizeof full; k++)
+                full[o++] = dir[k];
+            if (o == 0 || full[o - 1] != '/')
+                full[o++] = '/';
+            for (unsigned k = 0; name[k] && o + 80 < sizeof full; k++)
+                full[o++] = name[k];
+            full[o] = '\0';
+        }
+        if (wide) {
+            uint16_t tmp[256];
+            ascii_to_wtext(full, tmp, 256);
+            unsigned len = 0;
+            while (full[len] && len + 1 < nmax)
+                len++;
+            for (unsigned i = 0; i < len; i++)
+                u_write(fptr + (uint64_t)i * 2, &tmp[i], 2);
+            uint16_t z = 0;
+            u_write(fptr + (uint64_t)len * 2, &z, 2);
+        } else {
+            unsigned len = 0;
+            while (full[len] && len + 1 < nmax)
+                len++;
+            u_write(fptr, full, len);
+            char z = 0;
+            u_write(fptr + len, &z, 1);
+        }
+        serial_write("win32: ");
+        serial_write(save ? "GetSaveFileName" : "GetOpenFileName");
+        serial_write(wide ? "W" : "A");
+        serial_write(" result '");
+        serial_write(full);
+        serial_write("'\n");
+        ret = 1;
+    } else {
+        serial_write("win32: ");
+        serial_write(save ? "GetSaveFileName" : "GetOpenFileName");
+        serial_write(wide ? "W" : "A");
+        serial_write(" cancel\n");
+    }
+    gui_modal_close(idx);
+    return ret;
+}
+
+static const uint32_t gui_palette[8] = {
+    0x000000, 0x800000, 0x008000, 0x000080,
+    0xFF0000, 0xFF8000, 0xFFFF00, 0xFFFFFF
+};
+
+static int gui_choose_color(uint64_t ccptr, int wide)
+{
+    if (ccptr == 0)
+        return 0;
+    int idx = gui_modal_open("Choisir une couleur", 380, 190, 0);
+    if (idx < 0)
+        return 0;
+    struct win32_window *w = &st.wins[idx];
+    int sel = 0, done = 0, accepted = 0;
+    serial_write("win32: ChooseColor");
+    serial_write(wide ? "W" : "A");
+    serial_write(" open\n");
+    while (!done) {
+        raster_fill(w, 0, 0, w->w, w->h, 0xF0F0F0);
+        gui_text_at(w, 10, 8, "Choisir une couleur (1-8, Entree)", 0x000000,
+                    1, w->w - 10);
+        for (int i = 0; i < 8; i++) {
+            int bx = 16 + i * 43;
+            gui_fill(w, bx, 40, bx + 36, 100, gui_palette[i]);
+            gui_frame(w, bx, 40, bx + 36, 100,
+                      i == sel ? 0x000000u : 0x808080u);
+            if (i == sel) {
+                gui_frame(w, bx - 2, 38, bx + 38, 102, 0x3399FF);
+            }
+            char num[2] = { (char)('1' + i), 0 };
+            gui_text_at(w, bx + 12, 112, num, 0x000000, 1, w->w - 10);
+        }
+        gui_text_at(w, 10, 140, "Entree = valider, Echap = annuler", 0x606060,
+                    1, w->w - 10);
+        present_window(w);
+        int vk = 0, ch = 0;
+        if (gui_modal_key(&vk, &ch)) {
+            if (vk == 0x0D) {
+                done = 1;
+                accepted = 1;
+            } else if (vk == 0x1B) {
+                done = 1;
+            } else if (ch >= '1' && ch <= '8') {
+                sel = ch - '1';
+            }
+            continue;
+        }
+        gui_modal_tick();
+    }
+    int ret = 0;
+    if (accepted) {
+        uint32_t rgb = gui_palette[sel];
+        uint32_t r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        uint32_t cr = r | (g << 8) | (b << 16);
+        u_write(ccptr + 24, &cr, 4);
+        serial_write("win32: ChooseColor rgb=");
+        serial_write_hex(rgb);
+        serial_write("\n");
+        ret = 1;
+    } else {
+        serial_write("win32: ChooseColor cancel\n");
+    }
+    gui_modal_close(idx);
+    return ret;
+}
+
+static const int gui_font_sizes[8] = { 8, 10, 12, 14, 16, 18, 24, 32 };
+
+static int gui_choose_font(uint64_t cfptr, int wide)
+{
+    if (cfptr == 0)
+        return 0;
+    uint64_t lfptr = 0;
+    u_read(cfptr + 24, &lfptr, 8);
+    int idx = gui_modal_open("Choisir une police", 340, 300, 0);
+    if (idx < 0)
+        return 0;
+    struct win32_window *w = &st.wins[idx];
+    int sel = 3, done = 0, accepted = 0;
+    serial_write("win32: ChooseFont");
+    serial_write(wide ? "W" : "A");
+    serial_write(" open\n");
+    while (!done) {
+        raster_fill(w, 0, 0, w->w, w->h, 0xF0F0F0);
+        gui_text_at(w, 10, 8, "Choisir une taille (1-8, Entree)", 0x000000,
+                    1, w->w - 10);
+        for (int i = 0; i < 8; i++) {
+            int yy = 32 + i * 24;
+            if (i == sel)
+                gui_fill(w, 10, yy, w->w - 10, yy + 22, 0x3399FF);
+            char lab[32];
+            int p = 0;
+            lab[p++] = (char)('1' + i);
+            lab[p++] = ' ';
+            lab[p++] = '-'; lab[p++] = ' ';
+            int v = gui_font_sizes[i];
+            if (v >= 10) lab[p++] = (char)('0' + v / 10);
+            lab[p++] = (char)('0' + v % 10);
+            lab[p++] = ' '; lab[p++] = 'p'; lab[p++] = 't';
+            lab[p] = '\0';
+            gui_text_at(w, 18, yy + 7, lab, i == sel ? 0xFFFFFFu : 0x000000u,
+                        1, w->w - 18);
+        }
+        present_window(w);
+        int vk = 0, ch = 0;
+        if (gui_modal_key(&vk, &ch)) {
+            if (vk == 0x0D) {
+                done = 1;
+                accepted = 1;
+            } else if (vk == 0x1B) {
+                done = 1;
+            } else if (vk == 0x28 && sel < 7) {
+                sel++;
+            } else if (vk == 0x26 && sel > 0) {
+                sel--;
+            } else if (ch >= '1' && ch <= '8') {
+                sel = ch - '1';
+            }
+            continue;
+        }
+        gui_modal_tick();
+    }
+    int ret = 0;
+    if (accepted) {
+        int32_t h = -gui_font_sizes[sel];
+        int32_t pt10 = gui_font_sizes[sel] * 10;
+        if (lfptr != 0)
+            u_write(lfptr, &h, 4);
+        u_write(cfptr + 32, &pt10, 4);
+        serial_write("win32: ChooseFont height ");
+        serial_write_dec((uint64_t)(uint32_t)(-h));
+        serial_write("\n");
+        ret = 1;
+    } else {
+        serial_write("win32: ChooseFont cancel\n");
+    }
+    gui_modal_close(idx);
+    return ret;
+}
+
+/* --- DialogBoxIndirectParamA/W : modele DLGTEMPLATE, controles enfants --- */
+static int gui_dlg_string(uint64_t *pp, uint64_t end, char *out, unsigned cap)
+{
+    uint16_t w = 0;
+    if (*pp + 2 > end || !u_read(*pp, &w, 2))
+        return -1;
+    *pp += 2;
+    if (w == 0) {
+        if (cap) out[0] = '\0';
+        return 0;
+    }
+    if (w == 0xFFFF) {
+        uint16_t ord = 0;
+        if (*pp + 2 > end || !u_read(*pp, &ord, 2))
+            return -1;
+        *pp += 2;
+        if (cap) out[0] = '\0';
+        return (int)ord;
+    }
+    unsigned o = 0;
+    for (;;) {
+        if (w == 0)
+            break;
+        if (cap && o + 1 < cap)
+            out[o++] = w < 0x80 ? (char)w : '?';
+        if (*pp + 2 > end || !u_read(*pp, &w, 2)) {
+            if (cap) out[o < cap ? o : cap - 1] = '\0';
+            return -2;
+        }
+        *pp += 2;
+    }
+    if (cap) out[o < cap ? o : cap - 1] = '\0';
+    return 0;
+}
+
+static uint64_t gui_dialog_add_child(struct win32_window *dlg, int ctrl,
+                                     int id, int x, int y, int w, int h,
+                                     const char *text, uint32_t style)
+{
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        if (st.wins[i].used)
+            continue;
+        struct win32_window *win = &st.wins[i];
+        memset(win, 0, sizeof *win);
+        win->used = 1;
+        win->hwnd = i + 1;
+        win->is_child = 1;
+        win->parent = dlg->hwnd;
+        win->ctrl_id = (uint64_t)id;
+        win->ctrl = ctrl;
+        win->proc = 0;
+        win->style = style;
+        win->x = x; win->y = y;
+        win->w = w; win->h = h;
+        win->visible = 1;
+        win->enabled = 1;
+        win->edit = -1;
+        win->lb = -1;
+        win->lv = -1;
+        win->sb_enabled = 1;
+        win->gdi_text = 0x000000;
+        ascii_to_wtext(text, win->wtext, 256);
+        copy_str(win->title, sizeof win->title, text);
+        if (ctrl == 3) {
+            for (unsigned e = 0; e < WIN32_MAX_EDITS; e++) {
+                if (!st.edits[e].used) {
+                    uint16_t *buf = (uint16_t *)kmalloc(WIN32_EDIT_MAX * 2);
+                    if (buf == NULL)
+                        break;
+                    memset(buf, 0, WIN32_EDIT_MAX * 2);
+                    st.edits[e].used = 1;
+                    st.edits[e].hwnd = win->hwnd;
+                    st.edits[e].text = buf;
+                    st.edits[e].cap = WIN32_EDIT_MAX;
+                    st.edits[e].limit = WIN32_EDIT_MAX - 1;
+                    ascii_to_wtext(text, buf, WIN32_EDIT_MAX);
+                    int len = 0;
+                    while (buf[len])
+                        len++;
+                    st.edits[e].len = len;
+                    st.edits[e].sel = len;
+                    st.edits[e].sel_end = len;
+                    win->edit = (int)e;
+                    break;
+                }
+            }
+        }
+        serial_write("win32: dialog control id ");
+        serial_write_dec((uint64_t)id);
+        serial_write(" ctrl ");
+        serial_write_dec((uint64_t)ctrl);
+        serial_write(" hwnd ");
+        serial_write_hex(win->hwnd);
+        serial_write(" text '");
+        serial_write(text);
+        serial_write("'\n");
+        return win->hwnd;
+    }
+    return 0;
+}
+
+static int64_t gui_dialog_begin(struct syscall_frame *f, uint64_t tmpl,
+                                uint64_t dlgproc, uint64_t initparam,
+                                int *upcalled)
+{
+    if (tmpl == 0 || dlgproc == 0)
+        return 0;
+    uint64_t end = tmpl + 2048;
+    uint16_t hdr[9];
+    if (!u_read(tmpl, hdr, sizeof hdr))
+        return 0;
+    uint32_t style = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 16);
+    uint16_t cdit = hdr[4];
+    int16_t dcx = (int16_t)hdr[7], dcy = (int16_t)hdr[8];
+    uint64_t p = tmpl + 18;
+    char tmp[128];
+    gui_dlg_string(&p, end, tmp, sizeof tmp);       /* menu */
+    gui_dlg_string(&p, end, tmp, sizeof tmp);       /* classe */
+    char title[64];
+    gui_dlg_string(&p, end, title, sizeof title);
+    int ww = dcx * 2;
+    int hh = dcy * 2;
+    if (ww < 200) ww = 320;
+    if (ww > 800) ww = 800;
+    if (hh < 100) hh = 180;
+    if (hh > WIN32_MAX_H) hh = WIN32_MAX_H;
+    int idx = gui_modal_open(title, ww, hh, dlgproc);
+    if (idx < 0)
+        return 0;
+    struct win32_window *dlg = &st.wins[idx];
+    dlg->style = style;
+    st.dlg_hwnd = (int)dlg->hwnd;
+    st.dlg_done = 0;
+    st.dlg_result = 0;
+    serial_write("win32: DialogBoxIndirectParam hwnd ");
+    serial_write_hex(dlg->hwnd);
+    serial_write(" title '");
+    serial_write(title);
+    serial_write("' items ");
+    serial_write_dec((uint64_t)cdit);
+    serial_write("\n");
+    for (uint16_t it = 0; it < cdit && p + 18 <= end; it++) {
+        p = (p + 3) & ~3ULL;
+        uint16_t ih[9];
+        if (!u_read(p, ih, sizeof ih))
+            break;
+        uint32_t istyle = (uint32_t)ih[0] | ((uint32_t)ih[1] << 16);
+        int16_t ix = (int16_t)ih[4], iy = (int16_t)ih[5];
+        int16_t icx = (int16_t)ih[6], icy = (int16_t)ih[7];
+        int id = (int)ih[8];
+        p += 18;
+        char cls[32];
+        cls[0] = '\0';
+        uint64_t cp = p;
+        uint16_t cw = 0;
+        if (!u_read(cp, &cw, 2)) break;
+        int ctrl = 2;
+        if (cw == 0xFFFF) {
+            uint16_t ord = 0;
+            u_read(cp + 2, &ord, 2);
+            p = cp + 4;
+            unsigned low = ord & 0xFF;
+            if (low == 0x80) ctrl = 1;
+            else if (low == 0x81) ctrl = 3;
+            else if (low == 0x82) ctrl = 2;
+            else if (low == 0x83) ctrl = 7;
+        } else {
+            gui_dlg_string(&p, end, cls, sizeof cls);
+            if (lcase_eq(cls, "button")) ctrl = 1;
+            else if (lcase_eq(cls, "edit")) ctrl = 3;
+            else if (lcase_eq(cls, "listbox")) ctrl = 7;
+            else ctrl = 2;
+        }
+        char text[128];
+        gui_dlg_string(&p, end, text, sizeof text);
+        uint16_t extra = 0;
+        if (p + 2 <= end)
+            u_read(p, &extra, 2);
+        p += 2 + (uint64_t)extra;
+        int cw_px = icx * 2;
+        int ch_px = icy * 2;
+        if (cw_px < 16) cw_px = 16;
+        if (ch_px < 12) ch_px = 12;
+        gui_dialog_add_child(dlg, ctrl, id, ix * 2 + 8, iy * 2 + 8,
+                             cw_px, ch_px, text, istyle);
+    }
+    present_window(dlg);
+    if (!prepare_upcall(f, dlgproc, dlg->hwnd, 0x0110, 0, initparam, CB_DIALOG)) {
+        gui_modal_close(idx);
+        st.dlg_hwnd = 0;
+        return 0;
+    }
+    *upcalled = 1;
+    return 0;
+}
+
+static void gui_dialog_cleanup(void)
+{
+    struct win32_window *dlg = win_for((uint64_t)st.dlg_hwnd);
+    if (dlg != NULL) {
+        int idx = (int)(dlg - st.wins);
+        gui_modal_close(idx);
+    }
+    st.dlg_hwnd = 0;
+    st.dlg_done = 0;
+}
+
+/* Pompe de messages du dialogue modal: clavier/souris puis file de messages.
+ * Rend 1 quand un upcall vers la procedure de dialogue est prepare dans nf. */
+static int gui_dialog_step(struct syscall_frame *nf)
+{
+    win32_pump_keys();
+    gui_pump_mouse();
+    for (unsigned guard = 0; guard < 32; guard++) {
+        struct win32_pmsg m;
+        if (!win32_pop_msg(&m, 1))
+            return 0;
+        if (m.msg == WM_PAINT || m.msg == WM_ERASEBKGND || m.msg == WM_QUIT)
+            continue;
+        struct win32_window *tw = win_for(m.hwnd);
+        if (tw == NULL)
+            continue;
+        if (tw->is_child && tw->ctrl != 0) {
+            int save = gui_wide;
+            gui_wide = 1;
+            gui_control_proc(tw, m.msg, m.wparam, m.lparam);
+            gui_wide = save;
+            if (st.dlg_done)
+                return 0;
+            continue;
+        }
+        if (m.msg == WM_CLOSE) {
+            st.dlg_done = 1;
+            st.dlg_result = 2;
+            return 0;
+        }
+        if (m.msg == WM_COMMAND) {
+            int id = (int)(m.wparam & 0xFFFF);
+            if (id == 1) { st.dlg_done = 1; st.dlg_result = 1; return 0; }
+            if (id == 2) { st.dlg_done = 1; st.dlg_result = 2; return 0; }
+        }
+        if (m.msg == WM_KEYDOWN) {
+            if (m.wparam == 0x0D) { st.dlg_done = 1; st.dlg_result = 1; return 0; }
+            if (m.wparam == 0x1B) { st.dlg_done = 1; st.dlg_result = 2; return 0; }
+        }
+        if (tw->proc != 0 &&
+            prepare_upcall(nf, tw->proc, m.hwnd, m.msg, m.wparam, m.lparam,
+                           CB_DIALOG))
+            return 1;
+    }
+    return 0;
+}
+
+/* --- GDI etendu 0.1.890 : copie/etirement/fusion entre DC reels --------- */
+static int gui_gdi_blit(uint64_t dst_dc, int xd, int yd, int dw, int dh,
+                        uint64_t src_dc, int xs, int ys, int sw, int sh,
+                        int mode, uint32_t alpha, uint32_t transp, uint32_t rop)
+{
+    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
+        return 0;
+    struct gdi_t ts, td;
+    if (!gdi_begin_dc(src_dc, &ts) || !gdi_begin_dc(dst_dc, &td))
+        return 0;
+    int same = (src_dc == dst_dc);
+    uint32_t *tmp = NULL;
+    if (same) {
+        tmp = (uint32_t *)kmalloc((size_t)dw * (size_t)dh * 4);
+        if (tmp == NULL)
+            return 0;
+    }
+    for (int y = 0; y < dh; y++) {
+        int sy = ys + (int)((long long)y * sh / dh);
+        if (sy < 0) sy = 0;
+        if (sy >= ts.hpx) sy = ts.hpx - 1;
+        for (int x = 0; x < dw; x++) {
+            int sx = xs + (int)((long long)x * sw / dw);
+            if (sx < 0) sx = 0;
+            if (sx >= ts.wpx) sx = ts.wpx - 1;
+            uint32_t sp = gt_get(&ts, sx, sy) & 0xFFFFFFu;
+            if (mode == 3 && (sp & 0xFFFFFFu) == (transp & 0xFFFFFFu))
+                continue;
+            if (mode == 1 || mode == 3) {
+                if (rop == 0x00330008u) /* NOTSRCCOPY */
+                    sp = (~sp) & 0xFFFFFFu;
+                else if (rop == 0x42u) /* BLACKNESS */
+                    sp = 0;
+                else if (rop == 0xFF0062u) /* WHITENESS */
+                    sp = 0xFFFFFFu;
+            }
+            uint32_t out = sp;
+            if (mode == 2 && alpha > 0 && alpha < 255) {
+                uint32_t dp = same ? 0 : (gt_get(&td, xd + x, yd + y) & 0xFFFFFFu);
+                uint32_t sr = (sp >> 16) & 0xFF, sg = (sp >> 8) & 0xFF, sb = sp & 0xFF;
+                uint32_t dr = (dp >> 16) & 0xFF, dg = (dp >> 8) & 0xFF, db = dp & 0xFF;
+                uint32_t orr = (dr * (255 - alpha) + sr * alpha) / 255;
+                uint32_t og = (dg * (255 - alpha) + sg * alpha) / 255;
+                uint32_t ob = (db * (255 - alpha) + sb * alpha) / 255;
+                out = (orr << 16) | (og << 8) | ob;
+            }
+            if (same)
+                tmp[y * dw + x] = out;
+            else
+                gt_px(&td, xd + x, yd + y, out);
+        }
+    }
+    if (same) {
+        for (int y = 0; y < dh; y++)
+            for (int x = 0; x < dw; x++)
+                gt_px(&td, xd + x, yd + y, tmp[y * dw + x]);
+        kfree(tmp);
+    }
+    return 1;
+}
+
 static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
                               uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                               int *upcalled)
@@ -2027,20 +3227,46 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         return 1;
     }
     case WIN32_API_DialogBoxIndirectParamW:
+    case WIN32_API_DialogBoxIndirectParamA:
+        /* modele DLGTEMPLATE en memoire, controles enfants et boucle modale */
+        return gui_dialog_begin(f, a2, a4, arg_on_stack(f, 5), upcalled);
     case WIN32_API_DialogBoxParamW:
-        return 0;
-    case WIN32_API_EndDialog:
+        return 0;                  /* modele de ressource : encore non traite */
+    case WIN32_API_EndDialog: {
+        st.dlg_done = 1;
+        st.dlg_result = (int64_t)(int32_t)a2;
+        serial_write("win32: EndDialog ");
+        serial_write_dec((uint64_t)(uint32_t)a2);
+        serial_write("\n");
         return 1;
-    case WIN32_API_GetDlgItemTextW: {
-        struct win32_window *w = win_for(a1);
-        if (w == NULL) return 0;
-        return gui_get_window_text(w, a3, a4, 1);
     }
-    case WIN32_API_SetDlgItemTextW: {
-        struct win32_window *w = win_for(a1);
-        if (w == NULL) return 0;
-        gui_set_window_text(w, a3, 1);
-        return 1;
+    case WIN32_API_GetDlgItemTextW:
+    case WIN32_API_GetDlgItemTextA: {
+        int wide = (id == WIN32_API_GetDlgItemTextW);
+        struct win32_window *p = win_for(a1);
+        if (p == NULL) return 0;
+        for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+            struct win32_window *c = &st.wins[i];
+            if (c->used && c->is_child && c->parent == p->hwnd &&
+                c->ctrl_id == a2)
+                return gui_get_window_text(c, a3, a4, wide);
+        }
+        return 0;
+    }
+    case WIN32_API_SetDlgItemTextW:
+    case WIN32_API_SetDlgItemTextA: {
+        int wide = (id == WIN32_API_SetDlgItemTextW);
+        struct win32_window *p = win_for(a1);
+        if (p == NULL) return 0;
+        for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+            struct win32_window *c = &st.wins[i];
+            if (c->used && c->is_child && c->parent == p->hwnd &&
+                c->ctrl_id == a2) {
+                gui_set_window_text(c, a3, wide);
+                return 1;
+            }
+        }
+        return 0;
     }
     case WIN32_API_GetDlgItemInt:
         return 0;
@@ -2278,14 +3504,109 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         }
         return (int64_t)(0x02000000ULL | (color & 0xFFFFFFULL));
     }
-    /* --- common dialogs ----------------------------------------------- */
+    /* --- common dialogs (0.1.890) ------------------------------------- */
     case WIN32_API_GetOpenFileNameW:
     case WIN32_API_GetOpenFileNameA:
+        return gui_file_dialog(a1, 0, id == WIN32_API_GetOpenFileNameW);
     case WIN32_API_GetSaveFileNameW:
     case WIN32_API_GetSaveFileNameA:
-        return 0;
+        return gui_file_dialog(a1, 1, id == WIN32_API_GetSaveFileNameW);
     case WIN32_API_CommDlgExtendedError:
         return 0;
+    case WIN32_API_ChooseColorW:
+    case WIN32_API_ChooseColorA:
+        return gui_choose_color(a1, id == WIN32_API_ChooseColorW);
+    case WIN32_API_ChooseFontW:
+    case WIN32_API_ChooseFontA:
+        return gui_choose_font(a1, id == WIN32_API_ChooseFontW);
+    /* --- barres de defilement (0.1.890) ------------------------------- */
+    case WIN32_API_SetScrollInfo: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL || a3 == 0) return 0;
+        uint32_t si[7];
+        if (!u_read(a3, si, sizeof si)) return 0;
+        int prev = w->sb_pos;
+        if (si[1] & 1) { w->sb_min = (int32_t)si[2]; w->sb_max = (int32_t)si[3]; }
+        if (si[1] & 2) w->sb_page = (int32_t)si[4];
+        if (si[1] & 4) w->sb_pos = (int32_t)si[5];
+        if (w->sb_pos < w->sb_min) w->sb_pos = w->sb_min;
+        if (w->sb_max > w->sb_min && w->sb_pos > w->sb_max) w->sb_pos = w->sb_max;
+        serial_write("win32: SetScrollInfo hwnd ");
+        serial_write_hex(w->hwnd);
+        serial_write(" bar ");
+        serial_write_dec(a2);
+        serial_write(" pos ");
+        serial_write_dec((uint64_t)w->sb_pos);
+        serial_write(" page ");
+        serial_write_dec((uint64_t)w->sb_page);
+        serial_write(" range ");
+        serial_write_dec((uint64_t)w->sb_min);
+        serial_write("..");
+        serial_write_dec((uint64_t)w->sb_max);
+        serial_write("\n");
+        present_window(w);
+        return prev;
+    }
+    case WIN32_API_GetScrollInfo: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL || a3 == 0) return 0;
+        uint32_t si[7];
+        if (!u_read(a3, si, sizeof si)) return 0;
+        uint32_t mask = si[1];
+        if (mask & 1) { si[2] = (uint32_t)w->sb_min; si[3] = (uint32_t)w->sb_max; }
+        if (mask & 2) si[4] = (uint32_t)w->sb_page;
+        if (mask & 4) si[5] = (uint32_t)w->sb_pos;
+        if (mask & 8) si[6] = (uint32_t)w->sb_pos;
+        si[0] = (uint32_t)sizeof si;
+        return u_write(a3, si, sizeof si) ? 1 : 0;
+    }
+    case WIN32_API_SetScrollPos: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL) return 0;
+        int old = w->sb_pos;
+        w->sb_pos = (int32_t)a3;
+        serial_write("win32: SetScrollPos ");
+        serial_write_dec((uint64_t)(uint32_t)w->sb_pos);
+        serial_write("\n");
+        if (a4) present_window(w);
+        return old;
+    }
+    case WIN32_API_GetScrollPos: {
+        struct win32_window *w = win_for(a1);
+        return w ? (int64_t)w->sb_pos : 0;
+    }
+    case WIN32_API_SetScrollRange: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL) return 0;
+        w->sb_min = (int32_t)a3;
+        w->sb_max = (int32_t)a4;
+        return 1;
+    }
+    case WIN32_API_GetScrollRange: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL) return 0;
+        int32_t mn = w->sb_min, mx = w->sb_max;
+        if (a3) u_write(a3, &mn, 4);
+        if (a4) u_write(a4, &mx, 4);
+        return 1;
+    }
+    case WIN32_API_ShowScrollBar: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL) return 0;
+        w->sb_show = a3 != 0;
+        present_window(w);
+        return 1;
+    }
+    case WIN32_API_EnableScrollBar: {
+        struct win32_window *w = win_for(a1);
+        if (w == NULL) return 0;
+        w->sb_enabled = (a3 == 0);
+        serial_write("win32: EnableScrollBar flags ");
+        serial_write_dec(a3);
+        serial_write("\n");
+        present_window(w);
+        return 1;
+    }
     /* --- GDI ---------------------------------------------------------- */
     case WIN32_API_CreateFontW:
     case WIN32_API_CreateFontIndirectW:
@@ -2324,20 +3645,112 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
     }
     case WIN32_API_GetDIBits:
         return 0;
-    case WIN32_API_StretchBlt:
-    case WIN32_API_AlphaBlend:
-    case WIN32_API_TransparentBlt:
-        return 1;
+    case WIN32_API_StretchBlt: {
+        int xd = (int32_t)a2, yd = (int32_t)a3, wd = (int32_t)a4;
+        int hd = (int32_t)arg_on_stack(f, 5);
+        uint64_t src = arg_on_stack(f, 6);
+        int xs = (int32_t)arg_on_stack(f, 7), ys = (int32_t)arg_on_stack(f, 8);
+        int ws = (int32_t)arg_on_stack(f, 9), hs = (int32_t)arg_on_stack(f, 10);
+        uint32_t rop = (uint32_t)arg_on_stack(f, 11);
+        int ok = gui_gdi_blit(a1, xd, yd, wd, hd, src, xs, ys, ws, hs,
+                              1, 0, 0, rop);
+        serial_write("win32: StretchBlt ");
+        serial_write_dec((uint64_t)ws);
+        serial_write("x");
+        serial_write_dec((uint64_t)hs);
+        serial_write(" -> ");
+        serial_write_dec((uint64_t)wd);
+        serial_write("x");
+        serial_write_dec((uint64_t)hd);
+        serial_write("\n");
+        struct win32_window *dw = win_for_dc(a1);
+        if (dw && dw->slot >= 0) present_window(dw);
+        return ok;
+    }
+    case WIN32_API_AlphaBlend: {
+        int xd = (int32_t)a2, yd = (int32_t)a3, wd = (int32_t)a4;
+        int hd = (int32_t)arg_on_stack(f, 5);
+        uint64_t src = arg_on_stack(f, 6);
+        int xs = (int32_t)arg_on_stack(f, 7), ys = (int32_t)arg_on_stack(f, 8);
+        int ws = (int32_t)arg_on_stack(f, 9), hs = (int32_t)arg_on_stack(f, 10);
+        uint32_t blend = (uint32_t)arg_on_stack(f, 11);
+        uint32_t alpha = (blend >> 16) & 0xFF;
+        int ok = gui_gdi_blit(a1, xd, yd, wd, hd, src, xs, ys, ws, hs,
+                              2, alpha, 0, 0x00CC0020u);
+        serial_write("win32: AlphaBlend alpha ");
+        serial_write_dec(alpha);
+        serial_write("\n");
+        struct win32_window *dw = win_for_dc(a1);
+        if (dw && dw->slot >= 0) present_window(dw);
+        return ok;
+    }
+    case WIN32_API_TransparentBlt: {
+        int xd = (int32_t)a2, yd = (int32_t)a3, wd = (int32_t)a4;
+        int hd = (int32_t)arg_on_stack(f, 5);
+        uint64_t src = arg_on_stack(f, 6);
+        int xs = (int32_t)arg_on_stack(f, 7), ys = (int32_t)arg_on_stack(f, 8);
+        int ws = (int32_t)arg_on_stack(f, 9), hs = (int32_t)arg_on_stack(f, 10);
+        uint32_t key = colorref_to_rgb(arg_on_stack(f, 11));
+        int ok = gui_gdi_blit(a1, xd, yd, wd, hd, src, xs, ys, ws, hs,
+                              3, 0, key, 0x00CC0020u);
+        serial_write("win32: TransparentBlt key ");
+        serial_write_hex(key);
+        serial_write("\n");
+        struct win32_window *dw = win_for_dc(a1);
+        if (dw && dw->slot >= 0) present_window(dw);
+        return ok;
+    }
     case WIN32_API_SetStretchBltMode:
     case WIN32_API_SetBrushOrgEx:
     case WIN32_API_SetGraphicsMode:
     case WIN32_API_SetPolyFillMode:
     case WIN32_API_SetTextAlign:
         return 1;
-    case WIN32_API_SaveDC:
+    case WIN32_API_SaveDC: {
+        struct win32_memdc *md = memdc_for(a1);
+        if (md != NULL) {
+            if (md->nsave >= 4) return 0;
+            int k = md->nsave++;
+            md->sv_brush[k] = md->brush; md->sv_pen[k] = md->pen;
+            md->sv_text[k] = md->text; md->sv_bk[k] = md->bk;
+            md->sv_bkmode[k] = md->bkmode; md->sv_font_h[k] = md->font_h;
+            md->sv_dib[k] = md->dib;
+            serial_write("win32: SaveDC memdc level ");
+            serial_write_dec((uint64_t)md->nsave);
+            serial_write("\n");
+            return 1;
+        }
+        struct win32_window *w = win_for_dc(a1);
+        if (w == NULL) return 0;
+        w->sv_brush = w->gdi_brush; w->sv_pen = w->gdi_pen;
+        w->sv_text = w->gdi_text; w->sv_bk = w->gdi_bk;
+        w->sv_bkmode = w->gdi_bkmode; w->sv_font_h = w->gdi_font_h;
+        w->sv_n = 1;
         return 1;
-    case WIN32_API_RestoreDC:
+    }
+    case WIN32_API_RestoreDC: {
+        struct win32_memdc *md = memdc_for(a1);
+        if (md != NULL) {
+            if (md->nsave <= 0) return 0;
+            int k = md->nsave - 1;
+            md->brush = md->sv_brush[k]; md->pen = md->sv_pen[k];
+            md->text = md->sv_text[k]; md->bk = md->sv_bk[k];
+            md->bkmode = md->sv_bkmode[k]; md->font_h = md->sv_font_h[k];
+            md->dib = md->sv_dib[k];
+            md->nsave = k;
+            serial_write("win32: RestoreDC memdc level ");
+            serial_write_dec((uint64_t)md->nsave);
+            serial_write("\n");
+            return 1;
+        }
+        struct win32_window *w = win_for_dc(a1);
+        if (w == NULL || !w->sv_n) return 0;
+        w->gdi_brush = w->sv_brush; w->gdi_pen = w->sv_pen;
+        w->gdi_text = w->sv_text; w->gdi_bk = w->sv_bk;
+        w->gdi_bkmode = w->sv_bkmode; w->gdi_font_h = w->sv_font_h;
+        w->sv_n = 0;
         return 1;
+    }
     case WIN32_API_BeginPath:
     case WIN32_API_EndPath:
     case WIN32_API_FillPath:

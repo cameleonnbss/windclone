@@ -20,6 +20,8 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
 #include <stdint.h>
 
 void *memset(void *d, int c, size_t n)
@@ -1531,6 +1533,485 @@ static void test_stubs(void)
          oknotify && okpeek) ? "ok\n" : "FAIL\n");
 }
 
+/* --- 0.1.890 : LISTBOX/LISTVIEW, barres de defilement, dialogues ----- */
+static void say_hex32(unsigned v)
+{
+    const char *hx = "0123456789abcdef";
+    char b[11];
+    b[0] = '0';
+    b[1] = 'x';
+    for (int i = 0; i < 8; i++)
+        b[2 + i] = hx[(v >> (28 - 4 * i)) & 15];
+    b[10] = 0;
+    say(b);
+}
+
+static LRESULT CALLBACK ctrl_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    return DefWindowProcA(h, m, w, l);
+}
+
+static void test_guictrl(void)
+{
+    WNDCLASSA wc;
+    ZeroMemory(&wc, sizeof wc);
+    wc.lpfnWndProc = ctrl_wndproc;
+    wc.hbrBackground = GetStockObject(WHITE_BRUSH);
+    wc.lpszClassName = "CompatCtrlCls";
+    RegisterClassA(&wc);
+    HWND h = CreateWindowA("CompatCtrlCls", "Compat controles 0.1.890",
+                           WS_OVERLAPPEDWINDOW | WS_VISIBLE, 30, 30, 460, 280,
+                           0, 0, 0, 0);
+    int lb_ok = 0, lv_ok = 0, sb_ok = 0;
+    if (h != 0) {
+        HWND lb = CreateWindowA("LISTBOX", "",
+                                WS_CHILD | WS_VISIBLE | LBS_NOTIFY,
+                                10, 10, 170, 120, h,
+                                (HMENU)(uintptr_t)101, 0, 0);
+        if (lb != 0) {
+            SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"Alpha");
+            SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"Beta");
+            SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"Gamma");
+            int c0 = (int)SendMessageA(lb, LB_GETCOUNT, 0, 0);
+            int ins = (int)SendMessageA(lb, LB_INSERTSTRING, 1,
+                                        (LPARAM)"Beta2");
+            char txt[32];
+            ZeroMemory(txt, sizeof txt);
+            int gt = (int)SendMessageA(lb, LB_GETTEXT, 1, (LPARAM)txt);
+            int idxok = (ins == 1 && gt == 5 && streq(txt, "Beta2"));
+            SendMessageA(lb, LB_SETCURSEL, 2, 0);
+            int cur1 = (int)SendMessageA(lb, LB_GETCURSEL, 0, 0);
+            SendMessageA(lb, LB_DELETESTRING, 0, 0);
+            int c1 = (int)SendMessageA(lb, LB_GETCOUNT, 0, 0);
+            int cur2 = (int)SendMessageA(lb, LB_GETCURSEL, 0, 0);
+            SendMessageA(lb, WM_KEYDOWN, VK_DOWN, 0);
+            int cur3 = (int)SendMessageA(lb, LB_GETCURSEL, 0, 0);
+            ZeroMemory(txt, sizeof txt);
+            SendMessageA(lb, LB_GETTEXT, cur3, (LPARAM)txt);
+            if (c0 == 3 && idxok && cur1 == 2 && c1 == 3 && cur2 == 1 &&
+                cur3 == 2 && streq(txt, "Gamma"))
+                lb_ok = 1;
+        }
+
+        HWND lv = CreateWindowA("SysListView32", "",
+                                WS_CHILD | WS_VISIBLE,
+                                190, 10, 240, 130, h,
+                                (HMENU)(uintptr_t)102, 0, 0);
+        if (lv != 0) {
+            LVCOLUMNA col;
+            ZeroMemory(&col, sizeof col);
+            col.mask = LVCF_TEXT | LVCF_WIDTH;
+            col.cx = 100;
+            col.pszText = "Nom";
+            int c0 = (int)SendMessageA(lv, LVM_INSERTCOLUMNA, 0, (LPARAM)&col);
+            col.cx = 90;
+            col.pszText = "Valeur";
+            int c1 = (int)SendMessageA(lv, LVM_INSERTCOLUMNA, 1, (LPARAM)&col);
+            LVITEMA it;
+            ZeroMemory(&it, sizeof it);
+            it.mask = LVIF_TEXT;
+            it.iItem = 0;
+            it.iSubItem = 0;
+            it.pszText = "ligne-0";
+            int i0 = (int)SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it);
+            it.iItem = 1;
+            it.iSubItem = 0;
+            it.pszText = "ligne-1";
+            int i1 = (int)SendMessageA(lv, LVM_INSERTITEMA, 1, (LPARAM)&it);
+            it.iItem = 0;
+            it.iSubItem = 1;
+            it.pszText = "valeur-0";
+            SendMessageA(lv, LVM_SETITEMTEXTA, 0, (LPARAM)&it);
+            int rows = (int)SendMessageA(lv, LVM_GETITEMCOUNT, 0, 0);
+            char cell[32];
+            ZeroMemory(cell, sizeof cell);
+            ZeroMemory(&it, sizeof it);
+            it.iSubItem = 1;
+            it.pszText = cell;
+            it.cchTextMax = sizeof cell;
+            int gtx = (int)SendMessageA(lv, LVM_GETITEMTEXTA, 0, (LPARAM)&it);
+            LVITEMA stit;
+            ZeroMemory(&stit, sizeof stit);
+            stit.state = LVIS_SELECTED;
+            stit.stateMask = LVIS_SELECTED;
+            SendMessageA(lv, LVM_SETITEMSTATE, 1, (LPARAM)&stit);
+            int selc = (int)SendMessageA(lv, LVM_GETSELECTEDCOUNT, 0, 0);
+            int next = (int)SendMessageA(lv, LVM_GETNEXTITEM, -1,
+                                         LVNI_SELECTED);
+            int stv = (int)SendMessageA(lv, LVM_GETITEMSTATE, 1,
+                                        LVIS_SELECTED);
+            if (c0 == 0 && c1 == 1 && i0 == 0 && i1 == 1 && rows == 2 &&
+                gtx == 8 && streq(cell, "valeur-0") && selc == 1 &&
+                next == 1 && stv == LVIS_SELECTED)
+                lv_ok = 1;
+        }
+
+        SCROLLINFO si;
+        ZeroMemory(&si, sizeof si);
+        si.cbSize = sizeof si;
+        si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+        si.nMin = 0;
+        si.nMax = 99;
+        si.nPage = 10;
+        si.nPos = 25;
+        SetScrollInfo(h, SB_VERT, &si, TRUE);
+        int p1 = GetScrollPos(h, SB_VERT);
+        SCROLLINFO gi;
+        ZeroMemory(&gi, sizeof gi);
+        gi.cbSize = sizeof gi;
+        gi.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+        int gsi = GetScrollInfo(h, SB_VERT, &gi) ? 1 : 0;
+        SetScrollPos(h, SB_VERT, 40, TRUE);
+        int p2 = GetScrollPos(h, SB_VERT);
+        SetScrollRange(h, SB_VERT, 5, 50, TRUE);
+        int mn = 0, mx = 0;
+        GetScrollRange(h, SB_VERT, &mn, &mx);
+        ShowScrollBar(h, SB_VERT, TRUE);
+        EnableScrollBar(h, SB_VERT, 3);
+        if (p1 == 25 && gsi && gi.nMin == 0 && gi.nMax == 99 &&
+            gi.nPage == 10 && gi.nPos == 25 && p2 == 40 && mn == 5 &&
+            mx == 50)
+            sb_ok = 1;
+    }
+    say("pe-compat: ctrl listbox=");
+    say(lb_ok ? "ok" : "FAIL");
+    say(" listview=");
+    say(lv_ok ? "ok" : "FAIL");
+    say(" scroll=");
+    say(sb_ok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: guictrl ");
+    say((lb_ok && lv_ok && sb_ok) ? "ok\n" : "FAIL\n");
+}
+
+static int wide_streq(const WCHAR *w, const WCHAR *exp)
+{
+    while (*w && *exp) {
+        if (*w != *exp)
+            return 0;
+        w++;
+        exp++;
+    }
+    return *w == *exp;
+}
+
+static void test_filedlg(void)
+{
+    CreateDirectoryA("/tmp/compat_dlg", 0);
+    const char *files[2] = { "/tmp/compat_dlg/un.txt",
+                             "/tmp/compat_dlg/deux.txt" };
+    for (int i = 0; i < 2; i++) {
+        HANDLE fh = CreateFileA(files[i], GENERIC_WRITE, 0, 0,
+                                CREATE_ALWAYS, 0, 0);
+        if (fh != INVALID_HANDLE_VALUE) {
+            DWORD w = 0;
+            WriteFile(fh, "dialogue", 8, &w, 0);
+            CloseHandle(fh);
+        }
+    }
+    char file[128];
+    ZeroMemory(file, sizeof file);
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = sizeof ofn;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof file;
+    ofn.lpstrInitialDir = "/tmp/compat_dlg";
+    ofn.lpstrTitle = "Ouvrir A";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    BOOL ok_a = GetOpenFileNameA(&ofn);
+    int a_ok = (ok_a && streq(file, "/tmp/compat_dlg/un.txt"));
+
+    WCHAR wfile[128];
+    ZeroMemory(wfile, sizeof wfile);
+    OPENFILENAMEW ofnw;
+    ZeroMemory(&ofnw, sizeof ofnw);
+    ofnw.lStructSize = sizeof ofnw;
+    ofnw.lpstrFile = wfile;
+    ofnw.nMaxFile = sizeof wfile / sizeof wfile[0];
+    ofnw.lpstrInitialDir = L"/tmp/compat_dlg";
+    ofnw.lpstrTitle = L"Ouvrir W";
+    ofnw.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    BOOL ok_w = GetOpenFileNameW(&ofnw);
+    int w_ok = (ok_w && wide_streq(wfile, L"/tmp/compat_dlg/deux.txt"));
+    say("pe-compat: filedlg openA=");
+    say(a_ok ? "ok" : "FAIL");
+    say(" openW=");
+    say(w_ok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: filedlg ");
+    say((a_ok && w_ok) ? "ok\n" : "FAIL\n");
+}
+
+static void test_savedlg(void)
+{
+    char file[128];
+    ZeroMemory(file, sizeof file);
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = sizeof ofn;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof file;
+    ofn.lpstrInitialDir = "/tmp/compat_dlg";
+    ofn.lpstrTitle = "Enregistrer A";
+    ofn.Flags = OFN_OVERWRITEPROMPT;
+    BOOL ok = GetSaveFileNameA(&ofn);
+    int ok1 = (ok && streq(file, "/tmp/compat_dlg/sortie.txt"));
+    say("pe-compat: savedlg result '");
+    say(file);
+    say("' ");
+    say(ok1 ? "ok\n" : "FAIL\n");
+    say("pe-compat: savedlg ");
+    say(ok1 ? "ok\n" : "FAIL\n");
+}
+
+static void test_choose(void)
+{
+    COLORREF cust[16];
+    ZeroMemory(cust, sizeof cust);
+    CHOOSECOLORA cc;
+    ZeroMemory(&cc, sizeof cc);
+    cc.lStructSize = sizeof cc;
+    cc.lpCustColors = cust;
+    BOOL ok1 = ChooseColorA(&cc);
+    int c1 = (ok1 && (cc.rgbResult & 0xFFFFFF) == RGB(255, 0, 0));
+
+    CHOOSECOLORW ccw;
+    ZeroMemory(&ccw, sizeof ccw);
+    ccw.lStructSize = sizeof ccw;
+    ccw.lpCustColors = cust;
+    BOOL ok2 = ChooseColorW(&ccw);
+    int c2 = (ok2 && (ccw.rgbResult & 0xFFFFFF) == RGB(0x80, 0, 0));
+
+    LOGFONTA lf;
+    ZeroMemory(&lf, sizeof lf);
+    CHOOSEFONTA cf;
+    ZeroMemory(&cf, sizeof cf);
+    cf.lStructSize = sizeof cf;
+    cf.lpLogFont = &lf;
+    BOOL ok3 = ChooseFontA(&cf);
+    int c3 = (ok3 && lf.lfHeight == -24 && cf.iPointSize == 240);
+    say("pe-compat: choose color=");
+    say(c1 ? "ok" : "FAIL");
+    say(" colorW=");
+    say(c2 ? "ok" : "FAIL");
+    say(" font=");
+    say(c3 ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: choose ");
+    say((c1 && c2 && c3) ? "ok\n" : "FAIL\n");
+}
+
+static int g_dlg_ok;
+
+static INT_PTR CALLBACK child_dlgproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    (void)w;
+    (void)l;
+    if (m == WM_INITDIALOG) {
+        char buf[64];
+        char got2[64];
+        ZeroMemory(buf, sizeof buf);
+        ZeroMemory(got2, sizeof got2);
+        UINT n = GetDlgItemTextA(h, 101, buf, sizeof buf);
+        int got = (n == 11 && streq(buf, "zone-enfant"));
+        BOOL set = SetDlgItemTextA(h, 102, got ? "vue-enfant" : "echec");
+        UINT n2 = GetDlgItemTextA(h, 102, got2, sizeof got2);
+        g_dlg_ok = got && set && n2 == 10 && streq(got2, "vue-enfant");
+        EndDialog(h, 42);
+        return 1;
+    }
+    return 0;
+}
+
+static void dlg_put16(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v & 0xFF);
+    p[1] = (unsigned char)((v >> 8) & 0xFF);
+}
+
+static void dlg_put32(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v & 0xFF);
+    p[1] = (unsigned char)((v >> 8) & 0xFF);
+    p[2] = (unsigned char)((v >> 16) & 0xFF);
+    p[3] = (unsigned char)((v >> 24) & 0xFF);
+}
+
+static unsigned dlg_put_wstr(unsigned char *p, unsigned off, const WCHAR *s)
+{
+    while (*s) {
+        dlg_put16(p + off, (unsigned)*s++);
+        off += 2;
+    }
+    dlg_put16(p + off, 0);
+    return off + 2;
+}
+
+static void test_childdlg(void)
+{
+    unsigned char tmpl[512];
+    ZeroMemory(tmpl, sizeof tmpl);
+    dlg_put32(tmpl + 0, WS_POPUP | WS_VISIBLE | WS_CAPTION | DS_MODALFRAME);
+    dlg_put32(tmpl + 4, 0);
+    dlg_put16(tmpl + 8, 2);          /* 2 controles enfants */
+    dlg_put16(tmpl + 10, 10);        /* x */
+    dlg_put16(tmpl + 12, 10);        /* y */
+    dlg_put16(tmpl + 14, 180);       /* cx */
+    dlg_put16(tmpl + 16, 90);        /* cy */
+    unsigned p = 18;
+    dlg_put16(tmpl + p, 0); p += 2;  /* menu absent */
+    dlg_put16(tmpl + p, 0); p += 2;  /* classe par defaut */
+    p = dlg_put_wstr(tmpl, p, L"Dialogue enfants");
+    /* controle 1 : EDIT id 101, texte initial */
+    p = (p + 3) & ~3u;
+    dlg_put32(tmpl + p, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL);
+    dlg_put32(tmpl + p + 4, 0);
+    dlg_put16(tmpl + p + 8, 8);
+    dlg_put16(tmpl + p + 10, 8);
+    dlg_put16(tmpl + p + 12, 150);
+    dlg_put16(tmpl + p + 14, 14);
+    dlg_put16(tmpl + p + 16, 101);
+    p += 18;
+    dlg_put16(tmpl + p, 0xFFFF); dlg_put16(tmpl + p + 2, 0x0081); p += 4;
+    p = dlg_put_wstr(tmpl, p, L"zone-enfant");
+    dlg_put16(tmpl + p, 0); p += 2;
+    /* controle 2 : STATIC id 102 */
+    p = (p + 3) & ~3u;
+    dlg_put32(tmpl + p, WS_CHILD | WS_VISIBLE);
+    dlg_put32(tmpl + p + 4, 0);
+    dlg_put16(tmpl + p + 8, 8);
+    dlg_put16(tmpl + p + 10, 30);
+    dlg_put16(tmpl + p + 12, 150);
+    dlg_put16(tmpl + p + 14, 14);
+    dlg_put16(tmpl + p + 16, 102);
+    p += 18;
+    dlg_put16(tmpl + p, 0xFFFF); dlg_put16(tmpl + p + 2, 0x0082); p += 4;
+    p = dlg_put_wstr(tmpl, p, L"statique");
+    dlg_put16(tmpl + p, 0); p += 2;
+    g_dlg_ok = 0;
+    INT_PTR r = DialogBoxIndirectParamA(0, (LPCDLGTEMPLATEA)tmpl, 0,
+                                        child_dlgproc, 7);
+    int ok = (r == 42 && g_dlg_ok);
+    say("pe-compat: childdlg result=");
+    say_num((unsigned)(r & 0xFFFF));
+    say(" props=");
+    say(g_dlg_ok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: childdlg ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static HBITMAP mk_dib32(HDC ref, int w, int h, void **bits)
+{
+    BITMAPINFO bmi;
+    ZeroMemory(&bmi, sizeof bmi);
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    return CreateDIBSection(ref, &bmi, DIB_RGB_COLORS, bits, 0, 0);
+}
+
+static void test_gdi2(void)
+{
+    HDC screen = GetDC(0);
+    void *b1 = 0, *b2 = 0;
+    HBITMAP h1 = mk_dib32(screen, 40, 20, &b1);
+    HBITMAP h2 = mk_dib32(screen, 40, 20, &b2);
+    HDC m1 = CreateCompatibleDC(screen);
+    HDC m2 = CreateCompatibleDC(screen);
+    int ind_ok = 0, stretch_ok = 0, alpha_ok = 0, trans_ok = 0, save_ok = 0;
+    if (h1 && h2 && m1 && m2 && b1 && b2) {
+        SelectObject(m1, h1);
+        SelectObject(m2, h2);
+        SetPixel(m2, 0, 0, RGB(1, 2, 3));
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                COLORREF c = (x < 2) ? (y < 2 ? RGB(255, 0, 0) : RGB(0, 0, 255))
+                                     : (y < 2 ? RGB(0, 255, 0) : RGB(255, 255, 255));
+                SetPixel(m1, x, y, c);
+            }
+        }
+        COLORREF d0 = GetPixel(m2, 0, 0);
+        ind_ok = ((GetPixel(m1, 0, 0) & 0xFFFFFF) == RGB(255, 0, 0) &&
+                  (d0 & 0xFFFFFF) == RGB(1, 2, 3));
+
+        BOOL sb = StretchBlt(m2, 0, 0, 8, 8, m1, 0, 0, 4, 4, SRCCOPY);
+        COLORREF s00 = GetPixel(m2, 0, 0) & 0xFFFFFF;
+        COLORREF s70 = GetPixel(m2, 7, 0) & 0xFFFFFF;
+        COLORREF s07 = GetPixel(m2, 0, 7) & 0xFFFFFF;
+        COLORREF s77 = GetPixel(m2, 7, 7) & 0xFFFFFF;
+        stretch_ok = (sb && s00 == RGB(255, 0, 0) && s70 == RGB(0, 255, 0) &&
+                      s07 == RGB(0, 0, 255) && s77 == RGB(255, 255, 255));
+
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++)
+                SetPixel(m1, x, y, RGB(255, 0, 0));
+            for (int x = 10; x < 18; x++)
+                SetPixel(m2, x, y, RGB(0, 0, 255));
+        }
+        BLENDFUNCTION bf;
+        bf.BlendOp = AC_SRC_OVER;
+        bf.BlendFlags = 0;
+        bf.SourceConstantAlpha = 128;
+        bf.AlphaFormat = 0;
+        BOOL ab = AlphaBlend(m2, 10, 0, 8, 8, m1, 0, 0, 8, 8, bf);
+        COLORREF ac = GetPixel(m2, 10, 0);
+        int ar = GetRValue(ac), ag = GetGValue(ac), abv = GetBValue(ac);
+        alpha_ok = (ab && ar >= 126 && ar <= 130 && ag <= 2 &&
+                    abv >= 125 && abv <= 129);
+
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++)
+                SetPixel(m1, x, y, x < 3 ? RGB(255, 0, 0) : RGB(0, 255, 0));
+            for (int x = 20; x < 28; x++)
+                SetPixel(m2, x, y, RGB(255, 255, 255));
+        }
+        BOOL tb = TransparentBlt(m2, 20, 0, 8, 8, m1, 0, 0, 8, 8,
+                                 RGB(255, 0, 0));
+        COLORREF t0 = GetPixel(m2, 20, 0) & 0xFFFFFF;
+        COLORREF t3 = GetPixel(m2, 23, 0) & 0xFFFFFF;
+        COLORREF t7 = GetPixel(m2, 27, 7) & 0xFFFFFF;
+        trans_ok = (tb && t0 == RGB(255, 255, 255) &&
+                    t3 == RGB(0, 255, 0) && t7 == RGB(0, 255, 0));
+
+        SetTextColor(m1, RGB(1, 2, 3));
+        int sv1 = SaveDC(m1);
+        SetTextColor(m1, RGB(4, 5, 6));
+        int sv2 = SaveDC(m1);
+        SetTextColor(m1, RGB(7, 8, 9));
+        int rs2 = RestoreDC(m1, -1);
+        COLORREF t_after2 = SetTextColor(m1, RGB(0, 0, 0));
+        int rs1 = RestoreDC(m1, -1);
+        COLORREF t_after1 = SetTextColor(m1, RGB(0, 0, 0));
+        save_ok = (sv1 == 1 && sv2 == 1 && rs2 == 1 && rs1 == 1 &&
+                   (t_after2 & 0xFFFFFF) == RGB(4, 5, 6) &&
+                   (t_after1 & 0xFFFFFF) == RGB(1, 2, 3));
+        DeleteDC(m1);
+        DeleteDC(m2);
+    }
+    if (h1) DeleteObject(h1);
+    if (h2) DeleteObject(h2);
+    if (screen) ReleaseDC(0, screen);
+    say("pe-compat: gdi2 stretch=");
+    say(stretch_ok ? "ok" : "FAIL");
+    say(" alpha=");
+    say(alpha_ok ? "ok" : "FAIL");
+    say(" transparent=");
+    say(trans_ok ? "ok" : "FAIL");
+    say(" save=");
+    say(save_ok ? "ok" : "FAIL");
+    say(" independent=");
+    say(ind_ok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: gdi2 ");
+    say((stretch_ok && alpha_ok && trans_ok && save_ok && ind_ok)
+            ? "ok\n" : "FAIL\n");
+}
+
 void mainCRTStartup(void)
 {
     hout = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1568,6 +2049,18 @@ void mainCRTStartup(void)
         test_fileops();
     } else if (has_word(arg, "wincreate")) {
         test_wincreate();
+    } else if (has_word(arg, "guictrl")) {
+        test_guictrl();
+    } else if (has_word(arg, "filedlg")) {
+        test_filedlg();
+    } else if (has_word(arg, "savedlg")) {
+        test_savedlg();
+    } else if (has_word(arg, "choose")) {
+        test_choose();
+    } else if (has_word(arg, "childdlg")) {
+        test_childdlg();
+    } else if (has_word(arg, "gdi2")) {
+        test_gdi2();
     } else {
         test_sort();
         test_stat();

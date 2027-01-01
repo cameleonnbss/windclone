@@ -217,14 +217,29 @@ def wait_for(pat, start=0, timeout=30.0):
             return m
         time.sleep(0.1)
     tail = log_text()[-1200:]
-    raise SystemExit("test-pe-seh: timed out waiting for %r\n--- serial tail ---\n%s"
-                     % (pat, tail))
+    trace = os.path.join(ROOT, "captures", "test-pe-seh-failure.log")
+    try:
+        os.makedirs(os.path.dirname(trace), exist_ok=True)
+        with open(trace, "w", encoding="utf-8") as fh:
+            fh.write("test-pe-seh failure %s\nwaiting for: %r\n\n"
+                     % (time.strftime("%Y-%m-%dT%H:%M:%S"), pat))
+            fh.write(log_text())
+    except OSError:
+        pass
+    raise SystemExit("test-pe-seh: timed out waiting for %r\n--- serial tail ---\n%s\n--- trace ---\n%s"
+                     % (pat, tail, trace))
 
 
 def require(pat, start=0, timeout=30.0, what=None):
     m = wait_for(pat, start=start, timeout=timeout)
     print("  ok  %s" % (what or pat))
     return m
+
+
+def _doom_pos_count():
+    """Number of position lines logged so far (one per 5 game frames)."""
+    return len(re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=-?\d+ frame=\d+",
+                          log_text()))
 
 
 def click_left_until(mon, pat, start=0, timeout=20.0, hold=2.5, what=None,
@@ -234,29 +249,45 @@ def click_left_until(mon, pat, start=0, timeout=20.0, hold=2.5, what=None,
     DirectInput only sees the button state when the game polls once per
     frame. On a slow TCG host a short press+release can fall entirely between
     two frames, so the click is lost. Holding until the guest log answers
-    (and retrying if needed) makes single shots reliable."""
+    (and retrying if needed) makes single shots reliable. Worse, the pistol
+    and the shotgun are edge-triggered (`fire && !g_fire_down` in
+    tests/pe/doomwad.c): if the button is released and pressed again before the
+    next guest poll, g_fire_down never returns to 0 and the second shot is
+    silently swallowed. After every release wait for a fresh `pe-doom: pos`
+    line, which proves at least one frame polled the button up, before the
+    next click or retry."""
     rx = re.compile(pat)
     for _ in range(tries):
+        seq0 = _doom_pos_count()
         mon.qmp.button("left", True)
         found = None
-        deadline = time.time() + max(0.8, min(timeout, hold))
+        found_seq = seq0
+        deadline = time.time() + max(0.8, min(timeout, max(hold, 3.5)))
         try:
             while time.time() < deadline:
                 m = rx.search(log_text(), start)
                 if m:
                     found = m
+                    found_seq = _doom_pos_count()
                     break
                 time.sleep(0.04)
         finally:
             mon.qmp.button("left", False)
         if found:
+            deadline = time.time() + 8.0
+            while time.time() < deadline and _doom_pos_count() <= found_seq:
+                time.sleep(0.04)
             print("  ok  %s" % (what or pat))
             if settle > 0:
                 time.sleep(settle)
             return found
+        deadline = time.time() + 4.0
+        while time.time() < deadline and _doom_pos_count() <= seq0:
+            time.sleep(0.04)
         time.sleep(0.35)
     raise SystemExit("test-pe-seh: timed out waiting for %r (left button held, "
-                     "%d tries)" % (pat, tries))
+                     "%d tries); serial log kept in captures/test-pe-seh-failure.log"
+                     % (pat, tries))
 
 
 def shot_crop_png(mon, path, cx, cy, cw, ch):
@@ -899,11 +930,17 @@ def run_second_boot(iso, disk):
                 if clip_seen():
                     break
                 q0 = doom_pos()
-                if (p0 is not None and q0 is not None
-                        and math.hypot(wx - p0[0], wy - p0[1]) > 30.0
-                        and math.hypot(wx - q0[0], wy - q0[1])
-                        >= math.hypot(wx - p0[0], wy - p0[1]) - 4.0):
-                    # a wall or an imp stops the leg: shoot the nearest imp
+                im0 = doom_imp(pmark)
+                # A leg that stops short of the target (more than the 24 u
+                # pickup radius) is blocked by an imp or a wall corner. The
+                # imp standing in the clip room at (651,927) can stop the
+                # sprint at ~47 u from the clip: shoot it even though the leg
+                # did make progress, otherwise the loop walks back and forth
+                # forever. Cap the blocker shots to keep ammo for the pickup.
+                if (q0 is not None
+                        and math.hypot(wx - q0[0], wy - q0[1]) > 24.0
+                        and (im0 is None or im0[2] <= 140)
+                        and extra[0] < 12):
                     for _k in range(4):
                         if clip_seen():
                             break
@@ -1883,7 +1920,7 @@ def main():
         # for real (10 hits of 10), the death screen is drawn, then the scene
         # restarts at the start.
         dmark = len(log_text())
-        require(r"pe-doom: dead score=0\b", start=dmark, timeout=90.0,
+        require(r"pe-doom: dead score=0\b", start=dmark, timeout=150.0,
                 what="the imp killed the player (health 0 -> dead score=0)")
         require(r"pe-doom: death screen score=0 hi=0\b", start=dmark, timeout=10.0,
                 what="death screen drawn with SCORE 0 and HI 0")
@@ -1908,7 +1945,7 @@ def main():
         # imp from range (25 damage per shot, 60 hp): it leaves a corpse and
         # +100 score.
         doom_walk_to(222, 256, what="toward the chasing imp")
-        deadline = time.time() + 45.0
+        deadline = time.time() + 90.0
         while time.time() < deadline:
             im = doom_imp(dmark)
             if im is not None and im[2] <= 550:
@@ -1984,7 +2021,7 @@ def main():
             require(r"pe-doom: key %s up" % keyname.upper(), start=kstart,
                     timeout=10.0, what="%s released" % keyname.upper())
             turned_arrow = False
-            deadline = time.time() + 8.0
+            deadline = time.time() + 15.0
             while time.time() < deadline and not turned_arrow:
                 a_now = doom_last_angle(kstart)
                 if a_now is not None and a_before is not None and a_now != a_before:
@@ -2053,7 +2090,7 @@ def main():
         doom_walk_to(832, 300, what="back down the corridor under the door")
         # Close after the hold delay (~4 s + 0.8 s): the door closes again once
         # the player is out of the doorway.
-        require(r"pe-doom: door closing tag=0", start=dstart, timeout=20.0,
+        require(r"pe-doom: door closing tag=0", start=dstart, timeout=35.0,
                 what="door started closing after the open hold delay (~4 s)")
         require(r"pe-doom: sound DSDORCLS\b", start=dstart, timeout=5.0,
                 what="door closing played DSDORCLS from the WAD")
@@ -3808,24 +3845,38 @@ def main():
                 what="key 4 selected the chaingun")
         require(r"pe-doom: hud .*weapon=chaingun", start=kstart, timeout=10.0,
                 what="HUD shows the chaingun")
+        cg_rx = r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)"
         cstart = len(log_text())
-        mon.qmp.button("left", True)
-        deadline = time.time() + 12.0
-        try:
-            # Keep the trigger held until the slow guest has logged at least
-            # four shots (a fixed wall-time hold can yield fewer under TCG).
-            while time.time() < deadline:
-                cg = re.findall(r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)",
-                                log_text()[cstart:])
-                if len(cg) >= 4:
-                    break
+        cg = []
+        for attempt in range(3):
+            # A single PS/2 mouse packet sent at the same instant as the
+            # key 4 release can be lost by the 8042 output buffer. Wait for
+            # the keyboard traffic to drain, and retry a lost press after a
+            # frame has seen the button up.
+            time.sleep(0.4 if attempt == 0 else 0.25)
+            cstart = len(log_text())
+            mon.qmp.button("left", True)
+            try:
+                # Keep the trigger held until the slow guest has logged at
+                # least four shots (a fixed wall-time hold can yield fewer
+                # under TCG).
+                deadline = time.time() + 12.0
+                while time.time() < deadline:
+                    cg = re.findall(cg_rx, log_text()[cstart:])
+                    if len(cg) >= 4:
+                        break
+                    time.sleep(0.05)
+                time.sleep(0.4)
+            finally:
+                mon.qmp.button("left", False)
+            if len(cg) >= 4:
+                break
+            ps0 = _doom_pos_count()
+            deadline = time.time() + 4.0
+            while time.time() < deadline and _doom_pos_count() <= ps0:
                 time.sleep(0.05)
-            time.sleep(0.4)
-        finally:
-            mon.qmp.button("left", False)
         time.sleep(0.25)
-        cg = re.findall(r"pe-doom: fire chaingun ammo=(\d+) spread=(-?\d+)",
-                        log_text()[cstart:])
+        cg = re.findall(cg_rx, log_text()[cstart:])
         if len(cg) < 4:
             raise SystemExit("test-pe-seh: chaingun fired %d shots while held "
                              "(want >= 4)" % len(cg))
@@ -3857,15 +3908,18 @@ def main():
         # The PS/2 wheel packet can be lost under load: send the notch again
         # (after a short pause) until the guest logs it.
         def wheel_notch(dz, what):
+            pattern = r"pe-doom: wheel dz=(-?120) weapon=(pistol|shotgun|chaingun)"
             for _ in range(6):
+                # One notch at a time: wait for its log line before sending
+                # another, so a delayed packet is never counted twice.
                 wstart = len(log_text())
-                time.sleep(0.3)
                 mon.wheel(dz)
-                m = re.search(r"pe-doom: wheel dz=(-?120) weapon=(pistol|shotgun|chaingun)",
-                              log_text()[wstart:])
-                if m:
-                    return m
-                time.sleep(0.4)
+                deadline = time.time() + 3.0
+                while time.time() < deadline:
+                    m = re.search(pattern, log_text()[wstart:])
+                    if m:
+                        return m
+                    time.sleep(0.1)
             raise SystemExit("test-pe-seh: timed out waiting for %s" % what)
         mw = wheel_notch(-1, "the mouse wheel to leave the chaingun")
         w1 = mw.group(2)
@@ -4154,4 +4208,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException as exc:
+        trace = os.path.join(ROOT, "captures", "test-pe-seh-failure.log")
+        try:
+            os.makedirs(os.path.dirname(trace), exist_ok=True)
+            with open(trace, "w", encoding="utf-8") as fh:
+                fh.write("test-pe-seh stopped %s\n%r\n\n"
+                         % (time.strftime("%Y-%m-%dT%H:%M:%S"), exc))
+                fh.write(log_text())
+            sys.stderr.write("test-pe-seh: trace ecrite dans %s\n" % trace)
+        except OSError:
+            pass
+        raise

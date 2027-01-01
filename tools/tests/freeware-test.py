@@ -312,6 +312,16 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-picol-01.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-picol-fail.png")
+    # --- c4 : compilateur C minimal (C in four functions, GPL-2.0) --------
+    mark = len(log_text())
+    mon.type_text("perun /apps/c4.exe /tmp/c4-test.c\n")
+    if check(r"c4 sum=10", "c4.exe compile et execute la boucle C de /tmp/c4-test.c", 40, mark):
+        check(r"exit\(0\) cycle = \d+", "c4.exe execute le programme compile et sort a 0", 10, mark)
+        check(r"pe: exit=0", "c4.exe sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-c4-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-c4-fail.png")
     mon.close()
 
 
