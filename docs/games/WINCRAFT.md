@@ -3265,29 +3265,18 @@ monde reste infini par graine, sans niveaux.
 - **Butins des mobs** (`damage_mob`) : l'araignée lâche 2 ficelles, la poule
   1 plume en plus de son poulet cru, le squelette 1 flèche en plus de son
   bâton ; les autres butins (bœuf, porc, laine) restent ceux de 0.1.810.
-- **Tests** : `tests/cxx/wincraft_logic_test.cpp` vérifie les recettes arc
-  (deux sens, motif faux refusé), flèches (4, établi seulement, ordre
-  inversé refusé), laine depuis 4 ficelles, les 85 recettes, les alias et
-  les bornes d'identifiants (218 objets) ; `make test-cxx` rc=0. Marqueurs
-  E2E ajoutés dans `tools/tests/wincraft-cheats-test.py` et
-  `tools/tests/wincraft-world-test.py` : `/give arrow 8`, `/give string 4`,
-  `/give feather 4`, `/hold bow 1`, `wincraft: bow draw`,
-  `wincraft: bow shot charge=`, `wincraft: player arrow hit <mob> dmg=`,
-  `wincraft: mob hurt <mob> hp=` (le tir vise le mob à 2 blocs par la
-  commande `v` puis `move_rel`, la boucle d'ajustement s'arrête quand le
-  regard tombe sur le centre du mob). Résultats QEMU sur l'ISO
-  `windclone-0.1.882.iso` (rc build 0) : `wincraft-cheats-test.py` 47 PASS
-  / 0 FAIL rc=0 (`bow draw`, `bow shot charge=90 dmg=8`, `player arrow hit
-  cow dmg=8`, `mob hurt cow hp=2`), `wincraft-world-test.py` 33 PASS / 0
-  FAIL rc=0, `wincraft-nether-test.py` 27 PASS / 0 FAIL rc=0,
-  `wincraft-test.py` 165 PASS / 0 FAIL rc=0, `make test-cxx` rc=0. Le
-  premier essai E2E a montré que la flèche traversait le mob sans le
-  toucher (`arrow stuck` 20 blocs plus loin) : la collision est maintenant
-  testée par sous-pas d'un quart de bloc, puis le tir touche bien.
-- **Captures** : `docs/screenshots/wincraft-0.1.882-arc.png` (QEMU réel,
-  arc tendu devant un villageois), script `tools/shots/wincraft-877-shots.py`
-  (rc=0, journal : `bow draw`, `bow shot charge=90 dmg=8`, `player arrow hit
-  villager dmg=8`, `mob hurt villager hp=12`).
+- **Tests** : `make -j1 test-cxx` rc=0 (enchantements 9, Fortune,
+  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.935.iso`
+  (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
+  `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
+  28 PASS rc=0 (`wart=63`), `wincraft-test.py` 167 PASS rc=0,
+  `tools/shots/wincraft-935-shots.py` rc=0. Les delais de quelques
+  controles QEMU ont ete elargis (rendu logiciel 3 fps depuis le lot
+  rendu 0.1.917). Captures :
+  `docs/screenshots/wincraft-0.1.935-enchanter.png` (table à 3 offres
+  avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
+  et `docs/screenshots/wincraft-0.1.935-armor.png` (armure en diamant sur
+  le bras).
 - **Limites** : pas de durabilité de l'arc (384 en Minecraft) ni d'icône
   d'arc tendu animée (l'arc garde son icône de repos en main) ; une flèche
   fichée dans un mob n'est pas rendue ni ramassable (seules celles plantées
@@ -3562,7 +3551,7 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
 - **Correctif de generation** : la verrue du Nether etait posee avant le
   remplissage de la lave, qui l'ecrasait presque toujours (d'ou des
   fenetres a `wart=0`) ; elle est maintenant posee apres, ce qui donne
-  des dizaines de plants par fenetre (`wart=75` sur la graine de test).
+  des dizaines de plants par fenetre (`wart=89` sur la graine de test, 75 a 96 selon la graine).
 - **Verrue du Nether replantable** : clic droit avec une verrue sur du
   sable des âmes (ou sur la verrue, comme pour les graines) la replante
   au-dessus, consomme l'objet hors créatif et journalise
@@ -3583,6 +3572,12 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   et `tools/shots/wincraft-914-shots.py` rc=0 sur
   `windclone-0.1.935.iso` (build rc=0). Captures :
   `docs/screenshots/wincraft-0.1.935-enchanter.png` (table à 3 offres
+  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.925.iso`
+  (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
+  `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
+  28 PASS rc=0 (`wart=89`), `wincraft-test.py` 167 PASS rc=0,
+  `tools/shots/wincraft-925-shots.py` rc=0. Captures :
+  `docs/screenshots/wincraft-0.1.925-enchanter.png` (table à 3 offres
   avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
   et `docs/screenshots/wincraft-0.1.935-armor.png` (armure en diamant sur
   le bras).
@@ -3591,5 +3586,3 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   de butin ; Toucher de soie ne couvre ni les feuilles, ni le gravier, ni
   le sable (ils lâchent déjà leur bloc) ; pas d'enchantement Canalisation,
   Éclair, Affinité aquatique, etc.
->>>>>>> 30f72af8 (jeux WinCraft 0.1.897 : Fortune et Toucher de soie, verrue du Nether replantable, « 1 niveau » dans la table, captures table et armure)
->>>>>>> aacb274a (jeux WinCraft 0.1.897 : Fortune et Toucher de soie, verrue du Nether replantable, « 1 niveau » dans la table, captures table et armure)
