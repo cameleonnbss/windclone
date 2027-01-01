@@ -1367,8 +1367,8 @@ Base `main` 0.1.781, version finale 0.1.782.
 - Programmes libres non integres : archive (7-Zip), lecteur PDF
   (SumatraPDF), visionneuse d'images (voir liste des restants).
 - Les deux premiers manques de cette liste (LISTBOX/LISTVIEW/dialogues et
-  GDI double tampon) sont traites au lot 0.1.892 ; voir la section
-  « Lot jeux et compatibilite .exe 0.1.892 » en fin de document pour le
+  GDI double tampon) sont traites au lot 0.1.894 ; voir la section
+  « Lot jeux et compatibilite .exe 0.1.894 » en fin de document pour le
   detail et les limites qui restent.
 
 ## Lot jeux et compatibilite .exe 0.1.812 : CreateProcess, DLL voisine, mapping ecrit sur disque
@@ -1835,9 +1835,9 @@ par ordinal, ressources.
 - Attente des sections critiques cooperative : `SpinCount` stocke mais non
   utilise pour une rotation active.
 
-## Lot jeux et compatibilite .exe 0.1.892 : LISTBOX/LISTVIEW, dialogues, GDI double tampon, c4
+## Lot jeux et compatibilite .exe 0.1.894 : LISTBOX/LISTVIEW, dialogues, GDI double tampon, c4
 
-Base `main` 0.1.891 (0.1.892 publie), issue #304. Les deux premiers manques
+Base `main` 0.1.893 (0.1.894 publie), issue #304. Les deux premiers manques
 de la section « Ce qui manque encore » du lot 0.1.805 sont traites, plus un
 executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
 
@@ -1982,4 +1982,12 @@ executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
   garde le bouton enfonce jusqu'a 4 tirs et reessaie apres une image vue
   bouton relache. Le test de molette envoie un cran a la fois et attend sa
   ligne `pe-doom: wheel ...` avant le cran suivant (fini les doubles crans
-  comptes en retard).
+  comptes en retard). Les touches 3/4 et -/= sont tenues jusqu'a ce que le
+  journal du jeu confirme l'appui (un appui de 0,15 s peut tomber entre deux
+  images TCG et etre perdu) ; pour le ramassage de la munition en second
+  demarrage, un point de passage (700,930) evite le coin du pilier qui
+  arretait le joueur a (640,951), un imp proche qui bloque la jambe est tue
+  (4 tirs) puis la jambe est rejouee. Le pointeur de bureau est suivi et
+  recentre dans la fenetre Doom quand les virages a la souris l'approchent
+  d'un bord : sinon un clic finissait sur une icone du bureau (image.png)
+  au lieu du jeu.

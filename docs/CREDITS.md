@@ -2028,7 +2028,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   WindClone (MIT). Les textures restent le pack Rosources CC0 credite plus
   haut ; aucun fichier Mojang n'est inclus.
 
-## Lot jeux et compatibilite .exe 0.1.892 (issue #304)
+## Lot jeux et compatibilite .exe 0.1.894 (issue #304)
 
 - **c4** — « C in four functions » de Robert Swierczek, licence GPL-2.0,
   <https://github.com/rswier/c4> : compilateur C minimal (528 lignes) en
