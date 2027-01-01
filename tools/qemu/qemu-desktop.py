@@ -37958,6 +37958,7 @@ def main():
             ("unixsyslog", lambda i, s=None: run_unix770_scenario(i, s, "unixsyslog", "unixsyslog.sh", r"syslog: ALL OK", 180)),
             ("unixsock", lambda i, s=None: run_unix770_scenario(i, s, "unixsock", "unixsock.sh", r"unixsock: ALL OK", 180)),
             ("unixnet", lambda i, s=None: run_unix770_scenario(i, s, "unixnet", "unixnet.sh", r"unixnet: ALL OK", 240)),
+            ("unixftp", lambda i, s=None: run_unix770_scenario(i, s, "unixftp", "unixftp.sh", r"unixftp: ALL OK", 240)),
             ("unixfs2", lambda i, s=None: run_unix797_fs_scenario(i, s)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),

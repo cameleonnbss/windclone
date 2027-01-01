@@ -178,5 +178,9 @@
  * page sur tout l'ecran), apercu d'impression A4 pagine avec export PDF dans
  * /Documents, et ouverture d'un lien en onglet arriere-plan par Ctrl+clic ou
  * clic milieu. */
-#define WC_VERSION "0.1.911"
+/* 0.1.912 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
+ * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
+ * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
+ * ftp (mode automatique/script et commandes interactives). */
+#define WC_VERSION "0.1.912"
 #endif

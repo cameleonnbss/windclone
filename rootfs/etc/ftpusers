@@ -1,0 +1,3 @@
+# /etc/ftpusers : autorise le compte anonyme si une ligne non commentee
+# contient "anonymous" (ou "ftp"). Exemple :
+#anonymous

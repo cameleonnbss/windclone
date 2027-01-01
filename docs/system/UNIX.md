@@ -3164,3 +3164,60 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   sockets du noyau courant (pas de `/proc/net`). QEMU absent du bac à sable :
   le scénario invité `unixnet` est fourni mais n'a pas été rejoué ici ; les
   tests hôtes et la boucle locale TCP sont verts.
+
+## Base Unix 0.1.912 : partage de fichiers FTP, ftpd et client ftp (issue #377)
+
+- `ftpd [-p PORT] [-r ROOT] | ftpd --inetd [-r ROOT]` (défaut port 21,
+  racine `/`) est un vrai serveur FTP en espace utilisateur, un processus
+  enfant par connexion. Authentification `USER`/`PASS` sur `/etc/shadow`
+  (`account_password_ok`), et compte anonyme (`anonymous` ou `ftp`, mot de
+  passe libre) seulement si `/etc/ftpusers` contient une ligne non commentée
+  `anonymous` ou `ftp` (`#anonymous` refuse). `/etc/ftpusers` est fourni avec
+  un exemple commenté ; `/ftp/pub/README.txt` est seedé pour l'anonyme.
+- Commandes : `PWD`, `CWD` (dossier existant seulement), `CDUP`, `LIST`/
+  `NLST` (taille réelle, permissions, date réelle `Mon DD HH:MM YYYY` issue
+  de `mtime`), `RETR`, `STOR` (dans le dossier courant, refusé en `550` si
+  les bits d'écriture du dossier ou du fichier manquent), `DELE`, `MKD`,
+  `RMD`, `SIZE`, `TYPE`, `PASV`, `EPSV`, `PORT`, `NOOP`, `SYST`, `FEAT`,
+  `QUIT`.
+- Cloisonnement : tout composant `..` dans `CWD`, `RETR`, `STOR`, `LIST`,
+  `DELE`, `MKD`, `RMD` renvoie `550` sans jamais ouvrir le fichier visé
+  (`CWD ../../etc` et `RETR ../etc/passwd` testés) ; les liens symboliques
+  sur le trajet sous la racine sont aussi refusés. Les fichiers/dossiers
+  créés par une session appartiennent à l'utilisateur connecté (chown, avec
+  repli de droits si le processus hôte n'est pas root).
+- Client `ftp [-u USER] [-w PASS] [-P PORT]` : mode automatique avec
+  `HOST get DISTANT [LOCAL]`, `HOST put LOCAL [DISTANT]`, `HOST ls [CHEMIN]`,
+  `HOST PORT ...`, script `-c "open HOTE PORT; get ...; put ...; ls; bye"`
+  ou commandes sur stdin (`open hôte port`, `user`, `pass`, `get`, `put`,
+  `ls`, `pwd`, `cd`, `delete`, `mkdir`, `rmdir`, `bye`). Connexions de
+  données en `PASV` (repli `EPSV`), `TYPE I` pour les transferts, codes
+  renvoyés au shell (0 succès, 1 échec) et lignes de réponse serveur
+  affichées.
+- `ss` et `netstat` voient la connexion de contrôle et la connexion de
+  données `ESTABLISHED` pendant un transfert, via le noyau (`SYS_NET_SOCKETS`,
+  déjà livré en 0.1.909) : aucun code noyau modifié pour ce lot.
+- Tests hôtes : `make test-ftp-host` rc=0 exécute 53 contrôles AF_UNIX,
+  11 contrôles boucle locale TCP et `tests/host/ftp_host_test.py`
+  (**60 contrôles** : mauvais mot de passe `530`, anonyme refusé puis
+  autorisé par `/etc/ftpusers`, `PWD`/`CWD`/`CWD ../../etc` `550`,
+  `SIZE`, `RETR hello.txt` octet par octet, absent et `../etc/passwd` `550`
+  sans fuite, `LIST` taille et date réelles, `MKD`/`STOR`/`RETR`/`DELE`/`RMD`
+  avec SHA-256 des deux côtés, `STOR`/`DELE`/`MKD` en dossier lecture seule
+  `550`, `STOR ../escape.bin` `550`, transfert de 200 Kio taille + SHA-256,
+  `ss`/`netstat` `ESTABLISHED` sur le contrôle et les données pendant un
+  transfert, client `ftp` automatique/`-c`/stdin avec `get`/`put`/`ls`/`bye`,
+  erreurs `550` et mauvais mot de passe côté client).
+- Invité : `rootfs/tmp/unixftp.sh` (scénario QEMU `unixftp`) crée un compte
+  `bob`, démarre `ftpd`, envoie puis relit un fichier avec comparaison
+  SHA-256 (`sha256sum`), teste `open hôte port`, fichier absent `550`,
+  `../etc/passwd` et `cd ../../etc` `550`, mauvais mot de passe, `STOR` en
+  `readonly` refusé, `MKD`/`DELE`/`RMD`, transfert de 200 Kio avec
+  `wc -c` et SHA-256, `ss`/`netstat` `ESTABLISHED` pendant une connexion,
+  et l'anonyme autorisé/refusé par `/etc/ftpusers`.
+- Limites : pas de TLS/FTPS, pas de `REST`/reprise de transfert, pas de
+  négociation UTF-8 (`FEAT` l'annonce mais les noms sont des octets), pas de
+  quotas ; `PASV` annonce `127.0.0.1` (usage local et boucle locale), `PORT`
+  accepte l'adresse fournie sans filtrage supplémentaire. **QEMU, xorriso,
+  nasm et rustc sont absents du bac à sable** : le scénario invité `unixftp`
+  est fourni mais n'a pas été rejoué ici ; les tests hôtes sont verts.
