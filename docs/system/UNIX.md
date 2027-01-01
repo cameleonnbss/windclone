@@ -2798,8 +2798,19 @@ Lot de correction apres l'echec du rejeu `shelltest` sur l'ISO `v0.1.894`
   3 echecs propres a l'environnement hote (`alias_cmd`, `unalias_cmd`,
   `pipefail_status`, absents en VM) et tous les controles 0.1.894/0.1.896
   ci-dessus verts ; `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
-  `make -n windclone.iso` rc=0. ISO de release `v0.1.902`, sha256 et rejeu
-  QEMU sur l'ISO telechargee notes apres publication.
+  `make -n windclone.iso` rc=0.
+- Publication `v0.1.902` (release GitHub) : `windclone-v0.1.902.iso`
+  (174084096 octets, sha256
+  `31e12d31e153657fe4639aa179acd04d8e821c4172eb2349f6881f20623a270a`),
+  `SHA256SUMS` verifie par `sha256sum -c` rc=0 ; `update.wcup` sha256
+  `06453df966ccbbbb37c0cf6bfb9a7bf918eeccc91227fcfc64489f9bf38c8a51`,
+  `update.wcup.sha256` rc=0 ; `version.txt` = `0.1.902`.
+- Rejeu QEMU sur l'ISO de release telechargee : `shelltest` rc=0 (ALL OK,
+  heredocs interactifs compris), `texttools` rc=0 (ALL OK), `toytools` rc=0
+  (ALL OK), `test-python.py` rc=0 (PYTHON TEST OK, 90 marqueurs de script),
+  `coreutils` rc=1 (pas de `coretest: ALL OK` en 60 s ; le journal
+  `/tmp/wc-coreutils.log` s'arrete pendant des copies COW, comme sur les ISO
+  v0.1.894 et v0.1.897 sous TCG ; non confirme comme regression).
 
 ## Base Unix 0.1.894 : shell POSIX (expansions, here-doc/here-string, traps) (issue #315)
 
