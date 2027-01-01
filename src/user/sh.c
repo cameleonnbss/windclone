@@ -47,7 +47,7 @@
 #define SH_MAX_NODES   3072
 #define SH_MAX_SCMDS   768
 #define SH_MAX_LISTS   64
-#define SH_LIST_ITEMS  256
+#define SH_LIST_ITEMS  512
 #define SH_MAX_WLISTS  64
 #define SH_WLISTS_MAX  32
 #define SH_MAX_CITEMS  128

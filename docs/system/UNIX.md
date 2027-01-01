@@ -2609,3 +2609,18 @@ build propre en CI echouait sur une regle Makefile heritee de 0.1.874.
   `ALL OK (85 checks)`, `make test-cxx` rc=0, `test-python.py` rc=0).
 - ISO de release, sha256 et rejeu sur l'ISO telechargee notes apres
   publication.
+
+## Base Unix 0.1.877 : limite de liste du shell pour coreutilstest (issue #294)
+
+Lot sur main 0.1.876 (`cf0c87835`, branche `freebuff/unix-base-877`). Le tag
+`v0.1.876` reste en place ; sa release est publiee mais le scenario QEMU
+`coreutils` sur l'ISO telechargee echouait (`sh: syntax error near 'list too
+long'`, rc=1) car `rootfs/tmp/coreutilstest.sh` depassait 256 elements de
+liste apres les 15 controles `od` ajoutes en 0.1.873.
+
+- `sh.c` : `SH_LIST_ITEMS` passe de 256 a 512 ; le script de 280 lignes
+  s'analyse et s'execute (verifie sur l'ISO 0.1.877 par le scenario QEMU
+  `coreutils` rc=0, `coretest: ALL OK`).
+- `tests/host/sh_tests.sh` reste a 204/0 ; `make -n windclone.iso` rc=0.
+- Le lot reprend les correctifs 0.1.875/0.1.876 (shell ISO, `tr '\0'`,
+  regle Makefile `libmodb.a`). ISO, sha256 et rejeu final notes ci-dessous.

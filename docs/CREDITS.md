@@ -1911,3 +1911,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code tiers ajoute : correction de la regle Makefile
   `build/apps/HelloModA.dll` (code original WindClone, MIT). Aucune nouvelle
   capture ni ressource.
+
+## Base Unix 0.1.877 (issue #294)
+
+- Aucun code tiers ajoute : augmentation de `SH_LIST_ITEMS` dans `sh.c` et
+  mise a jour des tests, code original WindClone (MIT). Aucune nouvelle
+  capture ni ressource.
