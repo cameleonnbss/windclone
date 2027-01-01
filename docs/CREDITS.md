@@ -2094,3 +2094,12 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code ni aucune ressource tiers ajoute : corrections des attentes et
   de la boucle du test `rootfs/tmp/shelltest.sh`, code original WindClone
   (MIT).
+
+## Navigateur 0.1.920 (issue #383)
+
+- Aucun code ni aucune ressource tiers ajoute : l'isolation des iframes
+  (`src/browser/iframe_child.inc`, `br_js_set_viewport()`/
+  `br_js_last_stats()` dans `src/browser/js/browser_js.c`) et le test
+  `tools/tests/edge-render3.py` sont du code original WindClone (MIT). Duktape
+  (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
+  navigateur, deja creditees ci-dessus.

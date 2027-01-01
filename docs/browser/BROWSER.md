@@ -1323,9 +1323,13 @@ Supporte :
   video YouTube via lecteur integre, SVG inline rasterise sur place (0.1.859 :
   rectangle, cercle, ellipse, ligne, chemin, polygone, transformations, degrades
   simples via le rasterizer SVG existant), `iframe` avec document enfant reel
-  charge par HTTP/HTTPS (corps et `<style>` du document enfant, substitues dans
-  un cadre borde aux dimensions demandees, journal `browser: iframe child
-  url=... bytes=...`, 0.1.883), `canvas` 2D dessine par script
+  charge par HTTP/HTTPS, JavaScript execute dans un heap Duktape separe (DOM
+  parent et enfant invisibles entre eux) avec `window.innerWidth/innerHeight`
+  egaux a la taille du cadre, CSS enfant scope sous `.wc-iframe-doc`, viewport
+  fixe a defilement interne (`overflow:auto`), journal
+  `browser: iframe child url=... bytes=... js=N ok=N err=N vw=W vh=H` et
+  `browser: iframe finish frames=N` (0.1.920 ; document enfant simple en
+  0.1.883), `canvas` 2D dessine par script
   (`getContext('2d')`, `fillRect`, `strokeRect`, `arc`/`fill`, `fillText`,
   compteur `canvas=N`, 0.1.883), `<details>/<summary>` interactif (ferme
   masque le contenu, clic sur `summary` bascule, fleche `>`/`v`, journal
@@ -1336,9 +1340,12 @@ Manque :
   `template`/Shadow DOM, composants web, `contenteditable`, glisser-deposer,
   `dialog`, Geolocation et APIs d'application ; les balises inconnues sont
   rendues comme blocs/lignes generiques sans comportement. Limites de
-  l'`iframe` 0.1.883 : DOM/CSS partages avec la page parente (pas de document
-  isole, pas de contexte JavaScript ni de viewport separe), pas de barres de
-  defilement internes.
+  l'`iframe` 0.1.920 : la navigation interne (`location`, liens de l'enfant)
+  n'est pas suivie dans le cadre, pas de `postMessage` ni de
+  `window.parent`/`top` reels, pas de `srcdoc` ni de `sandbox` ; le CSS enfant
+  est scope pour les selecteurs simples, `@media`, `@supports` et `@layer`
+  (les autres `@`-regles sont recopiees telles quelles) et la feuille parente
+  peut encore styler un element enfant qui n'a pas sa propre regle.
 
 #### CSS
 
@@ -1380,7 +1387,7 @@ Manque :
   `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
   complexes, transitions animees de proprietes non gerees, `position: sticky`
   hors blocs/tableaux pris en charge, isolation des contextes d'empilement,
-  defilement horizontal de la page entiere, barres de defilement des iframes,
+  defilement horizontal de la page entiere,
   `select` avec recherche, validation HTML5 avancee (`setCustomValidity`,
   `novalidate`), `background-attachment`, `background-clip`, mosaique fine
   d'images de fond, `@page` et impression.
@@ -2218,4 +2225,69 @@ Limites : l'apercu et le PDF tronquent le texte source a `BR_LINE_MAX`
 (160 lignes) ; le PDF translittere les accents en ASCII ; 4 onglets maximum ;
 la restauration de session ne reaffiche pas les entrees supprimees mais
 l'onglet ouvert correspondant reste restaure.
+
+## Lot navigateur 0.1.920 : iframe avec JavaScript et viewport separes
+
+Base : main 0.1.913 (`21ad1232`), issue #383, branche
+`freebuff/navigateur-iframe-isole-0.1.920`. Test : `tools/tests/edge-render3.py`
+(serveur local port 8088, QEMU), captures reelles avant sur l'ISO de release
+telechargee 0.1.902 et apres sur l'ISO 0.1.920, ouvertes a l'oeil.
+
+### 1. iframe : contexte JavaScript separe (avant/apres)
+
+- Avant (0.1.902) : le document enfant etait substitue dans la page parente
+  et ses `<script>` n'etaient jamais executes (le parent les avait deja
+  ignores) ; la capture `render3-before-iframe-isole.png` montre
+  « avant js enfant » et le journal n'a aucune ligne `js: console child`.
+- Apres (0.1.920) : `iframe_prepare_page()` dans `src/browser/iframe_child.inc`
+  telecharge l'enfant, appelle `br_js_run_page()` sur le document enfant seul
+  (nouveau heap Duktape, DOM enfant uniquement), puis detruit ce heap
+  (`br_js_live_reset()`). Les scripts du parent tournent ensuite sur la page
+  parente ou l'iframe est remplacee par un marqueur opaque ; le corps enfant
+  n'est injecte qu'apres (`iframe_finish_page()`). Preuve journal :
+  `js: console child tag=CHILD parent=null vw=300x120`, puis
+  `js: console parent tag=PARENT child=null`, et
+  `browser: iframe child url=.../child2.html bytes=... js=1 ok=1 err=0 vw=300 vh=120`.
+  Capture `render3-after-iframe-isole.png` : le parent affiche
+  `parent js tag=PARENT child=null`, l'enfant affiche
+  `enfant js tag=CHILD parent=null vw=300x120`.
+
+### 2. iframe : viewport separe et defilement interne (ecart Edge)
+
+- Avant : le contenu enfant debordait dans la page (fond jaune sur toute la
+  page, aucun cadre a hauteur fixe, pas de barre de defilement).
+- Apres : le cadre est un conteneur fixe
+  `div.wc-iframe` (`width:Wpx;height:Hpx;box-sizing:border-box;overflow:auto`)
+  avec un fils `.wc-iframe-doc` de largeur 100 % ; l'enfant est mis en page a
+  la largeur du cadre et defile seul. La molette dans le cadre journalise
+  `browser: scrollbox 1 scroll=... max=...` sans faire defiler la page
+  parente. Captures `render3-after-iframe-isole.png` (lignes 1-2 visibles,
+  pouce en haut) et `render3-after-iframe-isole-scroll.png` (lignes 1-3,
+  pouce deplace). `window.innerWidth/innerHeight` de l'enfant valent 300x120
+  (`br_js_set_viewport()`), le parent garde ses valeurs.
+
+### 3. iframe : CSS enfant scope (ecart Edge)
+
+- Avant : les regles `<style>` de l'enfant etaient recopiees telles quelles
+  dans le `<head>` parent ; `.t{color:#b91c1c}` de l'enfant colorait le
+  `PARENT` du parent en rouge (`render3-before-iframe-isole.png`).
+- Apres : `ifr_scope_css()` prefixe chaque selecteur par `.wc-iframe-doc`
+  (et remplace `html`/`body`/`:root` par `.wc-iframe-doc`), y compris dans
+  `@media`/`@supports`/`@layer` ; le `PARENT` reste bleu et le `CHILD` est
+  rouge. Les styles sont injectes dans un `<style>` du `<head>` apres les
+  scripts parent.
+
+### 4. Tests et limites
+
+- `edge-render3.py` : rc=0 sur l'ISO locale 0.1.920 (iframe simple, iframe
+  isole + molette, canvas 2D `canvas=1`, SVG inline, details/summary) ; mode
+  avant `WC_RENDER3_BEFORE=1` rc=0 sur l'ISO de release 0.1.902
+  (`before iframe isole: child console=False js_fields=False`).
+- Limites : pas de navigation interne de l'enfant ni de `postMessage` ;
+  `window.parent`/`top` restent l'objet global de l'enfant ; CSS scope limite
+  aux selecteurs simples et `@media`/`@supports`/`@layer` ; 4 iframes maximum
+  par page, 512 Kio par document enfant, pas de `srcdoc`/`sandbox` ; un seul
+  `<style>` par enfant reste la limite pratique en taille (192 Kio cumules).
+- HTTP/2 inchange (mono-flux) ; preuve `http2=1` rejouee sur l'ISO de release
+  0.1.920 (voir `docs/browser/HTTP2.md`).
 

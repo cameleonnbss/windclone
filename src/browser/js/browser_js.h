@@ -8,6 +8,11 @@
  * used to resolve relative links and block cross-origin fetches. */
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap);
+/* One-shot viewport for the next br_js_run_page() call (iframe document):
+ * sets window.innerWidth/innerHeight to w x h instead of the 80x24 stub. */
+void br_js_set_viewport(int w, int h);
+/* Script counters of the last br_js_run_page() call. */
+void br_js_last_stats(int *scripts, int *ok, int *errors);
 /* 1 when the page did not fit in the JS DOM (JS_NODE_MAX nodes): the
  * serialized DOM is then only the start of the document. */
 int br_js_dom_truncated(void);

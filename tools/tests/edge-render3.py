@@ -46,6 +46,39 @@ P_CHILD = """<html><head><title>Enfant</title><style>
 <div class="card"><div class="t">document enfant iframe</div><div class="u">texte enfant reel</div></div>
 </body></html>"""
 
+P_IFRAME2 = """<html><head><title>Render3 iframe isole</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:6px 0}
+.t{color:#1d4ed8;font-size:16px;font-weight:bold}
+.box{background:#fee2e2;padding:6px;margin:6px 0}
+</style></head><body>
+<h1>iframe isole</h1>
+<div class="box"><span class="t" id="parentTag">PARENT</span> <span id="parentOut">avant js parent</span></div>
+<iframe src="/child2.html" width="300" height="120"></iframe>
+<p id="apres">apres iframe</p>
+<script>
+var tag='PARENT';
+document.getElementById('parentOut').textContent='parent js tag='+tag+' child='+(document.getElementById('childOut')?'leak':'null');
+console.log('parent tag='+tag+' child='+(document.getElementById('childOut')?'leak':'null')+' vw='+window.innerWidth+'x'+window.innerHeight);
+</script>
+</body></html>"""
+
+P_CHILD2 = """<html><head><title>Enfant isole</title><style>
+body{margin:0;padding:8px;background:#fef9c3;color:#111827;font-size:14px}
+.t{color:#b91c1c;font-size:16px;font-weight:bold}
+.card{background:#dbeafe;border:2px solid #2563eb;padding:6px;margin:4px}
+.tall{height:260px;background:#bbf7d0;margin-top:6px}
+</style></head><body>
+<div class="card"><span class="t" id="childTag">CHILD</span> <span id="childOut">avant js enfant</span></div>
+<div class="tall">ligne 1<br>ligne 2<br>ligne 3<br>ligne 4<br>ligne 5<br>ligne 6<br>ligne 7<br>ligne 8<br>ligne 9<br>ligne 10</div>
+<script>
+var tag='CHILD';
+document.getElementById('childOut').textContent='enfant js tag='+tag+' parent='+(document.getElementById('parentOut')?'leak':'null')+' vw='+window.innerWidth+'x'+window.innerHeight;
+console.log('child tag='+tag+' parent='+(document.getElementById('parentOut')?'leak':'null')+' vw='+window.innerWidth+'x'+window.innerHeight);
+</script>
+</body></html>"""
+
 P_CANVAS = """<html><head><title>Render3 canvas</title><style>
 body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
 h1{font-size:18px;margin:0 0 8px 0}
@@ -94,6 +127,8 @@ summary{font-weight:bold;color:#0f6cbd}
 PAGES = {
     "/iframe.html": P_IFRAME,
     "/child.html": P_CHILD,
+    "/iframe2.html": P_IFRAME2,
+    "/child2.html": P_CHILD2,
     "/canvas.html": P_CANVAS,
     "/svg.html": P_SVG,
     "/details.html": P_EDGE,
@@ -226,6 +261,44 @@ def main():
                 raise SystemExit("edge-render3: serveur n'a pas recu /child.html")
             print("after iframe: document enfant charge et rendu")
         if os.environ.get("WC_RENDER3_ONLY") == "iframe":
+            return
+
+        # ---- 1b. iframe isole : JS separe, viewport separe, CSS scope ----
+        mark = goto("/iframe2.html", "Render3 iframe isole")
+        time.sleep(0.6)
+        shot("iframe-isole")
+        if BEFORE:
+            got = from_mark(log, mark)
+            print("before iframe isole: child console=%s js_fields=%s" %
+                  (bool(re.search(r"js: console child", got)),
+                   bool(re.search(r"browser: iframe child .* js=", got))))
+        else:
+            wait_log(log, mark, r"browser: iframe child url=" +
+                     re.escape(base + "/child2.html") +
+                     r" bytes=\d+ js=1 ok=1 err=0 vw=300 vh=120", 20)
+            wait_log(log, mark, r"js: console child tag=CHILD parent=null vw=300x120", 20)
+            wait_log(log, mark, r"js: console parent tag=PARENT child=null", 20)
+            wait_log(log, mark, r"browser: iframe finish frames=1", 20)
+            # Molette dans le cadre : le viewport enfant defile (scrollbox),
+            # la page parente ne defile pas.
+            markw = qd._log_size(log)
+            hit = False
+            for (xx, yy) in ((200, 230), (200, 210), (200, 250), (180, 270)):
+                mon.move_to(OX + xx, OY + yy)
+                time.sleep(0.3)
+                for _ in range(3):
+                    mon.wheel(1)
+                    time.sleep(0.3)
+                if re.search(r"browser: scrollbox 1 scroll=[1-9]\d* max=\d+",
+                             from_mark(log, markw)):
+                    hit = True
+                    break
+            if not hit:
+                raise SystemExit("edge-render3: molette dans iframe non detectee")
+            time.sleep(0.4)
+            shot("iframe-isole-scroll")
+            print("after iframe isole: JS separe, vw=300x120, scroll interne")
+        if os.environ.get("WC_RENDER3_ONLY") == "iframe2":
             return
 
         # ---- 2. canvas 2D ----
