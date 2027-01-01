@@ -401,14 +401,18 @@ r=$( (trap "echo SUBEXIT" EXIT; echo hi); echo done)
 check subshell_exit_trap x "$r" "hi
 SUBEXIT
 done"
-r=$(trap "echo TERM" TERM; kill -TERM $$; echo AFTER)
+printf 'trap "echo TERM" TERM\nkill -TERM $$\necho AFTER\n' > /tmp/shtr.sh
+r=$(sh /tmp/shtr.sh)
 check trap_term_real x "$r" "TERM
 AFTER"
-r=$(trap "echo INT" INT; kill -INT $$; echo AFTER)
+printf 'trap "echo INT" INT\nkill -INT $$\necho AFTER\n' > /tmp/shtri.sh
+r=$(sh /tmp/shtri.sh)
 check trap_int_real x "$r" "INT
 AFTER"
-r=$(trap "" TERM; kill -TERM $$; echo ALIVE)
+printf 'trap "" TERM\nkill -TERM $$\necho ALIVE\n' > /tmp/shtrign.sh
+r=$(sh /tmp/shtrign.sh)
 check trap_ignore x "$r" ALIVE
+rm -f /tmp/shtr.sh /tmp/shtri.sh /tmp/shtrign.sh
 r=$(x=$(cat <<EOF
 $(echo hi)-$((1 + 2))
 EOF
@@ -487,6 +491,64 @@ r=$( (trap 'echo E' EXIT; echo A; exit 5) )
 st=$?
 check trap_exit_real x "$st:$r" "5:A
 E"
+
+# 0.1.894 : parametres speciaux, quoting, $@, glob, trap, here-doc.
+set --
+false
+r="${?}|${#}|${#?}"
+check special_brace x "$r" '1|0|1'
+set -- a b c
+check special_hash x "${#}" 3
+r="${#-}"; set -x; r2="${-}"; set +x
+case $r2 in *x*) check special_flags x "${#r}" 0;; *) check special_flags x "$r2" x;; esac
+unset u
+r=${u:-"a b"}
+check default_quoted x "$r" 'a b'
+r=$(printf '[%s]' ${u:-a b"c d"e})
+check default_mixed x "$r" '[a][bc de]'
+HOME=/home/test
+r=$(echo "${u:-~}"); r2=$(echo ${u:-~})
+check tilde_quoted x "$r|$r2" '~/home/test'
+set -- "a b" "c d"
+r=$(printf '[%s]' $@)
+check at_unquoted_split x "$r" '[a][b][c][d]'
+r=$(printf '[%s]' x$@y)
+check at_unquoted_concat x "$r" '[xa][b][c][dy]'
+mkdir -p /tmp/shgl2; : > /tmp/shgl2/a.txt; : > /tmp/shgl2/b.txt
+v='*.txt'
+r=$(cd /tmp/shgl2; echo $v)
+check glob_var x "$r" 'a.txt b.txt'
+rm -rf /tmp/shgl2
+v=abcdef; i=2; n=3
+check substr_arith x "${v:$i:$n}" cde
+p=$$
+r=$( (echo $$) )
+check pid_subshell x "$r|$p" "$p|$p"
+trap 'echo E' EXIT; trap 'echo T' TERM
+r=$(trap)
+trap - EXIT; trap - TERM
+check trap_list x "$r" "trap -- 'echo E' EXIT
+trap -- 'echo T' TERM"
+r=$( (trap 'echo P' EXIT; echo hi) )
+check trap_subshell_reset x "$r" "hi
+P"
+r=$( (trap '' INT; trap) )
+check trap_list_ignore x "$r" "trap -- '' INT"
+(exit 0); r=$( (trap 'exit 5' EXIT; exit 0) ); st=$?
+check trap_exit_override x "$st" 5
+r=$(cat <<EOF
+$(case x in x) echo ok;; esac)
+EOF
+)
+check heredoc_cmdsub_case x "$r" ok
+r=$(cat <<EOF
+${x:-"a}b"}
+EOF
+)
+check heredoc_nested_brace x "$r" 'a}b'
+i=0
+while [ $i -lt 300 ]; do read v <<< x; i=$((i + 1)); done
+check herestring_many x "$v" x
 
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"

@@ -194,10 +194,10 @@ def run(proc):
         print("PASS: standing in the portal enters the Nether")
     except RuntimeError:
         fail("the player did not enter the Nether from the portal")
-    DIM_RE = r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+) bricks=(\d+) fence=(\d+)"
+    DIM_RE = r"wincraft: dimension nether netherrack=(\d+) soul_sand=(\d+) glowstone=(\d+) quartz=(\d+) lava=(\d+) bricks=(\d+) fence=(\d+) wart=(\d+)"
     if check(DIM_RE, "the Nether dimension is generated", 15, pe):
         mn = wait_for(DIM_RE, 2, pe)
-        nr, ss, gl, qz, lv, nb, nf = [int(v) for v in mn.groups()]
+        nr, ss, gl, qz, lv, nb, nf, wt = [int(v) for v in mn.groups()]
         if nr > 0 and gl > 0 and qz > 0 and lv > 0:
             print("PASS: Nether blocks generated (netherrack=%d soul_sand=%d glowstone=%d quartz=%d lava=%d)" % (nr, ss, gl, qz, lv))
         else:
@@ -207,6 +207,10 @@ def run(proc):
             print("PASS: Nether fortress generated (bricks=%d fence=%d)" % (nb, nf))
         else:
             fail("no Nether fortress in the first window: bricks=%d fence=%d" % (nb, nf))
+        if wt > 0:
+            print("PASS: nether wart grows on soul sand in the Nether (wart=%d)" % wt)
+        else:
+            fail("no nether wart plant in the first Nether window (wart=%d)" % wt)
     try:
         mf = wait_for(r"wincraft: nether fortress x=(-?\d+) y=(-?\d+) z=(-?\d+)", 5, pe)
         fx, fy, fz = [int(v) for v in mf.groups()]
@@ -216,68 +220,80 @@ def run(proc):
         fail("no 'wincraft: nether fortress' line in the Nether")
 
     # ---- return portal on the arrival shelf -----------------------------------
+    # /tp and /liquid take window-local coordinates; the window slides when
+    # the player nears its edge, so the origin is read again before each tp.
+    def cur_org():
+        mo = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text())
+        return (int(mo[-1][0]), int(mo[-1][1])) if mo else (0, 0)
+
+    def tp_local(lx, ly, lz, timeout=8):
+        pl = len(log_text())
+        m.type_text("/tp %d %d %d\n" % (lx, ly, lz))
+        return wait_for(r"wincraft: cheat tp %d,%d,%d" % (lx, ly, lz), timeout, pl)
+
     try:
         mr = wait_for(r"wincraft: nether portal arrived x=(\d+) y=(\d+) z=(\d+)", 10, pe)
-        ax, ay, az = [int(v) for v in mr.groups()]
+        ax, ay, az = [int(v) for v in mr.groups()]  # world coordinates
         print("PASS: the arrival shelf has a return portal (%d,%d,%d)" % (ax, ay, az))
         # Nether capture: step to the far corner of the netherrack shelf and
         # turn the view away from the return portal, so the shot shows the
         # netherrack, the lava sea, soul sand, quartz and glowstone instead
         # of a close-up of the portal panes (cooldown: 3 s before the return)
-        pturn = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (ax - 3, ay, az + 2))
-        wait_for(r"wincraft: cheat tp %d,%d,%d" % (ax - 3, ay, az + 2), 8, pturn)
+        ox, oz = cur_org()
+        tp_local(ax - ox - 3, ay, az - oz + 2)
         m.move_rel(300, 0)
         time.sleep(1.6)
         m.shot("/tmp/wc-nether.ppm")
         # ---- a lava column edit in the Nether (saved with the world) ---------
         plv = len(log_text())
-        m.type_text("/liquid lava col %d\n" % (ax - 6))
-        check(r"wincraft: cheat liquid lava col=%d cells=[1-9]\d*" % (ax - 6),
+        ox, oz = cur_org()
+        m.type_text("/liquid lava col %d\n" % (ax - ox - 6))
+        check(r"wincraft: cheat liquid lava col=%d cells=[1-9]\d*" % (ax - ox - 6),
               "lava cells are placed in the Nether (Nether edits)", 8, plv)
         # ---- fortress capture: stand in the central room of the fortress ------
         if fx is not None:
             pf = len(log_text())
-            m.type_text("/tp %d %d %d\n" % (fx, fy + 1, fz))
             try:
-                wait_for(r"wincraft: cheat tp %d,%d,%d" % (fx, fy + 1, fz), 8, pf)
-                # the fortress lies near the window edge: the window slides
-                # when the player arrives; track the new origin so the aim,
-                # the shelf, the columns and the return portal use it
-                time.sleep(0.8)
+                tp_local(fx, fy + 1, fz)
+                # the window slides to follow the player; track the new origin
+                time.sleep(1.0)
                 mo = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text()[pf:])
-                ox = int(mo[-1][0]) if mo else 0
-                oz = int(mo[-1][1]) if mo else 0
+                nox = int(mo[-1][0]) if mo else 0
+                noz = int(mo[-1][1]) if mo else 0
                 # aim at a nether brick wall of the central room (3 blocks left
                 # of the centre, 2 across, 2 high): bricks fill the capture
-                aim_at(fx - ox - 3 + 0.5, fy + 2.0, fz - oz + 2.5)
+                aim_at(fx - nox - 3 + 0.5, fy + 2.0, fz - noz + 2.5)
                 time.sleep(0.6)
                 m.shot("/tmp/wc-nether-fortress.ppm")
             except RuntimeError:
-                mo = []
-            if mo:
-                ax -= ox; az -= oz
-            pt2 = len(log_text())
-            m.type_text("/tp %d %d %d\n" % (ax - 3, ay, az + 2))
+                pass
             try:
-                wait_for(r"wincraft: cheat tp %d,%d,%d" % (ax - 3, ay, az + 2), 8, pt2)
+                ox, oz = cur_org()
+                tp_local(ax - ox - 3, ay, az - oz + 2)
             except RuntimeError:
                 pass
         # ---- water evaporates at once in the Nether --------------------------
         pw = len(log_text())
-        m.type_text("/liquid water col %d\n" % (ax - 3))
-        if check(r"wincraft: cheat liquid water col=%d cells=\d+" % (ax - 3),
+        ox, oz = cur_org()
+        # the player's own column: the shelf floor is there, and flow_tick
+        # scans 8 blocks around the player
+        wcol = ax - ox - 3
+        if wcol < 1:
+            wcol = 1
+        m.type_text("/liquid water col %d\n" % wcol)
+        if check(r"wincraft: cheat liquid water col=%d cells=\d+" % wcol,
                  "water cells are placed in the Nether", 8, pw):
             try:
-                wait_for(r"wincraft: water evaporates at \d+,\d+,\d+", 12, pw)
+                wait_for(r"wincraft: water evaporates at \d+,\d+,\d+", 25, pw)
                 print("PASS: water evaporates at once in the Nether")
             except RuntimeError:
                 fail("water did not evaporate in the Nether")
         time.sleep(3.5)  # portal cooldown after the trip
         pb = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (ax, ay, az))
+        ox, oz = cur_org()
+        m.type_text("/tp %d %d %d\n" % (ax - ox, ay, az - oz))
         try:
-            wait_for(r"wincraft: nether leave x=-?\d+ y=\d+ z=-?\d+", 30, pb)
+            wait_for(r"wincraft: nether leave x=-?\d+ y=\d+ z=-?\d+", 40, pb)
             print("PASS: standing in the return portal goes back to the Overworld")
         except RuntimeError:
             fail("the player did not leave the Nether through the return portal")

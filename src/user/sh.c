@@ -163,6 +163,7 @@ static int shell_exit_code;
 static int in_child_process;
 static int direct_exec_simple;
 static const char *shell_name = "sh";
+static long shell_pid;
 static int interactive_shell;
 static long shell_pgid;
 static long last_bg_pid;
@@ -283,6 +284,7 @@ static char trap_exit[SH_WORD_MAX];
 static char trap_int[SH_WORD_MAX];
 static char trap_term[SH_WORD_MAX];
 static char trap_hup[SH_WORD_MAX];
+static int trap_hup_ign, trap_int_ign, trap_term_ign;
 static volatile int sig_pending;
 static int andor_skipped;
 
@@ -648,7 +650,7 @@ static void copy_seq_balanced(struct lexer *lx, struct sh_token *t, int *o, int 
             continue;
         }
         if (c == close) {
-            if (open == '(' && close == ')' && depth == 1 &&
+            if (open == '(' && close == ')' &&
                 sh_cmd_incomplete(t->raw + seq_start + 1,
                                   *o - (seq_start + 1))) {
                 app_ch(t->raw, o, SH_WORD_MAX, c);
@@ -1980,6 +1982,7 @@ static const char *param_get(int n)
 
 static int run_script_text(const char *text);
 static void shell_finish(int code);
+static void reset_child_traps(void);
 static int had_cmdsub;
 static int cmdsub_status;
 
@@ -2002,10 +2005,7 @@ static int run_cmdsub(const char *cmd)
         in_child_process = 1;
         /* A command substitution is a subshell: traps of the parent do not
          * apply, and its own EXIT trap runs before it returns. */
-        trap_exit[0] = '\0';
-        trap_int[0] = '\0';
-        trap_term[0] = '\0';
-        trap_hup[0] = '\0';
+        reset_child_traps();
         int st = run_script_text(cmd);
         if (shell_exit_flag)
             st = shell_exit_code;
@@ -2042,6 +2042,60 @@ static int run_cmdsub(const char *cmd)
 static int expand_word_mode(const char *raw, struct xw *x, int nosplit);
 static int expand_single(const char *raw, char *out, int cap);
 
+static void expand_word_append(struct expstate *e, struct xw *x,
+                               struct expbuf *b, const char *word)
+{
+    if (single_xw_depth >= SH_SINGLE_XW_POOL)
+        return;
+    struct xw *tmp = &single_xw_pool[single_xw_depth++];
+    if (e->quoted) {
+        char wrap[SH_FIELD_MAX + 2];
+        int wo = 0;
+        app_ch(wrap, &wo, (int)sizeof wrap, '"');
+        app_strn(wrap, &wo, (int)sizeof wrap, word);
+        app_ch(wrap, &wo, (int)sizeof wrap, '"');
+        wrap[wo] = '\0';
+        expand_word_mode(wrap, tmp, 1);
+    } else if (e->nosplit) {
+        expand_word_mode(word, tmp, 1);
+    } else {
+        expand_word_mode(word, tmp, 0);
+    }
+    if (e->quoted || e->nosplit) {
+        for (int k = 0; k < tmp->n; k++) {
+            if (k > 0)
+                exp_app(e, b, ' ');
+            exp_apps(e, b, tmp->f[k].s);
+            e->started = 1;
+        }
+    } else {
+        for (int k = 0; k < tmp->n; k++) {
+            if (k > 0)
+                exp_flush(e, x, b, 1);
+            exp_apps(e, b, tmp->f[k].s);
+            e->started = 1;
+            if (tmp->f[k].glob)
+                e->glob = 1;
+        }
+    }
+    single_xw_depth--;
+}
+
+static void opts_string(char *out, int cap)
+{
+    int on = 0;
+    if (errexit)
+        out[on++] = 'e';
+    if (nounset_flag)
+        out[on++] = 'u';
+    if (noglob_flag)
+        out[on++] = 'f';
+    if (xtrace_flag)
+        out[on++] = 'x';
+    out[on] = '\0';
+    (void)cap;
+}
+
 /* Split on the current IFS value (default space/tab/newline when unset). */
 static int split_ifs_fields(const char *val, char *out, int stride, int max)
 {
@@ -2049,6 +2103,20 @@ static int split_ifs_fields(const char *val, char *out, int stride, int max)
     if (ifs == 0)
         ifs = " \t\n";
     return shc_split_ifs(val, ifs, out, stride, max);
+}
+
+static int field_glob_meta(const char *s)
+{
+    for (; s != 0 && *s != '\0'; s++)
+        if (*s == '*' || *s == '?' || *s == '[')
+            return 1;
+    return 0;
+}
+
+static void exp_note_glob(struct expstate *e, const char *s)
+{
+    if (field_glob_meta(s))
+        e->glob = 1;
 }
 
 static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
@@ -2062,6 +2130,7 @@ static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
     int n = split_ifs_fields(val, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
     for (int k = 0; k < n; k++) {
         exp_apps(e, b, split_buf[k]);
+        exp_note_glob(e, split_buf[k]);
         e->started = 1;
         if (k < n - 1)
             exp_flush(e, x, b, 1);
@@ -2096,7 +2165,10 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     char name[VAR_NAME];
     int k = 0;
     int posnum = -1;
-    if (*p == '*' || *p == '@') {
+    char special = 0;
+    if (*p == '*' || *p == '@' || *p == '?' || *p == '$' ||
+        *p == '!' || *p == '-' || *p == '#') {
+        special = *p;
         name[k++] = *p++;
         name[k] = '\0';
     } else if (sh_isdigit((unsigned char)*p)) {
@@ -2121,9 +2193,29 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     const char *val;
     int is_set;
     char lineno_buf[24];
+    char special_buf[32];
+    int so = 0;
     if (posnum >= 0) {
         val = param_get(posnum);
         is_set = (posnum == 0) || (posnum >= 1 && posnum <= npos);
+    } else if (special != 0) {
+        special_buf[0] = '\0';
+        if (special == '*' || special == '@' || special == '#') {
+            app_num(special_buf, &so, sizeof special_buf, npos);
+        } else if (special == '?') {
+            app_num(special_buf, &so, sizeof special_buf, last_status);
+        } else if (special == '$') {
+            app_num(special_buf, &so, sizeof special_buf, shell_pid);
+        } else if (special == '!') {
+            if (last_bg_pid != 0)
+                app_num(special_buf, &so, sizeof special_buf, last_bg_pid);
+        } else if (special == '-') {
+            opts_string(special_buf, (int)sizeof special_buf);
+            so = (int)wc_strlen(special_buf);
+        }
+        special_buf[so] = '\0';
+        val = special_buf;
+        is_set = 1;
     } else if (wc_streq(name, "LINENO")) {
         int lo = 0;
         app_num(lineno_buf, &lo, sizeof lineno_buf, current_lineno);
@@ -2171,10 +2263,11 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     }
     /* ${var:offset[:length]} and ${@:offset:length}: a ':' followed by a
      * digit, a blank or a signed number is a substring, not ":-". */
-    if (colon && (*p == ' ' || *p == '\t' || sh_isdigit((unsigned char)*p) ||
+    if (colon && (*p == ' ' || *p == '\t' || *p == '$' ||
+                 sh_isdigit((unsigned char)*p) ||
                  ((*p == '-' || *p == '+') &&
                   (sh_isdigit((unsigned char)p[1]) || p[1] == ' ' || p[1] == '\t')))) {
-        char offs[64], lens[64];
+        char offs[64], lens[64], pexpr[SH_WORD_MAX];
         int oi = 0, li = 0, have_len = 0;
         while (*p == ' ' || *p == '\t') p++;
         while (*p != '\0' && *p != ':' && oi < 63) offs[oi++] = *p++;
@@ -2187,8 +2280,14 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
             lens[li] = '\0';
         }
         long off = 0, lenv = 0;
-        if (oi > 0 && eval_arith(offs, &off) != 0) off = 0;
-        if (have_len && li > 0 && eval_arith(lens, &lenv) != 0) lenv = 0;
+        if (oi > 0) {
+            preprocess_arith(offs, pexpr, sizeof pexpr);
+            if (eval_arith(pexpr, &off) != 0) off = 0;
+        }
+        if (have_len && li > 0) {
+            preprocess_arith(lens, pexpr, sizeof pexpr);
+            if (eval_arith(pexpr, &lenv) != 0) lenv = 0;
+        }
         if (nounset_flag && !is_set) {
             nounset_error(posnum >= 0 ? "?" : name, e, x, b);
             return;
@@ -2272,12 +2371,16 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
         if (op[0] == '+')
             use_default = !use_default;
         if (use_default) {
+            if (op[0] == '-' || op[0] == '+') {
+                expand_word_append(e, x, b, word);
+                return;
+            }
             char ex[SH_FIELD_MAX];
             expand_single(word, ex, sizeof ex);
             if (op[0] == '=') {
                 var_set(name, ex, 0);
                 append_value(e, x, b, ex);
-            } else if (op[0] == '?') {
+            } else {
                 err_str("sh: ");
                 err_str(name);
                 err_str(": ");
@@ -2290,8 +2393,6 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
                 shell_exit_flag = 1;
                 shell_exit_code = 2;
                 append_value(e, x, b, "");
-            } else {
-                append_value(e, x, b, ex);
             }
         } else {
             append_value(e, x, b, is_set ? val : "");
@@ -2571,13 +2672,12 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
             if (ch == '(')
                 depth++;
             else if (ch == ')') {
-                if (depth == 0) {
-                    if (sh_cmd_incomplete(s + j + 1, k - (j + 1))) {
-                        k++;
-                        continue;
-                    }
-                    break;
+                if (sh_cmd_incomplete(s + j + 1, k - (j + 1))) {
+                    k++;
+                    continue;
                 }
+                if (depth == 0)
+                    break;
                 depth--;
             }
             k++;
@@ -2604,6 +2704,7 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
             int n = split_ifs_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
             for (int q = 0; q < n; q++) {
                 exp_apps(e, b, split_buf[q]);
+                exp_note_glob(e, split_buf[q]);
                 e->started = 1;
                 if (q < n - 1)
                     exp_flush(e, x, b, 1);
@@ -2686,7 +2787,7 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
     if (c == '$') {
         char nb[24];
         int no = 0;
-        app_num(nb, &no, sizeof nb, wc_getpid());
+        app_num(nb, &no, sizeof nb, shell_pid);
         nb[no] = '\0';
         e->started = 1;
         exp_apps(e, b, nb);
@@ -2761,19 +2862,17 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
             }
             return;
         }
-        /* unquoted $@: each parameter becomes its own words */
+        /* unquoted $@: each parameter is split on IFS; the prefix stays on
+         * the first field and the suffix on the last one (POSIX). */
         for (int n = 1; n <= npos; n++) {
             const char *pv = param_get(n);
-            if (e->o > 0 || e->started) {
-                int nf = split_ifs_fields(pv, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
-                for (int q = 0; q < nf; q++) {
-                    exp_apps(e, b, split_buf[q]);
-                    e->started = 1;
-                    if (q < nf - 1 || n < npos)
-                        exp_flush(e, x, b, 1);
-                }
-            } else {
-                xw_add(x, pv, 0);
+            int nf = split_ifs_fields(pv, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+            for (int q = 0; q < nf; q++) {
+                exp_apps(e, b, split_buf[q]);
+                exp_note_glob(e, split_buf[q]);
+                e->started = 1;
+                if (q < nf - 1 || n < npos)
+                    exp_flush(e, x, b, 1);
             }
         }
         return;
@@ -2852,6 +2951,19 @@ static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
     b.cur[0] = '\0';
     while (raw[e.i] != '\0') {
         char c = raw[e.i];
+        if ((c == ' ' || c == '\t' || c == '\n') && !e.quoted && !nosplit) {
+            const char *ifs = var_get("IFS");
+            int in_ifs = (ifs == 0) ? 1 : 0;
+            if (ifs != 0)
+                for (const char *ip = ifs; *ip != '\0'; ip++)
+                    if (*ip == c) { in_ifs = 1; break; }
+            if (in_ifs) {
+                if (e.started || e.o > 0)
+                    exp_flush(&e, x, &b, 1);
+                e.i++;
+                continue;
+            }
+        }
         if (c == '\'') {
             e.i++;
             e.started = 1;
@@ -2925,6 +3037,7 @@ static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
                 int n = split_ifs_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
                 for (int q = 0; q < n; q++) {
                     exp_apps(&e, &b, split_buf[q]);
+                    exp_note_glob(&e, split_buf[q]);
                     e.started = 1;
                     if (q < n - 1)
                         exp_flush(&e, x, &b, 1);
@@ -3368,24 +3481,44 @@ static void hd_expand_stream(long in, long outfd)
                 int next = hd_getc(in, &ungot);
                 if (next < 0) { hd_outc(&out, '$'); break; }
                 if (next == '{') {
-                    int depth = 1;
+                    int depth = 1, iq = 0, esc = 0;
                     if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)next;
                     while (depth > 0) {
                         int ch = hd_getc(in, &ungot);
                         if (ch < 0) break;
                         if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                        if (esc) { esc = 0; continue; }
+                        if (iq != 0) {
+                            if (ch == '\\' && iq == '"') esc = 1;
+                            else if (ch == iq) iq = 0;
+                            continue;
+                        }
+                        if (ch == '\\') { esc = 1; continue; }
+                        if (ch == '\'' || ch == '"') { iq = ch; continue; }
                         if (ch == '{') depth++;
                         else if (ch == '}') depth--;
                     }
                 } else if (next == '(') {
-                    int depth = 1;
+                    int depth = 1, iq = 0, esc = 0;
                     if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)next;
                     while (depth > 0) {
                         int ch = hd_getc(in, &ungot);
                         if (ch < 0) break;
                         if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                        if (esc) { esc = 0; continue; }
+                        if (iq != 0) {
+                            if (ch == '\\' && iq == '"') esc = 1;
+                            else if (ch == iq) iq = 0;
+                            continue;
+                        }
+                        if (ch == '\\') { esc = 1; continue; }
+                        if (ch == '\'' || ch == '"') { iq = ch; continue; }
                         if (ch == '(') depth++;
-                        else if (ch == ')') depth--;
+                        else if (ch == ')') {
+                            if (tl >= 3 && sh_cmd_incomplete(tok + 2, tl - 3))
+                                continue;
+                            depth--;
+                        }
                     }
                 } else if (sh_isname((unsigned char)next) ||
                            sh_isdigit((unsigned char)next) || next == '?' ||
@@ -3489,13 +3622,30 @@ static int hd_prepare(const char *in, char *out, int cap)
         if (c == '$' && (p[1] == '(' || p[1] == '{')) {
             /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
             char open = p[1], close = p[1] == '(' ? ')' : '}';
-            int depth = 0;
+            int depth = 0, inq = 0, esc = 0;
             const char *q = p + 1;
             while (*q != '\0') {
-                if (*q == open) depth++;
-                else if (*q == close) {
+                char ch = *q;
+                if (esc) { esc = 0; q++; continue; }
+                if (inq != 0) {
+                    if (ch == '\\' && inq == '"') esc = 1;
+                    else if (ch == inq) inq = 0;
+                    q++;
+                    continue;
+                }
+                if (ch == '\\') { esc = 1; q++; continue; }
+                if (ch == '\'' || ch == '"') { inq = ch; q++; continue; }
+                if (ch == open) depth++;
+                else if (ch == close) {
+                    if (open == '(' && sh_cmd_incomplete(p + 2, (int)(q - (p + 2)))) {
+                        q++;
+                        continue;
+                    }
                     depth--;
-                    if (depth == 0) { q++; break; }
+                    if (depth == 0) {
+                        q++;
+                        break;
+                    }
                 }
                 q++;
             }
@@ -3697,13 +3847,30 @@ static int hd_interactive_prepare(const char *in, char *out, int cap)
         if (c == '$' && (p[1] == '(' || p[1] == '{')) {
             /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
             char open = p[1], close = p[1] == '(' ? ')' : '}';
-            int depth = 0;
+            int depth = 0, inq = 0, esc = 0;
             const char *q = p + 1;
             while (*q != '\0') {
-                if (*q == open) depth++;
-                else if (*q == close) {
+                char ch = *q;
+                if (esc) { esc = 0; q++; continue; }
+                if (inq != 0) {
+                    if (ch == '\\' && inq == '"') esc = 1;
+                    else if (ch == inq) inq = 0;
+                    q++;
+                    continue;
+                }
+                if (ch == '\\') { esc = 1; q++; continue; }
+                if (ch == '\'' || ch == '"') { inq = ch; q++; continue; }
+                if (ch == open) depth++;
+                else if (ch == close) {
+                    if (open == '(' && sh_cmd_incomplete(p + 2, (int)(q - (p + 2)))) {
+                        q++;
+                        continue;
+                    }
                     depth--;
-                    if (depth == 0) { q++; break; }
+                    if (depth == 0) {
+                        q++;
+                        break;
+                    }
                 }
                 q++;
             }
@@ -3881,6 +4048,7 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
                 wc_dup2(fd, tfd);
                 wc_close(fd);
             }
+            (void)wc_unlink(path);
             break;
         }
         case R_DUP:
@@ -5093,10 +5261,66 @@ static char *trap_slot(int sig)
     return 0;
 }
 
+static int *trap_ign_slot(int sig)
+{
+    if (sig == 1) return &trap_hup_ign;
+    if (sig == 2) return &trap_int_ign;
+    if (sig == 15) return &trap_term_ign;
+    return 0;
+}
+
+static void reset_child_traps(void)
+{
+    trap_exit[0] = '\0';
+    if (trap_hup[0] != '\0')
+        set_sig(1, WC_SIG_DFL);
+    if (trap_int[0] != '\0')
+        set_sig(2, WC_SIG_DFL);
+    if (trap_term[0] != '\0')
+        set_sig(15, WC_SIG_DFL);
+    trap_hup[0] = '\0';
+    trap_int[0] = '\0';
+    trap_term[0] = '\0';
+    trap_hup_ign = trap_int_ign = trap_term_ign = 0;
+    sig_pending = 0;
+}
+
+static void trap_print_one(const char *name, const char *cmd, int ign)
+{
+    if (cmd[0] == '\0' && !ign)
+        return;
+    out_str(STDOUT_FILENO, "trap -- '");
+    if (!ign) {
+        for (const char *p = cmd; *p != '\0'; p++) {
+            if (*p == '\'')
+                out_str(STDOUT_FILENO, "'\\''");
+            else {
+                char ch[2];
+                ch[0] = *p;
+                ch[1] = '\0';
+                out_str(STDOUT_FILENO, ch);
+            }
+        }
+    }
+    out_str(STDOUT_FILENO, "' ");
+    out_str(STDOUT_FILENO, name);
+    out_str(STDOUT_FILENO, "\n");
+}
+
+static void trap_list(void)
+{
+    trap_print_one("EXIT", trap_exit, 0);
+    trap_print_one("HUP", trap_hup, trap_hup_ign);
+    trap_print_one("INT", trap_int, trap_int_ign);
+    trap_print_one("TERM", trap_term, trap_term_ign);
+}
+
 static int builtin_trap(int argc, char **argv)
 {
-    if (argc < 2)
+    if (argc < 2) {
+        trap_list();
         return 0;
+    }
     const char *cmd = argv[1];
     for (int a = 2; a < argc; a++) {
         const char *sig = argv[a];
@@ -5109,22 +5333,28 @@ static int builtin_trap(int argc, char **argv)
             continue;
         }
         int sn = 0;
-        if (wc_streq(sig, "INT")) sn = 2;
-        else if (wc_streq(sig, "TERM")) sn = 15;
-        else if (wc_streq(sig, "HUP")) sn = 1;
+        if (wc_streq(sig, "INT") || wc_streq(sig, "SIGINT")) sn = 2;
+        else if (wc_streq(sig, "TERM") || wc_streq(sig, "SIGTERM")) sn = 15;
+        else if (wc_streq(sig, "HUP") || wc_streq(sig, "SIGHUP")) sn = 1;
         else if (sh_isdigit((unsigned char)sig[0])) sn = (int)parse_long(sig);
         char *slot = trap_slot(sn);
+        int *ign = trap_ign_slot(sn);
         if (slot == 0)
             continue;
         if (wc_streq(cmd, "-")) {
             slot[0] = '\0';
+            *ign = 0;
             set_sig(sn, WC_SIG_DFL);
         } else {
             copy_bounded(slot, SH_WORD_MAX, cmd);
-            if (cmd[0] == '\0')
+            if (cmd[0] == '\0') {
+                slot[0] = '\0';
+                *ign = 1;
                 set_sig(sn, WC_SIG_IGN);
-            else
+            } else {
+                *ign = 0;
                 set_sig(sn, (uint64_t)sh_sig_handler);
+            }
         }
     }
     return 0;
@@ -5887,6 +6117,7 @@ static int exec_simple(int si, int cond_mode)
     long pid = wc_fork();
     if (pid == 0) {
         in_child_process = 1;
+        reset_child_traps();
         (void)wc_setpgid(0, 0);
         if (c->nr > 0 && apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0)
             wc_exit(1);
@@ -6139,6 +6370,7 @@ static int exec_background(int ni)
 static int exec_in_child(int ni)
 {
     in_child_process = 1;
+    reset_child_traps();
     int st = exec_node(ni, 1);
     if (shell_exit_flag)
         st = shell_exit_code;
@@ -6588,6 +6820,7 @@ static int exec_node(int ni, int cond_mode)
         long pid = wc_fork();
         if (pid == 0) {
             in_child_process = 1;
+            reset_child_traps();
             int st = n->a != 0 ? exec_node(n->a, 0) : 0;
             if (shell_exit_flag)
                 st = shell_exit_code;
@@ -6595,7 +6828,13 @@ static int exec_node(int ni, int cond_mode)
                 char cmd[SH_WORD_MAX];
                 copy_bounded(cmd, sizeof cmd, trap_exit);
                 trap_exit[0] = '\0';
+                int saved_flag = shell_exit_flag;
+                shell_exit_flag = 0;
+                last_status = st & 0xFF;
                 (void)run_script_text(cmd);
+                if (shell_exit_flag)
+                    st = shell_exit_code;
+                shell_exit_flag = saved_flag;
             }
             wc_exit(st & 0xFF);
         }
@@ -6725,7 +6964,10 @@ static void shell_finish(int code)
         trap_exit[0] = '\0';
         int saved_flag = shell_exit_flag;
         shell_exit_flag = 0;
+        last_status = code & 0xFF;
         (void)run_script_text(cmd);
+        if (shell_exit_flag)
+            code = shell_exit_code;
         shell_exit_flag = saved_flag;
     }
     wc_exit(code & 0xFF);
@@ -6819,6 +7061,7 @@ static void interactive_loop(void)
 
 void _start(int argc, char **argv)
 {
+    shell_pid = wc_getpid();
     char **envp = argv + argc + 1;
     if (argc > 0 && argv[0] != 0)
         shell_name = argv[0];

@@ -2028,7 +2028,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   WindClone (MIT). Les textures restent le pack Rosources CC0 credite plus
   haut ; aucun fichier Mojang n'est inclus.
 
-## Lot jeux et compatibilite .exe 0.1.892 (issue #304)
+## Lot jeux et compatibilite .exe 0.1.895 (issue #304)
 
 - **c4** — « C in four functions » de Robert Swierczek, licence GPL-2.0,
   <https://github.com/rswier/c4> : compilateur C minimal (528 lignes) en
@@ -2045,3 +2045,46 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   communs et enfants, barres de defilement, `StretchBlt`/`AlphaBlend`/
   `TransparentBlt`/`SaveDC`/`RestoreDC`, tests `hello_compat.c` et
   `test-pe.py` sont du code original WindClone sous licence MIT.
+
+## Lot WinCraft 0.1.893 (lapis, verrues, table à 3 offres, armure sur le bras)
+
+- **Aucune nouvelle ressource libre** : les tuiles du minerai de lapis
+  (teinte bleue de la tuile `iron_ore` CC0), de la verrue du Nether
+  (teinte cramoisie de la tuile `tall_grass` CC0) et son icône d'objet,
+  ainsi que les bandes d'armure du bras (teintes de la tuile de bras CC0
+  `wchand_arm`) sont dérivées par calcul des PNG déjà présents du pack
+  **Rosources** (commit `34750d94af81dedf25aab2642b97da24f494e12e`,
+  licence **CC0 1.0 Universal**, texte dans
+  `resources/games/wincraft/LICENCE-Rosources.txt`). Le bandeau de la
+  table d'enchantement et l'écran à 3 offres sont dessinés par le moteur
+  (rectangles et texte), sans image externe.
+
+## Base Unix 0.1.894 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : les corrections de
+  `src/user/sh.c` (parametres speciaux en accolades, `$$` stable en
+  sous-shell, quoting des mots `${v:-word}`/`${v:+word}`, `$@` non quote,
+  globbing apres expansion, offsets arithmetiques, scanner here-doc
+  `$(...)`/`${...}`, here-string sans fuite de fichier temporaire, listing
+  `trap`, code de sortie du trap EXIT, reinitialisation des traps dans les
+  sous-shells) et les tests `tests/host/sh_tests.sh`,
+  `rootfs/tmp/shelltest.sh` sont du code original WindClone (MIT).
+- Verification differentielle seulement, sans code copie : comparaison de
+  comportements avec `/bin/sh` (dash) et `bash --posix` sur l'hote pendant
+  la mise au point. Outils de test non distribues dans l'ISO : QEMU,
+  xorriso, dash et bash de l'hote.
+
+## Base Unix 0.1.896 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : le correctif du scan
+  `$(...)` dans `hd_prepare`, `copy_seq_balanced`, `expand_dollar` et
+  `hd_expand_stream` (`src/user/sh.c`) et le controle
+  `sh_heredoc_cmdsub_case_nested` (`tests/host/sh_tests.sh`) sont du code
+  original WindClone (MIT).
+
+## Base Unix 0.1.897 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : correction du test
+  `rootfs/tmp/shelltest.sh` (`trap_term_real`, `trap_int_real`,
+  `trap_ignore` via un sh enfant) et de la documentation, code original
+  WindClone (MIT).

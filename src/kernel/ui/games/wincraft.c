@@ -79,6 +79,11 @@ extern int  wcui_armor_wear(int n);
 extern int  wcui_selected_enchant(void);
 extern int  wcui_selected_enchant_kind(void);
 extern int  wcui_set_selected_enchant(int lvl);
+/* lot 0.1.893: enchanting table screen, packed enchantments, arm armor */
+extern void wcui_enchant_open(unsigned seed, int x, int y, int z);
+extern int  wcui_enchant_offer(int row, int *e, int *lvl, int *cl, int *clap);
+extern int  wcui_selected_ench(int e);
+extern int  wcui_armor_tier(int slot);
 extern int  wcui_armor_equip_set(int tier);
 extern int  wcui_selected_durability(void);
 extern int  wcui_xp_level(void);
@@ -230,6 +235,8 @@ enum {
     T_NETHERRACK, T_SOUL_SAND, T_GLOWSTONE, T_QUARTZ_ORE, T_NETHER_PORTAL,
     /* lot 0.1.844: Nether fortress tiles (tints of the CC0 brick and planks) */
     T_NETHER_BRICKS, T_NETHER_FENCE,
+    /* lot 0.1.893: lapis ore and nether wart (tints of CC0 baked tiles) */
+    T_LAPIS_ORE, T_NETHER_WART,
     TEX_COUNT
 };
 
@@ -374,6 +381,10 @@ static void init_bdef(void)
     bdef[WC_B_NETHER_BRICK_FENCE] = (struct blockdef){ T_NETHER_FENCE, T_NETHER_FENCE, T_NETHER_FENCE, 1, 10 };
     /* lot 0.1.883: enchanting table (4 obsidian, 2 diamonds, 1 book) */
     bdef[WC_B_ENCHANTING_TABLE] = (struct blockdef){ T_ENCHANT_TOP, T_ENCHANT_SIDE, T_OBSIDIAN, 1, 8 };
+    /* lot 0.1.893: lapis ore (stone pickaxe tier, like Minecraft) and the
+     * nether wart plant (crossed quads, harvested with any tool) */
+    bdef[WC_B_LAPIS_ORE] = (struct blockdef){ T_LAPIS_ORE, T_LAPIS_ORE, T_LAPIS_ORE, 1, 25 };
+    bdef[WC_B_NETHER_WART] = (struct blockdef){ T_NETHER_WART, T_NETHER_WART, T_NETHER_WART, 0, 1 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -953,6 +964,11 @@ static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
             if (h <= NETHER_LAVA_Y + 1 &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 41, seed) & 3) == 0)
                 world[widx(lx, h, lz)] = WC_B_SOUL_SAND;
+            /* lot 0.1.893: nether wart grows on soul sand in the Nether
+             * (one soul sand column in 32 carries the plant above it) */
+            if (world[widx(lx, h, lz)] == WC_B_SOUL_SAND && h + 1 < WY &&
+                (hash_u32((uint32_t)x, (uint32_t)z, 61, seed) & 31) == 0)
+                world[widx(lx, h + 1, lz)] = WC_B_NETHER_WART;
             for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
                 world[widx(lx, y, lz)] = WC_B_LAVA;
             for (int y = ceil; y < WY - 1; y++)
@@ -1444,8 +1460,9 @@ static uint32_t title_bg[256 * 256];
 #include "wcsel_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_STICK + 1 &&
-                                  WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_I_STICK &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 68) ? 1 : -1];
+                                  WC_I_NETHER_WART == WC_I_DIAMOND_BOOTS + 1 &&
+                                  WC_ITEM_COUNT == WC_I_NETHER_WART + 1 &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 69) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1597,6 +1614,13 @@ static void gen_textures(void)
      * and planks tiles (dark maroon bricks), no new artwork */
     tex_tint(T_NETHER_BRICKS, T_BRICK, 150, 105, 105);
     tex_tint(T_NETHER_FENCE, T_PLANKS, 150, 105, 105);
+    /* lot 0.1.893: lapis ore (blue shift of the CC0 iron ore tile) and the
+     * nether wart crop (dark crimson shift of the tall grass tile); the wart
+     * item icon is the same CC0-derived tile. No new artwork. */
+    tex_tint(T_LAPIS_ORE, T_IRON_ORE, 80, 120, 320);
+    tex_tint(T_NETHER_WART, T_TALL_GRASS, 300, 80, 110);
+    for (int i = 0; i < 256; i++)
+        item_tex[WC_I_NETHER_WART - WC_BLOCK_COUNT][i] = tex_atlas[T_NETHER_WART][i];
     /* four wheat stages: young green to ripe golden, tinted from the CC0
      * tall grass tile, no new artwork */
     for (int st = 0; st < 4; st++) {
@@ -3583,6 +3607,23 @@ static int damage_mob(int i, int dmg)
         if (m->type == 4) { li = WC_I_RAW_BEEF; ln = 2; li2 = WC_I_LEATHER; ln2 = 1; }
         if (li) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, ln, "mob drop");
         if (li2) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li2, ln2, "mob drop");
+        /* lot 0.1.893: Looting, each level adds one extra roll of the drop
+         * (half the rolls succeed, decided by the tick, mob and seed) */
+        int loot = li ? wcui_selected_ench(WC_ENCH_LOOTING) : 0;
+        if (loot > 0) {
+            int extra = 0;
+            for (int k = 1; k <= loot; k++)
+                if ((hash_u32((uint32_t)timer_ticks(), (uint32_t)(71 + k), world_seed, (uint32_t)m->type) & 1) == 0)
+                    extra += ln;
+            if (extra > 0) {
+                spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, extra, "looting drop");
+                serial_write("wincraft: looting bonus ");
+                serial_write(mob_name(m->type));
+                serial_write(" extra=");
+                serial_write_dec((uint64_t)extra);
+                serial_write("\n");
+            }
+        }
         /* experience: 5 points for a hostile mob, 1 to 3 for an animal */
         int xpgain = mobdefs[m->type].hostile ? 5 : 1 + (int)(hash_u32((uint32_t)timer_ticks(), 17, world_seed, (uint32_t)m->type) % 3);
         wcui_xp_add(xpgain);
@@ -3713,6 +3754,8 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_LAVA: return WC_B_AIR;
     case WC_B_NETHER_PORTAL: return WC_B_AIR;
     case WC_B_NETHER_QUARTZ_ORE: return WC_I_QUARTZ;
+    case WC_B_LAPIS_ORE: return WC_I_LAPIS;
+    case WC_B_NETHER_WART: return WC_I_NETHER_WART;
     case WC_B_BEDROCK: return WC_B_AIR;
     case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return WC_B_DOOR;
     case WC_B_BIRCH_DOOR_UP: case WC_B_BIRCH_DOOR_OPEN: case WC_B_BIRCH_DOOR_UP_OPEN: return WC_B_BIRCH_DOOR;
@@ -3798,6 +3841,15 @@ static void break_target(int bx, int by, int bz)
     if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
     /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
     if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
+    /* lot 0.1.893: lapis ore gives 4 to 8 lapis, nether wart 1 to 2 */
+    if (b == WC_B_LAPIS_ORE) {
+        drop = WC_I_LAPIS;
+        drop_n = 4 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 29, world_seed) % 5);
+    }
+    if (b == WC_B_NETHER_WART) {
+        drop = WC_I_NETHER_WART;
+        drop_n = 1 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 31, world_seed) & 1);
+    }
     if (drop != WC_B_AIR && !creative) {
         spawn_item_drop(bx, by, bz, drop, drop_n);
         if (b == WC_B_WHEAT_3) spawn_item_drop(bx, by, bz, WC_I_WHEAT_SEEDS, 1);
@@ -3955,56 +4007,16 @@ static void redstone_update_around(int cx, int cy, int cz)
     }
 }
 
-static void enchant_table(void)
+/* lot 0.1.893: the enchanting table opens its own 3-offer screen; the offers
+ * are drawn from the world seed and the table position (wcui_enchant_open) */
+static void open_enchant_table(int bx, int by, int bz)
 {
-            /* lot 0.1.883: enchanting table. Right click with a bow (Power)
-             * or an armor piece (Protection) in hand. Level L costs 2L-1
-             * experience levels and ceil(L/2) lapis (1,3,5,7,9 levels;
-             * 1,1,2,2,3 lapis); Power caps at V, Protection at IV. */
-            int sel2 = wcui_selected_item();
-            int kind = wcui_selected_enchant_kind();
-            if (!kind) { wincraft_log("enchant needs a bow or armor"); return; }
-            int cur = wcui_selected_enchant();
-            int maxl = kind == 1 ? 5 : 4;
-            if (cur >= maxl) { wincraft_log("enchant already max"); return; }
-            int nl = cur + 1;
-            int cost = 2 * nl - 1;
-            int lap = (nl + 1) / 2;
-            int have = wcui_xp_level();
-            if (have < cost) {
-                serial_write("wincraft: enchant no xp need=");
-                serial_write_dec((uint64_t)cost);
-                serial_write(" have=");
-                serial_write_dec((uint64_t)have);
-                serial_write("\n");
-                return;
-            }
-            if (wcui_inv_count(WC_I_LAPIS) < lap) {
-                serial_write("wincraft: enchant no lapis need=");
-                serial_write_dec((uint64_t)lap);
-                serial_write(" have=");
-                serial_write_dec((uint64_t)wcui_inv_count(WC_I_LAPIS));
-                serial_write("\n");
-                return;
-            }
-            wcui_inv_take(WC_I_LAPIS, lap);
-            wcui_xp_spend_levels(cost);
-            wcui_set_selected_enchant(nl);
-            serial_write("wincraft: enchant ");
-            serial_write(kind == 1 ? "Power " : "Protection ");
-            serial_write(wcui_item_name(sel2));
-            serial_write(" level=");
-            serial_write_dec((uint64_t)nl);
-            serial_write(" cost_levels=");
-            serial_write_dec((uint64_t)cost);
-            serial_write(" cost_lapis=");
-            serial_write_dec((uint64_t)lap);
-            serial_write(" xp_level=");
-            serial_write_dec((uint64_t)wcui_xp_level());
-            serial_write("\n");
-            sfx(SFX_CRAFT);
-            return;
-        }
+    g_state = WC_SC_ENCHANT;
+    wcui_set_screen(WC_SC_ENCHANT);
+    wcui_enchant_open(world_seed, org_x + bx, by, org_z + bz);
+    wincraft_log("enchanting table opened");
+    sfx(SFX_CLICK);
+}
 
 static void key_place_or_use(void)
 {
@@ -4015,7 +4027,7 @@ static void key_place_or_use(void)
      * or armor piece even while a bow is selected (bow draw otherwise takes
      * every right click) */
     if (target_valid && get_block(tx_b, ty_b, tz_b) == WC_B_ENCHANTING_TABLE) {
-        enchant_table();
+        open_enchant_table(tx_b, ty_b, tz_b);
         return;
     }
     if (sel == WC_I_BOW) return;
@@ -4297,7 +4309,7 @@ static void key_place_or_use(void)
             return;
         }
         if (tb == WC_B_ENCHANTING_TABLE) {
-            enchant_table();
+            open_enchant_table(tx_b, ty_b, tz_b);
             return;
         }
     }
@@ -4951,7 +4963,7 @@ static void fire_player_arrow(int charge)
     int dmg = 2 + (charge * 7) / 100;
     /* lot 0.1.883: Power enchant (bow): +0.5 damage per level (rounded),
      * like Minecraft (Power I +1, Power V +3) */
-    int pw = wcui_selected_enchant_kind() == 1 ? wcui_selected_enchant() : 0;
+    int pw = wcui_selected_ench(WC_ENCH_POWER);
     if (pw > 0) dmg += (pw + 1) / 2;
     fix speed = (fix)(12 * FQ + charge * (36 * FQ) / 100);
     struct arrow *a = &arrows[slot];
@@ -5598,7 +5610,7 @@ int wincraft_active(void) { return active; }
 int wincraft_captures_mouse(void)
 {
     if (!active || !g_focused || cheat_open) return 0;
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE)
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT)
         return 1;                      /* cursor lock of the slot screens (0.1.778) */
     return g_state == WC_SC_PLAY && pointer_locked;
 }
@@ -5767,6 +5779,7 @@ void wincraft_draw(int x, int y, int w, int h)
     else if (g_state == WC_SC_CRAFT) wcui_draw_screen(WC_SC_CRAFT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_FURNACE) wcui_draw_screen(WC_SC_FURNACE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
+    else if (g_state == WC_SC_ENCHANT) wcui_draw_screen(WC_SC_ENCHANT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     if (hurt_flash > 0 && (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE))
         wcui_damage_flash(x, y, w, h, hurt_flash * 4);
 }
@@ -5984,9 +5997,11 @@ static int try_light_portal(int bx, int by, int bz)
     return 0;
 }
 
+static int nether_wart_count;
 static void count_nether_stats(int *nr, int *ss, int *gl, int *qz, int *lv, int *nb, int *nf)
 {
     int a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0;
+    nether_wart_count = 0;
     for (int y = 0; y < WY; y++)
         for (int z = 0; z < WZ; z++)
             for (int x = 0; x < WX; x++) {
@@ -5998,6 +6013,7 @@ static void count_nether_stats(int *nr, int *ss, int *gl, int *qz, int *lv, int 
                 else if (q == WC_B_LAVA) e++;
                 else if (q == WC_B_NETHER_BRICKS) f++;
                 else if (q == WC_B_NETHER_BRICK_FENCE) g++;
+                else if (q == WC_B_NETHER_WART) nether_wart_count++;
             }
     *nr = a; *ss = b; *gl = c; *qz = d; *lv = e; *nb = f; *nf = g;
 }
@@ -6084,7 +6100,9 @@ static void enter_nether(void)
     serial_write(" quartz="); serial_write_dec((uint64_t)qz);
     serial_write(" lava="); serial_write_dec((uint64_t)lv);
     serial_write(" bricks="); serial_write_dec((uint64_t)nb);
-    serial_write(" fence="); serial_write_dec((uint64_t)nf); serial_write("\n");
+    serial_write(" fence="); serial_write_dec((uint64_t)nf);
+    serial_write(" wart="); serial_write_dec((uint64_t)nether_wart_count);
+    serial_write("\n");
     /* lot 0.1.844: the Nether edits restored from the save, counted in the
      * window; the fortress anchor nearest to the window centre (local coords) */
     {
@@ -6720,7 +6738,7 @@ void wincraft_key(int ch)
         }
         return;
     }
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
         if (wc_csi == 2) {                 /* final byte of ESC [ x */
             wc_csi = 0;
             if (ch == 'A' || ch == 'D') { if (wcui_key('w')) sfx(SFX_CRAFT); return; }
@@ -6847,9 +6865,10 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
     if (!active) return;
     wcui_set_mouse(mx - wx, my - wy);
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
-        g_state == WC_SC_FURNACE) {
+        g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
         int act = wcui_container_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         if (act == WC_ACT_CRAFT_RECIPE) { sfx(SFX_CRAFT); view_valid = view_valid; }
+        else if (act == WC_ACT_ENCHANT) sfx(SFX_CRAFT);
         return;
     }
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
@@ -6998,9 +7017,11 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
                 serial_write("\n");
                 fix kdx = km->x - px, kdz = km->z - pz;
                 fix klen = (fix)isqrt64((uint64_t)((int64_t)kdx * kdx + (int64_t)kdz * kdz));
+                /* lot 0.1.893: Knockback adds 3 blocks/s per level */
+                int kbs = 7 + 3 * wcui_selected_ench(WC_ENCH_KNOCKBACK);
                 if (klen > 0) {
-                    km->kvx = fdiv(fmul(kdx, 7 * FQ), klen);
-                    km->kvz = fdiv(fmul(kdz, 7 * FQ), klen);
+                    km->kvx = fdiv(fmul(kdx, kbs * FQ), klen);
+                    km->kvz = fdiv(fmul(kdz, kbs * FQ), klen);
                     km->kb = 8;
                     serial_write("wincraft: mob knockback ");
                     serial_write(mob_name(km->type));
@@ -7470,7 +7491,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         render_world(ww, wh);
         return 1;
     }
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
         /* dedicated cursor lock: the pointer belongs to the game in the slot
          * screens (desktop cursor hidden, wincraft_captures_mouse() true,
          * WinCraft draws its own arrow, kept inside the client area by

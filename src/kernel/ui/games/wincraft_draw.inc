@@ -70,7 +70,7 @@ static int r_blend;
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
 {
-    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER ||
+    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || b == WC_B_NETHER_WART ||
            (b >= WC_B_WHEAT_0 && b <= WC_B_WHEAT_3) || is_torch(b);
 }
 
@@ -1844,43 +1844,54 @@ static void draw_drop(struct drop *d)
 
 /* First-person arm: two textured quads in camera space (top and inner face of
  * a blocky arm entering from the bottom right), texture wchand_arm (16x16:
- * the sleeve then the skin of steve.png's right arm, CC0 Rosources). */
-static void draw_arm_view(void)
+ * the sleeve then the skin of steve.png's right arm, CC0 Rosources).
+ * Lot 0.1.893: the equipped armor is drawn on the arm as tinted bands of the
+ * same arm tile: helmet shoulder cap (t 0..180), chestplate sleeve
+ * (t 120..620), leggings cuff (t 620..790) and boots glove (t 850..1000),
+ * each in its material colour, like Minecraft shows the armor on the arm. */
+#define ARM_P0X 30802
+#define ARM_P0Y (-23593)
+#define ARM_P0Z 28836
+#define ARM_P1X 17039
+#define ARM_P1Y (-12452)
+#define ARM_P1Z 32768
+static void arm_band(int t0, int t1, fix lift, fix toward,
+                     int tr, int tg, int tb, int shade)
 {
-    /* camera-space coordinates in blocks Q16: a slab arm running from off
-     * the bottom-right corner (shoulder, P0) up and left (hand tip, P1) at
-     * about half a block in front of the eye; U thickens it upward, V is its
-     * depth. Front face (toward the eye) shows the sleeve then skin along
-     * the arm, the top face adds the lit upper surface of the slab. */
-    const fix P0x = 30802, P0y = -23593, P0z = 28836;      /* shoulder (0.47,-0.36,0.44) */
-    const fix P1x = 17039, P1y = -12452, P1z = 32768;      /* hand (0.26,-0.19,0.50) */
     const fix Uy = 5243;                                   /* thickness 0.08 up */
     const fix Vx = 1966, Vz = 2621;                        /* depth (0.03, 0.04) */
+    fix ax = ARM_P0X + (fix)(((int64_t)(ARM_P1X - ARM_P0X) * t0) / 1000);
+    fix ay = ARM_P0Y + (fix)(((int64_t)(ARM_P1Y - ARM_P0Y) * t0) / 1000);
+    fix az = ARM_P0Z + (fix)(((int64_t)(ARM_P1Z - ARM_P0Z) * t0) / 1000);
+    fix bx = ARM_P0X + (fix)(((int64_t)(ARM_P1X - ARM_P0X) * t1) / 1000);
+    fix by = ARM_P0Y + (fix)(((int64_t)(ARM_P1Y - ARM_P0Y) * t1) / 1000);
+    fix bz = ARM_P0Z + (fix)(((int64_t)(ARM_P1Z - ARM_P0Z) * t1) / 1000);
+    ay += lift; by += lift; az -= toward; bz -= toward;
     r_tex = wchand_arm;
     r_cut = 1;
     r_small = 1;
     r_fog_on = 0;
     r_blend = 0;
     r_refl = 0;
-    r_tint_r = r_tint_g = r_tint_b = 256;
+    r_tint_r = tr; r_tint_g = tg; r_tint_b = tb;
     r_tile = 0;
     for (int face = 0; face < 2; face++) {
         fix px[4], py[4], pz[4], uu[4], vv[4];
         if (face == 0) {
-            /* front face: P0 (u0 v0), P0+U (u16 v0), P1+U (u16 v16), P1 */
-            px[0] = P0x;       py[0] = P0y;       pz[0] = P0z;
-            px[1] = P0x;       py[1] = P0y + Uy;  pz[1] = P0z;
-            px[2] = P1x;       py[2] = P1y + Uy;  pz[2] = P1z;
-            px[3] = P1x;       py[3] = P1y;       pz[3] = P1z;
+            /* front face: A (u0 v0), A+U (u16 v0), B+U (u16 v16), B */
+            px[0] = ax;       py[0] = ay;       pz[0] = az;
+            px[1] = ax;       py[1] = ay + Uy;  pz[1] = az;
+            px[2] = bx;       py[2] = by + Uy;  pz[2] = bz;
+            px[3] = bx;       py[3] = by;       pz[3] = bz;
             uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
             vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
-            r_m = 232;
+            r_m = shade;
         } else {
-            /* top face: P0+U, P0+U+V, P1+U+V, P1+U */
-            px[0] = P0x;       py[0] = P0y + Uy; pz[0] = P0z;
-            px[1] = P0x + Vx;  py[1] = P0y + Uy; pz[1] = P0z + Vz;
-            px[2] = P1x + Vx;  py[2] = P1y + Uy; pz[2] = P1z + Vz;
-            px[3] = P1x;       py[3] = P1y + Uy; pz[3] = P1z;
+            /* top face: A+U, A+U+V, B+U+V, B+U */
+            px[0] = ax;       py[0] = ay + Uy; pz[0] = az;
+            px[1] = ax + Vx;  py[1] = ay + Uy; pz[1] = az + Vz;
+            px[2] = bx + Vx;  py[2] = by + Uy; pz[2] = bz + Vz;
+            px[3] = bx;       py[3] = by + Uy; pz[3] = bz;
             uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
             vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
             r_m = 252;
@@ -1892,6 +1903,20 @@ static void draw_arm_view(void)
         }
         raster_poly(in);
     }
+}
+static void draw_arm_view(void)
+{
+    arm_band(0, 1000, 0, 0, 256, 256, 256, 232);
+    /* armor colours per tier: 1 leather, 2 iron, 3 diamond */
+    static const int acol[4][3] = {
+        { 256, 256, 256 }, { 214, 168, 122 }, { 236, 240, 248 }, { 150, 228, 242 }
+    };
+    int tier[4];
+    for (int i = 0; i < 4; i++) tier[i] = wcui_armor_tier(i);
+    if (tier[0] > 0) arm_band(0, 180, 260, 420, acol[tier[0]][0], acol[tier[0]][1], acol[tier[0]][2], 236);
+    if (tier[1] > 0) arm_band(150, 620, 0, 380, acol[tier[1]][0], acol[tier[1]][1], acol[tier[1]][2], 232);
+    if (tier[2] > 0) arm_band(620, 790, 0, 380, acol[tier[2]][0], acol[tier[2]][1], acol[tier[2]][2], 232);
+    if (tier[3] > 0) arm_band(850, 1000, 0, 380, acol[tier[3]][0], acol[tier[3]][1], acol[tier[3]][2], 232);
 }
 
 /* Filmic tonemap + saturation (lot 0.1.707): a gentle S-curve LUT lifts the

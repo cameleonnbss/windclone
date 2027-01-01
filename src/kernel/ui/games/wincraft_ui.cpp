@@ -251,6 +251,9 @@ static const char *item_name(int id)
     case WC_I_DIAMOND_LEGGINGS: return "Jambières en diamant";
     case WC_I_DIAMOND_BOOTS: return "Bottes en diamant";
     case WC_B_ENCHANTING_TABLE: return "Table d'enchantement";
+    case WC_B_LAPIS_ORE: return "Minerai de lapis";
+    case WC_B_NETHER_WART: return "Verrue du Nether";
+    case WC_I_NETHER_WART: return "Verrue du Nether";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -627,7 +630,7 @@ static void draw_dead(int x, int y, int w, int h)
 
 /* ---- recipe rows (36 px pitch, 32 px icon at exact 2x) ----------------- */
 /* ---- container screens: real slots, cursor stack, drag and drop -------- */
-enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT, SK_ARMOR };
+enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT, SK_ARMOR, SK_ENCH };
 struct UiSlot { int kind, idx, x, y, sz; };
 #define MAX_UI_SLOTS 64
 static UiSlot g_slots[MAX_UI_SLOTS];
@@ -649,6 +652,118 @@ static int xp_fill_val(void) {
     int p = g_xp_total - start;
     if (p < 0) p = 0;
     return p * 182 / need;
+}
+/* lot 0.1.893: enchanting table. The item in the table slot is enchanted with
+ * one of three offers; each offer is drawn from a hash of the world seed, the
+ * table position, the item (id and current enchantments) and a roll counter,
+ * so the same table, seed and item always give the same three offers. */
+static void scat_num(char *dst, int cap, int *n, int v);
+struct EnchOffer { int e; int lvl; int cost_levels; int cost_lapis; };
+static int g_ench_item = 0, g_ench_n = 0, g_ench_dur = 0, g_ench_packed = 0;
+static uint32_t g_ench_seed = 0;
+static int g_ench_x = 0, g_ench_y = 0, g_ench_z = 0, g_ench_roll = 0;
+static EnchOffer g_ench_offers[3];
+static int g_ench_bought = 0;
+static uint32_t ench_hash(uint32_t a)
+{
+    a ^= a >> 16; a *= 0x7feb352du;
+    a ^= a >> 15; a *= 0x846ca68bu;
+    a ^= a >> 16;
+    return a;
+}
+static const char *const ench_roman[6] = { "", "I", "II", "III", "IV", "V" };
+static void ench_recompute(void)
+{
+    for (int i = 0; i < 3; i++) { g_ench_offers[i].e = -1; g_ench_offers[i].lvl = 0;
+        g_ench_offers[i].cost_levels = 0; g_ench_offers[i].cost_lapis = 0; }
+    if (g_ench_item <= 0) return;
+    int valid[WC_ENCH_N], nv = 0;
+    for (int e = 0; e < WC_ENCH_N; e++) {
+        const struct wc_ench_def *d = wc_ench_def_of(e);
+        if (!wc_ench_accepts(g_ench_item, e)) continue;
+        if (wc_ench_get(g_ench_packed, e) >= d->max_level) continue;
+        valid[nv++] = e;
+    }
+    if (!nv) return;
+    uint32_t base = g_ench_seed ^ (uint32_t)g_ench_x * 73856093u ^ (uint32_t)g_ench_y * 196613u ^
+                    (uint32_t)g_ench_z * 83492791u ^ (uint32_t)g_ench_item * 2654435761u ^
+                    (uint32_t)g_ench_packed * 977u ^ (uint32_t)g_ench_roll * 40503u;
+    int used[3] = { -1, -1, -1 };
+    for (int row = 0; row < 3; row++) {
+        uint32_t h = ench_hash(base + (uint32_t)row * 7919u + 17u);
+        int pick = (int)(h % (uint32_t)nv);
+        for (int t = 0; t < nv; t++) {
+            int e = valid[(pick + t) % nv], dup = 0;
+            for (int r = 0; r < row; r++) if (used[r] == e) dup = 1;
+            if (!dup || t == nv - 1) { pick = (pick + t) % nv; break; }
+        }
+        int e = valid[pick];
+        const struct wc_ench_def *d = wc_ench_def_of(e);
+        int cur = wc_ench_get(g_ench_packed, e);
+        int span = d->max_level - cur;
+        /* the three rows climb: row 0 offers a low level, row 2 up to max */
+        int cap = span - (2 - row);
+        if (cap < 1) cap = 1;
+        if (cap > span) cap = span;
+        uint32_t h2 = ench_hash(base + (uint32_t)row * 104729u + 31u);
+        int add = 1 + (int)(h2 % (uint32_t)cap);
+        int lvl = cur + add;
+        if (lvl > d->max_level) lvl = d->max_level;
+        EnchOffer *o = &g_ench_offers[row];
+        o->e = e; o->lvl = lvl;
+        o->cost_levels = 2 * lvl - 1;       /* same scale as lot 0.1.883 */
+        o->cost_lapis = (lvl + 1) / 2;
+        used[row] = e;
+    }
+}
+extern "C" void wcui_enchant_open(unsigned seed, int x, int y, int z)
+{
+    g_ench_seed = seed; g_ench_x = x; g_ench_y = y; g_ench_z = z; g_ench_roll = 0;
+    g_ench_bought = 0;
+    ench_recompute();
+}
+extern "C" int wcui_enchant_offer(int row, int *e, int *lvl, int *cl, int *clap)
+{
+    if (row < 0 || row > 2 || g_ench_offers[row].e < 0) return 0;
+    if (e) *e = g_ench_offers[row].e;
+    if (lvl) *lvl = g_ench_offers[row].lvl;
+    if (cl) *cl = g_ench_offers[row].cost_levels;
+    if (clap) *clap = g_ench_offers[row].cost_lapis;
+    return 1;
+}
+static void ench_log_buy(const EnchOffer *o)
+{
+    char b[160]; int k = 0;
+    scat(b, sizeof b, &k, "enchant ");
+    scat(b, sizeof b, &k, wc_ench_def_of(o->e)->name);
+    scat(b, sizeof b, &k, " ");
+    scat(b, sizeof b, &k, item_name(g_ench_item));
+    scat(b, sizeof b, &k, " level="); scat_num(b, sizeof b, &k, o->lvl);
+    scat(b, sizeof b, &k, " cost_levels="); scat_num(b, sizeof b, &k, o->cost_levels);
+    scat(b, sizeof b, &k, " cost_lapis="); scat_num(b, sizeof b, &k, o->cost_lapis);
+    scat(b, sizeof b, &k, " xp_level="); scat_num(b, sizeof b, &k, xp_level_of(g_xp_total));
+    wincraft_log(b);
+}
+static int ench_try_buy(int row)
+{
+    if (!g_ench_item || row < 0 || row > 2) return 0;
+    EnchOffer o = g_ench_offers[row];
+    if (o.e < 0) return 0;
+    int L = xp_level_of(g_xp_total);
+    if (L < o.cost_levels) return 0;
+    if (g_inv.count(WC_I_LAPIS) < o.cost_lapis) return 0;
+    if (!g_inv.take(WC_I_LAPIS, o.cost_lapis)) return 0;
+    g_xp_total = xp_level_start(L - o.cost_levels);
+    g_ench_packed = wc_ench_set(g_ench_packed, o.e, o.lvl);
+    g_ench_roll++;
+    g_ench_bought = 1;
+    ench_log_buy(&o);
+    ench_recompute();
+    return 1;
+}
+static void g_ench_offer_rect(int row, int px, int py, int *ox, int *oy, int *ow, int *oh)
+{
+    *ox = px + 92; *oy = py + 24 + row * 44; *ow = 244; *oh = 40;
 }
 static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
 static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
@@ -715,6 +830,10 @@ static void container_layout(int x, int y, int w, int h)
         add_cell(SK_FIN, 0, px, py, 56, 17);
         add_cell(SK_FFUEL, 0, px, py, 56, 53);
         add_centered(SK_FOUT, 0, px, py, 124, 43);
+    } else if (g_screen == WC_SC_ENCHANT) {
+        /* Lot 0.1.893: the item slot sits at (12,32) gui, left of the three
+         * offer buttons (their own hit test, see g_ench_offer_rect) */
+        add_cell(SK_ENCH, 0, px, py, 14, 36);
     }
     /* player inventory and hotbar shared by all four panels: floors
      * (8,84)..(152,84), rows every 18, hotbar at y=142 */
@@ -748,6 +867,7 @@ static void slot_get(const UiSlot *s, int *id, int *n)
     case SK_FIN: *id = g_furnace.in_id; *n = g_furnace.in_n; break;
     case SK_FFUEL: *id = g_furnace.fuel > 0 ? WC_I_COAL : 0; *n = g_furnace.fuel > 0 ? 1 : 0; break;
     case SK_FOUT: *id = g_furnace.out_id; *n = g_furnace.out_n; break;
+    case SK_ENCH: *id = g_ench_item; *n = g_ench_item > 0 ? g_ench_n : 0; break;
     default: break;
     }
 }
@@ -778,6 +898,11 @@ static void slot_set(const UiSlot *s, int id, int n)
     case SK_CHEST: g_chest.sid[s->idx] = id; g_chest.sn[s->idx] = n; break;
     case SK_FIN: g_furnace.in_id = id; g_furnace.in_n = n; break;
     case SK_FOUT: g_furnace.out_id = id; g_furnace.out_n = n; break;
+    case SK_ENCH:
+        g_ench_item = id; g_ench_n = id > 0 ? n : 0;
+        if (id <= 0) { g_ench_dur = 0; g_ench_packed = 0; }
+        ench_recompute();
+        break;
     default: break;
     }
 }
@@ -861,6 +986,28 @@ static int act_slot(const UiSlot *s, int right)
         if (g_cur_id > 0) slog_item("furnace take ", g_cur_id);
         return 0;
     }
+    if (s->kind == SK_ENCH) {
+        /* the table slot accepts one enchantable item; click with an empty
+         * hand takes it back with its durability and enchantments */
+        if (g_cur_id == 0) {
+            if (g_ench_item <= 0) return 0;
+            g_cur_id = g_ench_item; g_cur_n = g_ench_n;
+            g_cur_dur = g_ench_dur; g_cur_ench = g_ench_packed;
+            g_ench_item = 0; g_ench_n = 0; g_ench_dur = 0; g_ench_packed = 0;
+            g_ench_roll = 0; ench_recompute();
+            slog_item("enchant table take ", g_cur_id);
+            return 0;
+        }
+        if (!wc_ench_class(g_cur_id)) return 0;
+        if (g_ench_item > 0) return 0;
+        g_ench_item = g_cur_id; g_ench_n = g_cur_n;
+        g_ench_dur = g_cur_dur > 0 ? g_cur_dur : item_max_dur(g_cur_id);
+        g_ench_packed = wc_ench_valid_packed(g_cur_id, g_cur_ench);
+        g_cur_id = 0; g_cur_n = 0; g_cur_dur = 0; g_cur_ench = 0;
+        g_ench_roll = 0; ench_recompute();
+        slog_item("enchant table put ", g_ench_item);
+        return 0;
+    }
     if (s->kind == SK_ARMOR) {
         /* armor slots only accept the matching piece; click with an empty
          * hand takes the worn piece back, a matching piece swaps */
@@ -913,6 +1060,7 @@ static const char *slot_kind_name(int kind)
     case SK_FFUEL: return "ffuel";
     case SK_FOUT: return "fout";
     case SK_ARMOR: return "armor";
+    case SK_ENCH: return "ench";
     default: return "slot";
     }
 }
@@ -973,17 +1121,68 @@ static void draw_container(int x, int y, int w, int h)
         for (k = 0; k < g_nslots; k++) { g_slots[k].x += x; g_slots[k].y += y; }
     }
     int px = g_px, py = g_py;
-    const uint32_t *panel = g_screen == WC_SC_INV ? wcgui_inventory :
-                            g_screen == WC_SC_CRAFT ? wcgui_crafting :
-                            g_screen == WC_SC_CHEST ? wcgui_chest : wcgui_furnace;
-    draw_panel(panel, px, py);
+    if (g_screen == WC_SC_ENCHANT) {
+        /* lot 0.1.893: own stone-grey panel (352x332 px) with the table slot
+         * at the left and the three enchantment offers on the right */
+        gfx_fill(px, py, 352, 332, gfx_rgb(0x38, 0x38, 0x3E));
+        gfx_fill(px, py, 352, 2, gfx_rgb(0x6A, 0x6A, 0x74));
+        gfx_fill(px, py + 330, 352, 2, gfx_rgb(0x20, 0x20, 0x24));
+        gfx_fill(px, py, 2, 332, gfx_rgb(0x6A, 0x6A, 0x74));
+        gfx_fill(px + 350, py, 2, 332, gfx_rgb(0x20, 0x20, 0x24));
+        const UiSlot *es = slot_find(SK_ENCH, 0);
+        if (es) {
+            gfx_fill(es->x, es->y, es->sz, es->sz, gfx_rgb(0x1E, 0x1E, 0x22));
+        }
+        wct(px + 14, py + 8, "Table d'enchantement", gfx_rgb(0xFF, 0xFF, 0xFF));
+        for (int row = 0; row < 3; row++) {
+            int ox, oy, ow, oh;
+            g_ench_offer_rect(row, px, py, &ox, &oy, &ow, &oh);
+            const EnchOffer *o = &g_ench_offers[row];
+            int hov = hit(g_mx, g_my, ox, oy, ow, oh);
+            if (!g_ench_item) {
+                gfx_fill(ox, oy, ow, oh, gfx_rgb(0x2A, 0x2A, 0x30));
+                if (row == 1) wct(ox + 12, oy + 12, "Placez un objet a enchanter", gfx_rgb(0x9A, 0x9A, 0xA4));
+                continue;
+            }
+            if (o->e < 0) {
+                gfx_fill(ox, oy, ow, oh, gfx_rgb(0x2A, 0x2A, 0x30));
+                if (row == 1) wct(ox + 12, oy + 12, "Aucun enchantement possible", gfx_rgb(0x9A, 0x9A, 0xA4));
+                continue;
+            }
+            int L = xp_level_of(g_xp_total);
+            int can = L >= o->cost_levels && g_inv.count(WC_I_LAPIS) >= o->cost_lapis;
+            uint32_t bg = can ? (hov ? gfx_rgb(0x3A, 0x7A, 0x3A) : gfx_rgb(0x2C, 0x5E, 0x2C))
+                              : gfx_rgb(0x30, 0x30, 0x34);
+            gfx_fill(ox, oy, ow, oh, bg);
+            gfx_fill(ox, oy, ow, 1, can ? gfx_rgb(0x7A, 0xC8, 0x7A) : gfx_rgb(0x4A, 0x4A, 0x50));
+            char txt[80]; int k = 0;
+            scat(txt, sizeof txt, &k, wc_ench_def_of(o->e)->name);
+            scat(txt, sizeof txt, &k, " ");
+            scat(txt, sizeof txt, &k, ench_roman[o->lvl > 5 ? 5 : o->lvl]);
+            wct(ox + 10, oy + 3, txt, can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x90, 0x90, 0x98));
+            char cost[64]; k = 0;
+            scat_num(cost, sizeof cost, &k, o->cost_levels);
+            scat(cost, sizeof cost, &k, " niveaux, ");
+            scat_num(cost, sizeof cost, &k, o->cost_lapis);
+            scat(cost, sizeof cost, &k, " lapis");
+            wct(ox + 10, oy + 20, cost, can ? gfx_rgb(0xE0, 0xFF, 0xE0) : gfx_rgb(0x80, 0x80, 0x88));
+            /* lapis gem next to the cost, the real CC0 item icon */
+            wincraft_draw_item_icon(WC_I_LAPIS, ox + ow - 26, oy + 19, 18);
+        }
+    } else {
+        const uint32_t *panel = g_screen == WC_SC_INV ? wcgui_inventory :
+                                g_screen == WC_SC_CRAFT ? wcgui_crafting :
+                                g_screen == WC_SC_CHEST ? wcgui_chest : wcgui_furnace;
+        draw_panel(panel, px, py);
+    }
     const char *title = g_screen == WC_SC_INV ? "Inventaire" :
                         g_screen == WC_SC_CRAFT ? "Établi" :
-                        g_screen == WC_SC_CHEST ? "Coffre" : "Four";
+                        g_screen == WC_SC_CHEST ? "Coffre" :
+                        g_screen == WC_SC_FURNACE ? "Four" : "";
     /* inventory.png has armor slots in its top-left corner, so the title of
      * the inventory sits above the 2x2 grid (gui x=86): the other three
      * panels have a free label area at the top left. */
-    wct(px + (g_screen == WC_SC_INV ? 172 : 16), py + 12, title, gfx_rgb(0x40, 0x40, 0x40));
+    if (title[0]) wct(px + (g_screen == WC_SC_INV ? 172 : 16), py + 12, title, gfx_rgb(0x40, 0x40, 0x40));
     int i;
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
         int n = grid_size();
@@ -1250,11 +1449,12 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_CRAFT: g_screen = WC_SC_CRAFT; draw_container(x, y, w, h); break;
     case WC_SC_CHEST: g_screen = WC_SC_CHEST; draw_container(x, y, w, h); break;
     case WC_SC_FURNACE: g_screen = WC_SC_FURNACE; draw_container(x, y, w, h); break;
+    case WC_SC_ENCHANT: g_screen = WC_SC_ENCHANT; draw_container(x, y, w, h); break;
     default: break;
     }
     g_mx = lmx; g_my = lmy;
     if (screen == WC_SC_INV || screen == WC_SC_CRAFT || screen == WC_SC_CHEST ||
-        screen == WC_SC_FURNACE)
+        screen == WC_SC_FURNACE || screen == WC_SC_ENCHANT)
         wcui_draw_cursor(x, y, w, h);
 }
 
@@ -1427,6 +1627,14 @@ int  wcui_take_selected_one(void)
  * slot) instead of staying on the cursor, invisible, for the next screen. */
 void wcui_close_screen(void)
 {
+    if (g_ench_item > 0) {
+        int left = g_inv.give_kept(g_ench_item, g_ench_n, g_ench_dur, g_ench_packed);
+        if (left > 0) slog_item("enchant stack lost ", g_ench_item);
+        else slog_item("enchant table return ", g_ench_item);
+        g_ench_item = 0; g_ench_n = 0; g_ench_dur = 0; g_ench_packed = 0;
+        g_ench_roll = 0;
+        ench_recompute();
+    }
     if (g_cur_id <= 0 || g_cur_n <= 0) { g_cur_id = 0; g_cur_n = 0; return; }
     int id = g_cur_id, n = g_cur_n;
     g_cur_id = 0; g_cur_n = 0;
@@ -1491,7 +1699,28 @@ int wcui_eat_selected(void)
     g_inv.take(id, 1);
     return fv;
 }
-int wcui_attack_damage(void) { return tool_damage(g_inv.selected_item()); }
+int wcui_attack_damage(void)
+{
+    int id = g_inv.selected_item();
+    int d = tool_damage(id);
+    /* lot 0.1.893: Sharpness adds (L+1)/2 to a sword's melee damage */
+    if (tool_kind(id) == 4)
+        d += wc_sharpness_bonus(wc_ench_get(g_inv.sench[27 + g_inv.sel], WC_ENCH_SHARPNESS));
+    return d;
+}
+/* lot 0.1.893: enchantment level on the item in hand (0 = none) */
+int wcui_selected_ench(int e)
+{
+    int id = g_inv.selected_item();
+    if (!is_durable(id)) return 0;
+    return wc_ench_get(g_inv.sench[27 + g_inv.sel], e);
+}
+int wcui_armor_tier(int slot)
+{
+    if (slot < 0 || slot > 3) return 0;
+    if (g_inv.aid[slot] <= 0 || g_inv.adur[slot] == 0) return 0;
+    return armor_tier_of(g_inv.aid[slot]);
+}
 /* One use of the held tool: wear its durability, break it at zero. Returns
  * 1 when the tool broke. */
 int wcui_tool_use(void)
@@ -1513,17 +1742,12 @@ int wcui_selected_durability(void)
 int wcui_armor_points(void) { return g_inv.armor_points(); }
 int wcui_armor_epf(void) { return g_inv.armor_epf(); }
 int wcui_armor_wear(int n) { return g_inv.wear_armor(n); }
-int wcui_enchant_kind(int id) {
-    if (id == WC_I_BOW) return 1;             /* Power */
-    if (armor_slot_of(id) >= 0) return 2;     /* Protection */
-    return 0;
-}
-int wcui_selected_enchant(void) { return g_inv.sench[27 + g_inv.sel]; }
-int wcui_selected_enchant_kind(void) { return wcui_enchant_kind(g_inv.selected_item()); }
+int wcui_enchant_kind(int id) { return wc_ench_class(id); }
+int wcui_selected_enchant_kind(void) { return wc_ench_class(g_inv.selected_item()); }
 int wcui_set_selected_enchant(int lvl) {
     int i = 27 + g_inv.sel;
     if (g_inv.sid[i] <= 0) return 0;
-    g_inv.sench[i] = lvl;
+    g_inv.sench[i] = wc_ench_valid_packed(g_inv.sid[i], lvl);
     return 1;
 }
 int wcui_armor_equip_set(int tier) {
@@ -1581,7 +1805,12 @@ int wcui_furnace_tick(int steps)
 }
 void wcui_furnace_clear(void) { g_furnace.clear(); }
 int wcui_furnace_progress(void) { return g_furnace.progress; }
-int wcui_mine_ticks(int block, int hard) { return mine_ticks_item(block, hard, g_inv.selected_item()); }
+int wcui_mine_ticks(int block, int hard)
+{
+    int t = mine_ticks_item(block, hard, g_inv.selected_item());
+    /* lot 0.1.893: Efficiency speeds the tool up by (1 + L*L) */
+    return wc_efficiency_ticks(t, wc_ench_get(g_inv.sench[27 + g_inv.sel], WC_ENCH_EFFICIENCY));
+}
 int wcui_mine_tool(void) { return mine_tool_of(g_inv.selected_item()); }
 int wcui_mine_require(int block) { return mine_require(block); }
 
@@ -1605,9 +1834,9 @@ void wcui_opt_set_sound(int on) { g_opt.sound = on ? 1 : 0; }
 int wcui_export_size(void);
 static int ui_blob_write(int *dst, int k)
 {
-    /* version 7 (lot 0.1.883): per-slot enchant level, worn armor pieces and
-     * experience points added after the version 6 fields */
-    dst[k++] = 7;
+    /* version 8 (lot 0.1.893): packed enchantments (3 bits per enchantment)
+     * in the same per-slot fields as version 7 (which held one level) */
+    dst[k++] = 8;
     for (int i = 0; i < WC_INV_SLOTS; i++) {
         dst[k++] = g_inv.sid[i]; dst[k++] = g_inv.sn[i]; dst[k++] = g_inv.sdur[i];
         dst[k++] = g_inv.sench[i];
@@ -1643,8 +1872,7 @@ static void ui_fix_state(void)
         if (is_durable(g_inv.sid[i])) {
             int mx = item_max_dur(g_inv.sid[i]);
             if (g_inv.sdur[i] <= 0 || g_inv.sdur[i] > mx) g_inv.sdur[i] = mx;
-            if (g_inv.sench[i] < 0 || g_inv.sench[i] > 5) g_inv.sench[i] = 0;
-            if (wcui_enchant_kind(g_inv.sid[i]) == 0) g_inv.sench[i] = 0;
+            g_inv.sench[i] = wc_ench_valid_packed(g_inv.sid[i], g_inv.sench[i]);
         } else { g_inv.sdur[i] = 0; g_inv.sench[i] = 0; }
     }
     for (int i = 0; i < 4; i++) {
@@ -1653,7 +1881,7 @@ static void ui_fix_state(void)
         } else {
             int mx = item_max_dur(g_inv.aid[i]);
             if (g_inv.adur[i] <= 0 || g_inv.adur[i] > mx) g_inv.adur[i] = mx;
-            if (g_inv.aench[i] < 0 || g_inv.aench[i] > 4) g_inv.aench[i] = 0;
+            g_inv.aench[i] = wc_ench_valid_packed(g_inv.aid[i], g_inv.aench[i]);
         }
     }
     if (g_xp_total < 0) g_xp_total = 0;
@@ -1714,8 +1942,8 @@ int wcui_import(const int *src, int n)
     int need7 = wcui_export_size();
     int need6 = need7 - WC_INV_SLOTS - 12 - 1;   /* version 6: no enchant, armor, xp */
     int need5 = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
-    if (n >= need7 && src[0] == 7) {
-        int k = 1;
+    if (n >= need7 && (src[0] == 8 || src[0] == 7)) {
+        int k = 1, ver = src[0];
         for (int i = 0; i < WC_INV_SLOTS; i++) {
             g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; g_inv.sdur[i] = src[k++];
             g_inv.sench[i] = src[k++];
@@ -1733,6 +1961,22 @@ int wcui_import(const int *src, int n)
             g_inv.aid[i] = src[k++]; g_inv.adur[i] = src[k++]; g_inv.aench[i] = src[k++];
         }
         g_xp_total = src[k++];
+        if (ver == 7) {
+            /* version 7: one level per item (Power on a bow, Protection on
+             * armor); convert to the packed version 8 layout */
+            for (int i = 0; i < WC_INV_SLOTS; i++) {
+                int lv = g_inv.sench[i];
+                g_inv.sench[i] = 0;
+                if (lv > 0 && g_inv.sid[i] == WC_I_BOW)
+                    g_inv.sench[i] = wc_ench_set(0, WC_ENCH_POWER, lv);
+                else if (lv > 0 && armor_slot_of(g_inv.sid[i]) >= 0)
+                    g_inv.sench[i] = wc_ench_set(0, WC_ENCH_PROTECTION, lv);
+            }
+            for (int i = 0; i < 4; i++) {
+                int lv = g_inv.aench[i];
+                g_inv.aench[i] = lv > 0 ? wc_ench_set(0, WC_ENCH_PROTECTION, lv) : 0;
+            }
+        }
         ui_fix_state();
         return need7;
     }
@@ -1935,9 +2179,22 @@ int wcui_container_click(int mx, int my, int button, int x, int y, int w, int h)
     int right = (button == 2);
     g_mx = mx; g_my = my;
     container_layout(x, y, w, h);
+    if (g_screen == WC_SC_ENCHANT) {
+        /* click on one of the three offer buttons: buy it when affordable */
+        for (int row = 0; row < 3; row++) {
+            int ox, oy, ow, oh;
+            g_ench_offer_rect(row, g_px, g_py, &ox, &oy, &ow, &oh);
+            if (hit(mx, my, ox, oy, ow, oh)) {
+                if (ench_try_buy(row)) return WC_ACT_ENCHANT;
+                return WC_ACT_NONE;
+            }
+        }
+    }
     int idx = slot_at(mx, my);
     if (idx < 0) return WC_ACT_NONE;
+    g_ench_bought = 0;
     int crafted = act_slot(&g_slots[idx], right);
+    if (g_ench_bought) return WC_ACT_ENCHANT;
     if (!crafted && g_slots[idx].kind != SK_OUT && g_slots[idx].kind != SK_FFUEL &&
         g_slots[idx].kind != SK_FIN && g_slots[idx].kind != SK_FOUT) {
         g_drag_on = 1; g_drag_from = idx; g_drag_right = right;
@@ -1973,7 +2230,7 @@ void wcui_mouse_frame(int mx, int my, int left, int right)
 int wcui_key(int ch)
 {
     if (g_screen != WC_SC_INV && g_screen != WC_SC_CRAFT && g_screen != WC_SC_CHEST &&
-        g_screen != WC_SC_FURNACE) return 0;
+        g_screen != WC_SC_FURNACE && g_screen != WC_SC_ENCHANT) return 0;
     if (ch >= '1' && ch <= '9') {
         int i = ch - '1';
         if (g_cur_id > 0) {
