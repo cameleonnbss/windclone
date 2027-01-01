@@ -139,11 +139,16 @@
  * par ordre numerique puis /etc/rc.local, journalisation, et superviseur
  * PID 1 relancant les entrees respawn de /etc/inittab. */
 
+/* 0.1.906 : base Unix, journaux systeme : syslogd sur /dev/log,
+ * /etc/syslog.conf (daemon.*, auth.*, kern.*), logger -t/-p, logrotate
+ * (.1.gz, .2.gz, rechargement du demon), /var/log/messages alimente par
+ * le noyau, dmesg et journalctl -u/--since/-n. */
+
 /* 0.1.905 : base Unix, comptes et droits : /etc/passwd, /etc/group,
  * /etc/shadow et /etc/sudoers inscriptibles (seed noyau, hors initrd),
  * useradd -m -s -G, userdel -r, passwd, groupadd, groupdel, usermod -aG,
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.905"
+#define WC_VERSION "0.1.906"
 #endif

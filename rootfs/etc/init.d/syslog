@@ -1,0 +1,46 @@
+#!/bin/sh
+# chkconfig: 2345 15 90
+P=/var/run/syslogd.pid
+case "$1" in
+ start)
+   mkdir -p /var/log /var/run 2>/dev/null
+   chmod 0777 /var/log /var/run 2>/dev/null
+   if [ -f "$P" ]; then
+     pid=$(cat "$P" 2>/dev/null)
+     if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+       exit 0
+     fi
+   fi
+   rm -f /dev/log
+   /bin/mkfifo /dev/log 2>/dev/null
+   chmod 666 /dev/log 2>/dev/null
+   /bin/syslogd > /var/log/syslogd.out 2>&1 &
+   echo $! > "$P"
+   ;;
+ stop)
+   if [ -f "$P" ]; then
+     kill "$(cat "$P")" 2>/dev/null
+     rm -f "$P"
+   fi
+   ;;
+ reload)
+   if [ -f "$P" ]; then
+     /bin/kill -HUP "$(cat "$P")" 2>/dev/null
+   fi
+   touch /var/run/syslogd.reload 2>/dev/null
+   ;;
+ restart)
+   "$0" stop
+   "$0" start
+   ;;
+ status)
+   if [ -f "$P" ]; then
+     pid=$(cat "$P" 2>/dev/null)
+     if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+       exit 0
+     fi
+   fi
+   exit 3
+   ;;
+esac
+exit 0
