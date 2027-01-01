@@ -56,6 +56,8 @@
  *            from/to = waste | foundation<N> | tableau<N>
  *   pe-sol: win moves=<m> score=<s>
  *   pe-sol: highscore new score=<s>
+ *   pe-sol: highscore banner drawn score=<s>
+ *   pe-sol: double click no foundation
  *   pe-sol: scores saved solitaire=<s> file <path>
  *   pe-sol: save file <path>                   (save path read or first written)
  *   pe-sol: save score=<s> moves=<m> stock=<n> waste=<n>
@@ -275,6 +277,8 @@ static char g_scores_raw[SCORE_BUF];
 static int g_scores_raw_len;
 static int g_scores_idx = -1;
 static int g_best;
+static int g_best_banner;        /* 1 when a new best was reached and not yet drawn */
+static int g_best_banner_painted;/* 1 once the NEW BEST text was drawn */
 
 static int key_eq(const char *line, int len, const char *key)
 {
@@ -428,6 +432,8 @@ static void best_update(void)
 {
     if (g_score > g_best) {
         g_best = g_score;
+        g_best_banner = 1;
+        g_best_banner_painted = 0;
         say("pe-sol: highscore new score=");
         say_dec(g_best);
         say("\r\n");
@@ -801,6 +807,8 @@ static void deal_game(void)
     g_undo_n = 0;
     g_won = 0;
     g_banner_painted = 0;
+    g_best_banner = 0;
+    g_best_banner_painted = 0;
     g_last_click_ms = 0;
     g_last_click_slot = -1;
     int d = 0;
@@ -1033,6 +1041,12 @@ static void render_frame(void)
         fill_rect(100, 168, 312, 72, 0x102030ul);
         frame_rect(99, 167, 314, 74, C_SEL);
         frame_rect(100, 168, 312, 72, C_SEL);
+    }
+    /* NEW BEST banner behind the GDI best-score text (see draw_best_text). */
+    if (g_best_banner) {
+        fill_rect(150, 250, 212, 30, 0x102030ul);
+        frame_rect(149, 249, 214, 32, C_SEL);
+        frame_rect(150, 250, 212, 30, C_SEL);
     }
     /* HUD updated in the same pass */
     {
@@ -1398,9 +1412,11 @@ static void handle_click(int x, int y)
     int card_idx = -1;
     int slot = hit_test(x, y, &card_idx);
     DWORD now = GetTickCount();
-    /* Double click: a second click on the same pile within 450 ms sends the
-     * top card to its foundation when the foundation accepts it. */
+    /* Double click: a second click on the same card within 450 ms sends the
+     * top card to its foundation when the foundation accepts it.  Otherwise
+     * the card stays in place (normal click handling below). */
     if (!g_won && slot >= 0 && slot == g_last_click_slot &&
+        card_idx == g_last_click_idx &&
         (DWORD)(now - g_last_click_ms) <= 450) {
         int ok = 0;
         if (slot == 1 && g_nwaste > 0) {
@@ -1414,16 +1430,19 @@ static void handle_click(int x, int y)
                 say("\r\n");
                 do_move_found(f);
                 ok = 1;
+            } else {
+                say("pe-sol: double click no foundation\r\n");
             }
         } else if (slot >= 6) {
             int p = slot - 6;
-            if (g_ntab[p] > 0) {
-                struct card c = g_tab[p][g_ntab[p] - 1];
+            int top = g_ntab[p] - 1;
+            if (g_ntab[p] > 0 && card_idx == top) {
+                struct card c = g_tab[p][top];
                 int f = c.suit;
                 if (c.up && found_can(f, c)) {
                     g_sel_kind = 2;
                     g_sel_pile = p;
-                    g_sel_index = g_ntab[p] - 1;
+                    g_sel_index = top;
                     g_sel_count = 1;
                     say("pe-sol: double click tableau");
                     say_dec(p + 1);
@@ -1432,6 +1451,8 @@ static void handle_click(int x, int y)
                     say("\r\n");
                     do_move_found(f);
                     ok = 1;
+                } else if (c.up) {
+                    say("pe-sol: double click no foundation\r\n");
                 }
             }
         }
@@ -1659,6 +1680,36 @@ static void draw_victory_text(HDC dc)
     }
 }
 
+/* Draw the NEW BEST score message when the record is beaten. */
+static void draw_best_text(HDC dc)
+{
+    if (!g_best_banner)
+        return;
+    char msg[40];
+    char *p = put_s(msg, "NEW BEST ");
+    p = put_d(p, g_best);
+    *p = 0;
+    HFONT f = CreateFontA(-20, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, "Segoe UI");
+    HFONT old = 0;
+    if (f)
+        old = (HFONT)SelectObject(dc, f);
+    SetBkMode(dc, 1 /* TRANSPARENT */);
+    SetTextColor(dc, RGB(255, 224, 32));
+    RECT r;
+    r.left = 150; r.top = 250; r.right = 362; r.bottom = 280;
+    DrawTextA(dc, msg, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (f) {
+        SelectObject(dc, old);
+        DeleteObject(f);
+    }
+    if (!g_best_banner_painted) {
+        g_best_banner_painted = 1;
+        say("pe-sol: highscore banner drawn score=");
+        say_dec(g_best);
+        say("\r\n");
+    }
+}
+
 static void present(void)
 {
     /* EndPaint pushes the raster (DIB + GDI text) to the window surface. */
@@ -1671,6 +1722,7 @@ static void present(void)
     if (g_hud_len > 0)
         TextOutA(dc, 8, 5, g_hud, g_hud_len);
     draw_victory_text(dc);
+    draw_best_text(dc);
     EndPaint(g_hwnd, &ps);
 }
 
@@ -1686,6 +1738,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_hud_len > 0)
                 TextOutA(dc, 8, 5, g_hud, g_hud_len);
             draw_victory_text(dc);
+            draw_best_text(dc);
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -1753,18 +1806,44 @@ static void run_lot12_tests(void)
     k.rank = 13;
     k.suit = 3;
     k.up = 1;
-    g_waste[g_nwaste++] = k;
     g_score = 0;
     g_moves = 0;
     g_sel_kind = 0;
     g_won = 0;
     g_undo_n = 0;
+    g_best_banner = 0;
+    g_best_banner_painted = 0;
     g_last_click_ms = 0;
     g_last_click_slot = -1;
     g_last_click_idx = -1;
     int x = COL_X(1) + CARD_W / 2;
     int y = TOP_Y + CARD_H / 2;
     say("pe-sol: lot12 board foundations=3 full, 12 clubs, king of clubs in waste\r\n");
+    /* Case 1: double click on a card that no foundation accepts: the card
+     * stays in the waste, score and moves do not change. */
+    struct card bad;
+    bad.rank = 13;
+    bad.suit = 0;                /* spades foundation is already complete */
+    bad.up = 1;
+    g_waste[g_nwaste++] = bad;
+    handle_click(x, y);
+    handle_click(x, y);
+    if (g_nwaste != 1 || g_nfound[3] != 12 || g_score != 0 || g_moves != 0)
+        fail_line("lot12 double click impossible");
+    say("pe-sol: lot12 impossible kept waste=");
+    say_dec(g_nwaste);
+    say(" score=");
+    say_dec(g_score);
+    say(" moves=");
+    say_dec(g_moves);
+    say("\r\n");
+    /* Case 2: replace it with the king of clubs. Two clicks within 450 ms on
+     * the waste send the king to foundation 4 and win the game. */
+    g_waste[0] = k;
+    g_nwaste = 1;
+    g_last_click_ms = 0;
+    g_last_click_slot = -1;
+    g_last_click_idx = -1;
     handle_click(x, y);          /* first click: selects the waste */
     handle_click(x, y);          /* second click: double click to foundation */
     if (!g_won)

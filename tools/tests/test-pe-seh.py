@@ -4088,6 +4088,10 @@ def main():
                 what="lot 12 test flag seen")
         require(r"pe-sol: lot12 board foundations=3 full", start=mark,
                 timeout=10.0, what="near-win board set up")
+        require(r"pe-sol: double click no foundation", start=mark,
+                timeout=10.0, what="double click on an impossible card logs no foundation")
+        require(r"pe-sol: lot12 impossible kept waste=1 score=0 moves=0", start=mark,
+                timeout=10.0, what="impossible double click left the card in place")
         require(r"pe-sol: double click waste -> foundation4", start=mark,
                 timeout=10.0, what="double click sent the king to foundation 4")
         require(r"pe-sol: move waste -> foundation4 score=10 moves=1", start=mark,
@@ -4104,6 +4108,8 @@ def main():
                 what="Solitaire first frame drawn")
         require(r"pe-sol: victory banner drawn", start=mark, timeout=30.0,
                 what="victory banner YOU WIN! drawn on screen")
+        require(r"pe-sol: highscore banner drawn score=10", start=mark, timeout=30.0,
+                what="NEW BEST score 10 drawn on screen when the record was beaten")
         xmark = len(log_text())
         mon.qmp.key_event("f12", True)
         time.sleep(0.2)
@@ -4114,7 +4120,8 @@ def main():
                 what="Solitaire exit=0")
         if re.search(r"pe-sol: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: Solitaire printed FAIL in the lot 12 run")
-        print("  ok  double click to foundation, 4 founds = win, YOU WIN, best score 10")
+        print("  ok  double click impossible left in place, double click to foundation, "
+              "4 founds = win, YOU WIN, NEW BEST 10 drawn, best score 10")
 
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
