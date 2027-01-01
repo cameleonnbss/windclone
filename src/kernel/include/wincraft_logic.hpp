@@ -154,6 +154,7 @@ static inline const struct wc_ench_def *wc_ench_def_of(int e)
     static const struct wc_ench_def tab[WC_ENCH_N] = {
         { "Puissance", 5 }, { "Protection", 4 }, { "Efficacite", 5 },
         { "Solidite", 3 }, { "Recul", 2 }, { "Tranchant", 5 }, { "Chance", 3 },
+        { "Fortune", 3 }, { "Toucher de soie", 1 },
     };
     return (e >= 0 && e < WC_ENCH_N) ? &tab[e] : 0;
 }
@@ -193,6 +194,7 @@ inline int wc_ench_accepts(int item, int e)
     case WC_ENCH_EFFICIENCY: return c == 4;
     case WC_ENCH_UNBREAKING: return c != 0;
     case WC_ENCH_KNOCKBACK: case WC_ENCH_SHARPNESS: case WC_ENCH_LOOTING: return c == 3;
+    case WC_ENCH_FORTUNE: case WC_ENCH_SILK_TOUCH: return c == 4;
     default: return 0;
     }
 }
@@ -225,6 +227,32 @@ inline int wc_efficiency_ticks(int ticks, int lvl)
     if (lvl <= 0 || ticks <= 0) return ticks;
     int t = ticks / (1 + lvl * lvl);
     return t < 1 ? 1 : t;
+}
+/* Lot 0.1.894: Fortune multiplies an ore drop by 1..(level+1), drawn from
+ * a deterministic hash h (same block, same seed = same drop). Silk Touch
+ * makes these blocks drop themselves instead of their item. */
+inline int wc_fortune_mult(int lvl, uint32_t h)
+{
+    if (lvl <= 0) return 1;
+    return 1 + (int)(h % (uint32_t)(lvl + 1));
+}
+inline int wc_silk_touch_block(int block)
+{
+    switch (block) {
+    case WC_B_STONE: case WC_B_GRASS: case WC_B_GLASS: case WC_B_ICE:
+    case WC_B_BOOKSHELF: case WC_B_GLOWSTONE: case WC_B_SANDSTONE:
+    case WC_B_COAL_ORE: case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_LAPIS_ORE:
+    case WC_B_NETHER_QUARTZ_ORE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+/* Lot 0.1.894: nether wart is replanted by using the item on soul sand. */
+inline int wc_can_plant_wart(int target)
+{
+    return target == WC_B_SOUL_SAND;
 }
 inline int armor_tier_of(int id)
 {
