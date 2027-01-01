@@ -199,6 +199,7 @@
  * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
  * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
  * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
+<<<<<<< HEAD
 /* 0.1.942 : Explorateur, fichiers comme sous Windows : copier/couper/coller
  * multi-selection avec "nom (2).ext" au second collage, dossiers entiers,
  * Suppr vers la corbeille partagee (metadonnees .wc-trash-meta) y compris
@@ -206,5 +207,13 @@
  * suppression de la source) et Maj+Suppr avec confirmation, renommage refuse
  * si vide ou caractere interdit, pied de fenetre elements + taille totale ;
  * scenario QEMU explorercopy. */
-#define WC_VERSION "0.1.942"
+/* 0.1.943 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.942. */
+
+#define WC_VERSION "0.1.943"
+#define WC_VERSION "0.1.935"
+>>>>>>> 216d38c7 (jeux WinCraft 0.1.897 : Fortune et Toucher de soie, verrue du Nether replantable, « 1 niveau » dans la table, captures table et armure)
 #endif

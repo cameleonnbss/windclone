@@ -2127,3 +2127,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   NASM 2.16.01, xorriso 1.5.6, GCC mingw-w64 13 win32 et outils dosfstools
   / mtools (paquets Ubuntu 24.04 extraits dans `/tmp/wc911/tools`, hors
   depot) ; Linux KVM de l'hote pour les tests.
+## Lot WinCraft 0.1.914 (Fortune, Toucher de soie, verrue replantable)
+
+- **Aucune nouvelle ressource libre** : pas de nouvelle image ni de nouveau
+  son. Les captures `docs/screenshots/wincraft-0.1.914-enchanter.png` et
+  `wincraft-0.1.914-armor.png` sont des captures d'écran du jeu, qui
+  n'utilise que les ressources déjà créditées ci-dessus (pack Rosources,
+  CC0 1.0 Universal, et le travail propre du projet).
