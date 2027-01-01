@@ -1,0 +1,5 @@
+LIBRARY HelloModB.dll
+EXPORTS
+  ModBAdd @1
+  ModBMsg @2
+  ModBOrd @7 NONAME

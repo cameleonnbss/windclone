@@ -1,0 +1,5 @@
+101 RCDATA "tests/pe/hello_modb_data.txt"
+STRINGTABLE
+BEGIN
+  201 "from ModB resource"
+END

@@ -128,6 +128,11 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
 uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal);
 int pe_find_dll(uint64_t module, uint64_t *entry_out);
 int pe_forget_dll(uint64_t module);
+/* Lot 0.1.873 : references, modules et imports entre DLL maison. */
+int pe_release_dll(uint64_t module, uint64_t *entry_out, int *remaining);
+int pe_module_for_addr(uint64_t addr, uint64_t *base_out, uint32_t *size_out);
+uint64_t pe_lookup_module(const char *name, uint64_t exe_base);
+const char *pe_module_path(uint64_t module);
 int pe_find_resource(uint64_t module, uint32_t type_id, const uint16_t *type_str,
                      uint32_t name_id, const uint16_t *name_str, uint32_t lang,
                      uint64_t *hrsrc_out, uint64_t *data_out, uint32_t *size_out);

@@ -915,6 +915,12 @@
 #define WIN32_API_toupper                              816 /* ucrt */
 #define WIN32_API_ungetc                               817 /* ucrt */
 
-#define WIN32_API_COUNT 817
+/* Lot jeux/compat 0.1.873 : sections critiques, threads, modules. */
+#define WIN32_API_InitializeCriticalSectionAndSpinCount 818 /* kernel32 */
+#define WIN32_API_SetCriticalSectionSpinCount           819 /* kernel32 */
+#define WIN32_API_GetThreadId                           820 /* kernel32 */
+#define WIN32_API_OpenThread                            821 /* kernel32 */
+
+#define WIN32_API_COUNT 821
 
 #endif

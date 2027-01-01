@@ -1,0 +1,3 @@
+LIBRARY HelloModSeh.dll
+EXPORTS
+  modseh_probe @1

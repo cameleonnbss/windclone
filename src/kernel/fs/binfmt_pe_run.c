@@ -465,7 +465,9 @@ static uint32_t export_rva(const struct pe_exports *ex, unsigned idx)
 /* Forward declaration of the dynamic DLL table for forwarded exports. */
 struct pe_dyn_dll {
     int used;
+    int refs;                   /* LoadLibrary count (v0.1.873) */
     char name[64];              /* basename, for forwarded exports */
+    char path[256];             /* VFS path it was loaded from */
     struct pe_module m;
     struct pe_exports ex;
 };
@@ -735,13 +737,28 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
             return -1;
         const char *dll = (const char *)(uintptr_t)(exe->base + name_rva);
         int known = pe_dll_known(dll);
+        const struct pe_exports *dex = ex;
+        int dyn_import = 0;
         if (!known) {
-            serial_write("pe: unsupported DLL ");
-            serial_write(dll);
-            serial_write("\n");
-            return -1;
+            /* v0.1.873: an import from another loaded home DLL resolves
+             * against that module's export table (by name or by ordinal). */
+            for (unsigned k = 0; k < PE_MAX_DYNDLLS; k++) {
+                if (pe_dyn[k].used && pe_dyn[k].name[0] &&
+                    dll_name_same(pe_dyn[k].name, dll)) {
+                    dex = &pe_dyn[k].ex;
+                    dyn_import = 1;
+                    break;
+                }
+            }
+            if (!dyn_import) {
+                serial_write("pe: unsupported DLL ");
+                serial_write(dll);
+                serial_write("\n");
+                return -1;
+            }
         }
         uint32_t thunk_rva = oft != 0 ? oft : ft;
+        unsigned dyn_count = 0;
         for (unsigned j = 0; j < 512; j++) {
             uint64_t t = (uint64_t)thunk_rva + j * 8;
             if (t + 8 > exe->image_size)
@@ -750,15 +767,30 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
             if (val == 0)
                 break;
             uint64_t addr;
-            if (resolve_import((struct pe_module *)mod, ex, dll, val, &addr) != 0)
+            if (resolve_import((struct pe_module *)mod, dex, dll, val, &addr) != 0)
                 return -1;
             uint64_t slot = (uint64_t)ft + j * 8;
             if (slot + 8 > exe->image_size)
                 return -1;
             p64(img + slot, addr);
             total++;
+            dyn_count++;
             if (total > PE_MAX_IMPORT_FUNCS)
                 return -1;
+        }
+        if (dyn_import) {
+            serial_write("pe: resolved ");
+            serial_write_dec(dyn_count);
+            serial_write(" imports");
+            if (who != NULL) {
+                serial_write(" for ");
+                serial_write(who);
+            }
+            serial_write(" from ");
+            serial_write(dll);
+            serial_write(" at ");
+            serial_write_hex(dex->base);
+            serial_write("\n");
         }
     }
     serial_write("pe: resolved ");
@@ -874,6 +906,24 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
     if (!g_win_ex_ok)
         return 0;
 
+    /* v0.1.873: loading a DLL that is already mapped returns the same
+     * module and bumps its reference count; DllMain runs only once. */
+    const char *bn0 = path;
+    for (const char *q0 = path; *q0; q0++)
+        if (*q0 == '/' || *q0 == '\\') bn0 = q0 + 1;
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used &&
+            (strcmp(pe_dyn[i].path, path) == 0 ||
+             dll_name_same(pe_dyn[i].name, bn0))) {
+            pe_dyn[i].refs++;
+            serial_write("pe: dll already loaded ");
+            serial_write(path);
+            serial_write(" refs ");
+            serial_write_dec((uint64_t)pe_dyn[i].refs);
+            serial_write("\n");
+            return pe_dyn[i].m.base;
+        }
+    }
     unsigned slot = PE_MAX_DYNDLLS;
     for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
         if (!pe_dyn[i].used) {
@@ -945,15 +995,20 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
     struct pe_dyn_dll *d = &pe_dyn[slot];
     memset(d, 0, sizeof *d);
     d->used = 1;
-    const char *bn = path;
-    for (const char *q = path; *q; q++)
-        if (*q == '/' || *q == '\\') bn = q + 1;
+    d->refs = 1;
+    const char *bn = bn0;
     unsigned bl = 0;
     while (bn[bl] && bl + 1 < sizeof d->name) {
         d->name[bl] = bn[bl];
         bl++;
     }
     d->name[bl] = '\0';
+    unsigned pl = 0;
+    while (path[pl] && pl + 1 < sizeof d->path) {
+        d->path[pl] = path[pl];
+        pl++;
+    }
+    d->path[pl] = '\0';
     d->m = m;
     d->ex = exp;
 
@@ -1020,6 +1075,89 @@ int pe_forget_dll(uint64_t module)
         }
     }
     return 0;
+}
+
+/* v0.1.873: FreeLibrary drops one reference. When references remain the
+ * module stays mapped and the caller must not run DllMain detach; when the
+ * count reaches zero the entry point (if any) is returned for the detach
+ * upcall, after which pe_forget_dll unmaps it. */
+int pe_release_dll(uint64_t module, uint64_t *entry_out, int *remaining)
+{
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && pe_dyn[i].m.base == module) {
+            if (pe_dyn[i].refs > 1) {
+                pe_dyn[i].refs--;
+                *remaining = pe_dyn[i].refs;
+                *entry_out = 0;
+                return 1;
+            }
+            *remaining = 0;
+            *entry_out = pe_dyn[i].m.entry ? module + pe_dyn[i].m.entry : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* v0.1.873: address -> owning module (exe, WIN32.DLL or a loaded DLL).
+ * SEH uses it to find .pdata/.xdata for frames that live in a DLL. */
+int pe_module_for_addr(uint64_t addr, uint64_t *base_out, uint32_t *size_out)
+{
+    if (g_exe_base != 0 && addr >= g_exe_base &&
+        addr < g_exe_base + (uint64_t)g_exe_size) {
+        *base_out = g_exe_base;
+        *size_out = g_exe_size;
+        return 1;
+    }
+    if (g_win_ex_ok && addr >= g_win_ex.base &&
+        addr < g_win_ex.base + (uint64_t)g_win_ex.image_size) {
+        *base_out = g_win_ex.base;
+        *size_out = g_win_ex.image_size;
+        return 1;
+    }
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && addr >= pe_dyn[i].m.base &&
+            addr < pe_dyn[i].m.base + (uint64_t)pe_dyn[i].m.image_size) {
+            *base_out = pe_dyn[i].m.base;
+            *size_out = pe_dyn[i].m.image_size;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* v0.1.873: GetModuleHandleA/W by name: loaded dynamic DLLs, exe, or system. */
+uint64_t pe_lookup_module(const char *name, uint64_t exe_base)
+{
+    if (name == NULL || name[0] == '\0')
+        return exe_base;
+    for (int s = g_win_ex_ok ? 1 : 0; s; s = 0) {
+        /* System DLL names are aliases of WIN32.DLL (win32_system_dll handles
+         * the UCRT family, the bare names and the .dll suffix). */
+        extern int win32_system_dll(const char *raw);
+        if (win32_system_dll(name))
+            return g_win_ex.base;
+    }
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++)
+        if (pe_dyn[i].used && dll_name_same(pe_dyn[i].name, name))
+            return pe_dyn[i].m.base;
+    if (exe_base != 0 && g_exe_path[0] != '\0') {
+        const char *bn = g_exe_path;
+        for (const char *q = g_exe_path; *q; q++)
+            if (*q == '/' || *q == '\\') bn = q + 1;
+        if (ci_eq(bn, name))
+            return exe_base;
+    }
+    return 0;
+}
+
+/* v0.1.873: real VFS path of a loaded module for GetModuleFileNameA/W. */
+const char *pe_module_path(uint64_t module)
+{
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++)
+        if (pe_dyn[i].used && pe_dyn[i].m.base == module)
+            return pe_dyn[i].path;
+    return NULL;
 }
 
 /* --- PE resources (0.1.769) ------------------------------------------- */

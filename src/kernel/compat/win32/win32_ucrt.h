@@ -839,7 +839,9 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         ucrt_exit_logged((int)(uint32_t)a2);
         return 1;
     case WIN32_API_TryEnterCriticalSection:
-        return 1;
+        /* Lot 0.1.873 : vraie tentative non bloquante (recursion admise,
+         * 0 si un autre thread possede la section). */
+        return wt_cs_try_acquire(a1, wt_tid()) ? 1 : 0;
 
     /* --- shlwapi ------------------------------------------------------ */
     case WIN32_API_PathIsRelativeA: {

@@ -137,7 +137,7 @@ CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
 CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
 CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
 
-.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python test-pe test-net pe-examples readme-captures
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python test-pe test-pe-modules test-net pe-examples readme-captures
 
 all: iso
 
@@ -1061,7 +1061,9 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/Lot10Side.dll \
                  build/apps/Lot10GrowMap.exe build/apps/Lot10FaultMap.exe \
                  build/apps/Lot10SyncProbe.exe build/apps/Lot10SyncChild.exe \
-                 build/apps/Lot11Threads.exe build/apps/Lot11SharedReader.exe
+                 build/apps/Lot11Threads.exe build/apps/Lot11SharedReader.exe \
+                 build/apps/HelloModules.exe build/apps/HelloModA.dll \
+                 build/apps/HelloModB.dll build/apps/HelloModSeh.dll
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1247,6 +1249,34 @@ build/apps/HelloResource.exe: tests/pe/hello_resource.c tests/pe/hello_resource.
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_resource.c -o build/pe/hello_resource.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_resource.o build/pe/hello_resource_rc.o build/libkernel32.a
 
+# Lot 0.1.873 : modules, SEH/TLS/FLS/sections critiques dans les DLL.
+build/apps/HelloModB.dll: tests/pe/hello_modb.c tests/pe/hello_modb.rc tests/pe/hello_modb_data.txt tests/pe/hello_modb.def build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_RC) -i tests/pe/hello_modb.rc -o build/pe/hello_modb_rc.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_modb.c -o build/pe/hello_modb.o
+	$(MINGW_DLLTOOL) -d tests/pe/hello_modb.def -e build/pe/hello_modb_exp.o -l build/libmodb.a --dllname HelloModB.dll
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_modb.o build/pe/hello_modb_rc.o build/pe/hello_modb_exp.o build/libkernel32.a
+
+build/apps/HelloModA.dll: tests/pe/hello_moda.c tests/pe/hello_moda.rc tests/pe/hello_moda.def build/apps/HelloModB.dll build/libmodb.a build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_RC) -i tests/pe/hello_moda.rc -o build/pe/hello_moda_rc.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_moda.c -o build/pe/hello_moda.o
+	$(MINGW_DLLTOOL) -d tests/pe/hello_moda.def -e build/pe/hello_moda_exp.o -l build/libmoda.a --dllname HelloModA.dll
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_moda.o build/pe/hello_moda_rc.o build/pe/hello_moda_exp.o build/libkernel32.a build/libmodb.a
+
+build/apps/HelloModSeh.dll: tests/pe/hello_modseh.c tests/pe/hello_modseh.S tests/pe/hello_modseh.def build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_modseh.S -o build/pe/hello_modseh_asm.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_modseh.c -o build/pe/hello_modseh.o
+	$(MINGW_DLLTOOL) -d tests/pe/hello_modseh.def -e build/pe/hello_modseh_exp.o -l build/libmodseh.a --dllname HelloModSeh.dll
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_modseh.o build/pe/hello_modseh_asm.o build/pe/hello_modseh_exp.o build/libkernel32.a
+
+build/apps/HelloModules.exe: tests/pe/hello_modules.c tests/pe/hello_modules.rc build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_RC) -i tests/pe/hello_modules.rc -o build/pe/hello_modules_rc.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_modules.c -o build/pe/hello_modules.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_modules.o build/pe/hello_modules_rc.o build/libkernel32.a
+
 build/apps/HelloFwd.dll: tests/pe/hello_fwd.c tests/pe/hello_fwd.def
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_fwd.c -o build/pe/hello_fwd.o
@@ -1336,6 +1366,10 @@ test-net: windclone.iso tools/tests/net-linux-test.py
 # captures pe-seh-01.png, pe-unwind-01.png, pe-prop-01.png, pe-input-01.png.
 test-pe-seh: windclone.iso tools/tests/test-pe-seh.py
 	python3 tools/tests/test-pe-seh.py windclone.iso
+
+# Lot 0.1.873 : modules/DLL, SEH dans une DLL, TLS/FLS par thread, sections critiques.
+test-pe-modules: windclone.iso tools/tests/test-pe-modules.py
+	python3 tools/tests/test-pe-modules.py windclone.iso
 
 build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm build/wctest.wcm $(BAD_WCM) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
 	@mkdir -p build

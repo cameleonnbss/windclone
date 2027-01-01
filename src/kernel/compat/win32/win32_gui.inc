@@ -2539,8 +2539,15 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         if (win32_normalize_path(dst, nd, sizeof nd) != 0) return 0;
         return vfs_rename(ns, nd) == 0 ? 1 : 0;
     }
-    case WIN32_API_GetModuleHandleW:
-        return (int64_t)st.exe_base;
+    case WIN32_API_GetModuleHandleW: {
+        if (a1 == 0) return (int64_t)st.exe_base;
+        char raw[128];
+        if (u_wcstr(a1, raw, sizeof raw) < 0) { st.last_error = 87; return 0; }
+        uint64_t m = pe_lookup_module(raw, st.exe_base);
+        if (m != 0) return (int64_t)m;
+        st.last_error = 126;
+        return 0;
+    }
     case WIN32_API_GetStartupInfoW:
     case WIN32_API_GetStartupInfoA: {
         if (a1 != 0 && u_ok(a1, 104, 1)) {

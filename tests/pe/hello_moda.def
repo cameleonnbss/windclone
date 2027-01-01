@@ -1,0 +1,4 @@
+LIBRARY HelloModA.dll
+EXPORTS
+  ModACallB @1
+  ModAFromB @2

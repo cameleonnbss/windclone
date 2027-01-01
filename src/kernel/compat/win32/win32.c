@@ -247,6 +247,8 @@ struct win32_state {
     struct win32_memdc memdcs[WIN32_MAX_MEMDC];
     uint64_t tls[WIN32_TLS_SLOTS];
     uint32_t tls_used;
+    uint64_t fls[WIN32_TLS_SLOTS];      /* lot 0.1.873 : FLS du thread principal */
+    uint32_t fls_used;
     uint64_t env_block;
     uint64_t env_block_a;      /* v0.1.764: GetEnvironmentStringsA block */
     int env_a_count;
@@ -428,6 +430,8 @@ struct wthread {
     int wait_n;                /* WT_WAIT_SYNC: handles in wait_h */
     int wait_all;
     uint64_t wait_h[16];
+    uint64_t tls_dyn[WIN32_TLS_SLOTS];  /* lot 0.1.873 : TlsGet/SetValue par thread */
+    uint64_t fls_dyn[WIN32_TLS_SLOTS];  /* lot 0.1.873 : FlsGet/SetValue par thread */
 };
 static uint64_t wt_next_oid = 1;
 
@@ -685,6 +689,21 @@ static uint64_t wt_oid(void)
     if (th_cur < 0 || !threads[th_cur].used)
         return 0;
     return threads[th_cur].oid;
+}
+
+/* Lot 0.1.873 : dynamic TLS and FLS slots are per thread. The main thread
+ * (th_cur < 0) uses the state arrays, a Win32 thread its own arrays. */
+static uint64_t *wt_tls_arr(void)
+{
+    if (th_cur >= 0 && threads[th_cur].used)
+        return threads[th_cur].tls_dyn;
+    return st.tls;
+}
+static uint64_t *wt_fls_arr(void)
+{
+    if (th_cur >= 0 && threads[th_cur].used)
+        return threads[th_cur].fls_dyn;
+    return st.fls;
 }
 
 static struct wthread *wt_find_handle(uint64_t h)
@@ -1410,7 +1429,7 @@ static void copy_str(char *dst, unsigned cap, const char *src)
 /* v0.1.588: LoadLibraryA("kernel32.dll"|"user32.dll"|"gdi32.dll"|"win32.dll")
  * returns the WIN32.DLL handle, as Windows returns a handle to its own system
  * DLL. The comparison ignores case and any directory prefix. */
-static int win32_system_dll(const char *raw)
+int win32_system_dll(const char *raw)
 {
     const char *base = raw;
     for (const char *p = raw; *p; p++)
@@ -3594,8 +3613,15 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
     }
     case WIN32_API_GetModuleFileNameW: {
         char path[128];
-        if (a1 != 0 && a1 == st.dll_base) {
+        const char *pp = (a1 != 0 && a1 != st.exe_base && a1 != st.dll_base)
+                             ? pe_module_path(a1) : NULL;
+        if (pp != NULL) {
+            copy_str(path, sizeof path, pp);
+        } else if (a1 != 0 && a1 == st.dll_base) {
             copy_str(path, sizeof path, "C:\\Windows\\System32\\win32.dll");
+        } else if (a1 != 0 && a1 != st.exe_base) {
+            st.last_error = 126;
+            return 0;
         } else {
             unsigned i = 0;
             char c = 0;
@@ -4425,6 +4451,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     case WIN32_API_FreeLibrary: {
         uint64_t entry = 0;
+        int remaining = 0;
         if (a1 == st.dll_base && a1 != 0) {
             /* v0.1.588: the system DLL handle is not unloaded. */
             serial_write("win32: FreeLibrary system ");
@@ -4432,7 +4459,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             serial_write(" ignored\n");
             return 1;
         }
-        if (!pe_find_dll(a1, &entry)) {
+        if (!pe_release_dll(a1, &entry, &remaining)) {
             serial_write("win32: FreeLibrary unknown handle ");
             serial_write_hex(a1);
             serial_write("\n");
@@ -4440,6 +4467,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         serial_write("win32: FreeLibrary ");
         serial_write_hex(a1);
+        if (remaining > 0) {
+            serial_write(" refs left ");
+            serial_write_dec((uint64_t)remaining);
+            serial_write("\n");
+            return 1;
+        }
         serial_write("\n");
         if (entry != 0) {
             st.cb_module = a1;
@@ -5149,15 +5182,23 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_GetModuleHandleA: {
         if (a1 == 0) return (int64_t)st.exe_base;
         char raw[128];
-        if (u_cstr(a1, raw, sizeof raw) < 0) return 0;
-        if (win32_system_dll(raw)) return (int64_t)st.dll_base;
+        if (u_cstr(a1, raw, sizeof raw) < 0) { st.last_error = 87; return 0; }
+        uint64_t m = pe_lookup_module(raw, st.exe_base);
+        if (m != 0) return (int64_t)m;
         st.last_error = 126;
         return 0;
     }
     case WIN32_API_GetModuleFileNameA: {
         char path[128];
-        if (a1 != 0 && a1 == st.dll_base) {
+        const char *pp = (a1 != 0 && a1 != st.exe_base && a1 != 0 && a1 != st.dll_base)
+                             ? pe_module_path(a1) : NULL;
+        if (pp != NULL) {
+            copy_str(path, sizeof path, pp);
+        } else if (a1 != 0 && a1 == st.dll_base) {
             copy_str(path, sizeof path, "C:\\Windows\\System32\\win32.dll");
+        } else if (a1 != 0 && a1 != st.exe_base) {
+            st.last_error = 126;
+            return 0;
         } else {
             unsigned i = 0;
             char c = 0;
@@ -5328,6 +5369,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         for (unsigned i = 0; i < WIN32_TLS_SLOTS; i++) {
             if (!(st.tls_used & (1u << i))) {
                 st.tls_used |= (1u << i);
+                for (unsigned k = 0; k < PE_MAX_WTHREADS; k++)
+                    threads[k].tls_dyn[i] = 0;
                 st.tls[i] = 0;
                 return (int64_t)i;
             }
@@ -5335,14 +5378,24 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 0xFFFFFFFFu;
     }
     case WIN32_API_TlsFree:
-        if (a1 < WIN32_TLS_SLOTS) { st.tls_used &= ~(1u << a1); st.tls[a1] = 0; return 1; }
+        if (a1 < WIN32_TLS_SLOTS) {
+            st.tls_used &= ~(1u << a1);
+            st.tls[a1] = 0;
+            for (unsigned k = 0; k < PE_MAX_WTHREADS; k++)
+                threads[k].tls_dyn[a1] = 0;
+            return 1;
+        }
         return 0;
-    case WIN32_API_TlsGetValue:
-        return a1 < WIN32_TLS_SLOTS ? (int64_t)st.tls[a1] : 0;
-    case WIN32_API_TlsSetValue:
+    case WIN32_API_TlsGetValue: {
+        uint64_t *arr = wt_tls_arr();
+        return a1 < WIN32_TLS_SLOTS ? (int64_t)arr[a1] : 0;
+    }
+    case WIN32_API_TlsSetValue: {
         if (a1 >= WIN32_TLS_SLOTS) return 0;
-        st.tls[a1] = a2;
+        uint64_t *arr = wt_tls_arr();
+        arr[a1] = a2;
         return 1;
+    }
     case WIN32_API_SwitchToThread:
         return 0;
     case WIN32_API_WaitForMultipleObjects: {
@@ -7042,7 +7095,25 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 1;
     }
     case WIN32_API_GetModuleHandleExW: {
-        if (a3 != 0) { uint64_t b = st.exe_base; u_write(a3, &b, 8); }
+        uint64_t m = 0;
+        if ((a1 & 4) != 0) {                 /* GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */
+            uint64_t mb = 0;
+            uint32_t ms = 0;
+            if (pe_module_for_addr(a2, &mb, &ms)) m = mb;
+        } else if (a2 == 0) {
+            m = st.exe_base;
+        } else {
+            char raw[128];
+            if (u_wcstr(a2, raw, sizeof raw) < 0) { st.last_error = 87; return 0; }
+            uint64_t mb = 0;
+            uint32_t ms = 0;
+            if (pe_module_for_addr((uint64_t)(uintptr_t)st.exe_base, &mb, &ms) &&
+                (strcmp(raw, "exe") == 0)) m = st.exe_base;
+            else
+                m = pe_lookup_module(raw, st.exe_base);
+        }
+        if (m == 0) { st.last_error = 126; return 0; }
+        if (a3 != 0 && !u_write(a3, &m, 8)) { st.last_error = 87; return 0; }
         return 1;
     }
     case WIN32_API_PeekNamedPipe: {
@@ -7093,7 +7164,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_HeapDestroy: return 1;
     case WIN32_API_HeapCompact: return 0;
     case WIN32_API_HeapValidate: return 1;
-    case WIN32_API_InitializeCriticalSectionEx: {
+    case WIN32_API_InitializeCriticalSectionEx:
+    case WIN32_API_InitializeCriticalSectionAndSpinCount: {
         if (a1 != 0) {
             uint64_t z = 0;
             uint32_t lockcount = 0xFFFFFFFFu;
@@ -7104,29 +7176,64 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             u_write(a1 + 16, &z, 8);        /* OwningThread = NULL */
             u_write(a1 + 24, &z, 8);        /* LockSemaphore = NULL */
             uint64_t spin = a2;
+            if (spin > 0x7FFFFFFFu) spin = 0x7FFFFFFFu;
             u_write(a1 + 32, &spin, 8);     /* SpinCount */
         }
         return 1;
     }
+    case WIN32_API_SetCriticalSectionSpinCount: {
+        uint64_t prev = 0;
+        if (a1 != 0) {
+            u_read(a1 + 32, &prev, 8);
+            uint64_t spin = a2 > 0x7FFFFFFFu ? 0x7FFFFFFFu : a2;
+            u_write(a1 + 32, &spin, 8);
+        }
+        return (int64_t)prev;
+    }
+    case WIN32_API_GetThreadId: {
+        if (a1 == (uint64_t)-2) return (int64_t)wt_tid();
+        struct wthread *t = wt_find_handle(a1);
+        return t != NULL ? (int64_t)t->tid : 0;
+    }
+    case WIN32_API_OpenThread: {
+        uint32_t tid = (uint32_t)a3;
+        if (tid == 0) { st.last_error = 87; return 0; }
+        if (tid == wt_tid() || wt_find_handle((uint64_t)tid) != NULL)
+            return (int64_t)tid;
+        st.last_error = 87;
+        return 0;
+    }
     case WIN32_API_FlsAlloc: {
         for (unsigned i = 0; i < WIN32_TLS_SLOTS; i++) {
-            if (!(st.tls_used & (1u << i))) {
-                st.tls_used |= 1u << i;
-                st.tls[i] = 0;
+            if (!(st.fls_used & (1u << i))) {
+                st.fls_used |= 1u << i;
+                st.fls[i] = 0;
+                for (unsigned k = 0; k < PE_MAX_WTHREADS; k++)
+                    threads[k].fls_dyn[i] = 0;
                 return (int64_t)i;
             }
         }
         return 0xFFFFFFFFu;
     }
     case WIN32_API_FlsFree: {
-        if (a1 < WIN32_TLS_SLOTS) st.tls_used &= ~(1u << a1);
+        if (a1 < WIN32_TLS_SLOTS) {
+            st.fls_used &= ~(1u << a1);
+            st.fls[a1] = 0;
+            for (unsigned k = 0; k < PE_MAX_WTHREADS; k++)
+                threads[k].fls_dyn[a1] = 0;
+        }
         return 1;
     }
-    case WIN32_API_FlsGetValue:
-        return a1 < WIN32_TLS_SLOTS ? (int64_t)st.tls[a1] : 0;
-    case WIN32_API_FlsSetValue:
-        if (a1 < WIN32_TLS_SLOTS) { st.tls[a1] = a2; return 1; }
-        return 0;
+    case WIN32_API_FlsGetValue: {
+        uint64_t *arr = wt_fls_arr();
+        return a1 < WIN32_TLS_SLOTS ? (int64_t)arr[a1] : 0;
+    }
+    case WIN32_API_FlsSetValue: {
+        if (a1 >= WIN32_TLS_SLOTS) return 0;
+        uint64_t *arr = wt_fls_arr();
+        arr[a1] = a2;
+        return 1;
+    }
     case WIN32_API_LockFileEx: {
         struct win32_file *fh = file_for(a1);
         if (fh == NULL) { st.last_error = 6; return 0; }
@@ -8394,6 +8501,8 @@ struct seh_state {
     uint32_t scope_len;
     uint32_t scope_idx;
     uint32_t control_rva;
+    uint64_t scope_base;          /* v0.1.873: module owning the scope table */
+    uint64_t catch_base;          /* v0.1.873: module of the catching frame */
     uint32_t pending_target;
     uint32_t pending_begin, pending_end;
     uint64_t establisher;
@@ -8627,21 +8736,26 @@ static int seh_handler_is_cspecific(uint64_t href, uint64_t cstub,
  * the RUNTIME_FUNCTION start, the image size and the decoded UNWIND_INFO.
  * Returns 1 when the address has a well-formed entry. */
 static int seh_image_lookup(uint64_t rip, uint32_t *control_rva, uint32_t *begin_rva,
-                            struct seh_unwind_info *ui_out, uint32_t *image_size_out)
+                            struct seh_unwind_info *ui_out, uint32_t *image_size_out,
+                            uint64_t *base_out)
 {
-    if (rip < st.exe_base || rip >= USER_ADDR_LIMIT)
+    if (rip < USER_BASE || rip >= USER_ADDR_LIMIT)
         return 0;
-    uint32_t control = (uint32_t)(rip - st.exe_base);
-    if (control < 0x1000)
+    uint64_t mbase = 0;
+    uint32_t msize = 0;
+    if (!pe_module_for_addr(rip, &mbase, &msize))
         return 0;
-    uint8_t *img = (uint8_t *)(uintptr_t)st.exe_base;
+    if (rip - mbase < 0x1000)
+        return 0;
+    uint32_t control = (uint32_t)(rip - mbase);
+    uint8_t *img = (uint8_t *)(uintptr_t)mbase;
     uint32_t lfanew = seh_le32(img + 0x3C);
     if (lfanew < 0x40 || lfanew > 0x1000)
         return 0;
     uint32_t opt = lfanew + 24;
     uint32_t nrva = seh_le32(img + opt + 108);
     uint32_t image_size = seh_le32(img + opt + 56);
-    if (nrva <= 3 || image_size < 0x1000)
+    if (nrva <= 3 || image_size < 0x1000 || image_size > msize + 0x10000)
         return 0;
     uint32_t pd_rva = seh_le32(img + opt + 112 + 3 * 8);
     uint32_t pd_size = seh_le32(img + opt + 112 + 3 * 8 + 4);
@@ -8658,19 +8772,21 @@ static int seh_image_lookup(uint64_t rip, uint32_t *control_rva, uint32_t *begin
     if (control_rva) *control_rva = control;
     if (begin_rva) *begin_rva = begin;
     if (image_size_out) *image_size_out = image_size;
+    if (base_out) *base_out = mbase;
     return 1;
 }
 
 /* Is this function's language handler our __C_specific_handler stub? */
-static int seh_ui_cspecific(const struct seh_unwind_info *ui, uint32_t image_size)
+static int seh_ui_cspecific(const struct seh_unwind_info *ui, uint32_t image_size,
+                            uint64_t module_base)
 {
     if (!(ui->flags & SEH_UNW_EHANDLER) || ui->handler_rva == 0)
         return 0;
     uint64_t cstub = pe_get_proc(st.dll_base, "__C_specific_handler", 0);
     if (cstub == 0)
         return 0;
-    return seh_handler_is_cspecific(st.exe_base + ui->handler_rva, cstub,
-                                    st.exe_base, image_size);
+    return seh_handler_is_cspecific(module_base + ui->handler_rva, cstub,
+                                    module_base, image_size);
 }
 
 /* Parse the exe's .pdata/.xdata for the faulting RIP. Only an EHANDLER entry
@@ -8678,17 +8794,16 @@ static int seh_ui_cspecific(const struct seh_unwind_info *ui, uint32_t image_siz
  * filters and jump targets. */
 static void seh_lookup_frame(void)
 {
-    if (seh.frame.rip < st.exe_base || seh.frame.rip >= USER_ADDR_LIMIT)
-        return;
-    seh.control_rva = (uint32_t)(seh.frame.rip - st.exe_base);
-    if (seh.control_rva < 0x1000)
-        return;
     uint32_t begin = 0, control = 0, image_size = 0;
+    uint64_t mbase = 0;
     struct seh_unwind_info ui_val;
-    if (!seh_image_lookup(seh.frame.rip, &control, &begin, &ui_val, &image_size))
+    if (!seh_image_lookup(seh.frame.rip, &control, &begin, &ui_val, &image_size,
+                          &mbase))
         return;
-    if (!seh_ui_cspecific(&ui_val, image_size))
+    seh.control_rva = control;
+    if (!seh_ui_cspecific(&ui_val, image_size, mbase))
         return;
+    seh.scope_base = mbase;
     uint64_t freereg = seh_frame_reg(&seh.frame, ui_val.frame_reg);
     uint64_t establisher = 0;
     if (!seh_establisher(&ui_val, seh.control_rva, begin, seh.frame.user_rsp,
@@ -8829,7 +8944,8 @@ static int seh_frame_step(const struct seh_unwind_info *ui, uint64_t regs[16],
 static unsigned seh_collect_finally(const uint8_t *tbl, uint32_t len,
                                     uint32_t control_rva,
                                     uint32_t outer_begin, uint32_t outer_end,
-                                    int use_outer, uint64_t out[16])
+                                    int use_outer, uint64_t module_base,
+                                    uint64_t out[16])
 {
     uint64_t sz[16];
     unsigned n = 0;
@@ -8841,7 +8957,7 @@ static unsigned seh_collect_finally(const uint8_t *tbl, uint32_t len,
             continue;
         if (use_outer && !seh_range_inside(b, e, outer_begin, outer_end))
             continue;
-        out[n] = st.exe_base + t_rva;
+        out[n] = module_base + t_rva;
         sz[n] = (uint64_t)(e - b);
         n++;
     }
@@ -8886,8 +9002,10 @@ static int seh_unwind_step(struct syscall_frame *f)
     for (;;) {
         if (seh.unw_kind == 1) {
             uint32_t control = 0, begin = 0, image_size = 0;
+            uint64_t mbase = 0;
             struct seh_unwind_info ui;
-            if (!seh_image_lookup(seh.unw_rip, &control, &begin, &ui, &image_size)) {
+            if (!seh_image_lookup(seh.unw_rip, &control, &begin, &ui, &image_size,
+                                  &mbase)) {
                 seh_unwind_fail(seh.unw_rip);
                 return 0;
             }
@@ -8933,6 +9051,7 @@ static int seh_unwind_step(struct syscall_frame *f)
                                                              seh.catch_control,
                                                              seh.catch_begin,
                                                              seh.catch_end, 1,
+                                                             seh.catch_base,
                                                              seh.catch_fin);
                     }
                     if (seh.catch_fin_i < seh.catch_nfin) {
@@ -8984,10 +9103,10 @@ static int seh_unwind_step(struct syscall_frame *f)
             if (!seh.unw_fin_ready) {
                 seh.unw_nfin = 0;
                 seh.unw_fin_i = 0;
-                if (seh_ui_cspecific(&ui, image_size))
+                if (seh_ui_cspecific(&ui, image_size, mbase))
                     seh.unw_nfin = seh_collect_finally(ui.handler_data,
                                                        ui.handler_data_size,
-                                                       control, 0, 0, 0,
+                                                       control, 0, 0, 0, mbase,
                                                        seh.unw_fin);
                 seh.unw_fin_ready = 1;
                 serial_write("win32: seh unwind frame rip=");
@@ -9026,6 +9145,7 @@ static int seh_unwind_step(struct syscall_frame *f)
                 seh.unw_nfin = seh_collect_finally(seh.scope_tbl, seh.scope_len,
                                                    seh.control_rva,
                                                    seh.ex_begin, seh.ex_end, 1,
+                                                   seh.scope_base,
                                                    seh.unw_fin);
             }
             if (seh.unw_fin_i < seh.unw_nfin) {
@@ -9037,7 +9157,7 @@ static int seh_unwind_step(struct syscall_frame *f)
                     return 1;
                 }
             }
-            uint64_t target = st.exe_base + seh.pending_target;
+            uint64_t target = seh.scope_base + seh.pending_target;
             seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP, (uint32_t)target);
             seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP + 4, (uint32_t)(target >> 32));
             seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP, (uint32_t)seh.establisher);
@@ -9091,7 +9211,7 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
         if (st.cb_kind == CB_SEH_FILTER && is_ex && seh.active &&
             !seh.filter_unwind && !seh.filter_unwound && !seh.catch_pending &&
             seh.unw_kind == 0 && target_frame >= USER_BASE &&
-            target_frame < USER_ADDR_LIMIT && target_ip >= st.exe_base &&
+            target_frame < USER_ADDR_LIMIT && target_ip >= USER_BASE &&
             target_ip < USER_ADDR_LIMIT) {
             seh.filter_saved = st.cb_saved;
             seh.filter_api = *f;
@@ -9126,7 +9246,7 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
     uint64_t ret = 0;
     if (!u_read(f->user_rsp, &ret, 8) || ret < USER_BASE || ret >= USER_ADDR_LIMIT ||
         target_frame < USER_BASE || target_frame >= USER_ADDR_LIMIT ||
-        target_ip < st.exe_base || target_ip >= USER_ADDR_LIMIT) {
+        target_ip < USER_BASE || target_ip >= USER_ADDR_LIMIT) {
         serial_write("win32: RtlUnwind bad frame=0x");
         serial_write_hex(target_frame);
         serial_write(" ip=0x");
@@ -9169,8 +9289,10 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
 static int seh_walk_outer(void)
 {
     uint32_t control = 0, begin = 0, image_size = 0;
+    uint64_t mbase = 0;
     struct seh_unwind_info ui;
-    if (!seh_image_lookup(seh.disp_rip, &control, &begin, &ui, &image_size)) {
+    if (!seh_image_lookup(seh.disp_rip, &control, &begin, &ui, &image_size,
+                          &mbase)) {
         serial_write("win32: seh walk stop rip=");
         serial_write_hex(seh.disp_rip);
         serial_write("\n");
@@ -9192,13 +9314,13 @@ static int seh_walk_outer(void)
     serial_write(" rsp=");
     serial_write_hex(seh.disp_regs[4]);
     serial_write("\n");
-    if (!seh_image_lookup(caller, &control, &begin, &ui, &image_size)) {
+    if (!seh_image_lookup(caller, &control, &begin, &ui, &image_size, &mbase)) {
         serial_write("win32: seh walk stop no pdata rip=");
         serial_write_hex(caller);
         serial_write("\n");
         return 0;
     }
-    if (!seh_ui_cspecific(&ui, image_size)) {
+    if (!seh_ui_cspecific(&ui, image_size, mbase)) {
         serial_write("win32: seh walk no handler rip=");
         serial_write_hex(caller);
         serial_write("\n");
@@ -9215,6 +9337,7 @@ static int seh_walk_outer(void)
     seh.establisher = est;
     seh.scope_tbl = ui.handler_data;
     seh.scope_len = ui.handler_data_size;
+    seh.scope_base = mbase;
     seh.have_scopes = 1;
     serial_write("win32: seh pdata outer rip=");
     serial_write_hex(caller);
@@ -9258,7 +9381,7 @@ static int seh_next(struct syscall_frame *f)
                     seh.pending_target = target_rva;
                     seh.pending_begin = tb;
                     seh.pending_end = te;
-                    uint64_t filt = st.exe_base + filter_rva;
+                    uint64_t filt = seh.scope_base + filter_rva;
                     if (prepare_upcall(f, filt, excp, seh.establisher, 0, 0,
                                        CB_SEH_FILTER)) {
                         seh.filter_outer = seh.disp_depth > 0;
@@ -9408,7 +9531,8 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
              * the catching scope's JumpTarget in that frame. */
             seh.unw_kind = 1;
             seh.unw_frame = seh.establisher;
-            seh.unw_ip = st.exe_base + seh.pending_target;
+            seh.unw_ip = seh.scope_base + seh.pending_target;
+            seh.catch_base = seh.scope_base;
             seh.unw_val = 0;
             seh.unw_rip = seh.frame.rip;
             seh_regs_load(&seh.frame, seh.unw_regs);

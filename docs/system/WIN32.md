@@ -1724,3 +1724,116 @@ Base `main` 0.1.869 (lot langages), version finale 0.1.870, issue #291.
 - `yq 4.30.8` (12,8 Mio) a ete retire avant livraison : ajoute a l'initrd, il
   epuisait la RAM de la VM 512 Mio (`OOM pmm_alloc_frame exhausted`,
   `pe: refused /apps/fzf.exe`). Rien de yq n'est conserve.
+
+## Lot jeux et compatibilite .exe 0.1.874 : SEH DLL, TLS par thread, modules, ordinaux, ressources
+
+Base `main` 0.1.873 (lot Base Unix), version finale 0.1.874. Quatre APIs nouvelles (ids 818
+a 821, `WIN32_API_COUNT` 821) et les manques du document combles dans
+l'ordre : SEH, TLS, threads, sections critiques, chargement de DLL, imports
+par ordinal, ressources.
+
+### SEH dans les DLL chargees dynamiquement
+
+- `seh_image_lookup` ne suppose plus que la trame appartient a l'exe : il
+  passe par `pe_module_for_addr(rip)` (`src/kernel/fs/binfmt_pe_run.c`), qui
+  reconnait l'exe, `WIN32.DLL` et chaque DLL maison chargee. Le module
+  proprietaire est memorise (`seh.scope_base`, `seh.catch_base`) et sert aux
+  RVA de la table de portee : handler de langue `__C_specific_handler`,
+  filtres, cibles `__except` et `__finally`, cibles de `RtlUnwindEx`.
+- Journal : `win32: seh pdata hit rip=0x51...` (adresse dans la DLL),
+  `win32: seh filter call 0x51...`, `win32: seh except rip=... -> ...`.
+- Preuve : `tests/pe/hello_modseh.c` + `hello_modseh.S` produisent
+  `HelloModSeh.dll` (`modseh_probe` avec `.pdata`/`.xdata` et deux portees).
+  `HelloModules.exe` appelle `modseh_probe(1)` (division par zero -> 4242) et
+  `modseh_probe(2)` (ecriture a `0x10` -> 4343) ; le filtre tourne en ring 3
+  et journalise `win32: OutputDebugString modseh: filter divide` puis
+  `... filter access violation`.
+
+### TLS et FLS dynamiques par thread
+
+- `struct wthread` porte `tls_dyn[64]` et `fls_dyn[64]` ; le thread principal
+  utilise `st.tls` et `st.fls`. `TlsGetValue`/`TlsSetValue` et
+  `FlsGetValue`/`FlsSetValue` lisent le tableau du thread courant
+  (`wt_tls_arr`/`wt_fls_arr`), `TlsAlloc`/`FlsAlloc` gardent des masques
+  globaux distincts (`st.tls_used`, `st.fls_used`) et remettent le slot a
+  zero pour tous les threads. FLS n'est plus un alias de TLS.
+- Preuve : `HelloModules.exe` alloue un slot TLS et un slot FLS, pose
+  `0x1111`/`0x2222` dans le thread principal, lance deux threads qui lisent
+  zero puis posent `0xA101`/`0xB101` et `0xA202`/`0xB202` ; le thread
+  principal relit `0x1111`/`0x2222` (`pe-mod: tls per thread ok`).
+- Limite restante : le bloc TLS statique du PE (modele `.tls`) est copie
+  par thread, mais les callbacks TLS ne sont appeles que pour le thread
+  principal au chargement ; une DLL avec repertoire TLS reste refusee.
+
+### Threads, sections critiques
+
+- `GetThreadId` (820) et `OpenThread` (821) reels : un handle de thread reste
+  son `tid` ; `GetThreadId` accepte le pseudo-handle -2 et un handle ouvert,
+  `OpenThread` rend le handle si le tid appartient au processus courant.
+  `GetExitCodeThread` relit le code rendu (`pe-mod: threads exitcode/id ok`).
+- `TryEnterCriticalSection` (272) n'est plus un stub : il appelle
+  `wt_cs_try_acquire` (recursion du proprietaire admise, 0 si un autre thread
+  possede la section, sans bloquer). Preuve croisee : `cs try cross-thread`
+  (0 tant que le principal tient la section, 1 apres `LeaveCriticalSection`).
+- `InitializeCriticalSectionAndSpinCount` (818) et
+  `SetCriticalSectionSpinCount` (819) : le compteur est stocke a `+32`
+  (borne 0x7FFFFFFF) et `Set...` rend l'ancienne valeur (`cs spin/try ok`,
+  ancienne valeur `0x1234`). Le compteur est informatif : l'attente reste
+  cooperative (blocage du thread, pas de boucle de rotation active).
+
+### Chargement de DLL, references, modules
+
+- `LoadLibraryA/W/ExA/ExW` sur une DLL deja chargee rend le meme handle et
+  incremente `refs` (`pe: dll already loaded ... refs 2`) sans rappeler
+  `DllMain`. `FreeLibrary` decremente ; tant que `refs > 0` le module reste
+  en place (`win32: FreeLibrary 0x... refs left 1`) et `DllMain` detach n'est
+  appele qu'au dernier `FreeLibrary`, suivi de `pe_forget_dll`.
+- `GetModuleHandleA/W` par nom retrouve les DLL maison chargees, l'exe et
+  les DLL systeme ; `GetModuleFileNameA/W` rend le vrai chemin VFS d'une DLL
+  chargee (`pe_module_path`) ; `GetModuleHandleExW` traite
+  `GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS` (via `pe_module_for_addr`), le nom
+  et zero. Erreurs 126/87 posees correctement.
+- **Imports entre DLL maison** : `bind_imports` accepte un import dont la
+  DLL n'est pas systeme si elle est deja chargee ; il lie l'entree a la
+  table d'exports de cette DLL (nom ou ordinal). Journal
+  `pe: resolved 2 imports for /apps/HelloModA.dll from HelloModB.dll at 0x...`.
+  Preuve : `HelloModA.dll` importe `ModBAdd` et `ModBMsg` de
+  `HelloModB.dll` (chargee avant), `ModACallB(20) == 442` et la chaine
+  relocalisee de B revient par A (`pe-mod: dll A load+import ok`).
+- **Ordinal** : `ModBOrd @7 NONAME` n'a pas de nom ; `GetProcAddress(hb, 7)`
+  le resout (`win32: GetProcAddress ordinal 7 -> 0x...`) et l'appel rend 45 ;
+  la resolution statique par ordinal partage `export_by_ordinal` (deja
+  prouvee sur `WIN32.DLL`). Un import ordinal d'une DLL maison vers une autre
+  passe par le meme `resolve_import`.
+- Limites : une DLL importee doit etre chargee avant celle qui l'importe
+  (pas de chargement recursif des dependances) ; la DLL systeme reste une
+  seule image `WIN32.DLL` ; pas de TLS de DLL.
+
+### Ressources des DLL maison
+
+- `FindResourceA/W`, `FindResourceExA/W`, `LoadResource`, `LockResource`,
+  `SizeofResource` et `LoadStringA/W` utilisent deja `pe_module_bounds`, qui
+  couvre les DLL chargees : le test le prouve avec le `hModule` de
+  `HelloModB.dll` (STRINGTABLE 201 -> `from ModB resource`, RCDATA 101 ->
+  `MODB-DATA-873`, 13 octets) et celui de `HelloModA.dll` (STRINGTABLE 202),
+  tout en gardant la chaine 101 de l'exe (`from main resource`) comme
+  temoin de la separation des modules (`pe-mod: dll B string/rcdata ok`).
+
+### Preuves et fichiers
+
+- Nouveaux exemples : `tests/pe/hello_modules.c/.rc`, `hello_moda.c/.rc/.def`,
+  `hello_modb.c/.rc/.def` + `hello_modb_data.txt`, `hello_modseh.c/.S/.def`.
+- Scenario : `tools/tests/test-pe-modules.py` (`make test-pe-modules`) lance
+  picol 2 (`/apps/picol.exe /tmp/picol-test.tcl` -> `hello windclone`,
+  `n=6`, `pe: exit=0`) puis `HelloModules.exe`, verifie les lignes `pe-mod:`
+  et les journaux du noyau, capture reelle `captures/pe-modules-01.png`.
+- Aucun composant tiers ajoute pour ce lot (picol 2 etait deja credite).
+
+### Limites restantes
+
+- Pas de TLS de DLL ni de callbacks TLS pour les threads secondaires ; pas
+  de chargement automatique d'une dependance DLL.
+- `OpenThread`/`GetThreadId` restent limites au processus courant ; pas de
+  `CreateRemoteThread`.
+- Attente des sections critiques cooperative : `SpinCount` stocke mais non
+  utilise pour une rotation active.

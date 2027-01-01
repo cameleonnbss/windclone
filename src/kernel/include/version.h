@@ -33,6 +33,10 @@
  * voisinage, colonnes Nom/Type/Taille, clic fichier -> champ Nom). */
 
 /* 0.1.873 : base Unix, cinq manques UNIX.md (classes Unicode CJK/kana/hangul, awk system() et "cmd" | getline, make define calcule avec espaces, od types 1/2/4/8 octets), shell POSIX et divergences /bin/sh. */
+/* 0.1.873 : compatibilite .exe : SEH dans les DLL, TLS/FLS dynamiques par
+ * thread, GetThreadId/OpenThread, TryEnterCriticalSection et compteur de
+ * rotation reels, references/DllMain/GetModuleHandle des DLL, imports entre
+ * DLL maison, ordinaux et ressources de DLL ; picol 2 rejoue en temoin. */
 
-#define WC_VERSION "0.1.873"
+#define WC_VERSION "0.1.874"
 #endif
