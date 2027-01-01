@@ -1,0 +1,16 @@
+#!/bin/sh
+# chkconfig: 2345 10 90
+P=/var/run/reseau.pid
+case "$1" in
+ start)
+   echo "reseau: start" >> /var/log/reseau.log
+   /bin/sleep 300 &
+   echo $! > "$P"
+   ;;
+ stop)
+   if [ -f "$P" ]; then
+     kill "$(cat "$P")" 2>/dev/null
+     rm -f "$P"
+   fi
+   ;;
+esac

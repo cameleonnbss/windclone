@@ -1,0 +1,16 @@
+#!/bin/sh
+# chkconfig: 2345 20 90
+P=/var/run/journal.pid
+case "$1" in
+ start)
+   echo "journal: start" >> /var/log/journal.log
+   /bin/sleep 300 &
+   echo $! > "$P"
+   ;;
+ stop)
+   if [ -f "$P" ]; then
+     kill "$(cat "$P")" 2>/dev/null
+     rm -f "$P"
+   fi
+   ;;
+esac

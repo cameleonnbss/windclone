@@ -131,5 +131,13 @@
  * resultats et fait defiler la page jusqu'au resultat courant (y compris
  * apres culling), position i/N dans la barre, preuve QEMU du zoom reel
  * (echelle 100 -> 125 -> 100 %), onglets et historiques separes. */
-#define WC_VERSION "0.1.903"
+
+/* 0.1.904 : base Unix, services au demarrage : /bin/service
+ * start|stop|restart|status|--status-all (scripts reels /etc/init.d, code 3
+ * arrete), /bin/chkconfig on|off (liens /etc/rc.d/S<NN>NOM + marque
+ * persistante sans modifier le script), execution au boot des /etc/rc.d/S*
+ * par ordre numerique puis /etc/rc.local, journalisation, et superviseur
+ * PID 1 relancant les entrees respawn de /etc/inittab. */
+
+#define WC_VERSION "0.1.904"
 #endif
