@@ -1,8 +1,8 @@
 /* WindClone — /bin/groups: print the groups an account belongs to.
  *
  * Usage: groups [USER]
- *   Reads /etc/passwd + /etc/group and the /var/lib/users overlay.  Only the
- *   primary gid and explicit member lists exist (no supplemental gid array).
+ *   Reads /etc/passwd and /etc/group.  Only the primary gid and explicit
+ *   member lists exist (no supplemental gid array).
  *
  * SPDX-License-Identifier: MIT
  */

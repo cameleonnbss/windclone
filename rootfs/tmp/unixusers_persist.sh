@@ -14,7 +14,8 @@ check() {
 }
 check persist_alice "$(getent passwd alice | cut -d: -f1)" alice
 check persist_uid "$(getent passwd alice | cut -d: -f3)" 1001
-check persist_shadow "$(stat /var/lib/users/shadow | grep 'Mode:' | cut -d' ' -f4)" 0600
+check persist_shadow "$(stat /etc/shadow | grep 'Mode:' | cut -d' ' -f4)" 0600
+check persist_shadow_hash "$(sudo grep '^alice:' /etc/shadow | cut -d: -f2 | cut -c1-5)" '$ws1$'
 echo secret | su alice -c 'id -un' > /tmp/u_p_su.out 2>/dev/null
 check persist_su "$(cat /tmp/u_p_su.out)" alice
 stat /tmp/u2f > /tmp/u_p_stat.out

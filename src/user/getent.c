@@ -1,9 +1,8 @@
 /* WindClone — /bin/getent: read account records from the merged databases.
  *
  * Usage: getent passwd|group [NAME|ID]
- *   Prints matching lines from /etc/passwd + /var/lib/users/passwd (or the
- *   group files).  Exit 0 when found (or when listing all), 2 when a name
- *   was given and nothing matched.
+ *   Prints matching lines from /etc/passwd or /etc/group.  Exit 0 when found
+ *   (or when listing all), 2 when a name was given and nothing matched.
  *
  * SPDX-License-Identifier: MIT
  */

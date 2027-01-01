@@ -4,7 +4,7 @@
 Runs the existing `abi2` scenario of tools/qemu/qemu-desktop.py: it boots the ISO,
 types `systest` in the desktop and waits for `systest: ALL OK`, which includes
 the `systest: statfs ok` check (tmpfs real usage moves on write/unlink,
-/etc/passwd reports the read-only initrd, /proc and /sys are virtual,
+/etc/motd reports the read-only initrd, /proc and /sys are virtual,
 /proc/mounts lists all stores).  This wrapper then confirms the marker in the
 serial log.
 

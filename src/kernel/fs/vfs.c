@@ -2517,15 +2517,9 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
     uint32_t cuid = 0, cgid = 0;
     vfs_current_ids(&cuid, &cgid);
-    if (!perm_can_chown(cuid)) {
-        /* POSIX: the owner may change the group to its own group without
-         * being root (there is no supplementary group table here). */
-        int own_group = (uid == (uint32_t)-1 || uid == tmpfs_uid(idx)) &&
-                        (gid == (uint32_t)-1 || gid == cgid) &&
-                        tmpfs_uid(idx) == cuid;
-        if (!own_group)
-            return WC_EACCES;
-    }
+    (void)cgid;
+    if (!perm_can_chown(cuid))
+        return WC_EACCES;         /* only root may change ownership */
     tmpfs_set_uidgid(idx, uid, gid);
     return 0;
 }
@@ -2555,13 +2549,9 @@ int64_t vfs_lchown(const char *path, uint32_t uid, uint32_t gid)
         return vfs_chown(path, uid, gid);
     uint32_t cuid = 0, cgid = 0;
     vfs_current_ids(&cuid, &cgid);
-    if (!perm_can_chown(cuid)) {
-        int own_group = (uid == (uint32_t)-1 || uid == links[li].uid) &&
-                        (gid == (uint32_t)-1 || gid == cgid) &&
-                        links[li].uid == cuid;
-        if (!own_group)
-            return WC_EACCES;
-    }
+    (void)cgid;
+    if (!perm_can_chown(cuid))
+        return WC_EACCES;         /* only root may change ownership */
     if (uid != (uint32_t)-1)
         links[li].uid = uid;
     if (gid != (uint32_t)-1)
