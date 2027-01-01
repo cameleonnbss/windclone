@@ -36766,6 +36766,98 @@ def run_w11837maj_scenario(iso, shot=None):
     print("    ok: w11837maj -> recherche MAJ %s -> %s, telechargement 0%%..100%%, paquet verifie, redemarrage propose puis declenche" % (cur_ver, nxt_ver))
 
 
+def run_w11891u_scenario(iso, shot=None):
+    """Point unique 0.1.891 : Parametres > Applications. Installe une appli
+    (copie d'un executable dans /bin), verifie la liste lue depuis le disque,
+    puis desinstalle reellement (fichier retire, entree du menu et liste
+    mises a jour)."""
+    disk = _fresh_disk("w11891u")
+    log, monp, qmpp = ("/tmp/wc-w11891u.log", "/tmp/wc-w11891u-mon", "/tmp/wc-w11891u-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Installation : copie /bin/calc vers /bin/demoapp.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /bin/calc /bin/demoapp\n")
+        _settings_wait_after(log, mark, r"shell: copied /bin/calc -> /bin/demoapp", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "type /bin/demoapp\n")
+        _settings_wait_after(log, mark, r"shell: type /bin/demoapp \(\d+ bytes\)", 20)
+        time.sleep(0.3)
+        _ui_open_settings_page(mon, log, 4, "applications")
+        _settings_wait(log, r"settings: apps count=\d+", 20)
+        _settings_wait(log, r"settings: app note size=\d+ system=1", 20)
+        _settings_wait(log, r"settings: app audiotest size=\d+ system=0", 20)
+        time.sleep(0.3)
+        # Liste issue du disque : demoapp y figure, et on repere sa page.
+        txt = open(log, errors="replace").read()
+        pos = txt.rfind("settings: apps count=")
+        block = txt[pos:]
+        mcount = re.search(r"settings: apps count=(\d+)", block)
+        if not mcount:
+            raise SystemExit("w11891u: liste des applications absente")
+        count_before = int(mcount.group(1))
+        names = re.findall(r"^settings: app (\S+) size=\d+ system=\d+$", block, re.M)
+        if "demoapp" not in names:
+            raise SystemExit("w11891u: demoapp absent de la liste apres installation")
+        idx = names.index("demoapp")
+        page = idx // 26
+        for pg in range(page):
+            mark = _log_size(log)
+            mon.click(830, 589)
+            _settings_wait_after(log, mark, r"settings: app page %d" % (pg + 1), 20)
+            time.sleep(0.2)
+        p = idx % 26
+        col, row = p // 13, p % 13
+        ux = 556 + col * 259
+        uy = 225 + row * 26
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-apps-avant.png")
+        # Appli systeme : refus explicite.
+        if page == 0:
+            mark = _log_size(log)
+            mon.click(556, 251)
+            _settings_wait_after(log, mark, r"settings: app system calc non desinstallable", 20)
+        # Desinstallation de demoapp : confirmation puis retrait reel.
+        mark = _log_size(log)
+        mon.click(ux, uy)
+        _settings_wait_after(log, mark, r"settings: uninstall confirm demoapp", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11891-desinstaller.png")
+        mark = _log_size(log)
+        mon.click(700, 429)
+        _settings_wait_after(log, mark, r"settings: app uninstalled demoapp", 20)
+        _settings_wait_after(log, mark, r"settings: app files removed /bin/demoapp", 20)
+        _settings_wait_after(log, mark, r"settings: app menu entry removed demoapp", 20)
+        # La liste reconstruite a change : une entree de moins, sans demoapp.
+        mark = _log_size(log)
+        mon.click(191, 88 + 112 + 4 * 30 + 15)
+        _settings_wait_after(log, mark, r"settings: page applications", 20)
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[mark:]
+        if re.search(r"^settings: app demoapp\b", seg, re.M):
+            raise SystemExit("w11891u: demoapp encore dans la liste apres desinstallation")
+        mcount2 = re.search(r"settings: apps count=(\d+)", seg)
+        if not mcount2:
+            raise SystemExit("w11891u: liste des applications non reconstruite")
+        count_after = int(mcount2.group(1))
+        if count_after != count_before - 1:
+            raise SystemExit("w11891u: liste inchangee (%d -> %d)" % (count_before, count_after))
+        _shot_png(mon, "/tmp/wc-w11891-apps-apres.png")
+        # Fichier reellement retire : type /bin/demoapp echoue apres coup.
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "type /bin/demoapp\n")
+        _settings_wait_after(log, mark, r"shell: type no such file /bin/demoapp", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11891u -> demoapp installe dans /bin et liste depuis le disque, refus systeme, desinstallation reelle (fichier /bin retire, entree menu retiree, liste %d -> %d)" % (count_before, count_after))
+
+
 def run_w11837_scenario(iso, shot=None):
     """Lot 0.1.837 : Parametres (desinstallation reelle, Bluetooth appairer/
     retirer, historique des mises a jour, ecran de verrouillage), barre des
@@ -37457,6 +37549,9 @@ def main():
     if sc == "w11837maj":
         run_w11837maj_scenario(iso, shot)
         return
+    if sc == "w11891u":
+        run_w11891u_scenario(iso, shot)
+        return
     if sc == "w11848":
         run_w11848_scenario(iso, shot)
         return
@@ -38053,6 +38148,7 @@ def main():
             ("quotidien", run_quotidien_scenario),
             ("w11837", run_w11837_scenario),
             ("w11837maj", run_w11837maj_scenario),
+            ("w11891u", run_w11891u_scenario),
             ("w11848", run_w11848_scenario),
             ("w11849", run_w11849_scenario),
             ("w11850", run_w11850_scenario),
