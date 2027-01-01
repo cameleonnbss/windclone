@@ -125,5 +125,9 @@
  * dependances et versions verifiees dans les deux sens, base locale
  * /var/lib/pkg/installed et depot local avec index. */
 
-#define WC_VERSION "0.1.901"
+/* 0.1.902 : base Unix, correctifs du test rootfs/shelltest.sh (attentes
+ * special_flags, tilde_quoted, trap_list, heredoc_nested_brace, boucle
+ * here-string 30) apres le rejeu de v0.1.897, rejeu ISO release. */
+
+#define WC_VERSION "0.1.902"
 #endif

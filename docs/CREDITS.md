@@ -2088,3 +2088,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `rootfs/tmp/shelltest.sh` (`trap_term_real`, `trap_int_real`,
   `trap_ignore` via un sh enfant) et de la documentation, code original
   WindClone (MIT).
+
+## Base Unix 0.1.902 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : corrections des attentes et
+  de la boucle du test `rootfs/tmp/shelltest.sh`, code original WindClone
+  (MIT).
