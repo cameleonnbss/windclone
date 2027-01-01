@@ -44,9 +44,11 @@
 /* 0.1.876 : correction du build propre (regle Makefile build/libmodb.a
  * manquante depuis 0.1.874) ; reprend les correctifs shell ISO 0.1.875. */
 
+/* 0.1.881 : Solitaire meilleur score annonce a l'ecran (NEW BEST) et double-clic strict (fondation si possible, sinon en place). */
+
 /* 0.1.877 : SH_LIST_ITEMS 512. 0.1.878 : awk sans entree pour BEGIN
  * seul. 0.1.879 : printf %s sans troncature. 0.1.880 : awk lit stdin
  * quand aucun fichier n'est donne. */
 
-#define WC_VERSION "0.1.880"
+#define WC_VERSION "0.1.881"
 #endif
