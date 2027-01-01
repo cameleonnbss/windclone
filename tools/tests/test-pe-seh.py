@@ -290,6 +290,60 @@ def click_left_until(mon, pat, start=0, timeout=20.0, hold=2.5, what=None,
                      % (pat, tries))
 
 
+def install_cursor_guard(mon, safe=(200, 80, 470, 310), park=(300, 200)):
+    """Keep the desktop pointer inside the DoomWad window.
+
+    Relative mouse turns move the desktop pointer too. Over a long TCG run
+    the accumulated residual can drift out of the 480x300 game window, so a
+    later click lands on a desktop icon (and launches it) instead of the
+    game. Track every move_rel/move_to; when the pointer approaches an edge,
+    recenter it and let the caller wait for the guest angle to settle."""
+    pos = [0, 0]
+    orig_rel = mon.move_rel
+    orig_to = mon.move_to
+
+    def move_rel(dx, dy):
+        orig_rel(dx, dy)
+        pos[0] += dx
+        pos[1] += dy
+
+    def move_to(x, y):
+        orig_to(x, y)
+        pos[0] = x
+        pos[1] = y
+
+    mon.move_rel = move_rel
+    mon.move_to = move_to
+    pos_rx = r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+"
+
+    def guard():
+        x, y = pos
+        if safe[0] <= x <= safe[2] and safe[1] <= y <= safe[3]:
+            return False
+        mon.move_to(park[0], park[1])
+        pos[0], pos[1] = park[0], park[1]
+        # The recenter move reaches DirectInput as well: wait until the logged
+        # angle is stable across three position lines before the caller aims.
+        deadline = time.time() + 5.0
+        last = None
+        stable = 0
+        while time.time() < deadline:
+            angs = re.findall(pos_rx, log_text())
+            if angs:
+                a = angs[-1]
+                if a == last:
+                    stable += 1
+                else:
+                    stable = 0
+                    last = a
+                if stable >= 2:
+                    break
+            time.sleep(0.05)
+        return True
+
+    return guard
+
+
 def shot_crop_png(mon, path, cx, cy, cw, ch):
     """QEMU screendump cropped to the interesting area, as a small PNG."""
     tmp = "/tmp/wc-pe-seh.ppm"
@@ -403,6 +457,7 @@ def run_second_boot(iso, disk):
             time.sleep(0.05)
         mon = qd.Monitor(MON, LOG)
         mon.qmp = qd.Qmp(QMP)
+        guard_cursor = install_cursor_guard(mon)
         m = require(r"gfx: desktop composited (\d+)x(\d+)", timeout=180.0,
                     what="desktop up on the second boot")
         W, H = int(m.group(1)), int(m.group(2))
@@ -594,6 +649,7 @@ def run_second_boot(iso, disk):
             # turn at ~200 deg/s. Coarse turns use a short arrow burst, the
             # residual is trimmed with mouse steps; each move waits for two
             # new position lines with the same angle (settled).
+            guard_cursor()
             prx = r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)"
             gain = 0.63
             ps = re.findall(prx, log_text())
@@ -922,7 +978,10 @@ def run_second_boot(iso, disk):
         for _round in range(6):
             if clip_seen():
                 break
-            for wx, wy in ((786, 589), (608, 992)):
+            # Waypoint (700,930) below the pillar (627,832)-(639,895): the
+            # direct diagonal from the door grazes the pillar corner and the
+            # player stops at (640,951), 52 u from the clip.
+            for wx, wy in ((786, 589), (700, 930), (608, 992)):
                 if clip_seen():
                     break
                 p0 = doom_pos()
@@ -939,7 +998,7 @@ def run_second_boot(iso, disk):
                 # forever. Cap the blocker shots to keep ammo for the pickup.
                 if (q0 is not None
                         and math.hypot(wx - q0[0], wy - q0[1]) > 24.0
-                        and (im0 is None or im0[2] <= 140)
+                        and im0 is not None and im0[2] <= 60
                         and extra[0] < 12):
                     for _k in range(4):
                         if clip_seen():
@@ -947,6 +1006,10 @@ def run_second_boot(iso, disk):
                         doom_aim_at_imp()
                         doom_shoot_blocker()
                         time.sleep(0.12)
+                    # The imp that stopped this leg is dead: retry the same
+                    # leg now instead of walking back to the door first.
+                    if not clip_seen():
+                        doom_sprint_to(wx, wy)
         require(r"pe-doom: door fully open tag=0", start=ostart, timeout=10.0,
                 what="door finished opening behind the player")
         m = require(r"pe-doom: pickup clip ammo=(\d+)\b", start=pmark, timeout=10.0,
@@ -1075,6 +1138,7 @@ def main():
             time.sleep(0.05)
         mon = qd.Monitor(MON, LOG)
         mon.qmp = qd.Qmp(QMP)
+        guard_cursor = install_cursor_guard(mon)
 
         m = require(r"gfx: desktop composited (\d+)x(\d+)", timeout=180.0,
                     what="desktop up")
@@ -1536,6 +1600,7 @@ def main():
             # QEMU splits one relative move into several events. Steps are
             # capped at 20 mouse units; the gain (degrees per unit) is
             # learned from the observed turns.
+            guard_cursor()
             gain = 0.63
             ps0 = _pos_rx.findall(log_text()[mark:])
             if ps0:
@@ -3821,10 +3886,11 @@ def main():
         # Keyboard 3 = shotgun, 4 = chaingun; wheel cycles owned weapons.
         kstart = len(log_text())
         mon.qmp.key_event("3", True)
-        time.sleep(0.15)
-        mon.qmp.key_event("3", False)
-        require(r"pe-doom: key 3 down", start=kstart, timeout=10.0,
-                what="key 3 pressed")
+        try:
+            require(r"pe-doom: key 3 down", start=kstart, timeout=10.0,
+                    what="key 3 pressed")
+        finally:
+            mon.qmp.key_event("3", False)
         require(r"pe-doom: weapon shotgun", start=kstart, timeout=10.0,
                 what="key 3 selected the shotgun")
         require(r"pe-doom: hud .*weapon=shotgun", start=kstart, timeout=10.0,
@@ -3837,10 +3903,11 @@ def main():
                 what="shotgun fired the WAD DSSHOTGN sound")
         kstart = len(log_text())
         mon.qmp.key_event("4", True)
-        time.sleep(0.15)
-        mon.qmp.key_event("4", False)
-        require(r"pe-doom: key 4 down", start=kstart, timeout=10.0,
-                what="key 4 pressed")
+        try:
+            require(r"pe-doom: key 4 down", start=kstart, timeout=10.0,
+                    what="key 4 pressed")
+        finally:
+            mon.qmp.key_event("4", False)
         require(r"pe-doom: weapon chaingun", start=kstart, timeout=10.0,
                 what="key 4 selected the chaingun")
         require(r"pe-doom: hud .*weapon=chaingun", start=kstart, timeout=10.0,
@@ -3894,16 +3961,28 @@ def main():
               % (len(cg), spreads, ammos[0], ammos[-1]))
         # In-game volume keys: '-' lowers by 10, '=' raises it back.
         vstart = len(log_text())
+        # Hold each key until a guest frame has logged it: on a slow TCG host
+        # a 0.15 s tap can fall entirely between two frames and be lost.
         mon.qmp.key_event("minus", True)
-        time.sleep(0.15)
-        mon.qmp.key_event("minus", False)
+        try:
+            require(r"pe-doom: key - down", start=vstart, timeout=10.0,
+                    what="key - pressed")
+        finally:
+            mon.qmp.key_event("minus", False)
         require(r"pe-doom: volume=90", start=vstart, timeout=10.0,
                 what="key - lowered the in-game volume to 90")
+        require(r"pe-doom: key - up", start=vstart, timeout=10.0,
+                what="key - released")
         mon.qmp.key_event("equal", True)
-        time.sleep(0.15)
-        mon.qmp.key_event("equal", False)
+        try:
+            require(r"pe-doom: key = down", start=vstart, timeout=10.0,
+                    what="key = pressed")
+        finally:
+            mon.qmp.key_event("equal", False)
         require(r"pe-doom: volume=100", start=vstart, timeout=10.0,
                 what="key = raised the in-game volume back to 100")
+        require(r"pe-doom: key = up", start=vstart, timeout=10.0,
+                what="key = released")
         print("  ok  in-game volume keys -/= (90 -> 100)")
         # The PS/2 wheel packet can be lost under load: send the notch again
         # (after a short pause) until the guest logs it.
