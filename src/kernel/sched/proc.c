@@ -2479,8 +2479,11 @@ static void wake_parent(int c, int code)
             continue;
         if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
             !pp->wake_pending) {
-            if (!wait_filter_matches(pp->wait_pid, cc))
+            if (!wait_filter_matches(pp->wait_pid, cc)) {
+                if (cc->state == PROC_EXITED && pp->state != PROC_KERNEL)
+                    proc_sig_notify(pp, SIGCHLD);
                 return;         /* waiting for a different child */
+            }
             int pid = cc->pid;
             uint64_t v = proc_min_vtime();
             PROC_SET_STATE(pp, PROC_READY);
@@ -2502,6 +2505,12 @@ static void wake_parent(int c, int code)
             cc->wake_code = 0;
             cc->name[0] = '\0';
         }
+        /* SIGCHLD (0.1.887): a parent is told that its child died even when
+         * it was not blocked in wait(). The default action is non-fatal so
+         * the pending bit is simply cleared at the next delivery point; a
+         * handler runs and wait()/waitpid() still returns the status. */
+        if (cc->state == PROC_EXITED && pp->state != PROC_KERNEL)
+            proc_sig_notify(pp, SIGCHLD);
         break;
     }
 }
@@ -2859,7 +2868,17 @@ int proc_timer_preempt(struct syscall_frame *f)
     if (n >= 0 && !table[n].wake_boost) {
         int cur_level = sched_level(table[c].priority);
         int new_level = sched_level(table[n].priority);
-        if (sched_keep_current(cur_level, new_level, table[c].slice_left))
+        /* Equal level (0.1.887): the current tick already charged c a full
+         * slice of virtual time, so a peer at the same level with a lower
+         * vruntime takes over now instead of waiting for the 4-tick quantum
+         * to run out. Holding the whole quantum made the shares bursty: each
+         * visit got a 4/2 split and one partial burst at a visit boundary
+         * was a 4-tick error, which is how multitask reported 10 vs 14 ticks
+         * over 80 guest ticks. At tick granularity weighted-fair vruntime
+         * alternates exactly, and a stronger level still preempts at once
+         * (new_level < cur_level) while a weaker one still waits its turn. */
+        if (cur_level != new_level &&
+            sched_keep_current(cur_level, new_level, table[c].slice_left))
             n = -1;                 /* current keeps the CPU for its quantum */
     }
     /* Starvation guard (v0.1.786): a READY task that has waited
@@ -4085,6 +4104,8 @@ static int proc_kill_kernel_sig(int pid, int sig, const char *who)
     serial_write_dec((uint64_t)pid);
     if (sig == SIGINT)
         serial_write(" (SIGINT) by ");
+    else if (sig == SIGTERM)
+        serial_write(" (SIGTERM) by ");
     else
         serial_write(" (SIGKILL) by ");
     serial_write(who != NULL ? who : "kernel");
@@ -4117,6 +4138,62 @@ static int proc_kill_kernel_sig(int pid, int sig, const char *who)
 int proc_kill_kernel(int pid, const char *who)
 {
     return proc_kill_kernel_sig(pid, SIGKILL, who);
+}
+
+/* Signal `pid` from kernel context with the process's own disposition
+ * (0.1.887): SIG_IGN drops it, a custom handler queues it for the next
+ * delivery point, a non-fatal default only sets pending, and a fatal default
+ * ends the process in place through proc_kill_kernel_sig(). Returns 1 when
+ * the signal was accepted (delivered, queued or ignored), 0 when the pid
+ * names nothing signalable. */
+static int proc_signal_pid_kernel(int pid, int sig, const char *who)
+{
+    if (pid <= 0 || sig < 1 || sig > 31)
+        return 0;
+    int t = -1;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state != PROC_FREE && table[i].pid == pid) {
+            t = i;
+            break;
+        }
+    }
+    if (t < 0 || table[t].state == PROC_EXITED ||
+        table[t].state == PROC_KERNEL)
+        return 0;
+    struct proc *v = &table[t];
+    if (sig == SIGKILL)
+        return proc_kill_kernel_sig(pid, sig, who) == 0;
+    uint64_t h = v->sig_handler[sig];
+    if (h == WC_SIG_IGN) {
+        v->sig_pending &= ~WC_KILL_BIT(sig);
+        serial_write("proc: pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" ignored signal ");
+        serial_write_dec((uint64_t)sig);
+        serial_write(" by ");
+        serial_write(who != NULL ? who : "kernel");
+        serial_write("\n");
+        return 1;
+    }
+    if (h != WC_SIG_DFL || !sig_default_fatal(sig)) {
+        proc_sig_notify(v, sig);
+        serial_write("proc: signal ");
+        serial_write_dec((uint64_t)sig);
+        serial_write(" sent to pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" by ");
+        serial_write(who != NULL ? who : "kernel");
+        serial_write("\n");
+        return 1;
+    }
+    return proc_kill_kernel_sig(pid, sig, who) == 0;
+}
+
+/* Send `sig` to one pid from kernel context (shell Ctrl+C on the command
+ * line). 0 when accepted, -WC_ESRCH when the pid is gone. */
+int proc_signal_kernel(int pid, int sig, const char *who)
+{
+    return proc_signal_pid_kernel(pid, sig, who) ? 0 : WC_ESRCH;
 }
 
 /* Ctrl+C from the idle loop has no running process to switch out of, so it
@@ -4162,18 +4239,18 @@ int proc_signal_group_kernel(int pgid, int sig)
         serial_write("\n");
         return stopped > 0 ? 0 : WC_ESRCH;
     }
-    int killed = 0;
+    int gone = 0;
     for (int i = 0; i < n; i++)
-        if (proc_kill_kernel_sig(pids[i], sig, "tty") == 0)
-            killed++;
+        if (proc_signal_pid_kernel(pids[i], sig, "tty"))
+            gone++;
     serial_write("proc: signal ");
     serial_write_dec((uint64_t)sig);
     serial_write(" to group ");
     serial_write_dec((uint64_t)pgid);
-    serial_write(" killed ");
-    serial_write_dec((uint64_t)killed);
+    serial_write(" delivered ");
+    serial_write_dec((uint64_t)gone);
     serial_write("\n");
-    return killed > 0 ? 0 : WC_ESRCH;
+    return gone > 0 ? 0 : WC_ESRCH;
 }
 
 int proc_set_priority(int pid, int priority)

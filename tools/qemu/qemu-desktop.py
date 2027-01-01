@@ -8319,7 +8319,7 @@ def scenario_actions(sc, mon, W, H):
                     keymark, r"udp: socket \d+ released with pid %d port \d+" % pid,
                     timeout=10)
                 wait_serial_after(
-                    keymark, r"wm: program window pid %d finished code -9" % pid,
+                    keymark, r"wm: program window pid %d finished code -2" % pid,
                     timeout=10)
             except SystemExit:
                 misses += 1
@@ -8335,6 +8335,46 @@ def scenario_actions(sc, mon, W, H):
                     timeout=10)
             except SystemExit:
                 misses += 1
+
+        # Signals (0.1.887): SIGTERM/SIGINT/SIGCHLD delivered, wait status
+        # recoverable, SIGINT ignorable, and Ctrl+C on the shell prompt sends
+        # SIGINT rather than SIGKILL.
+        mark = len(read_log())
+        mon.type_fast("sigcheck\n")
+        wait_serial_after(mark, r"sigcheck: PASS SIGTERM SIGINT SIGCHLD status",
+                          timeout=30)
+        wait_serial_after(mark, r"shell: sigcheck exited with 0", timeout=15)
+
+        mark = len(read_log())
+        mon.type_fast("sigign\n")
+        end, im = wait_serial_after(mark, r"\[sigign\] ready pid (\d+)",
+                                    timeout=15)
+        ipid = int(im.group(1))
+        wait_serial_after(end, r"\[sigign\] still alive pid %d" % ipid,
+                          timeout=15)
+        keymark = len(read_log())
+        mon.key("ctrl-c")
+        try:
+            wait_serial_after(
+                keymark, r"shell: ctrl-c signal sent to pid %d" % ipid,
+                timeout=10)
+            wait_serial_after(
+                keymark, r"\[sigign\] still alive pid %d" % ipid, timeout=15)
+        except SystemExit:
+            raise SystemExit("killclean: Ctrl+C killed a program ignoring SIGINT")
+        if re.search(r"shell: sigign exited", read_log()[keymark:]):
+            raise SystemExit("killclean: sigign exited after ignored SIGINT")
+        mon.type_fast("taskkill /pid %d\n" % ipid)
+        wait_serial_after(keymark, r"shell: taskkill killed pid %d" % ipid,
+                          timeout=10)
+        wait_serial_after(
+            keymark, r"wm: program window pid %d finished code -9" % ipid,
+            timeout=10)
+        closem = len(read_log())
+        mon.key("alt-f4")
+        wait_serial_after(
+            closem, r"wm: program window closed 'sigign' pid %d" % ipid,
+            timeout=10)
 
         pmm1, procs1, fds1, udp1 = memstate()
         fd_leak = max(0, fds1 - fds0)

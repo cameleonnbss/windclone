@@ -18128,14 +18128,23 @@ void shell_key(int c)
             for (int i = 0; i < SHELL_PROG_MAX; i++)
                 if (prog[i].used && prog[i].live && proc_pid_live(prog[i].pid))
                     fg = prog[i].pid;
-            if (fg > 0 && proc_kill_kernel(fg, "shell ctrl-c") == 0) {
+            /* Ctrl+C delivers SIGINT (0.1.887): a default program ends
+             * with -2, a handler runs, and a program that ignores SIGINT
+             * keeps running. */
+            if (fg > 0 && proc_signal_kernel(fg, SIGINT, "shell ctrl-c") == 0) {
                 input_len = 0;
                 input_pos = 0;
                 input[0] = '\0';
                 put_line("INTERROMPU.");
-                serial_write("shell: ctrl-c killed pid ");
-                serial_write_dec((uint64_t)fg);
-                serial_write("\n");
+                if (!proc_pid_live(fg)) {
+                    serial_write("shell: ctrl-c killed pid ");
+                    serial_write_dec((uint64_t)fg);
+                    serial_write("\n");
+                } else {
+                    serial_write("shell: ctrl-c signal sent to pid ");
+                    serial_write_dec((uint64_t)fg);
+                    serial_write("\n");
+                }
                 term.dirty = 1;
                 return;
             }
