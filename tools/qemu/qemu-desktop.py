@@ -37525,6 +37525,85 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+
+def run_startgroups918_scenario(iso, shot=None):
+    """Menu Demarrer 0.1.918 : groupes de vignettes nommes, creation,
+    deplacement, renommage, retrait, persistance au redemarrage."""
+    disk = _fresh_disk("startgroups918")
+    log, monp, qmpp = ("/tmp/wc-startgroups918.log", "/tmp/wc-startgroups918-mon", "/tmp/wc-startgroups918-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        left = menu_x()
+        top_old = menu_pinned_top(H)
+        gx = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+        x0 = gx + 60
+        y0 = top_old + MENU_HEADER_H + 26 + 44
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        # Group next on Calculator (row 6 of the tile context menu).
+        mon.right_click(x0, y0)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(x0 + 60, y0 + 160)
+        _settings_wait_after(log, mark, r"start: group created 1 Groupe 2", 20)
+        _settings_wait_after(log, mark, r"start: group move calc 1", 20)
+        _settings_wait_after(log, mark, r"start: groups layout top=\d+ grid=\d+ tiles=12", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+        # Read the new top and right-click Calculator in group 1 (tile y = top+440).
+        txt = open(log, errors="replace").read()
+        m = re.findall(r"start: groups layout top=(\d+) grid=\d+ tiles=12", txt)
+        top_new = int(m[-1])
+        ycalc = top_new + 440
+        mon.right_click(x0, ycalc)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(x0 + 60, ycalc + 184)
+        _settings_wait_after(log, mark, r"start: group remove calc", 20)
+        time.sleep(0.4)
+        # Rename group 0 from Calculator tile 0 (program rows, rename item 8).
+        mon.right_click(x0, y0)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(x0 + 60, y0 + 208)
+        _settings_wait_after(log, mark, r"start: group rename begin 0", 20)
+        mon.type_text("Travail")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"start: group renamed 0 Travail", 20)
+        time.sleep(0.3)
+        # Put Calculator back into group 1 for the persistence check.
+        mon.right_click(x0, y0)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(x0 + 60, y0 + 160)
+        _settings_wait_after(log, mark, r"start: group move calc 1", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-startgroups918-boot2.log", "/tmp/wc-startgroups918-boot2-mon", "/tmp/wc-startgroups918-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        sx2, sy2 = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx2, sy2)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log2, mark, r"start: groups state groups=2 assigned=1", 20)
+        _settings_wait_after(log2, mark, r"start: group names 0=Travail 1=Groupe 2", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startgroups918 -> groupe cree, vignette deplacee, renomme, retiree, persistance au redemarrage")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -37825,6 +37904,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "startgroups918":
+        run_startgroups918_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)

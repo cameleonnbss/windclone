@@ -185,3 +185,20 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Menu Démarrer : groupes de vignettes nommés — 0.1.918
+
+Les vignettes épinglées peuvent être réparties en groupes nommés via le menu
+contextuel d'une vignette : « Groupe suivant » place la vignette dans le groupe
+suivant (le groupe vide est créé sous le nom « Groupe 2 » ou « Groupe 3 »),
+« Retirer du groupe » la remet dans le groupe par défaut, « Renommer le
+groupe » ouvre une boîte de saisie (Entrée valide, Échap annule). Chaque groupe
+affiché porte son nom au-dessus de ses vignettes. Noms et affectations sont
+enregistrés dans `/startgroups` et restaurés au redémarrage ; journaux
+`start: group created`, `start: group move`, `start: group remove`,
+`start: group renamed`, `start: groups state`.
+
+Scénario QEMU `startgroups918` : création du groupe 1 avec Calculatrice,
+retrait de Calculatrice, renommage du groupe 0 en « Travail », remise de
+Calculatrice dans le groupe 1, puis redémarrage sur le même disque et contrôle
+des noms et affectations restaurés.
