@@ -105,9 +105,10 @@
 /* 0.1.896 : base Unix, correctif shell POSIX : here-doc contenant un
  * `$(case ... esac)` dans une substitution de commande, rejeu ISO release. */
 
-/* 0.1.897 : base Unix, correction du test rootfs/shelltest.sh des traps
- * TERM/INT ($$ stable en substitution de commande, signaler un sh enfant),
- * rejeu ISO release. */
+/* 0.1.897 : installation, mise a jour, recuperation et distribution :
+ * ecran Personnalisation de l'installateur (theme clair/sombre, cinq couleurs
+ * d'accent), graines settings.ini, cles autoinstall theme/accent et ecran
+ * Premiere utilisation ; preuves QEMU install et autoinstall. */
 
 #define WC_VERSION "0.1.897"
 #endif
