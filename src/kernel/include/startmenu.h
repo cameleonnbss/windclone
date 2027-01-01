@@ -24,6 +24,7 @@ enum sm_action {
     SM_ACT_RUN,
     SM_ACT_INSTALLER,
     SM_ACT_PAINT,
+    SM_ACT_LOCK,
 };
 
 void startmenu_note_launch(const char *name);

@@ -13076,6 +13076,11 @@ static void perform_menu_action(int action)
         qs_open = 0;
         klog("wm: power menu opened");
         break;
+    case SM_ACT_LOCK:
+        login_lock();
+        serial_write("wm: account lock\n");
+        klog("wm: account lock");
+        break;
     case SM_ACT_RUN:
         run_open_box();
         break;
@@ -13336,7 +13341,7 @@ static int qs_click(int mx, int my, int W, int H)
 }
 
 #define POWER_W 210
-#define POWER_H 142
+#define POWER_H 176
 
 static void power_rect(int W, int H, int *x, int *y)
 {
@@ -13436,15 +13441,16 @@ static void draw_power_menu(int W, int H)
     gfx_round_rect(x + 1, y + 1, POWER_W - 2, POWER_H - 2, 7, C_WHITE);
     gfx_text_ui_bold(x + 14, y + 10, tr("arreter"), C_MUTED);
 
-    int rows[3] = { y + 34, y + 68, y + 102 };
-    static const char *const labels[3] = { "Verrouiller", "Redémarrer", "Éteindre" };
-    for (int i = 0; i < 3; i++) {
+    int rows[4] = { y + 34, y + 68, y + 102, y + 136 };
+    static const char *const labels[4] = { "Verrouiller", "Redémarrer", "Éteindre", "Veille" };
+    for (int i = 0; i < 4; i++) {
         int hot = mx >= x + 6 && mx < x + POWER_W - 6 &&
                   my >= rows[i] && my < rows[i] + 30;
         if (hot)
             gfx_round_rect(x + 6, rows[i], POWER_W - 12, 30, 4, C_HOVER);
         enum wc_icon ic = (i == 0) ? WC_ICON_USER :
-                          (i == 1) ? WC_ICON_UPDATE : WC_ICON_POWER;
+                          (i == 1) ? WC_ICON_UPDATE :
+                          (i == 2) ? WC_ICON_POWER : WC_ICON_CLOCK;
         gfx_blit_argb_tint(wc_icon_pixels(ic, 16), 16, x + 14, rows[i] + 7, C_INK);
         gfx_text_ui(x + 38, rows[i] + 8, labels[i], C_INK);
     }
@@ -13477,6 +13483,16 @@ static int power_click(int mx, int my, int W, int H)
         power_confirm = 2;
         painted_once = 0;
         klog("wm: power shutdown confirm");
+        return 1;
+    }
+    if (my >= y + 136 && my < y + 166) {
+        power_open = 0;
+        screensaver_active = 1;
+        screensaver_shown = 0;
+        last_input_tick = timer_ticks();
+        painted_once = 0;
+        serial_write("wm: power sleep\n");
+        klog("wm: power sleep");
         return 1;
     }
     return 1;

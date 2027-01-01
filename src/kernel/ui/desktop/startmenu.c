@@ -124,6 +124,9 @@ static int      fx_hover_tile = -1;
 static int      fx_hover_logged = -1;
 static uint64_t fx_hover_since;
 static int  ctx_is_tile = 0;
+static int  account_open = 0;
+#define ACC_W 260
+#define ACC_H 150
 
 /* Most-used applications: launch counts persisted in /startfreq. */
 static char freq_names[FREQ_MAX][MENU_NAME_MAX];
@@ -1246,6 +1249,7 @@ void startmenu_open(int W, int H)
     filter_uninstalled();
     scan(H);
     open_flag = 1;
+    account_open = 0;
     view_all = 0;
     query_len = 0;
     query[0] = '\0';
@@ -1298,6 +1302,7 @@ static void choose(int action, const char *text)
     payload[i] = '\0';
     if (action != SM_ACT_CONSUMED && action != SM_ACT_NONE)
         open_flag = 0;
+    account_open = 0;
 }
 
 int startmenu_inside(int mx, int my, int W, int H)
@@ -1545,6 +1550,30 @@ int _unused(int mx, int my, int W, int H)
 
 int startmenu_click(int mx, int my, int W, int H)
 {
+    int top0 = startmenu_top(W, H);
+    int left0 = menu_left(W);
+    int fy0 = top0 + startmenu_height(W, H) - MENU_FOOTER;
+    if (account_open) {
+        int ax = left0 + 10, ay = fy0 - ACC_H - 6;
+        if (mx >= ax && mx < ax + ACC_W && my >= ay && my < ay + ACC_H) {
+            int row = (my - ay - 56) / 26;
+            if (row == 0) {
+                account_open = 0;
+                serial_write("wm: account open settings\n");
+                klog("wm: account open settings");
+                choose(SM_ACT_SETTINGS, "3");
+                return SM_ACT_SETTINGS;
+            }
+            if (row == 1) {
+                account_open = 0;
+                choose(SM_ACT_LOCK, NULL);
+                return SM_ACT_LOCK;
+            }
+            return SM_ACT_CONSUMED;
+        }
+        account_open = 0;
+        return SM_ACT_CONSUMED;
+    }
     if (ctx_open) {
         int ch = ctx_height_m();
         if (mx >= ctx_x && mx < ctx_x + CTX_W_M && my >= ctx_y && my < ctx_y + ch) {
@@ -1872,6 +1901,11 @@ int startmenu_click(int mx, int my, int W, int H)
         if (mx >= left + MENU_W - 234) {
             choose(SM_ACT_SHOW_DESKTOP, NULL);
             return SM_ACT_SHOW_DESKTOP;
+        }
+        account_open = !account_open;
+        if (account_open) {
+            serial_write("wm: account menu opened\n");
+            klog("wm: account menu opened");
         }
         return SM_ACT_CONSUMED;
     }
@@ -2464,6 +2498,47 @@ void startmenu_draw(int W, int H, int slide)
         gfx_round_rect(left + MENU_W - 58, fy + 7, 42, 34, 4, C_HOVER_M);
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16,
                        left + MENU_W - 46, fy + 14, C_INK_M);
+
+    /* Account flyout above the footer: avatar, name, account settings, lock. */
+    if (account_open) {
+        int ax = left + 10, ay = fy - ACC_H - 6;
+        gfx_shadow_round(ax, ay, ACC_W, ACC_H, 8, 20, 7, 140);
+        gfx_round_rect(ax, ay, ACC_W, ACC_H, 8, C_BORDER_M);
+        gfx_round_blend_rect(ax + 1, ay + 1, ACC_W - 2, ACC_H - 2, 7, C_WHITE_M, 242);
+        const char *pp = settings_account_photo();
+        int drew = 0;
+        if (pp && pp[0]) {
+            int iw = 0, ih = 0;
+            const uint8_t *src = photowin_decode_file(pp, &iw, &ih);
+            if (src && iw > 0 && ih > 0) {
+                for (int row = 0; row < 34; row++) {
+                    for (int col = 0; col < 34; col++) {
+                        int px = col * iw / 34, py = row * ih / 34;
+                        if (px >= iw) px = iw - 1;
+                        if (py >= ih) py = ih - 1;
+                        const uint8_t *q = src + (py * iw + px) * 3;
+                        gfx_pixel(ax + 14 + col, ay + 12 + row, gfx_rgb(q[0], q[1], q[2]));
+                    }
+                }
+                gfx_frame(ax + 14, ay + 12, 34, 34, C_BORDER_M);
+                drew = 1;
+            }
+        }
+        if (!drew) {
+            gfx_round_rect(ax + 14, ay + 12, 34, 34, 17, gfx_rgb(0xE8, 0xF1, 0xFB));
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 20), 20, ax + 21, ay + 19);
+        }
+        gfx_text_ui_ellipsis(ax + 58, ay + 14, settings_display_name(), ACC_W - 70, C_INK_M);
+        gfx_text_ui(ax + 58, ay + 30, settings_account_type() ? tr("standard_user") : tr("administrateur"), C_MUTED_M);
+        gfx_fill(ax + 12, ay + 54, ACC_W - 24, 1, C_BORDER_M);
+        int row0 = ay + 60, row1 = ay + 86;
+        int h0 = mx >= ax + 6 && mx < ax + ACC_W - 6 && my >= row0 && my < row0 + 24;
+        if (h0) gfx_round_rect(ax + 6, row0, ACC_W - 12, 24, 4, C_HOVER_M);
+        gfx_text_ui(ax + 16, row0 + 5, tr("compte_parametres"), C_INK_M);
+        int h1 = mx >= ax + 6 && mx < ax + ACC_W - 6 && my >= row1 && my < row1 + 24;
+        if (h1) gfx_round_rect(ax + 6, row1, ACC_W - 12, 24, 4, C_HOVER_M);
+        gfx_text_ui(ax + 16, row1 + 5, tr("verrouiller"), C_INK_M);
+    }
 
     /* Right-click context menu: rounded acrylic card with a soft shadow, a
      * separator above the last row and a hover highlight that follows the

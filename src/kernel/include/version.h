@@ -207,5 +207,6 @@
  * du shell (ls, cp, mv, rm, mkdir, tar, grep, ps, find...), option deja
  * presente non reproposee, -- seul liste tout, ligne longue redessinee sur
  * plusieurs lignes, scenario invite unixsh4 + test hote pty. */
-#define WC_VERSION "0.1.918"
+/* 0.1.919 : coquille, menu Demarrer : menu du compte (verrouillage prouve) et veille. */
+#define WC_VERSION "0.1.919"
 #endif

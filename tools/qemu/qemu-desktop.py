@@ -37613,6 +37613,88 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+
+def run_startacct916_scenario(iso, shot=None):
+    """Menu Demarrer 0.1.919 : menu du compte (avatar, parametres, verrouillage) et veille reelle."""
+    disk = _fresh_disk("startacct916")
+    log, monp, qmpp = ("/tmp/wc-startacct916.log", "/tmp/wc-startacct916-mon", "/tmp/wc-startacct916-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        left = menu_x()
+        top = menu_pinned_top(H)
+        fy = top + MENU_PIN_H - MENU_FOOTER_H
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(left + 100, fy + 20)
+        _settings_wait_after(log, mark, r"wm: account menu opened", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+        ax = left + 10
+        ay = fy - 150 - 6
+        mark = _log_size(log)
+        mon.click(ax + 80, ay + 72)
+        _settings_wait_after(log, mark, r"wm: account open settings", 20)
+        _settings_wait_after(log, mark, r"wm: start opened Parametres", 20)
+        time.sleep(0.3)
+        mon.key("alt-f4")
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(left + MENU_W - 36, fy + 24)
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        time.sleep(0.2)
+        px = W - 210 - 12
+        py = H - 48 - 176 - 8
+        mark = _log_size(log)
+        mon.click(px + 100, py + 151)
+        _settings_wait_after(log, mark, r"wm: power sleep", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(W // 2, H // 2)
+        _settings_wait_after(log, mark, r"wm: screen off wake click", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Second boot on the same disk: prove the account menu "Verrouiller".
+    log2, monp2, qmpp2 = ("/tmp/wc-startacct916-boot2.log", "/tmp/wc-startacct916-boot2-mon", "/tmp/wc-startacct916-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        left2 = menu_x()
+        top2 = menu_pinned_top(H2)
+        fy2 = top2 + MENU_PIN_H - MENU_FOOTER_H
+        sx2, sy2 = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx2, sy2)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(left2 + 100, fy2 + 20)
+        _settings_wait_after(log2, mark, r"wm: account menu opened", 20)
+        time.sleep(0.3)
+        ax2 = left2 + 10
+        ay2 = fy2 - 150 - 6
+        mark = _log_size(log2)
+        mon2.click(ax2 + 80, ay2 + 98)
+        _settings_wait_after(log2, mark, r"wm: account lock", 20)
+        _settings_wait_after(log2, mark, r"wm: locked", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startacct916 -> menu du compte (avatar, parametres, verrouillage), veille reelle et reveil")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -37916,6 +37998,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "startacct916":
+        run_startacct916_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)

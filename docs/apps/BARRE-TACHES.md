@@ -185,3 +185,21 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Menu Démarrer : menu du compte et veille — 0.1.919
+
+Le pied du menu Démarrer ouvre un menu de compte au clic sur l'avatar et le
+nom : photo ou icône, nom affiché, type de compte, « Paramètres du compte »
+(ouvre Paramètres > Comptes) et « Verrouiller » (verrouille la session). Le
+journal série donne `wm: account menu opened`, `wm: account open settings` ou
+`wm: account lock`.
+
+Le menu d'alimentation gagne une ligne « Veille » sous Éteindre : l'écran
+passe en veille et un clic le réveille vers l'écran de verrouillage. Journal
+`wm: power sleep`, puis `wm: screen off wake click` au réveil.
+
+Scénario QEMU `startacct916` : ouverture du menu de compte, clic sur
+« Paramètres du compte » (fenêtre Paramètres ouverte), ouverture du menu
+d'alimentation, clic sur « Veille » et clic de réveil ; second démarrage sur le
+même disque, ouverture du menu de compte et clic sur « Verrouiller »
+(`wm: account lock`, `wm: locked`).

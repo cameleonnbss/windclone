@@ -64,6 +64,8 @@ static const entry_t table[] = {
     { "system", "Système", "System" },
     { "personalization", "Personnalisation", "Personalization" },
     { "accounts", "Comptes", "Accounts" },
+    { "compte_parametres", "Paramètres du compte", "Account settings" },
+    { "verrouiller", "Verrouiller", "Lock" },
     { "applications", "Applications", "Apps" },
     { "applications_installees", "Applications installées", "Installed apps" },
     { "updates", "Mises à jour", "Updates" },
