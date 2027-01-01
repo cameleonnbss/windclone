@@ -89,5 +89,12 @@
  * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
  * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
 
-#define WC_VERSION "0.1.892"
+/* 0.1.894 : Parametres > Applications, desinstallation reelle : le bouton
+ * Desinstaller retire l'enregistrement du paquet de /var/lib/winget/installed.db
+ * et tous ses fichiers, supprime /bin/<nom> du magasin inscriptible (ou masque
+ * l'entree initrd), met a jour /uninstalled.ini et reconstruit la liste depuis
+ * le disque ; preuve QEMU dans uninstall et test-pe-seh (installe, desinstalle,
+ * fichier absent, liste 235 -> 234). */
+
+#define WC_VERSION "0.1.894"
 #endif

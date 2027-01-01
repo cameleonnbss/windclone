@@ -2934,10 +2934,76 @@ def main():
             print("  cap captures/pe-setup-02.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        # Real uninstall from Settings > Applications (lot 0.1.894): read the
+        # order the page logged, go to the page that holds tetris.exe, click
+        # its Desinstaller button, confirm, then prove the file is gone and
+        # the list changed (count - 1, no tetris.exe line).
+        seg = log_text()[smark:]
+        acount = re.search(r"settings: apps count=(\d+)", seg)
+        if not acount:
+            raise SystemExit("test-pe-seh: Settings did not log its apps count")
+        acount = int(acount.group(1))
+        apps = re.findall(r"settings: app (\S+) size=", seg)
+        if "tetris.exe" not in apps:
+            raise SystemExit("test-pe-seh: tetris.exe not in the Settings apps list")
+        aidx = apps.index("tetris.exe")
+        apage, tro = aidx // 26, aidx % 26
+        acol, arow = tro // 13, tro % 13
+        for want in range(1, apage + 1):
+            pmark = len(log_text())
+            mon.click(833, 596)         # Suivant button
+            require(r"settings: app page %d\b" % want, start=pmark, timeout=10.0,
+                    what="Settings apps Suivant -> page %d" % (want + 1))
+            time.sleep(0.35)
+        umark = len(log_text())
+        mon.click(556 + acol * 259, 226 + arow * 26)
+        require(r"settings: uninstall confirm tetris\.exe", start=umark, timeout=10.0,
+                what="Desinstaller opens the confirmation for tetris.exe")
+        time.sleep(0.35)
+        umark = len(log_text())
+        mon.click(700, 429)             # Desinstaller in the modal
+        require(r"settings: app package removed tetris files=1", start=umark, timeout=10.0,
+                what="Settings uninstall removed the tetris package record")
+        require(r"settings: app file removed /bin/tetris\.exe", start=umark, timeout=10.0,
+                what="Settings uninstall removed /bin/tetris.exe from disk")
+        require(r"settings: app uninstalled tetris\.exe", start=umark, timeout=10.0,
+                what="Settings reports tetris.exe uninstalled")
+        require(r"settings: app menu entry removed tetris\.exe", start=umark, timeout=10.0,
+                what="Settings removed the app menu entry")
+        time.sleep(0.5)
+        after = log_text()[umark:]
+        cm = re.search(r"settings: apps count=(\d+)", after)
+        if not cm or int(cm.group(1)) != acount - 1:
+            raise SystemExit("test-pe-seh: Settings apps count did not drop "
+                             "after uninstall (%s -> %s)"
+                             % (acount, cm.group(1) if cm else "none"))
+        if "settings: app tetris.exe size=" in after:
+            raise SystemExit("test-pe-seh: tetris.exe still listed after Settings uninstall")
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-setup-03-uninstalled.png"),
+                          90, 50, 830, 680)
+            print("  cap captures/pe-setup-03-uninstalled.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
         mon.click(886, 72)          # close Settings (X button)
         time.sleep(0.9)
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
         time.sleep(0.3)
+        fmark = len(log_text())
+        mon.type_text("ls /bin/tetris.exe\n")
+        require(r"ls: cannot access '/bin/tetris\.exe", start=fmark, timeout=15.0,
+                what="ls confirms /bin/tetris.exe is really gone from disk")
+        # Reinstall with Setup.exe so the winget uninstall below has its package.
+        rmark = len(log_text())
+        mon.type_text("perun /apps/Setup.exe\n")
+        require(r"pe-setup: OK setup", start=rmark, timeout=40.0,
+                what="Setup.exe reinstalled tetris after the Settings uninstall")
+        time.sleep(0.3)
+        mon.qmp.key_event("ret", True)
+        time.sleep(0.1)
+        mon.qmp.key_event("ret", False)
+        require(r"pe: exit=0", start=rmark, timeout=40.0,
+                what="Setup reinstall after Settings uninstall exit=0")
         # Real uninstall: winget uninstall removes /bin/tetris.exe and the record.
         umark = len(log_text())
         mon.type_text("winget uninstall tetris\n")

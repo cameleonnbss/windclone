@@ -25416,6 +25416,10 @@ def run_uninstall_scenario(iso, shot=None):
         _ui_open_settings_page(mon, log, 4, "applications")
         _settings_wait(log, r"settings: app note size=\d+ system=1", 20)
         _settings_wait(log, r"settings: app audiotest size=\d+ system=0", 20)
+        first = re.search(r"settings: apps count=(\d+)", open(log, errors="replace").read())
+        if not first:
+            raise SystemExit("uninstall: Settings did not log its apps count")
+        acount = int(first.group(1))
         time.sleep(0.5)
         mon.shot("/tmp/wc-uninstall-applications.png")
         # System app: the row says Non desinstallable and refuses.
@@ -25434,6 +25438,14 @@ def run_uninstall_scenario(iso, shot=None):
         mon.click(700, 429)                     # Desinstaller in the modal
         _settings_wait_after(log, mark, r"settings: app uninstalled audiotest", 20)
         _settings_wait_after(log, mark, r"settings: uninstalled audiotest", 20)
+        _settings_wait_after(log, mark, r"settings: app files hidden /bin/audiotest initrd=1", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        cm = re.search(r"settings: apps count=(\d+)", seg)
+        if not cm or int(cm.group(1)) != acount - 1:
+            raise SystemExit("uninstall: Settings apps count did not drop after uninstall (%d -> %s)"
+                             % (acount, cm.group(1) if cm else "none"))
+        if "settings: app audiotest size=" in seg:
+            raise SystemExit("uninstall: audiotest still listed in Settings after uninstall")
         time.sleep(0.5)
         mon.shot("/tmp/wc-uninstall-apres.png")
         if shot:
@@ -25486,7 +25498,7 @@ def run_uninstall_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-uninstall-redemarrage.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: uninstall -> tailles, app systeme Non desinstallable, confirmation retire audiotest du menu Demarrer et persiste")
+    print("    ok: uninstall -> tailles, app systeme Non desinstallable, confirmation retire audiotest du disque, de la liste et du menu Demarrer, persiste")
 
 
 def run_photofullscreen_scenario(iso, shot=None):
