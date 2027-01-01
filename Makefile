@@ -596,6 +596,26 @@ build/gzip: build/gzip.o build/miniz_wc.o linkers/user.ld
 build/tar: build/tar.o build/miniz_wc.o build/bz2_wc.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/tar.o build/miniz_wc.o build/bz2_wc.o
 
+# Archives ZIP et compression bzip2/xz (0.1.900, issue #324).
+build/zip: build/zip.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/zip.o build/miniz_wc.o
+build/unzip: build/unzip.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/unzip.o build/miniz_wc.o
+build/bzip2: build/bzip2.o build/bz2_wc.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/bzip2.o build/bz2_wc.o build/miniz_wc.o
+build/xz: build/xz.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/xz.o build/miniz_wc.o
+
+USER_BINS += build/zip build/bunzip2 build/bzcat build/xz build/unxz build/xzcat
+build/bunzip2: build/bzip2
+	@cp build/bzip2 build/bunzip2
+build/bzcat: build/bzip2
+	@cp build/bzip2 build/bzcat
+build/unxz: build/xz
+	@cp build/xz build/unxz
+build/xzcat: build/xz
+	@cp build/xz build/xzcat
+
 # libbzip2 1.0.8 (lot 17) : vendor/bzip2/ inclus par bz2_wc.c.
 build/bz2_wc.o: src/user/bz2_wc.c src/user/bz2_wc.h vendor/bzip2/bzlib.h vendor/bzip2/bzlib_private.h $(USER_HDRS)
 	@mkdir -p build
@@ -608,6 +628,10 @@ build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h src/user/miniz_
 	$(CC) -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/gzip_test.c src/user/miniz_wc.c
 
 # Real /bin/gzip host binary (CLI interop with the system gzip, 0.1.822).
+build/miniz_wc_host.o: src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -c src/user/miniz_wc.c -o build/miniz_wc_host.o
+
 build/gzip_host_bin: src/user/gzip.c src/user/gzip_core.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/gzipapp_sys.o
@@ -617,6 +641,40 @@ build/gzip_host_bin: src/user/gzip.c src/user/gzip_core.h src/user/miniz_wc.c sr
 	$(CC) -o $@ build/gzip_host.o build/miniz_wc_host.o build/gzipapp_sys.o build/gzipapp_argv.o
 
 # Host test for the ustar header core (/bin/tar, 0.1.546).
+# Real /bin/zip and /bin/unzip host binaries (interop with the system zip).
+build/zip_host_bin: src/user/zip.c src/user/gzip_core.h src/user/miniz_wc.h build/miniz_wc_host.o tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/zipapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/zipapp_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/zip.c -o build/zip_host.o
+	$(CC) -o $@ build/zip_host.o build/miniz_wc_host.o build/zipapp_sys.o build/zipapp_argv.o
+
+build/unzip_host_bin: src/user/unzip.c src/user/gzip_core.h src/user/miniz_wc.h build/miniz_wc_host.o tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/unzipapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/unzipapp_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/unzip.c -o build/unzip_host.o
+	$(CC) -o $@ build/unzip_host.o build/miniz_wc_host.o build/unzipapp_sys.o build/unzipapp_argv.o
+
+# Real /bin/bzip2 and /bin/xz host binaries (interop with the system tools).
+build/bz2_wc_host.o: src/user/bz2_wc.c src/user/bz2_wc.h vendor/bzip2/bzlib.h vendor/bzip2/bzlib_private.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -c src/user/bz2_wc.c -o build/bz2_wc_host.o
+
+build/bzip2_host_bin: src/user/bzip2.c src/user/bz2_wc.c src/user/bz2_wc.h build/bz2_wc_host.o tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/bzip2app_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/bzip2app_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/bzip2.c -o build/bzip2_host.o
+	$(CC) -o $@ build/bzip2_host.o build/bz2_wc_host.o build/bzip2app_sys.o build/bzip2app_argv.o
+
+build/xz_host_bin: src/user/xz.c src/user/xz_core.h src/user/xz_config.h vendor/xz-embedded/xz_dec_stream.c vendor/xz-embedded/xz_dec_lzma2.c vendor/xz-embedded/xz_dec_bcj.c vendor/xz-embedded/xz_crc32.c vendor/xz-embedded/xz_crc64.c vendor/xz-embedded/xz_sha256.c tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/xzapp_sys.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/xzapp_argv.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/xz.c -o build/xz_host.o
+	$(CC) -o $@ build/xz_host.o build/xzapp_sys.o build/xzapp_argv.o
+
 build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -o $@ tests/cxx/tar_test.c
@@ -784,7 +842,7 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
+test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin
 	./build/pax_core_test
 	./build/devices_test
 	./build/part_test
@@ -821,6 +879,7 @@ test-cxx: check-captures build/devices_test build/part_test build/cat_host_bin b
 	sh tests/host/text_tests.sh build
 	sh tests/host/coreutils_tests.sh build
 	sh tests/host/gzip_host_tests.sh build
+	sh tests/host/compress_host_tests.sh build
 	sh tests/host/toybox_tests.sh build
 	sh tests/host/tar_tests.sh build
 	sh tests/host/utimes_tests.sh build

@@ -92,7 +92,7 @@ int wc_bz2_compress(const unsigned char *in, unsigned long len,
                     unsigned char *out, unsigned long cap,
                     unsigned long *outlen)
 {
-    if (len == 0 || cap == 0)
+    if (cap == 0)
         return -1;
     wc_bz_used = 0;
     bz_stream s;
@@ -111,7 +111,9 @@ int wc_bz2_compress(const unsigned char *in, unsigned long len,
     int r = BZ2_bzCompressInit(&s, 1, 0, 0);
     if (r != BZ_OK)
         return -1;
-    r = BZ2_bzCompress(&s, BZ_FINISH);
+    do {
+        r = BZ2_bzCompress(&s, BZ_FINISH);
+    } while (r == BZ_FINISH_OK);
     if (r != BZ_STREAM_END) {
         BZ2_bzCompressEnd(&s);
         return -1;
