@@ -28027,6 +28027,57 @@ def run_exsearch_scenario(iso, shot=None):
     print("    ok: exsearch -> recherche nom/type/date/taille, resultats filtres tries, tri par clic sur les en-tetes")
 
 
+def run_exdeep_scenario(iso, shot=None):
+    """Explorer: la recherche par nom couvre le dossier affiche et ses
+    sous-dossiers, avec le chemin relatif dans les resultats."""
+    disk = _fresh_disk("exdeep")
+    log, monp, qmpp = ("/tmp/wc-exdeep.log", "/tmp/wc-exdeep-mon", "/tmp/wc-exdeep-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Profond\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Profond", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Profond/Sous\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Profond/Sous", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo cible > /docs/Profond/Sous/rapport-cible.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo racine > /docs/Profond/visible.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait(log, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Profond")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address docs/Profond", 20)
+        _settings_wait(log, r"wm: explorer rows 2", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(760, 187)
+        _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
+        mark = _log_size(log)
+        mon.type_text("cible")
+        _settings_wait_after(log, mark, r'wm: explorer search "cible" 1 results recursive', 20)
+        _settings_wait_after(log, mark, r'explorer: search results 1', 20)
+        _settings_wait_after(log, mark, r'explorer: search order Sous/rapport-cible\.txt', 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exdeep.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer status items=2 ", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exdeep -> recherche recursive dans le dossier courant (sous-dossier inclus, chemin relatif, retour au dossier)")
+
+
 def run_regimport_scenario(iso, shot=None):
     """Registry editor: ready templates, export REGEDIT4, import with merge
     confirmation and cancel."""
@@ -38054,6 +38105,7 @@ def main():
             ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),
             ("exsearch", run_exsearch_scenario),
+            ("exdeep", run_exdeep_scenario),
             ("regimport", run_regimport_scenario),
             ("soundpage", run_soundpage_scenario),
             ("idlelock", run_idlelock_scenario),
