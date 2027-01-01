@@ -2,8 +2,10 @@
 
 Builds an ISO variant whose first entry is the real "WindClone (installation
 automatique)" menu entry, with an answer file (lang, keyboard, disk, user,
-password) in boot/autoinstall.cfg plus command-line overrides on the entry
-(`autoinstall.lang=en autoinstall.keyboard=qwerty autoinstall.password=secret`).
+password, theme, accent) in boot/autoinstall.cfg plus command-line overrides
+on the entry (`autoinstall.lang=en`, `autoinstall.keyboard=qwerty`,
+`autoinstall.password=secret`, `autoinstall.theme=dark`,
+`autoinstall.accent=orange`).
 QEMU then boots with a blank disk and the test sends NO key and NO mouse
 event at all: the installer reads the answer file + cmdline, writes the disk,
 shows its progress/done screens, reboots itself, and the installed disk is
@@ -40,11 +42,14 @@ def main():
               "disk=first\n"
               "partition=data0x99\n"
               "user=user\n"
-              "password=filepass\n")
+              "password=filepass\n"
+              "theme=light\n"
+              "accent=bleu\n")
     cfg.close()
     variant = H.mkiso_variant(
         "/tmp/wc-autoinstall.iso", "installation automatique", cfg.name,
-        "autoinstall.lang=en autoinstall.keyboard=qwerty autoinstall.password=secret")
+        "autoinstall.lang=en autoinstall.keyboard=qwerty autoinstall.password=secret"
+        " autoinstall.theme=dark autoinstall.accent=orange")
 
     log, monp, qmpp = ("/tmp/wc-autoe2e-install.log",
                        "/tmp/wc-autoe2e-install-mon",
@@ -57,8 +62,8 @@ def main():
         qd._settings_wait(log, r"boot: autoinstall mode selected", 20)
         qd._settings_wait(log, r"boot: autoinstall answer file loaded", 20)
         qd._settings_wait(log, r"installer: opened", 30)
-        qd._settings_wait(log, r"installer: auto config source=answerfile\+cmdline lang=en keyboard=qwerty disk=first partition=data0x99 user=user password=1", 20)
-        qd._settings_wait(log, r"installer: summary lang=en keyboard=qwerty disk=primary master partition=data0x99 user=user password=1", 20)
+        qd._settings_wait(log, r"installer: auto config source=answerfile\+cmdline lang=en keyboard=qwerty disk=first partition=data0x99 user=user password=1 theme=dark accent=3", 20)
+        qd._settings_wait(log, r"installer: summary lang=en keyboard=qwerty disk=primary master partition=data0x99 user=user password=1 theme=dark accent=3", 20)
         qd._settings_wait(log, r"installer: auto start", 20)
         qd._settings_wait(log, r"installer: installing", 20)
         try:
@@ -99,6 +104,8 @@ def main():
     settings = files.get("settings.ini", b"").decode(errors="replace")
     if "nom=user" not in settings or "lang=1" not in settings:
         raise SystemExit("autoinstall: settings.ini unexpected: %r" % settings)
+    if "theme=1" not in settings or "accent=3" not in settings:
+        raise SystemExit("autoinstall: settings.ini missing cmdline personalization: %r" % settings)
     if b"user" not in files.get("etc/accounts", b""):
         raise SystemExit("autoinstall: etc/accounts has no user account")
     print("    ok: autoinstall -> disk valid (wc-fsck ok), etc/keyboard=qwerty, settings lang=en, account user")
