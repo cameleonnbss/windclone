@@ -21,6 +21,7 @@ struct tfile {
     int      used;
     int      isdir;      /* a name other names use as a prefix; no bytes */
     int      isfifo;     /* named FIFO marker entry                     */
+    int      issock;     /* AF_UNIX socket marker entry                 */
     int      fifo_id;    /* pipe object backing the FIFO, -1 if none   */
     uint32_t gen;        /* bumped on every create; 0 means this slot is free */
     char     name[TMPFS_NAME_MAX];
@@ -242,6 +243,7 @@ static void store_purge(int sid)
         if (pool[i].isfifo && pool[i].fifo_id >= 0)
             pipe_destroy(pool[i].fifo_id);
         pool[i].isfifo = 0;
+        pool[i].issock = 0;
         pool[i].fifo_id = -1;
         pool[i].name[0] = '\0';
         pool[i].owner[0] = '\0';
@@ -406,6 +408,7 @@ int tmpfs_create(const char *name)
         pool[i].gen++;
         pool[i].isdir = 0;
         pool[i].isfifo = 0;
+        pool[i].issock = 0;
         pool[i].fifo_id = -1;
         for (unsigned bi = 0; bi < TMPFS_BLOCKS_PER_FILE; bi++)
             pool[i].blocks[bi] = 0xFFFFu;
@@ -465,10 +468,31 @@ int tmpfs_mkfifo(const char *name)
     int idx = tmpfs_create(name);
     if (idx >= 0) {
         pool[idx].isfifo = 1;
+        pool[idx].issock = 0;
         pool[idx].fifo_id = -1;
         pool[idx].mode = 0010644;
     }
     return idx;
+}
+
+int tmpfs_mksock(const char *name)
+{
+    int idx = tmpfs_create(name);
+    if (idx >= 0) {
+        pool[idx].isfifo = 0;
+        pool[idx].issock = 1;
+        pool[idx].fifo_id = -1;
+        pool[idx].mode = 0140644;
+    }
+    return idx;
+}
+
+int tmpfs_issock(const char *name)
+{
+    int idx = find_by_name(name);
+    if (idx < 0)
+        return 0;
+    return pool[idx].issock ? 1 : 0;
 }
 
 int tmpfs_isfifo(const char *name)
@@ -530,6 +554,7 @@ int tmpfs_remove(const char *name)
     pool[idx].used = 0;
     pool[idx].isdir = 0;
     pool[idx].isfifo = 0;
+    pool[idx].issock = 0;
     pool[idx].fifo_id = -1;
     pool[idx].name[0] = '\0';
     pool[idx].owner[0] = '\0';
@@ -1119,7 +1144,7 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
         out->name[l] = '\0';
         out->namelen = l;
         out->size = pool[i].isdir ? 0 : pool[i].size;
-        out->flags = (pool[i].isdir ? WC_ENTRY_DIR : 0) | (pool[i].isfifo ? WC_ENTRY_FIFO : 0) | (pool[i].hidden ? WC_ENTRY_HIDDEN : 0);
+        out->flags = (pool[i].isdir ? WC_ENTRY_DIR : 0) | (pool[i].isfifo ? WC_ENTRY_FIFO : 0) | (pool[i].issock ? WC_ENTRY_SOCK : 0) | (pool[i].hidden ? WC_ENTRY_HIDDEN : 0);
         return 0;
     }
     return WC_ENOENT;

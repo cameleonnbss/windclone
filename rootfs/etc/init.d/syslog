@@ -12,8 +12,6 @@ case "$1" in
      fi
    fi
    rm -f /dev/log
-   /bin/mkfifo /dev/log 2>/dev/null
-   chmod 666 /dev/log 2>/dev/null
    /bin/syslogd > /var/log/syslogd.out 2>&1 &
    echo $! > "$P"
    ;;
@@ -22,6 +20,7 @@ case "$1" in
      kill "$(cat "$P")" 2>/dev/null
      rm -f "$P"
    fi
+   rm -f /dev/log 2>/dev/null
    ;;
  reload)
    if [ -f "$P" ]; then

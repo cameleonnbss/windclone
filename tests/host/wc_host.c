@@ -16,6 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <poll.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
@@ -99,6 +102,8 @@ static void host_store_stat(const struct stat *st, struct wc_stat *out)
         out->type = WC_ENTRY_LINK;
     else if (S_ISFIFO(st->st_mode))
         out->type = WC_ENTRY_FIFO;
+    else if (S_ISSOCK(st->st_mode))
+        out->type = WC_ENTRY_SOCK;
     else
         out->type = 0;
 }
@@ -198,6 +203,63 @@ static void host_dispatch(int sig)
         void (*fn)(int) = (void (*)(int))(uintptr_t)sa->sa_handler;
         fn(sig);
     }
+}
+
+
+/* --- AF_UNIX socket emulation for host userland tests (0.1.907) --------- */
+#define HOST_SOCK_MAX 4096
+static int host_sock_dom[HOST_SOCK_MAX];
+static int host_sock_typ[HOST_SOCK_MAX];
+static int host_sock_pair[HOST_SOCK_MAX];
+static char host_sock_bound[HOST_SOCK_MAX][160];
+
+static void host_sock_note(int fd, int dom, int typ)
+{
+    if (fd >= 0 && fd < HOST_SOCK_MAX) {
+        host_sock_dom[fd] = dom;
+        host_sock_typ[fd] = typ;
+        host_sock_pair[fd] = 0;
+        host_sock_bound[fd][0] = '\0';
+    }
+}
+
+static int host_sock_domain(int fd)
+{
+    if (fd >= 0 && fd < HOST_SOCK_MAX)
+        return host_sock_dom[fd];
+    return 0;
+}
+
+static long long host_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int host_poll_fd(int fd, short events, long timeout_ms)
+{
+    struct pollfd p;
+    p.fd = fd;
+    p.events = events;
+    p.revents = 0;
+    int r;
+    do {
+        r = poll(&p, 1, timeout_ms > 0 ? (int)timeout_ms : 0);
+    } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+static int host_un_addr(struct sockaddr_un *sa, const char *path)
+{
+    memset(sa, 0, sizeof *sa);
+    sa->sun_family = AF_UNIX;
+    const char *mapped = host_map_path(path);
+    if (mapped == NULL || strlen(mapped) >= sizeof sa->sun_path)
+        return -ENAMETOOLONG;
+    size_t ml = strlen(mapped);
+    memcpy(sa->sun_path, mapped, ml + 1);
+    return 0;
 }
 
 long wc_call1(long nr, long a0)
@@ -676,6 +738,220 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         host_prio_val[spid] = (int)a1;
         host_prio_set[spid] = 1;
         return 0;
+    }
+    case SYS_SOCKET: {
+        int dom = (a0 == WC_AF_UNIX) ? AF_UNIX : (a0 == WC_AF_INET) ? AF_INET : -1;
+        int typ = (a1 == WC_SOCK_STREAM) ? SOCK_STREAM :
+                  (a1 == WC_SOCK_DGRAM) ? SOCK_DGRAM : -1;
+        if (dom < 0)
+            return -EAFNOSUPPORT;
+        if (typ < 0)
+            return -EINVAL;
+        int fd = socket(dom, typ, 0);
+        if (fd < 0)
+            return neg_errno();
+        host_sock_note(fd, dom, typ);
+        return fd;
+    }
+    case SYS_SOCKETPAIR: {
+        int dom = (a0 == WC_AF_UNIX) ? AF_UNIX : -1;
+        int typ = (a1 == WC_SOCK_STREAM) ? SOCK_STREAM :
+                  (a1 == WC_SOCK_DGRAM) ? SOCK_DGRAM : -1;
+        if (dom < 0)
+            return -EAFNOSUPPORT;
+        if (typ < 0 || a3 == 0)
+            return -EINVAL;
+        int fds[2];
+        if (socketpair(AF_UNIX, typ, 0, fds) < 0)
+            return neg_errno();
+        host_sock_note(fds[0], AF_UNIX, typ);
+        host_sock_note(fds[1], AF_UNIX, typ);
+        host_sock_pair[fds[0]] = 1;
+        host_sock_pair[fds[1]] = 1;
+        ((int *)a3)[0] = fds[0];
+        ((int *)a3)[1] = fds[1];
+        return 0;
+    }
+    case SYS_BIND: {
+        int fd = (int)a0;
+        if (host_sock_domain(fd) == AF_UNIX) {
+            struct sockaddr_un sa;
+            const char *path = (const char *)a1;
+            if (path == NULL)
+                return -EINVAL;
+            int er = host_un_addr(&sa, path);
+            if (er < 0)
+                return er;
+            if (fd >= 0 && fd < HOST_SOCK_MAX && host_sock_pair[fd])
+                return -EINVAL;
+            if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0)
+                return neg_errno();
+            if (fd >= 0 && fd < HOST_SOCK_MAX) {
+                size_t bl = strlen(sa.sun_path);
+                if (bl >= sizeof host_sock_bound[0])
+                    bl = sizeof host_sock_bound[0] - 1;
+                memcpy(host_sock_bound[fd], sa.sun_path, bl);
+                host_sock_bound[fd][bl] = '\0';
+            }
+            return 0;
+        }
+        return -EOPNOTSUPP;
+    }
+    case SYS_LISTEN:
+        if (listen((int)a0, (int)a1) < 0)
+            return neg_errno();
+        return 0;
+    case SYS_ACCEPT: {
+        int fd = (int)a0;
+        long timeout = (long)(int32_t)a2;
+        long long deadline = host_now_ms() + (timeout > 0 ? timeout : 0);
+        for (;;) {
+            long rem = timeout > 0 ? deadline - host_now_ms() : 0;
+            if (timeout > 0 && rem < 0)
+                rem = 0;
+            int pr = host_poll_fd(fd, POLLIN, rem);
+            if (pr < 0)
+                return neg_errno();
+            if (pr == 0)
+                return -EAGAIN;
+            int child = accept(fd, NULL, NULL);
+            if (child < 0) {
+                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                    continue;
+                return neg_errno();
+            }
+            host_sock_note(child, AF_UNIX, host_sock_typ[fd]);
+            if (a1 != 0) {
+                struct wc_udp_addr *peer = (struct wc_udp_addr *)a1;
+                memset(peer, 0, sizeof *peer);
+            }
+            return child;
+        }
+    }
+    case SYS_CONNECT: {
+        int fd = (int)a0;
+        if (host_sock_domain(fd) == AF_UNIX) {
+            struct sockaddr_un sa;
+            int er = host_un_addr(&sa, (const char *)a1);
+            if (er < 0)
+                return er;
+            if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+                if (errno == ENOENT || errno == EPROTOTYPE)
+                    return -ECONNREFUSED;
+                return neg_errno();
+            }
+            return 0;
+        }
+        return -EOPNOTSUPP;
+    }
+    case SYS_SEND: {
+        int fd = (int)a0;
+        const void *buf = (const void *)a1;
+        size_t len = (size_t)a2;
+        long timeout = (long)(int32_t)a3;
+        long long deadline = host_now_ms() + (timeout > 0 ? timeout : 0);
+        size_t done = 0;
+        while (done < len) {
+            ssize_t n = send(fd, (const char *)buf + done, len - done,
+                             MSG_DONTWAIT);
+            if (n > 0) {
+                done += (size_t)n;
+                continue;
+            }
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                if (timeout <= 0)
+                    return done > 0 ? (long)done : -EAGAIN;
+                long rem = deadline - host_now_ms();
+                if (rem <= 0)
+                    return done > 0 ? (long)done : -EAGAIN;
+                int pr = host_poll_fd(fd, POLLOUT, rem);
+                if (pr <= 0)
+                    return done > 0 ? (long)done : (pr < 0 ? neg_errno() : -EAGAIN);
+                continue;
+            }
+            return done > 0 ? (long)done : neg_errno();
+        }
+        return (long)done;
+    }
+    case SYS_RECV: {
+        int fd = (int)a0;
+        void *buf = (void *)a1;
+        size_t cap = (size_t)a2;
+        long timeout = (long)(int32_t)a3;
+        if (cap == 0)
+            return -EINVAL;
+        int pr = host_poll_fd(fd, POLLIN, timeout);
+        if (pr < 0)
+            return neg_errno();
+        if (pr == 0)
+            return -EAGAIN;
+        ssize_t n;
+        do {
+            n = recv(fd, buf, cap, MSG_DONTWAIT);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0)
+            return neg_errno();
+        return (long)n;
+    }
+    case SYS_SENDTO: {
+        int fd = (int)a0;
+        struct wc_udp_msg *m = (struct wc_udp_msg *)a1;
+        if (m == NULL)
+            return -EINVAL;
+        if (host_sock_domain(fd) == AF_UNIX) {
+            struct sockaddr_un sa;
+            uint64_t ppath = m->dst_path != 0 ? m->dst_path
+                                              : (uint64_t)m->dst_ip;
+            int er = host_un_addr(&sa, (const char *)(uintptr_t)ppath);
+            if (er < 0)
+                return er;
+            ssize_t n = sendto(fd, (const void *)(uintptr_t)m->buf,
+                               (size_t)m->len, 0, (struct sockaddr *)&sa,
+                               sizeof sa);
+            if (n < 0)
+                return neg_errno();
+            return (long)n;
+        }
+        return -EOPNOTSUPP;
+    }
+    case SYS_RECVFROM: {
+        int fd = (int)a0;
+        struct wc_recvfrom_req *req = (struct wc_recvfrom_req *)a1;
+        if (req == NULL || req->buf == 0 || req->cap == 0)
+            return -EINVAL;
+        int pr = host_poll_fd(fd, POLLIN, req->timeout_ms);
+        if (pr < 0)
+            return neg_errno();
+        if (pr == 0)
+            return -EAGAIN;
+        ssize_t n;
+        do {
+            n = recvfrom(fd, (void *)(uintptr_t)req->buf, (size_t)req->cap,
+                         MSG_DONTWAIT, NULL, NULL);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0)
+            return neg_errno();
+        if (req->from != 0) {
+            struct wc_udp_addr from;
+            memset(&from, 0, sizeof from);
+            memcpy((void *)(uintptr_t)req->from, &from, sizeof from);
+        }
+        return (long)n;
+    }
+    case SYS_SOCK_CLOSE: {
+        int fd = (int)a0;
+        int r = close(fd) < 0 ? neg_errno() : 0;
+        if (fd >= 0 && fd < HOST_SOCK_MAX) {
+            if (host_sock_bound[fd][0] != '\0')
+                unlink(host_sock_bound[fd]);
+            host_sock_dom[fd] = 0;
+            host_sock_typ[fd] = 0;
+            host_sock_pair[fd] = 0;
+            host_sock_bound[fd][0] = '\0';
+        }
+        return r;
     }
     case SYS_MKNOD: {
         const char *path = (const char *)a0;

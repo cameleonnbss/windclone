@@ -176,17 +176,32 @@ void _start(int argc, char **argv)
     sl_app(wire, &n, (int)sizeof wire, msg);
     sl_appc(wire, &n, (int)sizeof wire, '\n');
 
-    long fd = wc_open_flags("/dev/log", WC_O_WRONLY);
-    if (fd < 0) {
-        ut_err("logger: cannot open /dev/log (is syslogd running?)\n");
+    long sock = wc_socket(WC_AF_UNIX, WC_SOCK_DGRAM, 0);
+    if (sock < 0) {
+        ut_err("logger: cannot create AF_UNIX socket\n");
         wc_exit(1);
     }
-    if (ut_write_all(fd, wire, n) != 0) {
-        wc_close(fd);
-        ut_err("logger: write error on /dev/log\n");
+    long cr = wc_connect_path(sock, "/dev/log", 0);
+    if (cr < 0) {
+        if (cr == WC_ECONNREFUSED)
+            ut_err("logger: cannot connect to /dev/log: connection refused (is syslogd running?)\n");
+        else
+            ut_err("logger: cannot connect to /dev/log\n");
+        wc_sock_close(sock);
         wc_exit(1);
     }
-    wc_close(fd);
+    long sr = wc_send(sock, wire, n, 1000);
+    if (sr != n) {
+        if (sr == WC_EMSGSIZE)
+            ut_err("logger: message too long for /dev/log\n");
+        else if (sr == WC_ECONNREFUSED)
+            ut_err("logger: cannot send to /dev/log: connection refused\n");
+        else
+            ut_err("logger: write error on /dev/log\n");
+        wc_sock_close(sock);
+        wc_exit(1);
+    }
+    wc_sock_close(sock);
     if (also_stderr) {
         ut_err(msg);
         ut_err("\n");

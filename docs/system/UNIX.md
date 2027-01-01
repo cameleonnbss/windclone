@@ -3047,3 +3047,36 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   syslog/messages (pas de curseur persistant). QEMU absent du bac à sable :
   le scénario invité `unixsyslog` (`rootfs/tmp/unixsyslog.sh`) est fourni mais
   n'a pas été rejoué ici.
+
+## Base Unix 0.1.907 : sockets Unix AF_UNIX et /dev/log réel (issue #361)
+
+- Noyau : `socket(AF_UNIX, SOCK_DGRAM|SOCK_STREAM, 0)`, `socketpair`, `bind`
+  sur un chemin du système de fichiers, `connect`, `send`/`recv`,
+  `sendto`/`recvfrom` pour les datagrammes, `listen`/`accept` avec file de
+  connexions pour `SOCK_STREAM`, et `close` (ou mort du processus) qui retire
+  le chemin. Un `bind` sur un chemin déjà présent renvoie `EADDRINUSE` ; un
+  `connect` sans auditeur renvoie `ECONNREFUSED`. Les chemins sont des
+  marqueurs tmpfs `S_IFSOCK` visibles par `stat`/`ls` et testables avec
+  `[ -S ]`.
+- Datagrammes : file par socket (16 × 1024 octets) et pool global de 64
+  messages, donc 10 messages d'affilée ne sont pas perdus même si le lecteur
+  démarre après l'écrivain. Flux : deux anneaux de 4 Kio par connexion
+  (12 connexions) et file `accept_q` par listener.
+- `syslogd` crée un vrai socket `AF_UNIX`/`SOCK_DGRAM` sur `/dev/log` (plus de
+  FIFO ; `/etc/init.d/syslog` retire seulement l'ancien chemin puis lance le
+  démon). `logger` s'y connecte et écrit les mêmes messages `<PRI>TAG[PID]` ;
+  les fichiers, le format, `logrotate` et `journalctl` sont inchangés. En cas
+  d'erreur, `logger` affiche `connection refused` ou `address already in use`.
+- API utilisateur : `wc_socket`, `wc_socketpair`, `wc_bind_path`/`wc_bind_unix`,
+  `wc_connect_path`/`wc_connect_unix`, `wc_send`, `wc_recv`,
+  `wc_sendto_path`/`wc_sendto_unix`, `wc_recvfrom`, `wc_listen`, `wc_accept`,
+  `wc_close`. `struct wc_udp_msg` porte `dst_path` pour le chemin complet.
+- Tests : `tests/host/unix_socket_host_test.c` (53 contrôles noyau),
+  `tests/host/unix_socket_user_host_test.sh` (outils réels sur sockets POSIX :
+  socketpair, erreurs, 10 datagrammes, lecteur tardif, flux, `syslogd` +
+  10 messages `logger`), `make test-unixsock-host`. Invité :
+  `rootfs/tmp/unixsock.sh` et `rootfs/tmp/unixsyslog.sh` (scénarios QEMU
+  `unixsock` et `unixsyslog`).
+- Limites : le chemin source d'un `recvfrom` AF_UNIX n'est pas exposé
+  (`ip`/`port` à 0), pas de socket abstrait `@nom`, et QEMU absent du bac à
+  sable : les scénarios invités sont fournis mais n'ont pas été rejoués ici.

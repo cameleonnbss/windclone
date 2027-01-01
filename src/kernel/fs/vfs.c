@@ -2246,6 +2246,37 @@ int64_t vfs_mkfifo(const char *path)
     return 0;
 }
 
+int64_t vfs_mksock(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0)
+        return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    if (link_find(rpath) >= 0)
+        return WC_EEXIST;
+    char name[TMPFS_NAME_MAX];
+    if (unixfs_isdir(rpath) == 1 || procfs_exists(rpath))
+        return WC_EEXIST;
+    int64_t r = store_only(rpath, name, sizeof name);
+    if (r < 0)
+        return r;
+    int made = tmpfs_mksock(name);
+    if (made < 0)
+        return made;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    tmpfs_set_uidgid(made, cuid, cgid);
+    return 0;
+}
+
 int64_t vfs_fifo_id(const char *path)
 {
     if (path == NULL || path[0] == '\0')
@@ -2600,7 +2631,8 @@ static int utime_tmpfs_target(const char *path, struct wc_stat *st_out,
         st_out->uid = tmpfs_uid(idx);
         st_out->gid = tmpfs_gid(idx);
         st_out->type = tmpfs_isdir(name) == 1 ? WC_ENTRY_DIR
-                     : (tmpfs_isfifo(name) ? WC_ENTRY_FIFO : 0);
+                     : (tmpfs_isfifo(name) ? WC_ENTRY_FIFO
+                     : (tmpfs_issock(name) ? WC_ENTRY_SOCK : 0));
         if (tmpfs_isdir(name) == 1)
             st_out->size = 0;
     }

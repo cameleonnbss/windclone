@@ -13,10 +13,15 @@
 
 #include <stdint.h>
 
+#ifndef WC_AF_UNIX
+#define WC_AF_UNIX     1
+#endif
+#ifndef WC_AF_INET
 #define WC_AF_INET     2
+#endif
 #define WC_SOCK_STREAM 1
 #define WC_SOCK_DGRAM  2
-#define WC_SOCK_MAX    8
+#define WC_SOCK_MAX    24
 
 struct wc_sockaddr {
     uint16_t family;
@@ -27,9 +32,11 @@ struct wc_sockaddr {
 void sockets_init(void);
 int  wc_socket(int domain, int type, int protocol);
 int  wc_bind(int fd, uint16_t port);
+int  wc_bind_path(int fd, const char *path);
 int  wc_listen(int fd, int backlog);
 int  wc_accept(int fd, struct wc_sockaddr *peer);
 int  wc_connect(int fd, uint32_t ip, uint16_t port);
+int  wc_connect_path(int fd, const char *path);
 int  wc_send(int fd, const void *data, int len);
 int  wc_recv(int fd, void *buf, int cap);
 /* Disponibilite sans consommation pour les attentes bloquees BLOCK_NET. */
@@ -37,12 +44,15 @@ int  wc_recv_ready(int fd);
 int  wc_send_ready(int fd);
 int  wc_accept_ready(int fd);
 int  wc_sendto(int fd, const void *data, int len, uint32_t ip, uint16_t port);
+int  wc_sendto_path(int fd, const char *path, const void *data, int len);
+int  wc_socketpair(int domain, int type, int protocol, int fds[2]);
 int  wc_recvfrom(int fd, void *buf, int cap, uint32_t *ip, uint16_t *port);
 int  wc_close(int fd);
 int  wc_getsockname(int fd, struct wc_sockaddr *out);
 /* 1 etabli / UDP, 0 poignee de main en cours, -1 echec ou socket inconnu. */
 int  wc_tcp_connected(int fd);
 int  wc_is_stream(int fd);
+int  wc_is_unix(int fd);
 int  sockets_count(void);
 /* Ferme tous les sockets d'un pid (UDP compris) : appele a la mort d'un
  * processus pour ne pas laisser la table WC_SOCK_MAX pleine pour toujours.

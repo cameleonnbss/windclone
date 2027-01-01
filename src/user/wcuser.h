@@ -393,6 +393,16 @@ static inline long wc_bind(long sock, long port)
     return wc_call2(SYS_BIND, sock, port);
 }
 
+/* AF_UNIX: bind sur un chemin du systeme de fichiers. */
+static inline long wc_bind_path(long sock, const char *path)
+{
+    return wc_call2(SYS_BIND, sock, (long)path);
+}
+static inline long wc_bind_unix(long sock, const char *path)
+{
+    return wc_bind_path(sock, path);
+}
+
 static inline long wc_listen(long sock, long backlog)
 {
     return wc_call2(SYS_LISTEN, sock, backlog);
@@ -407,6 +417,16 @@ static inline long wc_connect(long sock, unsigned dst_ip, unsigned dst_port,
                               long timeout_ms)
 {
     return wc_call4(SYS_CONNECT, sock, (long)dst_ip, (long)dst_port, timeout_ms);
+}
+
+/* AF_UNIX: connect vers un chemin de socket. */
+static inline long wc_connect_path(long sock, const char *path, long timeout_ms)
+{
+    return wc_call4(SYS_CONNECT, sock, (long)path, 0, timeout_ms);
+}
+static inline long wc_connect_unix(long sock, const char *path, long timeout_ms)
+{
+    return wc_connect_path(sock, path, timeout_ms);
 }
 
 static inline long wc_send(long sock, const void *buf, long len, long timeout_ms)
@@ -428,7 +448,33 @@ static inline long wc_sendto(long sock, unsigned dst_ip, unsigned dst_port,
     m.reserved = 0;
     m.buf = (uint64_t)(unsigned long)buf;
     m.len = (uint64_t)len;
+    m.dst_path = 0;
     return wc_call2(SYS_SENDTO, sock, (long)&m);
+}
+
+/* AF_UNIX: sendto vers un chemin de socket (datagrammes). */
+static inline long wc_sendto_path(long sock, const char *path,
+                                  const void *buf, unsigned long len)
+{
+    struct wc_udp_msg m;
+    m.dst_ip = 0;
+    m.dst_port = 0;
+    m.reserved = 0;
+    m.buf = (uint64_t)(unsigned long)buf;
+    m.len = (uint64_t)len;
+    m.dst_path = (uint64_t)(unsigned long)path;
+    return wc_call2(SYS_SENDTO, sock, (long)&m);
+}
+static inline long wc_sendto_unix(long sock, const char *path,
+                                  const void *buf, unsigned long len)
+{
+    return wc_sendto_path(sock, path, buf, len);
+}
+
+static inline long wc_socketpair(long domain, long type, long protocol,
+                                 int fds[2])
+{
+    return wc_call4(SYS_SOCKETPAIR, domain, type, protocol, (long)fds);
 }
 
 static inline long wc_recvfrom(long sock, void *buf, unsigned long cap,

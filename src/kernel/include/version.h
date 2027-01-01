@@ -150,5 +150,11 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.906"
+/* 0.1.907 : base Unix, vrais sockets AF_UNIX (SOCK_DGRAM et SOCK_STREAM) :
+ * socketpair, bind sur chemin (marqueur S_IFSOCK), connect, send/recv,
+ * sendto/recvfrom, close qui retire le chemin, file listen/accept ;
+ * syslogd et logger rebranches sur /dev/log AF_UNIX/SOCK_DGRAM ;
+ * EADDRINUSE et ECONNREFUSED explicites. */
+
+#define WC_VERSION "0.1.907"
 #endif

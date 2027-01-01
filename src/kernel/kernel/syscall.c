@@ -3449,7 +3449,14 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_BIND:
-        f->rax = (uint64_t)(int64_t)wc_bind((int)f->rdi, (uint16_t)f->rsi);
+        if (wc_is_unix((int)f->rdi)) {
+            char path[USER_PATH_MAX];
+            int64_t er = copy_user_path_resolved(f->rsi, path, sizeof path);
+            if (er < 0) { f->rax = (uint64_t)er; break; }
+            f->rax = (uint64_t)(int64_t)wc_bind_path((int)f->rdi, path);
+        } else {
+            f->rax = (uint64_t)(int64_t)wc_bind((int)f->rdi, (uint16_t)f->rsi);
+        }
         break;
 
     case SYS_LISTEN:
@@ -3486,9 +3493,16 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_CONNECT: {
         int fd = (int)f->rdi;
+        int timeout = (int)f->r10;
+        if (wc_is_unix(fd)) {
+            char path[USER_PATH_MAX];
+            int64_t er = copy_user_path_resolved(f->rsi, path, sizeof path);
+            if (er < 0) { f->rax = (uint64_t)er; break; }
+            f->rax = (uint64_t)(int64_t)wc_connect_path(fd, path);
+            break;
+        }
         uint32_t ip = (uint32_t)f->rsi;
         uint16_t port = (uint16_t)f->rdx;
-        int timeout = (int)f->r10;
         int r = wc_connect(fd, ip, port);
         if (r == 0 && wc_is_stream(fd)) {
             uint64_t deadline = net_ticks_deadline(timeout);
@@ -3549,7 +3563,7 @@ void syscall_handler(struct syscall_frame *f)
                 result = done > 0 ? done : WC_EAGAIN;
                 break;
             }
-            if (!wc_is_stream(fd)) {
+            if (!wc_is_stream(fd) && !wc_is_unix(fd)) {
                 net_wait_slice();
                 continue;
             }
@@ -3602,7 +3616,7 @@ send_done:
                 result = WC_EAGAIN;
                 break;
             }
-            if (!wc_is_stream(fd)) {
+            if (!wc_is_stream(fd) && !wc_is_unix(fd)) {
                 net_wait_slice();
                 continue;
             }
@@ -3619,12 +3633,27 @@ send_done:
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
             break;
         }
-        if (msg.len == 0 || msg.len > sizeof sys_bounce || msg.dst_port == 0) {
+        if (msg.len == 0 || msg.len > sizeof sys_bounce) {
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
         if (!copy_from_user_buf(sys_bounce, msg.buf, msg.len)) {
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        if (wc_is_unix((int)f->rdi)) {
+            char path[USER_PATH_MAX];
+            uint64_t ppath = msg.dst_path != 0 ? msg.dst_path
+                                               : (uint64_t)msg.dst_ip;
+            int64_t er = copy_user_path_resolved(ppath, path, sizeof path);
+            if (er < 0) { f->rax = (uint64_t)er; break; }
+            int r = wc_sendto_path((int)f->rdi, path, sys_bounce,
+                                   (int)msg.len);
+            f->rax = (uint64_t)(int64_t)r;
+            break;
+        }
+        if (msg.dst_port == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
         int r = wc_sendto((int)f->rdi, sys_bounce, (int)msg.len,
@@ -3680,9 +3709,27 @@ send_done:
                 result = WC_EAGAIN;
                 break;
             }
+            if (wc_is_unix((int)f->rdi)) {
+                proc_net_block(f, NET_WAIT_RECV, (int)f->rdi, req.buf,
+                               (uint64_t)cap, 0, deadline);
+                continue;
+            }
             net_wait_slice();
         }
         f->rax = (uint64_t)(int64_t)result;
+        break;
+    }
+
+    case SYS_SOCKETPAIR: {
+        int fds[2];
+        if (f->r10 == 0 || !user_buf_ok(f->r10, 2 * sizeof(int), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = wc_socketpair((int)f->rdi, (int)f->rsi, (int)f->rdx, fds);
+        if (r == 0 && !copy_to_user_buf(f->r10, fds, 2 * sizeof(int)))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
         break;
     }
 

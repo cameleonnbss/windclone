@@ -36,9 +36,22 @@ count_in() {
 if ! service syslog status > /dev/null 2>&1; then
     service syslog start > /tmp/syslog_svc.out 2>&1
 fi
-up=$(wait_cond '[ -f /var/run/syslogd.pid ] && [ -p /dev/log ]' 0 15 && echo yes || echo no)
+up=$(wait_cond '[ -f /var/run/syslogd.pid ] && [ -S /dev/log ]' 0 15 && echo yes || echo no)
 check service_up "$up" yes
+check dev_log_socket "$([ -S /dev/log ] && echo yes || echo no)" yes
+check dev_log_not_fifo "$([ -p /dev/log ] && echo yes || echo no)" no
 sleep 1
+
+# --- 10 messages d'affilee dans /dev/log AF_UNIX, sans perte -------------- 
+i=0
+while [ $i -lt 10 ]; do
+    logger -t burst-app "burst message $i"
+    i=$((i + 1))
+done
+wait_cond '[ "$(grep -c "burst message" /var/log/daemon.log 2>/dev/null)" = "10" ]' 0 15
+sleep 1
+check burst_ten_daemon "$(count_in 'burst message' /var/log/daemon.log)" 10
+check burst_ten_syslog "$(count_in 'burst message' /var/log/syslog)" 10
 
 # --- 3 messages from 2 programs -------------------------------------------
 logger -t daemon-app "daemon message one"
