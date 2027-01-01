@@ -195,5 +195,10 @@
 /* 0.1.915 : applis Windows 11 et fidelite : barres d'onglets et volet details
  * de l'Explorateur translucides, Widgets meteo par requete reseau reelle,
  * flou local en pleine resolution lisant aussi les fenetres au-dessus. */
-#define WC_VERSION "0.1.915"
+/* 0.1.916 : editeur de ligne du shell : curseur en milieu de ligne (fleches,
+ * Debut/Fin, Ctrl+A/E, Retour arriere, Suppr, Ctrl+K/U), fleches haut/bas
+ * pour l'historique, Ctrl+R avec apercu (Tab accepte, Echap restaure la
+ * ligne), historique !-N, !prefixe et !?mot, completion des chemins avec
+ * espaces echappes ou guillemets et des options connues (ls --all/--long). */
+#define WC_VERSION "0.1.916"
 #endif

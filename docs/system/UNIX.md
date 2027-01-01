@@ -3265,3 +3265,39 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `/etc/passwd`. Les tests `Tab`, `Ctrl+R` et historique interactif sont
   couverts par le test pty hôte ; QEMU est absent du bac à sable, le scénario
   invité reste à rejouer sur `main`.
+
+## Base Unix 0.1.916 : éditeur de ligne du shell
+
+- Édition en milieu de ligne : flèches gauche/droite, insertion et
+  effacement au curseur (Retour arrière et Suppr), Début/Fin, `Ctrl+A`,
+  `Ctrl+E`, `Ctrl+K` (coupe jusqu'à la fin) et `Ctrl+U` (coupe jusqu'au
+  début). La ligne est redessinée avec des retours arrière et des espaces,
+  ce que la surface de texte du noyau comprend aussi (`\b` recule la ligne
+  en cours dans `surf_write`).
+- Flèches haut/bas : parcourent l'historique de la session et le fichier
+  `~/.sh_history`. Une commande ancienne peut être modifiée puis relancée ;
+  le curseur revient à la fin à chaque rappel. La ligne en cours est
+  conservée quand on descend plus bas que la dernière entrée.
+- `Ctrl+R` avec aperçu en direct : `(reverse-i-search) mot -> commande`
+  s'affiche pendant la frappe, `Tab` accepte le candidat sans l'exécuter,
+  Entrée l'exécute, Échap ou `Ctrl+C` annule et rend la ligne d'origine.
+  `Ctrl+R` répété cherche une correspondance plus ancienne, Retour arrière
+  corrige la recherche.
+- Historique étendu : `!-N` (N-ième commande avant la fin, `!-1` = `!!`),
+  `!préfixe` (dernière commande commençant par ces lettres) et `!?mot`
+  (dernière commande contenant ce mot, `?` final facultatif). Un événement
+  absent affiche toujours `sh: <événement>: event not found`.
+- Complétion : les espaces échappés (`cd mes\ doc<Tab>`) et les guillemets
+  (`cat "mon fi<Tab>`) sont compris ; le résultat est réinséré avec
+  l'échappement ou les guillemets adaptés. Après une commande connue,
+  `ls --<Tab>` propose `--all` et `--long`. Sans correspondance, la ligne et
+  le curseur ne changent pas. La complétion fonctionne aussi au milieu de
+  la ligne et conserve le texte qui suit le curseur.
+- Tests hôtes : `tests/host/sh_line_test.py` passe à **66 contrôles** sur
+  pty réel, dont 36 nouveaux : édition au milieu, Retour arrière/Suppr au
+  curseur, Début/Fin, `Ctrl+A/E/K/U`, flèches haut/bas avec modification,
+  aperçu `Ctrl+R` puis `Tab` et Échap, `!-2`, `!préfixe`, `!?mot` et leurs
+  erreurs, fichiers avec espaces entre guillemets ou échappés, options `ls`,
+  et absence de correspondance sans casser la ligne. `sh_tests.sh` reste à
+  **246 contrôles**. Le scénario invité `unixsh3` n'est pas modifié ; QEMU
+  absent, il reste à rejouer sur `main`.

@@ -108,6 +108,79 @@ def run_pty(inp, cwd, home, path, timeout=8):
     return clean(out)
 
 
+def run_pty_steps(steps, cwd, home, path, pause=0.18, timeout=8):
+    """Like run_pty but sends each step separately and records what the screen
+    showed after it. Used to check the Ctrl+R live preview before it is
+    accepted or cancelled."""
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["PATH"] = path
+    env.pop("WC_HOST_ROOT", None)
+    env.pop("WC_HOST_BIN_DIR", None)
+    proc = subprocess.Popen(
+        [SH], stdin=slave, stdout=slave, stderr=slave,
+        cwd=cwd, env=env, start_new_session=True,
+    )
+    os.close(slave)
+    out = b""
+    snaps = []
+
+    def drain(wait):
+        nonlocal out
+        end = time.time() + wait
+        while time.time() < end:
+            r, _, _ = select.select([master], [], [], 0.02)
+            if not r:
+                if proc.poll() is not None:
+                    break
+                continue
+            try:
+                data = os.read(master, 4096)
+            except OSError:
+                return
+            if not data:
+                return
+            out += data
+
+    try:
+        time.sleep(0.15)
+        for s in steps:
+            try:
+                os.write(master, s)
+            except OSError:
+                break
+            drain(pause)
+            snaps.append(clean(out).decode("latin1"))
+        end = time.time() + timeout
+        while time.time() < end and proc.poll() is None:
+            drain(0.2)
+        drain(0.15)
+        if proc.poll() is None:
+            proc.kill()
+    finally:
+        try:
+            os.close(master)
+        except OSError:
+            pass
+    return out, snaps
+
+
+def has_line(text, content):
+    """True when a prompt line shows exactly content. Erased cells left as
+    trailing blanks by a redraw are ignored unless content itself ends in a
+    space (for example the space added after a completed file name)."""
+    want = "$ " + content
+    for line in text.split("\n"):
+        if content.endswith(" "):
+            if line == want:
+                return True
+        elif line.rstrip(" ") == want:
+            return True
+    return False
+
+
 def make_sandbox():
     root = tempfile.mkdtemp(prefix="wc_shline_")
     home = os.path.join(root, "home")
@@ -298,11 +371,207 @@ def test_tilde_user_cd():
         shutil.rmtree(root, ignore_errors=True)
 
 
+LEFT = b"\x1b[D"
+RIGHT = b"\x1b[C"
+UP = b"\x1b[A"
+DOWN = b"\x1b[B"
+HOME = b"\x1b[H"
+END = b"\x1b[F"
+DELETE = b"\x1b[3~"
+BACKSPACE = b"\x7f"
+
+
+def test_line_editing():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        inp = (
+            # Insert in the middle: "wrld" -> "world".
+            b"echo wrld" + LEFT * 3 + b"o\n"
+            # Backspace in the middle: remove the X before "rld".
+            b"echo woXrld" + LEFT * 3 + BACKSPACE + b"\n"
+            # Delete in the middle: remove the X at the cursor.
+            b"echo woXrld" + LEFT * 4 + DELETE + b"\n"
+            # Home inserts at the start, End appends.
+            b"cho world" + HOME + b"e" + END + b" ok\n"
+            # Ctrl+A goes to the start, Ctrl+E to the end.
+            b"world" + b"\x01" + b"echo " + b"\x05" + b" done\n"
+            # Ctrl+K cuts from the cursor to the end.
+            b"echo keepCUT" + LEFT * 3 + b"\x0b\n"
+            # Ctrl+U cuts from the start to the cursor, then insert there.
+            b"echo DROPkeep" + LEFT * 4 + b"\x15echo \n"
+            b"exit\n"
+        )
+        out = run_pty(inp, work, home, path)
+        text = out.decode("latin1")
+        check("edit_insert_midline_line", has_line(text, "echo world"), repr(text))
+        check("edit_insert_midline_runs", "world\n" in text, repr(text))
+        check("edit_backspace_midline_line", text.count("echo world") >= 2, repr(text))
+        check("edit_delete_midline_line", has_line(text, "echo woXrld") is False,
+              repr(text))
+        check("edit_home_end_line", has_line(text, "echo world ok"), repr(text))
+        check("edit_home_end_runs", "world ok\n" in text, repr(text))
+        check("edit_ctrl_a_e_line", has_line(text, "echo world done"), repr(text))
+        check("edit_ctrl_a_e_runs", "world done\n" in text, repr(text))
+        check("edit_ctrl_k_line", has_line(text, "echo keep"), repr(text))
+        check("edit_ctrl_k_runs", "keep\n" in text and "keepCUT\n" not in text,
+              repr(text))
+        check("edit_ctrl_u_line", has_line(text, "echo keep"), repr(text))
+        check("edit_ctrl_u_runs", "DROPkeep\n" not in text, repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_history_arrows():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        inp = (
+            b"echo one\n"
+            b"echo two\n"
+            # Up twice recalls "echo one", cursor at the end so the suffix
+            # can be typed directly, then the old command is relaunched.
+            + UP + UP + b" edited\n"
+            # Up twice to "echo two", Down back to the newest entry.
+            + UP + UP + UP + DOWN + b"\n"
+            b"exit\n"
+        )
+        out = run_pty(inp, work, home, path)
+        text = out.decode("latin1")
+        check("hist_up_edit_line", has_line(text, "echo one edited"), repr(text))
+        check("hist_up_edit_runs", text.count("one edited\n") >= 1, repr(text))
+        check("hist_down_newest_line", has_line(text, "echo one edited"), repr(text))
+        check("hist_down_newest_runs", text.count("one edited\n") >= 2, repr(text))
+        check("hist_cursor_end_append", has_line(text, "echo one edited"),
+              repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_ctrl_r_preview():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        hist = os.path.join(home, ".sh_history")
+        with open(hist, "w") as f:
+            f.write("echo first_cmd\necho target_gamma\necho last_cmd\n")
+        steps = [
+            b"echo keepme",
+            b"\x12",
+            b"gamma",
+            b"\t",
+            b" after\n",
+            b"echo keepme",
+            b"\x12",
+            b"first",
+            b"\x1b",
+            b"\n",
+            b"exit\n",
+        ]
+        out, snaps = run_pty_steps(steps, work, home, path)
+        text = clean(out).decode("latin1")
+        preview = snaps[2] if len(snaps) > 2 else ""
+        accepted = snaps[3] if len(snaps) > 3 else ""
+        cancelled = snaps[8] if len(snaps) > 8 else ""
+        check("ctrl_r_preview_shows_candidate",
+              "(reverse-i-search) gamma -> echo target_gamma" in preview,
+              repr(preview))
+        check("ctrl_r_tab_accepts_line",
+              has_line(accepted, "echo target_gamma"), repr(accepted))
+        check("ctrl_r_tab_accepts_editable",
+              has_line(text, "echo target_gamma after") and
+              "target_gamma after\n" in text, repr(text))
+        check("ctrl_r_escape_restores_line",
+              has_line(cancelled, "echo keepme"), repr(cancelled))
+        check("ctrl_r_escape_runs_original",
+              has_line(text, "echo keepme") and "keepme\n" in text,
+              repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_history_extended():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        hist = os.path.join(home, ".sh_history")
+        with open(hist, "w") as f:
+            f.write("")
+        inp = (
+            b"echo alpha_one\n"
+            b"echo beta_two\n"
+            b"echo gamma_three\n"
+            b"echo delta_four\n"
+            b"echo needle_here\n"
+            b"!-2\n"
+            b"!echo needle\n"
+            b"!?gamma_three\n"
+            b"!-99\n"
+            b"!?nomatch_zzz\n"
+            b"!zzz_nomatch_zzz\n"
+            b"exit\n"
+        )
+        out = run_pty(inp, work, home, path)
+        text = out.decode("latin1")
+        check("bang_minus_n_runs", "delta_four\n" in text, repr(text))
+        check("bang_prefix_runs",
+              has_line(text, "echo needle_here") and text.count("needle_here\n") >= 2,
+              repr(text))
+        check("bang_question_runs",
+              has_line(text, "echo gamma_three") and
+              text.count("gamma_three\n") >= 2, repr(text))
+        check("bang_minus_n_error", "sh: !-99: event not found" in text, repr(text))
+        check("bang_question_error",
+              "sh: !?nomatch_zzz: event not found" in text, repr(text))
+        check("bang_prefix_error",
+              "sh: !zzz_nomatch_zzz: event not found" in text, repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_completion_spaces_options():
+    root, home, work, bindir = make_sandbox()
+    path = bindir + ":/usr/bin:/bin"
+    try:
+        with open(os.path.join(work, "mon file.txt"), "w") as f:
+            f.write("SPACE-CONTENT\n")
+        os.makedirs(os.path.join(work, "mes docs"))
+        with open(os.path.join(work, "mes docs", "inside.txt"), "w") as f:
+            f.write("INSIDE-SPACE\n")
+        inp = (
+            b'cat "mon fi\t\n'
+            b'cd mes\\ doc\t\n'
+            b'pwd\n'
+            b'ls --\t\n'
+            b'cat zzzz_no\t\n'
+            b'exit\n'
+        )
+        out = run_pty(inp, work, home, path)
+        text = out.decode("latin1")
+        check("comp_quoted_space_line", has_line(text, 'cat "mon file.txt" '),
+              repr(text))
+        check("comp_quoted_space_runs", "SPACE-CONTENT\n" in text, repr(text))
+        check("comp_escaped_space_line", has_line(text, "cd mes\\ docs/"),
+              repr(text))
+        check("comp_escaped_space_cd_lands", "/mes docs" in text, repr(text))
+        check("comp_ls_option_all", "--all" in text, repr(text))
+        check("comp_ls_option_long", "--long" in text, repr(text))
+        check("comp_ls_option_keeps_line", has_line(text, "ls --"), repr(text))
+        check("comp_no_match_keeps_line", has_line(text, "cat zzzz_no"), repr(text))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     test_completion()
     test_history_and_bang()
     test_alias_and_shell_features()
     test_tilde_user_cd()
+    test_line_editing()
+    test_history_arrows()
+    test_ctrl_r_preview()
+    test_history_extended()
+    test_completion_spaces_options()
     print("sh line tests: %d passed, %d failed" % (PASS, FAIL))
     return 0 if FAIL == 0 else 1
 

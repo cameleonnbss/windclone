@@ -7155,8 +7155,17 @@ static void sh_hist_last_arg(const char *cmd, char *out, int cap)
     out[o] = '\0';
 }
 
-/* Expand !!, !N and !$ from the current history. Returns 0 on success and
- * -1 when an event is missing (the token is copied to err). */
+static int sh_hist_starts(const char *cmd, const char *pre, int plen)
+{
+    for (int k = 0; k < plen; k++)
+        if (cmd[k] != pre[k])
+            return 0;
+    return 1;
+}
+
+/* Expand !!, !N, !-N, !$ , !prefix and !?word from the current history.
+ * Returns 0 on success and -1 when an event is missing (the token is copied
+ * to err). */
 static int sh_hist_expand(const char *in, char *out, int cap, char *err, int errcap)
 {
     int o = 0;
@@ -7200,6 +7209,45 @@ static int sh_hist_expand(const char *in, char *out, int cap, char *err, int err
                 i += 2;
                 continue;
             }
+            if (n == '-') {
+                long num = 0;
+                int j = i + 2;
+                if (in[j] < '0' || in[j] > '9') {
+                    app_ch(out, &o, cap, c);
+                    i++;
+                    continue;
+                }
+                while (in[j] >= '0' && in[j] <= '9') {
+                    num = num * 10 + (in[j] - '0');
+                    if (num > 1000000) break;
+                    j++;
+                }
+                if (num < 1 || num > sh_hist_n) goto notfound;
+                app_strn(out, &o, cap, sh_hist[sh_hist_n - (int)num]);
+                i = j;
+                continue;
+            }
+            if (n == '?') {
+                char q[SH_HIST_LINE];
+                int ql = 0;
+                int j = i + 2;
+                while (in[j] != '\0' && in[j] != '?' && in[j] != ' ' &&
+                       in[j] != '\t' && in[j] != '\n' && ql < SH_HIST_LINE - 1)
+                    q[ql++] = in[j++];
+                q[ql] = '\0';
+                if (in[j] == '?')
+                    j++;
+                if (ql == 0) goto notfound;
+                {
+                    int h = sh_hist_n - 1;
+                    while (h >= 0 && !sh_hist_has(sh_hist[h], q, ql))
+                        h--;
+                    if (h < 0) goto notfound;
+                    app_strn(out, &o, cap, sh_hist[h]);
+                }
+                i = j;
+                continue;
+            }
             if (n >= '0' && n <= '9') {
                 long num = 0;
                 int j = i + 1;
@@ -7210,6 +7258,25 @@ static int sh_hist_expand(const char *in, char *out, int cap, char *err, int err
                 }
                 if (num < 1 || num > sh_hist_n) goto notfound;
                 app_strn(out, &o, cap, sh_hist[num - 1]);
+                i = j;
+                continue;
+            }
+            if ((n >= 'a' && n <= 'z') || (n >= 'A' && n <= 'Z') ||
+                n == '_' || n == '.' || n == '/') {
+                char pre[SH_HIST_LINE];
+                int pl = 0;
+                int j = i + 1;
+                while (in[j] != '\0' && in[j] != ' ' && in[j] != '\t' &&
+                       in[j] != '\n' && in[j] != ';' && in[j] != '|' &&
+                       in[j] != '&' && in[j] != '<' && in[j] != '>' &&
+                       in[j] != '(' && in[j] != ')' && pl < SH_HIST_LINE - 1)
+                    pre[pl++] = in[j++];
+                pre[pl] = '\0';
+                int h = sh_hist_n - 1;
+                while (h >= 0 && !sh_hist_starts(sh_hist[h], pre, pl))
+                    h--;
+                if (h < 0) goto notfound;
+                app_strn(out, &o, cap, sh_hist[h]);
                 i = j;
                 continue;
             }
@@ -7236,58 +7303,139 @@ notfound:
     return -1;
 }
 
-static int sh_hist_search(char *line, int *len)
+/* --- Line editor helpers ----------------------------------------------- */
+static void ed_move_left(int n)
 {
+    for (int i = 0; i < n; i++)
+        out_str(STDOUT_FILENO, "\b");
+}
+
+/* Redraw the text after the "$ " prompt. The screen cursor is at
+ * old_cursor; the old text has old_len characters. Only backspaces, plain
+ * characters and spaces are used, so both a real pty and the WindClone
+ * surface can render it. */
+static void ed_redraw(const char *line, int len, int cursor, int old_len, int old_cursor)
+{
+    ed_move_left(old_cursor);
+    if (len > 0)
+        wc_write(STDOUT_FILENO, line, len);
+    int max = len > old_len ? len : old_len;
+    for (int i = len; i < max; i++)
+        out_str(STDOUT_FILENO, " ");
+    ed_move_left(max - cursor);
+}
+
+/* Ctrl+R with live preview. Returns 0 = cancelled (original line restored),
+ * 1 = candidate accepted and Enter pressed, 2 = candidate accepted with Tab
+ * (line stays editable). */
+static int sh_hist_search(char *line, int *plen, int *pcursor)
+{
+    static char orig[SH_LINE_MAX];
+    copy_bounded(orig, sizeof orig, line);
+    int olen = *plen;
+    int ocur = *pcursor;
     char q[128];
     int qlen = 0;
     int found = -1;
-    out_str(STDOUT_FILENO, "\n(reverse-i-search): ");
+    int from = sh_hist_n - 1;
+    int disp_len = olen;
+    char disp[SH_LINE_MAX];
+
+#define SEARCH_DRAW() do { \
+        int d = 0; \
+        app_strn(disp, &d, (int)sizeof disp, "(reverse-i-search) "); \
+        for (int qi = 0; qi < qlen; qi++) \
+            app_ch(disp, &d, (int)sizeof disp, q[qi]); \
+        if (found >= 0) { \
+            app_strn(disp, &d, (int)sizeof disp, " -> "); \
+            app_strn(disp, &d, (int)sizeof disp, sh_hist[found]); \
+        } \
+        disp[d] = '\0'; \
+        ed_redraw(disp, d, d, disp_len, disp_len); \
+        disp_len = d; \
+    } while (0)
+
+    SEARCH_DRAW();
     for (;;) {
         char ch;
         long r = wc_read(STDIN_FILENO, &ch, 1);
         if (r <= 0) {
-            out_str(STDOUT_FILENO, "\n");
-            return 0;
+            ed_redraw(orig, olen, olen, disp_len, disp_len);
+            copy_bounded(line, SH_LINE_MAX, orig);
+            *plen = olen;
+            *pcursor = olen;
+            return 1;
         }
         if (ch == '\r' || ch == '\n') {
-            out_str(STDOUT_FILENO, "\n");
-            break;
+            if (found >= 0) {
+                copy_bounded(line, SH_LINE_MAX, sh_hist[found]);
+                *plen = (int)wc_strlen(line);
+                *pcursor = *plen;
+                ed_redraw(line, *plen, *pcursor, disp_len, disp_len);
+            } else {
+                copy_bounded(line, SH_LINE_MAX, orig);
+                *plen = olen;
+                *pcursor = olen;
+                ed_redraw(line, *plen, *pcursor, disp_len, disp_len);
+            }
+            return 1;
+        }
+        if (ch == '\t') {
+            if (found >= 0) {
+                copy_bounded(line, SH_LINE_MAX, sh_hist[found]);
+                *plen = (int)wc_strlen(line);
+                *pcursor = *plen;
+                ed_redraw(line, *plen, *pcursor, disp_len, disp_len);
+                return 2;
+            }
+            continue;
         }
         if (ch == 3 || ch == 27) {
-            out_str(STDOUT_FILENO, "\n");
+            copy_bounded(line, SH_LINE_MAX, orig);
+            *plen = olen;
+            *pcursor = ocur;
+            ed_redraw(line, *plen, *pcursor, disp_len, disp_len);
             return 0;
         }
         if (ch == 18) {
-            if (qlen > 0)
-                found = sh_hist_find(q, qlen, found >= 0 ? found - 1 : sh_hist_n - 1);
+            if (qlen > 0) {
+                if (found >= 0)
+                    from = found - 1;
+                else
+                    from = sh_hist_n - 1;
+                found = sh_hist_find(q, qlen, from);
+                SEARCH_DRAW();
+            }
             continue;
         }
         if (ch == '\b' || ch == 127) {
             if (qlen > 0) {
                 qlen--;
-                out_str(STDOUT_FILENO, "\b \b");
+                q[qlen] = '\0';
                 found = qlen > 0 ? sh_hist_find(q, qlen, sh_hist_n - 1) : -1;
+                from = found >= 0 ? found - 1 : sh_hist_n - 1;
+                SEARCH_DRAW();
             }
             continue;
         }
         if (ch >= 32) {
-            if (qlen < (int)sizeof q - 1)
+            if (qlen < (int)sizeof q - 1) {
                 q[qlen++] = ch;
-            wc_write(STDOUT_FILENO, &ch, 1);
-            found = sh_hist_find(q, qlen, sh_hist_n - 1);
+                q[qlen] = '\0';
+                found = sh_hist_find(q, qlen, sh_hist_n - 1);
+                from = found >= 0 ? found - 1 : sh_hist_n - 1;
+                SEARCH_DRAW();
+            }
         }
     }
-    if (found < 0)
-        return 0;
-    copy_bounded(line, SH_LINE_MAX, sh_hist[found]);
-    *len = (int)wc_strlen(line);
-    return 1;
+#undef SEARCH_DRAW
 }
 
 /* --- Tab completion ---------------------------------------------------- */
 static char cm[SH_COMP_MAX][SH_COMP_LEN];
 static int cmn;
 static int tab_armed;
+static int tab_sig_cursor;
 static char tab_sig[SH_LINE_MAX];
 
 static void comp_add(const char *s)
@@ -7463,24 +7611,161 @@ static void comp_path(const char *word)
     comp_scan_dir(scan, base, prefix);
 }
 
-static void comp_replace(char *line, int *len, int ws, const char *rep, int add_space)
+static int ed_token_start(const char *line, int cursor, int *qmode)
 {
-    int old = *len - ws;
-    for (int i = 0; i < old; i++)
-        out_str(STDOUT_FILENO, "\b \b");
-    int o = ws;
-    for (int i = 0; rep[i] != '\0' && o < SH_LINE_MAX - 2; i++)
-        line[o++] = rep[i];
-    if (add_space)
-        line[o++] = ' ';
-    line[o] = '\0';
-    *len = o;
-    out_str(STDOUT_FILENO, rep);
-    if (add_space)
-        out_str(STDOUT_FILENO, " ");
+    int ws = 0, quote = 0, esc = 0;
+    for (int i = 0; i < cursor; i++) {
+        char c = line[i];
+        if (esc) { esc = 0; continue; }
+        if (quote == '\'') {
+            if (c == '\'') quote = 0;
+            continue;
+        }
+        if (quote == '"') {
+            if (c == '\\') esc = 1;
+            else if (c == '"') quote = 0;
+            continue;
+        }
+        if (c == '\\') { esc = 1; continue; }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == ' ' || c == '\t' || c == ';' || c == '|' || c == '&' ||
+            c == '<' || c == '>' || c == '(' || c == ')')
+            ws = i + 1;
+    }
+    *qmode = 0;
+    if (ws < cursor) {
+        if (line[ws] == '"') *qmode = '"';
+        else if (line[ws] == '\'') *qmode = '\'';
+    }
+    return ws;
 }
 
-static void comp_show_list(const char *line)
+static void tok_unquote(const char *raw, int n, char *out, int cap)
+{
+    int o = 0, quote = 0;
+    for (int i = 0; i < n; i++) {
+        char c = raw[i];
+        if (quote == '\'') {
+            if (c == '\'') quote = 0;
+            else app_ch(out, &o, cap, c);
+        } else if (quote == '"') {
+            if (c == '\\' && i + 1 < n) app_ch(out, &o, cap, raw[++i]);
+            else if (c == '"') quote = 0;
+            else app_ch(out, &o, cap, c);
+        } else {
+            if (c == '\\' && i + 1 < n) app_ch(out, &o, cap, raw[++i]);
+            else if (c == '\'' || c == '"') quote = c;
+            else app_ch(out, &o, cap, c);
+        }
+    }
+    if (o < cap) out[o] = '\0';
+}
+
+static int comp_need_escape(char c)
+{
+    return c == ' ' || c == '\t' || c == '\\' || c == '\'' || c == '"' ||
+           c == ';' || c == '&' || c == '|' || c == '<' || c == '>' ||
+           c == '(' || c == ')' || c == '$' || c == '`' || c == '*' ||
+           c == '?' || c == '[' || c == ']' || c == '#' || c == '!' ||
+           c == '{' || c == '}';
+}
+
+static void comp_render(const char *m, int qmode, int closing, char *out, int cap)
+{
+    int o = 0;
+    if (qmode == '"' || qmode == '\'')
+        app_ch(out, &o, cap, (char)qmode);
+    for (int i = 0; m[i] != '\0'; i++) {
+        char c = m[i];
+        if (qmode == '"') {
+            if (c == '"' || c == '\\' || c == '$' || c == '`')
+                app_ch(out, &o, cap, '\\');
+            app_ch(out, &o, cap, c);
+        } else if (qmode == '\'') {
+            if (c == '\'') {
+                app_strn(out, &o, cap, "'\\''");
+            } else {
+                app_ch(out, &o, cap, c);
+            }
+        } else {
+            if (comp_need_escape(c))
+                app_ch(out, &o, cap, '\\');
+            app_ch(out, &o, cap, c);
+        }
+    }
+    if (closing && qmode != 0)
+        app_ch(out, &o, cap, (char)qmode);
+    if (o < cap) out[o] = '\0';
+}
+
+static void comp_command_before(const char *line, int ws, char *out, int cap)
+{
+    int seg = 0, quote = 0, esc = 0;
+    for (int i = 0; i < ws; i++) {
+        char c = line[i];
+        if (esc) { esc = 0; continue; }
+        if (quote == '\'') { if (c == '\'') quote = 0; continue; }
+        if (quote == '"') {
+            if (c == '\\') esc = 1;
+            else if (c == '"') quote = 0;
+            continue;
+        }
+        if (c == '\\') { esc = 1; continue; }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == ';' || c == '|' || c == '&')
+            seg = i + 1;
+    }
+    int i = seg;
+    while (i < ws && (line[i] == ' ' || line[i] == '\t')) i++;
+    int e = i;
+    while (e < ws && line[e] != ' ' && line[e] != '\t' && line[e] != ';' &&
+           line[e] != '|' && line[e] != '&' && line[e] != '<' && line[e] != '>')
+        e++;
+    char raw[SH_WORD_MAX];
+    int rl = e - i;
+    if (rl >= (int)sizeof raw) rl = (int)sizeof raw - 1;
+    for (int k = 0; k < rl; k++) raw[k] = line[i + k];
+    raw[rl] = '\0';
+    tok_unquote(raw, rl, out, cap);
+}
+
+static const char *const comp_ls_options[] = { "--all", "--long", 0 };
+
+static int comp_options(const char *cmd, const char *word)
+{
+    if (!wc_streq(cmd, "ls"))
+        return 0;
+    for (int i = 0; comp_ls_options[i] != 0; i++)
+        if (sh_has_prefix(comp_ls_options[i], word))
+            comp_add(comp_ls_options[i]);
+    return 1;
+}
+
+static void comp_replace_at(char *line, int *plen, int *pcursor, int ws,
+                            const char *rep, int add_space)
+{
+    int len = *plen, cursor = *pcursor;
+    char nbuf[SH_LINE_MAX];
+    int o = 0;
+    for (int i = 0; i < ws && o < SH_LINE_MAX - 2; i++)
+        nbuf[o++] = line[i];
+    for (int i = 0; rep[i] != '\0' && o < SH_LINE_MAX - 2; i++)
+        nbuf[o++] = rep[i];
+    int newcur = o;
+    if (add_space && o < SH_LINE_MAX - 2)
+        nbuf[o++] = ' ';
+    for (int i = cursor; i < len && o < SH_LINE_MAX - 1; i++)
+        nbuf[o++] = line[i];
+    nbuf[o] = '\0';
+    for (int i = 0; i < o; i++)
+        line[i] = nbuf[i];
+    line[o] = '\0';
+    *plen = o;
+    *pcursor = add_space ? newcur + 1 : newcur;
+    ed_redraw(line, o, *pcursor, len, cursor);
+}
+
+static void comp_show_list(const char *line, int len, int cursor)
 {
     out_str(STDOUT_FILENO, "\n");
     int col = 0;
@@ -7497,36 +7782,43 @@ static void comp_show_list(const char *line)
         col += ml;
     }
     out_str(STDOUT_FILENO, "\n$ ");
-    out_str(STDOUT_FILENO, line);
+    if (len > 0)
+        wc_write(STDOUT_FILENO, line, len);
+    ed_move_left(len - cursor);
 }
 
-static int sh_comp_tab(char *line, int len)
+static int sh_comp_tab(char *line, int *plen, int *pcursor)
 {
-    int ws = len;
-    while (ws > 0) {
-        char c = line[ws - 1];
-        if (c == ' ' || c == '\t' || c == ';' || c == '|' || c == '&' ||
-            c == '<' || c == '>' || c == '(' || c == ')')
-            break;
-        ws--;
-    }
+    int len = *plen;
+    int cursor = *pcursor;
+    int qmode = 0;
+    int ws = ed_token_start(line, cursor, &qmode);
+    char raw[SH_WORD_MAX];
+    int rl = cursor - ws;
+    if (rl >= (int)sizeof raw) rl = (int)sizeof raw - 1;
+    for (int i = 0; i < rl; i++) raw[i] = line[ws + i];
+    raw[rl] = '\0';
+    char word[SH_WORD_MAX];
+    tok_unquote(raw, rl, word, (int)sizeof word);
+    int wl = (int)wc_strlen(word);
     int k = ws;
     while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t'))
         k--;
     int cmdpos = (k == 0) || line[k - 1] == ';' || line[k - 1] == '|' ||
                  line[k - 1] == '&' || line[k - 1] == '(';
-    char word[SH_WORD_MAX];
-    int wl = len - ws;
-    if (wl >= (int)sizeof word)
-        wl = (int)sizeof word - 1;
-    for (int i = 0; i < wl; i++)
-        word[i] = line[ws + i];
-    word[wl] = '\0';
     cmn = 0;
-    if (cmdpos && find_ch(word, '/') == 0)
-        comp_commands(word);
-    else
-        comp_path(word);
+    int options_mode = 0;
+    if (!cmdpos && word[0] == '-') {
+        char cmd[SH_WORD_MAX];
+        comp_command_before(line, ws, cmd, (int)sizeof cmd);
+        options_mode = comp_options(cmd, word);
+    }
+    if (!options_mode) {
+        if (cmdpos && find_ch(word, '/') == 0)
+            comp_commands(word);
+        else
+            comp_path(word);
+    }
     if (cmn == 0) {
         tab_armed = 0;
         return len;
@@ -7535,9 +7827,11 @@ static int sh_comp_tab(char *line, int len)
     if (cmn == 1) {
         int sl = (int)wc_strlen(cm[0]);
         int add_space = sl == 0 || cm[0][sl - 1] != '/';
-        comp_replace(line, &len, ws, cm[0], add_space);
+        char rep[SH_COMP_LEN * 2];
+        comp_render(cm[0], qmode, 1, rep, (int)sizeof rep);
+        comp_replace_at(line, plen, pcursor, ws, rep, add_space);
         tab_armed = 0;
-        return len;
+        return *plen;
     }
     int lcp = (int)wc_strlen(cm[0]);
     for (int i = 1; i < cmn; i++) {
@@ -7547,21 +7841,26 @@ static int sh_comp_tab(char *line, int len)
         lcp = j;
     }
     if (lcp > wl) {
-        char rep[SH_COMP_LEN];
+        char pre[SH_COMP_LEN];
         for (int i = 0; i < lcp; i++)
-            rep[i] = cm[0][i];
-        rep[lcp] = '\0';
-        comp_replace(line, &len, ws, rep, 0);
+            pre[i] = cm[0][i];
+        pre[lcp] = '\0';
+        char rep[SH_COMP_LEN * 2];
+        comp_render(pre, qmode, 0, rep, (int)sizeof rep);
+        comp_replace_at(line, plen, pcursor, ws, rep, 0);
         tab_armed = 1;
+        tab_sig_cursor = *pcursor;
         copy_bounded(tab_sig, sizeof tab_sig, line);
-        return len;
+        return *plen;
     }
-    if (tab_armed && wc_streq(tab_sig, line)) {
-        comp_show_list(line);
+    if (options_mode ||
+        (tab_armed && tab_sig_cursor == cursor && wc_streq(tab_sig, line))) {
+        comp_show_list(line, len, cursor);
         tab_armed = 0;
         return len;
     }
     tab_armed = 1;
+    tab_sig_cursor = cursor;
     copy_bounded(tab_sig, sizeof tab_sig, line);
     return len;
 }
@@ -7603,7 +7902,10 @@ static void interactive_loop(void)
         reap_jobs();
         out_str(STDOUT_FILENO, "$ ");
         int len = 0;
+        int cursor = 0;
         int eof = 0;
+        int hidx = -1;
+        static char hsave[SH_LINE_MAX];
         tab_armed = 0;
         for (;;) {
             char ch;
@@ -7618,33 +7920,177 @@ static void interactive_loop(void)
             }
             if (ch == '\t') {
                 line[len] = '\0';
-                len = sh_comp_tab(line, len);
+                (void)sh_comp_tab(line, &len, &cursor);
                 line[len] = '\0';
                 continue;
             }
             if (ch == 18) {
                 line[len] = '\0';
-                if (sh_hist_search(line, &len)) {
-                    line[len] = '\0';
+                int sr = sh_hist_search(line, &len, &cursor);
+                line[len] = '\0';
+                tab_armed = 0;
+                if (sr == 1) {
+                    out_str(STDOUT_FILENO, "\n");
                     break;
                 }
+                continue;
+            }
+            if (ch == 27) {
+                char a;
+                if (wc_read(STDIN_FILENO, &a, 1) <= 0)
+                    continue;
+                if (a != '[' && a != 'O')
+                    continue;
+                char seq[8];
+                int sn = 0;
+                while (sn < 7) {
+                    char c2;
+                    if (wc_read(STDIN_FILENO, &c2, 1) <= 0)
+                        break;
+                    seq[sn++] = c2;
+                    if ((c2 >= 'A' && c2 <= 'Z') || (c2 >= 'a' && c2 <= 'z') ||
+                        c2 == '~')
+                        break;
+                }
+                seq[sn] = '\0';
                 tab_armed = 0;
+                if (wc_streq(seq, "A") || wc_streq(seq, "B")) {
+                    int old_len = len, old_cur = cursor;
+                    if (wc_streq(seq, "A")) {
+                        if (sh_hist_n <= 0)
+                            continue;
+                        if (hidx == -1) {
+                            for (int k = 0; k < len; k++)
+                                hsave[k] = line[k];
+                            hsave[len] = '\0';
+                            hidx = sh_hist_n - 1;
+                        } else if (hidx > 0) {
+                            hidx--;
+                        } else {
+                            continue;
+                        }
+                        copy_bounded(line, SH_LINE_MAX, sh_hist[hidx]);
+                    } else {
+                        if (hidx < 0)
+                            continue;
+                        if (hidx + 1 < sh_hist_n) {
+                            hidx++;
+                            copy_bounded(line, SH_LINE_MAX, sh_hist[hidx]);
+                        } else {
+                            hidx = -1;
+                            copy_bounded(line, SH_LINE_MAX, hsave);
+                        }
+                    }
+                    len = (int)wc_strlen(line);
+                    cursor = len;
+                    ed_redraw(line, len, cursor, old_len, old_cur);
+                    continue;
+                }
+                if (wc_streq(seq, "D")) {
+                    if (cursor > 0) {
+                        cursor--;
+                        out_str(STDOUT_FILENO, "\b");
+                    }
+                } else if (wc_streq(seq, "C")) {
+                    if (cursor < len) {
+                        wc_write(STDOUT_FILENO, &line[cursor], 1);
+                        cursor++;
+                    }
+                } else if (wc_streq(seq, "H") || wc_streq(seq, "1~") ||
+                           wc_streq(seq, "7~")) {
+                    ed_move_left(cursor);
+                    cursor = 0;
+                } else if (wc_streq(seq, "F") || wc_streq(seq, "4~") ||
+                           wc_streq(seq, "8~")) {
+                    if (cursor < len) {
+                        wc_write(STDOUT_FILENO, &line[cursor], len - cursor);
+                        cursor = len;
+                    }
+                } else if (wc_streq(seq, "3~")) {
+                    if (cursor < len) {
+                        int old_len = len, old_cur = cursor;
+                        for (int k = cursor; k < len - 1; k++)
+                            line[k] = line[k + 1];
+                        len--;
+                        line[len] = '\0';
+                        ed_redraw(line, len, cursor, old_len, old_cur);
+                    }
+                }
+                continue;
+            }
+            if (ch == 1) {
+                ed_move_left(cursor);
+                cursor = 0;
+                tab_armed = 0;
+                continue;
+            }
+            if (ch == 5) {
+                if (cursor < len) {
+                    wc_write(STDOUT_FILENO, &line[cursor], len - cursor);
+                    cursor = len;
+                }
+                tab_armed = 0;
+                continue;
+            }
+            if (ch == 11) {
+                tab_armed = 0;
+                if (cursor < len) {
+                    int old_len = len, old_cur = cursor;
+                    len = cursor;
+                    line[len] = '\0';
+                    ed_redraw(line, len, cursor, old_len, old_cur);
+                }
+                continue;
+            }
+            if (ch == 21) {
+                tab_armed = 0;
+                if (cursor > 0) {
+                    int old_len = len, old_cur = cursor;
+                    int rest = len - cursor;
+                    for (int k = 0; k < rest; k++)
+                        line[k] = line[cursor + k];
+                    len = rest;
+                    cursor = 0;
+                    line[len] = '\0';
+                    ed_redraw(line, len, cursor, old_len, old_cur);
+                }
+                continue;
+            }
+            if (ch == 4) {
+                tab_armed = 0;
+                if (cursor < len) {
+                    int old_len = len, old_cur = cursor;
+                    for (int k = cursor; k < len - 1; k++)
+                        line[k] = line[k + 1];
+                    len--;
+                    line[len] = '\0';
+                    ed_redraw(line, len, cursor, old_len, old_cur);
+                }
                 continue;
             }
             if (ch == '\b' || ch == 127) {
                 tab_armed = 0;
-                if (len > 0) {
+                if (cursor > 0) {
+                    int old_len = len, old_cur = cursor;
+                    for (int k = cursor - 1; k < len - 1; k++)
+                        line[k] = line[k + 1];
                     len--;
+                    cursor--;
                     line[len] = '\0';
-                    out_str(STDOUT_FILENO, "\b \b");
+                    ed_redraw(line, len, cursor, old_len, old_cur);
                 }
                 continue;
             }
             if (ch >= 32 && len + 1 < (int)sizeof line) {
-                line[len++] = ch;
-                line[len] = '\0';
-                wc_write(STDOUT_FILENO, &ch, 1);
                 tab_armed = 0;
+                int old_len = len, old_cur = cursor;
+                for (int k = len; k > cursor; k--)
+                    line[k] = line[k - 1];
+                line[cursor] = ch;
+                len++;
+                cursor++;
+                line[len] = '\0';
+                ed_redraw(line, len, cursor, old_len, old_cur);
             }
         }
         line[len] = '\0';
