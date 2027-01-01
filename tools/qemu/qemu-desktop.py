@@ -25122,6 +25122,126 @@ def run_snaplayout_scenario(iso, shot=None):
     print("    ok: snaplayout -> Win+Z, deux fenetres cote a cote, coin bas-droite, disposition conservee apres reduction")
 
 
+def run_snap3_scenario(iso, shot=None):
+    """Windows 11 snap layouts, 3-window templates: large 2/3 pane on the left
+    with two stacked 1/3 panes, and two stacked 1/3 panes on the left with a
+    large 2/3 pane on the right. Win+Z opens the chooser, a click on each cell
+    snaps the focused window to the matching real geometry."""
+    disk = _fresh_disk("snap3")
+    log, monp, qmpp = ("/tmp/wc-snap3.log", "/tmp/wc-snap3-mon", "/tmp/wc-snap3-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        work = H - TASKBAR_H
+        third = W // 3
+        wide = W - third
+        half = work // 2
+        # Notepad rect (120,60,720,500): popup at (600,96).
+        # Template 2/3 left + 1/3 right: click the large left pane.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Z", 20)
+        _settings_wait_after(log, mark, r"wm: snap layout open", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-snap3-popup.png")
+        mark = _log_size(log)
+        mon.click(675, 347)
+        _settings_wait_after(log, mark, r"wm: snap layout 6", 20)
+        _settings_wait_after(log, mark, r"wm: snap layout mode 3", 20)
+        _settings_wait_after(log, mark, r"wm: snap applied large_left %dx%d at 0,0" % (wide, work), 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        mon.shot("/tmp/wc-snap3-large-left.png")
+        # Large left rect (0,0,wide,work): popup at (wide-240,36). Click the
+        # small right top pane.
+        px = wide - 240
+        py = 36
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log, mark, r"wm: snap layout open", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(px + 173, py + 233)
+        _settings_wait_after(log, mark, r"wm: snap layout 7", 20)
+        _settings_wait_after(log, mark, r"wm: snap applied small_right_top %dx%d at %d,0" % (third, half, wide), 20)
+        time.sleep(0.4)
+        # Small right top rect (wide,0,third,half): popup at (wide+third-240,36).
+        # Template 1/3 left + 2/3 right: click the large right pane.
+        px = wide + third - 240
+        py = 36
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log, mark, r"wm: snap layout open", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(px + 141, py + 351)
+        _settings_wait_after(log, mark, r"wm: snap layout 11", 20)
+        _settings_wait_after(log, mark, r"wm: snap layout mode 3", 20)
+        _settings_wait_after(log, mark, r"wm: snap applied large_right %dx%d at %d,0" % (wide, work, third), 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-snap3-large-right.png")
+        # Large right rect (third,0,wide,work): popup at (third+wide-240,36).
+        # Click the small left top pane.
+        px = third + wide - 240
+        py = 36
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log, mark, r"wm: snap layout open", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(px + 43, py + 333)
+        _settings_wait_after(log, mark, r"wm: snap layout 9", 20)
+        _settings_wait_after(log, mark, r"wm: snap applied small_left_top %dx%d at 0,0" % (third, half), 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: snap3 -> Win+Z, dispositions Windows 11 a 3 fenetres (2/3-1/3 et 1/3-2/3) appliquees")
+
+
+def run_tasksearch_scenario(iso, shot=None):
+    """Taskbar search: every installed app from the Start menu /bin scan is
+    searchable, and both Enter and a mouse click launch the selected result."""
+    disk = _fresh_disk("tasksearch")
+    log, monp, qmpp = ("/tmp/wc-tasksearch.log", "/tmp/wc-tasksearch-mon", "/tmp/wc-tasksearch-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # "calc" is a real /bin app that the old five-entry table did not know.
+        mark = _log_size(log)
+        mon.click(tb_search_pill_x(), H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: search opened", 20)
+        mark = _log_size(log)
+        mon.type_text("calc")
+        _settings_wait_after(log, mark, r"wm: search results 3", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-tasksearch-calc.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: search launch calc", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'calc' from the start menu", 20)
+        time.sleep(0.5)
+        # "solitaire" is outside the old table too; this time the mouse opens it.
+        mark = _log_size(log)
+        mon.click(tb_search_pill_x(), H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: search opened", 20)
+        mark = _log_size(log)
+        mon.type_text("solitaire")
+        _settings_wait_after(log, mark, r"wm: search results 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(W // 2, 80 + 64 + 10)
+        _settings_wait_after(log, mark, r"wm: search launch solitaire", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'solitaire' from the start menu", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: tasksearch -> recherche sur toutes les applis installees, Entree et souris lancent le resultat")
+
+
 def run_cliphistory_scenario(iso, shot=None):
     """Clipboard history: Win+V lists copied texts, click pastes, Tout effacer
     clears the list, and the history survives a reboot then stays empty."""
@@ -37701,6 +37821,12 @@ def main():
         return
     if sc == "snaplayout":
         run_snaplayout_scenario(iso, shot)
+        return
+    if sc == "snap3":
+        run_snap3_scenario(iso, shot)
+        return
+    if sc == "tasksearch":
+        run_tasksearch_scenario(iso, shot)
         return
     if sc == "ctx870":
         run_ctx870_scenario(iso, shot)

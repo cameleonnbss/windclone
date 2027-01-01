@@ -280,7 +280,9 @@ enum { CUR_ARROW, CUR_NS, CUR_EW, CUR_NWSE, CUR_NESW };
 /* Where a dragged window snapped to, and what it restores from. 0 is floating;
  * 1/2 are the left/right halves, 3..6 the four corners (top-left, top-right,
  * bottom-left, bottom-right). The pre-snap rect lives in rx/ry/rw/rh. */
-enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX };
+enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX,
+       SNAP_LARGE_LEFT, SNAP_SMALL_RT, SNAP_SMALL_RB,
+       SNAP_SMALL_LT, SNAP_SMALL_LB, SNAP_LARGE_RIGHT };
 
 /* Three windows are fixed (status, trash, terminal) and live at indices 0..2,
  * their kind equalling their index. Beyond them is a pool of program windows —
@@ -1390,6 +1392,35 @@ static void snap_rect(int zone, int W, int H, int *x, int *y, int *w, int *h)
         *x = 0; *y = 0; *w = W; *h = work;
         return;
     }
+    /* Windows 11 three-window layouts: one 2/3 pane and two stacked 1/3
+     * panes. The two halves of the wide pane and the two stacked cells share
+     * the same division so a gap can never appear between them. */
+    if (zone == SNAP_LARGE_LEFT || zone == SNAP_SMALL_RT || zone == SNAP_SMALL_RB) {
+        int third = W / 3;
+        int wide = W - third;
+        int half = work / 2;
+        if (zone == SNAP_LARGE_LEFT) {
+            *x = 0; *y = 0; *w = wide; *h = work;
+        } else {
+            *x = wide; *w = third;
+            if (zone == SNAP_SMALL_RT) { *y = 0; *h = half; }
+            else { *y = half; *h = work - half; }
+        }
+        return;
+    }
+    if (zone == SNAP_SMALL_LT || zone == SNAP_SMALL_LB || zone == SNAP_LARGE_RIGHT) {
+        int third = W / 3;
+        int wide = W - third;
+        int half = work / 2;
+        if (zone == SNAP_LARGE_RIGHT) {
+            *x = third; *y = 0; *w = wide; *h = work;
+        } else {
+            *x = 0; *w = third;
+            if (zone == SNAP_SMALL_LT) { *y = 0; *h = half; }
+            else { *y = half; *h = work - half; }
+        }
+        return;
+    }
     *x = left ? 0 : W / 2;
     *w = W / 2;
     if (top)      { *y = 0;      *h = work / 2; }
@@ -1397,10 +1428,12 @@ static void snap_rect(int zone, int W, int H, int *x, int *y, int *w, int *h)
     else          { *y = 0;      *h = work; }
 }
 
-/* Snap layout chooser: two templates (2 windows side by side, 4 windows in a
- * 2x2 grid) whose cells snap the active window to the matching zone. */
+/* Snap layout chooser: four Windows 11 templates - 2 windows side by side,
+ * 4 windows in a 2x2 grid, and the two 3-window templates (one large 2/3 pane
+ * with two stacked 1/3 panes, on the left and on the right). Each cell snaps
+ * the active window to the matching zone. */
 #define SNAP_LAYOUT_W 220
-#define SNAP_LAYOUT_H 198
+#define SNAP_LAYOUT_H 394
 
 static void snap_layout_place(int id, int W, int H)
 {
@@ -1415,16 +1448,30 @@ static void snap_layout_place(int id, int W, int H)
 }
 
 /* Cell under the pointer: 0 left, 1 right (2-window template), then
- * 2 top-left, 3 top-right, 4 bottom-left, 5 bottom-right (4-window grid). */
+ * 2 top-left, 3 top-right, 4 bottom-left, 5 bottom-right (4-window grid),
+ * 6 large-left, 7 top-right, 8 bottom-right (2/3 + 1/3 template), then
+ * 9 top-left, 10 bottom-left, 11 large-right (1/3 + 2/3 template). */
 static int snap_layout_cell_at(int x, int y, int mx, int my)
 {
     int col;
     if (mx >= x + 12 && mx < x + 106) col = 0;
     else if (mx >= x + 110 && mx < x + 204) col = 1;
-    else return -1;
-    if (my >= y + 40 && my < y + 90) return col;
-    if (my >= y + 110 && my < y + 146) return 2 + col;
-    if (my >= y + 150 && my < y + 186) return 4 + col;
+    else col = -1;
+    if (col >= 0) {
+        if (my >= y + 40 && my < y + 90) return col;
+        if (my >= y + 110 && my < y + 146) return 2 + col;
+        if (my >= y + 150 && my < y + 186) return 4 + col;
+    }
+    if (my >= y + 216 && my < y + 286) {
+        if (mx >= x + 12 && mx < x + 138) return 6;
+        if (mx >= x + 142 && mx < x + 204)
+            return my < y + 251 ? 7 : 8;
+    }
+    if (my >= y + 316 && my < y + 386) {
+        if (mx >= x + 12 && mx < x + 74)
+            return my < y + 351 ? 9 : 10;
+        if (mx >= x + 78 && mx < x + 204) return 11;
+    }
     return -1;
 }
 
@@ -9088,6 +9135,7 @@ static char search_result_name[SEARCH_MAX_RESULTS][48];
 static char search_result_sub[SEARCH_MAX_RESULTS][48];
 static int search_result_kind[SEARCH_MAX_RESULTS]; /* 0=file,1=app,2=settings */
 static int search_result_page[SEARCH_MAX_RESULTS];
+static char search_result_prog[SEARCH_MAX_RESULTS][32];
 
 static void run_rect(int W, int H, int *x, int *y)
 {
@@ -9196,26 +9244,26 @@ static void search_rebuild(void)
     search_count = 0;
     search_sel = 0;
 
-    /* Apps. */
-    struct { const char *name; int icon; } apps[] = {
-        { "Invite de commandes", WC_ICON_TERMINAL },
-        { "Paint", WC_ICON_PAINT_APP },
-        { "Paramètres", WC_ICON_SETTINGS },
-        { "Bloc-notes", WC_ICON_NOTEPAD },
-        { "Explorateur de fichiers", WC_ICON_EXPLORER },
-    };
-    for (int a = 0; a < 5 && search_count < SEARCH_MAX_RESULTS; a++) {
-        if (ci_contains(apps[a].name, search_text)) {
-            int i = search_count++;
-            search_result_icon[i] = apps[a].icon;
-            int j = 0; while (apps[a].name[j] && j < 47) { search_result_name[i][j] = apps[a].name[j]; j++; }
-            search_result_name[i][j] = '\0';
-            const char *t = "Application";
-            j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
-            search_result_sub[i][j] = '\0';
-            search_result_kind[i] = 1;
-            search_result_page[i] = -1;
-        }
+    /* Apps: the whole installed-app list of the Start menu, not a fixed table.
+     * Match the localized label and the /bin name, like the Start menu does. */
+    int app_total = startmenu_app_count();
+    for (int a = 0; a < app_total && search_count < SEARCH_MAX_RESULTS; a++) {
+        const char *bin = startmenu_app_name(a);
+        char disp[32];
+        const char *label = startmenu_app_label(a, disp, (int)sizeof disp);
+        if (!ci_contains(label, search_text) && !ci_contains(bin, search_text))
+            continue;
+        int i = search_count++;
+        search_result_icon[i] = window_icon_for(bin, WIN_PROGRAM);
+        int j = 0; while (label[j] && j < 47) { search_result_name[i][j] = label[j]; j++; }
+        search_result_name[i][j] = '\0';
+        const char *t = "Application";
+        j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
+        search_result_sub[i][j] = '\0';
+        j = 0; while (bin[j] && j < 31) { search_result_prog[i][j] = bin[j]; j++; }
+        search_result_prog[i][j] = '\0';
+        search_result_kind[i] = 1;
+        search_result_page[i] = -1;
     }
 
     /* Settings pages. */
@@ -9231,6 +9279,7 @@ static void search_rebuild(void)
             search_result_sub[i][j] = '\0';
             search_result_kind[i] = 2;
             search_result_page[i] = p;
+            search_result_prog[i][0] = '\0';
         }
     }
 
@@ -9250,9 +9299,13 @@ static void search_rebuild(void)
             search_result_sub[k][j] = '\0';
             search_result_kind[k] = 0;
             search_result_page[k] = -1;
+            search_result_prog[k][0] = '\0';
         }
     }
 
+    serial_write("wm: search results ");
+    serial_write_dec((uint64_t)search_count);
+    serial_write("\n");
     search_dirty = 0;
 }
 
@@ -9799,6 +9852,65 @@ int desktop_select_all_owned(void)
 void desktop_touch_input(void)
 {
     last_input_tick = timer_ticks();
+}
+
+static int desktop_search_key(int ch)
+{
+    if (search_open) {
+        if (search_esc_state == 1) {
+            if (ch == '[') { search_esc_state = 2; return 1; }
+            search_esc_state = 0;
+            if (ch == 27) { search_close(); return 1; }
+        } else if (search_esc_state == 2) {
+            search_esc_state = 0;
+            if (ch == 'A') { if (search_sel > 0) search_sel--; return 1; }
+            if (ch == 'B') { if (search_sel < search_count - 1) search_sel++; return 1; }
+            return 1;
+        }
+        if (ch == 27) { search_esc_state = 1; search_esc_tick = (unsigned)timer_ticks(); return 1; }
+        if (ch == 27) {
+            search_close();
+            return 1;
+        }
+        if (ch == '\n') {
+            /* open selected result */
+            if (search_count > 0 && search_sel >= 0 && search_sel < search_count) {
+                int kind = search_result_kind[search_sel];
+                if (kind == 1) {
+                    /* Launch the real /bin program (or kernel app) by name. */
+                    if (search_result_prog[search_sel][0]) {
+                        serial_write("wm: search launch ");
+                        serial_write(search_result_prog[search_sel]);
+                        serial_write("\n");
+                        launch_program(search_result_prog[search_sel]);
+                    }
+                }
+                if (kind == 2) {
+                    /* settings page */
+                    for (int i = 0; i < WIN_TOTAL; i++)
+                        if (wins[i].kind == WIN_SETTINGS) { wins[i].open = 1; wins[i].min = 0; raise_window(i); }
+                }
+                search_close();
+            }
+            return 1;
+        }
+        if (ch == 0x1B) { /* up arrow handled via sys? */ }
+        /* arrow keys come as special? We'll handle via desktop_key sys chords? 
+           For simplicity, treat 'up'/'down' via special chars 0x1E/0x1F? Not available.
+           Use page? Instead handle in desktop_key. */
+        if (ch == '\b') {
+            if (search_len > 0) { search_len--; search_text[search_len] = '\0'; search_dirty = 1; search_rebuild(); }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && search_len < SEARCH_TEXT_MAX - 1) {
+            search_text[search_len++] = (char)ch;
+            search_text[search_len] = '\0';
+            search_dirty = 1;
+            search_rebuild();
+        }
+        return 1;
+    }
+    return 1;
 }
 
 int desktop_key_char(int ch)
@@ -10476,6 +10588,8 @@ int desktop_key_char(int ch)
             return 1;
         }
     }
+    if (search_open)
+        return desktop_search_key(ch);
     {
         int fid = focused();
         int fk = fid >= 0 ? wins[fid].kind : -1;
@@ -10767,65 +10881,6 @@ int desktop_key_char(int ch)
         return 1;
     }
 
-    if (search_open) {
-        if (search_esc_state == 1) {
-            if (ch == '[') { search_esc_state = 2; return 1; }
-            search_esc_state = 0;
-            if (ch == 27) { search_close(); return 1; }
-        } else if (search_esc_state == 2) {
-            search_esc_state = 0;
-            if (ch == 'A') { if (search_sel > 0) search_sel--; return 1; }
-            if (ch == 'B') { if (search_sel < search_count - 1) search_sel++; return 1; }
-            return 1;
-        }
-        if (ch == 27) { search_esc_state = 1; search_esc_tick = (unsigned)timer_ticks(); return 1; }
-        if (ch == 27) {
-            search_close();
-            return 1;
-        }
-        if (ch == '\n') {
-            /* open selected result */
-            if (search_count > 0 && search_sel >= 0 && search_sel < search_count) {
-                int kind = search_result_kind[search_sel];
-                if (kind == 1) {
-                    /* open matching window */
-                    if (ci_contains(search_result_name[search_sel], "commandes")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_TERM) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Explorateur")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_EXPLORER) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Param")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_SETTINGS) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Bloc")) {
-                        desktop_open_note(NULL);
-                    } else if (ci_contains(search_result_name[search_sel], "Paint")) {
-                        shell_exec_line("paint");
-                    }
-                }
-                if (kind == 2) {
-                    /* settings page */
-                    for (int i = 0; i < WIN_TOTAL; i++)
-                        if (wins[i].kind == WIN_SETTINGS) { wins[i].open = 1; wins[i].min = 0; raise_window(i); }
-                }
-                search_close();
-            }
-            return 1;
-        }
-        if (ch == 0x1B) { /* up arrow handled via sys? */ }
-        /* arrow keys come as special? We'll handle via desktop_key sys chords? 
-           For simplicity, treat 'up'/'down' via special chars 0x1E/0x1F? Not available.
-           Use page? Instead handle in desktop_key. */
-        if (ch == '\b') {
-            if (search_len > 0) { search_len--; search_text[search_len] = '\0'; search_dirty = 1; search_rebuild(); }
-            return 1;
-        }
-        if (ch >= 32 && ch < 127 && search_len < SEARCH_TEXT_MAX - 1) {
-            search_text[search_len++] = (char)ch;
-            search_text[search_len] = '\0';
-            search_dirty = 1;
-            search_rebuild();
-        }
-        return 1;
-    }
     return 0;
 }
 
@@ -13443,12 +13498,16 @@ static void handle_press(int mx, int my, int W, int H)
                 if (!w->max && !w->snap) {
                     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
                 }
-                static const char *const lnames[6] = {
+                static const char *const lnames[12] = {
                     "left", "right", "quarter", "quarter_right",
-                    "quarter_bottom_left", "quarter_bottom_right"
+                    "quarter_bottom_left", "quarter_bottom_right",
+                    "large_left", "small_right_top", "small_right_bottom",
+                    "small_left_top", "small_left_bottom", "large_right"
                 };
-                static const int zones[6] = {
-                    SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR
+                static const int zones[12] = {
+                    SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR,
+                    SNAP_LARGE_LEFT, SNAP_SMALL_RT, SNAP_SMALL_RB,
+                    SNAP_SMALL_LT, SNAP_SMALL_LB, SNAP_LARGE_RIGHT
                 };
                 snap_rect(zones[clicked], W, H, &w->x, &w->y, &w->w, &w->h);
                 w->max = 0;
@@ -13458,7 +13517,9 @@ static void handle_press(int mx, int my, int W, int H)
                 serial_write("wm: snap layout ");
                 serial_write_dec((uint64_t)clicked);
                 serial_write("\n");
-                serial_write(clicked < 2 ? "wm: snap layout mode 2\n" : "wm: snap layout mode 4\n");
+                if (clicked < 2) serial_write("wm: snap layout mode 2\n");
+                else if (clicked < 6) serial_write("wm: snap layout mode 4\n");
+                else serial_write("wm: snap layout mode 3\n");
                 serial_write("wm: snap applied ");
                 serial_write(lnames[clicked]);
                 serial_write(" ");
@@ -13740,7 +13801,14 @@ static void handle_press(int mx, int my, int W, int H)
             if (my >= iy - 2 && my < iy + 22) {
                 search_sel = i;
                 /* open */
-                if (search_result_kind[i] == 2) {
+                if (search_result_kind[i] == 1) {
+                    if (search_result_prog[i][0]) {
+                        serial_write("wm: search launch ");
+                        serial_write(search_result_prog[i]);
+                        serial_write("\n");
+                        launch_program(search_result_prog[i]);
+                    }
+                } else if (search_result_kind[i] == 2) {
                     for (int w = 0; w < WIN_TOTAL; w++)
                         if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
                 }
@@ -19226,6 +19294,34 @@ void desktop_frame(void)
                                 lab4[r*2+c], on ? C_WHITE : C_INK);
                 }
             }
+        }
+        /* 3-window template: large 2/3 pane on the left, two 1/3 panes stacked. */
+        gfx_text_ui(x + 12, y + 202, "3 fenetres", C_MUTED);
+        {
+            int on = hot == 6;
+            gfx_round_rect(x + 12, y + 216, 126, 70, 4, on ? C_ACCENT : C_TASKBAR);
+            gfx_round_rect(x + 13, y + 217, 124, 68, 3, on ? C_ACCENT_DEEP : C_BODY);
+            for (int r = 0; r < 2; r++) {
+                int zy = y + 216 + r * 36;
+                int hz = 34;
+                int on2 = hot == 7 + r;
+                gfx_round_rect(x + 142, zy, 62, hz, 4, on2 ? C_ACCENT : C_TASKBAR);
+                gfx_round_rect(x + 143, zy + 1, 60, hz - 2, 3, on2 ? C_ACCENT_DEEP : C_BODY);
+            }
+        }
+        /* 3-window template: two 1/3 panes stacked on the left, large 2/3 pane. */
+        gfx_text_ui(x + 12, y + 302, "3 fenetres", C_MUTED);
+        {
+            for (int r = 0; r < 2; r++) {
+                int zy = y + 316 + r * 36;
+                int hz = 34;
+                int on = hot == 9 + r;
+                gfx_round_rect(x + 12, zy, 62, hz, 4, on ? C_ACCENT : C_TASKBAR);
+                gfx_round_rect(x + 13, zy + 1, 60, hz - 2, 3, on ? C_ACCENT_DEEP : C_BODY);
+            }
+            int on3 = hot == 11;
+            gfx_round_rect(x + 78, y + 316, 126, 70, 4, on3 ? C_ACCENT : C_TASKBAR);
+            gfx_round_rect(x + 79, y + 317, 124, 68, 3, on3 ? C_ACCENT_DEEP : C_BODY);
         }
     }
     if (clip_hist_open) {

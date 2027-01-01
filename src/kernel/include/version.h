@@ -139,5 +139,13 @@
  * par ordre numerique puis /etc/rc.local, journalisation, et superviseur
  * PID 1 relancant les entrees respawn de /etc/inittab. */
 
-#define WC_VERSION "0.1.904"
+#define WC_VERSION "0.1.905"
+
+/* 0.1.905 : coquille Windows 11 : la recherche de la barre des taches porte
+ * sur toutes les applis installees (meme liste /bin que le menu Demarrer) et
+ * lance vraiment le resultat choisi au clavier ou a la souris ; les
+ * dispositions d'ancrage Win+Z ajoutent les deux modeles a 3 fenetres
+ * Windows 11 (grand volet 2/3 + deux volets 1/3 empiles, a gauche ou a
+ * droite) avec leurs zones reelles ; rebase sur main 0.1.904. */
+
 #endif

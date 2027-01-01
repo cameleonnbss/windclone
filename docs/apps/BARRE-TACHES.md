@@ -35,9 +35,14 @@ bureau ».
 - La saisie filtre les applications connues, les pages de Paramètres et les
   fichiers visibles dans le VFS (nom, type, chemin). Haut/Bas déplace la
   sélection, Entrée ouvre le résultat, Échap ferme (`wm: search closed`).
-- Limite : la liste des applications cherchables est une table fixe de cinq
-  entrées (Invite de commandes, Paint, Paramètres, Bloc-notes, Explorateur de
-  fichiers) et non l'archive complète du menu Démarrer.
+- La liste des applications cherchables est celle des applications
+  installées du menu Démarrer (`startmenu_app_count()`/`startmenu_app_name()`
+  dans `startmenu.c`, lue dans `/bin` plus les applications noyau, sans les
+  commandes Unix seules ni les applications désinstallées). La requête est
+  comparée au libellé localisé et au nom `/bin` ; Entrée et le clic souris
+  lancent vraiment le programme via `launch_program()` (journaux
+  `wm: search results N`, `wm: search launch <nom>`). Voir
+  `docs/apps/W11-COQUILLE.md` et le scénario QEMU `tasksearch`.
 
 ## Widgets
 

@@ -28,6 +28,14 @@ enum sm_action {
 
 void startmenu_note_launch(const char *name);
 void startmenu_refresh_uninstalled(void);
+
+/* Installed application list shared by the Start menu and the taskbar search.
+ * The list is the same /bin scan plus the kernel apps, sorted and filtered of
+ * uninstalled entries. startmenu_app_label() returns the localized label and
+ * writes the fallback into buf when the name has no translation. */
+int  startmenu_app_count(void);
+const char *startmenu_app_name(int idx);
+const char *startmenu_app_label(int idx, char *buf, int cap);
 void startmenu_open(int W, int H);
 void startmenu_close(void);
 int  startmenu_is_open(void);
