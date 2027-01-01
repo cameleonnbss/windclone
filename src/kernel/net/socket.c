@@ -21,6 +21,7 @@
 #include "timer.h"
 #include "io.h"
 #include "vfs.h"
+#include "wcabi.h"
 
 #define WC_AF_UNIX     1
 #define WC_SOCK_MAX    24
@@ -69,6 +70,7 @@ struct wc_socket {
     int conn_id;
     int conn_side;
     int peer_sid;               /* socketpair SOCK_DGRAM */
+    int refs;                   /* references de descripteurs processus  */
     unsigned char dq[UNX_DG_QUEUE];
     int dq_head;
     int dq_count;
@@ -133,6 +135,7 @@ static int sock_alloc(int domain, int type)
         socks[i].domain = domain;
         socks[i].type = type;
         socks[i].pid = sock_pid();
+        socks[i].refs = 0;
         return i;
     }
     return WC_EMFILE;
@@ -255,9 +258,9 @@ int wc_listen(int fd, int backlog)
         return 0;
     if (s->port == 0)
         return WC_EINVAL;
-    if (!net_lease_valid())
-        return -101;
-    int h = tcp_listen_open(net_lease_ip(), s->port);
+    uint8_t loopip[4] = { 127, 0, 0, 1 };
+    const uint8_t *lip = net_lease_valid() ? net_lease_ip() : loopip;
+    int h = tcp_listen_open(lip, s->port);
     if (h < 0)
         return h;
     s->tcp_id = h;
@@ -339,7 +342,7 @@ int wc_accept(int fd, struct wc_sockaddr *out)
     socks[nfd].type = WC_SOCK_STREAM;
     socks[nfd].pid = s->pid;
     socks[nfd].tcp_id = child;
-    socks[nfd].port = pport;
+    socks[nfd].port = tcp_local_port_conn(child);
     socks[nfd].peer_ip = ((uint32_t)pip[0] << 24) | ((uint32_t)pip[1] << 16) |
                          ((uint32_t)pip[2] << 8) | (uint32_t)pip[3];
     socks[nfd].peer_port = pport;
@@ -364,13 +367,23 @@ int wc_connect(int fd, uint32_t ip, uint16_t port)
     if (s->type == WC_SOCK_STREAM) {
         if (s->tcp_id >= 0)
             return WC_EINVAL;
-        if (!net_lease_valid())
-            return -101;            /* ENETUNREACH */
         uint8_t src[4], dst[4], mac[6];
-        const uint8_t *l = net_lease_ip();
-        for (int i = 0; i < 4; i++) {
-            src[i] = l[i];
+        for (int i = 0; i < 4; i++)
             dst[i] = (uint8_t)((ip >> (24 - 8 * i)) & 0xFF);
+        int loop = dst[0] == 127;
+        if (!loop && net_lease_valid()) {
+            const uint8_t *l = net_lease_ip();
+            loop = memcmp(l, dst, 4) == 0;
+        }
+        if (!loop && !net_lease_valid())
+            return -101;            /* ENETUNREACH */
+        if (loop) {
+            for (int i = 0; i < 4; i++)
+                src[i] = dst[i];
+        } else {
+            const uint8_t *l = net_lease_ip();
+            for (int i = 0; i < 4; i++)
+                src[i] = l[i];
         }
         net_gateway_mac(mac);
         int h = tcp_open(src, dst, mac, port);
@@ -767,6 +780,87 @@ int wc_close(int fd)
     return 0;
 }
 
+int wc_socket_ref(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return WC_EBADF;
+    s->refs++;
+    return 0;
+}
+
+int wc_socket_unref(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return WC_EBADF;
+    if (s->refs > 0)
+        s->refs--;
+    if (s->refs == 0)
+        sock_free_idx(fd);
+    return 0;
+}
+
+int sockets_snapshot(struct wc_sock_info *out, int max)
+{
+    if (out == NULL || max < 0)
+        return WC_EINVAL;
+    int n = 0;
+    for (int i = 0; i < WC_SOCK_MAX && n < max; i++) {
+        struct wc_socket *s = &socks[i];
+        if (!s->used || s->domain != WC_AF_INET)
+            continue;
+        struct wc_sock_info info;
+        memset(&info, 0, sizeof info);
+        info.family = WC_AF_INET;
+        info.type = (uint32_t)s->type;
+        info.pid = s->pid;
+        if (s->type == WC_SOCK_STREAM) {
+            if (s->tcp_id < 0) {
+                if (s->port == 0)
+                    continue;
+                info.local_ip = 0;
+                if (net_lease_valid()) {
+                    const uint8_t *l = net_lease_ip();
+                    info.local_ip = ((uint32_t)l[0] << 24) |
+                                    ((uint32_t)l[1] << 16) |
+                                    ((uint32_t)l[2] << 8) | l[3];
+                }
+                info.local_port = s->port;
+                info.state = WC_TCP_LISTEN;
+            } else {
+                uint8_t lip[4], rip[4];
+                uint16_t lp = 0, rp = 0;
+                int st = 0;
+                if (!tcp_info_conn(s->tcp_id, lip, &lp, rip, &rp, &st))
+                    continue;
+                info.local_ip = ((uint32_t)lip[0] << 24) |
+                                ((uint32_t)lip[1] << 16) |
+                                ((uint32_t)lip[2] << 8) | lip[3];
+                info.local_port = lp;
+                info.remote_ip = ((uint32_t)rip[0] << 24) |
+                                 ((uint32_t)rip[1] << 16) |
+                                 ((uint32_t)rip[2] << 8) | rip[3];
+                info.remote_port = rp;
+                info.state = (uint16_t)st;
+            }
+        } else {
+            if (s->udp_sock < 0)
+                continue;
+            info.local_port = s->port;
+            if (net_lease_valid()) {
+                const uint8_t *l = net_lease_ip();
+                info.local_ip = ((uint32_t)l[0] << 24) |
+                                ((uint32_t)l[1] << 16) |
+                                ((uint32_t)l[2] << 8) | l[3];
+            }
+            info.state = WC_TCP_LISTEN;   /* UDP non connecte */
+        }
+        out[n++] = info;
+    }
+    return n;
+}
+
 int wc_socketpair(int domain, int type, int protocol, int fds[2])
 {
     (void)protocol;
@@ -813,6 +907,8 @@ int sockets_release_pid(int pid)
     for (int i = 0; i < WC_SOCK_MAX; i++) {
         if (!socks[i].used || socks[i].pid != pid)
             continue;
+        if (socks[i].refs > 0)
+            continue;               /* encore tenu par un enfant/dup */
         sock_free_idx(i);
         n++;
     }

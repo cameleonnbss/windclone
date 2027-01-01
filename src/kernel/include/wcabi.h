@@ -378,6 +378,27 @@
 #define SYS_NET_PING      158 /* (struct wc_ping_req *, struct wc_ping_result *) */
 #define SYS_DNS_RESOLVE   159 /* (name, buf, len, timeout_ms) -> 0 ou -err     */
 #define SYS_SOCKETPAIR    160 /* (domain, type, proto, int out[2]) -> 0 ou -err */
+#define SYS_NET_SOCKETS   161 /* (struct wc_sock_info *out, max) -> n ou -err  */
+
+/* Etat d'une socket TCP renvoye par net_sockets (ss/netstat). */
+#define WC_TCP_LISTEN      0
+#define WC_TCP_ESTABLISHED 1
+#define WC_TCP_SYN_SENT    2
+#define WC_TCP_SYN_RECV    3
+#define WC_TCP_CLOSE_WAIT  4
+#define WC_TCP_FIN_WAIT    5
+#define WC_TCP_CLOSED      6
+
+struct wc_sock_info {
+    uint32_t local_ip;      /* IPv4 host order (10.0.2.15 = 0x0a00020f)   */
+    uint16_t local_port;
+    uint16_t state;         /* WC_TCP_*                                   */
+    uint32_t remote_ip;
+    uint16_t remote_port;
+    uint16_t family;        /* WC_AF_INET / WC_AF_UNIX                    */
+    uint32_t type;          /* WC_SOCK_STREAM / WC_SOCK_DGRAM             */
+    int32_t  pid;
+};
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 #define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
 #define WC_WCONTINUED  4    /* waitpid: report continued children             */

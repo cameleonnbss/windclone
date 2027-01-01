@@ -48,6 +48,10 @@ int  wc_sendto_path(int fd, const char *path, const void *data, int len);
 int  wc_socketpair(int domain, int type, int protocol, int fds[2]);
 int  wc_recvfrom(int fd, void *buf, int cap, uint32_t *ip, uint16_t *port);
 int  wc_close(int fd);
+int  wc_socket_ref(int fd);
+int  wc_socket_unref(int fd);
+struct wc_sock_info;
+int  sockets_snapshot(struct wc_sock_info *out, int max);
 int  wc_getsockname(int fd, struct wc_sockaddr *out);
 /* 1 etabli / UDP, 0 poignee de main en cours, -1 echec ou socket inconnu. */
 int  wc_tcp_connected(int fd);

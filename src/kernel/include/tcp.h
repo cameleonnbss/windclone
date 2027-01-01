@@ -63,6 +63,11 @@ void tcp_close_conn(int h);
  * connexion jamais etablie. */
 void tcp_release(int h);
 
+/* Renseigne l'etat et les adresses d'une connexion pour ss/netstat.
+ * Retourne 1 si le handle est vivant, 0 sinon. */
+int tcp_info_conn(int h, uint8_t local_ip[4], uint16_t *local_port,
+                  uint8_t remote_ip[4], uint16_t *remote_port, int *state);
+
 /* Nombre de connexions vivantes dans la table (y compris en fermeture). */
 int tcp_active_count(void);
 

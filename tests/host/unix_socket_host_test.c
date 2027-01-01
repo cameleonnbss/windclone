@@ -45,6 +45,7 @@ int tcp_open(const uint8_t *s, const uint8_t *d, const uint8_t *m, uint16_t p)
 int tcp_listen_open(const uint8_t *s, uint16_t p) { (void)s;(void)p; return -1; }
 int tcp_listen_accept(int l, uint8_t ip[4], uint16_t *p) { (void)l;(void)ip;(void)p; return -WC_EAGAIN; }
 int tcp_connected_conn(int h) { (void)h; return 0; }
+int tcp_info_conn(int h, uint8_t l[4], uint16_t *lp, uint8_t r[4], uint16_t *rp, int *st) { (void)h;(void)l;(void)lp;(void)r;(void)rp;(void)st; return 0; }
 int tcp_failed_conn(int h) { (void)h; return 1; }
 uint16_t tcp_local_port_conn(int h) { (void)h; return 0; }
 int tcp_send_conn(int h, const uint8_t *d, int n) { (void)h;(void)d;(void)n; return -WC_EAGAIN; }
