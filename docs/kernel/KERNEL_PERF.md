@@ -2306,3 +2306,102 @@ restent ceux du lot noyau mesures avant cette fusion (ISO 0.1.856,
   que 4096 o seraient le prochain gain.
 - Mesures TCG variables avec l'hote ; un releve KVM dedie stabiliserait les
   chiffres de commutation et de reveil.
+
+## Noyau 0.1.883 : MSTCP fenetre/IRQ, tas 28 classes, ordonnanceur
+
+Base main 0.1.882 (`00d6eba2`), branche `freebuff/noyau-882`, version 0.1.883.
+Mesures QEMU 8.2.2 TCG sur hote partage (cycles variables de +/-10-20 %) ;
+avant = base 0.1.882, apres = ISO 0.1.883 du lot.
+
+### MSTCP et reseau
+
+- TCP fenetre glissante 32 Kio (`RX_MAX`/`TX_MAX`/`OUR_WINDOW`), MSS 1400,
+  envoi multi-segments dans `pump()` selon `snd_wnd`, retransmission
+  go-back-N depuis `snd_una` (RTO ou 3 ACK dupliques), ACK differe (2 segments
+  ou 1 tick) et piggyback, mises a jour de fenetre a la lecture,
+  `tcp_want_poll()`. `SYS_SEND` pompe `tcp_pump_all()` des qu'un appel a mis
+  des octets en file : la segmentation ne depend plus du tick de 10 ms.
+- Attentes reseau : `SYS_RECV`/`SYS_SEND`/`SYS_ACCEPT`/`SYS_CONNECT` passent en
+  `BLOCK_NET` arme sur la disponibilite ; `unix_net_resume()` reprend l'appel
+  au reveil, `proc_net_wake()` est appele par `tcp_input()` et
+  `proc_sleep_tick()`.
+- RTL8139 : anneau RX 64 Kio (`pmm_alloc_order(4)`, `RCR 0x1800F`) et IRQ RX
+  (ROK, ligne PCI 11) : le gestionnaire IRQ acquitte `ISR` et pose un
+  drapeau ; la boucle d'inactivite pompe `net_visit()` puis dort en `hlt`, et
+  une trame reveille le CPU immediatement au lieu d'attendre le tick. Les
+  cartes sans IRQ armee (e1000) gardent le pompage dense. Les 4 descripteurs
+  TX sont utilises en anneau (attente du precedent seulement a la reutilisation
+  du slot, pas apres chaque trame) et le rendu complet du bureau est differe
+  jusqu'a 1 s lorsqu'une attente reseau est armee (`proc_net_busy()`), pour
+  que les rafales de trames ne soient pas coupees par un repaint TCG.
+- `netbench` (echo TCP 32 lots de 4096 o = 131 072 o, TCG hote partage) :
+
+  | | avant 0.1.882 | apres 0.1.883 |
+  |---|---|---|
+  | socket | 1 670 cycles/appel | 1 727-1 790 |
+  | send 8 o | 5 014 cycles/appel | 4 231-5 290 |
+  | recv 8 o | 5 075 cycles/appel | 5 813-6 400 |
+  | bulk | **100 Kio/s** (29 272 cycles/o) | **124-365 Kio/s** (23 556 a 8 177 cycles/o) |
+
+  Gain bulk : ~1,2 a 3,6x selon le bruit de l'hote TCG (124 Kio/s releve
+  pendant `make test-net` complet, 156-365 Kio/s en scenarios isoles). La base
+  0.1.882 reste a 100 Kio/s (4 ticks par aller-retour echo) ; apres, le
+  pompage IRQ + `tcp_pump_all()` dans `SYS_SEND` emet la rafale sans attendre
+  le tick (releves intermediaires : 290 et 365 Kio/s sur hote calme).
+  `send`/`recv` sont dans la variation de l'hote. `tests/cxx/tcp_test.c` :
+  44 controles verts (fenetre multi-segments, go-back-N RTO, ACK differe,
+  dup ACK, fenetre pair, comptabilite 65536).
+
+### Memoire
+
+- `kmalloc.c` : 28 classes de taille `16, 24, 32, 64, 96, 128, 256, 512,
+  1024, 1536, 2048` puis classes page-multiples `3072..65536` (grille de
+  24/96/1536 conservee, classes intermediaires 1,5x redondantes retirees).
+  Les tables de pages de l'arene (une par tranche de 2 Mio) sont provisionnees
+  au demarrage pour qu'une allocation ne consomme plus un cadre de table en
+  pleine operation. A la liberation d'un slab ou d'un bloc, `pmm_free_frame()`
+  rend les cadres a `buddy_free_order()` qui fusionne immediatement les
+  voisins libres ; les bitmaps de pages redeviennent des plages contigues
+  reutilisables par le prochain slab/bloc.
+- `heapbench` (memes 4096 operations deterministes) :
+
+  | | avant 0.1.882 | apres 0.1.883 |
+  |---|---|---|
+  | arrondi slabs | 2,03 % | 2,28 % |
+  | fragmentation slabs | 2 %, pire 22 % | **1 %, pire 15 %** |
+  | alloc slabs moyenne | 2,92 us | 2,54 us |
+  | fragmentation buddy | 22 %, pire 53 % | 20 %, pire 52 % (allocateur inchange, disposition differente) |
+
+  `heapbench: PASS free_frames=6572->6572 slabs_restored=1 buddy_restored=1`
+  (le nombre absolu de cadres libres baisse car l'anneau RX 64 Kio et les
+  tables de pages du tas sont desormais provisionnes au boot).
+
+### Ordonnanceur
+
+- `fpu_set_ts()` n'ecrit `CR0.TS` que s'il n'est pas deja pose ;
+  `proc_sched_visit()` l'appelle au lieu de `fpu_bind_process()` ;
+  `pick_ready_excluding()` a un chemin rapide quand <= 8 processus sont prets
+  (balayage ordre RR equivalent a `wc_sched`).
+- `schedtest` : `ctx=21761 avg=23500 cycles/9 us` avant ->
+  `ctx=21763 avg=19848 cycles/6 us` apres (-15 % cycles, -33 % affichage us) ;
+  commutation ring 3 pure `40200 -> 37765` cycles (-6 %) ; premiere phase avec
+  visites de la boucle d'inactivite `9720554 -> 9355104` cycles (-3,8 %).
+- `waketest` : PASS (`[wakebench] PASS cycles=24 mode=load`, seuil 30 ms) ;
+  les attentes reseau ne brulent plus la boucle d'inactivite : le fil dort en
+  `hlt` et la trame IRQ le reveille.
+
+### Tests
+
+- `make -j4 windclone.iso` : rc=0 (ISO 0.1.883).
+- `make test-cxx` : rc=0 (`tcp_test` 44 controles, tous les bancs hote verts).
+- `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000, bulk 124 Kio/s).
+- `make test-pe` : rc=0 (`TEST-PE OK` puis `BIOS boot OK`).
+- `make test-pe-seh` : rc=0 (`TEST-PE-SEH OK`, `SECOND-BOOT OK`, tous les lots 1 a 15 et seconde boot rejoues en entier).
+
+### Reste
+
+- `e1000` reste sans IRQ (pas de ligne PCI programmee dans ce lot) : il garde
+  le pompage dense, le gain IRQ est specifique au RTL8139.
+- Fragmentation buddy inchangee (pas de compactage) ; les chiffres TCG
+  varient avec l'hote, un releve KVM dedie stabiliserait les valeurs.
+- `test-pe-seh` complet est long (~25 min TCG) et sensible au bruit de l'hote.

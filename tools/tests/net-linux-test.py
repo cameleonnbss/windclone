@@ -161,7 +161,7 @@ def run_rtl8139(iso, echo):
         # 1. RTL8139 driver: probe, link, DMA rings, first frame accepted.
         wait_for(log, r"rtl8139: found RTL8139 at [0-9a-f]{2}:[0-9a-f]{2}\.[0-9]", 60)
         wait_for(log, r"rtl8139: link up, mac 52:54:00:12:34:56")
-        wait_for(log, r"rtl8139: rx ring 8192 bytes @0x[0-9a-f]+, tx 4 desc")
+        wait_for(log, r"rtl8139: rx ring 65536 bytes @0x[0-9a-f]+, tx 4 desc")
         wait_for(log, r"rtl8139: tx probe 60 bytes, descriptor done")
         wait_for(log, r"netnic: using rtl8139")
         # 4. DHCP client: real DISCOVER/OFFER/REQUEST/ACK on the RTL8139.

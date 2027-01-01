@@ -60,6 +60,10 @@ int  net_config_set(int dhcp, const char *ip, const char *mask,
  * (re)send the request. Non-blocking; call from the idle loop every iteration. */
 void net_visit(void);
 
+/* 1 quand un transfert, une poignee de main, un ACK differe ou un thread
+ * bloque sur une E/S reseau demande un pompage dense sans hlt. */
+int  net_want_poll(void);
+
 /* 1 once the gateway (10.0.2.2) MAC has been resolved from a real reply. */
 int net_resolved(void);
 

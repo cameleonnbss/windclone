@@ -54,5 +54,9 @@
  * CC0 Rosources, recettes de l'etabli, arc charge et fleche en vol, butins
  * des mobs : ficelle d'araignee, plume de poule, fleche de squelette). */
 
-#define WC_VERSION "0.1.882"
+/* 0.1.883 : noyau, MSTCP a fenetre glissante 32 Kio (ACK differes, pompage
+ * dense sans hlt, RTL8139 64 Kio), tas 28 classes (fragmentation reduite),
+ * ordonnanceur (CR0.TS conditionnel, pick_ready rapide, attentes BLOCK_NET). */
+
+#define WC_VERSION "0.1.883"
 #endif

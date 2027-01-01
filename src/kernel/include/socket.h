@@ -32,6 +32,10 @@ int  wc_accept(int fd, struct wc_sockaddr *peer);
 int  wc_connect(int fd, uint32_t ip, uint16_t port);
 int  wc_send(int fd, const void *data, int len);
 int  wc_recv(int fd, void *buf, int cap);
+/* Disponibilite sans consommation pour les attentes bloquees BLOCK_NET. */
+int  wc_recv_ready(int fd);
+int  wc_send_ready(int fd);
+int  wc_accept_ready(int fd);
 int  wc_sendto(int fd, const void *data, int len, uint32_t ip, uint16_t port);
 int  wc_recvfrom(int fd, void *buf, int cap, uint32_t *ip, uint16_t *port);
 int  wc_close(int fd);

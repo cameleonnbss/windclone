@@ -261,6 +261,40 @@ int wc_recv(int fd, void *buf, int cap)
     return wc_recvfrom(fd, buf, cap, NULL, NULL);
 }
 
+int wc_recv_ready(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return 1;
+    if (s->type != WC_SOCK_STREAM)
+        return 1;
+    if (s->tcp_id < 0)
+        return 1;
+    return tcp_read_ready_conn(s->tcp_id);
+}
+
+int wc_send_ready(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return 1;
+    if (s->type != WC_SOCK_STREAM)
+        return 1;
+    if (s->tcp_id < 0)
+        return 1;
+    return tcp_send_room_conn(s->tcp_id);
+}
+
+int wc_accept_ready(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return 1;
+    if (s->type != WC_SOCK_STREAM || s->tcp_id < 0)
+        return 1;
+    return tcp_listen_accept_ready(s->tcp_id);
+}
+
 int wc_close(int fd)
 {
     struct wc_socket *s = sock_of(fd);

@@ -3,12 +3,15 @@
  *
  * 0.1.843:
  *
- *  - Requests up to 64 KiB are rounded up to one of 32 size classes. Small
+ *  - Requests up to 64 KiB are rounded up to one of 28 size classes. Small
  *    classes (16..2048 bytes) share one 4 KiB page split into fixed objects;
  *    classes from 3 KiB to 64 KiB use one page-multiple chunk per object. A
  *    slab chunk is backed by frames from the physical buddy allocator and is
  *    unmapped and returned to the buddy as soon as its last object is freed
- *    (an empty class never keeps a page).
+ *    (an empty class never keeps a page). The class grid keeps the 24-byte
+ *    and 96-byte steps plus the 1536->2048 pair: these are the classes the
+ *    real allocation mix actually hits, while dropping redundant 1.5x
+ *    intermediate classes reduces the number of half-empty slabs (0.1.883).
  *  - Requests above the largest class (> 64 KiB) get a page-aligned run in the
  *    large virtual area: every block is mapped frame by frame from the buddy
  *    allocator, described in a small static table and tracked by a page owner
@@ -44,14 +47,16 @@ void panic(const char *why);
 #define LARGE_MAX_BLOCKS 2048
 #define ALIGN_UP(x, a)   (((x) + (a) - 1) & ~((uint64_t)(a) - 1))
 
-/* 32 size classes: 1.5x steps up to 2048 cap the rounding overhead at 1.5x
- * plus one 3072 class, then page-multiple chunks up to 64 KiB. Larger requests
- * go to the buddy-backed large area below. */
+/* 28 size classes tuned with heapbench (0.1.883): the small grid keeps the
+ * exact steps the kernel requests most (24, 96, 1536) and powers of two,
+ * then page-multiple chunks up to 64 KiB. Fewer half-full slabs lower the
+ * worst fragmentation while rounding stays close to 2 %. Larger requests go
+ * to the buddy-backed large area below. */
 static const uint32_t slab_class_size[] = {
-    16, 24, 32, 48, 64, 96, 128, 192,
-    256, 384, 512, 768, 1024, 1536, 2048, 3072,
-    4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768,
-    36864, 40960, 45056, 49152, 53248, 57344, 61440, 65536,
+    16, 24, 32, 64, 96, 128, 256, 512,
+    1024, 1536, 2048, 3072, 4096, 8192, 12288, 16384,
+    20480, 24576, 28672, 32768, 36864, 40960, 45056, 49152,
+    53248, 57344, 61440, 65536,
 };
 #define SLAB_NCLASSES ((int)(sizeof slab_class_size / sizeof slab_class_size[0]))
 
@@ -270,6 +275,9 @@ static void slab_destroy(struct slab *s)
     for (int i = 0; i < s->npages; i++)
         page_owner[s->first_page + i] = 0;
     slab_unmap_chunk(s->first_page, s->npages);
+    /* Chaque cadre est rendu au buddy via pmm_free_frame(), qui fusionne
+     * immediatement les voisins libres (buddy_free_order) ; le bitmap de
+     * pages, lui, redevient une plage contigue pour le prochain slab. */
     slab_pages_free(s->first_page, s->npages);
     memset(s, 0, sizeof *s);
     slab_desc_hint = idx;
@@ -277,7 +285,7 @@ static void slab_destroy(struct slab *s)
 
 static int class_for(size_t bytes)
 {
-    /* 32 classes triees : recherche dichotomique (5 comparaisons au pire)
+    /* Classes triees : recherche dichotomique (5 comparaisons au pire)
      * au lieu d'un balayage lineaire a chaque kmalloc. */
     if (bytes > slab_class_size[SLAB_NCLASSES - 1])
         return -1;
@@ -537,6 +545,9 @@ static int large_free(void *ptr_v)
     b->va = 0;
     b->npages = 0;
     b->size = 0;
+    /* Libération des pages voisines : pmm_free_frame() -> buddy_free_order()
+     * les fusionne avec leurs jumeaux libres ; les bits de large_pages_used
+     * redeviennent une plage contigue pour large_pages_find(). */
     if (first < large_page_hint)
         large_page_hint = first;
     if (heap_mapped >= (uint64_t)npages * FRAME_SIZE)
@@ -569,6 +580,22 @@ void kmalloc_init(void)
     heap_peak = 0;
     heap_alloc_calls = 0;
     heap_free_calls = 0;
+
+    /* Provisionner une fois les tables de pages (une par tranche de 2 Mio)
+     * de toute l'arene : sans cela, le premier bloc qui franchit une tranche
+     * consomme un cadre de table de pages en pleine allocation, et ce cadre
+     * n'est jamais rendu au buddy quand le bloc est libere. */
+    {
+        uint64_t scratch = pmm_alloc_frame();
+        if (scratch != 0) {
+            for (uint64_t off = 0; off < HEAP_MAX_SIZE; off += 2ULL * 1024 * 1024) {
+                uint64_t va = HEAP_BASE + off;
+                if (paging_map_page(va, scratch, PTE_PRESENT | PTE_WRITE) == 0)
+                    paging_unmap_page(va);
+            }
+            pmm_free_frame(scratch);
+        }
+    }
 
     serial_write("kmalloc: heap live at 0x4000000000, ");
     serial_write_dec(heap_mapped / 1024);

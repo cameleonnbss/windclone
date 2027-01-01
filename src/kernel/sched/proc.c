@@ -143,6 +143,8 @@ static inline void fpu_set_ts(void)
 {
     uint64_t cr0;
     __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    if (cr0 & (1ULL << 3))
+        return;                 /* TS deja pose : aucune ecriture CR0 */
     cr0 |= (1ULL << 3);
     __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
 }
@@ -153,37 +155,6 @@ static inline void fpu_clear_ts(void)
     __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
     cr0 &= ~(1ULL << 3);
     __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
-}
-
-/* Sauve l'etat vivant du proprietaire avant d'ecraser le CPU. Appele avec
- * TS deja efface (sinon FXSAVE lui-meme leverait #NM). */
-static void fpu_save_owner(void)
-{
-    if (fpu_owner >= 0 && fpu_owner < PROC_MAX) {
-        fx_save_area(table[fpu_owner].fxstate);
-        table[fpu_owner].fx_valid = 1;
-    }
-}
-
-/* Prepare l'etat FPU de la tache `idx` avant un retour direct en ring 3
- * (visite de la boucle d'inactivite, reprise apres arret). */
-static void fpu_bind_process(int idx)
-{
-    if (idx < 0 || idx >= PROC_MAX)
-        return;
-    if (fpu_owner == idx) {
-        fpu_clear_ts();
-        return;
-    }
-    fpu_clear_ts();
-    fpu_save_owner();
-    if (table[idx].fx_valid)
-        fx_load_area(table[idx].fxstate);
-    else if (fx_template_valid) {
-        fx_load_area(fx_template);
-        table[idx].fx_valid = 1;
-    }
-    fpu_owner = idx;
 }
 
 /* #NM (vecteur 7) : TS leve par le scheduler. Retourne 1 quand le piege est
@@ -776,6 +747,13 @@ static void proc_free_space(struct proc *p)
     p->pipe_id = -1;
     p->pipe_wait = 0;
     p->blocked_on = BLOCK_NONE;
+    p->net_armed = 0;
+    p->net_wait_kind = 0;
+    p->net_fd = -1;
+    p->net_buf = 0;
+    p->net_len = 0;
+    p->net_done = 0;
+    p->net_deadline = 0;
     p->wait_pid = 0;
     p->sig_pending = 0;
     p->sig_depth = 0;
@@ -885,6 +863,27 @@ static int pick_ready_excluding(int from, int exclude)
         return -1;
     if ((mask & (mask - 1)) == 0)
         return __builtin_ctz(mask);
+    /* 0.1.883 : jusqu'a 8 taches pretes, un balayage dans l'ordre du curseur
+     * RR (vruntime minimal, egalite au premier vu) evite de construire un
+     * arbre rouge-noir a chaque commutation. Meme choix que wc_sched. */
+    if (__builtin_popcount(mask) <= 8) {
+        int start = ((from % PROC_MAX) + PROC_MAX) % PROC_MAX;
+        int best = -1;
+        uint64_t best_v = 0;
+        for (int k = 0; k < PROC_MAX; k++) {
+            int i = start + k;
+            if (i >= PROC_MAX)
+                i -= PROC_MAX;
+            if (!(mask & (1u << i)))
+                continue;
+            uint64_t v = table[i].vruntime;
+            if (best < 0 || v < best_v) {
+                best = i;
+                best_v = v;
+            }
+        }
+        return best;
+    }
     /* File des taches PRETES dans un arbre rouge-noir, cle (vruntime, ordre
      * de scan depuis le curseur) : le minimum est la tache elue. Meme ordre
      * et meme egalite que la politique wc_sched, mais l'arbre remplace le
@@ -1146,6 +1145,13 @@ int proc_create(const char *path, int argc, const char *const *argv,
      * belong to a different address space and the write would land somewhere the
      * reader never pointed. */
     p->blocked_on = BLOCK_NONE;
+    p->net_armed = 0;
+    p->net_wait_kind = 0;
+    p->net_fd = -1;
+    p->net_buf = 0;
+    p->net_len = 0;
+    p->net_done = 0;
+    p->net_deadline = 0;
     p->in_buf   = 0;
     p->in_len   = 0;
     p->in_ready = 0;
@@ -1657,6 +1663,13 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->pipe_wait = 0;
     p->pipe_id = -1;
     p->blocked_on = BLOCK_NONE;
+    p->net_armed = 0;
+    p->net_wait_kind = 0;
+    p->net_fd = -1;
+    p->net_buf = 0;
+    p->net_len = 0;
+    p->net_done = 0;
+    p->net_deadline = 0;
     p->wake_pending = 0;
     p->in_ready = 0;
     p->in_buf = 0;
@@ -1724,6 +1737,7 @@ void proc_sleep_tick(void)
             p->vruntime = proc_min_vtime();
         }
     }
+    proc_net_wake();                /* deadlines et disponibilites reseau */
 }
 
 int proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
@@ -1780,6 +1794,90 @@ void proc_pipe_wake(int pipe_id, int for_write)
             p->ctx.rax = 0;
     }
     proc_poll_notify();
+}
+
+/* --- attentes reseau (0.1.883) ----------------------------------------- */
+
+void proc_net_block(struct syscall_frame *f, int kind, int fd,
+                    uint64_t buf, uint64_t len, uint64_t done,
+                    uint64_t deadline)
+{
+    if (!sched_active || current < 0)
+        return;
+    struct proc *p = &table[current];
+    p->blocked_on = BLOCK_NET;
+    p->net_armed = 1;
+    p->net_wait_kind = kind;
+    p->net_fd = fd;
+    p->net_buf = buf;
+    p->net_len = len;
+    p->net_done = done;
+    p->net_deadline = deadline;
+    if ((deadline != 0 && timer_ticks() >= deadline) || unix_net_ready(p)) {
+        p->blocked_on = BLOCK_NONE;
+        p->net_armed = 0;
+        return;
+    }
+    sched_switch(f, SWITCH_BLOCK, 0);
+    /* Seul le chemin de course (reveil avant le switch) revient ici : le
+     * syscall reprend sa boucle et retente l'operation. */
+    p->blocked_on = BLOCK_NONE;
+    p->net_armed = 0;
+    p->net_wait_kind = 0;
+    p->net_fd = -1;
+    p->net_buf = 0;
+    p->net_len = 0;
+    p->net_done = 0;
+    p->net_deadline = 0;
+}
+
+void proc_net_wake(void)
+{
+    uint64_t now = timer_ticks();
+    int woke = 0;
+    uint64_t v = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_NET ||
+            !p->net_armed)
+            continue;
+        int ready = unix_net_ready(p);
+        if (!ready && (p->net_deadline == 0 || now < p->net_deadline))
+            continue;
+        if (!woke)
+            v = proc_min_vtime();
+        PROC_SET_STATE(p, PROC_READY);
+        wake_mark(p);
+        p->blocked_on = BLOCK_NONE;
+        p->vruntime = v;
+        woke++;
+    }
+    if (woke)
+        proc_poll_notify();
+}
+
+int proc_net_waiters(void)
+{
+    int n = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_BLOCKED && p->blocked_on == BLOCK_NET &&
+            p->net_armed)
+            n++;
+    }
+    return n;
+}
+
+/* 1 tant qu'une attente reseau est armee (bloquee ou deja reveillee, pas
+ * encore reprise) : la boucle d'inactivite peut alors differer le rendu du
+ * bureau quelques centaines de ms pour ne pas ralentir le transfert. */
+int proc_net_busy(void)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].net_armed)
+            return 1;
+    }
+    return 0;
 }
 
 void proc_poll_block(struct syscall_frame *f)
@@ -2236,6 +2334,15 @@ static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
             unix_fcntl_abort_pid(q->pid);
             q->fcntl_armed = 0;
         }
+        if (q->net_armed) {
+            q->net_armed = 0;
+            q->net_wait_kind = 0;
+            q->net_fd = -1;
+            q->net_buf = 0;
+            q->net_len = 0;
+            q->net_done = 0;
+            q->net_deadline = 0;
+        }
         f->rax = (uint64_t)(int64_t)WC_EINTR;
     } else {
         if (q->fcntl_armed) {
@@ -2255,6 +2362,11 @@ static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
 
         if (q->pipe_armed) {
             unix_pipe_resume(q, f);
+            goto sig_check;
+        }
+
+        if (q->net_armed) {
+            unix_net_resume(q, f);
             goto sig_check;
         }
 
@@ -2307,6 +2419,15 @@ static void proc_release_keys(struct proc *p)
         p->pipe_armed = 0;
         p->pipe_buf = 0;
         p->pipe_len = 0;
+    }
+    if (p->net_armed) {
+        p->net_armed = 0;
+        p->net_wait_kind = 0;
+        p->net_fd = -1;
+        p->net_buf = 0;
+        p->net_len = 0;
+        p->net_done = 0;
+        p->net_deadline = 0;
     }
 
     if (p->pid != 0 && keyboard_owner() == p->pid) {
@@ -2585,6 +2706,8 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         } else if (table[i].blocked_on == BLOCK_SLEEP) {
             sleepers++;
             benign++;
+        } else if (table[i].blocked_on == BLOCK_NET) {
+            benign++;                 /* E/S reseau externe : pas un deadlock */
         }
     }
     /* A process waiting for a child that is itself asleep is not deadlocked:
@@ -3927,7 +4050,7 @@ void proc_sched_visit(void)
      * is the same one for both: deliver wherever a saved frame becomes a running
      * process, not only where a switch chooses one. */
     wakeup_deliver(p, &p->ctx);
-    fpu_bind_process(first);
+    fpu_set_ts();                 /* FPU charge paresseusement au #NM */
     usermode_resume(&p->ctx);
 
     /* Back only when a switch or a preempt handed the CPU home. */

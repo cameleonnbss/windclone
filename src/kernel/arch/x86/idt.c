@@ -18,6 +18,7 @@
 #include "timer.h"
 #include "keyboard.h"
 #include "mouse.h"
+#include "netnic.h"
 #include "proc.h"
 #include "syscall.h"
 #include "log.h"
@@ -386,6 +387,9 @@ void irq_handler(struct regs *r)
         keyboard_irq();
     else if (irq == 12)
         mouse_irq();          /* PS/2 aux channel */
+    else if (irq != 0 && netnic_irq_ack()) {
+        /* NIC RX: only acknowledge; the idle loop pumps the stack. */
+    }
 
     pic_eoi(irq);
 

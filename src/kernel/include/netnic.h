@@ -36,4 +36,14 @@ int netnic_rx(uint8_t *out, int maxlen);
 /* "e1000" or "rtl8139" once a card is up, "none" before that. */
 const char *netnic_name(void);
 
+/* 1 when the active card wakes the CPU through a hardware IRQ on RX. */
+int netnic_irq_armed(void);
+
+/* Clear the card interrupt source from IRQ context. 1 when the active card
+ * owns this interrupt line. */
+int netnic_irq_ack(void);
+
+/* 1 if a receive IRQ arrived since the last call; clears the latch. */
+int netnic_irq_take(void);
+
 #endif

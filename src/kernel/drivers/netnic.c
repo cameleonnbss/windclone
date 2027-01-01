@@ -77,3 +77,24 @@ const char *netnic_name(void)
         return "rtl8139";
     return "none";
 }
+
+int netnic_irq_armed(void)
+{
+    if (active == NIC_RTL8139)
+        return rtl8139_irq_armed();
+    return 0;
+}
+
+int netnic_irq_ack(void)
+{
+    if (active == NIC_RTL8139)
+        return rtl8139_irq_ack();
+    return 0;
+}
+
+int netnic_irq_take(void)
+{
+    if (active == NIC_RTL8139)
+        return rtl8139_irq_take();
+    return 0;
+}

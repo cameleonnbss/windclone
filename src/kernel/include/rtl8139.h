@@ -30,4 +30,8 @@ int rtl8139_tx(const uint8_t *frame, int len);
 /* Take one received frame into `out`. Returns its length, or 0 when empty. */
 int rtl8139_rx(uint8_t *out, int maxlen);
 
+int rtl8139_irq_armed(void);
+int rtl8139_irq_ack(void);
+int rtl8139_irq_take(void);
+
 #endif
