@@ -105,5 +105,10 @@
 /* 0.1.896 : base Unix, correctif shell POSIX : here-doc contenant un
  * `$(case ... esac)` dans une substitution de commande, rejeu ISO release. */
 
-#define WC_VERSION "0.1.896"
+/* 0.1.897 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames, « 1 niveau » au singulier dans la table, armure
+ * sur le bras verifiee en capture ; rebase sur main 0.1.896. */
+
+#define WC_VERSION "0.1.897"
 #endif

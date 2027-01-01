@@ -2081,3 +2081,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `hd_expand_stream` (`src/user/sh.c`) et le controle
   `sh_heredoc_cmdsub_case_nested` (`tests/host/sh_tests.sh`) sont du code
   original WindClone (MIT).
+## Lot WinCraft 0.1.897 (Fortune, Toucher de soie, verrue replantable)
+
+- **Aucune nouvelle ressource libre** : pas de nouvelle image ni de nouveau
+  son. Les captures `docs/screenshots/wincraft-0.1.897-enchanter.png` et
+  `wincraft-0.1.897-armor.png` sont des captures d'écran du jeu, qui
+  n'utilise que les ressources déjà créditées ci-dessus (pack Rosources,
+  CC0 1.0 Universal, et le travail propre du projet).

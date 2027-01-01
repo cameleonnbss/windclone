@@ -3499,3 +3499,50 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   de description au survol ; les enchantements restent limités aux 7
   ci-dessus (pas de Fortune, Soie, Canalisation, etc.) ; le tirage des
   offres utilise un hash simple, pas le générateur de Minecraft.
+
+## Lot jeux 0.1.897 : Fortune, Toucher de soie, verrue replantable, finitions 0.1.893
+
+Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur main 0.1.896 (`aa3b4547`, lots Unix et compatibilite .exe).
+
+- **Fortune et Toucher de soie** (`WC_ENCH_FORTUNE` max III,
+  `WC_ENCH_SILK_TOUCH` max I) : nouveaux enchantements de l'outil et des
+  cisailles (classe 4), proposés par la table d'enchantement comme les
+  autres. Fortune multiplie le butin des minerais à item (charbon,
+  diamant, quartz du Nether, lapis 4..8 × multiplicateur) par un
+  multiplicateur 1..(niveau+1) tiré d'un hash déterministe de la graine
+  et de la colonne (`fortune bonus block=N mult=M drop=D`) ; Toucher de
+  soie fait lâcher le bloc lui-même pour la pierre, la terre herbeuse,
+  le verre, la glace, la bibliothèque, le grès, la glowstone et tous les
+  minerais (`silk touch block=N`), au lieu de leur item. Un outil trop
+  faible pour le minerai ne lâche toujours rien (Toucher de soie ne
+  contourne pas la règle de pioche). Le paquet d'enchantements tient
+  maintenant 9 enchantements dans le même entier (3 bits chacun, 27
+  bits), sans changer le format du blob UI.
+- **Verrue du Nether replantable** : clic droit avec une verrue sur du
+  sable des âmes (ou sur la verrue, comme pour les graines) la replante
+  au-dessus, consomme l'objet hors créatif et journalise
+  `nether wart planted at x,y,z`. Le repiquage fonctionne comme dans
+  Minecraft (une verrue récoltée se replante). Les potions ne sont pas
+  encore là : WinCraft n'a ni alambic ni potions ; la verrue sert pour
+  l'instant à être replantée et récoltée, pas encore à brasser.
+- **Finitions 0.1.893** : le coût des offres de la table dit « 1 niveau »
+  au singulier et « N niveaux » au pluriel ; l'armure sur le bras est
+  vérifiée en capture (`docs/screenshots/wincraft-0.1.897-armor.png` :
+  casque, plastron, jambières et bottes en diamant visibles sur le bras
+  en vue subjective, peau entre les pièces) ; la profondeur du lapis
+  (Y 1..14, 14 chances sur 4096) est confirmée par
+  `tests/cxx/wincraft_caves_test.cpp`.
+- **Tests** : `make test-cxx` rc=0 (enchantements 9, Fortune,
+  Toucher de soie, cible de repiquage) ; `wincraft-cheats-test.py`,
+  `wincraft-nether-test.py`, `wincraft-world-test.py`, `wincraft-test.py`
+  et `tools/shots/wincraft-897-shots.py` rc=0 sur
+  `windclone-0.1.897.iso` (build rc=0). Captures :
+  `docs/screenshots/wincraft-0.1.897-enchanter.png` (table à 3 offres
+  avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
+  et `docs/screenshots/wincraft-0.1.897-armor.png` (armure en diamant sur
+  le bras).
+- **Limites** : pas encore de potions ni d'alambic (la verrue est
+  replantable mais pas encore brassable) ; pas de villageois ni de table
+  de butin ; Toucher de soie ne couvre ni les feuilles, ni le gravier, ni
+  le sable (ils lâchent déjà leur bloc) ; pas d'enchantement Canalisation,
+  Éclair, Affinité aquatique, etc.

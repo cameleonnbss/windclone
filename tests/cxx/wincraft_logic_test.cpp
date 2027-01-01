@@ -425,14 +425,16 @@ int main()
 
     // ---- lot 0.1.893: enchantments (packed, effects) and nether items -----
     {
-        // packed: 3 bits per enchantment, 7 enchantments in one int
-        CHECK(WC_ENCH_N == 7 && wc_ench_def_of(WC_ENCH_POWER)->max_level == 5 &&
+        // packed: 3 bits per enchantment, 9 enchantments in one int
+        CHECK(WC_ENCH_N == 9 && wc_ench_def_of(WC_ENCH_POWER)->max_level == 5 &&
               wc_ench_def_of(WC_ENCH_PROTECTION)->max_level == 4 &&
               wc_ench_def_of(WC_ENCH_EFFICIENCY)->max_level == 5 &&
               wc_ench_def_of(WC_ENCH_UNBREAKING)->max_level == 3 &&
               wc_ench_def_of(WC_ENCH_KNOCKBACK)->max_level == 2 &&
               wc_ench_def_of(WC_ENCH_SHARPNESS)->max_level == 5 &&
-              wc_ench_def_of(WC_ENCH_LOOTING)->max_level == 3);
+              wc_ench_def_of(WC_ENCH_LOOTING)->max_level == 3 &&
+              wc_ench_def_of(WC_ENCH_FORTUNE)->max_level == 3 &&
+              wc_ench_def_of(WC_ENCH_SILK_TOUCH)->max_level == 1);
         int p = 0;
         p = wc_ench_set(p, WC_ENCH_POWER, 4);
         p = wc_ench_set(p, WC_ENCH_UNBREAKING, 3);
@@ -493,6 +495,43 @@ int main()
         CHECK((int)WC_B_LAPIS_ORE == (int)WC_B_ENCHANTING_TABLE + 1 &&
               (int)WC_B_NETHER_WART == (int)WC_B_LAPIS_ORE + 1);
         CHECK(mine_require(WC_B_LAPIS_ORE) == 2 && mine_require(WC_B_NETHER_WART) == 1);
+        // lot 0.1.894: Fortune and Silk Touch on tools and shears only
+        CHECK(wc_ench_accepts(WC_I_DIAMOND_PICKAXE, WC_ENCH_FORTUNE) &&
+              wc_ench_accepts(WC_I_IRON_PICKAXE, WC_ENCH_SILK_TOUCH) &&
+              wc_ench_accepts(WC_I_SHEARS, WC_ENCH_FORTUNE) &&
+              !wc_ench_accepts(WC_I_DIAMOND_SWORD, WC_ENCH_FORTUNE) &&
+              !wc_ench_accepts(WC_I_BOW, WC_ENCH_SILK_TOUCH) &&
+              !wc_ench_accepts(WC_I_IRON_HELMET, WC_ENCH_FORTUNE));
+        CHECK(wc_ench_get(wc_ench_set(0, WC_ENCH_SILK_TOUCH, 9), WC_ENCH_SILK_TOUCH) == 1);
+        int fp = wc_ench_set(0, WC_ENCH_EFFICIENCY, 5);
+        fp = wc_ench_set(fp, WC_ENCH_UNBREAKING, 3);
+        fp = wc_ench_set(fp, WC_ENCH_FORTUNE, 3);
+        fp = wc_ench_set(fp, WC_ENCH_SILK_TOUCH, 1);
+        CHECK(wc_ench_get(fp, WC_ENCH_EFFICIENCY) == 5 && wc_ench_get(fp, WC_ENCH_FORTUNE) == 3 &&
+              wc_ench_get(fp, WC_ENCH_SILK_TOUCH) == 1);
+        CHECK(wc_ench_valid_packed(WC_I_DIAMOND_PICKAXE, fp) == fp);
+        int fsw = wc_ench_valid_packed(WC_I_DIAMOND_SWORD, fp);
+        CHECK(wc_ench_get(fsw, WC_ENCH_UNBREAKING) == 3 && wc_ench_get(fsw, WC_ENCH_FORTUNE) == 0 &&
+              wc_ench_get(fsw, WC_ENCH_SILK_TOUCH) == 0 && wc_ench_get(fsw, WC_ENCH_EFFICIENCY) == 0);
+        // Fortune: multiplier 1..(L+1), deterministic for a hash
+        CHECK(wc_fortune_mult(0, 12345u) == 1 && wc_fortune_mult(1, 12345u) >= 1 &&
+              wc_fortune_mult(1, 12345u) <= 2 && wc_fortune_mult(3, 12345u) >= 1 &&
+              wc_fortune_mult(3, 12345u) <= 4 && wc_fortune_mult(3, 12345u) == wc_fortune_mult(3, 12345u));
+        int m1 = 0, m2 = 0, m3 = 0, m4 = 0;
+        for (uint32_t h = 0; h < 400; h++) {
+            int v = wc_fortune_mult(3, h);
+            if (v == 1) m1++; else if (v == 2) m2++; else if (v == 3) m3++; else if (v == 4) m4++;
+        }
+        CHECK(m1 == 100 && m2 == 100 && m3 == 100 && m4 == 100);
+        // Silk Touch: blocks that drop themselves, not crops or plants
+        CHECK(wc_silk_touch_block(WC_B_STONE) && wc_silk_touch_block(WC_B_LAPIS_ORE) &&
+              wc_silk_touch_block(WC_B_GRASS) && wc_silk_touch_block(WC_B_GLASS) &&
+              wc_silk_touch_block(WC_B_BOOKSHELF) && wc_silk_touch_block(WC_B_DIAMOND_ORE));
+        CHECK(!wc_silk_touch_block(WC_B_WHEAT_3) && !wc_silk_touch_block(WC_B_TALL_GRASS) &&
+              !wc_silk_touch_block(WC_B_NETHER_WART) && !wc_silk_touch_block(WC_B_WATER));
+        // Nether wart replanting target
+        CHECK(wc_can_plant_wart(WC_B_SOUL_SAND) && !wc_can_plant_wart(WC_B_NETHERRACK) &&
+              !wc_can_plant_wart(WC_B_SAND));
     }
 
     // Options defaults and bounds.
