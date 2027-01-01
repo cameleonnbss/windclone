@@ -1,0 +1,23 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: the Mondes button opens the world selection screen
+PASS: a fresh ISO lists no saved world
+PASS: the Creer button creates the world named alpha with the typed seed 4242
+PASS: the named world is generated from seed 4242
+PASS: the named world is saved with its name (version 11)
+PASS: Escape pauses the named world
+PASS: Retour au titre returns to the title screen
+PASS: Mondes opens again
+PASS: the named world alpha is listed
+PASS: clicking the world row loads alpha
+PASS: the named world is reloaded from disk with its name
+PASS: the reloaded world keeps its seed 4242
+PASS: the save is read back with its saved name (nom sauvegardé)
+PASS: the world loaded event is logged
+PASS: Escape pauses the loaded world
+PASS: Retour au titre returns to the title screen
+PASS: the world is still listed before deletion
+PASS: Supprimer deletes the named world
+PASS: the list is empty after deletion
+PASS: Retour on the Mondes screen returns to the title
+WINCRAFT WORLDS TEST OK

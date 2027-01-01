@@ -1499,6 +1499,13 @@ static void render_log(void)
     serial_write("wincraft: render tex sharp 2x nearest mips 5\n");
     serial_write("wincraft: render sky smooth 128x96 bilinear clouds drifting\n");
     serial_write("wincraft: render fog smoothstep height horizon\n");
+    /* 0.1.859: suite du rendu (eau/lave qui defilent, ombres douces, ciel du Nether) */
+    serial_write("wincraft: render liquid scroll water 13tex/s lava 7tex/s frames 8\n");
+    serial_write("wincraft: render shadow penumbra 4ray distance soft mob blob\n");
+    serial_write("wincraft: render nether sky crimson haze smoke embers\n");
+    serial_write("wincraft: render sky separable expand bilinear rows\n");
+    serial_write("wincraft: render ssaa tier bilinear mip single-tap\n");
+    serial_write("wincraft: render prof sky clear blocks liquid entities resolve ticks10ms\n");
 }
 
 /* Derived tile: the CC0 baked tile `src` with its channels scaled by
