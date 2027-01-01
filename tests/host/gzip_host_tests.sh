@@ -46,6 +46,18 @@ for lvl in 1 5 9; do
 done
 chk gz_c_stdout "$(printf 'stdin payload\n' | "$TMP/gzip" -c | "$TMP/gunzip" -c)" "stdin payload"
 
+# 0.1.868: concatenated gzip members decompress completely.
+printf 'first member\n' > "$TMP/m1"
+printf 'second member\n' > "$TMP/m2"
+gzip -c "$TMP/m1" > "$TMP/cat.gz"
+gzip -c "$TMP/m2" >> "$TMP/cat.gz"
+chk gunzip_concat "$("$TMP/gunzip" -c "$TMP/cat.gz")" "first member
+second member"
+chk gunzip_concat_test "$("$TMP/gzip" -t "$TMP/cat.gz" >/dev/null 2>&1; echo $?)" "0"
+printf '\0\0\0\0' >> "$TMP/cat.gz"
+chk gunzip_concat_pad "$("$TMP/gunzip" -c "$TMP/cat.gz")" "first member
+second member"
+
 # -t detects good and corrupt archives.
 chk gz_test_ok "$("$TMP/gzip" -t "$TMP/keep2.gz" >/dev/null 2>&1; echo $?)" "0"
 sz=$(wc -c < "$TMP/keep2.gz")

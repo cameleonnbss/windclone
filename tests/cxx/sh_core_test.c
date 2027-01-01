@@ -95,6 +95,16 @@ int main(void)
     check(shc_wild_match("foo\\*bar", "foo*bar"), "wild-escape");
     check(!shc_wild_match("foo\\*bar", "fooXbar"), "wild-escape-no");
     check(shc_wild_match("*", ""), "wild-star-empty");
+    check(shc_wild_match("[[:alpha:]]*", "abc"), "wild-class-alpha");
+    check(!shc_wild_match("[[:digit:]]*", "abc"), "wild-class-digit-no");
+    check(shc_wild_match("[[:digit:]]*", "123x"), "wild-class-digit");
+    check(shc_wild_match("[[:upper:]][[:lower:]]", "Ab"), "wild-class-upper-lower");
+    check(shc_wild_match_utf8("[[:alpha:]]", "\303\251", 1), "wild-utf8-alpha");
+    check(!shc_wild_match_utf8("[[:alpha:]]", "\303\251", 0), "wild-byte-alpha-no");
+    check(shc_wild_match_utf8("?", "\303\251", 1), "wild-utf8-one-cp");
+    check(!shc_wild_match_utf8("?", "\303\251", 0), "wild-byte-two-cp");
+    check(shc_wild_match_utf8("[[:upper:]]", "\316\251", 1), "wild-utf8-greek-upper");
+    check(shc_wild_match_utf8("[[:lower:]]", "\320\266", 1), "wild-utf8-cyrillic-lower");
 
     /* ${VAR#pat}, ${VAR##pat}, ${VAR%pat}, ${VAR%%pat}. */
     check_trim("file.tar.gz", "*.", 0, "tar.gz", "trim-prefix-short");
@@ -105,6 +115,17 @@ int main(void)
     check_trim("hello", "x*", 0, "hello", "trim-prefix-nomatch");
     check_trim("/a/b/c.txt", "/*/", 0, "b/c.txt", "trim-dir");
     check_trim("report.txt", ".txt", 2, "report", "trim-ext");
+    {
+        char uo[32];
+        int ur = shc_trim_pattern_utf8("\303\251t\303\251", "[[:alpha:]]",
+                                       2, uo, (int)sizeof uo, 1);
+        check(ur == 0 && strcmp(uo, "\303\251t") == 0,
+              "trim-utf8-suffix-class");
+        ur = shc_trim_pattern_utf8("\303\251t\303\251", "?",
+                                   0, uo, (int)sizeof uo, 1);
+        check(ur == 0 && strcmp(uo, "t\303\251") == 0,
+              "trim-utf8-prefix-one-cp");
+    }
 
     /* Arithmetic. */
     eval("1+2*3", 1, 7, "arith-prec");

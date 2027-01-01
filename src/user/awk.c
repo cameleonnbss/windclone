@@ -43,6 +43,68 @@ struct awk_in_state {
 static struct awk_in_state g_in;
 static int awk_had_input;
 
+/* output files opened by print/printf > FILE and >> FILE */
+#define AWK_OUT_FILES 8
+struct awk_out_file {
+    char name[UT_PATH_MAX];
+    long fd;
+    int used;
+};
+static struct awk_out_file g_outfiles[AWK_OUT_FILES];
+
+static void awk_close_outputs(void)
+{
+    for (int k = 0; k < AWK_OUT_FILES; k++) {
+        if (g_outfiles[k].used) {
+            if (g_outfiles[k].fd > 2)
+                wc_close(g_outfiles[k].fd);
+            g_outfiles[k].used = 0;
+        }
+    }
+}
+
+static int awk_cb_write(void *ctx, const char *target, int append,
+                        const char *s, int len)
+{
+    (void)ctx;
+    if (target == NULL || target[0] == '\0')
+        return -1;
+    struct awk_out_file *of = NULL;
+    for (int k = 0; k < AWK_OUT_FILES; k++) {
+        if (g_outfiles[k].used && wc_streq(g_outfiles[k].name, target)) {
+            of = &g_outfiles[k];
+            break;
+        }
+    }
+    if (of == NULL) {
+        for (int k = 0; k < AWK_OUT_FILES; k++) {
+            if (!g_outfiles[k].used) {
+                of = &g_outfiles[k];
+                break;
+            }
+        }
+        if (of == NULL)
+            return -1;
+        long flags = WC_O_WRONLY | WC_O_CREAT |
+                     (append ? WC_O_APPEND : WC_O_TRUNC);
+        long fd = wc_open_flags(target, flags);
+        if (fd < 0)
+            return -1;
+        int n = 0;
+        for (; target[n] != '\0' && n < UT_PATH_MAX - 1; n++)
+            of->name[n] = target[n];
+        of->name[n] = '\0';
+        of->fd = fd;
+        of->used = 1;
+    }
+    if (len > 0) {
+        long w = wc_write(of->fd, s, (unsigned long)len);
+        if (w != (long)len)
+            return -1;
+    }
+    return 0;
+}
+
 /* Open the next main input operand; returns 1 when a reader is ready, 0 at
  * end of operands, -1 on an open error (message already written to stderr). */
 static int awk_open_next(struct awk_in_state *st)
@@ -160,6 +222,14 @@ static int awk_cb_close(void *ctx, const char *file)
             return 0;
         }
     }
+    for (int k = 0; k < AWK_OUT_FILES; k++) {
+        if (g_outfiles[k].used && wc_streq(g_outfiles[k].name, file)) {
+            if (g_outfiles[k].fd > 2)
+                wc_close(g_outfiles[k].fd);
+            g_outfiles[k].used = 0;
+            return 0;
+        }
+    }
     return -1;
 }
 
@@ -223,6 +293,7 @@ static void awk_finish(void)
         awk_err(g_awk.err, NULL, NULL);
         wc_exit(2);
     }
+    awk_close_outputs();
     int code = g_awk.exit_code;
     if (code < 0)
         code = 0;
@@ -363,6 +434,8 @@ void _start(int argc, char **argv)
     g_awk.getline_ctx = &g_in;
     g_awk.getline_fn = awk_cb_getline;
     g_awk.close_fn = awk_cb_close;
+    g_awk.write_fn = awk_cb_write;
+    g_awk.write_ctx = NULL;
     if (aw_run_begin(&g_awk) < 0) {
         awk_err(g_awk.err, NULL, NULL);
         wc_exit(2);

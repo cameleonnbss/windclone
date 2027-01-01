@@ -426,6 +426,16 @@ int main(void)
     }
     run_awk("BEGIN { s=\"\"; for (i=1; i<=400; i++) s = s \"x\"; print length(s) }",
             NULL, "400\n", 0, "string-400");
+    run_awk("BEGIN { n=0; do { n++; s = s n } while (n < 3); print s }",
+            NULL, "123\n", 0, "do-while");
+    run_awk("BEGIN { n=0; do { n++; if (n == 2) continue; s = s n } while (n < 4); print s }",
+            NULL, "134\n", 0, "do-while-continue");
+    run_awk("BEGIN { n=0; do { n++; if (n == 2) break } while (1); print n }",
+            NULL, "2\n", 0, "do-while-break");
+    run_awk("BEGIN { a[1]=1; a[2]=2; a[1]=3; print length(a), length(\"hello\") }",
+            NULL, "2 5\n", 0, "length-array");
+    run_awk("BEGIN { print (3 > 2), (2 > 1), 2 < 3 }",
+            NULL, "1 1 1\n", 0, "print-paren-compare");
 
     /* Error paths: syntax errors and runtime errors must fail cleanly. */
     check_fail("BEGIN { return 1 }", NULL, "return-outside-function");

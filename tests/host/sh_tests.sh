@@ -379,6 +379,37 @@ EOF
 run herestring_expand 0 'hello world ok' 'x=world; cat <<<"hello $x $(echo ok)"'
 run herestring_pipe 0 'ABC' 'cat <<<"abc" | tr a-z A-Z'
 
+# ---- 0.1.868 : classes POSIX/UTF-8 dans les motifs et here-docs etendus ----
+run sh_class_alpha_utf8 0 'oui' 'LC_ALL=fr_FR.UTF-8; case "é" in [[:alpha:]]) echo oui;; *) echo non;; esac'
+run sh_class_alpha_c 0 'non' 'LC_ALL=C; case "é" in [[:alpha:]]) echo oui;; *) echo non;; esac'
+run sh_class_case_upper_lower 0 'up
+low' 'LC_ALL=fr_FR.UTF-8; case "Ω" in [[:upper:]]) echo up;; *) echo no;; esac; case "ж" in [[:lower:]]) echo low;; *) echo no;; esac'
+run sh_class_dbracket 0 'yes
+yes' 'LC_ALL=fr_FR.UTF-8; [[ "École" == [[:upper:]]* ]] && echo yes; [[ "café" == *[[:alpha:]] ]] && echo yes'
+run sh_class_glob_utf8 0 '1' 'mkdir -p '"$TMP"'/cl; : > '"$TMP"'/cl/été.txt; LC_ALL=fr_FR.UTF-8; set -- '"$TMP"'/cl/[[:alpha:]]*.txt; echo $#'
+run sh_trim_utf8_class 0 'ét|té' 'LC_ALL=fr_FR.UTF-8; x=été; echo "${x%[[:alpha:]]}|${x#?}"'
+run sh_trim_utf8_suffix_c 0 'té' 'LC_ALL=C; x=été; echo "${x#??}"'
+run sh_trim_utf8_suffix_utf8 0 'é' 'LC_ALL=fr_FR.UTF-8; x=été; echo "${x#??}"'
+printf 'x' > /dev/null
+big=$(awk 'BEGIN { s=""; for (i=0; i<5000; i++) s = s "x"; print s }')
+run heredoc_long_5000 0 '5001' 'cat <<EOF | wc -c
+'"$big"'
+EOF'
+hd20=''
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    hd20="${hd20}cat <<EOF
+body$i
+EOF
+"
+done
+hd20want=''
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    hd20want="${hd20want}body$i
+"
+done
+hd20want=${hd20want%?}
+run heredoc_20_bodies 0 "$hd20want" "$hd20"
+
 # Differential check against the host /bin/sh (dash) on POSIX cases.
 if [ -x /bin/sh ]; then
     for scr in \

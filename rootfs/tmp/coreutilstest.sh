@@ -243,6 +243,21 @@ check du_follow_path "$(du -s -L /tmp/cud/dulink | cut -f2)" "/tmp/cud/dulink"
 if [ "$(du -s -L /tmp/cud/dulink | cut -f1)" -gt 0 ]; then du_ok=yes; else du_ok=no; fi
 check du_follow_size "$du_ok" yes
 
+# 0.1.868: uniq/cut sur des lignes de 1050 octets, gzip membre concatenes.
+line=$(awk 'BEGIN { s=""; for (i=0; i<700; i++) s=s "a"; s=s "ZZ"; for (i=0; i<348; i++) s=s "b"; print s }')
+printf '%s\n%s\n' "$line" "$line" > /tmp/cu_long
+r=$(uniq -c /tmp/cu_long | awk '{print $1}')
+check uniq_long "$r" 2
+r=$(cut -c 700-701 /tmp/cu_long | head -n 1)
+check cut_long_chars "$r" aZ
+printf 'first\n' > /tmp/cu_m1
+printf 'second\n' > /tmp/cu_m2
+gzip -c /tmp/cu_m1 > /tmp/cu_cat.gz
+gzip -c /tmp/cu_m2 >> /tmp/cu_cat.gz
+r=$(gunzip -c /tmp/cu_cat.gz | tr '\n' ',')
+check gunzip_concat "$r" "first,second,"
+rm -f /tmp/cu_long /tmp/cu_m1 /tmp/cu_m2 /tmp/cu_cat.gz
+
 if [ $bad = 0 ]; then
     echo "coretest: ALL OK ($ok checks)"
 else

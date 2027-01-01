@@ -181,6 +181,27 @@ check grep_exclude "$r" 2
 r=$(grep -rl --exclude='*.txt' --exclude='*.log' needle /tmp/ttexc | wc -l)
 check grep_exclude_all "$r" 0
 
+# 0.1.868: classes grecques/cyrilliques, awk do/while, length(tableau),
+# redirections de print/printf.
+printf '\316\221\316\222\316\223\n\320\260\320\261\320\262\nabc\n' > /tmp/ttgr
+r=$(LC_ALL=fr_FR.UTF-8 grep '^[[:alpha:]]*$' /tmp/ttgr | wc -l)
+check grep_utf8_greek_alpha "$r" 3
+r=$(LC_ALL=fr_FR.UTF-8 grep '^[[:upper:]]' /tmp/ttgr | head -n 1)
+check grep_utf8_greek_upper "$r" 'ΑΒΓ'
+r=$(LC_ALL=C grep '^[[:alpha:]]*$' /tmp/ttgr | wc -l)
+check grep_utf8_greek_alpha_c "$r" 1
+r=$(printf '\316\221\316\222\316\223\n' | LC_ALL=fr_FR.UTF-8 sed 's/[[:alpha:]]/./g')
+check sed_utf8_greek_class "$r" "..."
+r=$(awk 'BEGIN { n=0; do { n++; if (n==2) continue; s=s n } while (n<4); print s }')
+check awk_do_while "$r" 134
+r=$(awk 'BEGIN { a["x"]=1; a["y"]=2; a["x"]=3; print length(a) }')
+check awk_length_array "$r" 2
+rm -f /tmp/ttrout
+awk 'BEGIN { print "one" > "/tmp/ttrout"; print "x" >> "/tmp/ttrout"; close("/tmp/ttrout"); print "two" >> "/tmp/ttrout" }'
+r=$(tr '\n' ',' < /tmp/ttrout)
+check awk_print_redirect "$r" "one,x,two,"
+rm -f /tmp/ttrout
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

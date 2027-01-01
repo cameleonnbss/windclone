@@ -514,5 +514,17 @@ tb patch -d "$TMP/pd" -p1 -i "$TMP/pd/change.diff" >/dev/null 2>&1
 chk patch_apply_rc "$?" "0"
 chk patch_applied "$(cat "$TMP/pd/f" | tr '\n' ',')" "one,TWO,three,four,"
 
+# ---- 0.1.868 : uniq / cut acceptent des lignes de plus de 512 octets ------
+python3 - <<'PYEOF' > "$TMP/longlines"
+line = 'a' * 700 + 'Z' * 50 + 'b' * 300
+print(line)
+print(line)
+print(line[:-1] + 'c')
+PYEOF
+chk uniq_long_count "$(cu uniq -c "$TMP/longlines" | awk '{print $1}' | tr '\n' ',' )" "2,1,"
+chk uniq_long_len "$(cu uniq "$TMP/longlines" | head -n 1 | wc -c)" "1051"
+chk cut_long_c "$(cu cut -c 700-701,1050 "$TMP/longlines" | head -n 1)" "aZb"
+chk cut_long_f "$(cu cut -dZ -f1 "$TMP/longlines" | head -n 1 | wc -c)" "701"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

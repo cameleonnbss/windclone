@@ -305,10 +305,14 @@ static inline unsigned long gz_le32(const unsigned char *p)
            ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
 }
 
-/* Decompress one gzip member from in[0..len) into out[0..cap). */
-static inline int gz_decompress(const unsigned char *in, unsigned long len,
-                                unsigned char *out, unsigned long cap,
-                                unsigned long *outlen)
+/* Decompress one gzip member from in[0..len) into out[0..cap).  *inused
+ * receives the number of input bytes consumed by the member (header, deflate
+ * stream and 8-byte trailer). */
+static inline int gz_decompress_member(const unsigned char *in,
+                                       unsigned long len,
+                                       unsigned char *out, unsigned long cap,
+                                       unsigned long *outlen,
+                                       unsigned long *inused)
 {
     unsigned long pos = 0;
     unsigned long total = 0;
@@ -368,6 +372,50 @@ static inline int gz_decompress(const unsigned char *in, unsigned long len,
     if ((total & 0xFFFFFFFFUL) != want_size)
         return GZ_ERR_FORMAT;
     *outlen = total;
+    if (inused != 0)
+        *inused = pos + 8;
+    return GZ_OK;
+}
+
+/* Decompress one member (classic single-member entry point). */
+static inline int gz_decompress(const unsigned char *in, unsigned long len,
+                                unsigned char *out, unsigned long cap,
+                                unsigned long *outlen)
+{
+    return gz_decompress_member(in, len, out, cap, outlen, 0);
+}
+
+/* Decompress a concatenated gzip stream (several members, as produced by
+ * `cat a.gz b.gz`).  Trailing NUL padding is ignored, like GNU gzip. */
+static inline int gz_decompress_multi(const unsigned char *in,
+                                      unsigned long len,
+                                      unsigned char *out, unsigned long cap,
+                                      unsigned long *outlen)
+{
+    unsigned long ip = 0, op = 0;
+    while (ip < len) {
+        if (in[ip] == 0) {
+            int all_zero = 1;
+            for (unsigned long k = ip; k < len; k++) {
+                if (in[k] != 0) {
+                    all_zero = 0;
+                    break;
+                }
+            }
+            if (all_zero)
+                break;
+        }
+        unsigned long mo = 0, iu = 0;
+        int r = gz_decompress_member(in + ip, len - ip, out + op, cap - op,
+                                     &mo, &iu);
+        if (r != GZ_OK)
+            return r;
+        if (iu == 0 || iu > len - ip)
+            return GZ_ERR_FORMAT;
+        op += mo;
+        ip += iu;
+    }
+    *outlen = op;
     return GZ_OK;
 }
 

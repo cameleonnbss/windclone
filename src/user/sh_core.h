@@ -14,15 +14,38 @@
 #define WINDCLONE_SH_CORE_H
 
 #include <stdint.h>
+#include "locale_utf8.h"
 
 static inline int shc_is_space(int c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-/* Shell pattern match: '*' any run, '?' one byte, '[...]' one byte from the
- * set (with ranges and leading '^'/'!' negation); '\' escapes the next byte. */
-static inline int shc_wild_match(const char *pat, const char *str)
+/* Shell pattern match: '*' any run, '?' one character, '[...]' one
+ * character from the set (ranges, leading '^'/'!' negation and POSIX
+ * classes such as [[:alpha:]]); '\' escapes the next character.
+ * shc_wild_match is the legacy byte matcher; shc_wild_match_utf8 handles
+ * UTF-8 code points and locale-aware classes when utf8 is set. */
+static inline int shc_cp_at(const char *s, int utf8)
+{
+    int cp;
+    if (!utf8)
+        return (unsigned char)*s;
+    lu_decode(s, &cp);
+    return cp;
+}
+
+static inline int shc_cp_len(const char *s, int utf8)
+{
+    int cp;
+    if (*s == '\0')
+        return 0;
+    if (!utf8)
+        return 1;
+    return lu_decode(s, &cp);
+}
+
+static inline int shc_wild_match_utf8(const char *pat, const char *str, int utf8)
 {
     while (*pat != '\0') {
         if (*pat == '*') {
@@ -30,11 +53,12 @@ static inline int shc_wild_match(const char *pat, const char *str)
                 pat++;
             if (*pat == '\0')
                 return 1;
-            for (const char *s = str; ; s++) {
-                if (shc_wild_match(pat, s))
+            for (const char *s = str; ; ) {
+                if (shc_wild_match_utf8(pat, s, utf8))
                     return 1;
                 if (*s == '\0')
                     break;
+                s += shc_cp_len(s, utf8);
             }
             return 0;
         }
@@ -42,14 +66,15 @@ static inline int shc_wild_match(const char *pat, const char *str)
             if (*str == '\0')
                 return 0;
             pat++;
-            str++;
+            str += shc_cp_len(str, utf8);
             continue;
         }
         if (*pat == '\\' && pat[1] != '\0') {
-            if (*str != pat[1])
+            int pc = shc_cp_at(pat + 1, utf8);
+            if (*str == '\0' || shc_cp_at(str, utf8) != pc)
                 return 0;
-            pat += 2;
-            str++;
+            pat += 1 + shc_cp_len(pat + 1, utf8);
+            str += shc_cp_len(str, utf8);
             continue;
         }
         if (*pat == '[') {
@@ -59,52 +84,77 @@ static inline int shc_wild_match(const char *pat, const char *str)
                 neg = 1;
                 p++;
             }
+            int have = *str != '\0';
+            int sc = have ? shc_cp_at(str, utf8) : 0;
             int matched = 0;
             int first = 1;
             while (*p != '\0' && (*p != ']' || first)) {
                 first = 0;
-                char lo = *p;
-                if (lo == '\\' && p[1] != '\0') {
-                    lo = p[1];
-                    p += 2;
-                } else {
-                    p++;
-                }
-                if (*p == '-' && p[1] != '\0' && p[1] != ']') {
-                    char hi = p[1];
-                    p += 2;
-                    if (hi == '\\' && *p != '\0') {
-                        /* rare; keep the escaped byte */
-                        hi = hi;
+                if (p[0] == '[' && p[1] == ':') {
+                    const char *q = p + 2;
+                    while (*q != '\0' && !(q[0] == ':' && q[1] == ']'))
+                        q++;
+                    if (q[0] == ':') {
+                        int clen = (int)(q - (p + 2));
+                        if (have && lu_class_named(p + 2, clen, sc, utf8))
+                            matched = 1;
+                        p = q + 2;
+                        continue;
                     }
-                    if ((unsigned char)*str >= (unsigned char)lo &&
-                        (unsigned char)*str <= (unsigned char)hi)
+                }
+                int lo_cp, lo_len;
+                if (*p == '\\' && p[1] != '\0') {
+                    lo_cp = shc_cp_at(p + 1, utf8);
+                    lo_len = 1 + shc_cp_len(p + 1, utf8);
+                } else {
+                    lo_cp = shc_cp_at(p, utf8);
+                    lo_len = shc_cp_len(p, utf8);
+                }
+                p += lo_len;
+                if (*p == '-' && p[1] != '\0' && p[1] != ']') {
+                    p++;
+                    int hi_cp;
+                    if (*p == '\\' && p[1] != '\0') {
+                        hi_cp = shc_cp_at(p + 1, utf8);
+                        p += 1 + shc_cp_len(p + 1, utf8);
+                    } else {
+                        hi_cp = shc_cp_at(p, utf8);
+                        p += shc_cp_len(p, utf8);
+                    }
+                    if (have && sc >= lo_cp && sc <= hi_cp)
                         matched = 1;
-                } else if (*str == lo) {
+                } else if (have && sc == lo_cp) {
                     matched = 1;
                 }
             }
             if (*p == ']')
                 p++;
-            if (*str == '\0' || matched == neg)
+            if (!have || matched == neg)
                 return 0;
             pat = p;
-            str++;
+            str += shc_cp_len(str, utf8);
             continue;
         }
-        if (*pat != *str)
+        if (*str == '\0')
             return 0;
-        pat++;
-        str++;
+        if (shc_cp_at(pat, utf8) != shc_cp_at(str, utf8))
+            return 0;
+        pat += shc_cp_len(pat, utf8);
+        str += shc_cp_len(str, utf8);
     }
     return *str == '\0';
+}
+
+static inline int shc_wild_match(const char *pat, const char *str)
+{
+    return shc_wild_match_utf8(pat, str, 0);
 }
 
 /* ${VAR#pat} / ## / % / %%: mode bit 0 = longest, bit 1 = suffix (%).
  * Copies the trimmed value into out (NUL-terminated, bounded). Returns 0 when
  * a pattern matched, -1 when the value is unchanged. */
-static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
-                                   char *out, int cap)
+static inline int shc_trim_pattern_utf8(const char *val, const char *pat,
+                                        int mode, char *out, int cap, int utf8)
 {
     int vlen = 0;
     while (val[vlen] != '\0')
@@ -116,7 +166,10 @@ static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
         /* suffix: shortest is the rightmost matching start, longest the leftmost */
         if (longest) {
             for (int i = 0; i <= vlen; i++) {
-                if (shc_wild_match(pat, val + i)) {
+                if (utf8 && i < vlen &&
+                    ((unsigned char)val[i] & 0xC0) == 0x80)
+                    continue;
+                if (shc_wild_match_utf8(pat, val + i, utf8)) {
                     matched = 1;
                     cut = i;
                     break;
@@ -124,7 +177,10 @@ static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
             }
         } else {
             for (int i = vlen; i >= 0; i--) {
-                if (shc_wild_match(pat, val + i)) {
+                if (utf8 && i < vlen &&
+                    ((unsigned char)val[i] & 0xC0) == 0x80)
+                    continue;
+                if (shc_wild_match_utf8(pat, val + i, utf8)) {
                     matched = 1;
                     cut = i;
                     break;
@@ -134,14 +190,17 @@ static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
         if (!matched)
             cut = 0;
     } else {
-        /* prefix: try every prefix length */
+        /* prefix: try every prefix length on a character boundary */
         char tmp[1024];
         for (int i = 0; i <= vlen; i++) {
+            if (utf8 && i < vlen &&
+                ((unsigned char)val[i] & 0xC0) == 0x80)
+                continue;
             int n = i < (int)sizeof tmp - 1 ? i : (int)sizeof tmp - 1;
             for (int k = 0; k < n; k++)
                 tmp[k] = val[k];
             tmp[n] = '\0';
-            if (shc_wild_match(pat, tmp)) {
+            if (shc_wild_match_utf8(pat, tmp, utf8)) {
                 matched = 1;
                 cut = i;
                 if (!longest)
@@ -151,7 +210,6 @@ static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
         if (!matched)
             cut = 0;
     }
-    const char *rest = (mode & 2) ? val + cut : val + cut;
     int n = 0;
     if (mode & 2) {
         int keep = cut;
@@ -167,8 +225,13 @@ static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
             out[n++] = val[i];
     }
     out[n] = '\0';
-    (void)rest;
     return matched ? 0 : -1;
+}
+
+static inline int shc_trim_pattern(const char *val, const char *pat, int mode,
+                                   char *out, int cap)
+{
+    return shc_trim_pattern_utf8(val, pat, mode, out, cap, 0);
 }
 
 /* --- arithmetic ------------------------------------------------------- */

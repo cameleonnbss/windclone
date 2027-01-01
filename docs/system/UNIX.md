@@ -347,14 +347,21 @@ the ISO through the QEMU scenario `shelltest` (`tools/qemu/qemu-desktop.py`,
 capture `captures/shelltest-0.1.635.png`). The kernel executes `#!` scripts
 directly (one optional interpreter argument, 126-byte line limit).
 
-Limits: here-documents are prepared by script preprocessing, so an
-interactive shell waits for the body only inside `sh -c`, a script file or
-stdin input; `<<EOF` bodies are limited to 2048 bytes and 16 pending bodies.
-Stop/continue job notifications are printed only in interactive mode;
-`override` origins in make and locale-aware character classes in the shell
-remain out of scope. Verified against `/bin/sh` (dash) on the host for the
+Here-documents stream their body to a private tmpfs file (0.1.660): no
+2048-byte body limit, up to 64 here-documents per command, and an interactive
+shell prompts `> ` for the body after a `<<EOF` line. Pattern matching
+(`case`, `${VAR#pat}`/`${VAR%pat}`, `[[ ... == pat ]]`, pathname globbing)
+understands POSIX bracket classes such as `[[:alpha:]]`, `[[:digit:]]`,
+`[[:upper:]]`, `[[:space:]]` and `[[:punct:]]`; with `LC_ALL`/`LC_CTYPE`/`LANG`
+set to `en_US.UTF-8` or `fr_FR.UTF-8` the match works on UTF-8 code points
+(`?` is one character, ranges compare code points, classes cover ASCII,
+Latin-1, Latin Extended-A/B, Greek and Cyrillic), and `${VAR#pat}` /
+`${VAR%pat}` cut on character boundaries (0.1.868). `C`/`POSIX` keeps the
+legacy byte matcher. Stop/continue job notifications are printed only in
+interactive mode. Verified against `/bin/sh` (dash) on the host for the
 covered expansions, globbing, here-docs/here-strings and traps by
-`tests/host/sh_tests.sh` (180 checks, 0 failures).
+`tests/host/sh_tests.sh` (190 checks, 0 failures; 0.1.868 adds classes,
+UTF-8 trimming, a 5000-byte here-doc and 20 here-docs in one script).
 
 ## Python: `/bin/mpy` (MicroPython 1.24.1)
 
@@ -447,7 +454,10 @@ New Unix tools added by the Unix base:
   match, `-F` matches whole code points, `-o`/`-x` keep byte offsets on
   character boundaries. Limits: no full Unicode tables (Greek, Cyrillic,
   CJK are not letters; classes beyond Latin fall back to non-letters),
-  invalid UTF-8 bytes are treated as one-byte code points.
+  invalid UTF-8 bytes are treated as one-byte code points. Since 0.1.868
+  character classes, ranges and case mapping also cover Latin Extended-B,
+  Greek (basic and accented letters) and Cyrillic (basic alphabet and paired
+  extensions); other scripts (CJK and the rest) are still not letters.
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
@@ -576,11 +586,16 @@ New Unix tools added by the Unix base:
   per array, 16 arrays, 160 variables, 1024 body tokens/nodes, programs up to
   8192 bytes.
 
+  Since 0.1.823 `getline [var] [< FICHIER]` and `close(FICHIER)` read files;
+  since 0.1.868 `do ... while (cond)` loops, `length(array)` returns the number
+  of used entries, and `print`/`printf` accept `> FICHIER` and `>> FICHIER`
+  redirections (up to 8 open output files managed by the wrapper; `close()`
+  closes them too). Parenthesised expressions in `print` keep `>` as a
+  comparison (`print (3 > 2)`).
   Honest limits: values are 64-bit signed integers and strings (no floating
   point — userland is built without SSE/x87); integers only in source, no
-  decimal literals; arrays cannot be passed to user functions; no `do`/`while`,
-  no `getline`, no `printf` output redirection, no `%f`/`%e` conversion and no
-  array in `length()`.
+  decimal literals; arrays cannot be passed to user functions; no `system()`,
+  no `| "cmd"` or `"cmd" | getline` pipes, no `%f`/`%e` conversion.
   Locales (0.1.668, issue #113): `LC_ALL` > `LC_CTYPE` > `LANG` as for
   `grep`/`sed`; `C`/`POSIX` keep the legacy byte semantics (length/substr/
   index in bytes, ASCII `FS`, byte comparison). `en_US.UTF-8`/`fr_FR.UTF-8`
@@ -1047,10 +1062,14 @@ New Unix tools added by the Unix base:
     so `define` templates can generate rules with tab recipes;
   - recursive `$(OUTER)` expansion still expands `$(1)` (use `$$(1)` to keep
     it literal when passing a template to `$(eval)`).
-  Not supported: `override` directive handling, `define` with a computed
-  variable name. `origin` distinguishes environment variables (via
+  Since 0.1.868 the `override` directive works for assignments and
+  `define` (`override VAR = value`, `override define NAME`): the variable
+  wins over command-line assignments and later plain assignments cannot
+  replace it, and `$(origin VAR)` returns `override`. `define` also expands a
+  computed variable name (`define $(NAME) ... endef`, e.g. `define $(TARGET)
+  :=`). `origin` distinguishes environment variables (via
   `/proc/self/environ`), command-line `VAR=val`, built-in defaults,
-  automatic variables and undefined names (0.1.862).
+  automatic variables, override, file and undefined names (0.1.862).
   The host test runs 130 checks (all previous cases plus define operators,
   lazy and immediate bodies, nested define with eval, skipped define in a
   false branch, define errors, `foreach` join/restore/empty/nested,
@@ -1304,11 +1323,13 @@ New Unix tools added by the Unix base:
   `localedef -l` liste les locales. Le format compilé est le même catalogue
   texte UTF-8 validé (pas un format binaire glibc) ; l'archive initrd étant
   en lecture seule, réinstaller un catalogue déjà identique réussit sans
-  écrire, sinon `-o` permet d'écrire ailleurs. Limites : `sed`/`grep`/`awk`
-  n'utilisent pas encore les locales pour leurs classes de caractères ou la
-  collation ; `LC_TIME`/`LC_MESSAGES` ne sont pas dissociés dans `date`/`ls`
-  (une seule locale effective par outil) ; noms de jours/mois numériques
-  uniquement dans les catalogues fournis. Test hôte :
+  écrire, sinon `-o` permet d'écrire ailleurs. Depuis 0.1.668 `sed`/`grep`/`awk` utilisent ces locales pour leurs classes
+  de caractères, plages, `-i` et la collation de `awk` ; depuis 0.1.868 les
+  classes et la casse couvrent aussi Latin Extended-B, le grec et le
+  cyrillique (voir la section 0.1.868). Limites : pas de tables Unicode
+  complètes (CJK et autres écritures non lettre), `LC_TIME`/`LC_MESSAGES` ne
+  sont pas dissociés dans `date`/`ls` (une seule locale effective par outil),
+  noms de jours/mois numériques uniquement dans les catalogues fournis. Test hôte :
   `tests/cxx/locale_test.c` (`make test-cxx`) couvre UTF-8 valide/invalide,
   résolution d'environnement, `setlocale`, parsing/validation des catalogues
   réels fr_FR et en_US, date exacte du 2026-12-26 dans les deux langues,
@@ -1405,9 +1426,10 @@ New Unix tools added by the Unix base:
 
   Limites : ces outils sont des programmes natifs sans libc ni flottants ;
   `join` et `diff` chargent tout en mémoire (200 lignes) ; `od` ne fait pas
-  les mots 2 octets de GNU od ; `cut`/`uniq` lisent des lignes de 512 octets
-  au plus ; le test d'exécution réelle en QEMU reste à faire sur une machine
-  avec QEMU (le bac à sable n'en a pas).
+  les mots 2 octets de GNU od ; `cut`/`uniq` lisent des lignes de 4096 octets
+  au plus et `cut` accepte des positions jusqu'a 4096 (0.1.868 ; c'etait 512
+  octets et 256 positions) ; le test d'execution reelle en QEMU reste a faire
+  sur une machine avec QEMU (le bac a sable n'en a pas).
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
@@ -2358,3 +2380,56 @@ haut).
 - Limites : `sh` garde les limites de here-docs (2048 octets, 16 corps),
   pas de notifications de taches completes hors interactif, pas de classes
   de caracteres dependantes de la locale ; `make` ne gere pas `override`.
+
+## Base Unix 0.1.868 : classes UTF-8/shell, make override, awk et outils
+
+Lot suivant les manques de la base Unix apres 0.1.862 (base main 0.1.867
+`ebeade15`).
+
+- Shell POSIX : les motifs (`case`, `${VAR#pat}`/`${VAR%pat}`,
+  `[[ ... == pat ]]`, globbing par composant) comprennent les classes POSIX
+  `[[:alpha:]]`, `[[:digit:]]`, `[[:upper:]]`, `[[:lower:]]`, `[[:space:]]`,
+  `[[:punct:]]`, etc. Avec `LC_ALL`/`LC_CTYPE`/`LANG` en `fr_FR.UTF-8` ou
+  `en_US.UTF-8` (resolution `locale_core.h`), le moteur travaille par points
+  de code : `?` consomme un caractere, les plages comparent des points de
+  code et les classes couvrent ASCII, Latin-1, Latin Extended-A/B, grec et
+  cyrillique ; `${VAR#pat}`/`${VAR%pat}` coupent sur une frontiere de
+  caractere. `C`/`POSIX` garde le moteur octet. Les here-docs (deja sur
+  fichier tmpfs depuis 0.1.660) sont verifies au-dela de l'ancienne limite :
+  corps de 5000 octets et 20 here-docs dans un seul script.
+- `make` : directive `override` pour les affectations et `define`
+  (`override VAR = value`, `override define NAME`) ; un `override` gagne sur
+  une variable de ligne de commande et une affectation ordinaire ulterieure ne
+  le remplace pas ; `$(origin VAR)` renvoie `override`. `define` developpe un
+  nom de variable calcule (`define $(NAME) ... endef` et `define $(NAME) :=`).
+- `awk` : boucle `do ... while (cond)` (avec `break`/`continue`),
+  `length(tableau)` (nombre d'entrees utilisees), et redirections de
+  `print`/`printf` vers fichier `> FICHIER` (tronque a la premiere ecriture)
+  et `>> FICHIER` (ajoute) ; jusqu'a 8 fichiers de sortie ouverts, `close()`
+  les ferme aussi. Dans `print (3 > 2)` les parentheses gardent `>` comme
+  comparaison. Le moteur reste sans appels systeme : le pont `write_fn` est
+  fourni par `awk.c` comme pour `getline`.
+- Outils de texte : `locale_utf8.h` etendu au Latin Extended-B, au grec
+  (lettres de base et accentuees) et au cyrillique (alphabet de base et
+  extensions appariees), avec classes `alpha`/`upper`/`lower` et conversions
+  de casse ; `grep`, `sed`, `awk` et le shell en profitent en UTF-8, sans
+  changement en `C`/`POSIX`.
+- Coreutils : `uniq` et `cut` lisent des lignes jusqu'a 4096 octets (contre
+  512) et `cut` accepte des positions jusqu'a 4096 (contre 256) ; `gunzip`/
+  `zcat`/`gzip -d` decompressent les flux gzip concatenes (plusieurs membres,
+  produits par `cat a.gz b.gz`) et ignorent le remplissage NUL final comme
+  GNU gzip ; un membre corrompu ou tronque echoue toujours.
+- Preuves : `tests/host/sh_tests.sh` 180 -> 190/0,
+  `tests/host/text_tests.sh` 337 -> 355/0,
+  `tests/host/coreutils_tests.sh` 291 -> 295/0,
+  `tests/host/gzip_host_tests.sh` 15 -> 18/0,
+  `build/make_host_test` 194 -> 200/200, `build/awk_host_test` 91 -> 96/0,
+  `build/sh_core_test` 57 -> 69/0. Scripts ISO mis a jour (`rootfs/tmp/
+  shelltest.sh`, `texttest.sh`, `coreutilstest.sh`) mais non rejoues en QEMU
+  ici (QEMU/xorriso/nasm absents du bac a sable).
+- Limites restantes : classes du shell en mode `C` limitees a l'ASCII et aux
+  octets ; autres ecritures Unicode (CJK, etc.) non couvertes ; `awk` reste
+  en entiers sans `system()` ni tubes `"cmd" | getline` ; `make` ne gere pas
+  un nom de `define` calcule contenant des espaces ; `gzip` garde ses tampons
+  de 1 Mio / 1,25 Mio ; `sh` garde les notifications de taches seulement en
+  interactif.

@@ -1871,6 +1871,51 @@ static void test_origin_values(void)
           "environment origin reported");
 }
 
+static void test_override_and_computed_define(void)
+{
+    struct make_db db;
+    char e[MK_VAL_MAX];
+    const char *src =
+        "CMD = file\n"
+        "override CMD = forced\n"
+        "override LATE = kept\n"
+        "LATE = ignored\n"
+        "override define OVR\n"
+        "one\n"
+        "two\n"
+        "endef\n"
+        "TARGET = COMPUTED\n"
+        "define $(TARGET) :=\n"
+        "expanded now\n"
+        "endef\n"
+        "override define OVR2\n"
+        "ov2\n"
+        "endef\n";
+    mk_init(&db);
+    mk_set_var_origin(&db, "CMD", "cli", 0, MK_ORIGIN_CMDLINE);
+    check(mk_parse(&db, src, (unsigned long)strlen(src)) == MAKE_OK,
+          "override and computed define fixture parses");
+    check(mk_expand(&db, "$(CMD) $(origin CMD)", e, (int)sizeof e, NULL,
+                    NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "forced override") == 0,
+          "override assignment beats a command-line variable");
+    check(mk_expand(&db, "$(LATE) $(origin LATE)", e, (int)sizeof e, NULL,
+                    NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "kept override") == 0,
+          "a later plain assignment cannot replace an override variable");
+    check(mk_expand(&db, "$(OVR)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+              == MAKE_OK && strcmp(e, "one\ntwo") == 0 &&
+          mk_expand(&db, "$(origin OVR)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "override") == 0,
+          "override define sets the value and origin override");
+    check(mk_expand(&db, "$(COMPUTED)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "expanded now") == 0,
+          "define expands a computed variable name");
+    check(mk_expand(&db, "$(OVR2)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+              == MAKE_OK && strcmp(e, "ov2") == 0,
+          "override define with a literal name works");
+}
+
 int main(void)
 {
     test_parse_and_build();
@@ -1887,6 +1932,7 @@ int main(void)
     test_call_and_eval();
     test_define_foreach_origin();
     test_origin_values();
+    test_override_and_computed_define();
     test_shell_function();
     test_order_only_and_cond_recipes();
     test_real_pattern_project();

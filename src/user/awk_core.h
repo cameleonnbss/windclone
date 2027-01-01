@@ -48,7 +48,7 @@ enum aw_tok_kind {
     T_ASSIGN, T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ, T_MODEQ,
     T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_AND, T_OR, T_NOT,
     T_MATCH, T_NMATCH, T_INC, T_DEC,
-    T_BEGIN, T_END, T_IF, T_ELSE, T_WHILE, T_FOR, T_IN,
+    T_BEGIN, T_END, T_IF, T_ELSE, T_WHILE, T_FOR, T_DO, T_IN,
     T_BREAK, T_CONTINUE, T_NEXT, T_EXIT, T_PRINT, T_PRINTF, T_DELETE,
     T_GETLINE, T_FUNCTION, T_RETURN
 };
@@ -62,9 +62,9 @@ enum aw_node_kind {
 
 /* Statement kinds. */
 enum aw_stmt_kind {
-    SK_EXPR = 0, SK_PRINT, SK_PRINTF, SK_IF, SK_WHILE, SK_FOR, SK_FORIN,
-    SK_BLOCK, SK_BREAK, SK_CONTINUE, SK_NEXT, SK_EXIT, SK_DELETE,
-    SK_RETURN
+    SK_EXPR = 0, SK_PRINT, SK_PRINTF, SK_IF, SK_WHILE, SK_DO_WHILE,
+    SK_FOR, SK_FORIN, SK_BLOCK, SK_BREAK, SK_CONTINUE, SK_NEXT, SK_EXIT,
+    SK_DELETE, SK_RETURN
 };
 
 /* Rule kinds. */
@@ -150,6 +150,7 @@ struct aw_engine {
     int exit_code;
     int utf8;                 /* LC_CTYPE locale is UTF-8 */
     int french;               /* fr_FR.UTF-8 collation */
+    int print_no_gt;          /* parsing a print arg list: '>' is redirection */
     void (*out)(void *ctx, const char *s, int len);
     void *out_ctx;
     /* getline/close bridge supplied by the command wrapper (awk.c).  The
@@ -158,6 +159,11 @@ struct aw_engine {
                       int *first, const char **name);
     int (*close_fn)(void *ctx, const char *file);
     void *getline_ctx;
+    /* print/printf redirection bridge (> file, >> file).  target NULL means
+     * stdout; append is 1 for >>.  Returns 0 on success. */
+    int (*write_fn)(void *ctx, const char *target, int append,
+                    const char *s, int len);
+    void *write_ctx;
 };
 
 struct aw_val {
@@ -802,6 +808,7 @@ static inline int aw_keyword(const char *s)
     if (aw_streq(s, "if")) return T_IF;
     if (aw_streq(s, "else")) return T_ELSE;
     if (aw_streq(s, "while")) return T_WHILE;
+    if (aw_streq(s, "do")) return T_DO;
     if (aw_streq(s, "for")) return T_FOR;
     if (aw_streq(s, "in")) return T_IN;
     if (aw_streq(s, "break")) return T_BREAK;
@@ -1308,7 +1315,10 @@ static inline int aw_parse_primary(struct aw_engine *e)
     }
     if (kind == T_LPAREN) {
         aw_advance(e);
+        int saved_gt = e->print_no_gt;
+        e->print_no_gt = 0;
         int ex = aw_parse_expr(e);
+        e->print_no_gt = saved_gt;
         if (ex < 0)
             return -1;
         if (aw_expect(e, T_RPAREN, "expected ')'") < 0)
@@ -1444,6 +1454,8 @@ static inline int aw_parse_compare(struct aw_engine *e)
         return -1;
     for (;;) {
         int k = aw_cur(e);
+        if (k == T_GT && e->print_no_gt)
+            break;
         if (k == T_EQ || k == T_NE || k == T_LT || k == T_LE ||
             k == T_GT || k == T_GE || k == T_MATCH || k == T_NMATCH) {
             aw_advance(e);
@@ -1594,17 +1606,21 @@ static inline int aw_try_paren_args(struct aw_engine *e, int *args_out)
 {
     int save = e->pos;
     int save_nnode = e->nnode;
+    int save_gt = e->print_no_gt;
 
     aw_advance(e);               /* '(' */
     aw_skip_nl(e);
     int head = -1, tail = -1;
     if (aw_cur(e) != T_RPAREN) {
         for (;;) {
+            e->print_no_gt = 0;
             int ex = aw_parse_expr(e);
+            e->print_no_gt = save_gt;
             if (ex < 0) {
                 e->pos = save;
                 e->nnode = save_nnode;
                 e->err[0] = '\0';
+                e->print_no_gt = save_gt;
                 return 0;
             }
             int ln = aw_new_node(e, NK_LIST);
@@ -1612,6 +1628,7 @@ static inline int aw_try_paren_args(struct aw_engine *e, int *args_out)
                 e->pos = save;
                 e->nnode = save_nnode;
                 e->err[0] = '\0';
+                e->print_no_gt = save_gt;
                 return 0;
             }
             e->nodes[ln].a = ex;
@@ -1631,6 +1648,7 @@ static inline int aw_try_paren_args(struct aw_engine *e, int *args_out)
         e->pos = save;
         e->nnode = save_nnode;
         e->err[0] = '\0';
+        e->print_no_gt = save_gt;
         return 0;
     }
     aw_advance(e);
@@ -1640,8 +1658,10 @@ static inline int aw_try_paren_args(struct aw_engine *e, int *args_out)
         e->pos = save;
         e->nnode = save_nnode;
         e->err[0] = '\0';
+        e->print_no_gt = save_gt;
         return 0;
     }
+    e->print_no_gt = save_gt;
     *args_out = head;
     return 1;
 }
@@ -1708,6 +1728,30 @@ static inline int aw_parse_stmt(struct aw_engine *e)
         if (body < 0)
             return -1;
         int s = aw_new_stmt(e, SK_WHILE);
+        if (s < 0)
+            return -1;
+        e->stmts[s].a = cond;
+        e->stmts[s].b = body;
+        return s;
+    }
+
+    if (kind == T_DO) {
+        aw_advance(e);
+        aw_skip_nl(e);
+        int body = aw_parse_stmt(e);
+        if (body < 0)
+            return -1;
+        aw_skip_nl(e);
+        if (aw_expect(e, T_WHILE, "expected 'while' after do body") < 0)
+            return -1;
+        if (aw_expect(e, T_LPAREN, "expected '(' after while") < 0)
+            return -1;
+        int cond = aw_parse_expr(e);
+        if (cond < 0)
+            return -1;
+        if (aw_expect(e, T_RPAREN, "expected ')' after do while condition") < 0)
+            return -1;
+        int s = aw_new_stmt(e, SK_DO_WHILE);
         if (s < 0)
             return -1;
         e->stmts[s].a = cond;
@@ -1828,22 +1872,44 @@ static inline int aw_parse_stmt(struct aw_engine *e)
         aw_advance(e);
         int args = -1;
         int accepted = 0;
-        if (aw_cur(e) == T_LPAREN)
+        int saved_gt = e->print_no_gt;
+        if (aw_cur(e) == T_LPAREN) {
+            e->print_no_gt = 1;
             accepted = aw_try_paren_args(e, &args);
+            e->print_no_gt = saved_gt;
+        }
         if (!accepted) {
             if (aw_cur(e) == T_NL || aw_cur(e) == T_SEMI ||
-                aw_cur(e) == T_RBRACE || aw_cur(e) == T_EOF)
+                aw_cur(e) == T_RBRACE || aw_cur(e) == T_EOF ||
+                aw_cur(e) == T_GT)
                 args = -1;
             else {
+                e->print_no_gt = 1;
                 args = aw_parse_arglist(e);
+                e->print_no_gt = saved_gt;
                 if (args < 0)
                     return -1;
             }
+        }
+        int target = -1, append = 0;
+        if (aw_cur(e) == T_GT) {
+            aw_advance(e);
+            if (aw_cur(e) == T_GT) {
+                append = 1;
+                aw_advance(e);
+            }
+            e->print_no_gt = 0;
+            target = aw_parse_expr(e);
+            e->print_no_gt = saved_gt;
+            if (target < 0)
+                return -1;
         }
         int s = aw_new_stmt(e, kind == T_PRINT ? SK_PRINT : SK_PRINTF);
         if (s < 0)
             return -1;
         e->stmts[s].a = args;
+        e->stmts[s].b = target;
+        e->stmts[s].c = append;
         return s;
     }
 
@@ -2354,8 +2420,21 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
 
             if (aw_streq(fn, "length")) {
         struct aw_val v;
-        if (aw_arg_node(e, args, 0) < 0) {
+        int an = aw_arg_node(e, args, 0);
+        if (an < 0) {
             aw_val_set(&v, e->rec);
+        } else if (e->nodes[an].kind == NK_VAR) {
+            struct aw_arr *ar = aw_arr_find(e, e->nodes[an].text, 0);
+            if (ar != NULL) {
+                int n = 0;
+                for (int k = 0; k < AW_ARR_MAX; k++)
+                    if (ar->items[k].used)
+                        n++;
+                aw_long_str(out->s, n);
+                return 0;
+            }
+            if (aw_arg_get(e, args, 0, &v) < 0)
+                return -1;
         } else if (aw_arg_get(e, args, 0, &v) < 0) {
             return -1;
         }
@@ -2904,6 +2983,23 @@ static inline int aw_exec_list(struct aw_engine *e, int first)
     return 0;
 }
 
+static inline int aw_write_text(struct aw_engine *e, int stmt,
+                                const char *s, int len)
+{
+    int target = e->stmts[stmt].b;
+    if (target >= 0) {
+        struct aw_val tv;
+        if (aw_eval(e, target, &tv) < 0)
+            return -1;
+        if (e->write_fn == NULL)
+            return aw_errcpy(e, "redirection not available");
+        if (e->write_fn(e->write_ctx, tv.s, e->stmts[stmt].c, s, len) != 0)
+            return aw_errcpy(e, "cannot write output file");
+        return 0;
+    }
+    return aw_emit(e, s, len);
+}
+
 static inline int aw_print_record(struct aw_engine *e)
 {
     const char *ors = aw_var_get(e, "ORS");
@@ -2924,8 +3020,17 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
         return 0;
     }
     case SK_PRINT: {
-        if (s->a < 0)
-            return aw_print_record(e);
+        if (s->a < 0) {
+            const char *ors = aw_var_get(e, "ORS");
+            if (s->b >= 0) {
+                if (aw_write_text(e, stmt, e->rec, aw_len(e->rec)) < 0)
+                    return -1;
+                return aw_write_text(e, stmt, ors, aw_len(ors));
+            }
+            aw_emit(e, e->rec, aw_len(e->rec));
+            aw_emit(e, ors, aw_len(ors));
+            return 0;
+        }
         const char *ofs = aw_var_get(e, "OFS");
         const char *ors = aw_var_get(e, "ORS");
         int first = 1;
@@ -2934,13 +3039,15 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
             struct aw_val v;
             if (aw_eval(e, e->nodes[ln].a, &v) < 0)
                 return -1;
-            if (!first)
-                aw_emit(e, ofs, aw_len(ofs));
-            aw_emit(e, v.s, aw_len(v.s));
+            if (!first && aw_write_text(e, stmt, ofs, aw_len(ofs)) < 0)
+                return -1;
+            if (aw_write_text(e, stmt, v.s, aw_len(v.s)) < 0)
+                return -1;
             first = 0;
             ln = e->nodes[ln].next;
         }
-        aw_emit(e, ors, aw_len(ors));
+        if (aw_write_text(e, stmt, ors, aw_len(ors)) < 0)
+            return -1;
         return 0;
     }
     case SK_PRINTF: {
@@ -2954,6 +3061,8 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
         char buf[AW_LINE];
         if (aw_format(e, fmt.s, rest, buf, (int)sizeof buf) < 0)
             return -1;
+        if (s->b >= 0)
+            return aw_write_text(e, stmt, buf, aw_len(buf));
         aw_emit(e, buf, aw_len(buf));
         return 0;
     }
@@ -2981,6 +3090,21 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
                 continue;
             if (r != 0)
                 return r;
+        }
+        return 0;
+    }
+    case SK_DO_WHILE: {
+        for (;;) {
+            int r = aw_exec_stmt(e, s->b);
+            if (r == 1)
+                break;
+            if (r != 0 && r != 2)
+                return r;
+            struct aw_val c;
+            if (aw_eval(e, s->a, &c) < 0)
+                return -1;
+            if (!aw_truth(c.s))
+                break;
         }
         return 0;
     }
@@ -3117,6 +3241,7 @@ static inline void aw_init(struct aw_engine *e,
         p[i] = 0;
     e->out = out;
     e->out_ctx = out_ctx;
+    e->print_no_gt = 0;
     ur_set_utf8(0);
     aw_var_set_raw(e, "FS", " ");
     aw_var_set_raw(e, "OFS", " ");

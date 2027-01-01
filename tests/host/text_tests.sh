@@ -140,6 +140,20 @@ run awk_fs_tab '0' 'b' "$AWK" -F'\t' '{ print $2 }' "$TMP/a8"
 run awk_function '0' '720 5 99' "$AWK" 'function fact(n) { if (n<=1) return 1; return n*fact(n-1) } function add(a,b,tmp){tmp=a+b; return tmp} BEGIN { tmp=99; print fact(6), add(2,3), tmp }'
 run awk_power '0' '1024 8' "$AWK" 'BEGIN { print 2^10, 2**3 }'
 run awk_func_next '0' 'x|z|' "$AWK" 'function skip(){next} { if ($0=="y") skip(); printf "%s|", $0 }' "$TMP/a9"
+# 0.1.868: do/while, length(array), print/printf > and >> redirection.
+run awk_do_while '0' '134' "$AWK" 'BEGIN { n=0; do { n++; if (n==2) continue; s = s n } while (n<4); print s }'
+run awk_do_while_once '0' '1' "$AWK" 'BEGIN { do { print 1 } while (0) }'
+run awk_length_array '0' '2 5' "$AWK" 'BEGIN { a["x"]=1; a["y"]=2; a["x"]=3; print length(a), length("hello") }'
+run awk_print_redir '0' '' "$AWK" 'BEGIN { print "one" > "'"$TMP"'/rout"; print "x" >> "'"$TMP"'/rout"; close("'"$TMP"'/rout"); print "two" >> "'"$TMP"'/rout" }'
+run awk_print_redir_read '0' 'one
+x
+two' cat "$TMP/rout"
+run awk_printf_redir '0' '' "$AWK" 'BEGIN { printf "%d-%s\n", 42, "ok" > "'"$TMP"'/rout2"; printf "tail\n" >> "'"$TMP"'/rout2" }'
+run awk_printf_redir_read '0' '42-ok
+tail' cat "$TMP/rout2"
+run awk_print_paren_compare '0' '1 1' "$AWK" 'BEGIN { print (3 > 2), (2 > 1) }'
+run awk_print_gt_overwrite '0' '' "$AWK" 'BEGIN { print "old" > "'"$TMP"'/rout3"; close("'"$TMP"'/rout3"); print "first" > "'"$TMP"'/rout3" }'
+run awk_print_gt_overwrite_read '0' 'first' cat "$TMP/rout3"
 
 # ---- locales in sed/grep/awk (0.1.668) ----
 # LC_ALL=fr_FR.UTF-8/en_US.UTF-8 selects UTF-8 mode; LC_ALL=C keeps the
@@ -148,6 +162,7 @@ printf 'caf\303\251\ncote\nc\303\264t\303\251\n\303\211cole\necole\nna\303\257ve
 printf 'a\303\251b\303\251c\n' > "$TMP/u2"
 printf 'caf\303\251s\ncaf\303\251\n' > "$TMP/u3"
 printf 'caf\303\251\n' > "$TMP/u4"
+printf '\316\221\316\222\316\223\n\320\260\320\261\320\262\nabc\n' > "$TMP/u5"
 
 # grep: classes, ranges, dot, case, word, fixed, -o
 run grep_utf8_alpha_fr '0' 'café
@@ -207,8 +222,22 @@ ecole
 naïve' env LC_ALL=fr_FR.UTF-8 "$SED" -n '/^[[:alpha:]]*$/p' "$TMP/u1"
 run sed_utf8_backref '0' 'écaf' env LC_ALL=fr_FR.UTF-8 "$SED" 's/\(...\)\(.\)/\2\1/' "$TMP/u4"
 
+# 0.1.868: Greek and Cyrillic letters in UTF-8 classes and case folding.
+run grep_utf8_greek_alpha '0' 'ΑΒΓ
+абв
+abc' env LC_ALL=fr_FR.UTF-8 "$GREP" '^[[:alpha:]]*$' "$TMP/u5"
+run grep_utf8_greek_alpha_c '0' 'abc' env LC_ALL=C "$GREP" '^[[:alpha:]]*$' "$TMP/u5"
+run grep_utf8_greek_upper '0' 'ΑΒΓ' env LC_ALL=fr_FR.UTF-8 "$GREP" '^[[:upper:]]' "$TMP/u5"
+run grep_utf8_greek_icase '0' 'ΑΒΓ' env LC_ALL=fr_FR.UTF-8 "$GREP" -i 'αβγ' "$TMP/u5"
+run sed_utf8_greek_class '0' '...
+...
+...' env LC_ALL=fr_FR.UTF-8 "$SED" 's/[[:alpha:]]/./g' "$TMP/u5"
+run sed_utf8_greek_range '0' 'xxx' env LC_ALL=fr_FR.UTF-8 "$SED" -n '1s/[Α-Ω]/x/gp' "$TMP/u5"
+
 # awk: length/substr/index/case, FS, split, regex, match, collation, for-in
 run awk_utf8_len '0' '4 4 4 5 5 5 ' env LC_ALL=fr_FR.UTF-8 "$AWK" '{ printf "%d ", length($0) }' "$TMP/u1"
+run awk_utf8_greek_cyrillic '0' '3 3 3 ' env LC_ALL=fr_FR.UTF-8 "$AWK" '{ printf "%d ", length($0) }' "$TMP/u5"
+run awk_utf8_cyrillic_case '0' 'АБВ' env LC_ALL=fr_FR.UTF-8 "$AWK" 'NR==2 { print toupper($0) }' "$TMP/u5"
 run awk_utf8_chars '0' 'é 3 CAFÉ' env LC_ALL=fr_FR.UTF-8 "$AWK" '{ print substr($0,4,1), index($0,"f"), toupper($0) }' "$TMP/u4"
 run awk_utf8_tolower '0' 'école œuvre' env LC_ALL=fr_FR.UTF-8 "$AWK" 'BEGIN { print tolower("ÉCOLE ŒUVRE") }'
 run awk_utf8_fs '0' '3 b

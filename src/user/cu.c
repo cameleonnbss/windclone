@@ -590,7 +590,8 @@ static int t_uniq(int argc, char **argv)
     }
     struct ut_reader r;
     ut_reader_init(&r, infd);
-    char line[UT_LINE_MAX], prev[UT_LINE_MAX];
+    /* 0.1.868: longer lines than the legacy 512-byte UT_LINE_MAX buffer. */
+    char line[4096], prev[4096];
     int have = 0;
     long count = 0;
     for (;;) {
@@ -673,8 +674,8 @@ static int t_cut(int argc, char **argv)
         err("usage: cut -c LIST | -f LIST [-d CHAR] [-s] [FILE...]\n");
         return 2;
     }
-    unsigned char sel[257];
-    if (cub_parse_list(list, sel, 256) != 0) {
+    unsigned char sel[4097];
+    if (cub_parse_list(list, sel, 4096) != 0) {
         err("cut: invalid field list\n");
         return 2;
     }
@@ -693,11 +694,11 @@ static int t_cut(int argc, char **argv)
             }
             struct ut_reader r;
             ut_reader_init(&r, fd);
-            char line[UT_LINE_MAX];
+            char line[4096];
             while (ut_getline(&r, line, (int)sizeof line)) {
                 if (mode == 'c') {
                     int len = (int)wc_strlen(line);
-                    for (int p = 1; p <= len && p <= 256; p++)
+                    for (int p = 1; p <= len && p <= 4096; p++)
                         if (sel[p]) out_ch(line[p - 1]);
                     out("\n");
                 } else {
@@ -716,7 +717,7 @@ static int t_cut(int argc, char **argv)
                     for (int p = 0; p <= len; p++) {
                         if (p != len && line[p] != delim)
                             continue;
-                        if (field <= 256 && sel[field]) {
+                        if (field <= 4096 && sel[field]) {
                             if (!first) out_ch(delim);
                             outn(line + start, p - start);
                             first = 0;

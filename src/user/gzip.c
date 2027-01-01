@@ -138,8 +138,8 @@ static int gz_process(const char *path, const struct gz_opts *o)
     unsigned long outn = 0;
     int rc;
     if (o->decompress) {
-        rc = gz_decompress(gz_in, (unsigned long)n, gz_out, GZ_OUT_MAX,
-                           &outn);
+        rc = gz_decompress_multi(gz_in, (unsigned long)n, gz_out, GZ_OUT_MAX,
+                                 &outn);
     } else {
         if ((unsigned long)n > GZ_IN_MAX / 2) {
             gz_err("input too large to compress in one block", NULL);

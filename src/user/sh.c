@@ -21,6 +21,7 @@
  */
 #include "wcstr.h"
 #include "sh_core.h"
+#include "locale_core.h"
 #include <stddef.h>
 #include "uregex.h"
 
@@ -426,6 +427,21 @@ static const char *var_get(const char *name)
 {
     int i = var_find(name);
     return i >= 0 ? vars[i].val : 0;
+}
+
+/* Character-type locale for pattern matching: LC_ALL > LC_CTYPE > LANG,
+ * canonicalized by the shared locale engine.  C/POSIX stays byte mode. */
+static int sh_utf8_mode(void)
+{
+    const char *v = var_get("LC_ALL");
+    if (v == 0 || v[0] == '\0')
+        v = var_get("LC_CTYPE");
+    if (v == 0 || v[0] == '\0')
+        v = var_get("LANG");
+    char canon[LOC_NAME_MAX];
+    if (v == 0 || !loc_canon(v, canon, (int)sizeof canon))
+        return 0;
+    return lu_utf8_locale(canon);
 }
 
 static int var_set(const char *name, const char *val, int export_it)
@@ -2140,8 +2156,9 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     if (op[0] == '#') {
         char pat[SH_FIELD_MAX], out[SH_FIELD_MAX];
         expand_single(word, pat, sizeof pat);
-        if (shc_trim_pattern(is_set ? val : "", pat,
-                             op[1] == '#' ? 1 : 0, out, sizeof out) == 0)
+        if (shc_trim_pattern_utf8(is_set ? val : "", pat,
+                             op[1] == '#' ? 1 : 0, out, sizeof out,
+                             sh_utf8_mode()) == 0)
             append_value(e, x, b, out);
         else
             append_value(e, x, b, is_set ? val : "");
@@ -2150,8 +2167,9 @@ static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
     if (op[0] == '%') {
         char pat[SH_FIELD_MAX], out[SH_FIELD_MAX];
         expand_single(word, pat, sizeof pat);
-        if (shc_trim_pattern(is_set ? val : "", pat,
-                             2 | (op[1] == '%' ? 1 : 0), out, sizeof out) == 0)
+        if (shc_trim_pattern_utf8(is_set ? val : "", pat,
+                             2 | (op[1] == '%' ? 1 : 0), out, sizeof out,
+                             sh_utf8_mode()) == 0)
             append_value(e, x, b, out);
         else
             append_value(e, x, b, is_set ? val : "");
@@ -2838,7 +2856,7 @@ static void glob_rec(const char *prefix, const char *rest,
         for (unsigned long k = 0; k < nl; k++)
             name[k] = de.name[k];
         name[nl] = '\0';
-        if (!shc_wild_match(comp, name))
+        if (!shc_wild_match_utf8(comp, name, sh_utf8_mode()))
             continue;
         copy_bounded(names[nn++], 128, name);
         if (nn >= 512)
@@ -5935,7 +5953,7 @@ static int exec_case(int ni, int cond_mode)
         for (int p = 0; p < ci->npat; p++) {
             char pat[SH_FIELD_MAX];
             expand_single(spool_get(ci->pat[p]), pat, sizeof pat);
-            if (shc_wild_match(pat, subject)) {
+            if (shc_wild_match_utf8(pat, subject, sh_utf8_mode())) {
                 if (ci->body == 0)
                     return 0;
                 return exec_node(ci->body, cond_mode);
@@ -6028,7 +6046,7 @@ static int db_primary(struct dbctx *c)
         int ne = db_is(c, "!=");
         c->pos++;
         if (!db_word(c, rhs, (int)sizeof rhs)) return 0;
-        int m = shc_wild_match(rhs, lhs);
+        int m = shc_wild_match_utf8(rhs, lhs, sh_utf8_mode());
         return ne ? !m : m;
     }
     if (db_is(c, "-eq") || db_is(c, "-ne") || db_is(c, "-lt") ||

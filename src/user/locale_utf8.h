@@ -123,6 +123,18 @@ static inline int lu_cp_alpha(int cp)
         return 1;
     if (cp >= 0x100 && cp <= 0x17F)       /* Latin Extended-A */
         return 1;
+    if (cp >= 0x180 && cp <= 0x24F)       /* Latin Extended-B */
+        return 1;
+    /* Greek and Coptic (basic letters and accented forms). */
+    if (cp >= 0x386 && cp <= 0x3CE &&
+        cp != 0x38B && cp != 0x38D && cp != 0x3A2)
+        return 1;
+    if (cp >= 0x3D0 && cp <= 0x3D7)
+        return 1;
+    /* Cyrillic (basic Russian alphabet and extensions). */
+    if (cp >= 0x400 && cp <= 0x52F && cp != 0x482 && cp != 0x4CF &&
+        cp != 0x4D0)
+        return 1;
     return 0;
 }
 
@@ -164,6 +176,24 @@ static inline int lu_cp_upper(int cp)
         return 1;
     if (cp >= 0x179 && cp <= 0x17E)
         return (cp & 1) == 1;
+    /* Latin Extended-B pairs (0x180..0x24F, even/odd; uppercase is even). */
+    if (cp >= 0x180 && cp <= 0x24F)
+        return (cp & 1) == 0;
+    /* Greek uppercase. */
+    if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2)
+        return 1;
+    if (cp == 0x386 || (cp >= 0x388 && cp <= 0x38A) ||
+        cp == 0x38C || cp == 0x38E || cp == 0x38F)
+        return 1;
+    /* Cyrillic uppercase: А-Я, Ё, and the paired extensions. */
+    if (cp >= 0x400 && cp <= 0x42F)
+        return 1;
+    if (cp >= 0x460 && cp <= 0x481)
+        return (cp & 1) == 0;
+    if (cp >= 0x48A && cp <= 0x4BF)
+        return (cp & 1) == 0;
+    if (cp >= 0x4C1 && cp <= 0x4CE)
+        return (cp & 1) == 1;
     return 0;
 }
 
@@ -183,6 +213,28 @@ static inline int lu_cp_lower(int cp)
         return (cp & 1) == 1;
     if (cp >= 0x179 && cp <= 0x17F)
         return (cp & 1) == 0;
+    if (cp >= 0x180 && cp <= 0x24F)
+        return (cp & 1) == 1;
+    /* Greek lowercase (including final sigma). */
+    if (cp >= 0x3B1 && cp <= 0x3CE && cp != 0x3C2)
+        return 1;
+    if (cp == 0x3C2 || cp == 0x390 || cp == 0x3D0 || cp == 0x3D1 ||
+        cp == 0x3D5 || cp == 0x3D6)
+        return 1;
+    if (cp == 0x3AC || (cp >= 0x3AD && cp <= 0x3AF) ||
+        cp == 0x3CC || cp == 0x3CD || cp == 0x3CE)
+        return 1;
+    /* Cyrillic lowercase: а-я, ё, and the paired extensions. */
+    if (cp >= 0x430 && cp <= 0x45F)
+        return 1;
+    if (cp >= 0x461 && cp <= 0x481)
+        return (cp & 1) == 1;
+    if (cp >= 0x48B && cp <= 0x4BF)
+        return (cp & 1) == 1;
+    if (cp >= 0x4C2 && cp <= 0x4CE)
+        return (cp & 1) == 0;
+    if (cp == 0x4CF)
+        return 1;
     return 0;
 }
 
@@ -207,6 +259,25 @@ static inline int lu_cp_to_lower(int cp)
         return cp + 1;
     if (cp >= 0x179 && cp <= 0x17E && (cp & 1) == 1)
         return cp + 1;
+    /* Latin Extended-B paired letters. */
+    if (cp >= 0x180 && cp <= 0x24F && (cp & 1) == 0)
+        return cp + 1;
+    /* Greek. */
+    if (cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2)
+        return cp + 32;
+    if (cp == 0x386) return 0x3AC;
+    if (cp == 0x388) return 0x3AD;
+    if (cp == 0x389) return 0x3AE;
+    if (cp == 0x38A) return 0x3AF;
+    if (cp == 0x38C) return 0x3CC;
+    if (cp == 0x38E) return 0x3CD;
+    if (cp == 0x38F) return 0x3CE;
+    /* Cyrillic. */
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+    if (cp >= 0x460 && cp <= 0x481 && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x48A && cp <= 0x4BF && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x4C1 && cp <= 0x4CE && (cp & 1) == 1) return cp + 1;
     return cp;
 }
 
@@ -230,6 +301,26 @@ static inline int lu_cp_to_upper(int cp)
         return cp - 1;
     if (cp >= 0x179 && cp <= 0x17E && (cp & 1) == 0)
         return cp - 1;
+    if (cp >= 0x180 && cp <= 0x24F && (cp & 1) == 1)
+        return cp - 1;
+    /* Greek. */
+    if (cp >= 0x3B1 && cp <= 0x3C9 && cp != 0x3C2)
+        return cp - 32;
+    if (cp == 0x3C2) return 0x3A3;
+    if (cp == 0x3AC) return 0x386;
+    if (cp == 0x3AD) return 0x388;
+    if (cp == 0x3AE) return 0x389;
+    if (cp == 0x3AF) return 0x38A;
+    if (cp == 0x3CC) return 0x38C;
+    if (cp == 0x3CD) return 0x38E;
+    if (cp == 0x3CE) return 0x38F;
+    /* Cyrillic. */
+    if (cp >= 0x450 && cp <= 0x45F) return cp - 0x50;
+    if (cp >= 0x430 && cp <= 0x44F) return cp - 0x20;
+    if (cp >= 0x461 && cp <= 0x481 && (cp & 1) == 1) return cp - 1;
+    if (cp >= 0x48B && cp <= 0x4BF && (cp & 1) == 1) return cp - 1;
+    if (cp >= 0x4C2 && cp <= 0x4CE && (cp & 1) == 0) return cp - 1;
+    if (cp == 0x4CF) return 0x4C0;
     return cp;
 }
 

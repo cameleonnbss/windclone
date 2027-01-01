@@ -96,6 +96,7 @@
 #define MK_ORIGIN_ENV      1
 #define MK_ORIGIN_CMDLINE  2
 #define MK_ORIGIN_DEFAULT  3
+#define MK_ORIGIN_OVERRIDE 6
 
 struct mk_var {
     char name[32];
@@ -530,8 +531,11 @@ static inline void mk_set_var_origin(struct make_db *db, const char *name,
                                      int origin)
 {
     struct mk_var *v = mk_find_var(db, name);
+    if (v != 0 && v->origin == MK_ORIGIN_OVERRIDE &&
+        origin != MK_ORIGIN_OVERRIDE)
+        return;
     if (v != 0 && v->origin == MK_ORIGIN_CMDLINE &&
-        origin != MK_ORIGIN_CMDLINE)
+        origin != MK_ORIGIN_CMDLINE && origin != MK_ORIGIN_OVERRIDE)
         return;
     mk_set_var(db, name, value, immediate);
     v = mk_find_var(db, name);
@@ -1068,6 +1072,8 @@ static inline int mk_eval_func(struct make_db *db, const char *fname,
                     o = "command line";
                 else if (v->origin == MK_ORIGIN_DEFAULT)
                     o = "default";
+                else if (v->origin == MK_ORIGIN_OVERRIDE)
+                    o = "override";
                 else
                     o = "file";
             }
@@ -1645,6 +1651,7 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
     struct mk_cond cond[MK_MAX_CONDS];
     int cd = 0;
     int def_open = 0, def_skip = 0, def_depth = 0, deflen = 0;
+    int def_override = 0;
     char defbuf[MK_VAL_MAX];
     char defname[MK_NAME_MAX], defop[4];
     defbuf[0] = '\0';
@@ -1696,6 +1703,10 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 if (def_open) {
                     struct mk_var *v = mk_find_var(db, defname);
                     int skip = mk_streq(defop, "?=") && v != 0;
+                    if (!def_override && v != 0 &&
+                        (v->origin == MK_ORIGIN_CMDLINE ||
+                         v->origin == MK_ORIGIN_OVERRIDE))
+                        skip = 1;
                     if (!skip) {
                         if (v == 0) {
                             if (db->var_count >= MK_MAX_VARS) {
@@ -1707,6 +1718,8 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                             v->value[0] = '\0';
                             v->immediate = 0;
                         }
+                        v->origin = def_override ? MK_ORIGIN_OVERRIDE
+                                                 : MK_ORIGIN_FILE;
                         if (mk_streq(defop, ":=")) {
                             char tmp[MK_VAL_MAX];
                             if (mk_expand(db, defbuf, tmp, (int)sizeof tmp,
@@ -1736,6 +1749,7 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 }
                 def_open = 0;
                 def_skip = 0;
+                def_override = 0;
                 def_depth = 0;
                 deflen = 0;
                 defbuf[0] = '\0';
@@ -1851,6 +1865,19 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
         if (*p == '\0')
             continue;
 
+        /* `override` prefix for variable assignments and define (GNU make):
+         * it wins over command-line variables and $(origin) reports it. */
+        int override_line = 0;
+        if (mk_streq(p, "override") || mk_starts(p, "override ") ||
+            mk_starts(p, "override\t")) {
+            override_line = 1;
+            p = mk_trim(p + 8);
+            if (*p == '\0') {
+                mk_seterr(db, line, "missing variable name after override");
+                return MAKE_ERR_SYNTAX;
+            }
+        }
+
         /* define NAME [op] ... endef (also skipped inside false branches) */
         if (mk_streq(p, "define") || mk_starts(p, "define ") ||
                 mk_starts(p, "define\t")) {
@@ -1904,11 +1931,30 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                     return MAKE_ERR_SYNTAX;
                 }
             }
+            /* GNU make expands the variable name: define $(NAME) ... */
+            char expname[MK_NAME_MAX];
+            if (hs[0] == '$') {
+                if (mk_expand(db, hs, expname, (int)sizeof expname,
+                              0, 0, 0, 0, line) != MAKE_OK)
+                    return MAKE_ERR_SYNTAX;
+                if (expname[0] == '\0') {
+                    mk_seterr(db, line, "missing variable name");
+                    return MAKE_ERR_SYNTAX;
+                }
+                for (int k = 0; expname[k]; k++) {
+                    if (mk_isspace(expname[k])) {
+                        mk_seterr(db, line, "invalid variable name");
+                        return MAKE_ERR_SYNTAX;
+                    }
+                }
+                mk_copy(hs, (int)sizeof hdr, expname);
+            }
             mk_copy(defname, (int)sizeof defname, hs);
             mk_copy(defop, (int)sizeof defop, op);
             defbuf[0] = '\0';
             deflen = 0;
             def_open = 1;
+            def_override = override_line;
             def_skip = 0;
             def_depth = 1;
             continue;
@@ -2112,7 +2158,9 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             }
             char *val = mk_trim(p + eq + 1);
             struct mk_var *v = mk_find_var(db, nm);
-            if (v != 0 && v->origin == MK_ORIGIN_CMDLINE)
+            if (v != 0 && v->origin == MK_ORIGIN_CMDLINE && !override_line)
+                continue;
+            if (v != 0 && v->origin == MK_ORIGIN_OVERRIDE && !override_line)
                 continue;
             if (mk_streq(op, "?=") && v != 0)
                 continue;
@@ -2127,6 +2175,7 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 v->immediate = 0;
                 v->origin = MK_ORIGIN_FILE;
             }
+            v->origin = override_line ? MK_ORIGIN_OVERRIDE : MK_ORIGIN_FILE;
             if (mk_streq(op, ":=")) {
                 char tmp[MK_VAL_MAX];
                 if (mk_expand(db, val, tmp, (int)sizeof tmp, 0, 0, 0, 0,

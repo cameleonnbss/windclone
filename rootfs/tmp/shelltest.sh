@@ -418,6 +418,26 @@ hv=world
 r=$(cat <<<"hello $hv $(echo ok)")
 check herestring_subst x "$r" "hello world ok"
 
+# 0.1.868: classes POSIX/UTF-8 dans les motifs et here-doc de 3000 octets.
+LC_ALL=fr_FR.UTF-8
+r=$(case "é" in [[:alpha:]]) echo oui;; *) echo non;; esac)
+check sh_class_alpha_utf8 x "$r" oui
+r=$(case "Ω" in [[:upper:]]) echo up;; *) echo no;; esac; case "ж" in [[:lower:]]) echo low;; *) echo no;; esac)
+check sh_class_greek_cyrillic x "$r" "up
+low"
+r=$(x=été; echo "${x%[[:alpha:]]}|${x#?}")
+check sh_trim_utf8 x "$r" "ét|té"
+LC_ALL=C
+r=$(case "é" in [[:alpha:]]) echo oui;; *) echo non;; esac)
+check sh_class_alpha_c x "$r" non
+unset LC_ALL
+big=$(head -c 3000 /dev/zero | tr '\0' x)
+r=$(cat <<EOF
+$big
+EOF
+)
+check heredoc_3000 x "${#r}" 3000
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else

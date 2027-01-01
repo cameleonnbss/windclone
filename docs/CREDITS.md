@@ -1823,3 +1823,22 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   déjà crédités ; aucun fichier tiers nouveau n'est ajouté pour ce lot.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.867 listées dans
   `docs/screenshots/README.md`.
+
+## Lot base Unix 0.1.868
+
+- Tout le code ajoute pour ce lot est original WindClone (licence MIT,
+  SPDX-License-Identifier: MIT) : classes POSIX/UTF-8 du shell
+  (`src/user/sh_core.h`, `src/user/sh.c`), `override` et `define` calcule
+  (`src/user/make_core.h`), `do/while`, `length(tableau)` et redirections de
+  `print`/`printf` (`src/user/awk_core.h`, `src/user/awk.c`), classes grecques
+  et cyrilliques (`src/user/locale_utf8.h`), lignes longues de `uniq`/`cut`
+  (`src/user/cu.c`) et membres gzip concatenes (`src/user/gzip_core.h`,
+  `src/user/gzip.c`). Aucun fichier tiers nouveau n'est repris ; les
+  comportements de reference sont ceux de POSIX/GNU make, awk, gzip et des
+  classes locales.
+- Auteurs : Buffy (Freebuff) et Claude, co-auteurs du commit.
+- Aucune capture ni resultat QEMU nouveau pour ce lot : les scripts
+  `rootfs/tmp/shelltest.sh`, `texttest.sh` et `coreutilstest.sh` sont mis a
+  jour mais QEMU, xorriso et nasm ne sont pas disponibles dans cet
+  environnement.
+
