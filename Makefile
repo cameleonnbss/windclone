@@ -959,6 +959,9 @@ build/ftpd_host_bin build/ftp_host_bin: tests/host/wc_host.c tests/host/argv_hos
 	$(CC) -o build/ftpd_host_bin build/ftpd_host.o build/unix_host_sys.o build/unix_host_argv.o
 	$(CC) -o build/ftp_host_bin build/ftp_host.o build/unix_host_sys.o build/unix_host_argv.o
 
+test-sh-line: build/sh_host
+	python3 tests/host/sh_line_test.py build/sh_host
+
 test-ftp-host: build/unix_socket_host_test build/tcp_loopback_test build/ftpd_host_bin build/ftp_host_bin build/ss_host_bin build/netstat_host_bin build/nettest_host_bin build/sh_host
 	./build/unix_socket_host_test
 	./build/tcp_loopback_test
@@ -1013,6 +1016,7 @@ test-cxx: check-captures build/devices_test build/part_test build/mmap_host_test
 	./build/top_test
 	./build/utime_host_test
 	sh tests/host/sh_tests.sh build/sh_host
+	python3 tests/host/sh_line_test.py build/sh_host
 	sh tests/host/text_tests.sh build
 	sh tests/host/coreutils_tests.sh build
 	sh tests/host/gzip_host_tests.sh build

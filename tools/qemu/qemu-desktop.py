@@ -37665,6 +37665,10 @@ def main():
         run_unix770_scenario(iso, shot, sc, "unixsh2.sh",
                              r"unixsh2: ALL OK", 120)
         return
+    if sc == "unixsh3":
+        run_unix770_scenario(iso, shot, sc, "unixsh3.sh",
+                             r"unixsh3: ALL OK", 180)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -37972,6 +37976,7 @@ def main():
             ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
+            ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),

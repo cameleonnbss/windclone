@@ -187,5 +187,10 @@
  * et tables partagees protegees par spinlocks (PMM, kmalloc, VFS, processus,
  * serie), test de contention 2 coeurs sur 10 000 pages sans perte ni doublon,
  * /proc/cpuinfo multi-coeurs ; preuves QEMU -smp 2 et -smp 1. */
-#define WC_VERSION "0.1.913"
+/* 0.1.914 : shell utilisable au quotidien : completion Tab (commandes du
+ * PATH, fichiers, dossiers, chemin partiel, liste au second Tab), historique
+ * persistant ~/.sh_history avec history, !!, !N, !$ et Ctrl+R, alias et
+ * unalias avec liste, export/set/unset/fonctions, expansion ~ et ~utilisateur
+ * lue dans /etc/passwd (cd, ls, redirections). */
+#define WC_VERSION "0.1.914"
 #endif

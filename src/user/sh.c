@@ -22,6 +22,7 @@
 #include "wcstr.h"
 #include "sh_core.h"
 #include "locale_core.h"
+#include "passwd_core.h"
 #include <stddef.h>
 #include "uregex.h"
 
@@ -538,6 +539,51 @@ static void ensure_default(const char *name, const char *val)
 {
     if (var_get(name) == 0)
         var_set(name, val, 1);
+}
+
+/* Home directory of a named user, read from /etc/passwd (0.1.913). */
+static int sh_user_home(const char *uname, char *home, int cap)
+{
+    long fd = wc_open("/etc/passwd");
+    if (fd < 0)
+        return 0;
+    static char pwb[4096];
+    long pn = 0;
+    while (pn < (long)sizeof pwb - 1) {
+        long pr = wc_read(fd, pwb + pn, (unsigned long)(sizeof pwb - 1 - pn));
+        if (pr <= 0)
+            break;
+        pn += pr;
+    }
+    pwb[pn] = '\0';
+    wc_close(fd);
+    const char *p = pwb;
+    while (*p != '\0') {
+        struct wp_user u;
+        if (wp_parse_user(p, &u) && wc_streq(u.name, uname)) {
+            copy_bounded(home, cap, u.dir);
+            return home[0] != '\0';
+        }
+        while (*p != '\0' && *p != '\n')
+            p++;
+        if (*p == '\n')
+            p++;
+    }
+    return 0;
+}
+
+static void sh_home_default(char *home, int cap)
+{
+    const char *hv = var_get("HOME");
+    if (hv == 0 || hv[0] == '\0') {
+        const char *uv = var_get("USER");
+        if (uv == 0 || uv[0] == '\0' || !sh_user_home(uv, home, cap)) {
+            copy_bounded(home, cap, "/home/user");
+            return;
+        }
+        return;
+    }
+    copy_bounded(home, cap, hv);
 }
 
 static void build_env_ptrs(void)
@@ -3085,42 +3131,7 @@ static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
                     copy_bounded(home, sizeof home, hv);
                     have = 1;
                 } else {
-                    long pfd = wc_open("/etc/passwd");
-                    if (pfd >= 0) {
-                        static char pwb[4096];
-                        long pn = 0;
-                        while (pn < (long)sizeof pwb - 1) {
-                            long pr = wc_read(pfd, pwb + pn, (unsigned long)(sizeof pwb - 1 - pn));
-                            if (pr <= 0) break;
-                            pn += pr;
-                        }
-                        pwb[pn] = '\0';
-                        wc_close(pfd);
-                        long ls = 0;
-                        while (ls < pn) {
-                            long le = ls;
-                            while (le < pn && pwb[le] != '\n') le++;
-                            char fld[7][256];
-                            int fn = 0, fo = 0;
-                            for (long q = ls; q <= le && fn < 7; q++) {
-                                char ch = (q < le) ? pwb[q] : ':';
-                                if (ch == ':') {
-                                    fld[fn][fo] = '\0';
-                                    fn++;
-                                    fo = 0;
-                                    if (fn >= 7) break;
-                                } else if (fo < 255) {
-                                    fld[fn][fo++] = ch;
-                                }
-                            }
-                            if (fn >= 7 && wc_streq(fld[0], uname)) {
-                                copy_bounded(home, sizeof home, fld[5]);
-                                have = 1;
-                                break;
-                            }
-                            ls = le + 1;
-                        }
-                    }
+                    have = sh_user_home(uname, home, (int)sizeof home);
                 }
                 if (have) {
                     exp_apps(&e, &b, home);
@@ -4446,6 +4457,17 @@ static void restore_locals(int base)
 
 static int builtin_set(int argc, char **argv)
 {
+    if (argc == 1) {
+        for (int v = 0; v < VAR_MAX; v++) {
+            if (!vars[v].used)
+                continue;
+            out_str(STDOUT_FILENO, vars[v].name);
+            out_str(STDOUT_FILENO, "=");
+            out_str(STDOUT_FILENO, vars[v].val);
+            out_str(STDOUT_FILENO, "\n");
+        }
+        return 0;
+    }
     int i = 1;
     if (i < argc && wc_streq(argv[i], "--")) {
         i++;
@@ -5712,6 +5734,7 @@ static int builtin_exec(int argc, char **argv)
 }
 
 static int is_builtin_forward(const char *name);
+static int builtin_history(int argc, char **argv);
 static int is_builtin(const char *name)
 {
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
@@ -5732,6 +5755,7 @@ static int is_builtin(const char *name)
            wc_streq(name, "alias") || wc_streq(name, "unalias") ||
            wc_streq(name, "type") || wc_streq(name, "command") ||
            wc_streq(name, "test") || wc_streq(name, "[" ) ||
+           wc_streq(name, "history") ||
            wc_streq(name, "exec");
 }
 
@@ -5773,6 +5797,7 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "kill")) return builtin_kill(argc, argv);
     if (wc_streq(n, "alias")) return builtin_alias(argc, argv);
     if (wc_streq(n, "unalias")) return builtin_unalias(argc, argv);
+    if (wc_streq(n, "history")) return builtin_history(argc, argv);
     if (wc_streq(n, "type")) return builtin_type(argc, argv);
     if (wc_streq(n, "exec")) return builtin_exec(argc, argv);
     if (wc_streq(n, "test") || wc_streq(n, "[")) return builtin_test(argc, argv);
@@ -6990,12 +7015,587 @@ static void shell_finish(int code)
     wc_exit(code & 0xFF);
 }
 
+/* --- persistent history, alias helpers and completion (0.1.913) ------- */
+#define SH_HIST_MAX 100
+#define SH_HIST_LINE 512
+#define SH_COMP_MAX 128
+#define SH_COMP_LEN SH_FIELD_MAX
+static char sh_hist[SH_HIST_MAX][SH_HIST_LINE];
+static int sh_hist_n;
+
+static void sh_hist_file(char *out, int cap)
+{
+    char home[256];
+    sh_home_default(home, sizeof home);
+    int o = 0;
+    app_strn(out, &o, cap, home);
+    app_strn(out, &o, cap, "/.sh_history");
+    out[o] = '\0';
+}
+
+static void sh_hist_add(const char *s)
+{
+    if (s == 0 || s[0] == '\0')
+        return;
+    if (sh_hist_n >= SH_HIST_MAX) {
+        for (int i = 1; i < SH_HIST_MAX; i++)
+            copy_bounded(sh_hist[i - 1], SH_HIST_LINE, sh_hist[i]);
+        sh_hist_n = SH_HIST_MAX - 1;
+    }
+    copy_bounded(sh_hist[sh_hist_n], SH_HIST_LINE, s);
+    sh_hist_n++;
+}
+
+static void sh_hist_load(void)
+{
+    sh_hist_n = 0;
+    char path[320];
+    sh_hist_file(path, (int)sizeof path);
+    long fd = wc_open(path);
+    if (fd < 0)
+        return;
+    char buf[SH_HIST_LINE];
+    int bl = 0;
+    char chunk[256];
+    for (;;) {
+        long r = wc_read(fd, chunk, sizeof chunk);
+        if (r <= 0)
+            break;
+        for (long i = 0; i < r; i++) {
+            char c = chunk[i];
+            if (c == '\n') {
+                buf[bl] = '\0';
+                if (bl > 0)
+                    sh_hist_add(buf);
+                bl = 0;
+            } else if (c != '\r' && bl < SH_HIST_LINE - 1) {
+                buf[bl++] = c;
+            }
+        }
+    }
+    if (bl > 0) {
+        buf[bl] = '\0';
+        sh_hist_add(buf);
+    }
+    wc_close(fd);
+}
+
+static void sh_hist_save_all(void)
+{
+    char path[320];
+    sh_hist_file(path, (int)sizeof path);
+    long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    for (int i = 0; i < sh_hist_n; i++) {
+        wc_write(fd, sh_hist[i], wc_strlen(sh_hist[i]));
+        wc_write(fd, "\n", 1);
+    }
+    wc_close(fd);
+}
+
+static int sh_hist_has(const char *hay, const char *needle, int nlen)
+{
+    if (nlen <= 0)
+        return 1;
+    for (int i = 0; hay[i] != '\0'; i++) {
+        int k = 0;
+        while (k < nlen && hay[i + k] == needle[k])
+            k++;
+        if (k == nlen)
+            return 1;
+    }
+    return 0;
+}
+
+static int sh_hist_find(const char *q, int qlen, int from)
+{
+    if (qlen <= 0 || sh_hist_n <= 0)
+        return -1;
+    if (from >= sh_hist_n)
+        from = sh_hist_n - 1;
+    for (int i = from; i >= 0; i--)
+        if (sh_hist_has(sh_hist[i], q, qlen))
+            return i;
+    return -1;
+}
+
+static void sh_hist_last_arg(const char *cmd, char *out, int cap)
+{
+    const char *p = cmd;
+    const char *last = 0;
+    int last_len = 0;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t' || *p == '\n')
+            p++;
+        if (*p == '\0')
+            break;
+        const char *st = p;
+        int quote = 0;
+        while (*p != '\0') {
+            char c = *p;
+            if (quote != 0) {
+                if (c == '\\' && quote == '"' && p[1] != '\0') { p += 2; continue; }
+                if (c == quote) quote = 0;
+                p++;
+                continue;
+            }
+            if (c == '\\' && p[1] != '\0') { p += 2; continue; }
+            if (c == '\'' || c == '"') { quote = c; p++; continue; }
+            if (c == ' ' || c == '\t' || c == '\n') break;
+            p++;
+        }
+        last = st;
+        last_len = (int)(p - st);
+    }
+    int o = 0;
+    if (last != 0)
+        for (int i = 0; i < last_len && o + 1 < cap; i++)
+            out[o++] = last[i];
+    out[o] = '\0';
+}
+
+/* Expand !!, !N and !$ from the current history. Returns 0 on success and
+ * -1 when an event is missing (the token is copied to err). */
+static int sh_hist_expand(const char *in, char *out, int cap, char *err, int errcap)
+{
+    int o = 0;
+    int insq = 0, indq = 0;
+    int i = 0;
+    out[0] = '\0';
+    for (; in[i] != '\0';) {
+        char c = in[i];
+        if (c == '\\' && in[i + 1] != '\0') {
+            app_ch(out, &o, cap, c);
+            app_ch(out, &o, cap, in[i + 1]);
+            i += 2;
+            continue;
+        }
+        if (c == '\'' && !indq) {
+            insq = !insq;
+            app_ch(out, &o, cap, c);
+            i++;
+            continue;
+        }
+        if (c == '"' && !insq) {
+            indq = !indq;
+            app_ch(out, &o, cap, c);
+            i++;
+            continue;
+        }
+        if (c == '!' && !insq) {
+            char n = in[i + 1];
+            if (n == '!') {
+                if (sh_hist_n <= 0) goto notfound;
+                app_strn(out, &o, cap, sh_hist[sh_hist_n - 1]);
+                i += 2;
+                continue;
+            }
+            if (n == '$') {
+                if (sh_hist_n <= 0) goto notfound;
+                char arg[SH_FIELD_MAX];
+                sh_hist_last_arg(sh_hist[sh_hist_n - 1], arg, (int)sizeof arg);
+                if (arg[0] == '\0') goto notfound;
+                app_strn(out, &o, cap, arg);
+                i += 2;
+                continue;
+            }
+            if (n >= '0' && n <= '9') {
+                long num = 0;
+                int j = i + 1;
+                while (in[j] >= '0' && in[j] <= '9') {
+                    num = num * 10 + (in[j] - '0');
+                    if (num > 1000000) break;
+                    j++;
+                }
+                if (num < 1 || num > sh_hist_n) goto notfound;
+                app_strn(out, &o, cap, sh_hist[num - 1]);
+                i = j;
+                continue;
+            }
+            app_ch(out, &o, cap, c);
+            i++;
+            continue;
+        }
+        app_ch(out, &o, cap, c);
+        i++;
+    }
+    out[o] = '\0';
+    return 0;
+notfound:
+    {
+        int eo = 0;
+        int k = i;
+        while (in[k] != '\0' && in[k] != ' ' && in[k] != '\t' && in[k] != '\n' &&
+               eo + 1 < errcap)
+            err[eo++] = in[k++];
+        if (eo == 0)
+            err[eo++] = '!';
+        err[eo] = '\0';
+    }
+    return -1;
+}
+
+static int sh_hist_search(char *line, int *len)
+{
+    char q[128];
+    int qlen = 0;
+    int found = -1;
+    out_str(STDOUT_FILENO, "\n(reverse-i-search): ");
+    for (;;) {
+        char ch;
+        long r = wc_read(STDIN_FILENO, &ch, 1);
+        if (r <= 0) {
+            out_str(STDOUT_FILENO, "\n");
+            return 0;
+        }
+        if (ch == '\r' || ch == '\n') {
+            out_str(STDOUT_FILENO, "\n");
+            break;
+        }
+        if (ch == 3 || ch == 27) {
+            out_str(STDOUT_FILENO, "\n");
+            return 0;
+        }
+        if (ch == 18) {
+            if (qlen > 0)
+                found = sh_hist_find(q, qlen, found >= 0 ? found - 1 : sh_hist_n - 1);
+            continue;
+        }
+        if (ch == '\b' || ch == 127) {
+            if (qlen > 0) {
+                qlen--;
+                out_str(STDOUT_FILENO, "\b \b");
+                found = qlen > 0 ? sh_hist_find(q, qlen, sh_hist_n - 1) : -1;
+            }
+            continue;
+        }
+        if (ch >= 32) {
+            if (qlen < (int)sizeof q - 1)
+                q[qlen++] = ch;
+            wc_write(STDOUT_FILENO, &ch, 1);
+            found = sh_hist_find(q, qlen, sh_hist_n - 1);
+        }
+    }
+    if (found < 0)
+        return 0;
+    copy_bounded(line, SH_LINE_MAX, sh_hist[found]);
+    *len = (int)wc_strlen(line);
+    return 1;
+}
+
+/* --- Tab completion ---------------------------------------------------- */
+static char cm[SH_COMP_MAX][SH_COMP_LEN];
+static int cmn;
+static int tab_armed;
+static char tab_sig[SH_LINE_MAX];
+
+static void comp_add(const char *s)
+{
+    for (int i = 0; i < cmn; i++)
+        if (wc_streq(cm[i], s))
+            return;
+    if (cmn < SH_COMP_MAX)
+        copy_bounded(cm[cmn++], SH_COMP_LEN, s);
+}
+
+static void comp_sort(void)
+{
+    for (int i = 1; i < cmn; i++) {
+        char key[SH_COMP_LEN];
+        copy_bounded(key, SH_COMP_LEN, cm[i]);
+        int j = i - 1;
+        while (j >= 0 && sh_strcmp(cm[j], key) > 0) {
+            copy_bounded(cm[j + 1], SH_COMP_LEN, cm[j]);
+            j--;
+        }
+        copy_bounded(cm[j + 1], SH_COMP_LEN, key);
+    }
+}
+
+static int sh_has_prefix(const char *s, const char *p)
+{
+    int i = 0;
+    while (p[i] != '\0') {
+        if (s[i] != p[i])
+            return 0;
+        i++;
+    }
+    return 1;
+}
+
+static void comp_scan_dir(const char *scan, const char *base, const char *prefix)
+{
+    int bl = (int)wc_strlen(base);
+    for (unsigned long idx = 0; idx < 1024; idx++) {
+        struct wc_dirent de;
+        if (wc_readdir(scan, idx, &de) < 0)
+            break;
+        int nl = 0;
+        while (nl < WC_NAME_MAX && de.name[nl] != '\0')
+            nl++;
+        if (nl == 0 || nl >= WC_NAME_MAX)
+            continue;
+        if ((nl == 1 && de.name[0] == '.') ||
+            (nl == 2 && de.name[0] == '.' && de.name[1] == '.'))
+            continue;
+        if (de.name[0] == '.' && base[0] != '.')
+            continue;
+        int k = 0;
+        while (k < bl && k < nl && de.name[k] == base[k])
+            k++;
+        if (k != bl)
+            continue;
+        char m[SH_COMP_LEN];
+        int o = 0;
+        app_strn(m, &o, sizeof m, prefix);
+        for (int j = 0; j < nl; j++)
+            app_ch(m, &o, sizeof m, de.name[j]);
+        if ((de.flags & WC_ENTRY_DIR) != 0 && (o == 0 || m[o - 1] != '/'))
+            app_ch(m, &o, sizeof m, '/');
+        m[o] = '\0';
+        comp_add(m);
+    }
+}
+
+static void comp_commands(const char *word)
+{
+    const char *path = var_get("PATH");
+    if (path == 0 || path[0] == '\0')
+        path = "/bin:/sbin:/usr/bin:/usr/sbin";
+    const char *p = path;
+    while (*p != '\0') {
+        const char *colon = find_ch(p, ':');
+        int dl = colon ? (int)(colon - p) : (int)wc_strlen(p);
+        char dir[SH_WORD_MAX];
+        int o = 0;
+        if (dl == 0) {
+            dir[o++] = '.';
+        } else {
+            for (int k = 0; k < dl && o < SH_WORD_MAX - 2; k++)
+                dir[o++] = p[k];
+        }
+        dir[o] = '\0';
+        for (unsigned long idx = 0; idx < 1024; idx++) {
+            struct wc_dirent de;
+            if (wc_readdir(dl == 0 ? "." : dir, idx, &de) < 0)
+                break;
+            int nl = 0;
+            while (nl < WC_NAME_MAX && de.name[nl] != '\0')
+                nl++;
+            if (nl == 0 || nl >= WC_NAME_MAX || de.name[0] == '.')
+                continue;
+            if ((de.flags & WC_ENTRY_DIR) != 0)
+                continue;
+            if (nl < (int)wc_strlen(word))
+                continue;
+            char name[WC_NAME_MAX];
+            for (int k = 0; k < nl; k++)
+                name[k] = de.name[k];
+            name[nl] = '\0';
+            if (!sh_has_prefix(name, word))
+                continue;
+            char full[SH_WORD_MAX];
+            int fo = 0;
+            app_strn(full, &fo, sizeof full, dir);
+            if (fo == 0 || full[fo - 1] != '/')
+                app_ch(full, &fo, sizeof full, '/');
+            app_strn(full, &fo, sizeof full, name);
+            full[fo] = '\0';
+            if (wc_access(full, WC_X_OK) == 0)
+                comp_add(name);
+        }
+        if (colon == 0)
+            break;
+        p = colon + 1;
+    }
+}
+
+static int comp_tilde_dir(const char *s, int len, char *out, int cap)
+{
+    if (len == 1) {
+        sh_home_default(out, cap);
+        return 1;
+    }
+    char user[VAR_NAME];
+    int ul = len - 1;
+    if (ul <= 0 || ul >= VAR_NAME)
+        return 0;
+    for (int i = 0; i < ul; i++)
+        user[i] = s[i + 1];
+    user[ul] = '\0';
+    return sh_user_home(user, out, cap);
+}
+
+static void comp_path(const char *word)
+{
+    const char *slash = 0;
+    for (const char *q = word; *q != '\0'; q++)
+        if (*q == '/')
+            slash = q;
+    char scan[SH_WORD_MAX];
+    char prefix[SH_WORD_MAX];
+    const char *base;
+    if (slash == 0) {
+        scan[0] = '.';
+        scan[1] = '\0';
+        prefix[0] = '\0';
+        base = word;
+    } else {
+        int dirlen = (int)(slash - word);
+        int plen = dirlen + 1;
+        for (int i = 0; i < plen; i++)
+            prefix[i] = word[i];
+        prefix[plen] = '\0';
+        base = slash + 1;
+        if (dirlen == 0) {
+            copy_bounded(scan, sizeof scan, "/");
+        } else if (word[0] == '~') {
+            if (!comp_tilde_dir(word, dirlen, scan, (int)sizeof scan)) {
+                copy_bounded(scan, sizeof scan, ".");
+            }
+        } else {
+            for (int i = 0; i < dirlen; i++)
+                scan[i] = word[i];
+            scan[dirlen] = '\0';
+        }
+    }
+    comp_scan_dir(scan, base, prefix);
+}
+
+static void comp_replace(char *line, int *len, int ws, const char *rep, int add_space)
+{
+    int old = *len - ws;
+    for (int i = 0; i < old; i++)
+        out_str(STDOUT_FILENO, "\b \b");
+    int o = ws;
+    for (int i = 0; rep[i] != '\0' && o < SH_LINE_MAX - 2; i++)
+        line[o++] = rep[i];
+    if (add_space)
+        line[o++] = ' ';
+    line[o] = '\0';
+    *len = o;
+    out_str(STDOUT_FILENO, rep);
+    if (add_space)
+        out_str(STDOUT_FILENO, " ");
+}
+
+static void comp_show_list(const char *line)
+{
+    out_str(STDOUT_FILENO, "\n");
+    int col = 0;
+    for (int i = 0; i < cmn; i++) {
+        int ml = (int)wc_strlen(cm[i]);
+        if (col > 0 && col + 2 + ml > 78) {
+            out_str(STDOUT_FILENO, "\n");
+            col = 0;
+        } else if (col > 0) {
+            out_str(STDOUT_FILENO, "  ");
+            col += 2;
+        }
+        out_str(STDOUT_FILENO, cm[i]);
+        col += ml;
+    }
+    out_str(STDOUT_FILENO, "\n$ ");
+    out_str(STDOUT_FILENO, line);
+}
+
+static int sh_comp_tab(char *line, int len)
+{
+    int ws = len;
+    while (ws > 0) {
+        char c = line[ws - 1];
+        if (c == ' ' || c == '\t' || c == ';' || c == '|' || c == '&' ||
+            c == '<' || c == '>' || c == '(' || c == ')')
+            break;
+        ws--;
+    }
+    int k = ws;
+    while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t'))
+        k--;
+    int cmdpos = (k == 0) || line[k - 1] == ';' || line[k - 1] == '|' ||
+                 line[k - 1] == '&' || line[k - 1] == '(';
+    char word[SH_WORD_MAX];
+    int wl = len - ws;
+    if (wl >= (int)sizeof word)
+        wl = (int)sizeof word - 1;
+    for (int i = 0; i < wl; i++)
+        word[i] = line[ws + i];
+    word[wl] = '\0';
+    cmn = 0;
+    if (cmdpos && find_ch(word, '/') == 0)
+        comp_commands(word);
+    else
+        comp_path(word);
+    if (cmn == 0) {
+        tab_armed = 0;
+        return len;
+    }
+    comp_sort();
+    if (cmn == 1) {
+        int sl = (int)wc_strlen(cm[0]);
+        int add_space = sl == 0 || cm[0][sl - 1] != '/';
+        comp_replace(line, &len, ws, cm[0], add_space);
+        tab_armed = 0;
+        return len;
+    }
+    int lcp = (int)wc_strlen(cm[0]);
+    for (int i = 1; i < cmn; i++) {
+        int j = 0;
+        while (j < lcp && cm[0][j] != '\0' && cm[0][j] == cm[i][j])
+            j++;
+        lcp = j;
+    }
+    if (lcp > wl) {
+        char rep[SH_COMP_LEN];
+        for (int i = 0; i < lcp; i++)
+            rep[i] = cm[0][i];
+        rep[lcp] = '\0';
+        comp_replace(line, &len, ws, rep, 0);
+        tab_armed = 1;
+        copy_bounded(tab_sig, sizeof tab_sig, line);
+        return len;
+    }
+    if (tab_armed && wc_streq(tab_sig, line)) {
+        comp_show_list(line);
+        tab_armed = 0;
+        return len;
+    }
+    tab_armed = 1;
+    copy_bounded(tab_sig, sizeof tab_sig, line);
+    return len;
+}
+
+static int builtin_history(int argc, char **argv)
+{
+    if (argc > 1 && wc_streq(argv[1], "-c")) {
+        sh_hist_n = 0;
+        sh_hist_save_all();
+        return 0;
+    }
+    for (int i = 0; i < sh_hist_n; i++) {
+        char n[16];
+        int o = 0;
+        app_num(n, &o, (int)sizeof n, i + 1);
+        n[o] = '\0';
+        int pad = 5 - o;
+        for (int p = 0; p < pad; p++)
+            out_str(STDOUT_FILENO, " ");
+        out_str(STDOUT_FILENO, n);
+        out_str(STDOUT_FILENO, "  ");
+        out_str(STDOUT_FILENO, sh_hist[i]);
+        out_str(STDOUT_FILENO, "\n");
+    }
+    return 0;
+}
+
 static void interactive_loop(void)
 {
     interactive_shell = 1;
     shell_pgid = wc_getpid();
     (void)wc_setpgid(0, shell_pgid);
     (void)wc_tcsetpgrp(0, shell_pgid);
+    sh_hist_load();
     static char line[SH_LINE_MAX];
     static char acc[SH_SCRIPT_MAX];
     int alen = 0;
@@ -7004,6 +7604,7 @@ static void interactive_loop(void)
         out_str(STDOUT_FILENO, "$ ");
         int len = 0;
         int eof = 0;
+        tab_armed = 0;
         for (;;) {
             char ch;
             long r = wc_read(STDIN_FILENO, &ch, 1);
@@ -7015,16 +7616,35 @@ static void interactive_loop(void)
                 out_str(STDOUT_FILENO, "\n");
                 break;
             }
+            if (ch == '\t') {
+                line[len] = '\0';
+                len = sh_comp_tab(line, len);
+                line[len] = '\0';
+                continue;
+            }
+            if (ch == 18) {
+                line[len] = '\0';
+                if (sh_hist_search(line, &len)) {
+                    line[len] = '\0';
+                    break;
+                }
+                tab_armed = 0;
+                continue;
+            }
             if (ch == '\b' || ch == 127) {
+                tab_armed = 0;
                 if (len > 0) {
                     len--;
+                    line[len] = '\0';
                     out_str(STDOUT_FILENO, "\b \b");
                 }
                 continue;
             }
             if (ch >= 32 && len + 1 < (int)sizeof line) {
                 line[len++] = ch;
+                line[len] = '\0';
                 wc_write(STDOUT_FILENO, &ch, 1);
+                tab_armed = 0;
             }
         }
         line[len] = '\0';
@@ -7032,6 +7652,21 @@ static void interactive_loop(void)
             break;
         if (len == 0)
             continue;
+        {
+            char expanded[SH_LINE_MAX];
+            char ev[128];
+            if (sh_hist_expand(line, expanded, (int)sizeof expanded, ev, (int)sizeof ev) != 0) {
+                err2("sh: ", ev, ": event not found");
+                last_status = 1;
+                continue;
+            }
+            copy_bounded(line, sizeof line, expanded);
+            len = (int)wc_strlen(line);
+            if (len == 0)
+                continue;
+            sh_hist_add(line);
+            sh_hist_save_all();
+        }
         /* line continuation with trailing backslash */
         while (len > 0 && line[len - 1] == '\\' && alen + len < (int)sizeof acc) {
             for (int k = 0; k < len - 1; k++)

@@ -506,7 +506,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         usleep((useconds_t)(a0 * 1000));
         return 0;
     case SYS_CHDIR:
-        return chdir((const char *)a0) < 0 ? neg_errno() : 0;
+        return chdir(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
     case SYS_GETCWD:
         if (getcwd((char *)a0, (size_t)a1) == NULL)
             return neg_errno();

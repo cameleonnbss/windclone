@@ -484,6 +484,18 @@ ${x:-"a}b"}
 EOF'
 run sh_herestring_many 0 'x' 'i=0; while [ $i -lt 300 ]; do read v <<< x; i=$((i + 1)); done; echo "$v"'
 
+# ---- 0.1.913 : alias effective, export enfant, set/unset, fonctions, ~ ----
+run alias_changes_command 0 'ALIAS-LS /definitely_missing' "alias ls='echo ALIAS-LS'; ls /definitely_missing"
+run alias_list_all 0 "z='echo Z'" "alias z='echo Z'; alias"
+run alias_unalias_list 0 '' "alias z='echo Z'; unalias z; alias"
+run export_child_env 0 'WC_CHILD=visible' 'export WC_CHILD=visible; env | grep "^WC_CHILD=visible$"'
+run set_lists_var 0 'X=1' 'X=1; set | grep "^X=1$"'
+run unset_var 0 'gone' 'V=1; unset V; echo "${V-gone}"'
+run function_echo_args 0 'FUNC-ok two' 'greet() { echo FUNC-$1 $2; }; greet ok two'
+run tilde_cd_home 0 'homeok' 'HOME='"$TMP"'/th2; mkdir -p "$HOME"; cd ~; echo homeok'
+run tilde_ls_home 0 'tf' 'HOME='"$TMP"'/th3; mkdir -p "$HOME"; : > "$HOME"/tf; ls ~'
+run tilde_redirect_home 0 'ok' 'HOME='"$TMP"'/th4; mkdir -p "$HOME"; echo ok > ~/f; cat ~/f'
+
 # Differential check against the host /bin/sh (dash) on POSIX cases.
 if [ -x /bin/sh ]; then
     for scr in \
