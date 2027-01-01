@@ -60,5 +60,11 @@
  * tas 28 classes (fragmentation reduite), ordonnanceur (CR0.TS conditionnel,
  * pick_ready rapide, attentes BLOCK_NET). */
 
-#define WC_VERSION "0.1.885"
+/* 0.1.886 : memoire par processus (issue #296) : pages privees et table de
+ * pages par processus (CR3, p->pages[]), ecriture hors page tuee proprement
+ * (page fault ring 3, message clair, signal 11 / code -11, systeme intact),
+ * copy-on-write pour fork (PTE_COW, copie a la premiere ecriture) ; preuves
+ * QEMU memisol / memvictim / memattack et cowtest. */
+
+#define WC_VERSION "0.1.886"
 #endif
