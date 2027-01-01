@@ -192,5 +192,8 @@
  * persistant ~/.sh_history avec history, !!, !N, !$ et Ctrl+R, alias et
  * unalias avec liste, export/set/unset/fonctions, expansion ~ et ~utilisateur
  * lue dans /etc/passwd (cd, ls, redirections). */
-#define WC_VERSION "0.1.914"
+/* 0.1.915 : applis Windows 11 et fidelite : barres d'onglets et volet details
+ * de l'Explorateur translucides, Widgets meteo par requete reseau reelle,
+ * flou local en pleine resolution lisant aussi les fenetres au-dessus. */
+#define WC_VERSION "0.1.915"
 #endif

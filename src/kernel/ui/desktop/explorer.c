@@ -4583,6 +4583,19 @@ static int ex_contains(const char *hay, const char *needle)
     return 0;
 }
 
+/* Translucent Fluent card: hairline border plus an alpha-blended fill, so the
+ * blurred window backdrop stays visible through tabs and the details pane. */
+static void ex_glass_box(int x, int y, int w, int h, int r, uint32_t fill,
+                         uint32_t border, int alpha)
+{
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    gfx_round_rect(x, y, w, h, r, border);
+    if (w > 2 && h > 2)
+        gfx_round_blend_rect(x + 1, y + 1, w - 2, h - 2, r > 0 ? r - 1 : 0, fill, alpha);
+}
+
 static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
@@ -4761,10 +4774,10 @@ static void ex_draw_ribbon_button(int x, int y, int w, int h, const char *label,
 {
     int hot = enabled && mx >= x && mx < x + w && my >= y && my < y + h;
     if (active) {
-        w11_box(x, y, w, h, 6, C_ACTIVE_CHROME, C_ACCENT_CHROME);
+        ex_glass_box(x, y, w, h, 6, C_ACTIVE_CHROME, C_ACCENT_CHROME, 170);
         gfx_fill(x + 10, y + h - 2, w - 20, 2, C_ACCENT_CHROME);
     } else if (hot) {
-        gfx_round_rect(x, y, w, h, 6, C_HOVER_CHROME);
+        gfx_round_blend_rect(x, y, w, h, 6, C_HOVER_CHROME, 110);
     }
     uint32_t ink = enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A);
     int tw = gfx_text_ui_width(label);
@@ -5591,18 +5604,26 @@ static void explorer_draw_body(int x, int y, int w, int h)
     ex_scan();
     if (ex_hist_n <= 0) ex_hist_push(ex_path);
 
-    /* Tab bar (Windows 11 style). */
-    gfx_fill(x, y, w, 24, w11_layer());
+    /* Tab bar (Windows 11 style), translucent like the rest of the glass. */
+    gfx_blend_rect(x, y, w, 24, w11_layer(), 70);
+    {
+        static int tab_glass_logged = 0;
+        if (!tab_glass_logged) {
+            tab_glass_logged = 1;
+            serial_write("wm: explorer tab bar translucent alpha=70\n");
+        }
+    }
     int tabx = x + 4;
     int tmx = mouse_x(), tmy = mouse_y();
     for (int t = 0; t < ex_tab_count; t++) {
         int tw = 122;
         int hot = tmx >= tabx && tmx < tabx + tw && tmy >= y + 2 && tmy < y + 23;
         if (t == ex_tab_active) {
-            w11_box(tabx, y + 2, tw, 21, 7, C_WHITE_CHROME, C_BORDER_CHROME);
+            ex_glass_box(tabx, y + 2, tw, 21, 7, C_WHITE_CHROME, C_BORDER_CHROME, 150);
             gfx_round_rect(tabx + 8, y + 2, tw - 16, 2, 1, C_ACCENT_CHROME);
         } else if (ex_tab_drop_hot == t || (ex_tab_drag_active && t == ex_tab_drag_from) || hot) {
-            gfx_round_rect(tabx, y + 2, tw, 21, 6, ex_tab_drop_hot == t ? C_SEL_CHROME : C_HOVER_CHROME);
+            gfx_round_blend_rect(tabx, y + 2, tw, 21, 6,
+                                 ex_tab_drop_hot == t ? C_SEL_CHROME : C_HOVER_CHROME, 110);
         }
         if (ex_tab_drop_hot == t) gfx_frame(tabx, y + 2, tw, 21, C_ACCENT_CHROME);
         gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : tr("Nouvel onglet"), tw - 28, C_INK_CHROME);
@@ -5642,8 +5663,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                                iact ? C_ACCENT_CHROME : C_INK_CHROME, 80);
         }
     }
-    /* Command bar: onglet Accueil et ruban compact. */
-    gfx_fill(x, y + 24, w, EX_CMD_H - 24, w11_layer());
+    /* Command bar: onglet Accueil et ruban compact, translucent. */
+    gfx_blend_rect(x, y + 24, w, EX_CMD_H - 24, w11_layer(), 70);
     w11_separator(x, y + 24, w);
     if (ex_rib_tab == 1) gfx_round_rect(x + w - 152, y + 3, 64, 20, 6, C_ACTIVE_CHROME);
     gfx_text_ui_bold(x + w - 146, y + 7, tr("Partage"), ex_rib_tab == 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
@@ -6298,7 +6319,14 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int px = cx0 + list_cw;
         int py = y + EX_CMD_H + 8;
         int ph = h - EX_CMD_H - EX_STATUS - 12;
-        w11_panel(px, py, preview_w, ph, 8);
+        ex_glass_box(px, py, preview_w, ph, 8, C_CARD_CHROME, C_BORDER_CHROME, 90);
+        {
+            static int details_glass_logged = 0;
+            if (!details_glass_logged) {
+                details_glass_logged = 1;
+                serial_write("wm: explorer details pane translucent alpha=90\n");
+            }
+        }
         gfx_fill(px + 12, py + 30, preview_w - 24, 1, C_BORDER_CHROME);
         gfx_text_ui_bold(px + 12, py + 11, tr("Détails"), C_INK_CHROME);
         int nsel = 0, seli = -1;

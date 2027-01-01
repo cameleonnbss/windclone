@@ -4223,6 +4223,23 @@ static void draw_glass_border(int x, int y, int w, int h, int r, uint32_t rgb)
     }
 }
 
+/* Snapshot of the last completed frame and the z-order position of the window
+ * being drawn, so a window's glass reads the windows stacked above it too. */
+static int g_draw_pos = WIN_TOTAL;
+static uint32_t *scene_prev;
+static int scene_prev_w, scene_prev_h;
+static void scene_prev_capture(int W, int H)
+{
+    if (W <= 0 || H <= 0) return;
+    if (scene_prev == NULL || scene_prev_w != W || scene_prev_h != H) {
+        if (scene_prev != NULL) { kfree(scene_prev); scene_prev = NULL; }
+        scene_prev = gfx_alloc_surface(W, H);
+        scene_prev_w = W; scene_prev_h = H;
+    }
+    if (scene_prev != NULL)
+        gfx_copy_out(scene_prev, W, 0, 0, W, H);
+}
+
 /* `front` is passed in rather than derived from the pointer, because an
  * animating window is drawn from a shifted copy of itself: comparing that copy
  * against &wins[] would make the focused window paint as if it were behind. */
@@ -4293,11 +4310,47 @@ static void draw_window(struct window *w, int front)
                 int x1 = fx + fw > SW ? SW : fx + fw;
                 int y1 = fy + fh > SH ? SH : fy + fh;
                 if (x1 > x0 && y1 > y0) {
-                    gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
-                                       mx0, my0, mx1, my1,
-                                       mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
-                                       SW);
+                    int above_rects[WIN_TOTAL * 4], above_n = 0;
+                    const uint32_t *above = NULL;
+                    if (scene_prev != NULL && scene_prev_w == SW && scene_prev_h == SH &&
+                        g_draw_pos >= 0 && g_draw_pos < WIN_TOTAL) {
+                        for (int oi = g_draw_pos + 1; oi < WIN_TOTAL; oi++) {
+                            struct window *aw = &wins[order[oi]];
+                            if (!aw->open || aw->min || aw == w) continue;
+                            if (aw->desktop != -1 && aw->desktop != current_desktop) continue;
+                            if (above_n >= WIN_TOTAL) break;
+                            above_rects[above_n * 4 + 0] = aw->x;
+                            above_rects[above_n * 4 + 1] = aw->y;
+                            above_rects[above_n * 4 + 2] = aw->w;
+                            above_rects[above_n * 4 + 3] = aw->h;
+                            above_n++;
+                        }
+                        if (above_n > 0) above = scene_prev;
+                    }
+                    gfx_local_backdrop_ex(NULL, 0, above, above_rects, above_n,
+                                          x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
+                                          mx0, my0, mx1, my1,
+                                          mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
+                                          SW);
                     local_ok = 1;
+                    {
+                        static int fr_r[2] = { -1, -1 }, fr_a[2] = { -1, -1 };
+                        static char fr_win[2][64];
+                        int ci = console ? 1 : 0;
+                        const char *wt = w->title ? w->title : "";
+                        if (wblur != fr_r[ci] || above_n != fr_a[ci] || strcmp(fr_win[ci], wt) != 0) {
+                            int wi = 0;
+                            while (wt[wi] && wi < 62) { fr_win[ci][wi] = wt[wi]; wi++; }
+                            fr_win[ci][wi] = '\0';
+                            fr_r[ci] = wblur; fr_a[ci] = above_n;
+                            serial_write(console ? "wm: acrylic local backdrop fullres r="
+                                                 : "wm: mica local backdrop fullres r=");
+                            serial_write_dec((uint64_t)wblur);
+                            serial_write(" above=");
+                            serial_write_dec((uint64_t)above_n);
+                            serial_write("\n");
+                        }
+                    }
                 }
             }
         }
@@ -5549,14 +5602,228 @@ static void draw_tray_hidden(int W, int H)
  * and an empty agenda. Acrylic card in the same language as the taskbar. */
 /* Panneau Widgets rendu depuis /System/ui/widgets.html + /etc/theme.css par
  * le moteur C++ HtmlDoc (lot 7). */
-/* Weather summary for the Widgets board: the last real reading cached by the
- * Météo app (city + temperature) when present, otherwise an explicit offline
- * line with the configured city. */
+/* Weather for the Widgets board: a real HTTPS request to Open-Meteo
+ * (geocoding then forecast, or the URL written in weather.url for tests),
+ * with the last Météo cache as an honest offline fallback. */
+#define WG_WX_DEST "net/widgets-weather.json"
+#define WG_WX_GEO_DEST "net/widgets-geo.json"
+static int wg_wx_state;        /* 0 idle, 1 geo fetch, 2 forecast fetch, 3 ready, 4 offline */
+static int wg_wx_net_ok;
+static uint64_t wg_wx_t0;
+static char wg_wx_city[48], wg_wx_temp[16];
+static int wg_wx_code = -1;
+static char wg_wx_url[384], wg_wx_geo[256];
+static void widgets_weather_start(void);
+static void wg_copy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+static int wg_read_file(const char *path, char *buf, int cap)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0;
+    for (;;) {
+        if (n >= cap - 1) break;
+        int64_t r = vfs_read((int)fd, buf + n, (uint64_t)(cap - 1 - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    buf[n] = '\0';
+    return n;
+}
+static int wg_append(char *dst, int pos, int cap, const char *src)
+{
+    while (src && *src && pos < cap - 1) dst[pos++] = *src++;
+    dst[pos] = '\0';
+    return pos;
+}
+static void wg_build_geo_url(const char *city)
+{
+    int n = wg_append(wg_wx_geo, 0, (int)sizeof wg_wx_geo,
+                      "https://geocoding-api.open-meteo.com/v1/search?name=");
+    for (int i = 0; city[i] && n < (int)sizeof wg_wx_geo - 16; i++) {
+        unsigned char c = (unsigned char)city[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            wg_wx_geo[n++] = (char)c;
+        } else if (c == ' ') {
+            wg_wx_geo[n++] = '%'; wg_wx_geo[n++] = '2'; wg_wx_geo[n++] = '0';
+        } else {
+            static const char hex[] = "0123456789ABCDEF";
+            wg_wx_geo[n++] = '%'; wg_wx_geo[n++] = hex[(c >> 4) & 15];
+            wg_wx_geo[n++] = hex[c & 15];
+        }
+    }
+    wg_wx_geo[n] = '\0';
+}
+static const char *wg_find(const char *hay, const char *needle, const char *end)
+{
+    int nl = (int)strlen(needle);
+    for (const char *p = hay; p < end && *p; p++) {
+        if (p + nl > end) break;
+        int k = 0; while (k < nl && p[k] == needle[k]) k++;
+        if (k == nl) return p;
+    }
+    return 0;
+}
+static int wg_token(const char *obj, const char *end, const char *key,
+                    char *out, int cap)
+{
+    char pat[64]; int n = 0;
+    while (key[n] && n < 50) { pat[n] = key[n]; n++; }
+    pat[n++] = '"'; pat[n++] = ':'; pat[n] = '\0';
+    const char *p = wg_find(obj, pat, end);
+    if (!p) return 0;
+    p += n;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    int o = 0;
+    if (*p == '"') {
+        p++;
+        while (p < end && *p != '"' && o < cap - 1) out[o++] = *p++;
+    } else {
+        while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\n' && *p != '\r' && o < cap - 1) out[o++] = *p++;
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+static void widgets_weather_offline(const char *why)
+{
+    wg_wx_state = 4;
+    serial_write("wm: widgets weather offline ");
+    serial_write(why);
+    serial_write("\n");
+}
+static void widgets_weather_start(void)
+{
+    if (wg_wx_state == 1 || wg_wx_state == 2) return;
+    if (!net_resolved()) { widgets_weather_offline("net"); return; }
+    if (net_fetch_busy()) { widgets_weather_offline("busy"); return; }
+    char tmp[256];
+    int n = wg_read_file("weather.url", tmp, (int)sizeof tmp);
+    if (n > 0) {
+        int a = 0, b = n;
+        while (a < b && (tmp[a] == ' ' || tmp[a] == '\t' || tmp[a] == '\r' || tmp[a] == '\n')) a++;
+        while (b > a && (tmp[b - 1] == ' ' || tmp[b - 1] == '\t' || tmp[b - 1] == '\r' || tmp[b - 1] == '\n')) b--;
+        int k = 0;
+        while (a < b && k < (int)sizeof wg_wx_url - 1) wg_wx_url[k++] = tmp[a++];
+        wg_wx_url[k] = '\0';
+        if (k > 0) {
+            if (!net_start_https(wg_wx_url, WG_WX_DEST)) { widgets_weather_offline("busy"); return; }
+            wg_wx_state = 2;
+            wg_wx_t0 = timer_ticks();
+            serial_write("wm: widgets weather fetch ");
+            serial_write(wg_wx_url);
+            serial_write(" source=net\n");
+            return;
+        }
+    }
+    const char *city = settings_weather_city();
+    if (!city || !city[0]) city = "Lille";
+    wg_copy(wg_wx_city, (int)sizeof wg_wx_city, city);
+    wg_build_geo_url(city);
+    if (!net_start_https(wg_wx_geo, WG_WX_GEO_DEST)) { widgets_weather_offline("busy"); return; }
+    wg_wx_state = 1;
+    wg_wx_t0 = timer_ticks();
+    serial_write("wm: widgets weather fetch ");
+    serial_write(wg_wx_geo);
+    serial_write(" source=net\n");
+}
+/* Drive the Widgets weather request from the idle loop. Returns 1 when the
+ * displayed reading changed (a repaint is due). */
+static int widgets_weather_tick(void)
+{
+    if (wg_wx_state != 1 && wg_wx_state != 2) return 0;
+    int t = (int)timer_ticks();
+    if (net_fetch_busy()) {
+        if (t - (int)wg_wx_t0 > 4500) {
+            widgets_weather_offline("timeout");
+            return 1;
+        }
+        return 0;
+    }
+    if (wg_wx_state == 1) {
+        static char body[4096];
+        int n = wg_read_file(WG_WX_GEO_DEST, body, (int)sizeof body);
+        const char *end = body + (n > 0 ? n : 0);
+        const char *res = n > 0 ? wg_find(body, "\"results\":[", end) : 0;
+        char name[40], lat[24], lon[24];
+        if (!res || !wg_token(res, end, "name", name, sizeof name) ||
+            !wg_token(res, end, "latitude", lat, sizeof lat) ||
+            !wg_token(res, end, "longitude", lon, sizeof lon)) {
+            widgets_weather_offline("data");
+            return 1;
+        }
+        wg_copy(wg_wx_city, (int)sizeof wg_wx_city, name);
+        int u = wg_append(wg_wx_url, 0, (int)sizeof wg_wx_url,
+                          "https://api.open-meteo.com/v1/forecast?latitude=");
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, lat);
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, "&longitude=");
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, lon);
+        wg_append(wg_wx_url, u, (int)sizeof wg_wx_url,
+                  "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
+                  "&timezone=auto&forecast_days=1");
+        if (!net_start_https(wg_wx_url, WG_WX_DEST)) {
+            widgets_weather_offline("busy");
+            return 1;
+        }
+        wg_wx_state = 2;
+        wg_wx_t0 = timer_ticks();
+        serial_write("wm: widgets weather fetch ");
+        serial_write(wg_wx_url);
+        serial_write(" source=net\n");
+        return 0;
+    }
+    {
+        struct wc_net_status nst;
+        net_status_info(&nst);
+        if (!nst.done || !nst.ok) {
+            widgets_weather_offline(nst.done ? "unreach" : "net");
+            return 1;
+        }
+    }
+    static char body[8192];
+    int n = wg_read_file(WG_WX_DEST, body, (int)sizeof body);
+    const char *end = body + (n > 0 ? n : 0);
+    const char *cur = n > 0 ? wg_find(body, "\"current\":{", end) : 0;
+    char temp[16], codebuf[8];
+    if (!cur || !wg_token(cur, end, "temperature_2m", temp, sizeof temp)) {
+        widgets_weather_offline("data");
+        return 1;
+    }
+    if (!wg_token(cur, end, "weather_code", codebuf, sizeof codebuf)) codebuf[0] = '\0';
+    int code = 0;
+    for (const char *q = codebuf; *q; q++)
+        if (*q >= '0' && *q <= '9') code = code * 10 + (*q - '0');
+    wg_copy(wg_wx_temp, (int)sizeof wg_wx_temp, temp);
+    wg_wx_code = code;
+    wg_wx_net_ok = 1;
+    wg_wx_state = 3;
+    if (wg_wx_city[0] == '\0') wg_copy(wg_wx_city, (int)sizeof wg_wx_city, settings_weather_city());
+    serial_write("wm: widgets weather net ");
+    serial_write(wg_wx_city);
+    serial_write(" ");
+    serial_write(wg_wx_temp);
+    serial_write(" C code=");
+    serial_write_dec((uint64_t)wg_wx_code);
+    serial_write("\n");
+    return 1;
+}
+
 static void widgets_weather_line(char *out, int cap)
 {
     char b[768], city[48], temp[16];
     int code = -1;
     city[0] = temp[0] = '\0';
+    if (wg_wx_net_ok && wg_wx_temp[0]) {
+        wg_copy(city, (int)sizeof city, wg_wx_city[0] ? wg_wx_city : settings_weather_city());
+        wg_copy(temp, (int)sizeof temp, wg_wx_temp);
+        code = wg_wx_code;
+    } else {
     int n = state_load("/weather-cache.ini", b, (int)sizeof b - 1);
     if (n > 0) {
         b[n] = '\0';
@@ -5581,6 +5848,7 @@ static void widgets_weather_line(char *out, int cap)
         const char *cfg = settings_weather_city();
         int k = 0; while (cfg && cfg[k] && k < (int)sizeof city - 1) { city[k] = cfg[k]; k++; }
         city[k] = '\0';
+    }
     }
     int o = 0;
     for (int k = 0; city[k] && o < cap - 1; k++) out[o++] = city[k];
@@ -5678,9 +5946,15 @@ static void draw_widgets(int W, int H)
         (void)rtc_fmt_date(dt, (int)sizeof dt);
         widgets_weather_line(wxline, (int)sizeof wxline);
         widgets_agenda_line(agline, (int)sizeof agline);
-        static int wlog_done = 0;
-        if (!wlog_done) {
-            wlog_done = 1;
+        static char wlog_last[320];
+        char wlog_key[320]; int wk = 0;
+        for (int k = 0; wxline[k] && wk < 150; k++) wlog_key[wk++] = wxline[k];
+        wlog_key[wk++] = '|';
+        for (int k = 0; agline[k] && wk < 318; k++) wlog_key[wk++] = agline[k];
+        wlog_key[wk] = '\0';
+        if (strcmp(wlog_last, wlog_key) != 0) {
+            int k = 0; while (wlog_key[k] && k < 319) { wlog_last[k] = wlog_key[k]; k++; }
+            wlog_last[k] = '\0';
             serial_write("wm: widgets weather ");
             serial_write(wxline);
             serial_write("\n");
@@ -14285,6 +14559,7 @@ static void handle_press(int mx, int my, int W, int H)
             painted_once = 0;
             klog(widgets_open ? "wm: widgets opened" : "wm: widgets closed");
             serial_write(widgets_open ? "wm: widgets opened\n" : "wm: widgets closed\n");
+            if (widgets_open) widgets_weather_start();
             return;
         }
         /* Notification area targets, each on its painted slot: chevron for the
@@ -17641,6 +17916,7 @@ static void tb_render_preview(int id)
     pv.anim_open = 0; pv.anim_min = 0; pv.paint_slide = 0; pv.paint_close = 0;
     gfx_set_target(tb_preview_buf, pv.w, pv.h);
     gfx_fill(0, 0, pv.w, pv.h, C_WHITE);
+    g_draw_pos = WIN_TOTAL;
     draw_window(&pv, 1);
     gfx_set_target(NULL, 0, 0);
     for (int y = 0; y < 150; y++) {
@@ -18748,6 +19024,7 @@ void desktop_frame(void)
     int photo_tick = photowin_tick();
     int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
+    int widget_tick = widgets_weather_tick();
     int rec_tick = recorder_tick();
     int snip_tick = snipwin_tick();
     int cal_tick = calendarwin_tick();
@@ -18765,7 +19042,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || clock_ctx_open || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || todo_tick || clock_tick || camera_tick || phone_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || widget_tick || rec_tick || snip_tick || cal_tick || todo_tick || clock_tick || camera_tick || phone_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tray_hidden_open != prev_tray_hidden_open)
@@ -19101,6 +19378,7 @@ void desktop_frame(void)
             shown.y = ty;
             shown.w = tw;
             shown.h = th;
+            g_draw_pos = WIN_TOTAL;
             draw_window(&shown, 0);
             continue;
         }
@@ -19128,6 +19406,7 @@ void desktop_frame(void)
             shown.y = ty;
             shown.w = tw;
             shown.h = th;
+            g_draw_pos = WIN_TOTAL;
             draw_window(&shown, 0);
             continue;
         }
@@ -19140,8 +19419,11 @@ void desktop_frame(void)
             w->paint_slide = window_slide(w);
         struct window shown = *w;
         shown.y += w->paint_slide;
+        g_draw_pos = 0;
+        for (int oi = 0; oi < WIN_TOTAL; oi++) if (order[oi] == (int)(w - wins)) { g_draw_pos = oi; break; }
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
+    g_draw_pos = WIN_TOTAL;
 
     { static int m; if (!m) { m = 1; perf_mark("winpaint"); } }
     if (!fullscreen_program_active() && !fullscreen_photo_active() &&
@@ -19716,6 +19998,7 @@ void desktop_frame(void)
             perf_mark("compose");
         }
     }
+    scene_prev_capture(W, H);
     gfx_reset_clip();
 
     serial_write("gfx: flip ");

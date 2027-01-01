@@ -42,7 +42,7 @@
 #define MENU_PIN_COLS 4
 #define MENU_PIN_ROWS 3
 #define MENU_ITEM_H  26
-#define MENU_MAX     160
+#define MENU_MAX     256
 #define MENU_NAME_MAX 24
 #define MENU_FREQ_H   76
 #define FREQ_MAX      16

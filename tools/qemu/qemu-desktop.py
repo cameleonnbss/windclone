@@ -12266,6 +12266,12 @@ MARKERS = {
     "widgets888": ["wm: widgets opened", "wm: widgets weather Lille 12.5 C - ",
                    "wm: widgets agenda ", "wm: widgets closed",
                    "wm: start search doom apps=1 files="],
+    "fid915":  ["wm: explorer tab bar translucent alpha=70",
+                 "wm: explorer details pane translucent alpha=90",
+                 "wm: widgets weather fetch http://10.0.2.2:18090/forecast.json source=net",
+                 "wm: widgets weather net Lille 12.5 C code=2",
+                 "wm: acrylic local backdrop fullres r=4 above=1",
+                 "wm: mica local backdrop fullres r=4"],
     "ctx870":   ["settings: language fr",
                  "wm: explorer context key row 0 Ouvrir",
                  "wm: explorer context key sub 2 Grandes icônes",
@@ -35521,6 +35527,79 @@ def run_widgets888_scenario(iso, shot=None):
     print("    ok: widgets888 -> meteo reelle du cache (Lille 12.5 C), agenda du jour (Reunion), recherche toutes applis (doom)")
 
 
+def run_fid915_scenario(iso, shot=None):
+    """0.1.915 : barres d'onglets et volet details de l'Explorateur
+    translucides, Widgets meteo par requete reseau reelle (sans cache
+    Meteo), flou local en pleine resolution lisant les fenetres au-dessus."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-fid915-")
+    with open(os.path.join(webdir, "forecast.json"), "w") as fh:
+        fh.write('{"current":{"time":"2026-12-29T05:00","temperature_2m":12.5,'
+                 '"relative_humidity_2m":64,"wind_speed_10m":9.0,"weather_code":2}}')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18090", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11fid915")
+    log, monp, qmpp = ("/tmp/wc-w11fid915.log", "/tmp/wc-w11fid915-mon", "/tmp/wc-w11fid915-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        # 1) Widgets weather: real network request, no Meteo app run before,
+        #    so no /weather-cache.ini exists on this fresh disk.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18090/forecast.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets opened", 20)
+        _settings_wait_after(log, mark, r"wm: widgets weather fetch http://10\.0\.2\.2:18090/forecast\.json source=net", 30)
+        _settings_wait_after(log, mark, r"wm: widgets weather net Lille 12\.5 C code=2", 30)
+        _settings_wait_after(log, mark, r"wm: widgets weather Lille 12\.5 C - Partiellement nuageux", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-915-widgets-net.png")
+        with open(log, "rb") as fh:
+            raw = fh.read()
+        if b"weather: cache saved" in raw or b"weather: opened" in raw:
+            raise SystemExit("fid915: widgets weather used the Meteo cache instead of the network")
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets closed", 20)
+        # 2) Explorer: translucent tab bar and details pane. The terminal stays
+        #    below the Explorer, so the Explorer glass also proves it reads
+        #    windows below and the terminal glass reads the window above.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "terminal", r"wm: terminal opened at", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab bar translucent alpha=70", 20)
+        _settings_wait_after(log, mark, r"wm: acrylic local backdrop fullres r=4 above=1", 20)
+        _settings_wait_after(log, mark, r"wm: mica local backdrop fullres r=4", 20)
+        # Details pane via Ctrl+Shift+P, then select a file to fill it.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-shift-p")
+        _settings_wait_after(log, mark, r"wm: explorer details on", 20)
+        _settings_wait_after(log, mark, r"wm: explorer details pane translucent alpha=90", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-915-explorer-glass.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: fid915 -> onglets+volet details translucides, widgets meteo reseau reel sans cache, flou pleine resolution au-dessus=")
+
+
 def run_ctxen_scenario(iso, shot=None):
     """0.1.856 : les menus contextuels du bureau (texte, terminal, barre des
     taches, barre de titre) suivent la langue anglaise. Bascule en anglais
@@ -37808,6 +37887,10 @@ def main():
 
     if sc == "widgets888":
         run_widgets888_scenario(iso, shot)
+        return
+
+    if sc == "fid915":
+        run_fid915_scenario(iso, shot)
         return
 
     if sc == "ctxen":
