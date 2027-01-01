@@ -1763,7 +1763,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   changent pas le jeu.
 - Claude (Anthropic) est credite comme co-auteur du commit de ce lot.
 
-## Lot cmd 0.1.861 (lot 21 : -L multiplexe, flux et tailles curl, set /a compose, tubes etendus)
+## Lot cmd 0.1.862 (lot 21 : -L multiplexe, flux et tailles curl, set /a compose, tubes etendus)
 
 - Aucune nouvelle ressource tierce : uniquement du code original WindClone
   (licence MIT) dans `src/kernel/ui/desktop/shell.c`,
@@ -1772,5 +1772,5 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   plus haut (meme depot, memes licences).
 - Scripts de preuve `rootfs/tmp/lot21.bat`, `lot21mux.bat` et serveur de
   test Python `tools/tests/cmd-test.py` (ecrits pour ce depot).
-- Captures PNG reelles de QEMU sur l'ISO 0.1.861 (verifiees a l'oeil) :
+- Captures PNG reelles de QEMU sur l'ISO 0.1.862 (verifiees a l'oeil) :
   `captures/cmd-lot21.png`, `captures/cmd-lot21mux.png`.
