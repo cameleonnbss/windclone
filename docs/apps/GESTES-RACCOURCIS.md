@@ -258,3 +258,25 @@ coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
   Bloc-notes et clics réels sur les boutons Annuler et Ne pas enregistrer
   des trois dialogues de fermeture. Captures réelles :
   `docs/screenshots/w11-0.1.867-*.png`.
+
+## Verrouillage Win+L et code de déverrouillage — 0.1.908
+
+Depuis le lot comptes et droits 0.1.905 (issue #345), un compte **sans mot
+de passe ni PIN** doit définir un **code à 4 chiffres** pour déverrouiller
+après **Win+L**, ce qui rend le code obligatoire pour les verrouillages
+suivants.
+
+- Win+L verrouille la session et affiche l'écran de connexion de l'utilisateur
+  (`wm: shortcut Win+L`, `wm: login locked`, `wm: login account user`,
+  `wm: locked`).
+- Entrée avec un champ vide sur un compte sans mot de passe ni PIN ne
+  déverrouille pas : le journal indique `wm: unlock code required`. Saisir
+  quatre chiffres puis Entrée enregistre le PIN (`wm: unlock code set ok`)
+  puis déverrouille (`wm: unlocked`, `wm: login session user=user`).
+- Un compte avec mot de passe ou PIN garde son contrôle habituel
+  (`wm: unlock password required`, `wm: unlock password ok` ou PIN correct).
+- Sur un écran de verrouillage en AZERTY, les chiffres se saisissent après
+  passage en QWERTY (bouton de langue), comme dans le scénario QEMU.
+- Le scénario `lot44keys` vérifie ce parcours complet (Win+L, Entrée ->
+  code requis, `1234` + Entrée -> PIN enregistré et session déverrouillée)
+  en plus d'Alt+Tab, Win+D, Win+E et Ctrl+Shift+Esc.

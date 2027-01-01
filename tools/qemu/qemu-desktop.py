@@ -32363,7 +32363,9 @@ def run_lot44keys_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: taskmgr opened via shell", 20)
         _settings_wait_after(log, mark, r"taskmgr: opened", 20)
         time.sleep(0.3)
-        # Win+L: lock, then Enter unlocks the user session.
+        # Win+L: lock. Un compte sans mot de passe ni PIN definit un code a
+        # 4 chiffres (issue #345) : Entree seule est refuse, 1234 + Entree
+        # enregistre le PIN et deverrouille la session.
         mark = _log_size(log)
         mon.qmp.chord("meta_l-l")
         _settings_wait_after(log, mark, r"wm: shortcut Win\+L", 20)
@@ -32371,8 +32373,17 @@ def run_lot44keys_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: login account user", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-lot44-lock.png")
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        mark = _log_size(log)
+        mon.click(lx + 455, ly + 175)          # QWERTY: les chiffres 1234
+        _settings_wait_after(log, mark, r"wm: login layout qwerty", 20)
         mark = _log_size(log)
         mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code required", 20)
+        mark = _log_size(log)
+        mon.type_text("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlock code set ok", 20)
         _settings_wait_after(log, mark, r"wm: unlocked", 20)
         _settings_wait_after(log, mark, r"wm: login session user=user", 20)
         if shot:
