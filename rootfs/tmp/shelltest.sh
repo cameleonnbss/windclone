@@ -401,14 +401,18 @@ r=$( (trap "echo SUBEXIT" EXIT; echo hi); echo done)
 check subshell_exit_trap x "$r" "hi
 SUBEXIT
 done"
-r=$(trap "echo TERM" TERM; kill -TERM $$; echo AFTER)
+printf 'trap "echo TERM" TERM\nkill -TERM $$\necho AFTER\n' > /tmp/shtr.sh
+r=$(sh /tmp/shtr.sh)
 check trap_term_real x "$r" "TERM
 AFTER"
-r=$(trap "echo INT" INT; kill -INT $$; echo AFTER)
+printf 'trap "echo INT" INT\nkill -INT $$\necho AFTER\n' > /tmp/shtri.sh
+r=$(sh /tmp/shtri.sh)
 check trap_int_real x "$r" "INT
 AFTER"
-r=$(trap "" TERM; kill -TERM $$; echo ALIVE)
+printf 'trap "" TERM\nkill -TERM $$\necho ALIVE\n' > /tmp/shtrign.sh
+r=$(sh /tmp/shtrign.sh)
 check trap_ignore x "$r" ALIVE
+rm -f /tmp/shtr.sh /tmp/shtri.sh /tmp/shtrign.sh
 r=$(x=$(cat <<EOF
 $(echo hi)-$((1 + 2))
 EOF

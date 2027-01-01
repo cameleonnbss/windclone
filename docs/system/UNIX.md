@@ -2744,7 +2744,28 @@ Lot de correction apres l'echec du rejeu `shelltest` sur l'ISO `v0.1.894`
   garde le controle `heredoc_cmdsub_case` qui avait revele le defaut.
 - Preuves locales : `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
   `./build/sh_host rootfs/tmp/shelltest.sh` parse sans erreur ;
-  `make -n windclone.iso` rc=0. ISO de release `v0.1.896`, sha256 et rejeu
+  `make -n windclone.iso` rc=0.
+- Release `v0.1.896` publiee (ISO 172916736 octets, sha256
+  `f89bbcac32ab47d6b3868f7473fb7d214ffbfc666713a28ac8293df25da70f92`,
+  `sha256sum -c` rc=0, `update.wcup` sha256
+  `079a625cc84e279338ee47d5c1a81222a56cfb6e96560774be3b493076d4f6b8`,
+  `update.wcup.sha256` rc=0). Rejeu QEMU `shelltest` sur l'ISO telechargee :
+  rc=1, le serial s'arrete apres `shelltest: subshell_exit_trap ok` — le
+  test rootfs `trap_term_real` faisait `kill -TERM $$` dans une substitution
+  de commande ; `$$` etant stable (PID du shell principal, POSIX), il tuait
+  le shell qui executait le script. Le tag `v0.1.896` reste en place ; le
+  test est corrige en 0.1.897 (sh enfant).
+
+## Base Unix 0.1.897 : test rootfs des traps TERM/INT et rejeu ISO (issue #315)
+
+- `rootfs/tmp/shelltest.sh` : `trap_term_real`, `trap_int_real` et
+  `trap_ignore` executent le trap et `kill -TERM/INT $$` dans un script
+  enfant (`sh /tmp/shtr.sh`, `/tmp/shtri.sh`, `/tmp/shtrign.sh`) au lieu
+  d'une substitution de commande ou `$$` designe le shell principal. Aucun
+  changement de `src/user/sh.c` par rapport a 0.1.896.
+- Preuves locales : `sh_host /tmp/shtr.sh` et les deux autres scripts
+  enfants ; `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
+  `make -n windclone.iso` rc=0. ISO de release `v0.1.897`, sha256 et rejeu
   QEMU sur l'ISO telechargee notes apres publication.
 
 ## Base Unix 0.1.894 : shell POSIX (expansions, here-doc/here-string, traps) (issue #315)

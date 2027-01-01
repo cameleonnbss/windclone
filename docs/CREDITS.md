@@ -2081,3 +2081,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `hd_expand_stream` (`src/user/sh.c`) et le controle
   `sh_heredoc_cmdsub_case_nested` (`tests/host/sh_tests.sh`) sont du code
   original WindClone (MIT).
+
+## Base Unix 0.1.897 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : correction du test
+  `rootfs/tmp/shelltest.sh` (`trap_term_real`, `trap_int_real`,
+  `trap_ignore` via un sh enfant) et de la documentation, code original
+  WindClone (MIT).
