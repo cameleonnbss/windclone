@@ -142,6 +142,8 @@ void desktop_open_todo(void);
 void desktop_snip_begin(int mode);
 void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
+int desktop_shortcut_target(const char *path, char *out, int cap);
+int desktop_shortcut_create(const char *dir, const char *name, const char *target, char *out, int cap);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_notify_update(const char *version, int staged);
 void desktop_notify_calc_changed(void);

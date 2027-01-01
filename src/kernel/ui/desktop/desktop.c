@@ -602,6 +602,17 @@ static int  desk_props_items = 0;
 static void desk_props_open_path(const char *path);
 static int  desk_props_click(int mx, int my, int W, int H);
 static void draw_desk_props(int W, int H);
+/* "Creer un raccourci" : dialogue de nom et fichier .lnk. */
+static int  shortcut_dlg = 0;
+static char shortcut_name[72];
+static int  shortcut_name_len = 0;
+static char shortcut_target[140];
+static char shortcut_dir[96];
+static void shortcut_dialog_open(const char *target, const char *dir, const char *base);
+static void shortcut_dialog_commit(void);
+static int  shortcut_dialog_click(int mx, int my, int W, int H);
+static int  shortcut_dialog_key(int ch);
+static void draw_shortcut_dialog(int W, int H);
 static int search_open, search_dirty;
 static int widgets_open;
 static int help_html_open;
@@ -2662,8 +2673,23 @@ static int desktop_file_icon(const char *name, int is_dir)
     if (!strcmp(e, "pdf") || !strcmp(e, "rtf") || !strcmp(e, "doc")) return WC_ICON_FILE_DOC;
     /* zip */
     if (!strcmp(e, "zip") || !strcmp(e, "tar") || !strcmp(e, "gz")) return WC_ICON_FILE_ZIP;
-    /* exe, and .lnk shortcuts (v0.1.778: an installer's desktop shortcut) */
-    if (!strcmp(e, "exe") || !strcmp(e, "lnk")) return WC_ICON_FILE_EXE;
+    /* Un raccourci reprend l'icone de sa cible (dossier, programme, document). */
+    if (!strcmp(e, "lnk")) {
+        char lp[140], tgt[140];
+        int n = 0;
+        const char *pre = "/Bureau/";
+        for (int i = 0; pre[i] && n < 130; i++) lp[n++] = pre[i];
+        for (int i = 0; name[i] && n < 138; i++) lp[n++] = name[i];
+        lp[n] = '\0';
+        if (desktop_shortcut_target(lp, tgt, (int)sizeof tgt)) {
+            if (vfs_isdir(tgt) == 1) return WC_ICON_FOLDER;
+            const char *bn = tgt;
+            for (const char *q = tgt; *q; q++) if (*q == '/') bn = q + 1;
+            if (strcmp(bn, name) != 0) return desktop_file_icon(bn, 0);
+        }
+        return WC_ICON_SHORTCUT;
+    }
+    if (!strcmp(e, "exe")) return WC_ICON_FILE_EXE;
     return WC_ICON_FILE_GENERIC;
 }
 
@@ -6893,6 +6919,213 @@ static void desk_props_format_date(uint64_t mt, char *out, int cap)
     desk_props_copy(out, cap, buf);
 }
 
+int desktop_shortcut_target(const char *path, char *out, int cap)
+{
+    if (path == NULL || path[0] == '\0' || out == NULL || cap < 2) return 0;
+    char raw[160];
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return 0;
+    int64_t got = vfs_read(fd, raw, sizeof raw - 1);
+    vfs_close((int)fd);
+    if (got <= 0) return 0;
+    raw[got] = '\0';
+    int i = 0;
+    while (i < (int)got && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n')) i++;
+    char tmp[140];
+    int tn = 0;
+    while (i < (int)got && raw[i] != '\r' && raw[i] != '\n' && raw[i] != '\0' && tn < 138) {
+        char c = raw[i++];
+        if (c == '\\') c = '/';
+        tmp[tn++] = c;
+    }
+    while (tn > 0 && (tmp[tn - 1] == ' ' || tmp[tn - 1] == '\t')) tn--;
+    tmp[tn] = '\0';
+    if (tn == 0) return 0;
+    const char *t = tmp;
+    if (t[1] == ':' && (t[0] == 'C' || t[0] == 'c')) t += 2;
+    int fn = 0;
+    if (t[0] != '/' && fn < cap - 1) out[fn++] = '/';
+    for (int k = 0; t[k] && fn < cap - 1; k++) out[fn++] = t[k];
+    out[fn] = '\0';
+    return fn > 0;
+}
+
+int desktop_shortcut_create(const char *dir, const char *name, const char *target, char *out, int cap)
+{
+    if (dir == NULL || dir[0] == '\0' || name == NULL || target == NULL || target[0] == '\0')
+        return -2;
+    if (!(vfs_exists(target) == 1 || vfs_isdir(target) == 1)) return -4;
+    char nm[72];
+    int i = 0;
+    while (*name == ' ' || *name == '\t') name++;
+    for (; *name && i < 62; name++) {
+        if (*name == '/' || *name == '\\') return -2;
+        nm[i++] = *name;
+    }
+    while (i > 0 && (nm[i - 1] == ' ' || nm[i - 1] == '\t')) i--;
+    nm[i] = '\0';
+    if (i == 0) return -2;
+    int has_lnk = i > 4 && nm[i - 4] == '.' &&
+                  (nm[i - 3] == 'l' || nm[i - 3] == 'L') &&
+                  (nm[i - 2] == 'n' || nm[i - 2] == 'N') &&
+                  (nm[i - 1] == 'k' || nm[i - 1] == 'K');
+    if (!has_lnk) {
+        if (i > 66) i = 66;
+        nm[i++] = '.'; nm[i++] = 'l'; nm[i++] = 'n'; nm[i++] = 'k'; nm[i] = '\0';
+    }
+    char full[168];
+    int fn = 0;
+    for (int k = 0; dir[k] && fn < 120; k++) full[fn++] = dir[k];
+    if (fn > 0 && full[fn - 1] != '/') full[fn++] = '/';
+    for (int k = 0; nm[k] && fn < 166; k++) full[fn++] = nm[k];
+    full[fn] = '\0';
+    if (vfs_exists(full) == 1 || vfs_isdir(full) == 1) return -1;
+    int64_t fd = vfs_open_flags(full, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return -3;
+    char line[150];
+    int ln = 0;
+    for (int k = 0; target[k] && ln < 148; k++) line[ln++] = target[k];
+    line[ln++] = '\n';
+    int64_t wr = vfs_write((int)fd, line, (uint64_t)ln);
+    vfs_close((int)fd);
+    if (wr != (int64_t)ln) return -3;
+    if (out != NULL && cap > 0) {
+        int k = 0;
+        for (; full[k] && k < cap - 1; k++) out[k] = full[k];
+        out[k] = '\0';
+    }
+    serial_write("wm: shortcut created ");
+    serial_write(full);
+    serial_write(" -> ");
+    serial_write(target);
+    serial_write("\n");
+    klog("wm: shortcut created %s -> %s", full, target);
+    return 0;
+}
+
+static void shortcut_dialog_open(const char *target, const char *dir, const char *base)
+{
+    if (target == NULL || dir == NULL) return;
+    int n = 0;
+    for (; target[n] && n < (int)sizeof shortcut_target - 1; n++) shortcut_target[n] = target[n];
+    shortcut_target[n] = '\0';
+    n = 0;
+    for (; dir[n] && n < (int)sizeof shortcut_dir - 1; n++) shortcut_dir[n] = dir[n];
+    shortcut_dir[n] = '\0';
+    n = 0;
+    if (base != NULL) {
+        int cut = -1;
+        for (int i = 0; base[i]; i++) if (base[i] == '.') cut = i;
+        int lim = cut > 0 ? cut : 0x7fffffff;
+        for (int i = 0; base[i] && i < lim && n < 42; i++) shortcut_name[n++] = base[i];
+    }
+    if (n > 0) {
+        shortcut_name[n++] = ' ';
+        shortcut_name[n++] = '-';
+        shortcut_name[n++] = ' ';
+    }
+    const char *sfx = tr("shortcut_suffix");
+    for (int i = 0; sfx[i] && n < (int)sizeof shortcut_name - 6; i++) shortcut_name[n++] = sfx[i];
+    shortcut_name[n++] = '.'; shortcut_name[n++] = 'l'; shortcut_name[n++] = 'n'; shortcut_name[n++] = 'k';
+    shortcut_name[n] = '\0';
+    shortcut_name_len = n;
+    shortcut_dlg = 1;
+    painted_once = 0;
+    serial_write("wm: shortcut dialog open ");
+    serial_write(shortcut_target);
+    serial_write("\n");
+}
+
+static void shortcut_dialog_commit(void)
+{
+    char out[168];
+    int r = desktop_shortcut_create(shortcut_dir, shortcut_name, shortcut_target, out, (int)sizeof out);
+    if (r == 0) {
+        serial_write("wm: desktop shortcut created ");
+        serial_write(out);
+        serial_write("\n");
+        shortcut_dlg = 0;
+        desktop_scan_bureau();
+        painted_once = 0;
+    } else {
+        serial_write("wm: shortcut refused ");
+        serial_write_dec((uint64_t)(-r));
+        serial_write("\n");
+        klog("wm: shortcut refused %s (%d)", shortcut_name, r);
+        shortcut_dlg = 0;
+        painted_once = 0;
+    }
+}
+
+static int shortcut_dialog_key(int ch)
+{
+    if (ch == 27) {
+        shortcut_dlg = 0;
+        painted_once = 0;
+        serial_write("wm: shortcut dialog cancel\n");
+        return 1;
+    }
+    if (ch == '\n' || ch == '\r') { shortcut_dialog_commit(); return 1; }
+    if (ch == '\b' || ch == 0x7F) {
+        if (shortcut_name_len > 0) shortcut_name[--shortcut_name_len] = '\0';
+        painted_once = 0;
+        return 1;
+    }
+    if (ch >= 32 && ch < 127 && shortcut_name_len < (int)sizeof shortcut_name - 1) {
+        shortcut_name[shortcut_name_len++] = (char)ch;
+        shortcut_name[shortcut_name_len] = '\0';
+        painted_once = 0;
+        return 1;
+    }
+    return 1;
+}
+
+static void shortcut_dialog_rect(int W, int H, int *dx, int *dy, int *dw, int *dh)
+{
+    *dw = 420; *dh = 164;
+    *dx = (W - *dw) / 2;
+    *dy = (H - *dh) / 2;
+    if (*dx < 4) *dx = 4;
+    if (*dy < 4) *dy = 4;
+}
+
+static int shortcut_dialog_click(int mx, int my, int W, int H)
+{
+    int dx, dy, dw, dh;
+    shortcut_dialog_rect(W, H, &dx, &dy, &dw, &dh);
+    int by = dy + dh - 44;
+    int okx = dx + dw - 196, cx = dx + dw - 104;
+    if (mx >= okx && mx < okx + 88 && my >= by && my < by + 30) { shortcut_dialog_commit(); return 1; }
+    if (mx >= cx && mx < cx + 84 && my >= by && my < by + 30) {
+        shortcut_dlg = 0;
+        painted_once = 0;
+        serial_write("wm: shortcut dialog cancel\n");
+        return 1;
+    }
+    return 1;
+}
+
+static void draw_shortcut_dialog(int W, int H)
+{
+    int dx, dy, dw, dh;
+    shortcut_dialog_rect(W, H, &dx, &dy, &dw, &dh);
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 70);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE);
+    gfx_frame(dx, dy, dw, dh, C_CHROME_EDGE);
+    gfx_text_ui_bold(dx + 20, dy + 18, tr("shortcut_title"), C_INK);
+    gfx_text_ui(dx + 20, dy + 48, tr("shortcut_label"), C_MUTED);
+    gfx_round_rect(dx + 20, dy + 68, dw - 40, 30, 4, C_ACCENT_DEEP);
+    gfx_round_rect(dx + 21, dy + 69, dw - 42, 28, 3, C_WHITE);
+    gfx_text_ui(dx + 28, dy + 76, shortcut_name, C_INK);
+    gfx_fill(dx + 28 + gfx_text_ui_width(shortcut_name), dy + 76, 1, 14, C_INK);
+    int by = dy + dh - 44;
+    int okx = dx + dw - 196, cx = dx + dw - 104;
+    gfx_round_rect(okx, by, 88, 30, 4, C_ACCENT);
+    gfx_text_ui(okx + (88 - gfx_text_ui_width(tr("creer"))) / 2, by + 8, tr("creer"), C_WHITE);
+    gfx_round_rect(cx, by, 84, 30, 4, gfx_rgb(0xF3, 0xF3, 0xF3));
+    gfx_text_ui(cx + (84 - gfx_text_ui_width(tr("Annuler"))) / 2, by + 8, tr("Annuler"), C_INK);
+}
+
 static void desk_props_open_path(const char *path)
 {
     if (!path || !path[0] || !vfs_exists(path)) {
@@ -7145,7 +7378,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
-        return 8;
+        return 9;
     if (ctx_kind == CTX_DESKTOP)
         return 10;
     if (ctx_kind == CTX_TASKBAR)
@@ -7197,7 +7430,8 @@ static const char *ctx_label(int row)
         case 4: return tr("cut");
         case 5: return tr("paste");
         case 6: return tr("delete");
-        default: return tr("proprietes");
+        case 7: return tr("proprietes");
+        default: return tr("ctx_shortcut");
         }
     }
     if (ctx_kind == CTX_TASKBAR) {
@@ -7926,11 +8160,16 @@ static void ctx_act_legacy(int row, int W, int H)
              * Ctrl+Z puisse remettre le fichier sur le bureau. Toute la
              * selection multiple part quand le clic droit etait dedans. */
             desk_delete_selected(idx);
-        } else {
+        } else if (row == 7) {
             serial_write("wm: proprietes ");
             serial_write(desktop_files[idx].name);
             serial_write("\n");
             desk_props_open_path(path);
+        } else {
+            serial_write("wm: desktop context shortcut ");
+            serial_write(desktop_files[idx].name);
+            serial_write("\n");
+            shortcut_dialog_open(path, "/Bureau", desktop_files[idx].name);
         }
         return;
     }
@@ -9774,7 +10013,7 @@ int desktop_typing(void)
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
-                           icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
+                           icon_renaming || desktop_file_renaming || desk_props_open || shortcut_dlg || clip_hist_open ||
                            quicklink_open || power_screen || tb_ctx_open ||
                            fileclip_modal() || uac_open || app);
 }
@@ -10386,6 +10625,7 @@ int desktop_key_char(int ch)
     }
 
     if (desk_openwith) return desk_openwith_key(ch);
+    if (shortcut_dlg) return shortcut_dialog_key(ch);
     if (desk_props_open) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') desk_props_close();
         return 1;
@@ -12140,6 +12380,7 @@ void desktop_key(int ev)
         if (power_screen) { power_screen_cancel(); }
         else if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
         else if (desk_openwith) { desk_openwith_cancel(); }
+        else if (shortcut_dlg) { shortcut_dlg = 0; painted_once = 0; serial_write("wm: shortcut dialog cancel\n"); }
         else if (desk_props_open) { desk_props_close(); }
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
@@ -13419,6 +13660,10 @@ static void handle_press(int mx, int my, int W, int H)
     }
     if (desk_props_open) {
         desk_props_click(mx, my, W, H);
+        return;
+    }
+    if (shortcut_dlg) {
+        shortcut_dialog_click(mx, my, W, H);
         return;
     }
     if (snap_layout_open) {
@@ -16541,7 +16786,12 @@ void desktop_open_file(const char *path)
             serial_write(full);
             serial_write("\n");
             int fl = fn;
-            if (fl > 4 && full[fl - 4] == '.' &&
+            if (fl > 5 && full[0] == '/' && full[1] == 'b' && full[2] == 'i' && full[3] == 'n' && full[4] == '/') {
+                serial_write("wm: shortcut run ");
+                serial_write(full);
+                serial_write("\n");
+                shell_exec_line(full + 5);
+            } else if (fl > 4 && full[fl - 4] == '.' &&
                 (full[fl - 3] == 'e' || full[fl - 3] == 'E') &&
                 (full[fl - 2] == 'x' || full[fl - 2] == 'X') &&
                 (full[fl - 1] == 'e' || full[fl - 1] == 'E')) {
@@ -16564,6 +16814,7 @@ void desktop_open_file(const char *path)
                 serial_write("wm: shortcut missing ");
                 serial_write(full);
                 serial_write("\n");
+                klog("wm: shortcut missing %s", full);
             }
         }
     } else if (strcmp(ext, "bat") == 0) {
@@ -19471,6 +19722,8 @@ void desktop_frame(void)
         draw_desk_props(W, H);
     if (desk_openwith)
         draw_desk_openwith(W, H);
+    if (shortcut_dlg)
+        draw_shortcut_dialog(W, H);
     if (uac_open) {
         gfx_blend_rect(0, 0, W, H, C_BLACK, 80);
         int pw = 360, ph = 140;
