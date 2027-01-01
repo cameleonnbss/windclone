@@ -1906,14 +1906,17 @@ static void do_find(void){
     if(find_len==0){ find_match=-1; serial_write("notewin: find none\n"); return; }
     int total = find_count();
     int start = caret;
-    if (find_match >= 0 && caret <= find_match + find_len) start = find_match + 1;
+    if (find_match >= 0 && caret >= find_match && caret <= find_match + find_len)
+        start = find_match + find_len;
     int pos = find_next(start);
     if(pos<0 && start>0) pos = find_next(0);
     if(pos>=0){
-        caret=pos; find_match=pos;
+        /* Leave the caret right after the found occurrence. */
+        caret=pos + find_len; find_match=pos;
         serial_write("notewin: find "); serial_write(find_text);
         serial_write(" at "); serial_write_dec((uint64_t)pos);
         serial_write(" ("); serial_write_dec((uint64_t)total); serial_write(" occurrences)\n");
+        serial_write("notewin: find caret "); serial_write_dec((uint64_t)caret); serial_write("\n");
     } else {
         find_match=-1;
         serial_write("notewin: find none ("); serial_write_dec((uint64_t)total); serial_write(" occurrences)\n");
@@ -1923,18 +1926,19 @@ static void do_find(void){
 void notewin_find_next(void){ if(active) do_find(); }
 
 static void do_replace_one(void){
-    if(find_len==0) return;
-    int pos = find_next(caret);
-    if(pos<0) return;
+    if(find_len==0){ serial_write("notewin: replace none\n"); return; }
+    /* Replace the current occurrence shown by the last search, else find one
+     * from the caret. */
+    int pos = (find_match >= 0 && note_match_at(find_match)) ? find_match : find_next(caret);
+    if(pos<0){ serial_write("notewin: replace none\n"); return; }
+    int delta = repl_len - find_len;
+    if (buf_len + delta > DOC_MAX) return;
+    if (!buf_ensure(buf_len + delta + 1)) return;
     /* record deleted */
     char del[BUF_MAX];
     for(int i=0;i<find_len && i<BUF_MAX-1;i++) del[i]=buf[pos+i];
     del[find_len<BUF_MAX?find_len:BUF_MAX-1]='\0';
     push_undo(OP_DEL, pos, del, find_len);
-    /* replace */
-    int delta = repl_len - find_len;
-    if (buf_len + delta > DOC_MAX) return;
-    if (!buf_ensure(buf_len + delta + 1)) return;
     if(delta>0){
         for(int i=buf_len;i>=pos+find_len;i--) buf[i+delta]=buf[i];
     } else if(delta<0){
@@ -1942,8 +1946,9 @@ static void do_replace_one(void){
     }
     for(int j=0;j<repl_len;j++) buf[pos+j]=repl_text[j];
     buf_len += delta; buf[buf_len]='\0';
+    /* Leave the caret right after the replaced occurrence. */
     caret = pos + repl_len;
-    find_match = pos;
+    find_match = -1;
     dirty=1;
     /* record inserted */
     push_undo(OP_INS, pos, repl_text, repl_len);
@@ -1951,6 +1956,7 @@ static void do_replace_one(void){
     serial_write("notewin: replace one at "); serial_write_dec((uint64_t)pos);
     serial_write(" ("); serial_write_dec((uint64_t)find_count()); serial_write(" restantes)\n");
     serial_write("notewin: replace count "); serial_write_dec((uint64_t)repl_count); serial_write("\n");
+    serial_write("notewin: replace caret "); serial_write_dec((uint64_t)caret); serial_write("\n");
 }
 
 static void do_replace_all(void){
@@ -1961,6 +1967,7 @@ static void do_replace_all(void){
     if (!oldbuf) { serial_write("notewin: out of memory\n"); return; }
     for (int i = 0; i <= oldlen; i++) oldbuf[i] = buf[i];
     int pos = 0;
+    int last_end = caret;
     while ((pos = find_next(pos)) >= 0) {
         int delta = repl_len - find_len;
         if (buf_len + delta > DOC_MAX) break;
@@ -1969,6 +1976,7 @@ static void do_replace_all(void){
         else if (delta < 0) for (int i = pos + find_len; i <= buf_len; i++) buf[i + delta] = buf[i];
         for (int j = 0; j < repl_len; j++) buf[pos + j] = repl_text[j];
         buf_len += delta; buf[buf_len] = '\0';
+        last_end = pos + repl_len;
         pos += repl_len > 0 ? repl_len : 1;
         replaced++;
         dirty = 1;
@@ -1977,11 +1985,19 @@ static void do_replace_all(void){
     serial_write("notewin: replace all "); serial_write_dec((uint64_t)replaced);
     serial_write(" occurrences\n");
     serial_write("notewin: replace count "); serial_write_dec((uint64_t)repl_count); serial_write("\n");
-    caret = 0;
+    if (replaced) caret = last_end;
+    find_match = -1;
+    serial_write("notewin: replace caret "); serial_write_dec((uint64_t)caret); serial_write("\n");
     /* record as one delete (old) + one insert (new) */
     push_undo(OP_DEL, 0, oldbuf, oldlen);
     push_undo(OP_INS, 0, buf, buf_len);
     kfree(oldbuf);
+}
+
+static void note_close_find_dialog(void){
+    if(dlg==DLG_FIND) serial_write("notewin: find closed\n");
+    else if(dlg==DLG_REPLACE) serial_write("notewin: replace closed\n");
+    dlg=DLG_NONE;
 }
 
 static void esc_timeout_check(void){
@@ -2264,6 +2280,7 @@ void notewin_key(int ch){
         if(ch=='['){ esc_state=2; esc_p1=0; esc_p2=0; esc_semi=0; return; }
         esc_state=0;
         if(ch==27){
+            if(dlg==DLG_FIND||dlg==DLG_REPLACE){ note_close_find_dialog(); return; }
             if(dlg!=DLG_NONE){ dlg=DLG_NONE; return; }
             if(has_sel()){ sel_anchor=-1; serial_write("notewin: selection cleared\n"); }
             return;
@@ -2309,7 +2326,8 @@ void notewin_key(int ch){
         /* A single Escape cancels an open dialog at once; only inside the
          * document does it start a CSI key sequence. */
         if(dlg==DLG_CLOSE){ serial_write(tab_close_pending ? "notewin: tab close cancel\n" : "notewin: close cancel\n"); if(!tab_close_pending) close_dirty=0; tab_close_pending=0; dlg=DLG_NONE; return; }
-        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE||dlg==DLG_GOTO){ dlg=DLG_NONE; return; }
+        if(dlg==DLG_FIND||dlg==DLG_REPLACE){ note_close_find_dialog(); return; }
+        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_GOTO){ dlg=DLG_NONE; return; }
         esc_state=1; esc_tick=timer_ticks(); return;
     }
 
@@ -2361,7 +2379,9 @@ if(dlg==DLG_CLOSE){
         return;
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
-        if(ch==27){ dlg=DLG_NONE; return; }
+        if(ch==27){ note_close_find_dialog(); return; }
+        if(ch==6){ dlg=DLG_FIND; find_focus=0; serial_write("notewin: find dialog opened\n"); return; }
+        if(ch==8){ dlg=DLG_REPLACE; find_focus=0; serial_write("notewin: replace dialog opened\n"); return; }
         if(ch=='\n'){ if(dlg==DLG_FIND) do_find(); else if(find_focus==1) do_replace_one(); else do_find(); return; }
         if(find_focus==0){
             if(ch=='\b'){ if(find_len>0){find_len--;find_text[find_len]='\0';} }
@@ -2623,11 +2643,11 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         int by=dy+82, bh=24;
         if(dlg==DLG_FIND){
             if(mx>=dx+8 && mx<dx+118 && my>=by && my<by+bh){ do_find(); return; }
-            if(mx>=dx+126 && mx<dx+206 && my>=by && my<by+bh){ dlg=DLG_NONE; return; }
+            if(mx>=dx+126 && mx<dx+206 && my>=by && my<by+bh){ note_close_find_dialog(); return; }
         } else {
             if(mx>=dx+8 && mx<dx+98 && my>=by && my<by+bh){ do_replace_one(); return; }
             if(mx>=dx+106 && mx<dx+226 && my>=by && my<by+bh){ do_replace_all(); return; }
-            if(mx>=dx+234 && mx<dx+314 && my>=by && my<by+bh){ dlg=DLG_NONE; return; }
+            if(mx>=dx+234 && mx<dx+314 && my>=by && my<by+bh){ note_close_find_dialog(); return; }
         }
         return;
     }

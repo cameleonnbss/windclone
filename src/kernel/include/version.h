@@ -89,5 +89,10 @@
  * defilement, dialogues communs et enfants, StretchBlt/AlphaBlend/
  * TransparentBlt/SaveDC reels, executable libre c4, test-pe-seh stable. */
 
-#define WC_VERSION "0.1.892"
+/* 0.1.895 : Bloc-notes, rechercher et remplacer : Entree ou bouton passe
+ * au resultat suivant, Echap ferme la barre, Remplacer agit sur
+ * l'occurrence courante, Remplacer tout change le document et le curseur
+ * revient apres l'occurrence traitee. */
+
+#define WC_VERSION "0.1.895"
 #endif
