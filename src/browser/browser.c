@@ -54,8 +54,8 @@
 #define BR_CSS_MAX     16
 #define BR_LAST_MAX    (2 * 1024 * 1024)
 #define BR_FAV_MAX     8
-#define BR_RECENT_MAX  12
-#define BR_INI_MAX     8192
+#define BR_RECENT_MAX  24
+#define BR_INI_MAX     16384
 /* 512 KiB: AVIF/WebP/SVG images and thumbnails; mapped on demand or held in
  * a compact buffer, the rest of the page buffers live in BSS. */
 #define BR_IMG_FILE_MAX 524288
@@ -277,7 +277,28 @@ static int fav_edit_idx;
 static char fav_edit_buf[BR_TITLE_MAX];
 static char recent_url[BR_RECENT_MAX][BR_URL_MAX];
 static char recent_title[BR_RECENT_MAX][BR_TITLE_MAX];
+static char recent_date[BR_RECENT_MAX][24];
 static int recent_n;
+/* Print preview state: the current page is paginated into A4 sheets (42 rows
+ * of 48 columns), drawn in the preview and written as a PDF in /Documents. */
+#define PRINT_COLS 48
+#define PRINT_ROWS 32
+#define PRINT_MAX_LINES 480
+#define PRINT_BTN_Y 338
+#define PRINT_SAVE_X 196
+#define PRINT_SAVE_W 220
+#define PRINT_PREV_X 92
+#define PRINT_NEXT_X 430
+#define PRINT_CLOSE_X 526
+static int print_open, print_page, print_pages, print_lines_n, print_saved;
+static char print_txt[PRINT_MAX_LINES][PRINT_COLS + 1];
+static char print_path[128];
+static int text_lines_n;
+static void print_preview_open(void);
+static void print_close(void);
+static void print_save(void);
+static void history_delete_idx(int idx);
+static void history_clear_all(void);
 static char hist_query[128];
 /* Session restored at next start: tab URLs and active index from
  * [session] in /browser.ini. */
@@ -339,6 +360,7 @@ static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
 static int nav_loading;    /* a page fetch is in flight: stop button armed */
 static int br_bg_load;     /* background tab fetch: keep the active page on screen */
+static int session_restoring; /* startup tab restore: do not re-add history entries */
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -1353,7 +1375,9 @@ static void resolve_link(const char *href, char *out)
         scopy(out, BR_URL_MAX, current_url);
         return;
     }
-    if (starts(href, "http://") || starts(href, "https://") || starts(href, "ytq:")) {
+    if (starts(href, "http://") || starts(href, "https://") || starts(href, "ytq:") ||
+        starts(href, "ytsearch:") || starts(href, "about:") || starts(href, "edge:") ||
+        starts(href, "file:") || starts(href, "data:")) {
         scopy(out, BR_URL_MAX, href);
         return;
     }
@@ -2203,6 +2227,7 @@ static void reader_render(const char *s, unsigned slen_in,
     fn = app(foot, fn, " OCTETS", sizeof foot);
     foot[fn] = '\0';
     add_text(foot); flush();
+    text_lines_n = nlines;
 }
 
 static void gfx_new_page_reset(void);
@@ -2360,6 +2385,7 @@ static void render_html(const char *s)
         add_text("(page vide)");
         flush();
     }
+    text_lines_n = nlines;
 }
 
 /* --- screen ----------------------------------------------------------- */
@@ -5274,6 +5300,8 @@ __attribute__((noinline)) static void ini_save(void)
         n = ini_put_val(inibuf, n, BR_INI_MAX, recent_url[i]);
         n = ini_put(inibuf, n, BR_INI_MAX, "\ntitle=");
         n = ini_put_val(inibuf, n, BR_INI_MAX, recent_title[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\ndate=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, recent_date[i]);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
     n = ini_put(inibuf, n, BR_INI_MAX, "[downloads]\n");
@@ -5402,6 +5430,7 @@ static void ini_load(void)
                 if (recent_n < BR_RECENT_MAX && line[4] != '\0') {
                     scopy(recent_url[recent_n], BR_URL_MAX, line + 4);
                     recent_title[recent_n][0] = '\0';
+                    recent_date[recent_n][0] = '\0';
                     last = recent_n;
                     recent_n++;
                 } else {
@@ -5409,6 +5438,8 @@ static void ini_load(void)
                 }
             } else if (starts(line, "title=") && last >= 0) {
                 scopy(recent_title[last], BR_TITLE_MAX, line + 6);
+            } else if (starts(line, "date=") && last >= 0) {
+                scopy(recent_date[last], 24, line + 5);
             }
         } else if (section == 3) {
             if (starts(line, "name=")) {
@@ -5492,6 +5523,7 @@ static void fav_load(void)
 static void recent_add(const char *url, const char *ttl)
 {
     if (url[0] == '\0') return;
+    if (session_restoring) return;
     int idx = -1;
     for (int i = 0; i < recent_n; i++) {
         if (seq(recent_url[i], url)) { idx = i; break; }
@@ -5503,9 +5535,11 @@ static void recent_add(const char *url, const char *ttl)
     for (int i = idx; i > 0; i--) {
         scopy(recent_url[i], BR_URL_MAX, recent_url[i - 1]);
         scopy(recent_title[i], BR_TITLE_MAX, recent_title[i - 1]);
+        scopy(recent_date[i], 24, recent_date[i - 1]);
     }
     scopy(recent_url[0], BR_URL_MAX, url);
     clean_title(recent_title[0], BR_TITLE_MAX, ttl);
+    dl_stamp(recent_date[0]);
     ini_save();
 }
 
@@ -7975,7 +8009,14 @@ static int fetch_url(const char *input, int kind)
             return 0;
         }
         if (starts(input, "edge://favorites")) { fav_page_open(); return 0; }
-        if (starts(input, "edge://history")) { history_page_query(""); return 0; }
+        if (starts(input, "edge://history")) {
+            const char *q = input + 14;
+            if (*q == '?') q++;
+            if (starts(q, "q=")) q += 2;
+            else q = "";
+            history_page_query(q);
+            return 0;
+        }
         if (starts(input, "edge://downloads")) { dl_open = 0; dl_toggle(); return 0; }
         if (starts(input, "edge://cookies") || starts(input, "edge://settings")) {
             cookie_page();
@@ -7990,6 +8031,14 @@ static int fetch_url(const char *input, int kind)
     }
     if (starts(input, "about:version")) { version_page(); return 0; }
     if (starts(input, "about:favoris")) { fav_page_open(); return 0; }
+    if (starts(input, "about:historique-del:")) {
+        int idx = 0;
+        const char *q = input + 21;
+        while (*q >= '0' && *q <= '9') { idx = idx * 10 + (*q - '0'); q++; }
+        history_delete_idx(idx);
+        return 0;
+    }
+    if (starts(input, "about:vider")) { history_clear_all(); return 0; }
     if (starts(input, "about:historique")) {
         const char *q = input + 16;
         if (*q == '?') q++;
@@ -8521,6 +8570,16 @@ static void tab_restore_state(int t)
     yt_audio_url[0] = '\0';
     img_mode = 0;
     img_loaded = 0;
+    /* Only the first 1 KiB of HTML is kept per tab. A larger page cannot be
+     * redrawn from its stored lines, so fetch it again (the page cache makes
+     * this immediate): otherwise the previous tab's graphics stay on screen
+     * under the restored title and URL. */
+    if (st->last_html_len == 0 && page_mode && st->url[0] != '\0' &&
+        !starts(st->url, "about:") && !fav_page && !dl_open) {
+        say_url("browser: tab restore ", st->url);
+        fetch_url(st->url, 3);
+        return;
+    }
     g_dirty = 1;                     /* rebuild the display list and link hits */
     render_screen();
     say_url("browser: tab restore ", addr[0] != '\0' ? addr : "about:home");
@@ -8985,11 +9044,11 @@ static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
 {
     /* Address editing only blocks page links below; the tab strip still
      * accepts a middle-click close so the address bar keeps its focus. */
-    if (img_mode || menu_open || dl_busy) return;
+    if (img_mode || menu_open || dl_busy || print_open) return;
     if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
     if (pi->middle_click_y < 0) return;
     /* Row 0 is the tab strip: middle-click closes the tab under the pointer. */
-    if (pi->middle_click_y < 11) {
+    if (!g_fullscreen && pi->middle_click_y < 11) {
         int t = tab_at_x(pi->middle_click_x);
         if (t >= 0) tab_close_at(t);
         return;
@@ -9155,6 +9214,7 @@ static void toggle_tab_mute(int t)
 
 static int browser_chrome_click(int x, int y)
 {
+    if (g_fullscreen) return 0;
     int chs = GFX_W - GFX_MAX_W;
     if (y < CH_TABS_H) {
         if (x >= 512 + chs) {
@@ -9363,6 +9423,19 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         pi->click_x >= pi->width || pi->click_y >= pi->height)
         return;
     int x = pi->click_x, y = pi->click_y;
+    if (print_open) {
+        if (y >= PRINT_BTN_Y && y < PRINT_BTN_Y + 20) {
+            if (x >= PRINT_SAVE_X && x < PRINT_SAVE_X + PRINT_SAVE_W) print_save();
+            else if (print_pages > 1 && x >= 92 && x < 176) {
+                if (print_page > 0) print_page--;
+                render_screen();
+            } else if (print_pages > 1 && x >= PRINT_NEXT_X && x < PRINT_NEXT_X + 84) {
+                if (print_page + 1 < print_pages) print_page++;
+                render_screen();
+            } else if (x >= PRINT_CLOSE_X && x < PRINT_CLOSE_X + 78) print_close();
+        }
+        return;
+    }
     if (popup_open) {
         gfx_popup_click(x, y);
         return;
@@ -9372,7 +9445,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         return;
     }
     /* Edge: double-click on the empty part of the tab strip opens a new tab. */
-    if (!img_mode && y >= 0 && y < CH_TABS_H) {
+    if (!img_mode && !g_fullscreen && y >= 0 && y < CH_TABS_H) {
         int chs = GFX_W - GFX_MAX_W;
         int on_control = 0;
         if (x >= 512 + chs) on_control = 1;
@@ -9415,7 +9488,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         click_mods = 0;
         return;
     }
-    if (!img_mode) {
+    if (!img_mode && !g_fullscreen) {
         if (y >= GFX_BODY_Y) {
             if (x < 34 || (ui_sidebar && x < 250)) {
                 if (gfx_sidebar_click(x, y)) { click_mods = 0; return; }
@@ -9649,6 +9722,38 @@ static void hist_decode(char *out, int cap, const char *in)
     out[o] = '\0';
 }
 
+static void history_delete_idx(int idx)
+{
+    if (idx < 0 || idx >= recent_n) return;
+    for (int i = idx + 1; i < recent_n; i++) {
+        scopy(recent_url[i - 1], BR_URL_MAX, recent_url[i]);
+        scopy(recent_title[i - 1], BR_TITLE_MAX, recent_title[i]);
+        scopy(recent_date[i - 1], 24, recent_date[i]);
+    }
+    recent_n--;
+    if (recent_n < 0) recent_n = 0;
+    ini_save();
+    {
+        char lb[96];
+        unsigned ln = app(lb, 0, "browser: history delete ", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)(idx + 1), sizeof lb);
+        ln = app(lb, ln, " entries=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)recent_n, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    hist_page_render();
+}
+
+static void history_clear_all(void)
+{
+    recent_n = 0;
+    ini_save();
+    log_str("browser: history clear", "");
+    hist_query[0] = '\0';
+    history_page();
+}
+
 static void history_page(void)
 {
     menu_open = 0;
@@ -9689,7 +9794,7 @@ static void hist_page_render(void)
     }
     if (recent_n > 0)
         n = ini_put(homebuf, n, BR_INI_MAX,
-            "<p><a href=\"about:vider\">Effacer</a></p>");
+            "<p><a href=\"about:vider\">Effacer tout</a></p>");
     for (int i = 0; i < recent_n; i++) {
         const char *tt = recent_title[i][0] ? recent_title[i] : recent_url[i];
         if (hist_query[0] && !str_contains_ci(tt, hist_query) &&
@@ -9701,7 +9806,12 @@ static void hist_page_render(void)
         n = home_esc(homebuf, n, BR_INI_MAX, tt);
         n = ini_put(homebuf, n, BR_INI_MAX, "</a> - ");
         n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
-        n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
+        n = ini_put(homebuf, n, BR_INI_MAX, " - ");
+        n = home_esc(homebuf, n, BR_INI_MAX,
+                     recent_date[i][0] ? recent_date[i] : "date inconnue");
+        n = ini_put(homebuf, n, BR_INI_MAX, " - <a href=\"about:historique-del:");
+        n = app_dec(homebuf, n, (unsigned long)i, BR_INI_MAX);
+        n = ini_put(homebuf, n, BR_INI_MAX, "\">Supprimer</a></p>");
     }
     if (shown == 0) {
         n = ini_put(homebuf, n, BR_INI_MAX,
@@ -9902,13 +10012,354 @@ static void cookie_block_action(int on)
     cookie_page();
 }
 
+/* --- print preview ---------------------------------------------------- */
+
+static void pp_ascii(const char *s, char *out, int cap)
+{
+    int o = 0;
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    while (*p && o < cap - 1) {
+        unsigned c = *p++;
+        if (c < 0x80) {
+            if (c == '\t') c = ' ';
+            if (c >= 32 && c < 127) out[o++] = (char)c;
+            else if (c == '\n' || c == '\r') out[o++] = ' ';
+            continue;
+        }
+        char r = '?';
+        if ((c == 0xC3 || c == 0xC5) && *p) {
+            unsigned d = *p++;
+            if (c == 0xC3) {
+                switch (d) {
+                case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85: r = 'A'; break;
+                case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5: r = 'a'; break;
+                case 0x87: r = 'C'; break;
+                case 0xA7: r = 'c'; break;
+                case 0x88: case 0x89: case 0x8A: case 0x8B: r = 'E'; break;
+                case 0xA8: case 0xA9: case 0xAA: case 0xAB: r = 'e'; break;
+                case 0x8E: case 0x8F: r = 'I'; break;
+                case 0xAE: case 0xAF: r = 'i'; break;
+                case 0x94: case 0x95: case 0x96: case 0x97: r = 'O'; break;
+                case 0xB4: case 0xB5: case 0xB6: case 0xB7: case 0xB8: r = 'o'; break;
+                case 0x99: case 0x9A: case 0x9B: r = 'U'; break;
+                case 0xB9: case 0xBA: case 0xBB: case 0xBC: r = 'u'; break;
+                case 0x9F: r = 'Y'; break;
+                case 0xBF: r = 'y'; break;
+                default: r = '?'; break;
+                }
+            } else {
+                if (d == 0x92) r = 'o';
+                else if (d == 0x93) r = 'O';
+                else r = '?';
+            }
+        } else {
+            while ((*p & 0xC0) == 0x80) p++;
+        }
+        out[o++] = r;
+    }
+    out[o] = '\0';
+}
+
+static void print_push(const char *s, int len)
+{
+    if (print_lines_n >= PRINT_MAX_LINES) return;
+    if (len > PRINT_COLS) len = PRINT_COLS;
+    for (int i = 0; i < len; i++) print_txt[print_lines_n][i] = s[i];
+    print_txt[print_lines_n][len] = '\0';
+    print_lines_n++;
+}
+
+static void print_wrap_line(const char *src)
+{
+    int n = slen(src);
+    int i = 0;
+    while (i < n && src[i] == ' ') i++;
+    if (i >= n) { print_push("", 0); return; }
+    while (i < n && print_lines_n < PRINT_MAX_LINES) {
+        int rem = n - i;
+        if (rem <= PRINT_COLS) {
+            int end = n;
+            while (end > i && src[end - 1] == ' ') end--;
+            print_push(src + i, end - i);
+            break;
+        }
+        int cut = i + PRINT_COLS;
+        int sp = cut;
+        while (sp > i && src[sp - 1] != ' ') sp--;
+        if (sp > i) cut = sp;
+        int end = cut;
+        while (end > i && src[end - 1] == ' ') end--;
+        print_push(src + i, end - i);
+        i = cut;
+        while (i < n && src[i] == ' ') i++;
+    }
+}
+
+static void print_build(void)
+{
+    print_lines_n = 0;
+    int max = text_lines_n > BR_LINE_MAX ? BR_LINE_MAX : text_lines_n;
+    for (int i = 0; i < max && print_lines_n < PRINT_MAX_LINES; i++) {
+        char ab[128];
+        pp_ascii(lines[i].text, ab, (int)sizeof ab);
+        print_wrap_line(ab);
+    }
+    if (print_lines_n == 0) print_wrap_line("Page vide");
+    print_pages = (print_lines_n + PRINT_ROWS - 1) / PRINT_ROWS;
+    if (print_pages < 1) print_pages = 1;
+}
+
+static void print_make_path(void)
+{
+    const char *src = title[0] ? title : "page";
+    char stem[32];
+    int o = 0;
+    for (int i = 0; src[i] && o < 24; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) stem[o++] = (char)c;
+    }
+    if (o == 0) { scopy(stem, sizeof stem, "page"); o = 4; }
+    stem[o] = '\0';
+    int n = 0;
+    const char *pre = "/Documents/impression-";
+    while (*pre && n < (int)sizeof print_path - 8) print_path[n++] = *pre++;
+    for (int i = 0; stem[i] && n < (int)sizeof print_path - 8; i++) print_path[n++] = stem[i];
+    const char *ext = ".pdf";
+    for (int i = 0; ext[i] && n < (int)sizeof print_path - 1; i++) print_path[n++] = ext[i];
+    print_path[n] = '\0';
+}
+
+static void print_preview_open(void)
+{
+    menu_open = 0;
+    ui_submenu = -1;
+    popup_open = 0;
+    print_build();
+    print_make_path();
+    print_page = 0;
+    print_saved = 0;
+    print_open = 1;
+    char lb[96];
+    unsigned n = app(lb, 0, "browser: print preview open pages=", sizeof lb);
+    n = app_dec(lb, n, (unsigned long)print_pages, sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    g_dirty = 1;
+    render_screen();
+}
+
+static void print_close(void)
+{
+    print_open = 0;
+    g_dirty = 1;
+    log_str("browser: print close", "");
+    render_screen();
+}
+
+static int pp_write(long fd, const char *s, int len, unsigned long *off)
+{
+    int o = 0;
+    while (o < len) {
+        long w = wc_write(fd, s + o, (unsigned long)(len - o));
+        if (w <= 0) return -1;
+        o += (int)w;
+    }
+    *off += (unsigned long)(len > 0 ? len : 0);
+    return 0;
+}
+
+static int pp_obj(long fd, unsigned long *off, unsigned long *ooff, int num,
+                  const char *body, int blen)
+{
+    ooff[num] = *off;
+    char h[32];
+    int n = 0;
+    if (num >= 10) h[n++] = (char)('0' + (num / 10) % 10);
+    h[n++] = (char)('0' + num % 10);
+    h[n++] = ' '; h[n++] = '0'; h[n++] = ' ';
+    h[n++] = 'o'; h[n++] = 'b'; h[n++] = 'j'; h[n++] = '\n';
+    if (pp_write(fd, h, n, off)) return -1;
+    if (pp_write(fd, body, blen, off)) return -1;
+    return pp_write(fd, "\nendobj\n", 8, off);
+}
+
+static int pp_pdf_esc(char *out, int cap, const char *s)
+{
+    int n = 0;
+    for (; *s && n < cap - 3; s++) {
+        if (*s == '(' || *s == ')' || *s == '\\') out[n++] = '\\';
+        out[n++] = *s;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+static int pp_astr(char *b, int n, int cap, const char *s)
+{
+    while (*s && n < cap - 1) b[n++] = *s++;
+    b[n] = '\0';
+    return n;
+}
+
+static int print_pdf_stream(int pg, char *out, int cap)
+{
+    int n = 0;
+    char ab[256];
+    pp_ascii(title[0] ? title : "WindClone", ab, 70);
+    n = pp_astr(out, n, cap, "BT /F1 10 Tf 50 814 Td (");
+    n = pp_astr(out, n, cap, ab);
+    n = pp_astr(out, n, cap, ") Tj ET\n");
+    pp_ascii(current_url[0] ? current_url : addr, ab, 150);
+    n = pp_astr(out, n, cap, "BT /F1 7 Tf 50 802 Td (");
+    n = pp_astr(out, n, cap, ab);
+    n = pp_astr(out, n, cap, ") Tj ET\n");
+    n = pp_astr(out, n, cap, "BT /F1 10 Tf 13 TL 50 772 Td\n");
+    for (int row = 0; row < PRINT_ROWS; row++) {
+        int idx = pg * PRINT_ROWS + row;
+        char esc[PRINT_COLS * 2 + 4];
+        char line[PRINT_COLS + 1];
+        if (idx < print_lines_n) scopy(line, sizeof line, print_txt[idx]);
+        else line[0] = '\0';
+        pp_pdf_esc(esc, (int)sizeof esc, line);
+        n = pp_astr(out, n, cap, "(");
+        n = pp_astr(out, n, cap, esc);
+        n = pp_astr(out, n, cap, ") Tj\n");
+        if (row + 1 < PRINT_ROWS) n = pp_astr(out, n, cap, "T*\n");
+    }
+    n = pp_astr(out, n, cap, "ET\n");
+    return n;
+}
+
+static void pp_off10(char *out, unsigned long v)
+{
+    for (int i = 9; i >= 0; i--) { out[i] = (char)('0' + (v % 10)); v /= 10; }
+}
+
+static void print_save(void)
+{
+    if (!print_open) return;
+    wc_mkdir("/Documents", 0755);
+    long fd = wc_open_flags(print_path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        log_str("browser: print save failed", "");
+        render_screen();
+        return;
+    }
+    unsigned long off = 0;
+    int pages = print_pages;
+    if (pages < 1) pages = 1;
+    unsigned long ooff[64];
+    for (int i = 0; i < 64; i++) ooff[i] = 0;
+    static const char hdr[] = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+    int err = pp_write(fd, hdr, (int)sizeof hdr - 1, &off);
+    char body[512];
+    int bn = 0;
+    if (!err) err = pp_obj(fd, &off, ooff, 1,
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        slen("<< /Type /Catalog /Pages 2 0 R >>"));
+    bn = pp_astr(body, 0, (int)sizeof body, "<< /Type /Pages /Kids [");
+    for (int i = 0; i < pages && bn < (int)sizeof body - 12; i++) {
+        int num = 4 + i;
+        if (num >= 10) body[bn++] = (char)('0' + (num / 10) % 10);
+        body[bn++] = (char)('0' + num % 10);
+        bn = pp_astr(body, bn, (int)sizeof body, " 0 R ");
+    }
+    bn = pp_astr(body, bn, (int)sizeof body, "] /Count ");
+    bn = (int)app_dec(body, (unsigned)bn, (unsigned long)pages, (unsigned)sizeof body);
+    bn = pp_astr(body, bn, (int)sizeof body, " >>");
+    if (!err) err = pp_obj(fd, &off, ooff, 2, body, bn);
+    if (!err) err = pp_obj(fd, &off, ooff, 3,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        slen("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"));
+    for (int i = 0; i < pages && !err; i++) {
+        int pnum = 4 + i, cnum = 4 + pages + i;
+        bn = 0;
+        bn = pp_astr(body, bn, (int)sizeof body,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ");
+        if (cnum >= 10) body[bn++] = (char)('0' + (cnum / 10) % 10);
+        body[bn++] = (char)('0' + cnum % 10);
+        bn = pp_astr(body, bn, (int)sizeof body, " 0 R >>");
+        err = pp_obj(fd, &off, ooff, pnum, body, bn);
+        if (err) break;
+        static char stream[4096];
+        int sl = print_pdf_stream(i, stream, (int)sizeof stream);
+        ooff[cnum] = off;
+        char ch[24];
+        int cn = 0;
+        if (cnum >= 10) ch[cn++] = (char)('0' + (cnum / 10) % 10);
+        ch[cn++] = (char)('0' + cnum % 10);
+        ch[cn++] = ' '; ch[cn++] = '0'; ch[cn++] = ' ';
+        ch[cn++] = 'o'; ch[cn++] = 'b'; ch[cn++] = 'j'; ch[cn++] = '\n';
+        if (pp_write(fd, ch, cn, &off)) { err = -1; break; }
+        char dict[64];
+        int dn = pp_astr(dict, 0, (int)sizeof dict, "<< /Length ");
+        dn = (int)app_dec(dict, (unsigned)dn, (unsigned long)sl, (unsigned)sizeof dict);
+        dn = pp_astr(dict, dn, (int)sizeof dict, " >>\nstream\n");
+        if (pp_write(fd, dict, dn, &off) || pp_write(fd, stream, sl, &off) ||
+            pp_write(fd, "\nendstream\nendobj\n",
+                     slen("\nendstream\nendobj\n"), &off)) { err = -1; break; }
+    }
+    unsigned long xref = off;
+    char tr[512];
+    int tn = 0;
+    if (!err) {
+        tn = pp_astr(tr, 0, (int)sizeof tr, "xref\n0 ");
+        tn = (int)app_dec(tr, (unsigned)tn, (unsigned long)(3 + 2 * pages + 1), (unsigned)sizeof tr);
+        tn = pp_astr(tr, tn, (int)sizeof tr, "\n0000000000 65535 f \n");
+        for (int num = 1; num <= 3 + 2 * pages && tn < (int)sizeof tr - 24; num++) {
+            char o10[12];
+            pp_off10(o10, ooff[num]);
+            for (int k = 0; k < 10; k++) tr[tn++] = o10[k];
+            tn = pp_astr(tr, tn, (int)sizeof tr, " 00000 n \n");
+        }
+        tn = pp_astr(tr, tn, (int)sizeof tr, "trailer\n<< /Size ");
+        tn = (int)app_dec(tr, (unsigned)tn, (unsigned long)(3 + 2 * pages + 1), (unsigned)sizeof tr);
+        tn = pp_astr(tr, tn, (int)sizeof tr, " /Root 1 0 R >>\nstartxref\n");
+        tn = (int)app_dec(tr, (unsigned)tn, xref, (unsigned)sizeof tr);
+        tn = pp_astr(tr, tn, (int)sizeof tr, "\n%%EOF\n");
+        if (pp_write(fd, tr, tn, &off)) err = -1;
+    }
+    wc_close(fd);
+    if (err) {
+        log_str("browser: print save failed", "");
+        render_screen();
+        return;
+    }
+    wc_disk_sync();
+    print_saved = 1;
+    char lb[256];
+    int n = 0;
+    const char *pre = "browser: print saved ";
+    while (*pre && n < (int)sizeof lb - 40) lb[n++] = *pre++;
+    n = pp_astr(lb, n, (int)sizeof lb, print_path);
+    n = pp_astr(lb, n, (int)sizeof lb, " pages=");
+    n = (int)app_dec(lb, (unsigned)n, (unsigned long)pages, (unsigned)sizeof lb);
+    n = pp_astr(lb, n, (int)sizeof lb, " bytes=");
+    n = (int)app_dec(lb, (unsigned)n, off, (unsigned)sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    render_screen();
+}
+
 static void fullscreen_toggle(void)
 {
     long r = wc_wm_fullscreen();
     if (r == 1) {
+        g_fullscreen = 1;
+        g_body_y = 0;
+        g_page_x = 0;
+        menu_open = 0;
+        ui_submenu = -1;
+        popup_open = 0;
+        g_dirty = 1;
         log_str("browser: fullscreen on", "");
-        scopy(status, sizeof status, "PLEIN ECRAN - F11 POUR QUITTER");
+        scopy(status, sizeof status, "PLEIN ECRAN - F11 OU ECHAP POUR QUITTER");
     } else if (r == 0) {
+        g_fullscreen = 0;
+        g_body_y = 78;
+        g_page_x = 34;
+        g_dirty = 1;
         log_str("browser: fullscreen off", "");
         scopy(status, sizeof status, "PAGE CHARGEE - F11 PLEIN ECRAN");
     } else {
@@ -9923,6 +10374,14 @@ static void fullscreen_toggle(void)
  * has the focus. When no byte follows, the main loop flushes it here. */
 static void browser_esc_modal_close(void)
 {
+    if (print_open) {
+        print_close();
+        return;
+    }
+    if (g_fullscreen) {
+        fullscreen_toggle();
+        return;
+    }
     if (g_select_fi >= 0) {
         gfx_select_key(3);
         return;
@@ -9993,6 +10452,12 @@ static int scroll_key(int what)
 
 static void handle_key(unsigned char c)
 {
+    if (print_open) {
+        if (c == 27) { esc_state = 1; esc_modal = 1; return; }
+        if (c == 16) { print_close(); return; }
+        if (c == '\n' || c == '\r' || c == 's' || c == 'S') { print_save(); return; }
+        return;
+    }
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
         return;
     if (esc_state == 1) {
@@ -10055,6 +10520,10 @@ static void handle_key(unsigned char c)
             return;
         }
         if (emod != 0) return;
+        if (c == 'Z') {
+            if (tab_count > 1) tab_switch((tab_idx + tab_count - 1) % tab_count);
+            return;
+        }
         if (c == 'D') hist_back();
         else if (c == 'C') hist_forward();
         if (c == 'A') {
@@ -10086,13 +10555,19 @@ static void handle_key(unsigned char c)
     if (c == 27) {
         esc_state = 1;
         esc_modal = (menu_open || popup_open || find_open || dl_open || img_mode ||
-                     field_active || addr_edit || fav_edit_active) ? 1 : 0;
+                     field_active || addr_edit || fav_edit_active ||
+                     print_open || g_fullscreen) ? 1 : 0;
         return;
     }
     if (popup_open) {
         if (c == '\n' || c == '\r') { gfx_popup_key_activate(); return; }
     }
     if (c == 18) { browser_reload(); return; }    /* Ctrl+R: reload */
+    if (c == 8 && !addr_edit && !field_active && !fav_edit_active) {
+        log_str("browser: shortcut ctrl+h", "");
+        history_page_query("");
+        return;
+    }
     if (c == 6) {                      /* Ctrl+F: find in page */
         if (!find_open) {
             dl_open = 0;
@@ -10178,7 +10653,7 @@ static void handle_key(unsigned char c)
     if (c == 28) { tab_reopen(); return; }       /* Ctrl+Shift+T */
     if (c == 23) { tab_close(); return; }        /* Ctrl+W */
     if ((c == 14 || c == 15) && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
-    if (c == 16 && tab_count > 1) { tab_switch((tab_idx + tab_count - 1) % tab_count); return; }
+    if (c == 16) { print_preview_open(); return; }   /* Ctrl+P: print preview */
 
     /* Address editing and active form fields own Enter. The video shortcut
      * below only sees Enter once neither the bar nor a field is active. */
@@ -10642,6 +11117,7 @@ void _start(int argc, char **argv)
         char first[BR_URL_MAX];
         scopy(first, sizeof first, tab_url[act]);
         say_url("browser: tab restore ", first);
+        session_restoring = 1;
         if (starts(first, "http://") || starts(first, "https://")) {
             fetch_url(first, 0);
         } else if (seq(first, "about:historique")) {
@@ -10666,6 +11142,7 @@ void _start(int argc, char **argv)
                 tab_load_in_background(i);
             }
         }
+        session_restoring = 0;
     } else {
         int r = read_fetched();
         if (r == 0) {

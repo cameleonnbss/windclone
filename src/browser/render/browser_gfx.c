@@ -35,10 +35,15 @@ int strcasecmp(const char *a, const char *b);
 static int g_vw = GFX_MAX_W, g_vh = GFX_MAX_H;
 #define GFX_W g_vw
 #define GFX_H g_vh
-#define GFX_BODY_Y 78
+/* Fullscreen hides the chrome and the sidebar: the page starts at (0,0)
+ * and fills the whole canvas; the macros below stay valid everywhere. */
+static int g_fullscreen;
+static int g_body_y = 78;
+static int g_page_x = 34;
+#define GFX_BODY_Y g_body_y
 #define GFX_BODY_H (GFX_H - GFX_BODY_Y)
 /* Left rail of the Edge-style sidebar. Page content starts at this x. */
-#define GFX_PAGE_X 34
+#define GFX_PAGE_X g_page_x
 #define GFX_PAGE_W (GFX_W - GFX_PAGE_X)
 
 /* --- canvas ----------------------------------------------------------- */

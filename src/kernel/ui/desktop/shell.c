@@ -1185,7 +1185,7 @@ static void surf_draw_ex(const struct surface *s, int x, int y,
     if (s->raster != NULL && s->rw > 0 && s->rh > 0) {
         int avail_w = width > 0 ? width : s->rw;
         int avail_h = height > 0 ? height - text_h : s->rh;
-        if (fill && last_row < 0 && height > 0)
+        if (fill && height > 0)
             avail_h = height;
         if (avail_h < 8)
             avail_h = s->rh;
@@ -2986,7 +2986,7 @@ int shell_program_map_rect(int slot, int x, int y, int width, int height, int fi
     int text_h = (last_row + 1) * LINE_H + 4;
     int avail_w = width > 0 ? width : s->rw;
     int avail_h = height > 0 ? height - text_h : s->rh;
-    if (fill && last_row < 0 && height > 0)
+    if (fill && height > 0)
         avail_h = height;
     if (avail_h < 8)
         avail_h = s->rh;

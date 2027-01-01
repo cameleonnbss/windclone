@@ -592,10 +592,16 @@ static void keyboard_decode(uint8_t sc)
             sys_push(WC_SYS_ALT_TAB);
         return;
     }
-    /* Ctrl+Tab / Ctrl+Shift+Tab reach the focused program as control bytes:
-     * 15 next and 16 previous, the same bytes Ctrl+P uses for previous. */
+    /* Ctrl+Tab reaches the focused program as 15 (next). Ctrl+Shift+Tab is
+     * sent as the xterm backtab sequence ESC [ Z so Ctrl+P (byte 16) stays
+     * free for the browser print preview. */
     if (base == 0x0F && ctrl_down && !alt_down && !win_down) {
-        kb_enqueue(shift_down ? 16 : 15);
+        if (shift_down) {
+            static const char backtab[] = "\x1b[Z";
+            for (int q = 0; q < 3; q++) kb_enqueue(backtab[q]);
+        } else {
+            kb_enqueue(15);
+        }
         return;
     }
     /* Enter opens the selected desktop item when no window owns the focus. */
