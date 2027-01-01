@@ -2473,6 +2473,7 @@ static void wake_parent(int c, int code)
     struct proc *cc = &table[c];
     if (cc->parent == 0)
         return;                 /* a boot demo has no parent to notify */
+    int dead = (cc->state == PROC_EXITED);
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *pp = &table[i];
         if (pp->pid != cc->parent)
@@ -2480,7 +2481,7 @@ static void wake_parent(int c, int code)
         if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
             !pp->wake_pending) {
             if (!wait_filter_matches(pp->wait_pid, cc)) {
-                if (cc->state == PROC_EXITED && pp->state != PROC_KERNEL)
+                if (dead && pp->state != PROC_KERNEL)
                     proc_sig_notify(pp, SIGCHLD);
                 return;         /* waiting for a different child */
             }
@@ -2506,10 +2507,12 @@ static void wake_parent(int c, int code)
             cc->name[0] = '\0';
         }
         /* SIGCHLD (0.1.887): a parent is told that its child died even when
-         * it was not blocked in wait(). The default action is non-fatal so
+         * it was not blocked in wait(), and also when the wait() wake above
+         * already retired the zombie slot (dead remembers the child state
+         * from before the retirement). The default action is non-fatal so
          * the pending bit is simply cleared at the next delivery point; a
          * handler runs and wait()/waitpid() still returns the status. */
-        if (cc->state == PROC_EXITED && pp->state != PROC_KERNEL)
+        if (dead && pp->state != PROC_KERNEL)
             proc_sig_notify(pp, SIGCHLD);
         break;
     }
