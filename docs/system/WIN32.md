@@ -1367,8 +1367,8 @@ Base `main` 0.1.781, version finale 0.1.782.
 - Programmes libres non integres : archive (7-Zip), lecteur PDF
   (SumatraPDF), visionneuse d'images (voir liste des restants).
 - Les deux premiers manques de cette liste (LISTBOX/LISTVIEW/dialogues et
-  GDI double tampon) sont traites au lot 0.1.894 ; voir la section
-  « Lot jeux et compatibilite .exe 0.1.894 » en fin de document pour le
+  GDI double tampon) sont traites au lot 0.1.895 ; voir la section
+  « Lot jeux et compatibilite .exe 0.1.895 » en fin de document pour le
   detail et les limites qui restent.
 
 ## Lot jeux et compatibilite .exe 0.1.812 : CreateProcess, DLL voisine, mapping ecrit sur disque
@@ -1835,9 +1835,9 @@ par ordinal, ressources.
 - Attente des sections critiques cooperative : `SpinCount` stocke mais non
   utilise pour une rotation active.
 
-## Lot jeux et compatibilite .exe 0.1.894 : LISTBOX/LISTVIEW, dialogues, GDI double tampon, c4
+## Lot jeux et compatibilite .exe 0.1.895 : LISTBOX/LISTVIEW, dialogues, GDI double tampon, c4
 
-Base `main` 0.1.893 (0.1.894 publie), issue #304. Les deux premiers manques
+Base `main` 0.1.893 (0.1.895 publie), issue #304. Les deux premiers manques
 de la section « Ce qui manque encore » du lot 0.1.805 sont traites, plus un
 executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
 

@@ -94,9 +94,9 @@
  * graine, cout en niveaux et en lapis, 7 enchantements aux effets reels),
  * armure visible sur le bras en vue subjective. */
 
-/* 0.1.894 : jeux et compatibilite .exe : LISTBOX/LISTVIEW, dialogues
+/* 0.1.895 : jeux et compatibilite .exe : LISTBOX/LISTVIEW, dialogues
  * communs et enfants, StretchBlt/AlphaBlend/TransparentBlt/SaveDC reels,
  * executable libre c4, test-pe-seh stable ; rebase sur main 0.1.893. */
 
-#define WC_VERSION "0.1.894"
+#define WC_VERSION "0.1.895"
 #endif
