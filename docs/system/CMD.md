@@ -897,3 +897,16 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   8443 dedie, /tmp/wc-lot21-h2.log). Captures PNG reelles
   `captures/cmd-lot21.png` et `captures/cmd-lot21mux.png` verifiees a
   l'oeil, journaux `captures/cmd-lot21*.log`.
+- Resultats du lot 21 : sur l'ISO locale 0.1.861 (build apres fusion
+  main 0.1.860 + lot 21, sha256 `9dcfb704...47841477`), les 38 scenarios
+  cmd `lot13a` a `lot21mux` (lots 13 a 20, `lot20`, `lot20b`, `lot20mux`,
+  `lot21`, `lot21mux`) sont rc=0, `make test-cxx` rc=0 (dont `tar_tests`
+  261 passed, 0 failed), `test-python.py` rc=0 (72 marqueurs) et
+  `test-pe.py` rc=0. Release GitHub v0.1.861 publiee (tag pousse sur
+  `a96fd50f`, workflow release reussi) : ISO telechargee
+  `windclone-v0.1.861.iso` sha256
+  `d805123443bf76bd6883d50505aa25ceae46e50536cb8278358320c09502e446`,
+  `sha256sum -c SHA256SUMS` OK, `update.wcup` OK
+  (`sha256sum -c update.wcup.sha256`), `version.txt` = 0.1.861. Suite
+  rejouee sur cette ISO telechargee : 38 scenarios cmd rc=0,
+  `test-python.py` rc=0 (72 marqueurs), `test-pe.py` rc=0.
