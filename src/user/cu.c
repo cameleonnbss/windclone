@@ -1304,81 +1304,193 @@ static int t_dd(int argc, char **argv)
     return 0;
 }
 
+static void od_addr(unsigned long off)
+{
+    char ad[8];
+    unsigned long v = off;
+    for (int k = 6; k >= 0; k--) {
+        ad[k] = (char)('0' + (v & 7));
+        v >>= 3;
+    }
+    ad[7] = '\0';
+    out(ad);
+}
+
+static int od_width(char kind, int size)
+{
+    if (kind == 'x')
+        return size * 2;
+    if (kind == 'o') {
+        if (size == 1) return 3;
+        if (size == 2) return 6;
+        if (size == 4) return 11;
+        return 22;
+    }
+    if (kind == 'u') {
+        if (size == 1) return 3;
+        if (size == 2) return 5;
+        if (size == 4) return 10;
+        return 20;
+    }
+    if (kind == 'd') {
+        if (size == 1) return 4;
+        if (size == 2) return 6;
+        if (size == 4) return 11;
+        return 20;
+    }
+    return 0;
+}
+
+static void od_put_uint(unsigned long long v, int base, int width, char pad)
+{
+    char tmp[32];
+    int n = 0;
+    const char *digits = base == 16 ? "0123456789abcdef" : "0123456789";
+    if (base == 8) digits = "01234567";
+    if (v == 0)
+        tmp[n++] = '0';
+    while (v > 0 && n < (int)sizeof tmp) {
+        tmp[n++] = digits[(int)(v % (unsigned long long)base)];
+        v /= (unsigned long long)base;
+    }
+    while (n < width && n < (int)sizeof tmp)
+        tmp[n++] = pad;
+    while (n > 0)
+        out_ch(tmp[--n]);
+}
+
+static void od_cell(int kind, int size, int width, const char *buf, int n)
+{
+    if (kind == 'c') {
+        for (int j = 0; j < n; j++) {
+            unsigned char c = (unsigned char)buf[j];
+            char pr[5] = "    ";
+            if (c == 0) { pr[0] = ' '; pr[1] = ' '; pr[2] = '\\'; pr[3] = '0'; }
+            else if (c == '\n') { pr[0] = ' '; pr[1] = ' '; pr[2] = '\\'; pr[3] = 'n'; }
+            else if (c == '\t') { pr[0] = ' '; pr[1] = ' '; pr[2] = '\\'; pr[3] = 't'; }
+            else if (c == '\r') { pr[0] = ' '; pr[1] = ' '; pr[2] = '\\'; pr[3] = 'r'; }
+            else if (c == '\\') { pr[0] = ' '; pr[1] = ' '; pr[2] = ' '; pr[3] = '\\'; }
+            else if (c >= 32 && c <= 126) { pr[0] = ' '; pr[1] = ' '; pr[2] = ' '; pr[3] = (char)c; }
+            else {
+                pr[0] = ' ';
+                pr[1] = (char)('0' + ((c >> 6) & 7));
+                pr[2] = (char)('0' + ((c >> 3) & 7));
+                pr[3] = (char)('0' + (c & 7));
+            }
+            pr[4] = '\0';
+            out(pr);
+        }
+        return;
+    }
+    for (int pos = 0; pos < n; pos += size) {
+        unsigned long long v = 0;
+        for (int j = size - 1; j >= 0; j--) {
+            unsigned char b = (pos + j < n) ? (unsigned char)buf[pos + j] : 0;
+            v = (v << 8) | b;
+        }
+        if (kind == 'x' || kind == 'o') {
+            out_ch(' ');
+            od_put_uint(v, kind == 'x' ? 16 : 8, width, '0');
+        } else if (kind == 'u') {
+            out_ch(' ');
+            od_put_uint(v, 10, width, ' ');
+        } else {
+            long long sv;
+            if (size == 8) {
+                sv = (long long)v;
+            } else {
+                unsigned long long sign = (unsigned long long)1 << (size * 8 - 1);
+                if (v & sign)
+                    sv = (long long)(v | ~((sign << 1) - 1));
+                else
+                    sv = (long long)v;
+            }
+            char tmp[32];
+            int tn = 0;
+            unsigned long long mag = sv < 0 ? (unsigned long long)(-sv)
+                                            : (unsigned long long)sv;
+            if (mag == 0)
+                tmp[tn++] = '0';
+            while (mag > 0 && tn < (int)sizeof tmp) {
+                tmp[tn++] = (char)('0' + (int)(mag % 10));
+                mag /= 10;
+            }
+            if (sv < 0)
+                tmp[tn++] = '-';
+            while (tn < width && tn < (int)sizeof tmp)
+                tmp[tn++] = ' ';
+            out_ch(' ');
+            while (tn > 0)
+                out_ch(tmp[--tn]);
+        }
+    }
+}
+
 static int t_od(int argc, char **argv)
 {
     int no_addr = 0;
     char fmt = 'x';
+    int size = 1;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         const char *a = argv[i];
-        if (wc_streq(a, "-An")) no_addr = 1;
-        else if (a[1] == 't' && (a[2] == 'x' || a[2] == 'o' || a[2] == 'c' || a[2] == 'u'))
-            fmt = a[2];
-        else if (wc_streq(a, "-tx1") || wc_streq(a, "-to1") || wc_streq(a, "-tc")) ;
-        else if (a[1] == 't') fmt = a[2] == 'o' ? 'o' : a[2] == 'c' ? 'c' : a[2] == 'u' ? 'd' : 'x';
-        else { err("od: invalid option\n"); return 2; }
-        i++;
+        if (wc_streq(a, "--")) { i++; break; }
+        if (wc_streq(a, "-An")) { no_addr = 1; i++; continue; }
+        if (wc_streq(a, "-A")) {
+            if (i + 1 >= argc) { err("od: option -A needs an argument\n"); return 1; }
+            if (!wc_streq(argv[i + 1], "n")) { err("od: invalid option\n"); return 1; }
+            no_addr = 1;
+            i += 2;
+            continue;
+        }
+        if (a[1] == 't') {
+            const char *ts = a + 2;
+            if (*ts == '\0') {
+                if (i + 1 >= argc) { err("od: option -t needs an argument\n"); return 1; }
+                ts = argv[++i];
+            }
+            char k = ts[0];
+            int sz = 1;
+            if (k != 'x' && k != 'o' && k != 'u' && k != 'd' && k != 'c') {
+                err("od: invalid type\n");
+                return 1;
+            }
+            ts++;
+            if (*ts != '\0') {
+                if (*ts == '1') sz = 1;
+                else if (*ts == '2') sz = 2;
+                else if (*ts == '4') sz = 4;
+                else if (*ts == '8') sz = 8;
+                else { err("od: invalid type\n"); return 1; }
+                ts++;
+                if (*ts != '\0') { err("od: invalid type\n"); return 1; }
+            }
+            fmt = k;
+            size = (k == 'c') ? 1 : sz;
+            i++;
+            continue;
+        }
+        err("od: invalid option\n");
+        return 2;
     }
     const char *path = i < argc ? argv[i] : NULL;
     long fd = open_in(path);
     if (fd < 0) { err("od: cannot open input\n"); return 1; }
     char buf[16];
-    long off = 0;
-    const char *hex = "0123456789abcdef";
+    unsigned long off = 0;
+    int width = od_width(fmt, size);
     for (;;) {
         long n = wc_read(fd, buf, sizeof buf);
         if (n <= 0) break;
-        if (!no_addr) {
-            char ad[16];
-            unsigned k = 0;
-            unsigned long v = (unsigned long)off;
-            char tmp[24];
-            int tn = 0;
-            if (v == 0) tmp[tn++] = '0';
-            while (v > 0) { tmp[tn++] = '0' + (int)(v % 8); v /= 8; }
-            while (tn < 7) ad[k++] = '0', tn++;
-            while (tn > 0) ad[k++] = tmp[--tn];
-            ad[k] = '\0';
-            out(ad);
-            out(" ");
-        }
-        for (long j = 0; j < n; j++) {
-            unsigned char c = (unsigned char)buf[j];
-            if (fmt == 'c') {
-                char pr[5] = "   ";
-                if (c == '\n') { pr[0] = '\\'; pr[1] = 'n'; }
-                else if (c == '\t') { pr[0] = '\\'; pr[1] = 't'; }
-                else if (c == '\r') { pr[0] = '\\'; pr[1] = 'r'; }
-                else if (c == '\\') { pr[0] = '\\'; pr[1] = '\\'; }
-                else if (c == ' ') { pr[0] = ' '; pr[1] = ' '; }
-                else if (c < 32 || c > 126) {
-                    pr[0] = '\\';
-                    pr[1] = '0' + (c >> 6);
-                    pr[2] = '0' + ((c >> 3) & 7);
-                    pr[3] = '0' + (c & 7);
-                } else { pr[0] = ' '; pr[1] = ' '; pr[2] = ' '; pr[3] = (char)c; }
-                out(pr);
-                out(" ");
-            } else if (fmt == 'o') {
-                char p[4] = { (char)('0' + ((c >> 6) & 7)), (char)('0' + ((c >> 3) & 7)),
-                              (char)('0' + (c & 7)), ' ' };
-                out(p);
-            } else if (fmt == 'd') {
-                char nb[8];
-                unsigned k = 0;
-                unsigned v = c;
-                if (v == 0) nb[k++] = '0';
-                while (v > 0) { nb[k++] = (char)('0' + v % 10); v /= 10; }
-                while (k < 3) nb[k++] = ' ';
-                while (k > 0) out_ch(nb[--k]);
-                out(" ");
-            } else {
-                char p[4] = { hex[(c >> 4) & 15], hex[c & 15], ' ', '\0' };
-                out(p);
-            }
-        }
+        if (!no_addr)
+            od_addr(off);
+        od_cell(fmt, size, width, buf, (int)n);
         out("\n");
-        off += n;
+        off += (unsigned long)n;
+    }
+    if (!no_addr) {
+        od_addr(off);
+        out("\n");
     }
     close_in(fd);
     return 0;

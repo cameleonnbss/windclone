@@ -52,6 +52,152 @@ struct awk_out_file {
 };
 static struct awk_out_file g_outfiles[AWK_OUT_FILES];
 
+/* command pipes for "cmd" | getline: output captured through a temp file */
+#define AWK_PIPES 8
+struct awk_pipe {
+    char cmd[UT_PATH_MAX];
+    char tmp[UT_PATH_MAX];
+    long fd;
+    struct ut_reader r;
+    int used;
+};
+static struct awk_pipe g_pipes[AWK_PIPES];
+
+static void awk_close_pipes(void)
+{
+    for (int k = 0; k < AWK_PIPES; k++) {
+        if (g_pipes[k].used) {
+            if (g_pipes[k].fd > 2)
+                wc_close(g_pipes[k].fd);
+            (void)wc_unlink(g_pipes[k].tmp);
+            g_pipes[k].used = 0;
+        }
+    }
+}
+
+static int awk_cb_system(void *ctx, const char *cmd)
+{
+    (void)ctx;
+    if (cmd == NULL)
+        return -1;
+    char *av[4];
+    av[0] = (char *)"sh";
+    av[1] = (char *)"-c";
+    av[2] = (char *)cmd;
+    av[3] = NULL;
+    long pid = wc_spawn_args("/bin/sh", 3, av);
+    if (pid < 0)
+        return -1;
+    int code = 0;
+    long r;
+    do {
+        r = wc_waitpid(pid, &code, 0);
+    } while (r == WC_EAGAIN);
+    if (r < 0)
+        return -1;
+    if (code < 0)
+        return 128 + (-code);
+    return code & 0xFF;
+}
+
+static int awk_cb_pipe_getline(void *ctx, const char *cmd, char *buf, int cap)
+{
+    (void)ctx;
+    if (cmd == NULL || cmd[0] == '\0')
+        return -1;
+    struct awk_pipe *p = NULL;
+    for (int k = 0; k < AWK_PIPES; k++) {
+        if (g_pipes[k].used && wc_streq(g_pipes[k].cmd, cmd)) {
+            p = &g_pipes[k];
+            break;
+        }
+    }
+    if (p == NULL) {
+        int slot = -1;
+        for (int k = 0; k < AWK_PIPES; k++) {
+            if (!g_pipes[k].used) {
+                slot = k;
+                break;
+            }
+        }
+        if (slot < 0)
+            return -1;
+        p = &g_pipes[slot];
+        p->cmd[0] = '\0';
+        p->tmp[0] = '\0';
+        int n = 0;
+        for (; cmd[n] != '\0' && n < UT_PATH_MAX - 1; n++)
+            p->cmd[n] = cmd[n];
+        p->cmd[n] = '\0';
+        int to = 0;
+        const char *pfx = "/tmp/.awkcmd_";
+        for (int k = 0; pfx[k] != '\0' && to < UT_PATH_MAX - 1; k++)
+            p->tmp[to++] = pfx[k];
+        char num[32];
+        int nl = 0;
+        long v = wc_getpid();
+        if (v == 0)
+            num[nl++] = '0';
+        while (v > 0) {
+            num[nl++] = (char)('0' + (int)(v % 10));
+            v /= 10;
+        }
+        while (nl > 0 && to < UT_PATH_MAX - 1)
+            p->tmp[to++] = num[--nl];
+        if (to < UT_PATH_MAX - 1)
+            p->tmp[to++] = '_';
+        v = slot;
+        if (v == 0)
+            num[nl++] = '0';
+        while (v > 0 && nl < (int)sizeof num) {
+            num[nl++] = (char)('0' + (int)(v % 10));
+            v /= 10;
+        }
+        while (nl > 0 && to < UT_PATH_MAX - 1)
+            p->tmp[to++] = num[--nl];
+        p->tmp[to] = '\0';
+        char wrapped[UT_PATH_MAX + 96];
+        int wo = 0;
+        const char *pfx2 = "{ ";
+        for (int k = 0; pfx2[k] != '\0'; k++)
+            wrapped[wo++] = pfx2[k];
+        for (int k = 0; cmd[k] != '\0' && wo < (int)sizeof wrapped - 48; k++)
+            wrapped[wo++] = cmd[k];
+        const char *suf = "\n} > ";
+        for (int k = 0; suf[k] != '\0'; k++)
+            wrapped[wo++] = suf[k];
+        for (int k = 0; p->tmp[k] != '\0'; k++)
+            wrapped[wo++] = p->tmp[k];
+        wrapped[wo] = '\0';
+        char *av[4];
+        av[0] = (char *)"sh";
+        av[1] = (char *)"-c";
+        av[2] = wrapped;
+        av[3] = NULL;
+        long pid = wc_spawn_args("/bin/sh", 3, av);
+        if (pid < 0)
+            return -1;
+        int code = 0;
+        long wr;
+        do {
+            wr = wc_waitpid(pid, &code, 0);
+        } while (wr == WC_EAGAIN);
+        if (wr < 0)
+            return -1;
+        long fd = wc_open(p->tmp);
+        if (fd < 0) {
+            (void)wc_unlink(p->tmp);
+            return -1;
+        }
+        p->fd = fd;
+        ut_reader_init(&p->r, fd);
+        p->used = 1;
+    }
+    if (ut_getline(&p->r, buf, cap))
+        return 1;
+    return 0;
+}
+
 static void awk_close_outputs(void)
 {
     for (int k = 0; k < AWK_OUT_FILES; k++) {
@@ -214,6 +360,15 @@ static int awk_cb_getline(void *ctx, const char *file, char *buf, int cap,
 static int awk_cb_close(void *ctx, const char *file)
 {
     struct awk_in_state *st = (struct awk_in_state *)ctx;
+    for (int k = 0; k < AWK_PIPES; k++) {
+        if (g_pipes[k].used && wc_streq(g_pipes[k].cmd, file)) {
+            if (g_pipes[k].fd > 2)
+                wc_close(g_pipes[k].fd);
+            (void)wc_unlink(g_pipes[k].tmp);
+            g_pipes[k].used = 0;
+            return 0;
+        }
+    }
     for (int k = 0; k < AWK_IN_FILES; k++) {
         if (st->files[k].used && wc_streq(st->files[k].name, file)) {
             if (st->files[k].fd > 2)
@@ -294,6 +449,7 @@ static void awk_finish(void)
         wc_exit(2);
     }
     awk_close_outputs();
+    awk_close_pipes();
     int code = g_awk.exit_code;
     if (code < 0)
         code = 0;
@@ -436,6 +592,10 @@ void _start(int argc, char **argv)
     g_awk.close_fn = awk_cb_close;
     g_awk.write_fn = awk_cb_write;
     g_awk.write_ctx = NULL;
+    g_awk.system_fn = awk_cb_system;
+    g_awk.system_ctx = NULL;
+    g_awk.pipe_getline_fn = awk_cb_pipe_getline;
+    g_awk.pipe_ctx = &g_in;
     if (aw_run_begin(&g_awk) < 0) {
         awk_err(g_awk.err, NULL, NULL);
         wc_exit(2);

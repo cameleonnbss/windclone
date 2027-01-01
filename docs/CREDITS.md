@@ -1890,3 +1890,12 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Auteurs : Buffy (Freebuff) et Claude, co-auteurs du commit.
 - Captures réelles QEMU sur l'ISO WindClone 0.1.872 listées dans
   `docs/screenshots/README.md` et `captures/w11-872-*.png`.
+## Base Unix 0.1.873 (issue #294)
+
+- Aucun code tiers n'a ete ajoute au depot ni a l'ISO pour ce lot : les
+  implementations (`locale_utf8.h`, `awk_core.h`/`awk.c`, `make_core.h`,
+  `cu.c`, `sh.c`) et les tests sont ecrits pour ce depot (MIT).
+- Outils hotes utilises seulement pour la verification, non livres :
+  GNU coreutils 9.4 (`od`) comme reference de comparaison des 204 cas, et
+  le shell `/bin/sh` (dash) pour les cas differentiels.
+- Aucune nouvelle capture ni ressource graphique.

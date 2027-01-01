@@ -1070,5 +1070,16 @@ run grep_exclude_eq '0' "$TMP/inc/a.txt:needle come
 $TMP/inc/b.c:needle see
 $TMP/inc/sub/c.txt:needle deep" "$GREP" -r --exclude='*.nomatch' needle "$TMP/inc"
 
+# 0.1.871 : classes Unicode CJK, kana, hangul, extension B.
+printf '\346\274\242\345\255\227\343\201\202\343\202\242\352\260\200\nabc\n' > "$TMP/cjk"
+printf '\346\274\242\345\255\227\n' > "$TMP/cjk2"
+printf '\360\240\200\200\n' > "$TMP/extb"
+run grep_utf8_cjk_alpha '0' '2' env LC_ALL=fr_FR.UTF-8 "$GREP" -c '^[[:alpha:]]*$' "$TMP/cjk"
+run grep_utf8_cjk_alpha_c '0' '1' env LC_ALL=C "$GREP" -c '^[[:alpha:]]*$' "$TMP/cjk"
+run grep_utf8_extb_alpha '0' '1' env LC_ALL=fr_FR.UTF-8 "$GREP" -c '^[[:alpha:]]$' "$TMP/extb"
+run grep_utf8_extb_alpha_c '1' '0' env LC_ALL=C "$GREP" -c '^[[:alpha:]]$' "$TMP/extb"
+run sed_utf8_cjk_class '0' '..' env LC_ALL=fr_FR.UTF-8 "$SED" 's/[[:alpha:]]/./g' "$TMP/cjk2"
+run grep_utf8_cjk_nonalpha_c '1' '0' env LC_ALL=C "$GREP" -c '[[:alpha:]]' "$TMP/cjk2"
+
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

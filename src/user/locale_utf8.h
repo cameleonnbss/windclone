@@ -3,10 +3,12 @@
  *
  * Pure inline helpers, no libc, no mutable global state.  Coverage matches
  * the shipped UTF-8 locales en_US.UTF-8 and fr_FR.UTF-8: ASCII, Latin-1
- * Supplement (U+00C0..U+00FF letters), Latin Extended-A (U+0100..U+017F) and
- * the common punctuation/space code points.  Invalid UTF-8 bytes are treated
- * as single code points equal to the byte value, so tools never loop forever
- * on broken input.
+ * Supplement (U+00C0..U+00FF letters), Latin Extended-A (U+0100..U+017F),
+ * Greek, Cyrillic, and the major caseless scripts (Hiragana, Katakana,
+ * Hangul/Jamo, CJK Unified Ideographs and extensions) plus the common
+ * punctuation/space code points.  Invalid UTF-8 bytes are treated as single
+ * code points equal to the byte value, so tools never loop forever on broken
+ * input.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -134,6 +136,38 @@ static inline int lu_cp_alpha(int cp)
     /* Cyrillic (basic Russian alphabet and extensions). */
     if (cp >= 0x400 && cp <= 0x52F && cp != 0x482 && cp != 0x4CF &&
         cp != 0x4D0)
+        return 1;
+    /* Hiragana and Katakana letters (U+30A0/U+30FB/U+30FD..FF are
+     * punctuation, prolonged sound mark or iteration marks, not letters). */
+    if (cp >= 0x3041 && cp <= 0x3096)
+        return 1;
+    if (cp >= 0x309D && cp <= 0x309F)
+        return 1;
+    if (cp >= 0x30A1 && cp <= 0x30FA)
+        return 1;
+    if (cp == 0x3005 || cp == 0x3006 || cp == 0x3007)
+        return 1;
+    /* Hangul Jamo, compatibility Jamo, and precomposed syllables. */
+    if (cp >= 0x1100 && cp <= 0x11FF)
+        return 1;
+    if (cp >= 0x3130 && cp <= 0x318F)
+        return 1;
+    if (cp >= 0xAC00 && cp <= 0xD7A3)
+        return 1;
+    /* CJK Unified Ideographs (base, Extension A, compatibility) and the
+     * supplementary-plane ideograph extensions B..F (4-byte UTF-8). */
+    if (cp >= 0x3400 && cp <= 0x4DBF)
+        return 1;
+    if (cp >= 0x4E00 && cp <= 0x9FFF)
+        return 1;
+    if (cp >= 0xF900 && cp <= 0xFAFF)
+        return 1;
+    if (cp >= 0x20000 && cp <= 0x2FA1F)
+        return 1;
+    /* Bopomofo and Yi (common caseless alphabetic scripts). */
+    if (cp >= 0x3105 && cp <= 0x312F)
+        return 1;
+    if (cp >= 0xA000 && cp <= 0xA48C)
         return 1;
     return 0;
 }

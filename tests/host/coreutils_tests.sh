@@ -526,5 +526,20 @@ chk uniq_long_len "$(cu uniq "$TMP/longlines" | head -n 1 | wc -c)" "1051"
 chk cut_long_c "$(cu cut -c 700-701,1050 "$TMP/longlines" | head -n 1)" "aZb"
 chk cut_long_f "$(cu cut -dZ -f1 "$TMP/longlines" | head -n 1 | wc -c)" "701"
 
+# ---- 0.1.871 : od types 2/4/8 octets, -An, adresse finale ------
+printf 'ABCDEFGHIJKLMNOPQRST' > "$TMP/od20"
+chk od_tx2 "$(cu od -tx2 "$TMP/od20" | tr '\n' '|')" "0000000 4241 4443 4645 4847 4a49 4c4b 4e4d 504f|0000020 5251 5453|0000024|"
+chk od_tx4 "$(cu od -tx4 "$TMP/od20" | tr '\n' '|')" "0000000 44434241 48474645 4c4b4a49 504f4e4d|0000020 54535251|0000024|"
+chk od_to2 "$(cu od -to2 "$TMP/od20" | tr '\n' '|')" "0000000 041101 042103 043105 044107 045111 046113 047115 050117|0000020 051121 052123|0000024|"
+chk od_tu2 "$(cu od -tu2 "$TMP/od20" | tr '\n' '|')" "0000000 16961 17475 17989 18503 19017 19531 20045 20559|0000020 21073 21587|0000024|"
+chk od_td2 "$(cu od -td2 "$TMP/od20" | tr '\n' '|')" "0000000  16961  17475  17989  18503  19017  19531  20045  20559|0000020  21073  21587|0000024|"
+chk od_an_tx2 "$(printf ABCDE | cu od -An -tx2 | tr '\n' '|')" " 4241 4443 0045|"
+chk od_an_tx4 "$(printf ABCDE | cu od -An -tx4 | tr '\n' '|')" " 44434241 00000045|"
+chk od_an_td2 "$(printf ABCDE | cu od -An -td2 | tr '\n' '|')" "  16961  17475     69|"
+chk od_an_tc "$(printf ABC | cu od -An -tc | tr '\n' '|')" "   A   B   C|"
+chk od_td_neg "$(printf '\377' | cu od -An -td1 | tr '\n' '|')" "   -1|"
+cu od -tz2 "$TMP/od20" >/dev/null 2>&1
+chk od_bad_type "$?" "1"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

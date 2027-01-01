@@ -1941,12 +1941,8 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                     mk_seterr(db, line, "missing variable name");
                     return MAKE_ERR_SYNTAX;
                 }
-                for (int k = 0; expname[k]; k++) {
-                    if (mk_isspace(expname[k])) {
-                        mk_seterr(db, line, "invalid variable name");
-                        return MAKE_ERR_SYNTAX;
-                    }
-                }
+                /* GNU make allows expanded variable names containing
+                 * spaces, e.g. NAME = foo bar then define $(NAME). */
                 mk_copy(hs, (int)sizeof hdr, expname);
             }
             mk_copy(defname, (int)sizeof defname, hs);

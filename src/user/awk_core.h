@@ -46,7 +46,7 @@ enum aw_tok_kind {
     T_COMMA, T_DOLLAR, T_QUESTION, T_COLON,
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT, T_POW,
     T_ASSIGN, T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ, T_MODEQ,
-    T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_AND, T_OR, T_NOT,
+    T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_AND, T_OR, T_PIPE, T_NOT,
     T_MATCH, T_NMATCH, T_INC, T_DEC,
     T_BEGIN, T_END, T_IF, T_ELSE, T_WHILE, T_FOR, T_DO, T_IN,
     T_BREAK, T_CONTINUE, T_NEXT, T_EXIT, T_PRINT, T_PRINTF, T_DELETE,
@@ -164,6 +164,11 @@ struct aw_engine {
     int (*write_fn)(void *ctx, const char *target, int append,
                     const char *s, int len);
     void *write_ctx;
+    /* system(cmd) and "cmd" | getline bridges (awk.c supplies them). */
+    int (*system_fn)(void *ctx, const char *cmd);
+    void *system_ctx;
+    int (*pipe_getline_fn)(void *ctx, const char *cmd, char *buf, int cap);
+    void *pipe_ctx;
 };
 
 struct aw_val {
@@ -976,6 +981,10 @@ static inline int aw_tokenize(struct aw_engine *e, const char *s)
             if (aw_push_tok(e, T_AND, NULL, 0) < 0) return -1;
             i += 2; regex_ok = 1; continue;
         }
+        if (c == '|' && s[i + 1] != '|') {
+            if (aw_push_tok(e, T_PIPE, NULL, 0) < 0) return -1;
+            i++; regex_ok = 1; continue;
+        }
         if (c == '|' && s[i + 1] == '|') {
             if (aw_push_tok(e, T_OR, NULL, 0) < 0) return -1;
             i += 2; regex_ok = 1; continue;
@@ -1556,6 +1565,27 @@ static inline int aw_parse_expr(struct aw_engine *e)
     int left = aw_parse_ternary(e);
     if (left < 0)
         return -1;
+    while (aw_cur(e) == T_PIPE) {
+        aw_advance(e);
+        if (aw_cur(e) != T_GETLINE)
+            return aw_errcpy(e, "expected getline after |");
+        aw_advance(e);
+        int pvar = -1;
+        if (aw_cur(e) == T_IDENT) {
+            pvar = aw_new_node(e, NK_VAR);
+            if (pvar < 0)
+                return -1;
+            aw_copy(e->nodes[pvar].text, AW_STR, e->toks[e->pos].text);
+            aw_advance(e);
+        }
+        int pn = aw_new_node(e, NK_GETLINE);
+        if (pn < 0)
+            return -1;
+        e->nodes[pn].a = pvar;
+        e->nodes[pn].b = -1;
+        e->nodes[pn].c = left;
+        left = pn;
+    }
     if (aw_is_assign_op(aw_cur(e))) {
         int op = aw_cur(e);
         aw_advance(e);
@@ -2418,6 +2448,15 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
     const char *fn = n->text;
     int args = n->a;
 
+    if (aw_streq(fn, "system")) {
+        struct aw_val cv;
+        if (aw_arg_get(e, args, 0, &cv) < 0)
+            return -1;
+        void *sctx = e->system_ctx != NULL ? e->system_ctx : e->getline_ctx;
+        int sr = e->system_fn != NULL ? e->system_fn(sctx, cv.s) : -1;
+        aw_long_str(out->s, sr);
+        return 0;
+    }
             if (aw_streq(fn, "length")) {
         struct aw_val v;
         int an = aw_arg_node(e, args, 0);
@@ -2921,6 +2960,28 @@ static inline int aw_eval(struct aw_engine *e, int node, struct aw_val *out)
     case NK_CALL:
         return aw_eval_call(e, n, out);
     case NK_GETLINE: {
+        if (n->c >= 0) {
+            struct aw_val pv;
+            if (aw_eval(e, n->c, &pv) < 0)
+                return -1;
+            if (e->pipe_getline_fn == NULL)
+                return aw_errcpy(e, "command pipe getline not available");
+            void *pctx = e->pipe_ctx != NULL ? e->pipe_ctx : e->getline_ctx;
+            char pline[AW_LINE];
+            int pr = e->pipe_getline_fn(pctx, pv.s, pline, (int)sizeof pline);
+            if (pr > 0) {
+                aw_var_set_num_raw(e, "NR",
+                    aw_num_prefix(aw_var_get(e, "NR")) + 1);
+                if (n->a >= 0) {
+                    aw_var_set_raw(e, e->nodes[n->a].text, pline);
+                } else {
+                    aw_copy(e->rec, AW_LINE, pline);
+                    aw_split_record(e);
+                }
+            }
+            aw_long_str(out->s, pr < 0 ? -1 : pr);
+            return 0;
+        }
         if (e->getline_fn == NULL)
             return aw_errcpy(e, "getline not available");
         char fbuf[AW_STR];

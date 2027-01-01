@@ -202,6 +202,19 @@ r=$(tr '\n' ',' < /tmp/ttrout)
 check awk_print_redirect "$r" "one,x,two,"
 rm -f /tmp/ttrout
 
+# 0.1.871: classes Unicode CJK, kana, hangul, extension B.
+printf '\346\274\242\345\255\227\343\201\202\343\202\242\352\260\200\nabc\n' > /tmp/ttcjk
+r=$(LC_ALL=fr_FR.UTF-8 grep -c '^[[:alpha:]]*$' /tmp/ttcjk)
+check grep_utf8_cjk_alpha "$r" 2
+r=$(LC_ALL=C grep -c '^[[:alpha:]]*$' /tmp/ttcjk)
+check grep_utf8_cjk_alpha_c "$r" 1
+r=$(printf '\346\274\242\345\255\227\n' | LC_ALL=fr_FR.UTF-8 sed 's/[[:alpha:]]/./g')
+check sed_utf8_cjk_class "$r" ".."
+r=$(printf '\360\240\200\200\n' | LC_ALL=fr_FR.UTF-8 grep -c '^[[:alpha:]]$')
+check grep_utf8_extb_alpha "$r" 1
+r=$(printf '\360\240\200\200\n' | LC_ALL=C grep -c '^[[:alpha:]]$')
+check grep_utf8_extb_alpha_c "$r" 0
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

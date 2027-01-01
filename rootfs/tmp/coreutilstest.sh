@@ -258,6 +258,21 @@ r=$(gunzip -c /tmp/cu_cat.gz | tr '\n' ',')
 check gunzip_concat "$r" "first,second,"
 rm -f /tmp/cu_long /tmp/cu_m1 /tmp/cu_m2 /tmp/cu_cat.gz
 
+# 0.1.871: od types 2/4/8 octets, -An, adresse finale.
+printf 'ABCDEFGHIJKLMNOPQRST' > /tmp/cud/od20
+check od_tx2 "$(od -tx2 /tmp/cud/od20 | tr '\n' '|')" "0000000 4241 4443 4645 4847 4a49 4c4b 4e4d 504f|0000020 5251 5453|0000024|"
+check od_tx4 "$(od -tx4 /tmp/cud/od20 | tr '\n' '|')" "0000000 44434241 48474645 4c4b4a49 504f4e4d|0000020 54535251|0000024|"
+check od_to2 "$(od -to2 /tmp/cud/od20 | tr '\n' '|')" "0000000 041101 042103 043105 044107 045111 046113 047115 050117|0000020 051121 052123|0000024|"
+check od_tu2 "$(od -tu2 /tmp/cud/od20 | tr '\n' '|')" "0000000 16961 17475 17989 18503 19017 19531 20045 20559|0000020 21073 21587|0000024|"
+check od_td2 "$(od -td2 /tmp/cud/od20 | tr '\n' '|')" "0000000  16961  17475  17989  18503  19017  19531  20045  20559|0000020  21073  21587|0000024|"
+check od_an_tx2 "$(printf ABCDE | od -An -tx2 | tr '\n' '|')" " 4241 4443 0045|"
+check od_an_tx4 "$(printf ABCDE | od -An -tx4 | tr '\n' '|')" " 44434241 00000045|"
+check od_an_td2 "$(printf ABCDE | od -An -td2 | tr '\n' '|')" "  16961  17475     69|"
+check od_an_tc "$(printf ABC | od -An -tc | tr '\n' '|')" "   A   B   C|"
+check od_td_neg "$(printf '\377' | od -An -td1 | tr '\n' '|')" "   -1|"
+od -tz2 /tmp/cud/od20 >/dev/null 2>&1
+check od_bad_type "$?" 1
+
 if [ $bad = 0 ]; then
     echo "coretest: ALL OK ($ok checks)"
 else

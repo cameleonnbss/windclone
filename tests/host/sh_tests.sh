@@ -410,6 +410,33 @@ done
 hd20want=${hd20want%?}
 run heredoc_20_bodies 0 "$hd20want" "$hd20"
 
+# ---- 0.1.871 : shell POSIX, expansions, redirections, divergences ----
+run sh_param_empty_unquoted 0 '2|y|x' 'u=; v=abc; set -- ${u} ${v:+y} ${u:+y} ${u-x} ${u+x} $u; echo "$#|$1|$2"'
+run sh_param_word_ops 0 'x||x|||x|x|' 'unset u; v=; echo "${u-x}|${u+x}|${u:-x}|${u:+x}|${v-x}|${v+x}|${v:-x}|${v:+x}"'
+run sh_tilde 0 '/home/test
+/home/test/x
+/root
+/home/test/y' 'HOME=/home/test; echo ~; echo ~/x; echo ~root; x=~/y; echo $x'
+run sh_read_escape 0 '[a b][c]' 'printf '\''a\134 b c\n'\'' | { read x y; echo "[$x][$y]"; }'
+run sh_read_cont 0 '[abcd][ef]' 'printf '\''ab\134\ncd ef\n'\'' | { read x y; echo "[$x][$y]"; }'
+run sh_read_ifs 0 '[x][y:z]' 'printf '\''x:y:z\n'\'' | { IFS=: read a b; echo "[$a][$b]"; }'
+run sh_noglob 0 'a.txt b.txt
+*
+f
+a.txt b.txt' 'mkdir -p '"$TMP"'/ng; : > '"$TMP"'/ng/a.txt; : > '"$TMP"'/ng/b.txt; cd '"$TMP"'/ng; echo *; set -f; echo *; echo $-; set +f; echo *'
+run sh_fd3_exec 0 'out' 'exec 3>'"$TMP"'/fd3; echo out >&3; exec 3>&-; cat '"$TMP"'/fd3'
+run sh_clobber 0 'new' 'echo old >'"$TMP"'/clobberfile; echo new >|'"$TMP"'/clobberfile; cat '"$TMP"'/clobberfile'
+run sh_arith_div0 2 '' 'echo $((1/0)); echo after'
+run sh_param_q 2 '' 'unset v; echo ${v:?oops}; echo after'
+run sh_cd_err 0 'rc=2' 'cd /nonexistent_xyz 2>/dev/null; echo rc=$?'
+run sh_cmdsub_case 0 'A' 'r=$(case x in x) echo A;; *) echo O;; esac); echo $r'
+xout=$(PATH=/usr/bin:/bin "$SH" -c 'set -x; echo hi' 2>"$TMP/xerr" </dev/null); xst=$?
+if [ "$xst" = 0 ] && [ "$xout" = hi ] && [ "$(cat "$TMP/xerr")" = '+ echo hi' ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL sh_xtrace: status=$xst out=[$xout] err=[$(cat "$TMP/xerr")]"
+fi
+
 # Differential check against the host /bin/sh (dash) on POSIX cases.
 if [ -x /bin/sh ]; then
     for scr in \

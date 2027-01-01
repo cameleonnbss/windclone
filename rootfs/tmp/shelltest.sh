@@ -438,6 +438,56 @@ EOF
 )
 check heredoc_3000 x "${#r}" 3000
 
+# 0.1.871: expansions POSIX, chemins, read, set -f/-x, exec fd3, >|, erreurs.
+u=
+v=abc
+set -- ${u} ${v:+y} ${u:+y} ${u-x} ${u+x} $u
+check param_empty_unquoted x "$#|$1|$2" '2|y|x'
+unset u
+v=
+r="${u-x}|${u+x}|${u:-x}|${u:+x}|${v-x}|${v+x}|${v:-x}|${v:+x}"
+check param_word_ops x "$r" 'x||x|||x|x|'
+HOME=/home/test
+r=$(echo ~); check tilde_home x "$r" /home/test
+r=$(echo ~/x); check tilde_slash x "$r" /home/test/x
+r=$(echo ~root); check tilde_user x "$r" /root
+x=~/y; check tilde_assign x "$x" /home/test/y
+r=$(printf 'a\134 b c\n' | { read x y; echo "[$x][$y]"; })
+check read_escape x "$r" '[a b][c]'
+r=$(printf 'ab\134\ncd ef\n' | { read x y; echo "[$x][$y]"; })
+check read_cont x "$r" '[abcd][ef]'
+r=$(printf 'x:y:z\n' | { IFS=: read a b; echo "[$a][$b]"; })
+check read_ifs x "$r" '[x][y:z]'
+mkdir -p /tmp/shng; : > /tmp/shng/a.txt; : > /tmp/shng/b.txt
+r=$(cd /tmp/shng; echo *); check glob_on x "$r" 'a.txt b.txt'
+r=$(cd /tmp/shng; set -f; echo *); check noglob x "$r" '*'
+r=$(cd /tmp/shng; set -f; echo $-; set +f; echo *); check set_f_flags x "$r" "f
+a.txt b.txt"
+rm -rf /tmp/shng
+exec 3>/tmp/shfd3
+echo out >&3
+exec 3>&-
+r=$(cat /tmp/shfd3); check fd3_exec x "$r" out
+rm -f /tmp/shfd3
+echo old >/tmp/shcl; echo new >|/tmp/shcl
+r=$(cat /tmp/shcl); check clobber x "$r" new
+rm -f /tmp/shcl
+r=$( (echo $((1/0)); echo after) 2>/dev/null ); st=$?
+check arith_div0 x "$st:$r" '2:'
+unset v
+r=$( (echo ${v:?oops}; echo after) 2>/dev/null ); st=$?
+check param_q x "$st:$r" '2:'
+(cd /nonexistent_xyz) 2>/dev/null; st=$?
+check cd_err x "$st" 2
+r=$( (set -x; echo hi) 2>/tmp/shtr ); st=$?
+l=$(head -n 1 /tmp/shtr)
+check xtrace x "$st:$r:$l" '0:hi:+ echo hi'
+rm -f /tmp/shtr
+r=$( (trap 'echo E' EXIT; echo A; exit 5) )
+st=$?
+check trap_exit_real x "$st:$r" "5:A
+E"
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else

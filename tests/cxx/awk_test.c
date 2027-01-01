@@ -155,6 +155,101 @@ static int run_awk_loc(const char *locale, const char *program,
     return 0;
 }
 
+/* Mock callbacks for system(cmd) and "cmd" | getline (0.1.871). */
+static char mock_sys_cmd[128];
+static int mock_sys_calls;
+static int mock_sys_status;
+static char mock_close_cmd[128];
+static int mock_close_calls;
+static int mock_close_status;
+static const char *mock_pipe_lines[4];
+static int mock_pipe_count;
+static int mock_pipe_pos;
+static char mock_pipe_cmd[128];
+
+static int mock_system_cb(void *ctx, const char *cmd)
+{
+    (void)ctx;
+    mock_sys_calls++;
+    strncpy(mock_sys_cmd, cmd, sizeof mock_sys_cmd - 1);
+    mock_sys_cmd[sizeof mock_sys_cmd - 1] = '\0';
+    return mock_sys_status;
+}
+
+static int mock_pipe_cb(void *ctx, const char *cmd, char *buf, int cap)
+{
+    (void)ctx;
+    strncpy(mock_pipe_cmd, cmd, sizeof mock_pipe_cmd - 1);
+    mock_pipe_cmd[sizeof mock_pipe_cmd - 1] = '\0';
+    if (mock_pipe_pos >= mock_pipe_count)
+        return 0;
+    const char *l = mock_pipe_lines[mock_pipe_pos++];
+    int n = (int)strlen(l);
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(buf, l, (size_t)n);
+    buf[n] = '\0';
+    return 1;
+}
+
+static int mock_close_cb(void *ctx, const char *cmd)
+{
+    (void)ctx;
+    mock_close_calls++;
+    strncpy(mock_close_cmd, cmd, sizeof mock_close_cmd - 1);
+    mock_close_cmd[sizeof mock_close_cmd - 1] = '\0';
+    return mock_close_status;
+}
+
+static void mock_reset(void)
+{
+    mock_sys_cmd[0] = '\0';
+    mock_sys_calls = 0;
+    mock_sys_status = 0;
+    mock_close_cmd[0] = '\0';
+    mock_close_calls = 0;
+    mock_close_status = 0;
+    mock_pipe_cmd[0] = '\0';
+    mock_pipe_count = 0;
+    mock_pipe_pos = 0;
+}
+
+static int run_awk_mock(const char *program, const char *expect,
+                        const char *name)
+{
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    eng.system_fn = mock_system_cb;
+    eng.system_ctx = NULL;
+    eng.pipe_getline_fn = mock_pipe_cb;
+    eng.pipe_ctx = NULL;
+    eng.close_fn = mock_close_cb;
+    if (aw_parse(&eng, program) < 0) {
+        printf("FAIL %s: parse error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (aw_run_begin(&eng) < 0) {
+        printf("FAIL %s: runtime error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (aw_run_end(&eng) < 0) {
+        printf("FAIL %s: runtime error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (strcmp(outbuf, expect) != 0) {
+        printf("FAIL %s: output mismatch\n  expected: %s\n  got:      %s\n",
+               name, expect, outbuf);
+        failures++;
+        return -1;
+    }
+    return 0;
+}
+
 static void check_fail(const char *program, const char *input,
                        const char *name)
 {
@@ -436,6 +531,45 @@ int main(void)
             NULL, "2 5\n", 0, "length-array");
     run_awk("BEGIN { print (3 > 2), (2 > 1), 2 < 3 }",
             NULL, "1 1 1\n", 0, "print-paren-compare");
+
+    /* system(cmd) builtin and command pipes "cmd" | getline (0.1.871). */
+    mock_reset();
+    mock_sys_status = 7;
+    run_awk_mock("BEGIN { print system(\"exit 7\") }", "7\n",
+                 "awk-system-status");
+    if (mock_sys_calls != 1 || strcmp(mock_sys_cmd, "exit 7") != 0)
+        fail_msg("awk-system-command", "callback got wrong command or count");
+    mock_reset();
+    mock_pipe_lines[0] = "alpha";
+    mock_pipe_lines[1] = "beta";
+    mock_pipe_count = 2;
+    run_awk_mock("BEGIN { while ((\"gen\" | getline x) > 0) print \"[\" x \"]\";"
+                 " print NR }", "[alpha]\n[beta]\n2\n",
+                 "awk-pipe-getline-var");
+    if (strcmp(mock_pipe_cmd, "gen") != 0)
+        fail_msg("awk-pipe-command", "callback got wrong command");
+    mock_reset();
+    mock_pipe_lines[0] = "one two three";
+    mock_pipe_count = 1;
+    run_awk_mock("BEGIN { \"gen\" | getline; print NR, NF, $2, $0 }",
+                 "1 3 two one two three\n", "awk-pipe-getline-record");
+    mock_reset();
+    mock_pipe_lines[0] = "only";
+    mock_pipe_count = 1;
+    run_awk_mock("BEGIN { \"gen\" | getline x; print x;"
+                 " r = (\"gen\" | getline y); print r, y }",
+                 "only\n0 \n", "awk-pipe-getline-eof");
+    mock_reset();
+    mock_pipe_lines[0] = "z";
+    mock_pipe_count = 1;
+    mock_close_status = 42;
+    run_awk_mock("BEGIN { \"gen\" | getline x; print close(\"gen\") }",
+                 "42\n", "awk-pipe-close");
+    if (mock_close_calls != 1 || strcmp(mock_close_cmd, "gen") != 0)
+        fail_msg("awk-pipe-close-callback", "close callback not called right");
+    mock_reset();
+    run_awk_mock("BEGIN { x = (\"a\" \"b\" | getline v); print x, v }",
+                 "0 \n", "awk-pipe-getline-concat");
 
     /* Error paths: syntax errors and runtime errors must fail cleanly. */
     check_fail("BEGIN { return 1 }", NULL, "return-outside-function");

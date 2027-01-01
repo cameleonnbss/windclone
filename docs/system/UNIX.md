@@ -470,7 +470,12 @@ New Unix tools added by the Unix base:
   invalid UTF-8 bytes are treated as one-byte code points. Since 0.1.868
   character classes, ranges and case mapping also cover Latin Extended-B,
   Greek (basic and accented letters) and Cyrillic (basic alphabet and paired
-  extensions); other scripts (CJK and the rest) are still not letters.
+  extensions). Since 0.1.873 (issue #294) `lu_cp_alpha` also covers
+  Hiragana, Katakana, Hangul (jamo and syllables), CJK Extension A, CJK
+  unified ideographs, compatibility ideographs, Extensions B-F, Bopomofo
+  and Yi (upper/lower mappings are identity for these scripts). Other
+  scripts (Arabic, Hebrew, Devanagari, Thai, ...) remain non-letters; there
+  is still no full Unicode table.
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
@@ -607,8 +612,13 @@ New Unix tools added by the Unix base:
   comparison (`print (3 > 2)`).
   Honest limits: values are 64-bit signed integers and strings (no floating
   point — userland is built without SSE/x87); integers only in source, no
-  decimal literals; arrays cannot be passed to user functions; no `system()`,
-  no `| "cmd"` or `"cmd" | getline` pipes, no `%f`/`%e` conversion.
+  decimal literals; arrays cannot be passed to user functions; no output
+  pipe `print | "cmd"`; no `%f`/`%e` conversion. Since 0.1.873 (issue
+  #294) `system(cmd)` (exit status, `/bin/sh -c` via callback) and input
+  pipes `"cmd" | getline [var]` with `close(cmd)` work: up to 8 commands,
+  each output captured in `/tmp/.awkcmd_<pid>_<slot>` then read line by
+  line (not a concurrent stream); `NR` increments, `var` given leaves
+  `$0`/`NF` unchanged, otherwise `$0`/`NF` update.
   Locales (0.1.668, issue #113): `LC_ALL` > `LC_CTYPE` > `LANG` as for
   `grep`/`sed`; `C`/`POSIX` keep the legacy byte semantics (length/substr/
   index in bytes, ASCII `FS`, byte comparison). `en_US.UTF-8`/`fr_FR.UTF-8`
@@ -1438,8 +1448,11 @@ New Unix tools added by the Unix base:
     ASCII ou données, sur les 600 premiers octets).
 
   Limites : ces outils sont des programmes natifs sans libc ni flottants ;
-  `join` et `diff` chargent tout en mémoire (200 lignes) ; `od` ne fait pas
-  les mots 2 octets de GNU od ; `cut`/`uniq` lisent des lignes de 4096 octets
+  `join` et `diff` chargent tout en mémoire (200 lignes) ; `od` comprend
+  `-t[xodu][1248]`, `-tc`, `-An`/`-A n` (16 octets par ligne, little-endian,
+  mot partiel complété par des zéros, adresse finale octale ; 0.1.873) mais
+  pas les types flottants ni la suppression `*` des lignes identiques ;
+  `cut`/`uniq` lisent des lignes de 4096 octets
   au plus et `cut` accepte des positions jusqu'a 4096 (0.1.868 ; c'etait 512
   octets et 256 positions) ; le test d'execution reelle en QEMU reste a faire
   sur une machine avec QEMU (le bac a sable n'en a pas).
@@ -2493,9 +2506,61 @@ Lot suivant les manques de la base Unix apres 0.1.862 (base main 0.1.867
   `build/sh_core_test` 57 -> 69/0. Scripts ISO mis a jour (`rootfs/tmp/
   shelltest.sh`, `texttest.sh`, `coreutilstest.sh`) mais non rejoues en QEMU
   ici (QEMU/xorriso/nasm absents du bac a sable).
-- Limites restantes : classes du shell en mode `C` limitees a l'ASCII et aux
-  octets ; autres ecritures Unicode (CJK, etc.) non couvertes ; `awk` reste
-  en entiers sans `system()` ni tubes `"cmd" | getline` ; `make` ne gere pas
-  un nom de `define` calcule contenant des espaces ; `gzip` garde ses tampons
-  de 1 Mio / 1,25 Mio ; `sh` garde les notifications de taches seulement en
-  interactif.
+- Limites restantes a ce lot (traitees depuis par 0.1.873 pour les classes
+  CJK, `awk` `system()`/`"cmd" | getline` et le nom de `define` avec
+  espaces) : classes du shell en mode `C` limitees a l'ASCII et aux octets ;
+  `gzip` garde ses tampons de 1 Mio / 1,25 Mio ; `sh` garde les
+  notifications de taches seulement en interactif.
+
+## Base Unix 0.1.873 : cinq manques UNIX.md, shell POSIX et rejeu ISO (issue #294)
+
+Lot sur main 0.1.872 (branche `freebuff/unix-base-873`).
+
+- Les cinq manques traites : (1) `locale_utf8.h` couvre desormais en classe
+  `alpha` Hiragana, Katakana, Hangul (jamo et syllabes), CJK Extension A,
+  ideogrammes unifies, compatibilite, Extensions B-F, Bopomofo et Yi
+  (majuscules/minuscules identite) ; `grep`, `sed`, `awk` et le shell en
+  profitent en UTF-8, `C`/`POSIX` reste octet. (2) `awk` `system(cmd)` reel
+  via callback `system_fn` et le pont `/bin/sh -c` de `awk.c`
+  (`wc_spawn_args`/`wc_waitpid`), retourne le statut de sortie. (3) `awk`
+  `"cmd" | getline [var]` et `close(cmd)` : jeton `T_PIPE`, noeud
+  `NK_GETLINE` avec commande, callback `pipe_getline_fn` dans `awk.c`
+  (8 tubes max, sortie capturee dans `/tmp/.awkcmd_<pid>_<slot>` puis lue
+  ligne a ligne, pas de flux concurrent), `NR` incremente, `var` fourni
+  laisse `$0`/`NF` intacts sinon met a jour `$0`/`NF`, `close()` ferme et
+  supprime le temporaire ; `print | "cmd"` reste absent. (4) `make` accepte
+  un nom de `define` calcule avec espaces (`NAME = foo bar` puis
+  `define $(NAME)`) et `$(foo bar)`, `$(origin foo bar)`, `$(flavor foo
+  bar)`, en recursif et simple ; les noms invalides et `define X ??` sont
+  toujours refuses. (5) `od` comprend `-t[xodu][1248]`, `-tc`, `-An`/`-A n` :
+  16 octets par ligne, little-endian, mot partiel complete par des zeros,
+  largeurs GNU (`x` 2/4/8/16, `o` 3/6/11/22, `u` 3/5/10/20, `d` 4/6/11/20),
+  adresse finale octale ; 204 cas compares a GNU od 9.4 localement, 0
+  difference ; types flottants et suppression `*` des lignes identiques non
+  implementes.
+- Shell POSIX (`src/user/sh.c`) : les expansions non quotees vides ne
+  creent plus de champ vide (`u=; set -- ${u} ${u:+y} $u` -> 0 champ),
+  `${var-word}`/`${var+alt}` sans colon corrects, expansion tilde `~`,
+  `~/x`, `~user` (`/etc/passwd`) et `x=~/y` ; `read` gere `IFS`, les
+  echappements `\ ` et la continuation `\<newline>`, `-r` inchange ;
+  `set -f`/`set +f` (noglob), `set -x`/`set +x` (trace `+ ...` sur
+  stderr), `$-` expose `f` et `x` ; redirections `exec 3>fichier`, `N>&-`,
+  `>&N`, `<&N`, `>|` et fermeture de descripteur ; `$((1/0))` et
+  `${v:?msg}` affichent l'erreur et sortent en rc 2 sans executer la
+  commande ; `cd` en erreur renvoie 2 ; substitution de commande contenant
+  un `case` (parentheses de motifs) analyse correctement ; taille des champs
+  et variables portee a 4096 (here-doc de 3000 octets via variable). Here-doc
+  (corps 5000 octets, 20 corps, quote/non quote, substitution), here-string
+  `<<<` et traps reels `EXIT`/`INT`/`TERM` (execution puis reprise,
+  `trap '' TERM`, sous-shell) etaient deja couverts par 0.1.860/0.1.868 et
+  sont rejoues.
+- Preuves hotes : `tests/host/sh_tests.sh` 190 -> 204/0 (differentiel dash),
+  `tests/host/text_tests.sh` 355 -> 361/0, `tests/host/coreutils_tests.sh`
+  295 -> 306/0, `tests/host/toybox_tests.sh` 78 ok,
+  `build/awk_host_test` 96 -> 102/0, `build/make_host_test` 200 -> 209/209,
+  `build/sh_core_test` 69/0.
+- Limites restantes : scripts Unicode autres que ceux couverts (arabe,
+  hebreu, devanagari, thai, ...) non lettres ; `awk` sans `print | "cmd"`,
+  sans flottants, nettoyage des tubes seulement en sortie normale ;
+  `make` sans `override` ; `od` sans types flottants ni suppression `*` ;
+  `gzip` garde ses tampons de 1 Mio / 1,25 Mio.

@@ -32,5 +32,7 @@
  * traductions dediees, boites Ouvrir / Enregistrer sous enrichies :
  * voisinage, colonnes Nom/Type/Taille, clic fichier -> champ Nom). */
 
-#define WC_VERSION "0.1.872"
+/* 0.1.873 : base Unix, cinq manques UNIX.md (classes Unicode CJK/kana/hangul, awk system() et "cmd" | getline, make define calcule avec espaces, od types 1/2/4/8 octets), shell POSIX et divergences /bin/sh. */
+
+#define WC_VERSION "0.1.873"
 #endif

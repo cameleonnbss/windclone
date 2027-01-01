@@ -1916,6 +1916,65 @@ static void test_override_and_computed_define(void)
           "override define with a literal name works");
 }
 
+static void test_computed_define_spaces(void)
+{
+    struct make_db db;
+    char e[MK_VAL_MAX];
+    const char *src =
+        "NAME = foo bar\n"
+        "define $(NAME)\n"
+        "$(LATE) tail\n"
+        "endef\n"
+        "define $(NAME) :=\n"
+        "simple body\n"
+        "endef\n"
+        "SM = alpha beta\n"
+        "define $(SM) EXTRA\n"
+        "endef\n";
+    mk_init(&db);
+    check(mk_parse(&db, src, (unsigned long)strlen(src)) == MAKE_ERR_SYNTAX,
+          "define with trailing garbage after computed name is rejected");
+    const char *good =
+        "NAME = foo bar\n"
+        "LATE = later\n"
+        "define $(NAME)\n"
+        "$(LATE) tail\n"
+        "endef\n"
+        "check = $(foo bar)\n";
+    mk_init(&db);
+    check(mk_parse(&db, good, (unsigned long)strlen(good)) == MAKE_OK,
+          "define with computed name containing spaces parses");
+    check(mk_expand(&db, "$(foo bar)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+              == MAKE_OK && strcmp(e, "later tail") == 0,
+          "computed define with spaces is referenced and recursive");
+    check(mk_expand(&db, "$(origin foo bar)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "file") == 0,
+          "origin reports computed name with spaces");
+    check(mk_expand(&db, "$(flavor foo bar)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "recursive") == 0,
+          "flavor reports recursive computed name with spaces");
+
+    const char *simple_src =
+        "NAME = foo bar\n"
+        "V = one\n"
+        "define $(NAME) :=\n"
+        "$(V) fixed\n"
+        "endef\n"
+        "V = two\n";
+    mk_init(&db);
+    check(mk_parse(&db, simple_src, (unsigned long)strlen(simple_src)) == MAKE_OK,
+          "simple computed define with spaces parses");
+    check(mk_expand(&db, "$(foo bar)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+              == MAKE_OK && strcmp(e, "one fixed") == 0,
+          "simple computed define expands body at definition time");
+    check(mk_expand(&db, "$(flavor foo bar)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "simple") == 0,
+          "flavor reports simple computed name with spaces");
+    check(mk_expand(&db, "$(origin foo bar)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "file") == 0,
+          "origin reports simple computed name with spaces");
+}
+
 int main(void)
 {
     test_parse_and_build();
@@ -1933,6 +1992,7 @@ int main(void)
     test_define_foreach_origin();
     test_origin_values();
     test_override_and_computed_define();
+    test_computed_define_spaces();
     test_shell_function();
     test_order_only_and_cond_recipes();
     test_real_pattern_project();
