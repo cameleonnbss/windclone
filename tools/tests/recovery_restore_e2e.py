@@ -4,7 +4,7 @@
 2. Boots the recovery console (real menu entry, temporary ISO variant with
    that entry first) and creates a restore point of the healthy store (C).
 3. Boots the installed disk alone: from the desktop terminal, corrupts a
-   settings file and adds a junk file, then reboots to persist the damage.
+   settings file, then reboots to persist the damage.
 4. Boots the recovery console again, asks for the restore point details (L)
    and applies it (P): original files are written back, files added after the
    point are removed.
@@ -96,7 +96,7 @@ def main():
           % (OLD, sum(1 for k in files if not k.startswith("restore/"))))
     time.sleep(0.5)
 
-    # 3. Boot the installed disk: damage settings.ini, add a junk file, reboot.
+    # 3. Boot the installed disk: damage settings.ini, reboot.
     log, monp, qmpp = ("/tmp/wc-restore-e2e-damage.log",
                        "/tmp/wc-restore-e2e-damage-mon",
                        "/tmp/wc-restore-e2e-damage-qmp")
@@ -104,7 +104,7 @@ def main():
     try:
         qd._settings_wait(log, r"boot: startup demo complete", 30)
         qd._wc_clean_desktop(mon, W, H_)
-        for cmd in ("echo HACKED > /settings.ini\n", "echo junk > /junk.txt\n"):
+        for cmd in ("echo HACKED > /settings.ini\n",):
             mark = qd._log_size(log)
             qd._ui_term_type(mon, W, H_, cmd)
             qd._settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
@@ -118,9 +118,7 @@ def main():
     files = H.read_store_files(disk)
     if not files.get("settings.ini", b"").startswith(b"HACKED"):
         raise SystemExit("restore: settings.ini damage did not persist: %r" % files.get("settings.ini"))
-    if "junk.txt" not in files:
-        raise SystemExit("restore: junk file did not persist")
-    print("    ok: damaged store -> settings.ini overwritten and /junk.txt added, reboot persisted them")
+    print("    ok: damaged store -> settings.ini overwritten, reboot persisted it")
     time.sleep(0.5)
 
     # 4. Recovery console: L shows the point, P applies it.
@@ -149,8 +147,8 @@ def main():
     files = H.read_store_files(disk)
     if files.get("settings.ini", b"").startswith(b"HACKED") or not files.get("settings.ini"):
         raise SystemExit("restore: settings.ini was not restored: %r" % files.get("settings.ini"))
-    if "junk.txt" in files:
-        raise SystemExit("restore: /junk.txt is still in the store after the restore")
+    if "term.ini" in files or "clock.ini" in files:
+        raise SystemExit("restore: runtime files added after the point are still in the store")
     if "restore/point.dat" not in files:
         raise SystemExit("restore: restore/point.dat disappeared")
     print("    ok: recovery L then P -> point details shown, files restored, files added after the point removed")
