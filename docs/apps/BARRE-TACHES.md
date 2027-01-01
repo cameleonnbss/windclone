@@ -157,6 +157,19 @@ Scénario QEMU `w11fid804` et captures `docs/screenshots/w11-0.1.808-*.png`.
   `docs/screenshots/w11-0.1.867-*.png`. Le bouton Démarrer utilise la vraie
   icône `WC_ICON_START` (24 px, `resources/icons/free/start/start.ico`).
 
+## Fidélité Windows 11 — 0.1.872
+
+- **Écran « Arrêter ou se connecter »** : le choix correspondant de Win+X
+  ouvre une carte 560×536 centrée sur voile sombre avec la liste des comptes
+  (avatar, nom, badge « Session actuelle ») et quatre boutons : Changer
+  d'utilisateur, Arrêter, Redémarrer, Annuler. Clavier (flèches sur les
+  comptes puis les boutons, Entrée, Échap) et souris. Journaux :
+  `wm: power screen opened accounts=N selected=<nom>`,
+  `wm: power screen accounts ...`, `wm: power screen select <i> <nom>`,
+  `wm: power screen focus <i> <libellé>`,
+  `wm: power screen switch user <nom>`, `wm: power screen cancel|closed`.
+  Scénario `power870` ; captures `captures/w11-872-power-*.png`.
+
 ## Validation 0.1.766 (issue #201)
 
 Le scenario `taskbar766` couvre sur l'ISO 0.1.766 : fenetre Explorateur reduite

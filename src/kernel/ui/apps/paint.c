@@ -189,6 +189,7 @@ static char dlg_dir[128] = "/Users/user";
 static char dlg_buf[128];
 static int  dlg_len = 0;
 static int  dlg_sel = 0;
+static int  dlg_place = 0; /* 1 Ce PC, 2 Voisinage réseau */
 static int  dlg_count = 0;
 static char dlg_names[DLG_MAX][64];
 static char dlg_full[DLG_MAX][128];
@@ -196,10 +197,11 @@ static int  dlg_isdir[DLG_MAX];
 #define PNT_FILTER_N 4
 static const char *const pnt_filter_label[PNT_FILTER_N] = { "Images", "PNG", "BMP", "Tous" };
 static int pnt_filter = 0;
-#define PNT_TREE_MAX 10
+#define PNT_TREE_MAX 14
 static char pnt_tree_name[PNT_TREE_MAX][40];
 static char pnt_tree_full[PNT_TREE_MAX][128];
 static int pnt_tree_count = 0;
+
 static int  esc_state = 0, esc_num = 0, esc_mod = 0;
 static uint64_t esc_tick = 0;
 
@@ -493,9 +495,11 @@ static void pnt_tree_add(const char *name, const char *full) {
     pnt_tree_count++;
 }
 
+static void pnt_places_add(void);
 static void pnt_tree_build(void) {
     pnt_tree_count = 0;
     pnt_tree_add("/", "/");
+    pnt_places_add();
     static const char *const dirs[] = { "Bureau", "docs", "Images", "tmp", "Users", "Users/user", "src" };
     for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]); i++) {
         char full[128]; full[0] = '/'; int o = 1;
@@ -535,6 +539,58 @@ static void pnt_tree_build(void) {
             pnt_tree_add(label, full);
         }
     }
+}
+
+static const char *pnt_kind_label(const char *name, int is_dir)
+{
+    if (is_dir) {
+        int n = 0; while (name[n]) n++;
+        if (n > 0 && name[n - 1] == ':') return tr("dlg_kind_drive");
+        return tr("dlg_kind_folder");
+    }
+    const char *dot = NULL;
+    for (int i = 0; name[i]; i++) if (name[i] == '.') dot = &name[i];
+    if (dot) {
+        if (strcmp(dot, ".txt") == 0 || strcmp(dot, ".TXT") == 0) return tr("dlg_kind_txt");
+        if (strcmp(dot, ".md") == 0 || strcmp(dot, ".MD") == 0) return tr("dlg_kind_md");
+        if (strcmp(dot, ".png") == 0 || strcmp(dot, ".PNG") == 0) return tr("dlg_kind_png");
+        if (strcmp(dot, ".bmp") == 0 || strcmp(dot, ".BMP") == 0) return tr("dlg_kind_bmp");
+        if (strcmp(dot, ".rtf") == 0 || strcmp(dot, ".RTF") == 0) return tr("dlg_kind_rtf");
+    }
+    return tr("dlg_kind_file");
+}
+
+static void pnt_places_add(void)
+{
+    if (pnt_tree_count + 2 > PNT_TREE_MAX) return;
+    char lab[40]; int o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *pc = tr("dlg_nav_pc");
+    for (int i = 0; pc[i] && o < 38; i++) lab[o++] = pc[i];
+    lab[o] = '\0';
+    pnt_tree_add(lab, "@pc");
+    o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *net = tr("dlg_nav_network");
+    for (int i = 0; net[i] && o < 38; i++) lab[o++] = net[i];
+    lab[o] = '\0';
+    pnt_tree_add(lab, "@net");
+}
+
+static void pnt_size_str(const char *full, int is_dir, char *out, int cap)
+{
+    out[0] = '\0';
+    if (is_dir) return;
+    struct wc_stat st;
+    if (vfs_stat(full, &st) < 0) return;
+    char num[24]; int ni = 0; uint64_t v = st.size;
+    if (v == 0) num[ni++] = '0';
+    while (v > 0 && ni < 20) { num[ni++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (ni > 0 && o < cap - 4) out[o++] = num[--ni];
+    const char *u = " o";
+    for (int i = 0; u[i] && o < cap - 1; i++) out[o++] = u[i];
+    out[o] = '\0';
 }
 
 static void dlg_add(const char *name, const char *full, int isdir) {
@@ -692,6 +748,7 @@ static void log_pnt_features(void) {
 }
 
 static void dlg_goto(const char *dir) {
+    dlg_place = 0;
     copy_n(dlg_dir, dir, sizeof dlg_dir);
     dlg_buf[0] = '\0'; dlg_len = 0;
     dlg_refresh();
@@ -707,6 +764,7 @@ static void dlg_goto(const char *dir) {
 
 static void dlg_open(int kind, const char *dir) {
     dialog = kind;
+    dlg_place = 0;
     if (dir && dir[0]) copy_n(dlg_dir, dir, sizeof dlg_dir);
     else copy_n(dlg_dir, "/Users/user", sizeof dlg_dir);
     dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
@@ -714,6 +772,14 @@ static void dlg_open(int kind, const char *dir) {
     if (kind == 1) serial_write("paint: save as (type name, Enter)\n");
     else serial_write("paint: open dialog\n");
     log_pnt_features();
+    serial_write("paint: dialog labels title=");
+    serial_write(kind == 1 ? tr("dlg_save_as") : tr("dlg_open"));
+    serial_write(" col1="); serial_write(tr("dlg_col_name"));
+    serial_write(" col2="); serial_write(tr("dlg_col_type"));
+    serial_write(" col3="); serial_write(tr("dlg_col_size"));
+    serial_write(" nav_pc="); serial_write(tr("dlg_nav_pc"));
+    serial_write(" nav_net="); serial_write(tr("dlg_nav_network"));
+    serial_write("\n");
 }
 
 static void dlg_close(void) {
@@ -1994,6 +2060,17 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
             for (int i = 0; i < pnt_tree_count && i < rows; i++) {
                 int ry = ly + i * 18;
                 if (my >= ry - 2 && my < ry + 16) {
+                    if (pnt_tree_full[i][0] == '@') {
+                        if (pnt_tree_full[i][1] == 'n') {
+                            dlg_place = 2;
+                            serial_write("paint: dialog nav network shares=0\n");
+                            was_left = left; return 1;
+                        }
+                        dlg_goto("/");
+                        dlg_place = 1;
+                        serial_write("paint: dialog nav pc /\n");
+                        was_left = left; return 1;
+                    }
                     dlg_goto(pnt_tree_full[i]);
                     serial_write("paint: dialog tree ");
                     serial_write(pnt_tree_full[i]);
@@ -2009,8 +2086,11 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
                 if (dlg_isdir[i]) {
                     dlg_goto(dlg_full[i]);
                 } else {
-                    copy_n(dlg_buf, dlg_full[i], sizeof dlg_buf);
+                    copy_n(dlg_buf, dlg_names[i], sizeof dlg_buf);
                     dlg_len = (int)strlen(dlg_buf);
+                    serial_write("paint: dialog select ");
+                    serial_write(dlg_names[i]);
+                    serial_write("\n");
                 }
                 was_left = left; return 1;
             }
@@ -2433,18 +2513,18 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 60);
         gfx_fill(dx, dy, dw, dh, P_DIALOG);
         gfx_frame(dx, dy, dw, dh, P_EDGE);
-        gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? "Enregistrer sous" : "Ouvrir", P_INK);
+        gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? tr("dlg_save_as") : tr("dlg_open"), P_INK);
         if (dlg_overwrite) gfx_text_ui(dx + dw - 168, dy + 8, "Remplacer ? (O/N)", gfx_rgb(0xC0, 0x00, 0x00));
         /* address bar */
         gfx_fill(dx + 10, dy + 24, dw - 20, 22, P_FIELD);
         gfx_frame(dx + 10, dy + 24, dw - 20, 22, P_EDGE);
-        gfx_text_ui(dx + 14, dy + 28, "Adresse", P_MUTED);
+        gfx_text_ui(dx + 14, dy + 28, tr("dlg_address"), P_MUTED);
         gfx_text_ui(dx + 60, dy + 28, dlg_dir, w11_accent());
         /* up button + type filters */
         gfx_fill(dx + 10, dy + 52, 74, 24, P_BTN);
         gfx_frame(dx + 10, dy + 52, 74, 24, P_EDGE);
-        gfx_text_ui(dx + 18, dy + 58, "^ Haut", P_INK);
-        gfx_text_ui(dx + 92, dy + 58, "Type :", P_MUTED);
+        gfx_text_ui(dx + 18, dy + 58, tr("dlg_up"), P_INK);
+        gfx_text_ui(dx + 92, dy + 58, tr("dlg_type"), P_MUTED);
         for (int i = 0; i < PNT_FILTER_N; i++) {
             int fx = dx + 140 + i * 110;
             int on = (i == pnt_filter);
@@ -2453,7 +2533,7 @@ void paint_draw(int x, int y, int w, int h) {
             gfx_text_ui(fx + 8, dy + 58, pnt_filter_label[i], on ? gfx_rgb(0xFF, 0xFF, 0xFF) : P_INK);
         }
         /* file name field */
-        gfx_text_ui(dx + 12, dy + 87, "Nom :", P_MUTED);
+        gfx_text_ui(dx + 12, dy + 87, tr("dlg_name"), P_MUTED);
         gfx_fill(dx + 56, dy + 82, dw - 66, 24, P_FIELD);
         gfx_frame(dx + 56, dy + 82, dw - 66, 24, P_EDGE);
         gfx_text_ui(dx + 62, dy + 87, dlg_buf, P_INK);
@@ -2463,7 +2543,7 @@ void paint_draw(int x, int y, int w, int h) {
         int rows = (dh - 114 - 42 - 20) / 18; if (rows > 16) rows = 16; if (rows < 1) rows = 1;
         gfx_fill(dx + 6, ly - 2, 134, rows * 18 + 24, P_FIELD);
         gfx_frame(dx + 6, ly - 2, 134, rows * 18 + 24, P_EDGE);
-        gfx_text_ui(dx + 12, ly + 2, "Arborescence", P_MUTED);
+        gfx_text_ui(dx + 12, ly + 2, tr("dlg_nav_tree"), P_MUTED);
         int ty = ly + 22;
         for (int i = 0; i < pnt_tree_count && i < rows; i++) {
             int ry = ty + i * 18;
@@ -2472,7 +2552,16 @@ void paint_draw(int x, int y, int w, int h) {
         }
         gfx_fill(dx + 144, ly - 2, dw - 150, rows * 18 + 24, P_FIELD);
         gfx_frame(dx + 144, ly - 2, dw - 150, rows * 18 + 24, P_EDGE);
-        gfx_text_ui(dx + 150, ly + 2, "Nom", P_MUTED);
+        int lw = dw - 150, lx = dx + 144;
+        int have_cols = (lw > 380);
+        int ctype = lx + (lw * 45) / 100;
+        int csize = dx + dw - 10;
+        int szw = gfx_text_ui_width(tr("dlg_col_size"));
+        gfx_text_ui(dx + 150, ly + 2, tr("dlg_col_name"), P_MUTED);
+        if (have_cols) {
+            gfx_text_ui(ctype, ly + 2, tr("dlg_col_type"), P_MUTED);
+            gfx_text_ui(csize - szw, ly + 2, tr("dlg_col_size"), P_MUTED);
+        }
         for (int i = 0; i < dlg_count && i < rows; i++) {
             int ry = ty + i * 18;
             if (i == dlg_sel) gfx_fill(dx + 146, ry - 2, dw - 154, 18, P_SEL);
@@ -2481,14 +2570,31 @@ void paint_draw(int x, int y, int w, int h) {
             for (int k = 0; dlg_names[i][k] && li < 92; k++) label[li++] = dlg_names[i][k];
             if (dlg_isdir[i]) label[li++] = ']';
             label[li] = '\0';
-            gfx_text_ui(dx + 150, ry, label, P_INK);
+            if (have_cols) {
+                gfx_text_ui_ellipsis(dx + 150, ry, label, ctype - dx - 156, P_INK);
+                gfx_text_ui_ellipsis(ctype, ry, pnt_kind_label(dlg_names[i], dlg_isdir[i]), csize - szw - ctype - 6, P_MUTED);
+                char sz[24]; pnt_size_str(dlg_full[i], dlg_isdir[i], sz, sizeof sz);
+                if (sz[0]) gfx_text_ui(csize - gfx_text_ui_width(sz), ry, sz, P_MUTED);
+            } else {
+                gfx_text_ui(dx + 150, ry, label, P_INK);
+            }
         }
-        if (dlg_count == 0) gfx_text_ui(dx + 150, ty, "(dossier vide)", P_MUTED);
+        if (dlg_count == 0) gfx_text_ui(dx + 150, ty, tr("dlg_empty"), P_MUTED);
+        if (dlg_place == 2) {
+            const char *nv = tr("dlg_nav_network");
+            const char *nd = tr("dlg_nav_network_desc");
+            int nx = dx + 8;
+            gfx_text_ui(nx, dy + dh - 48, nv, P_INK);
+            nx += gfx_text_ui_width(nv) + 6;
+            gfx_text_ui_ellipsis(nx, dy + dh - 48, nd, dw - 16 - (nx - dx), P_MUTED);
+        } else {
+            gfx_text_ui(dx + 8, dy + dh - 48, tr("dlg_hint"), P_MUTED);
+        }
         int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
         gfx_fill(okx, by, 84, 28, w11_accent());
-        gfx_text_ui(okx + 14, by + 8, dialog == 1 ? "Enregistrer" : "Ouvrir", gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_text_ui(okx + 14, by + 8, dialog == 1 ? tr("dlg_save") : tr("dlg_open"), gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(cx, by, 84, 28, P_BTN); gfx_frame(cx, by, 84, 28, P_EDGE);
-        gfx_text_ui(cx + 18, by + 8, "Annuler", P_INK);
+        gfx_text_ui(cx + 18, by + 8, tr("cancel"), P_INK);
     }
 
     /* image size dialog */

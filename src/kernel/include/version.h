@@ -27,5 +27,10 @@
 
 /* 0.1.870 : jeux/compat .exe : invocation reelle des handlers AddVectoredContinueHandler sur CONTINUE_EXECUTION, preuve I/O overlapped a offset non nul (4096, OffsetHigh refuse 87, trou zero), PeekNamedPipe reel, picol 2 libre. */
 /* 0.1.871 : Solitaire fin de partie, banniere de victoire claire (4 fondations completes). */
-#define WC_VERSION "0.1.871"
+/* 0.1.872 : chantier applis Windows 11 (ecran Arreter ou se connecter avec
+ * liste des comptes, menus contextuels Explorateur et terminal avec
+ * traductions dediees, boites Ouvrir / Enregistrer sous enrichies :
+ * voisinage, colonnes Nom/Type/Taille, clic fichier -> champ Nom). */
+
+#define WC_VERSION "0.1.872"
 #endif

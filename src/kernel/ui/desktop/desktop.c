@@ -413,6 +413,21 @@ static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
 #define QL_PAD 8
 #define QL_ROWS 8
 static int quicklink_open = 0, quicklink_sel = 0, quicklink_kbd = 0;
+/* Ecran « Arreter ou se connecter » (0.1.872) : liste des comptes + actions. */
+static int power_screen = 0;
+static int power_focus = 0;   /* account index (zone 0) or button index (zone 1) */
+static int power_sel = 0;     /* selected account */
+static int power_zone = 0;    /* 0 accounts, 1 actions */
+#define POWER_SCR_W 560
+#define POWER_SCR_H 536
+#define POWER_ACC_ROW 40
+#define POWER_BTN_H 34
+#define POWER_NBTN 4
+static void power_screen_open(void);
+static void power_screen_key(int ch);
+static void power_screen_press(int mx, int my, int W, int H);
+static void power_screen_cancel(void);
+static void draw_power_screen(int W, int H);
 
 /* Taskbar tooltip on hover. */
 static int tb_thumb_id = -1;
@@ -6982,14 +6997,14 @@ static const char *ctx_label(int row)
     }
     if (ctx_kind == CTX_TERM) {
         switch (row) {
-        case 0: return tr("Nouvel onglet");
-        case 1: return tr("Fermer l'onglet");
-        case 2: return tr("Copier");
-        case 3: return tr("Coller");
-        case 4: return tr("Diviser");
-        case 5: return tr("Tout sélectionner");
-        case 6: return tr("Effacer");
-        default: return tr("Fermer la fenêtre");
+        case 0: return tr("term_ctx_new_tab");
+        case 1: return tr("term_ctx_close_tab");
+        case 2: return tr("term_ctx_copy");
+        case 3: return tr("term_ctx_paste");
+        case 4: return tr("term_ctx_split");
+        case 5: return tr("term_ctx_select_all");
+        case 6: return tr("term_ctx_clear");
+        default: return tr("term_ctx_close_window");
         }
     }
     if (ctx_kind == CTX_ICON) {
@@ -9483,6 +9498,7 @@ void desktop_recent_add(int id, const char *name)
 int desktop_power_confirm_active(void) { return power_confirm != 0; }
 int desktop_secure_open_active(void) { return secure_open != 0; }
 int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
+int desktop_power_screen_active(void) { return power_screen != 0; }
 /* Active une ligne du jumplist de la barre des taches (souris ou clavier).
  * Les journaux sont ceux du clic droit d'origine. */
 static void tb_ctx_activate(int member, int recent_idx, int item)
@@ -9586,7 +9602,7 @@ int desktop_typing(void)
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
-                           quicklink_open || tb_ctx_open ||
+                           quicklink_open || power_screen || tb_ctx_open ||
                            fileclip_modal() || uac_open || app);
 }
 
@@ -9662,6 +9678,10 @@ int desktop_key_char(int ch)
             painted_once = 0;
             return 1;
         }
+        return 1;
+    }
+    if (power_screen) {
+        power_screen_key(ch);
         return 1;
     }
     /* OOBE owns the keyboard on first boot. */
@@ -10963,8 +10983,7 @@ static void quicklink_activate(int row, int W, int H)
         settings_open_page(6);
         serial_write("wm: settings opened\n");
     } else {
-        shutdown_box = 1;
-        serial_write("wm: shutdown box opened\n");
+        power_screen_open();
     }
     (void)W;
     (void)H;
@@ -11945,7 +11964,8 @@ void desktop_key(int ev)
          * does. The calendar is already dismissed at the top of this
          * function for every event, so it is not repeated here. */
         int closed = 1;
-        if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
+        if (power_screen) { power_screen_cancel(); }
+        else if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
         else if (desk_openwith) { desk_openwith_cancel(); }
         else if (desk_props_open) { desk_props_close(); }
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
@@ -13127,6 +13147,10 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (power_screen) {
+        power_screen_press(mx, my, W, H);
+        return;
+    }
     if (quicklink_open) {
         int row = quicklink_row_at(mx, my, W, H);
         if (row >= 0) {
@@ -15503,6 +15527,273 @@ static void login_rects(int W, int H, int *x, int *y)
     *y = (H - LOGIN_H) / 2;
     if (*x < 0) *x = 0;
     if (*y < 0) *y = 0;
+}
+
+/* --- ecran « Arreter ou se connecter » (0.1.872) -----------------------
+ * Le sous-menu Win+X « Arreter ou se connecter » ouvre un ecran dedie :
+ * liste des comptes (avatar, nom, session actuelle) + actions Changer
+ * d'utilisateur / Arreter / Redemarrer / Annuler. Souris et clavier. */
+static void power_screen_open(void)
+{
+    power_screen = 1;
+    power_sel = login_sel_account;
+    if (power_sel < 0 || power_sel >= login_account_count) power_sel = 0;
+    power_focus = power_sel;
+    power_zone = 0;
+    painted_once = 0;
+    serial_write("wm: power screen opened accounts=");
+    serial_write_dec((uint64_t)login_account_count);
+    serial_write(" selected=");
+    if (login_account_count > 0) serial_write(login_account_names[power_sel]);
+    serial_write("\n");
+    serial_write("wm: power screen accounts");
+    for (int i = 0; i < login_account_count; i++) {
+        serial_write(i == 0 ? " " : ",");
+        serial_write(login_account_names[i]);
+    }
+    serial_write("\n");
+    klog("wm: power screen opened");
+}
+
+static const char *power_btn_key(int i)
+{
+    switch (i) {
+    case 0: return "power_screen_switch";
+    case 1: return "power_screen_shutdown";
+    case 2: return "power_screen_restart";
+    default: return "power_screen_cancel";
+    }
+}
+
+static void power_screen_layout(int W, int H, int *x, int *y)
+{
+    *x = (W - POWER_SCR_W) / 2;
+    *y = (H - POWER_SCR_H) / 2;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+}
+
+static void power_screen_hit(int W, int H, int *bx, int *by, int out[POWER_NBTN][2])
+{
+    static const int bw[POWER_NBTN] = { 158, 96, 108, 88 };
+    int dx, dy;
+    power_screen_layout(W, H, &dx, &dy);
+    (void)bx; (void)by;
+    int x = dx + (POWER_SCR_W - (158 + 96 + 108 + 88 + 3 * 8)) / 2;
+    int y = dy + POWER_SCR_H - 80;
+    for (int i = 0; i < POWER_NBTN; i++) {
+        out[i][0] = x;
+        out[i][1] = y;
+        x += bw[i] + 8;
+    }
+}
+
+static void power_screen_select(int i)
+{
+    if (i < 0 || i >= login_account_count) return;
+    power_sel = i;
+    power_focus = i;
+    power_zone = 0;
+    painted_once = 0;
+    serial_write("wm: power screen select ");
+    serial_write_dec((uint64_t)i);
+    serial_write(" ");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
+}
+
+static void power_screen_focus_button(int i)
+{
+    if (i < 0 || i >= POWER_NBTN) i = 0;
+    power_zone = 1;
+    power_focus = i;
+    painted_once = 0;
+    serial_write("wm: power screen focus ");
+    serial_write_dec((uint64_t)i);
+    serial_write(" ");
+    serial_write(tr(power_btn_key(i)));
+    serial_write("\n");
+}
+
+static void power_screen_switch_to(int i)
+{
+    if (i < 0 || i >= login_account_count) i = 0;
+    power_screen = 0;
+    painted_once = 0;
+    login_sel_account = i;
+    login_sync_from_account(i);
+    login_pw_len = 0;
+    login_pw[0] = '\0';
+    login_err = 0;
+    serial_write("wm: power screen switch user ");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
+    klog("wm: power screen switch user");
+    login_switch_user();
+}
+
+static void power_screen_cancel(void)
+{
+    if (!power_screen) return;
+    power_screen = 0;
+    painted_once = 0;
+    serial_write("wm: power screen cancel\n");
+    serial_write("wm: power screen closed\n");
+}
+
+static void power_screen_activate_button(int i)
+{
+    if (i == 0) {
+        power_screen_switch_to(power_sel);
+    } else if (i == 1) {
+        power_screen = 0;
+        painted_once = 0;
+        serial_write("wm: power screen shutdown\n");
+        klog("wm: power screen shutdown");
+        power_shutdown();
+    } else if (i == 2) {
+        power_screen = 0;
+        painted_once = 0;
+        serial_write("wm: power screen restart\n");
+        klog("wm: power screen restart");
+        power_reboot();
+    } else {
+        power_screen_cancel();
+    }
+}
+
+static void power_screen_key(int ch)
+{
+    if (!power_screen) return;
+    if (ch == 27) { power_screen_cancel(); return; }
+    if (ch == 0x1E || ch == 0x1F) {
+        if (power_zone == 0) {
+            if (ch == 0x1F) {
+                if (power_sel + 1 < login_account_count) power_screen_select(power_sel + 1);
+                else power_screen_focus_button(0);
+            } else {
+                if (power_sel > 0) power_screen_select(power_sel - 1);
+            }
+        } else {
+            if (ch == 0x1F) {
+                if (power_focus + 1 < POWER_NBTN) power_screen_focus_button(power_focus + 1);
+            } else {
+                if (power_focus > 0) power_screen_focus_button(power_focus - 1);
+                else power_screen_select(login_account_count > 0 ? login_account_count - 1 : 0);
+            }
+        }
+        return;
+    }
+    if (ch == 0x1C || ch == 0x1D) {
+        if (power_zone == 0 && login_account_count > 0) {
+            int n = login_account_count;
+            int ni = power_sel + (ch == 0x1D ? 1 : n - 1);
+            power_screen_select(ni % n);
+        } else if (power_zone == 1) {
+            power_screen_focus_button((power_focus + (ch == 0x1D ? 1 : POWER_NBTN - 1)) % POWER_NBTN);
+        }
+        return;
+    }
+    if (ch == '\n' || ch == '\r' || ch == ' ') {
+        if (power_zone == 0) power_screen_switch_to(power_sel);
+        else power_screen_activate_button(power_focus);
+        return;
+    }
+}
+
+static void power_screen_press(int mx, int my, int W, int H)
+{
+    if (!power_screen) return;
+    int dx, dy;
+    power_screen_layout(W, H, &dx, &dy);
+    int ay = dy + 78;
+    for (int i = 0; i < login_account_count; i++) {
+        int ry = ay + i * POWER_ACC_ROW;
+        if (mx >= dx + 24 && mx < dx + POWER_SCR_W - 24 && my >= ry && my < ry + 36) {
+            power_screen_select(i);
+            return;
+        }
+    }
+    int out[POWER_NBTN][2];
+    int dummy = 0;
+    power_screen_hit(W, H, &dummy, &dummy, out);
+    static const int bw[POWER_NBTN] = { 158, 96, 108, 88 };
+    for (int i = 0; i < POWER_NBTN; i++) {
+        if (mx >= out[i][0] && mx < out[i][0] + bw[i] &&
+            my >= out[i][1] && my < out[i][1] + POWER_BTN_H) {
+            power_zone = 1;
+            power_focus = i;
+            power_screen_activate_button(i);
+            return;
+        }
+    }
+    /* Clic hors de la carte : fermer comme Windows. */
+    if (mx < dx || mx >= dx + POWER_SCR_W || my < dy || my >= dy + POWER_SCR_H)
+        power_screen_cancel();
+}
+
+static void draw_power_screen(int W, int H)
+{
+    int mx = mouse_x(), my = mouse_y();
+    int dx, dy;
+    power_screen_layout(W, H, &dx, &dy);
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 170);
+    gfx_shadow_round(dx, dy, POWER_SCR_W, POWER_SCR_H, 12, 26, 10, 170);
+    gfx_round_rect(dx, dy, POWER_SCR_W, POWER_SCR_H, 12, gfx_rgb(0x20, 0x20, 0x20));
+    gfx_round_rect(dx, dy, POWER_SCR_W, POWER_SCR_H, 12, gfx_rgb(0x4A, 0x4A, 0x4A));
+    gfx_round_rect(dx + 1, dy + 1, POWER_SCR_W - 2, POWER_SCR_H - 2, 11, gfx_rgb(0x20, 0x20, 0x20));
+
+    gfx_text_ui_bold(dx + 28, dy + 22, tr("power_screen_title"), C_WHITE);
+    gfx_text_ui(dx + 28, dy + 48, tr("power_screen_choose"), gfx_rgb(0xB8, 0xB8, 0xB8));
+    gfx_text_ui(dx + POWER_SCR_W - 28 - gfx_text_ui_width(wc_version()), dy + 24, wc_version(),
+                gfx_rgb(0x90, 0x90, 0x90));
+
+    int ay = dy + 78;
+    for (int i = 0; i < login_account_count; i++) {
+        int ry = ay + i * POWER_ACC_ROW;
+        int selected = (i == power_sel);
+        int hot = mx >= dx + 24 && mx < dx + POWER_SCR_W - 24 && my >= ry && my < ry + 36;
+        uint32_t bg = selected ? gfx_rgb(0x2A, 0x6C, 0xB8)
+                              : (hot ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0x2B, 0x2B, 0x2B));
+        gfx_round_rect(dx + 24, ry, POWER_SCR_W - 48, 36, 6, bg);
+        if (selected)
+            gfx_round_rect(dx + 24, ry, POWER_SCR_W - 48, 36, 6, gfx_rgb(0x6C, 0xB4, 0xFF));
+        gfx_round_rect(dx + 24, ry, POWER_SCR_W - 48, 36, 6, bg);
+        if (selected) gfx_frame(dx + 24, ry, POWER_SCR_W - 48, 36, gfx_rgb(0x8C, 0xC4, 0xFF));
+        gfx_round_rect(dx + 34, ry + 6, 24, 24, 12, gfx_rgb(0xE8, 0xF1, 0xFB));
+        int av = login_account_avatars[i] % WC_ICON_COUNT;
+        gfx_blit_argb(wc_icon_pixels((enum wc_icon)av, 16), 16, dx + 38, ry + 10);
+        gfx_text_ui_bold(dx + 68, ry + 10, login_account_names[i], C_WHITE);
+        if (i == login_sel_account) {
+            const char *cur = tr("power_screen_current");
+            gfx_text_ui(dx + POWER_SCR_W - 36 - gfx_text_ui_width(cur), ry + 11, cur,
+                        selected ? gfx_rgb(0xE8, 0xF1, 0xFF) : gfx_rgb(0xA8, 0xA8, 0xA8));
+        }
+    }
+    if (login_account_count == 0)
+        gfx_text_ui(dx + 28, ay + 8, tr("power_screen_accounts"), gfx_rgb(0xA8, 0xA8, 0xA8));
+
+    gfx_text_ui(dx + 28, dy + POWER_SCR_H - 108, tr("power_screen_session"),
+                gfx_rgb(0xA8, 0xA8, 0xA8));
+    int out[POWER_NBTN][2];
+    int dummy = 0;
+    power_screen_hit(W, H, &dummy, &dummy, out);
+    static const int bw[POWER_NBTN] = { 158, 96, 108, 88 };
+    for (int i = 0; i < POWER_NBTN; i++) {
+        int bx = out[i][0], by = out[i][1];
+        int hot = mx >= bx && mx < bx + bw[i] && my >= by && my < by + POWER_BTN_H;
+        int focused = power_zone == 1 && power_focus == i;
+        uint32_t bg = i == 0 ? (hot ? gfx_rgb(0x1A, 0x82, 0xE0) : gfx_rgb(0x00, 0x78, 0xD4))
+                             : (hot ? gfx_rgb(0x40, 0x40, 0x40) : gfx_rgb(0x32, 0x32, 0x32));
+        gfx_round_rect(bx, by, bw[i], POWER_BTN_H, 6, bg);
+        if (focused) gfx_frame(bx, by, bw[i], POWER_BTN_H, C_WHITE);
+        const char *lab = tr(power_btn_key(i));
+        int lw = gfx_text_ui_width(lab);
+        gfx_text_ui(bx + (bw[i] - lw) / 2, by + 10, lab, C_WHITE);
+    }
+    const char *hint = tr("power_screen_hint");
+    gfx_text_ui(dx + (POWER_SCR_W - gfx_text_ui_width(hint)) / 2, dy + POWER_SCR_H - 32,
+                hint, gfx_rgb(0x9A, 0x9A, 0x9A));
 }
 
 static void login_attempt(void)
@@ -18415,6 +18706,8 @@ void desktop_frame(void)
             quicklink_rect(W, H, &qlx, &qly, &qlw, &qlh);
             dmg_add(W, H, qlx, qly, qlw, qlh);
         }
+        if (power_screen)
+            dmg_add(W, H, 0, 0, W, H);
         if (qs_open) {
             int qx, qy;
             qs_rect(W, H, &qx, &qy);
@@ -19065,6 +19358,8 @@ void desktop_frame(void)
         draw_secure(W, H);
     if (shutdown_box)
         draw_shutdown_box(W, H);
+    if (power_screen && !login_active)
+        draw_power_screen(W, H);
     if (motion)
         menu_paint_slide = menu_slide();
     if (startmenu_is_open())

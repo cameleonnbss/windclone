@@ -191,11 +191,13 @@ static const char *const note_filter_label[NOTE_FILTER_N] = {
     "Tous", "Texte (.txt)", "Markdown (.md)", "Donnees"
 };
 static int note_filter = 0;
-#define NOTE_TREE_MAX 10
+static int dlg_place = 0; /* 0 listing, 1 Ce PC, 2 Voisinage réseau */
+#define NOTE_TREE_MAX 14
 static char note_tree_name[NOTE_TREE_MAX][40];
 static char note_tree_full[NOTE_TREE_MAX][128];
 static int note_tree_count = 0;
 /* 0 UTF-8, 1 ANSI, 2 UTF-8 avec BOM, 3 UTF-16 LE */
+
 static int save_ansi = 0;
 static int save_crlf = 1;
 static int doc_enc = 0;
@@ -850,9 +852,11 @@ static void note_tree_add(const char *name, const char *full){
     note_tree_count++;
 }
 
+static void note_places_add(void);
 static void note_tree_build(void){
     note_tree_count=0;
     note_tree_add("/", "/");
+    note_places_add();
     static const char *const dirs[] = { "Bureau", "docs", "Images", "tmp", "Users", "Users/user", "src" };
     for(int i=0;i<(int)(sizeof dirs/sizeof dirs[0]);i++){
         char full[128]; full[0]='/'; int o=1;
@@ -893,6 +897,58 @@ static void note_tree_build(void){
             note_tree_add(label, full);
         }
     }
+}
+
+static const char *note_kind_label(const char *name, int is_dir)
+{
+    if (is_dir) {
+        int n = 0; while (name[n]) n++;
+        if (n > 0 && name[n - 1] == ':') return tr("dlg_kind_drive");
+        return tr("dlg_kind_folder");
+    }
+    const char *dot = NULL;
+    for (int i = 0; name[i]; i++) if (name[i] == '.') dot = &name[i];
+    if (dot) {
+        if (strcmp(dot, ".txt") == 0 || strcmp(dot, ".TXT") == 0) return tr("dlg_kind_txt");
+        if (strcmp(dot, ".md") == 0 || strcmp(dot, ".MD") == 0) return tr("dlg_kind_md");
+        if (strcmp(dot, ".png") == 0 || strcmp(dot, ".PNG") == 0) return tr("dlg_kind_png");
+        if (strcmp(dot, ".bmp") == 0 || strcmp(dot, ".BMP") == 0) return tr("dlg_kind_bmp");
+        if (strcmp(dot, ".rtf") == 0 || strcmp(dot, ".RTF") == 0) return tr("dlg_kind_rtf");
+    }
+    return tr("dlg_kind_file");
+}
+
+static void note_places_add(void)
+{
+    if (note_tree_count + 2 > NOTE_TREE_MAX) return;
+    char lab[40]; int o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *pc = tr("dlg_nav_pc");
+    for (int i = 0; pc[i] && o < 38; i++) lab[o++] = pc[i];
+    lab[o] = '\0';
+    note_tree_add(lab, "@pc");
+    o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *net = tr("dlg_nav_network");
+    for (int i = 0; net[i] && o < 38; i++) lab[o++] = net[i];
+    lab[o] = '\0';
+    note_tree_add(lab, "@net");
+}
+
+static void note_size_str(const char *full, int is_dir, char *out, int cap)
+{
+    out[0] = '\0';
+    if (is_dir) return;
+    struct wc_stat st;
+    if (vfs_stat(full, &st) < 0) return;
+    char num[24]; int ni = 0; uint64_t v = st.size;
+    if (v == 0) num[ni++] = '0';
+    while (v > 0 && ni < 20) { num[ni++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (ni > 0 && o < cap - 4) out[o++] = num[--ni];
+    const char *u = " o";
+    for (int i = 0; u[i] && o < cap - 1; i++) out[o++] = u[i];
+    out[o] = '\0';
 }
 
 static void dlg_refresh(void){
@@ -1024,6 +1080,7 @@ static void log_dlg_features(void){
 }
 
 static void dlg_goto(const char *dir){
+    dlg_place=0;
     int i=0;
     if(dir[0]=='C' || dir[0]=='c'){ if(dir[1]==':'){ if(dir[2]=='\0' || dir[2]=='/'){ dlg_dir[0]='/'; dlg_dir[1]='\0'; i=1; } } }
     if(!i){ i=0; while(dir[i] && i<127){ dlg_dir[i]=dir[i]; i++; } dlg_dir[i]='\0'; }
@@ -1036,7 +1093,7 @@ static void dlg_goto(const char *dir){
 }
 
 static void open_dialog(int kind,const char *dir){
-    dlg=kind; dlg_path[0]='\0'; dlg_len=0;
+    dlg=kind; dlg_path[0]='\0'; dlg_len=0; dlg_place=0;
     dlg_dir[0]='/'; dlg_dir[1]='\0';
     if(dir && dir[0]){ int i=0; while(dir[i] && i<127){ dlg_dir[i]=dir[i]; i++; } dlg_dir[i]='\0'; }
     dlg_refresh();
@@ -1049,6 +1106,14 @@ static void open_dialog(int kind,const char *dir){
         serial_write(save_crlf?"CRLF":"LF");
         serial_write("\n");
     }
+    serial_write("notewin: dialog labels title=");
+    serial_write(kind==DLG_OPEN?tr("dlg_open"):tr("dlg_save_as"));
+    serial_write(" col1="); serial_write(tr("dlg_col_name"));
+    serial_write(" col2="); serial_write(tr("dlg_col_type"));
+    serial_write(" col3="); serial_write(tr("dlg_col_size"));
+    serial_write(" nav_pc="); serial_write(tr("dlg_nav_pc"));
+    serial_write(" nav_net="); serial_write(tr("dlg_nav_network"));
+    serial_write("\n");
 }
 
 static void tab_save(void){
@@ -2485,6 +2550,17 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             for(int i=0;i<note_tree_count;i++){
                 int ry=th+i*14;
                 if(my>=ry && my<ry+14){
+                    if(note_tree_full[i][0]=='@'){
+                        if(note_tree_full[i][1]=='n'){
+                            dlg_place=2;
+                            serial_write("notewin: dialog nav network shares=0\n");
+                            return;
+                        }
+                        dlg_goto("/");
+                        dlg_place=1;
+                        serial_write("notewin: dialog nav pc /\n");
+                        return;
+                    }
                     dlg_goto(note_tree_full[i]);
                     serial_write("notewin: dialog tree ");
                     serial_write(note_tree_full[i]);
@@ -2507,6 +2583,13 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                     if((dlg_entry_full[i][0]=='C' || dlg_entry_full[i][0]=='c') && dlg_entry_full[i][1]==':'){
                         dlg_goto("/");
                     } else dlg_goto(dlg_entry_full[i]);
+                } else {
+                    int j=0;
+                    while(dlg_entry_name[i][j] && j<127){ dlg_path[j]=dlg_entry_name[i][j]; j++; }
+                    dlg_path[j]='\0'; dlg_len=j;
+                    serial_write("notewin: dialog select ");
+                    serial_write(dlg_entry_name[i]);
+                    serial_write("\n");
                 }
                 return;
             }
@@ -2747,12 +2830,12 @@ void notewin_draw(int x,int y,int w,int h){
         uint32_t acc=gfx_rgb(0x00,0x78,0xD4);
         gfx_fill(dx,dy,dw,dh,N_DIALOG);
         gfx_frame(dx,dy,dw,dh,N_EDGE);
-        gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", N_INK);
+        gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?tr("dlg_open"):tr("dlg_save_as"), N_INK);
         if(dlg_overwrite) gfx_text_ui(dx+dw-168,dy+8,"Remplacer ? (O/N)",gfx_rgb(0xC0,0x00,0x00));
         /* Address bar: shows the current folder, or what the user typed. */
         gfx_fill(dx+8,dy+28,dw-16,20,N_FIELD);
         gfx_frame(dx+8,dy+28,dw-16,20,dlg_path[0]?acc:N_EDGE);
-        gfx_text_ui(dx+12,dy+31,"Adresse",N_MUTED);
+        gfx_text_ui(dx+12,dy+31,tr("dlg_address"),N_MUTED);
         {
             const char *aval=dlg_path[0]?dlg_path:dlg_dir;
             uint32_t acol=dlg_path[0]?N_INK:acc;
@@ -2762,11 +2845,11 @@ void notewin_draw(int x,int y,int w,int h){
         /* Remonter button */
         gfx_fill(dx+8,dy+52,84,22,N_BTN);
         gfx_frame(dx+8,dy+52,84,22,N_EDGE);
-        gfx_text_ui(dx+16,dy+57,"^ Remonter",N_INK);
+        gfx_text_ui(dx+16,dy+57,tr("dlg_up"),N_INK);
         /* Nouveau dossier button */
         gfx_fill(dx+96,dy+52,120,22,N_BTN);
         gfx_frame(dx+96,dy+52,120,22,N_EDGE);
-        gfx_text_ui(dx+102,dy+57,"Nouveau dossier",N_INK);
+        gfx_text_ui(dx+102,dy+57,tr("dlg_new_folder"),N_INK);
         if(dlg==DLG_SAVEAS){
             gfx_fill(dx+230,dy+52,60,22,save_ansi==0?acc:N_BTN);
             gfx_frame(dx+230,dy+52,60,22,N_EDGE);
@@ -2787,10 +2870,10 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_frame(dx+546,dy+52,72,22,N_EDGE);
             gfx_text_ui(dx+553,dy+57,"UTF-16 LE",save_ansi==3?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
         } else {
-            gfx_text_ui(dx+230,dy+57,"Dossiers et fichiers :",N_MUTED);
+            gfx_text_ui(dx+230,dy+57,tr("dlg_places"),N_MUTED);
         }
         /* Type filters */
-        gfx_text_ui(dx+8,dy+79,"Type :",N_MUTED);
+        gfx_text_ui(dx+8,dy+79,tr("dlg_type"),N_MUTED);
         for(int i=0;i<NOTE_FILTER_N;i++){
             int fx=dx+52+i*116;
             int on=(i==note_filter);
@@ -2803,16 +2886,25 @@ void notewin_draw(int x,int y,int w,int h){
         int maxrows=(dh-102-48-18)/14; if(maxrows<1) maxrows=1;
         gfx_fill(dx+6,ly-2,134,maxrows*14+22,N_FIELD);
         gfx_frame(dx+6,ly-2,134,maxrows*14+22,N_EDGE);
-        gfx_text_ui(dx+12,ly+2,"Arborescence",N_MUTED);
+        gfx_text_ui(dx+12,ly+2,tr("dlg_nav_tree"),N_MUTED);
         int th=ly+18;
         for(int i=0;i<note_tree_count && i<maxrows;i++){
             int ry=th+i*14;
-            if(strcmp(note_tree_full[i],dlg_dir)==0) gfx_fill(dx+8,ry-1,130,14,N_SEL);
+            if(note_tree_full[i][0]!='@' && strcmp(note_tree_full[i],dlg_dir)==0) gfx_fill(dx+8,ry-1,130,14,N_SEL);
             gfx_text_ui(dx+12,ry,note_tree_name[i],N_INK);
         }
         gfx_fill(dx+144,ly-2,dw-150,maxrows*14+22,N_FIELD);
         gfx_frame(dx+144,ly-2,dw-150,maxrows*14+22,N_EDGE);
-        gfx_text_ui(dx+150,ly+2,"Nom",N_MUTED);
+        int lw=dw-150, lx=dx+144;
+        int have_cols=(lw>420);
+        int ctype=lx+(have_cols?210:lw);
+        int csize=dx+dw-10;
+        gfx_text_ui(dx+150,ly+2,tr("dlg_col_name"),N_MUTED);
+        if(have_cols){
+            gfx_text_ui(ctype,ly+2,tr("dlg_col_type"),N_MUTED);
+            int szw=gfx_text_ui_width(tr("dlg_col_size"));
+            gfx_text_ui(csize-szw,ly+2,tr("dlg_col_size"),N_MUTED);
+        }
         for(int i=0;i<dlg_count && i<maxrows;i++){
             int ry=th+i*14;
             if(i==dlg_sel) gfx_fill(dx+146,ry-1,dw-154,14,N_SEL);
@@ -2821,16 +2913,32 @@ void notewin_draw(int x,int y,int w,int h){
             for(int k=0;dlg_entry_name[i][k]&&li<76;k++) label[li++]=dlg_entry_name[i][k];
             if(dlg_entry_dir[i]){ label[li++]=']'; }
             label[li]='\0';
-            gfx_text_ui(dx+150,ry,label,N_INK);
+            if(have_cols){
+                gfx_text_ui_ellipsis(dx+150,ry,label,ctype-dx-156,N_INK);
+                gfx_text_ui_ellipsis(ctype,ry,note_kind_label(dlg_entry_name[i],dlg_entry_dir[i]),csize-gfx_text_ui_width(tr("dlg_col_size"))-ctype-6,N_MUTED);
+                char sz[24]; note_size_str(dlg_entry_full[i],dlg_entry_dir[i],sz,sizeof sz);
+                if(sz[0]) gfx_text_ui(csize-gfx_text_ui_width(sz),ry,sz,N_MUTED);
+            } else {
+                gfx_text_ui(dx+150,ry,label,N_INK);
+            }
         }
-        if(dlg_count==0) gfx_text_ui(dx+150,th,"(dossier vide)",N_MUTED);
-        gfx_text_ui(dx+8,dy+dh-43,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",N_MUTED);
+        if(dlg_count==0) gfx_text_ui(dx+150,th,tr("dlg_empty"),N_MUTED);
+        if(dlg_place==2){
+            const char *nv=tr("dlg_nav_network");
+            const char *nd=tr("dlg_nav_network_desc");
+            int nx=dx+8;
+            gfx_text_ui(nx,dy+dh-43,nv,N_INK);
+            nx+=gfx_text_ui_width(nv)+6;
+            gfx_text_ui_ellipsis(nx,dy+dh-43,nd,dw-16-(nx-dx),N_MUTED);
+        } else {
+            gfx_text_ui(dx+8,dy+dh-43,tr("dlg_hint"),N_MUTED);
+        }
         int by=dy+dh-28;
         int okx=dx+dw-176, cx=dx+dw-88;
         gfx_fill(okx,by,82,22,acc);
-        gfx_text_ui(okx+12,by+5,dlg==DLG_OPEN?"Ouvrir":"Enregistrer",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_text_ui(okx+12,by+5,dlg==DLG_OPEN?tr("dlg_open"):tr("dlg_save"),gfx_rgb(0xFF,0xFF,0xFF));
         gfx_fill(cx,by,82,22,N_BTN); gfx_frame(cx,by,82,22,N_EDGE);
-        gfx_text_ui(cx+16,by+5,"Annuler",N_INK);
+        gfx_text_ui(cx+16,by+5,tr("cancel"),N_INK);
     }
     if(dlg==DLG_GOTO){
         int dx=x+10, dy=y+30, dw=w-20, dh=124;

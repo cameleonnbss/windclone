@@ -397,6 +397,14 @@ Corrections apportées par ce lot :
   Ils restent des symboles d'interface hors énumération `WC_ICON_*`, comme
   les glyphes Segoe Fluent du shell.
 
+## Lot applis Windows 11 0.1.872
+
+- Aucune nouvelle icône : l'écran « Arrêter ou se connecter » réutilise
+  les avatars de comptes 16 px du catalogue `WC_ICON_*` (déjà crédités) et
+  les boîtes Ouvrir / Enregistrer sous gardent les glyphes existants.
+  `tools/ci/check-icons.py` reste vert (90 ids, 450 tableaux ARGB,
+  14 glyphes du navigateur).
+
 ## Ce qui reste
 
 - Les anciennes captures `icones-*.png` de `docs/screenshots/` datent de

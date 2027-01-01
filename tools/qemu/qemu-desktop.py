@@ -12151,6 +12151,31 @@ MARKERS = {
                  "settings: blur radius 8 gaussian app=settings",
                  "wm: mica app sign window=", "wm: acrylic app sign window="],
     "flouab":   ["wm: acrylic offset x=", "app=terminal", "app=explorer", "app=settings"],
+    "ctx870":   ["settings: language fr",
+                 "wm: explorer context key row 0 Ouvrir",
+                 "wm: explorer context key sub 2 Grandes icônes",
+                 "wm: explorer context key row 13 Envoyer vers",
+                 "wm: explorer context key row 0 Coller",
+                 "settings: language en",
+                 "wm: explorer context key row 0 Open",
+                 "wm: explorer context key sub 2 Large icons",
+                 "wm: explorer context key row 0 Paste"],
+    "filedlg870": ["notewin: dialog labels title=Ouvrir col1=Nom col2=Type col3=Taille nav_pc=Ce PC nav_net=Voisinage réseau",
+                   "notewin: dialog nav pc /",
+                   "notewin: dialog nav network shares=0",
+                   "notewin: dialog select alpha.txt",
+                   "paint: dialog nav pc /",
+                   "paint: dialog select pic.png",
+                   "wordpad: dialog nav network shares=0",
+                   "notewin: dialog labels title=Open col1=Name col2=Type col3=Size",
+                   "paint: dialog labels title=Save as col1=Name col2=Type col3=Size"],
+    "power870": ["wm: power screen opened accounts=2",
+                 "wm: power screen select 1 bob",
+                 "wm: power screen focus 0 Changer d'utilisateur",
+                 "wm: power screen focus 3 Annuler",
+                 "wm: power screen cancel",
+                 "wm: power screen focus 0 Switch user",
+                 "wm: power screen switch user bob"],
     "ctxen":    ["settings: language en",
                  "wm: context key row 0 Manage windows",
                  "wm: context key row 5 Stack windows",
@@ -30342,6 +30367,7 @@ def run_loginpin_scenario(iso, shot=None):
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
         _ui_open_settings_page(mon, log, 3, "accounts")
         # PIN 1234: the desktop layout is QWERTY here.
         mark = _log_size(log)
@@ -31431,6 +31457,468 @@ def run_lot44dlg_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: lot44dlg -> Notepad/Paint/WordPad filtres, arborescence, barre d'adresse, enregistrement et reouverture")
+
+
+
+def _u870_set_language(mon, log, W, lang):
+    mark = _log_size(log)
+    mon.right_click(W // 2, 24)
+    _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+    _desk_menu_click(mon, W // 2, 24, 7)
+    _settings_wait_after(log, mark, r"settings: page personalization", 30)
+    time.sleep(0.3)
+    mark = _log_size(log)
+    mon.click(205, 419)
+    _settings_wait_after(log, mark, r"settings: page time_language", 20)
+    mark = _log_size(log)
+    mon.click(407 if lang == "fr" else 539, 291)
+    _settings_wait_after(log, mark, r"settings: language " + lang, 20)
+    time.sleep(0.4)
+    mark = _log_size(log)
+    mon.qmp.chord("alt-f4")
+    _settings_wait_after(log, mark, r"wm: window closed", 20)
+    time.sleep(0.4)
+
+
+def _u870_open_terminal(mon, log):
+    mark = _log_size(log)
+    mon.qmp.chord("meta_l-x")
+    _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+    mark = _log_size(log)
+    mon.key("ret")
+    _settings_wait_after(log, mark, r"wm: quicklink action terminal", 20)
+    _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
+    time.sleep(0.4)
+
+
+def run_ctx870_scenario(iso, shot=None):
+    """0.1.872 : menu contextuel de l'Explorateur (18 entrees fichier,
+    sous-menus Affichage et Envoyer vers, menu zone vide) avec les cles
+    dediees exp_ctx_* en francais puis en anglais, journalisees avec leur
+    libelle (wm: explorer context key row N <libelle>)."""
+    disk = _fresh_disk("w1ctx870")
+    log, monp, qmpp = ("/tmp/wc-w11-872-ctx.log", "/tmp/wc-w11-872-ctx-mon", "/tmp/wc-w11-872-ctx-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        fr_file = ("Ouvrir", "Ouvrir avec", "Copier", "Couper", "Coller", "Renommer",
+                   "Supprimer", "Propriétés", "Nouveau dossier", "Nouveau document texte",
+                   "Épingler à la barre des tâches", "Actualiser", "Affichage", "Envoyer vers",
+                   "Copier le chemin", "Épingler à Accès rapide")
+        en_file = ("Open", "Open with", "Copy", "Cut", "Paste", "Rename", "Delete",
+                   "Properties", "New folder", "New text document", "Pin to taskbar",
+                   "Refresh", "View", "Send to", "Copy path", "Pin to Quick access")
+
+        def open_videos():
+            mark = _log_size(log)
+            mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+            _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+            time.sleep(0.4)
+            mark = _log_size(log)
+            mon.key("ctrl-l")
+            _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+            mon.type_text("C:/Users/user/Videos")
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+            _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+            time.sleep(0.5)
+
+        open_videos()
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for i, lab in enumerate(fr_file):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: explorer context key row %d %s" % (i, re.escape(lab)), 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-ctx-exp-fr.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12 Affichage", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view Affichage", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key sub 2 Grandes icônes", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-ctx-exp-sousmenu.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(14):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 13 Envoyer vers", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu send Envoyer vers", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key sub 1 Documents", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.right_click(650, 520)
+        _settings_wait_after(log, mark, r"wm: explorer context menu\n", 20)
+        for i, lab in enumerate(("Coller", "Nouveau", "Actualiser", "Affichage")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: explorer context key row %d %s" % (i, re.escape(lab)), 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view Affichage", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        _u870_set_language(mon, log, W, "en")
+        open_videos()
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for i, lab in enumerate(en_file):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: explorer context key row %d %s" % (i, re.escape(lab)), 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-ctx-exp-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12 View", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view View", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key sub 2 Large icons", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        mark = _log_size(log)
+        mon.right_click(650, 520)
+        _settings_wait_after(log, mark, r"wm: explorer context menu\n", 20)
+        for i, lab in enumerate(("Paste", "New", "Refresh", "View")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: explorer context key row %d %s" % (i, re.escape(lab)), 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctx870 -> menu contextuel Explorateur FR/EN, 18 entrees, sous-menus Affichage et Envoyer vers, zone vide")
+
+
+def run_filedlg870_scenario(iso, shot=None):
+    """0.1.872 : boites Ouvrir / Enregistrer sous enrichies (Bloc-notes,
+    Paint, WordPad) : voisinage (Ce PC, Voisinage reseau), colonnes
+    Nom/Type/Taille, clic fichier qui remplit le champ Nom, libelles FR/EN."""
+    disk = _fresh_disk("w1filedlg870")
+    log, monp, qmpp = ("/tmp/wc-w11-872-dlg.log", "/tmp/wc-w11-872-dlg-mon", "/tmp/wc-w11-872-dlg-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        _u870_open_terminal(mon, log)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /dlg870\n")
+        _settings_wait_after(log, mark, r"shell: md dlg870", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo alpha > /dlg870/alpha.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo beta > /dlg870/beta.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo PNG > /dlg870/pic.png\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-o")
+        _settings_wait_after(log, mark, r"notewin: dialog labels title=Ouvrir col1=Nom col2=Type col3=Taille nav_pc=Ce PC nav_net=Voisinage réseau", 20)
+        _settings_wait_after(log, mark, r"wm: notewin dialog / \d+ entries", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-open-fr.png")
+        mark = _log_size(log)
+        mon.click(200, 266)
+        _settings_wait_after(log, mark, r"notewin: dialog nav pc /", 20)
+        mark = _log_size(log)
+        mon.click(200, 280)
+        _settings_wait_after(log, mark, r"notewin: dialog nav network shares=0", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-reseau.png")
+        mark = _log_size(log)
+        mon.type_text("/dlg870")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: dialog address /dlg870", 20)
+        _settings_wait_after(log, mark, r"wm: notewin dialog /dlg870 \d+ entries", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-liste.png")
+        mark = _log_size(log)
+        mon.click(400, 266)
+        _settings_wait_after(log, mark, r"notewin: dialog select alpha\.txt", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-selection.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin dialog accept /dlg870/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /dlg870/alpha\.txt \d+ bytes", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("paint")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: paint opened via shell", 40)
+        _settings_wait_after(log, mark, r"paint: opened", 20)
+        time.sleep(0.8)
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"paint: dialog labels title=Enregistrer sous col1=Nom col2=Type col3=Taille nav_pc=Ce PC nav_net=Voisinage réseau", 20)
+        mark = _log_size(log)
+        mon.click(220, 281)
+        _settings_wait_after(log, mark, r"paint: dialog nav pc /", 20)
+        mark = _log_size(log)
+        mon.click(220, 299)
+        _settings_wait_after(log, mark, r"paint: dialog nav network shares=0", 20)
+        mark = _log_size(log)
+        mon.type_text("/dlg870")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: dialog address /dlg870", 20)
+        mark = _log_size(log)
+        mon.click(400, 281)
+        _settings_wait_after(log, mark, r"paint: dialog select pic\.png", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-paint-select.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        mon.type_text("essai 870")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: dialog labels title=Enregistrer sous col1=Nom col2=Type col3=Taille nav_pc=Ce PC nav_net=Voisinage réseau", 20)
+        mark = _log_size(log)
+        mon.click(260, 340)
+        _settings_wait_after(log, mark, r"wordpad: dialog nav pc /", 20)
+        mark = _log_size(log)
+        mon.click(260, 358)
+        _settings_wait_after(log, mark, r"wordpad: dialog nav network shares=0", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.type_text("/dlg870/test.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: saved /dlg870/test\.rtf \(\d+ bytes\)", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-o")
+        _settings_wait_after(log, mark, r"wordpad: dialog labels title=Ouvrir col1=Nom col2=Type col3=Taille", 20)
+        mark = _log_size(log)
+        mon.type_text("/dlg870")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: dialog address /dlg870", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-wordpad-liste.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        _u870_set_language(mon, log, W, "en")
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-o")
+        _settings_wait_after(log, mark, r"notewin: dialog labels title=Open col1=Name col2=Type col3=Size nav_pc=This PC nav_net=Network neighborhood", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-open-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("paint")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: paint opened via shell", 40)
+        _settings_wait_after(log, mark, r"paint: opened", 20)
+        time.sleep(0.8)
+        mark = _log_size(log)
+        mon.key("a")
+        _settings_wait_after(log, mark, r"paint: dialog labels title=Save as col1=Name col2=Type col3=Size nav_pc=This PC nav_net=Network neighborhood", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-dlg-paint-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: filedlg870 -> dialogues Ouvrir/Enregistrer sous : Ce PC, Voisinage reseau, colonnes Nom/Type/Taille, clic fichier -> Nom, libelles FR/EN")
+
+
+def run_power870_scenario(iso, shot=None):
+    """0.1.872 : Win+X > Arreter ou se connecter ouvre l'ecran dedie avec la
+    liste des comptes (user + bob), selection clavier/souris, actions
+    Changer d'utilisateur / Arreter / Redemarrer / Annuler, libelles FR/EN."""
+    disk = _fresh_disk("w1power870")
+    log, monp, qmpp = ("/tmp/wc-w11-872-power.log", "/tmp/wc-w11-872-power-mon", "/tmp/wc-w11-872-power-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        _ui_open_settings_page(mon, log, 3, "accounts")
+        _ui_add_account(mon, log, "bob")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        def open_power():
+            mark = _log_size(log)
+            mon.qmp.chord("meta_l-x")
+            _settings_wait_after(log, mark, r"wm: quicklink opened", 20)
+            for _ in range(7):
+                mon.key("down")
+            _settings_wait_after(log, mark, r"wm: quicklink select 7", 20)
+            mark = _log_size(log)
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: quicklink key activate 7", 20)
+            _settings_wait_after(log, mark, r"wm: power screen opened accounts=2 selected=\S+", 20)
+            _settings_wait_after(log, mark, r"wm: power screen accounts [^\n]*bob", 20)
+            time.sleep(0.4)
+
+        open_power()
+        _shot_png(mon, "/tmp/wc-w11-872-power-fr.png")
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: power screen select 1 bob", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-power-bob.png")
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: power screen select 0 \S+", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: power screen select 1 bob", 20)
+        for idx, lab in enumerate(("Changer d'utilisateur", "Arrêter", "Redémarrer", "Annuler")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: power screen focus %d %s" % (idx, re.escape(lab)), 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-power-clavier.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: power screen cancel", 20)
+        _settings_wait_after(log, mark, r"wm: power screen closed", 20)
+        time.sleep(0.3)
+        open_power()
+        mark = _log_size(log)
+        mon.click(512, 252)
+        _settings_wait_after(log, mark, r"wm: power screen select 1 bob", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-power-souris.png")
+        mark = _log_size(log)
+        mon.click(705, 589)
+        _settings_wait_after(log, mark, r"wm: power screen cancel", 20)
+        _settings_wait_after(log, mark, r"wm: power screen closed", 20)
+        time.sleep(0.3)
+        _u870_set_language(mon, log, W, "en")
+        open_power()
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: power screen select 1 bob", 20)
+        for idx, lab in enumerate(("Switch user", "Shut down", "Restart", "Cancel")):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: power screen focus %d %s" % (idx, re.escape(lab)), 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-872-power-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: power screen cancel", 20)
+        _settings_wait_after(log, mark, r"wm: power screen closed", 20)
+        time.sleep(0.3)
+        open_power()
+        mark = _log_size(log)
+        mon.click(512, 252)
+        _settings_wait_after(log, mark, r"wm: power screen select 1 bob", 20)
+        mark = _log_size(log)
+        mon.click(354, 589)
+        _settings_wait_after(log, mark, r"wm: power screen switch user bob", 20)
+        _settings_wait_after(log, mark, r"wm: switch user", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-872-power-switch.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: power870 -> ecran Arreter ou se connecter : comptes user+bob, clavier/souris, FR/EN, changement d'utilisateur")
 
 
 def run_lot44ctx_scenario(iso, shot=None):
@@ -36829,6 +37317,15 @@ def main():
         return
     if sc == "snaplayout":
         run_snaplayout_scenario(iso, shot)
+        return
+    if sc == "ctx870":
+        run_ctx870_scenario(iso, shot)
+        return
+    if sc == "filedlg870":
+        run_filedlg870_scenario(iso, shot)
+        return
+    if sc == "power870":
+        run_power870_scenario(iso, shot)
         return
     if sc == "lot44dlg":
         run_lot44dlg_scenario(iso, shot)

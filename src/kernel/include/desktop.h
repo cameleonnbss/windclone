@@ -191,6 +191,7 @@ extern int taskbar_small_icons;
 extern int desktop_icon_size;
 int  desktop_shutdown_box_active(void);
 int  desktop_power_confirm_active(void);
+int  desktop_power_screen_active(void);
 int  desktop_program_winid(const char *prog);
 void desktop_taskbar_pin(int id, int on);
 int  desktop_taskbar_is_pinned(int id);

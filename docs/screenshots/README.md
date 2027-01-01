@@ -281,3 +281,27 @@ Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.867, produites
 | `w11-0.1.867-dialogue-clavier.png` | Le même dialogue piloté au clavier : après deux Tab, l'anneau de focus accent entoure Annuler ; Entrée active le bouton sélectionné (`notewin: close cancel`). |
 | `w11-0.1.867-dialogue-wordpad.png` | Même dialogue de fermeture dans WordPad, boutons cliquables Annuler et Ne pas enregistrer vérifiés par le scénario. |
 | `w11-0.1.867-dialogue-paint.png` | Même dialogue de fermeture dans Paint, boutons cliquables Annuler et Ne pas enregistrer vérifiés par le scénario. |
+
+## Applis Windows 11 0.1.872 : dialogues, menus Explorateur et écran Arrêter ou se connecter
+
+Captures réelles de QEMU (1024×768, QEMU std VGA) sur l'ISO 0.1.872, produites par les scénarios `ctx870`, `filedlg870` et `power870` (`tools/qemu/qemu-desktop.py`) ; fichiers dans `captures/`.
+
+| File | What it shows |
+|---|---|
+| `w11-872-ctx-exp-fr.png` | Menu contextuel d'un fichier dans l'Explorateur en français : 16 entrées (Ouvrir … Épingler à Accès rapide), sous-menus Affichage et Envoyer vers. |
+| `w11-872-ctx-exp-sousmenu.png` | Sous-menu Affichage ouvert au clavier, ligne Grandes icônes sélectionnée. |
+| `w11-872-ctx-exp-en.png` | Même menu en interface anglaise : Open, Open with, Copy … Pin to Quick access. |
+| `w11-872-dlg-open-fr.png` | Boîte Ouvrir du Bloc-notes : arborescence avec Ce PC et Voisinage réseau, colonnes Nom / Type / Taille. |
+| `w11-872-dlg-reseau.png` | Boîte Ouvrir après clic sur Voisinage réseau (aucun partage, ligne dédiée). |
+| `w11-872-dlg-liste.png` | Dossier `/dlg870` listé : alpha.txt, beta.txt, pic.png avec types et tailles. |
+| `w11-872-dlg-selection.png` | Clic sur alpha.txt : ligne sélectionnée et champ Nom rempli. |
+| `w11-872-dlg-paint-select.png` | Enregistrer sous de Paint : pic.png sélectionné dans `/dlg870`. |
+| `w11-872-dlg-wordpad-liste.png` | Ouvrir de WordPad dans `/dlg870`. |
+| `w11-872-dlg-open-en.png` | Boîte Ouvrir du Bloc-notes en anglais (Title Open, Name, Type, Size, This PC, Network neighborhood). |
+| `w11-872-dlg-paint-en.png` | Enregistrer sous de Paint en anglais (Save as). |
+| `w11-872-power-fr.png` | Écran « Arrêter ou se connecter » en français : comptes user (Session actuelle) et bob, 4 boutons. |
+| `w11-872-power-bob.png` | Compte bob sélectionné au clavier. |
+| `w11-872-power-clavier.png` | Focus clavier sur Annuler après parcours des 4 boutons. |
+| `w11-872-power-souris.png` | Sélection de bob à la souris. |
+| `w11-872-power-en.png` | Écran en anglais : Switch user, Shut down, Restart, Cancel. |
+| `w11-872-power-switch.png` | Après Changer d'utilisateur vers bob : écran de connexion de bob. |

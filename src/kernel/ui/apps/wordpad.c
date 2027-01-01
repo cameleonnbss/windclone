@@ -100,13 +100,15 @@ static char wp_dlg_full[WP_DLG_MAX][128];
 static int wp_dlg_isdir[WP_DLG_MAX];
 static int wp_dlg_count = 0;
 static int wp_dlg_sel = 0;
-#define WP_TREE_MAX 10
+static int wp_dlg_place = 0; /* 1 Ce PC, 2 Voisinage réseau */
+#define WP_TREE_MAX 14
 static char wp_tree_name[WP_TREE_MAX][40];
 static char wp_tree_full[WP_TREE_MAX][128];
 static int wp_tree_count = 0;
 static int esc_state;
 static int esc_tick;
 static int esc_p1, esc_p2, esc_semi;
+
 
 static void rebuild(void);
 static void log_sel(void);
@@ -978,10 +980,12 @@ static void wp_tree_add(const char *name, const char *full)
     wp_tree_count++;
 }
 
+static void wp_places_add(void);
 static void wp_tree_build(void)
 {
     wp_tree_count = 0;
     wp_tree_add("/", "/");
+    wp_places_add();
     static const char *const dirs[] = { "Bureau", "docs", "Images", "tmp", "Users", "Users/user", "src" };
     for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]); i++) {
         char full[128]; full[0] = '/'; int o = 1;
@@ -1021,6 +1025,58 @@ static void wp_tree_build(void)
             wp_tree_add(label, full);
         }
     }
+}
+
+static const char *wp_kind_label(const char *name, int is_dir)
+{
+    if (is_dir) {
+        int n = 0; while (name[n]) n++;
+        if (n > 0 && name[n - 1] == ':') return tr("dlg_kind_drive");
+        return tr("dlg_kind_folder");
+    }
+    const char *dot = NULL;
+    for (int i = 0; name[i]; i++) if (name[i] == '.') dot = &name[i];
+    if (dot) {
+        if (ends_ci(dot, ".txt")) return tr("dlg_kind_txt");
+        if (ends_ci(dot, ".md")) return tr("dlg_kind_md");
+        if (ends_ci(dot, ".png")) return tr("dlg_kind_png");
+        if (ends_ci(dot, ".bmp")) return tr("dlg_kind_bmp");
+        if (ends_ci(dot, ".rtf")) return tr("dlg_kind_rtf");
+    }
+    return tr("dlg_kind_file");
+}
+
+static void wp_places_add(void)
+{
+    if (wp_tree_count + 2 > WP_TREE_MAX) return;
+    char lab[40]; int o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *pc = tr("dlg_nav_pc");
+    for (int i = 0; pc[i] && o < 38; i++) lab[o++] = pc[i];
+    lab[o] = '\0';
+    wp_tree_add(lab, "@pc");
+    o = 0;
+    lab[o++] = ' '; lab[o++] = ' ';
+    const char *net = tr("dlg_nav_network");
+    for (int i = 0; net[i] && o < 38; i++) lab[o++] = net[i];
+    lab[o] = '\0';
+    wp_tree_add(lab, "@net");
+}
+
+static void wp_size_str(const char *full, int is_dir, char *out, int cap)
+{
+    out[0] = '\0';
+    if (is_dir) return;
+    struct wc_stat st;
+    if (vfs_stat(full, &st) < 0) return;
+    char num[24]; int ni = 0; uint64_t v = st.size;
+    if (v == 0) num[ni++] = '0';
+    while (v > 0 && ni < 20) { num[ni++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (ni > 0 && o < cap - 4) out[o++] = num[--ni];
+    const char *u = " o";
+    for (int i = 0; u[i] && o < cap - 1; i++) out[o++] = u[i];
+    out[o] = '\0';
 }
 
 static void wp_dlg_add(const char *name, const char *full, int isdir)
@@ -1170,6 +1226,7 @@ static void wp_dlg_log_features(void)
 
 static void wp_dlg_goto(const char *dir)
 {
+    wp_dlg_place = 0;
     wcopy(dlg_dir, sizeof dlg_dir, dir);
     wp_dlg_refresh();
     serial_write("wordpad: dialog address ");
@@ -1182,6 +1239,7 @@ static void wp_dlg_goto(const char *dir)
 static void dlg_open(int mode)
 {
     dl = mode;
+    wp_dlg_place = 0;
     dlg_mode = mode == 1 ? 0 : 0;
     dlg_path[0] = '\0';
     dlg_len = 0;
@@ -1199,6 +1257,14 @@ static void dlg_open(int mode)
     if (mode == 4) serial_write("wordpad: image dialog\n");
     else serial_write(mode == 1 ? "wordpad: save dialog\n" : "wordpad: open dialog\n");
     wp_dlg_log_features();
+    serial_write("wordpad: dialog labels title=");
+    serial_write(mode == 1 ? tr("dlg_save_as") : tr("dlg_open"));
+    serial_write(" col1="); serial_write(tr("dlg_col_name"));
+    serial_write(" col2="); serial_write(tr("dlg_col_type"));
+    serial_write(" col3="); serial_write(tr("dlg_col_size"));
+    serial_write(" nav_pc="); serial_write(tr("dlg_nav_pc"));
+    serial_write(" nav_net="); serial_write(tr("dlg_nav_network"));
+    serial_write("\n");
 }
 
 static void dlg_accept(void)
@@ -1219,6 +1285,7 @@ static void dlg_accept(void)
         for (int i = 0; typed[i] && o < 158; i++) target[o++] = typed[i];
         target[o] = '\0';
     }
+    if (wp_dir_exists(target)) { wp_dlg_goto(target); return; }
     if (dl == 1) {
         int rtf = ends_ci(target, ".rtf") || dlg_mode == 1;
         save_to(target, rtf);
@@ -1709,6 +1776,17 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             for (int i = 0; i < wp_tree_count && i < rows; i++) {
                 int ry = ty + i * 18;
                 if (my >= ry - 2 && my < ry + 16) {
+                    if (wp_tree_full[i][0] == '@') {
+                        if (wp_tree_full[i][1] == 'n') {
+                            wp_dlg_place = 2;
+                            serial_write("wordpad: dialog nav network shares=0\n");
+                            return;
+                        }
+                        wp_dlg_goto("/");
+                        wp_dlg_place = 1;
+                        serial_write("wordpad: dialog nav pc /\n");
+                        return;
+                    }
                     wp_dlg_goto(wp_tree_full[i]);
                     serial_write("wordpad: dialog tree ");
                     serial_write(wp_tree_full[i]);
@@ -1724,8 +1802,11 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 if (wp_dlg_isdir[i]) {
                     wp_dlg_goto(wp_dlg_full[i]);
                 } else {
-                    wcopy(dlg_path, sizeof dlg_path, wp_dlg_full[i]);
+                    wcopy(dlg_path, sizeof dlg_path, wp_dlg_names[i]);
                     dlg_len = (int)strlen(dlg_path);
+                    serial_write("wordpad: dialog select ");
+                    serial_write(wp_dlg_names[i]);
+                    serial_write("\n");
                 }
                 return;
             }
@@ -2353,13 +2434,13 @@ void wordpad_draw(int x, int y, int w, int h)
         /* Address bar. */
         gfx_fill(dx + 10, dy + 28, dw - 20, 22, gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_frame(dx + 10, dy + 28, dw - 20, 22, gfx_rgb(0xB0, 0xB0, 0xB0));
-        gfx_text_ui(dx + 14, dy + 32, "Adresse", muted);
+        gfx_text_ui(dx + 14, dy + 32, tr("dlg_address"), muted);
         gfx_text_ui(dx + 60, dy + 32, dlg_dir, acc);
         /* Up button and type filters. */
         gfx_fill(dx + 10, dy + 56, 74, 24, gfx_rgb(0xEA, 0xEA, 0xEA));
         gfx_frame(dx + 10, dy + 56, 74, 24, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(dx + 18, dy + 62, "^ Haut", ink);
-        gfx_text_ui(dx + 92, dy + 62, "Type :", muted);
+        gfx_text_ui(dx + 18, dy + 62, tr("dlg_up"), ink);
+        gfx_text_ui(dx + 92, dy + 62, tr("dlg_type"), muted);
         for (int i = 0; i < WP_DLG_FILTER_N; i++) {
             int fx = dx + 140 + i * 96;
             int on = (i == wp_filter);
@@ -2369,7 +2450,7 @@ void wordpad_draw(int x, int y, int w, int h)
             gfx_text_ui(fx + 6, dy + 62, lab, on ? gfx_rgb(0xFF, 0xFF, 0xFF) : ink);
         }
         /* Name field. */
-        gfx_text_ui(dx + 10, dy + 131, "Nom :", muted);
+        gfx_text_ui(dx + 10, dy + 131, tr("dlg_name"), muted);
         gfx_fill(dx + 56, dy + 126, dw - 66, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_frame(dx + 56, dy + 126, dw - 66, 24, acc);
         gfx_text_ui(dx + 62, dy + 131, dlg_path, ink);
@@ -2379,16 +2460,25 @@ void wordpad_draw(int x, int y, int w, int h)
         int rows = (dh - 160 - 48 - 24) / 18; if (rows < 1) rows = 1;
         gfx_fill(dx + 6, ly - 2, 134, rows * 18 + 24, gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_frame(dx + 6, ly - 2, 134, rows * 18 + 24, gfx_rgb(0xB0, 0xB0, 0xB0));
-        gfx_text_ui(dx + 12, ly + 2, "Arborescence", muted);
+        gfx_text_ui(dx + 12, ly + 2, tr("dlg_nav_tree"), muted);
         int ty = ly + 22;
         for (int i = 0; i < wp_tree_count && i < rows; i++) {
             int ry = ty + i * 18;
-            if (strcmp(wp_tree_full[i], dlg_dir) == 0) gfx_fill(dx + 8, ry - 2, 130, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            if (wp_tree_full[i][0] != '@' && strcmp(wp_tree_full[i], dlg_dir) == 0) gfx_fill(dx + 8, ry - 2, 130, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
             gfx_text_ui(dx + 12, ry, wp_tree_name[i], ink);
         }
         gfx_fill(dx + 144, ly - 2, dw - 150, rows * 18 + 24, gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_frame(dx + 144, ly - 2, dw - 150, rows * 18 + 24, gfx_rgb(0xB0, 0xB0, 0xB0));
-        gfx_text_ui(dx + 150, ly + 2, "Nom", muted);
+        int lw = dw - 150, lx = dx + 144;
+        int have_cols = (lw > 380);
+        int ctype = lx + (lw * 48) / 100;
+        int csize = dx + dw - 10;
+        int szw = gfx_text_ui_width(tr("dlg_col_size"));
+        gfx_text_ui(dx + 150, ly + 2, tr("dlg_col_name"), muted);
+        if (have_cols) {
+            gfx_text_ui(ctype, ly + 2, tr("dlg_col_type"), muted);
+            gfx_text_ui(csize - szw, ly + 2, tr("dlg_col_size"), muted);
+        }
         for (int i = 0; i < wp_dlg_count && i < rows; i++) {
             int ry = ty + i * 18;
             if (i == wp_dlg_sel) gfx_fill(dx + 146, ry - 2, dw - 154, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
@@ -2397,9 +2487,26 @@ void wordpad_draw(int x, int y, int w, int h)
             for (int k = 0; wp_dlg_names[i][k] && li < 92; k++) label[li++] = wp_dlg_names[i][k];
             if (wp_dlg_isdir[i]) label[li++] = ']';
             label[li] = '\0';
-            gfx_text_ui(dx + 150, ry, label, ink);
+            if (have_cols) {
+                gfx_text_ui_ellipsis(dx + 150, ry, label, ctype - dx - 156, ink);
+                gfx_text_ui_ellipsis(ctype, ry, wp_kind_label(wp_dlg_names[i], wp_dlg_isdir[i]), csize - szw - ctype - 6, muted);
+                char sz[24]; wp_size_str(wp_dlg_full[i], wp_dlg_isdir[i], sz, sizeof sz);
+                if (sz[0]) gfx_text_ui(csize - gfx_text_ui_width(sz), ry, sz, muted);
+            } else {
+                gfx_text_ui(dx + 150, ry, label, ink);
+            }
         }
-        if (wp_dlg_count == 0) gfx_text_ui(dx + 150, ty, "(dossier vide)", muted);
+        if (wp_dlg_count == 0) gfx_text_ui(dx + 150, ty, tr("dlg_empty"), muted);
+        if (wp_dlg_place == 2) {
+            const char *nv = tr("dlg_nav_network");
+            const char *nd = tr("dlg_nav_network_desc");
+            int nx = dx + 8;
+            gfx_text_ui(nx, dy + dh - 52, nv, ink);
+            nx += gfx_text_ui_width(nv) + 6;
+            gfx_text_ui_ellipsis(nx, dy + dh - 52, nd, dw - 16 - (nx - dx), muted);
+        } else {
+            gfx_text_ui(dx + 8, dy + dh - 52, tr("dlg_hint"), muted);
+        }
         int by = dy + dh - 38;
         gfx_fill(dx + dw - 200, by, 90, 26, acc);
         gfx_text_ui(dx + dw - 188, by + 5, tr("ok"), gfx_rgb(0xFF, 0xFF, 0xFF));

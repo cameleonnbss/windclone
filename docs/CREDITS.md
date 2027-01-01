@@ -1872,3 +1872,21 @@ credite), MicroPython (deja credite) et le JDK Temurin (outil de compilation
 seulement, deja credite au lot 0.1.829) sont reutilises tels quels.
 Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 
+
+## Lot applis Windows 11 0.1.872 (dialogues Ouvrir / Enregistrer sous, menus Explorateur et terminal, écran Arrêter ou se connecter)
+
+- Aucun fichier tiers nouveau n'a été ajouté au dépôt ni à l'ISO. Le lot
+  réutilise uniquement les icônes libres déjà créditées (`WC_ICON_*`, pack
+  Windows/WindowsIcons du projet, ICO libres du dépôt) et la police Selawik
+  (Microsoft, SIL OFL 1.1) avec les glyphes Segoe Fluent Icons (Microsoft)
+  déjà présents.
+- Les nouveaux textes d'interface (clés `exp_ctx_*`, `term_ctx_*`,
+  `power_screen_*`, `dlg_*`) et le code associé
+  (`src/kernel/ui/desktop/{i18n,explorer,desktop}.c`,
+  `src/kernel/ui/apps/{notewin,paint,wordpad}.c`,
+  `src/kernel/drivers/keyboard.c`, `src/kernel/include/{desktop,version}.h`)
+  sont originaux WindClone (MIT, SPDX-License-Identifier: MIT) ; aucune
+  icône, image ou ressource tierce n'a été copiée.
+- Auteurs : Buffy (Freebuff) et Claude, co-auteurs du commit.
+- Captures réelles QEMU sur l'ISO WindClone 0.1.872 listées dans
+  `docs/screenshots/README.md` et `captures/w11-872-*.png`.

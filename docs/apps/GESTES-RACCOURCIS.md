@@ -217,8 +217,9 @@ coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
   (libellés FR/EN). Chaque entrée lance une action réelle : Terminal
   (`wm: terminal opened at`), Explorateur sur `docs` (`wm: explorer opened`),
   recherche (`wm: search opened`), Paramètres pages 0/2/6
-  (`wm: settings page 0|2|6`), Gestionnaire des tâches, ou boîte d'arrêt
-  (`wm: shutdown box opened`). Navigation complète au clavier (flèches
+  (`wm: settings page 0|2|6`), Gestionnaire des tâches, ou écran
+  « Arrêter ou se connecter » (`wm: power screen opened`, liste des comptes
+  et actions Changer d'utilisateur / Arrêter / Redémarrer / Annuler). Navigation complète au clavier (flèches
   haut/bas avec surbrillance, Entrée active, Échap annule) et à la souris
   (survol, clic, clic à l'extérieur ferme). Journaux : `wm: shortcut Win+X`,
   `wm: hotkey win-x`, `wm: quicklink opened`, `wm: quicklink select <n>`,

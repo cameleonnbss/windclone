@@ -207,6 +207,17 @@ Captures réelles : `captures/menu-clavier.png`,
   capture `docs/screenshots/w11-0.1.867-menu-contexte-en.png`) et jumplist au
   clavier (capture `docs/screenshots/w11-0.1.867-jumplist-clavier.png`).
 
+## Fidélité Windows 11 — 0.1.872
+
+- **Traductions propres** : le menu contextuel de l'Explorateur utilise ses
+  propres clés `exp_ctx_*` (18 entrées fichier/dossier, 4 en zone vide,
+  sous-menus Nouveau, Affichage et Envoyer vers) et celui du terminal ses
+  clés `term_ctx_*` (8 entrées) via `ctx_label()` branche `CTX_TERM`.
+  Navigation clavier et journaux : `wm: explorer context key row N <libellé>`,
+  `wm: explorer context key sub N <libellé>`,
+  `wm: explorer context key submenu new|view|send <libellé>`. Scénario
+  `ctx870` (français puis anglais) ; captures `captures/w11-872-ctx-exp-*.png`.
+
 ## #84 (terminal) : livré en 0.1.701
 
 Le terminal a reçu son tampon d'écran avec historique (anneau de 400 lignes
