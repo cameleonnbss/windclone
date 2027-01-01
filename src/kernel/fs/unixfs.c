@@ -480,7 +480,8 @@ int unixfs_stat(const char *path, struct wc_stat *st)
             st->ino = (uint64_t)(idx + 1);
             st->nlink = 1;
             st->type = tmpfs_isdir(name) == 1 ? WC_ENTRY_DIR
-                     : (tmpfs_isfifo(name) ? WC_ENTRY_FIFO : 0);
+                     : (tmpfs_isfifo(name) ? WC_ENTRY_FIFO
+                     : (tmpfs_issock(name) ? WC_ENTRY_SOCK : 0));
             if (tmpfs_isdir(name) == 1)
                 st->size = 0;
             return 0;

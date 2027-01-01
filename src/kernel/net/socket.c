@@ -5,6 +5,11 @@
  * de tcp.c (tcp_id). bind + listen transforment un socket TCP en socket
  * d'ecoute ; accept rend une nouvelle socket qui porte la connexion enfant.
  *
+ * Les sockets AF_UNIX (0.1.907) ont leurs propres files : datagrammes copies
+ * dans un pool fixe avec file par destinataire, et flux SOCK_STREAM via des
+ * connexions a deux coteaux et deux anneaux de 4 Kio. bind cree un marqueur
+ * de type socket dans tmpfs (stat S_IFSOCK) et close retire le chemin.
+ *
  * SPDX-License-Identifier: MIT
  */
 #include "socket.h"
@@ -15,9 +20,37 @@
 #include "string.h"
 #include "timer.h"
 #include "io.h"
+#include "vfs.h"
+
+#define WC_AF_UNIX     1
+#define WC_SOCK_MAX    24
+#define UNX_PATH_MAX   108
+#define UNX_DG_MAX     1024
+#define UNX_DG_QUEUE   16
+#define UNX_DG_POOL    64
+#define UNX_STREAM_MAX 4096
+#define UNX_STREAM_CONNS 12
+
+struct unix_dgram {
+    int used;
+    int dest;
+    int src_pid;
+    int len;
+    char src_path[UNX_PATH_MAX];
+    unsigned char data[UNX_DG_MAX];
+};
+
+struct unix_conn {
+    int used;
+    int closed[2];
+    int len[2];
+    int head[2];
+    unsigned char buf[2][UNX_STREAM_MAX];
+};
 
 struct wc_socket {
     int used;
+    int domain;
     int type;
     int pid;
     uint16_t port;
@@ -25,9 +58,28 @@ struct wc_socket {
     int tcp_id;
     uint32_t peer_ip;
     uint16_t peer_port;
+
+    /* AF_UNIX */
+    int bound;
+    int listening;
+    int backlog;
+    char path[UNX_PATH_MAX];
+    char peer_path[UNX_PATH_MAX];
+    int has_peer;
+    int conn_id;
+    int conn_side;
+    int peer_sid;               /* socketpair SOCK_DGRAM */
+    unsigned char dq[UNX_DG_QUEUE];
+    int dq_head;
+    int dq_count;
+    int accept_q[8];
+    int aq_head;
+    int aq_count;
 };
 
 static struct wc_socket socks[WC_SOCK_MAX];
+static struct unix_dgram dgrams[UNX_DG_POOL];
+static struct unix_conn conns[UNX_STREAM_CONNS];
 
 static int sock_pid(void)
 {
@@ -35,9 +87,22 @@ static int sock_pid(void)
     return pid > 0 ? pid : 0;
 }
 
+static void sock_clear(struct wc_socket *s)
+{
+    memset(s, 0, sizeof *s);
+    s->udp_sock = -1;
+    s->tcp_id = -1;
+    s->conn_id = -1;
+    s->conn_side = -1;
+    s->peer_sid = -1;
+}
+
 void sockets_init(void)
 {
-    memset(socks, 0, sizeof socks);
+    for (int i = 0; i < WC_SOCK_MAX; i++)
+        sock_clear(&socks[i]);
+    memset(dgrams, 0, sizeof dgrams);
+    memset(conns, 0, sizeof conns);
 }
 
 int sockets_count(void)
@@ -52,31 +117,35 @@ int sockets_count(void)
 static int stream_port_bound(uint16_t port)
 {
     for (int i = 0; i < WC_SOCK_MAX; i++)
-        if (socks[i].used && socks[i].type == WC_SOCK_STREAM &&
-            socks[i].port == port)
+        if (socks[i].used && socks[i].domain == WC_AF_INET &&
+            socks[i].type == WC_SOCK_STREAM && socks[i].port == port)
             return 1;
     return 0;
+}
+
+static int sock_alloc(int domain, int type)
+{
+    for (int i = 0; i < WC_SOCK_MAX; i++) {
+        if (socks[i].used)
+            continue;
+        sock_clear(&socks[i]);
+        socks[i].used = 1;
+        socks[i].domain = domain;
+        socks[i].type = type;
+        socks[i].pid = sock_pid();
+        return i;
+    }
+    return WC_EMFILE;
 }
 
 int wc_socket(int domain, int type, int protocol)
 {
     (void)protocol;
-    if (domain != WC_AF_INET)
-        return -22;                 /* EINVAL */
+    if (domain != WC_AF_INET && domain != WC_AF_UNIX)
+        return WC_EAFNOSUPPORT;
     if (type != WC_SOCK_DGRAM && type != WC_SOCK_STREAM)
-        return -22;
-    for (int i = 0; i < WC_SOCK_MAX; i++) {
-        if (socks[i].used)
-            continue;
-        memset(&socks[i], 0, sizeof socks[i]);
-        socks[i].used = 1;
-        socks[i].type = type;
-        socks[i].pid = sock_pid();
-        socks[i].udp_sock = -1;
-        socks[i].tcp_id = -1;
-        return i;
-    }
-    return -24;                     /* EMFILE */
+        return WC_EINVAL;
+    return sock_alloc(domain, type);
 }
 
 static struct wc_socket *sock_of(int fd)
@@ -86,46 +155,108 @@ static struct wc_socket *sock_of(int fd)
     return &socks[fd];
 }
 
+static int unix_path_copy(char *dst, const char *src)
+{
+    if (src == NULL || src[0] == '\0')
+        return WC_EINVAL;
+    size_t n = strlen(src);
+    if (n >= UNX_PATH_MAX)
+        return WC_ENAMETOOLONG;
+    memcpy(dst, src, n + 1);
+    return (int)n;
+}
+
+static int unix_find_bound(const char *path, int type, int need_listen)
+{
+    for (int i = 0; i < WC_SOCK_MAX; i++) {
+        struct wc_socket *s = &socks[i];
+        if (!s->used || s->domain != WC_AF_UNIX || !s->bound ||
+            s->type != type)
+            continue;
+        if (need_listen && !s->listening)
+            continue;
+        if (strcmp(s->path, path) == 0)
+            return i;
+    }
+    return -1;
+}
+
 int wc_bind(int fd, uint16_t port)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
-        return -9;
+        return WC_EBADF;
+    if (s->domain == WC_AF_UNIX)
+        return WC_EINVAL;
     if (s->type == WC_SOCK_DGRAM) {
         if (s->udp_sock >= 0)
-            return -22;
+            return WC_EINVAL;
         int u = net_udp_open(port, s->pid);
         if (u < 0)
-            return -98;             /* EADDRINUSE */
+            return WC_EADDRINUSE;
         s->udp_sock = u;
         s->port = port;
         return 0;
     }
     /* TCP : le port est reserve ici, la socket d'ecoute nait au listen(). */
     if (s->tcp_id >= 0)
-        return -22;
+        return WC_EINVAL;
     if (port == 0)
-        return -22;
+        return WC_EINVAL;
     if (stream_port_bound(port))
-        return -98;
+        return WC_EADDRINUSE;
     s->port = port;
+    return 0;
+}
+
+int wc_bind_path(int fd, const char *path)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return WC_EBADF;
+    if (s->domain != WC_AF_UNIX)
+        return WC_EINVAL;
+    if (s->bound || s->conn_id >= 0 || s->has_peer || s->peer_sid >= 0)
+        return WC_EINVAL;
+    char p[UNX_PATH_MAX];
+    int n = unix_path_copy(p, path);
+    if (n < 0)
+        return n;
+    struct wc_stat st;
+    if (vfs_lstat(path, &st) == 0)
+        return WC_EADDRINUSE;
+    int64_t r = vfs_mksock(path);
+    if (r < 0)
+        return r == WC_EEXIST ? WC_EADDRINUSE : (int)r;
+    memcpy(s->path, p, (size_t)n + 1);
+    s->bound = 1;
     return 0;
 }
 
 int wc_listen(int fd, int backlog)
 {
     struct wc_socket *s = sock_of(fd);
-    (void)backlog;
     if (s == NULL)
-        return -9;
+        return WC_EBADF;
     if (s->type != WC_SOCK_STREAM)
-        return -95;                 /* EOPNOTSUPP */
+        return WC_EOPNOTSUPP;
+    if (s->domain == WC_AF_UNIX) {
+        if (!s->bound)
+            return WC_EINVAL;
+        if (s->listening)
+            return 0;
+        s->listening = 1;
+        s->backlog = backlog > 0 ? (backlog > 8 ? 8 : backlog) : 4;
+        s->aq_head = 0;
+        s->aq_count = 0;
+        return 0;
+    }
     if (s->tcp_id >= 0)
-        return 0;                   /* deja en ecoute */
+        return 0;
     if (s->port == 0)
-        return -22;
+        return WC_EINVAL;
     if (!net_lease_valid())
-        return -101;                /* ENETUNREACH */
+        return -101;
     int h = tcp_listen_open(net_lease_ip(), s->port);
     if (h < 0)
         return h;
@@ -133,13 +264,62 @@ int wc_listen(int fd, int backlog)
     return 0;
 }
 
+static int unix_conn_alloc(void)
+{
+    for (int i = 0; i < UNX_STREAM_CONNS; i++) {
+        if (conns[i].used)
+            continue;
+        memset(&conns[i], 0, sizeof conns[i]);
+        conns[i].used = 1;
+        return i;
+    }
+    return -1;
+}
+
+static void unix_conn_endpoint_gone(int cid)
+{
+    if (cid < 0 || cid >= UNX_STREAM_CONNS || !conns[cid].used)
+        return;
+    int other = 0;
+    for (int i = 0; i < WC_SOCK_MAX; i++) {
+        if (socks[i].used && socks[i].conn_id == cid) {
+            other = 1;
+            break;
+        }
+    }
+    if (!other)
+        conns[cid].used = 0;
+}
+
 int wc_accept(int fd, struct wc_sockaddr *out)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
-        return -9;
-    if (s->type != WC_SOCK_STREAM || s->tcp_id < 0)
-        return -95;
+        return WC_EBADF;
+    if (s->type != WC_SOCK_STREAM)
+        return WC_EOPNOTSUPP;
+    if (s->domain == WC_AF_UNIX) {
+        if (!s->listening)
+            return WC_EINVAL;
+        if (s->aq_count <= 0)
+            return WC_EAGAIN;
+        int cid = s->accept_q[s->aq_head];
+        s->aq_head = (s->aq_head + 1) % 8;
+        s->aq_count--;
+        int nfd = sock_alloc(WC_AF_UNIX, WC_SOCK_STREAM);
+        if (nfd < 0)
+            return nfd;
+        socks[nfd].conn_id = cid;
+        socks[nfd].conn_side = 1;
+        if (out) {
+            out->family = WC_AF_UNIX;
+            out->port = 0;
+            out->addr = 0;
+        }
+        return nfd;
+    }
+    if (s->tcp_id < 0)
+        return WC_EOPNOTSUPP;
     uint8_t pip[4];
     uint16_t pport = 0;
     int child = tcp_listen_accept(s->tcp_id, pip, &pport);
@@ -151,23 +331,22 @@ int wc_accept(int fd, struct wc_sockaddr *out)
     if (nfd < 0) {
         tcp_close_conn(child);
         tcp_release(child);
-        return -24;
+        return WC_EMFILE;
     }
-    struct wc_socket *n = &socks[nfd];
-    memset(n, 0, sizeof *n);
-    n->used = 1;
-    n->type = WC_SOCK_STREAM;
-    n->pid = s->pid;
-    n->udp_sock = -1;
-    n->tcp_id = child;
-    n->port = s->port;
-    n->peer_ip = ((uint32_t)pip[0] << 24) | ((uint32_t)pip[1] << 16) |
-                 ((uint32_t)pip[2] << 8) | pip[3];
-    n->peer_port = pport;
+    sock_clear(&socks[nfd]);
+    socks[nfd].used = 1;
+    socks[nfd].domain = WC_AF_INET;
+    socks[nfd].type = WC_SOCK_STREAM;
+    socks[nfd].pid = s->pid;
+    socks[nfd].tcp_id = child;
+    socks[nfd].port = pport;
+    socks[nfd].peer_ip = ((uint32_t)pip[0] << 24) | ((uint32_t)pip[1] << 16) |
+                         ((uint32_t)pip[2] << 8) | (uint32_t)pip[3];
+    socks[nfd].peer_port = pport;
     if (out) {
         out->family = WC_AF_INET;
         out->port = pport;
-        out->addr = n->peer_ip;
+        out->addr = socks[nfd].peer_ip;
     }
     return nfd;
 }
@@ -176,26 +355,69 @@ int wc_connect(int fd, uint32_t ip, uint16_t port)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
-        return -9;
+        return WC_EBADF;
+    if (s->domain == WC_AF_UNIX) {
+        if (ip == 0)
+            return WC_EINVAL;
+        return wc_connect_path(fd, (const char *)(uintptr_t)ip);
+    }
+    if (s->type == WC_SOCK_STREAM) {
+        if (s->tcp_id >= 0)
+            return WC_EINVAL;
+        if (!net_lease_valid())
+            return -101;            /* ENETUNREACH */
+        uint8_t src[4], dst[4], mac[6];
+        const uint8_t *l = net_lease_ip();
+        for (int i = 0; i < 4; i++) {
+            src[i] = l[i];
+            dst[i] = (uint8_t)((ip >> (24 - 8 * i)) & 0xFF);
+        }
+        net_gateway_mac(mac);
+        int h = tcp_open(src, dst, mac, port);
+        if (h < 0)
+            return WC_EMFILE;
+        s->tcp_id = h;
+        return 0;
+    }
     s->peer_ip = ip;
     s->peer_port = port;
-    if (s->type == WC_SOCK_DGRAM)
+    return 0;
+}
+
+int wc_connect_path(int fd, const char *path)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return WC_EBADF;
+    if (s->domain != WC_AF_UNIX)
+        return WC_EINVAL;
+    char p[UNX_PATH_MAX];
+    int n = unix_path_copy(p, path);
+    if (n < 0)
+        return n;
+    if (s->type == WC_SOCK_DGRAM) {
+        if (unix_find_bound(p, WC_SOCK_DGRAM, 0) < 0)
+            return WC_ECONNREFUSED;
+        memcpy(s->peer_path, p, (size_t)n + 1);
+        s->has_peer = 1;
         return 0;
-    if (s->tcp_id >= 0)
-        return -22;
-    if (!net_lease_valid())
-        return -101;                /* ENETUNREACH */
-    uint8_t src[4], dst[4], mac[6];
-    const uint8_t *l = net_lease_ip();
-    for (int i = 0; i < 4; i++) {
-        src[i] = l[i];
-        dst[i] = (uint8_t)((ip >> (24 - 8 * i)) & 0xFF);
     }
-    net_gateway_mac(mac);
-    int h = tcp_open(src, dst, mac, port);
-    if (h < 0)
-        return -24;                 /* EMFILE : table TCP pleine */
-    s->tcp_id = h;
+    if (s->conn_id >= 0)
+        return WC_EINVAL;
+    int lsid = unix_find_bound(p, WC_SOCK_STREAM, 1);
+    if (lsid < 0)
+        return WC_ECONNREFUSED;
+    struct wc_socket *lst = &socks[lsid];
+    if (lst->aq_count >= lst->backlog || lst->aq_count >= 8)
+        return WC_EAGAIN;
+    int cid = unix_conn_alloc();
+    if (cid < 0)
+        return WC_EMFILE;
+    s->conn_id = cid;
+    s->conn_side = 0;
+    lst->accept_q[(lst->aq_head + lst->aq_count) % 8] = cid;
+    lst->aq_count++;
+    proc_net_wake();
     return 0;
 }
 
@@ -203,54 +425,192 @@ int wc_sendto(int fd, const void *data, int len, uint32_t ip, uint16_t port)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL || data == NULL || len < 0)
-        return -9;
+        return WC_EBADF;
+    if (s->domain == WC_AF_UNIX) {
+        if (ip == 0)
+            return WC_EDESTADDRREQ;
+        return wc_sendto_path(fd, (const char *)(uintptr_t)ip, data, len);
+    }
     s->peer_ip = ip;
     s->peer_port = port;
     if (s->type == WC_SOCK_DGRAM) {
         if (s->udp_sock < 0) {
             int u = net_udp_open(0, s->pid);
             if (u < 0)
-                return -24;
+                return WC_EMFILE;
             s->udp_sock = u;
         }
         return net_udp_send(s->udp_sock, s->pid, ip, port,
                             (const uint8_t *)data, (uint32_t)len) < 0 ? -5 : len;
     }
     if (s->tcp_id < 0)
-        return -107;                /* ENOTCONN */
+        return WC_ENOTCONN;
     return tcp_send_conn(s->tcp_id, (const uint8_t *)data, len);
+}
+
+static int unix_dgram_deliver(int src, int dest, const void *data, int len)
+{
+    struct wc_socket *ds = &socks[dest];
+    if (len > UNX_DG_MAX)
+        return WC_EMSGSIZE;
+    if (ds->dq_count >= UNX_DG_QUEUE)
+        return WC_EAGAIN;
+    int slot = -1;
+    for (int i = 0; i < UNX_DG_POOL; i++)
+        if (!dgrams[i].used) { slot = i; break; }
+    if (slot < 0)
+        return WC_EAGAIN;
+    struct unix_dgram *m = &dgrams[slot];
+    m->used = 1;
+    m->dest = dest;
+    m->src_pid = socks[src].pid;
+    m->len = len;
+    m->src_path[0] = '\0';
+    if (socks[src].bound) {
+        int k = 0;
+        while (socks[src].path[k] && k < UNX_PATH_MAX - 1) {
+            m->src_path[k] = socks[src].path[k];
+            k++;
+        }
+        m->src_path[k] = '\0';
+    }
+    if (len > 0)
+        memcpy(m->data, data, (size_t)len);
+    ds->dq[(ds->dq_head + ds->dq_count) % UNX_DG_QUEUE] = (unsigned char)slot;
+    ds->dq_count++;
+    proc_net_wake();
+    return len;
+}
+
+int wc_sendto_path(int fd, const char *path, const void *data, int len)
+{
+    struct wc_socket *s = sock_of(fd);
+    if (s == NULL)
+        return WC_EBADF;
+    if (s->domain != WC_AF_UNIX || s->type != WC_SOCK_DGRAM)
+        return WC_EOPNOTSUPP;
+    if (data == NULL || len < 0)
+        return WC_EINVAL;
+    char p[UNX_PATH_MAX];
+    int n = unix_path_copy(p, path);
+    if (n < 0)
+        return n;
+    int dest = unix_find_bound(p, WC_SOCK_DGRAM, 0);
+    if (dest < 0)
+        return WC_ECONNREFUSED;
+    return unix_dgram_deliver(fd, dest, data, len);
+}
+
+static int unix_stream_write(struct unix_conn *c, int side,
+                             const void *data, int len)
+{
+    if (c->closed[1 - side])
+        return WC_EPIPE;
+    int room = UNX_STREAM_MAX - c->len[side];
+    if (room <= 0)
+        return WC_EAGAIN;
+    int take = len < room ? len : room;
+    int tail = (c->head[side] + c->len[side]) % UNX_STREAM_MAX;
+    const unsigned char *p = (const unsigned char *)data;
+    for (int i = 0; i < take; i++) {
+        c->buf[side][tail] = p[i];
+        tail = (tail + 1) % UNX_STREAM_MAX;
+    }
+    c->len[side] += take;
+    proc_net_wake();
+    return take;
+}
+
+static int unix_stream_read(struct unix_conn *c, int side, void *buf, int cap)
+{
+    int rd = 1 - side;
+    if (c->len[rd] > 0) {
+        int take = cap < c->len[rd] ? cap : c->len[rd];
+        unsigned char *p = (unsigned char *)buf;
+        int head = c->head[rd];
+        for (int i = 0; i < take; i++) {
+            p[i] = c->buf[rd][head];
+            head = (head + 1) % UNX_STREAM_MAX;
+        }
+        c->head[rd] = head;
+        c->len[rd] -= take;
+        proc_net_wake();
+        return take;
+    }
+    if (c->closed[rd])
+        return -1;                  /* EOF, comme TCP */
+    return WC_EAGAIN;
 }
 
 int wc_send(int fd, const void *data, int len)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
-        return -9;
+        return WC_EBADF;
+    if (data == NULL || len < 0)
+        return WC_EINVAL;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->type == WC_SOCK_DGRAM) {
+            if (s->has_peer)
+                return wc_sendto_path(fd, s->peer_path, data, len);
+            if (s->peer_sid >= 0 && socks[s->peer_sid].used)
+                return unix_dgram_deliver(fd, s->peer_sid, data, len);
+            return WC_EDESTADDRREQ;
+        }
+        if (s->conn_id < 0 || s->conn_id >= UNX_STREAM_CONNS ||
+            !conns[s->conn_id].used)
+            return WC_ENOTCONN;
+        if (len == 0)
+            return 0;
+        return unix_stream_write(&conns[s->conn_id], s->conn_side, data, len);
+    }
     if (s->type == WC_SOCK_DGRAM && s->peer_ip != 0)
         return wc_sendto(fd, data, len, s->peer_ip, s->peer_port);
     if (s->type == WC_SOCK_STREAM) {
         if (s->tcp_id < 0)
-            return -107;
+            return WC_ENOTCONN;
         return tcp_send_conn(s->tcp_id, (const uint8_t *)data, len);
     }
-    return -89;                     /* EDESTADDRREQ */
+    return WC_EDESTADDRREQ;
 }
 
 int wc_recvfrom(int fd, void *buf, int cap, uint32_t *ip, uint16_t *port)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL || buf == NULL || cap < 0)
-        return -9;
+        return WC_EBADF;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->type == WC_SOCK_DGRAM) {
+            if (s->dq_count <= 0)
+                return WC_EAGAIN;
+            int slot = s->dq[s->dq_head];
+            s->dq_head = (s->dq_head + 1) % UNX_DG_QUEUE;
+            s->dq_count--;
+            struct unix_dgram *m = &dgrams[slot];
+            int take = m->len < cap ? m->len : cap;
+            if (take > 0)
+                memcpy(buf, m->data, (size_t)take);
+            if (ip) *ip = 0;
+            if (port) *port = 0;
+            m->used = 0;
+            proc_net_wake();
+            return take;
+        }
+        if (s->conn_id < 0 || s->conn_id >= UNX_STREAM_CONNS ||
+            !conns[s->conn_id].used)
+            return WC_ENOTCONN;
+        return unix_stream_read(&conns[s->conn_id], s->conn_side, buf, cap);
+    }
     if (s->type != WC_SOCK_DGRAM) {
         if (s->tcp_id < 0)
-            return -9;
+            return WC_EBADF;
         int r = tcp_read_conn(s->tcp_id, (uint8_t *)buf, cap);
         if (r >= 0 && ip) *ip = s->peer_ip;
         if (r >= 0 && port) *port = s->peer_port;
         return r;
     }
     if (s->udp_sock < 0)
-        return -11;                 /* EAGAIN */
+        return WC_EAGAIN;
     int r = net_udp_recv(s->udp_sock, s->pid, (uint8_t *)buf,
                          (uint32_t)cap, ip, port);
     return r;
@@ -266,6 +626,16 @@ int wc_recv_ready(int fd)
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
         return 1;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->type == WC_SOCK_DGRAM)
+            return s->dq_count > 0;
+        if (s->conn_id < 0 || s->conn_id >= UNX_STREAM_CONNS ||
+            !conns[s->conn_id].used)
+            return 1;
+        struct unix_conn *c = &conns[s->conn_id];
+        int rd = 1 - s->conn_side;
+        return c->len[rd] > 0 || c->closed[rd];
+    }
     if (s->type != WC_SOCK_STREAM)
         return 1;
     if (s->tcp_id < 0)
@@ -278,6 +648,29 @@ int wc_send_ready(int fd)
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
         return 1;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->type == WC_SOCK_DGRAM) {
+            if (s->has_peer) {
+                int d = unix_find_bound(s->peer_path, WC_SOCK_DGRAM, 0);
+                if (d < 0)
+                    return 1;
+                if (socks[d].dq_count >= UNX_DG_QUEUE)
+                    return 0;
+                for (int i = 0; i < UNX_DG_POOL; i++)
+                    if (!dgrams[i].used)
+                        return 1;
+                return 0;
+            }
+            return 1;
+        }
+        if (s->conn_id < 0 || s->conn_id >= UNX_STREAM_CONNS ||
+            !conns[s->conn_id].used)
+            return 1;
+        struct unix_conn *c = &conns[s->conn_id];
+        if (c->closed[1 - s->conn_side])
+            return 1;
+        return c->len[s->conn_side] < UNX_STREAM_MAX;
+    }
     if (s->type != WC_SOCK_STREAM)
         return 1;
     if (s->tcp_id < 0)
@@ -290,23 +683,124 @@ int wc_accept_ready(int fd)
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
         return 1;
-    if (s->type != WC_SOCK_STREAM || s->tcp_id < 0)
+    if (s->type != WC_SOCK_STREAM)
+        return 1;
+    if (s->domain == WC_AF_UNIX) {
+        if (!s->listening)
+            return 1;
+        return s->aq_count > 0;
+    }
+    if (s->tcp_id < 0)
         return 1;
     return tcp_listen_accept_ready(s->tcp_id);
+}
+
+static void unix_dq_clear(struct wc_socket *s)
+{
+    while (s->dq_count > 0) {
+        int slot = s->dq[s->dq_head];
+        s->dq_head = (s->dq_head + 1) % UNX_DG_QUEUE;
+        s->dq_count--;
+        if (slot >= 0 && slot < UNX_DG_POOL)
+            dgrams[slot].used = 0;
+    }
+}
+
+static void sock_free_idx(int i)
+{
+    struct wc_socket *s = &socks[i];
+    if (!s->used)
+        return;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->bound && s->path[0] != '\0') {
+            (void)vfs_remove(s->path);
+            s->bound = 0;
+        }
+        if (s->type == WC_SOCK_DGRAM) {
+            unix_dq_clear(s);
+            if (s->peer_sid >= 0 && s->peer_sid < WC_SOCK_MAX &&
+                socks[s->peer_sid].used &&
+                socks[s->peer_sid].peer_sid == i)
+                socks[s->peer_sid].peer_sid = -1;
+        }
+        if (s->type == WC_SOCK_STREAM) {
+            if (s->listening) {
+                while (s->aq_count > 0) {
+                    int cid = s->accept_q[s->aq_head];
+                    s->aq_head = (s->aq_head + 1) % 8;
+                    s->aq_count--;
+                    for (int j = 0; j < WC_SOCK_MAX; j++)
+                        if (socks[j].used && socks[j].conn_id == cid)
+                            socks[j].conn_id = -1;
+                    if (cid >= 0 && cid < UNX_STREAM_CONNS)
+                        conns[cid].used = 0;
+                }
+            }
+            int cid = s->conn_id;
+            s->conn_id = -1;
+            if (cid >= 0 && cid < UNX_STREAM_CONNS && conns[cid].used) {
+                int side = s->conn_side;
+                if (side == 0 || side == 1)
+                    conns[cid].closed[side] = 1;
+                proc_net_wake();
+                unix_conn_endpoint_gone(cid);
+            }
+        }
+    }
+    if (s->domain == WC_AF_INET) {
+        if (s->type == WC_SOCK_DGRAM && s->udp_sock >= 0)
+            net_udp_close(s->udp_sock, s->pid);
+        if (s->type == WC_SOCK_STREAM && s->tcp_id >= 0) {
+            tcp_close_conn(s->tcp_id);
+            tcp_release(s->tcp_id);
+        }
+    }
+    sock_clear(s);
 }
 
 int wc_close(int fd)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
-        return -9;
-    if (s->type == WC_SOCK_DGRAM && s->udp_sock >= 0)
-        net_udp_close(s->udp_sock, s->pid);
-    if (s->type == WC_SOCK_STREAM && s->tcp_id >= 0) {
-        tcp_close_conn(s->tcp_id);
-        tcp_release(s->tcp_id);
+        return WC_EBADF;
+    sock_free_idx(fd);
+    return 0;
+}
+
+int wc_socketpair(int domain, int type, int protocol, int fds[2])
+{
+    (void)protocol;
+    if (domain != WC_AF_UNIX)
+        return WC_EAFNOSUPPORT;
+    if (type != WC_SOCK_DGRAM && type != WC_SOCK_STREAM)
+        return WC_EINVAL;
+    if (fds == NULL)
+        return WC_EFAULT;
+    int a = sock_alloc(WC_AF_UNIX, type);
+    if (a < 0)
+        return a;
+    int b = sock_alloc(WC_AF_UNIX, type);
+    if (b < 0) {
+        sock_free_idx(a);
+        return b;
     }
-    s->used = 0;
+    if (type == WC_SOCK_STREAM) {
+        int cid = unix_conn_alloc();
+        if (cid < 0) {
+            sock_free_idx(a);
+            sock_free_idx(b);
+            return WC_EMFILE;
+        }
+        socks[a].conn_id = cid;
+        socks[a].conn_side = 0;
+        socks[b].conn_id = cid;
+        socks[b].conn_side = 1;
+    } else {
+        socks[a].peer_sid = b;
+        socks[b].peer_sid = a;
+    }
+    fds[0] = a;
+    fds[1] = b;
     return 0;
 }
 
@@ -317,18 +811,9 @@ int sockets_release_pid(int pid)
 {
     int n = 0;
     for (int i = 0; i < WC_SOCK_MAX; i++) {
-        struct wc_socket *s = &socks[i];
-        if (!s->used || s->pid != pid)
+        if (!socks[i].used || socks[i].pid != pid)
             continue;
-        if (s->type == WC_SOCK_DGRAM && s->udp_sock >= 0)
-            net_udp_close(s->udp_sock, pid);
-        if (s->type == WC_SOCK_STREAM && s->tcp_id >= 0) {
-            tcp_close_conn(s->tcp_id);
-            tcp_release(s->tcp_id);
-        }
-        s->used = 0;
-        s->udp_sock = -1;
-        s->tcp_id = -1;
+        sock_free_idx(i);
         n++;
     }
     return n;
@@ -342,6 +827,11 @@ int wc_tcp_connected(int fd)
     struct wc_socket *s = sock_of(fd);
     if (s == NULL)
         return -1;
+    if (s->domain == WC_AF_UNIX) {
+        if (s->type != WC_SOCK_STREAM)
+            return 1;
+        return s->conn_id >= 0 && s->conn_side >= 0 ? 1 : -1;
+    }
     if (s->type != WC_SOCK_STREAM)
         return 1;
     if (s->tcp_id < 0)
@@ -357,11 +847,23 @@ int wc_is_stream(int fd)
     return s != NULL && s->type == WC_SOCK_STREAM;
 }
 
+int wc_is_unix(int fd)
+{
+    struct wc_socket *s = sock_of(fd);
+    return s != NULL && s->domain == WC_AF_UNIX;
+}
+
 int wc_getsockname(int fd, struct wc_sockaddr *out)
 {
     struct wc_socket *s = sock_of(fd);
     if (s == NULL || out == NULL)
-        return -9;
+        return WC_EBADF;
+    if (s->domain == WC_AF_UNIX) {
+        out->family = WC_AF_UNIX;
+        out->port = 0;
+        out->addr = 0;
+        return 0;
+    }
     out->family = WC_AF_INET;
     out->port = s->port;
     out->addr = 0;
@@ -379,11 +881,20 @@ void sockets_list(void)
             continue;
         serial_write("sockets: ");
         serial_write_dec((uint64_t)i);
-        serial_write(socks[i].type == WC_SOCK_DGRAM ? " udp" : " tcp");
+        if (socks[i].domain == WC_AF_UNIX) {
+            serial_write(" unix");
+            serial_write(socks[i].type == WC_SOCK_DGRAM ? " dgram" : " stream");
+            if (socks[i].bound) {
+                serial_write(" ");
+                serial_write(socks[i].path);
+            }
+        } else {
+            serial_write(socks[i].type == WC_SOCK_DGRAM ? " udp" : " tcp");
+            serial_write(" port ");
+            serial_write_dec((uint64_t)socks[i].port);
+        }
         serial_write(" pid ");
         serial_write_dec((uint64_t)socks[i].pid);
-        serial_write(" port ");
-        serial_write_dec(socks[i].port);
         serial_write(" tcp_id ");
         serial_write_dec((uint64_t)(socks[i].tcp_id < 0 ? 0 : socks[i].tcp_id + 1));
         serial_write("\n");

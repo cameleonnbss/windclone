@@ -377,6 +377,7 @@
 #define SYS_NET_SETCONFIG 156 /* (struct wc_netcfg *in) -> 0 ou -err           */
 #define SYS_NET_PING      158 /* (struct wc_ping_req *, struct wc_ping_result *) */
 #define SYS_DNS_RESOLVE   159 /* (name, buf, len, timeout_ms) -> 0 ou -err     */
+#define SYS_SOCKETPAIR    160 /* (domain, type, proto, int out[2]) -> 0 ou -err */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 #define WC_WUNTRACED   2    /* waitpid: also report stopped children          */
 #define WC_WCONTINUED  4    /* waitpid: report continued children             */
@@ -494,6 +495,7 @@ struct wc_timespec {
 #define WC_S_IFCHR 0020000u
 #define WC_S_IFBLK 0060000u
 #define WC_S_IFIFO 0010000u
+#define WC_S_IFSOCK 0140000u
 
 struct wc_stat {
     uint64_t size;
@@ -605,6 +607,7 @@ struct wc_udp_msg {
     uint16_t reserved;
     uint64_t buf;
     uint64_t len;
+    uint64_t dst_path;          /* AF_UNIX: chemin complet (0 si IPv4) */
 };
 
 /* Requete de reception bloquante sur un socket (UDP ou TCP). */
@@ -735,7 +738,7 @@ struct wc_dirent {
 #define WC_ENTRY_HIDDEN 2
 #define WC_ENTRY_LINK 4
 #define WC_ENTRY_FIFO 8
-#define WC_ENTRY_FIFO 8
+#define WC_ENTRY_SOCK 16
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0
@@ -761,6 +764,10 @@ struct wc_dirent {
 #define WC_ENOTEMPTY (-39)
 #define WC_EBUSY    (-16)                /* somebody else is using it now */
 #define WC_EEXIST   (-17)               /* the name is already taken    */
+#define WC_AF_UNIX  1
+#define WC_AF_INET  2
+#define WC_SOCK_STREAM 1
+#define WC_SOCK_DGRAM  2
 #define WC_EINVAL   (-22)
 #define WC_EMFILE   (-24)
 #define WC_ENOSPC   (-28)               /* the writable store is full   */
@@ -771,5 +778,12 @@ struct wc_dirent {
 #define WC_EOPNOTSUPP (-95)
 #define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)
+#define WC_EAFNOSUPPORT (-97)           /* adresse/socket family not supported */
+#define WC_EADDRINUSE   (-98)           /* path or port already bound         */
+#define WC_ECONNREFUSED (-111)          /* nobody is listening at that path   */
+#define WC_ENOTCONN     (-107)          /* socket is not connected            */
+#define WC_EDESTADDRREQ (-89)           /* no destination address given       */
+#define WC_EMSGSIZE     (-90)           /* datagram is too large              */
+#define WC_ENOTSOCK     (-88)           /* descriptor is not a socket         */
 
 #endif

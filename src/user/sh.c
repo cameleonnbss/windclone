@@ -5412,7 +5412,7 @@ static int bt_unary_op(const char *op)
            wc_streq(op, "-f") || wc_streq(op, "-d") || wc_streq(op, "-r") ||
            wc_streq(op, "-w") || wc_streq(op, "-x") || wc_streq(op, "-s") ||
            wc_streq(op, "-L") || wc_streq(op, "-h") || wc_streq(op, "-p") ||
-           wc_streq(op, "-c") || wc_streq(op, "-b");
+           wc_streq(op, "-c") || wc_streq(op, "-b") || wc_streq(op, "-S");
 }
 
 static int bt_primary(struct btctx *c)
@@ -5431,7 +5431,7 @@ static int bt_primary(struct btctx *c)
             if (!have) return 0;
             unsigned ft = st.mode & 0170000u;
             if (st.type == WC_ENTRY_DIR || ft == 0040000u) return 0;
-            if (ft == 0010000u || ft == 0020000u || ft == 0060000u) return 0;
+            if (ft == 0010000u || ft == 0020000u || ft == 0060000u || ft == 0140000u) return 0;
 #ifdef WC_ENTRY_FIFO
             if (st.type == WC_ENTRY_FIFO) return 0;
 #endif
@@ -5444,6 +5444,7 @@ static int bt_primary(struct btctx *c)
         if (wc_streq(t, "-s")) return have && st.size > 0;
         if (wc_streq(t, "-L") || wc_streq(t, "-h")) return have && st.type == WC_ENTRY_LINK;
         if (wc_streq(t, "-p")) return have && (st.mode & 0170000u) == 0010000u;
+        if (wc_streq(t, "-S")) return have && (st.mode & 0170000u) == 0140000u;
         if (wc_streq(t, "-c")) return have && (st.mode & 0170000u) == 0020000u;
         if (wc_streq(t, "-b")) return have && (st.mode & 0170000u) == 0060000u;
         return 0;
@@ -6638,7 +6639,7 @@ static int db_primary(struct dbctx *c)
     if (db_is(c, "-n") || db_is(c, "-z") || db_is(c, "-e") ||
         db_is(c, "-f") || db_is(c, "-d") || db_is(c, "-r") ||
         db_is(c, "-w") || db_is(c, "-x") || db_is(c, "-s") ||
-        db_is(c, "-L") || db_is(c, "-h") || db_is(c, "-p")) {
+        db_is(c, "-L") || db_is(c, "-h") || db_is(c, "-p") || db_is(c, "-S")) {
         char op[8];
         for (int k = 0; db_raw(c, c->pos)[k] != '\0' && k < 7; k++)
             op[k] = db_raw(c, c->pos)[k];
@@ -6662,6 +6663,7 @@ static int db_primary(struct dbctx *c)
         if (wc_streq(op, "-L") || wc_streq(op, "-h"))
             return have && st.type == WC_ENTRY_LINK;
         if (wc_streq(op, "-p")) return have && (st.mode & 0170000u) == 0010000u;
+        if (wc_streq(op, "-S")) return have && (st.mode & 0170000u) == 0140000u;
         return 0;
     }
     if (!db_word(c, lhs, (int)sizeof lhs)) return 0;

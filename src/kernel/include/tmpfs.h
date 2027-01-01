@@ -96,6 +96,8 @@ int tmpfs_isdir(const char *name);
 /* Named FIFO (0.1.764): a marker entry with no bytes, backed by a pipe id. */
 int tmpfs_mkfifo(const char *name);
 int tmpfs_isfifo(const char *name);
+int tmpfs_mksock(const char *name);
+int tmpfs_issock(const char *name);
 int tmpfs_fifo_id(const char *name);
 int tmpfs_set_fifo_id(const char *name, int id);
 

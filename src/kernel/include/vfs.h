@@ -114,6 +114,7 @@ int64_t vfs_mkdir(const char *path);
 /* Named FIFO in the writable store (0.1.764). Same rules as mkdir; the
  * backing pipe object is bound on first open and released on unlink. */
 int64_t vfs_mkfifo(const char *path);
+int64_t vfs_mksock(const char *path);
 int64_t vfs_fifo_id(const char *path);
 int64_t vfs_fifo_set_id(const char *path, int id);
 

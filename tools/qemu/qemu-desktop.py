@@ -37956,6 +37956,7 @@ def main():
             ("unixpkg2", lambda i, s=None: run_unix770_scenario(i, s, "unixpkg2", "unixpkg2.sh", r"unixpkg2: ALL OK", 120, "unixpkg2_persist.sh", r"unixpkg2: PERSIST OK", 120)),
             ("unixservices", lambda i, s=None: run_unix770_scenario(i, s, "unixservices", "unixservices.sh", r"services: ALL OK", 180, "unixservices_persist.sh", r"services: PERSIST OK", 180)),
             ("unixsyslog", lambda i, s=None: run_unix770_scenario(i, s, "unixsyslog", "unixsyslog.sh", r"syslog: ALL OK", 180)),
+            ("unixsock", lambda i, s=None: run_unix770_scenario(i, s, "unixsock", "unixsock.sh", r"unixsock: ALL OK", 180)),
             ("unixfs2", lambda i, s=None: run_unix797_fs_scenario(i, s)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),

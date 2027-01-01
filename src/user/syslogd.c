@@ -2,7 +2,8 @@
  *
  *   syslogd [-f]
  *
- * Receives records on /dev/log (a named FIFO created at service start), writes
+ * Receives datagrams on /dev/log (an AF_UNIX/SOCK_DGRAM socket created at
+ * service start), writes
  * every message to /var/log/syslog in the form
  *   YYYY-MM-DD HH:MM:SS host tag[pid]: message
  * and routes copies through /etc/syslog.conf selectors (facility.severity or
@@ -340,18 +341,16 @@ static void write_pid_file(void)
     }
 }
 
-static void ensure_log_socket(void)
+static void bind_error_text(long e)
 {
-    struct wc_stat st;
-    int exists = (wc_lstat(SLD_SOCKET, &st) == 0);
-    if (exists && st.type != WC_ENTRY_FIFO) {
-        (void)wc_unlink(SLD_SOCKET);
-        exists = 0;
-    }
-    if (!exists) {
-        (void)wc_mkfifo(SLD_SOCKET);
-    }
-    (void)wc_chmod(SLD_SOCKET, 0666);
+    if (e == WC_EADDRINUSE)
+        ut_err("syslogd: /dev/log: address already in use (another syslogd is running?)\n");
+    else if (e == WC_EACCES || e == WC_EPERM)
+        ut_err("syslogd: /dev/log: permission denied\n");
+    else if (e == WC_ENOENT)
+        ut_err("syslogd: /dev/log: no such directory\n");
+    else
+        ut_err("syslogd: cannot bind /dev/log\n");
 }
 
 void _start(int argc, char **argv)
@@ -362,7 +361,18 @@ void _start(int argc, char **argv)
     install_handler(SIGPIPE, WC_SIG_IGN);
 
     load_conf();
-    ensure_log_socket();
+    long sock = wc_socket(WC_AF_UNIX, WC_SOCK_DGRAM, 0);
+    if (sock < 0) {
+        ut_err("syslogd: cannot create AF_UNIX socket\n");
+        wc_exit(1);
+    }
+    long br = wc_bind_path(sock, SLD_SOCKET);
+    if (br < 0) {
+        bind_error_text(br);
+        wc_sock_close(sock);
+        wc_exit(1);
+    }
+    (void)wc_chmod(SLD_SOCKET, 0666);
     write_pid_file();
     daemon_event("started");
 
@@ -370,46 +380,35 @@ void _start(int argc, char **argv)
     int inlen = 0;
     for (;;) {
         check_reload();
-        long fd = wc_open(SLD_SOCKET);
-        if (fd < 0) {
-            wc_sleep(100);
+        char buf[1024];
+        long n = wc_recvfrom(sock, buf, sizeof buf, 0, 250);
+        if (n > 0) {
+            check_reload();
+            for (long i = 0; i < n; i++) {
+                char c = buf[i];
+                if (c == '\n') {
+                    inbuf[inlen] = '\0';
+                    handle_record(inbuf, inlen);
+                    inlen = 0;
+                    check_reload();
+                } else if (inlen < (int)sizeof inbuf - 1) {
+                    inbuf[inlen++] = c;
+                } else {
+                    inbuf[inlen] = '\0';
+                    handle_record(inbuf, inlen);
+                    inlen = 0;
+                }
+            }
+            if (inlen > 0) {
+                inbuf[inlen] = '\0';
+                handle_record(inbuf, inlen);
+                inlen = 0;
+            }
             continue;
         }
-        for (;;) {
-            char buf[512];
-            long n = wc_read(fd, buf, sizeof buf);
-            if (n > 0) {
-                check_reload();
-                for (long i = 0; i < n; i++) {
-                    char c = buf[i];
-                    if (c == '\n') {
-                        inbuf[inlen] = '\0';
-                        handle_record(inbuf, inlen);
-                        inlen = 0;
-                        check_reload();
-                    } else if (inlen < (int)sizeof inbuf - 1) {
-                        inbuf[inlen++] = c;
-                    } else {
-                        inbuf[inlen] = '\0';
-                        handle_record(inbuf, inlen);
-                        inlen = 0;
-                    }
-                }
-                continue;
-            }
-            /* 0 is EOF after the last writer closed; reopening the FIFO makes
-             * the next read block until a new writer opens /dev/log. */
-            if (n < 0)
-                wc_sleep(10);
-            break;
+        if (n < 0 && n != WC_EAGAIN) {
+            ut_err("syslogd: receive error on /dev/log\n");
+            wc_sleep(50);
         }
-        if (inlen > 0) {
-            /* Flush a line written without a trailing newline. */
-            inbuf[inlen] = '\0';
-            handle_record(inbuf, inlen);
-            inlen = 0;
-        }
-        wc_close(fd);
-        check_reload();
     }
 }
