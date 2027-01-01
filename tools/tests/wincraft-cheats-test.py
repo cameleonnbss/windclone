@@ -151,28 +151,95 @@ def run(proc):
     # lot 0.1.877: bow, arrow, string, feather; the bow fires an arrow
     pos = len(log_text())
     m.type_text("/give arrow 8\n")
-    check(r"wincraft: cheat give 215 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
+    check(r"wincraft: cheat give 216 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
     m.type_text("/give string 4\n")
-    check(r"wincraft: cheat give 216 4\b", "/give string 4 adds 4 string", 8, pos)
+    check(r"wincraft: cheat give 217 4\b", "/give string 4 adds 4 string", 8, pos)
     m.type_text("/give feather 4\n")
-    check(r"wincraft: cheat give 217 4\b", "/give feather 4 adds 4 feathers", 8, pos)
+    check(r"wincraft: cheat give 218 4\b", "/give feather 4 adds 4 feathers", 8, pos)
     m.type_text("/mob villager 3\n")
     check(r"wincraft: mob spawn villager dist=3", "/mob villager 3 spawns a villager 3 blocks ahead", 8, pos)
     m.type_text("/hold bow 1\n")
-    check(r"wincraft: cheat hold 214 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
+    check(r"wincraft: cheat hold 215 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
     txt = log_text()
     if ("wincraft: pointer captured" not in txt or
             txt.rfind("wincraft: pointer released") > txt.rfind("wincraft: pointer captured")):
         pos = len(log_text())
         m.click(512, 400)
         check(r"wincraft: pointer captured", "a click in the view captures the pointer", 8, pos)
+    def aim_at(vx, vy, vz):
+        import math
+        for _ in range(8):
+            pv = len(log_text())
+            m.type_text("v")
+            mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
+            ax, ay, az, ayaw, apitch = [int(v) for v in mv.groups()]
+            dx = vx + 0.5 - (ax + 0.5); dz = vz + 0.5 - (az + 0.5)
+            dy = vy + 1.0 - (ay + 1.62)
+            tyaw = int(round(math.atan2(dx, -dz) * 1024 / (2 * math.pi)))
+            dyaw = ((tyaw - ayaw + 512) & 1023) - 512
+            tpitch = int(round(math.atan2(dy, math.hypot(dx, dz)) * 1024 / (2 * math.pi)))
+            dp = tpitch - apitch
+            if abs(dyaw) <= 4 and abs(dp) <= 4:
+                break
+            m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+            time.sleep(0.4)
+        return ax, ay, az
+
+    # rebuild the flat arena so the mobs of every test below spawn away
+    # from the crowd built up around the bow target
     pos = len(log_text())
-    m.type_text("/mob villager 2\n")  # close villager straight ahead: aim at its body
-    try:
-        ms = wait_for(r"wincraft: mob spawn villager dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
-        vx, vy, vz = [int(v) for v in ms.groups()]
+    m.type_text("/arena\n")
+    check(r"wincraft: cheat arena x=\d+ y=\d+ z=\d+ r=7", "the arena is rebuilt for the melee tests", 8, pos)
+    time.sleep(0.3)
+
+    def turn_quarter():
+        # turn the look 90 degrees (256 of 1024 units) so the next /mob
+        # lands on its own cell, away from the previous test's mob
+        for _ in range(5):
+            m.move_rel(50, 0)
+            time.sleep(0.12)
+        time.sleep(0.4)
+
+    def aim_horizon():
+        # level the pitch toward the current heading (far point at eye height)
+        import math
+        pv = len(log_text())
+        m.type_text("v")
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
+        ax, ay, az, ayaw, _apitch = [int(v) for v in mv.groups()]
+        sun = 1024.0 / (2 * math.pi)
+        tx = ax + 8.0 * math.sin(ayaw / sun)
+        tz = az - 8.0 * math.cos(ayaw / sun)
+        aim_at(int(math.floor(tx)), ay - 0.3, int(math.floor(tz)))
+
+    def spawn_flat(kind, dist):
+        # spawn a mob near the player, turning to another heading when the
+        # spawn cell is missing
+        for attempt in range(8):
+            if attempt == 4:
+                m.type_text("/arena\n")
+                time.sleep(0.4)
+            turn_quarter()
+            aim_horizon()
+            pos = len(log_text())
+            m.type_text("/mob %s %d\n" % (kind, dist))
+            try:
+                ms = wait_for(r"wincraft: mob spawn %s dist=%d x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+)" % (kind, dist), 8, pos)
+            except RuntimeError:
+                continue
+            sx, sy, sz, _px, ppy, _pz = [int(v) for v in ms.groups()]
+            if abs(sy - ppy) <= 1:
+                return sx, sy, sz
+        return None
+
+    pos = len(log_text())
+    m.type_text("/arena\n")
+    check(r"wincraft: cheat arena x=\d+ y=\d+ z=\d+ r=7", "/arena builds a flat stone arena", 8, pos)
+    res = spawn_flat("villager", 2)  # close villager on level ground: aim at its body
+    if res is not None:
+        vx, vy, vz = res
         print("PASS: a villager stands 2 blocks ahead in the line of fire")
-    except RuntimeError:
+    else:
         fail("the villager spawn for the bow test")
         vx, vy, vz = 0, 0, 0
     import math
@@ -206,6 +273,111 @@ def run(proc):
           "the arrow hits a mob in its path", 15, bow_pos)
     check(r"wincraft: mob hurt (?:villager|cow|pig|chicken|sheep|zombie|skeleton|spider|creeper) hp=\d+",
           "the mob loses health from the arrow", 8, bow_pos)
+
+    check(r"wincraft: bow wear dura=383\b", "the shot wears the bow by one point (384 -> 383)", 5, bow_pos)
+
+    # ---- lot 0.1.883: shears, shield, armor, critical hit, enchanting ------
+    # shears on a sheep: one wool and one feather drop, the shears wear
+    try:
+        res = spawn_flat("sheep", 2)
+        if res is None:
+            raise RuntimeError("no sheep spawn")
+        sx, sy, sz = res
+        pos = len(log_text())
+        m.type_text("/hold shears 1\n")
+        check(r"wincraft: cheat hold \d+ 1\b", "/hold shears 1 readies the shears", 8, pos)
+        aim_at(sx, sy, sz)
+        sp = len(log_text())
+        m.qmp.button("right", True); time.sleep(0.1); m.qmp.button("right", False)
+        check(r"wincraft: sheared sheep drops wool=1 feather=1", "shears on a sheep drop wool and a feather", 8, sp)
+    except RuntimeError:
+        fail("the sheep for the shears test")
+
+    # shield in hand blocks a skeleton arrow from the front
+    pos = len(log_text())
+    m.type_text("/hold shield 1\n")
+    check(r"wincraft: cheat hold \d+ 1\b", "/hold shield 1 readies the shield", 8, pos)
+    sp = len(log_text())
+    try:
+        turn_quarter()
+        aim_horizon()
+        pos = len(log_text())
+        m.type_text("/mob skeleton 4\n")
+        ms = wait_for(r"wincraft: mob spawn skeleton dist=4 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
+        kx, ky, kz = [int(v) for v in ms.groups()]
+        aim_at(kx, ky, kz)
+    except (RuntimeError, TypeError):
+        fail("the skeleton for the shield test")
+    check(r"wincraft: shield blocked arrow", "the shield blocks the skeleton arrow from the front", 15, sp)
+
+    # iron armor: 15 points, the zombie hit drops from 3 to 1
+    pos = len(log_text())
+    m.type_text("/armor iron\n")
+    check(r"wincraft: cheat armor tier=2 points=15\b", "/armor iron wears the full iron set (15 points)", 8, pos)
+    zp = len(log_text())
+    if spawn_flat("zombie", 2) is None:
+        fail("the zombie for the armor test")
+    check(r"wincraft: armor reduced dmg=3 to 1 points=15", "the iron armor lowers the zombie hit from 3 to 1", 15, zp)
+    check(r"wincraft: hurt zombie health=", "the zombie hurts the armored player", 5, zp)
+
+    # critical hit while jumping and knockback: iron sword 8 -> 12 on a crit
+    pos = len(log_text())
+    m.type_text("/hold iron_sword 1\n")
+    check(r"wincraft: cheat hold \d+ 1\b", "/hold iron_sword 1 readies the sword", 8, pos)
+    crit_ok = False
+    for _attempt in range(3):
+        res = spawn_flat("villager", 2)
+        if res is None:
+            fail("the villager for the critical hit test")
+            break
+        vx, vy, vz = res
+        aim_at(vx, vy, vz)
+        cp = len(log_text())
+        # hold space (continuous jumping: the player jumps again on landing)
+        # and click the sword several times; a click that lands while the
+        # player falls is a critical hit (8 -> 12) and knocks the villager back
+        m.qmp.key_event("spc", True)
+        try:
+            for _click in range(6):
+                m.qmp.button("left", True)
+                time.sleep(0.16)
+                m.qmp.button("left", False)
+                time.sleep(0.06)
+                if "wincraft: crit villager dmg=12" in log_text()[cp:]:
+                    break
+            if "wincraft: crit villager dmg=12" in log_text()[cp:]:
+                print("PASS: a jumping iron sword hit is critical (8 -> 12)")
+                check(r"wincraft: mob knockback villager", "the hit villager is knocked back", 2, cp)
+                crit_ok = True
+        finally:
+            m.qmp.key_event("spc", False)
+        if crit_ok:
+            break
+    if not crit_ok:
+        fail("no jumping critical hit seen in 3 attempts")
+
+    # enchanting table: Power on the bow (level I: 1 level + 1 lapis,
+    # level II: 3 levels + 1 lapis)
+    turn_quarter()
+    pos = len(log_text())
+    m.type_text("/enchanttest\n")
+    try:
+        ms = wait_for(r"wincraft: cheat enchanttest table=(-?\d+),(-?\d+),(-?\d+)", 8, pos)
+        tx, ty, tz = [int(v) for v in ms.groups()]
+        pos = len(log_text())
+        m.type_text("/hold bow 1\n")
+        wait_for(r"wincraft: cheat hold \d+ 1\b", 8, pos)
+        aim_at(tx, ty - 0.5, tz)
+        ep = len(log_text())
+        m.qmp.button("right", True); time.sleep(0.08); m.qmp.button("right", False)
+        check(r"wincraft: enchant Power Arc level=1 cost_levels=1 cost_lapis=1 xp_level=19",
+              "the table gives the bow Power I for 1 level and 1 lapis", 8, ep)
+        ep = len(log_text())
+        m.qmp.button("right", True); time.sleep(0.08); m.qmp.button("right", False)
+        check(r"wincraft: enchant Power Arc level=2 cost_levels=3 cost_lapis=1 xp_level=16",
+              "Power II costs 3 levels and 1 lapis (16 levels left)", 8, ep)
+    except RuntimeError:
+        fail("the enchanting table rig")
 
     # '/' starts the prompt with a slash.
     pos = len(log_text())

@@ -231,6 +231,26 @@ static const char *item_name(int id)
     case WC_I_ARROW: return "Flèche";
     case WC_I_STRING: return "Ficelle";
     case WC_I_FEATHER: return "Plume";
+    case WC_I_LEATHER: return "Cuir";
+    case WC_I_SHEARS: return "Cisailles";
+    case WC_I_BLAZE_ROD: return "Bâton de Blaze";
+    case WC_I_BLAZE_POWDER: return "Poudre de Blaze";
+    case WC_I_LAPIS: return "Lapis-lazuli";
+    case WC_I_BOOK: return "Livre";
+    case WC_I_SHIELD: return "Bouclier";
+    case WC_I_LEATHER_HELMET: return "Casque en cuir";
+    case WC_I_LEATHER_CHESTPLATE: return "Tunique en cuir";
+    case WC_I_LEATHER_LEGGINGS: return "Pantalon en cuir";
+    case WC_I_LEATHER_BOOTS: return "Bottes en cuir";
+    case WC_I_IRON_HELMET: return "Casque en fer";
+    case WC_I_IRON_CHESTPLATE: return "Plastron en fer";
+    case WC_I_IRON_LEGGINGS: return "Jambières en fer";
+    case WC_I_IRON_BOOTS: return "Bottes en fer";
+    case WC_I_DIAMOND_HELMET: return "Casque en diamant";
+    case WC_I_DIAMOND_CHESTPLATE: return "Plastron en diamant";
+    case WC_I_DIAMOND_LEGGINGS: return "Jambières en diamant";
+    case WC_I_DIAMOND_BOOTS: return "Bottes en diamant";
+    case WC_B_ENCHANTING_TABLE: return "Table d'enchantement";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -607,14 +627,29 @@ static void draw_dead(int x, int y, int w, int h)
 
 /* ---- recipe rows (36 px pitch, 32 px icon at exact 2x) ----------------- */
 /* ---- container screens: real slots, cursor stack, drag and drop -------- */
-enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT };
+enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT, SK_ARMOR };
 struct UiSlot { int kind, idx, x, y, sz; };
 #define MAX_UI_SLOTS 64
 static UiSlot g_slots[MAX_UI_SLOTS];
 static int g_nslots;
 static int g_grid_id[9], g_grid_n[9];
 static int g_cur_id = 0, g_cur_n = 0;   /* stack held by the mouse */
-static int g_cur_dur = 0;               /* durability of a tool held by the mouse */
+static int g_cur_dur = 0;               /* durability of a durable item held by the mouse */
+static int g_cur_ench = 0;              /* its enchant level (0 = none) */
+static int g_xp_total = 0;              /* player experience points (lot 0.1.883) */
+static int xp_level_of(int total) {
+    int L = 0;
+    while (L < 100 && total >= (L + 1) * (L + 1) + 6 * (L + 1)) L++;
+    return L;
+}
+static int xp_level_start(int L) { return L * L + 6 * L; }
+static int xp_fill_val(void) {
+    int L = xp_level_of(g_xp_total);
+    int start = xp_level_start(L), need = 2 * L + 7;
+    int p = g_xp_total - start;
+    if (p < 0) p = 0;
+    return p * 182 / need;
+}
 static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
 static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
 static int g_kb = -1;                   /* slot under the keyboard cursor */
@@ -658,10 +693,12 @@ static void container_layout(int x, int y, int w, int h)
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
         if (g_screen == WC_SC_INV) {
             /* inventory.png: 2x2 grid floors (98,18) (116,18) (98,36) (116,36),
-             * output floor (154,28) */
+             * output floor (154,28); armor slots at (8,8) (8,26) (8,44) (8,62) */
             for (i = 0; i < 4; i++)
                 add_cell(SK_GRID, (i / 2) * 3 + (i % 2), px, py, 98 + (i % 2) * 18, 18 + (i / 2) * 18);
             add_centered(SK_OUT, 0, px, py, 162, 36);
+            for (i = 0; i < 4; i++)
+                add_cell(SK_ARMOR, i, px, py, 8, 8 + i * 18);
         } else {
             /* crafting_table.png: 3x3 grid floors (30,17) (48,17) (66,17)...,
              * output floor (120,31) 24x24 */
@@ -705,6 +742,7 @@ static void slot_get(const UiSlot *s, int *id, int *n)
     if (!s) return;
     switch (s->kind) {
     case SK_INV: *id = g_inv.sid[s->idx]; *n = g_inv.sn[s->idx]; break;
+    case SK_ARMOR: *id = g_inv.aid[s->idx]; *n = g_inv.aid[s->idx] > 0 ? 1 : 0; break;
     case SK_GRID: *id = g_grid_id[s->idx]; *n = g_grid_n[s->idx]; break;
     case SK_CHEST: *id = g_chest.sid[s->idx]; *n = g_chest.sn[s->idx]; break;
     case SK_FIN: *id = g_furnace.in_id; *n = g_furnace.in_n; break;
@@ -719,11 +757,21 @@ static void slot_set(const UiSlot *s, int id, int n)
     if (id <= 0 || n <= 0) { id = 0; n = 0; }
     switch (s->kind) {
     case SK_INV: {
-        int old = g_inv.sid[s->idx], od = g_inv.sdur[s->idx];
+        int old = g_inv.sid[s->idx], od = g_inv.sdur[s->idx], oe = g_inv.sench[s->idx];
         g_inv.sid[s->idx] = id; g_inv.sn[s->idx] = n;
-        if (!is_tool(id)) g_inv.sdur[s->idx] = 0;
-        else if (id == old && od > 0) g_inv.sdur[s->idx] = od;
-        else { g_inv.sdur[s->idx] = g_cur_dur > 0 ? g_cur_dur : tool_durability(id); g_cur_dur = 0; }
+        if (!is_durable(id)) { g_inv.sdur[s->idx] = 0; g_inv.sench[s->idx] = 0; }
+        else if (id == old && od > 0) { g_inv.sdur[s->idx] = od; g_inv.sench[s->idx] = oe; }
+        else {
+            g_inv.sdur[s->idx] = g_cur_dur > 0 ? g_cur_dur : item_max_dur(id);
+            g_inv.sench[s->idx] = g_cur_ench;
+        }
+        g_cur_dur = 0; g_cur_ench = 0;
+        break;
+    }
+    case SK_ARMOR: {
+        int ai = s->idx;
+        if (ai < 0 || ai >= 4 || id <= 0 || n <= 0 || armor_slot_of(id) != ai) break;
+        g_inv.aid[ai] = id; g_inv.adur[ai] = item_max_dur(id); g_inv.aench[ai] = 0;
         break;
     }
     case SK_GRID: g_grid_id[s->idx] = id; g_grid_n[s->idx] = n; break;
@@ -813,11 +861,34 @@ static int act_slot(const UiSlot *s, int right)
         if (g_cur_id > 0) slog_item("furnace take ", g_cur_id);
         return 0;
     }
+    if (s->kind == SK_ARMOR) {
+        /* armor slots only accept the matching piece; click with an empty
+         * hand takes the worn piece back, a matching piece swaps */
+        if (g_cur_id == 0) {
+            if (g_inv.aid[s->idx] <= 0) return 0;
+            g_cur_id = g_inv.aid[s->idx]; g_cur_n = 1;
+            g_cur_dur = g_inv.adur[s->idx]; g_cur_ench = g_inv.aench[s->idx];
+            g_inv.aid[s->idx] = 0; g_inv.adur[s->idx] = 0; g_inv.aench[s->idx] = 0;
+            slog_item("armor off ", g_cur_id);
+            return 0;
+        }
+        if (armor_slot_of(g_cur_id) != s->idx) return 0;
+        int old = g_inv.aid[s->idx], od = g_inv.adur[s->idx], oe = g_inv.aench[s->idx];
+        int put = g_cur_id;
+        g_inv.aid[s->idx] = put;
+        g_inv.adur[s->idx] = g_cur_dur > 0 ? g_cur_dur : item_max_dur(put);
+        g_inv.aench[s->idx] = g_cur_ench;
+        if (old > 0) { g_cur_id = old; g_cur_n = 1; g_cur_dur = od; g_cur_ench = oe; }
+        else { g_cur_id = 0; g_cur_n = 0; g_cur_dur = 0; g_cur_ench = 0; }
+        slog_item("armor on ", put);
+        return 0;
+    }
     int id, n;
     slot_get(s, &id, &n);
     if (g_cur_id == 0) {
         if (id <= 0 || n <= 0) return 0;
-        g_cur_dur = (s->kind == SK_INV && is_tool(id)) ? g_inv.sdur[s->idx] : 0;
+        g_cur_dur = (s->kind == SK_INV && is_durable(id)) ? g_inv.sdur[s->idx] : 0;
+        g_cur_ench = (s->kind == SK_INV) ? g_inv.sench[s->idx] : 0;
         take_from_stack(&id, &n, right);
         slot_set(s, id, n);
         if (s->kind == SK_CHEST) slog_item("chest withdraw ", g_cur_id);
@@ -841,6 +912,7 @@ static const char *slot_kind_name(int kind)
     case SK_FIN: return "fin";
     case SK_FFUEL: return "ffuel";
     case SK_FOUT: return "fout";
+    case SK_ARMOR: return "armor";
     default: return "slot";
     }
 }
@@ -1050,7 +1122,18 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
         for (int i = 0; i < air && i < 10; i++)
             hud_icon9(wchud_bubble, hx + barW - 18 - (9 - i) * 16, yh - 20);
     }
-    draw_xp_bar(hx, hy - 14, 0);
+    draw_xp_bar(hx, hy - 14, xp_fill_val());
+    {
+        int lv = xp_level_of(g_xp_total);
+        if (lv > 0) {
+            char num[8]; int tn = 0; int v = lv;
+            while (v > 0 && tn < 7) { num[tn++] = (char)('0' + v % 10); v /= 10; }
+            char out[8]; int n = 0;
+            while (tn > 0) out[n++] = num[--tn];
+            out[n] = 0;
+            wct_cnt(hx + (barW - wct_cnt_w(out)) / 2, hy - 30, out, gfx_rgb(0x80, 0xFF, 0x20));
+        }
+    }
     draw_hotbar_bg(hx, hy);
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int sx = hx + 2 + i * 40, sy = hy + 2;
@@ -1387,14 +1470,14 @@ void wcui_select_item_for_slot(int item)
     if (g_inv.sid[dst] == item) return;
     for (int i = 0; i < WC_INV_SLOTS; i++)
         if (g_inv.sid[i] == item) {
-            int ti = g_inv.sid[dst], tn = g_inv.sn[dst], td = g_inv.sdur[dst];
+            int ti = g_inv.sid[dst], tn = g_inv.sn[dst], td = g_inv.sdur[dst], te = g_inv.sench[dst];
             g_inv.sid[dst] = g_inv.sid[i]; g_inv.sn[dst] = g_inv.sn[i];
-            g_inv.sdur[dst] = g_inv.sdur[i];
-            g_inv.sid[i] = ti; g_inv.sn[i] = tn; g_inv.sdur[i] = td;
-            if (is_tool(g_inv.sid[dst]) && g_inv.sdur[dst] <= 0)
-                g_inv.sdur[dst] = tool_durability(g_inv.sid[dst]);
-            if (is_tool(g_inv.sid[i]) && g_inv.sdur[i] <= 0 && g_inv.sn[i] > 0)
-                g_inv.sdur[i] = tool_durability(g_inv.sid[i]);
+            g_inv.sdur[dst] = g_inv.sdur[i]; g_inv.sench[dst] = g_inv.sench[i];
+            g_inv.sid[i] = ti; g_inv.sn[i] = tn; g_inv.sdur[i] = td; g_inv.sench[i] = te;
+            if (is_durable(g_inv.sid[dst]) && g_inv.sdur[dst] <= 0)
+                g_inv.sdur[dst] = item_max_dur(g_inv.sid[dst]);
+            if (is_durable(g_inv.sid[i]) && g_inv.sdur[i] <= 0 && g_inv.sn[i] > 0)
+                g_inv.sdur[i] = item_max_dur(g_inv.sid[i]);
             return;
         }
 }
@@ -1414,7 +1497,7 @@ int wcui_attack_damage(void) { return tool_damage(g_inv.selected_item()); }
 int wcui_tool_use(void)
 {
     int id = g_inv.selected_item();
-    if (!is_tool(id)) return 0;
+    if (!is_durable(id)) return 0;
     if (g_inv.wear_selected(1)) {
         slog_item("tool broke ", id);
         return 1;
@@ -1424,8 +1507,62 @@ int wcui_tool_use(void)
 int wcui_selected_durability(void)
 {
     int id = g_inv.selected_item();
-    return is_tool(id) ? g_inv.sdur[27 + g_inv.sel] : 0;
+    return is_durable(id) ? g_inv.sdur[27 + g_inv.sel] : 0;
 }
+/* lot 0.1.883: armor, enchant and experience surface for the C engine */
+int wcui_armor_points(void) { return g_inv.armor_points(); }
+int wcui_armor_epf(void) { return g_inv.armor_epf(); }
+int wcui_armor_wear(int n) { return g_inv.wear_armor(n); }
+int wcui_enchant_kind(int id) {
+    if (id == WC_I_BOW) return 1;             /* Power */
+    if (armor_slot_of(id) >= 0) return 2;     /* Protection */
+    return 0;
+}
+int wcui_selected_enchant(void) { return g_inv.sench[27 + g_inv.sel]; }
+int wcui_selected_enchant_kind(void) { return wcui_enchant_kind(g_inv.selected_item()); }
+int wcui_set_selected_enchant(int lvl) {
+    int i = 27 + g_inv.sel;
+    if (g_inv.sid[i] <= 0) return 0;
+    g_inv.sench[i] = lvl;
+    return 1;
+}
+int wcui_armor_equip_set(int tier) {
+    static const int ids[4][4] = {
+        { 0, 0, 0, 0 },
+        { WC_I_LEATHER_HELMET, WC_I_LEATHER_CHESTPLATE, WC_I_LEATHER_LEGGINGS, WC_I_LEATHER_BOOTS },
+        { WC_I_IRON_HELMET, WC_I_IRON_CHESTPLATE, WC_I_IRON_LEGGINGS, WC_I_IRON_BOOTS },
+        { WC_I_DIAMOND_HELMET, WC_I_DIAMOND_CHESTPLATE, WC_I_DIAMOND_LEGGINGS, WC_I_DIAMOND_BOOTS },
+    };
+    if (tier < 0 || tier > 3) return 0;
+    for (int i = 0; i < 4; i++) {
+        int id = ids[tier][i];
+        g_inv.aid[i] = id;
+        g_inv.adur[i] = id ? item_max_dur(id) : 0;
+        g_inv.aench[i] = 0;
+    }
+    return g_inv.armor_points();
+}
+int wcui_xp_level(void) { return xp_level_of(g_xp_total); }
+int wcui_xp_fill(void) { return xp_fill_val(); }
+int wcui_xp_add(int points) {
+    if (points <= 0) return g_xp_total;
+    g_xp_total += points;
+    return g_xp_total;
+}
+int wcui_xp_add_levels(int levels) {
+    if (levels < 1) return g_xp_total;
+    int L = xp_level_of(g_xp_total) + levels;
+    if (L > 100) L = 100;
+    g_xp_total = xp_level_start(L);
+    return g_xp_total;
+}
+int wcui_xp_spend_levels(int levels) {
+    int L = xp_level_of(g_xp_total) - levels;
+    if (L < 0) L = 0;
+    g_xp_total = xp_level_start(L);
+    return g_xp_total;
+}
+int wcui_xp_last_level(void) { return xp_level_of(g_xp_total); }
 int wcui_selected_tool_kind(void) { return tool_kind(g_inv.selected_item()); }
 int wcui_is_tool(int id) { return is_tool(id); }
 int wcui_is_food(int id) { return food_value(id); }
@@ -1468,9 +1605,12 @@ void wcui_opt_set_sound(int on) { g_opt.sound = on ? 1 : 0; }
 int wcui_export_size(void);
 static int ui_blob_write(int *dst, int k)
 {
-    dst[k++] = 6;
+    /* version 7 (lot 0.1.883): per-slot enchant level, worn armor pieces and
+     * experience points added after the version 6 fields */
+    dst[k++] = 7;
     for (int i = 0; i < WC_INV_SLOTS; i++) {
         dst[k++] = g_inv.sid[i]; dst[k++] = g_inv.sn[i]; dst[k++] = g_inv.sdur[i];
+        dst[k++] = g_inv.sench[i];
     }
     dst[k++] = g_inv.sel;
     for (int i = 0; i < 9; i++) { dst[k++] = g_grid_id[i]; dst[k++] = g_grid_n[i]; }
@@ -1481,6 +1621,10 @@ static int ui_blob_write(int *dst, int k)
     dst[k++] = g_furnace.out_id; dst[k++] = g_furnace.out_n;
     dst[k++] = g_opt.render_distance; dst[k++] = g_opt.sound;
     dst[k++] = g_opt.sensitivity; dst[k++] = g_opt.fov;
+    for (int i = 0; i < 4; i++) {
+        dst[k++] = g_inv.aid[i]; dst[k++] = g_inv.adur[i]; dst[k++] = g_inv.aench[i];
+    }
+    dst[k++] = g_xp_total;
     return k;
 }
 static int ui_valid_item(int id) { return id > 0 && id < WC_ITEM_COUNT; }
@@ -1494,13 +1638,25 @@ static void ui_fix_state(void)
 {
     if (g_inv.sel < 0 || g_inv.sel >= WC_HOTBAR_N) g_inv.sel = 0;
     for (int i = 0; i < WC_INV_SLOTS; i++) {
-        if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; g_inv.sdur[i] = 0; }
-        if (g_inv.sn[i] > stack_max(g_inv.sid[i])) g_inv.sn[i] = stack_max(g_inv.sid[i]);
-        if (is_tool(g_inv.sid[i])) {
-            int mx = tool_durability(g_inv.sid[i]);
+        if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; g_inv.sdur[i] = 0; g_inv.sench[i] = 0; }
+        if (g_inv.sid[i] > 0 && g_inv.sn[i] > stack_max(g_inv.sid[i])) g_inv.sn[i] = stack_max(g_inv.sid[i]);
+        if (is_durable(g_inv.sid[i])) {
+            int mx = item_max_dur(g_inv.sid[i]);
             if (g_inv.sdur[i] <= 0 || g_inv.sdur[i] > mx) g_inv.sdur[i] = mx;
-        } else g_inv.sdur[i] = 0;
+            if (g_inv.sench[i] < 0 || g_inv.sench[i] > 5) g_inv.sench[i] = 0;
+            if (wcui_enchant_kind(g_inv.sid[i]) == 0) g_inv.sench[i] = 0;
+        } else { g_inv.sdur[i] = 0; g_inv.sench[i] = 0; }
     }
+    for (int i = 0; i < 4; i++) {
+        if (g_inv.aid[i] <= 0 || !ui_valid_item(g_inv.aid[i]) || armor_slot_of(g_inv.aid[i]) != i) {
+            g_inv.aid[i] = 0; g_inv.adur[i] = 0; g_inv.aench[i] = 0;
+        } else {
+            int mx = item_max_dur(g_inv.aid[i]);
+            if (g_inv.adur[i] <= 0 || g_inv.adur[i] > mx) g_inv.adur[i] = mx;
+            if (g_inv.aench[i] < 0 || g_inv.aench[i] > 4) g_inv.aench[i] = 0;
+        }
+    }
+    if (g_xp_total < 0) g_xp_total = 0;
     for (int i = 0; i < 9; i++) {
         if (g_grid_id[i] <= 0 || g_grid_n[i] <= 0) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
         if (g_grid_n[i] > stack_max(g_grid_id[i])) g_grid_n[i] = stack_max(g_grid_id[i]);
@@ -1555,12 +1711,14 @@ int wcui_import(const int *src, int n)
 {
     if (!src) return 0;
     int old_need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
-    int need6 = wcui_export_size();
+    int need7 = wcui_export_size();
+    int need6 = need7 - WC_INV_SLOTS - 12 - 1;   /* version 6: no enchant, armor, xp */
     int need5 = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
-    if (n >= need6 && src[0] == 6) {
+    if (n >= need7 && src[0] == 7) {
         int k = 1;
         for (int i = 0; i < WC_INV_SLOTS; i++) {
             g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; g_inv.sdur[i] = src[k++];
+            g_inv.sench[i] = src[k++];
         }
         g_inv.sel = src[k++];
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
@@ -1571,6 +1729,30 @@ int wcui_import(const int *src, int n)
         g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
         int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
         wcui_opt_set(d, so, se, f);
+        for (int i = 0; i < 4; i++) {
+            g_inv.aid[i] = src[k++]; g_inv.adur[i] = src[k++]; g_inv.aench[i] = src[k++];
+        }
+        g_xp_total = src[k++];
+        ui_fix_state();
+        return need7;
+    }
+    if (n >= need6 && src[0] == 6) {
+        int k = 1;
+        for (int i = 0; i < WC_INV_SLOTS; i++) {
+            g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; g_inv.sdur[i] = src[k++];
+            g_inv.sench[i] = 0;
+        }
+        g_inv.sel = src[k++];
+        for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
+        g_cur_id = src[k++]; g_cur_n = src[k++];
+        for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
+        g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
+        g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
+        int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+        wcui_opt_set(d, so, se, f);
+        for (int i = 0; i < 4; i++) { g_inv.aid[i] = 0; g_inv.adur[i] = 0; g_inv.aench[i] = 0; }
+        g_xp_total = 0;
         ui_fix_state();
         return need6;
     }
@@ -1578,7 +1760,8 @@ int wcui_import(const int *src, int n)
         int k = 1;
         for (int i = 0; i < WC_INV_SLOTS; i++) {
             g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++];
-            g_inv.sdur[i] = is_tool(g_inv.sid[i]) ? tool_durability(g_inv.sid[i]) : 0;
+            g_inv.sdur[i] = is_durable(g_inv.sid[i]) ? item_max_dur(g_inv.sid[i]) : 0;
+            g_inv.sench[i] = 0;
         }
         g_inv.sel = src[k++];
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
@@ -1625,7 +1808,7 @@ int wcui_import(const int *src, int n)
     ui_fix_state();
     return old_need;
 }
-int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 3 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4; }
+int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 4 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4 + 12 + 1; }
 
 /* Save version 3 blob: 45 blocks then the seven non-block items, so every
  * item id from 45 up is four lower than version 4 (four wall torch blocks

@@ -70,5 +70,10 @@
  * blocs separes, occlusion ambiante), brouillard de distance repousse a 60 %,
  * textures SSAA bilineaires des le mip 0. */
 
-#define WC_VERSION "0.1.887"
+/* 0.1.888 : WinCraft, suite : durabilite de l'arc et icone d'arc tendu, fleche
+ * plantee dans un mob, plume par cisaillement de mouton, poudre de Blaze,
+ * melee (critique, recul, armure, bouclier), table d'enchantement (Puissance,
+ * Protection), experience. */
+
+#define WC_VERSION "0.1.888"
 #endif

@@ -37,7 +37,11 @@ struct Recipe {
 /* Stack size of an item: the three buckets hold one item per slot, like
  * Minecraft; every other item stacks up to WC_STACK_MAX. */
 inline int stack_max(int id) {
-    return (id == WC_I_BUCKET || id == WC_I_WATER_BUCKET || id == WC_I_LAVA_BUCKET) ? 1 : WC_STACK_MAX;
+    if (id == WC_I_BUCKET || id == WC_I_WATER_BUCKET || id == WC_I_LAVA_BUCKET) return 1;
+    /* lot 0.1.883: bow, shield, shears and armor never stack, like Minecraft */
+    if (id == WC_I_BOW || id == WC_I_SHIELD || id == WC_I_SHEARS) return 1;
+    if (id >= WC_I_LEATHER_HELMET && id <= WC_I_DIAMOND_BOOTS) return 1;
+    return WC_STACK_MAX;
 }
 
 /* Tools (lot 0.1.810): kind 1 pickaxe, 2 axe, 3 shovel, 4 sword, 5 hoe;
@@ -100,25 +104,71 @@ inline int food_value(int id) {
     }
 }
 
+/* Lot 0.1.883: armor slots (0 helmet, 1 chestplate, 2 leggings, 3 boots),
+ * defense points, durability and the Protection enchant level stored per
+ * worn piece. Minecraft numbers: leather 1/3/2/1, iron 2/6/5/2, diamond
+ * 3/8/6/3; durability 55/80/75/65, 165/240/225/195, 363/528/495/429. */
+inline int armor_slot_of(int id) {
+    switch (id) {
+    case WC_I_LEATHER_HELMET: case WC_I_IRON_HELMET: case WC_I_DIAMOND_HELMET: return 0;
+    case WC_I_LEATHER_CHESTPLATE: case WC_I_IRON_CHESTPLATE: case WC_I_DIAMOND_CHESTPLATE: return 1;
+    case WC_I_LEATHER_LEGGINGS: case WC_I_IRON_LEGGINGS: case WC_I_DIAMOND_LEGGINGS: return 2;
+    case WC_I_LEATHER_BOOTS: case WC_I_IRON_BOOTS: case WC_I_DIAMOND_BOOTS: return 3;
+    default: return -1;
+    }
+}
+inline int armor_def(int id) {
+    static const int d[3][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 }, { 3, 8, 6, 3 } };
+    int s = armor_slot_of(id), m;
+    if (s < 0) return 0;
+    m = id >= WC_I_DIAMOND_HELMET ? 2 : id >= WC_I_IRON_HELMET ? 1 : 0;
+    return d[m][s];
+}
+inline int item_max_dur(int id) {
+    static const int ad[3][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
+                                  { 363, 528, 495, 429 } };
+    int s = armor_slot_of(id);
+    if (s >= 0) {
+        int m = id >= WC_I_DIAMOND_HELMET ? 2 : id >= WC_I_IRON_HELMET ? 1 : 0;
+        return ad[m][s];
+    }
+    if (id == WC_I_BOW) return 384;          /* Minecraft bow durability */
+    if (id == WC_I_SHEARS) return 238;
+    if (id == WC_I_SHIELD) return 336;
+    return is_tool(id) ? tool_durability(id) : 0;
+}
+inline int is_durable(int id) {
+    return is_tool(id) || id == WC_I_BOW || id == WC_I_SHEARS || id == WC_I_SHIELD ||
+           armor_slot_of(id) >= 0;
+}
+
 /* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
- * of id/count per slot, plus the remaining durability of tool stacks (0 for
- * every other item). `sel` is the selected hotbar slot (0..8). */
+ * of id/count per slot, plus the remaining durability of durable stacks (0
+ * for every other item), the enchant level of each stack (0 = none, else
+ * Power or Protection level) and the four worn armor pieces. `sel` is the
+ * selected hotbar slot (0..8). */
 class Inventory {
 public:
     int sid[WC_INV_SLOTS];
     int sn[WC_INV_SLOTS];
     int sdur[WC_INV_SLOTS];
+    int sench[WC_INV_SLOTS];
+    int aid[4];
+    int adur[4];
+    int aench[4];
     int sel;
 
     void clear() {
-        for (int i = 0; i < WC_INV_SLOTS; i++) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; }
+        for (int i = 0; i < WC_INV_SLOTS; i++) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; sench[i] = 0; }
+        for (int i = 0; i < 4; i++) { aid[i] = 0; adur[i] = 0; aench[i] = 0; }
         sel = 0;
     }
     void set_slot(int i, int id, int n) {
         if (i < 0 || i >= WC_INV_SLOTS) return;
-        if (id <= 0 || n <= 0) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; return; }
+        if (id <= 0 || n <= 0) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; sench[i] = 0; return; }
         sid[i] = id; sn[i] = n;
-        sdur[i] = is_tool(id) ? tool_durability(id) : 0;
+        sdur[i] = is_durable(id) ? item_max_dur(id) : 0;
+        sench[i] = 0;
     }
     void give_kit() {
         clear();
@@ -161,7 +211,8 @@ public:
             if (sid[i] == 0 || sn[i] == 0) {
                 int put = n > cap ? cap : n;
                 sid[i] = id; sn[i] = put; n -= put;
-                sdur[i] = is_tool(id) ? tool_durability(id) : 0;
+                sdur[i] = is_durable(id) ? item_max_dur(id) : 0;
+                sench[i] = 0;
             }
         }
         return n;
@@ -172,28 +223,53 @@ public:
             if (sid[i] != id || sn[i] <= 0) continue;
             int take_n = sn[i] < n ? sn[i] : n;
             sn[i] -= take_n; n -= take_n;
-            if (sn[i] == 0) { sid[i] = 0; sdur[i] = 0; }
+            if (sn[i] == 0) { sid[i] = 0; sdur[i] = 0; sench[i] = 0; }
         }
         return true;
     }
     bool take_slot(int i, int n) {
         if (i < 0 || i >= WC_INV_SLOTS || n <= 0 || sn[i] < n) return false;
         sn[i] -= n;
-        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; sdur[i] = 0; }
+        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; sdur[i] = 0; sench[i] = 0; }
         return true;
     }
-    /* wear the selected tool by n points; returns 1 when it breaks and the
-     * stack is removed */
+    /* wear the selected durable item by n points; returns 1 when it breaks
+     * and the stack is removed */
     int wear_selected(int n) {
         int i = 27 + sel;
-        if (!is_tool(sid[i])) return 0;
-        if (sdur[i] <= 0) sdur[i] = tool_durability(sid[i]);
+        if (!is_durable(sid[i])) return 0;
+        if (sdur[i] <= 0) sdur[i] = item_max_dur(sid[i]);
         sdur[i] -= n;
         if (sdur[i] > 0) return 0;
         sn[i]--;
-        sdur[i] = sn[i] > 0 ? tool_durability(sid[i]) : 0;
-        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; }
+        sdur[i] = sn[i] > 0 ? item_max_dur(sid[i]) : 0;
+        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; sench[i] = 0; }
         return 1;
+    }
+    /* armor: total defense points, total Protection EPF (each level = 1 EPF,
+     * 4% less damage, max 80% like Minecraft) and one durability point on
+     * every worn piece (returns the number of pieces that broke) */
+    int armor_points() const {
+        int p = 0;
+        for (int i = 0; i < 4; i++) if (aid[i] > 0 && adur[i] != 0) p += armor_def(aid[i]);
+        return p;
+    }
+    int armor_epf() const {
+        int p = 0;
+        for (int i = 0; i < 4; i++) if (aid[i] > 0 && adur[i] != 0) p += aench[i];
+        return p > 20 ? 20 : p;
+    }
+    int wear_armor(int n) {
+        int broke = 0;
+        for (int i = 0; i < 4; i++) {
+            if (aid[i] <= 0) continue;
+            if (adur[i] <= 0) adur[i] = item_max_dur(aid[i]);
+            adur[i] -= n;
+            if (adur[i] <= 0) {
+                aid[i] = 0; adur[i] = 0; aench[i] = 0; broke++;
+            }
+        }
+        return broke;
     }
     int hotbar_item(int i) const { return (i >= 0 && i < 9) ? sid[27 + i] : 0; }
     int hotbar_count(int i) const { return (i >= 0 && i < 9) ? sn[27 + i] : 0; }
@@ -380,6 +456,40 @@ public:
         { int p[9] = { 0, WC_I_FLINT, 0, 0, WC_I_STICK, 0, 0, WC_I_FEATHER, 0 };
           add_shaped("Flèches", WC_I_ARROW, 4, p); }
         add_shapeless("Laine blanche", WC_B_WHITE_WOOL, 1, WC_I_STRING, 4);
+        /* lot 0.1.883: blaze powder from a blaze rod, shears, shield, the
+         * leather, iron and diamond armor sets and the enchanting table.
+         * Shapes are the Minecraft ones. */
+        add_shapeless("Poudre de Blaze", WC_I_BLAZE_POWDER, 2, WC_I_BLAZE_ROD, 1);
+        { int p[9] = { 0, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, 0, 0, 0, 0 };
+          add_shaped("Cisailles", WC_I_SHEARS, 1, p); }
+        { int p[9] = { WC_B_PLANKS, WC_I_IRON_INGOT, WC_B_PLANKS,
+                       WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS,
+                       0, WC_B_PLANKS, 0 };
+          add_shaped("Bouclier", WC_I_SHIELD, 1, p); }
+        { int p[9] = { 0, WC_I_BOOK, 0, WC_I_DIAMOND, WC_B_OBSIDIAN, WC_I_DIAMOND,
+                       WC_B_OBSIDIAN, WC_B_OBSIDIAN, WC_B_OBSIDIAN };
+          add_shaped("Table d'enchantement", WC_B_ENCHANTING_TABLE, 1, p); }
+        static const int amat[3] = { WC_I_LEATHER, WC_I_IRON_INGOT, WC_I_DIAMOND };
+        static const int ahelm[3] = { WC_I_LEATHER_HELMET, WC_I_IRON_HELMET, WC_I_DIAMOND_HELMET };
+        static const int achest[3] = { WC_I_LEATHER_CHESTPLATE, WC_I_IRON_CHESTPLATE, WC_I_DIAMOND_CHESTPLATE };
+        static const int alegs[3] = { WC_I_LEATHER_LEGGINGS, WC_I_IRON_LEGGINGS, WC_I_DIAMOND_LEGGINGS };
+        static const int aboots[3] = { WC_I_LEATHER_BOOTS, WC_I_IRON_BOOTS, WC_I_DIAMOND_BOOTS };
+        static const char *const aname[3][4] = {
+            { "Casque en cuir", "Tunique en cuir", "Pantalon en cuir", "Bottes en cuir" },
+            { "Casque en fer", "Plastron en fer", "Jambières en fer", "Bottes en fer" },
+            { "Casque en diamant", "Plastron en diamant", "Jambières en diamant", "Bottes en diamant" },
+        };
+        for (int m = 0; m < 3; m++) {
+            int mm = amat[m];
+            { int p[9] = { mm, mm, mm, mm, 0, mm, 0, 0, 0 };
+              add_shaped(aname[m][0], ahelm[m], 1, p); }
+            { int p[9] = { mm, 0, mm, mm, mm, mm, mm, mm, mm };
+              add_shaped(aname[m][1], achest[m], 1, p); }
+            { int p[9] = { mm, mm, mm, mm, 0, mm, mm, 0, mm };
+              add_shaped(aname[m][2], alegs[m], 1, p); }
+            { int p[9] = { mm, 0, mm, mm, 0, mm, 0, 0, 0 };  /* boots: 3 wide, 2 tall */
+              add_shaped(aname[m][3], aboots[m], 1, p); }
+        }
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;

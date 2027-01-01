@@ -120,6 +120,8 @@ enum {
     /* lot 0.1.844: Nether fortress blocks */
     WC_B_NETHER_BRICKS,
     WC_B_NETHER_BRICK_FENCE,
+    /* lot 0.1.883: enchanting table (obsidian, diamonds and a book) */
+    WC_B_ENCHANTING_TABLE,
     WC_BLOCK_COUNT
 };
 
@@ -166,6 +168,20 @@ enum {
     WC_I_ARROW,
     WC_I_STRING,
     WC_I_FEATHER,
+    /* lot 0.1.883: melee, armor, shield, enchanting and the Nether blaze
+     * chain: leather (cow drop, shears on a sheep), shears, blaze rod, blaze
+     * powder, lapis lazuli, book, shield and the leather, iron and diamond
+     * armor sets (helmet, chestplate, leggings, boots) */
+    WC_I_LEATHER,
+    WC_I_SHEARS,
+    WC_I_BLAZE_ROD,
+    WC_I_BLAZE_POWDER,
+    WC_I_LAPIS,
+    WC_I_BOOK,
+    WC_I_SHIELD,
+    WC_I_LEATHER_HELMET, WC_I_LEATHER_CHESTPLATE, WC_I_LEATHER_LEGGINGS, WC_I_LEATHER_BOOTS,
+    WC_I_IRON_HELMET, WC_I_IRON_CHESTPLATE, WC_I_IRON_LEGGINGS, WC_I_IRON_BOOTS,
+    WC_I_DIAMOND_HELMET, WC_I_DIAMOND_CHESTPLATE, WC_I_DIAMOND_LEGGINGS, WC_I_DIAMOND_BOOTS,
     WC_ITEM_COUNT
 };
 

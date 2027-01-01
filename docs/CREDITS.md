@@ -1850,6 +1850,42 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `mob hurt villager hp=12`).
 - Claude (Anthropic) et Freebuff sont co-auteurs du commit de ce lot.
 
+## Lot WinCraft 0.1.888 (arc, mêlée, armure, bouclier, enchantement)
+
+- **Nouvelles textures** : `resources/games/wincraft/textures/` reçoit
+  `leather.png`, `shears.png`, `blaze_rod.png`, `blaze_powder.png`,
+  `book.png`, `lapis.png`, `shield.png`, `bow_pulling_0.png`,
+  `bow_pulling_1.png`, `bow_pulling_2.png`, les 12 pièces d'armure
+  (`leather_/iron_/diamond_` + `helmet/chestplate/leggings/boots.png`),
+  `enchanting_table_top.png` et `enchanting_table_side.png`. Sources :
+  - copies exactes des PNG du pack **Rosources**
+    (https://github.com/bshuler/Rosources, commit
+    `34750d94af81dedf25aab2642b97da24f494e12e`, branche `development`,
+    Richie Bendall, licence **CC0 1.0 Universal**, texte dans
+    `resources/games/wincraft/LICENCE-Rosources.txt`) :
+    `items/book_normal.png` -> `book.png`, `items/dye_powder_blue.png` ->
+    `lapis.png` (seule icône bleue du pack, pas d'icône lapis dédiée),
+    `entities/armor/*` pour l'armure, `blocks/enchanting_table_top.png` et
+    `blocks/enchanting_table_side.png` pour la table ;
+  - `shield.png` est dérivé de `entity/shield_base.png` du même pack
+    (réduction 64x64 -> 16x16 au plus proche voisin par
+    `tools/assets/mkwctex.py`) ;
+  - `bow_pulling_0/1/2.png` viennent de `items/bow_pulling_*` du pack et
+    sont cuits dans la table séparée `wctex_extra`
+    (`WCTEX_EXTRA_COUNT 3`), ce ne sont pas des icônes d'objets.
+  Provenance dans `resources/games/wincraft/NOTICE.md` ; aucune image
+  Mojang.
+- **Code** : durabilité de l'arc, arc tendu, flèches plantées dans un mob,
+  cisaillement du mouton (laine + plume), poudre de Blaze, mêlée (coup
+  critique, recul), armure, bouclier, table d'enchantement (Puissance,
+  Protection), expérience, commandes de test (`/armor`, `/xp`,
+  `/enchanttest`) : code original WindClone (MIT). Aucune nouvelle ressource
+  sonore (sons CC0 OpenGameArt déjà crédités réutilisés).
+- **Documentation** : `docs/games/WINCRAFT.md` (section 0.1.888),
+  `docs/dev/COORDINATION.md`, cette page ; capture
+  `docs/screenshots/wincraft-0.1.888-enchant.png` (QEMU réel).
+- Claude (Anthropic) et Freebuff sont co-auteurs du commit de ce lot.
+
 ## Lot fidélité Windows 11 0.1.867 (Liens rapides, jumplist clavier, menus FR/EN, dialogues)
 
 - Aucun fichier tiers nouveau n'a été ajouté. Le lot réutilise uniquement

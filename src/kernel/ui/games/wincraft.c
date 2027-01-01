@@ -72,6 +72,19 @@ extern int  wcui_mine_tool(void);
 extern int  wcui_mine_require(int block);
 extern int  wcui_attack_damage(void);
 extern int  wcui_tool_use(void);
+/* lot 0.1.883: armor, enchant and experience */
+extern int  wcui_armor_points(void);
+extern int  wcui_armor_epf(void);
+extern int  wcui_armor_wear(int n);
+extern int  wcui_selected_enchant(void);
+extern int  wcui_selected_enchant_kind(void);
+extern int  wcui_set_selected_enchant(int lvl);
+extern int  wcui_armor_equip_set(int tier);
+extern int  wcui_selected_durability(void);
+extern int  wcui_xp_level(void);
+extern int  wcui_xp_add(int points);
+extern int  wcui_xp_add_levels(int levels);
+extern int  wcui_xp_spend_levels(int levels);
 extern int  wcui_selected_tool_kind(void);
 extern int  wcui_is_food(int id);
 extern int  wcui_is_tool(int id);
@@ -197,6 +210,8 @@ enum {
     T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, T_ACACIA_LEAVES,
     /* step 4: door halves */
     T_DOOR_LOW, T_DOOR_UP,
+    /* lot 0.1.883: enchanting table tiles (CC0 Rosources blocks/ art) */
+    T_ENCHANT_TOP, T_ENCHANT_SIDE,
     T_BAKED_END,                /* tiles 0..T_BAKED_END-1 are in wctex_data.h */
     /* lot 0.1.669: planks and doors of the other woods, bed tiles (derived
      * in gen_textures() from the baked CC0 tiles, see tex_tint below) */
@@ -357,6 +372,8 @@ static void init_bdef(void)
      * (post and rails, draw_shape) and a solid obstacle, like Minecraft. */
     bdef[WC_B_NETHER_BRICKS] = (struct blockdef){ T_NETHER_BRICKS, T_NETHER_BRICKS, T_NETHER_BRICKS, 1, 15 };
     bdef[WC_B_NETHER_BRICK_FENCE] = (struct blockdef){ T_NETHER_FENCE, T_NETHER_FENCE, T_NETHER_FENCE, 1, 10 };
+    /* lot 0.1.883: enchanting table (4 obsidian, 2 diamonds, 1 book) */
+    bdef[WC_B_ENCHANTING_TABLE] = (struct blockdef){ T_ENCHANT_TOP, T_ENCHANT_SIDE, T_OBSIDIAN, 1, 8 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -1405,6 +1422,8 @@ static uint32_t rt_torch_tex[2][256];  /* redstone torch sprite 16x16: 0 lit, 1 
 static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
 static uint32_t item_tex[WC_ITEM_COUNT - WC_BLOCK_COUNT][256];     /* 16x16 item icons, 0 = transparent */
+/* lot 0.1.883: bow pulling stages shown in the hand (CC0 Rosources art) */
+static uint32_t extra_tex[3][256];
 static uint32_t title_bg[256 * 256];
 /* Title panorama: the four side faces of the Rosources panorama, joined into
  * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
@@ -1424,9 +1443,9 @@ static uint32_t title_bg[256 * 256];
 #include "wcenv_data.h"
 #include "wcsel_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
-typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_FEATHER - WC_I_STICK + 1 &&
+typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_STICK + 1 &&
                                   WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_I_STICK &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 49) ? 1 : -1];
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 68) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1547,6 +1566,9 @@ static void gen_textures(void)
     for (int it = 0; it < WC_ITEM_COUNT - WC_BLOCK_COUNT; it++)
         for (int i = 0; i < 256; i++)
             item_tex[it][i] = it < WCTEX_ITEM_COUNT ? wctex_items[it][i] : 0;
+    for (int f = 0; f < 3; f++)
+        for (int i = 0; i < 256; i++)
+            extra_tex[f][i] = f < WCTEX_EXTRA_COUNT ? wctex_extra[f][i] : 0;
     /* lot 0.1.877: item textures of buckets, flint, quartz, bow, arrow,
      * string and feather come straight from the CC0 Rosources pack, like
      * every other icon (no icon drawn by program any more). */
@@ -1958,6 +1980,10 @@ static void gen_mob_sprites(void)
 #define MAX_ARROWS 12
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
+    /* lot 0.1.883: arrows stuck in the mob (visible), melee knockback
+     * (kb ticks of pushed velocity kvx/kvz), sheep sheared state and timer */
+    int stuck, kb, sheared, shear_t;
+    fix kvx, kvz;
     int yaw;                        /* facing: model boxes rotate by it */
     int moved;                      /* first displacement already logged */
     int steered;                    /* already logged an obstacle detour */
@@ -3333,6 +3359,7 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->steered = 0; m->light = light; m->fall_peak = 0;
+    m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
     m->x = x << 16; m->y = y << 16; m->z = z << 16;
     m->sx = m->x; m->sz = m->z; m->moved = 0;
     m->vx = m->vy = m->vz = 0;
@@ -3385,6 +3412,48 @@ static void hurt_player(int dmg, const char *why)
     if (g_state != WC_SC_PLAY) return;
     if (cheat_god) { serial_write("wincraft: cheat god blocked "); serial_write(why); serial_write("\n"); return; }
     if (creative) return;           /* creative mode: no damage at all */
+    /* lot 0.1.883: armor then Protection. Minecraft rule: each armor point
+     * removes 4% of the damage (max 80%), each Protection level removes 4%
+     * more (max 80%); worn pieces lose one durability point per hit. */
+    int orig = dmg;
+    int pts = wcui_armor_points();
+    if (pts > 0 && dmg > 0) {
+        int pct = pts * 4;
+        if (pct > 80) pct = 80;
+        int nd = (dmg * (100 - pct) + 50) / 100;
+        if (nd < 1) nd = 1;
+        serial_write("wincraft: armor reduced dmg=");
+        serial_write_dec((uint64_t)orig);
+        serial_write(" to ");
+        serial_write_dec((uint64_t)nd);
+        serial_write(" points=");
+        serial_write_dec((uint64_t)pts);
+        serial_write("\n");
+        dmg = nd;
+        int broke = wcui_armor_wear(1);
+        if (broke) {
+            serial_write("wincraft: armor broke count=");
+            serial_write_dec((uint64_t)broke);
+            serial_write("\n");
+        }
+    }
+    int epf = wcui_armor_epf();
+    if (epf > 0 && dmg > 0) {
+        int pct = epf * 4;
+        if (pct > 80) pct = 80;
+        int before = dmg;
+        int nd = (before * (100 - pct) + 50) / 100;
+        if (nd < 0) nd = 0;
+        serial_write("wincraft: protection reduced dmg=");
+        serial_write_dec((uint64_t)before);
+        serial_write(" to ");
+        serial_write_dec((uint64_t)nd);
+        serial_write(" epf=");
+        serial_write_dec((uint64_t)epf);
+        serial_write("\n");
+        dmg = nd;
+    }
+    if (dmg <= 0) return;           /* fully absorbed by the armor */
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
     hurt_flash = 30;                    /* 30 ticks of the 100 Hz PIT = 0.3 s */
@@ -3507,10 +3576,21 @@ static int damage_mob(int i, int dmg)
         case 5: li = WC_I_RAW_PORK; ln = 2; break;
         case 6: li = WC_I_RAW_CHICKEN; ln = 1; li2 = WC_I_FEATHER; ln2 = 1; break;
         case 7: li = WC_B_WHITE_WOOL; ln = 1; break;
+        /* lot 0.1.883: cow leather, blaze rod (the Nether fortresses) */
+        case 9: li = WC_I_BLAZE_ROD; ln = 1; break;
         default: break;
         }
+        if (m->type == 4) { li = WC_I_RAW_BEEF; ln = 2; li2 = WC_I_LEATHER; ln2 = 1; }
         if (li) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, ln, "mob drop");
         if (li2) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li2, ln2, "mob drop");
+        /* experience: 5 points for a hostile mob, 1 to 3 for an animal */
+        int xpgain = mobdefs[m->type].hostile ? 5 : 1 + (int)(hash_u32((uint32_t)timer_ticks(), 17, world_seed, (uint32_t)m->type) % 3);
+        wcui_xp_add(xpgain);
+        serial_write("wincraft: xp +");
+        serial_write_dec((uint64_t)xpgain);
+        serial_write(" level=");
+        serial_write_dec((uint64_t)wcui_xp_level());
+        serial_write("\n");
         return 1;
     }
     serial_write("wincraft: mob hurt ");
@@ -3716,6 +3796,8 @@ static void break_target(int bx, int by, int bz)
         serial_write("\n");
     }
     if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
+    /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
+    if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
     if (drop != WC_B_AIR && !creative) {
         spawn_item_drop(bx, by, bz, drop, drop_n);
         if (b == WC_B_WHEAT_3) spawn_item_drop(bx, by, bz, WC_I_WHEAT_SEEDS, 1);
@@ -3873,12 +3955,85 @@ static void redstone_update_around(int cx, int cy, int cz)
     }
 }
 
+static void enchant_table(void)
+{
+            /* lot 0.1.883: enchanting table. Right click with a bow (Power)
+             * or an armor piece (Protection) in hand. Level L costs 2L-1
+             * experience levels and ceil(L/2) lapis (1,3,5,7,9 levels;
+             * 1,1,2,2,3 lapis); Power caps at V, Protection at IV. */
+            int sel2 = wcui_selected_item();
+            int kind = wcui_selected_enchant_kind();
+            if (!kind) { wincraft_log("enchant needs a bow or armor"); return; }
+            int cur = wcui_selected_enchant();
+            int maxl = kind == 1 ? 5 : 4;
+            if (cur >= maxl) { wincraft_log("enchant already max"); return; }
+            int nl = cur + 1;
+            int cost = 2 * nl - 1;
+            int lap = (nl + 1) / 2;
+            int have = wcui_xp_level();
+            if (have < cost) {
+                serial_write("wincraft: enchant no xp need=");
+                serial_write_dec((uint64_t)cost);
+                serial_write(" have=");
+                serial_write_dec((uint64_t)have);
+                serial_write("\n");
+                return;
+            }
+            if (wcui_inv_count(WC_I_LAPIS) < lap) {
+                serial_write("wincraft: enchant no lapis need=");
+                serial_write_dec((uint64_t)lap);
+                serial_write(" have=");
+                serial_write_dec((uint64_t)wcui_inv_count(WC_I_LAPIS));
+                serial_write("\n");
+                return;
+            }
+            wcui_inv_take(WC_I_LAPIS, lap);
+            wcui_xp_spend_levels(cost);
+            wcui_set_selected_enchant(nl);
+            serial_write("wincraft: enchant ");
+            serial_write(kind == 1 ? "Power " : "Protection ");
+            serial_write(wcui_item_name(sel2));
+            serial_write(" level=");
+            serial_write_dec((uint64_t)nl);
+            serial_write(" cost_levels=");
+            serial_write_dec((uint64_t)cost);
+            serial_write(" cost_lapis=");
+            serial_write_dec((uint64_t)lap);
+            serial_write(" xp_level=");
+            serial_write_dec((uint64_t)wcui_xp_level());
+            serial_write("\n");
+            sfx(SFX_CRAFT);
+            return;
+        }
+
 static void key_place_or_use(void)
 {
     int sel = wcui_selected_item();
     /* lot 0.1.877: the bow is drawn while the right button is held and
      * released in bow_frame(), not on the click edge */
+    /* lot 0.1.883: right click on an enchanting table enchants the held bow
+     * or armor piece even while a bow is selected (bow draw otherwise takes
+     * every right click) */
+    if (target_valid && get_block(tx_b, ty_b, tz_b) == WC_B_ENCHANTING_TABLE) {
+        enchant_table();
+        return;
+    }
     if (sel == WC_I_BOW) return;
+    /* lot 0.1.883: shears on a sheep: the wool (and one feather) drop, the
+     * sheep stays sheared for 20 s and the shears wear by one point */
+    if (sel == WC_I_SHEARS && mob_target_valid) {
+        struct mob *sm = &mobs[mob_target];
+        if (sm->type == 7) {
+            if (sm->sheared) { wincraft_log("sheep already sheared"); return; }
+            spawn_item_drop_at(sm->x, sm->y + FQ / 4, sm->z, WC_B_WHITE_WOOL, 1, "sheep wool");
+            spawn_item_drop_at(sm->x, sm->y + FQ / 4, sm->z, WC_I_FEATHER, 1, "sheep feather");
+            sm->sheared = 1; sm->shear_t = 2000;
+            wincraft_log("sheared sheep drops wool=1 feather=1");
+            sfx_mob(7);
+            if (!creative) wcui_tool_use();
+            return;
+        }
+    }
     /* food: bread, cooked and raw meats (food_value in wincraft_logic.hpp) */
     if (wcui_is_food(sel) > 0) {
         char lb[64]; int n = 0;
@@ -4139,6 +4294,10 @@ static void key_place_or_use(void)
             g_state = WC_SC_FURNACE; wcui_set_screen(WC_SC_FURNACE);
             wincraft_log("furnace opened");
             sfx(SFX_CLICK);
+            return;
+        }
+        if (tb == WC_B_ENCHANTING_TABLE) {
+            enchant_table();
             return;
         }
     }
@@ -4790,6 +4949,10 @@ static void fire_player_arrow(int charge)
     int fx, fy, fz, rx, rz, ux, uy, uz;
     look_vectors(&fx, &fy, &fz, &rx, &rz, &ux, &uy, &uz);
     int dmg = 2 + (charge * 7) / 100;
+    /* lot 0.1.883: Power enchant (bow): +0.5 damage per level (rounded),
+     * like Minecraft (Power I +1, Power V +3) */
+    int pw = wcui_selected_enchant_kind() == 1 ? wcui_selected_enchant() : 0;
+    if (pw > 0) dmg += (pw + 1) / 2;
     fix speed = (fix)(12 * FQ + charge * (36 * FQ) / 100);
     struct arrow *a = &arrows[slot];
     a->alive = 1; a->life = 1200; a->dmg = dmg; a->kind = 2;
@@ -4803,6 +4966,15 @@ static void fire_player_arrow(int charge)
     serial_write_dec((uint64_t)dmg);
     serial_write("\n");
     sfx(SFX_ARROW);
+    /* lot 0.1.883: every shot wears the bow by one point (384 uses, like
+     * Minecraft); a creative shot never wears it */
+    if (!creative) {
+        int broke = wcui_tool_use();
+        serial_write("wincraft: bow wear dura=");
+        serial_write_dec((uint64_t)wcui_selected_durability());
+        serial_write("\n");
+        if (broke) wincraft_log("bow broke");
+    }
 }
 
 static void bow_frame(int held, int can, int steps)
@@ -4851,6 +5023,8 @@ static int arrow_collide(struct arrow *a)
             serial_write(" dmg=");
             serial_write_dec((uint64_t)a->dmg);
             serial_write("\n");
+            /* the arrow stays stuck in the mob, visible, until it dies */
+            if (mobs[hit].stuck < 4) mobs[hit].stuck++;
             damage_mob(hit, a->dmg);
             return 1;
         }
@@ -4863,6 +5037,17 @@ static int arrow_collide(struct arrow *a)
         return 0;
     }
     if (solid_at(bx, by, bz)) { a->alive = 0; return 1; }
+    /* lot 0.1.883: a shield held in the hand blocks an arrow that comes from
+     * the front (within 90 degrees of the look direction) */
+    if (a->kind == 0 && wcui_selected_item() == WC_I_SHIELD) {
+        fix rx = a->x - px, rz = a->z - pz;
+        fix dot = fmul(rx, qsin(yaw)) + fmul(rz, -qcos(yaw));
+        if (dot > 0) {
+            a->alive = 0;
+            wincraft_log("shield blocked arrow");
+            return 1;
+        }
+    }
     fix dx = px - a->x, dy = (py + 1 * FQ) - a->y, dz = pz - a->z;
     if ((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz < (int64_t)(FQ) * FQ) {
         a->alive = 0;
@@ -5209,8 +5394,15 @@ static void update_mobs(fix dt)
                 m->vz = fmul(qcos(m->tx), -d->speed_q);
             } else { m->vx = m->vz = 0; }
         }
-        /* pathfinding around obstacles: walk around walls instead of into them */
-        if (m->vx || m->vz) mob_steer(m, d, m->vx, m->vz);
+        /* lot 0.1.883: melee knockback overrides the AI velocity for a few
+         * ticks, pushing the mob away from the player; then the sheep wool
+         * grows back after its timer */
+        if (m->kb > 0) {
+            m->kb--;
+            m->vx = m->kvx; m->vz = m->kvz;
+            m->kvx = fmul(m->kvx, 32768); m->kvz = fmul(m->kvz, 32768);
+        } else if (m->vx || m->vz) mob_steer(m, d, m->vx, m->vz);
+        if (m->sheared && --m->shear_t <= 0) { m->sheared = 0; log_mob("sheep wool regrown", m->type); }
         /* the blaze floats in the Nether: no gravity, keeps its height */
         if (m->type == 9 && dim == 1) { m->vy = 0; m->on_ground = 1; }
         else m->vy -= fmul(28 * FQ, dt);
@@ -5248,8 +5440,9 @@ static void update_mobs(fix dt)
         /* spider climbs when its horizontal move gets blocked */
         if (m->type == 3 && (pvx_before != 0 || pvz_before != 0) && m->vx == 0 && m->vz == 0)
             m->vy = 3 * FQ;
-        /* passive mobs hop over a one-block step when blocked */
-        if (!d->hostile && (pvx_before != 0 || pvz_before != 0) && m->vx == 0 && m->vz == 0 && m->on_ground)
+        /* passive mobs and zombies hop over a one-block step when blocked
+         * (Minecraft: zombies climb a one-block ledge to reach the player) */
+        if ((!d->hostile || m->type == 1) && (pvx_before != 0 || pvz_before != 0) && m->vx == 0 && m->vz == 0 && m->on_ground)
             m->vy = 5 * FQ;
         if (m->y < 0) { m->y = 0; m->vy = 0; }
         /* mobs drown/fall out of the world or stand in water: despawn slowly */
@@ -5537,6 +5730,11 @@ void wincraft_draw_hand(int x, int y, int w, int h, int item)
         item != WC_B_FLOWER && item != WC_B_TORCH && item != WC_B_WATER &&
         item != WC_B_LAVA) {
         draw_held_cube(right - 150, bot - 172, 42, bdef[item].top, bdef[item].side);
+    } else if (item == WC_I_BOW && bow_drawing) {
+        /* lot 0.1.883: the drawn bow shows its pulling stage (0..2) in the
+         * hand, from the CC0 Rosources bow_pulling_* art */
+        int stage = bow_charge < 25 ? 0 : bow_charge < 75 ? 1 : 2;
+        draw_scaled_tex(extra_tex[stage], 16, right - 190, bot - 190, 92, 1);
     } else {
         wincraft_draw_item_icon(item, right - 190, bot - 190, 92);
     }
@@ -6356,8 +6554,91 @@ static void apply_cheat_line(const char *line)
         serial_write_dec((uint64_t)c.count);
         serial_write("\n");
         break;
+    case WC_CHEAT_ARMOR: {
+        /* test helper: wear a full armor set (0 off, 1 leather, 2 iron, 3 diamond) */
+        int pts = wcui_armor_equip_set(c.a);
+        serial_write("wincraft: cheat armor tier=");
+        serial_write_dec((uint64_t)c.a);
+        serial_write(" points=");
+        serial_write_dec((uint64_t)pts);
+        serial_write("\n");
+        break;
+    }
+    case WC_CHEAT_XP: {
+        wcui_xp_add_levels(c.a);
+        serial_write("wincraft: cheat xp level=");
+        serial_write_dec((uint64_t)wcui_xp_level());
+        serial_write("\n");
+        break;
+    }
+    case WC_CHEAT_ENCHANTTEST: {
+        /* test helper: 8 lapis, 20 experience levels and an enchanting table
+         * two blocks ahead on a stone floor */
+        wcui_inv_add(WC_I_LAPIS, 8);
+        wcui_xp_spend_levels(wcui_xp_level());   /* reset to level 0 */
+        wcui_xp_add_levels(20);
+        int sy2 = qsin(yaw), cy2 = qcos(yaw);
+        int fx2, fz2;
+        if ((sy2 < 0 ? -sy2 : sy2) >= (cy2 < 0 ? -cy2 : cy2)) { fx2 = sy2 >= 0 ? 1 : -1; fz2 = 0; }
+        else { fx2 = 0; fz2 = cy2 >= 0 ? -1 : 1; }
+        int fy2 = py >> 16;
+        int bx2 = (px >> 16) + fx2 * 2, bz2 = (pz >> 16) + fz2 * 2;
+        if (fy2 >= 2 && fy2 + 1 < WY - 1 && bx2 > 0 && bx2 < WX - 1 && bz2 > 0 && bz2 < WZ - 1) {
+            world[widx(bx2, fy2 - 1, bz2)] = WC_B_STONE;
+            record_edit(bx2, fy2 - 1, bz2, WC_B_STONE);
+            world[widx(bx2, fy2, bz2)] = WC_B_ENCHANTING_TABLE;
+            record_edit(bx2, fy2, bz2, WC_B_ENCHANTING_TABLE);
+            world[widx(bx2, fy2 + 1, bz2)] = WC_B_AIR;
+            record_edit(bx2, fy2 + 1, bz2, WC_B_AIR);
+            rebuild_faces_around(bx2, bz2);
+            light_update_at(bx2, bz2);
+            serial_write("wincraft: cheat enchanttest table=");
+            serial_write_dec((uint64_t)bx2); serial_write(",");
+            serial_write_dec((uint64_t)fy2); serial_write(",");
+            serial_write_dec((uint64_t)bz2);
+            serial_write(" xp=20 lapis=8\n");
+            view_valid = 0;
+            compute_target();
+        } else serial_write("wincraft: cheat bad args\n");
+        break;
+    }
+    case WC_CHEAT_ARENA: {
+        /* test helper: flat 15x15 stone arena around the player, air cleared
+         * above, so the mob/melee/enchanting checks never depend on the
+         * random world terrain */
+        int ax2 = px >> 16, az2 = pz >> 16, ay2 = py >> 16;
+        int R2 = 7;
+        if (ay2 >= 2 && ay2 + 6 < WY) {
+            if (ax2 < R2 + 1) ax2 = R2 + 1;
+            if (ax2 > WX - 2 - R2) ax2 = WX - 2 - R2;
+            if (az2 < R2 + 1) az2 = R2 + 1;
+            if (az2 > WZ - 2 - R2) az2 = WZ - 2 - R2;
+            for (int z2 = az2 - R2; z2 <= az2 + R2; z2++)
+                for (int x2 = ax2 - R2; x2 <= ax2 + R2; x2++) {
+                    world[widx(x2, ay2 - 1, z2)] = WC_B_STONE;
+                    record_edit(x2, ay2 - 1, z2, WC_B_STONE);
+                    flow_lvl[widx(x2, ay2 - 1, z2)] = 0;
+                    for (int y2 = ay2; y2 <= ay2 + 5; y2++) {
+                        world[widx(x2, y2, z2)] = WC_B_AIR;
+                        record_edit(x2, y2, z2, WC_B_AIR);
+                        flow_lvl[widx(x2, y2, z2)] = 0;
+                    }
+                    rebuild_faces_around(x2, z2);
+                    light_update_at(x2, z2);
+                }
+            px = (fix)ax2 << 16; pz = (fix)az2 << 16; py = (fix)ay2 << 16;
+            pvx = pvy = pvz = 0; on_ground = 1;
+            serial_write("wincraft: cheat arena x=");
+            serial_write_dec((uint64_t)ax2); serial_write(" y=");
+            serial_write_dec((uint64_t)ay2); serial_write(" z=");
+            serial_write_dec((uint64_t)az2); serial_write(" r=7\n");
+            view_valid = 0;
+            compute_target();
+        } else serial_write("wincraft: cheat bad args\n");
+        break;
+    }
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena\n");
         break;
     default:
         break;
@@ -6705,6 +6986,30 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             compute_target();
             if (mob_target_valid) {
                 int dmg = wcui_attack_damage();
+                /* lot 0.1.883: jumping critical hit (x1.5) and knockback of
+                 * the hit mob away from the player */
+                int crit = (!on_ground && pvy < 0);
+                if (crit) dmg = dmg * 3 / 2;
+                struct mob *km = &mobs[mob_target];
+                serial_write(crit ? "wincraft: crit " : "wincraft: hit ");
+                serial_write(mob_name(km->type));
+                serial_write(" dmg=");
+                serial_write_dec((uint64_t)dmg);
+                serial_write("\n");
+                fix kdx = km->x - px, kdz = km->z - pz;
+                fix klen = (fix)isqrt64((uint64_t)((int64_t)kdx * kdx + (int64_t)kdz * kdz));
+                if (klen > 0) {
+                    km->kvx = fdiv(fmul(kdx, 7 * FQ), klen);
+                    km->kvz = fdiv(fmul(kdz, 7 * FQ), klen);
+                    km->kb = 8;
+                    serial_write("wincraft: mob knockback ");
+                    serial_write(mob_name(km->type));
+                    serial_write(" vx=");
+                    serial_write_dec((uint64_t)(km->kvx >> 16));
+                    serial_write(" vz=");
+                    serial_write_dec((uint64_t)(km->kvz >> 16));
+                    serial_write("\n");
+                }
                 damage_mob(mob_target, dmg);
                 if (!creative) wcui_tool_use();
             }

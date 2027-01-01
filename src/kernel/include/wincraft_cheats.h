@@ -39,7 +39,11 @@ enum {
     WC_CHEAT_HOLD,      /* lot 0.1.810: give an item and hold it in the hotbar */
     WC_CHEAT_DIGEST,    /* lot 0.1.818: hash of a far chunk generated from the seed */
     WC_CHEAT_FLOWTEST,  /* lot 0.1.818: flat rig for water/lava flow rules */
-    WC_CHEAT_PORTALTEST /* lot 0.1.831: obsidian Nether portal rig */
+    WC_CHEAT_PORTALTEST, /* lot 0.1.831: obsidian Nether portal rig */
+    WC_CHEAT_ARMOR,     /* lot 0.1.883: wear a full armor set (leather/iron/diamond/off) */
+    WC_CHEAT_XP,        /* lot 0.1.883: add experience levels */
+    WC_CHEAT_ENCHANTTEST, /* lot 0.1.883: enchanting table rig in front of the player */
+    WC_CHEAT_ARENA      /* lot 0.1.884: flat stone arena around the player for the tests */
 };
 
 struct wc_cheat {
@@ -79,6 +83,21 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "arrow", WC_I_ARROW }, { "fleche", WC_I_ARROW },
         { "string", WC_I_STRING }, { "ficelle", WC_I_STRING },
         { "feather", WC_I_FEATHER }, { "plume", WC_I_FEATHER },
+        /* lot 0.1.883: armor, shield, enchanting and blaze items */
+        { "leather", WC_I_LEATHER }, { "cuir", WC_I_LEATHER },
+        { "shears", WC_I_SHEARS }, { "cisailles", WC_I_SHEARS },
+        { "blaze_rod", WC_I_BLAZE_ROD }, { "baton_de_blaze", WC_I_BLAZE_ROD },
+        { "blaze_powder", WC_I_BLAZE_POWDER }, { "poudre_de_blaze", WC_I_BLAZE_POWDER },
+        { "lapis", WC_I_LAPIS }, { "lapis_lazuli", WC_I_LAPIS }, { "lazuli", WC_I_LAPIS },
+        { "book", WC_I_BOOK }, { "livre", WC_I_BOOK },
+        { "shield", WC_I_SHIELD }, { "bouclier", WC_I_SHIELD },
+        { "leather_helmet", WC_I_LEATHER_HELMET }, { "leather_chestplate", WC_I_LEATHER_CHESTPLATE },
+        { "leather_leggings", WC_I_LEATHER_LEGGINGS }, { "leather_boots", WC_I_LEATHER_BOOTS },
+        { "iron_helmet", WC_I_IRON_HELMET }, { "iron_chestplate", WC_I_IRON_CHESTPLATE },
+        { "iron_leggings", WC_I_IRON_LEGGINGS }, { "iron_boots", WC_I_IRON_BOOTS },
+        { "diamond_helmet", WC_I_DIAMOND_HELMET }, { "diamond_chestplate", WC_I_DIAMOND_CHESTPLATE },
+        { "diamond_leggings", WC_I_DIAMOND_LEGGINGS }, { "diamond_boots", WC_I_DIAMOND_BOOTS },
+        { "enchanting_table", WC_B_ENCHANTING_TABLE }, { "table_enchantement", WC_B_ENCHANTING_TABLE },
         { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
         { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
         { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },
@@ -310,6 +329,32 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     if (cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'r' && cmd[3] == 't' && cmd[4] == 'a' &&
         cmd[5] == 'l' && cmd[6] == 't' && cmd[7] == 'e' && cmd[8] == 's' && cmd[9] == 't' && cmd[10] == 0) {
         out->kind = WC_CHEAT_PORTALTEST;
+        return 0;
+    }
+    if (cmd[0] == 'a' && cmd[1] == 'r' && cmd[2] == 'm' && cmd[3] == 'o' && cmd[4] == 'r' && cmd[5] == 0) {
+        out->kind = WC_CHEAT_ARMOR;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 'i' && t1[1] == 'r' && t1[2] == 'o' && t1[3] == 'n' && t1[4] == 0) out->a = 2;
+        else if (t1[0] == 'l' && t1[1] == 'e' && t1[2] == 'a' && t1[3] == 't' && t1[4] == 'h' && t1[5] == 'e' && t1[6] == 'r' && t1[7] == 0) out->a = 1;
+        else if (t1[0] == 'd' && t1[1] == 'i' && t1[2] == 'a' && t1[3] == 'm' && t1[4] == 'o' && t1[5] == 'n' && t1[6] == 'd' && t1[7] == 0) out->a = 3;
+        else if (t1[0] == 'o' && t1[1] == 'f' && t1[2] == 'f' && t1[3] == 0) out->a = 0;
+        else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'x' && cmd[1] == 'p' && cmd[2] == 0) {
+        out->kind = WC_CHEAT_XP;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (!wc_cheat_int(t1, &out->a) || out->a < 1 || out->a > 100) return 2;
+        return 0;
+    }
+    if (cmd[0] == 'e' && cmd[1] == 'n' && cmd[2] == 'c' && cmd[3] == 'h' && cmd[4] == 'a' &&
+        cmd[5] == 'n' && cmd[6] == 't' && cmd[7] == 't' && cmd[8] == 'e' && cmd[9] == 's' &&
+        cmd[10] == 't' && cmd[11] == 0) {
+        out->kind = WC_CHEAT_ENCHANTTEST;
+        return 0;
+    }
+    if (cmd[0] == 'a' && cmd[1] == 'r' && cmd[2] == 'e' && cmd[3] == 'n' && cmd[4] == 'a' && cmd[5] == 0) {
+        out->kind = WC_CHEAT_ARENA;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {
