@@ -41,5 +41,8 @@
 /* 0.1.875 : correctifs shell sur ISO : gros tampons statiques (pile 512 Kio),
  * sauvegarde des descripteurs sans fuite, tr '\0' ; relance release issue #294. */
 
-#define WC_VERSION "0.1.875"
+/* 0.1.876 : correction du build propre (regle Makefile build/libmodb.a
+ * manquante depuis 0.1.874) ; reprend les correctifs shell ISO 0.1.875. */
+
+#define WC_VERSION "0.1.876"
 #endif

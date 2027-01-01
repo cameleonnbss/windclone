@@ -2592,3 +2592,20 @@ workflow a l'etape build/ISO). Ce lot corrige les causes cote shell et `tr`.
   make 209/209, sh_core 69/0) ; `test-python.py windclone.iso` rc=0
   (`PYTHON TEST OK (90 script markers)`). ISO de release, sha256 et rejeu
   sur l'ISO telechargee notes apres publication.
+
+## Base Unix 0.1.876 : regle Makefile des modules DLL et relance release (issue #294)
+
+Lot sur main 0.1.875 (`d6f1f548`, branche `freebuff/unix-base-876`). Le tag
+`v0.1.875` reste en place ; sa release GitHub n'a pas ete publiee car le
+build propre en CI echouait sur une regle Makefile heritee de 0.1.874.
+
+- `Makefile` : `build/apps/HelloModA.dll` ne demande plus `build/libmodb.a`
+  comme prerequis (fichier cree par la recette de `HelloModB.dll`, sans
+  regle propre). Un `make -j` propre echouait avec `No rule to make target
+  'build/libmodb.a'` ; `make -n pe-examples` rc=0 apres correction.
+- Ce lot reprend les correctifs shell et `tr '\0'` de 0.1.875 (pools
+  statiques pour la pile 512 Kio, `save_fds`/`restore_fds` sans fuite de
+  descripteurs, `tr '\0'`), deja prouves localement (`shelltest` QEMU
+  `ALL OK (85 checks)`, `make test-cxx` rc=0, `test-python.py` rc=0).
+- ISO de release, sha256 et rejeu sur l'ISO telechargee notes apres
+  publication.

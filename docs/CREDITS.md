@@ -1905,3 +1905,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code tiers ajoute : les correctifs `sh.c`, `cu_core.h` (`tr '\0'`)
   et le shim hote `tests/host/wc_host.c` (`SYS_FCNTL`/`WC_F_GETFD`) sont du
   code original WindClone (MIT). Aucune nouvelle capture ni ressource.
+
+## Base Unix 0.1.876 (issue #294)
+
+- Aucun code tiers ajoute : correction de la regle Makefile
+  `build/apps/HelloModA.dll` (code original WindClone, MIT). Aucune nouvelle
+  capture ni ressource.

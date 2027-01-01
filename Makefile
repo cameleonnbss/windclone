@@ -1257,7 +1257,7 @@ build/apps/HelloModB.dll: tests/pe/hello_modb.c tests/pe/hello_modb.rc tests/pe/
 	$(MINGW_DLLTOOL) -d tests/pe/hello_modb.def -e build/pe/hello_modb_exp.o -l build/libmodb.a --dllname HelloModB.dll
 	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_modb.o build/pe/hello_modb_rc.o build/pe/hello_modb_exp.o build/libkernel32.a
 
-build/apps/HelloModA.dll: tests/pe/hello_moda.c tests/pe/hello_moda.rc tests/pe/hello_moda.def build/apps/HelloModB.dll build/libmodb.a build/libkernel32.a
+build/apps/HelloModA.dll: tests/pe/hello_moda.c tests/pe/hello_moda.rc tests/pe/hello_moda.def build/apps/HelloModB.dll build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_RC) -i tests/pe/hello_moda.rc -o build/pe/hello_moda_rc.o
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_moda.c -o build/pe/hello_moda.o
