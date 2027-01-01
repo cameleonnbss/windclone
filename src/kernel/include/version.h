@@ -109,5 +109,10 @@
  * TERM/INT ($$ stable en substitution de commande, signaler un sh enfant),
  * rejeu ISO release. */
 
-#define WC_VERSION "0.1.897"
+/* 0.1.899 : Bloc-notes, rechercher et remplacer : Entree ou bouton passe
+ * au resultat suivant, Echap ferme la barre, Remplacer agit sur
+ * l'occurrence courante, Remplacer tout change le document et le curseur
+ * revient apres l'occurrence traitee. */
+
+#define WC_VERSION "0.1.899"
 #endif
