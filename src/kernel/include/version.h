@@ -145,5 +145,11 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.905"
+/* 0.1.906 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.905. */
+
+#define WC_VERSION "0.1.906"
 #endif
