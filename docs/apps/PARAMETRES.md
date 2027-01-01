@@ -47,10 +47,24 @@ size=<octets>`.
   `Page 1/7` en décimal.
 - Les programmes système (`settings_app_is_system` : navigateur, visionneuses,
   pkg, etc.) affichent « Non désinstallable » ; les autres ouvrent une
-  confirmation de désinstallation qui retire l'entrée du menu Démarrer
-  (`/uninstalled.ini`). Un clic sur une ligne lance l'application.
+  confirmation de désinstallation réelle. Le bouton `Désinstaller` retire
+  l'enregistrement du paquet de `/var/lib/winget/installed.db` (paquets
+  `winget` / `Setup.exe`) et tous ses fichiers listés, supprime le fichier
+  `/bin/<nom>` du magasin inscriptible (ou masque son entrée initrd), écrit
+  `app=<nom>` dans `/uninstalled.ini` pour retirer l'entrée du menu Démarrer et
+  de la liste, puis journalise `settings: app package removed <paquet>
+  files=<n>`, `settings: app file removed /bin/<nom>`, `settings: app
+  uninstalled <nom>` et la nouvelle liste (`settings: apps count=<n>`, sans
+  l'application). Un clic sur une ligne lance l'application.
 - Les unités suivent la langue : `o / Ko / Mo` en français, `B / KB / MB` en
   anglais.
+
+Validation QEMU : le scénario `uninstall` vérifie la baisse du nombre d'applis
+et l'absence de l'application retirée dans la liste ; `test-pe-seh.py` (job
+`jeux`) installe `tetris.exe` avec `Setup.exe`, clique `Désinstaller` puis
+`Désinstaller` dans la confirmation, et exige la disparition du fichier
+(`ls /bin/tetris.exe` -> `cannot access`), la suppression de
+`/var/lib/winget/installed.db` et la baisse de `settings: apps count`.
 
 Limites : la taille d'une application est la taille de son fichier dans
 `/bin` (pas de paquets satellites) ; seuls les programmes de `/bin` sont

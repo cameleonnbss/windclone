@@ -993,6 +993,115 @@ int settings_app_is_uninstalled(const char *name)
     return 0;
 }
 
+/* Retire un fichier d'application (chemin relatif au VFS, avec ou sans '/')
+ * du magasin inscriptible ou de l'archive initrd (masquage). */
+static void app_remove_file(const char *rel)
+{
+    char vp[96]; int n = 0;
+    if (rel[0] != '/') vp[n++] = '/';
+    for (int k = 0; rel[k] && n < 95; k++) vp[n++] = rel[k];
+    vp[n] = '\0';
+    if (initrd_find(vp) != NULL || initrd_find(rel) != NULL) {
+        initrd_hide(vp);
+        serial_write("settings: app file hidden ");
+        serial_write(vp);
+        serial_write(" initrd=1\n");
+        klog("settings: app file hidden %s", vp);
+    } else if (vfs_remove(vp) == 0) {
+        serial_write("settings: app file removed ");
+        serial_write(vp);
+        serial_write("\n");
+        klog("settings: app file removed %s", vp);
+    } else if (vfs_exists(vp)) {
+        initrd_hide(vp);
+        serial_write("settings: app file hidden ");
+        serial_write(vp);
+        serial_write(" initrd=1\n");
+        klog("settings: app file hidden %s", vp);
+    }
+}
+
+/* Desinstallation complete d'un paquet installe (winget / Setup.exe) : retire
+ * de /var/lib/winget/installed.db chaque enregistrement qui possede
+ * bin/<name> ou porte le nom <name>, supprime tous ses fichiers listes et
+ * reecrit la base. Renvoie le nombre d'enregistrements retires. */
+static int app_remove_installed_records(const char *name)
+{
+    static char buf[8192], out[8192];
+    int n = state_load("/var/lib/winget/installed.db", buf, (int)sizeof buf);
+    if (n <= 0) return 0;
+    int nl = 0; while (name[nl]) nl++;
+    int op = 0, removed = 0, p = 0;
+    while (p < n) {
+        int e = p;
+        while (e < n && buf[e] != '\n') e++;
+        int ll = e - p;
+        if (ll > 0 && buf[p + ll - 1] == '\r') ll--;
+        int fs[32], fl[32], nf = 0;
+        int i = p;
+        while (i < p + ll && nf < 32) {
+            while (i < p + ll && (buf[i] == ' ' || buf[i] == '\t')) i++;
+            if (i >= p + ll) break;
+            fs[nf] = i;
+            int s = i;
+            while (i < p + ll && buf[i] != ' ' && buf[i] != '\t') i++;
+            fl[nf] = i - s;
+            nf++;
+        }
+        int match = 0;
+        if (nf >= 2) {
+            if (fl[0] == nl && strncmp((const char *)(buf + fs[0]), name, (size_t)nl) == 0)
+                match = 1;
+            for (int f = 2; f < nf && !match; f++) {
+                int s = fs[f], l = fl[f];
+                if (l > 4 && strncmp((const char *)(buf + s), "dep:", 4) == 0)
+                    continue;
+                int off = (l > 0 && buf[s] == '/') ? 1 : 0;
+                int tl = l - off;
+                if (tl == 4 + nl &&
+                    strncmp((const char *)(buf + s + off), "bin/", 4) == 0 &&
+                    strncmp((const char *)(buf + s + off + 4), name, (size_t)nl) == 0)
+                    match = 1;
+            }
+        }
+        if (match) {
+            int nfiles = 0;
+            for (int f = 2; f < nf; f++) {
+                int s = fs[f], l = fl[f];
+                if (l > 4 && strncmp((const char *)(buf + s), "dep:", 4) == 0)
+                    continue;
+                if (l > 0 && buf[s] == '/') { s++; l--; }
+                char rel[64]; int rl = 0;
+                while (rl < l && rl < 63) { rel[rl] = buf[s + rl]; rl++; }
+                rel[rl] = '\0';
+                if (rl > 0) app_remove_file(rel);
+                nfiles++;
+            }
+            char pn[32];
+            int pl = fl[0] < 31 ? fl[0] : 31;
+            for (int k = 0; k < pl; k++) pn[k] = buf[fs[0] + k];
+            pn[pl] = '\0';
+            serial_write("settings: app package removed ");
+            serial_write(pn);
+            serial_write(" files=");
+            serial_write_dec((uint64_t)nfiles);
+            serial_write("\n");
+            klog("settings: app package removed %s files=%d", pn, nfiles);
+            removed++;
+        } else if (ll > 0) {
+            for (int k = 0; k < ll && op < (int)sizeof out - 1; k++)
+                out[op++] = buf[p + k];
+            if (op < (int)sizeof out - 1) out[op++] = '\n';
+        }
+        p = (e < n) ? e + 1 : n;
+    }
+    if (removed) {
+        state_save("/var/lib/winget/installed.db", out, op);
+        disk_save();
+    }
+    return removed;
+}
+
 int settings_app_uninstall(const char *name)
 {
     if (!name || !name[0] || settings_app_is_system(name)) return -1;
@@ -1005,9 +1114,11 @@ int settings_app_uninstall(const char *name)
     app_uninstalled_n++;
     apps_gen++;
     app_uninst_save();
-    /* Desinstallation reelle : le fichier de l'appli quitte /bin (suppression
-     * dans le magasin inscriptible, ou masquage de l'entree de l'archive) et
-     * l'entree du menu Demarrer disparait via /uninstalled.ini. */
+    /* Desinstallation reelle : retire d'abord l'enregistrement du paquet et
+     * tous ses fichiers (winget / Setup.exe), puis le fichier /bin/<name>
+     * (suppression dans le magasin inscriptible, ou masquage de l'archive) et
+     * l'entree du menu Demarrer via /uninstalled.ini. */
+    app_remove_installed_records(name);
     char path[48]; int pn = 0;
     const char *pre = "/bin/";
     for (int k = 0; pre[k]; k++) path[pn++] = pre[k];
@@ -1032,6 +1143,7 @@ int settings_app_uninstall(const char *name)
         serial_write(" initrd=1\n");
         klog("settings: app files hidden %s", path);
     }
+    disk_save();
     serial_write("settings: app menu entry removed ");
     serial_write(name);
     serial_write("\n");
@@ -5800,6 +5912,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             uninstall_confirm = 0;
             uninstall_name[0] = '\0';
             apps_build();
+            apps_log_list();
             return 1;
         }
         serial_write("settings: uninstall cancelled ");
