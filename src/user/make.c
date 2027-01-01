@@ -500,6 +500,8 @@ void _start(int argc, char **argv)
     int keep_going = 0;
     const char *goals[MK_MAX_TARGETS];
     int ngoals = 0;
+    static char cmdvars[MK_MAX_VARS][2][MK_VAL_MAX];
+    int ncmdvars = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -569,6 +571,29 @@ void _start(int argc, char **argv)
             }
             continue;
         }
+        {
+            const char *eq = NULL;
+            for (const char *q = a; *q != '\0'; q++)
+                if (*q == '=') { eq = q; break; }
+            if (eq != NULL && eq != a) {
+                int namelen = (int)(eq - a);
+                if (ncmdvars < MK_MAX_VARS && namelen < MK_VAL_MAX &&
+                    namelen < 32) {
+                    for (int k = 0; k < namelen; k++)
+                        cmdvars[ncmdvars][0][k] = a[k];
+                    cmdvars[ncmdvars][0][namelen] = '\0';
+                    int vn = 0;
+                    const char *vp = eq + 1;
+                    while (vp[vn] != '\0' && vn < MK_VAL_MAX - 1) {
+                        cmdvars[ncmdvars][1][vn] = vp[vn];
+                        vn++;
+                    }
+                    cmdvars[ncmdvars][1][vn] = '\0';
+                    ncmdvars++;
+                    continue;
+                }
+            }
+        }
         if (ngoals < MK_MAX_TARGETS)
             goals[ngoals++] = a;
     }
@@ -584,6 +609,32 @@ void _start(int argc, char **argv)
 
     static struct make_db db;
     int pr = mk_parse_host(&db, make_file_buf, (unsigned long)n, &make_host);
+    if (pr == MAKE_OK) {
+        /* Environment variables not set by the makefile keep origin
+         * "environment"; command-line NAME=VALUE wins over the makefile. */
+        char eline[256];
+        for (int ei = 0; ei < 128; ei++) {
+            if (wc_getenv_at(ei, eline, (unsigned long)sizeof eline) != 0)
+                break;
+            const char *eq = NULL;
+            for (const char *q = eline; *q != '\0'; q++)
+                if (*q == '=') { eq = q; break; }
+            if (eq == NULL || eq == eline || (int)(eq - eline) >= 31)
+                continue;
+            char ename[32];
+            int en = (int)(eq - eline);
+            for (int k = 0; k < en; k++)
+                ename[k] = eline[k];
+            ename[en] = '\0';
+            if (wc_streq(ename, "MAKEFLAGS"))
+                continue;
+            if (mk_find_var(&db, ename) == NULL)
+                mk_set_var_origin(&db, ename, eq + 1, 1, MK_ORIGIN_ENV);
+        }
+        for (int ci = 0; ci < ncmdvars; ci++)
+            mk_set_var_origin(&db, cmdvars[ci][0], cmdvars[ci][1], 0,
+                              MK_ORIGIN_CMDLINE);
+    }
     if (pr != MAKE_OK) {
         ut_err("make: ");
         ut_err(makefile);

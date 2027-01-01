@@ -347,5 +347,54 @@ run dash_flags 0 'eu' 'set -e; set -u; echo "$-"'
 run nounset_opt 1 '' 'set -o nounset; echo $NOPE'
 run nounset_opt_off 0 'ok' 'set -o nounset; set +o nounset; NOPE=ok; echo "$NOPE"'
 
+# ---- 0.1.860 : parameter expansion, here-doc/here-string, real traps ----
+run param_substr 0 'cdef' 'v=abcdef; echo "${v:2}"'
+run param_substr_len 0 'cde' 'v=abcdef; echo "${v:2:3}"'
+run param_substr_neg 0 'ef' 'v=abcdef; echo "${v: -2}"'
+run param_substr_neg_len 0 'bcde' 'v=abcdef; echo "${v:1:-1}"'
+run param_substr_pos 0 'b c' 'set -- a b c d; echo "${@:2:2}"'
+run param_len_star 0 '2 2' 'set -- a b; echo "${#*}" "${#@}"'
+run star_ifs_quoted 0 'a:b:c' 'IFS=:; set -- a b c; echo "$*"'
+run star_ifs_unquoted 0 '[a][b][c]' 'IFS=:; set -- a b c; printf "[%s]" $*; echo'
+run arith_shift 0 '16 4' 'echo $((1<<4)) $((16>>2))'
+run glob_path_component 0 '2' 'mkdir -p '"$TMP"'/gp/a '"$TMP"'/gp/b; : > '"$TMP"'/gp/a/x.txt; : > '"$TMP"'/gp/b/x.txt; echo '"$TMP"'/gp/*/x.txt | wc -w'
+run fd_dup_3 0 'done' 'echo out 3>&1 1>/dev/null; echo done'
+run subshell_exit_trap 0 'hi
+SUBEXIT
+done' '(trap "echo SUBEXIT" EXIT; echo hi); echo done'
+run subshell_exit_trap_code 0 'E
+rc=2' '(trap "echo E" EXIT; exit 2); echo rc=$?'
+run trap_term_real 0 'TERM
+AFTER' 'trap "echo TERM" TERM; kill -TERM $$; echo AFTER'
+run trap_int_real 0 'INT
+AFTER' 'trap "echo INT" INT; kill -INT $$; echo AFTER'
+run trap_ignore 0 'ALIVE' 'trap "" TERM; kill -TERM $$; echo ALIVE'
+run trap_reset 143 '' 'trap "echo T" TERM; trap - TERM; kill -TERM $$; echo ALIVE'
+run trap_exit_multi 0 'A
+B' 'trap "echo A; echo B" EXIT; exit 0'
+run heredoc_cmdsub 0 '[hi-3]' 'x=$(cat <<EOF
+$(echo hi)-$((1+2))
+EOF
+); echo "[$x]"'
+run herestring_expand 0 'hello world ok' 'x=world; cat <<<"hello $x $(echo ok)"'
+run herestring_pipe 0 'ABC' 'cat <<<"abc" | tr a-z A-Z'
+
+# Differential check against the host /bin/sh (dash) on POSIX cases.
+if [ -x /bin/sh ]; then
+    for scr in \
+        'set -- "a b" c; printf "%s|%s\n" "$#" "$*"' \
+        'IFS=:; set -- a b c; echo "$*"' \
+        'trap "echo bye" EXIT; echo hi; exit 3' \
+        'cat <<EOF
+$x-$((2+3))
+EOF' \
+        'rm -rf /tmp/wc_diffglob; mkdir -p /tmp/wc_diffglob; : > /tmp/wc_diffglob/a.txt; : > /tmp/wc_diffglob/b.log; echo /tmp/wc_diffglob/*.txt; rm -rf /tmp/wc_diffglob'; do
+        a=$(PATH=/usr/bin:/bin /bin/sh -c "$scr" </dev/null 2>&1); ra=$?
+        b=$(PATH=/usr/bin:/bin "$SH" -c "$scr" </dev/null 2>&1); rb=$?
+        if [ "$a" = "$b" ] && [ "$ra" = "$rb" ]; then pass=$((pass + 1));
+        else fail=$((fail + 1)); echo "FAIL diff_sh: [$scr] dash=[$a]/$ra sh=[$b]/$rb"; fi
+    done
+fi
+
 echo "sh host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

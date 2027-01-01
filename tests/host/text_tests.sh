@@ -1013,5 +1013,33 @@ run awk_last '0' '2:1
 run awk_sum_avg '0' 'sum=100 avg=25' "$AWK" '{ s += $1 } END { print "sum=" s, "avg=" s / NR }' "$TMP/a11"
 run awk_cond_avg '0' 'avg=30 n=3' "$AWK" '$1 >= 20 { s += $1; n++ } END { printf "avg=%d n=%d\n", s / n, n }' "$TMP/a11"
 
+# 0.1.860 : sed n/N/P/D, sed blocks, grep --exclude
+printf 'foo\nbar\n\nbaz\n' > "$TMP/ml"
+printf 'a\nb\nc\nd\n' > "$TMP/blk"
+printf 'one\ntwo\nthree\n' > "$TMP/st"
+run sed_N_P_D '0' 'foo
+bar
+
+baz' "$SED" 'N;P;D' "$TMP/ml"
+run sed_n_adv '0' 'two' "$SED" -n 'n;p' "$TMP/st"
+run sed_N_join '0' 'one
+two!
+three' "$SED" 'N;s/$/!/' "$TMP/st"
+run sed_P_first '0' 'one' "$SED" -n 'N;P' "$TMP/st"
+run sed_D_restart '0' 'one
+two' "$SED" -n 'N;P;D' "$TMP/st"
+run sed_block_range '0' 'b
+c' "$SED" -n '2,3{2p;3p}' "$TMP/blk"
+run sed_block_cond '0' 'a
+X
+X
+d' "$SED" '2,3{s/b/X/;s/c/X/}' "$TMP/blk"
+run sed_block_nested '0' 'b' "$SED" -n '2{s/./&/;{p};}' "$TMP/blk"
+run grep_exclude '0' "$TMP/inc/a.txt:needle come
+$TMP/inc/sub/c.txt:needle deep" "$GREP" -r --exclude '*.c' --exclude '*.log' needle "$TMP/inc"
+run grep_exclude_eq '0' "$TMP/inc/a.txt:needle come
+$TMP/inc/b.c:needle see
+$TMP/inc/sub/c.txt:needle deep" "$GREP" -r --exclude='*.nomatch' needle "$TMP/inc"
+
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

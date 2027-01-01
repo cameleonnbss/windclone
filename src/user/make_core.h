@@ -51,7 +51,8 @@
  *     sub-make shares the parent's budget; mk_makeflags_put/parse and
  *     mk_inherit_jobs implement the `-jN --jobserver-auth=PATH` protocol.
  *
- * Not supported: $(origin) values other than file/undefined, $(foreach) over
+ * Not supported: $(origin) values other than file/environment/command line/default/
+ *     automatic/undefined (override is not a parser directive), $(foreach) over
  * non-word lists, timestamps at sub-second resolution, GNU jobserver file
  * descriptors (tokens are files in /tmp/.make-js-PID), -k propagation in
  * MAKEFLAGS.
@@ -90,10 +91,17 @@
 #define MK_INC_MAX       4096
 #define MK_INC_DEPTH     3
 
+/* Variable origin reported by $(origin NAME). */
+#define MK_ORIGIN_FILE     0
+#define MK_ORIGIN_ENV      1
+#define MK_ORIGIN_CMDLINE  2
+#define MK_ORIGIN_DEFAULT  3
+
 struct mk_var {
     char name[32];
     char value[MK_VAL_MAX];
     int immediate;               /* value was expanded at assignment (:=) */
+    int origin;                  /* MK_ORIGIN_* */
 };
 
 struct mk_target {
@@ -340,6 +348,8 @@ static inline void mk_init(struct make_db *db)
     /* $(MAKE) is predefined to "make" and can be overridden in the makefile
      * (0.1.675).  It is a normal recursive variable, origin reports file. */
     mk_set_var(db, "MAKE", "make", 0);
+    if (db->var_count > 0)
+        db->vars[0].origin = MK_ORIGIN_DEFAULT;
 }
 
 /* Bit flags carried by MAKEFLAGS between make and its recursive children
@@ -510,6 +520,23 @@ static inline void mk_set_var(struct make_db *db, const char *name,
     }
     mk_copy(v->value, (int)sizeof v->value, value);
     v->immediate = immediate;
+    v->origin = MK_ORIGIN_FILE;
+}
+
+/* Set a variable with an explicit origin.  A command-line assignment wins
+ * over makefile assignments (GNU make rule). */
+static inline void mk_set_var_origin(struct make_db *db, const char *name,
+                                     const char *value, int immediate,
+                                     int origin)
+{
+    struct mk_var *v = mk_find_var(db, name);
+    if (v != 0 && v->origin == MK_ORIGIN_CMDLINE &&
+        origin != MK_ORIGIN_CMDLINE)
+        return;
+    mk_set_var(db, name, value, immediate);
+    v = mk_find_var(db, name);
+    if (v != 0)
+        v->origin = origin;
 }
 
 static inline int mk_find_target(struct make_db *db, const char *name)
@@ -1030,7 +1057,21 @@ static inline int mk_eval_func(struct make_db *db, const char *fname,
         const char *nm = nargs > 0 ? args[0] : "";
         struct mk_var *v = mk_find_var(db, nm);
         if (mk_streq(fname, "origin")) {
-            mk_copy(res, cap, v ? "file" : "undefined");
+            const char *o = "undefined";
+            if (nm[0] == '@' || nm[0] == '<' || nm[0] == '^' || nm[0] == '*' ||
+                nm[0] == '?' || nm[0] == '+')
+                o = "automatic";
+            else if (v != 0) {
+                if (v->origin == MK_ORIGIN_ENV)
+                    o = "environment";
+                else if (v->origin == MK_ORIGIN_CMDLINE)
+                    o = "command line";
+                else if (v->origin == MK_ORIGIN_DEFAULT)
+                    o = "default";
+                else
+                    o = "file";
+            }
+            mk_copy(res, cap, o);
         } else if (!v) {
             mk_copy(res, cap, "undefined");
         } else {
@@ -2071,6 +2112,8 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             }
             char *val = mk_trim(p + eq + 1);
             struct mk_var *v = mk_find_var(db, nm);
+            if (v != 0 && v->origin == MK_ORIGIN_CMDLINE)
+                continue;
             if (mk_streq(op, "?=") && v != 0)
                 continue;
             if (v == 0) {
@@ -2082,6 +2125,7 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 mk_copy(v->name, (int)sizeof v->name, nm);
                 v->value[0] = '\0';
                 v->immediate = 0;
+                v->origin = MK_ORIGIN_FILE;
             }
             if (mk_streq(op, ":=")) {
                 char tmp[MK_VAL_MAX];

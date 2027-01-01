@@ -296,8 +296,13 @@ pipes, process groups). It supports:
   `*`, `?`, `[..]` globbing through `readdir`, sorted like POSIX shells;
 - expansions: `$NAME`, `${NAME}`, `${NAME:-def}`, `${NAME:=def}`,
   `${NAME:+alt}`, `${NAME:?msg}`, `${#NAME}`, `${NAME#pat}`,
-  `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}` (substring `${NAME:off:len}`
-  is not implemented), `$(...)` and backticks (run in a subshell, output captured through a
+  `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}`, substring `${NAME:off[:len]}`
+  (negative offsets, e.g. `${NAME: -2}`), positional slice `${@:off[:len]}`,
+  `$*` joined by the first character of `IFS` (unquoted `$*` splits on IFS),
+  `${#*}` and `${#@}`;
+  pathname globbing works per component (`*/x.txt`, sorted like POSIX shells);
+  file-descriptor duplication `N>&M` (e.g. `3>&1`); here-strings `<<<`;
+  `$(...)` and backticks (run in a subshell, output captured through a
   temporary file), `$((...))` arithmetic (decimal/octal/hex, `+ - * / %`,
   comparisons, `&& || !`, bitwise/shift operators, ternary `?:`,
   assignments `= += -= ...`, variables by name and `$`-prefixed values);
@@ -318,8 +323,10 @@ pipes, process groups). It supports:
 - aliases (`alias NAME=VALUE`, `alias`, `unalias NAME`), `type`, `command`,
   `exec` (0.1.606, kept in 0.1.635);
 - `exit [N]`, `eval`, `. file` / `source file` (read from the VFS);
-- `trap 'cmd' EXIT` (also INT/TERM/HUP handlers), run on shell exit and at
-  the end of a command-substitution subshell;
+- `trap 'cmd' EXIT` (also INT/TERM/HUP handlers), run on shell exit, at
+  the end of a command-substitution subshell and in `( ... )` subshells,
+  including after an explicit `exit`; real INT/TERM delivery runs the
+  handler and then continues (`trap '' TERM` ignores it);
 - `read [-r] NAME...` and the built-ins `cd`, `pwd`, `export`, `echo`,
   `exit`, `unset`, `true`, `false`, `:`, `umask`, `jobs`, `fg`, `bg`,
   `wait`, `set`, `shift`, `trap`, `eval`, `source`, `.`;
@@ -343,8 +350,11 @@ directly (one optional interpreter argument, 126-byte line limit).
 Limits: here-documents are prepared by script preprocessing, so an
 interactive shell waits for the body only inside `sh -c`, a script file or
 stdin input; `<<EOF` bodies are limited to 2048 bytes and 16 pending bodies.
-The shell does not implement `${NAME:off:len}`, full POSIX job notifications
-or locale-aware character classes.
+Stop/continue job notifications are printed only in interactive mode;
+`override` origins in make and locale-aware character classes in the shell
+remain out of scope. Verified against `/bin/sh` (dash) on the host for the
+covered expansions, globbing, here-docs/here-strings and traps by
+`tests/host/sh_tests.sh` (180 checks, 0 failures).
 
 ## Python: `/bin/mpy` (MicroPython 1.24.1)
 
@@ -417,7 +427,7 @@ New Unix tools added by the Unix base:
   `chown UID[:GID] PATH`, `umask [MODE]`
 - `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
   accepts integers or decimals (e.g. `sleep 1.5`)
-- `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-r] [-R] [-e] [-F] [-E] [-P] PATTERN [FILE...]`
+- `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-r] [-R] [-e] [-F] [-E] [-P] [--exclude GLOB] [--include GLOB] PATTERN [FILE...]`
   (basic regex: `^ $ . * [] [^] a-z \+ \? \|`, intervals `\{m,n\}`, POSIX
   classes `[[:alpha:]]`, `[[:digit:]]`, `[[:space:]]` etc. and backslash escapes;
   `-E` uses POSIX extended syntax, `-P` accepts basic Perl classes such as
@@ -444,7 +454,8 @@ New Unix tools added by the Unix base:
 - `tee [-a] [FILE...]`, `sed [-n] [-E|-r] [-i[SUFFIX]] [-e SCRIPT] [-f FILE] [SCRIPT] [FILE...]` with
   addresses `N`, `$`, `/re/`, ranges `N,M`, negation `!`, commands
   `s/re/repl/[gpI]` (and `s///N` / `s///Ng` to target the Nth match),
-  `d`, `p`, `q`, `Q`, `=`, `l`, `z`, `F`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`,
+  `d`, `p`, `n`, `N`, `P`, `D`, `q`, `Q`, `=`, `l`, `z`, `F`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`,
+  `{ ... }` blocks with addresses and nesting (e.g. `2,3{s/b/X/;s/c/X/}`),
   `&` and `\1`..`\9` backreferences in replacements, `\n`/`\t`/`\r` escapes in
   the replacement, empty `//` reusing the last regex, `#` comments, the same
   basic regex operators as `grep`, extended regex syntax with `-E`/`-r`, and
@@ -1028,15 +1039,18 @@ New Unix tools added by the Unix base:
     `text` for each word and joins the results with spaces; an existing
     variable is restored afterwards and a loop variable that did not exist is
     removed; an empty list gives an empty result; nesting works;
-  - `$(origin var)` returns `file` or `undefined`; `$(flavor var)` returns
-    `recursive`, `simple` or `undefined`;
+  - `$(origin var)` returns `file`, `command line`, `environment`,
+    `default`, `automatic`, `undefined` (or `override` where set);
+    `$(flavor var)` returns `recursive`, `simple` or `undefined`;
   - a standalone `$(...)` line (for example `$(foreach t,a b,$(eval $(call
     RULE,$(t))))`) is removed when it expands to nothing or only whitespace,
     so `define` templates can generate rules with tab recipes;
   - recursive `$(OUTER)` expansion still expands `$(1)` (use `$$(1)` to keep
     it literal when passing a template to `$(eval)`).
-  Not supported: other `$(origin)` values (environment, command line,
-  override, automatic, default), `define` with a computed variable name.
+  Not supported: `override` directive handling, `define` with a computed
+  variable name. `origin` distinguishes environment variables (via
+  `/proc/self/environ`), command-line `VAR=val`, built-in defaults,
+  automatic variables and undefined names (0.1.862).
   The host test runs 130 checks (all previous cases plus define operators,
   lazy and immediate bodies, nested define with eval, skipped define in a
   false branch, define errors, `foreach` join/restore/empty/nested,
@@ -1501,7 +1515,8 @@ adaptées de **toybox 0.8.12** (licence 0BSD, voir `docs/CREDITS.md` et
   contextuel.
 - `base64 [-d] [-i] [-w COL]`, `base32 [-d] [-i] [-w COL]`
 - `rev`, `tac`, `nl [-b STYLE] [-n STYLE] [-s SEP] [-w WIDTH] [-v N] [-l N]`
-  (`-b pREGEX` non implémenté), `fold [-w N] [-s]`, `fmt [-w N]`, `expand [-t N]`
+  (`-b pREGEX` numbers only the lines matching the POSIX ERE, using the
+  shared `uregex` engine), `fold [-w N] [-s]`, `fmt [-w N]`, `expand [-t N]`
 - `strings [-n N] [-f] [-o] [-t oxd]` (chaînes stockées jusqu'à 511 octets),
   `cmp [-l] [-s] [-n LEN] FILE1 [FILE2]`
 - `factor [-h] [-x] [N...]`, `shuf [-e] [-z] [-n N]` (1024 lignes max, 64 Kio
@@ -2312,3 +2327,34 @@ haut).
   rc=0 (261 passed, 0 failed). Les 18 scenarios QEMU et `test-python.py` sont
   aussi rejoues rc=0 sur l ISO telechargee de la release GitHub v0.1.850
   (sha256 `cf7b6335cffd7ac12341d225e989e989f35df0ab1e1f6222c985257bbaec28d2`).
+
+## Base Unix 0.1.862 : cinq manques, shell POSIX et rejeu sur ISO (issue #281)
+
+- Les cinq premiers manques de ce document sont traites : (1) `nl -b pREGEX`
+  (ERE, moteur `uregex.h`) ; (2) `sed` multi-lignes `n`, `N`, `P`, `D`
+  (espace de motifs multi-lignes, redemarrage sans consommer la ligne) ;
+  (3) blocs `sed` `{ ... }` avec adresses, imbrication et `;` ; (4)
+  `grep --exclude GLOB` et `--exclude=GLOB` (cumulables avec `--include`) ;
+  (5) `make` `$(origin)` pour `file`, `command line`, `environment`,
+  `default`, `automatic`, `undefined` (`override` reste hors perimetre).
+- Shell POSIX (`src/user/sh.c`) : tranches de parametres `${NAME:off[:len]}`
+  (dont offset negatif), tranche positionnelle `${@:off[:len]}`, `${#*}` et
+  `${#@}`, `"$*"` joint par le premier caractere de `IFS`, `$*` non quote
+  decoupe par `IFS`, globbing par composant (`*/x.txt`), duplication de
+  descripteur `N>&M`, `<<`/`>>` arithmetiques non confondus avec un here-doc,
+  here-doc avec substitution de commande, here-string `<<<` (deja present,
+  couvert), trap `EXIT` en sous-shell `( ... )`, apres `exit` explicite et
+  en substitution de commande, traps reels `INT`/`TERM` (execution puis
+  reprise, `trap '' TERM` ignore), notification `[1] pid` seulement en
+  interactif.
+- Preuves : `tests/host/sh_tests.sh` 180/0 (reference `/bin/sh` dash),
+  `tests/host/text_tests.sh` 337/0, `tests/host/toybox_tests.sh` 78 ok,
+  `tests/host/coreutils_tests.sh` 291/0, `tests/host/tar_tests.sh` 261/0,
+  `build/make_host_test` 194/194. Dans l ISO : scenarios QEMU `shelltest`,
+  `texttools`, `toytools`, `coreutils` rc=0 (controles 0.1.860 ajoutes aux
+  scripts `rootfs/tmp/shelltest.sh`, `texttest.sh`, `toytest.sh`).
+  QEMU/xorriso/nasm ont ete recuperes par paquets Ubuntu noble extraits
+  dans `/tmp/sysroot` pour ce bac a sable (non versionnes).
+- Limites : `sh` garde les limites de here-docs (2048 octets, 16 corps),
+  pas de notifications de taches completes hors interactif, pas de classes
+  de caracteres dependantes de la locale ; `make` ne gere pas `override`.

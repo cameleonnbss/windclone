@@ -5,6 +5,18 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Base Unix 0.1.862 (cinq manques, shell POSIX, rejeu ISO)
+
+- Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : `nl -b
+  pREGEX`, `sed` multi-lignes et blocs `{ ... }`, `grep --exclude`,
+  `make $(origin)`, les extensions du shell `src/user/sh.c`, les tests hotes
+  et les controles QEMU sont du code original WindClone sous licence MIT.
+  Le moteur d'expressions regulieres partage `src/user/uregex.h` existait
+  deja dans le depot (aucune nouvelle source externe). Les paquets Ubuntu
+  noble (qemu-system-x86, xorriso, nasm, seabios, ipxe-qemu et leurs
+  dependances) ont seulement servi d'outils de test locaux dans `/tmp` et ne
+  sont ni versionnes ni distribues avec WindClone.
+
 ## Étape noyau 0.1.848 (TCP robuste, fuites de sockets, appels chauds)
 
 - Aucun code libre tiers n'a été récupéré pour ce lot : le keep-alive TCP,

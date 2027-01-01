@@ -38,6 +38,7 @@ struct sed_cmd {
     int ylen;
     int wfd;                 /* opened lazily by w */
     int active;              /* range state */
+    int depth;               /* number of enclosing { } blocks */
 };
 
 struct sed_prog {
@@ -256,7 +257,8 @@ static int parse_one(const char **sp, struct sed_cmd *c)
     char op = **sp;
     if (op == 'd' || op == 'p' || op == 'q' || op == 'Q' || op == '=' ||
         op == 'l' || op == 'z' || op == 'F' || op == 'h' || op == 'H' ||
-        op == 'g' || op == 'G' || op == 'x') {
+        op == 'g' || op == 'G' || op == 'x' || op == 'n' || op == 'N' ||
+        op == 'D' || op == 'P' || op == '{' || op == '}') {
         c->op = op;
         (*sp)++;
         return 0;
@@ -367,6 +369,7 @@ static int parse_script(const char *script, struct sed_prog *p)
 {
     p->n = 0;
     sed_last_re[0] = '\0';
+    int depth = 0;
     const char *s = script;
     for (;;) {
         while (*s == ';' || *s == '\n' || *s == '\r' ||
@@ -383,8 +386,24 @@ static int parse_script(const char *script, struct sed_prog *p)
             return -1;
         if (parse_one(&s, &p->cmds[p->n]) != 0)
             return -1;
+        char op = p->cmds[p->n].op;
+        if (op == '{') {
+            p->cmds[p->n].depth = depth;
+            depth++;
+            if (depth >= 16)
+                return -1;
+        } else if (op == '}') {
+            if (depth <= 0)
+                return -1;
+            depth--;
+            p->cmds[p->n].depth = depth;
+        } else {
+            p->cmds[p->n].depth = depth;
+        }
         p->n++;
     }
+    if (depth != 0)
+        return -1;
     return p->n > 0 ? 0 : -1;
 }
 
@@ -597,6 +616,13 @@ static void sed_write_line(struct sed_cmd *c, const char *line)
     wc_write(c->wfd, "\n", 1);
 }
 
+static void sed_copy(char *dst, int cap, const char *src)
+{
+    int k = 0;
+    while (src[k] != '\0' && k < cap - 1) { dst[k] = src[k]; k++; }
+    dst[k] = '\0';
+}
+
 static int sed_stream(long fd, struct sed_prog *p, int quiet, const char *name)
 {
     struct ut_reader r;
@@ -614,14 +640,87 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet, const char *name)
         int n = 0;
         while (cur[n] != '\0') { work[n] = cur[n]; n++; }
         work[n] = '\0';
-        int deleted = 0, quit = 0;
         const char *appends[SED_CMD_MAX];
         const char *append_files[SED_CMD_MAX];
         int nappend = 0, nappendf = 0;
+        int block_active[16];
+        for (int bi = 0; bi < 16; bi++)
+            block_active[bi] = 0;
+        int deleted = 0, quit = 0;
+again:
         for (int ci = 0; ci < p->n; ci++) {
             struct sed_cmd *c = &p->cmds[ci];
+            if (c->op == '{') {
+                int parent = c->depth > 0 ? block_active[c->depth - 1] : 1;
+                int on = parent && command_applies(c, lineno, is_last, work);
+                block_active[c->depth] = on;
+                continue;
+            }
+            if (c->op == '}') {
+                if (c->depth >= 0)
+                    block_active[c->depth] = 0;
+                continue;
+            }
+            if (c->depth > 0 && !block_active[c->depth - 1])
+                continue;
             if (!command_applies(c, lineno, is_last, work))
                 continue;
+            if (c->op == 'n') {
+                if (!quiet)
+                    put_line(work);
+                if (!has_next) {
+                    quit = 1;
+                    deleted = 1;
+                    break;
+                }
+                lineno++;
+                sed_copy(work, (int)sizeof work, next);
+                has_next = ut_getline(&r, next, sizeof next);
+                is_last = !has_next;
+                continue;
+            }
+            if (c->op == 'N') {
+                if (!has_next) {
+                    quit = 1;
+                    break;
+                }
+                int wl = (int)wc_strlen(work);
+                if (wl < SED_LINE_MAX - 2)
+                    work[wl++] = '\n';
+                int k = 0;
+                while (next[k] != '\0' && wl < SED_LINE_MAX - 1)
+                    work[wl++] = next[k++];
+                work[wl] = '\0';
+                lineno++;
+                has_next = ut_getline(&r, next, sizeof next);
+                is_last = !has_next;
+                continue;
+            }
+            if (c->op == 'P') {
+                char up[SED_LINE_MAX];
+                int k = 0;
+                while (work[k] != '\0' && work[k] != '\n') {
+                    up[k] = work[k];
+                    k++;
+                }
+                up[k] = '\0';
+                put_line(up);
+                continue;
+            }
+            if (c->op == 'D') {
+                const char *nl = 0;
+                for (int k = 0; work[k] != '\0'; k++)
+                    if (work[k] == '\n') { nl = work + k + 1; break; }
+                if (nl == 0) {
+                    deleted = 1;
+                    break;
+                }
+                sed_copy(work, (int)sizeof work, nl);
+                deleted = 0;
+                nappend = 0;
+                nappendf = 0;
+                goto again;
+            }
             if (c->op == 'd') {
                 deleted = 1;
                 break;
