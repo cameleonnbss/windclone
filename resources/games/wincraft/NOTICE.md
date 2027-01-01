@@ -230,3 +230,11 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   textures.
 - Captures reelles QEMU de ce lot : `docs/screenshots/wincraft-0.1.852-*.png`
   et `wincraft-0.1.852-avant-*.png`.
+
+## Lot 0.1.863 : rendu (aucune ressource nouvelle)
+
+- Aucune image ni fichier tiers nouveau : eau et lave défilantes (mêmes
+  8 images Rosources CC0 16x16), pénombre des ombres, blob d'ombre des mobs,
+  fumée et braises du Nether (carte de densité `wcenv_clouds` Rosources CC0
+  et hachage interne), profil de rendu et script de capture.
+- Captures réelles QEMU de ce lot : `docs/screenshots/wincraft-0.1.863-*.png`.

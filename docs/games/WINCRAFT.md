@@ -3144,3 +3144,75 @@ Lot sur `main` 0.1.850 (le lot précédent livrait 0.1.837). Issue #273, branche
   éditions du Nether gardent les mêmes coordonnées quelle que soit l'origine
   de la fenêtre du monde normal au moment où l'on entre (le harnais Nether
   était instable quand le spawn du monde normal décalait cette origine).
+## Lot jeux 0.1.863 : eau et lave qui défilent, ombres douces, ciel du Nether, SSAA plus rapide
+
+Lot sur `main` 0.1.862 (`b18ea21c`, le lot WinCraft précédent livrait 0.1.855 ; le mien 0.1.852). Issue #287, branche `freebuff/wincraft-rendu-lot3`, fusion directe sur `main`.
+
+- **Eau et lave animées** (`wincraft_draw.inc`) : en plus du changement d'image
+  (8 images, 25 i/s, tuiles 16x16 Rosources CC0), les coordonnées de texture
+  défilent en continu dans la tuile : offset Q8 ajouté après la division
+  perspective, eau 9/256 texel par tick en u et 34/256 en v (13,3 texels/s vers
+  le bas), lave moitié moins vite (5 et 17 par tick, 6,6 texels/s). Journal
+  `wincraft: render liquid scroll water 13tex/s lava 7tex/s frames 8`.
+  Captures : `wincraft-0.1.863-eau-a.png` / `-eau-b.png` (même vue à 0,6 s
+  d'intervalle, motif d'eau décalé) ; avant : `wincraft-0.1.863-avant-eau.png`
+  (ISO 0.1.852).
+- **Ombres douces** (`wincraft_draw.inc`) : occlusion solaire à 4 rayons dans un
+  disque plus large ; chaque rayon qui touche un bloqueur après i demi-blocs
+  pèse `25 - i` (plancher 2) : un mur bas donne un cœur sombre, une canopée
+  haute une pénombre claire, dégradé continu jusqu'à 50 % d'assombrissement
+  (avant : 4 rayons binaires, 5 niveaux). Les rayons ne sont lancés que sur les
+  faces éclairées (`dot > 0`) et le facteur d'éclairage chaud tient compte de la
+  pénombre. Ombre des mobs : blob 16x16 à alpha par texel (canal rouge, dégradé
+  radial au carré) échantillonné en bilinéaire, au lieu d'un carré uni. Journal
+  `wincraft: render shadow penumbra 4ray distance soft mob blob`. Captures :
+  `wincraft-0.1.863-ombres.png` (sous-bois, graine 2024, matin 2200) ; avant :
+  `wincraft-0.1.863-avant-ombres.png` (ISO 0.1.852, même script). Le spawn de
+  la graine 2024 a bougé avec le lot 0.1.855 : le cadrage des deux images
+  diffère donc légèrement.
+- **Ciel du Nether** (`wincraft_draw.inc`) : plus de dégradé plat : plafond
+  cramoisi, bande orange brûlante à l'horizon, fumée tirée de la carte de
+  densité 64x64 sur un plan à effet de perspective qui dérive lentement
+  (262 et 110 unités Q16 par tick), bancs sombres ou chauds selon la densité,
+  braises clairsemées qui scintillent. Journal
+  `wincraft: render nether sky crimson haze smoke embers`. Captures :
+  `wincraft-0.1.863-nether-a.png` / `-nether-b.png` (deux images à 0,9 s
+  d'intervalle : braises et fumée déplacées) ; avant :
+  `wincraft-0.1.863-avant-nether.png` (ISO 0.1.852 : bandes rouges plates).
+- **Performance des captures SSAA** (`wincraft_draw.inc`) : journal
+  `wincraft: prof <rw>x<rh> sky <t> clear <t> blocks <t> liquid <t> entities
+  <t> resolve <t> total <t> ticks10ms`, une frame sur quatre en SSAA. Mesure
+  sur l'hôte de capture (1636x1162, 45 frames avec blocs) : ciel 1,8 tick,
+  effacement 0,5, faces/blocs 37,0, liquides 8,5, entités 1,6,
+  résolution+tonemap 4,3, total moyen 53,8 ticks (0,54 s/frame, médiane 52) ;
+  vue d'eau (16 frames) : blocs 34,9 et liquides 21,7 sur 64,5 ticks. Le raster
+  des faces et des liquides fait ~85 % du temps. Optimisations sans repli
+  demi-résolution : étage SSAA = un seul tap bilinéaire au mip de l'empreinte
+  (au lieu de trilinéaire + anisotrope 4x, qui reste sur le chemin FXAA/auto),
+  bilinéaire à 9 multiplications au lieu de 18, étalement du ciel séparable
+  (lignes 128x96 pré-étalées horizontalement puis mélange vertical : même
+  image), rayons d'occlusion seulement sur les faces éclairées. Journal
+  `wincraft: render ssaa tier bilinear mip single-tap`.
+- **Preuves** : `captures/wincraft-0.1.863-shots.log` et
+  `captures/wincraft-0.1.863-avant.log` ; script
+  `tools/shots/wincraft-863-shots.py` (rc=0 sur l'ISO 0.1.863 et sur l'ISO
+  0.1.852 pour l'avant). Toutes les captures sont en SSAA 2x forcé
+  (`/aa ssaa`, `frame 818x581 render 1636x1162 aa ssaa2x full-res`).
+- **Limites** : pas de mesure `prof` sur la version 0.1.852 (journal absent
+  avant ce lot), donc le gain n'est pas chiffré par rapport à elle ; le blob
+  d'ombre des mobs est petit et se voit surtout à son bord ; la fumée du
+  Nether reste un plan fixe, sans volume ; les ombres ne tournent qu'avec le
+  soleil.
+- **Résultats** : build `make -j4 windclone.iso` rc=0 ; release GitHub
+  v0.1.863 publiée (`windclone-v0.1.863.iso`, sha256
+  `0dec9d6d4ed7d1acf06cd3278a9c03ff30aa389692b1df77194657bfbbb1193c`,
+  `SHA256SUMS` vérifié, `update.wcup` sha256
+  `b4a7ba507f64e7106a4dd689adc604644cca878b86b300bc54c17f858b535217`,
+  `version.txt` = 0.1.863). Suites rejouées sur l'ISO téléchargée de la
+  release (`captures/wincraft-0.1.863-rel-*.log`) : `wincraft-fidelite-test.py`
+  rc=0 (59 PASS, 0 FAIL, `WINCRAFT FIDELITE TEST OK`), `wincraft-cheats-test.py`
+  rc=0 (36/0), `wincraft-redstone-test.py` rc=0 (19/0),
+  `wincraft-worlds-test.py` rc=0 (22/0), `test-python.py` rc=0 (72 marqueurs,
+  `PYTHON TEST OK (72 script markers, MicroPython via /bin/sh)`), `tar_tests`
+  rc=0 (261 passed, 0 failed) ; `wincraft-test.py` en cours sur la même ISO
+  (`captures/wincraft-0.1.863-rel-test.log`).

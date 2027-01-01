@@ -1,0 +1,65 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+PASS: seed 2024 set for the fidelity run
+PASS: renderer: 16x16 textures, 5 mips, trilinear, 4x anisotropic
+PASS: renderer: anti-aliasing active (2x/3x SSAA, or edge filter on a slow host)
+PASS: renderer: directional sun, block shadows and mob shadows
+PASS: renderer: gradient sky and distance fog
+PASS: renderer: translucent water with sky reflection
+PASS: renderer: translucent glass and cut-out leaves
+PASS: renderer: filmic tonemap and saturation
+PASS: renderer: soft block shadows (4 taps)
+PASS: renderer: height-aware distance fog
+PASS: renderer: water foam edges and glass frame
+PASS: renderer: smoke, fire and rain particles
+PASS: cow: 3D model, 16x16 face textures
+PASS: pig: 3D model
+PASS: zombie: 3D model, hostile
+PASS: world spawn point is logged
+world spawn: 42 31 65
+PASS: a deep water column is logged for the drowning test
+test water: 66 22 47
+PASS: a lava cell is logged for the burning test
+test lava: 47 30 69
+fps samples: [4, 6, 4, 6, 6, 5, 7]
+PASS: frames rendered continuously with AA (7 samples, median 6 fps on the shared VM)
+PASS: /aa ssaa3 selects 3x supersampling
+PASS: 3x supersampling is announced
+PASS: /aa auto returns to automatic anti-aliasing
+PASS: /mob cow spawns a cow 2 blocks ahead
+PASS: cow spawn logged
+PASS: /mob pig spawns a pig 3 blocks ahead
+PASS: /mob creeper spawns a creeper 4 blocks ahead
+PASS: /tp high above spawn
+PASS: fall damage after a 16 block drop
+PASS: /heal after the fall
+PASS: /tp into the deep water column
+PASS: entering water is detected
+PASS: splash sound fires on entering water
+PASS: air runs out: drowning starts
+PASS: drowning damage is applied
+PASS: /tp back to spawn after drowning
+PASS: /heal after drowning
+PASS: /tp into the lava flow
+PASS: standing in lava is detected
+PASS: lava emits fire embers (particles)
+PASS: burning damage from lava
+PASS: /tp back to spawn after lava
+PASS: /heal after lava
+PASS: 5 planks given before dying
+PASS: /kill kills the player
+PASS: death screen opens
+PASS: inventory is lost on death
+inventory lost count: 30
+PASS: the given stack was in the inventory when the player died (30 items lost)
+PASS: respawn after death
+PASS: respawn position is logged
+PASS: respawned at the world spawn (42,31,65)
+PASS: inventory opens after respawn
+PASS: /weather rain sets the rainy weather
+PASS: rain weather is logged
+PASS: rain streaks are emitted (particles)
+PASS: /weather clear returns to clear weather
+PASS: clear weather is logged
+WINCRAFT FIDELITE TEST OK

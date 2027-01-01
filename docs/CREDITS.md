@@ -1787,3 +1787,18 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   test Python `tools/tests/cmd-test.py` (ecrits pour ce depot).
 - Captures PNG reelles de QEMU sur l'ISO 0.1.862 (verifiees a l'oeil) :
   `captures/cmd-lot21.png`, `captures/cmd-lot21mux.png`.
+
+## Lot WinCraft 0.1.863 (rendu : eau et lave qui défilent, ombres douces, ciel du Nether)
+
+- Aucune ressource tierce nouvelle : le lot ne touche que du code original
+  WindClone (licence MIT) dans `src/kernel/ui/games/wincraft_draw.inc` et
+  `src/kernel/ui/games/wincraft.c`, plus le script de capture
+  `tools/shots/wincraft-863-shots.py` et le journal de profil.
+- Les textures restent les tuiles 16x16 Rosources (Richie Bendall, CC0 1.0) et
+  les tuiles procédurales dérivées déjà créditées plus haut ; la fumée et les
+  braises du Nether sont calculées à partir de la carte de densité
+  `wcenv_clouds` (Rosources, CC0 1.0) et d'un hachage interne, sans nouvelle
+  image. Aucun fichier Mojang.
+- Captures réelles de QEMU sur l'ISO 0.1.863 (vérifiées à l'œil) :
+  `docs/screenshots/wincraft-0.1.863-{eau-a,eau-b,ombres,nether-a,nether-b}.png`
+  et paires avant/après `wincraft-0.1.863-avant-{eau,ombres,nether}.png`.

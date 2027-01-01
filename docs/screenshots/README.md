@@ -247,3 +247,21 @@ wordmark de Wikimedia Commons.
 | `icones-doom-0.1.860-bureau.png` | Desktop: the `DOOM` tile with the new Chocolate Doom icon, with the other shell tiles and the Bloom wallpaper. |
 | `icones-doom-0.1.860-demarrer.png` | Start menu search `doom`: DOOM result at 16 px with the new icon (`wm: start search doom apps=1`). |
 | `icones-doom-0.1.860-store.png` | Store, Games tab, DOOM card selected: the new icon at 32 px on the card and in the detail panel (`store: tab Jeux`, `store: select doom`). |
+
+## Lot WinCraft 0.1.863 : eau et lave qui défilent, ombres douces, ciel du Nether
+
+Captures réelles de QEMU (1024×768, client 818×581) en SSAA 2x forcé
+(`/aa ssaa`, preuve `frame 818x581 render 1636x1162 aa ssaa2x full-res` dans
+`captures/wincraft-0.1.863-shots.log`) ; l'« avant » vient de l'ISO publiée
+0.1.852 avec le même script (`tools/shots/wincraft-863-shots.py`).
+
+| Fichier | Ce qu'il montre |
+|---|---|
+| `wincraft-0.1.863-eau-a.png` | Graine 2024, au-dessus de la colonne d'eau : textures d'eau qui défilent (SSAA 2x). |
+| `wincraft-0.1.863-eau-b.png` | Même vue 0,6 s plus tard : le motif d'eau est décalé (défilement continu). |
+| `wincraft-0.1.863-avant-eau.png` | Avant (ISO 0.1.852) : même vue, images d'eau sans défilement continu. |
+| `wincraft-0.1.863-ombres.png` | Graine 2024, matin (/time 2200), sous-bois : ombres de blocs à pénombre douce et ombre de mob adoucie. |
+| `wincraft-0.1.863-avant-ombres.png` | Avant (ISO 0.1.852) : même scénario, occlusion à 4 rayons binaires (5 niveaux). |
+| `wincraft-0.1.863-nether-a.png` | Nether, étagère d'arrivée, caméra vers le haut : plafond cramoisi, brume orange, fumée et braises. |
+| `wincraft-0.1.863-nether-b.png` | Même vue 0,9 s plus tard : fumée dérivée et braises déplacées. |
+| `wincraft-0.1.863-avant-nether.png` | Avant (ISO 0.1.852) : ciel du Nether en bandes rouges plates, sans fumée ni braises. |
