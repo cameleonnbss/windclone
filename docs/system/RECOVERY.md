@@ -45,13 +45,14 @@ Entrée « WindClone (console de recuperation) » du menu de démarrage
 
 ## Scénario QEMU
 
-`tools/tests/recovery-restore-e2e.sh` (`tools/tests/recovery-restore-e2e.py`,
+`tools/tests/recovery-restore-e2e.sh` (`tools/tests/recovery_restore_e2e.py`,
 étape `recovery restore` du workflow `distro`) : installation sur disque
 vierge, console de récupération (ISO variante) et touche `C` pour créer le
-point, démarrage du disque installé et altération de `/settings.ini` +
-ajout de `/junk.txt` puis redémarrage, retour dans la console avec `L`
-(détails) puis `P` (restauration), contrôle du disque côté hôte (fichiers
-remis, fichier parasite retiré), dernier démarrage normal du disque.
+point, démarrage du disque installé et altération de `/settings.ini` puis
+redémarrage, retour dans la console avec `L` (détails) puis `P`
+(restauration), contrôle du disque côté hôte (fichier remis, fichiers créés
+après le point comme `/term.ini` et `/clock.ini` retirés), dernier démarrage
+normal du disque.
 
 Captures : `captures/point-restauration-cree.png`,
 `captures/recovery-console.png`, `captures/restauration-point.png`,
