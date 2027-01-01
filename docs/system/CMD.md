@@ -960,4 +960,16 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   l'oeil, journaux `captures/cmd-lot22*.log`.
 - Resultats locaux : sur l'ISO locale 0.1.884 (base main 0.1.883,
   sha256 `ba636f93dfaf0d8084c7b329fe67db20fd3196f13d27e1d0500f72d3fcb92509`),
-  `lot22` rc=0 et `lot22mux` rc=0.
+  les 40 scenarios cmd `lot13a` a `lot22mux` (lots 13 a 21, `lot20`,
+  `lot20b`, `lot20mux`, `lot21`, `lot21mux`, `lot22`, `lot22mux`) sont
+  rc=0, `make test-cxx` rc=0 (dont `tar_tests` 261 passed, 0 failed),
+  `test-python.py` rc=0 et `test-pe.py` rc=0.
+- Release GitHub v0.1.884 publiee (tag pousse sur la fusion
+  `4ab76a4b`, workflow release reussi) : ISO telechargee
+  `windclone-v0.1.884.iso` sha256
+  `33746d708eccecc91fe0f68b58b095cb3a33276b0c080944fdd5f7295ea0c6ce`,
+  `sha256sum -c SHA256SUMS` OK, `update.wcup` OK
+  (`sha256sum -c update.wcup.sha256`), `version.txt` = 0.1.884. Suite
+  rejouee sur cette ISO telechargee : 40 scenarios cmd rc=0 (dont
+  `lot22` et `lot22mux`), `test-python.py` rc=0 (90 marqueurs),
+  `test-pe.py` rc=0.
