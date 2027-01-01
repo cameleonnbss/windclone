@@ -605,8 +605,8 @@ static void gfx_draw_downloads(void)
         for (int i = 0; pre[i]; i++) tb[tn++] = pre[i];
         for (int i = 0; dl_current_name[i] && i < 34 && tn < 68; i++) tb[tn++] = dl_current_name[i];
         tb[tn] = '\0';
-        gf_draw_text(14, GFX_BODY_Y, tb, tn, 1, 0x1f2328, 1, 0, 0);
-        int bx = 14, by = GFX_BODY_Y + 16, bw = 250, bh = 8;
+        gf_draw_text(40, GFX_BODY_Y, tb, tn, 1, 0x1f2328, 1, 0, 0);
+        int bx = 40, by = GFX_BODY_Y + 16, bw = 220, bh = 8;
         gf_rrect_fill(bx, by, bw, bh, 4, 0xdbeafe);
         int fill = dl_percent_now;
         if (fill < 0) fill = 0;
@@ -629,12 +629,12 @@ static void gfx_draw_downloads(void)
         sb[sn] = '\0';
         gf_draw_text(bx + bw + 10, by - 1, sb, sn, 1, 0x1e3a8a, 1, 0, 0);
         if (dl_paused) gf_draw_text(bx + bw + 10, by + 7, "en pause", 8, 0, 0xb45309, 1, 0, 0);
-        gf_rrect_fill(14, GFX_BODY_Y + 28, 62, 11, 4, dl_paused ? 0x16a34a : 0xf59e0b);
+        gf_rrect_fill(40, GFX_BODY_Y + 28, 62, 11, 4, dl_paused ? 0x16a34a : 0xf59e0b);
         const char *pl2 = dl_paused ? "REPRISE" : "PAUSE";
         int pl2w = (int)slen(pl2);
-        gf_draw_text(14 + (62 - pl2w * 6) / 2, GFX_BODY_Y + 28, pl2, pl2w, 0, 0xffffff, 1, 0, 0);
-        gf_rrect_fill(84, GFX_BODY_Y + 28, 64, 11, 4, 0xdc2626);
-        gf_draw_text(84 + (64 - 7 * 6) / 2, GFX_BODY_Y + 28, "ANNULER", 7, 0, 0xffffff, 1, 0, 0);
+        gf_draw_text(40 + (62 - pl2w * 6) / 2, GFX_BODY_Y + 28, pl2, pl2w, 0, 0xffffff, 1, 0, 0);
+        gf_rrect_fill(110, GFX_BODY_Y + 28, 64, 11, 4, 0xdc2626);
+        gf_draw_text(110 + (64 - 7 * 6) / 2, GFX_BODY_Y + 28, "ANNULER", 7, 0, 0xffffff, 1, 0, 0);
         list_y = GFX_BODY_Y + 44;
         gf_fill(2, list_y - 1, GFX_W - 4, 1, 0xd0d7de);
     }
@@ -646,14 +646,14 @@ static void gfx_draw_downloads(void)
         int y = list_y + i * 11;
         if (i == dl_sel) gf_fill(2, y, GFX_W - 4, 10, 0xeff6ff);
         else if (i & 1) gf_fill(2, y, GFX_W - 4, 10, 0xf8fafc);
-        gf_rrect_fill(6, y + 1, 28, 9, 3, 0xe0e7ef);
-        gf_draw_text(9, y - 1, "Ouvrir", 6, 0, 0x0969da, 0, 0, 0);
+        gf_rrect_fill(38, y + 1, 42, 9, 3, 0xe0e7ef);
+        gf_draw_text(41, y - 1, "Ouvrir", 6, 0, 0x0969da, 0, 0, 0);
         char nb[48];
         int nn = 0;
         const char *nm = dl_name[i];
-        for (int k = 0; nm[k] && k < 34; k++) nb[nn++] = nm[k];
+        for (int k = 0; nm[k] && k < 30; k++) nb[nn++] = nm[k];
         nb[nn] = '\0';
-        gf_draw_text(42, y - 1, nb, nn, 1, 0x1f2328, 1, 0, 0);
+        gf_draw_text(86, y - 1, nb, nn, 1, 0x1f2328, 1, 0, 0);
         char sz[24]; int sn = 0;
         unsigned long v = dl_size[i];
         char d[20]; int dn = 0;
@@ -663,10 +663,11 @@ static void gfx_draw_downloads(void)
         sz[sn++] = ' '; sz[sn++] = 'o';
         gf_draw_text(280, y - 1, sz, sn, 0, 0x57606a, 0, 0, 0);
         if (dl_date[i][0]) gf_draw_text(340, y - 1, dl_date[i], slen(dl_date[i]), 0, 0x6e7781, 0, 0, 0);
-        if (dl_size[i] > 0) gf_draw_text(474, y - 1, "TERMINE", 7, 0, 0x1a7f37, 1, 0, 0);
-        else gf_draw_text(474, y - 1, "VIDE", 4, 0, 0xb45309, 1, 0, 0);
-        gf_rrect_fill(GFX_W - 60, y + 1, 54, 9, 3, 0xfde8e8);
-        gf_draw_text(GFX_W - 55, y - 1, "Supprimer", 9, 0, 0xcf222e, 1, 0, 0);
+        if (dl_failed[i]) gf_draw_text(474, y - 1, "Échec", (int)slen("Échec"), 0, 0xcf222e, 1, 0, 0);
+        else if (dl_size[i] > 0) gf_draw_text(474, y - 1, "Terminé", (int)slen("Terminé"), 0, 0x1a7f37, 1, 0, 0);
+        else gf_draw_text(474, y - 1, "Échec", (int)slen("Échec"), 0, 0xcf222e, 1, 0, 0);
+        gf_rrect_fill(GFX_W - 66, y + 1, 60, 9, 3, 0xfde8e8);
+        gf_draw_text(GFX_W - 61, y - 1, "Supprimer", 9, 0, 0xcf222e, 1, 0, 0);
     }
     gf_clip_set(0, 0, GFX_W, GFX_H);
 }
@@ -2362,8 +2363,10 @@ static void gfx_hover_update(const struct wc_pointer_info *pi)
 /* Link hit test in page coordinates: returns 1 and copies the href when
  * (x, qy) falls inside a link hit rectangle. Shared by the left click below
  * and by the middle click that opens a link in a background tab. */
+static int g_hit_link_dl;
 static int gfx_hit_link(int x, int qy, char *out, int cap)
 {
+    g_hit_link_dl = 0;
     if (x < 0 || x >= GFX_PAGE_W) return 0;
     for (int i = g_hits_n - 1; i >= 0; i--) {
         struct g_hit *h = &g_hits[i];
@@ -2403,6 +2406,7 @@ static int gfx_hit_link(int x, int qy, char *out, int cap)
         }
         if (mx >= h->x && mx < h->x + h->w && my >= hy && my < hy + h->h) {
             if (out && cap > 0) scopy(out, cap, g_hrefs[h->link]);
+            g_hit_link_dl = g_href_dl[h->link];
             return 1;
         }
     }
@@ -2811,6 +2815,11 @@ static int gfx_click(int x, int y)
     {
         char u[BR_URL_MAX];
         if (gfx_hit_link(psx, psy, u, sizeof u)) {
+            if (g_hit_link_dl) {
+                say_url("browser: link download ", u);
+                download_url(u);
+                return 1;
+            }
             int nav = (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                        starts(u, "ytsearch:") || starts(u, "about:"));
             int ulen = slen(u);

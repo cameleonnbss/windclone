@@ -147,10 +147,18 @@ static char dl_name[BR_DL_MAX][48];
 static char dl_path[BR_DL_MAX][96];
 static unsigned long dl_size[BR_DL_MAX];
 static char dl_date[BR_DL_MAX][24];
+static int dl_failed[BR_DL_MAX];   /* entry is a recorded failed transfer */
 /* Download history persisted in /browser.ini so dates survive a reboot. */
 static char dl_hist_name[BR_DL_MAX][48];
 static char dl_hist_date[BR_DL_MAX][24];
 static int dl_hist_n;
+/* Failed download names persisted in /browser.ini ([downloadfail]). */
+static char dl_fail_name[BR_DL_MAX][48];
+static char dl_fail_date[BR_DL_MAX][24];
+static int dl_fail_n;
+/* Optional search engine URL prefix from /browser.ini [search] url= (the
+ * address-bar search falls back to DuckDuckGo HTML when empty). */
+static char search_engine[BR_URL_MAX];
 /* Active download: progress bar in the status row, percent and speed, and a
  * clickable Annuler button that removes the partial file. */
 static int dl_busy, dl_cancel_req, dl_paused;
@@ -162,6 +170,8 @@ static void dl_progress_text(char *out, int cap);
 static int fetch_download(const char *url, const char *dir, int notify);
 static void ini_save(void);
 static void dl_record(const char *name);
+static void dl_record_fail(const char *name);
+static void dl_log_entry(int i);
 static int find_open, find_len, find_count, find_idx;
 static char find_query[BR_FIND_MAX];
 static int find_line[64], find_col[64], find_lenm[64];
@@ -2504,6 +2514,7 @@ static int fetch_sync(const char *url);
 static int fetch_url(const char *input, int kind);
 static unsigned long read_net_into(unsigned char *buf, unsigned long cap);
 static void submit_form(void);
+static void download_url(const char *url);
 static void browser_play_inline(const char *vurl, const char *aurl);
 static void render_screen(void);
 static void tab_new(void);
@@ -4701,11 +4712,11 @@ static void dl_poll_cancel(void)
             return;
         }
         if (y >= GFX_BODY_Y + 26 && y < GFX_BODY_Y + 42) {
-            if (x >= 84 && x < 160) {
+            if (x >= 110 && x < 174) {
                 dl_cancel_req = 1;
                 wc_puts("browser: download cancel click\n");
                 wc_puts("browser: downloads panel cancel\n");
-            } else if (x >= 10 && x < 82) {
+            } else if (x >= 40 && x < 102) {
                 dl_paused = !dl_paused;
                 wc_puts(dl_paused ? "browser: download pause click\n"
                                   : "browser: download resume click\n");
@@ -4755,12 +4766,15 @@ static int fetch_download(const char *url, const char *dir, int notify)
 
     if (!wait_net_idle(200000)) {
         say_url("browser: download busy ", name);
+        if (notify) dl_record_fail(name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+        render_screen();
         return 0;
     }
     long r = wc_fetch(url, starts(url, "https://"));
     if (r < 0) {
         say_url("browser: download fetch refused ", name);
+        if (notify) dl_record_fail(name);
         scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         render_screen();
         return 0;
@@ -4779,6 +4793,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
     if (out < 0) {
         say_url("browser: download open refused ", path);
         wc_net_cancel();
+        if (notify) dl_record_fail(name);
         scopy(status, sizeof status, "ENREGISTREMENT IMPOSSIBLE");
         render_screen();
         return 0;
@@ -4878,6 +4893,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
         } else {
             wc_net_cancel();
             say_url("browser: download failed timeout ", name);
+            if (notify) dl_record_fail(name);
             scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
         }
         render_screen();
@@ -4892,8 +4908,12 @@ static int fetch_download(const char *url, const char *dir, int notify)
     dl_bytes_now = copied;
     dl_total_now = copied;
 
-    if (notify)
+    if (notify) {
         dl_record(name);
+        dl_scan();
+        for (int i = 0; i < dl_n; i++)
+            if (seq(dl_name[i], name)) { dl_log_entry(i); break; }
+    }
     char line[160];
     unsigned n = 0;
     n = app(line, n, "browser: downloaded ", sizeof line);
@@ -4932,6 +4952,14 @@ static void download_current(void)
 static void download_url(const char *url)
 {
     scopy(status, sizeof status, "TELECHARGEMENT...");
+    dl_scan();
+    dl_open = 1;
+    dl_sel = 0;
+    char lb[80];
+    unsigned ln = app(lb, 0, "browser: downloads panel open ", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)dl_n, sizeof lb);
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, ln);
     render_screen();
     fetch_download(url, "/Telechargements/", 1);
 }
@@ -4994,6 +5022,25 @@ static void dl_record(const char *name)
     scopy(dl_hist_date[0], 24, stamp);
     ini_save();
 }
+static void dl_record_fail(const char *name)
+{
+    char stamp[24];
+    dl_stamp(stamp);
+    int idx = -1;
+    for (int i = 0; i < dl_fail_n; i++)
+        if (seq(dl_fail_name[i], name)) { idx = i; break; }
+    if (idx < 0) {
+        if (dl_fail_n < BR_DL_MAX) dl_fail_n++;
+        idx = dl_fail_n - 1;
+    }
+    for (int i = idx; i > 0; i--) {
+        scopy(dl_fail_name[i], 48, dl_fail_name[i - 1]);
+        scopy(dl_fail_date[i], 24, dl_fail_date[i - 1]);
+    }
+    scopy(dl_fail_name[0], 48, name);
+    scopy(dl_fail_date[0], 24, stamp);
+    ini_save();
+}
 static void dl_date_for(const char *name, char *out, int cap)
 {
     for (int i = 0; i < dl_hist_n; i++) {
@@ -5025,6 +5072,19 @@ static void dl_scan(void)
         dl_path[dl_n][pl] = '\0';
         dl_size[dl_n] = (unsigned long)de.size;
         dl_date_for(dl_name[dl_n], dl_date[dl_n], 24);
+        dl_failed[dl_n] = 0;
+        dl_n++;
+    }
+    for (int f = 0; f < dl_fail_n && dl_n < BR_DL_MAX; f++) {
+        int have = 0;
+        for (int i = 0; i < dl_n; i++)
+            if (seq(dl_name[i], dl_fail_name[f])) { have = 1; break; }
+        if (have) continue;
+        scopy(dl_name[dl_n], 48, dl_fail_name[f]);
+        dl_path[dl_n][0] = '\0';
+        dl_size[dl_n] = 0;
+        scopy(dl_date[dl_n], 24, dl_fail_date[f]);
+        dl_failed[dl_n] = 1;
         dl_n++;
     }
 }
@@ -5037,7 +5097,7 @@ static void dl_log_entry(int i)
     n = app(line, n, " ", sizeof line);
     n = app_dec(line, n, dl_size[i], sizeof line);
     n = app(line, n, " ", sizeof line);
-    n = app(line, n, dl_size[i] > 0 ? "TERMINE" : "VIDE", sizeof line);
+    n = app(line, n, dl_failed[i] ? "ECHEC" : (dl_size[i] > 0 ? "TERMINE" : "VIDE"), sizeof line);
     n = app(line, n, " date=", sizeof line);
     n = app(line, n, dl_date[i][0] ? dl_date[i] : "date inconnue", sizeof line);
     line[n++] = '\n';
@@ -5070,12 +5130,27 @@ static void dl_delete_entry(int idx)
     if (idx < 0 || idx >= dl_n) return;
     char p[96];
     scopy(p, sizeof p, dl_path[idx]);
-    long r = wc_unlink(p);
-    if (r == 0) {
-        say_url("browser: download delete ", p);
-        scopy(status, sizeof status, "FICHIER SUPPRIME");
+    if (dl_failed[idx]) {
+        for (int i = 0; i < dl_fail_n; i++) {
+            if (!seq(dl_fail_name[i], dl_name[idx])) continue;
+            for (int k = i; k + 1 < dl_fail_n; k++) {
+                scopy(dl_fail_name[k], 48, dl_fail_name[k + 1]);
+                scopy(dl_fail_date[k], 24, dl_fail_date[k + 1]);
+            }
+            dl_fail_n--;
+            break;
+        }
+        ini_save();
+        say_url("browser: download delete ", dl_name[idx]);
+        scopy(status, sizeof status, "ENTREE SUPPRIMEE");
     } else {
-        say_url("browser: download delete failed ", p);
+        long r = wc_unlink(p);
+        if (r == 0) {
+            say_url("browser: download delete ", p);
+            scopy(status, sizeof status, "FICHIER SUPPRIME");
+        } else {
+            say_url("browser: download delete failed ", p);
+        }
     }
     dl_scan();
     if (dl_n == 0) dl_sel = 0;
@@ -5086,6 +5161,16 @@ static void dl_delete_entry(int idx)
 static void dl_open_entry(int idx)
 {
     if (idx < 0 || idx >= dl_n) return;
+    if (dl_failed[idx]) {
+        char lb[128];
+        unsigned n = app(lb, 0, "browser: download open failed ", sizeof lb);
+        n = app(lb, n, dl_name[idx], sizeof lb);
+        lb[n++] = '\n';
+        wc_write(STDOUT_FILENO, lb, n);
+        scopy(status, sizeof status, "TELECHARGEMENT ECHOUE");
+        render_screen();
+        return;
+    }
     char p[96];
     scopy(p, sizeof p, dl_path[idx]);
     say_url("browser: download open ", p);
@@ -5213,6 +5298,17 @@ __attribute__((noinline)) static void ini_save(void)
         n = ini_put_val(inibuf, n, BR_INI_MAX, mute_sites[i]);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[downloadfail]\n");
+    for (int i = 0; i < dl_fail_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "name=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, dl_fail_name[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\ndate=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, dl_fail_date[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[search]\nurl=");
+    n = ini_put_val(inibuf, n, BR_INI_MAX, search_engine);
+    n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     n = ini_put(inibuf, n, BR_INI_MAX, "[session]\nactive=");
     {
         int act = tab_idx;
@@ -5248,6 +5344,8 @@ static void ini_load(void)
     zoom_sites_n = 0;
     mute_sites_n = 0;
     ck_block_n = 0;
+    dl_fail_n = 0;
+    search_engine[0] = '\0';
     long fd = wc_open(BR_INI_PATH);
     if (fd < 0) return;
     unsigned n = 0;
@@ -5280,6 +5378,8 @@ static void ini_load(void)
             else if (starts(line, "[session]")) { section = 5; sess_n = 0; sess_active = 0; }
             else if (starts(line, "[cookieblock]")) section = 6;
             else if (starts(line, "[mute]")) section = 7;
+            else if (starts(line, "[downloadfail]")) section = 8;
+            else if (starts(line, "[search]")) section = 9;
             else section = 0;
             last = -1;
             continue;
@@ -5333,6 +5433,22 @@ static void ini_load(void)
                 scopy(mute_sites[mute_sites_n], 64, line + 5);
                 mute_sites_n++;
             }
+        } else if (section == 8) {
+            if (starts(line, "name=")) {
+                if (dl_fail_n < BR_DL_MAX && line[5] != '\0') {
+                    scopy(dl_fail_name[dl_fail_n], 48, line + 5);
+                    dl_fail_date[dl_fail_n][0] = '\0';
+                    last = dl_fail_n;
+                    dl_fail_n++;
+                } else {
+                    last = -1;
+                }
+            } else if (starts(line, "date=") && last >= 0) {
+                scopy(dl_fail_date[last], 24, line + 5);
+            }
+        } else if (section == 9) {
+            if (starts(line, "url=") && line[4] != '\0')
+                scopy(search_engine, BR_URL_MAX, line + 4);
         } else if (section == 5) {
             if (starts(line, "active=")) {
                 const char *q = line + 7;
@@ -5366,6 +5482,11 @@ static void ini_load(void)
 static void fav_load(void)
 {
     ini_load();
+    char lb[80];
+    unsigned ln = app(lb, 0, "browser: favorites loaded ", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)fav_n, sizeof lb);
+    ln = app(lb, ln, "\n", sizeof lb);
+    wc_write(STDOUT_FILENO, lb, ln);
 }
 
 static void recent_add(const char *url, const char *ttl)
@@ -6651,6 +6772,10 @@ static void search_url_with(const char *pre, const char *q, char *out, unsigned 
 
 static void google_ddg_url(const char *q, char *out, unsigned cap)
 {
+    if (search_engine[0]) {
+        search_url_with(search_engine, q, out, cap);
+        return;
+    }
     search_url_with("https://html.duckduckgo.com/html/?q=", q, out, cap);
 }
 
@@ -9178,6 +9303,16 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
         gfx_popup_open(2, tab_idx, x, y);
         log_str("browser: address menu open", "");
         render_screen();
+        return;
+    }
+    if (!img_mode && y >= CH_FAV_Y && y < GFX_BODY_Y) {
+        if (fav_bar && fav_n > 0 && x >= 30) {
+            int idx = (x - 30) / 112;
+            if (idx >= 0 && idx < fav_n && idx < 5) {
+                fav_sel = idx;
+                fav_remove(idx);
+            }
+        }
         return;
     }
     if (!img_mode && y >= GFX_BODY_Y && y < GFX_H && page_mode && !ui_newtab &&
