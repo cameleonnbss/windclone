@@ -44,9 +44,9 @@
 /* 0.1.876 : correction du build propre (regle Makefile build/libmodb.a
  * manquante depuis 0.1.874) ; reprend les correctifs shell ISO 0.1.875. */
 
-/* 0.1.877 : SH_LIST_ITEMS 512 pour coreutilstest. 0.1.878 : awk sans
- * entree quand le programme n'a que des regles BEGIN. 0.1.879 : printf %s
- * sans troncature a 64 octets. */
+/* 0.1.877 : SH_LIST_ITEMS 512. 0.1.878 : awk sans entree pour BEGIN
+ * seul. 0.1.879 : printf %s sans troncature. 0.1.880 : awk lit stdin
+ * quand aucun fichier n'est donne. */
 
-#define WC_VERSION "0.1.879"
+#define WC_VERSION "0.1.880"
 #endif

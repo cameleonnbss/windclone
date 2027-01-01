@@ -2660,3 +2660,23 @@ octets.
   `toytools` rc=0 ; `make test-cxx` rc=0.
 - Reprend 0.1.873 a 0.1.878 (fonctionnalites Unix, correctifs shell ISO,
   `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512, awk BEGIN seul).
+
+## Base Unix 0.1.880 : awk lit stdin sans fichier (issue #294)
+
+Lot sur main 0.1.879 (`0134491bc`, branche `freebuff/unix-base-880`). Le tag
+`v0.1.879` reste en place ; sa release est publiee mais le scenario QEMU
+`coreutils` sur l'ISO telechargee echouait sur `uniq_long` (rc=1) :
+`uniq -c /tmp/cu_long | awk '{print $1}'` ne produisait rien. `awk_open_next`
+refusait `stdin_only` parce que `argi` valait l'index du programme (2) au lieu
+de 0 ; `awk` ne lisait donc jamais stdin sans fichier. `cut_long_chars` passe
+maintenant (printf %s corrige en 0.1.879).
+
+- `awk.c` : `g_in.argi = g_in.stdin_only ? 0 : i` ; `printf 'x y\n' | awk
+  '{print $1}'` affiche `x`.
+- `tests/host/text_tests.sh` : controle `awk_stdin_pipe` ajoute.
+- Verifie sur l'ISO 0.1.880 par le scenario QEMU `coreutils` rc=0,
+  `coretest: ALL OK` (115 controles), ainsi que `shelltest`, `texttools` et
+  `toytools` rc=0 ; `make test-cxx` rc=0.
+- Reprend 0.1.873 a 0.1.879 (fonctionnalites Unix, correctifs shell ISO,
+  `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512, awk BEGIN seul,
+  `printf %s` sans troncature).

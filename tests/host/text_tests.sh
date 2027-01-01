@@ -1081,5 +1081,9 @@ run grep_utf8_extb_alpha_c '1' '0' env LC_ALL=C "$GREP" -c '^[[:alpha:]]$' "$TMP
 run sed_utf8_cjk_class '0' '..' env LC_ALL=fr_FR.UTF-8 "$SED" 's/[[:alpha:]]/./g' "$TMP/cjk2"
 run grep_utf8_cjk_nonalpha_c '1' '0' env LC_ALL=C "$GREP" -c '[[:alpha:]]' "$TMP/cjk2"
 
+# 0.1.880 : awk lit stdin quand aucun fichier n'est donne (flux | awk).
+AWKSTDIN=$(printf 'x y\n' | "$AWK" '{ print $1 }')
+if [ "$AWKSTDIN" = "x" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL awk_stdin_pipe: got [$AWKSTDIN] want [x]"; fi
+
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

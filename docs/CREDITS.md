@@ -1927,3 +1927,8 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 
 - Aucun code tiers ajoute : correction de `cub_printf` (`%s` emis directement)
   dans `cu_core.h`, code original WindClone (MIT).
+
+## Base Unix 0.1.880 (issue #294)
+
+- Aucun code tiers ajoute : correction de `g_in.argi` dans `awk.c` (lecture
+  stdin sans fichier), code original WindClone (MIT).

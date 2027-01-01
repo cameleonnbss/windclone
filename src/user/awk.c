@@ -582,8 +582,8 @@ void _start(int argc, char **argv)
     }
     g_in.argc = argc;
     g_in.argv = argv;
-    g_in.argi = i;
     g_in.stdin_only = (argc - i <= 0);
+    g_in.argi = g_in.stdin_only ? 0 : i;
     g_in.have_reader = 0;
     g_in.fd = -1;
     g_in.first = 1;
