@@ -80,5 +80,10 @@
  * (SIGTERM, SIGINT, SIGCHLD, Ctrl+C sensible a SIG_IGN et aux handlers,
  * statut recuperable via waitpid). */
 
-#define WC_VERSION "0.1.890"
+/* 0.1.891 : Parametres > Applications, desinstallation reelle prouvee par
+ * un scenario QEMU dedie (w11891u) : installation d'une appli dans /bin,
+ * liste lue depuis le disque, bouton Desinstaller qui retire le fichier et
+ * l'entree du menu Demarrer, liste reconstruite sans l'appli. */
+
+#define WC_VERSION "0.1.891"
 #endif
