@@ -10117,8 +10117,22 @@ static void g_paint_items(int ox, int oy, int scroll_px)
         if (!it->clip && !it->fixed && !it->sticky) {
             int iy = oy + it->y;
             int ix = ox + it->x;
-            if (iy + it->h < GFX_BODY_Y - 64 || iy > GFX_H + 64) continue;
-            if (ix + it->w < -64 || ix > GFX_W + 64) continue;
+            if (iy + it->h < GFX_BODY_Y - 64 || iy > GFX_H + 64 ||
+                ix + it->w < -64 || ix > GFX_W + 64) {
+                /* Keep the Ctrl+F ordinal in step with the full item list:
+                 * a culled text item still owns its matches even though it
+                 * paints nothing in this frame. */
+                if (it->type == GI_TEXT && find_open && find_len > 0 &&
+                    it->len && it->off + it->len <= g_pool_n) {
+                    const char *s = &g_pool[it->off];
+                    int j = 0;
+                    while (j + find_len <= it->len) {
+                        if (g_find_match_at(s, it->len, j)) { g_paint_find_ord++; j += find_len; }
+                        else j++;
+                    }
+                }
+                continue;
+            }
         }
         int yoff = oy;
         if (it->fixed) {

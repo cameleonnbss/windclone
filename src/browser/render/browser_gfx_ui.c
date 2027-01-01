@@ -726,9 +726,12 @@ static void gfx_draw_find_box(void)
     int cw = gf_text_w(s, n, 1, 0);
     gf_fill(368 + cw + 1, GFX_BODY_Y + 11, 1, 12, 0x0969da);
     if (find_count > 0) {
+        /* Show the current match position (2/5), so Enter has a visible
+         * effect even when two matches sit close together. */
         char r[24]; int rn = 0;
-        rn = (int)app_dec(r, 0, (unsigned long)find_count, sizeof r);
-        rn = (int)app(r, (unsigned)rn, " résultat(s)", (unsigned)sizeof r);
+        rn = (int)app_dec(r, 0, (unsigned long)(find_idx + 1), sizeof r);
+        r[rn++] = '/';
+        rn = (int)app_dec(r, (unsigned long)rn, (unsigned long)find_count, (unsigned long)sizeof r);
         gf_draw_text(368 + cw + 12, GFX_BODY_Y + 8, r, rn, 0, 0x57606a, 0, 0, 0);
     }
     gf_clip_set(0, 0, GFX_W, GFX_H);
@@ -1973,10 +1976,65 @@ static void gfx_draw_select(void)
 static int g_part_valid, g_part_sp, g_part_w, g_part_h, g_part_page_h, g_part_len;
 static unsigned long g_part_digest;
 
+static int g_gfx_seen;
+
+/* Scroll the page so the current Ctrl+F match is visible, centered when
+ * possible. GI_TEXT items keep layout pixel positions, while the shared page
+ * scroll is counted in 11 px lines; this bridges the two in the graphical
+ * renderer (the text renderer keeps its own line-based scroll). */
+static void gfx_find_scroll_current(void)
+{
+    if (!g_gfx_seen || !find_open || find_len <= 0) return;
+    if (!page_mode || fav_page || dl_open || img_mode) return;
+    gfx_build_if_needed();
+    gfx_find_scan();
+    if (g_find_total <= 0) return;
+    int want = find_idx % g_find_total;
+    int ord = 0, py = -1, ph = 12;
+    for (int k = 0; k < g_items_n && py < 0; k++) {
+        struct g_item *it = &g_items[k];
+        if (it->type != GI_TEXT || !it->len || it->off + it->len > g_pool_n) continue;
+        const char *s = &g_pool[it->off];
+        int j = 0;
+        while (j + find_len <= it->len) {
+            if (g_find_match_at(s, it->len, j)) {
+                if (ord == want) {
+                    py = it->y;
+                    ph = it->h > 0 ? it->h : 12;
+                    break;
+                }
+                ord++;
+                j += find_len;
+            } else {
+                j++;
+            }
+        }
+    }
+    if (py < 0) return;
+    int target = py - (GFX_BODY_H - ph) / 2;
+    int maxs = g_page_h - GFX_BODY_H;
+    if (maxs < 0) maxs = 0;
+    if (target < 0) target = 0;
+    if (target > maxs) target = maxs;
+    scroll = (target + 5) / 11;
+    char lb[128];
+    unsigned ln = app(lb, 0, "browser: find current ", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)(want + 1), sizeof lb);
+    ln = app(lb, ln, "/", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)g_find_total, sizeof lb);
+    ln = app(lb, ln, " y=", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)py, sizeof lb);
+    ln = app(lb, ln, " scroll=", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)scroll, sizeof lb);
+    lb[ln++] = '\n';
+    wc_write(STDOUT_FILENO, lb, ln);
+}
+
 static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
     if (!gfx_win_ok()) return 0;
+    g_gfx_seen = 1;
     unsigned long pp0 = wc_ticks();
     int was_dirty = g_dirty;
     gfx_build_if_needed();

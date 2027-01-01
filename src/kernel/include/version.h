@@ -124,10 +124,12 @@
  * data/) : pkg install/remove/list/info/files/search/update/upgrade,
  * dependances et versions verifiees dans les deux sens, base locale
  * /var/lib/pkg/installed et depot local avec index. */
-
 /* 0.1.902 : base Unix, correctifs du test rootfs/shelltest.sh (attentes
  * special_flags, tilde_quoted, trap_list, heredoc_nested_brace, boucle
  * here-string 30) apres le rejeu de v0.1.897, rejeu ISO release. */
-
-#define WC_VERSION "0.1.902"
+/* 0.1.903 : navigateur, lot onglets/recherche/zoom : Ctrl+F surligne tous les
+ * resultats et fait defiler la page jusqu'au resultat courant (y compris
+ * apres culling), position i/N dans la barre, preuve QEMU du zoom reel
+ * (echelle 100 -> 125 -> 100 %), onglets et historiques separes. */
+#define WC_VERSION "0.1.903"
 #endif
