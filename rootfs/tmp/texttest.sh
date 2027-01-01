@@ -159,6 +159,28 @@ printf '/gamma|beta\nq' | env COLUMNS=30 LINES=6 less /tmp/ttlr > /tmp/ttlo
 r=$(grep -c '2/4' /tmp/ttlo)
 check less_regex_alt "$r" "1"
 
+# 0.1.860: sed multi-line n/N/P/D, sed blocks, grep --exclude.
+printf 'one\ntwo\nthree\n' > /tmp/ttml
+printf 'a\nb\nc\nd\n' > /tmp/ttblk
+r=$(sed 'N;P;D' /tmp/ttml | tr '\n' ',')
+check sed_N_P_D "$r" "one,two,three,"
+r=$(sed -n 'n;p' /tmp/ttml)
+check sed_n_adv "$r" two
+r=$(sed 'N;s/$/!/' /tmp/ttml | tr '\n' ',')
+check sed_N_join "$r" "one,two!,three,"
+r=$(sed -n '2,3{2p;3p}' /tmp/ttblk | tr '\n' ',')
+check sed_block_range "$r" "b,c,"
+r=$(sed '2,3{s/b/X/;s/c/X/}' /tmp/ttblk | tr '\n' ',')
+check sed_block_cond "$r" "a,X,X,d,"
+mkdir -p /tmp/ttexc/sub
+printf 'needle a\n' > /tmp/ttexc/a.txt
+printf 'needle b\n' > /tmp/ttexc/b.log
+printf 'needle c\n' > /tmp/ttexc/sub/c.txt
+r=$(grep -r --exclude '*.log' needle /tmp/ttexc | wc -l)
+check grep_exclude "$r" 2
+r=$(grep -rl --exclude='*.txt' --exclude='*.log' needle /tmp/ttexc | wc -l)
+check grep_exclude_all "$r" 0
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

@@ -18,6 +18,7 @@
  * SPDX-License-Identifier: 0BSD
  */
 #include "toy_compat.h"
+#include "uregex.h"
 
 /* ---- rev --------------------------------------------------------------- */
 
@@ -143,8 +144,13 @@ int tb_nl(int argc, char **argv)
         tb_error("bad width");
         return 1;
     }
-    if (!tb_streq(bmode, "a") && !tb_streq(bmode, "t") && !tb_streq(bmode, "n")) {
+    if (!tb_streq(bmode, "a") && !tb_streq(bmode, "t") && !tb_streq(bmode, "n") &&
+        bmode[0] != 'p') {
         tb_error("bad -b '%s'", bmode);
+        return 1;
+    }
+    if (bmode[0] == 'p' && bmode[1] == '\0') {
+        tb_error("bad -b 'p': empty regex");
         return 1;
     }
     if (!tb_streq(nstyle, "ln") && !tb_streq(nstyle, "rn") && !tb_streq(nstyle, "rz")) {
@@ -177,7 +183,12 @@ int tb_nl(int argc, char **argv)
                 match = 1;
             else if (bmode[0] == 'n')
                 match = 0;
-            else
+            else if (bmode[0] == 'p') {
+                int ms = 0, me = 0;
+                match = ur_bre_search(line, bmode + 1, 0, 0, &ms, &me);
+                if (!match)
+                    match = 0;
+            } else
                 match = !empty || (lskip && ++blanks >= lskip);
             if (!empty || match)
                 blanks = 0;

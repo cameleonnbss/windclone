@@ -5,6 +5,18 @@ WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
 est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
 (`LICENSE`).
 
+## Base Unix 0.1.862 (cinq manques, shell POSIX, rejeu ISO)
+
+- Aucun code ou ressource libre tiers n'a ete ajoute pour ce lot : `nl -b
+  pREGEX`, `sed` multi-lignes et blocs `{ ... }`, `grep --exclude`,
+  `make $(origin)`, les extensions du shell `src/user/sh.c`, les tests hotes
+  et les controles QEMU sont du code original WindClone sous licence MIT.
+  Le moteur d'expressions regulieres partage `src/user/uregex.h` existait
+  deja dans le depot (aucune nouvelle source externe). Les paquets Ubuntu
+  noble (qemu-system-x86, xorriso, nasm, seabios, ipxe-qemu et leurs
+  dependances) ont seulement servi d'outils de test locaux dans `/tmp` et ne
+  sont ni versionnes ni distribues avec WindClone.
+
 ## Étape noyau 0.1.848 (TCP robuste, fuites de sockets, appels chauds)
 
 - Aucun code libre tiers n'a été récupéré pour ce lot : le keep-alive TCP,
@@ -1751,7 +1763,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   changent pas le jeu.
 - Claude (Anthropic) est credite comme co-auteur du commit de ce lot.
 
-## Lot cmd 0.1.861 (lot 21 : -L multiplexe, flux et tailles curl, set /a compose, tubes etendus)
+## Lot cmd 0.1.862 (lot 21 : -L multiplexe, flux et tailles curl, set /a compose, tubes etendus)
 
 - Aucune nouvelle ressource tierce : uniquement du code original WindClone
   (licence MIT) dans `src/kernel/ui/desktop/shell.c`,
@@ -1760,5 +1772,5 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   plus haut (meme depot, memes licences).
 - Scripts de preuve `rootfs/tmp/lot21.bat`, `lot21mux.bat` et serveur de
   test Python `tools/tests/cmd-test.py` (ecrits pour ce depot).
-- Captures PNG reelles de QEMU sur l'ISO 0.1.861 (verifiees a l'oeil) :
+- Captures PNG reelles de QEMU sur l'ISO 0.1.862 (verifiees a l'oeil) :
   `captures/cmd-lot21.png`, `captures/cmd-lot21mux.png`.

@@ -372,6 +372,52 @@ r=$(select x in one two; do echo "got=$x"; if [ "$x" = two ]; then break; fi; do
 check select_two x "$r" 'got=one
 got=two'
 
+# 0.1.860: parameter expansion, pathname expansion per component,
+# here-doc/here-string and real traps.
+v=abcdef
+check param_substr x "${v:2}" cdef
+check param_substr_len x "${v:2:3}" cde
+check param_substr_neg x "${v: -2}" ef
+set -- a b c d
+r=$(printf '%s,' "${@:2:2}")
+check param_substr_at x "$r" "b,c,"
+check param_len_star x "${#*} ${#@}" "4 4"
+IFS=:
+set -- a b c
+r=$(echo "$*")
+check star_ifs x "$r" a:b:c
+r=$(printf '[%s]' $*)
+check star_ifs_unquoted x "$r" '[a][b][c]'
+unset IFS
+check arith_shift x "$((1 << 4)) $((16 >> 2))" "16 4"
+mkdir -p /tmp/shgp/a /tmp/shgp/b
+: > /tmp/shgp/a/x.txt
+: > /tmp/shgp/b/x.txt
+r=$(echo /tmp/shgp/*/x.txt | wc -w)
+check glob_component x "$r" 2
+echo out 3>&1 1>/dev/null
+check fd_dup x "$?" 0
+r=$( (trap "echo SUBEXIT" EXIT; echo hi); echo done)
+check subshell_exit_trap x "$r" "hi
+SUBEXIT
+done"
+r=$(trap "echo TERM" TERM; kill -TERM $$; echo AFTER)
+check trap_term_real x "$r" "TERM
+AFTER"
+r=$(trap "echo INT" INT; kill -INT $$; echo AFTER)
+check trap_int_real x "$r" "INT
+AFTER"
+r=$(trap "" TERM; kill -TERM $$; echo ALIVE)
+check trap_ignore x "$r" ALIVE
+r=$(x=$(cat <<EOF
+$(echo hi)-$((1 + 2))
+EOF
+); echo "[$x]")
+check heredoc_cmdsub x "$r" "[hi-3]"
+hv=world
+r=$(cat <<<"hello $hv $(echo ok)")
+check herestring_subst x "$r" "hello world ok"
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else
