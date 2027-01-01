@@ -317,7 +317,9 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
         if (spec == '\0')
             return -1;
         char tmp[64];
+        const char *emit = tmp;
         int tn = 0;
+        int emitn = 0;
         const char *arg = ai < nargs ? args[ai++] : "";
         if (spec == '%') {
             tmp[tn++] = '%';
@@ -325,8 +327,8 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
             int al = 0;
             while (arg[al] != '\0') al++;
             if (prec >= 0 && prec < al) al = prec;
-            for (int k = 0; k < al && tn < (int)sizeof tmp; k++)
-                tmp[tn++] = arg[k];
+            emit = arg;
+            emitn = al;
         } else if (spec == 'c') {
             tmp[tn++] = arg[0] != '\0' ? arg[0] : '\0';
         } else if (spec == 'd' || spec == 'i' || spec == 'u' ||
@@ -359,13 +361,17 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
         } else {
             return -1;
         }
-        int pad = width > tn ? width - tn : 0;
+        if (spec != 's') {
+            emit = tmp;
+            emitn = tn;
+        }
+        int pad = width > emitn ? width - emitn : 0;
         if (!left && !zero)
             if (cub_emit_pad(out, cap, &o, ' ', pad) != 0) { out[o] = '\0'; return -1; }
         if (!left && zero)
             if (cub_emit_pad(out, cap, &o, '0', pad) != 0) { out[o] = '\0'; return -1; }
-        for (int k = 0; k < tn; k++) {
-            if (cub_putc(out, cap, &o, tmp[k]) != 0) { out[o] = '\0'; return -1; }
+        for (int k = 0; k < emitn; k++) {
+            if (cub_putc(out, cap, &o, emit[k]) != 0) { out[o] = '\0'; return -1; }
         }
         if (left)
             if (cub_emit_pad(out, cap, &o, ' ', pad) != 0) { out[o] = '\0'; return -1; }

@@ -541,5 +541,10 @@ chk od_td_neg "$(printf '\377' | cu od -An -td1 | tr '\n' '|')" "   -1|"
 cu od -tz2 "$TMP/od20" >/dev/null 2>&1
 chk od_bad_type "$?" "1"
 
+# ---- 0.1.879 : printf %s ne tronque plus les arguments longs ------
+LONG=$(python3 -c "print('a'*700+'ZZ'+'b'*348)")
+chk printf_long_s "$(cu printf '%s\n' "$LONG" | wc -c | tr -d ' ')" "1051"
+chk printf_long_two "$(cu printf '%s\n%s\n' "$LONG" "$LONG" | wc -l | tr -d ' ')" "2"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -1922,3 +1922,8 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 
 - Aucun code tiers ajoute : condition `RK_BEGIN` dans `awk.c` (comportement
   POSIX documente par la specification awk), code original WindClone (MIT).
+
+## Base Unix 0.1.879 (issue #294)
+
+- Aucun code tiers ajoute : correction de `cub_printf` (`%s` emis directement)
+  dans `cu_core.h`, code original WindClone (MIT).

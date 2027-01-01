@@ -2641,3 +2641,22 @@ is the keyboard`, donc la ligne de 1050 octets etait vide.
   `toytools` rc=0.
 - Reprend 0.1.873 a 0.1.877 (fonctionnalites Unix, correctifs shell ISO,
   `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512).
+
+## Base Unix 0.1.879 : printf %s sans troncature (issue #294)
+
+Lot sur main 0.1.878 (`dd2f6a3d2`, branche `freebuff/unix-base-879`). Le tag
+`v0.1.878` reste en place ; sa release est publiee mais le scenario QEMU
+`coreutils` sur l'ISO telechargee echouait encore sur 2 controles
+(`uniq_long`, `cut_long_chars`, rc=1) : `cub_printf` recopiait `%s` dans un
+tampon de 64 octets, donc `printf '%s\n' "$line"` tronquait la ligne de 1050
+octets.
+
+- `cu_core.h` : `%s` est emis directement depuis l'argument, avec largeur et
+  precision, sans tampon intermediaire de 64 octets.
+- `tests/host/coreutils_tests.sh` : 2 controles ajoutes (`printf_long_s`
+  1051 octets, `printf_long_two` 2 lignes).
+- Verifie sur l'ISO 0.1.879 par le scenario QEMU `coreutils` rc=0,
+  `coretest: ALL OK` (115 controles), ainsi que `shelltest`, `texttools` et
+  `toytools` rc=0 ; `make test-cxx` rc=0.
+- Reprend 0.1.873 a 0.1.878 (fonctionnalites Unix, correctifs shell ISO,
+  `tr '\0'`, regle Makefile, `SH_LIST_ITEMS` 512, awk BEGIN seul).
