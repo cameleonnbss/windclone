@@ -1,8 +1,10 @@
 /* WindClone — graphical installer, full-screen, keyboard-driven wizard.
  *
  * Steps: language -> keyboard -> target disk -> partition -> account
- * (username, default "user", and optional password) -> summary -> write ->
- * done/reboot.
+ * (username, default "user", and optional password) -> personalization
+ * (light/dark theme and accent color) -> summary -> write -> done/reboot.
+ * The chosen theme and accent are seeded into settings.ini so the installed
+ * system starts with them at the first sign-in.
  *
  * The live ISO carries the bootable base-system image as the Limine module
  * boot():/boot/install.img. The installer writes that image raw to the chosen
@@ -46,7 +48,12 @@
 
 enum {
     SCR_LANG = 0, SCR_KBD, SCR_DISK, SCR_PART, SCR_USER, SCR_PASS,
-    SCR_CONFIRM, SCR_SUMMARY, SCR_WRITE, SCR_DONE
+    SCR_CONFIRM, SCR_CUSTOM, SCR_SUMMARY, SCR_WRITE, SCR_DONE
+};
+
+/* Accent palette: same five colours as Settings > Personnalisation. */
+static const uint32_t accent_rgb[5] = {
+    0x0078D4, 0x107C10, 0x714CB0, 0xC24B0C, 0xD13438
 };
 
 static int active = 0;
@@ -55,6 +62,8 @@ static int lang = 0;             /* 0 francais, 1 english */
 static int kbd = 0;              /* 0 AZERTY, 1 QWERTY */
 static int disk_idx = 0;         /* index into the list of present slots */
 static int part_all = 0;         /* 0 = data partition on all free space, 1 = none */
+static int theme = 0;            /* 0 clair, 1 sombre */
+static int accent = 0;           /* 0..4, index into accent_rgb[] */
 static char user_buf[32] = "user";
 static int user_len = 4;
 static int user_fresh = 1;
@@ -203,6 +212,20 @@ static void apply_auto_config(void)
     if (auto_value("partition", "autoinstall.partition", val, sizeof val))
         part_all = lower_eq(val, "none") ? 1 : 0;
     val[0] = '\0';
+    if (auto_value("theme", "autoinstall.theme", val, sizeof val)) {
+        if (lower_eq(val, "dark") || lower_eq(val, "sombre") || lower_eq(val, "1")) theme = 1;
+        else if (lower_eq(val, "light") || lower_eq(val, "clair") || lower_eq(val, "0")) theme = 0;
+    }
+    val[0] = '\0';
+    if (auto_value("accent", "autoinstall.accent", val, sizeof val)) {
+        if (lower_eq(val, "blue") || lower_eq(val, "bleu")) accent = 0;
+        else if (lower_eq(val, "green") || lower_eq(val, "vert")) accent = 1;
+        else if (lower_eq(val, "purple") || lower_eq(val, "violet")) accent = 2;
+        else if (lower_eq(val, "orange")) accent = 3;
+        else if (lower_eq(val, "red") || lower_eq(val, "rouge")) accent = 4;
+        else if (val[0] >= '0' && val[0] <= '4' && val[1] == '\0') accent = val[0] - '0';
+    }
+    val[0] = '\0';
     if (auto_value("disk", "autoinstall.disk", val, sizeof val)) {
         int slots[ATA_MAX_DEV];
         int n = present_slots(slots, ATA_MAX_DEV);
@@ -239,6 +262,10 @@ static void startup_auto(void)
     serial_write(user_buf);
     serial_write(" password=");
     serial_write_dec(password_set ? 1 : 0);
+    serial_write(" theme=");
+    serial_write(theme ? "dark" : "light");
+    serial_write(" accent=");
+    serial_write_dec((uint64_t)accent);
     serial_write("\n");
     if (payload_bytes == 0) {
         serial_write("installer: auto failed payload missing\n");
@@ -357,7 +384,7 @@ static void draw_header(const char *title, int step)
         char sb[40]; sb[0] = '\0';
         append_str(sb, sizeof sb, lang ? "Step " : "Etape ");
         append_u64(sb, sizeof sb, (uint64_t)step);
-        append_str(sb, sizeof sb, " / 6");
+        append_str(sb, sizeof sb, " / 7");
         gfx_text_ui(W - gfx_text_ui_width(sb) - 40, 34, sb, C_WHITE);
     }
     gfx_text_ui(40, 40, title, C_GREEN);
@@ -543,6 +570,47 @@ static void draw_confirm(void)
     draw_footer(lang ? "Enter = continue" : "Entree = continuer", lang ? "Esc = close" : "Echap = fermer");
 }
 
+static const char *accent_label(int idx, int english)
+{
+    static const char *const names_fr[5] = { "Bleu", "Vert", "Violet", "Orange", "Rouge" };
+    static const char *const names_en[5] = { "Blue", "Green", "Purple", "Orange", "Red" };
+    if (idx < 0 || idx > 4) idx = 0;
+    return english ? names_en[idx] : names_fr[idx];
+}
+
+static void draw_custom(void)
+{
+    int H = gfx_height();
+    draw_header(lang ? "Personalization" : "Personnalisation", 6);
+    gfx_text_ui(40, 96, lang ? "Choose a theme:" : "Choisissez un theme :", C_WHITE);
+    draw_option(60, 126, 260, theme == 0, lang ? "C  -  Light" : "C  -  Clair");
+    draw_option(60, 164, 260, theme == 1, lang ? "S  -  Dark" : "S  -  Sombre");
+    gfx_text_ui(40, 216, lang ? "Choose an accent color:" : "Choisissez une couleur d'accentuation :", C_WHITE);
+    for (int i = 0; i < 5; i++) {
+        int bx = 64 + i * 70, by = 248;
+        if (i == accent)
+            gfx_round_rect(bx - 4, by - 4, 32, 32, 16, C_WHITE);
+        gfx_round_rect(bx, by, 24, 24, 12,
+                       gfx_rgb((accent_rgb[i] >> 16) & 0xff,
+                               (accent_rgb[i] >> 8) & 0xff,
+                               accent_rgb[i] & 0xff));
+        char nb[4]; nb[0] = (char)('1' + i); nb[1] = '\0';
+        gfx_text_ui(bx + 12 - gfx_text_ui_width(nb) / 2, by + 34, nb,
+                    i == accent ? C_WHITE : C_GREEN);
+    }
+    char cur[128]; cur[0] = '\0';
+    append_str(cur, sizeof cur, lang ? "Current: theme " : "Actuel : theme ");
+    append_str(cur, sizeof cur, theme ? (lang ? "Dark" : "Sombre") : (lang ? "Light" : "Clair"));
+    append_str(cur, sizeof cur, lang ? ", accent " : ", accent ");
+    append_str(cur, sizeof cur, accent_label(accent, lang));
+    gfx_text_ui(40, 326, cur, C_GREEN);
+    gfx_text_ui(40, H - 130, lang ? "The theme and accent apply at the first sign-in of the installed system."
+                                  : "Le theme et la couleur d'accentuation s'appliquent a la premiere connexion du systeme installe.", C_WHITE);
+    draw_footer(lang ? "C / S = theme   1-5 or Tab = accent   Enter = continue"
+                     : "C / S = theme   1-5 ou Tab = accent   Entree = continuer",
+                lang ? "Esc = close" : "Echap = fermer");
+}
+
 static void draw_summary(void)
 {
     int H = gfx_height();
@@ -553,7 +621,7 @@ static void draw_summary(void)
     int slot = slots[disk_idx];
     uint64_t start = 0, count = 0; int can = 0;
     partition_geom(slot, &start, &count, &can);
-    draw_header(lang ? "Summary" : "Resume", 6);
+    draw_header(lang ? "Summary" : "Resume", 7);
     char line[160];
 
     line[0] = '\0';
@@ -598,17 +666,26 @@ static void draw_summary(void)
     append_str(line, sizeof line, lang ? " bytes" : " octets");
     gfx_text_ui(60, 226, line, C_WHITE);
 
-    gfx_text_ui(60, 276, lang ? "WARNING: all data on the target disk will be replaced."
+    line[0] = '\0';
+    append_str(line, sizeof line, lang ? "Personalization: theme " : "Personnalisation : theme ");
+    append_str(line, sizeof line, theme ? (lang ? "Dark" : "Sombre") : (lang ? "Light" : "Clair"));
+    append_str(line, sizeof line, lang ? ", accent " : ", accent ");
+    append_str(line, sizeof line, accent_label(accent, lang));
+    gfx_text_ui(60, 252, line, C_WHITE);
+
+    gfx_text_ui(60, 290, lang ? "WARNING: all data on the target disk will be replaced."
                               : "ATTENTION : toutes les donnees du disque cible seront remplacees.", C_RED);
-    gfx_text_ui(60, 302, lang ? "The live system stays untouched until you reboot."
+    gfx_text_ui(60, 316, lang ? "The live system stays untouched until you reboot."
                               : "Le systeme en direct reste intact jusqu'au redemarrage.", C_GREEN);
-    draw_footer(lang ? "Enter = install now" : "Entree = installer maintenant",
+    gfx_text_ui(60, 344, lang ? "P = personalization (theme, accent)"
+                              : "P = personnalisation (theme, accent)", C_GREEN);
+    draw_footer(lang ? "Enter = install now   P = personalize" : "Entree = installer maintenant   P = personnaliser",
                 lang ? "Esc = cancel" : "Echap = annuler");
 }
 
 static void draw_progress(int W, int H)
 {
-    draw_header(lang ? "Installing WindClone..." : "Installation de Windclone...", 6);
+    draw_header(lang ? "Installing WindClone..." : "Installation de Windclone...", 7);
     int bw = W - 80;
     gfx_round_rect(40, H / 2, bw, 24, 4, C_WHITE);
     int fill = (bw - 2) * progress / 100;
@@ -643,6 +720,14 @@ static void draw_done(int W, int H)
                                      : "Le disque demarre Windclone sans le CD.", C_WHITE);
     gfx_text_ui(60, H / 2 + 62, lang ? "Remove the CD or keep it out of the boot order."
                                      : "Retirez le CD ou sortez-le de l'ordre de demarrage.", C_WHITE);
+    {
+        char pbuf[128]; pbuf[0] = '\0';
+        append_str(pbuf, sizeof pbuf, lang ? "First use: theme " : "Premiere utilisation : theme ");
+        append_str(pbuf, sizeof pbuf, theme ? (lang ? "Dark" : "Sombre") : (lang ? "Light" : "Clair"));
+        append_str(pbuf, sizeof pbuf, lang ? ", accent " : ", accent ");
+        append_str(pbuf, sizeof pbuf, accent_label(accent, lang));
+        gfx_text_ui(60, H / 2 + 90, pbuf, C_GREEN);
+    }
     draw_footer(lang ? "Enter = reboot" : "Entree = redemarrer", NULL);
 }
 
@@ -687,12 +772,18 @@ static int seed_store(int slot, uint64_t start, uint64_t count)
     int alen = 0; while (acc[alen]) alen++;
     /* settings.ini: an installed system boots straight to the desktop as the
      * chosen account (no OOBE) with the language picked in the wizard. */
-    char cfg[160]; int clen = 0;
+    char cfg[192]; int clen = 0;
     const char *p1 = "[utilisateur]\nnom=";
     for (int i = 0; p1[i]; i++) cfg[clen++] = p1[i];
     for (int i = 0; user_buf[i] && clen < 120; i++) cfg[clen++] = user_buf[i];
-    const char *p2 = "\n[bureau]\nfond=0\n[reseau]\nactif=1\ndhcp=1\nlang=";
-    for (int i = 0; p2[i]; i++) cfg[clen++] = p2[i];
+    const char *p3 = "\n[bureau]\nfond=0\naccent=";
+    for (int i = 0; p3[i]; i++) cfg[clen++] = p3[i];
+    cfg[clen++] = (char)('0' + (accent >= 0 && accent <= 4 ? accent : 0));
+    const char *p4 = "\ntheme=";
+    for (int i = 0; p4[i]; i++) cfg[clen++] = p4[i];
+    cfg[clen++] = theme ? '1' : '0';
+    const char *p5 = "\n[reseau]\nactif=1\ndhcp=1\nlang=";
+    for (int i = 0; p5[i]; i++) cfg[clen++] = p5[i];
     cfg[clen++] = lang ? '1' : '0';
     cfg[clen++] = '\n';
     cfg[clen] = '\0';
@@ -920,6 +1011,10 @@ static void log_summary(void)
     serial_write(user_buf);
     serial_write(" password=");
     serial_write_dec(password_set ? 1 : 0);
+    serial_write(" theme=");
+    serial_write(theme ? "dark" : "light");
+    serial_write(" accent=");
+    serial_write_dec((uint64_t)accent);
     serial_write("\n");
 }
 
@@ -931,6 +1026,8 @@ void installer_open(void)
     kbd = 0;
     disk_idx = 0;
     part_all = 0;
+    theme = 0;
+    accent = 0;
     cpy(user_buf, "user");
     user_len = 4;
     user_fresh = 1;
@@ -968,6 +1065,12 @@ static void go_account(void)
 {
     screen = SCR_USER;
     serial_write("installer: step account\n");
+}
+
+static void go_custom(void)
+{
+    screen = SCR_CUSTOM;
+    serial_write("installer: step personalization\n");
 }
 
 static void go_summary(void)
@@ -1142,7 +1245,30 @@ void installer_key(int ch)
         }
         return;
     }
+    if (screen == SCR_CUSTOM) {
+        if (ch == 'c' || ch == 'C') { theme = 0; return; }
+        if (ch == 's' || ch == 'S') { theme = 1; return; }
+        if (ch >= '1' && ch <= '5') { accent = ch - '1'; return; }
+        if (ch == '0') { accent = 0; return; }
+        if (ch == '\t' || ch == ' ' || ch == 256 + 3 || ch == 256 + 4) {
+            accent = (accent + 1) % 5;
+            return;
+        }
+        if (ch == '\n') {
+            serial_write("installer: personalization theme=");
+            serial_write(theme ? "dark" : "light");
+            serial_write(" accent=");
+            serial_write_dec((uint64_t)accent);
+            serial_write("\n");
+            go_summary();
+        }
+        return;
+    }
     if (screen == SCR_SUMMARY) {
+        if (ch == 'p' || ch == 'P') {
+            go_custom();
+            return;
+        }
         if (ch == '\n') {
             screen = SCR_WRITE;
             progress = 0;
@@ -1173,6 +1299,7 @@ void installer_draw(int W, int H)
     if (screen == SCR_USER) { draw_user(); return; }
     if (screen == SCR_PASS) { draw_pass(); return; }
     if (screen == SCR_CONFIRM) { draw_confirm(); return; }
+    if (screen == SCR_CUSTOM) { draw_custom(); return; }
     if (screen == SCR_SUMMARY) { draw_summary(); return; }
     if (screen == SCR_WRITE) {
         if (!write_started) {
