@@ -3221,3 +3221,47 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   accepte l'adresse fournie sans filtrage supplémentaire. **QEMU, xorriso,
   nasm et rustc sont absents du bac à sable** : le scénario invité `unixftp`
   est fourni mais n'a pas été rejoué ici ; les tests hôtes sont verts.
+
+## Base Unix 0.1.914 : shell utilisable au quotidien (issue #386)
+
+- Conversation interactive : édition de ligne avec `Tab` pour la complétion.
+  Le premier mot est complété depuis les commandes exécutables du `PATH` ;
+  dans les autres positions, les fichiers et dossiers du dossier courant ou
+  du chemin tapé sont complétés. Un chemin partiel comme `/et<Tab>` devient
+  `/etc/`. Un seul candidat est inséré (espace après un fichier ou une
+  commande, pas après un dossier) ; plusieurs candidats étendent d'abord le
+  préfixe commun, et un second `Tab` affiche la liste puis réaffiche
+  `$ ` et la ligne en cours sans la casser.
+- Historique persistant : `~/.sh_history` est relu au démarrage du shell
+  interactif et chaque commande y est ajoutée. La commande intégrée
+  `history` affiche les entrées numérotées (`     1  commande`). `!!`
+  relance la dernière commande, `!N` relance celle du numéro N, `!$`
+  reprend le dernier argument de la dernière commande. Un événement absent
+  affiche `sh: !N: event not found`. `Ctrl+R` ouvre une recherche arrière
+  incrémentale dans l'historique ; Entrée relance la commande trouvée,
+  Échap ou Ctrl+C annule, Retour arrière corrige la recherche.
+- `alias` sans argument affiche la liste complète, `alias nom='...'` définit
+  une alias qui remplace réellement la commande lancée, `unalias nom` et
+  `unalias -a` la retirent. `export NOM=valeur` passe la variable aux
+  processus enfants ; `set` sans argument affiche les variables, `unset`
+  retire une variable. Les fonctions `nom() { ... }` acceptent les
+  arguments (`$1`, `$2`, ...) et `return`.
+- Expansion `~` (variable `HOME`, ou utilisateur courant lu dans
+  `/etc/passwd`) et `~utilisateur` (dossier personnel lu dans
+  `/etc/passwd`) dans `cd`, `ls`, les redirections et les autres mots non
+  cités. `src/user/sh.c` utilise le parseur commun `passwd_core.h`.
+- Tests hôtes : `make test-sh-line` rc=0 exécute
+  `tests/host/sh_line_test.py` (**30 contrôles** sur pty réel : ligne
+  obtenue après `Tab` pour fichier, commande du `PATH`, dossier et `/et<Tab>`,
+  liste au double `Tab` avec ligne conservée ; historique relu depuis
+  `~/.sh_history`, numérotation, `!!`, `!N`, `!$`, `Ctrl+R` sur cinq
+  commandes ; alias qui change la commande, liste, `export` vu par un enfant,
+  `set`/`unset`, fonction ; `cd ~autre` et `~` pour cd, ls et redirection).
+  `tests/host/sh_tests.sh` passe à **246 contrôles** (alias effectif,
+  export enfant, set/unset, fonction, `~` dans cd/ls/redirection).
+  `make test-cxx` exécute aussi `sh_line_test.py`.
+- Invité : `rootfs/tmp/unixsh3.sh` (scénario QEMU `unixsh3`) couvre alias,
+  export, set/unset, fonction et `cd ~user` / `ls ~user` / redirection avec
+  `/etc/passwd`. Les tests `Tab`, `Ctrl+R` et historique interactif sont
+  couverts par le test pty hôte ; QEMU est absent du bac à sable, le scénario
+  invité reste à rejouer sur `main`.
