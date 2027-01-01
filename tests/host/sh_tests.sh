@@ -472,6 +472,10 @@ ok' 'trap "echo T" SIGTERM; kill -TERM $$; echo ok'
 run sh_heredoc_cmdsub_case 0 'ok' 'cat <<EOF
 $(case x in x) echo ok;; esac)
 EOF'
+run sh_heredoc_cmdsub_case_nested 0 'ok' 'r=$(cat <<EOF
+$(case x in x) echo ok;; esac)
+EOF
+); echo "$r"'
 run sh_heredoc_cmdsub_quote 0 'a)b' 'cat <<EOF
 $(echo "a)b")
 EOF'

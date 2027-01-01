@@ -102,5 +102,8 @@
  * communs et enfants, StretchBlt/AlphaBlend/TransparentBlt/SaveDC reels,
  * executable libre c4, test-pe-seh stable ; rebase sur main 0.1.893. */
 
-#define WC_VERSION "0.1.895"
+/* 0.1.896 : base Unix, correctif shell POSIX : here-doc contenant un
+ * `$(case ... esac)` dans une substitution de commande, rejeu ISO release. */
+
+#define WC_VERSION "0.1.896"
 #endif

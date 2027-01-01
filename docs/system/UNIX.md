@@ -2728,6 +2728,25 @@ maintenant (printf %s corrige en 0.1.879).
   ecrit l'adresse sans la mapper et meurt seul avec le signal 11 (code `-11`) ;
   `/bin/memvictim` relit sa page intacte (`magic cafebabe`) et rend 0.
 
+## Base Unix 0.1.896 : here-doc `$(case ...)` et rejeu ISO (issue #315)
+
+Lot de correction apres l'echec du rejeu `shelltest` sur l'ISO `v0.1.894`
+(tag conserve, non deplace).
+
+- `src/user/sh.c` : le compteur de parentheses des scans `$(...)` applique
+  `sh_cmd_incomplete` a chaque `)` et non seulement a la profondeur 0/1 :
+  dans `hd_prepare` (et sa copie pour la ligne interactive),
+  `copy_seq_balanced` du lexer, `expand_dollar` et `hd_expand_stream`. Un
+  here-doc contenant `$(case x in x) echo ok;; esac)` dans
+  `r=$(cat <<EOF ... EOF )` s'analyse et s'execute (`ok`).
+- Tests : `tests/host/sh_tests.sh` ajoute
+  `sh_heredoc_cmdsub_case_nested` (235 -> 236/0) ; `rootfs/tmp/shelltest.sh`
+  garde le controle `heredoc_cmdsub_case` qui avait revele le defaut.
+- Preuves locales : `sh_tests.sh` 236/0 ; `make test-cxx` rc=0 ;
+  `./build/sh_host rootfs/tmp/shelltest.sh` parse sans erreur ;
+  `make -n windclone.iso` rc=0. ISO de release `v0.1.896`, sha256 et rejeu
+  QEMU sur l'ISO telechargee notes apres publication.
+
 ## Base Unix 0.1.894 : shell POSIX (expansions, here-doc/here-string, traps) (issue #315)
 
 Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
@@ -2763,5 +2782,12 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   motifs `${v#pat}` / `${v%pat}` limites au moteur partage, pas de
   `trap -p`, pas de listes de traps autres que HUP/INT/TERM/EXIT, pas de
   here-string `N<<<` avec numero de descripteur.
-- ISO de release, sha256, `sha256sum -c` et rejeu des scenarios QEMU sur
-  l'ISO telechargee notes apres publication.
+- Release `v0.1.894` publiee (ISO, `SHA256SUMS`, `update.wcup`, `version.txt`,
+  `sha256sum -c` rc=0) mais le rejeu du scenario QEMU `shelltest` sur l'ISO
+  telechargee echoue (rc=1, serial `sh: syntax error near 'end'`) : le
+  nouveau test `heredoc_cmdsub_case` place un here-doc contenant
+  `$(case x in x) ... esac)` dans une substitution de commande, et le scan
+  `$(...)` de `hd_prepare`, du lexer (`copy_seq_balanced`), d'`expand_dollar`
+  et de `hd_expand_stream` comptait le `)` du motif de `case` comme une
+  fermeture. Le tag `v0.1.894` reste en place ; le correctif est livre en
+  0.1.896 (le tag `v0.1.895` appartient a un autre lot).

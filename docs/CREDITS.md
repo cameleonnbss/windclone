@@ -2073,3 +2073,11 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   comportements avec `/bin/sh` (dash) et `bash --posix` sur l'hote pendant
   la mise au point. Outils de test non distribues dans l'ISO : QEMU,
   xorriso, dash et bash de l'hote.
+
+## Base Unix 0.1.896 (issue #315)
+
+- Aucun code ni aucune ressource tiers ajoute : le correctif du scan
+  `$(...)` dans `hd_prepare`, `copy_seq_balanced`, `expand_dollar` et
+  `hd_expand_stream` (`src/user/sh.c`) et le controle
+  `sh_heredoc_cmdsub_case_nested` (`tests/host/sh_tests.sh`) sont du code
+  original WindClone (MIT).

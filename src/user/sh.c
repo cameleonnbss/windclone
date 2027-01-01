@@ -650,7 +650,7 @@ static void copy_seq_balanced(struct lexer *lx, struct sh_token *t, int *o, int 
             continue;
         }
         if (c == close) {
-            if (open == '(' && close == ')' && depth == 1 &&
+            if (open == '(' && close == ')' &&
                 sh_cmd_incomplete(t->raw + seq_start + 1,
                                   *o - (seq_start + 1))) {
                 app_ch(t->raw, o, SH_WORD_MAX, c);
@@ -2672,13 +2672,12 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
             if (ch == '(')
                 depth++;
             else if (ch == ')') {
-                if (depth == 0) {
-                    if (sh_cmd_incomplete(s + j + 1, k - (j + 1))) {
-                        k++;
-                        continue;
-                    }
-                    break;
+                if (sh_cmd_incomplete(s + j + 1, k - (j + 1))) {
+                    k++;
+                    continue;
                 }
+                if (depth == 0)
+                    break;
                 depth--;
             }
             k++;
@@ -3516,8 +3515,7 @@ static void hd_expand_stream(long in, long outfd)
                         if (ch == '\'' || ch == '"') { iq = ch; continue; }
                         if (ch == '(') depth++;
                         else if (ch == ')') {
-                            if (depth == 1 && tl >= 3 &&
-                                sh_cmd_incomplete(tok + 2, tl - 3))
+                            if (tl >= 3 && sh_cmd_incomplete(tok + 2, tl - 3))
                                 continue;
                             depth--;
                         }
@@ -3624,13 +3622,30 @@ static int hd_prepare(const char *in, char *out, int cap)
         if (c == '$' && (p[1] == '(' || p[1] == '{')) {
             /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
             char open = p[1], close = p[1] == '(' ? ')' : '}';
-            int depth = 0;
+            int depth = 0, inq = 0, esc = 0;
             const char *q = p + 1;
             while (*q != '\0') {
-                if (*q == open) depth++;
-                else if (*q == close) {
+                char ch = *q;
+                if (esc) { esc = 0; q++; continue; }
+                if (inq != 0) {
+                    if (ch == '\\' && inq == '"') esc = 1;
+                    else if (ch == inq) inq = 0;
+                    q++;
+                    continue;
+                }
+                if (ch == '\\') { esc = 1; q++; continue; }
+                if (ch == '\'' || ch == '"') { inq = ch; q++; continue; }
+                if (ch == open) depth++;
+                else if (ch == close) {
+                    if (open == '(' && sh_cmd_incomplete(p + 2, (int)(q - (p + 2)))) {
+                        q++;
+                        continue;
+                    }
                     depth--;
-                    if (depth == 0) { q++; break; }
+                    if (depth == 0) {
+                        q++;
+                        break;
+                    }
                 }
                 q++;
             }
@@ -3832,13 +3847,30 @@ static int hd_interactive_prepare(const char *in, char *out, int cap)
         if (c == '$' && (p[1] == '(' || p[1] == '{')) {
             /* Do not mistake arithmetic `1<<4` or `${...}` for a here-doc. */
             char open = p[1], close = p[1] == '(' ? ')' : '}';
-            int depth = 0;
+            int depth = 0, inq = 0, esc = 0;
             const char *q = p + 1;
             while (*q != '\0') {
-                if (*q == open) depth++;
-                else if (*q == close) {
+                char ch = *q;
+                if (esc) { esc = 0; q++; continue; }
+                if (inq != 0) {
+                    if (ch == '\\' && inq == '"') esc = 1;
+                    else if (ch == inq) inq = 0;
+                    q++;
+                    continue;
+                }
+                if (ch == '\\') { esc = 1; q++; continue; }
+                if (ch == '\'' || ch == '"') { inq = ch; q++; continue; }
+                if (ch == open) depth++;
+                else if (ch == close) {
+                    if (open == '(' && sh_cmd_incomplete(p + 2, (int)(q - (p + 2)))) {
+                        q++;
+                        continue;
+                    }
                     depth--;
-                    if (depth == 0) { q++; break; }
+                    if (depth == 0) {
+                        q++;
+                        break;
+                    }
                 }
                 q++;
             }
