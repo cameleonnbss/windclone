@@ -44,6 +44,7 @@ void proc_net_wake(void);
 #define RX_MAX        32768     /* tampon de flux entrant par connexion     */
 #define TX_MAX        32768     /* file d'emission par connexion            */
 #define OUR_WINDOW    32768     /* fenetre annoncee, en octets              */
+#define TX_BURST_SEGS 4         /* segments emis au plus par pump (rafale bornee) */
 #define KA_IDLE_TICKS 1000u     /* keep-alive : 10 s sans trafic entrant    */
 #define KA_INTVL_TICKS 100u     /* 1 s entre deux sondes keep-alive         */
 #define KA_MAX_PROBES 5         /* puis abandon de la connexion             */
@@ -695,10 +696,16 @@ static void pump(struct tcp_conn *c)
         inflight = 0;
     }
 
-    /* Fenetre glissante : emettre autant de segments que la fenetre du pair
-     * et la file d'emission le permettent, sans attendre le tick suivant. */
+    /* Fenetre glissante : emettre des segments selon la fenetre du pair et
+     * la file d'emission, sans attendre le tick suivant, mais par rafale
+     * bornee (TX_BURST_SEGS) : une grosse fenetre ne vide plus 24 segments
+     * d'un coup dans le NIC, ce qui rendait le debit dependant de la charge
+     * de l'hote TCG et saturait les 4 descripteurs TX du RTL8139. */
     int sent_any = 0;
+    int burst = 0;
     for (;;) {
+        if (burst >= TX_BURST_SEGS)
+            break;
         inflight = (uint32_t)(c->snd_nxt - c->snd_una);
         if (c->tx_len <= 0 || inflight >= (uint32_t)c->tx_len)
             break;
@@ -721,6 +728,7 @@ static void pump(struct tcp_conn *c)
         }
         c->snd_nxt += (uint32_t)n;
         sent_any = 1;
+        burst++;
     }
     if (sent_any)
         c->last_send = now;
@@ -793,6 +801,21 @@ void tcp_pump_all(void)
     }
 }
 
+/* Chaque lot de trames recues est acquitte en fin de pompage (au lieu
+ * d'attendre le tick de 10 ms pour un dernier segment isole) : l'ACK par lot
+ * reduit les attentes d'ACK differe pendant un transfert sans envoyer un ACK
+ * par segment quand plusieurs trames arrivent dans le meme lot. */
+static void tcp_flush_acks(void)
+{
+    for (int i = 0; i < TCP_MAX_CONN; i++) {
+        struct tcp_conn *c = &conns[i];
+        if (!c->used || c->state != TCPC_ESTAB || c->fin_sent)
+            continue;
+        if (c->ack_pending)
+            send_ack_quiet(c);
+    }
+}
+
 void tcp_poll(void)
 {
     uint8_t frame[2048];
@@ -802,6 +825,7 @@ void tcp_poll(void)
             break;
         tcp_input(frame, n);
     }
+    tcp_flush_acks();
     tcp_pump_all();
 }
 

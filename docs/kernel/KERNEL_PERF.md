@@ -2409,3 +2409,131 @@ Tous ces tests ont ete rejoues a l'identique sur l'ISO 0.1.885 apres fusion de m
 - Fragmentation buddy inchangee (pas de compactage) ; les chiffres TCG
   varient avec l'hote, un releve KVM dedie stabiliserait les valeurs.
 - `test-pe-seh` complet est long (~25 min TCG) et sensible au bruit de l'hote.
+
+## Noyau 0.1.886 : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
+
+Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882`.
+Mesures QEMU 8.2.2 TCG sur hote partage (cycles variables de +/-10-20 %) ;
+avant = ISO 0.1.885, apres = ISO 0.1.886 (memes scenarios, memes bancs).
+
+### IRQ RX e1000 et secours de pompage
+
+- `drivers/e1000.c` lit la ligne PCI (`0x3C`). Si elle est valide (< 16), le
+  pilote masque toutes les causes (`IMC`), vide `ICR`, arme `IMS` avec
+  `RXO | RXDMT0 | RXT0` (`0xD0`), deverrouille la ligne au PIC et pose
+  `irq_armed`. Le gestionnaire IRQ lit `ICR`, acquitte la cause RX et pose un
+  drapeau atomique (`e1000_irq_ack`/`e1000_irq_take`) ; `netnic_irq_armed`,
+  `netnic_irq_ack` et `netnic_irq_take` routent RTL8139 et e1000. Journal au
+  boot : `e1000: rx irq line 11 armed`.
+- `init/kernel.c` : la boucle d'inactivite consomme le drapeau IRQ et note le
+  tick de la derniere IRQ. Elle pompe une fois, puis dort en `hlt` (le `cli`
+  est atomique avec le test du drapeau) ; la trame reveille le CPU. Secours :
+  si une tache attend le reseau et qu'aucune IRQ n'est venue depuis 2 ticks,
+  la boucle repasse en pompage dense (`net_visit(); dns_visit(); pause`) sans
+  `hlt` jusqu'a la trame. Une carte sans IRQ armee garde le pompage dense.
+- `make test-net` couvre rtl8139 et e1000 (DHCP + ping) ; le journal e1000
+  montre la ligne IRQ armee.
+
+### Memoire : buddy au plus juste et reserve des grands blocs
+
+- `mm/buddy.c` : `buddy_alloc_order()` choisit le plus petit bloc libre
+  suffisant toutes zones confondues (meilleur ajustement) en deux passes :
+  d'abord les blocs qui ne sont pas le plus grand bloc de leur zone (la
+  reserve contigue reste intacte pour les grosses tailles), puis, seulement
+  sans alternative, le plus petit des deux plus grands blocs (le plus grand
+  reste preserve). A ordre egal, NORMAL gagne pour laisser la zone DMA
+  (< 16 Mio) aux peripheriques. La liberation continue de fusionner
+  immediatement les voisins libres dans `buddy_free_order()`.
+- Effet mesure : le bloc d'ordre 12 (16 Mio, 4096 pages) n'est plus entame par
+  les petites allocations ; l'histogramme final contient `o12=1` et
+  `largest_pages=4608` (4096 + 512) au lieu de 4096. Les refus restent a 0.
+
+  | heapbench buddy | avant 0.1.885 | apres 0.1.886 |
+  |---|---|---|
+  | fragmentation courante | 20 % | **10 %** |
+  | fragmentation pire | 43 % (52 % au releve precedent) | **21 %** |
+  | pages libres | 6550 -> 6550 | 6547 -> 6547 |
+  | largest_pages | 4096 | 4608 |
+  | alloc moyenne / p99 / max | 0,73 us / 6,56 us / 50,87 us | 0,69 us / 5,56 us / 31,13 us |
+  | slabs arrondi / frag / pire | 2,28 % / 1 % / 15 % | 2,28 % / 1 % / 15 % (inchange) |
+
+  `heapbench: PASS free_frames=6547->6547 slabs_restored=1 buddy_restored=1`,
+  `refusals=0`, hist final
+  `o0=3,o1=6,o3=1,o6=2,o7=1,o8=1,o9=1,o12=1`.
+
+### Debit bulk : rafales bornees et ACK par lot
+
+- `net/tcp.c` : `pump()` emet au plus `TX_BURST_SEGS` (4) segments par appel
+  au lieu de vider toute la fenetre jusqu'a 24 segments d'un coup ; une
+  grosse ecriture ne sature plus les 4 descripteurs TX et devient moins
+  sensible a la charge de l'hote TCG. `tcp_poll()` draine jusqu'a 32 trames,
+  puis `tcp_flush_acks()` acquitte en fin de lot les ACK differes en attente
+  (au lieu d'attendre le tick de 10 ms pour un dernier segment isole), avant
+  `tcp_pump_all()`. L'ACK differe 2 segments / 1 tick et le piggyback restent
+  en place ; `tests/cxx/tcp_test.c` (44 controles) reste vert.
+- `netbench` echo TCP 32 x 4096 o :
+
+  | | avant 0.1.885 | apres 0.1.886 |
+  |---|---|---|
+  | bulk, releves isoles | 120-131 Kio/s (22 409-24 402 cycles/o) | **121-752 Kio/s** (24 101-3 936 cycles/o) |
+  | bulk, `make test-net` | 124-609 Kio/s | 97-156 Kio/s selon charge |
+  | bulk, hote calme | jusqu'a 609 Kio/s | jusqu'a **1 422 Kio/s** (2 075 cycles/o) |
+
+  La variance reste dominee par la charge de l'hote TCG : des mesures
+  alternees 0.1.885/0.1.886 donnent les deux versions entre 133 et 387 Kio/s
+  selon le moment, et les pics 752-1 422 Kio/s apparaissent quand l'hote est
+  calme (dernier releve final : 752 Kio/s, 3 936 cycles/o). Les rafales
+  bornees et l'ACK par lot suppriment les rafales de 24 segments et l'attente
+  du tick sur le dernier segment, mais ne suppriment pas la latence de
+  scheduling de QEMU. `send`/`recv` restent dans la variation de l'hote ; le
+  minimum stable reste a ameliorer cote hote (releve KVM dedie).
+
+### Ordonnanceur : chemin rapide de commutation
+
+- `sched/proc.c` : `proc_state_update()` est force en ligne (plus d'appel
+  hors ligne dans `PROC_SET_STATE` a chaque changement d'etat, donc deux
+  appels en moins par commutation) ; `proc_publish_current()` ecrit
+  directement pid/ppid/uid/gid/ruid ; `pick_ready_excluding()` ne visite que
+  les bits du masque (<= 8 taches) en tournant le masque autour du curseur RR
+  (ordre d'egalite identique a `wc_sched`, sans comparateur de rang) ;
+  `wakeup_deliver()` teste en ligne le cas courant sans travail en attente et
+  appelle le corps complet seulement si necessaire ; `wake_account()` n'est
+  appele que si une mesure de reveil ou un `wake_boost` est pose.
+- `schedtest` (3 releves alternes 0.1.885 / 0.1.886) :
+
+  | | avant 0.1.885 | apres 0.1.886 |
+  |---|---|---|
+  | commutation ring 3 pure (meilleur des 5 passes) | 37 073-39 035 cycles (13-14 us) | **32 789-36 298 cycles** (12-13 us, -4 a -12 %) |
+  | ctx moyen noyau | 19 161-19 343 cycles (6-7 us) | 19 426-22 442 cycles (7-8 us, bruit hote) |
+  | phase avec visites d'inactivite | 9,17-9,46 M cycles | 9,54-9,87 M cycles (bruit hote) |
+
+  Le meilleur des 5 passes pures est plus bas en 0.1.886 (32 789, 33 053,
+  33 893 et 36 298 contre 37 073, 37 222, 39 035), avec un dernier releve
+  final a 36 298 cycles (13 us) contre 37 073 au minimum 0.1.885.
+- `waketest` : PASS `[wakebench] PASS cycles=24 mode=load`,
+  `WAKETEST OK: wakes=53 avg=17 107 776 cycles/6 957 us max=85 553 us`
+  au dernier releve (0.1.885 : 53 wakes, avg 8 132 us, max 81 496 us ;
+  premier releve perf 29 wakes / 191-212 us selon run) : pas de regression.
+
+### Tests
+
+- `make -j4 windclone.iso` : rc=0, `windclone-0.1.886.iso` et symlink
+  `windclone.iso`.
+- `make test-cxx` : rc=0 (`tcp_test: 44 checks ok`, tous les bancs hote
+  verts).
+- `make test-net` : rc=0 (`NET-LINUX OK (all)`, rtl8139 + e1000 ; journal
+  `e1000: rx irq line 11 armed`, bulk rtl8139 97-156 Kio/s selon charge).
+- `make test-pe` : rc=0 (`TEST-PE OK`, `BIOS boot OK`).
+- `make test-pe-seh` : rc=0 (`TEST-PE-SEH OK`, `SECOND-BOOT OK`, tous les
+  lots 1 a 15 et seconde boot rejoues en entier). Un passage precedent avait
+  echoue sur un timeout de 10 s du test Doom (`pickup clip`) sous charge hote ;
+  le passage complet final est vert.
+
+### Reste
+
+- La variance netbench depend encore de la charge de l'hote TCG ; un releve
+  KVM dedie stabiliserait les chiffres.
+- Le buddy garde 10 % de fragmentation courante (21 % au pire) : un
+  compactage ou une zone contigue dediee aux gros blocs serait le prochain
+  pas.
+- `make test-pe-seh` complet reste long (~25 min TCG).

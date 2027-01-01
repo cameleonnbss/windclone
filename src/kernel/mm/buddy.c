@@ -185,39 +185,45 @@ static int first_order(int z, int order)
     return -1;
 }
 
-static int largest_order(int z)
+/* Choisit le plus petit bloc libre suffisant, toutes zones confondues
+ * (meilleur ajustement : moins de gros blocs casses). Deux passes : d'abord
+ * les blocs qui ne sont pas le plus grand bloc de leur zone (la reserve
+ * contigue reste intacte pour les grosses tailles), puis, seulement si
+ * aucune alternative n'existe, la reserve elle-meme en prenant le plus petit
+ * bloc entre les deux zones pour garder le plus grand intact. A ordre egal,
+ * NORMAL est prefere pour laisser la zone DMA (< 16 MiB) aux peripheriques. */
+static int pick_candidate(int order, int allow_top)
 {
-    return zone_max[z];
+    int best_z = -1, best_k = -1;
+    for (int z = 0; z < BUDDY_ZONES; z++) {
+        int k = first_order(z, order);
+        if (k < 0)
+            continue;
+        int top = zone_max[z];
+        if (!allow_top && k >= top)
+            continue;
+        /* z=1 (NORMAL) gagne les egalites ; z=0 (DMA) seulement si plus petit. */
+        if (best_k < 0 || k < best_k ||
+            (k == best_k && z > best_z)) {
+            best_k = k;
+            best_z = z;
+        }
+    }
+    return best_z >= 0 ? (best_z * 32 + best_k) : -1;
 }
 
 uint64_t buddy_alloc_order(int order)
 {
     if (order < 0 || order > BUDDY_MAX_ORDER)
         return 0;
-    int kdma = first_order(0, order);
-    int knormal = first_order(1, order);
-    if (kdma < 0 && knormal < 0)
+    int cand = pick_candidate(order, 0);
+    if (cand < 0)
+        cand = pick_candidate(order, 1);
+    if (cand < 0)
         return 0;
-    /* Garder le plus grand bloc libre de chaque zone autant que possible
-     * pour les allocations d'ordre eleve. Une allocation ordinaire prend
-     * d'abord dans un bloc non reserve de NORMAL (les allocations du noyau
-     * restent ainsi hors de la zone DMA, sous 16 MiB, utile a la SB16), puis
-     * dans un bloc non reserve de DMA, et seulement en dernier recours dans
-     * un bloc reserve (le plus petit bloc entre les deux zones). Le total
-     * des pages libres n'est pas modifie. */
-    int mdma = largest_order(0);
-    int mnormal = largest_order(1);
-    int norm_free = knormal >= 0 && knormal < mnormal;
-    int dma_free = kdma >= 0 && kdma < mdma;
-    if (norm_free)
-        return alloc_zone(1, order, knormal);
-    if (dma_free)
-        return alloc_zone(0, order, kdma);
-    if (knormal >= 0 && (kdma < 0 || knormal <= kdma))
-        return alloc_zone(1, order, knormal);
-    if (kdma >= 0)
-        return alloc_zone(0, order, kdma);
-    return 0;
+    int z = cand / 32;
+    int k = cand % 32;
+    return alloc_zone(z, order, k);
 }
 
 uint64_t buddy_alloc_below(int order, uint64_t max_frame)

@@ -82,6 +82,8 @@ int netnic_irq_armed(void)
 {
     if (active == NIC_RTL8139)
         return rtl8139_irq_armed();
+    if (active == NIC_E1000)
+        return e1000_irq_armed();
     return 0;
 }
 
@@ -89,6 +91,8 @@ int netnic_irq_ack(void)
 {
     if (active == NIC_RTL8139)
         return rtl8139_irq_ack();
+    if (active == NIC_E1000)
+        return e1000_irq_ack();
     return 0;
 }
 
@@ -96,5 +100,7 @@ int netnic_irq_take(void)
 {
     if (active == NIC_RTL8139)
         return rtl8139_irq_take();
+    if (active == NIC_E1000)
+        return e1000_irq_take();
     return 0;
 }

@@ -60,5 +60,9 @@
  * tas 28 classes (fragmentation reduite), ordonnanceur (CR0.TS conditionnel,
  * pick_ready rapide, attentes BLOCK_NET). */
 
-#define WC_VERSION "0.1.885"
+/* 0.1.886 : noyau, IRQ RX e1000 + secours de pompage dense, buddy au plus
+ * juste avec reserve des grands blocs, rafales TCP bornees et ACK par lot,
+ * chemin rapide de l'ordonnanceur (masque de bits, reveil sans attente). */
+
+#define WC_VERSION "0.1.886"
 #endif

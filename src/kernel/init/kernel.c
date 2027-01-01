@@ -836,25 +836,58 @@ void kmain_c(void)
      *    buffered boot messages are readable long after they fired. */
     uint64_t last_second = 0;
     uint64_t last_paint_tick = 0;
+    uint64_t last_irq_tick = timer_ticks();
+    uint64_t net_wait_tick = 0;
+    int net_wait_seen = 0;
     int dump_at_second = 5;
     int user_ran = 0;
     for (;;) {
-        /* 0.1.883 : avec l'IRQ RX de la carte, on pompe une fois avant de
-         * dormir (pour emettre ce qu'un thread vient de mettre en file) puis
-         * hlt ; l'arrivee d'une trame reveille le CPU sans attendre le tick.
-         * Sans IRQ armee (e1000), on garde l'ancien pompage dense sans hlt. */
+        /* 0.1.886 : IRQ RX armee sur les deux cartes (RTL8139 et e1000). On
+         * pompe une fois avant de dormir pour emettre ce qu'un thread vient
+         * de mettre en file, puis hlt ; la trame reveille le CPU sans attendre
+         * le tick. Secours : si une attente reseau dure sans aucune IRQ (ligne
+         * PCI muette ou IRQ perdue), on repasse en pompage dense borne au lieu
+         * de dormir jusqu'au tick suivant. */
         if (netnic_irq_armed()) {
             int had = net_want_poll() ? proc_net_waiters() : 0;
+            int woke = 0;
+            int irq_starved = 0;
             if (had > 0) {
+                if (!net_wait_seen) {
+                    net_wait_tick = timer_ticks();
+                    net_wait_seen = 1;
+                }
+                if (netnic_irq_take())
+                    last_irq_tick = timer_ticks();
                 net_visit();
                 dns_visit();
+                woke = proc_net_waiters() < had;
+                if (!woke) {
+                    if (netnic_irq_take())
+                        last_irq_tick = timer_ticks();
+                    uint64_t nowt = timer_ticks();
+                    uint64_t wait_ref = net_wait_tick;
+                    if (last_irq_tick > wait_ref)
+                        wait_ref = last_irq_tick;
+                    irq_starved = nowt - wait_ref >= 2;
+                }
+            } else {
+                net_wait_seen = 0;
             }
-            int woke = had > 0 && proc_net_waiters() < had;
-            if (!woke) {
+            if (irq_starved) {
+                /* IRQ absente depuis 2 ticks alors qu'une tache attend :
+                 * pompage dense en secours, sans hlt, jusqu'a la trame. */
+                net_visit();
+                dns_visit();
+                __asm__ volatile("pause");
+            } else if (!woke) {
                 uint64_t iflags;
                 __asm__ volatile("pushfq; pop %0; cli" : "=r"(iflags) : : "memory");
-                if (!netnic_irq_take())
+                if (!netnic_irq_take()) {
                     __asm__ volatile("sti; hlt" : : : "memory");
+                } else if (had > 0) {
+                    last_irq_tick = timer_ticks();
+                }
                 __asm__ volatile("push %0; popfq" : : "r"(iflags) : "memory");
             }
         } else if (!net_want_poll()) {

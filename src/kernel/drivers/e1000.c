@@ -13,6 +13,7 @@
 #include "log.h"
 #include "serial.h"
 #include "string.h"
+#include "idt.h"
 
 /* Register offsets, taken from the 82540EM programming reference (and matching
  * QEMU's own hw/net/e1000.c, which is the model these tests run against). */
@@ -48,6 +49,11 @@
 #define TCTL_EN     0x00000002u   /* transmitter enable                     */
 #define TCTL_PSP    0x00000008u   /* pad short packets to 64 bytes          */
 
+#define IMS_RXO     0x00000040u   /* receiver overrun                        */
+#define IMS_RXDMT0  0x00000010u   /* RX descriptor minimum threshold          */
+#define IMS_RXT0    0x00000080u   /* RX timer / packet received               */
+#define ICR_RX_MASK (IMS_RXO | IMS_RXDMT0 | IMS_RXT0)
+
 #define DESC_DD     0x00000001u   /* descriptor done (both rings, status bit0) */
 #define TXD_EOP     0x01000000u   /* end of packet                          */
 #define TXD_IFCS    0x02000000u   /* insert FCS (Ethernet CRC)              */
@@ -81,6 +87,9 @@ struct rxd {
 static volatile uint32_t *mmio;
 static uint8_t  bdf[3];
 static int      ready;
+static int      irq_line = -1;
+static int      irq_armed;
+static volatile int irq_flag;
 static uint8_t  mac[6];
 
 static struct rxd  *rx_ring;                 /* HHDM virtual pointer        */
@@ -182,7 +191,7 @@ int e1000_init(void)
         return -1;
     }
 
-    w32(R_IMC, 0xFFFFFFFFu);       /* polled driver: mask every interrupt off */
+    w32(R_IMC, 0xFFFFFFFFu);       /* mask everything until the rings are up */
     w32(R_RCTL, 0);                /* stop the receiver before touching rings */
     w32(R_TCTL, 0);
 
@@ -272,6 +281,23 @@ int e1000_init(void)
     klog("e1000: rx ring %u desc @0x%x, tx ring %u desc @0x%x",
          RING, (unsigned)rx_ring_phys, RING, (unsigned)tx_ring_phys);
 
+    /* Arm the PCI interrupt line for RX wake-up (0.1.886), like the RTL8139.
+     * The handler only reads ICR (which clears it) and latches a flag; the
+     * actual RX/TCP pump stays in the idle loop, outside IRQ context. If the
+     * config space has no usable line, ready stays polled and the idle loop
+     * keeps its dense fallback. */
+    uint8_t line = pci_cfg_read8(bdf[0], bdf[1], bdf[2], 0x3C);
+    if (line < 16) {
+        irq_line = line;
+        (void)r32(R_ICR);                       /* clear any stale cause      */
+        w32(R_IMS, ICR_RX_MASK);                /* RXO | RXDMT0 | RXT0       */
+        pic_unmask((uint8_t)line);
+        irq_armed = 1;
+        klog("e1000: rx irq line %u armed", (unsigned)line);
+    } else {
+        klog("e1000: no PCI IRQ line (%u), staying polled", (unsigned)line);
+    }
+
     tx_probe();
     return 0;
 }
@@ -282,6 +308,24 @@ void e1000_mac(uint8_t out[6])
 {
     for (int i = 0; i < 6; i++)
         out[i] = mac[i];
+}
+
+int e1000_irq_armed(void) { return irq_armed; }
+
+int e1000_irq_ack(void)
+{
+    if (!ready || !irq_armed)
+        return 0;
+    /* Reading ICR acknowledges and clears the pending cause on the 82540EM. */
+    uint32_t icr = r32(R_ICR);
+    if (icr & ICR_RX_MASK)
+        __atomic_store_n(&irq_flag, 1, __ATOMIC_SEQ_CST);
+    return 1;
+}
+
+int e1000_irq_take(void)
+{
+    return __atomic_exchange_n(&irq_flag, 0, __ATOMIC_SEQ_CST);
 }
 
 int e1000_tx(const uint8_t *frame, int len)

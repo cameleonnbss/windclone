@@ -220,7 +220,8 @@ static void fpu_forget_slot(int idx)
 volatile uint64_t wc_yield_other_ready;
 static uint32_t ready_mask;
 static int ready_count;
-static void proc_state_update(int old, int now, int idx)
+static inline __attribute__((always_inline))
+void proc_state_update(int old, int now, int idx)
 {
     if (idx < 0 || idx >= PROC_MAX)
         return;
@@ -319,9 +320,20 @@ void proc_publish_ids(void)
 static unsigned starve_reports;
 static inline void proc_publish_current(void)
 {
-    wc_current_pid = current >= 0 ? (uint64_t)table[current].pid : 0;
-    wc_current_ppid = current >= 0 ? (uint64_t)table[current].parent : 0;
-    proc_publish_ids();
+    if (current >= 0) {
+        struct proc *p = &table[current];
+        wc_current_pid = (uint64_t)p->pid;
+        wc_current_ppid = (uint64_t)p->parent;
+        wc_current_uid = (uint64_t)p->uid;
+        wc_current_gid = (uint64_t)p->gid;
+        wc_current_ruid = (uint64_t)p->ruid;
+    } else {
+        wc_current_pid = 0;
+        wc_current_ppid = 0;
+        wc_current_uid = 0;
+        wc_current_gid = 0;
+        wc_current_ruid = 0;
+    }
 }
 static int rr;              /* round-robin cursor: next index to try */
 static int sched_active;    /* non-zero while proc_run_all drives the CPU */
@@ -870,12 +882,18 @@ static int pick_ready_excluding(int from, int exclude)
         int start = ((from % PROC_MAX) + PROC_MAX) % PROC_MAX;
         int best = -1;
         uint64_t best_v = 0;
-        for (int k = 0; k < PROC_MAX; k++) {
-            int i = start + k;
+        /* Ne visiter que les bits du masque (<= 8) au lieu de balayer les
+         * 16 emplacements a chaque commutation. Le masque est tourne autour
+         * du curseur RR : ctz les rend dans l'ordre exact du curseur, donc
+         * l'egalite garde le premier vu sans comparateur supplementaire. */
+        uint32_t m = (mask >> start) | (mask << (PROC_MAX - start));
+        m &= (1u << PROC_MAX) - 1;
+        while (m != 0) {
+            int off = __builtin_ctz(m);
+            m &= m - 1;
+            int i = start + off;
             if (i >= PROC_MAX)
                 i -= PROC_MAX;
-            if (!(mask & (1u << i)))
-                continue;
             uint64_t v = table[i].vruntime;
             if (best < 0 || v < best_v) {
                 best = i;
@@ -2309,7 +2327,8 @@ void proc_sigreturn(struct syscall_frame *f)
     *f = p->sig_frames[p->sig_depth];
 }
 
-static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
+static __attribute__((noinline))
+void wakeup_deliver_work(struct proc *q, struct syscall_frame *f)
 {
     if (q->sig_interrupt) {
         q->sig_interrupt = 0;
@@ -2393,6 +2412,17 @@ sig_check: ;
         sched_switch(f, SWITCH_EXIT, -fsig);
         return;
     }
+}
+
+/* Cas courant d'une commutation pure (benchmark, yield) : aucun travail en
+ * attente. Le test est en ligne dans sched_switch, le corps complet reste
+ * hors ligne. */
+static inline void wakeup_deliver(struct proc *q, struct syscall_frame *f)
+{
+    if (q->sig_interrupt || q->fcntl_armed || q->poll_armed ||
+        q->wake_pending || q->pipe_armed || q->net_armed ||
+        q->in_ready || q->sig_pending != 0 || q->sig_wait_mode != 0)
+        wakeup_deliver_work(q, f);
 }
 
 /* A process is dying: give back what the keyboard machinery remembers about it.
@@ -2665,7 +2695,8 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         current = n;
         proc_publish_current();
         PROC_SET_STATE(q, PROC_RUNNING);
-        wake_account(q);
+        if (q->wake_tsc != 0 || q->wake_boost)
+            wake_account(q);
         q->slice_left = proc_quantum_ticks(q->priority);
         q->wait_ticks = 0;
         rr = (n + 1) % PROC_MAX;

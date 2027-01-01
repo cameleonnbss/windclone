@@ -1,11 +1,12 @@
 /* WindClone — Intel 82540EM (e1000, PCI 8086:100e) Gigabit Ethernet driver.
  *
- * A polled driver, not an interrupt one: the desktop asks for a packet when it
- * wants one, and the answer is either there or it is not. That keeps this whole
- * file free of the PIC/IRQ plumbing a real driver would add, and it is honest —
- * QEMU's e1000 delivers whatever the SLIRP user-mode network gives us, and the
- * test harness runs a real BOOTP/DHCP exchange over it with no host network
- * access at all.
+ * Receive uses the card's PCI interrupt line (RXO/RXDMT0/RXT0 masked in IMS,
+ * ICR read-and-clear in the handler) so a frame wakes the idle loop from hlt
+ * exactly like the RTL8139 path (0.1.886). The idle loop still pumps
+ * net_visit() densely as a fallback when no IRQ arrives. QEMU's e1000
+ * delivers whatever the SLIRP user-mode network gives us, and the test
+ * harness runs a real BOOTP/DHCP exchange over it with no host network access
+ * at all.
  *
  * Every buffer the card touches is exactly one physical frame: a descriptor
  * ring is 8 x 16 bytes and an RX buffer is one 4 KiB page (the card's default
@@ -37,5 +38,14 @@ int e1000_tx(const uint8_t *frame, int len);
 /* Take one received frame into `out` (at most `maxlen` bytes). Returns the
  * length, or 0 when nothing had arrived. Never blocks. */
 int e1000_rx(uint8_t *out, int maxlen);
+
+/* 1 when the PCI IRQ line is armed for RX wake-up. */
+int e1000_irq_armed(void);
+
+/* Read/clear ICR from IRQ context. 1 when the card owns the line. */
+int e1000_irq_ack(void);
+
+/* 1 if a receive IRQ arrived since the last call; clears the latch. */
+int e1000_irq_take(void);
 
 #endif

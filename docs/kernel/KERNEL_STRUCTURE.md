@@ -593,3 +593,40 @@ Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.885
   multi-segments, go-back-N RTO, ACK differe, dup ACK, fenetre pair,
   comptabilite 65536) ; `tools/tests/net-linux-test.py` attend `rx ring 65536
   bytes`. `docs/dev/COORDINATION.md` ligne 0.1.885 (lot 0.1.883).
+
+## Noyau 0.1.886 : IRQ RX e1000, buddy au plus juste, rafales TCP, chemin rapide ordonnanceur
+
+Base main 0.1.885 (`b980092c`), branche `freebuff/noyau-882`.
+Detail des mesures avant/apres dans `docs/kernel/KERNEL_PERF.md` section 0.1.886.
+
+- **IRQ e1000** (`drivers/e1000.c`, `include/e1000.h`, `drivers/netnic.c`,
+  `init/kernel.c`) : ligne PCI lue en `0x3C` ; si valide (< 16), `IMC` masque
+  tout, `ICR` vide, `IMS` arme `RXO | RXDMT0 | RXT0` (`0xD0`), ligne deverrouillee
+  au PIC ; le gestionnaire IRQ lit `ICR` et pose un drapeau atomique
+  (`e1000_irq_ack`/`e1000_irq_take`). `netnic_irq_armed/ack/take` couvrent les
+  deux cartes. La boucle d'inactivite consomme l'IRQ, note le tick et dort en
+  `hlt` (reveil par trame) ; secours : si une attente reseau dure 2 ticks sans
+  IRQ, pompage dense `net_visit(); dns_visit(); pause` sans `hlt`.
+- **Buddy** (`mm/buddy.c`) : `buddy_alloc_order()` fait un meilleur ajustement
+  global DMA/NORMAL en deux passes (blocs hors reserve des plus grands blocs
+  d'abord, puis plus petit des deux plus grands blocs ; egalite -> NORMAL).
+  Le bloc d'ordre 12 (16 Mio) reste intact (`largest_pages=4608`, hist `o12=1`),
+  fragmentation buddy 20 %/43-52 % -> **10 %/21 %**, `heapbench: PASS`,
+  `free_frames=6547->6547`, `refusals=0`.
+- **TCP** (`net/tcp.c`) : `TX_BURST_SEGS` (4) borne les segments emis par
+  `pump()` ; `tcp_poll()` draine 32 trames puis `tcp_flush_acks()` acquitte par
+  lot les ACK differes avant `tcp_pump_all()`. `netbench` bulk 120-131 ->
+  121-752 Kio/s sur releves isoles (97-156 Kio/s dans `make test-net`), pics
+  1 422 Kio/s hote calme ; la variance reste dominee par l'hote TCG.
+- **Ordonnanceur** (`sched/proc.c`) : `proc_state_update()` en ligne forcee,
+  `proc_publish_current()` direct (pid/ppid/uid/gid/ruid), `pick_ready_excluding()`
+  sur les bits du masque tournes autour du curseur RR (<= 8 taches, ordre
+  d'egalite identique), `wakeup_deliver()` teste en ligne le cas sans attente
+  et `wake_account()` n'est appele que si necessaire. La boucle d'inactivite
+  ne paie le suivi IRQ/tick que lorsqu'une tache attend le reseau. `schedtest` :
+  commutation pure 37 073-39 035 -> **32 789-36 298 cycles** (-4 a -12 %) ;
+  `waketest` PASS (53 wakes, 6 957 us contre 8 132 us).
+- **Version, docs et tests** : `include/version.h` 0.1.886 ; `KERNEL_PERF.md`,
+  `KERNEL_STRUCTURE.md`, `COORDINATION.md` mis a jour ; aucun code tiers repris,
+  `docs/CREDITS.md` inchange. ISO + `test-cxx`, `test-net` (rtl8139 + e1000),
+  `test-pe`, `test-pe-seh` complet : tous rc=0 sur l'ISO finale.
