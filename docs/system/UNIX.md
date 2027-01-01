@@ -3048,7 +3048,7 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   le scénario invité `unixsyslog` (`rootfs/tmp/unixsyslog.sh`) est fourni mais
   n'a pas été rejoué ici.
 
-## Base Unix 0.1.907 : sockets Unix AF_UNIX et /dev/log réel (issue #361)
+## Base Unix 0.1.908 : sockets Unix AF_UNIX et /dev/log réel (issue #361)
 
 - Noyau : `socket(AF_UNIX, SOCK_DGRAM|SOCK_STREAM, 0)`, `socketpair`, `bind`
   sur un chemin du système de fichiers, `connect`, `send`/`recv`,

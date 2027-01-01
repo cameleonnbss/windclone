@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone AF_UNIX sockets self-test (0.1.907).
+# WindClone AF_UNIX sockets self-test (0.1.908).
 # Run from the desktop terminal: sh /tmp/unixsock.sh
 ok=0
 bad=0

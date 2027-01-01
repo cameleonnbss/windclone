@@ -206,7 +206,7 @@ static void host_dispatch(int sig)
 }
 
 
-/* --- AF_UNIX socket emulation for host userland tests (0.1.907) --------- */
+/* --- AF_UNIX socket emulation for host userland tests (0.1.908) --------- */
 #define HOST_SOCK_MAX 4096
 static int host_sock_dom[HOST_SOCK_MAX];
 static int host_sock_typ[HOST_SOCK_MAX];

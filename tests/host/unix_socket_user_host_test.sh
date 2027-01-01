@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host test for userland AF_UNIX sockets, syslogd and logger (0.1.907).
+# Host test for userland AF_UNIX sockets, syslogd and logger (0.1.908).
 # Runs the real WindClone user binaries against tests/host/wc_host.c with a
 # private WC_HOST_ROOT, so /dev/log and /tmp paths never touch the host.
 set -eu

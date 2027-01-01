@@ -501,7 +501,9 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "<": "shift-comma",
           # v0.1.64: `2>&1`, whose '&' is map_shift[0x08] in the kernel's table
           # and the shift-7 chord in QEMU's own spelling.
-          "&": "shift-7"}
+          "&": "shift-7",
+          # 0.1.907: /browser.ini section names ([search], [downloadfail]).
+          "[": "bracket_left", "]": "bracket_right"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown

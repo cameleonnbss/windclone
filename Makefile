@@ -878,14 +878,14 @@ build/pax_core_test: tests/cxx/pax_core_test.c src/kernel/include/wc_pax.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/pax_core_test.c
 
-# Host test AF_UNIX kernel sockets (0.1.907): socket.c with minimal stubs.
+# Host test AF_UNIX kernel sockets (0.1.908): socket.c with minimal stubs.
 build/unix_socket_host_test: tests/host/unix_socket_host_test.c src/kernel/net/socket.c src/kernel/include/socket.h src/kernel/include/vfs.h src/kernel/include/wcabi.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -c src/kernel/net/socket.c -o build/unix_socket_kernel_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -o $@ tests/host/unix_socket_host_test.c build/unix_socket_kernel_host.o
 
 
-# Host userland AF_UNIX tests (0.1.907): unixsocktest, syslogd, logger against
+# Host userland AF_UNIX tests (0.1.908): unixsocktest, syslogd, logger against
 # wc_host.c with real POSIX AF_UNIX sockets.
 build/unixsocktest_host_bin build/syslogd_host_bin build/logger_host_bin: tests/host/wc_host.c tests/host/argv_host.c src/kernel/include/wcabi.h src/user/wcuser.h build/unix_host_sys.o build/unix_host_argv.o
 	@mkdir -p build

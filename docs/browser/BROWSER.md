@@ -2106,3 +2106,63 @@ Limites : 4 onglets maximum ; pas de `Ctrl+Shift+Tab` distinct (l'octet
 precedent 16 partage avec `Ctrl+P`) ; le zoom est global au site (pas par
 onglet) ; la recherche ne gere pas encore Maj+Entree pour le resultat
 precedent.
+
+## Lot navigateur 0.1.907 : telechargements, favoris et recherche locale
+
+Base : main 0.1.906 (`f02e33a`), lot integre sur main en 0.1.907.
+Ce lot complete ce qui manquait a l'usage reel du navigateur :
+
+- Telechargements : un lien `<a download href="...">` est marque dans le
+  rendu graphique (`g_href_dl`, `g_href_register_ex`) et un clic dessus lance
+  `download_url()` au lieu de naviguer ; le panneau Telechargements s'ouvre
+  avec la carte de progression (nom, barre, pourcentage, vitesse, Pause /
+  Annuler) puis la liste affiche le nom, la taille, la date, l'etat
+  `Termine` / `Echec` et le bouton `Ouvrir` (bouton et nom décales hors de la
+  barre laterale). Les echecs sont persistes dans `/browser.ini`
+  (`[downloadfail]`) et reaffiches avec l'etat `Echec` apres redemarrage ;
+  les entrees reussies restent lues sur le disque dans `/Telechargements/`.
+  Les zones de clic Pause/Annuler suivent la nouvelle position des boutons.
+- Favoris : `Ctrl+D` ajoute toujours titre + URL dans la barre sous la barre
+  d'adresse ; le clic droit sur un element de la barre le supprime
+  (`browser: favorite remove ...`) en plus de la page `about:favoris`. Le
+  chargement au demarrage journalise `browser: favorites loaded N` et les
+  favoris restent dans `/browser.ini` (`[bookmarks]`).
+- Recherche : `/browser.ini` accepte une section `[search]` avec `url=...`
+  (prefixe du moteur, par defaut DuckDuckGo HTML si vide) ; un mot sans point
+  ni barre oblique tape dans la barre d'adresse interroge ce moteur local
+  (`browser: address search <url>`), tandis qu'une vraie URL garde la
+  navigation normale. La valeur est conservee par `ini_save()`.
+- Harnais QEMU : `tools/qemu/qemu-desktop.py` mappe `[` et `]` dans `KEYMAP`
+  pour taper les noms de sections de `/browser.ini` depuis le terminal.
+
+Preuve QEMU dediee `tools/tests/edge-downloads-favoris-recherche.py` (port
+8091, serveur local page.html/f2.html/fichier.bin/search, deux demarrages sur
+le meme disque) :
+- `<a download href="/fichier.bin">` : le serveur sert 400 000 octets, le
+  panneau s'ouvre, la capture de progression montre la carte
+  `Telechargement : fichier.bin` a 7 % (33 Ko/s), puis la liste affiche
+  `fichier.bin 400000 o ... Termine` avec `Ouvrir` et `Supprimer` ;
+- barre d'adresse : `ordinateur` (mot seul) -> `browser: address search
+  http://10.0.2.2:8091/search?q=ordinateur` et page `Recherche locale:
+  ordinateur` ; `http://10.0.2.2:8091/f2.html` navigue normalement ;
+- favoris : `Ctrl+D` sur page.html puis f2.html -> deux elements dans la
+  barre ; clic sur le premier -> `Page Telechargement`, clic sur le second ->
+  `Favori Deux` ;
+- redemarrage : `browser: favorites loaded 2`, `edge://downloads` relit
+  `/Telechargements` sur le disque (`fichier.bin 400000 o TERMINE`), puis un
+  clic droit sur le second favori le supprime (`browser: favorite remove
+  http://10.0.2.2:8091/f2.html`) ;
+- resultat : `EDGE DOWNLOADS FAVORIS RECHERCHE TEST OK` (rc=0) ; captures
+  reelles `captures/edge-downloads-favoris-1-page.png`,
+  `-2-progression.png`, `-3-liste-termine.png`, `-4-recherche-locale.png`,
+  `-5-deux-favoris.png`, `-6-clic-favori-1.png`, `-7-retour-favori-2.png`,
+  `-8-favoris-recharges.png`, `-9-fichier-sur-disque.png`,
+  `-10-suppression-clic-droit.png` (1024x768) ouvertes apres le passage du
+  test.
+
+Limites : un seul telechargement actif a la fois (pas de file parallele) ;
+`<a download>` n'utilise pas l'attribut `download="nom"` pour renommer le
+fichier ; le moteur de recherche local de test n'est actif que si
+`/browser.ini` contient `[search] url=...` (DuckDuckGo HTML par defaut) ;
+la suppression par clic droit n'affiche pas de menu contextuel.
+
