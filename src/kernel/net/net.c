@@ -59,7 +59,7 @@ static int      req_port;
 static uint8_t  req_dst_ip[4];
 static int      req_dns_pending;
 static int      req_dns_done;
-static char     req_post[4096];
+static char     req_post[65536];
 static int      req_post_len;
 /* Lot 17 : proxy HTTP (http://hote:port) et cible absolue de la requete. */
 static int      proxy_cfg_on;
@@ -163,7 +163,8 @@ static void st_finish(int ok, int stage, int code, const char *detail)
     /* The request is over (or failed): the next HTTPS exchange must not
      * inherit this request's opt-in HTTP/2 offer. */
     tls_set_http2(0);
-    tls_set_http2_second(NULL, NULL);
+    tls_set_http2_streams(NULL, NULL, 0);
+    tls_set_http2_follow(0);
 }
 
 void net_status_info(struct wc_net_status *out)
@@ -1300,16 +1301,21 @@ int net_start_request(const char *method, int secure, const char *url,
                          method, resume_offset > 0);
 }
 
-/* Lot 19/20 : two requests multiplexed on one HTTP/2 connection. */
-int net_start_request_h2_pair(const char *method, const char *url1,
-                              const char *dest1, const char *body, int len,
-                              uint64_t resume_offset,
-                              const char *path2, const char *dest2)
+/* Lot 19/20/21 : 2 a 8 requetes multiplexees sur une connexion HTTP/2. */
+int net_start_request_h2_multi(const char *method, const char *url1,
+                               const char *dest1, const char *body, int len,
+                               uint64_t resume_offset, int follow,
+                               const char *const *paths, const char *const *dests,
+                               int nstreams)
 {
-    tls_set_http2_second(path2, dest2);
+    tls_set_http2_streams(paths, dests, nstreams);
+    tls_set_http2_follow(follow);
     int r = queue_request(1, url1, dest1, body, len, resume_offset, 0,
                           method, resume_offset > 0);
-    if (r == 0) tls_set_http2_second(NULL, NULL);
+    if (r == 0) {
+        tls_set_http2_streams(NULL, NULL, 0);
+        tls_set_http2_follow(0);
+    }
     return r;
 }
 

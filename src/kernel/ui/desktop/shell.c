@@ -1341,17 +1341,20 @@ static void redir_write(const char *s, uint64_t n)
  * by name rather than leaving the prompt wedged behind a stage that will never
  * return.
  *
- * Two 32 KiB buffers take turns. Stage 1 captures into A while stage 2 reads A
- * and captures into B, so a stage never writes over the bytes it is reading.
- * A stage that produces more than PIPE_BUF_MAX is truncated *and says so*: a
- * silently dropped tail would be a pipeline lying about what the next command
- * was actually given. */
-#define PIPE_BUF_MAX    32768
-#define PIPE_MAX_STAGES 8
+ * Two buffers take turns. Stage 1 captures into A while stage 2 reads A and
+ * captures into B, so a stage never writes over the bytes it is reading.
+ * Lot 21 : les deux tampons sont alloues sur le tas et grandissent par
+ * doublement a partir de 32 Kio, jusqu'a PIPE_BUF_MAX (4 Mio) ; le nombre
+ * d'etages n'est plus plafonne a 8. Un etage qui produit plus de PIPE_BUF_MAX
+ * est tronque *et le dit* : un tail perdu en silence serait un tube qui ment
+ * sur ce que la commande suivante a recu. */
+#define PIPE_BUF_START  32768
+#define PIPE_BUF_MAX    4194304
 #define PIPE_CMD_MAX    1024
 #define PIPE_SPIN_MAX   200000   /* visits a stage gets before we stop it      */
 
-static char     pipe_buf[2][PIPE_BUF_MAX];
+static char    *pipe_buf[2];
+static uint64_t pipe_cap[2];
 static uint64_t pipe_bytes[2];
 static int      pipe_slot;        /* buffer the next capture writes into       */
 static int      pipe_capture;     /* 1 while a stage's stdout is being kept    */
@@ -1367,7 +1370,25 @@ static int      popen_sink = -1;
 
 static void pipe_append(const char *s, uint64_t n)
 {
-    uint64_t room = PIPE_BUF_MAX - pipe_bytes[pipe_slot];
+    if (n > 0 && pipe_bytes[pipe_slot] + n > pipe_cap[pipe_slot]) {
+        uint64_t want = pipe_cap[pipe_slot] ? pipe_cap[pipe_slot] : PIPE_BUF_START;
+        while (want < pipe_bytes[pipe_slot] + n && want < PIPE_BUF_MAX)
+            want *= 2;
+        if (want > PIPE_BUF_MAX)
+            want = PIPE_BUF_MAX;
+        if (want > pipe_cap[pipe_slot]) {
+            char *nb = (char *)kmalloc((size_t)want);
+            if (nb != NULL) {
+                for (uint64_t i = 0; i < pipe_bytes[pipe_slot]; i++)
+                    nb[i] = pipe_buf[pipe_slot][i];
+                if (pipe_buf[pipe_slot] != NULL)
+                    kfree(pipe_buf[pipe_slot]);
+                pipe_buf[pipe_slot] = nb;
+                pipe_cap[pipe_slot] = want;
+            }
+        }
+    }
+    uint64_t room = pipe_cap[pipe_slot] - pipe_bytes[pipe_slot];
 
     if (n > room) {
         n = room;
@@ -1977,8 +1998,12 @@ static int shell_path(const char *in, char *out, int cap);
 static int shell_is_dir(const char *path);
 static int is_word(const char *line, const char *kw);
 
+static int set_a_line(const char *w);
 static int pipe_present(const char *line, int len)
 {
+    /* Lot 21 : `set /a N|=1` porte un | logique, ce n'est pas un tube. */
+    if (set_a_line(line))
+        return 0;
     int q = 0;
     for (int i = 0; i < len; i++) {
         if (line[i] == '"') { q = !q; continue; }
@@ -2000,31 +2025,28 @@ static int pipe_refused(const char *why)
 
 static int pipeline_run(char *line, int len)
 {
-    int starts[PIPE_MAX_STAGES], ends[PIPE_MAX_STAGES], stages = 0;
-    int start = 0;
+    int stages = 0;
 
-    int quote = 0;
-    for (int i = 0;; i++) {
-        if (i < len && line[i] == '"') { quote = !quote; continue; }
-        if (i < len && (line[i] != '|' || quote))
-            continue;
-        if (stages >= PIPE_MAX_STAGES)
-            return pipe_refused("at most 8 commands");
-
-        int s = start, e = i;
-        while (s < e && line[s] == ' ')
-            s++;
-        while (e > s && line[e - 1] == ' ')
-            e--;
-        if (e == s)
-            return pipe_refused("empty command");
-
-        starts[stages] = s;
-        ends[stages] = e;
-        stages++;
-        if (i >= len)
-            break;
-        start = i + 1;
+    /* Premier passage : compter les etages et refuser le vide. Aucun tableau
+     * fixe n'est necessaire, donc plus de plafond a 8 etages (lot 21). */
+    {
+        int start = 0, quote = 0;
+        for (int i = 0;; i++) {
+            if (i < len && line[i] == '"') { quote = !quote; continue; }
+            if (i < len && (line[i] != '|' || quote))
+                continue;
+            int s = start, e = i;
+            while (s < e && line[s] == ' ')
+                s++;
+            while (e > s && line[e - 1] == ' ')
+                e--;
+            if (e == s)
+                return pipe_refused("empty command");
+            stages++;
+            if (i >= len)
+                break;
+            start = i + 1;
+        }
     }
 
     if (stages < 2)
@@ -2041,14 +2063,24 @@ static int pipeline_run(char *line, int len)
     pipe_in_pos = 0;
     pipe_in_bound = 0;
 
-    for (int k = 0; k < stages; k++) {
+    int k = 0, start = 0, quote = 0;
+    for (int i = 0;; i++) {
+        if (i < len && line[i] == '"') { quote = !quote; continue; }
+        if (i < len && (line[i] != '|' || quote))
+            continue;
+        int s = start, e = i;
+        while (s < e && line[s] == ' ')
+            s++;
+        while (e > s && line[e - 1] == ' ')
+            e--;
+        {
         int last = (k == stages - 1);
         char cmd[PIPE_CMD_MAX];
-        int clen = ends[k] - starts[k];
+        int clen = e - s;
         if (clen > PIPE_CMD_MAX - 1)
             clen = PIPE_CMD_MAX - 1;
-        for (int i = 0; i < clen; i++)
-            cmd[i] = line[starts[k] + i];
+        for (int q = 0; q < clen; q++)
+            cmd[q] = line[s + q];
         cmd[clen] = '\0';
 
         pipe_bytes[pipe_slot] = 0;
@@ -2072,16 +2104,14 @@ static int pipeline_run(char *line, int len)
             pipe_capture = 0;
             input_end();
             pipe_slot ^= 1;
-            continue;
-        }
+        } else {
         int r = redir_begin(cmd, &ilen);
         if (r < 0) {
             input_end();
             redir_end();
             pipe_capture = 0;
             pipe_slot ^= 1;
-            continue;
-        }
+        } else {
         int stage_redirected = (redir_fd >= 0 || redir_fd == -2);
         pipe_capture = !last && !stage_redirected;
 
@@ -2116,6 +2146,13 @@ static int pipeline_run(char *line, int len)
             serial_write(" bytes\n");
         }
         pipe_slot ^= 1;
+        }
+        }
+        }
+        k++;
+        if (i >= len)
+            break;
+        start = i + 1;
     }
 
     pipe_in_bound = 0;
@@ -2123,6 +2160,14 @@ static int pipeline_run(char *line, int len)
     pipe_in_len = 0;
     pipe_in_pos = 0;
     pipe_running = 0;
+    for (int b = 0; b < 2; b++) {
+        if (pipe_buf[b] != NULL) {
+            kfree(pipe_buf[b]);
+            pipe_buf[b] = NULL;
+        }
+        pipe_cap[b] = 0;
+        pipe_bytes[b] = 0;
+    }
     serial_write("shell: pipeline done\n");
     return 1;
 }
@@ -8388,12 +8433,15 @@ static int curl_load_cookie_file(const char *path, char *out, int cap)
 static void cmd_curl(int argc, const char *const *argv)
 {
     const char *url = NULL, *out = NULL, *method = NULL;
-    const char *url2 = NULL, *out2 = NULL;
-    int nouts = 0;
+    /* Lot 21 : jusqu'a CURL_MAX_STREAMS URL/-o dans un seul appel multiplex. */
+    #define CURL_MAX_STREAMS 8
+    const char *urls[CURL_MAX_STREAMS];
+    const char *outs[CURL_MAX_STREAMS];
+    int nurls = 0, nouts = 0;
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
-    static char form[4096];
+    static char form[65536];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
     int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
@@ -8407,8 +8455,8 @@ static void cmd_curl(int argc, const char *const *argv)
         const char *a = argv[i];
         if ((ci_equal(a, "-o") || ci_equal(a, "--output")) && i + 1 < argc) {
             const char *ov = argv[++i];
-            if (nouts == 0) out = ov;
-            else if (nouts == 1) out2 = ov;
+            if (nouts < CURL_MAX_STREAMS)
+                outs[nouts] = ov;
             nouts++;
             continue;
         }
@@ -8479,9 +8527,19 @@ static void cmd_curl(int argc, const char *const *argv)
             shell_set_errorlevel(2);
             return;
         }
-        if (url == NULL) url = a;
-        else if (url2 == NULL) url2 = a;
+        if (nurls < CURL_MAX_STREAMS)
+            urls[nurls] = a;
+        nurls++;
     }
+    if (nurls > CURL_MAX_STREAMS || nouts > CURL_MAX_STREAMS) {
+        put_line("CURL: TROP D'URL OU DE SORTIES (8 MAX).");
+        serial_write("shell: curl refused - too many urls exit=2\n");
+        curl_cleanup();
+        shell_set_errorlevel(2);
+        return;
+    }
+    if (nurls > 0) url = urls[0];
+    if (nouts > 0) out = outs[0];
     if (url == NULL || !headers_ok) {
         put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-T FICHIER] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-m SEC] [-k] [-I] [-f] <URL>");
         serial_write(headers_ok ? "shell: curl refused - usage exit=2\n"
@@ -8545,7 +8603,6 @@ static void cmd_curl(int argc, const char *const *argv)
         serial_write("shell: curl http2 unsupported - using HTTP/1.1\n");
     }
     if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : (upload_file != NULL ? "PUT" : "GET"));
-    (void)follow;
     char dest[160];
     if (out != NULL) {
         if (curl_vfs_path(out, dest, sizeof dest) != 0) {
@@ -8560,47 +8617,61 @@ static void cmd_curl(int argc, const char *const *argv)
         int k = 0; for (; def[k]; k++) dest[k] = def[k]; dest[k] = '\0';
     }
     int pair_mode = 0;
-    char path2[512], dest2[160];
-    path2[0] = '\0'; dest2[0] = '\0';
-    if (url2 != NULL && http2_asked && strncmp(url, "https://", 8) == 0 &&
-        strncmp(url2, "https://", 8) == 0) {
+    char mpaths[CURL_MAX_STREAMS][512];
+    char mdests[CURL_MAX_STREAMS][160];
+    int mux_streams = 0;
+    mpaths[0][0] = '\0';
+    mdests[0][0] = '\0';
+    if (nurls >= 2 && http2_asked) {
+        int ok = (strncmp(url, "https://", 8) == 0);
         int p1 = 8; while (url[p1] && url[p1] != '/') p1++;
-        int p2 = 8; while (url2[p2] && url2[p2] != '/') p2++;
-        if (p1 == p2 && strncmp(url, url2, (size_t)p1) == 0) {
-            if (out2 == NULL || out2[0] == '\0') {
-                put_line("CURL: DEUX SORTIES -o REQUISES POUR HTTP/2 MULTIPLEXE.");
+        for (int u = 1; u < nurls && ok; u++) {
+            if (strncmp(urls[u], "https://", 8) != 0) { ok = 0; break; }
+            int pu = 8; while (urls[u][pu] && urls[u][pu] != '/') pu++;
+            if (pu != p1 || strncmp(url, urls[u], (size_t)p1) != 0) ok = 0;
+        }
+        if (ok) {
+            /* Lot 21 : 2 a 8 flux sur une connexion, -L suivi par flux dans
+             * tls.c (memes origine et connexion), corps et reponses etendus. */
+            if (nouts < nurls) {
+                put_line("CURL: UNE SORTIE -o PAR URL REQUISE POUR HTTP/2 MULTIPLEXE.");
                 serial_write("shell: curl refused - multiplex needs two -o exit=2\n");
                 curl_cleanup();
                 shell_set_errorlevel(2);
                 return;
             }
-            /* Lot 20 : POST/PUT (-d/-T), reprise (-C), HEAD (-I) et proxy
-             * CONNECT marchent sur les deux flux ; -L reste refuse en
-             * multiplexe (une redirection par flux demanderait deux nouvelles
-             * requetes sur la meme connexion). */
-            if (follow) {
-                put_line("CURL: MULTIPLEX HTTP/2 SANS -L.");
-                serial_write("shell: curl refused - multiplex options exit=2\n");
-                curl_cleanup();
-                shell_set_errorlevel(2);
-                return;
+            for (int u = 1; u < nurls; u++) {
+                int pu = 8; while (urls[u][pu] && urls[u][pu] != '/') pu++;
+                const char *pp = urls[u] + pu;
+                if (pp[0] != '/') { mpaths[u][0] = '/'; mpaths[u][1] = '\0'; }
+                else {
+                    int k = 0;
+                    while (pp[k] && k < (int)sizeof mpaths[u] - 1) { mpaths[u][k] = pp[k]; k++; }
+                    mpaths[u][k] = '\0';
+                }
+                if (curl_vfs_path(outs[u], mdests[u], sizeof mdests[u]) != 0) {
+                    put_line("CURL: FICHIER DE SORTIE INVALIDE.");
+                    serial_write("shell: curl refused - bad output path exit=23\n");
+                    curl_cleanup();
+                    shell_set_errorlevel(23);
+                    return;
+                }
             }
-            const char *pp = url2 + p2;
-            if (pp[0] != '/') { path2[0] = '/'; path2[1] = '\0'; }
-            else {
-                int k = 0;
-                while (pp[k] && k < (int)sizeof path2 - 1) { path2[k] = pp[k]; k++; }
-                path2[k] = '\0';
-            }
-            if (curl_vfs_path(out2, dest2, sizeof dest2) != 0) {
-                put_line("CURL: FICHIER DE SORTIE INVALIDE.");
-                serial_write("shell: curl refused - bad output path exit=23\n");
-                curl_cleanup();
-                shell_set_errorlevel(23);
-                return;
-            }
+            mux_streams = nurls;
             pair_mode = 1;
+        } else if (nurls > 2) {
+            put_line("CURL: MULTIPLEX HTTP/2 : MEME HOTE ET MEME PORT REQUIS.");
+            serial_write("shell: curl refused - multiplex needs same origin exit=2\n");
+            curl_cleanup();
+            shell_set_errorlevel(2);
+            return;
         }
+    } else if (nurls > 2) {
+        put_line("CURL: PLUSIEURS URL REQUIERENT --HTTP2 EN HTTPS.");
+        serial_write("shell: curl refused - multiple urls need http2 exit=2\n");
+        curl_cleanup();
+        shell_set_errorlevel(2);
+        return;
     }
     char jar_dest[160];
     jar_dest[0] = '\0';
@@ -8647,7 +8718,7 @@ static void cmd_curl(int argc, const char *const *argv)
     if (upload_file != NULL) {
         /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
          * les octets a partir de N partent, avec Content-Range. */
-        static char upbuf[4096];
+        static char upbuf[65536];
         int un = shell_file_read(upload_file, upbuf, (int)sizeof upbuf);
         if (un < 0) {
             put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
@@ -8708,13 +8779,22 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
     tls_set_insecure(sec && insecure);
     tls_set_http2(sec && http2_asked);
+    tls_set_http2_follow(follow);
     if (proxy_used) net_set_proxy(proxy_host, proxy_port);
     else net_clear_proxy();
     int started;
     if (pair_mode) {
-        const char *fetchdest2 = dest2[0] == '/' ? dest2 + 1 : dest2;
-        started = net_start_request_h2_pair(method, url, fetchdest, form, form_len,
-                                             resume_off, path2, fetchdest2);
+        const char *relpaths[CURL_MAX_STREAMS];
+        const char *fetchdests[CURL_MAX_STREAMS];
+        relpaths[0] = NULL;
+        fetchdests[0] = fetchdest;
+        for (int u = 1; u < mux_streams; u++) {
+            relpaths[u] = mpaths[u];
+            fetchdests[u] = mdests[u][0] == '/' ? mdests[u] + 1 : mdests[u];
+        }
+        started = net_start_request_h2_multi(method, url, fetchdest, form, form_len,
+                                             resume_off, follow, relpaths, fetchdests,
+                                             mux_streams);
     } else {
         started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
     }
@@ -8743,6 +8823,7 @@ static void cmd_curl(int argc, const char *const *argv)
     int hdr_count = http_extra_header_count();
     int h2_used = tls_http2_used();
     tls_set_http2(0);
+    tls_set_http2_follow(0);
     curl_cleanup();
 
     /* Codes de sortie de curl : 0 ok, 2 usage, 3 URL, 6 DNS, 7 connexion,
@@ -8767,8 +8848,10 @@ static void cmd_curl(int argc, const char *const *argv)
     }
     if (exit_code == 0 && !head && st.bytes > 0 && !vfs_exists(dest))
         exit_code = 23;
-    if (exit_code == 0 && pair_mode && !vfs_exists(dest2))
-        exit_code = 23;
+    if (exit_code == 0 && pair_mode) {
+        for (int u = 1; u < mux_streams; u++)
+            if (!vfs_exists(mdests[u])) exit_code = 23;
+    }
     int jar_count = http_cookie_count();
     if (jar_dest[0] != '\0' && curl_save_jar(jar_dest) != 0 && exit_code == 0)
         exit_code = 23;
@@ -8808,7 +8891,10 @@ static void cmd_curl(int argc, const char *const *argv)
         serial_write(":");
         serial_write_dec((uint64_t)proxy_port);
     }
-    if (pair_mode) serial_write(" streams=2");
+    if (pair_mode) {
+        serial_write(" streams=");
+        serial_write_dec((uint64_t)mux_streams);
+    }
     serial_write(h2_used ? " http2=1" : " http2=0");
     serial_write("\n");
     tls_set_insecure(0);

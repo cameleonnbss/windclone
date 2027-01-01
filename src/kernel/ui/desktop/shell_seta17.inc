@@ -381,29 +381,58 @@ static int do_set_a(const char *arg, const char *who)
 {
     while (*arg == ' ') arg++;
     char name[BAT_ENV_NAME];
-    int nlen = 0, is_assign = 0;
-    const char *eq = NULL;
-    for (const char *q = arg; *q != '\0'; q++) {
-        if (*q == '=') { eq = q; break; }
-        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
-              (*q >= '0' && *q <= '9') || *q == '_' || *q == ' ' || *q == '\t'))
-            break;
-    }
-    if (eq != NULL) {
-        const char *e = eq;
-        while (e > arg && (e[-1] == ' ' || e[-1] == '\t')) e--;
-        for (const char *q = arg; q < e && nlen < BAT_ENV_NAME - 1; q++)
-            if (*q != ' ' && *q != '\t') name[nlen++] = *q;
-        name[nlen] = '\0';
-        if (nlen > 0) {
+    int nlen = 0, is_assign = 0, opw = 0;
+    char op1 = 0, op2 = 0;
+    const char *expr = arg;
+    /* Lot 21 : formes composees (+=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=).
+     * Le nom est lu en tete, puis l'operateur d'affectation ; une expression
+     * seule (sans '=' apres le nom) garde le chemin d'evaluation direct. */
+    {
+        const char *q = arg;
+        const char *ns = q;
+        while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+               (*q >= '0' && *q <= '9') || *q == '_') q++;
+        int nl = (int)(q - ns);
+        const char *after = q;
+        while (*after == ' ' || *after == '\t') after++;
+        if (after[0] == '=') opw = 1;
+        else if ((after[0] == '+' || after[0] == '-' || after[0] == '*' || after[0] == '/' ||
+                  after[0] == '%' || after[0] == '&' || after[0] == '|' || after[0] == '^') &&
+                 after[1] == '=') { op1 = after[0]; opw = 2; }
+        else if (((after[0] == '<' && after[1] == '<') ||
+                  (after[0] == '>' && after[1] == '>')) && after[2] == '=') {
+            op1 = after[0]; op2 = after[0]; opw = 3;
+        }
+        if (opw > 0 && nl > 0 && nl < BAT_ENV_NAME) {
             int ok = 1;
-            for (int k = 0; k < nlen; k++)
-                if (!((name[k] >= 'a' && name[k] <= 'z') || (name[k] >= 'A' && name[k] <= 'Z') ||
-                      (name[k] >= '0' && name[k] <= '9') || name[k] == '_')) ok = 0;
-            if (ok) is_assign = 1;
+            for (int k = 0; k < nl; k++) {
+                char ch = ns[k];
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                      (ch >= '0' && ch <= '9') || ch == '_')) ok = 0;
+            }
+            if (ok) {
+                for (int k = 0; k < nl; k++) name[k] = ns[k];
+                nlen = nl;
+                name[nlen] = '\0';
+                is_assign = 1;
+                expr = after + opw;
+            }
         }
     }
-    const char *expr = is_assign ? eq + 1 : arg;
+    static char ewrap[4096];
+    if (is_assign && opw > 1) {
+        int e = 0;
+        ewrap[e++] = '(';
+        for (int k = 0; k < nlen && e < 60; k++) ewrap[e++] = name[k];
+        ewrap[e++] = ')';
+        ewrap[e++] = op1;
+        if (op2 != 0) ewrap[e++] = op2;
+        ewrap[e++] = '(';
+        for (int k = 0; expr[k] != '\0' && e < (int)sizeof ewrap - 2; k++) ewrap[e++] = expr[k];
+        ewrap[e++] = ')';
+        ewrap[e] = '\0';
+        expr = ewrap;
+    }
     struct seta c; c.p = expr; c.bad = 0; c.why = 0;
     int64_t v = seta_expr(&c);
     seta_ws(&c);

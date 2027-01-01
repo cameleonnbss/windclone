@@ -1,0 +1,89 @@
+listening 8443 alpn=h2 lot21
+conn=0 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+client frame type=4 flags=0x0 stream=0 len=18
+client frame type=8 flags=0x0 stream=0 len=4
+client frame type=1 flags=0x5 stream=1 len=35
+headers stream=1 hex=82874186081702e25c5f44032f6d317a8de46aa4bd41ea2b005c2bbc067f53032a2f2a
+client frame type=1 flags=0x5 stream=3 len=10
+headers stream=3 hex=8287c144032f6d32c0bf
+client frame type=1 flags=0x5 stream=5 len=10
+headers stream=5 hex=8287c244032f6d33c1c0
+client frame type=1 flags=0x5 stream=7 len=10
+headers stream=7 hex=8287c344032f6d34c2c1
+conn=0 streams=1,3,5,7
+conn=0 followup type=4 flags=0x1 stream=0 len=0
+conn=0 followup type=8 flags=0x0 stream=0 len=4
+conn=0 followup type=8 flags=0x0 stream=1 len=4
+conn=0 followup type=8 flags=0x0 stream=0 len=4
+conn=0 followup type=8 flags=0x0 stream=3 len=4
+conn=0 followup type=8 flags=0x0 stream=0 len=4
+conn=0 followup type=8 flags=0x0 stream=5 len=4
+conn=1 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+client frame type=4 flags=0x0 stream=0 len=18
+client frame type=8 flags=0x0 stream=0 len=4
+client frame type=1 flags=0x5 stream=1 len=36
+headers stream=1 hex=82874186081702e25c5f448462334c1f7a8de46aa4bd41ea2b005c2bbc067f53032a2f2a
+client frame type=1 flags=0x5 stream=3 len=11
+headers stream=3 hex=8287c1448462334c2fc0bf
+conn=1 streams=1,3
+conn=1 big_second=98329
+conn=1 followup type=4 flags=0x1 stream=0 len=0
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=1 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=1 followup type=8 flags=0x0 stream=0 len=4
+conn=1 followup type=8 flags=0x0 stream=3 len=4
+conn=2 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+conn=2 client frame type=4 flags=0x0 stream=0 len=18
+conn=2 client frame type=8 flags=0x0 stream=0 len=4
+conn=2 client frame type=1 flags=0x4 stream=1 len=89
+conn=2 client frame type=1 flags=0x4 stream=3 len=14
+conn=2 client frame type=0 flags=0x1 stream=1 len=9823
+conn=2 client frame type=0 flags=0x0 stream=3 len=6358
+conn=2 client frame type=0 flags=0x1 stream=3 len=3465
+conn=2 echo stream=1 bytes=9823
+conn=2 echo stream=3 bytes=9823
+conn=2 followup type=4 flags=0x1 stream=0 len=0
+conn=2 followup type=8 flags=0x0 stream=0 len=4
+conn=2 followup type=8 flags=0x0 stream=1 len=4
+conn=2 followup type=8 flags=0x0 stream=0 len=4
+conn=2 followup type=8 flags=0x0 stream=1 len=4
+conn=2 followup type=8 flags=0x0 stream=0 len=4
+conn=2 followup type=8 flags=0x0 stream=3 len=4
+conn=3 preface=PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
+client frame type=4 flags=0x0 stream=0 len=18
+client frame type=8 flags=0x0 stream=0 len=4
+client frame type=1 flags=0x5 stream=1 len=37
+headers stream=1 hex=82874186081702e25c5f448562c2c86b037a8de46aa4bd41ea2b005c2bbc067f53032a2f2a
+client frame type=1 flags=0x5 stream=3 len=12
+headers stream=3 hex=8287c1448562c2c86b05c0bf
+conn=3 302 stream=1 loc=/final1
+conn=3 302 stream=3 loc=/final2
+client frame type=4 flags=0x1 stream=0 len=0
+client frame type=1 flags=0x5 stream=5 len=12
+headers stream=5 hex=8287c244856253543a03c1c0
+client frame type=1 flags=0x5 stream=7 len=12
+headers stream=7 hex=8287c344856253543a05c2c1
+conn=3 follow stream=5 path#1
+conn=3 follow stream=7 path#2
+conn=3 followup type=8 flags=0x0 stream=0 len=4
+conn=3 followup type=8 flags=0x0 stream=5 len=4

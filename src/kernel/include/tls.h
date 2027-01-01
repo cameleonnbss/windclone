@@ -39,7 +39,9 @@ void tls_set_insecure(int on);
  * HTTP/2 (HPACK + frames), otherwise it falls back to HTTP/1.1. */
 void tls_set_http2(int on);
 /* Lot 19 : add a second GET on the same h2 connection (path + VFS dest). */
-void tls_set_http2_second(const char *path, const char *dest);
+/* Lot 21 : flux HTTP/2 2..n (chemins et destinations) et suivi des 3xx. */
+void tls_set_http2_streams(const char *const *paths, const char *const *dests, int n);
+void tls_set_http2_follow(int on);
 /* 1 when the most recent tls_start() completed a response over HTTP/2. */
 int tls_http2_used(void);
 

@@ -94,13 +94,16 @@ int net_start_https_post(const char *url, const char *dest, const char *body, in
 int net_start_request(const char *method, int secure, const char *url,
                       const char *dest, const char *body, int len,
                       uint64_t resume_offset);
-/* Lot 19/20 : two requests multiplexed as streams 1 and 3 of one HTTP/2
- * connection (same host/port; path2 is the second request path). Lot 20 adds
- * an optional body (POST/PUT), resume offset and HEAD. */
-int net_start_request_h2_pair(const char *method, const char *url1,
-                              const char *dest1, const char *body, int len,
-                              uint64_t resume_offset,
-                              const char *path2, const char *dest2);
+/* Lot 19/20/21 : jusqu'a 8 requetes multiplexees (flux 1,3,5,...) sur une
+ * connexion HTTP/2 (meme hote et meme port). paths[1..n-1]/dests[1..n-1]
+ * portent les chemins et fichiers des flux suivants. body/len s'appliquent a
+ * tous les flux (POST/PUT), resume_offset aussi ; follow suit les 3xx par
+ * flux sur la meme connexion (5 sauts maximum). */
+int net_start_request_h2_multi(const char *method, const char *url1,
+                               const char *dest1, const char *body, int len,
+                               uint64_t resume_offset, int follow,
+                               const char *const *paths, const char *const *dests,
+                               int nstreams);
 
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
