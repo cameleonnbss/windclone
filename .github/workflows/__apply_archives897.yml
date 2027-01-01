@@ -1,0 +1,24 @@
+name: apply lot897
+on:
+  push:
+    branches: [ freebuff/unix-archives-0.1.841 ]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-archives-0.1.841
+      - name: apply
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/lot897.tar.gz https://envs.sh/kU9Kl2qy.gz
+          echo "6bf0f72e0c121bba23d8ef11534218050289f5109df1f810aa36b7b80e8b1588  /tmp/lot897.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/lot897.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Makefile src/kernel/include/version.h src/user/bz2_wc.c src/user/bzip2.c src/user/unzip.c src/user/xz.c src/user/zip.c tests/host/compress_host_tests.sh tools/build/mkinitrd.sh docs/system/UNIX.md docs/dev/COORDINATION.md
+          git commit -m "Base Unix 0.1.897 : archives ZIP et compression bzip2/xz (#324)"
+          git push origin HEAD:freebuff/unix-archives-0.1.841
