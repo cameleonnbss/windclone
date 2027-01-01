@@ -1091,18 +1091,18 @@ static const entry_t table[] = {
     { "Couper", "Couper", "Cut" },
     { "Copier", "Copier", "Copy" },
     { "Coller", "Coller", "Paste" },
-    { "Tout selectionner", "Tout selectionner", "Select all" },
+    { "Tout sélectionner", "Tout sélectionner", "Select all" },
     { "Fermer l'onglet", "Fermer l'onglet", "Close tab" },
     { "Diviser", "Diviser", "Split" },
     { "Effacer", "Effacer", "Clear" },
-    { "Fermer la fenetre", "Fermer la fenetre", "Close window" },
+    { "Fermer la fenêtre", "Fermer la fenêtre", "Close window" },
     { "Gérer les fenêtres", "Gérer les fenêtres", "Manage windows" },
     { "Paramètres de la barre des tâches", "Paramètres de la barre des tâches", "Taskbar settings" },
     { "Afficher côte à côte", "Afficher côte à côte", "Show side by side" },
     { "Empiler les fenêtres", "Empiler les fenêtres", "Stack windows" },
-    { "Deplacer", "Deplacer", "Move" },
-    { "AGRANDIR", "AGRANDIR", "Maximize" },
-    { "FERMER", "FERMER", "Close" },
+    { "Déplacer", "Déplacer", "Move" },
+    { "Agrandir", "Agrandir", "Maximize" },
+    { "Fermer", "Fermer", "Close" },
     { NULL, NULL, NULL }
 };
 

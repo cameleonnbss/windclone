@@ -378,6 +378,14 @@ static void kb_extended(uint8_t base)
         kb_enqueue(base == 0x4B ? (char)0x1C : (char)0x1D);
         return;
     }
+    /* Calculator graph: the four arrows pan the grid, not CSI text. */
+    if (desktop_calc_focused() &&
+        (base == 0x48 || base == 0x50 || base == 0x4B || base == 0x4D)) {
+        kb_enqueue(base == 0x48 ? (char)0x1E :
+                   base == 0x50 ? (char)0x1F :
+                   base == 0x4B ? (char)0x1C : (char)0x1D);
+        return;
+    }
     /* xterm CSI encoding for arrows/Home/End/Delete/PageUp/PageDown lives
      * in Rust (src/kernel/rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
     int mod = 0;

@@ -1,5 +1,9 @@
 #ifndef WINDCLONE_VERSION_H
 #define WINDCLONE_VERSION_H
+/* 0.1.866 : lot applis Windows 11 (menus contextuels francais propres, flou
+ * par application visible, Photos et Calculatrice graphique) ; rebase sur
+ * main 0.1.865. */
+
 /* 0.1.865 : navigateur, JS moderne (transformateur Duktape), CSS libcss et
  * glyphes Fluent de la barre d'outils ; integre sur main 0.1.864. */
 
@@ -10,5 +14,5 @@
  * grep --exclude, make $(origin)), shell POSIX, rejeu ISO release. */
 
 /* 0.1.861 : navigateur (:checked, @supports, SVG inline, double-clic onglets). */
-#define WC_VERSION "0.1.865"
+#define WC_VERSION "0.1.866"
 #endif

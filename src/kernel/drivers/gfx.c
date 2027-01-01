@@ -1711,7 +1711,12 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
             lrow[col] = src[sx];
         }
     }
-    int lr = (blur_radius + 3) / 4;
+    /* Quarter-res blur radius: preset 2/4/6/8/10 map to 2/3/4/5/6 so each
+     * per-app radius keeps a distinct, clearly visible blur (0.1.862: the
+     * old /4 rounding made 2 and 4 look nearly identical on screen). */
+    int lr = (blur_radius / 2) + 1;
+    if (lr < 1) lr = 1;
+    if (lr > 12) lr = 12;
     gfx_blur_buffer_gauss(low, lw, lh, lr);
 
     for (int row = 0; row < h; row++) {

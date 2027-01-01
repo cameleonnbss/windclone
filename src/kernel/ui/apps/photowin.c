@@ -90,6 +90,20 @@ static const int zooms[] = { 50, 75, 100, 150, 200 };
 static int effect_mode;         /* 0 normal, 1 black and white, 2 sepia */
 static int backup_valid;
 static uint8_t rgb_backup[P_MAXW * P_MAXH * 3];
+/* Lot 0.1.862 : effets non destructifs sur toute transformation (le fond
+ * sans effet est garde dans rgb_backup), redimensionnement libre en pixels
+ * et recadrage a ratio fixe. */
+static int resize_mode;         /* boite de dimension libre en pixels */
+static int resize_focus;        /* 0 largeur, 1 hauteur */
+static int resize_w, resize_h;
+static int resize_fresh;        /* premier chiffre remplace la valeur */
+static int crop_ratio;          /* 0 libre, 1 1:1, 2 4:3, 3 16:9 */
+static const char *crop_ratio_names[4] = { "libre", "1:1", "4:3", "16:9" };
+static const int crop_ratio_w[4] = { 0, 1, 4, 16 };
+static const int crop_ratio_h[4] = { 0, 1, 3, 9 };
+static void photo_effect_pixels(int mode);
+static void photo_resize_wh(int nw, int nh);
+static void build_status(void);
 static int sort_mode;          /* 0 name, 1 date (newest first) */
 static int slide_idx = 0;
 static const int slide_secs[] = { 3, 5, 10 };
@@ -535,7 +549,7 @@ static int load_current(void)
     img_fmt = 0;
     crop_mode = 0; crop_active = 0; crop_drag = 0; ptr_down = 0;
     flip_h_state = 0; flip_v_state = 0;
-    effect_mode = 0; backup_valid = 0;
+    effect_mode = 0; backup_valid = 0; resize_mode = 0; crop_ratio = 0;
     last_img_x = last_img_y = last_img_w = last_img_h = 0;
     if (sel < 0 || sel >= count) { build_status(); view_dirty = 1; return 0; }
     struct p_item *it = &items[sel];
@@ -560,6 +574,8 @@ static int load_current(void)
         img_h = dims % 65536;
         img_fmt = it->fmt;
         have_image = 1;
+        memcpy(rgb_backup, rgb, (size_t)img_w * img_h * 3);
+        backup_valid = 1;
     } else {
         serial_write("photo: decode failed "); serial_write(it->path); serial_write("\n");
     }
@@ -685,6 +701,8 @@ static void raw_to_oriented(int ox, int oy, int *sx, int *sy)
 static void photo_flip(int horizontal)
 {
     if (!active || !have_image) return;
+    size_t bn = (size_t)img_w * img_h * 3;
+    if (backup_valid) memcpy(rgb, rgb_backup, bn);
     int bw, bh;
     view_dims(&bw, &bh);
     for (int oy = 0; oy < img_h; oy++) {
@@ -706,8 +724,12 @@ static void photo_flip(int horizontal)
     }
     if (horizontal) flip_h_state = !flip_h_state;
     else flip_v_state = !flip_v_state;
-    effect_mode = 0;
-    backup_valid = 0;
+    memcpy(rgb_backup, rgb, bn);
+    backup_valid = 1;
+    if (effect_mode) {
+        photo_effect_pixels(effect_mode);
+        serial_write(effect_mode == 1 ? "photo: effect kept bw\n" : "photo: effect kept sepia\n");
+    }
     view_dirty = 1;
     build_status();
     if (horizontal) {
@@ -726,29 +748,17 @@ static uint8_t photo_clamp8(int v)
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
-static void photo_effect_toggle(int mode)
+/* Applique un effet depuis rgb_backup (pixels sans effet) vers rgb. */
+static void photo_effect_pixels(int mode)
 {
-    if (!active || !have_image) { serial_write("photo: effect ignored\n"); return; }
-    int next = (effect_mode == mode) ? 0 : mode;
     size_t n = (size_t)img_w * img_h;
-    if (next == 0) {
-        if (backup_valid) memcpy(rgb, rgb_backup, n * 3);
-        effect_mode = 0;
-        backup_valid = 0;
-        view_dirty = 1;
-        build_status();
-        serial_write("photo: effect normal\n");
+    if (mode == 0) {
+        memcpy(rgb, rgb_backup, n * 3);
         return;
     }
-    if (effect_mode == 0) {
-        memcpy(rgb_backup, rgb, n * 3);
-        backup_valid = 1;
-    } else if (backup_valid) {
-        memcpy(rgb, rgb_backup, n * 3);
-    }
     for (size_t i = 0; i < n; i++) {
-        int r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
-        if (next == 1) {
+        int r = rgb_backup[i * 3], g = rgb_backup[i * 3 + 1], b = rgb_backup[i * 3 + 2];
+        if (mode == 1) {
             int y = (77 * r + 150 * g + 29 * b) >> 8;
             rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = (uint8_t)y;
         } else {
@@ -757,23 +767,64 @@ static void photo_effect_toggle(int mode)
             rgb[i * 3 + 2] = photo_clamp8((272 * r + 534 * g + 131 * b) >> 10);
         }
     }
+}
+
+static void photo_effect_toggle(int mode)
+{
+    if (!active || !have_image) { serial_write("photo: effect ignored\n"); return; }
+    int next = (effect_mode == mode) ? 0 : mode;
+    size_t n = (size_t)img_w * img_h * 3;
+    if (!backup_valid) {
+        memcpy(rgb_backup, rgb, n);
+        backup_valid = 1;
+    }
+    /* Toujours recalcule depuis l'image sans effet : les effets restent non
+     * destructifs, y compris apres recadrage, retournement ou redimensionnement. */
+    memcpy(rgb, rgb_backup, n);
+    if (next != 0) photo_effect_pixels(next);
     effect_mode = next;
     view_dirty = 1;
     build_status();
-    serial_write(next == 1 ? "photo: effect bw\n" : "photo: effect sepia\n");
+    serial_write(next == 0 ? "photo: effect normal\n" :
+                 next == 1 ? "photo: effect bw\n" : "photo: effect sepia\n");
 }
 
-static void photo_resize(int pct)
+static void photo_resize_open(void)
 {
     if (!active || !have_image) { serial_write("photo: resize ignored\n"); return; }
     int bw, bh;
     view_dims(&bw, &bh);
-    int nw = bw * pct / 100, nh = bh * pct / 100;
+    resize_w = bw;
+    resize_h = bh;
+    resize_focus = 0;
+    resize_fresh = 1;
+    resize_mode = 1;
+    serial_write("photo: resize dialog open\n");
+    build_status();
+}
+
+static void photo_i2s(int v, char *out)
+{
+    char t[12]; int tn = 0;
+    if (v == 0) t[tn++] = '0';
+    while (v > 0 && tn < 11) { t[tn++] = (char)('0' + v % 10); v /= 10; }
+    int n = 0;
+    while (tn > 0) out[n++] = t[--tn];
+    out[n] = '\0';
+}
+
+static void photo_resize_wh(int nw, int nh)
+{
+    if (!active || !have_image) { serial_write("photo: resize ignored\n"); return; }
+    int bw, bh;
+    view_dims(&bw, &bh);
     if (nw < 8 || nh < 8 || nw > P_MAXW || nh > P_MAXH ||
         (size_t)nw * (size_t)nh * 3 > sizeof raw) {
         serial_write("photo: resize refused\n");
         return;
     }
+    size_t bn = (size_t)img_w * img_h * 3;
+    if (backup_valid) memcpy(rgb, rgb_backup, bn);
     int ow = img_w, oh = img_h;
     for (int dy = 0; dy < nh; dy++) {
         int sy = dy * bh / nh;
@@ -793,8 +844,12 @@ static void photo_resize(int pct)
     img_w = nw;
     img_h = nh;
     rot = 0;
-    effect_mode = 0;
-    backup_valid = 0;
+    memcpy(rgb_backup, rgb, (size_t)nw * nh * 3);
+    backup_valid = 1;
+    if (effect_mode) {
+        photo_effect_pixels(effect_mode);
+        serial_write(effect_mode == 1 ? "photo: effect kept bw\n" : "photo: effect kept sepia\n");
+    }
     view_dirty = 1;
     build_status();
     serial_write("photo: resize ");
@@ -806,6 +861,14 @@ static void photo_resize(int pct)
     serial_write("x");
     serial_write_dec((uint64_t)nh);
     serial_write("\n");
+}
+
+static void photo_resize(int pct)
+{
+    if (!active || !have_image) { serial_write("photo: resize ignored\n"); return; }
+    int bw, bh;
+    view_dims(&bw, &bh);
+    photo_resize_wh(bw * pct / 100, bh * pct / 100);
 }
 
 static void photo_wallpaper(void)
@@ -848,6 +911,25 @@ static void crop_apply(void)
     if (y1 > bh) y1 = bh;
     int cw = x1 - x0, ch = y1 - y0;
     if (cw < 1 || ch < 1) { serial_write("photo: crop ignored\n"); return; }
+    if (crop_ratio != 0) {
+        int rw = crop_ratio_w[crop_ratio], rh = crop_ratio_h[crop_ratio];
+        int cw2 = cw, ch2 = (int)(((long long)cw * rh) / rw);
+        if (ch2 > bh) { ch2 = bh; cw2 = (int)(((long long)ch2 * rw) / rh); }
+        if (cw2 > bw) { cw2 = bw; ch2 = (int)(((long long)cw2 * rh) / rw); }
+        if (ch2 > bh) ch2 = bh;
+        if (cw2 < 1) cw2 = 1;
+        if (ch2 < 1) ch2 = 1;
+        x1 = x0 + cw2;
+        if (x1 > bw) { x1 = bw; x0 = bw - cw2; if (x0 < 0) x0 = 0; }
+        y1 = y0 + ch2;
+        if (y1 > bh) { y1 = bh; y0 = bh - ch2; if (y0 < 0) y0 = 0; }
+        cw = x1 - x0; ch = y1 - y0;
+        serial_write("photo: crop ratio ");
+        serial_write(crop_ratio_names[crop_ratio]);
+        serial_write("\n");
+    }
+    size_t bcn = (size_t)img_w * img_h * 3;
+    if (backup_valid) memcpy(rgb, rgb_backup, bcn);
     /* raw[] is free between decodes and is larger than the rgb plane. */
     for (int cy = 0; cy < ch; cy++) {
         for (int cx = 0; cx < cw; cx++) {
@@ -866,8 +948,12 @@ static void crop_apply(void)
     img_w = cw;
     img_h = ch;
     rot = 0;
-    effect_mode = 0;
-    backup_valid = 0;
+    memcpy(rgb_backup, rgb, (size_t)cw * ch * 3);
+    backup_valid = 1;
+    if (effect_mode) {
+        photo_effect_pixels(effect_mode);
+        serial_write(effect_mode == 1 ? "photo: effect kept bw\n" : "photo: effect kept sepia\n");
+    }
     crop_active = 0;
     crop_mode = 0;
     crop_drag = 0;
@@ -1149,6 +1235,37 @@ void photowin_wheel(int delta)
 void photowin_key(int ch)
 {
     if (!active) return;
+    if (resize_mode) {
+        if (ch == 27) {
+            resize_mode = 0;
+            serial_write("photo: resize cancel\n");
+            build_status();
+            return;
+        }
+        if (ch == '\t') { resize_focus = resize_focus ? 0 : 1; resize_fresh = 1; return; }
+        if (ch == '\n' || ch == '\r') {
+            resize_mode = 0;
+            photo_resize_wh(resize_w, resize_h);
+            return;
+        }
+        if (ch == '\b' || ch == 127) {
+            int *v = resize_focus ? &resize_h : &resize_w;
+            *v /= 10;
+            if (*v < 1) *v = 1;
+            resize_fresh = 1;
+            return;
+        }
+        if (ch >= '0' && ch <= '9') {
+            int *v = resize_focus ? &resize_h : &resize_w;
+            int mx = resize_focus ? P_MAXH : P_MAXW;
+            if (resize_fresh) { *v = 0; resize_fresh = 0; }
+            int nv = *v * 10 + (ch - '0');
+            if (nv > mx) nv = mx;
+            *v = nv;
+            return;
+        }
+        return;
+    }
     if (ch == 27) {
         if (crop_mode) { crop_cancel(); return; }
         photowin_close();
@@ -1282,6 +1399,14 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (mx >= wx + 192 && mx < wx + 252) { photo_resize(50); return; }
         if (mx >= wx + 258 && mx < wx + 318) { photo_resize(200); return; }
         if (mx >= wx + 324 && mx < wx + 464) { photo_wallpaper(); return; }
+        if (mx >= wx + 470 && mx < wx + 554) { photo_resize_open(); return; }
+        if (mx >= wx + 560 && mx < wx + 664) {
+            crop_ratio = (crop_ratio + 1) & 3;
+            serial_write("photo: crop ratio select ");
+            serial_write(crop_ratio_names[crop_ratio]);
+            serial_write("\n");
+            return;
+        }
     }
     if (my >= wy + 42 && my < wy + 68) {
         if (mx >= wx + 12 && mx < wx + 56) {
@@ -1528,6 +1653,7 @@ void photowin_draw(int x, int y, int w, int h)
         { 192, 60, 2, "x0.5" },
         { 258, 60, 2, "x2" },
         { 324, 140, 2, "Arriere-plan" },
+        { 470, 84, 2, "Pixels" },
     };
     for (int i = 0; i < (int)(sizeof btns / sizeof btns[0]); i++) {
         if (btns[i].bx >= w) break;
@@ -1537,12 +1663,22 @@ void photowin_draw(int x, int y, int w, int h)
         int by = y + (btns[i].row == 2 ? 76 : btns[i].row ? 42 : 8);
         int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) ||
                  (i == 16 && flip_v_state) || (i == 17 && effect_mode == 1) ||
-                 (i == 18 && effect_mode == 2);
+                 (i == 18 && effect_mode == 2) || (i == 22 && resize_mode);
         int hot = mouse_x() >= x + btns[i].bx && mouse_x() < x + btns[i].bx + bw &&
                   mouse_y() >= by && mouse_y() < by + 28;
         int prim = (i < 2) || on || (i == 7 && slideshow) ||
                    (i == 8 && slideshow && slide_paused);
         w11_button(x + btns[i].bx, by, bw, 28, btns[i].label, hot, prim, 1);
+    }
+    if (w >= 674) {
+        char rlab[32]; int rn = 0;
+        const char *rp = "Ratio: ";
+        while (*rp) rlab[rn++] = *rp++;
+        for (const char *q = crop_ratio_names[crop_ratio]; *q; q++) rlab[rn++] = *q;
+        rlab[rn] = '\0';
+        int hotr = mouse_x() >= x + 560 && mouse_x() < x + 664 &&
+                   mouse_y() >= y + 76 && mouse_y() < y + 104;
+        w11_button(x + 560, y + 76, 104, 28, rlab, hotr, crop_ratio != 0, 1);
     }
 
 
@@ -1599,6 +1735,26 @@ void photowin_draw(int x, int y, int w, int h)
         gfx_text_ui_ellipsis(ax + (aw - hw - 24) / 2 + 12, ay + ah - 32, hint, hw, gfx_rgb(0xE8, 0xEC, 0xF2));
     }
 
+    /* Boite de redimensionnement libre en pixels (largeur / hauteur). */
+    if (resize_mode && have_image) {
+        int dx = ax + (aw - 300) / 2, dy = ay + 48;
+        if (dx < ax + 4) dx = ax + 4;
+        if (dy < ay + 4) dy = ay + 4;
+        w11_panel(dx, dy, 300, 150, 8);
+        gfx_text_ui_bold(dx + 14, dy + 12, "Redimensionner (pixels)", w11_ink());
+        for (int f = 0; f < 2; f++) {
+            int fx = dx + 14 + f * 142, fy = dy + 46;
+            gfx_text_ui(fx, fy, f ? "Hauteur" : "Largeur", w11_muted());
+            w11_box(fx, fy + 18, 128, 30, 5, w11_field(),
+                    f == resize_focus ? w11_accent() : w11_border());
+            char vb[12];
+            photo_i2s(f ? resize_h : resize_w, vb);
+            gfx_text_ui(fx + 8, fy + 26, vb, w11_ink());
+        }
+        gfx_text_ui(dx + 14, dy + 104, "Tab: champ suivant - Entree: appliquer", w11_muted());
+        gfx_text_ui(dx + 14, dy + 122, "Echap: annuler - 8 a 640 x 480 px", w11_muted());
+    }
+
     /* Crop overlay: dim outside the box, draw border and 8 handles. */
     if (crop_mode && have_image && last_img_w > 0) {
         int x0, y0, x1, y1;
@@ -1618,9 +1774,15 @@ void photowin_draw(int x, int y, int w, int h)
         } else {
             gfx_frame(last_img_x, last_img_y, last_img_w, last_img_h, gfx_rgb(0xFF, 0xFF, 0xFF));
         }
-        gfx_fill(ax + 8, ay + ah - 26, 310, 22, gfx_rgb(0x10, 0x14, 0x1A));
-        gfx_text_ui(ax + 14, ay + ah - 21, "Glissez pour recadrer - Entree appliquer - Echap annuler",
-                    gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(ax + 8, ay + ah - 26, 420, 22, gfx_rgb(0x10, 0x14, 0x1A));
+        {
+            char chint[80]; int hn = 0;
+            const char *hp = "Glissez pour recadrer - Entree appliquer - Echap annuler - Ratio ";
+            while (*hp) chint[hn++] = *hp++;
+            for (const char *q = crop_ratio_names[crop_ratio]; *q; q++) chint[hn++] = *q;
+            chint[hn] = '\0';
+            gfx_text_ui(ax + 14, ay + ah - 21, chint, gfx_rgb(0xFF, 0xFF, 0xFF));
+        }
     }
 
     /* Info overlay */

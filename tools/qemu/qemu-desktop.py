@@ -12159,6 +12159,16 @@ MARKERS = {
                  "wm: context key row 0 New tab",
                  "wm: context key row 7 Close window",
                  "wm: text context menu notewin"],
+    "ctxfr":    ["settings: language fr",
+                 "wm: context key row 0 Affichage",
+                 "wm: context key row 9 Propriétés",
+                 "wm: context key row 0 Gérer les fenêtres",
+                 "wm: context key row 5 Empiler les fenêtres",
+                 "wm: context key row 0 Déplacer",
+                 "wm: context key row 4 Fermer",
+                 "wm: context key row 0 Nouvel onglet",
+                 "wm: context key row 7 Fermer la fenêtre",
+                 "wm: context key row 3 Tout sélectionner"],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -19515,7 +19525,7 @@ def run_photoeffects_scenario(iso, shot=None):
         # Default jpg app = Photos, so Explorer opens the picture in Photos.
         _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
         mark = _log_size(log)
-        mon.click(560, 601)
+        mon.click(562, 633)
         _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
         _settings_wait_after(log, mark, r"settings: saved", 20)
         mon.qmp.chord("alt-f4")
@@ -19554,9 +19564,11 @@ def run_photoeffects_scenario(iso, shot=None):
         time.sleep(0.3)
         mon.shot("/tmp/wc-photoeffects-bw.png")
         # Resize 50%, save: the BMP keeps the new size and the effect pixels.
+        # 0.1.862: l'effet survit a la transformation (non destructif).
         mark = _log_size(log)
         mon.click(332, 181)
         _settings_wait_after(log, mark, r"photo: resize %dx%d -> %dx%d" % (ow, oh, ow // 2, oh // 2), 20)
+        _settings_wait_after(log, mark, r"photo: effect kept bw", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-photoeffects-resize.png")
         mark = _log_size(log)
@@ -19567,6 +19579,50 @@ def run_photoeffects_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(398, 181)
         _settings_wait_after(log, mark, r"photo: resize %dx%d -> %dx%d" % (ow // 2, oh // 2, ow, oh), 20)
+        # 0.1.862: redimensionnement libre en pixels (boite Largeur/Hauteur).
+        mark = _log_size(log)
+        mon.click(622, 181)
+        _settings_wait_after(log, mark, r"photo: resize dialog open", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-photo-pixels.png")
+        mon.type_text("200")
+        mon.key("tab")
+        mon.type_text("300")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"photo: resize %dx%d -> 200x300" % (ow, oh), 20)
+        # 0.1.862: effet non destructif apres recadrage a ratio fixe 4:3.
+        mark = _log_size(log)
+        mon.click(164, 181)
+        _settings_wait_after(log, mark, r"photo: effect bw", 20)
+        mark = _log_size(log)
+        mon.click(710, 181)
+        _settings_wait_after(log, mark, r"photo: crop ratio select 1:1", 20)
+        mark = _log_size(log)
+        mon.click(710, 181)
+        _settings_wait_after(log, mark, r"photo: crop ratio select 4:3", 20)
+        mark = _log_size(log)
+        mon.click(669, 114)
+        _settings_wait_after(log, mark, r"photo: crop mode on", 20)
+        mark = _log_size(log)
+        mon.drag(380, 300, 180, 140)
+        _settings_wait_after(log, mark, r"photo: crop rect .* size=\d+x\d+", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"photo: crop ratio 4:3", 20)
+        _settings_wait_after(log, mark, r"photo: effect kept bw", 20)
+        _settings_wait_after(log, mark, r"photo: crop applied .* size=(\d+)x(\d+)", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        cm = re.search(r"photo: crop applied .* size=(\d+)x(\d+)", txt)
+        cw, ch = int(cm.group(1)), int(cm.group(2))
+        if abs(cw * 3 - ch * 4) > 4:
+            raise SystemExit("photoeffects: ratio 4:3 non respecte: %dx%d" % (cw, ch))
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-862-photo-ratio.png")
+        # Retour a Normal apres recadrage : l'image d'origine sans effet revient.
+        mark = _log_size(log)
+        mon.click(164, 181)
+        _settings_wait_after(log, mark, r"photo: effect normal", 20)
         # Set as desktop background: real wallpaper change saved in /settings.ini.
         mark = _log_size(log)
         mon.click(504, 181)
@@ -19580,7 +19636,7 @@ def run_photoeffects_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: photoeffects -> N&B, sepia, Normal, redimensionnement 50%/200%, arriere-plan du bureau persistant")
+    print("    ok: photoeffects -> N&B, sepia, Normal non destructif apres recadrage/redimensionnement, pixels 200x300, ratio 4:3, arriere-plan du bureau persistant")
 
 
 def run_access_scenario(iso, shot=None):
@@ -19693,7 +19749,7 @@ def run_calcgraph_scenario(iso, shot=None):
         # Type y = x*x-4 and press Tracer (bottom-right button at 502,571).
         mon.type_text("x*x-4")
         mark = _log_size(log)
-        mon.click(502, 571)
+        mon.click(519, 571)
         _settings_wait_after(log, mark, r"calc: graph fonction x\*x-4", 20)
         _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 10 points (\d+)", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -19704,7 +19760,7 @@ def run_calcgraph_scenario(iso, shot=None):
         mon.shot("/tmp/wc-calcgraph-10.png")
         # Range buttons: -20/+20 (359,571), then keyboard z cycles 20 -> 40.
         mark = _log_size(log)
-        mon.click(359, 571)
+        mon.click(351, 571)
         _settings_wait_after(log, mark, r"calc: graph plage 20", 20)
         _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 20 points \d+", 20)
         mark = _log_size(log)
@@ -19713,7 +19769,7 @@ def run_calcgraph_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 40 points \d+", 20)
         # -5/+5 button (239,571).
         mark = _log_size(log)
-        mon.click(239, 571)
+        mon.click(233, 571)
         _settings_wait_after(log, mark, r"calc: graph plage 5", 20)
         _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
         # Clear then type sin(x) with the graph key tokens (s -> sin(, x, )).
@@ -19721,7 +19777,7 @@ def run_calcgraph_scenario(iso, shot=None):
         time.sleep(0.2)
         mon.type_text("sx)")
         mark = _log_size(log)
-        mon.click(502, 571)
+        mon.click(519, 571)
         _settings_wait_after(log, mark, r"calc: graph fonction sin\(x\)", 20)
         _settings_wait_after(log, mark, r"calc: graph trace sin\(x\) plage 5 points (\d+)", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -19730,20 +19786,67 @@ def run_calcgraph_scenario(iso, shot=None):
             raise SystemExit("calcgraph: too few points for sin(x): %d" % ptssin)
         time.sleep(0.5)
         mon.shot("/tmp/wc-calcgraph-sin.png")
+        # 0.1.862: zoom libre au clavier ([ rapproche, ] eloigne).
+        mark = _log_size(log)
+        mon.key("bracket_left")
+        _settings_wait_after(log, mark, r"calc: graph zoom in", 20)
+        _settings_wait_after(log, mark, r"calc: graph plage 3", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace sin\(x\) plage 3 points \d+", 20)
+        mark = _log_size(log)
+        mon.key("bracket_left")
+        _settings_wait_after(log, mark, r"calc: graph plage 2", 20)
+        mark = _log_size(log)
+        mon.key("bracket_right")
+        _settings_wait_after(log, mark, r"calc: graph plage 4", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace sin\(x\) plage 4 points \d+", 20)
+        # 0.1.862: deplacement de la grille aux fleches (pas de x=1 puis y=1).
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"calc: graph pan x=1 y=0", 20)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"calc: graph pan x=1 y=1", 20)
+        # 0.1.862: table de valeurs (touche v) et capture reelle.
+        mark = _log_size(log)
+        mon.type_text("v")
+        _settings_wait_after(log, mark, r"calc: table on", 20)
+        _settings_wait_after(log, mark, r"calc: table x=-3 f=", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-862-calc-table.png")
+        mark = _log_size(log)
+        mon.type_text("v")
+        _settings_wait_after(log, mark, r"calc: table off", 20)
+        # 0.1.862: fonctions ajoutees abs() et exp().
+        mon.type_text("c")
+        time.sleep(0.2)
+        mon.type_text("ax)")
+        mark = _log_size(log)
+        mon.click(519, 571)
+        _settings_wait_after(log, mark, r"calc: graph fonction abs\(x\)", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace abs\(x\) plage 4 points \d+", 20)
+        mon.type_text("c")
+        time.sleep(0.2)
+        mon.type_text("n0)")
+        mark = _log_size(log)
+        mon.click(519, 571)
+        _settings_wait_after(log, mark, r"calc: graph fonction exp\(0\)", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace exp\(0\) plage 4 points \d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcgraph-exp.png")
         # Invalid function: a stray variable (xx) must be rejected, not drawn.
         mon.type_text("c")
         time.sleep(0.2)
         mon.type_text("xx")
         mark = _log_size(log)
-        mon.click(502, 571)
+        mon.click(519, 571)
         _settings_wait_after(log, mark, r"calc: graph fonction invalide", 20)
         # Final visible plot x*x-4 for the capture.
         mon.type_text("c")
         time.sleep(0.2)
         mon.type_text("x*x-4")
         mark = _log_size(log)
-        mon.click(502, 571)
-        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
+        mon.click(519, 571)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 4 points \d+", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-calcgraph.png")
         if shot:
@@ -19757,14 +19860,14 @@ def run_calcgraph_scenario(iso, shot=None):
         _settings_wait(log, r"calc: loaded state", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(239, 571)
+        mon.click(233, 571)
         _settings_wait_after(log, mark, r"calc: graph plage 5", 20)
         _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-calcgraph-reopen.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: calcgraph -> mode Graphique reel, trace x*x-4 et sin(x), plages 5/10/20/40, fonction invalide refusee, etat restaure apres reouverture")
+    print("    ok: calcgraph -> mode Graphique reel, trace x*x-4, sin(x), abs(x), exp(0), plages 5/10/20/40, zoom libre 5->3->2->4, deplacement x=1 y=1, table de valeurs, fonction invalide refusee, etat restaure apres reouverture")
 
 
 def run_calcsci_scenario(iso, shot=None):
@@ -34197,10 +34300,17 @@ def run_flouab_scenario(iso, shot=None):
     log, monp, qmpp = ("/tmp/wc-w11flouab.log", "/tmp/wc-w11flouab-mon", "/tmp/wc-w11flouab-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
-        # 1) Terminal avant : rayon global 4.
-        _settings_wait(log, r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 40)
+        # 1) Terminal avant : rayon global 4. 0.1.862 : la fenetre est deplacee
+        # au-dessus des icones du bureau et de la fenetre A propos pour que
+        # la surface translucide montre un arriere-plan charge (texte, icones)
+        # ou la difference de flou est franchement visible.
+        mark = _log_size(log)
+        mon.click(676, 299)
+        time.sleep(0.3)
+        mon.drag(676, 299, -266, -200)
+        _settings_wait_after(log, mark, r"wm: acrylic offset x=110 y=80 dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 40)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-terminal.png")
+        _shot_png(mon, "/tmp/wc-w11-862-flou-avant-terminal.png")
         # 2) Explorateur avant : rayon global 4, puis fermeture.
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -34208,7 +34318,7 @@ def run_flouab_scenario(iso, shot=None):
         _, me0 = _settings_wait_after(log, mark,
             r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=4 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-explorateur.png")
+        _shot_png(mon, "/tmp/wc-w11-862-flou-avant-explorateur.png")
         mark = _log_size(log)
         mon.click(*title_button((100, 64, 760, 480), 2))
         _settings_wait_after(log, mark, r"wm: window closed", 20)
@@ -34229,7 +34339,7 @@ def run_flouab_scenario(iso, shot=None):
             mon.click(749, 511)
             _settings_wait_after(log, mark, r"settings: blur scope " + key, 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-avant-parametres.png")
+        _shot_png(mon, "/tmp/wc-w11-862-flou-avant-parametres.png")
         # Apres Parametres : preset 8.
         mark = _log_size(log)
         mon.click(728, 458)
@@ -34237,7 +34347,7 @@ def run_flouab_scenario(iso, shot=None):
         _settings_wait_after(log, mark,
             r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-parametres.png")
+        _shot_png(mon, "/tmp/wc-w11-862-flou-apres-parametres.png")
         # Apres Terminal : puce Toutes->Terminal, preset 10, puis reduire Parametres.
         mark = _log_size(log)
         mon.click(749, 511)
@@ -34252,25 +34362,25 @@ def run_flouab_scenario(iso, shot=None):
         mon.click(*title_button((90, 56, 820, 660), 0))
         _settings_wait_after(log, mark, r"wm: window minimised", 20)
         _settings_wait_after(log, mark,
-            r"wm: acrylic offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 20)
-        mon.click(676, 299)
+            r"wm: acrylic offset x=110 y=80 dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=terminal", 20)
+        mon.click(450, 95)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-terminal.png")
-        # Apres Explorateur : rouvrir Parametres, puce Explorer, preset 2.
+        _shot_png(mon, "/tmp/wc-w11-862-flou-apres-terminal.png")
+        # Apres Explorateur : rouvrir Parametres par le menu du bureau (le
+        # terminal deplace recouvre l'icone Parametres), puce Explorer, preset 10.
         mark = _log_size(log)
-        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
-        _settings_wait_after(log, mark, r"wm: settings opened", 30)
-        _settings_wait_after(log, mark,
-            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+ w=\d+ h=\d+ mon=0 sig=\d+ app=settings", 20)
-        mark = _log_size(log)
-        mon.click(191, 242)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
         _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        time.sleep(0.4)
         mark = _log_size(log)
         mon.click(749, 511)
         _settings_wait_after(log, mark, r"settings: blur scope explorer", 20)
         mark = _log_size(log)
-        mon.click(614, 458)
-        _settings_wait_after(log, mark, r"settings: blur radius 2 gaussian app=explorer", 20)
+        mon.click(766, 458)
+        _settings_wait_after(log, mark, r"settings: blur radius 10 gaussian app=explorer", 20)
         mark = _log_size(log)
         mon.click(*title_button((90, 56, 820, 660), 0))
         _settings_wait_after(log, mark, r"wm: window minimised", 20)
@@ -34278,16 +34388,16 @@ def run_flouab_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         _, me1 = _settings_wait_after(log, mark,
-            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=2 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
+            r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=10 bg=\d+ w=\d+ h=\d+ mon=0 sig=(\d+) app=explorer", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-856-flou-apres-explorateur.png")
+        _shot_png(mon, "/tmp/wc-w11-862-flou-apres-explorateur.png")
         if int(me1.group(1)) != int(me0.group(1)):
             raise SystemExit("flouab: explorer signature changed between before/after")
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: flouab -> paires avant/apres terminal(4->10), explorateur(4->2), parametres(4->8)")
+    print("    ok: flouab -> paires avant/apres terminal(4->10), explorateur(4->10), parametres(4->8)")
 
 
 def run_ctxen_scenario(iso, shot=None):
@@ -34381,6 +34491,124 @@ def run_ctxen_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: ctxen -> menus contextuels barre des taches, barre de titre, terminal et texte en anglais")
+
+
+def run_ctxfr_scenario(iso, shot=None):
+    """0.1.862 : menus contextuels du bureau en francais (bureau, terminal,
+    barre des taches, barre de titre, texte). Bascule en francais dans
+    Parametres > Heure et langue, puis navigation clavier (journal
+    wm: context key row N <libelle>) et captures reelles de chaque menu."""
+    disk = _fresh_disk("w11ctxfr")
+    log, monp, qmpp = ("/tmp/wc-w11ctxfr.log", "/tmp/wc-w11ctxfr-mon", "/tmp/wc-w11ctxfr-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Fermer la fenetre A propos du demarrage, garder le terminal ouvert.
+        mon.click(493, 104)
+        time.sleep(0.5)
+        # Passer en francais depuis Parametres > Heure et langue.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(205, 419)
+        _settings_wait_after(log, mark, r"settings: page time_language", 20)
+        mark = _log_size(log)
+        mon.click(407, 291)
+        _settings_wait_after(log, mark, r"settings: language fr", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # 1) Menu du bureau en francais (10 lignes).
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        bureau = ("Affichage", "Trier par", "Actualiser", "Nouveau",
+                  "Nouveau dossier", "Coller", "Paramètres d'affichage",
+                  "Personnaliser", "Ouvrir dans le Terminal", "Propriétés")
+        for i, lab in enumerate(bureau):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-bureau.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 2) Menu de la barre des taches en francais (6 lignes).
+        mark = _log_size(log)
+        mon.right_click(W - 420, H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        barre = ("Gérer les fenêtres", "Paramètres de la barre des tâches",
+                 "Gestionnaire des tâches", "Afficher le bureau",
+                 "Afficher côte à côte", "Empiler les fenêtres")
+        for i, lab in enumerate(barre):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-barre.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 3) Menu systeme de la barre de titre du terminal (5 lignes).
+        mon.click(676, 299)                  # focus terminal
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
+        titre = ("Déplacer", "Taille", "Réduire", "Agrandir", "Fermer")
+        for i, lab in enumerate(titre):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-titre.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 4) Menu du terminal en francais (8 lignes).
+        mark = _log_size(log)
+        mon.right_click(676, 468)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        term = ("Nouvel onglet", "Fermer l'onglet", "Copier", "Coller", "Diviser",
+                "Tout sélectionner", "Effacer", "Fermer la fenêtre")
+        for i, lab in enumerate(term):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-terminal.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # 5) Menu texte du Bloc-notes en francais (4 lignes).
+        mark = _log_size(log)
+        mon.click(*title_button((376, 280, 600, 380), 2))
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mon.type_text("abc")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.right_click(300, 200)
+        _settings_wait_after(log, mark, r"wm: text context menu notewin couper copier coller tout-selectionner", 20)
+        texte = ("Couper", "Copier", "Coller", "Tout sélectionner")
+        for i, lab in enumerate(texte):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-texte.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctxfr -> menus contextuels bureau, barre des taches, barre de titre, terminal et texte en francais")
 
 
 def run_about801_scenario(iso, shot=None):
@@ -36387,6 +36615,10 @@ def main():
 
     if sc == "ctxen":
         run_ctxen_scenario(iso, shot)
+        return
+
+    if sc == "ctxfr":
+        run_ctxfr_scenario(iso, shot)
         return
 
     if sc == "lang-en":

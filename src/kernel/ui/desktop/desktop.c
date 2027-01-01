@@ -854,6 +854,12 @@ int desktop_photos_focused(void)
     return id >= 0 && id < WIN_TOTAL && wins[id].open && wins[id].kind == WIN_PHOTOS;
 }
 
+int desktop_calc_focused(void)
+{
+    int id = focused();
+    return id >= 0 && id < WIN_TOTAL && wins[id].open && wins[id].kind == WIN_CALC;
+}
+
 int desktop_notewin_focused(void)
 {
     int id = focused();
@@ -4297,9 +4303,12 @@ static void draw_window(struct window *w, int front)
                 if (cb > 255) { cb = 255; }
                 body_tint = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
             }
+            /* Translucent glass: the local blurred backdrop must stay clearly
+             * visible through the whole body, otherwise the per-app blur radius
+             * cannot be told apart by eye (issue #279 follow-up). */
             gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
                                  console ? gfx_rgb(0x0C, 0x0C, 0x0C) : body_tint,
-                                 console ? 190 : 150);
+                                 console ? 96 : 80);
             gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
             static int mica_surface_logged = 0, acrylic_surface_logged = 0;
             static int mica_local_logged = 0, acrylic_local_logged = 0;
@@ -4447,10 +4456,10 @@ static void draw_window(struct window *w, int front)
                 }
                 if (console)
                     gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
-                                         gfx_rgb(0x18, 0x18, 0x18), 222);
+                                         gfx_rgb(0x18, 0x18, 0x18), 112);
                 else
                     gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
-                                         cap_bg, ui_theme ? 190 : 178);
+                                         cap_bg, 104);
                 static int mica_logged = 0, acrylic_logged = 0;
                 if (console && !acrylic_logged) {
                     acrylic_logged = 1;
@@ -6963,7 +6972,7 @@ static const char *ctx_label(int row)
         case 0: return tr("Couper");
         case 1: return tr("Copier");
         case 2: return tr("Coller");
-        default: return tr("Tout selectionner");
+        default: return tr("Tout sélectionner");
         }
     }
     if (ctx_kind == CTX_TERM) {
@@ -6973,9 +6982,9 @@ static const char *ctx_label(int row)
         case 2: return tr("Copier");
         case 3: return tr("Coller");
         case 4: return tr("Diviser");
-        case 5: return tr("Tout selectionner");
+        case 5: return tr("Tout sélectionner");
         case 6: return tr("Effacer");
-        default: return tr("Fermer la fenetre");
+        default: return tr("Fermer la fenêtre");
         }
     }
     if (ctx_kind == CTX_ICON) {
@@ -7010,12 +7019,12 @@ static const char *ctx_label(int row)
     }
     if (ctx_kind == CTX_TITLE) {
         switch (row) {
-        case 0: return tr("Deplacer");
+        case 0: return tr("Déplacer");
         case 1: return tr("Taille");
         case 2: return tr("reduire");
         case 3: return (wins[ctx_win].max || wins[ctx_win].snap)
-                       ? tr("Restaurer") : tr("AGRANDIR");
-        default: return tr("FERMER");
+                       ? tr("Restaurer") : tr("Agrandir");
+        default: return tr("Fermer");
         }
     }
 

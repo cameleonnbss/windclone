@@ -210,6 +210,9 @@ int desktop_notewin_focused(void);
 /* True when Photos is focused: the left/right arrows move between pictures
  * instead of being sent as an xterm CSI sequence. */
 int desktop_photos_focused(void);
+/* True when the Calculator is focused: the four arrows pan the graph grid
+ * instead of being sent as an xterm CSI sequence. */
+int desktop_calc_focused(void);
 void desktop_open_explorer(const char *path);
 
 /* True when the focused window is a built-in editor or Explorer that consumes
