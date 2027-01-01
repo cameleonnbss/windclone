@@ -2552,6 +2552,15 @@ static void render_screen(void)
         emit_raster();
         return;
     }
+    /* In the graphical renderer the page scroll is in 11 px lines derived
+     * from the laid-out page height (g_page_h), not from the text-mode line
+     * count. Refresh nlines before clamping so a scroll to a Ctrl+F match far
+     * down the page is not cut back to the old text height. */
+    if (g_gfx_seen && page_mode && !fav_page && !dl_open && g_page_h > 0) {
+        int gl = BR_BODY + (g_page_h > GFX_BODY_H ? (g_page_h - GFX_BODY_H + 10) / 11 : 0);
+        if (gl < BR_BODY) gl = BR_BODY;
+        nlines = gl;
+    }
     int max_scroll = nlines - BR_BODY;
     if (max_scroll < 0) max_scroll = 0;
     if (scroll > max_scroll) scroll = max_scroll;
@@ -2802,6 +2811,7 @@ static void find_render(void)
     if (target < 0) target = 0;
     if (target > maxs) target = maxs;
     scroll = target;
+    gfx_find_scroll_current();
 }
 
 static void find_log_query(void)

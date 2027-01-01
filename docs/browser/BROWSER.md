@@ -2061,3 +2061,48 @@ Base : main 0.1.882 (`00d6eba2`), issue #295, branche
 - Limites : iframe sans document isole ni JS/viewport propre ; SVG inline
   limite au sous-ensemble du decodeur SVG ; canvas 2D limite aux operations
   exposees par `js_prelude.h` ; HTTP/2 navigateur mono-flux.
+
+## Lot navigateur 0.1.903 : onglets, recherche dans la page et zoom (suite)
+
+Base : main 0.1.902 (`185d511`), lot integre sur main en 0.1.903.
+Les onglets (`Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`, 4 maximum, page et historique
+propres a chaque onglet), la recherche `Ctrl+F` et le zoom
+`Ctrl+plus`/`Ctrl+moins`/`Ctrl+0` (niveaux 50..200 %, memoire par site) sont
+en place sur cette base ; ce lot corrige ce qui manquait encore pour que la
+recherche atteigne reellement le resultat courant dans le rendu graphique :
+
+- `src/browser/render/browser_gfx_ui.c` : `gfx_find_scroll_current()` recentre
+  le defilement de la page (en lignes de 11 px) sur le resultat courant a
+  partir de la position pixel de l'element `GI_TEXT` ; journal
+  `browser: find current i/N y=Y scroll=S`. La barre affiche la position
+  `i/N` (`2/7`) et non plus seulement le total.
+- `src/browser/render/browser_gfx.c` : le compteur d'occurrences de peinture
+  (`g_paint_find_ord`) reste aligne quand un element texte est elimine par le
+  culling ; le resultat courant (orange) et les autres (jaune) restent justes
+  apres un defilement. `browser_gfx_ui.c` : `g_gfx_seen` marque le rendu
+  graphique actif.
+- `src/browser/browser.c` : `render_screen()` recalcule `nlines` depuis la
+  hauteur de page graphique (`g_page_h`) avant de borner `scroll`, pour qu'un
+  saut vers un resultat bas ne soit pas ramene a l'ancienne hauteur texte.
+
+Preuve QEMU dediee `tools/tests/edge-tabs-find-zoom.py` (port 8088, journal
+`/tmp/wc-edge-tabs-find-zoom.log`, serveur local long.html/page2/page3) :
+- zoom : le bloc rouge de 200x40 px passe de 8 000 px a 12 500 px a 125 %,
+  puis revient a 8 000 px apres `Ctrl+moins` puis `Ctrl+0` (mesure sur les
+  captures reelles) ;
+- `Ctrl+F` sur « aiguille » : 7 resultats, 539 px jaunes et 540 px orange
+  surlignes, Entree x4 -> `find next 5/7`, `find current 5/7 y=889 scroll=69`,
+  resultat courant (orange) visible a l'ecran ; Echap ferme ;
+- onglets : `Ctrl+T` -> onglet 2/2, `Ctrl+L` page2, `Ctrl+Tab` -> onglet 1/2
+  avec long.html restaure, navigation vers page3 puis retour arriere ->
+  long.html ; retour dans l'onglet 2 sans effet (une seule page) ; `Ctrl+W`
+  ferme l'onglet actif et revient sur l'autre.
+- resultat : `EDGE TABS FIND ZOOM TEST OK` (rc=0) ; captures reelles
+  `captures/edge-tabs-find-zoom-{100,125,find,find-next,retour}.png` (1024x768)
+  ouvertes a l'oeil apres le passage du test (zoom 125 % visible sur le titre
+  et le bloc, surlignage jaune/orange, resultat courant centre apres Entree).
+
+Limites : 4 onglets maximum ; pas de `Ctrl+Shift+Tab` distinct (l'octet
+precedent 16 partage avec `Ctrl+P`) ; le zoom est global au site (pas par
+onglet) ; la recherche ne gere pas encore Maj+Entree pour le resultat
+precedent.
