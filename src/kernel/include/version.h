@@ -145,5 +145,9 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.905"
+/* 0.1.908 : coquille Windows 11 : scenario lot44keys mis a jour pour le
+ * deverrouillage par code a 4 chiffres apres Win+L (issue #345) et doc des
+ * gestes completee. */
+
+#define WC_VERSION "0.1.908"
 #endif
