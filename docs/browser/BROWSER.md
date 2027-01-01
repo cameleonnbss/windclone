@@ -2102,10 +2102,10 @@ Preuve QEMU dediee `tools/tests/edge-tabs-find-zoom.py` (port 8088, journal
   ouvertes a l'oeil apres le passage du test (zoom 125 % visible sur le titre
   et le bloc, surlignage jaune/orange, resultat courant centre apres Entree).
 
-Limites : 4 onglets maximum ; pas de `Ctrl+Shift+Tab` distinct (l'octet
-precedent 16 partage avec `Ctrl+P`) ; le zoom est global au site (pas par
-onglet) ; la recherche ne gere pas encore Maj+Entree pour le resultat
-precedent.
+Limites : 4 onglets maximum ; le zoom est global au site (pas par onglet) ;
+la recherche ne gere pas encore Maj+Entree pour le resultat precedent.
+(`Ctrl+Shift+Tab` est distinct depuis 0.1.911 : sequence xterm `ESC [ Z`,
+et `Ctrl+P` ouvre l'apercu d'impression.)
 
 ## Lot navigateur 0.1.907 : telechargements, favoris et recherche locale
 
@@ -2165,4 +2165,57 @@ Limites : un seul telechargement actif a la fois (pas de file parallele) ;
 fichier ; le moteur de recherche local de test n'est actif que si
 `/browser.ini` contient `[search] url=...` (DuckDuckGo HTML par defaut) ;
 la suppression par clic droit n'affiche pas de menu contextuel.
+
+## Lot navigateur 0.1.911 : historique, plein ecran, impression et onglets
+
+Base : main 0.1.910 (`f9d28d4`), lot integre sur main en 0.1.911.
+
+- Historique : `Ctrl+H` ou `edge://history` ouvre `about:historique` ; la
+  page liste les 24 dernieres pages (titre, URL, date `AAAA-MM-JJ HH:MM`,
+  la plus recente en haut), un formulaire de recherche filtre la liste
+  (`about:historique?q=...`), un lien `Supprimer` par entree
+  (`about:historique-del:<i>`, `history_delete_idx`) et `Effacer tout`
+  (`about:vider`, `history_clear_all`). Les entrees sont dans `/browser.ini`
+  (`[recent]`, `date=`), donc rechargees au demarrage. La restauration des
+  onglets au demarrage ne reajoute plus les pages dans l'historique
+  (`session_restoring`). `resolve_link()` laisse passer `about:`, `edge:`,
+  `file:`, `data:` et `ytsearch:` sans les prefixer par le proxy.
+- Plein ecran : `F11` appelle `desktop_toggle_fullscreen` ; cote navigateur
+  `g_fullscreen` masque la barre d'adresse, les onglets et les favoris,
+  la page occupe tout l'ecran (`g_body_y`, `g_page_x` deviennent dynamiques,
+  `GFX_BODY_Y`/`GFX_PAGE_X`). `F11` a nouveau ou `Echap` restaure la
+  geometrie exacte. Cote noyau, `shell.c` etire la trame du programme sur
+  toute la hauteur en plein ecran (`surf_draw_ex` et
+  `shell_program_map_rect` ne reservent plus la grille de texte du stdout).
+- Impression : `Ctrl+P` ouvre l'apercu `gfx_draw_print` (modele texte
+  `PRINT_COLS 48`, `PRINT_ROWS 32`, 480 lignes max, pagination A4 avec
+  `Precedent`/`Suivant`, compteur `X / N pages A4`, `Fermer`) ; le bouton
+  `Enregistrer dans /Documents` ecrit un PDF 1.4 valide
+  `/Documents/impression-<slug>.pdf` (Helvetica, MediaBox A4 595x842) et
+  journalise `browser: print saved <chemin> pages=N bytes=B`.
+- Onglets arriere-plan : `Ctrl+clic` et clic milieu sur un lien ouvrent la
+  page dans un onglet en arriere-plan (`tab_load_in_background`) sans changer
+  l'onglet actif ni son historique ; a la restauration, une page dont le
+  HTML n'a pas ete sauvegarde (limite 1 Kio) est rechargee par son URL
+  (`tab_restore_state`) pour eviter un melange de contenus entre onglets.
+
+Preuve QEMU dediee `tools/tests/edge-history-fullscreen-print.py` (port
+8092, pages p1/p2/p3 longue, deux demarrages sur le meme disque) :
+- `Ctrl+clic` -> onglet 2 en arriere-plan, Page Un reste actif ; clic milieu
+  -> onglet 3 en arriere-plan, Page Deux reste actif ;
+- `Ctrl+P` -> apercu `9 pages A4` lisible, fichier
+  `/Documents/impression-pagetrois.pdf` (12809 octets) ;
+- `F11` x2 + `Echap` -> plein ecran active (page sur tout l'ecran, sans
+  chrome) puis chrome restaure a l'identique ;
+- `Ctrl+H` -> 3 entrees datees, filtre `Deux` -> 1 resultat, suppression
+  d'une entree -> 2 entrees, redemarrage -> historique recharge avec 2
+  entrees (Page Deux absente) ;
+- resultat : `EDGE HISTORY FULLSCREEN PRINT TEST OK` (rc=0) ; captures
+  reelles `captures/edge-history-fullscreen-*.png` (1024x768) ouvertes apres
+  le passage du test.
+
+Limites : l'apercu et le PDF tronquent le texte source a `BR_LINE_MAX`
+(160 lignes) ; le PDF translittere les accents en ASCII ; 4 onglets maximum ;
+la restauration de session ne reaffiche pas les entrees supprimees mais
+l'onglet ouvert correspondant reste restaure.
 

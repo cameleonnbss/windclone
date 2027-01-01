@@ -3154,7 +3154,7 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   le scénario invité `unixnet` est fourni mais n'a pas été rejoué ici ; les
   tests hôtes et la boucle locale TCP sont verts.
 
-## Base Unix 0.1.911 : partage de fichiers FTP, ftpd et client ftp (issue #377)
+## Base Unix 0.1.912 : partage de fichiers FTP, ftpd et client ftp (issue #377)
 
 - `ftpd [-p PORT] [-r ROOT] | ftpd --inetd [-r ROOT]` (défaut port 21,
   racine `/`) est un vrai serveur FTP en espace utilisateur, un processus

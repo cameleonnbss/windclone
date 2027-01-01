@@ -171,9 +171,16 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-/* 0.1.911 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
+/* 0.1.911 : navigateur, lot usage quotidien (integre sur main 0.1.910) :
+ * historique complet (edge://history, date par entree, filtre, suppression
+ * unitaire, effacement total, persistance disque sans reactivation au
+ * redemarrage), plein ecran F11 / Echap (chrome, onglets et favoris masques,
+ * page sur tout l'ecran), apercu d'impression A4 pagine avec export PDF dans
+ * /Documents, et ouverture d'un lien en onglet arriere-plan par Ctrl+clic ou
+ * clic milieu. */
+/* 0.1.912 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
  * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
  * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
  * ftp (mode automatique/script et commandes interactives). */
-#define WC_VERSION "0.1.911"
+#define WC_VERSION "0.1.912"
 #endif

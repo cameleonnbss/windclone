@@ -1,4 +1,4 @@
-/* WindClone — /bin/ftp : client FTP (0.1.911).
+/* WindClone — /bin/ftp : client FTP (0.1.912).
  *
  * Mode automatique / script :
  *   ftp [-u USER] [-w PASS] [-P PORT] HOST get DISTANT [LOCAL]

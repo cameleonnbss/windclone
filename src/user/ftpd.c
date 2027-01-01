@@ -1,4 +1,4 @@
-/* WindClone — /bin/ftpd : serveur FTP (0.1.911).
+/* WindClone — /bin/ftpd : serveur FTP (0.1.912).
  *
  *   ftpd [-p PORT] [-r ROOT]   ecoute sur PORT (defaut 21), racine ROOT (defaut /)
  *   ftpd --inetd [-r ROOT]    session sur stdin/stdout (fd 0)

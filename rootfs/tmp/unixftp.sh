@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone FTP self-test (0.1.911).  Run: sh /tmp/unixftp.sh
+# WindClone FTP self-test (0.1.912).  Run: sh /tmp/unixftp.sh
 ok=0
 bad=0
 check() {
