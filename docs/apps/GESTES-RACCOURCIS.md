@@ -208,6 +208,26 @@ sur WordPad et Photos, Win+gauche/droite/haut/bas, collage dans les quatre
 coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
 `captures/lot47-gestes-dossier.png` et `captures/lot47-gestes-coin.png`.
 
+## Win+P — panneau Projeter (0.1.907)
+
+Le raccourci **Win+P** ouvre le panneau **Projeter** de Windows 11, ancré en
+bas à droite au-dessus de la barre des tâches. Il propose les quatre modes :
+**PC uniquement**, **Dupliquer**, **Étendre**, **Deuxième écran uniquement**.
+
+- Clavier : flèches haut/bas pour changer de ligne (surbrillance), Entrée
+  applique le mode, Échap annule. Souris : clic sur une ligne, clic à
+  l'extérieur ferme le panneau.
+- Le mode actif est marqué par une barre d'accent et pré-sélectionné à
+  l'ouverture. Le choix appelle `settings_set_project()` et persiste dans
+  `/settings.ini` (`projection=N`).
+- Journaux série : `wm: shortcut Win+P`, `wm: hotkey win-p`,
+  `wm: project opened`, `wm: project select <0..3>`, `wm: project key activate <n>`,
+  `wm: project click <n>`, `wm: project mode <pc|duplicate|extend|second>`,
+  `wm: project cancel`, `wm: project closed`, et `settings: projection <n>`.
+- Scénario QEMU `winproj` : ouvre le panneau, choisit **Dupliquer** au clavier
+  (mode 1), rouvre et choisit **Étendre** (mode 2), rouvre puis annule par
+  Échap.
+
 ## Fidélité Windows 11 — 0.1.867
 
 - **Win+X (menu Liens rapides)** : panneau ancré en bas à gauche (272 px,

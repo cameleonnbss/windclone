@@ -28027,6 +28027,57 @@ def run_exsearch_scenario(iso, shot=None):
     print("    ok: exsearch -> recherche nom/type/date/taille, resultats filtres tries, tri par clic sur les en-tetes")
 
 
+def run_winproj_scenario(iso, shot=None):
+    """Win+P : panneau Projeter, quatre modes, clavier et Echap, choix
+    applique et persiste dans settings.ini."""
+    disk = _fresh_disk("winproj")
+    log, monp, qmpp = ("/tmp/wc-winproj.log", "/tmp/wc-winproj-mon", "/tmp/wc-winproj-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-p")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+P", 20)
+        _settings_wait_after(log, mark, r"wm: hotkey win-p", 20)
+        _settings_wait_after(log, mark, r"wm: project opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winproj.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: project select 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: project key activate 1", 20)
+        _settings_wait_after(log, mark, r"settings: projection 1", 20)
+        _settings_wait_after(log, mark, r"wm: project mode duplicate", 20)
+        _settings_wait_after(log, mark, r"wm: project closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-p")
+        _settings_wait_after(log, mark, r"wm: project opened", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: project select 2", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: project key activate 2", 20)
+        _settings_wait_after(log, mark, r"settings: projection 2", 20)
+        _settings_wait_after(log, mark, r"wm: project mode extend", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-p")
+        _settings_wait_after(log, mark, r"wm: project opened", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: project cancel", 20)
+        _settings_wait_after(log, mark, r"wm: project closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: winproj -> Win+P, panneau Projeter, Dupliquer puis Etendre appliques et persistes, Echap annule")
+
+
 def run_regimport_scenario(iso, shot=None):
     """Registry editor: ready templates, export REGEDIT4, import with merge
     confirmation and cancel."""
@@ -38054,6 +38105,7 @@ def main():
             ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),
             ("exsearch", run_exsearch_scenario),
+            ("winproj", run_winproj_scenario),
             ("regimport", run_regimport_scenario),
             ("soundpage", run_soundpage_scenario),
             ("idlelock", run_idlelock_scenario),

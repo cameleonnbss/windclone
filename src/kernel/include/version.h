@@ -145,5 +145,9 @@
  * groups, sudo reel avec regles utilisateur et %groupe, -u et mot de passe,
  * umask/chmod/chown (root uniquement), refus Permission denied. */
 
-#define WC_VERSION "0.1.905"
+/* 0.1.907 : coquille Windows 11 : raccourci Win+P et panneau Projeter
+ * (PC uniquement, Dupliquer, Etendre, Deuxieme ecran uniquement), pilote au
+ * clavier et a la souris, choix applique et persiste dans settings.ini. */
+
+#define WC_VERSION "0.1.907"
 #endif
