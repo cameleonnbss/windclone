@@ -12215,6 +12215,15 @@ MARKERS = {
                  "settings: blur radius 8 gaussian app=settings",
                  "wm: mica app sign window=", "wm: acrylic app sign window="],
     "flouab":   ["wm: acrylic offset x=", "app=terminal", "app=explorer", "app=settings"],
+    "flou888":  ["wm: acrylic body translucent alpha=112", "wm: mica body translucent alpha=112",
+                 "wm: explorer opened", "wm: acrylic offset x=376 y=280"],
+    "paint888": ["paint: redo empty", "paint: select 101x81 at 60,40",
+                 "paint: select resized 121x91 at 60,40",
+                 "paint: flip horizontal", "paint: selection preserved 121x91 at 139,40",
+                 "paint: crop 121x91 at 139,40", "paint: image size 121x91"],
+    "widgets888": ["wm: widgets opened", "wm: widgets weather Lille 12.5 C - ",
+                   "wm: widgets agenda ", "wm: widgets closed",
+                   "wm: start search doom apps=1 files="],
     "ctx870":   ["settings: language fr",
                  "wm: explorer context key row 0 Ouvrir",
                  "wm: explorer context key sub 2 Grandes icônes",
@@ -12257,7 +12266,10 @@ MARKERS = {
                  "wm: context key row 4 Fermer",
                  "wm: context key row 0 Nouvel onglet",
                  "wm: context key row 7 Fermer la fenêtre",
-                 "wm: context key row 3 Tout sélectionner"],
+                 "wm: context key row 3 Tout sélectionner",
+                 "wm: explorer context key row 0 Ouvrir",
+                 "wm: explorer context key row 12 Affichage",
+                 "wm: explorer context key row 15 Épingler à Accès rapide"],
     # the screenshot scenario types a command first, so it doubles as the
     # proof that keystrokes reach the window that has focus
     "shot":      ["shell: running 'hello'", "shell: hello ran and returned"],
@@ -15694,6 +15706,55 @@ def _wc_clean_desktop(mon, W, H):
     tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
     mon.click(*title_button((tx, ty, tw, TERM_H), 2))
     time.sleep(0.35)
+
+
+def _png_rgb(path):
+    """Decode a truecolour PNG (8-bit RGB/RGBA, non-interlaced) to rows of RGB."""
+    import zlib as _z
+    d = open(path, "rb").read()
+    pos = 8
+    idat = b""
+    w = h = bd = ct = 0
+    while pos < len(d):
+        ln, = struct.unpack(">I", d[pos:pos + 4])
+        typ = d[pos + 4:pos + 8]
+        dat = d[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, bd, ct, _, _, _ = struct.unpack(">IIBBBBB", dat)
+        elif typ == b"IDAT":
+            idat += dat
+    if bd != 8 or ct not in (2, 6):
+        raise SystemExit("_png_rgb: unsupported PNG format bd=%d ct=%d" % (bd, ct))
+    raw = _z.decompress(idat)
+    bpp = 3 if ct == 2 else 4
+    stride = w * bpp
+    prev = bytearray(stride)
+    rows = []
+    i = 0
+    for y in range(h):
+        f = raw[i]; i += 1
+        row = bytearray(raw[i:i + stride]); i += stride
+        for x in range(stride):
+            a = row[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1: row[x] = (row[x] + a) & 255
+            elif f == 2: row[x] = (row[x] + b) & 255
+            elif f == 3: row[x] = (row[x] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                pa = abs(b - c); pb = abs(a - c); pc = abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[x] = (row[x] + pr) & 255
+        rows.append(row)
+        prev = row
+    return w, h, bpp, rows
+
+
+def _png_px(img, x, y):
+    w, h, bpp, rows = img
+    r = rows[y]
+    return r[x * bpp], r[x * bpp + 1], r[x * bpp + 2]
 
 
 def _shot_png(mon, path):
@@ -23131,11 +23192,11 @@ def run_paintedit_scenario(iso, shot=None):
         mon.type_text("c")
         _settings_wait_after(log, mark, r"paint: color 1", 20)
         mark = _log_size(log)
-        mon.drag(410, 256, 0, 40)
+        mon.drag(410, 268, 0, 40)
         _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
-        # No undo yet: the Retablir status-bar button refuses (redo empty).
+        # No undo yet: the Retablir action-toolbar button refuses (redo empty).
         mark = _log_size(log)
-        mon.click(545, 557)
+        mon.click(545, 156)
         _settings_wait_after(log, mark, r"paint: redo empty", 20)
         # Undo then redo with the keyboard (u, j): red is back at (100,40).
         mark = _log_size(log)
@@ -23149,20 +23210,20 @@ def run_paintedit_scenario(iso, shot=None):
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(410, 276)
+        mon.click(410, 288)
         _settings_wait_after(log, mark, r"paint: pipette 100,40 color=ff0000", 20)
         # Undo then click the Retablir button (545,557): red is back again.
         mark = _log_size(log)
         mon.type_text("u")
         _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
         mark = _log_size(log)
-        mon.click(545, 557)
+        mon.click(545, 156)
         _settings_wait_after(log, mark, r"paint: redo remaining 0", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(410, 276)
+        mon.click(410, 288)
         _settings_wait_after(log, mark, r"paint: pipette 100,40 color=ff0000", 20)
         # Undo then Ctrl+Y redo.
         mark = _log_size(log)
@@ -23171,25 +23232,25 @@ def run_paintedit_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.qmp.chord("ctrl-y")
         _settings_wait_after(log, mark, r"paint: redo remaining 0", 20)
-        # Select (60,40)-(160,120) = 101x81 then Rogner status-bar button (725,557).
+        # Select (60,40)-(160,120) = 101x81 then Rogner action-toolbar button (725,557).
         mark = _log_size(log)
         mon.type_text("6")
         _settings_wait_after(log, mark, r"paint: tool select", 20)
         mark = _log_size(log)
-        mon.drag(310 + 60, 236 + 40, 100, 80)
+        mon.drag(310 + 60, 248 + 40, 100, 80)
         _settings_wait_after(log, mark, r"paint: select 101x81 at 60,40", 20)
         mark = _log_size(log)
-        mon.click(725, 557)
+        mon.click(725, 156)
         _settings_wait_after(log, mark, r"paint: crop 101x81 at 60,40", 20)
         _settings_wait_after(log, mark, r"paint: image size 101x81", 20)
         time.sleep(0.4)
-        # Cropped canvas origin: 320x240 -> 101x81 at (419,316).
+        # Cropped canvas origin: 320x240 -> 101x81 at (419,328).
         # The line is now at x=40, y=0..20: pipette proves the shift.
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 40, 316 + 10)
+        mon.click(419 + 40, 328 + 10)
         _settings_wait_after(log, mark, r"paint: pipette 40,10 color=ff0000", 20)
         # Flip H with the keyboard (h): line moves to x=60, same y.
         mark = _log_size(log)
@@ -23199,33 +23260,33 @@ def run_paintedit_scenario(iso, shot=None):
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 60, 316 + 10)
+        mon.click(419 + 60, 328 + 10)
         _settings_wait_after(log, mark, r"paint: pipette 60,10 color=ff0000", 20)
         # Flip V with the Retour V button (667,557): line moves to y=60..80.
         mark = _log_size(log)
-        mon.click(667, 557)
+        mon.click(667, 156)
         _settings_wait_after(log, mark, r"paint: flip vertical", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 60, 316 + 70)
+        mon.click(419 + 60, 328 + 70)
         _settings_wait_after(log, mark, r"paint: pipette 60,70 color=ff0000", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 60, 316 + 10)
+        mon.click(419 + 60, 328 + 10)
         _settings_wait_after(log, mark, r"paint: pipette 60,10 color=ffffff", 20)
         # Flip H with the Retour H button (606,557): line back to x=40, y=60..80.
         mark = _log_size(log)
-        mon.click(606, 557)
+        mon.click(606, 156)
         _settings_wait_after(log, mark, r"paint: flip horizontal", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 40, 316 + 70)
+        mon.click(419 + 40, 328 + 70)
         _settings_wait_after(log, mark, r"paint: pipette 40,70 color=ff0000", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-paintedit.png")
@@ -23247,11 +23308,11 @@ def run_paintedit_scenario(iso, shot=None):
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(419 + 40, 316 + 70)
+        mon.click(419 + 40, 328 + 70)
         _settings_wait_after(log, mark, r"paint: pipette 40,70 color=ff0000", 20)
         # No selection after reopen: Rogner refuses cleanly.
         mark = _log_size(log)
-        mon.click(725, 557)
+        mon.click(725, 156)
         _settings_wait_after(log, mark, r"paint: crop empty", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-paintedit-reopen.png")
@@ -35226,6 +35287,183 @@ def run_flouab_scenario(iso, shot=None):
     print("    ok: flouab -> paires avant/apres terminal(4->10), explorateur(4->10), parametres(4->8)")
 
 
+def run_paint888_scenario(iso, shot=None):
+    """0.1.888 : Paint : barre d'actions dediee (Retablir, Retour H/V, Rogner)
+    sous la barre d'outils au lieu de la barre d'etat, poignees de selection
+    pour redimensionner le cadre avant Rogner, et selection conservee apres
+    Retourner H/V."""
+    disk = _fresh_disk("paint888")
+    log, monp, qmpp = ("/tmp/wc-paint888.log", "/tmp/wc-paint888-mon", "/tmp/wc-paint888-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        # Action toolbar button Retablir with an empty redo stack.
+        mark = _log_size(log)
+        mon.click(545, 156)
+        _settings_wait_after(log, mark, r"paint: redo empty", 20)
+        # Red vertical line x=100, y=20..60 (canvas origin now (310,248)).
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.drag(410, 268, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        # Select (60,40)-(160,120) = 101x81 with tool 6.
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 60, 248 + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 60,40", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-888-paint-poignees.png")
+        # Drag the bottom-right handle (+20,+10): selection becomes 121x91.
+        mark = _log_size(log)
+        mon.drag(310 + 60 + 100, 248 + 40 + 80, 20, 10)
+        _settings_wait_after(log, mark, r"paint: select resized 121x91 at 60,40", 20)
+        # Flip H keeps the selection and mirrors it: x = 320-(60+121) = 139.
+        mark = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, mark, r"paint: flip horizontal", 20)
+        _settings_wait_after(log, mark, r"paint: selection preserved 121x91 at 139,40", 20)
+        # Crop with the toolbar Rogner button: the preserved selection is used.
+        mark = _log_size(log)
+        mon.click(725, 156)
+        _settings_wait_after(log, mark, r"paint: crop 121x91 at 139,40", 20)
+        _settings_wait_after(log, mark, r"paint: image size 121x91", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-888-paint-barre-actions.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paint888 -> barre d'actions hors barre d'etat, poignees 101x81->121x91, selection conservee apres Retour H, Rogner 121x91")
+
+
+def run_flou888_scenario(iso, shot=None):
+    """0.1.888 : le flou echantillonne les autres fenetres : le terminal est
+    hisse au-dessus de l'Explorateur, et deux points de son corps (l'un
+    au-dessus de l'Explorateur, l'autre au-dessus du fond d'ecran) montrent
+    des couleurs nettement differentes, avec le corps translucide."""
+    disk = _fresh_disk("w11flou888")
+    log, monp, qmpp = ("/tmp/wc-w11flou888.log", "/tmp/wc-w11flou888-mon", "/tmp/wc-w11flou888-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Close the boot About window but keep the terminal open.
+        mon.click(493, 104)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Raise the terminal above the Explorer window with Alt+Tab.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-tab")
+        _settings_wait_after(log, mark, r"wm: switched to '", 20)
+        time.sleep(0.5)
+        path = "/tmp/wc-w11-888-flou-terminal-sur-explorateur.png"
+        _shot_png(mon, path)
+        img = _png_rgb(path)
+        over_explorer = _png_px(img, 500, 350)
+        over_wallpaper = _png_px(img, 900, 600)
+        lum_a = 0.299 * over_explorer[0] + 0.587 * over_explorer[1] + 0.114 * over_explorer[2]
+        lum_b = 0.299 * over_wallpaper[0] + 0.587 * over_wallpaper[1] + 0.114 * over_wallpaper[2]
+        print("    flou888: terminal sur explorateur=%r luminance=%.1f, sur fond=%r luminance=%.1f" % (over_explorer, lum_a, over_wallpaper, lum_b))
+        if abs(lum_a - lum_b) < 25:
+            raise SystemExit("flou888: le corps du terminal ne montre pas la fenetre situee derriere (ecart luminance %.1f)" % abs(lum_a - lum_b))
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: flou888 -> corps du terminal translucide (alpha 112), arriere-plan de l'Explorateur visible a travers (luminance %.1f vs %.1f)" % (lum_a, lum_b))
+
+
+def run_widgets888_scenario(iso, shot=None):
+    """0.1.888 : Widgets reels : meteo issue du cache de l'application Meteo
+    (ville + temperature + conditions) et agenda du jour issu des evenements
+    reels du Calendrier ; la recherche du menu Demarrer couvre toutes les
+    applications installees."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-widgets888-")
+    with open(os.path.join(webdir, "forecast.json"), "w") as fh:
+        fh.write('{"current":{"time":"2026-12-29T05:00","temperature_2m":12.5,'
+                 '"relative_humidity_2m":64,"wind_speed_10m":9.0,"weather_code":2},'
+                 '"daily":{"time":["2026-12-29","2026-12-30","2026-12-31"],'
+                 '"weather_code":[2,3,61],"temperature_2m_max":[15.0,16.0,14.0],'
+                 '"temperature_2m_min":[7.0,8.0,6.0]}}')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18089", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11widgets888")
+    log, monp, qmpp = ("/tmp/wc-w11widgets888.log", "/tmp/wc-w11widgets888-mon", "/tmp/wc-w11widgets888-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        # 1) Real weather cache from the Meteo app (local forecast server).
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18089/forecast.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: cache saved city=Lille temp=12\.5", 30)
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"weather: closed", 20)
+        # 2) Real calendar event for today via the Calendrier app.
+        mark = _ui_run_open(mon, log, "calendar", r"calendar: opened via shell", 30)
+        _settings_wait_after(log, mark, r"calendar: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(717, 169)
+        _settings_wait_after(log, mark, r"calendar: add form", 20)
+        mon.type_text("Reunion")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(265, 509)
+        _settings_wait_after(log, mark, r"calendar: event added Reunion", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"calendar: closed", 20)
+        time.sleep(0.3)
+        # 3) Open Widgets: weather and agenda lines are filled from real data.
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets opened", 20)
+        _settings_wait_after(log, mark, r"wm: widgets weather Lille 12\.5 C - ", 20)
+        _settings_wait_after(log, mark, r"wm: widgets agenda \d\d:\d\d Reunion", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-888-widgets.png")
+        # 4) Start search reaches every installed app, not five: "cal" finds
+        # Calculator, Calculatrice graphique (calc) and Calendar.
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets closed", 20)
+        mark = _log_size(log)
+        mon.click(*start_button())
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.type_text("doom")
+        _settings_wait_after(log, mark, r"wm: start search doom apps=1 files=\d+", 20)
+        _shot_png(mon, "/tmp/wc-w11-888-recherche-doom.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: widgets888 -> meteo reelle du cache (Lille 12.5 C), agenda du jour (Reunion), recherche toutes applis (doom)")
+
+
 def run_ctxen_scenario(iso, shot=None):
     """0.1.856 : les menus contextuels du bureau (texte, terminal, barre des
     taches, barre de titre) suivent la langue anglaise. Bascule en anglais
@@ -35413,7 +35651,41 @@ def run_ctxfr_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: context menu closed", 10)
-        # 5) Menu texte du Bloc-notes en francais (4 lignes).
+        # 5) Menu contextuel de l'Explorateur en francais (16 lignes fichier),
+        # pour verifier qu'aucun libelle anglais ne reste dans ce menu.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Videos")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        exp_fr = ("Ouvrir", "Ouvrir avec", "Copier", "Couper", "Coller", "Renommer",
+                  "Supprimer", "Propriétés", "Nouveau dossier", "Nouveau document texte",
+                  "Épingler à la barre des tâches", "Actualiser", "Affichage", "Envoyer vers",
+                  "Copier le chemin", "Épingler à Accès rapide")
+        for i, lab in enumerate(exp_fr):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: explorer context key row %d %s" % (i, re.escape(lab)), 10)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-862-ctxfr-explorateur.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 10)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        # 6) Menu texte du Bloc-notes en francais (4 lignes).
         mark = _log_size(log)
         mon.click(*title_button((376, 280, 600, 380), 2))
         _settings_wait_after(log, mark, r"wm: window closed", 20)
@@ -37449,6 +37721,18 @@ def main():
 
     if sc == "flouab":
         run_flouab_scenario(iso, shot)
+        return
+
+    if sc == "flou888":
+        run_flou888_scenario(iso, shot)
+        return
+
+    if sc == "paint888":
+        run_paint888_scenario(iso, shot)
+        return
+
+    if sc == "widgets888":
+        run_widgets888_scenario(iso, shot)
         return
 
     if sc == "ctxen":

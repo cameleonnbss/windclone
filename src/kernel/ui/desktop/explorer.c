@@ -4586,7 +4586,7 @@ static int ex_contains(const char *hay, const char *needle)
 static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
-    gfx_blend_rect(x, y, EX_SIDE_W, h, C_SIDE_CHROME, 110);
+    gfx_blend_rect(x, y, EX_SIDE_W, h, C_SIDE_CHROME, 70);
     gfx_fill(x + EX_SIDE_W - 1, y, 1, h, C_BORDER_CHROME);
 
     gfx_text_ui_bold(x + 16, y + 40, tr("quick_access"), C_MUTED_CHROME);
