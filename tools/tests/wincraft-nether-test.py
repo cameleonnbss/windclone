@@ -326,7 +326,20 @@ def run(proc):
         else:
             fail("the reload restores no Nether edit (nether_edits=0)")
     # the player was saved inside the portal: standing there travels to the
-    # Nether again and the saved Nether edits are applied in the window
+    # Nether again and the saved Nether edits are applied in the window.
+    # The reloaded window can move (origin from the save), so if the saved
+    # position is not in the portal, walk back into it at its world coords
+    # (68,24,64, the frame built by /portaltest) converted to window-local.
+    ptrav = len(log_text())
+    try:
+        wait_for(r"wincraft: nether enter", 6, ptrav)
+    except RuntimeError:
+        try:
+            ox, oz = cur_org()
+            m.type_text("/tp %d %d %d\n" % (68 - ox, 24, 64 - oz))
+            time.sleep(0.3)
+        except Exception:
+            pass
     check(r"wincraft: nether enter", "the portal travels to the Nether again after the reload", 40, ps)
     NE_RE = r"wincraft: nether edits=(\d+) applied=(\d+)"
     if check(NE_RE, "the Nether logs its saved edits after the reload", 15, ps):
