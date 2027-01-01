@@ -3518,6 +3518,10 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   contourne pas la règle de pioche). Le paquet d'enchantements tient
   maintenant 9 enchantements dans le même entier (3 bits chacun, 27
   bits), sans changer le format du blob UI.
+- **Correctif de generation** : la verrue du Nether etait posee avant le
+  remplissage de la lave, qui l'ecrasait presque toujours (d'ou des
+  fenetres a `wart=0`) ; elle est maintenant posee apres, ce qui donne
+  des dizaines de plants par fenetre (`wart=75` sur la graine de test).
 - **Verrue du Nether replantable** : clic droit avec une verrue sur du
   sable des âmes (ou sur la verrue, comme pour les graines) la replante
   au-dessus, consomme l'objet hors créatif et journalise
