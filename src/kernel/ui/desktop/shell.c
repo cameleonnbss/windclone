@@ -3376,7 +3376,10 @@ static int launch(int argc, const char *const *argv,
         if (std_in_open)
             std_in_owner = stage_pid;
 
-        while (proc_pid_live(stage_pid) && guard++ < PIPE_SPIN_MAX)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < PIPE_SPIN_MAX)))
             proc_sched_visit();
 
         if (proc_pid_live(stage_pid)) {
@@ -3439,7 +3442,10 @@ static int launch(int argc, const char *const *argv,
         if (slot >= 0 && redir_err_follow)
             shell_program_merge_stderr(slot);
         int guard = 0;
-        while (proc_pid_live(stage_pid) && guard++ < 2000000)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < 2000000)))
             proc_sched_visit();
         if (slot >= 0)
             shell_program_pump();

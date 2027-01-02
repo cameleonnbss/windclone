@@ -194,7 +194,7 @@ static int eq(const char *a, const char *b)
 static const char *proc_files[] = {
     "proc/cpuinfo", "proc/meminfo", "proc/processes",
     "proc/uptime", "proc/version", "proc/filesystems", "proc/mounts",
-    "proc/kmsg", "proc/partitions",
+    "proc/kmsg", "proc/partitions", "proc/stat",
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
@@ -642,6 +642,7 @@ static void generate_pid_file(struct sbuf *b, int pid, const char *file)
         sj(b, " ("); sj(b, proc_state_name(e.state)); sj(b, ")\n");
         sj(b, "Pid:\t"); sdec(b, e.pid); sj(b, "\n");
         sj(b, "PPid:\t"); sdec(b, e.ppid); sj(b, "\n");
+        sj(b, "Core:\t"); sdec(b, pi.cpu); sj(b, "\n");
         sj(b, "Pgrp:\t"); sdec(b, proc_pgid_of_pid(pid)); sj(b, "\n");
         sj(b, "Uid:\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\n");
         sj(b, "Gid:\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\n");
@@ -759,6 +760,18 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         }
     }
 
+    if (eq(path, "proc/stat")) {
+        int cores = smp_cpu_count();
+        if (cores < 1)
+            cores = 1;
+        for (int ci = 0; ci < cores; ci++) {
+            sj(&b, "cpu"); sd(&b, (uint64_t)ci);
+            sj(&b, " "); sd(&b, smp_core_busy(ci));
+            sj(&b, " "); sd(&b, smp_core_ticks(ci));
+            sj(&b, "\n");
+        }
+        return b.n;
+    }
     if (eq(path, "proc/cpuinfo")) {
         char vendor[13], brand[49];
         cpu_vendor(vendor);
@@ -1104,8 +1117,8 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
 
     if (eq(dir, "proc")) {
         static const char *names[] = { "cpuinfo", "filesystems", "meminfo",
-                                       "mounts", "processes", "self", "sys",
-                                       "uptime", "version" };
+                                       "mounts", "processes", "self", "stat",
+                                       "sys", "uptime", "version" };
         unsigned nf = sizeof names / sizeof names[0];
         if (index < nf) {
             char child[64];

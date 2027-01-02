@@ -25,6 +25,7 @@ extern wc_current_uid   ; proc.c: uid of the running process, SYS_GETUID fast pa
 extern wc_current_gid   ; proc.c: gid of the running process, SYS_GETGID fast path
 extern wc_current_ruid  ; proc.c: real uid of the running process, SYS_RUID fast path
 extern wc_yield_other_ready ; proc.c: non-zero when another task is READY
+extern wc_smp_mode         ; proc.c: 1 when two or more cores schedule tasks
 extern i18n_lang        ; i18n.c: current UI language, read by the SYS_LANG fast path
 extern syscall_fast_write ; syscall.c: tmpfs file write fast path (<= 4096 B)
 extern syscall_fast_read  ; syscall.c: tmpfs file read fast path (<= 4096 B)
@@ -146,6 +147,11 @@ IRQ_STUB 12
 IRQ_STUB 13
 IRQ_STUB 14             ; ATA primary
 IRQ_STUB 15             ; ATA secondary
+global irq_stub_16
+irq_stub_16:
+    push qword 0
+    push qword 48          ; LAPIC timer on a secondary core
+    jmp irq_common
 
 irq_common:
     push rax
@@ -247,13 +253,20 @@ tss_flush:
 ; dead process's context. user_exit_to_kernel gives them back.
 global usermode_enter
 usermode_enter:
-    mov [rel user_kernel_rsp], rsp
-    mov [rel user_kernel_rbp], rbp
-    mov [rel user_saved_rbx], rbx
-    mov [rel user_saved_r12], r12
-    mov [rel user_saved_r13], r13
-    mov [rel user_saved_r14], r14
-    mov [rel user_saved_r15], r15
+    lea r10, [rel user_kernel_rsp]
+    mov [r10], rsp
+    lea r10, [rel user_kernel_rbp]
+    mov [r10], rbp
+    lea r10, [rel user_saved_rbx]
+    mov [r10], rbx
+    lea r10, [rel user_saved_r12]
+    mov [r10], r12
+    lea r10, [rel user_saved_r13]
+    mov [r10], r13
+    lea r10, [rel user_saved_r14]
+    mov [r10], r14
+    lea r10, [rel user_saved_r15]
+    mov [r10], r15
     mov ax, 0x1B             ; ring-3 data selector (0x18 | 3)
     mov ds, ax
     mov es, ax
@@ -271,16 +284,27 @@ usermode_enter:
 ; --- leave ring 3 and resume the kernel caller -----------------------
 global user_exit_to_kernel
 user_exit_to_kernel:
+    xor edi, edi
+global user_exit_to_kernel_cpu
+user_exit_to_kernel_cpu:
     mov ax, 0x10             ; back to kernel data before touching memory
     mov ds, ax
     mov es, ax
-    mov rbx, [rel user_saved_rbx]
-    mov r12, [rel user_saved_r12]
-    mov r13, [rel user_saved_r13]
-    mov r14, [rel user_saved_r14]
-    mov r15, [rel user_saved_r15]
-    mov rsp, [rel user_kernel_rsp]
-    mov rbp, [rel user_kernel_rbp]
+    and edi, 7
+    lea r10, [rel user_saved_rbx]
+    mov rbx, [r10 + rdi*8]
+    lea r10, [rel user_saved_r12]
+    mov r12, [r10 + rdi*8]
+    lea r10, [rel user_saved_r13]
+    mov r13, [r10 + rdi*8]
+    lea r10, [rel user_saved_r14]
+    mov r14, [r10 + rdi*8]
+    lea r10, [rel user_saved_r15]
+    mov r15, [r10 + rdi*8]
+    lea r10, [rel user_kernel_rsp]
+    mov rsp, [r10 + rdi*8]
+    lea r10, [rel user_kernel_rbp]
+    mov rbp, [r10 + rdi*8]
     ; int 0x80 is an interrupt gate: the CPU cleared IF on the way in and
     ; iretq is not what returns us to the kernel, so nothing else would
     ; ever turn interrupts back on. Without this `sti` the kernel resumes
@@ -315,13 +339,26 @@ user_exit_to_kernel:
 ; memory access; setting 0x1B here is what keeps it addressable.
 global usermode_resume
 usermode_resume:
-    mov [rel user_kernel_rsp], rsp
-    mov [rel user_kernel_rbp], rbp
-    mov [rel user_saved_rbx], rbx
-    mov [rel user_saved_r12], r12
-    mov [rel user_saved_r13], r13
-    mov [rel user_saved_r14], r14
-    mov [rel user_saved_r15], r15
+    xor esi, esi
+global usermode_resume_cpu
+usermode_resume_cpu:
+    and esi, 7
+    mov r10, rdi
+    lea r11, [rel user_kernel_rsp]
+    mov [r11 + rsi*8], rsp
+    lea r11, [rel user_kernel_rbp]
+    mov [r11 + rsi*8], rbp
+    lea r11, [rel user_saved_rbx]
+    mov [r11 + rsi*8], rbx
+    lea r11, [rel user_saved_r12]
+    mov [r11 + rsi*8], r12
+    lea r11, [rel user_saved_r13]
+    mov [r11 + rsi*8], r13
+    lea r11, [rel user_saved_r14]
+    mov [r11 + rsi*8], r14
+    lea r11, [rel user_saved_r15]
+    mov [r11 + rsi*8], r15
+    mov rdi, r10
     mov ax, 0x1B
     mov ds, ax
     mov es, ax
@@ -386,24 +423,36 @@ syscall_stub:
     mov rax, [rel wc_timer_ticks]
     iretq
 .fast_getpid:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     mov rax, [rel wc_current_pid]
     iretq
 .fast_lang:
     mov eax, [rel i18n_lang]
     iretq
 .fast_getppid:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     mov rax, [rel wc_current_ppid]
     iretq
 .fast_getuid:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     mov rax, [rel wc_current_uid]
     iretq
 .fast_getgid:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     mov rax, [rel wc_current_gid]
     iretq
 .fast_getruid:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     mov rax, [rel wc_current_ruid]
     iretq
 .fast_yield:
+    cmp byte [rel wc_smp_mode], 0
+    jne .slow
     cmp qword [rel wc_yield_other_ready], 0
     jne .slow
     xor eax, eax
@@ -561,13 +610,13 @@ global user_saved_r12
 global user_saved_r13
 global user_saved_r14
 global user_saved_r15
-user_kernel_rsp: dq 0
-user_kernel_rbp: dq 0
-user_saved_rbx:  dq 0
-user_saved_r12:  dq 0
-user_saved_r13:  dq 0
-user_saved_r14:  dq 0
-user_saved_r15:  dq 0
+user_kernel_rsp: times 8 dq 0
+user_kernel_rbp: times 8 dq 0
+user_saved_rbx:  times 8 dq 0
+user_saved_r12:  times 8 dq 0
+user_saved_r13:  times 8 dq 0
+user_saved_r14:  times 8 dq 0
+user_saved_r15:  times 8 dq 0
 
 ; (the `global` declarations live inside the ISR_*/IRQ_STUB macros)
 

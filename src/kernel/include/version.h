@@ -171,5 +171,11 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-#define WC_VERSION "0.1.926"
+/* 0.1.927 : noyau multiprocesseur, ordonnanceur par coeur et vol de travail :
+ * etat courant, masques READY et pile/TSS/ancrages par coeur, tick LAPIC
+ * periodique sur les AP, migration READY entre coeurs, kill differe d'un
+ * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
+ * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
+ * kill -9 sur le second coeur) et -smp 1. */
+#define WC_VERSION "0.1.927"
 #endif

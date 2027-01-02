@@ -14,6 +14,9 @@ int  smp_cpu_id(void);
 uint32_t smp_cpu_apic_id(int index);
 uint64_t smp_core_work(int index);
 uint64_t smp_core_ticks(int index);
+uint64_t smp_core_busy(int index);
+void smp_busy_tick(int cpu);
+void smp_eoi(void);
 int  smp_online_cpus(void);
 
 /* Compteur de ticks par coeur, visible par /proc/cpuinfo et top. */

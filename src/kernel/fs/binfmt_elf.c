@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
+#include "smp.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -451,7 +452,8 @@ static uint64_t map_zero_leaf(struct elf_page *pages, unsigned *count,
         if (phys == 0)
             return 0;
         memset(pmm_phys_to_virt(phys), 0, (size_t)PAGE_SIZE);
-        paging_map_page(va, phys, PTE_WRITE | PTE_USER | (exec ? 0 : PTE_NX));
+        if (paging_map_page(va, phys, PTE_WRITE | PTE_USER | (exec ? 0 : PTE_NX)) != 0)
+            return 0;
     }
     if (remember_page(pages, count, cap, va, phys, writable, exec) != 0)
         return 0;

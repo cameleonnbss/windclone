@@ -1438,6 +1438,7 @@ void kmain_c(void)
                 perf_report_boot();
                 perf_report();
                 serial_write("boot: startup demo complete\n");
+                proc_smp_sched_enable();
             }
             if ((int)(last_second / 100) >= dump_at_second) {
                 serial_write("log ring (most recent): ");

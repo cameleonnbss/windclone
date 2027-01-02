@@ -84,6 +84,70 @@ static struct top_row prev[TOP_MAX_ROWS];
 static int prev_n;
 static uint64_t prev_total;
 static char users[4096];
+static uint64_t core_prev_busy[8], core_prev_total[8];
+static int core_prev_ok;
+
+static int read_file_buf(const char *path, char *buf, int cap)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 0;
+    long n = 0, got;
+    while (n < cap - 1 &&
+           (got = wc_read(fd, buf + n, (unsigned long)(cap - 1 - n))) > 0)
+        n += got;
+    wc_close(fd);
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static void show_core_lines(const int *core_procs, int ncores)
+{
+    char buf[512];
+    int n = read_file_buf("/proc/stat", buf, (int)sizeof buf);
+    if (n <= 0)
+        return;
+    int ci = 0;
+    int seen[8] = {0};
+    char *p = buf;
+    while (*p != '\0' && ci < ncores) {
+        if (p[0] == 'c' && p[1] == 'p' && p[2] == 'u' &&
+            p[3] >= '0' && p[3] <= '7') {
+            int idx = p[3] - '0';
+            char *q = p + 4;
+            while (*q == ' ') q++;
+            uint64_t busy = 0, total = 0;
+            while (*q >= '0' && *q <= '9') { busy = busy * 10 + (uint64_t)(*q - '0'); q++; }
+            while (*q == ' ') q++;
+            while (*q >= '0' && *q <= '9') { total = total * 10 + (uint64_t)(*q - '0'); q++; }
+            uint64_t db = busy, dt = total;
+            if (core_prev_ok && total >= core_prev_total[idx] && busy >= core_prev_busy[idx]) {
+                db = busy - core_prev_busy[idx];
+                dt = total - core_prev_total[idx];
+            }
+            unsigned pct = top_pct_tenths(db, dt);
+            out("cpu"); out_num(idx); out(": ");
+            pad_pct(pct, 5); out("%  procs ");
+            out_num(core_procs[idx]);
+            out("\n");
+            core_prev_busy[idx] = busy;
+            core_prev_total[idx] = total;
+            seen[idx] = 1;
+            ci++;
+        }
+        while (*p != '\0' && *p != '\n') p++;
+        if (*p == '\n') p++;
+    }
+    core_prev_ok = 1;
+    for (int i = 0; i < ncores; i++) {
+        if (seen[i])
+            continue;
+        out("cpu"); out_num(i); out(": ");
+        pad_pct(0, 5); out("%  procs ");
+        out_num(core_procs[i]);
+        out("\n");
+    }
+}
 
 static uint64_t find_prev_ticks(int pid, int *found)
 {
@@ -109,12 +173,18 @@ static void snapshot(int first, int key, int reverse)
     out("uptime: ");
     show_file("/proc/uptime");
     show_file("/proc/meminfo");
-    out("  PID  PPID USER     STAT PRI    VSZ    RSS  %CPU TIME     COMMAND\n");
 
+    int core_procs[8];
+    for (int c = 0; c < 8; c++) core_procs[c] = 0;
+    int ncores = 1;
     int rn = 0;
     for (long i = 0; i < n; i++) {
         struct wc_proc_info pi;
         if (wc_proc_info(list[i].pid, &pi) != 0) continue;
+        int pc = (pi.cpu >= 0 && pi.cpu < 8) ? pi.cpu : 0;
+        core_procs[pc]++;
+        if (pi.cpu >= 0 && pi.cpu < 8 && pi.cpu + 1 > ncores)
+            ncores = pi.cpu + 1;
         struct top_row *r = &tmp[rn];
         { char *z = (char *)r; for (unsigned k = 0; k < sizeof *r; k++) z[k] = 0; }
         r->pid = list[i].pid;
@@ -137,6 +207,8 @@ static void snapshot(int first, int key, int reverse)
         r->pct = top_pct_tenths(delta, total_delta);
         rn++;
     }
+    show_core_lines(core_procs, ncores);
+    out("  PID  PPID USER     STAT PRI    VSZ    RSS  %CPU TIME     COMMAND\n");
 
     /* insertion sort using the same comparator the host test proves. */
     for (int i = 1; i < rn; i++) {

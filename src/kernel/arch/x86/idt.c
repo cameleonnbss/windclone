@@ -24,6 +24,7 @@
 #include "log.h"
 #include "mmap.h"
 #include "win32.h"
+#include "smp.h"
 
 /* Framebuffer panic screen, defined in kernel.c next to panic(). */
 void kpanic_screen(const char *why);
@@ -80,12 +81,14 @@ static const void *const isr_stubs[32] = {
     isr_stub_28, isr_stub_29, isr_stub_30, isr_stub_31,
 };
 
+extern void irq_stub_16(void);
 static const void *const irq_stubs[16] = {
     irq_stub_0,  irq_stub_1,  irq_stub_2,  irq_stub_3,
     irq_stub_4,  irq_stub_5,  irq_stub_6,  irq_stub_7,
     irq_stub_8,  irq_stub_9,  irq_stub_10, irq_stub_11,
     irq_stub_12, irq_stub_13, irq_stub_14, irq_stub_15,
 };
+
 
 void idt_set_gate_dpl(uint8_t n, const void *handler, uint8_t dpl)
 {
@@ -361,6 +364,19 @@ void isr_handler(struct regs *r)
 
 void irq_handler(struct regs *r)
 {
+    if (r->vector == 48) {
+        /* Horloge LAPIC propre au coeur secondaire (10 ms). */
+        int cpu = smp_cpu_id();
+        smp_tick(cpu);
+        smp_eoi();
+        struct syscall_frame *af = (struct syscall_frame *)r;
+        if (proc_kstack_check_current(af))
+            proc_fault_exit(af, SIGSEGV, 0, 0);
+        else
+            proc_timer_preempt(af);
+        return;
+    }
+
     uint8_t irq = (uint8_t)(r->vector - 32);
 
     /* One-shot marker: proves the whole IRQ path (PIT -> PIC -> stub ->
@@ -429,11 +445,17 @@ void idt_init(void)
     /* IRQ stubs live at vectors 32..47 after the PIC remap. */
     for (int i = 0; i < 16; i++)
         idt_set_gate((uint8_t)(32 + i), irq_stubs[i]);
-    /* 48..255 stay NULL gates: an interrupt there is a #GP we can log. */
+    idt_set_gate(48, irq_stub_16);
+    /* 49..255 stay NULL gates: an interrupt there is a #GP we can log. */
 
     idt_pointer.limit = sizeof(idt_entries) - 1;
     idt_pointer.base  = (uint64_t)&idt_entries[0];
     __asm__ volatile("lidt %0" : : "m"(idt_pointer));
 
     pic_remap();
+}
+
+void idt_load_cpu(void)
+{
+    __asm__ volatile("lidt %0" : : "m"(idt_pointer));
 }
