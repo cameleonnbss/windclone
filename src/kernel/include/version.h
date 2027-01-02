@@ -35,6 +35,16 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
+/* 0.1.960 : actions sur les fichiers dans l'Explorateur comme sous Windows
+ * 11 — menu contextuel vide enrichi (Nouveau dossier/document texte avec
+ * edition en place, refus vide/doublon, Coller, Actualiser, Trier par,
+ * Affichage, Proprietes), menu fichier ordonne (Ouvrir, Ouvrir avec, Copier,
+ * Couper, Copier le chemin, Renommer, Supprimer, Proprietes), Proprietes
+ * enrichies (taille sur le disque, MIME et dimensions image, compteurs
+ * fichiers/sous-dossiers), Alt+Entree et ruban Partage, lecture seule
+ * respectee par le Bloc-notes et refusee au renommage/suppression, cache
+ * reflète dans l'affichage, actions Proprietes/Copier le chemin sur les
+ * resultats de recherche ; scenario QEMU explorerprops ; base main 0.1.959. */
 /* 0.1.959 : recherche recursive dans l'Explorateur de fichiers — loupe et
  * champ Rechercher en haut a droite, descente dans tous les sous-dossiers
  * reels du VFS sans la Corbeille, filtres par type (*.*, *.txt, *.png, *.jpg,
@@ -55,5 +65,5 @@
  * 60 s plus disques et reseau lus du noyau, Demarrage persistant /startup.ini,
  * Utilisateurs avec session courante, taille minimale de fenetre ; scenario
  * QEMU taskmgr ; base main 0.1.957. */
-#define WC_VERSION "0.1.959"
+#define WC_VERSION "0.1.960"
 #endif

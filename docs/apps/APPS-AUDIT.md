@@ -1493,3 +1493,50 @@ journaux `captures/w11-766-*.log`.
   `explorer_filter_selftest` mis à jour pour les sept types). Captures réelles
   regardées et contrôlées : `docs/screenshots/w11-959-search-panel.png`,
   `-results.png`, `-f2.png`, `-trash.png`, `-folder.png`.
+
+## 0.1.960 — Actions sur les fichiers depuis l'Explorateur (comme Windows 11)
+
+- **Menu contextuel du fond de dossier** : Nouveau (sous-menu Dossier et
+  Document texte), Coller, Actualiser, Trier par (sous-menu Nom, Date,
+  Type, Taille), Affichage et Propriétés. « Nouveau > Dossier » crée un vrai
+  dossier « Nouveau dossier » / « New folder » et ouvre son nom en édition
+  dans la liste ; Entrée valide, un nom vide est refusé avec message
+  (`wm: explorer rename refused name= reason=empty`) et un doublon aussi
+  (`wm: explorer rename refused name=… reason=exists`). Un second dossier
+  prend automatiquement le suffixe « (2) ». « Nouveau > Document texte »
+  crée un vrai fichier `.txt` vide, renommable en place (`notes.txt`).
+- **Menu contextuel d'un fichier** : Ouvrir, Ouvrir avec, Copier, Couper,
+  Copier le chemin, Renommer, Supprimer, Propriétés, puis les entrées
+  existantes (Coller, Nouveau dossier, Nouveau document texte, Envoyer vers,
+  Épingler, Actualiser, Affichage, Terminal, Invite). « Copier le chemin »
+  met le chemin Windows complet (`C:\\Users\\user\\Documents\\…`) dans le
+  presse-papiers, confirmé dans le pied de fenêtre et vérifié par collage
+  dans le Bloc-notes.
+- **Dialogue Propriétés enrichi** : onglet Général avec nom, type,
+  emplacement, taille, taille sur le disque (`wc_stat.blocks × 512` ou
+  arrondi 4096), dates de création et de modification réelles du VFS,
+  attributs lecture seule / caché modifiables et persistants ; pour un `.txt`
+  ou `.png`, onglet Détails minimal avec type MIME (`text/plain`,
+  `image/png`) et dimensions décodées pour l'image (`320x240`). Pour un
+  dossier, Général affiche le nombre de fichiers, de sous-dossiers et la
+  taille totale. Mêmes résultats par clic droit, Alt+Entrée et le bouton
+  Propriétés de l'onglet Partage du ruban.
+- **Lecture seule et caché** : le Bloc-notes refuse toute modification et
+  l'enregistrement d'un fichier lecture seule avec un message clair
+  (`notewin: refused readonly …`, `wm: notewin save refused readonly …`) ;
+  l'Explorateur refuse le renommage et la suppression avec message
+  (`wm: explorer rename refused readonly …`, `wm: explorer recycle refused
+  readonly …`). Le fichier marqué caché disparaît de la liste et revient
+  avec « Afficher les fichiers cachés » (`status items=5` puis `rows 6`).
+- **Résultats de recherche** : Propriétés et Copier le chemin fonctionnent sur
+  un résultat de recherche ; Échap annule la recherche et revient au dossier.
+- **Scénarios QEMU** : nouveau scénario `explorerprops` (dans
+  `tools/qemu/qemu-desktop.py` et `DESKTOP_SCENARIOS` de
+  `tools/tests/local-test.sh`) ; `exsearch` étendu pour Propriétés et Copier
+  le chemin sur un résultat. Régressions proches vérifiées sur l'ISO finale :
+  `explorerview`, `explorercopy`, `openwith`, `exsearch`, `trashwindow`.
+  `make test-cxx test-rust test-python` vert. Captures réelles regardées :
+  `docs/screenshots/w11-960-props-*.png` (menu vide, sous-menu Nouveau,
+  édition en place, fichier créé, menu fichier, Copier le chemin, Général,
+  Détails, détails PNG, dossier, ruban, lecture seule, recherche).
+

@@ -206,6 +206,8 @@ static const char *note_enc_name(int e) {
 }
 static char saved_msg[32];
 static uint64_t saved_msg_until = 0;
+static int note_readonly(void);
+static void note_refuse_readonly(void);
 static char find_text[64];
 static int find_len = 0;
 static char repl_text[64];
@@ -461,6 +463,7 @@ static void push_undo(op_type type, int pos, const char *text, int len){
 }
 
 static void do_undo(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if (undo_count <= 0){ serial_write("notewin: nothing to undo\n"); return; }
     undo_count--;
     undo_op *o = &undo_ops[undo_count];
@@ -504,6 +507,7 @@ static void do_undo(void){
 }
 
 static void do_redo(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if (redo_count <= 0){ serial_write("notewin: nothing to redo\n"); return; }
     redo_count--;
     undo_op *o = &redo_ops[redo_count];
@@ -611,6 +615,17 @@ static int sel_end(void){
 static int has_sel(void){
     return sel_anchor>=0 && sel_anchor!=caret;
 }
+static int note_readonly(void){
+    return has_file && filename[0] && vfs_is_readonly(filename);
+}
+static void note_refuse_readonly(void){
+    serial_write("notewin: refused readonly ");
+    serial_write(filename);
+    serial_write("\n");
+    serial_write("notewin: status Lecture seule - modification refusee\n");
+    { const char *m="Fichier en lecture seule"; int k=0; while(m[k] && k<31){ saved_msg[k]=m[k]; k++; } saved_msg[k]='\0'; }
+    saved_msg_until = timer_ticks() + 300;
+}
 static int delete_selection_raw(void){
     if(!has_sel()) return 0;
     int s=sel_start(), e=sel_end();
@@ -628,6 +643,7 @@ static void log_sel(const char *tag){
 }
 
 static void insert_char(char c){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
         char *tmp = kmalloc(n+1);
@@ -712,6 +728,7 @@ static void insert_datetime(void)
 }
 
 static void backspace(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
         char *tmp = kmalloc(n+1);
@@ -728,6 +745,7 @@ static void backspace(void){
 }
 
 static void delete_char(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
         char *tmp = kmalloc(n+1);
@@ -1512,6 +1530,14 @@ static int write_saved_text(int fd)
 }
 
 static void do_save(void){
+    if(has_file && vfs_is_readonly(filename)){
+        note_refuse_readonly();
+        serial_write("wm: notewin save refused readonly ");
+        serial_write(filename);
+        serial_write("\n");
+        note_state_save();
+        return;
+    }
     const char *p = has_file ? filename : "/tmp/sans_titre.txt";
     if(!has_file){ set_filename(p); }
     int fd = vfs_open_flags(p, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
@@ -1926,6 +1952,7 @@ static void do_find(void){
 void notewin_find_next(void){ if(active) do_find(); }
 
 static void do_replace_one(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(find_len==0){ serial_write("notewin: replace none\n"); return; }
     /* Replace the current occurrence shown by the last search, else find one
      * from the caret. */
@@ -1960,6 +1987,7 @@ static void do_replace_one(void){
 }
 
 static void do_replace_all(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(find_len==0){ serial_write("notewin: replace none\n"); return; }
     int replaced = 0;
     int oldlen = buf_len;
@@ -2126,6 +2154,7 @@ static void do_copy(void){
     serial_write("\n");
 }
 static void do_cut(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(!has_sel()){ serial_write("notewin: cut 0\n"); return; }
     int s=sel_start(), e=sel_end(), n=e-s;
     char *tmp = kmalloc(n+1);
@@ -2137,6 +2166,7 @@ static void do_cut(void){
     serial_write("\n");
 }
 static void do_paste(void){
+    if(note_readonly()){ note_refuse_readonly(); return; }
     if(wc_clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
     if(has_sel()){
         int s=sel_start(), e=sel_end(), nn=e-s;

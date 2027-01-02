@@ -1310,10 +1310,11 @@ class Monitor:
             # even when one frame sees them together; no frame wait is needed
             # between them, and the pair stays inside the double-click window.
             self.qmp.button("left", True)
-            time.sleep(0.05)
+            time.sleep(0.10)
             self.qmp.button("left", False)
+            time.sleep(0.08)
             self.qmp.button("left", True)
-            time.sleep(0.05)
+            time.sleep(0.10)
             self.qmp.button("left", False)
         else:
             self.cmd("mouse_button 1")
@@ -30769,7 +30770,25 @@ def run_exsearch_scenario(iso, shot=None):
             raise SystemExit("exsearch: F2 opened rename dialog in results")
         time.sleep(0.4)
         _shot_png(mon, "/tmp/wc-959-search-f2.png")
-        # Right click on a result opens the normal file context menu.
+        # Right click on a result opens the normal file context menu; Copier le
+        # chemin and Proprietes work on the result without leaving the search.
+        mark = _log_size(log)
+        mon.right_click(450, row_y("alpha.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 283)
+        _settings_wait_after(log, mark, r"wm: explorer copy path C:\\[^\n]*Filtre\\alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer context copy path", 20)
+        mark = _log_size(log)
+        mon.right_click(450, row_y("alpha.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 349)
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=alpha\.txt type=Document texte .*mime=text/plain", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
         mark = _log_size(log)
         mon.right_click(450, row_y("alpha.txt"))
         _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
@@ -31445,6 +31464,381 @@ def run_startsearch_scenario(iso, shot=None):
     finally:
         _wc_close(proc2, mon2)
     print("    ok: startsearch -> recents en haut, recherche groupee applications/fichiers, fleches et Entree, recents persistants")
+
+
+def run_explorerprops_scenario(iso, shot=None):
+    """Explorer file actions like Windows 11: empty-area menu (New folder/text,
+    paste, refresh, sort, view, properties), duplicate/empty refusals, copy path
+    with clipboard proof, enriched General/Details properties (disk size, MIME,
+    PNG dimensions, folder counts), Alt+Enter and ribbon, read-only Notepad,
+    rename/delete refusal, hidden display, and same actions on search results."""
+    disk = _fresh_disk("explorerprops")
+    log, monp, qmpp = ("/tmp/wc-explorerprops.log", "/tmp/wc-explorerprops-mon", "/tmp/wc-explorerprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/PropsLot\n")
+        _settings_wait_after(log, mark, r"shell: md docs/PropsLot", 30)
+        for cmd, pat in (("echo bonjour > /docs/PropsLot/alpha.txt\n", r"shell: redirect '>' -> /docs/PropsLot/alpha\.txt"),
+                         ("md /docs/PropsLot/sous\n", r"shell: md docs/PropsLot/sous"),
+                         ("echo beta > /docs/PropsLot/sous/beta.txt\n", r"shell: redirect '>' -> /docs/PropsLot/sous/beta\.txt"),
+                         ("copy /Images/aube.png /docs/PropsLot/photo.png\n", r"shell: copied /Images/aube\.png -> /docs/PropsLot/photo\.png \(\d+ bytes\)")):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/PropsLot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/PropsLot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        def cur_sel():
+            t = open(log, errors="replace").read()
+            ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+            return ss[-1].strip() if ss else None
+
+        def row_index(name, max_rows=14):
+            mon.click(350, 75)
+            time.sleep(0.2)
+            for i in range(max_rows):
+                prev = cur_sel()
+                mon.click(320, 245 + i * 26)
+                got = None
+                for _ in range(15):
+                    time.sleep(0.15)
+                    cur = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("explorerprops: row %r not found" % name)
+
+        def click_row(name):
+            i = row_index(name)
+            return 245 + i * 26
+
+        # 1. Empty-area context menu: Nouveau > Dossier creates "Nouveau dossier"
+        # in inline rename, then a second one becomes "Nouveau dossier (2)".
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-empty-menu.png")
+        mark = _log_size(log)
+        mon.click(660, 415)
+        _settings_wait_after(log, mark, r"wm: explorer context new menu", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-newmenu.png")
+        mark = _log_size(log)
+        mon.click(530, 416)
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/PropsLot/(?:Nouveau dossier|New folder)", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline edit (?:Nouveau dossier|New folder)", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-inline.png")
+        folder_base = "New folder" if "wm: explorer mkdir docs/PropsLot/New folder\n" in open(log, errors="replace").read() else "Nouveau dossier"
+        text_base = "New text document" if folder_base == "New folder" else "Nouveau document texte"
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer inline commit " + re.escape(folder_base), 20)
+        # Second new folder: automatic (2), then empty and duplicate refusals.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 415)
+        _settings_wait_after(log, mark, r"wm: explorer context new menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 416)
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/PropsLot/" + re.escape(folder_base) + r" \(2\)", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline edit " + re.escape(folder_base) + r" \(2\)", 20)
+        mark = _log_size(log)
+        mon.key("backspace")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename refused name= reason=empty", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline commit " + re.escape(folder_base) + r" \(2\)", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text(folder_base)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename refused name=docs/PropsLot/" + re.escape(folder_base) + r" reason=exists", 20)
+        # New text document: real empty .txt, renamed in place.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 415)
+        _settings_wait_after(log, mark, r"wm: explorer context new menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 438)
+        _settings_wait_after(log, mark, r"wm: explorer new text file docs/PropsLot/" + re.escape(text_base) + r"\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline edit " + re.escape(text_base) + r"\.txt", 20)
+        mon.type_text("notes.txt")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/PropsLot/" + re.escape(text_base) + r"\.txt -> docs/PropsLot/notes\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline commit notes\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-newcreated.png")
+
+        # 2. File context menu: Copier le chemin then proof via Notepad clipboard.
+        y_alpha = click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.right_click(400, y_alpha)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-filemenu.png")
+        mark = _log_size(log)
+        mon.click(480, 283)
+        _settings_wait_after(log, mark, r"wm: explorer copy path C:\\[^\n]*alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer context copy path", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        pm = re.search(r"wm: explorer copy path ([^\n]+)", txt)
+        if not pm:
+            raise SystemExit("explorerprops: copied path missing")
+        alpha_win_path = pm.group(1)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-copypath.png")
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"notewin: pasted " + str(len(alpha_win_path.encode())), 20)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 3. File Properties: General (disk size, MIME) and Details.
+        mark = _log_size(log)
+        mon.right_click(400, y_alpha)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 349)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=alpha\.txt type=Document texte size=\d+ items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security disk=\d+ files=0 subdirs=0 mime=text/plain", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=alpha\.txt readonly=0 hidden=0 archive=1 dir=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-general.png")
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=alpha\.txt size=\d+ creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=Document texte path=docs/PropsLot/alpha\.txt attributes=archive,writable mime=text/plain", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-details.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+
+        # PNG Details: MIME image/png and decoded dimensions.
+        y_png = click_row("photo.png")
+        mark = _log_size(log)
+        mon.right_click(400, y_png)
+        _settings_wait_after(log, mark, r"wm: explorer context menu photo\.png", 20)
+        mark = _log_size(log)
+        mon.click(480, 349)
+        _settings_wait_after(log, mark, r"wm: explorer properties photo\.png", 20)
+        _settings_wait_after(log, mark, r"props: general name=photo\.png .*mime=image/png", 20)
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"props: details name=photo\.png .*mime=image/png dimensions=\d+x\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-png-details.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+
+        # Folder Properties: file and subfolder counts + total size.
+        y_sous = click_row("sous")
+        mark = _log_size(log)
+        mon.right_click(400, y_sous)
+        _settings_wait_after(log, mark, r"wm: explorer context menu sous", 20)
+        mark = _log_size(log)
+        mon.click(480, 305)
+        _settings_wait_after(log, mark, r"wm: explorer properties sous", 20)
+        _settings_wait_after(log, mark, r"props: general name=sous type=Dossier de fichiers size=\d+ items=1 .*disk=\d+ files=1 subdirs=0 mime=inode/directory", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-folder.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+
+        # Empty-area menu Properties opens the current folder Properties.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 525)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties PropsLot", 20)
+        _settings_wait_after(log, mark, r"props: general name=PropsLot type=.* files=\d+ subdirs=\d+", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+
+        # 4. Alt+Enter and ribbon give the same Properties dialog.
+        click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.key("alt-ret")
+        _settings_wait_after(log, mark, r"wm: shortcut Alt\+Entree", 60)
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 30)
+        _settings_wait_after(log, mark, r"props: general name=alpha\.txt type=Document texte .*mime=text/plain", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        mark = _log_size(log)
+        mon.click(735, 106)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon tab partage", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-ribbon.png")
+        mark = _log_size(log)
+        mon.click(632, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=alpha\.txt .*mime=text/plain", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        mark = _log_size(log)
+        mon.click(810, 106)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon tab accueil", 20)
+
+        # 5. Read-only: attributes are persistent, Notepad refuses edits and
+        # save with a clear message, Explorer refuses rename and delete.
+        click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.key("alt-ret")
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 45)
+        mark = _log_size(log)
+        mon.click(300, 410)
+        _settings_wait_after(log, mark, r"props: set readonly on alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=alpha\.txt readonly=1 hidden=0 archive=1 dir=0", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-960-props-readonly.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        y_alpha = click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.double_click(300, y_alpha)
+        _settings_wait_after(log, mark, r"wm: explorer open docs/PropsLot/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer notewin docs/PropsLot/alpha\.txt", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("X")
+        _settings_wait_after(log, mark, r"notewin: refused readonly docs/PropsLot/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wm: notewin save refused readonly docs/PropsLot/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"notewin: refused readonly docs/PropsLot/alpha\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-readonly-note.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        time.sleep(0.7)
+        seg = open(log, errors="replace").read()[mark:]
+        if "notewin: close confirm" in seg:
+            mon.key("n")
+            _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        y_alpha = click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.right_click(400, y_alpha)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 305)
+        _settings_wait_after(log, mark, r"wm: explorer rename refused readonly docs/PropsLot/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.right_click(400, y_alpha)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 327)
+        _settings_wait_after(log, mark, r"wm: explorer recycle refused readonly docs/PropsLot/alpha\.txt", 20)
+
+        # Hidden attribute: masked in the view until "Afficher les fichiers caches".
+        y_alpha = click_row("alpha.txt")
+        mark = _log_size(log)
+        mon.key("alt-ret")
+        _settings_wait_after(log, mark, r"wm: explorer properties alpha\.txt", 45)
+        mark = _log_size(log)
+        mon.click(470, 410)
+        _settings_wait_after(log, mark, r"props: set hidden on alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=alpha\.txt readonly=1 hidden=1 archive=1 dir=0", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=5 total=\d+", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 459)
+        _settings_wait_after(log, mark, r"wm: explorer context refresh", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        for _ in range(5):
+            mon.key("down")
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view", 20)
+        for _ in range(5):
+            mon.key("down")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer show hidden on", 20)
+        _settings_wait_after(log, mark, r"wm: explorer context key activate view hidden", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
+
+        # 6. Search results: Properties and Copy path on a result, Echap returns
+        # to the folder without breaking navigation.
+        mark = _log_size(log)
+        mon.click(760, 187)
+        _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
+        mon.type_text("beta")
+        _settings_wait_after(log, mark, r'wm: explorer search "beta" 1 results', 20)
+        _settings_wait_after(log, mark, r"explorer: search results 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer search launched", 20)
+        _settings_wait_after(log, mark, r"explorer: search results 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-search-result.png")
+        mark = _log_size(log)
+        mon.right_click(400, 249)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 283)
+        _settings_wait_after(log, mark, r"wm: explorer copy path C:\\[^\n]*beta\.txt", 20)
+        mark = _log_size(log)
+        mon.right_click(400, 249)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(480, 349)
+        _settings_wait_after(log, mark, r"wm: explorer properties beta\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=beta\.txt .*files=0 subdirs=0 mime=text/plain", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-960-props-search-props.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer search cancelled", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=6", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: explorerprops -> menu vide Nouveau dossier/document, doublon/vide refuses, Copier le chemin + presse-papiers, Proprietes general/details/disque/MIME/dimensions/dossier, Alt+Entree, ruban, lecture seule Bloc-notes/renommer/supprimer, cache, recherche")
 
 
 def run_exprops_scenario(iso, shot=None):
@@ -41093,6 +41487,10 @@ def main():
         run_iconpersist_scenario(iso, shot)
         return
 
+    if sc == "explorerprops":
+        run_explorerprops_scenario(iso, shot)
+        return
+
     if sc == "explorerview":
         run_explorerview_scenario(iso, shot)
         return
@@ -41385,6 +41783,7 @@ def main():
             ("w11850", run_w11850_scenario),
             ("w11854", run_w11854_notes_scenario),
             ("exprops", run_exprops_scenario),
+            ("explorerprops", run_explorerprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
             ("exfileprops", run_exfileprops_scenario),
             ("appdefault", run_appdefault_scenario),
