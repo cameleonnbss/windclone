@@ -190,5 +190,9 @@
 /* 0.1.933 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
  * par face (ciel froide, blocs chauds), brouillard de distance a 64 %,
  * textures SSAA trilineaires des le mip 0 ; rebase sur main 0.1.932. */
-#define WC_VERSION "0.1.933"
+/* 0.1.938 : applis Windows 11, Outil Capture video : enregistrement de la zone
+ * 100,100 160x120 en images RGB24 toutes les 100 ms dans /Videos/capture.wcap
+ * (format WCV1, images FRM1, 60 max), debut/fin au clavier R/S, duree et
+ * nombre d'images affiches, relecture du fichier a l'arret. */
+#define WC_VERSION "0.1.938"
 #endif
