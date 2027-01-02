@@ -14,6 +14,7 @@
 #include <stddef.h>
 
 #include "uhci.h"
+#include "usbmsc.h"
 #include "pci.h"
 #include "pmm.h"
 #include "io.h"
@@ -95,6 +96,9 @@ static uint8_t port_tried[4];
 static uint16_t io_base;
 static uint64_t fl_phys;          /* 1024-entry frame list (4 KiB) */
 static uint64_t ctrl_phys;        /* control QH + 3 TDs + setup/data buffers */
+static uint64_t bulk_desc_phys;   /* bulk QH + TD chain (one frame) */
+static uint64_t bulk_buf_phys;    /* bulk bounce buffer, 4 KiB */
+static uint64_t bulk_qh_phys;
 static unsigned qh_count;         /* control QH + interrupt QHs */
 static uint64_t qh_phys[MAX_HID + 1];
 
@@ -158,7 +162,7 @@ static void rebuild_schedule(void)
 /* One control transfer on endpoint 0. `wlen` is the number of data-stage
  * bytes (<= DATA_MAX); `in` selects an IN data stage. Returns 0 on success
  * and stores the actual data length in *actual. */
-static int uhci_ctrl(uint8_t addr, uint8_t rtype, uint8_t req, uint16_t value,
+int uhci_ctrl(uint8_t addr, uint8_t rtype, uint8_t req, uint16_t value,
                      uint16_t index, const uint8_t *out, uint8_t *in,
                      uint16_t wlen, uint16_t *actual)
 {
@@ -251,6 +255,124 @@ static int uhci_ctrl(uint8_t addr, uint8_t rtype, uint8_t req, uint16_t value,
     barrier();
     if (actual != NULL)
         *actual = ok ? got : 0;
+    return ok ? 0 : -1;
+}
+
+/* One bulk transfer on `ep` (used by usbmsc.c). Each transfer descriptor
+ * carries at most one packet of `mps` bytes; the TD chain and the bounce
+ * buffer live in the two bulk frames allocated by usbhid_init(). */
+int uhci_bulk_xfer(uint8_t addr, uint8_t ep, uint16_t mps, int in,
+                   void *buf, uint32_t len, int toggle, uint32_t *actual)
+{
+    if (bulk_desc_phys == 0 || bulk_buf_phys == 0 || len > 4096)
+        return -1;
+    if (len == 0) {
+        if (actual != NULL)
+            *actual = 0;
+        return 0;
+    }
+    if (mps == 0 || mps > 512)
+        mps = 64;
+    uint32_t ntd = (len + mps - 1u) / mps;
+    if (ntd > 250)
+        return -1;
+
+    uint8_t *db = (uint8_t *)(uintptr_t)pmm_phys_to_virt(bulk_buf_phys);
+    if (!in && buf != NULL) {
+        const uint8_t *sb = (const uint8_t *)buf;
+        for (uint32_t i = 0; i < len; i++)
+            db[i] = sb[i];
+    } else if (in && buf != NULL) {
+        for (uint32_t i = 0; i < len; i++)
+            db[i] = 0;
+    }
+
+    volatile uint8_t *bq = kv(bulk_desc_phys);
+    volatile uint8_t *tds = kv(bulk_desc_phys + 0x10);
+    uint32_t td_base = (uint32_t)(bulk_desc_phys + 0x10);
+    uint32_t off = 0;
+    uint32_t dev = (uint32_t)addr << 8;
+    for (uint32_t i = 0; i < ntd; i++) {
+        uint32_t chunk = len - off;
+        if (chunk > mps)
+            chunk = mps;
+        uint32_t td_off = i * 16;
+        uint32_t next = (i + 1 < ntd)
+                        ? ((td_base + (i + 1) * 16) | LINK_DEPTH)
+                        : LINK_TERM;
+        wr32(tds, td_off + 0x00, next);
+        wr32(tds, td_off + 0x04, TD_ACTIVE | TD_ERRCNT);
+        uint32_t tok = (in ? PID_IN : PID_OUT) | dev |
+                       ((uint32_t)(ep & 0x0F) << 15) |
+                       ((toggle & 1) ? (1u << 19) : 0) |
+                       ((chunk - 1u) << 21);
+        wr32(tds, td_off + 0x08, tok);
+        wr32(tds, td_off + 0x0C, (uint32_t)(bulk_buf_phys + off));
+        toggle ^= 1;
+        off += chunk;
+    }
+    /* Bulk QH: horizontal link terminated, element points to the TD chain. */
+    wr32(bq, 0x00, LINK_TERM);
+    wr32(bq, 0x04, td_base | LINK_DEPTH);
+    barrier();
+    /* Temporarily chain the bulk QH after the last scheduled QH. */
+    volatile uint8_t *last = kv(qh_phys[qh_count - 1]);
+    uint32_t saved = rd32(last, 0);
+    wr32(last, 0, (uint32_t)bulk_desc_phys | LINK_QH);
+    barrier();
+
+    int ok = 0;
+    for (uint32_t spin = 0; spin < 5000000u; spin++) {
+        if ((spin & 7u) == 0)
+            io_wait();
+        int busy = 0, err = 0;
+        for (uint32_t i = 0; i < ntd; i++) {
+            uint32_t ctrl = rd32(tds, i * 16 + 0x04);
+            if (ctrl & TD_ERRS) {
+                err = 1;
+                break;
+            }
+            if (ctrl & TD_ACTIVE)
+                busy = 1;
+        }
+        if (err)
+            break;
+        if (!busy) {
+            ok = 1;
+            break;
+        }
+    }
+    uint32_t got_total = 0;
+    if (ok) {
+        if (in && buf != NULL) {
+            uint8_t *dst = (uint8_t *)buf;
+            uint32_t pos = 0;
+            for (uint32_t i = 0; i < ntd; i++) {
+                uint32_t chunk = len - pos;
+                if (chunk > mps)
+                    chunk = mps;
+                uint32_t ctrl = rd32(tds, i * 16 + 0x04);
+                uint32_t l = ((ctrl & 0x7FFu) + 1u) & 0x7FFu;
+                if (l > chunk)
+                    l = chunk;
+                for (uint32_t k = 0; k < l; k++)
+                    dst[pos + k] = db[pos + k];
+                got_total += l;
+                if (l < chunk)
+                    break;
+                pos += chunk;
+            }
+        } else {
+            got_total = len;
+        }
+    }
+    wr32(last, 0, saved);
+    wr32(bq, 0x04, LINK_TERM);
+    for (uint32_t i = 0; i < ntd; i++)
+        wr32(tds, i * 16 + 0x04, 0);
+    barrier();
+    if (actual != NULL)
+        *actual = ok ? got_total : 0;
     return ok ? 0 : -1;
 }
 
@@ -625,23 +747,52 @@ static int usb_enumerate_port(unsigned port, uint8_t addr)
     int pos = 0;
     int is_hid = 0, ifnum = 0, ep_in = 0, mps = 0, report_len = 0, interval = 0;
     int iface_hid_class = 0;
+    int is_msc = 0, msc_ep_in = 0, msc_ep_out = 0;
+    int msc_mps_in = 0, msc_mps_out = 0;
     while (pos + 2 <= got && pos + desc[pos] <= got && desc[pos] >= 2) {
         uint8_t blen = desc[pos], dtype = desc[pos + 1];
         if (dtype == 4 && blen >= 9) {
             ifnum = desc[pos + 2];
             if (desc[pos + 5] == 3)
                 iface_hid_class = 1;
+            if (desc[pos + 5] == 8 && desc[pos + 6] == 6 &&
+                desc[pos + 7] == 0x50)
+                is_msc = 1;
         } else if (dtype == 5 && blen >= 7) {
-            if ((desc[pos + 2] & 0x80) && (desc[pos + 3] & 3) == 3) {
-                ep_in = desc[pos + 2];
-                mps = desc[pos + 4] | (desc[pos + 5] << 8);
+            uint8_t epa = desc[pos + 2];
+            uint8_t attr = (uint8_t)(desc[pos + 3] & 3u);
+            uint16_t epmps = (uint16_t)(desc[pos + 4] | (desc[pos + 5] << 8));
+            if ((epa & 0x80) && attr == 3) {
+                ep_in = epa;
+                mps = epmps;
                 interval = desc[pos + 6];
+            }
+            if (attr == 2) {
+                if (epa & 0x80) {
+                    msc_ep_in = epa;
+                    msc_mps_in = epmps;
+                } else {
+                    msc_ep_out = epa;
+                    msc_mps_out = epmps;
+                }
             }
         } else if (dtype == 0x21 && blen >= 9) {
             report_len = desc[pos + 7] | (desc[pos + 8] << 8);
             is_hid = 1;
         }
         pos += blen;
+    }
+    if (is_msc && msc_ep_in && msc_ep_out) {
+        if (uhci_ctrl(addr, 0x00, 9, 1, 0, NULL, NULL, 0, &got) != 0) {
+            serial_write("usb: SET_CONFIGURATION failed\n");
+            return -1;
+        }
+        if (usbmsc_probe(addr, (uint8_t)msc_ep_in, (uint8_t)msc_ep_out,
+                         (uint16_t)msc_mps_in, (uint16_t)msc_mps_out,
+                         vid, pid) == 0)
+            return 0;
+        serial_write("usb: mass storage probe failed\n");
+        return -1;
     }
     if (!is_hid || !iface_hid_class || !ep_in || mps == 0 || report_len <= 0) {
         serial_write("usb: not a HID device with an interrupt IN endpoint\n");
@@ -779,6 +930,8 @@ static int usb_enumerate_port(unsigned port, uint8_t addr)
  * queue head from the schedule. */
 static void usb_remove_device(uint8_t addr)
 {
+    if (usbmsc_detach(addr))
+        return;
     for (unsigned i = 0; i < MAX_HID; i++) {
         struct hid_dev *h = &hid[i];
         if (!h->used || h->addr != addr)
@@ -860,14 +1013,20 @@ int usbhid_init(void)
     io_base = (uint16_t)(io & 0xFFFCu);
     fl_phys = pmm_alloc_frame();
     ctrl_phys = pmm_alloc_frame();
-    if (fl_phys == 0 || ctrl_phys == 0) {
+    bulk_desc_phys = pmm_alloc_frame();
+    bulk_buf_phys = pmm_alloc_frame();
+    if (fl_phys == 0 || ctrl_phys == 0 || bulk_desc_phys == 0 ||
+        bulk_buf_phys == 0) {
         serial_write("usb: out of frames for UHCI\n");
         return 0;
     }
     for (unsigned i = 0; i < 4096; i++) {
         kv(fl_phys)[i] = 0;
         kv(ctrl_phys)[i] = 0;
+        kv(bulk_desc_phys)[i] = 0;
+        kv(bulk_buf_phys)[i] = 0;
     }
+    bulk_qh_phys = bulk_desc_phys;
     qh_phys[0] = ctrl_phys + 0x00;
     qh_count = 1;
     for (unsigned i = 0; i < MAX_HID; i++)
