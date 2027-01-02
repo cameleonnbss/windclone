@@ -13359,7 +13359,7 @@ static void draw_power_confirm(int W, int H)
     gfx_blend_rect(0, 0, W, H, C_BLACK, 120);
     gfx_fill(dx, dy, dw, dh, C_WHITE);
     gfx_round_rect(dx, dy, dw, dh, 8, C_CHROME_EDGE);
-    const char *msg = (power_confirm == 2) ? "Voulez-vous eteindre l'ordinateur ?" : "Voulez-vous redemarrer ?";
+    const char *msg = (power_confirm == 2) ? "Voulez-vous vraiment arrêter ?" : "Voulez-vous vraiment redémarrer ?";
     gfx_text_ui_bold(dx + 20, dy + 20, msg, C_INK);
     /* Oui button */
     int bx = dx + 40, by = dy + 70;

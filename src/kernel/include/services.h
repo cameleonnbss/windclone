@@ -8,4 +8,8 @@ void services_boot_run(void);
 /* PID 1 supervisor tick: relaunch respawn entries from /etc/inittab. */
 void services_supervise(void);
 
+/* Arret des services avant extinction/redemarrage : tue les processus
+ * respawn et execute /etc/rc.shutdown s'il existe. */
+void services_shutdown(void);
+
 #endif

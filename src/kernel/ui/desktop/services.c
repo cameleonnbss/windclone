@@ -27,6 +27,7 @@
 #define SVC_RESP_MAX  8
 
 static int boot_ran;
+static int shutting_down;
 
 static int svc_copy(char *dst, int cap, const char *src)
 {
@@ -526,9 +527,41 @@ static void respawn_tick(void)
 
 void services_supervise(void)
 {
+    if (shutting_down)
+        return;
     uint64_t t = timer_ticks();
     if (t < resp_next_tick)
         return;
     resp_next_tick = t + 50;   /* every 0.5 s */
     respawn_tick();
+}
+
+void services_shutdown(void)
+{
+    if (shutting_down)
+        return;
+    shutting_down = 1;
+    svc_log("shutdown start");
+    for (int i = 0; i < resp_count; i++) {
+        if (resp[i].pid > 0) {
+            proc_kill_kernel(resp[i].pid, "shutdown");
+            resp[i].pid = 0;
+        }
+    }
+    if (svc_exists("/etc/rc.shutdown")) {
+        svc_log("rc.shutdown run");
+        int code = -1;
+        if (svc_run_wait("/bin/sh /etc/rc.shutdown", &code) != 0)
+            code = -1;
+        char line[96];
+        int n = svc_copy(line, (int)sizeof line, "rc.shutdown exit ");
+        if (code < 0)
+            svc_append(line, (int)sizeof line, n, "-1");
+        else
+            svc_append_num(line, (int)sizeof line, n, (unsigned)code);
+        svc_log(line);
+    } else {
+        svc_log("rc.shutdown absent");
+    }
+    svc_log("shutdown done");
 }

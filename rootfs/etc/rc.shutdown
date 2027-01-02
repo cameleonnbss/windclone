@@ -1,0 +1,9 @@
+#!/bin/sh
+# WindClone — arret des services avant extinction ou redemarrage (0.1.932).
+for s in /etc/init.d/*; do
+    [ -f "$s" ] || continue
+    case "$s" in *.keep) continue ;; esac
+    /bin/sh "$s" stop >/dev/null 2>&1
+done
+echo "shutdown: services arretes" >> /var/log/shutdown.log 2>/dev/null
+exit 0
