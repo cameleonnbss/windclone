@@ -3887,3 +3887,62 @@ Base main 0.1.947 (`0bea13ce`).
   aucun autre type de structure n'existe dans le generateur ; les mobs ne
   portent que les objets listes (pas d'armure de mob) ; aucune ressource
   externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.
+## Lot jeux 0.1.953 : fabrique et table de craft 3x3 (issue #498)
+
+Base main 0.1.952 (`a0df09fe`).
+
+- **Cause des 12 echecs de `wincraft-test.py`** : dans `wincraft_ui.cpp`,
+  `wcui_mouse_frame` deposait la pile tenue par la souris des que le bouton
+  etait relache, sans avoir vu un glisser. Un clic rapide relache puis deplace
+  entre deux trames deposait donc la pile sur la case suivante (piles fantomes
+  dans la grille : le four, la pioche, la porte puis le coffre et la sauvegarde
+  echouaient en cascade). Correctif : `g_drag_moved` ; le depot n'a lieu que si
+  le pointeur a ete vu sur une autre case bouton enfonce. Le vrai
+  glisser-deposer (teste par le harnais) fonctionne toujours.
+- **Etat de la grille** : a la fermeture de l'ecran (E ou Echap), les piles
+  restantes de la grille de craft reviennent a l'inventaire (journal
+  `wincraft: grid returned <objet>`) au lieu de rester cachees, comme sous
+  Minecraft ; l'etat du glisser est remis a zero.
+- **Recettes 3x3** : le rognage sur la boite englobante acceptait deja les
+  motifs decales dans la grille (anneau four/coffre, L escaliers aux quatre
+  coins) ; `match_grid` essaie maintenant aussi le motif miroir gauche-droite
+  comme Minecraft (hache a gauche ou a droite, epee, escalier), le test hote
+  `wincraft_logic_test` couvre decalage, miroir et anneau. La consomme de
+  chaque case reste 1 objet par fabrication.
+- **Fabrique** : cuisson du minerai de fer (lingot de fer), du minerai d'or,
+  du sable (verre), du cobblestone (pierre) et de la viande crue (boeuf, porc,
+  poulet), 150 ticks par cuisson, 1 unite de combustible consommee par cuisson
+  (charbon = 8 unites), sortie bloquee quand la pile de sortie est pleine,
+  `smelted` conserve dans la sauvegarde. Verifie par le test et le test hote.
+- **Cas du harnais corriges, sans en supprimer aucun** :
+  - `wincraft-test.py` : `place_at(..., keep=True)` pour les versements de
+    seau. Le repli `clean_spot` de `place_at` rappelait `tp_home` + `reaim`
+    apres avoir pose le liquide, donc le clic suivant ne visait plus la source
+    et le seau vide ne pouvait pas la reprendre (le cas echec « le seau vide
+    reprend la source »).
+  - `wincraft-test.py` (et fidelite/cheats/redstone/worlds) : le double clic
+    sur l'icone du Bureau est rejoue s'il est perdu pendant que le Bureau se
+    pose apres l'assistant de premier demarrage ; l'assistant de premier
+    demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
+    cheats, redstone, worlds et games-test ; le double clic sur les icones
+    Tetris et Solitaire de games-test est rejoue de la meme facon.
+- **Tests sur `windclone-0.1.951.iso`** (`make -j4 windclone.iso` rc=0,
+  184 750 080 octets, sha256
+  `6dead95130b5b82dcdd6c3717fe76b856d78330baa541c558797e8a39af7a8fc`,
+  QEMU KVM) :
+  - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
+    12 FAIL rc=1) ;
+  - `wincraft-fidelite-test.py` rc=0, 59 PASS / 0 FAIL (avant 59/0 rc=0) ;
+  - `wincraft-cheats-test.py` rc=0, 66 PASS / 0 FAIL (avant 66/0 rc=0) ;
+  - `wincraft-redstone-test.py` rc=0, 19 PASS / 0 FAIL (avant 19/0 rc=0) ;
+  - `wincraft-worlds-test.py` rc=0, 22 PASS / 0 FAIL (avant 22/0 rc=0) ;
+  - `games-test.py` rc=0, 33 PASS / 0 FAIL ;
+  - `test-python.py` rc=0, `PYTHON TEST OK (90 script markers, MicroPython
+    via /bin/sh)` ; `tar_tests` rc=0, 261 passed / 0 failed ;
+  - `build/wincraft_logic_test` rc=0 (`wincraft_logic_test: OK`).
+- **Limites** : le combustible reste le charbon (pas de bois ni de seau de
+  lave) ; la cuisson s'arrete quand la pile de sortie est pleine ; pas de
+  fumee ni de son de four ; le test du four reste sur le minerai de fer.
+- **Release** : tag `v0.1.951` pousse ; la file GitHub Actions est saturee,
+  la release peut rester sans actifs (pas d'ISO jointe tant que le workflow
+  n'a pas tourne).
