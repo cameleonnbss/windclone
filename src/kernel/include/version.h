@@ -199,5 +199,8 @@
  * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
  * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
  * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
-#define WC_VERSION "0.1.935"
+/* 0.1.943 : Lecteur multimédia : répétition à trois états (non / tout / un)
+ * persistée avec la playlist, touches précédent/suivant (b/n), journal
+ * media: repeat ... et panneau playlist mis à jour. */
+#define WC_VERSION "0.1.943"
 #endif
