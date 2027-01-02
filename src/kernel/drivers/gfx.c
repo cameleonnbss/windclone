@@ -370,14 +370,32 @@ void gfx_fill(int x, int y, int w, int h, uint32_t rgb)
     int x1 = x + w > cl_x1 ? cl_x1 : x + w;
     int y1 = y + h > cl_y1 ? cl_y1 : y + h;
 
+    /* Remplissage 64 bits quand la destination est alignee : les grandes
+     * surfaces (fond de fenetre, barres, degrade du fond d'ecran) passent de
+     * deux ecritures 32 bits a une seule ecriture 64 bits par deux pixels. */
+    uint64_t pair = ((uint64_t)rgb << 32) | (uint64_t)rgb;
     for (int row = y0; row < y1; row++) {
         if (tgt != NULL) {
             uint32_t *line = tgt + (uint32_t)row * (uint32_t)tgt_stride;
-            for (int col = x0; col < x1; col++)
+            int col = x0;
+            if (((uintptr_t)(line + col) & 7) != 0 && col < x1) {
+                line[col] = rgb;
+                col++;
+            }
+            for (; col + 1 < x1; col += 2)
+                *(uint64_t *)(line + col) = pair;
+            if (col < x1)
                 line[col] = rgb;
         } else {
             volatile uint32_t *line = fb + (uint32_t)row * stride_px;
-            for (int col = x0; col < x1; col++)
+            int col = x0;
+            if (((uintptr_t)(line + col) & 7) != 0 && col < x1) {
+                line[col] = rgb;
+                col++;
+            }
+            for (; col + 1 < x1; col += 2)
+                *(volatile uint64_t *)(line + col) = pair;
+            if (col < x1)
                 line[col] = rgb;
         }
     }
@@ -1655,19 +1673,47 @@ static void gfx_blur_buffer_gauss(uint32_t *buf, int w, int h, int r)
     const int lim_x = w < 2048 ? w : 2048;
     const int lim_y = h < 2048 ? h : 2048;
     const uint16_t *kw = gauss_k[r];
+    const int taps = 2 * r + 1;
 
+    /* Pass horizontal : coeur sans test de bord (pointeur direct), bords
+     * gauche/droite avec echantillonnage clampe. */
     for (int row = 0; row < h; row++) {
         uint32_t *p = buf + (uint32_t)row * (uint32_t)w;
         for (int col = 0; col < lim_x; col++)
             line[col] = p[col];
-        for (int col = 0; col < lim_x; col++) {
+        int a = r < lim_x ? r : lim_x;
+        int b = lim_x - r; if (b < a) b = a;
+        for (int col = 0; col < a; col++) {
             uint32_t rs = 0, gs = 0, bs = 0;
             for (int k = -r; k <= r; k++) {
                 int idx = col + k;
                 if (idx < 0) idx = 0;
                 else if (idx >= lim_x) idx = lim_x - 1;
-                uint32_t q = line[idx];
-                uint32_t wt = kw[k + r];
+                uint32_t q = line[idx], wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
+            p[col] = ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
+        }
+        for (int col = a; col < b; col++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            const uint32_t *q = line + col - r;
+            for (int k = 0; k < taps; k++) {
+                uint32_t v = q[k], wt = kw[k];
+                rs += ((v >> 16) & 0xFF) * wt;
+                gs += ((v >> 8) & 0xFF) * wt;
+                bs += (v & 0xFF) * wt;
+            }
+            p[col] = ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
+        }
+        for (int col = b; col < lim_x; col++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = col + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_x) idx = lim_x - 1;
+                uint32_t q = line[idx], wt = kw[k + r];
                 rs += ((q >> 16) & 0xFF) * wt;
                 gs += ((q >> 8) & 0xFF) * wt;
                 bs += (q & 0xFF) * wt;
@@ -1676,17 +1722,45 @@ static void gfx_blur_buffer_gauss(uint32_t *buf, int w, int h, int r)
         }
     }
 
+    /* Pass vertical : meme decoupage en lignes interieures / bords. */
     for (int col = 0; col < w; col++) {
         for (int row = 0; row < lim_y; row++)
             line[row] = buf[(uint32_t)row * (uint32_t)w + col];
-        for (int row = 0; row < lim_y; row++) {
+        int a = r < lim_y ? r : lim_y;
+        int b = lim_y - r; if (b < a) b = a;
+        for (int row = 0; row < a; row++) {
             uint32_t rs = 0, gs = 0, bs = 0;
             for (int k = -r; k <= r; k++) {
                 int idx = row + k;
                 if (idx < 0) idx = 0;
                 else if (idx >= lim_y) idx = lim_y - 1;
-                uint32_t q = line[idx];
-                uint32_t wt = kw[k + r];
+                uint32_t q = line[idx], wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
+            buf[(uint32_t)row * (uint32_t)w + col] =
+                ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
+        }
+        for (int row = a; row < b; row++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            const uint32_t *q = line + row - r;
+            for (int k = 0; k < taps; k++) {
+                uint32_t v = q[k], wt = kw[k];
+                rs += ((v >> 16) & 0xFF) * wt;
+                gs += ((v >> 8) & 0xFF) * wt;
+                bs += (v & 0xFF) * wt;
+            }
+            buf[(uint32_t)row * (uint32_t)w + col] =
+                ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
+        }
+        for (int row = b; row < lim_y; row++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = row + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_y) idx = lim_y - 1;
+                uint32_t q = line[idx], wt = kw[k + r];
                 rs += ((q >> 16) & 0xFF) * wt;
                 gs += ((q >> 8) & 0xFF) * wt;
                 bs += (q & 0xFF) * wt;

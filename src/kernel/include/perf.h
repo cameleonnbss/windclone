@@ -33,6 +33,10 @@ void perf_bench(void);
 /* Print the full report (`perf` shell command and the boot summary). */
 void perf_report(void);
 
+/* Benchmark interactif (commande shell `perfbench`) : rendu du bureau,
+ * ouverture de fenetre, changement d'application et ecriture disque. */
+void perf_run_bench(void);
+
 uint64_t perf_rdtsc(void);
 uint64_t perf_tsc_per_ms(void);
 

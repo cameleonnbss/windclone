@@ -371,18 +371,22 @@ static int ata_rw_chunk(struct ata_slot *d, uint64_t lba, uint32_t count,
             return -1;
         }
         if (write) {
-            for (int i = 0; i < 256; i++) {
-                uint16_t w = (uint16_t)p[s * 512 + i * 2] |
-                             ((uint16_t)p[s * 512 + i * 2 + 1] << 8);
-                outw(d->io + ATA_REG_DATA, w);
-            }
-            ata_delay(d);
+            /* Un seul REP OUTSW par secteur : le CPU emule 256 mots en une
+             * instruction au lieu de 256 sorties port, ce qui divise le cout
+             * des ecritures ATA (disk_save, FAT) sous QEMU TCG. */
+            const uint16_t *src = (const uint16_t *)(p + s * 512);
+            uint32_t words = 256;
+            __asm__ volatile("cld; rep outsw"
+                             : "+S"(src), "+c"(words)
+                             : "d"((uint16_t)(d->io + ATA_REG_DATA))
+                             : "memory");
         } else {
-            for (int i = 0; i < 256; i++) {
-                uint16_t w = inw(d->io + ATA_REG_DATA);
-                p[s * 512 + i * 2] = (uint8_t)(w & 0xFF);
-                p[s * 512 + i * 2 + 1] = (uint8_t)(w >> 8);
-            }
+            uint16_t *dst = (uint16_t *)(p + s * 512);
+            uint32_t words = 256;
+            __asm__ volatile("cld; rep insw"
+                             : "+D"(dst), "+c"(words)
+                             : "d"((uint16_t)(d->io + ATA_REG_DATA))
+                             : "memory");
         }
     }
     if (ata_wait_not_busy(d, &st) != 0) {

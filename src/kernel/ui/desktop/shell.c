@@ -4884,6 +4884,7 @@ static void cmd_sockets(int argc, const char *const *argv);
 static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
+static void cmd_perfbench(int argc, const char *const *argv);
 static void cmd_memload(int argc, const char *const *argv);
 static void cmd_mempressure(int argc, const char *const *argv);
 static void cmd_kerrtest(int argc, const char *const *argv);
@@ -5448,6 +5449,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
         cmd_perf(argc, argv);
+    else if (ci_equal(argv[0], "perfbench"))
+        cmd_perfbench(argc, argv);
     else if (ci_equal(argv[0], "memload"))
         cmd_memload(argc, argv);
     else if (ci_equal(argv[0], "mempressure"))
@@ -10341,6 +10344,14 @@ static void cmd_perf(int argc, const char *const *argv)
     (void)argc; (void)argv;
     perf_report();
     put_line("PERF: stats written to serial (perf:)");
+}
+
+static void cmd_perfbench(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    perf_run_bench();
+    serial_write("PERF: benchmark written to serial (perf: bench vm)\n");
+    put_line("PERF: benchmark written to serial (perf: bench vm)");
 }
 
 /* MEMINFO: PMM free-frame count plus each live process's page-table root
