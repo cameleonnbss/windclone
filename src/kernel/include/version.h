@@ -28,5 +28,13 @@
  * port signalee, refus des longueurs 64 bits tronquees sur send/recv et
  * sommeil borne, journal sockets: released retabli a la sortie d'un
  * processus ; base main 0.1.956. */
-#define WC_VERSION "0.1.957"
+/* 0.1.959 : Bureau et coquille Windows 11 — confirmation modale avant de
+ * supprimer une icone ou des fichiers du bureau (Oui/Non, Entree/Echap,
+ * boutons Supprimer/Annuler, journaux wm: delete confirm/confirmed/cancel),
+ * menu bureau (Nouveau dossier/document texte, Affichage, Actualiser), menu
+ * d'icone (Ouvrir, Renommer, Supprimer), menu d'appli de la barre des taches
+ * (epingler, fermer), glisser-deposer fichier Explorateur -> Bloc-notes et
+ * icone de bureau -> dossier avec deplacement reel ; scenario QEMU ctxdrop958 ;
+ * rebase sur main 0.1.957. */
+#define WC_VERSION "0.1.959"
 #endif

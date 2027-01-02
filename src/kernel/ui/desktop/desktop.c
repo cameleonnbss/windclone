@@ -8055,6 +8055,12 @@ static int desk_openwith_source; /* 0 Explorateur, 1 Bureau */
 static int desk_msg_open;         /* boite de message modale (fichier absent/illisible) */
 static char desk_msg_title[48];
 static char desk_msg_text[160];
+static int desk_del_confirm;      /* confirmation de suppression (icone ou fichiers du bureau) */
+static int desk_del_kind;         /* 0 icone, 1 fichiers du bureau */
+static int desk_del_icon;
+static int desk_del_file;
+static int desk_del_count;
+static char desk_del_label[64];
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -8496,6 +8502,86 @@ static void desk_align_all(int W, int H)
     painted_once = 0;
 }
 
+static void desk_del_copy_label(const char *s)
+{
+    int k = 0;
+    while (s && s[k] && k < (int)sizeof desk_del_label - 1) { desk_del_label[k] = s[k]; k++; }
+    desk_del_label[k] = '\0';
+}
+
+static void desk_del_confirm_open_icon(int idx)
+{
+    desk_del_confirm = 1;
+    desk_del_kind = 0;
+    desk_del_icon = idx;
+    desk_del_file = -1;
+    desk_del_count = 1;
+    desk_del_copy_label(idx >= 0 ? icons[idx].label : "");
+    serial_write("wm: delete confirm icon ");
+    serial_write(desk_del_label);
+    serial_write("\n");
+    klog("wm: delete confirm icon %s", desk_del_label);
+    painted_once = 0;
+}
+
+static void desk_del_confirm_open_file(int idx)
+{
+    int n = desk_selected_count();
+    if (n <= 0) n = 1;
+    desk_del_confirm = 1;
+    desk_del_kind = 1;
+    desk_del_file = idx;
+    desk_del_icon = -1;
+    desk_del_count = n;
+    desk_del_copy_label(idx >= 0 && idx < desktop_file_count ? desktop_files[idx].name : "");
+    serial_write("wm: delete confirm file ");
+    serial_write(desk_del_label);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+    klog("wm: delete confirm file %s", desk_del_label);
+    painted_once = 0;
+}
+
+static void desk_del_confirm_yes(void)
+{
+    if (!desk_del_confirm) return;
+    int kind = desk_del_kind;
+    int idx = kind == 0 ? desk_del_icon : desk_del_file;
+    int n = desk_del_count;
+    desk_del_confirm = 0;
+    if (kind == 0) {
+        serial_write("wm: delete confirmed icon ");
+        serial_write(desk_del_label);
+        serial_write("\n");
+        if (idx >= 0 && idx < (int)(sizeof icons / sizeof icons[0]) && !icon_removed[idx]) {
+            icon_removed[idx] = 1;
+            serial_write("wm: icone supprimee ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        }
+    } else {
+        serial_write("wm: delete confirmed file ");
+        serial_write(desk_del_label);
+        serial_write(" count=");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+        desk_delete_selected(idx);
+    }
+    painted_once = 0;
+}
+
+static void desk_del_confirm_no(void)
+{
+    if (!desk_del_confirm) return;
+    desk_del_confirm = 0;
+    serial_write("wm: delete cancel ");
+    serial_write(desk_del_kind == 0 ? "icon " : "file ");
+    serial_write(desk_del_label);
+    serial_write("\n");
+    painted_once = 0;
+}
+
 static void ctx_act_legacy(int row, int W, int H)
 {
     int kind = ctx_kind;
@@ -8774,11 +8860,7 @@ static void ctx_act_legacy(int row, int W, int H)
             serial_write(rlab);
             serial_write("\n");
         } else if (row == 2) {
-            icon_removed[idx] = 1;
-            painted_once = 0;
-            serial_write("wm: icone supprimee ");
-            serial_write(icons[idx].label);
-            serial_write("\n");
+            desk_del_confirm_open_icon(idx);
         } else {
             serial_write("wm: proprietes ");
             serial_write(icons[idx].label);
@@ -8851,10 +8933,9 @@ static void ctx_act_legacy(int row, int W, int H)
                 }
             }
         } else if (row == 6) {
-            /* Supprimer : passe par la Corbeille, comme Windows, pour que
-             * Ctrl+Z puisse remettre le fichier sur le bureau. Toute la
-             * selection multiple part quand le clic droit etait dedans. */
-            desk_delete_selected(idx);
+            /* Supprimer : confirmation modale, puis Corbeille, comme Windows.
+             * Toute la selection multiple part quand le clic droit etait dedans. */
+            desk_del_confirm_open_file(idx);
         } else {
             serial_write("wm: proprietes ");
             serial_write(desktop_files[idx].name);
@@ -9609,6 +9690,90 @@ static int desk_msg_key(int ch)
 {
     if (ch == 27 || ch == '\n' || ch == '\r' || ch == ' ') { desk_msg_close(); return 1; }
     return 1;
+}
+
+static void desk_del_click(int mx, int my, int W, int H)
+{
+    int dw = 420, dh = 176;
+    int dx = (W - dw) / 2, dy = (H - dh) / 2;
+    int by = dy + dh - 48, bh = 34;
+    int bx = dx + 20, bw = 110;
+    int cx = dx + dw - 130, cw = 110;
+    if (mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
+        desk_del_confirm_yes();
+        return;
+    }
+    if (mx >= cx && mx < cx + cw && my >= by && my < by + bh) {
+        desk_del_confirm_no();
+        return;
+    }
+    painted_once = 0;
+}
+
+static int desk_del_key(int ch)
+{
+    if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O' || ch == '\n' || ch == '\r') {
+        desk_del_confirm_yes();
+        return 1;
+    }
+    if (ch == 'n' || ch == 'N' || ch == 27) {
+        desk_del_confirm_no();
+        return 1;
+    }
+    return 1;
+}
+
+static void draw_desk_del_confirm(int W, int H)
+{
+    int dw = 420, dh = 176;
+    int dx = (W - dw) / 2, dy = (H - dh) / 2;
+    int by = dy + dh - 48, bh = 34;
+    int bx = dx + 20, bw = 110;
+    int cx = dx + dw - 130, cw = 110;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 110);
+    gfx_shadow_round(dx, dy, dw, dh, 8, 22, 7, 160);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE);
+    gfx_frame(dx, dy, dw, dh, C_CHROME_EDGE);
+    gfx_text_ui_bold(dx + 20, dy + 18, desk_del_kind == 0 ? "Supprimer l'icone" : "Supprimer", C_INK);
+    char line[160];
+    if (desk_del_kind == 0) {
+        int o = 0;
+        const char *pre = "Supprimer l'icone « ";
+        for (int i = 0; pre[i] && o < 150; i++) line[o++] = pre[i];
+        for (int i = 0; desk_del_label[i] && o < 150; i++) line[o++] = desk_del_label[i];
+        const char *suf = " » ?";
+        for (int i = 0; suf[i] && o < 150; i++) line[o++] = suf[i];
+        line[o] = '\0';
+    } else if (desk_del_count > 1) {
+        int o = 0;
+        const char *pre = "Supprimer les ";
+        for (int i = 0; pre[i] && o < 150; i++) line[o++] = pre[i];
+        char num[16]; int nn = 0, v = desk_del_count;
+        if (v == 0) num[nn++] = '0';
+        while (v > 0 && nn < 15) { num[nn++] = (char)('0' + v % 10); v /= 10; }
+        while (nn > 0 && o < 150) line[o++] = num[--nn];
+        const char *suf = " elements selectionnes ?";
+        for (int i = 0; suf[i] && o < 150; i++) line[o++] = suf[i];
+        line[o] = '\0';
+    } else {
+        int o = 0;
+        const char *pre = "Supprimer « ";
+        for (int i = 0; pre[i] && o < 150; i++) line[o++] = pre[i];
+        for (int i = 0; desk_del_label[i] && o < 150; i++) line[o++] = desk_del_label[i];
+        const char *suf = " » ?";
+        for (int i = 0; suf[i] && o < 150; i++) line[o++] = suf[i];
+        line[o] = '\0';
+    }
+    gfx_text_ui_ellipsis(dx + 20, dy + 54, line, dw - 40, C_INK);
+    gfx_text_ui(dx + 20, dy + 82, desk_del_count > 1 ?
+                "Les elements iront dans la Corbeille." :
+                "L'element ira dans la Corbeille.", C_MUTED);
+    gfx_text_ui(dx + 20, dy + 106, "Oui (O/Y) / Non (N) - Entree confirme, Echap annule", C_MUTED);
+    gfx_round_rect(bx, by, bw, bh, 4, C_ACCENT);
+    gfx_text_ui(bx + (bw - gfx_text_ui_width("Supprimer")) / 2, by + 8, "Supprimer", C_WHITE);
+    gfx_round_rect(cx, by, cw, bh, 4, C_WHITE);
+    gfx_frame(cx, by, cw, bh, C_CHROME_EDGE);
+    gfx_text_ui(cx + (cw - gfx_text_ui_width("Annuler")) / 2, by + 8, "Annuler", C_INK);
 }
 
 static void draw_desk_msg(int W, int H)
@@ -11154,7 +11319,7 @@ int desktop_typing(void)
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
-                           desk_msg_open || desk_openwith ||
+                           desk_msg_open || desk_del_confirm || desk_openwith ||
                            quicklink_open || power_screen || tb_ctx_open ||
                            shutdown_box || appmenu_open || sysmenu_mode != 0 ||
                            fileclip_modal() || uac_open || app);
@@ -11307,6 +11472,7 @@ int desktop_key_char(int ch)
     /* Modal file messages and the Ouvrir avec dialog own the keyboard even
      * when a window such as the terminal still has the focus (desktop icon
      * double-click). */
+    if (desk_del_confirm) return desk_del_key(ch);
     if (desk_msg_open) return desk_msg_key(ch);
     if (desk_openwith) return desk_openwith_key(ch);
     if (fileclip_modal()) {
@@ -11818,6 +11984,8 @@ int desktop_key_char(int ch)
     }
     return 1;
     }
+
+    if (desk_del_confirm) return desk_del_key(ch);
 
     /* A focused sticky note owns the keyboard while no editor or modal field
      * is above it; Escape releases it back to the desktop. */
@@ -13901,6 +14069,7 @@ void desktop_key(int ev)
         int closed = 1;
         if (power_screen) { power_screen_cancel(); }
         else if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
+        else if (desk_del_confirm) { desk_del_confirm_no(); }
         else if (desk_msg_open) { desk_msg_close(); }
         else if (desk_openwith) { desk_openwith_cancel(); }
         else if (desk_props_open) { desk_props_close(); }
@@ -15197,6 +15366,10 @@ static void handle_press(int mx, int my, int W, int H)
     }
     if (mixer_open) {
         mixer_click(mx, my, W, H);
+        return;
+    }
+    if (desk_del_confirm) {
+        desk_del_click(mx, my, W, H);
         return;
     }
     if (desk_msg_open) {
@@ -21525,6 +21698,8 @@ void desktop_frame(void)
         draw_desk_props(W, H);
     if (desk_openwith)
         draw_desk_openwith(W, H);
+    if (desk_del_confirm)
+        draw_desk_del_confirm(W, H);
     if (desk_msg_open)
         draw_desk_msg(W, H);
     if (uac_open) {

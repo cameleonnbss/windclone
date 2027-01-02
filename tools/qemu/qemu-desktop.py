@@ -2974,6 +2974,9 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
         mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
+        wait_serial(r"wm: delete confirm file EssaiSuppr count=1")
+        mon.key("y")
+        wait_serial(r"wm: delete confirmed file EssaiSuppr count=1")
         wait_serial(r"wm: desktop file deleted EssaiSuppr")
         # open Explorer, go to Corbeille and restore all
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -5409,6 +5412,9 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
         mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)  # Supprimer
+        wait_serial(r"wm: delete confirm file DossierTest count=1")
+        mon.key("y")
+        wait_serial(r"wm: delete confirmed file DossierTest count=1")
         wait_serial(r"wm: desktop file deleted DossierTest")
     elif sc == "winsearch":
         mon.qmp.chord("meta_l")
@@ -19289,6 +19295,9 @@ def run_deskgests_scenario(iso, shot=None):
             raise SystemExit("deskgests: right click after drag lost the selection")
         time.sleep(0.3)
         mon.click(rx + 40, ry + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm file ", 20)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"wm: delete confirmed file ", 20)
         time.sleep(0.8)
         tail = open(log, errors="replace").read()[mark:]
         for name in ("un.txt", "deux.txt", "trois.txt"):
@@ -31155,6 +31164,9 @@ def run_ctx85_scenario(iso, shot=None):
         mon.right_click(108 + 40, 28 + 40)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
         mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm file Dossier85b count=1", 20)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"wm: delete confirmed file Dossier85b count=1", 20)
         _settings_wait_after(log, mark, r"wm: desktop file deleted Dossier85b", 20)
         time.sleep(0.4)
 
@@ -39862,6 +39874,300 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+def run_ctxdrop958_scenario(iso, shot=None):
+    """Lot 2 : menus contextuels du bureau et des icones (Nouveau dossier et
+    fichier texte, Affichage, Actualiser, Ouvrir, Renommer, Supprimer avec
+    confirmation), menu d'une appli de la barre des taches (epingler, fermer),
+    fichier d'une fenetre Explorateur glisse dans Bloc-notes et icone de
+    fichier glissee dans un dossier avec deplacement reel."""
+    disk = _fresh_disk("ctxdrop958")
+    log, monp, qmpp = ("/tmp/wc-ctxdrop958.log", "/tmp/wc-ctxdrop958-mon",
+                       "/tmp/wc-ctxdrop958-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=768)
+    try:
+        _ui_term_type(mon, W, H, "md /docs/CtxDrop958\n")
+        _settings_wait(log, r"shell: md docs/CtxDrop958", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/CtxDrop958/glisser.txt\n")
+        _settings_wait_after(log, mark,
+                             r"shell: redirect '>' -> /docs/CtxDrop958/glisser\.txt", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo jeter > /Bureau/Jeter958.txt\n")
+        _settings_wait_after(log, mark,
+                             r"shell: redirect '>' -> /Bureau/Jeter958\.txt", 20)
+        _wc_clean_desktop(mon, W, H)
+
+        # 1. Menu du bureau : Actualiser, Affichage, Nouveau > dossier et
+        #    document texte, crees reellement dans /Bureau.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _settings_wait_after(log, mark,
+                             r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-bureau.png")
+        mark = _log_size(log)
+        _desk_menu_click(mon, 512, 24, 2)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        # Affichage > icones moyennes.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        _desk_menu_click(mon, 512, 24, 0)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-affichage.png")
+        mark = _log_size(log)
+        mon.click(512 + 198 + 98, 24 + 4 + 0 * 22 - 2 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 1", 20)
+        # Nouveau > Dossier.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _desk_menu_click(mon, 512, 24, 3, 0)
+        _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
+        mon.type_text("Cible958")
+        mon.key("ret")
+        _settings_wait_after(log, mark,
+                             r"wm: desktop rename /Bureau/[^\r\n]+ -> /Bureau/Cible958", 20)
+        # Nouveau > Document texte.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _desk_menu_click(mon, 512, 24, 3, 1)
+        _settings_wait_after(log, mark, r"desk: file created", 20)
+        _settings_wait_after(log, mark, r"wm: desktop new text file", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/[^\r\n]*\.txt", 25)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mon.type_text("Deplacer958.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark,
+                             r"wm: desktop rename /Bureau/[^\r\n]+ -> /Bureau/Deplacer958\.txt", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-nouveau.png")
+
+        # 2. Menu d'une icone du bureau : Ouvrir, Renommer, Supprimer avec
+        #    confirmation (Annuler puis Oui).
+        icon_x, icon_y = ICON_X + ICON_W // 2, 28 + 30
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-icone.png")
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: icon opened Ordinateur", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: icon rename (?:Ordinateur|This PC)", 20)
+        for _ in range(10):
+            mon.key("backspace")
+        mon.type_text("Poste958")
+        mon.key("ret")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm icon Poste958", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-confirmation.png")
+        mon.key("n")
+        _settings_wait_after(log, mark, r"wm: delete cancel icon Poste958", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm icon Poste958", 20)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"wm: delete confirmed icon Poste958", 20)
+        _settings_wait_after(log, mark, r"wm: icone supprimee Poste958", 20)
+        time.sleep(0.4)
+
+        # 3. Menu d'un fichier du bureau : Ouvrir, Renommer.
+        txt = open(log, errors="replace").read()
+        pf = re.findall(r"wm: bureau file Deplacer958\.txt at (\d+),(\d+)", txt)
+        if not pf:
+            raise SystemExit("ctxdrop958: Deplacer958.txt position not logged")
+        fx, fy = int(pf[-1][0]), int(pf[-1][1])
+        rxc, ryc = fx + 26, fy + 30
+        mark = _log_size(log)
+        mon.right_click(rxc, ryc)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Deplacer958\.txt ", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-menu-fichier.png")
+        mark = _log_size(log)
+        mon.click(rxc + 40, ryc + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file opened Deplacer958\.txt", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(rxc, ryc)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Deplacer958\.txt ", 20)
+        mark = _log_size(log)
+        mon.click(rxc + 40, ryc + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file rename Deplacer958\.txt", 20)
+        mon.type_text("Deplacer958b.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark,
+                             r"wm: desktop rename /Bureau/Deplacer958\.txt -> /Bureau/Deplacer958b\.txt", 20)
+        time.sleep(0.4)
+
+        # 4. Supprimer un fichier : Annuler (N) puis confirmer par le bouton
+        #    Supprimer ; le fichier part reellement a la Corbeille.
+        txt = open(log, errors="replace").read()
+        pj = re.findall(r"wm: bureau file Jeter958\.txt at (\d+),(\d+)", txt)
+        if not pj:
+            raise SystemExit("ctxdrop958: Jeter958.txt position not logged")
+        jx, jy = int(pj[-1][0]), int(pj[-1][1])
+        jrx, jry = jx + 26, jy + 30
+        mark = _log_size(log)
+        mon.right_click(jrx, jry)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Jeter958\.txt ", 20)
+        mark = _log_size(log)
+        mon.click(jrx + 40, jry + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm file Jeter958\.txt count=1", 20)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"wm: delete cancel file Jeter958\.txt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(jrx, jry)
+        _settings_wait_after(log, mark, r"wm: desktop file menu Jeter958\.txt ", 20)
+        mark = _log_size(log)
+        mon.click(jrx + 40, jry + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: delete confirm file Jeter958\.txt count=1", 20)
+        mon.click(377, 441)
+        _settings_wait_after(log, mark, r"wm: delete confirmed file Jeter958\.txt count=1", 20)
+        _settings_wait_after(log, mark, r"wm: desktop file deleted Jeter958\.txt", 20)
+        time.sleep(0.4)
+
+        # 5. Menu d'une appli dans la barre des taches : epingler puis fermer.
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.5)
+        tb_x = max(8, (W - tb_group_w(1)) // 2) + tb_first_app_off() + TB_BTN // 2
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app ", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-jumplist.png")
+        mx = min(tb_x, W - 260)
+        mon.click(mx + 100, tb_y - 40)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action pin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist pin 1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-jumplist-epingle.png")
+        mon.click(mx + 100, tb_y - 18)
+        _settings_wait_after(log, mark, r"wm: jumplist action close", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar close ", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.5)
+
+        # 6. Fichier d'une fenetre Explorateur glisse dans Bloc-notes.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/CtxDrop958")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/CtxDrop958", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-explorateur.png")
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: snapped 2 512x720 at 512,0", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(300, 245)
+        time.sleep(0.35)
+        mon.click(300, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select glisser\.txt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.drag(300, 245, 950 - 300, 300 - 245)
+        _settings_wait_after(log, mark, r"wm: dnd note docs/CtxDrop958/glisser\.txt", 20)
+        _settings_wait_after(log, mark, r"notewin: drop open /?docs/CtxDrop958/glisser\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /?docs/CtxDrop958/glisser\.txt", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-fichier-note.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.5)
+
+        # 7. Icone d'un fichier du bureau glissee dans un dossier : le fichier
+        #    est reellement deplace dans /Bureau/Cible958.
+        txt = open(log, errors="replace").read()
+        pf = re.findall(r"wm: bureau file Deplacer958b\.txt at (\d+),(\d+)", txt)
+        pd = re.findall(r"wm: bureau file Cible958 at (\d+),(\d+)", txt)
+        if not pf or not pd:
+            raise SystemExit("ctxdrop958: desktop positions missing before drag")
+        fx, fy = int(pf[-1][0]) + 26, int(pf[-1][1]) + 30
+        dxp, dyp = int(pd[-1][0]) + 26, int(pd[-1][1]) + 30
+        mark = _log_size(log)
+        mon.drag(fx, fy, dxp - fx, dyp - fy)
+        _settings_wait_after(log, mark,
+                             r"wm: explorer drop /Bureau/Deplacer958b\.txt -> /Bureau/Cible958/Deplacer958b\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move Deplacer958b\.txt", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-glisser-dossier.png")
+        # Verifier le contenu reel du dossier cible dans l'Explorateur.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Desktop/Cible958")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau/Cible958", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select Deplacer958b\.txt", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctxdrop958-dossier-cible.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("ctxdrop958: menu bureau (Nouveau dossier/fichier texte, Affichage, Actualiser), icone (Ouvrir, Renommer, Supprimer annule puis confirme), fichier (Ouvrir, Renommer, Supprimer avec confirmation), appli barre des taches (epingler, fermer), fichier Explorateur glisse dans Bloc-notes, icone glissee dans un dossier et fichier reellement deplace. CTXDROP958 OK")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -39884,6 +40190,9 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "ctxdrop958":
+        run_ctxdrop958_scenario(iso, shot)
+        return
     if sc == "w11837":
         run_w11837_scenario(iso, shot)
         return
