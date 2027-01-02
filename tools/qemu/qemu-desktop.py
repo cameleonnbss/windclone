@@ -37758,8 +37758,14 @@ def run_taskbarprev_scenario(iso, shot=None):
             ("camera", r"camera: opened"),
             ("wordpad", r"wm: wordpad opened via shell"),
         ]:
-            _ui_run_open(mon, log, name, pat, 35)
-            time.sleep(0.25)
+            rmark = _log_size(log)
+            mon.qmp.chord("meta_l-r")
+            _settings_wait_after(log, rmark, r"wm: run dialog opened", 20)
+            time.sleep(0.7)  # let the dialog animation finish before typing
+            mon.type_text(name)
+            mon.key("ret")
+            _settings_wait_after(log, rmark, pat, 40)
+            time.sleep(0.45)
         _settings_wait(log, r"wm: taskbar overflow ([1-9]\d*)", 30)
         time.sleep(0.45)
         mon.wait_frames(3)
