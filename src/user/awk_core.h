@@ -657,9 +657,10 @@ static inline int aw_split_spans(const struct aw_engine *e, const char *s,
         dl = lu_decode(fs, &delim);
     else
         delim = (unsigned char)fs[0];
-    int i = 0;
+    int i = 0, ended_sep = 0;
     while (i < len) {
         int start = i;
+        ended_sep = 0;
         while (i < len) {
             int cp, cl;
             if (u8)
@@ -680,6 +681,12 @@ static inline int aw_split_spans(const struct aw_engine *e, const char *s,
         if (i >= len)
             break;
         i += dl;                 /* skip the separator */
+        ended_sep = (i >= len);
+    }
+    if (ended_sep && count < max) {
+        sp[count].start = len;
+        sp[count].len = 0;
+        count++;
     }
     return count;
 }

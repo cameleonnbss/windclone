@@ -603,9 +603,11 @@ static int dir_find(struct fat_vol *v, uint32_t dir_first, const char *name,
 }
 
 /* List entries in a directory; skips volume label and dot entries. */
-int fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max)
+static int fat_list_dir_range(int vidx, const char *path, int start,
+                              struct fat_entry *out, int max)
 {
-    if (vidx < 0 || vidx >= nvols || !vols[vidx].used || !out || max <= 0)
+    if (vidx < 0 || vidx >= nvols || !vols[vidx].used || !out || max <= 0 ||
+        start < 0)
         return FAT_EINVAL;
     struct fat_vol *v = &vols[vidx];
     char rel[FAT_NAME_MAX * 2];
@@ -638,7 +640,7 @@ int fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max)
     uint32_t cap = dir_capacity(v, dir_first);
     struct lfn_state l;
     lfn_reset(&l);
-    int count = 0;
+    int count = 0, seen = 0;
     for (uint32_t idx = 0; idx < cap && count < max; idx++) {
         uint32_t lba; int slot;
         if (!dir_locate(v, dir_first, idx, &lba, &slot)) break;
@@ -654,6 +656,7 @@ int fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max)
         if (attr & ATTR_VOLID) continue;
         if (strcmp(decoded, ".") == 0 || strcmp(decoded, "..") == 0) continue;
         if (decoded[0] == '\0') continue;
+        if (seen++ < start) continue;
         struct fat_entry *fe = &out[count++];
         str_copy(fe->name, sizeof fe->name, decoded);
         fe->size = rd32(e + 28);
@@ -662,6 +665,17 @@ int fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max)
         fe->is_dir = (attr & ATTR_DIR) != 0;
     }
     return count;
+}
+
+int fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max)
+{
+    return fat_list_dir_range(vidx, path, 0, out, max);
+}
+
+int fat_list_dir_from(int vidx, const char *path, int start,
+                      struct fat_entry *out, int max)
+{
+    return fat_list_dir_range(vidx, path, start, out, max);
 }
 
 /* Find a single entry by full path. */

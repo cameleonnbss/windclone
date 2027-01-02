@@ -2161,3 +2161,11 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code ni aucune ressource tiers ajoute : la sauvegarde disque en flux
   (`src/kernel/drivers/disk.c`) et le flou de fond paresseux
   (`src/kernel/ui/desktop/desktop.c`) sont du code original WindClone (MIT).
+
+## Lot noyau/base Unix 0.1.948 (rm/trash, ulimit, login home)
+
+- Aucun code ni aucune ressource tiers ajoute : les correctifs de
+  `src/user/trash_api.h`, `src/user/rm.c`, `src/user/sh.c`, `src/user/account.h`,
+  `src/user/awk_core.h`, `src/kernel/sched/proc.c`, `src/kernel/fs/vfs.c`,
+  `src/kernel/fs/fat.c` et `src/kernel/include/fat.h` sont du code original
+  WindClone (MIT).

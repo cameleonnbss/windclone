@@ -172,7 +172,10 @@ static inline int trash_abs_path(const char *arg, char *out, int cap)
 {
     if (arg == NULL || arg[0] == '\0')
         return -WC_EINVAL;
-    if (arg[0] == '/') {
+    int drive = ((arg[0] >= 'A' && arg[0] <= 'Z') ||
+                 (arg[0] >= 'a' && arg[0] <= 'z')) && arg[1] == ':' &&
+                (arg[2] == '/' || arg[2] == '\\' || arg[2] == '\0');
+    if (arg[0] == '/' || drive) {
         trash_copy(out, cap, arg);
     } else {
         char cwd[UT_PATH_MAX];
@@ -386,6 +389,11 @@ static inline int trash_file_equal(const char *a, const char *b)
  * the copy is whole, or a negative WC_* code; the caller keeps the original. */
 static inline int trash_copy_verify(const char *src, const char *dst)
 {
+    struct wc_stat sst;
+    if (wc_lstat(src, &sst) == 0 &&
+        sst.type != WC_ENTRY_DIR && sst.type != WC_ENTRY_LINK &&
+        (sst.mode & WC_S_IFREG) != WC_S_IFREG)
+        return -WC_EINVAL;
     if (ut_is_dir(src)) {
         if (ut_mkdir_p(dst) != 0 || !ut_is_dir(dst))
             return WC_EACCES;
@@ -447,6 +455,8 @@ static inline int trash_move(const char *arg, const char *root,
     int er = (int)wc_lstat(orig, &st);
     if (er != 0)
         return er;
+    if (st.type == WC_ENTRY_FIFO || (st.mode & WC_S_IFIFO) == WC_S_IFIFO)
+        return -WC_EINVAL;
     if (wc_streq(orig, root) || trash_starts_with(orig, root)) {
         /* Refuse moving the bin itself into itself. */
         int rl = (int)wc_strlen(root);

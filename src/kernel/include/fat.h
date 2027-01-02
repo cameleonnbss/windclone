@@ -92,6 +92,8 @@ int  fat_entry_alloc_blocks(int vidx, const struct fat_entry *e);
 void fat_sync_all(void);
 
 int  fat_list_dir(int vidx, const char *path, struct fat_entry *out, int max);
+int  fat_list_dir_from(int vidx, const char *path, int start,
+                       struct fat_entry *out, int max);
 int  fat_stat(int vidx, const char *path, struct fat_entry *out);
 int  fat_read_file(int vidx, const char *path, void *buf, uint32_t cap,
                    uint32_t *size_out);

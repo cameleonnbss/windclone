@@ -3645,29 +3645,35 @@ static int64_t copy_fat_tree(int fv, const char *frel, const char *to,
         return r;
     struct fat_vol *v = fat_volume_at(fv);
     if (!v) return WC_ENOENT;
-    struct fat_entry entries[32];
-    int cnt = fat_list_dir(fv, frel, entries, 32);
-    if (cnt < 0) return cnt;
-    for (int i = 0; i < cnt; i++) {
+    /* List one entry at a time: a 32-entry array here used to put ~4.6 KiB on
+     * the 16 KiB kernel stack, so a two-level tree overflowed during a
+     * cross-volume rename. */
+    for (int index = 0; ; index++) {
+        struct fat_entry ent;
+        int got = fat_list_dir_from(fv, frel, index, &ent, 1);
+        if (got < 0)
+            return got;
+        if (got == 0)
+            break;
         char childrel[192], src[224], dst[192];
         if (frel[0])
             vfs_copy_str(childrel, sizeof childrel, frel);
         else
             childrel[0] = '\0';
-        if (childrel[0] && strlen(childrel) + 1 + strlen(entries[i].name) >= sizeof childrel)
+        if (childrel[0] && strlen(childrel) + 1 + strlen(ent.name) >= sizeof childrel)
             return WC_ENAMETOOLONG;
         vfs_append_str(childrel, sizeof childrel, childrel[0] ? "/" : "");
-        vfs_append_str(childrel, sizeof childrel, entries[i].name);
+        vfs_append_str(childrel, sizeof childrel, ent.name);
         src[0] = v->letter;
         src[1] = ':';
         src[2] = '/'; src[3] = '\0';
         vfs_append_str(src, sizeof src, childrel);
-        if (strlen(to) + 1 + strlen(entries[i].name) >= sizeof dst)
+        if (strlen(to) + 1 + strlen(ent.name) >= sizeof dst)
             return WC_ENAMETOOLONG;
         vfs_copy_str(dst, sizeof dst, to);
         vfs_append_str(dst, sizeof dst, "/");
-        vfs_append_str(dst, sizeof dst, entries[i].name);
-        if (entries[i].is_dir)
+        vfs_append_str(dst, sizeof dst, ent.name);
+        if (ent.is_dir)
             r = copy_fat_tree(fv, childrel, dst, n);
         else
             r = copy_one_file(src, dst, n);

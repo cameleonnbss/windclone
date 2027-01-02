@@ -226,5 +226,5 @@
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
  * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
  * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
-#define WC_VERSION "0.1.947"
+#define WC_VERSION "0.1.948"
 #endif

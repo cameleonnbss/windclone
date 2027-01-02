@@ -64,6 +64,9 @@ void _start(int argc, char **argv)
                       (lst.mode & WC_S_IFDIR) == WC_S_IFDIR) ? 1 : 0;
         int is_link = (lst.type == WC_ENTRY_LINK ||
                        (lst.mode & WC_S_IFLNK) == WC_S_IFLNK) ? 1 : 0;
+        int is_special = !is_dir && !is_link &&
+            (lst.type == WC_ENTRY_FIFO ||
+             (lst.mode & WC_S_IFREG) != WC_S_IFREG);
         if (is_dir && !recursive) {
             ut_err3("rm: cannot remove '", argv[i], "': ");
             rm_reason(WC_EISDIR);
@@ -71,11 +74,11 @@ void _start(int argc, char **argv)
             rc = 1;
             continue;
         }
-        if (purge) {
+        if (purge || is_special) {
             int pr;
             if (is_dir)
                 pr = ut_remove_tree(argv[i]);
-            else if (is_link)
+            else if (is_link || is_special)
                 pr = (int)wc_unlink(argv[i]);
             else
                 pr = (int)wc_unlink(argv[i]);

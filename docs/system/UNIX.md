@@ -3477,3 +3477,37 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   13 727 472 octets. ISO finale `windclone-0.1.947.iso` sha256
   `2a1f68a80155717eca9e7ef2f61a256bedf095427e70bb82951abb9ab3957622`
   (`make -j4 windclone.iso` rc=0). Aucun code tiers ajouté.
+
+## Lot noyau/base Unix 0.1.948 (rm/trash, ulimit, login home)
+
+- **`rm`/`trash` sur FIFO et cross-store** : `trash_move` refuse les fichiers
+  spéciaux (`-WC_EINVAL`), `rm.c` détecte FIFO et autres fichiers spéciaux et
+  les supprime directement sans passer par la corbeille ; `trash_abs_path`
+  garde les chemins de lecteur (`D:/...`) absolus et `trash_copy_verify`
+  refuse les fichiers non réguliers avant copie. Le déplacement d'un dossier
+  FAT vers tmpfs n'écrase plus la pile noyau : `copy_fat_tree` liste les
+  entrées une par une via `fat_list_dir_from` au lieu d'un tableau de 32
+  `fat_entry` sur la pile, ce qui corrige l'écrasement de la pile noyau
+  (`STACK OVERFLOW pid ... (/bin/rm)`) lors du renommage cross-volume.
+- **`ulimit`** : `proc_fork` n'échoue plus en `ENOMEM` quand le parent est
+  déjà au-dessus de sa limite (`par_over_limit`) ; le contrôle par page est
+  sauté pour l'héritage, la croissance reste bloquée. `run_cmdsub` vide son
+  tampon avant le fork et signale l'échec de fork sans ressortir une sortie
+  périmée.
+- **Login et `/etc/passwd`** : `account_append_user` écrit `"::"` après le
+  gid (champ GECOS vide), ce qui rétablit l'alignement des champs et le
+  `HOME`/shell du login. `awk` ajoute le champ vide final quand un
+  enregistrement se termine par le séparateur (`a:b:` -> `NF=3`), donc
+  `shadow_fields` compte 9 champs.
+- **Rejeu sur l'ISO finale** `windclone-0.1.948.iso` sha256
+  `e4150d1615296387537fa7d4e6aa012f866ee8f3e63f2515d4b739382fdc939c`
+  (`make -j4 windclone.iso` rc=0) : `unixfifo` rc=0, `unixfs2` rc=0,
+  `unixsh2` rc=0, `unixusers` rc=0 (`ALL OK (96 checks)` + persist),
+  `shelltest` rc=0, `texttools` rc=0, `toytools` rc=0, `unixbasecmd` rc=0,
+  `unixbgjobs` rc=0, `unixpkgadd` rc=0, `unixpkupgrade` rc=0,
+  `unixcronat` rc=0, `unixfat` rc=0, `unixcu2` rc=0, `unixmem2` rc=0,
+  `unixpkg2` rc=0, `pkgtop` rc=0, `find` rc=0, `test-python.py` rc=0
+  (90 marqueurs, lancé seul), `tar_tests` rc=0 (261/0). `coreutils` rc=1 :
+  timeout TCG, inchangé depuis 0.1.902, pas un succès. Les suites passées
+  de rc=1 à rc=0 sont `unixfifo`, `unixfs2`, `unixsh2` et `unixusers`.
+  Aucun code tiers ajouté.
