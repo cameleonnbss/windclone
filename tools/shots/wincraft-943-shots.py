@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.936 proof screenshots (enchanting table + armor on the arm): the enchanting table screen with
+"""Capture WinCraft 0.1.943 proof screenshots (enchanting table + armor on the arm): the enchanting table screen with
 its three offers (cost in levels and lapis), the bow in the table slot, the
 lapis-lazuli in the hotbar and 20 experience levels.
 
