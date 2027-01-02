@@ -3928,7 +3928,7 @@ Base main 0.1.957 (`b0405999`).
     Tetris et Solitaire de games-test est rejoue de la meme facon.
 - **Tests sur `windclone-0.1.958.iso`** (`make -j4 windclone.iso` rc=0,
   184 901 632 octets, sha256
-  `6c05816d4d36f3ef9ca9ac87b9f248bcca75c5f8496431591505f973e4d1f6cf`,
+  `173f64016f095171bbe40ab04ef1fc513c9012068fe4e6785db6054664ece280`,
   QEMU KVM, base main 0.1.957) :
   - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
     12 FAIL rc=1) ;
@@ -3946,7 +3946,12 @@ Base main 0.1.957 (`b0405999`).
 - **Note sur main** : les lots 0.1.954 et 0.1.955 avaient casse la
   construction (version.h sans version_base.h, mkinitrd.sh non executable) ;
   le lot noyau 0.1.956/0.1.957 de main l'a repare avant ce lot, qui n'a donc
-  plus qu'a passer en 0.1.958 dans `version.h`.
+  plus qu'a passer en 0.1.958 dans `version.h`. En revanche, l'allocation
+  paresseuse des tampons de WinCraft (~49 Mio par kmalloc, lot 0.1.957) ne
+  tenait pas dans la zone de grands blocs de 48 Mio (`OOM kmalloc 18350080
+  bytes (large VA area full)`, puis `wincraft: memoire insuffisante pour le
+  monde`, le jeu ne s'ouvrait plus) : ce lot porte le tas noyau a 128 Mio
+  (16 Mio slabs + 112 Mio grands blocs) dans `src/kernel/mm/kmalloc.c`.
 - **Release** : tag `v0.1.958` pousse ; la file GitHub Actions est saturee,
   la release peut rester sans actifs (pas d'ISO jointe tant que le workflow
   n'a pas tourne).
