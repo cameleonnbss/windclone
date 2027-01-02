@@ -195,5 +195,9 @@
  * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
  * services et demontage, message « Arret de WindClone... », confirmation du
  * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
-#define WC_VERSION "0.1.934"
+/* 0.1.941 : Planificateur de taches Windows 11 : creation d'une tache
+ * (programme, heure HH:MM ou +Ns, repetition une fois/10 s/quotidienne),
+ * execution reelle par le lanceur du bureau, journal des executions,
+ * desactivation/reactivation, suppression, conservation /tasksched.ini. */
+#define WC_VERSION "0.1.941"
 #endif
