@@ -264,7 +264,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 911 SHOTS OK")
+    print("WINCRAFT 933 SHOTS OK")
 
 
 if __name__ == "__main__":

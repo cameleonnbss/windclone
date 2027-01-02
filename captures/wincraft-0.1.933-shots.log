@@ -1,18 +1,16 @@
-Traceback (most recent call last):
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/shots/wincraft-911-shots.py", line 272, in <module>
-    main()
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/shots/wincraft-911-shots.py", line 259, in main
-    run(proc)
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/shots/wincraft-911-shots.py", line 119, in run
-    click(m, 512, 333)
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/shots/wincraft-911-shots.py", line 75, in click
-    m.move_to(x, y)
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/qemu/qemu-desktop.py", line 1215, in move_to
-    self.move_rel(-1500, -1500)
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/qemu/qemu-desktop.py", line 1207, in move_rel
-    self.cmd("mouse_move %d %d" % (sx, sy))
-  File "/workspace/chats/61df3a2e2003e7c9b16d772f/repo/tools/qemu/qemu-desktop.py", line 1190, in cmd
-    chunk = self.s.recv(4096)
-            ^^^^^^^^^^^^^^^^^
-ConnectionResetError: [Errno 104] Connection reset by peer
- 174s (ticks 17469)\n\nwincraft: fps 5gfx: flip 1 rects, 786432 px\n\nwm: frame painted\n\n')
+spawn view: 42 31 65
+shot jour
+scene jour seed=2024 time=6000 view=42,31,65 pitch=-38
+prof 1636x1162 sky=0 clear=0 blocks=11 liquid=1 entities=0 resolve=0 total=12
+prof 1636x1162 sky=0 clear=0 blocks=10 liquid=1 entities=0 resolve=1 total=12
+prof 1636x1162 sky=0 clear=1 blocks=9 liquid=1 entities=0 resolve=1 total=12
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=1 blocks=12 liquid=0 entities=0 resolve=1 total=14
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=2 total=9
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=1 entities=0 resolve=1 total=9
+prof 1636x1162 sky=0 clear=0 blocks=8 liquid=0 entities=0 resolve=1 total=9
+frames=8 avg_total_ticks=10.62 avg_ms=106.2 fps=9.41 blocks=8.88 liquid=0.50 resolve=1.00 sky=0.00 entities=0.00
+
+shot brume
+shot nuit
+WINCRAFT 911 SHOTS OK
