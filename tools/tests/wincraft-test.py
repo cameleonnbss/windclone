@@ -1321,7 +1321,7 @@ def run(proc):
         reaim()
         return None
 
-    def place_at(rx, spots=2, tries=96, turn=0, verbose=False):
+    def place_at(rx, spots=2, tries=96, turn=0, verbose=False, keep=False):
         """place_expect from a fresh aim straight down, raised 19 px to the
         first ring (the ground 0.5 to 1 block ahead): 96 clicks = 6 rings of
         16 yaws, from that ring out to about 3 blocks around the player.
@@ -1366,7 +1366,8 @@ def run(proc):
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
-                back_home()
+                if not keep:
+                    back_home()
                 return got
         ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         hx, hy, hz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
@@ -1387,9 +1388,10 @@ def run(proc):
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
-                back_home()
+                if not keep:
+                    back_home()
                 return got
-        if moved:
+        if moved and not keep:
             back_home()
         return None
 
@@ -1544,7 +1546,7 @@ def run(proc):
             continue
         rx = r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq
         if liq == "water":
-            got = place_at(rx, verbose=True)
+            got = place_at(rx, verbose=True, keep=True)
         else:
             got = None
             for cand in corners:
@@ -1552,7 +1554,7 @@ def run(proc):
                     continue
                 m.move_rel(300, 0)
                 reaim()
-                got = place_at(rx, verbose=True)
+                got = place_at(rx, verbose=True, keep=True)
                 if got:
                     break
         if got:
@@ -1591,7 +1593,7 @@ def run(proc):
             # the hand holds the filled bucket: it pours again. The cell the
             # source came from is already refilled by the flow, so a new pour
             # needs a free cell: same sweep as the first pour.
-            got3 = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq)
+            got3 = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, keep=True)
             if got3:
                 print("PASS: after taking the %s source back the hand holds the %s again (%s)"
                       % (liq, filled, got3))
