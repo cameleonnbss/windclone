@@ -468,6 +468,74 @@ static void scan(int H)
     serial_write(" apps\n");
 }
 
+/* Registre complet des applications installees, pour la recherche unifiee
+ * du bureau : /bin (hors outils Unix et apps desinstallees) + applis noyau,
+ * tries par libelle. Aucun effet sur l'etat du menu Demarrer. */
+static char reg_names[MENU_MAX][MENU_NAME_MAX];
+static int reg_n = -1;
+static unsigned reg_gen;
+
+static void reg_build(void)
+{
+    unsigned gen = settings_apps_gen();
+    if (reg_n >= 0 && reg_gen == gen) return;
+    reg_n = 0;
+    reg_gen = gen;
+    struct wc_dirent de;
+    for (uint64_t i = 0; i < 4096 && reg_n < MENU_MAX; i++) {
+        if (vfs_dirent(i, &de) < 0) break;
+        if (de.namelen < 5 || !starts_bin(de.name)) continue;
+        const char *base = de.name + 4;
+        int l = 0;
+        while (base[l] != '\0') l++;
+        if (l == 0 || l >= MENU_NAME_MAX) continue;
+        if (unix_only_bin(base)) continue;
+        if (settings_app_is_uninstalled(base)) continue;
+        int dup = 0;
+        for (int k = 0; k < reg_n; k++)
+            if (cmp_name(reg_names[k], base) == 0) { dup = 1; break; }
+        if (dup) continue;
+        for (int k = 0; k <= l; k++) reg_names[reg_n][k] = base[k];
+        reg_n++;
+    }
+    static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "store", "terminal", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer" };
+    for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && reg_n < MENU_MAX; a++) {
+        const char *v = kernel_apps[a];
+        int l = 0;
+        while (v[l] && l < MENU_NAME_MAX - 1) { reg_names[reg_n][l] = v[l]; l++; }
+        reg_names[reg_n][l] = '\0';
+        reg_n++;
+    }
+    for (int i = 0; i < reg_n; i++)
+        for (int j = i + 1; j < reg_n; j++)
+            if (label_cmp(reg_names[i], reg_names[j]) > 0) {
+                char t[MENU_NAME_MAX];
+                for (int k = 0; k < MENU_NAME_MAX; k++) t[k] = reg_names[i][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) reg_names[i][k] = reg_names[j][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) reg_names[j][k] = t[k];
+            }
+}
+
+int startmenu_registry_count(void)
+{
+    reg_build();
+    return reg_n;
+}
+
+const char *startmenu_registry_name(int i)
+{
+    reg_build();
+    if (i < 0 || i >= reg_n) return "";
+    return reg_names[i];
+}
+
+const char *startmenu_registry_label(int i, char *buf, int cap)
+{
+    reg_build();
+    if (i < 0 || i >= reg_n) { if (cap > 0) buf[0] = '\0'; return buf; }
+    return display_name(reg_names[i], buf, cap);
+}
+
 static int ci_char(char c)
 {
     if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');

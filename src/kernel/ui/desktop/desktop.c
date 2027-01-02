@@ -9362,6 +9362,24 @@ static char search_result_name[SEARCH_MAX_RESULTS][48];
 static char search_result_sub[SEARCH_MAX_RESULTS][48];
 static int search_result_kind[SEARCH_MAX_RESULTS]; /* 0=file,1=app,2=settings */
 static int search_result_page[SEARCH_MAX_RESULTS];
+static int search_result_icon[SEARCH_MAX_RESULTS];
+static char search_result_path[SEARCH_MAX_RESULTS][160];
+static char search_result_prog[SEARCH_MAX_RESULTS][32];
+
+#define SEARCH_CAND_MAX 200
+struct search_cand {
+    int icon;
+    char name[48];
+    char sub[48];
+    int kind;
+    int page;
+    int score;
+    int ord;
+    char path[160];
+    char prog[32];
+};
+static struct search_cand search_cands[SEARCH_CAND_MAX];
+static int search_cand_count;
 
 static void run_rect(int W, int H, int *x, int *y)
 {
@@ -9443,91 +9461,251 @@ static void search_open_box(void)
     klog("wm: search opened");
 }
 
-/* Case-insensitive substring. */
-static int ci_contains(const char *hay, const char *needle)
+static int search_ci_cmp(const char *a, const char *b)
 {
-    if (needle[0] == '\0')
-        return 1;
-    int nlen = 0; while (needle[nlen]) nlen++;
-    for (int i = 0; hay[i]; i++) {
-        int ok = 1;
-        for (int j = 0; j < nlen; j++) {
-            char a = hay[i+j];
-            char b = needle[j];
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return (int)(unsigned char)ca - (int)(unsigned char)cb;
+        a++; b++;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+/* 0 = exact, 1 = prefixe, 2 = debut de mot, 3 = sous-chaine, -1 = absent. */
+static int search_score(const char *name, const char *q)
+{
+    if (!q || !q[0]) return 0;
+    if (!name || !name[0]) return -1;
+    if (search_ci_cmp(name, q) == 0) return 0;
+    int nlen = 0, qlen = 0;
+    while (name[nlen]) nlen++;
+    while (q[qlen]) qlen++;
+    if (qlen > nlen) return -1;
+    int ok = 1;
+    for (int i = 0; i < qlen; i++) {
+        char a = name[i], b = q[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) { ok = 0; break; }
+    }
+    if (ok) return 1;
+    int score = -1;
+    for (int i = 0; name[i]; i++) {
+        ok = 1;
+        for (int j = 0; j < qlen; j++) {
+            char a = name[i + j], b = q[j];
+            if (!a) { ok = 0; break; }
             if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
             if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
             if (a != b) { ok = 0; break; }
-            if (hay[i+j] == '\0') { ok = 0; break; }
         }
-        if (ok)
-            return 1;
+        if (ok) {
+            if (i == 0) return 1;
+            char p = name[i - 1];
+            int word = p == ' ' || p == '-' || p == '_' || p == '/' || p == '.' || p == '(';
+            if (word) return 2;
+            score = 3;
+        }
     }
-    return 0;
+    return score;
+}
+
+static void search_cand_add(const char *name, const char *sub, int icon, int kind,
+                            int page, int score, const char *path, const char *prog)
+{
+    if (score < 0 || search_cand_count >= SEARCH_CAND_MAX) return;
+    struct search_cand *c = &search_cands[search_cand_count];
+    int j = 0;
+    while (name && name[j] && j < 47) { c->name[j] = name[j]; j++; }
+    c->name[j] = '\0';
+    j = 0;
+    while (sub && sub[j] && j < 47) { c->sub[j] = sub[j]; j++; }
+    c->sub[j] = '\0';
+    c->icon = icon;
+    c->kind = kind;
+    c->page = page;
+    c->score = score;
+    c->ord = search_cand_count;
+    c->path[0] = '\0';
+    c->prog[0] = '\0';
+    if (path) { j = 0; while (path[j] && j < 159) { c->path[j] = path[j]; j++; } c->path[j] = '\0'; }
+    if (prog) { j = 0; while (prog[j] && j < 31) { c->prog[j] = prog[j]; j++; } c->prog[j] = '\0'; }
+    search_cand_count++;
+}
+
+static int search_kind_rank(int kind)
+{
+    return kind == 1 ? 0 : (kind == 2 ? 1 : 2);
+}
+
+static int search_cand_before(const struct search_cand *a, const struct search_cand *b)
+{
+    if (a->score != b->score) return a->score < b->score;
+    int ka = search_kind_rank(a->kind), kb = search_kind_rank(b->kind);
+    if (ka != kb) return ka < kb;
+    int c = search_ci_cmp(a->name, b->name);
+    if (c != 0) return c < 0;
+    return a->ord < b->ord;
 }
 
 static void search_rebuild(void)
 {
     search_count = 0;
     search_sel = 0;
-
-    /* Apps. */
-    struct { const char *name; int icon; } apps[] = {
-        { "Invite de commandes", WC_ICON_TERMINAL },
-        { "Paint", WC_ICON_PAINT_APP },
-        { "Paramètres", WC_ICON_SETTINGS },
-        { "Bloc-notes", WC_ICON_NOTEPAD },
-        { "Explorateur de fichiers", WC_ICON_EXPLORER },
-    };
-    for (int a = 0; a < 5 && search_count < SEARCH_MAX_RESULTS; a++) {
-        if (ci_contains(apps[a].name, search_text)) {
-            int i = search_count++;
-            search_result_icon[i] = apps[a].icon;
-            int j = 0; while (apps[a].name[j] && j < 47) { search_result_name[i][j] = apps[a].name[j]; j++; }
-            search_result_name[i][j] = '\0';
-            const char *t = "Application";
-            j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
-            search_result_sub[i][j] = '\0';
-            search_result_kind[i] = 1;
-            search_result_page[i] = -1;
-        }
+    search_cand_count = 0;
+    if (search_len == 0) {
+        search_dirty = 0;
+        return;
     }
 
-    /* Settings pages. */
-    const char *pages[] = { "Système", "Personnalisation", "Applications", "Comptes", "Réseau", "Mises à jour" };
-    for (int p = 0; p < 6 && search_count < SEARCH_MAX_RESULTS; p++) {
-        if (ci_contains(pages[p], search_text) || ci_contains("Réglages", search_text)) {
-            int i = search_count++;
-            search_result_icon[i] = WC_ICON_SETTINGS;
-            int j = 0; while (pages[p][j] && j < 47) { search_result_name[i][j] = pages[p][j]; j++; }
-            search_result_name[i][j] = '\0';
-            const char *t = tr("reglages");
-            j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
-            search_result_sub[i][j] = '\0';
-            search_result_kind[i] = 2;
-            search_result_page[i] = p;
-        }
+    /* Applications : tout le registre du menu Demarrer. */
+    int ac = startmenu_registry_count();
+    for (int a = 0; a < ac; a++) {
+        char lb[64];
+        const char *raw = startmenu_registry_name(a);
+        const char *label = startmenu_registry_label(a, lb, (int)sizeof lb);
+        int sc = search_score(label, search_text);
+        int sr = search_score(raw, search_text);
+        if (sr >= 0 && (sc < 0 || sr < sc)) sc = sr;
+        if (sc >= 0) search_cand_add(label, "Application", WC_ICON_DOCUMENTS, 1, -1, sc, NULL, raw);
     }
 
-    /* Files (tmpfs visible). */
+    /* Pages Parametres : miroir de la recherche interne des Parametres. */
+    int pages[32];
+    int pn = settings_search_query(search_text, pages, 32);
+    for (int i = 0; i < pn; i++) {
+        char lb[64];
+        settings_page_label(pages[i], lb, (int)sizeof lb);
+        int sc = search_score(lb, search_text);
+        if (sc < 0) sc = 4;
+        search_cand_add(lb, "Parametres", WC_ICON_SETTINGS, 2, pages[i], sc, NULL, NULL);
+    }
+
+    /* Fichiers et dossiers du VFS (chemins deja recursifs). */
     struct wc_dirent de;
-    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && search_count < SEARCH_MAX_RESULTS; i++) {
-        if (de.name[0] == '\0')
-            continue;
-        /* skip dirs that are top-level roots? keep all */
-        if (ci_contains(de.name, search_text)) {
-            int k = search_count++;
-            search_result_icon[k] = (de.flags & WC_ENTRY_DIR) ? WC_ICON_FOLDER : WC_ICON_DOCUMENTS;
-            int j = 0; while (de.name[j] && j < 47) { search_result_name[k][j] = de.name[j]; j++; }
-            search_result_name[k][j] = '\0';
-            const char *t = (de.flags & WC_ENTRY_DIR) ? "Dossier" : "Fichier";
-            j = 0; while (t[j] && j < 47) { search_result_sub[k][j] = t[j]; j++; }
-            search_result_sub[k][j] = '\0';
-            search_result_kind[k] = 0;
-            search_result_page[k] = -1;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.name[0] == '\0') continue;
+        if (de.name[0] == 'b' && de.name[1] == 'i' && de.name[2] == 'n' && de.name[3] == '/') continue;
+        const char *base = de.name;
+        for (int k = 0; de.name[k]; k++) if (de.name[k] == '/') base = de.name + k + 1;
+        int sc = search_score(base, search_text);
+        if (sc < 0) {
+            int sf = search_score(de.name, search_text);
+            if (sf >= 0) sc = sf + 1;
         }
+        if (sc < 0) continue;
+        int dir = (de.flags & WC_ENTRY_DIR) != 0;
+        search_cand_add(base, dir ? "Dossier" : "Fichier",
+                        dir ? WC_ICON_FOLDER : WC_ICON_DOCUMENTS, 0, -1, sc, de.name, NULL);
     }
 
+    for (int i = 1; i < search_cand_count; i++) {
+        struct search_cand key = search_cands[i];
+        int j = i - 1;
+        while (j >= 0 && search_cand_before(&key, &search_cands[j])) {
+            search_cands[j + 1] = search_cands[j];
+            j--;
+        }
+        search_cands[j + 1] = key;
+    }
+    for (int i = 0; i < search_cand_count && i < SEARCH_MAX_RESULTS; i++) {
+        struct search_cand *c = &search_cands[i];
+        search_result_icon[i] = c->icon;
+        int j = 0;
+        while (c->name[j] && j < 47) { search_result_name[i][j] = c->name[j]; j++; }
+        search_result_name[i][j] = '\0';
+        j = 0;
+        while (c->sub[j] && j < 47) { search_result_sub[i][j] = c->sub[j]; j++; }
+        search_result_sub[i][j] = '\0';
+        search_result_kind[i] = c->kind;
+        search_result_page[i] = c->page;
+        j = 0;
+        while (c->path[j] && j < 159) { search_result_path[i][j] = c->path[j]; j++; }
+        search_result_path[i][j] = '\0';
+        j = 0;
+        while (c->prog[j] && j < 31) { search_result_prog[i][j] = c->prog[j]; j++; }
+        search_result_prog[i][j] = '\0';
+        search_count++;
+    }
+
+    serial_write("search: q=");
+    serial_write(search_text);
+    serial_write(" results=");
+    serial_write_dec((uint64_t)search_count);
+    if (search_count > 0) {
+        serial_write(" top=");
+        serial_write(search_result_name[0]);
+        serial_write(" kind=");
+        serial_write(search_result_kind[0] == 1 ? "app" : (search_result_kind[0] == 2 ? "settings" : "file"));
+    }
+    serial_write("\n");
+    for (int i = 0; i < search_count; i++) {
+        serial_write("search: hit ");
+        serial_write_dec((uint64_t)i);
+        serial_write(search_result_kind[i] == 1 ? " app " : (search_result_kind[i] == 2 ? " settings " : " file "));
+        serial_write(search_result_name[i]);
+        serial_write(" | ");
+        serial_write(search_result_sub[i]);
+        if (search_result_kind[i] == 2) {
+            serial_write(" page=");
+            serial_write_dec((uint64_t)search_result_page[i]);
+        } else if (search_result_kind[i] == 0) {
+            serial_write(" path=");
+            serial_write(search_result_path[i]);
+        } else {
+            serial_write(" prog=");
+            serial_write(search_result_prog[i]);
+        }
+        serial_write("\n");
+    }
     search_dirty = 0;
+}
+
+static void search_open_result(int i)
+{
+    if (i < 0 || i >= search_count) return;
+    int kind = search_result_kind[i];
+    if (kind == 1) {
+        char prog[32];
+        int j = 0;
+        while (search_result_prog[i][j] && j < 31) { prog[j] = search_result_prog[i][j]; j++; }
+        prog[j] = '\0';
+        serial_write("search: open app ");
+        serial_write(prog);
+        serial_write(" ");
+        serial_write(search_result_name[i]);
+        serial_write("\n");
+        search_close();
+        launch_program(prog);
+        return;
+    }
+    if (kind == 2) {
+        int page = search_result_page[i];
+        serial_write("search: open settings ");
+        serial_write(search_result_name[i]);
+        serial_write(" page=");
+        serial_write_dec((uint64_t)page);
+        serial_write("\n");
+        search_close();
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(page);
+        return;
+    }
+    serial_write("search: open file ");
+    serial_write(search_result_path[i]);
+    serial_write(" ");
+    serial_write(search_result_name[i]);
+    serial_write("\n");
+    int dir = search_result_icon[i] == WC_ICON_FOLDER;
+    char path[160];
+    int j = 0;
+    while (search_result_path[i][j] && j < 159) { path[j] = search_result_path[i][j]; j++; }
+    path[j] = '\0';
+    search_close();
+    if (dir) explorer_open_at(path);
+    else desktop_open_file(path);
 }
 
 static void run_normalize_path(char *line, int cap)
@@ -11059,35 +11237,10 @@ int desktop_key_char(int ch)
         }
         if (ch == '\n') {
             /* open selected result */
-            if (search_count > 0 && search_sel >= 0 && search_sel < search_count) {
-                int kind = search_result_kind[search_sel];
-                if (kind == 1) {
-                    /* open matching window */
-                    if (ci_contains(search_result_name[search_sel], "commandes")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_TERM) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Explorateur")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_EXPLORER) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Param")) {
-                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_SETTINGS) { wins[w].open=1; wins[w].min=0; raise_window(w); }
-                    } else if (ci_contains(search_result_name[search_sel], "Bloc")) {
-                        desktop_open_note(NULL);
-                    } else if (ci_contains(search_result_name[search_sel], "Paint")) {
-                        shell_exec_line("paint");
-                    }
-                }
-                if (kind == 2) {
-                    /* settings page */
-                    for (int i = 0; i < WIN_TOTAL; i++)
-                        if (wins[i].kind == WIN_SETTINGS) { wins[i].open = 1; wins[i].min = 0; raise_window(i); }
-                }
-                search_close();
-            }
+            if (search_count > 0 && search_sel >= 0 && search_sel < search_count)
+                search_open_result(search_sel);
             return 1;
         }
-        if (ch == 0x1B) { /* up arrow handled via sys? */ }
-        /* arrow keys come as special? We'll handle via desktop_key sys chords? 
-           For simplicity, treat 'up'/'down' via special chars 0x1E/0x1F? Not available.
-           Use page? Instead handle in desktop_key. */
         if (ch == '\b') {
             if (search_len > 0) { search_len--; search_text[search_len] = '\0'; search_dirty = 1; search_rebuild(); }
             return 1;
@@ -14013,12 +14166,7 @@ static void handle_press(int mx, int my, int W, int H)
             int iy = ry0 + i * 24;
             if (my >= iy - 2 && my < iy + 22) {
                 search_sel = i;
-                /* open */
-                if (search_result_kind[i] == 2) {
-                    for (int w = 0; w < WIN_TOTAL; w++)
-                        if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
-                }
-                search_close();
+                search_open_result(i);
                 return;
             }
         }

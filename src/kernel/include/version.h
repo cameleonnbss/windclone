@@ -199,5 +199,9 @@
  * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
  * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
  * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
-#define WC_VERSION "0.1.935"
+/* 0.1.944 : Recherche Windows unifiée : un champ trouve toutes les applis du
+ * registre Démarrer, les pages Paramètres (miroir de leur recherche interne)
+ * et les fichiers/dossiers du VFS, classés (exact, préfixe, mot, sous-chaîne;
+ * applis puis réglages puis fichiers), avec ouverture directe. */
+#define WC_VERSION "0.1.944"
 #endif

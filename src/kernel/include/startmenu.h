@@ -27,6 +27,9 @@ enum sm_action {
 };
 
 void startmenu_note_launch(const char *name);
+int  startmenu_registry_count(void);
+const char *startmenu_registry_name(int i);
+const char *startmenu_registry_label(int i, char *buf, int cap);
 void startmenu_refresh_uninstalled(void);
 void startmenu_open(int W, int H);
 void startmenu_close(void);
