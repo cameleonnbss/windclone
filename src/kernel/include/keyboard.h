@@ -138,6 +138,12 @@ enum {
     WC_SYS_LOCK_ALT,     /* Ctrl+Alt+L: lock the session                  */
     WC_SYS_ZOOM_IN,      /* Ctrl+plus: zoom in the focused app            */
     WC_SYS_ZOOM_OUT,     /* Ctrl+minus: zoom out the focused app          */
+    WC_SYS_ALT_TAP,      /* Alt tapped alone: application menu            */
+    WC_SYS_APP_MENU,     /* F10: application menu                         */
+    WC_SYS_MOVE_HALF_LEFT,  /* Win+Shift+Left: move to left half, same size */
+    WC_SYS_MOVE_HALF_RIGHT, /* Win+Shift+Right: right half, same size      */
+    WC_SYS_MIN_OTHERS,   /* Win+Home: minimise/restore all but active      */
+    WC_SYS_TAB_WINDOW,   /* Tab: cycle windows when no internal focus      */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

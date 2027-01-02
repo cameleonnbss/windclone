@@ -130,7 +130,7 @@ Scénarios QEMU rejoués verts sur l'ISO réelle : `winfidelity` (journal
 `files=2 bytes=<n>`), `ctxmenu`, `deskctx`, `ctxkey11`, `deskgests`,
 `exfilemenu`, `exctxkey11`, `deskkbd`, `exkeys`, `fileundo`, `alttab`,
 `lot44keys`, `snap`, `snapkeys`, `snaprestore`, `snapz`, `lot44win`,
-`windesk`, `winkeys`, `lot47gestes`. Le scénario `deskkbd` lit la position journalisée de
+`windesk`, `winkeyslegacy`, `winkeys` (lot 0.1.956 : menu systeme, F10/Alt, double-clic, glisser restaure, Tab, activation, Win+Maj/Origine/Echap), `lot47gestes`. Le scénario `deskkbd` lit la position journalisée de
 `image.png` quand les icônes passent sur une deuxième colonne, et vérifie en
 plus Ctrl+Z/Ctrl+Y sur le renommage F2 du bureau.
 

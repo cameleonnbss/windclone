@@ -12300,8 +12300,8 @@ MARKERS = {
     "ctxen":    ["settings: language en",
                  "wm: context key row 0 Manage windows",
                  "wm: context key row 5 Stack windows",
-                 "wm: context key row 0 Move",
-                 "wm: context key row 4 Close",
+                 "wm: context key row 1 Move",
+                 "wm: context key row 5 Close",
                  "wm: context key row 0 New tab",
                  "wm: context key row 7 Close window",
                  "wm: text context menu notewin"],
@@ -12310,8 +12310,8 @@ MARKERS = {
                  "wm: context key row 9 Propriétés",
                  "wm: context key row 0 Gérer les fenêtres",
                  "wm: context key row 5 Empiler les fenêtres",
-                 "wm: context key row 0 Déplacer",
-                 "wm: context key row 4 Fermer",
+                 "wm: context key row 1 Déplacer",
+                 "wm: context key row 5 Fermer",
                  "wm: context key row 0 Nouvel onglet",
                  "wm: context key row 7 Fermer la fenêtre",
                  "wm: context key row 3 Tout sélectionner",
@@ -19570,6 +19570,319 @@ def run_lot47gestes_scenario(iso, shot=None):
     print("    ok: lot47gestes -> double-clic dossier, glisser WordPad/Photos, Win+fleches, quatre coins, Ctrl+A/C/X/V Bloc-notes")
 
 def run_winkeys_scenario(iso, shot=None):
+    disk = _fresh_disk("winkeys")
+    log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    work = H - TASKBAR_H
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        # Passer l'interface en francais pour verifier les libelles exacts du lot.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 7)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(205, 419)
+        _settings_wait_after(log, mark, r"settings: page time_language", 20)
+        mark = _log_size(log)
+        mon.click(407, 291)
+        _settings_wait_after(log, mark, r"settings: language fr", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.5)
+
+        # 1) Alt+F4 on the desktop opens Arreter l'ordinateur (Arreter / Redemarrer / Annuler).
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: hotkey alt-f4", 20)
+        _settings_wait_after(log, mark, r"wm: shutdown box opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-downbox.png")
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: shutdown box row 1 Redémarrer", 10)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: shutdown box cancel", 10)
+        # Click on Annuler also dismisses it.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: shutdown box opened", 20)
+        time.sleep(0.25)
+        dx = (W - 320) // 2
+        dy = (H - 160) // 2
+        mon.click(dx + 60, dy + 50 + 2 * 34 + 14)
+        _settings_wait_after(log, mark, r"wm: shutdown box click Annuler", 10)
+
+        # 2) Win+E opens Explorer, Alt+Space opens the six-row system menu.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+E", 20)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.8)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
+        _settings_wait_after(log, mark, r"wm: system menu open 'Explorateur de fichiers' rows=6", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-sysmenu.png")
+        sys_labels = ("Restaurer", "Déplacer", "Taille", "Réduire", "Agrandir", "Fermer")
+        for i, lab in enumerate(sys_labels):
+            mark = _log_size(log)
+            mon.key("down")
+            _settings_wait_after(log, mark, r"wm: system menu row %d %s" % (i, re.escape(lab)), 10)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: system menu row 4 Agrandir", 10)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: system menu activate row 4 Agrandir", 10)
+        _settings_wait_after(log, mark, r"wm: system menu maximise 'Explorateur de fichiers'", 10)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W, work), 10)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-sysmax.png")
+        # Alt+Space -> Restaurer gives the exact floating geometry back.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: system menu open 'Explorateur de fichiers' rows=6", 20)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 0 Restaurer", 10)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: system menu restore 'Explorateur de fichiers'", 10)
+        _settings_wait_after(log, mark, r"wm: title rect 100,64,760,480", 10)
+        # Echap closes the menu.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: system menu open", 20)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 10)
+        # Deplacer and Taille execute from the menu: arrows then Echap puts geometry back.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: system menu open", 20)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 0 Restaurer", 10)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 1 Déplacer", 10)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: system menu move start", 10)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: system menu moved x=", 10)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: system menu move cancelled", 10)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-spc")
+        _settings_wait_after(log, mark, r"wm: system menu open", 20)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 0 Restaurer", 10)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 1 Déplacer", 10)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: system menu row 2 Taille", 10)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: system menu size start", 10)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: system menu resized w=", 10)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: system menu size cancelled", 10)
+
+        # 3) Alt+F4 on a modified Notepad gives the same confirmation as the X button.
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: notewin opened docs/commandes\.txt", 20)
+        time.sleep(0.5)
+        mon.type_text("zz")
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-confirm.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: close cancel", 10)
+        time.sleep(0.25)
+        if "wm: window closed" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("winkeys: Echap ferme la confirmation mais aussi Bloc-notes")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 10)
+        _settings_wait_after(log, mark, r"wm: window closed", 10)
+        time.sleep(0.35)
+
+        # 4) F10 opens the application menu; arrows walk it, Entree runs, Echap closes.
+        mark = _log_size(log)
+        mon.key("f10")
+        _settings_wait_after(log, mark, r"wm: function key F10", 10)
+        _settings_wait_after(log, mark, r"wm: shortcut F10 menu app", 10)
+        _settings_wait_after(log, mark, r"wm: app menu opened 'Explorateur de fichiers'", 10)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-appmenu.png")
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: app menu row 1 Édition", 10)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: app menu row 2 Affichage", 10)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: app menu row 3 Aide", 10)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: app menu activate row 3 Aide", 10)
+        _settings_wait_after(log, mark, r"wm: app menu closed", 10)
+        # A tap of Alt alone opens the same menu; Echap closes it.
+        mark = _log_size(log)
+        mon.qmp.key_event("alt", True)
+        time.sleep(0.1)
+        mon.qmp.key_event("alt", False)
+        _settings_wait_after(log, mark, r"wm: shortcut Alt menu app", 10)
+        _settings_wait_after(log, mark, r"wm: app menu opened 'Explorateur de fichiers'", 10)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-altmenu.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: app menu closed", 10)
+
+        # 5) Double-click title maximises then restores exact geometry; a border
+        # double-click changes nothing.
+        mark = _log_size(log)
+        mon.double_click(300, 64 + TITLE_H // 2)
+        _settings_wait_after(log, mark, r"wm: title double-click maximised 'Explorateur de fichiers'", 10)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W, work), 10)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-dblmax.png")
+        mark = _log_size(log)
+        mon.double_click(300, TITLE_H // 2)
+        _settings_wait_after(log, mark, r"wm: title double-click restored 'Explorateur de fichiers'", 10)
+        _settings_wait_after(log, mark, r"wm: title rect 100,64,760,480", 10)
+        mark = _log_size(log)
+        mon.double_click(100, 300)
+        _settings_wait_after(log, mark, r"wm: border double-click ignored", 10)
+        time.sleep(0.3)
+        if "wm: title double-click" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("winkeys: un double-clic sur le bord a maximisé la fenetre")
+        mon.shot("/tmp/wc-winkeys-border.png")
+
+        # 6) Dragging the title of a maximised window restores it under the cursor.
+        mark = _log_size(log)
+        mon.double_click(300, 64 + TITLE_H // 2)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W, work), 10)
+        mark = _log_size(log)
+        mon.drag(500, TITLE_H // 2, 100, 130)
+        _settings_wait_after(log, mark, r"wm: drag restore under cursor x=", 10)
+        _settings_wait_after(log, mark, r"wm: window restored", 10)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-dragrestore.png")
+        seg = open(log, errors="replace").read()[mark:]
+        mrect = re.search(r"wm: drag restore under cursor x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", seg)
+        if not mrect or int(mrect.group(3)) != 760 or int(mrect.group(4)) != 480:
+            raise SystemExit("winkeys: glisser une fenetre agrandie n'a pas restaure 760x480")
+        rx, ry = int(mrect.group(1)), int(mrect.group(2))
+        if not (rx <= 500 < rx + 760 and ry <= TITLE_H // 2 + 130):
+            raise SystemExit("winkeys: la fenetre restauree n'est pas sous le curseur")
+
+        # 7) Win+Shift+fleche moves to the other half without changing size.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-left")
+        _settings_wait_after(log, mark, r"wm: snap gauche", 10)
+        _settings_wait_after(log, mark, r"wm: snapped 1 %dx%d at 0,0" % (W // 2, work), 10)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-shift-right")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Shift\+Right", 10)
+        _settings_wait_after(log, mark, r"wm: moved half right", 10)
+        _settings_wait_after(log, mark, r"wm: title rect %d,0,%d,%d" % (W // 2, W // 2, work), 10)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-shiftrigth.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-shift-left")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Shift\+Left", 10)
+        _settings_wait_after(log, mark, r"wm: moved half left", 10)
+        _settings_wait_after(log, mark, r"wm: title rect 0,0,%d,%d" % (W // 2, work), 10)
+
+        # 8) Tab switches windows when neither window has internal focus:
+        # Settings (right) -> Explorer (left) -> Settings.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-i")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+I", 20)
+        _settings_wait_after(log, mark, r"wm: settings opened", 20)
+        time.sleep(1.0)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: snap droite", 10)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("tab")
+        _settings_wait_after(log, mark, r"wm: shortcut Tab window", 10)
+        _settings_wait_after(log, mark, r"wm: tab window 'Explorateur de fichiers'", 10)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-winkeys-tab.png")
+        mark = _log_size(log)
+        mon.key("tab")
+        _settings_wait_after(log, mark, r"wm: shortcut Tab window", 10)
+        _settings_wait_after(log, mark, r"wm: tab window 'Param|wm: tab window 'Settings", 10)
+
+        # 9) A click on an inactive window activates it without reaching its content:
+        # Explorer's first file row would log 'wm: explorer select commandes.txt'.
+        mark = _log_size(log)
+        mon.click(220, 183)
+        _settings_wait_after(log, mark, r"wm: window activated by click 'Explorateur de fichiers'", 10)
+        time.sleep(0.3)
+        if "wm: explorer select" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("winkeys: un clic sur une fenetre inactive a clique dans son contenu")
+        mon.shot("/tmp/wc-winkeys-activate.png")
+
+        # 10) Win+Home minimises then restores everything except the active window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-home")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Home", 10)
+        _settings_wait_after(log, mark, r"wm: others minimised 1", 10)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-winkeys-winhome.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-home")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Home", 10)
+        _settings_wait_after(log, mark, r"wm: others restored 1", 10)
+
+        # 11) Win+Echap cancels a live title drag and puts the snapped window back.
+        mark = _log_size(log)
+        mon.move_to(200, TITLE_H // 2)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(120, 90)
+        mon.wait_frames(2)
+        time.sleep(0.25)
+        mark2 = _log_size(log)
+        mon.qmp.chord("meta_l-esc")
+        time.sleep(0.35)
+        mon.qmp.button("left", False)
+        mon.wait_frames(2)
+        time.sleep(0.35)
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Echap", 10)
+        _settings_wait_after(log, mark, r"wm: drag cancel 'Explorateur de fichiers'", 10)
+        _settings_wait_after(log, mark, r"wm: drag cancelled", 10)
+        seg = open(log, errors="replace").read()[mark2:]
+        if "wm: window moved" in seg:
+            raise SystemExit("winkeys: Win+Echap n'a pas annule le glisser")
+        mon.shot("/tmp/wc-winkeys-dragcancel.png")
+
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: winkeys -> Alt+F4 bureau/confirmation, menu systeme, F10/Alt, double-clic/bord/glisser, Tab, activation, Win+Shift/Home/Echap")
+
+
+def run_winkeys_legacy_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
@@ -37663,13 +37976,13 @@ def run_ctxen_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: context menu closed", 10)
-        # 2) Menu systeme de la barre de titre du terminal (5 lignes).
+        # 2) Menu systeme de la barre de titre du terminal (6 lignes).
         mon.click(676, 299)                  # focus terminal
         time.sleep(0.3)
         mark = _log_size(log)
         mon.qmp.chord("alt-spc")
         _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
-        for i, lab in enumerate(("Move", "Size", "Minimize", "Maximize", "Close")):
+        for i, lab in enumerate(("Restore", "Move", "Size", "Minimize", "Maximize", "Close")):
             mark = _log_size(log)
             mon.key("down")
             _settings_wait_after(log, mark, r"wm: context key row %d %s" % (i, re.escape(lab)), 10)
@@ -37774,13 +38087,13 @@ def run_ctxfr_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("esc")
         _settings_wait_after(log, mark, r"wm: context menu closed", 10)
-        # 3) Menu systeme de la barre de titre du terminal (5 lignes).
+        # 3) Menu systeme de la barre de titre du terminal (6 lignes).
         mon.click(676, 299)                  # focus terminal
         time.sleep(0.3)
         mark = _log_size(log)
         mon.qmp.chord("alt-spc")
         _settings_wait_after(log, mark, r"wm: shortcut alt-space", 20)
-        titre = ("Déplacer", "Taille", "Réduire", "Agrandir", "Fermer")
+        titre = ("Restaurer", "Déplacer", "Taille", "Réduire", "Agrandir", "Fermer")
         for i, lab in enumerate(titre):
             mark = _log_size(log)
             mon.key("down")
@@ -40139,6 +40452,7 @@ def main():
             ("trashicon", run_trashicon_scenario),
             ("desktopselect", run_desktopselect_scenario),
             ("winkeys", run_winkeys_scenario),
+            ("winkeyslegacy", run_winkeys_legacy_scenario),
             ("deskgests", run_deskgests_scenario),
             ("deskkbd", run_deskkbd_scenario),
             ("lot47gestes", run_lot47gestes_scenario),
