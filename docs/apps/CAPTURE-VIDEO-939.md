@@ -1,4 +1,4 @@
-# Outil Capture vidéo v2 (0.1.939, issue #461)
+# Outil Capture vidéo v2 (0.1.939, issue #462)
 
 Suite de la version 0.1.938 (PR #460, issue #459). Base : branche
 `freebuff/vidcapture-0.1.938`. Version montée à **0.1.939**.
