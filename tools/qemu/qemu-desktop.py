@@ -23883,7 +23883,7 @@ def run_tabreboot_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -30044,7 +30044,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -30095,7 +30095,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log2, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log2, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log2, mark, r"power: 8042 reset", 20)
         try:
             proc2.wait(timeout=10)
         except subprocess.TimeoutExpired:
