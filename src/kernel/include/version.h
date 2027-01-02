@@ -69,5 +69,15 @@
  * cuisson) ; base main 0.1.959. */
 /* 0.1.961 : lot navigateur — rejeu memoire (0.1.947/0.1.960) et moteur
  * (voir docs/browser/BROWSER.md) ; base main 0.1.960. */
-#define WC_VERSION "0.1.961"
+/* 0.1.962 : lot WordPad et Lecteur multimedia — WordPad riche : selection
+ * au clavier (Maj+fleches), gras/italique/souligne rendus sur le texte
+ * selectionne, taille de police (petite/moyenne/grande) et alignement
+ * gauche/centre/droite par paragraphe, barre d'outils refletant l'etat reel
+ * de la selection, enregistrement RTF qui conserve la mise en forme et la
+ * relit au demarrage suivant ; Lecteur multimedia : fichiers audio de
+ * /Windows/media, lecture SB16 reelle, pause, arret, position qui avance,
+ * saut avant/arriere, volume, duree affichee, liste de lecture ou l'on
+ * choisit le morceau suivant, Espace et fleches au clavier ; base main
+ * 0.1.961. */
+#define WC_VERSION "0.1.962"
 #endif

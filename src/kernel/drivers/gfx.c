@@ -1303,6 +1303,59 @@ int gfx_text_ui_scaled_width(const char *s, int pct)
     return text_atlas_scaled_width(s, uifont_glyphs, uifont_glyph_count, pct);
 }
 
+/* Slanted UI text: every glyph row is shifted right by a fraction of the
+ * glyph height, so the top leans like an italic face. Same glyph atlas and
+ * metrics as gfx_text_ui_scaled(), used by WordPad for real italics. */
+void gfx_text_ui_italic(int x, int y, const char *s, uint32_t rgb, int pct)
+{
+    if (gfx_text_bad(s, "italic", __builtin_return_address(0)))
+        return;
+    if (pct < 25) pct = 25;
+    if (pct > 400) pct = 400;
+    int cx = x;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const struct ui_glyph *gl = glyph_in(uifont_glyphs, uifont_glyph_count,
+                                            (unsigned char)cp);
+        if (gl == NULL) {
+            int adv = (4 * pct + 50) / 100;
+            cx += adv < 1 ? 1 : adv;
+            continue;
+        }
+        for (int row = 0; row < gl->h; row++) {
+            const uint8_t *bits = uifont_bitmap + gl->off + row * gl->w;
+            int slant = ((gl->h - 1 - row) * pct / 100) / 4;
+            int y0 = y + (gl->oy + row) * pct / 100;
+            int y1 = y + (gl->oy + row + 1) * pct / 100;
+            if (y1 <= y0) y1 = y0 + 1;
+            for (int col = 0; col < gl->w; col++) {
+                int a = bits[col];
+                if (a <= 0) continue;
+                int x0 = cx + slant + (gl->ox + col) * pct / 100;
+                int x1 = cx + slant + (gl->ox + col + 1) * pct / 100;
+                if (x1 <= x0) x1 = x0 + 1;
+                for (int yy = y0; yy < y1; yy++)
+                    for (int xx = x0; xx < x1; xx++)
+                        gfx_blend_pixel(xx, yy, rgb, a);
+            }
+        }
+        int adv = (gl->adv * pct + 50) / 100;
+        cx += adv < 1 ? 1 : adv;
+    }
+}
+
+int gfx_text_ui_italic_width(const char *s, int pct)
+{
+    if (s == NULL) return 0;
+    if (pct < 25) pct = 25;
+    if (pct > 400) pct = 400;
+    int w = text_atlas_scaled_width(s, uifont_glyphs, uifont_glyph_count, pct);
+    int extra = (12 * pct / 100) / 4;
+    if (extra < 1) extra = 1;
+    return w + extra;
+}
+
 void gfx_text_ui_big_scaled(int x, int y, const char *s, uint32_t rgb, int pct)
 {
     if (pct == 100) { text_atlas(x, y, s, rgb, uifont20_glyphs, uifont20_glyph_count, uifont20_bitmap); return; }
