@@ -4666,7 +4666,10 @@ static int builtin_fg(int argc, char **argv)
     reap_jobs();
     int j = pick_job(argc > 1 ? argv[1] : 0);
     if (j < 0) {
-        err_str("sh: fg: no current job\n");
+        if (argc > 1 && argv[1] != 0 && argv[1][0] != '\0')
+            err2("sh: fg: ", argv[1], ": no such job");
+        else
+            err_str("sh: fg: no current job\n");
         return 1;
     }
     struct sh_job *jb = &jobs[j];
@@ -4725,7 +4728,10 @@ static int builtin_bg(int argc, char **argv)
     reap_jobs();
     int j = pick_job(argc > 1 ? argv[1] : 0);
     if (j < 0) {
-        err_str("sh: bg: no current job\n");
+        if (argc > 1 && argv[1] != 0 && argv[1][0] != '\0')
+            err2("sh: bg: ", argv[1], ": no such job");
+        else
+            err_str("sh: bg: no current job\n");
         return 1;
     }
     if (jobs[j].done) {
@@ -4740,6 +4746,27 @@ static int builtin_bg(int argc, char **argv)
         jobs[j].stopped = 0;
     }
     job_print(j, "Running");
+    return 0;
+}
+
+static int builtin_disown(int argc, char **argv)
+{
+    reap_jobs();
+    int j;
+    if (argc <= 1) {
+        j = pick_job(0);
+        if (j < 0) {
+            err_str("sh: disown: no current job\n");
+            return 1;
+        }
+    } else {
+        j = pick_job(argv[1]);
+        if (j < 0) {
+            err2("sh: disown: ", argv[1], ": no such job");
+            return 1;
+        }
+    }
+    jobs[j].used = 0;
     return 0;
 }
 
@@ -4813,6 +4840,17 @@ static int builtin_wait(int argc, char **argv)
         }
         return ret;
     }
+    reap_jobs();
+    int any = 0;
+    int ret = 0;
+    for (int j = 0; j < SH_JOB_MAX; j++) {
+        if (!jobs[j].used)
+            continue;
+        ret = wait_job(j);
+        any = 1;
+    }
+    if (any)
+        return ret;
     int code = 0;
     for (;;) {
         int st = 0;
@@ -5743,7 +5781,8 @@ static int is_builtin(const char *name)
            wc_streq(name, "umask") || wc_streq(name, "ulimit") ||
            wc_streq(name, "getopts") || wc_streq(name, "times") ||
            wc_streq(name, "jobs") ||
-           wc_streq(name, "fg") || wc_streq(name, "bg") || wc_streq(name, "read") ||
+           wc_streq(name, "fg") || wc_streq(name, "bg") ||
+           wc_streq(name, "disown") || wc_streq(name, "read") ||
            wc_streq(name, "true") || wc_streq(name, "false") ||
            wc_streq(name, ":") || wc_streq(name, "local") ||
            wc_streq(name, "return") || wc_streq(name, "break") ||
@@ -5781,6 +5820,7 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "jobs")) return builtin_jobs(argc, argv);
     if (wc_streq(n, "fg")) return builtin_fg(argc, argv);
     if (wc_streq(n, "bg")) return builtin_bg(argc, argv);
+    if (wc_streq(n, "disown")) return builtin_disown(argc, argv);
     if (wc_streq(n, "read")) return builtin_read(argc, argv);
     if (wc_streq(n, "true") || wc_streq(n, ":")) return 0;
     if (wc_streq(n, "false")) return 1;
@@ -6009,6 +6049,11 @@ static int lookup_function_forward(const char *name)
     return lookup_function(name);
 }
 
+static int wait_code_stopped(int code);
+static int wait_code_continued(int code);
+static int job_add_foreground(long pgid, long pid, int si);
+static void job_print(int j, const char *state);
+
 static int exec_simple(int si, int cond_mode)
 {
     had_cmdsub = 0;
@@ -6172,15 +6217,50 @@ static int exec_simple(int si, int cond_mode)
         return 1;
     }
     (void)wc_setpgid(pid, pid);
-    if (interactive_shell)
+    int fslot = -1;
+    if (interactive_shell) {
+        fslot = job_add_foreground(pid, pid, si);
         (void)wc_tcsetpgrp(0, pid);
+    }
     int code = 0;
     long r;
-    do {
-        r = wc_waitpid(pid, &code, 0);
-    } while (r == WC_EAGAIN);
-    if (interactive_shell)
+    int stopped_now = 0;
+    if (interactive_shell) {
+        for (;;) {
+            r = wc_waitpid(pid, &code, WC_WUNTRACED | WC_WCONTINUED);
+            if (r == WC_EAGAIN)
+                continue;
+            if (r < 0)
+                break;
+            if (wait_code_stopped(code)) {
+                stopped_now = 1;
+                if (fslot >= 0) {
+                    jobs[fslot].stopped = 1;
+                    jobs[fslot].stop_sig = code & 0xff;
+                }
+                break;
+            }
+            if (wait_code_continued(code))
+                continue;
+            break;
+        }
         (void)wc_tcsetpgrp(0, shell_pgid);
+    } else {
+        do {
+            r = wc_waitpid(pid, &code, 0);
+        } while (r == WC_EAGAIN);
+    }
+    if (stopped_now) {
+        int sig = code & 0xff;
+        if (fslot >= 0) {
+            jobs[fslot].last_code = 0;
+            job_print(fslot, "Stopped");
+        }
+        last_status = 128 + sig;
+        return last_status;
+    }
+    if (fslot >= 0)
+        jobs[fslot].used = 0;
     if (r < 0)
         return 127;
     if (code < 0)
@@ -6188,7 +6268,7 @@ static int exec_simple(int si, int cond_mode)
     return status_from_code(code);
 }
 
-static int job_add(long pgid, const long *pids, int npids, int node)
+static int job_alloc(long pgid, const long *pids, int npids)
 {
     int slot = -1;
     for (int j = 0; j < SH_JOB_MAX; j++)
@@ -6206,10 +6286,16 @@ static int job_add(long pgid, const long *pids, int npids, int node)
     jb->last_code = 0;
     for (int k = 0; k < npids && k < SH_MAX_STAGES; k++)
         jb->pids[k] = (int)pids[k];
+    jb->cmd[0] = '\0';
+    return slot;
+}
+
+static void job_cmd_scmd(struct sh_job *jb, int si, int amp)
+{
     int o = 0;
     int have_cmd = 0;
-    if (node >= 0 && node < nnodes && nodes[node].type == N_SIMPLE) {
-        struct scmd *sc = &scmds[nodes[node].a];
+    if (si >= 0 && si < nscmds) {
+        struct scmd *sc = &scmds[si];
         for (int w = 0; w < sc->nw; w++) {
             const char *s = spool_get(sc->woff[w]);
             if (s == 0)
@@ -6226,11 +6312,31 @@ static int job_add(long pgid, const long *pids, int npids, int node)
         for (int k = 0; s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
             jb->cmd[o++] = s[k];
     }
-    if (o + 2 < (int)sizeof jb->cmd) {
+    if (amp && o + 2 < (int)sizeof jb->cmd) {
         jb->cmd[o++] = ' ';
         jb->cmd[o++] = '&';
     }
     jb->cmd[o] = '\0';
+}
+
+static int job_add(long pgid, const long *pids, int npids, int node, int amp)
+{
+    int slot = job_alloc(pgid, pids, npids);
+    if (slot < 0)
+        return -1;
+    int si = -1;
+    if (node >= 0 && node < nnodes && nodes[node].type == N_SIMPLE)
+        si = nodes[node].a;
+    job_cmd_scmd(&jobs[slot], si, amp);
+    return slot;
+}
+
+static int job_add_foreground(long pgid, long pid, int si)
+{
+    int slot = job_alloc(pgid, &pid, 1);
+    if (slot < 0)
+        return -1;
+    job_cmd_scmd(&jobs[slot], si, 0);
     return slot;
 }
 
@@ -6296,22 +6402,74 @@ static int exec_pipeline(int ni, int cond_mode)
         wc_close(pipes[k][0]);
         wc_close(pipes[k][1]);
     }
-    if (interactive_shell)
-        (void)wc_tcsetpgrp(0, first_pid);
     int last_code = 0;
     int codes[SH_MAX_STAGES];
-    for (int k = 0; k < ns; k++) {
-        int code = 0;
-        long r;
-        do {
-            r = wc_waitpid(pids[k], &code, 0);
-        } while (r == WC_EAGAIN);
-        if (r == pids[ns - 1] || k == ns - 1)
-            last_code = code;
-        codes[k] = status_from_code(code);
-    }
-    if (interactive_shell)
+    for (int k = 0; k < ns; k++)
+        codes[k] = 0;
+    int fslot = -1;
+    int stopped_now = 0;
+    int stop_sig = 0;
+    if (interactive_shell) {
+        fslot = job_add(first_pid, pids, ns, stages[0], 0);
+        (void)wc_tcsetpgrp(0, first_pid);
+        int reaped = 0;
+        for (;;) {
+            int code = 0;
+            long r = wc_waitpid(-first_pid, &code,
+                                WC_WUNTRACED | WC_WCONTINUED);
+            if (r == WC_EAGAIN)
+                continue;
+            if (r < 0)
+                break;
+            if (wait_code_stopped(code)) {
+                stopped_now = 1;
+                stop_sig = code & 0xff;
+                if (fslot >= 0) {
+                    jobs[fslot].stopped = 1;
+                    jobs[fslot].stop_sig = stop_sig;
+                }
+                break;
+            }
+            if (wait_code_continued(code)) {
+                if (fslot >= 0)
+                    jobs[fslot].stopped = 0;
+                continue;
+            }
+            for (int k = 0; k < ns; k++) {
+                if (pids[k] == r) {
+                    codes[k] = status_from_code(code);
+                    if (k == ns - 1)
+                        last_code = code;
+                    break;
+                }
+            }
+            reaped++;
+            if (reaped >= ns)
+                break;
+        }
         (void)wc_tcsetpgrp(0, shell_pgid);
+        if (stopped_now) {
+            if (fslot >= 0) {
+                jobs[fslot].last_code = 0;
+                job_print(fslot, "Stopped");
+            }
+            last_status = 128 + stop_sig;
+            return last_status;
+        }
+        if (fslot >= 0)
+            jobs[fslot].used = 0;
+    } else {
+        for (int k = 0; k < ns; k++) {
+            int code = 0;
+            long r;
+            do {
+                r = wc_waitpid(pids[k], &code, 0);
+            } while (r == WC_EAGAIN);
+            if (r == pids[ns - 1] || k == ns - 1)
+                last_code = code;
+            codes[k] = status_from_code(code);
+        }
+    }
     if (last_code < 0)
         out_str(STDOUT_FILENO, "\n");
     int ret = status_from_code(last_code);
@@ -6392,7 +6550,7 @@ static int exec_background(int ni)
         wc_close(pipes[k][0]);
         wc_close(pipes[k][1]);
     }
-    int slot = job_add(pgid, pids, ns, stages[0]);
+    int slot = job_add(pgid, pids, ns, stages[0], 1);
     if (slot < 0) {
         err_str("sh: too many jobs\n");
         return 1;

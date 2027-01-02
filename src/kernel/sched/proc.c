@@ -1665,7 +1665,11 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     }
     proc_publish_ids();
     p->mmap_next = PROC_MMAP_BASE;
-    memset(p->sig_handler, 0, sizeof p->sig_handler);
+    /* POSIX exec keeps ignored dispositions (nohup relies on SIGHUP staying
+     * SIG_IGN across the exec) and resets caught handlers to the default. */
+    for (unsigned s = 0; s < sizeof p->sig_handler / sizeof p->sig_handler[0]; s++)
+        if (p->sig_handler[s] != WC_SIG_IGN)
+            p->sig_handler[s] = WC_SIG_DFL;
     memset(p->sig_mask, 0, sizeof p->sig_mask);
     p->sig_pending = 0;
     p->sig_blocked = 0;

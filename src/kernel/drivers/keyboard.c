@@ -857,7 +857,17 @@ static void keyboard_decode(uint8_t sc)
      * Ctrl+Z/Ctrl+Y come back as sentinels so the desktop maps them to its
      * Undo/Redo events; Ctrl+non-letter is swallowed there, not typed. */
     int mapped = rust_kbd_char(base, kb_azerty, shift_down, caps_lock, ctrl_down);
-    if (mapped == RUST_KBD_UNDO) { sys_push(WC_SYS_UNDO); return; }
+    if (mapped == RUST_KBD_UNDO) {
+        /* In a terminal or a program window Ctrl+Z is a real control byte
+         * (26), not the editor Undo shortcut: the idle loop turns it into
+         * SIGTSTP for the foreground process group. */
+        if (desktop_term_focused() || desktop_key_pid() > 0) {
+            kb_enqueue(26);
+            return;
+        }
+        sys_push(WC_SYS_UNDO);
+        return;
+    }
     if (mapped == RUST_KBD_REDO) { sys_push(WC_SYS_REDO); return; }
     if (mapped <= 0)
         return;                    /* a modifier or an unknown: counted, not typed */
