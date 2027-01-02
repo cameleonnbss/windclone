@@ -975,7 +975,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `test-pe.py` rc=0.
 
 
-## Lot 23 — cmd.exe/batch : fc /b en flux, findstr et for /f 16 Mio, curl -d @- et corps 128 Kio (0.1.928)
+## Lot 23 — cmd.exe/batch : fc /b en flux, findstr et for /f 16 Mio, curl -d @- et corps 128 Kio (0.1.932)
 
 - `fc /b` (`cmd_fcb` dans `shell.c`) : comparaison en flux par blocs de
   4 Kio sur deux descripteurs VFS, sans les tampons statiques de 4096
@@ -988,7 +988,10 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - `findstr` et `for /f` sur fichier : le plafond de lecture sur le tas
   passe de 4 Mio a 16 Mio (`FINDSTR_FILE_MAX` dans
   `shell_findstr16.inc`, `FORF_FILE_MAX` dans `do_for_f`) ; au-dela le
-  message de troncature donne la nouvelle borne. Preuves `lot23.bat` :
+  message de troncature donne la nouvelle borne. Depuis 0.1.932,
+  `vfs_size()` donne la taille du fichier et le tampon est alloue a
+  cette taille exacte (plus de doublement 8 Mio + 1 octet qui demandait
+  16 Mio contigus au buddy et echouait en QEMU 512 Mo). Preuves `lot23.bat` :
   `findstr /c:"ENDLINE-LOT23"` sur 4 570 907 octets -> `matches=1`,
   `findstr /n` affiche `6001: ENDLINE-LOT23`, `for /f "skip=5999
   tokens=*"` lit `lines=6001` et donne `LAST=ENDLINE-LOT23`.
@@ -1002,15 +1005,24 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - Corps `curl -d @fichier` et `-T fichier` : `form` passe de 65 536 a
   131 072 octets (`CURL_BODY_MAX`), `req_post` (`net.c`) et `post_body`
   (`tls.c`) a 128 Kio, et la file de trames HTTP/2 `h2_q` de 16 Kio a
-  128 Kio pour ne pas bloquer les ACK SETTINGS/WINDOW_UPDATE pendant un
+  32 Kio pour ne pas bloquer les ACK SETTINGS/WINDOW_UPDATE pendant un
   gros corps. Troncature au-dela journalisee (`shell: curl data truncated
-  at 1048575 bytes`, `shell: curl upload truncated at 1048575 bytes`).
+  at 131071 bytes`, `shell: curl upload truncated at 131071 bytes`).
   Preuves `lot23mux.bat` : POST `-d @fichier` et PUT `-T` de 88 893
   octets echo HTTP/2 identique (`bytes=88893`, `fc /b identical=1`).
+- Memoire (fusion main 0.1.927) : les tampons par coeur du noyau 0.1.927
+  (audio PCM 8 x 2 Mio, `exec_tmp` 8 x 540 Kio) laissaient 8 Mio de RAM
+  basse au PMM en QEMU 512 Mo (`OOM pmm_alloc_frame exhausted`, panique
+  `py: cannot create /bin/sh process`). Le tampon audio PCM est alloue
+  au premier usage par coeur (`sys_audio_bounce_buf`), `exec_tmp` garde
+  une copie statique pour le BSP et alloue sur les AP (`kmalloc`).
+  Empreinte noyau : 335 Mo -> 315 Mo de `.bss`/memsz, `pmm: frames=7265`
+  au boot 512 Mo (contre 2258 avant).
 - Limites restantes : les etages d'un tube restent sequentiels (pas de
   concurrence producteur/consommateur) ; `findstr` et `for /f` sont
-  plafonnes a 16 Mio par fichier ; `-d @fichier` et `-T` sont bornes a
-  131 071 octets ; les limites curl multiplex du lot 21 restent
+  plafonnes a 16 Mio par fichier (et un fichier de 16 Mio demande un
+  tampon contigu de 16 Mio + 1 qui peut manquer en 512 Mo) ; `-d @fichier`
+  et `-T` sont bornes a 131 071 octets ; les limites curl multiplex du lot 21 restent
   (8 flux, 4 Mio par reponse des flux 2..8, `-L` meme origine / 5 sauts,
   methode et corps inchanges sur 3xx, pas de priorite ni de Push
   Promise).
@@ -1022,3 +1034,21 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   fermeture, envoi espace). Captures PNG reelles `captures/cmd-lot23.png`
   et `captures/cmd-lot23mux.png` verifiees a l'oeil, journaux
   `captures/cmd-lot23*.log`.
+- Verification 0.1.932 (commit `747f15c5`, tag `v0.1.932`) : build local
+  rc=0, ISO locale `windclone-0.1.932.iso` sha256
+  `80fc0d21ae827695a824114eb774e18600468c4118b72ee99dc6cb5c011febcf` ;
+  `lot23`, `lot23mux` et `lot13a` rc=0 sur cette ISO ; release GitHub
+  `v0.1.932` creee manuellement (id 507106090) car la file GitHub Actions
+  reste bloquee : assets ISO/SHA256SUMS a joindre (release manuelle id
+  507106090, aucun asset). Rejeu sequentiel des lots 13 a 22 sur l'ISO
+  locale 0.1.932 (meme commit que le tag) arrete apres 12 scenarios :
+  `lot13a`, `lot13c`, `lot13d`, `lot14a`, `lot14b`, `lot14d`, `lot14e`,
+  `lot15b`, `lot15c` rc=0 ; `lot13b`, `lot14c`, `lot15a` rc=1 sur
+  `OOM pmm_alloc_frame exhausted` quand `/bin/tar` (10 Mio de .bss) demarre
+  apres un snapshot disque. Cause mesuree : le tas noyau a 0,6 Mio libre
+  apres le boot 0.1.932 (`perf: heap_live=16873200`, cinq buffers gfx/
+  bureau de 3 Mio alloues au boot, +1 par rapport a 0.1.911), les frames
+  PMM basses restant a 7071 malgre le correctif audio ; les 30 autres
+  scenarios n'ont pas ete rejoues. Non fait : tubes sequentiels, limites
+  16 Mio / 128 Kio / multiplex lot 21, `test-python.py`, `test-pe.py`,
+  `make test-cxx` sur ce lot.

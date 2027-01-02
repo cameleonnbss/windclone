@@ -2104,12 +2104,16 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
 
-## Lot cmd 0.1.928 (issue #409)
+## Lot cmd 0.1.932 (issue #409)
 
 - Aucun code ni aucune ressource tiers ajoute : modifications originales
   WindClone (MIT) dans `shell.c`, `shell_findstr16.inc`, `net.c`, `tls.c`,
   scripts et donnees de test `rootfs/tmp/lot23*` et `cmd-test.py`. Le
   serveur de test h2 reste du code de test original (Python standard).
+- Correctif memoire 0.1.932 (fusion main 0.1.927) : tampon audio PCM alloue
+  au premier usage dans `src/kernel/kernel/syscall.c` et `exec_tmp` AP
+  alloue par `kmalloc` dans `src/kernel/sched/proc.c`, code original
+  WindClone (MIT), comportement inchange.
 ## Lot WinCraft 0.1.922 (issue #379)
 
 - Aucun code ni aucune ressource tiers ajoutes : couleur de lumiere par
