@@ -55,6 +55,7 @@ static int pl[PL_MAX];
 static int pl_n;
 static int pl_sel;
 static int pl_loop;
+static int pl_repeat;
 static int fs;                 /* fullscreen (maximised) playback view */
 static int track_playing;
 static int track_item;
@@ -858,8 +859,12 @@ static void pl_clear(void)
 
 static void pl_toggle_loop(void)
 {
-    pl_loop = !pl_loop;
+    pl_repeat = (pl_repeat + 1) % 3;
+    pl_loop = pl_repeat != 0;
+    serial_write("media: repeat ");
+    serial_write(pl_repeat == 0 ? "off\n" : (pl_repeat == 1 ? "all\n" : "one\n"));
     serial_write(pl_loop ? "media: playlist loop on\n" : "media: playlist loop off\n");
+    pl_save();
 }
 
 static void pl_select_step(int d)
@@ -925,6 +930,12 @@ static void pl_save(void)
         for (int j = 0; s[j] && j < M_PATH && p < 2040; j++) buf[p++] = s[j];
         if (p < 2040) buf[p++] = '\n';
     }
+    if (p < 2030) {
+        const char *rh = "#repeat=";
+        for (int k = 0; rh[k]; k++) buf[p++] = rh[k];
+        buf[p++] = (char)('0' + pl_repeat);
+        buf[p++] = '\n';
+    }
     buf[p] = '\0';
     if (p > 0) vfs_write(fd, buf, (uint64_t)p);
     vfs_close(fd);
@@ -935,9 +946,12 @@ static void pl_load(void)
 {
     pl_n = 0;
     pl_sel = 0;
+    pl_repeat = 0;
+    pl_loop = 0;
     int64_t fd = vfs_open("mediaplaylist");
     if (fd < 0) {
         serial_write("media: playlist restored 0 tracks\n");
+        serial_write("media: repeat restored off\n");
         return;
     }
     char buf[2048];
@@ -958,6 +972,16 @@ static void pl_load(void)
         while (*q && *q != '\n' && *q != '\r' && li < M_PATH - 1) line[li++] = *q++;
         line[li] = '\0';
         if (li == 0) continue;
+        if (line[0] == '#') {
+            const char *rh = "#repeat=";
+            int ok = 1;
+            for (int k = 0; rh[k]; k++) if (line[k] != rh[k]) { ok = 0; break; }
+            if (ok && line[8] >= '0' && line[8] <= '2') {
+                pl_repeat = line[8] - '0';
+                pl_loop = pl_repeat != 0;
+            }
+            continue;
+        }
         const char *base = line;
         for (int k = 0; line[k]; k++) if (line[k] == '/') base = line + k + 1;
         int found = -1;
@@ -973,6 +997,8 @@ static void pl_load(void)
     serial_write_dec((uint64_t)pl_n);
     serial_write(" tracks\n");
     klog("media: playlist restored %d tracks", pl_n);
+    serial_write("media: repeat restored ");
+    serial_write(pl_repeat == 0 ? "off\n" : (pl_repeat == 1 ? "all\n" : "one\n"));
 }
 
 static void pl_skip(int d)
@@ -1010,7 +1036,7 @@ void mediawin_open(const char *path)
     sel = 0;
     scroll = 0;
     playing = 0;
-    pl_n = 0; pl_sel = 0; pl_loop = 0;
+    pl_n = 0; pl_sel = 0; pl_loop = 0; pl_repeat = 0;
     fs = 0; track_playing = 0; track_item = -1; pcm_item = -1; pcm_len = 0;
     paused = 0; paused_off = 0;
     status[0] = '\0';
@@ -1096,6 +1122,19 @@ int mediawin_tick(void)
         int pi = -1;
         for (int i = 0; i < pl_n; i++)
             if (pl[i] == track_item) { pi = i; break; }
+        if (pi >= 0 && pl_repeat == 2) {
+            pl_sel = pi;
+            sel = pl[pi];
+            describe(sel);
+            serial_write("media: repeat one ");
+            serial_write(items[sel].path);
+            serial_write(" ");
+            serial_write_dec((uint64_t)pl_sel);
+            serial_write("\n");
+            klog("media: repeat one %s", items[sel].path);
+            play_item(sel);
+            return 1;
+        }
         if (pi >= 0) {
             int nx = pi + 1;
             if (nx >= pl_n) nx = pl_loop ? 0 : -1;
@@ -1147,6 +1186,10 @@ void mediawin_key(int ch)
         pl_clear();
     } else if (ch == 'l' || ch == 'L') {
         pl_toggle_loop();
+    } else if (ch == 'n' || ch == 'N') {
+        pl_skip(1);
+    } else if (ch == 'b' || ch == 'B') {
+        pl_skip(-1);
     } else if (ch == 'p' || ch == 'P') {
         pl_play();
     } else if (ch == 'f' || ch == 'F') {
@@ -1397,13 +1440,14 @@ void mediawin_draw(int x, int y, int w, int h)
     /* Playlist panel */
     w11_panel(plx, list_y - 4, 238, rows * 26 + 8, 8);
     gfx_text_ui_bold(plx + 12, list_y + 2, tr("media_playlist"), w11_ink());
-    const char *loop_label = pl_loop ? tr("media_loop_on") : tr("media_loop_off");
+    const char *loop_label = pl_repeat == 0 ? tr("media_repeat_off") :
+                             (pl_repeat == 1 ? tr("media_repeat_all") : tr("media_repeat_one"));
     int loop_w = gfx_text_ui_width(loop_label);
     int loop_x = plx + 238 - 10 - loop_w;
     int loop_min = plx + 12 + gfx_text_ui_bold_width(tr("media_playlist")) + 8;
     if (loop_x < loop_min) loop_x = loop_min;
     gfx_text_ui_ellipsis(loop_x, list_y + 2, loop_label, plx + 228 - loop_x,
-                         pl_loop ? w11_accent() : w11_muted());
+                         pl_repeat ? w11_accent() : w11_muted());
     if (pl_n == 0)
         gfx_text_ui(plx + 8, list_y + 26, tr("media_playlist_empty"), w11_muted());
     int pl_rows = (rows * 26 - 22) / 22;
