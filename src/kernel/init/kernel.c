@@ -54,6 +54,7 @@
 #include "usermode.h"
 #include "startup.h"
 #include "services.h"
+#include "power.h"
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
@@ -716,6 +717,7 @@ void kmain_c(void)
         fat16_init();
         mounts_register_fat();
         (void)vfs_mount_fstab();
+        power_init();
         account_files_seed();
         syslog_files_seed();
         perf_mark("disk");
@@ -958,6 +960,7 @@ void kmain_c(void)
          * it true. */
         shell_program_pump();
         services_supervise();
+        power_poll();
 
         int redraw = mouse_take_dirty() || shell_dirty()
                                      || shell_program_dirty_any()
