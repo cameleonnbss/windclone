@@ -14649,14 +14649,16 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000", mem=512, smp=0):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000", mem=512, smp=0, allow_reboot=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-    args = ["qemu-system-x86_64", "-m", str(mem), "-display", "none", "-no-reboot"]
+    args = ["qemu-system-x86_64", "-m", str(mem), "-display", "none"]
+    if not allow_reboot:
+        args += ["-no-reboot"]
     if smp:
         args += ["-smp", str(smp)]
     if not real_rtc:
@@ -17325,6 +17327,213 @@ def run_ext2rw_scenario(iso, shot=None):
             raise SystemExit("ext2rw: deleted file still present: " + gone)
     print("    ok: ext2rw -> sh /tmp/ext2rw.sh (ALL OK), e2fsck clean, "
           "debugfs contents + two disks + 1 MiB + fsync OK")
+
+def _acpi_wait_exit(proc, timeout=30):
+    deadline = time.time() + timeout
+    while proc.poll() is None and time.time() < deadline:
+        time.sleep(0.2)
+    if proc.poll() is None:
+        raise SystemExit("acpi: QEMU process still alive after power off/reset")
+    return proc.returncode
+
+
+def _acpi_wait_second_desktop(mon, log, mark, W, H, timeout=150):
+    """After an ACPI reset, wait for the second boot and get to the desktop."""
+    start_mark = mark
+    mark, _ = _settings_wait_after(log, mark, r"boot: desktop ready", timeout)
+    seg = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+    if "wm: oobe activated" in seg and "wm: oobe complete" not in seg:
+        mon.key("ret")
+        mark, _ = _settings_wait_after(log, mark, r"wm: oobe complete", 60)
+        seg = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+    if "wm: login ready" in seg:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        for _ in range(4):
+            mon.click(lx + 455, ly + 175)
+            time.sleep(0.4)
+            ltxt = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+            if "wm: login layout qwerty" in ltxt:
+                break
+        mon.key("ret")
+        mark, _ = _settings_wait_after(log, mark, r"wm: login session", 90)
+        # The startup demos run behind the login screen and finish before the
+        # session opens; wait for their end if it is still ahead, else settle.
+        try:
+            mark, _ = _settings_wait_after(log, mark, r"boot: startup demo complete", 3)
+        except SystemExit:
+            pass
+        time.sleep(0.8)
+    else:
+        mark, _ = _settings_wait_after(log, mark, r"boot: startup demo complete", timeout)
+        time.sleep(0.5)
+    return mark
+
+
+def run_acpioff_scenario(iso, shot=None):
+    """Arret ACPI reel (0.1.933) : FADT, sync ext2, services, umount, S5 ;
+    QEMU sans -no-shutdown doit se terminer et l'image ext2 rester propre."""
+    disk = _fresh_disk("acpioff")
+    img = "/tmp/wc-acpioff.img"
+    make_ext2_rw_image(img, "WCACPIOFF", {"readme.txt": b"hello acpi\n"})
+    log, monp, qmpp = ("/tmp/wc-acpioff.log", "/tmp/wc-acpioff-mon",
+                       "/tmp/wc-acpioff-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img], mem=1024)
+    try:
+        _settings_wait(log, r"power: ACPI FADT rev", 15)
+        _settings_wait(log, r"ext2: fstab mounted /dev/sdb on /mnt/ext2", 30)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpioff_prep.sh\n")
+        _settings_wait_after(log, mark, r"acpioff: prepared", 30)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(*start_button())
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "docs/screenshots/acpioff-menu.png")
+        mark = _log_size(log)
+        mon.click(W - 117, H - TASKBAR_H - 33)      # Eteindre
+        _settings_wait_after(log, mark, r"wm: power shutdown confirm", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "docs/screenshots/acpioff-confirmation.png")
+        mark = _log_size(log)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
+        except BrokenPipeError:
+            pass
+        _settings_wait_after(log, mark, r"power: shutdown requested", 20)
+        _settings_wait_after(log, mark, r"power: Arrêt de WindClone", 20)
+        _settings_wait_after(log, mark, r"power: sync ext2 /mnt/ext2 ok", 30)
+        _settings_wait_after(log, mark, r"services: shutdown done", 30)
+        _settings_wait_after(log, mark, r"power: umount /mnt/ext2 ok", 20)
+        _settings_wait_after(log, mark, r"power: ACPI S5 write", 20)
+        rc = _acpi_wait_exit(proc, 30)
+        if rc != 0:
+            raise SystemExit("acpioff: QEMU exit code %d, expected 0" % rc)
+        seg = open(log, encoding="utf-8", errors="replace").read()[mark:]
+        for need in ("power: Arrêt de WindClone", "services: rc.shutdown exit 0",
+                     "power: umount done"):
+            if need not in seg:
+                raise SystemExit("acpioff: missing in shutdown log: " + need)
+    finally:
+        try:
+            mon.close()
+            if mon.qmp is not None:
+                mon.qmp.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+    if r.returncode != 0:
+        raise SystemExit("acpioff: e2fsck failed on %s\n%s" %
+                         (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /shutdown.txt", img, b"ACPIOFF-0.1.933")
+    _ext2_host_check("cat /arret/preuve.txt", img, b"dossier-ok")
+    print("    ok: acpioff -> FADT lu, menu+confirmation captures, sync ext2, "
+          "services arretes, umount, S5, QEMU rc=0, e2fsck clean")
+
+
+def run_acpireboot_scenario(iso, shot=None):
+    """Redemarrage ACPI reel (0.1.933) : reset complet sans perdre le disque,
+    fichier ext2 touve apres le second demarrage, puis bouton d'alimentation
+    (appui court) pour l'arret propre."""
+    disk = _fresh_disk("acpireboot")
+    img = "/tmp/wc-acpireboot.img"
+    make_ext2_rw_image(img, "WCACPIREBOOT", {"readme.txt": b"hello reboot\n"})
+    log, monp, qmpp = ("/tmp/wc-acpireboot.log", "/tmp/wc-acpireboot-mon",
+                       "/tmp/wc-acpireboot-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img], mem=1024, allow_reboot=True)
+    try:
+        _settings_wait(log, r"power: ACPI FADT rev", 15)
+        _settings_wait(log, r"ext2: fstab mounted /dev/sdb on /mnt/ext2", 30)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpireboot_prep.sh\n")
+        _settings_wait_after(log, mark, r"acpireboot: prepared", 30)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(*start_button())
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        mark = _log_size(log)
+        mon.click(W - 117, H - TASKBAR_H - 67)      # Redemarrer
+        _settings_wait_after(log, mark, r"wm: power reboot confirm", 20)
+        mark = _log_size(log)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
+        except BrokenPipeError:
+            pass
+        mark, _ = _settings_wait_after(log, mark, r"power: reboot requested", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: sync ext2 /mnt/ext2 ok", 30)
+        mark, _ = _settings_wait_after(log, mark, r"services: shutdown done", 30)
+        mark, _ = _settings_wait_after(log, mark, r"power: umount /mnt/ext2 ok", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: (?:ACPI reset port|8042 reset)", 20)
+        # Le reset doit relancer un demarrage complet dans le meme QEMU.
+        mark = _acpi_wait_second_desktop(mon, log, mark, W, H, 150)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpireboot_check.sh\n")
+        _settings_wait_after(log, mark, r"acpireboot: PERSIST OK", 60)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+        # Bouton d'alimentation ACPI : appui court -> arret propre journalise.
+        mark = _log_size(log)
+        mon.qmp.cmd("system_powerdown")
+        mark, _ = _settings_wait_after(log, mark, r"power: bouton d'alimentation: appui court", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: shutdown requested", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: ACPI S5 write", 20)
+        rc = _acpi_wait_exit(proc, 30)
+        if rc != 0:
+            raise SystemExit("acpireboot: QEMU exit code %d after power button" % rc)
+    finally:
+        try:
+            mon.close()
+            if mon.qmp is not None:
+                mon.qmp.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+    if r.returncode != 0:
+        raise SystemExit("acpireboot: e2fsck failed on %s\n%s" %
+                         (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /reboot-me.txt", img, b"REBOOT-PERSIST-0.1.933")
+    print("    ok: acpireboot -> reset complet, disque intact, fichier ext2 "
+          "present apres reset, bouton court = arret propre, e2fsck clean")
+
 
 def run_unixfat_scenario(iso, shot=None):
     """Real FAT16 disk proof (0.1.764): boots a 16 MiB FAT16 superfloppy as the
@@ -38377,6 +38586,12 @@ def main():
     if sc == "ext2rw":
         run_ext2rw_scenario(iso, shot)
         return
+    if sc == "acpioff":
+        run_acpioff_scenario(iso, shot)
+        return
+    if sc == "acpireboot":
+        run_acpireboot_scenario(iso, shot)
+        return
     if sc == "smp1":
         run_unix770_scenario(iso, shot, sc, "smp1.sh",
                              r"smp1: ALL OK", 180, mem=1024, smp=1,
@@ -38680,6 +38895,8 @@ def main():
             ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
             ("ext2rw", lambda i, s=None: run_ext2rw_scenario(i, s)),
+            ("acpioff", lambda i, s=None: run_acpioff_scenario(i, s)),
+            ("acpireboot", lambda i, s=None: run_acpireboot_scenario(i, s)),
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
             ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
             ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
