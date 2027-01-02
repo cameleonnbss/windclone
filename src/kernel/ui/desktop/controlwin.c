@@ -17,6 +17,7 @@
 #include "string.h"
 #include "version.h"
 #include "sysinfo.h"
+#include "systempage.h"
 
 #define CP_W 780
 #define CP_H 520
@@ -122,6 +123,7 @@ static void cp_log_action(void)
 static void cp_log_page(void)
 {
     s_write("control: page "); s_write(ids[page]); s_write("\n");
+    if (page == 0) systempage_shown();
     if (page == 3) {
         s_write("control: net ");
         s_write(settings_net_enabled() ? "actif" : "desactive");
@@ -196,6 +198,7 @@ void controlwin_close(void)
 {
     if (!active) return;
     active = 0;
+    systempage_closed();
     s_write("control: closed\n");
 }
 
@@ -229,12 +232,8 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
 
     if (page == 0) {
         int ly = y + 72;
-        if (mx >= cx && mx < cx + 120 && my >= ly + 172 && my < ly + 196) {
-            serial_write("control: about WindClone ");
-            serial_write(wc_version());
-            serial_write("\n");
+        if (systempage_click(mx, my, cx, ly, w - CP_SIDE - 48))
             return;
-        }
     }
 
     if (page == 1) {
@@ -287,6 +286,7 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
 void controlwin_key(int ch)
 {
     if (!active) return;
+    if (page == 0 && systempage_key(ch)) return;
     if (net_edit_field >= 0) {
         if (ch == 27) { net_edit_field = -1; net_err_set = 0; serial_write("control: net edit cancel\n"); return; }
         if (ch == '\n') { net_commit_field(); return; }
@@ -377,57 +377,7 @@ void controlwin_draw(int x, int y, int w, int h)
     char buf[64];
     int ly = cy + 48;
     if (page == 0) {
-        put_line(cx, ly, "Version noyau", wc_version(), gfx_rgb(0x1A, 0x1A, 0x1A));
-        uint64_t total = pmm_total_frames(), freem = pmm_free_frames();
-        uint64_t usedmb = ((total > freem ? total - freem : 0) * 4096) / (1024 * 1024);
-        uint64_t totmb = (total * 4096) / (1024 * 1024);
-        int n = 0; const char *pre = "RAM utilisee : "; while (pre[n]) { buf[n] = pre[n]; n++; }
-        char t[24]; int ti = 0; uint64_t v = usedmb;
-        if (!v) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
-        for (int i = ti - 1; i >= 0; i--) buf[n++] = t[i];
-        const char *mid = " / "; for (int i = 0; mid[i]; i++) buf[n++] = mid[i];
-        ti = 0; v = totmb;
-        if (!v) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
-        for (int i = ti - 1; i >= 0; i--) buf[n++] = t[i];
-        buf[n++] = ' '; buf[n++] = 'M'; buf[n++] = 'o'; buf[n] = '\0';
-        put_line(cx, ly + 28, "Memoire", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
-        /* free memory */
-        uint64_t freemb = (pmm_free_frames() * 4096) / (1024 * 1024);
-        char fbuf[32]; int fn = 0; const char *fp = "RAM libre : "; while (fp[fn]) { fbuf[fn] = fp[fn]; fn++; }
-        char ft[24]; int fti = 0; uint64_t fv = freemb;
-        if (!fv) ft[fti++] = '0'; else { char r[24]; int ri = 0; while (fv) { r[ri++] = (char)('0' + fv % 10); fv /= 10; } while (ri) ft[fti++] = r[--ri]; }
-        for (int i = fti - 1; i >= 0; i--) fbuf[fn++] = ft[i];
-        fbuf[fn++] = ' '; fbuf[fn++] = 'M'; fbuf[fn++] = 'o'; fbuf[fn] = '\0';
-        put_line(cx, ly + 56, "Memoire libre", fbuf, gfx_rgb(0x1A, 0x1A, 0x1A));
-        /* uptime */
-        uint64_t secs = timer_ticks() / 100;
-        uint64_t mins = secs / 60; uint64_t hrs = mins / 60;
-        char ubuf[32]; int un = 0;
-        /* simple "Xh Ym Zs" */
-        char unum[12]; int ui = 0;
-        /* hours */
-        uint64_t h = hrs; if (!h) unum[ui++] = '0'; else { char r[12]; int ri=0; while(h){r[ri++]=(char)('0'+h%10);h/=10;} while(ri) unum[ui++]=r[--ri]; }
-        for (int i=0;i<ui;i++) { ubuf[un++]=unum[i]; } ubuf[un++]='h'; ubuf[un++]=' ';
-        uint64_t m = mins % 60; ui=0;
-        if (!m) unum[ui++]='0'; else { char r[12]; int ri=0; while(m){r[ri++]=(char)('0'+m%10);m/=10;} while(ri) unum[ui++]=r[--ri]; }
-        for (int i=0;i<ui;i++) { ubuf[un++]=unum[i]; } ubuf[un++]='m'; ubuf[un++]=' ';
-        uint64_t s = secs % 60; ui=0;
-        if (!s) unum[ui++]='0'; else { char r[12]; int ri=0; while(s){r[ri++]=(char)('0'+s%10);s/=10;} while(ri) unum[ui++]=r[--ri]; }
-        for (int i=0;i<ui;i++) { ubuf[un++]=unum[i]; } ubuf[un++]='s'; ubuf[un]='\0';
-        put_line(cx, ly + 84, "Temps demarrage", ubuf, gfx_rgb(0x1A, 0x1A, 0x1A));
-        /* computer name */
-        put_line(cx, ly + 112, "Ordinateur", settings_account_name(), gfx_rgb(0x1A, 0x1A, 0x1A));
-        /* CPU via cpuid */
-        /* vendor */
-        unsigned int eax,ebx,ecx,edx;
-        __asm__ volatile("cpuid" : "=a"(eax),"=b"(ebx),"=c"(ecx),"=d"(edx) : "a"(0));
-        char vend[13]; vend[0]=(char)(ebx);vend[1]=(char)(ebx>>8);vend[2]=(char)(ebx>>16);vend[3]=(char)(ebx>>24);
-        vend[4]=(char)(edx);vend[5]=(char)(edx>>8);vend[6]=(char)(edx>>16);vend[7]=(char)(edx>>24);
-        vend[8]=(char)(ecx);vend[9]=(char)(ecx>>8);vend[10]=(char)(ecx>>16);vend[11]=(char)(ecx>>24);vend[12]=0;
-        put_line(cx, ly + 140, "Processeur", vend, gfx_rgb(0x1A, 0x1A, 0x1A));
-        /* about button */
-        gfx_round_rect(cx, ly + 172, 120, 24, 4, gfx_rgb(0x00,0x67,0xC0));
-        gfx_text_ui(cx + 24, ly + 176, "A propos", gfx_rgb(0xFF,0xFF,0xFF));
+        systempage_draw(cx, ly, w - CP_SIDE - 48);
     } else if (page == 1) {
         char res[32]; int n = 0;
         uint64_t v = (uint64_t)gfx_width();

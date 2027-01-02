@@ -224,5 +224,9 @@
  * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
  * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
  * quitte sans enregistrer, scenario invite unixedit + test hote. */
-#define WC_VERSION "0.1.923"
+/* 0.1.928 : Page Systeme facon Windows 11 : nouveau fichier systempage.c
+ * (nom de l'appareil et renommage persistant, specifications reelles,
+ * licence MIT) appele par controlwin.c pour la categorie SYSTEME ; rebase
+ * sur main 0.1.923. */
+#define WC_VERSION "0.1.928"
 #endif
