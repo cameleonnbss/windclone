@@ -1,10 +1,11 @@
 /* WindClone — NTFS en lecture seule.
  *
  * Boot sector -> MFT ($DATA runs de record 0) -> enregistrements FILE avec
- * fixup USA, attributs $STANDARD_INFORMATION, $FILE_NAME, $DATA et
- * $INDEX_ROOT. Les donnees resident et non resident (runlist) sont lues,
- * les noms UTF-16 sont convertis en UTF-8, les dates FILETIME en secondes
- * Unix. Aucune ecriture n'est acceptee.
+ * fixup USA, attributs $STANDARD_INFORMATION, $FILE_NAME, $DATA,
+ * $INDEX_ROOT et $INDEX_ALLOCATION (blocs INDX des gros repertoires). Les
+ * donnees resident et non resident (runlist) sont lues, les noms UTF-16 sont
+ * convertis en UTF-8, les dates FILETIME en secondes Unix. Aucune ecriture
+ * n'est acceptee.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,11 +13,13 @@
 #include <stddef.h>
 #include "ntfs.h"
 #include "ata.h"
+#include "kmalloc.h"
 
 #define NTFS_ATTR_SI      0x10u
 #define NTFS_ATTR_NAME    0x30u
 #define NTFS_ATTR_DATA    0x80u
 #define NTFS_ATTR_IROOT   0x90u
+#define NTFS_ATTR_IALLOC  0xA0u
 #define NTFS_ATTR_END     0xFFFFFFFFu
 
 struct nrun { uint64_t vcn; uint64_t len; uint64_t lcn; int sparse; };
@@ -37,6 +40,9 @@ struct ntfs_fs {
 };
 
 static struct ntfs_fs nfs[NTFS_DEV_MAX];
+
+static int rec_lookup_child(struct ntfs_fs *fs, uint64_t dir_rec,
+                            const char *name, uint64_t *child);
 
 static uint16_t ld16(const uint8_t *p)
 {
@@ -375,55 +381,6 @@ static int rec_data_info(const uint8_t *rec, uint32_t rec_size, int *non_res,
     return found ? 0 : -1;
 }
 
-static int rec_lookup_child(struct ntfs_fs *fs, uint64_t dir_rec,
-                            const char *name, uint64_t *child)
-{
-    uint8_t rec[1024];
-    if (read_mft(fs, dir_rec, rec) != 0) return -1;
-    uint32_t off = ld16(rec + 20), type, len;
-    const uint8_t *a;
-    while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
-        if (type != NTFS_ATTR_IROOT) continue;
-        uint32_t vlen = 0; int nr = 0;
-        const uint8_t *val = attr_value(rec, a, fs->rec_size, &vlen, &nr, 0, 0, 0);
-        if (val == 0 || vlen < 32) continue;
-        uint32_t eoff = ld32(val + 16);
-        uint32_t esize = ld32(val + 20);
-        if (eoff > vlen || esize > vlen - eoff) continue;
-        uint32_t p = 16 + eoff;
-        uint32_t end = 16 + eoff + esize;
-        while (p + 16 <= end) {
-            uint16_t elen = ld16(val + p + 8);
-            uint16_t klen = ld16(val + p + 10);
-            uint16_t flags = ld16(val + p + 12);
-            if (elen < 16 || p + elen > end) break;
-            if (flags & 2) break;
-            if (klen >= 66 && p + 16 + 66 <= end) {
-                const uint8_t *key = val + p + 16;
-                uint8_t nlen = key[64];
-                char nm[256];
-                if (66u + (uint32_t)nlen * 2u <= klen) {
-                    utf16_to_utf8(key + 66, nlen, nm, sizeof nm);
-                    int eq = 1;
-                    for (uint32_t i = 0; ; i++) {
-                        char ca = nm[i], cb = name[i];
-                        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
-                        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
-                        if (ca != cb) { eq = 0; break; }
-                        if (ca == '\0') break;
-                    }
-                    if (eq) {
-                        *child = ld64(val + p) & 0x0000FFFFFFFFFFFFULL;
-                        return 0;
-                    }
-                }
-            }
-            p += elen;
-        }
-    }
-    return -1;
-}
-
 int ntfs_lookup(void *handle, const char *rel, uint64_t *rec_out)
 {
     struct ntfs_fs *fs = (struct ntfs_fs *)handle;
@@ -513,6 +470,162 @@ static int read_runs(struct ntfs_fs *fs, const struct nrun *runs, int n,
     return (int)done;
 }
 
+struct ntfs_idx {
+    struct ntfs_fs *fs;
+    const uint8_t *runs;
+    uint32_t runs_len;
+    uint64_t rsize;
+    uint32_t idx_size;
+    uint64_t seen_vcn[32];
+    int nseen;
+};
+
+typedef int (*idx_cb)(const uint8_t *key, uint64_t ref, void *arg);
+
+static int idx_get_ialloc(struct ntfs_fs *fs, const uint8_t *rec,
+                          const uint8_t **runs, uint32_t *runs_len,
+                          uint64_t *rsize)
+{
+    uint32_t off = ld16(rec + 20), type, len;
+    const uint8_t *a;
+    while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
+        if (type != NTFS_ATTR_IALLOC) continue;
+        int nr = 0;
+        attr_value(rec, a, fs->rec_size, 0, &nr, runs, runs_len, rsize);
+        return (nr && *runs) ? 0 : -1;
+    }
+    return -1;
+}
+
+static int idx_read_block(struct ntfs_idx *ix, uint64_t vcn, uint8_t *out)
+{
+    struct nrun rl[64];
+    int n = decode_runs(rl, 64, ix->runs, ix->runs_len, ix->fs->cluster);
+    uint64_t off = vcn * ix->fs->cluster;
+    if (ix->idx_size < 512 || ix->idx_size > ix->fs->cluster) return -1;
+    if (off >= ix->rsize) return -1;
+    if (read_runs(ix->fs, rl, n, off, out, ix->idx_size, ix->rsize) < 0)
+        return -1;
+    if (out[0] != 'I' || out[1] != 'N' || out[2] != 'D' || out[3] != 'X')
+        return -1;
+    uint16_t usa_off = ld16(out + 4), usa_cnt = ld16(out + 6);
+    if ((uint32_t)usa_off + (uint32_t)usa_cnt * 2 > ix->idx_size || usa_cnt == 0)
+        return -1;
+    uint32_t sectors = ix->idx_size / 512;
+    for (uint32_t i = 0; i < sectors && i + 1 < (uint32_t)usa_cnt; i++) {
+        uint16_t fix = ld16(out + usa_off + (i + 1) * 2);
+        out[(i + 1) * 512 - 2] = (uint8_t)(fix & 0xFF);
+        out[(i + 1) * 512 - 1] = (uint8_t)(fix >> 8);
+    }
+    return 0;
+}
+
+static int idx_walk_node(struct ntfs_idx *ix, const uint8_t *buf,
+                         uint32_t node_off, uint32_t buf_len, int depth,
+                         idx_cb cb, void *arg)
+{
+    uint32_t eoff = ld32(buf + node_off);
+    uint32_t esize = ld32(buf + node_off + 4);
+    uint32_t p = node_off + eoff;
+    uint32_t end = p + esize;
+    if (end > buf_len) end = buf_len;
+    if (p < node_off) return 0;
+    while (p + 16 <= end) {
+        uint64_t ref = ld64(buf + p) & 0x0000FFFFFFFFFFFFULL;
+        uint16_t elen = ld16(buf + p + 8);
+        uint16_t klen = ld16(buf + p + 10);
+        uint16_t flags = ld16(buf + p + 12);
+        if (elen < 16 || p + elen > end) break;
+        if ((flags & 1) && ix->runs && depth < 4 && elen >= 24) {
+            uint64_t vcn = ld64(buf + p + elen - 8);
+            int seen = 0;
+            for (int i = 0; i < ix->nseen; i++)
+                if (ix->seen_vcn[i] == vcn) seen = 1;
+            if (!seen && ix->nseen < 32) {
+                ix->seen_vcn[ix->nseen++] = vcn;
+                uint8_t *blk = (uint8_t *)kmalloc(ix->idx_size);
+                if (blk) {
+                    int r = -1;
+                    if (idx_read_block(ix, vcn, blk) == 0)
+                        r = idx_walk_node(ix, blk, 24, ix->idx_size,
+                                          depth + 1, cb, arg);
+                    kfree(blk);
+                    if (r != 0) return r;
+                }
+            }
+        }
+        if (flags & 2) break;
+        if (klen >= 66 && p + 16 + 66 <= end) {
+            const uint8_t *key = buf + p + 16;
+            if (66u + (uint32_t)key[64] * 2u <= klen) {
+                int r = cb(key, ref, arg);
+                if (r != 0) return r;
+            }
+        }
+        p += elen;
+    }
+    return 0;
+}
+
+static int idx_walk_dir(struct ntfs_fs *fs, uint64_t dir_rec, idx_cb cb,
+                        void *arg)
+{
+    uint8_t rec[1024];
+    if (read_mft(fs, dir_rec, rec) != 0) return -1;
+    uint32_t off = ld16(rec + 20), type, len;
+    const uint8_t *a;
+    while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
+        if (type != NTFS_ATTR_IROOT) continue;
+        uint32_t vlen = 0; int nr = 0;
+        const uint8_t *val = attr_value(rec, a, fs->rec_size, &vlen, &nr,
+                                        0, 0, 0);
+        if (val == 0 || vlen < 32) return -1;
+        struct ntfs_idx ix;
+        for (size_t i = 0; i < sizeof ix; i++) ((uint8_t *)&ix)[i] = 0;
+        ix.fs = fs;
+        ix.idx_size = ld32(val + 8);
+        if (ix.idx_size < 512 || ix.idx_size > fs->cluster)
+            ix.idx_size = fs->cluster;
+        if (idx_get_ialloc(fs, rec, &ix.runs, &ix.runs_len, &ix.rsize) != 0)
+            ix.runs = 0;
+        idx_walk_node(&ix, val, 16, vlen, 0, cb, arg);
+        return 0;
+    }
+    return -1;
+}
+
+struct name_match { const char *name; uint64_t child; int found; };
+
+static int lookup_cb(const uint8_t *key, uint64_t ref, void *arg)
+{
+    struct name_match *m = (struct name_match *)arg;
+    char nm[256];
+    utf16_to_utf8(key + 66, key[64], nm, sizeof nm);
+    for (uint32_t i = 0;; i++) {
+        char ca = nm[i], cb = m->name[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+        if (ca == '\0') break;
+    }
+    m->found = 1;
+    m->child = ref;
+    return 1;
+}
+
+static int rec_lookup_child(struct ntfs_fs *fs, uint64_t dir_rec,
+                            const char *name, uint64_t *child)
+{
+    struct name_match m;
+    m.name = name;
+    m.child = 0;
+    m.found = 0;
+    if (idx_walk_dir(fs, dir_rec, lookup_cb, &m) != 0) return -1;
+    if (!m.found) return -1;
+    *child = m.child;
+    return 0;
+}
+
 int64_t ntfs_read_rec(void *handle, uint64_t recno, uint64_t off, void *buf,
                       uint64_t len)
 {
@@ -537,54 +650,53 @@ int64_t ntfs_read_rec(void *handle, uint64_t recno, uint64_t off, void *buf,
     return read_runs(fs, rl, n, off, (uint8_t *)buf, len, rsize);
 }
 
+struct readdir_arg {
+    uint32_t want;
+    uint32_t seen;
+    char *name;
+    uint32_t cap;
+    uint64_t child;
+    int is_dir;
+    uint64_t size;
+    int found;
+};
+
+static int readdir_cb(const uint8_t *key, uint64_t ref, void *arg)
+{
+    struct readdir_arg *r = (struct readdir_arg *)arg;
+    if (r->seen != r->want) {
+        r->seen++;
+        return 0;
+    }
+    r->child = ref;
+    r->is_dir = (ld32(key + 56) & 0x10000000u) ? 1 : 0;
+    r->size = ld64(key + 48);
+    utf16_to_utf8(key + 66, key[64], r->name, r->cap);
+    r->found = 1;
+    return 1;
+}
+
 int ntfs_readdir_rec(void *handle, uint64_t dir_rec, uint32_t index,
                      char *name, uint32_t cap, uint64_t *child_rec,
                      int *is_dir, uint64_t *size)
 {
     struct ntfs_fs *fs = (struct ntfs_fs *)handle;
-    uint8_t rec[1024];
-    if (fs == 0 || !fs->used) return -1;
-    if (read_mft(fs, dir_rec, rec) != 0) return -1;
-    uint32_t off = ld16(rec + 20), type, len;
-    const uint8_t *a;
-    while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
-        if (type != NTFS_ATTR_IROOT) continue;
-        uint32_t vlen = 0; int nr = 0;
-        const uint8_t *val = attr_value(rec, a, fs->rec_size, &vlen, &nr, 0, 0, 0);
-        if (val == 0 || vlen < 32) return -1;
-        uint32_t eoff = ld32(val + 16);
-        uint32_t esize = ld32(val + 20);
-        if (eoff > vlen || esize > vlen - eoff) return -1;
-        uint32_t p = 16 + eoff;
-        uint32_t end = 16 + eoff + esize;
-        uint32_t seen = 0;
-        while (p + 16 <= end) {
-            uint16_t elen = ld16(val + p + 8);
-            uint16_t klen = ld16(val + p + 10);
-            uint16_t flags = ld16(val + p + 12);
-            if (elen < 16 || p + elen > end) break;
-            if (flags & 2) break;
-            if (klen >= 66 && p + 16 + 66 <= end && !(flags & 1)) {
-                const uint8_t *key = val + p + 16;
-                uint8_t nlen = key[64];
-                if (66u + (uint32_t)nlen * 2u <= klen) {
-                    if (seen == index) {
-                        utf16_to_utf8(key + 66, nlen, name, cap);
-                        if (child_rec)
-                            *child_rec = ld64(val + p) & 0x0000FFFFFFFFFFFFULL;
-                        if (is_dir)
-                            *is_dir = (ld32(key + 56) & 0x10000000u) ? 1 : 0;
-                        if (size) *size = ld64(key + 48);
-                        return 0;
-                    }
-                    seen++;
-                }
-            }
-            p += elen;
-        }
+    if (fs == 0 || !fs->used || name == 0) return -1;
+    struct readdir_arg r;
+    r.want = index;
+    r.seen = 0;
+    r.name = name;
+    r.cap = cap;
+    r.child = 0;
+    r.is_dir = 0;
+    r.size = 0;
+    r.found = 0;
+    if (idx_walk_dir(fs, dir_rec, readdir_cb, &r) != 0 || !r.found)
         return -1;
-    }
-    return -1;
+    if (child_rec) *child_rec = r.child;
+    if (is_dir) *is_dir = r.is_dir;
+    if (size) *size = r.size;
+    return 0;
 }
 
 void *ntfsdev_mount(int slot, uint32_t start, uint32_t sectors)
