@@ -15,6 +15,7 @@
 #include "disk.h"
 #include "sysinfo.h"
 #include "version.h"
+#include "rtc.h"
 
 #define WR_ID_MAX 8
 #define WR_MAN_MAX 4096
@@ -103,6 +104,28 @@ int wr_snapshot_create(const char *id)
         files++;
         bytes += got;
     }
+    wap(man, (int)sizeof man, "date ");
+    {
+        int hh = 0, mm = 0, dd = 0, mo = 0, yr = 0;
+        rtc_now(&hh, &mm, 0);
+        if (rtc_today(&dd, &mo, &yr)) {
+            char db[24]; int dn = 0;
+            const int vals[5] = { yr, mo, dd, hh, mm };
+            const int wids[5] = { 4, 2, 2, 2, 2 };
+            const char seps[5] = { '-', '-', ' ', ':', 0 };
+            for (int k = 0; k < 5; k++) {
+                int v = vals[k], w = wids[k], div = 1;
+                for (int q = 1; q < w; q++) div *= 10;
+                for (int q = 0; q < w; q++) { db[dn++] = (char)('0' + (v / div) % 10); div /= 10; }
+                if (seps[k]) db[dn++] = seps[k];
+            }
+            db[dn] = '\0';
+            wap(man, (int)sizeof man, db);
+        } else {
+            wap(man, (int)sizeof man, "inconnue");
+        }
+    }
+    wap(man, (int)sizeof man, "\n");
     wap(man, (int)sizeof man, "version ");
     wap(man, (int)sizeof man, wc_version());
     wap(man, (int)sizeof man, "\n");

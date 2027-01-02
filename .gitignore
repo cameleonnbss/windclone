@@ -21,6 +21,9 @@ serial*.log
 # Release packaging artifacts (see .github/workflows/release.yml)
 windclone-*.iso
 SHA256SUMS
+windclone-version.txt
+windclone.iso.sha256
+windclone-dist.txt
 
 # Python bytecode from the harness tools (tools/qemu/qemu-desktop.py)
 __pycache__/

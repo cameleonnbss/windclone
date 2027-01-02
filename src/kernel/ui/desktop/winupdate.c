@@ -51,6 +51,30 @@ void wu_draw(void)
     ap(line, (int)sizeof line, wc_version());
     gfx_text_ui(48, 88, line, grn);
 
+    if (wu_show_notes) {
+        wu_notes_load_current();
+        gfx_text_ui_bold(48, 132, "Notes de version livrees avec le paquet", ink);
+        int y = 168, s = 0, ln = 0;
+        for (int i = 0; i <= wu_nlen && y < H - 110; i++) {
+            if (i == wu_nlen || wu_notes_buf[i] == '\n') {
+                int n = 0; char l[150];
+                int j = s;
+                while (j < i && n < 148) l[n++] = wu_notes_buf[j++];
+                l[n] = '\0';
+                if (n > 0) { gfx_text_ui(48, y, l, mut); y += 24; ln++; }
+                s = i + 1;
+            }
+        }
+        if (ln == 0) gfx_text_ui(48, 168, "Aucune note de version pour cette version.", mut);
+        if (wu_status[0]) {
+            uint32_t c = wu_status_kind == 0 ? grn : wu_status_kind == 1 ? red : yel;
+            gfx_text_ui_bold(48, H - 96, wu_status, c);
+        }
+        gfx_text_ui_bold(48, H - 64, "N = retour aux paquets   R = redemarrer   Echap = continuer", ink);
+        gfx_flip();
+        return;
+    }
+
     if (wu_show_journal) {
         gfx_text_ui_bold(48, 132, "Journal des mises a jour (/var/log/update.log)", ink);
         int y = 168;
@@ -122,7 +146,7 @@ void wu_draw(void)
         uint32_t c = wu_status_kind == 0 ? grn : wu_status_kind == 1 ? red : yel;
         gfx_text_ui_bold(48, H - 96, wu_status, c);
     }
-    gfx_text_ui_bold(48, H - 64, "Entree=installer P=point T=restaurer U=desinstaller J=journal R=redemarrer E=continuer", ink);
+    gfx_text_ui_bold(48, H - 64, "Entree=installer P=point T=restaurer U=desinstaller J=journal N=notes R=redemarrer E=continuer", ink);
     gfx_flip();
 }
 
@@ -132,6 +156,7 @@ void winupdate_ui_run(void)
     wu_status_kind = 2;
     wu_sel = 0;
     wu_show_journal = 0;
+    wu_show_notes = 0;
     wu_journal_load();
     wu_scan_packages();
     serial_write("winupdate: screen opened installed=");
@@ -162,7 +187,13 @@ void winupdate_ui_run(void)
             wu_draw();
             continue;
         }
-        if (wu_show_journal) continue;
+        if (ch == 'n' || ch == 'N') {
+            wu_show_notes = !wu_show_notes;
+            if (wu_show_notes) wu_notes_dump();
+            wu_draw();
+            continue;
+        }
+        if (wu_show_journal || wu_show_notes) continue;
         if (ch == 'p' || ch == 'P') {
             wr_create_point();
             continue;
