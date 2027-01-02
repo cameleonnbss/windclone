@@ -4040,5 +4040,8 @@ nouveau rejeu complet (voir la note en fin de section).
   la fusion avec main 0.1.959 apporte l'autre lot WinCraft 0.1.958 (coffres,
   armure des mobs, villages, donjons) et l'Explorateur 0.1.959, plus le meme
   tas noyau a 128 Mio (valeur identique) ; l'ISO 0.1.960 reconstruite apres
-  fusion n'a pas ete rejouee. La file GitHub Actions est saturee : la
+  fusion (`windclone-0.1.960.iso`, 185 008 128 octets, sha256
+  `5b81aaac9d49fca720c4c51ef828194ca7c039cff84d5d1dd5fec0c3d2c501fe`,
+  `make -j4 windclone.iso` rc=0, `wincraft_logic_test` OK) n'a pas ete
+  rejouee. La file GitHub Actions est saturee : la
   release v0.1.960 peut rester sans actifs.
