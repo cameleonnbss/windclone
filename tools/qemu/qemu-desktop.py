@@ -13998,7 +13998,7 @@ def run_explorercopy_scenario(iso, shot=None):
             for i in range(rows):
                 mark = _log_size(log1)
                 mon.click(400, 253 + i * 26)
-                for _ in range(8):
+                for _ in range(30):
                     time.sleep(0.2)
                     mm = re.search(r"wm: explorer select ([^\r\n]+)", log_from(mark))
                     if mm and mm.group(1).strip() == name:
