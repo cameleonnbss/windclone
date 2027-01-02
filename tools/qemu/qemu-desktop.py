@@ -8258,6 +8258,12 @@ def scenario_actions(sc, mon, W, H):
         # The surviving window still receives its line and exits cleanly.
         sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
         ids = sigs[-1].split()
+        # 0.1.956 : cliquer le bouton de la fenetre deja active la reduit ;
+        # redonner d'abord le focus au terminal pour que keys soit inactive.
+        other = ids[0] if ids[0] != keys_win else ids[1]
+        mon.click(task_button_x(ids.index(other), len(ids)),
+                  H - TASKBAR_H + 22)
+        time.sleep(0.4)
         mark = len(read_log())
         mon.click(task_button_x(ids.index(keys_win), len(ids)),
                   H - TASKBAR_H + 22)
