@@ -37,14 +37,16 @@
 void panic(const char *why);
 
 #define HEAP_BASE        0x4000000000ULL
-#define HEAP_MAX_SIZE    (64ULL * 1024 * 1024)
+#define HEAP_MAX_SIZE    (128ULL * 1024 * 1024)  /* 0.1.958 : 64 Mio ne suffisait
+                                                    plus aux tampons de WinCraft
+                                                    alloues a l'ouverture */
 #define SLAB_AREA_SIZE   (16ULL * 1024 * 1024)   /* 4096 pages of slab region */
 #define LARGE_BASE       (HEAP_BASE + SLAB_AREA_SIZE)
-#define LARGE_AREA_SIZE  (HEAP_MAX_SIZE - SLAB_AREA_SIZE) /* 48 MiB */
+#define LARGE_AREA_SIZE  (HEAP_MAX_SIZE - SLAB_AREA_SIZE) /* 112 MiB */
 
 #define SLAB_MAX_PAGES   ((int)(SLAB_AREA_SIZE / FRAME_SIZE))   /* 4096 */
 #define SLAB_MAX_DESCS   SLAB_MAX_PAGES
-#define LARGE_PAGES      ((int)(LARGE_AREA_SIZE / FRAME_SIZE))  /* 12288 */
+#define LARGE_PAGES      ((int)(LARGE_AREA_SIZE / FRAME_SIZE))  /* 28672 */
 #define LARGE_MAX_BLOCKS 2048
 #define ALIGN_UP(x, a)   (((x) + (a) - 1) & ~((uint64_t)(a) - 1))
 
