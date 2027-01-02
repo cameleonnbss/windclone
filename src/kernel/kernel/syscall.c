@@ -57,6 +57,7 @@
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
+#include "smp.h"
 #include "desktop.h"  /* spawn_win opens a window for the child */
 #include "perm.h"     /* real uid/gid permission checks for access() */
 #include "utime_core.h" /* utimensat/futimens argument and permission rules */
@@ -245,9 +246,12 @@ static void unix_fcntl_release_key(int pid, uint64_t key)
     unix_fcntl_grant_waiters(key);
 }
 
-static uint8_t sys_bounce[USER_BUF_MAX];
-static uint8_t sys_audio_bounce[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
-static uint8_t sys_wav_bounce[AUDIO_WAV_MAX];
+static uint8_t sys_bounce_cpu[SMP_MAX_CPUS][USER_BUF_MAX];
+static uint8_t sys_audio_bounce_cpu[SMP_MAX_CPUS][AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
+static uint8_t sys_wav_bounce_cpu[SMP_MAX_CPUS][AUDIO_WAV_MAX];
+#define sys_bounce (sys_bounce_cpu[smp_cpu_id()])
+#define sys_audio_bounce (sys_audio_bounce_cpu[smp_cpu_id()])
+#define sys_wav_bounce (sys_wav_bounce_cpu[smp_cpu_id()])
 
 static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
 {
@@ -1736,17 +1740,22 @@ static int64_t sys_proc_list(uint64_t uout, uint64_t ucap)
         return 0;
     if (!user_ptr_ok(uout, ucap * sizeof(struct wc_proc_entry), 1))
         return WC_EFAULT;
-    static struct wc_proc_entry list[PROC_MAX];
+    static struct wc_proc_entry lists[SMP_MAX_CPUS][PROC_MAX];
+    struct wc_proc_entry *list = lists[smp_cpu_id()];
     int n = proc_list_entries(list, (int)ucap);
     if (n > 0 && !copy_to_user_buf(uout, list, (uint64_t)n * sizeof list[0]))
         return WC_EFAULT;
     return n;
 }
 
-static char exec_argbuf[USER_ARG_MAX][USER_PATH_MAX];
-static const char *exec_argv[USER_ARG_MAX];
-static char exec_envbuf[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
-static const char *exec_env[PROC_ENV_MAX];
+static char exec_argbuf_cpu[SMP_MAX_CPUS][USER_ARG_MAX][USER_PATH_MAX];
+static const char *exec_argv_cpu[SMP_MAX_CPUS][USER_ARG_MAX];
+static char exec_envbuf_cpu[SMP_MAX_CPUS][PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+static const char *exec_env_cpu[SMP_MAX_CPUS][PROC_ENV_MAX];
+#define exec_argbuf (exec_argbuf_cpu[smp_cpu_id()])
+#define exec_argv (exec_argv_cpu[smp_cpu_id()])
+#define exec_envbuf (exec_envbuf_cpu[smp_cpu_id()])
+#define exec_env (exec_env_cpu[smp_cpu_id()])
 
 static int64_t sys_exec(struct syscall_frame *f)
 {
@@ -1826,8 +1835,10 @@ static int64_t sys_exec(struct syscall_frame *f)
                 while (p1 < e && line[p1] != ' ' && line[p1] != '\t') p1++;
                 if (p1 <= p0 || p1 - p0 >= USER_PATH_MAX)
                     return WC_ENOEXEC;
-                static char shebang[3][USER_PATH_MAX];
-                static const char *shebang_argv[USER_ARG_MAX];
+                static char shebang_cpu[SMP_MAX_CPUS][3][USER_PATH_MAX];
+                static const char *shebang_argv_cpu[SMP_MAX_CPUS][USER_ARG_MAX];
+                char (*shebang)[USER_PATH_MAX] = shebang_cpu[smp_cpu_id()];
+                const char **shebang_argv = shebang_argv_cpu[smp_cpu_id()];
                 for (int k = 0; k < p1 - p0; k++) shebang[0][k] = line[p0 + k];
                 shebang[0][p1 - p0] = '\0';
                 int q0 = p1;
@@ -2285,8 +2296,10 @@ static int64_t sys_getdirent(uint64_t index, uint64_t up)
  * parent, a pid, and working process verbs. The only caller left in the refusal
  * is the boot self-check, which runs one program through usermode_run() and
  * never asks to spawn anything. */
-static char spawn_argbuf[USER_ARG_MAX][USER_PATH_MAX];
-static const char *spawn_argv[USER_ARG_MAX];
+static char spawn_argbuf_cpu[SMP_MAX_CPUS][USER_ARG_MAX][USER_PATH_MAX];
+static const char *spawn_argv_cpu[SMP_MAX_CPUS][USER_ARG_MAX];
+#define spawn_argbuf (spawn_argbuf_cpu[smp_cpu_id()])
+#define spawn_argv (spawn_argv_cpu[smp_cpu_id()])
 
 static int64_t sys_spawn_common(uint64_t upath, uint64_t argc, uint64_t uargv,
                                 int want_window)

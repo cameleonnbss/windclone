@@ -174,6 +174,7 @@ struct proc {
     int      pid;
     int      state;
     int      priority;
+    int      cpu;                  /* core that owns this task's queue     */
     uint64_t cr3;                 /* physical base of the process P4        */
     uint64_t p4_virt;             /* HHDM pointer to it, to edit later      */
     struct syscall_frame ctx;
@@ -187,6 +188,7 @@ struct proc {
     int      wait_pid;              /* waitpid filter: >0 pid, <0 pgid, 0 any */
     uint64_t wait_out;              /* blocked waiter's int *user pointer, or 0 */
     int      wake_code;             /* exit code staged for that pointer        */
+    int      wake_pid;              /* pid staged for the race-path wake        */
     int      wake_pending;          /* 1 = a child's death has already promised
                                      * this wait() its pid; also the guard that
                                      * keeps a second death from overwriting it  */
@@ -564,6 +566,7 @@ struct proc_info {
     uint64_t mem_bytes;          /* image pages * 4096 (+ page tables)      */
     int      priority;
     uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task      */
+    int      cpu;                /* owning core (0 = BSP, 1 = AP)          */
     uint32_t kstack_peak;        /* bytes of private kernel stack used     */
     int      kstack_overflow;    /* 1 when the stack canary was smashed    */
     uint64_t kstack_base;
@@ -577,6 +580,10 @@ struct proc_info {
  * Returns the number written. The shell's own slot is included. This is the
  * single read path the Task Manager uses, so it never walks windows. */
 int  proc_list(struct proc_info *out, int cap);
+int  proc_cpu_has_ready(int cpu);
+void proc_smp_sched_enable(void);
+extern volatile uint8_t wc_smp_mode;
+int  proc_tick_account_cpu(void);
 
 int  proc_live_count(void);
 

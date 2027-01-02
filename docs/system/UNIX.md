@@ -3411,3 +3411,46 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   dossier refusé, erreur d'écriture et fichier de 500 lignes. Cibles
   `make test-unixedit` et `make test-sh-line`. QEMU est absent du bac à
   sable, le scénario invité `unixedit` reste à rejouer sur `main`.
+
+## Base Unix 0.1.926 : corbeille partagée `rm` -> `/Corbeille` et commande `trash`
+
+- `rm fichier` ne détruit plus : il déplace l'élément vers `/Corbeille` en
+  conservant son chemin d'origine absolu, son heure de modification et sa
+  taille. `rm -f` et `rm -r` suivent exactement la même règle, y compris pour
+  un dossier complet déplacé avec tout son contenu. `rm --purge` (avec `-r`
+  pour un dossier) efface réellement sans passer par la corbeille.
+- La corbeille reste compatible avec le Bureau et l'Explorateur : l'élément
+  est un enfant direct `/Corbeille/<nom_unique>`, le fichier
+  `/Corbeille/<nom_unique>.orig` contient le chemin d'origine exact (format
+  GUI inchangé) et les métadonnées (chemin, `mtime`, taille, type) vivent
+  dans le sous-dossier caché et imbriqué `/Corbeille/.wc-trash-meta/<nom>.meta`,
+  ignoré par la GUI comme les autres entrées imbriquées. Les collisions de
+  nom dans la corbeille reçoivent le suffixe ` (2)`, ` (3)`… avant
+  l'extension. Le Bureau et l'Explorateur ne sont pas modifiés dans ce lot.
+- `trash list` affiche une ligne par élément trié par chemin d'origine :
+  `n°  AAAA-MM-JJ HH:MM  taille  chemin_d'origine` (date UTC de l'heure
+  d'origine, côté et métadonnées masqués). `trash restore <n°>` remet le
+  fichier ou le dossier complet à son emplacement, recrée les dossiers
+  parents manquants et, si un homonyme existe déjà, ne l'écrase pas : il
+  restaure sous `nom (2).ext` (ou `dossier (2)`). `trash purge <n°>` efface
+  un seul élément et ses sidecars. `trash empty` demande confirmation
+  `Empty trash? (y/n)`, vide la corbeille sur `y` et réussit sans erreur si
+  elle est déjà vide. Un numéro inexistant est refusé proprement avec
+  `trash: item not found` et un code de sortie 1.
+- Interface réutilisable : `src/user/trash_api.h` expose le format partagé et
+  les opérations `trash_list`, `trash_restore`, `trash_empty`, `trash_purge`
+  et `trash_move` ; `rm.c` et `trash.c` l'utilisent tous les deux. Une entrée
+  créée par la GUI (seulement un sidecar `.orig`) est listée et restaurée par
+  la CLI, et inversement la GUI lit les éléments déplacés par `rm`.
+- Tests : scénario invité `unixtrash` dans `tools/qemu/qemu-desktop.py`
+  (suppression d'un fichier et d'un dossier complet, sortie des originaux,
+  liste, restauration, comparaison octet par octet via `cmp` dans
+  `rootfs/tmp/unixtrash.sh`, corbeille vidée avec confirmation, corbeille
+  vide sans erreur, refus d'un numéro inexistant). Test hôte
+  `tests/host/unixtrash_test.py` (**70 contrôles**) sans QEMU : métadonnées
+  chemin/heure/taille, date et taille dans `list`, restauration fichier et
+  dossier, dossiers parents recréés, homonyme suffixé, `rm -f`, `rm --purge`
+  fichier et dossier, `trash purge`, entrée GUI, confirmation/annulation de
+  `trash empty`, corbeille vide, refus et codes d'usage. Cibles
+  `make test-unixtrash` et `make test-sh-line`. QEMU est absent du bac à
+  sable, le scénario invité `unixtrash` reste à rejouer sur `main`.
