@@ -1911,7 +1911,11 @@ def run(proc):
         # rounds=2: if the ring around the landing spot has no free cell left
         # (or the rays only meet the dirt just placed), place_expect hops
         # ahead and sweeps again
-        second_ok = bool(place_expect(r"creative place \d+ count=%s" % dirt_n, tries=96, sweep=True, rounds=2))
+        # a dropped block picked up meanwhile can raise the stack (4 -> 5):
+        # the check is that the stack does not go down, not an exact count
+        second_hit = place_expect(r"creative place \d+ count=\d+", tries=96, sweep=True, rounds=2)
+        second_ok = bool(second_hit) and \
+            int(re.search(r"count=(\d+)", second_hit).group(1)) >= int(dirt_n)
         if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:
