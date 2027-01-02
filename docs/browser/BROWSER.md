@@ -1336,7 +1336,10 @@ Supporte :
   `browser: details toggle open=0|1`, 0.1.883), `dialog` non modal (attribut
   `open` : boite blanche bordee 1 px #767676, coins 6 px, padding 12/14 px,
   marges 10 px ; sans `open` le dialogue et tout son contenu restent masques ;
-  compteurs `dialog=N dialogclosed=N` dans `gfx modern`, 0.1.943).
+  compteurs `dialog=N dialogclosed=N` dans `gfx modern`, 0.1.943), `showModal()`
+  JavaScript (boite fixe centree au-dessus d'un fond assombri `::backdrop`,
+  `show()`/`close()`, aussi dans les documents enfant d'iframe ; compteurs
+  `dialogmodal=N backdrop=N`, 0.1.961).
 
 Manque :
 - `frame`, `object`/`embed`, `audio`/`video` HTML natifs, MathML,
@@ -2338,9 +2341,10 @@ n'est pas jointe a la release v0.1.943.
   avant rc=0 sur 0.1.920 (`before dialog: h=290 open=False closed=False`).
   Captures `docs/screenshots/render3-{before,after}-dialog.png` ouvertes a
   l'oeil.
-- Limites : `open` est lu dans le DOM au rendu ; pas de `showModal()`/`show()`
-  JavaScript, pas de `::backdrop` modal, pas de fermeture par Echap ni de
-  formulaire `method=dialog`.
+- Limites : pas de fermeture par Echap ni de formulaire `method=dialog` ;
+  `showModal()`, `show()`, `close()` et `::backdrop` (couleur et opacite via
+  `background`/`background-color` en hex, rgb() ou rgba()) sont fournis depuis
+  0.1.961 (voir lot 0.1.961 ci-dessous).
 
 ## Lot reduit 0.1.924 : Ctrl+Shift+T et pile des onglets fermes
 
@@ -2419,3 +2423,74 @@ environ, sha256
 finale (iframe isole + dialogue). Les rc des 14 suites du paragraphe 3 ont
 ete mesures sur l'ISO locale 0.1.943, construite avec le meme code navigateur
 et le meme initrd, avant le bump de version.
+
+## Lot navigateur 0.1.961 : rejeu memoire et `showModal()` / `::backdrop`
+
+Base : main 0.1.960 (`e06f89da`), issue #539, branche
+`freebuff/navigateur-http2-dialog-0.1.961`.
+
+### 1. Rejeu memoire sur l'ISO 0.1.961 (lots 0.1.947 et 0.1.960)
+
+ISO construite : `windclone-0.1.961.iso`, sha256
+`67874d37c59b41a134cae7a8d62439633154d905694b7d6dc9de047e88a5377c`
+(`rm -rf build/initrd-root build/windclone.iso && make -j4 windclone.iso`
+rc=0). Les suites ont ete rejouees sur l'ISO avant le correctif moteur
+(paragraphe 2), avec le meme noyau 0.1.961 :
+
+| Suite | rc 0.1.946 | rc 0.1.961 | Preuve |
+|---|---|---|---|
+| `edge-v2-real.py` (http2=1) | 1 (OOM) | 0 | `EDGE V2 REAL HTTPS OK (3 sites, http2=1)` : example.com, github.com et fr.wikipedia.org/wiki/Windows_11, tous `code=200 ... http2=1` |
+| `edge-fidelite.py` | 1 (OOM) | 0 | `EDGE FIDELITE TEST OK` ; `ok: wikipedia https lourde chargee et defilee` |
+| `browserjs` | 1 (OOM) | 0 | `BROWSERJS OK` ; `browser: title Grande Page 600K` (`huge.html` charge) |
+| `edgecss` | 0 | 0 | `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1` |
+| `edgechrome` | 0 | 0 | onglets, menu, raccourcis, fenetre sans cadre |
+| `edge-forms.py` | 0 | 0 | `EDGE FORMS TEST OK` |
+| `tls` | 0 | 0 | `TLS CERT REJECT OK` |
+| `tlscert` | 0 | 0 | `TLS CERT BROWSER OK` |
+| `browserhttps` | 0 | 0 | `https: status 2` |
+| `https_real` | 0 | 0 | example.com et github.com `https: status 2` |
+| `dlprogress` | 1 | 1 | `serial never said browser: download cancel click after byte 103333` : pas un OOM, le clic Annuler arrive apres `download progress 100% ... done` et `download list slow.bin 524288 TERMINE` (delai QEMU) |
+| `edge-render3.py` | 0 | 0 | rc=0 sur l'ISO finale apres correctif (iframe isole, canvas, SVG, details, dialog, modal, iframe modal) |
+
+Les trois echecs memoire passent au vert : `wikipedia` et `huge.html` se
+chargent (titres `Windows` et `Grande Page 600K`, `http2=1` sur Wikipedia
+via `edge-v2-real.py` rc=0). Aucun OOM restant dans ces suites. Seul
+`dlprogress` reste rouge pour une raison de chronometrage, pas de memoire.
+
+### 2. Moteur : `showModal()`, `show()`, `close()` et `::backdrop`
+
+- JavaScript (`src/browser/js/browser_js.c`) : `showModal()` pose `open` et
+  `data-wc-modal=1`, `show()` pose `open` seul, `close()` retire les deux ;
+  le DOM serialise est reinjecte tel quel dans la page parente et dans le
+  document enfant d'iframe (contexte Duktape separe).
+- Rendu (`src/browser/render/browser_gfx.c`) : `g_dialog_modal()` detecte le
+  dialogue modal ; il passe en `position: fixed`, z-index 10, centre
+  horizontalement et verticalement (dans le cadre pour un enfant d'iframe) ;
+  un `GI_FILL` fixe z-index 8 couvre le viewport (couleur 0x000000, alpha
+  110 par defaut). `dialog::backdrop { background: ... }` lit hex, `rgb()`
+  et `rgba()` (couleur et opacite). Journal `gfx modern` :
+  `dialogmodal=N backdrop=1` (N compte les fonds peints).
+- Avant (ISO 0.1.946, `WC_RENDER3_BEFORE=1`, rc=0) : `/dialog2.html`
+  (bouton `showModal()` en script) reste vide, `dialog=0 dialogclosed=2
+  dialogmodal=0 backdrop=0` ; `/iframe3.html` : le dialogue modal enfant
+  n'apparait pas (`js: console child modal` absent).
+- Apres (ISO finale 0.1.961, `tools/tests/edge-render3.py` rc=0) :
+  `js: console modal open=true modal=1`, `dialog=1 dialogclosed=1
+  dialogmodal=1 backdrop=1`, capture `render3-after-dialog-modal.png`
+  (fond gris assombri, boite jaune centree) ; dans l'iframe :
+  `js: console child modal=1 open=true`, `iframe child ... js=1 ok=1 err=0
+  vw=300 vh=120`, `iframe finish frames=1`, `dialogmodal=1`, capture
+  `render3-after-iframe-modal.png` (dialogue bleu dans le cadre jaune sur
+  fond assombri). Captures copiees dans `docs/screenshots/` :
+  `render3-{before,after}-{dialog-modal,iframe-modal}.png`, ouvertes a
+  l'oeil.
+- HTTP/2 : le navigateur reste mono-flux ; ce lot n'ajoute pas le
+  multiplexage navigateur (voir `docs/browser/HTTP2.md`). Le rejeu memoire
+  rend de nouveau verte la preuve `http2=1` sur les trois sites reels.
+
+### 3. Non-regression
+
+`edge-v2-real.py` rejoue rc=0 sur l'ISO finale apres correctif ;
+`sh tests/host/tar_tests.sh build` rc=0 (`261 passed, 0 failed`) ; les 90
+marqueurs `WINDCLONE-PC` de `tools/tests/test-python.py` sont inchanges.
+

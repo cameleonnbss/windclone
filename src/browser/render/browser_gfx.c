@@ -702,12 +702,20 @@ static int g_details_hidden(int ni)
 }
 
 /* <dialog>: hidden until the open attribute is present (non-modal dialog
- * participates in the normal flow like HTML/Edge). */
+ * participates in the normal flow like HTML/Edge). showModal() also sets
+ * data-wc-modal, which promotes the box to the top layer with a backdrop. */
 static int g_dialog_open(int di)
 {
     if (!gd_tag_is(di, "dialog")) return 0;
     char v[8];
     return gd_get_attr(di, "open", v, sizeof v) ? 1 : 0;
+}
+
+static int g_dialog_modal(int di)
+{
+    if (!g_dialog_open(di)) return 0;
+    char v[8];
+    return gd_get_attr(di, "data-wc-modal", v, sizeof v) ? 1 : 0;
 }
 
 static int gd_has_class(int ni, const char *cls, int clen)
@@ -953,6 +961,7 @@ static const char g_ua_css[] =
 /* Counters for the modern-CSS log line and hover/transition state. */
 static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
 static int g_n_media, g_n_media_match, g_n_supports, g_n_supports_total, g_n_abs, g_n_fixed;
+static int g_n_modal;
 static int g_n_checked, g_n_inlinesvg, g_n_canvas;
 static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
@@ -1105,6 +1114,118 @@ static void g_css_trim(const char **s, int *len)
                         (*s)[*len - 1] == ';'))
         (*len)--;
 }
+
+/* ::backdrop of a modal <dialog> (showModal): full-viewport dim layer. */
+static uint32_t g_bd_color = 0x000000;
+static uint8_t g_bd_alpha = 110;
+static uint8_t g_bd_set;
+
+static int g_bd_ci_eq(const char *s, int n, const char *w)
+{
+    int i = 0;
+    for (; i < n && w[i]; i++) {
+        char a = s[i], b = w[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+    }
+    return i == n && w[i] == '\0';
+}
+
+static int g_bd_num(const char *s, int n, int *at, int pct_ok)
+{
+    int i = *at;
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    int v = 0, any = 0, frac = 0, fdiv = 1;
+    while (i < n && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i] - '0'); i++; any = 1; }
+    if (i < n && s[i] == '.') {
+        i++;
+        while (i < n && s[i] >= '0' && s[i] <= '9') {
+            if (fdiv < 1000) { frac = frac * 10 + (s[i] - '0'); fdiv *= 10; }
+            i++;
+        }
+    }
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (pct_ok && i < n && s[i] == '%') { pct_ok = 2; i++; }
+    *at = i;
+    if (!any) return -1;
+    if (pct_ok == 2) return (v * 255 + 50) / 100;
+    if (fdiv > 1) return v * 255 + frac * 255 / fdiv;
+    return v;
+}
+
+/* Parse a ::backdrop background declaration into the dim layer colour/alpha. */
+static void g_backdrop_decl(const char *decl, int dlen)
+{
+    int i = 0;
+    while (i < dlen) {
+        int ps = i;
+        while (i < dlen && decl[i] != ':') i++;
+        if (i >= dlen) break;
+        int pe = i;
+        while (ps < pe && (decl[ps] == ' ' || decl[ps] == '\t' || decl[ps] == '\n')) ps++;
+        while (pe > ps && (decl[pe - 1] == ' ' || decl[pe - 1] == '\t' || decl[pe - 1] == '\n')) pe--;
+        i++;
+        int vs = i;
+        while (i < dlen && decl[i] != ';') i++;
+        int ve = i;
+        if (i < dlen) i++;
+        while (vs < ve && (decl[vs] == ' ' || decl[vs] == '\t' || decl[vs] == '\n')) vs++;
+        while (ve > vs && (decl[ve - 1] == ' ' || decl[ve - 1] == '\t' || decl[ve - 1] == '\n')) ve--;
+        int pl = pe - ps;
+        if (!((pl == 10 && g_bd_ci_eq(decl + ps, pl, "background")) ||
+              (pl == 16 && g_bd_ci_eq(decl + ps, pl, "background-color"))))
+            continue;
+        int vl = ve - vs;
+        if (vl <= 0) continue;
+        const char *v = decl + vs;
+        if (v[0] == '#') {
+            uint32_t c = 0;
+            int digits = 0, ok = 1;
+            if (vl == 7 || vl == 4) {
+                for (int k = 1; k < vl; k++) {
+                    char ch = v[k];
+                    int d = ch >= '0' && ch <= '9' ? ch - '0' :
+                            (ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 :
+                             (ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1));
+                    if (d < 0) { ok = 0; break; }
+                    c = (c << 4) | (uint32_t)d;
+                    digits++;
+                }
+            } else ok = 0;
+            if (ok && vl == 4) {
+                uint32_t r = (c >> 8) & 15, g = (c >> 4) & 15, b = c & 15;
+                c = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
+            }
+            if (ok) { g_bd_color = c; g_bd_alpha = 255; g_bd_set = 1; }
+        } else if (vl > 4 && g_bd_ci_eq(v, 3, "rgb")) {
+            int at = 3;
+            while (at < vl && v[at] != '(') at++;
+            if (at < vl) at++;
+            int r = g_bd_num(v, vl, &at, 0);
+            if (at < vl && v[at] == ',') at++;
+            int g = g_bd_num(v, vl, &at, 0);
+            if (at < vl && v[at] == ',') at++;
+            int b = g_bd_num(v, vl, &at, 0);
+            if (r >= 0 && g >= 0 && b >= 0) {
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+                g_bd_color = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                int a = 255;
+                if (at < vl && v[at] == ',') {
+                    at++;
+                    int av = g_bd_num(v, vl, &at, 1);
+                    if (av >= 0) a = av > 255 ? 255 : av;
+                }
+                g_bd_alpha = (uint8_t)a;
+                g_bd_set = 1;
+            }
+        }
+    }
+}
+static int g_hover_last_dom_len = -1;
+static char g_hover_last_dom_addr[BR_URL_MAX];
 
 static int g_sel_spec(const char *sel);
 static void g_css_parse(const char *css, int len, int order_base);
@@ -1719,10 +1840,16 @@ static void g_css_parse(const char *css, int len, int order_base)
             int olen = q - p;
             g_css_trim(&one, &olen);
             if (olen > 0) {
-                int skip = 0;
+                int skip = 0, backdrop = 0;
                 for (int z = 0; z + 1 < olen; z++)
-                    if (one[z] == ':' && one[z + 1] == ':') { skip = 1; break; }
-                if (!skip) g_css_add_rule(one, olen, decl, dlen, g_css_order++);
+                    if (one[z] == ':' && one[z + 1] == ':') {
+                        skip = 1;
+                        if (z + 10 <= olen && g_bd_ci_eq(one + z + 2, 8, "backdrop"))
+                            backdrop = 1;
+                        break;
+                    }
+                if (backdrop) g_backdrop_decl(decl, dlen);
+                else if (!skip) g_css_add_rule(one, olen, decl, dlen, g_css_order++);
             }
             if (q >= slen) break;
             p = q + 1;
@@ -4672,6 +4799,12 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
         g_apply_decl(out, inl, slen(inl));
     }
     g_apply_dyn_rules(ni, out, parent);
+    /* showModal(): the dialog joins the top layer above a dimmed backdrop. */
+    if (gd_tag_is(ni, "dialog") && g_dialog_modal(ni)) {
+        out->pos = GP_FIXED;
+        if (out->z_index < 10) out->z_index = 10;
+        out->mt = out->mb = 0;
+    }
     /* grid-area: resolve the named area against the parent grid template. */
     if (out->grid_area_id > 0 && parent && out->gc_start <= 0 && out->gr_start <= 0) {
         for (int k = 0; k < parent->area_n; k++) {
@@ -6835,7 +6968,13 @@ static int g_layout_out_of_flow(int ni, int parent_x, int parent_y, int parent_w
     struct g_style st;
     g_style_for(ni, pst, &st);
     if (st.display == GD_NONE) return parent_y;
-    int fixed = st.pos == GP_FIXED;
+    int modal_dlg = g_dialog_modal(ni);
+    int in_frame = 0;
+    if (modal_dlg) {
+        for (int a = gd[ni].parent; a >= 0; a = gd[a].parent)
+            if (gd_has_class(a, "wc-iframe", 9)) { in_frame = 1; break; }
+    }
+    int fixed = st.pos == GP_FIXED && !in_frame;
     int vw = GFX_W, vh = GFX_BODY_H;
     int cbw = fixed ? vw : parent_w;
     int item0 = g_items_n, hit0 = g_hits_n;
@@ -6847,18 +6986,32 @@ static int g_layout_out_of_flow(int ni, int parent_x, int parent_y, int parent_w
         int mw = g_measure_node(ni, pst, 0);
         if (mw < 8) mw = 8;
         mw += 22;
+        if (modal_dlg && mw < 180) mw = 180;
+        if (modal_dlg && mw > cbw - 24) mw = cbw - 24;
         if (mw > cbw) mw = cbw;
         cw = mw;
     }
     if (cw < 8) cw = 8;
     int x;
-    if (st.has_left) x = parent_x + st.pos_left;
+    if (modal_dlg && !st.has_left && !st.has_right) {
+        if (in_frame) x = parent_x + (parent_w - cw) / 2;
+        else x = (vw - cw) / 2;
+        if (x < 0) x = 0;
+    } else if (st.has_left) x = parent_x + st.pos_left;
     else if (st.has_right) x = parent_x + cbw - st.pos_right - cw;
     else x = parent_x;
     if (fixed) { if (x < 0) x = 0; if (x + cw > GFX_W) x = GFX_W - cw; }
     int hh = st.height_px > 0 ? st.height_px : (int)(g_measure_node(ni, pst, 0) / 3 + 14);
     int y;
-    if (fixed) y = st.has_top ? st.pos_top : (st.has_bottom ? vh - st.pos_bottom - hh : 0);
+    if (modal_dlg && in_frame && !st.has_top && !st.has_bottom) {
+        y = parent_y + 8;
+    } else if (modal_dlg && !in_frame && !st.has_top && !st.has_bottom) {
+        g_dry++;
+        int dh = g_layout_block(ni, 0, 0, cw, pst, ctx, link, depth + 1);
+        g_dry--;
+        y = (vh - dh) / 2;
+        if (y < 8) y = 8;
+    } else if (fixed) y = st.has_top ? st.pos_top : (st.has_bottom ? vh - st.pos_bottom - hh : 0);
     else y = st.has_top ? parent_y + st.pos_top : (st.has_bottom ? parent_y - st.pos_bottom : parent_y);
     if (y < -200) y = -200;
     g_layout_block(ni, x, y, cw, pst, ctx, link, depth + 1);
@@ -7808,9 +7961,6 @@ static unsigned long g_built_digest;
 static int g_built_focus;
 static const char *g_title_for_theme;
 static char g_log_key[200];
-static int g_hover_last_dom_len = -1;
-static char g_hover_last_dom_addr[BR_URL_MAX];
-
 static void g_precompute_hover(void)
 {
     for (int i = 0; i < G_HOVER_NODES; i++) g_node_hover[i] = 0;
@@ -8033,6 +8183,8 @@ static void g_log_modern(void)
         }
         p = g_log_txt(p, " dialog="); p = g_log_int(p, dopen);
         p = g_log_txt(p, " dialogclosed="); p = g_log_int(p, dclosed);
+        p = g_log_txt(p, " dialogmodal="); p = g_log_int(p, g_n_modal);
+        p = g_log_txt(p, " backdrop="); p = g_log_int(p, g_bd_set ? 1 : 0);
     }
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
@@ -8059,6 +8211,8 @@ static void g_frame_reset(void)
     g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
     g_n_media = g_n_media_match = g_n_supports = g_n_supports_total = 0;
     g_n_abs = g_n_fixed = g_n_checked = g_n_inlinesvg = g_n_canvas = 0;
+    g_n_modal = 0;
+    g_bd_color = 0x000000; g_bd_alpha = 110; g_bd_set = 0;
     g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
     g_n_objectfit = 0;
     g_n_bgimg = 0;
@@ -8580,6 +8734,17 @@ static void g_build_dom(const char *s, int len)
     if (gused > 512u * 1024u) wc_gumbo_release();
 }
 
+static int g_modal_dialog_in(int root, int depth)
+{
+    if (root < 0 || root >= gd_n || depth > 80) return 0;
+    if (gd[root].type == 1) {
+        if (g_dialog_modal(root)) return 1;
+        for (int c = gd[root].first; c >= 0; c = gd[c].next)
+            if (g_modal_dialog_in(c, depth + 1)) return 1;
+    }
+    return 0;
+}
+
 static void g_layout_page(void)
 {
     if (gd_n <= 0) return;
@@ -8633,6 +8798,17 @@ static void g_layout_page(void)
            by offsetting the body box above with mx=z(8) and body margins zero. */
     } else {
         bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_PAGE_W - 16, rp, &ctx, -1, 0);
+    }
+    if (!g_dry && g_modal_dialog_in(gd_root, 0)) {
+        struct g_item bd = {0};
+        bd.type = GI_FILL;
+        bd.x = 0; bd.y = 0; bd.w = (int16_t)GFX_W; bd.h = (int16_t)GFX_BODY_H;
+        bd.color = g_bd_color;
+        bd.alpha = g_bd_alpha;
+        bd.fixed = 1;
+        bd.z = 8;
+        g_emit(bd);
+        g_n_modal++;
     }
     g_page_h = bottom + 12;
     if (g_page_h < GFX_BODY_H) g_page_h = GFX_BODY_H;

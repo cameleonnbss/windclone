@@ -2104,6 +2104,15 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
 
+## Lot cmd 0.1.963 (issue #542)
+
+- Aucun code ni aucune ressource tiers ajoute : modifications originales
+  WindClone (MIT) dans `src/kernel/ui/desktop/shell.c`, `src/kernel/net/net.c`,
+  `src/kernel/net/tls.c`, `src/kernel/include/version.h`, scripts et donnees
+  de test `rootfs/tmp/lot24*`, `tools/tests/cmd-test.py` et captures
+  `captures/cmd-lot24.png` / `captures/cmd-lot21mux-962.log`. Le serveur h2
+  des tests reste du code Python standard original.
+
 ## Lot cmd 0.1.932 (issue #409)
 
 - Aucun code ni aucune ressource tiers ajoute : modifications originales
@@ -2204,6 +2213,22 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - La capture `docs/screenshots/wincraft-0.1.952-chest-reload.png` est une
   capture d'ecran du jeu, qui contient le monde, le coffre et l'interface
   dessines par WinCraft a partir des ressources deja listees ci-dessus.
+## Lot navigateur 0.1.961 (rejeu memoire, showModal/backdrop)
+
+- Aucune nouvelle ressource externe : `showModal()`/`show()`/`close()` et
+  `dialog::backdrop` sont du code original WindClone (MIT) dans
+  `src/browser/js/browser_js.c` et `src/browser/render/browser_gfx.c`.
+- Les captures `docs/screenshots/render3-{before,after}-dialog-modal.png` et
+  `render3-{before,after}-iframe-modal.png` sont des captures d'ecran de QEMU
+  avec les pages de test locales de `tools/tests/edge-render3.py`.
+
+## Lot WinCraft 0.1.960 (fabrique et table de craft 3x3)
+
+- Aucune nouvelle ressource externe : les correctifs de
+  `src/kernel/ui/games/wincraft_ui.cpp` (glisser-deposer, grille rendue,
+  fermeture d'ecran) et de `src/kernel/include/wincraft_logic.hpp` (motif
+  miroir, recettes decalees) sont du code original WindClone (MIT).
+- Aucune capture d'ecran ajoutee pour ce lot.
 
 ## Lot WinCraft 0.1.958 (coffres hors fenetre, armure des mobs, villages et donjons)
 
@@ -2219,7 +2244,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   du jeu, qui contiennent le monde, les mobs et l'interface dessines par
   WinCraft a partir des ressources deja listees ci-dessus.
 
-## Lot WinCraft 0.1.962 (donjons complets, textures d'armure par piece, villageois lies)
+## Lot WinCraft 0.1.963 (donjons complets, textures d'armure par piece, villageois lies)
 
 - Aucune nouvelle ressource externe : la tuile du spawner de monstres
   (`T_SPAWNER`) est une teinte de la tuile cobblestone CC0 deja presente,
@@ -2231,6 +2256,6 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   la terre labouree, le ble, le fourneau, la bibliotheque et l'alambic des
   maisons de village reutilisent des blocs et des tuiles deja listes
   ci-dessus. Aucune texture, aucun son, aucun modele tiers.
-- La capture `docs/screenshots/wincraft-0.1.962-village.png` est une capture
+- La capture `docs/screenshots/wincraft-0.1.963-village.png` est une capture
   d'ecran du jeu, qui contient le monde, les mobs et l'interface dessines par
   WinCraft a partir des ressources deja listees ci-dessus.

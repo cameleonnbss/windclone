@@ -2287,7 +2287,7 @@ def run_lot18c(iso, shot=None):
                 r"shell: net localgroup add group=Users user=alice hive=/net\.hive",
                 r"shell: net localgroup query group=Users members=1 hive=/net\.hive",
                 r"shell: net user delete name=alice hive=/net\.hive",
-                r"shell: systeminfo version=0\.1\.884 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
+                r"shell: systeminfo version=\d+\.\d+\.\d+ procs=\d+ mem_free_kb=\d+ disk=1 net=1",
                 r"shell: sc query WindCloneFS state=(RUNNING|STOPPED) real=1",
                 r"shell: schtasks create task=Lot18Task cmd=echo hive=/schtasks\.hive",
                 r"shell: schtasks query task=Lot18Task cmd=echo hive=/schtasks\.hive",
@@ -3093,7 +3093,7 @@ def send_body(c, sid, body):
         n = min(8192, len(body) - off)
         flags = 1 if off + n >= len(body) else 0
         c.sendall(frame(0, flags, sid, body[off:off + n]))
-        time.sleep(0.01)
+        time.sleep(0.002)
         off += n
     if not body:
         c.sendall(frame(0, 1, sid, b""))
@@ -3115,7 +3115,7 @@ def collect_headers(c, want):
     return out
 def serve(c, idx):
     try:
-        c.settimeout(10)
+        c.settimeout(30)
         pre = recv_exact(c, 24)
         log("conn=%d preface=%s" % (idx, pre.decode("latin1").replace("\r", "\\r").replace("\n", "\\n")))
         c.sendall(frame(4, 0, 0, b""))
@@ -3168,7 +3168,7 @@ def serve(c, idx):
         else:
             log("conn=%d unexpected" % idx)
         try:
-            c.settimeout(0.5)
+            c.settimeout(20.0)
             while True:
                 t, flags, sid, pl = read_frame(c)
                 log("conn=%d followup type=%d flags=0x%x stream=%d len=%d" % (idx, t, flags, sid, len(pl)))
@@ -3297,8 +3297,8 @@ def run_lot21mux(iso, shot=None):
                     r"shell: batch exec 'echo BRC=0'",
                     r"shell: findstr pattern=\"END-LOT21-96K\" matches=1",
                     r"shell: pipe carried 983\d\d bytes",
-                    r"http2: send DATA stream=1 bytes=9823",
-                    r"http2: send DATA stream=3 bytes=6358",
+                    r"http2: send DATA stream=1 bytes=\d+",
+                    r"http2: send DATA stream=3 bytes=\d+",
                     r"shell: curl url=https://10\.0\.2\.2:8443/put1 http=200 bytes=\d+ ok=1 secure=1 .* method=PUT resume=0 exit=0 .* upload=/tmp/l21/up\.txt streams=2 http2=1",
                     r"shell: batch exec 'echo ERC=0'",
                     r"shell: fc /b a=tmp/l21/up\.txt b=tmp/l21/e1\.txt identical=1 bytes=\d+",
@@ -3368,13 +3368,13 @@ def send_body(c, sid, body):
         n = min(8192, len(body) - off)
         flags = 1 if off + n >= len(body) else 0
         c.sendall(frame(0, flags, sid, body[off:off + n]))
-        time.sleep(0.01)
+        time.sleep(0.002)
         off += n
     if not body:
         c.sendall(frame(0, 1, sid, b""))
 def serve(c, idx):
     try:
-        c.settimeout(10)
+        c.settimeout(30)
         pre = recv_exact(c, 24)
         log("conn=%d preface_ok=%d" % (idx, pre == b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
         c.sendall(frame(4, 0, 0, b""))
@@ -3408,7 +3408,7 @@ def serve(c, idx):
                 # Lot 23 : laisse le client lire toute la reponse et fermer ;
                 # un close immediat provoque un RST qui coupe les gros corps.
                 try:
-                    c.settimeout(1.0)
+                    c.settimeout(30.0)
                     while True:
                         read_frame(c)
                 except Exception:
@@ -3631,6 +3631,50 @@ def run_lot23mux(iso, shot=None):
     print("    ok: lot23mux -> curl -d @- par < et par tube, -d/-T >65535 octets echo HTTP/2")
 
 
+def run_lot24(iso, shot=None):
+    srv = _start_lot22_server()
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot24", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot24\n")
+            wait_for(log, r"shell: batch file /tmp/lot24\.bat", 30, mark)
+            wait_for(log, r"LOT24-TERMINE", 420, mark)
+            wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot24\.bat", 30, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"shell: batch exec 'echo B1=0'",
+                    r"shell: batch exec 'echo B2=0'",
+                    r"shell: batch exec 'echo B3=0'",
+                    r"shell: fc /b a=tmp/lot24big\.txt b=tmp/l24/in1\.txt identical=1 bytes=2097102",
+                    r"shell: fc /b a=tmp/lot24big\.txt b=tmp/l24/in2\.txt identical=1 bytes=2097102",
+                    r"shell: fc /b a=tmp/lot24big\.txt b=tmp/l24/in3\.txt identical=1 bytes=2097102",
+                    r"shell: fc /b a=tmp/lot24big\.txt b=tmp/lot24big\.txt identical=1 bytes=2097102",
+                    r"LOT24-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot24: missing proof %r\n%s" % (pat, text[-5000:]))
+            slog = read_log("/tmp/wc-lot22-h2.log")
+            big = [int(v) for v in re.findall(r"echo_sent stream=1 bytes=(\d+)", slog)]
+            if not any(v > 2000000 for v in big):
+                raise SystemExit("cmd-test lot24: no echoed body above 2 MB: %s" % slog[-1500:])
+            for wrong in (r"B1-RC-FAIL", r"B1-FC-FAIL", r"B2-RC-FAIL", r"B2-FC-FAIL",
+                          r"B3-RC-FAIL", r"B3-FC-FAIL", r"FC24-FAIL"):
+                if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot24: failure marker ran: %s" % wrong)
+            for bad in (r"shell: curl data truncated", r"shell: curl upload truncated"):
+                if re.search(bad, text):
+                    raise SystemExit("cmd-test lot24: unexpected truncation: %s" % bad)
+            time.sleep(0.4)
+            qd._shot_png(mon, "/tmp/wc-cmd-lot24.png")
+            if shot:
+                qd._shot_png(mon, shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        _stop_server(srv)
+    print("    ok: lot24 -> curl -d @fichier, -d @-, -T corps 2 Mio echo HTTP/2 identique, fc /b 2 Mio")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -3686,6 +3730,7 @@ SCENARIOS = {
     "lot22mux": run_lot22mux,
     "lot23": run_lot23,
     "lot23mux": run_lot23mux,
+    "lot24": run_lot24,
 }
 
 

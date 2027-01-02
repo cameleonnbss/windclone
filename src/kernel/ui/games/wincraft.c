@@ -250,7 +250,7 @@ enum {
     T_LAPIS_ORE, T_NETHER_WART,
     /* lot 0.1.944: brewing stand tile (colour shift of the CC0 cobble) */
     T_BREWING_STAND,
-    /* lot 0.1.962: monster spawner cage (dark iron tint of the CC0 iron door) */
+    /* lot 0.1.963: monster spawner cage (dark iron tint of the CC0 iron door) */
     T_SPAWNER,
     TEX_COUNT
 };
@@ -402,7 +402,7 @@ static void init_bdef(void)
     bdef[WC_B_NETHER_WART] = (struct blockdef){ T_NETHER_WART, T_NETHER_WART, T_NETHER_WART, 0, 1 };
     /* lot 0.1.944: brewing stand (stone base, pickaxe speed) */
     bdef[WC_B_BREWING_STAND] = (struct blockdef){ T_BREWING_STAND, T_BREWING_STAND, T_BREWING_STAND, 1, 4 };
-    /* lot 0.1.962: monster spawner cage (hard iron cage, pickaxe speed) */
+    /* lot 0.1.963: monster spawner cage (hard iron cage, pickaxe speed) */
     bdef[WC_B_SPAWNER] = (struct blockdef){ T_SPAWNER, T_SPAWNER, T_SPAWNER, 1, 12 };
 }
 
@@ -726,7 +726,7 @@ static int vchest_n;
 struct fchest_rec { int ax, ay, az; };
 static struct fchest_rec fchests[64];
 static int fchest_n;
-/* lot 0.1.958 (0.1.962: real multi-room dungeon): buried dungeons on a
+/* lot 0.1.958 (0.1.963: real multi-room dungeon): buried dungeons on a
  * 128x128 absolute grid, with their chests, monster spawner, corridors and
  * entrance door, recorded at generation for the serial logs */
 #define DUNGEON_CELL 128
@@ -850,7 +850,7 @@ static void build_house(int ax, int h0, int az, uint32_t seed, int front)
         }
     /* lot 0.1.951: a chest against the back wall, on the floor */
     put_clip(ax + 1, h0 + 1, az + 3, WC_B_CHEST);
-    /* lot 0.1.962: a bed for the villager of the house (foot at 1,1 and head
+    /* lot 0.1.963: a bed for the villager of the house (foot at 1,1 and head
      * at 2,1, facing +x) and the profession work site at 3,1: farmer wheat
      * plot (farmland below), armorer furnace, librarian bookshelf, cleric
      * brewing stand. The torch moves to the free corner 3,3. */
@@ -933,7 +933,7 @@ static void force_village(uint32_t seed)
         }
 }
 
-/* ---- buried dungeons (lot 0.1.958; real layout lot 0.1.962) ----------- */
+/* ---- buried dungeons (lot 0.1.958; real layout lot 0.1.963) ----------- */
 static int dungeon_floor(int v)
 {
     return v >= 0 ? v / DUNGEON_CELL : -((-v + DUNGEON_CELL - 1) / DUNGEON_CELL);
@@ -2050,7 +2050,7 @@ static void gen_textures(void)
      * item_tex, like the lever and redstone torch sprites above; no new
      * artwork is added. */
     tex_tint(T_BREWING_STAND, T_COBBLE, 250, 248, 245);
-    /* lot 0.1.962: monster spawner cage: dark blue-black iron tint of the
+    /* lot 0.1.963: monster spawner cage: dark blue-black iron tint of the
      * CC0 iron door tile with a lighter bar grid drawn over it, and the
      * gold armor icons: warm gold tint of the CC0 iron armor icons. No new
      * artwork is added. */
@@ -2625,7 +2625,7 @@ struct mob {
      * 3 boots): tier 0 none, 1 leather, 2 iron, 3 diamond, and the remaining
      * durability of each piece */
     int armor[4], adur[4];
-    /* lot 0.1.962: village bond of a villager: house number (0 = none),
+    /* lot 0.1.963: village bond of a villager: house number (0 = none),
      * profession (0 farmer, 1 armorer, 2 librarian, 3 cleric), home cell
      * (house centre), bed cell and job site cell (window coordinates),
      * sleeping flag and routine state (0 none, 1 walking, 2 at work,
@@ -4187,7 +4187,7 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->burn = 0;
-    /* lot 0.1.962: not bound to a village house */
+    /* lot 0.1.963: not bound to a village house */
     m->house = 0; m->prof = 0; m->sleeping = 0; m->routine = 0; m->at_work = 0;
     m->home_x = m->home_y = m->home_z = 0;
     m->bed_x = m->bed_y = m->bed_z = 0;
@@ -4294,7 +4294,7 @@ static int spawn_village_villagers(void)
     for (int vi = 0; vi < village_nrec; vi++) {
         int hx = villages[vi].ax, h0 = villages[vi].ay, hz = villages[vi].az;
         int vbase_x = hx - org_x, vbase_z = hz - org_z;
-        /* lot 0.1.962: one villager bound to this house (house number is
+        /* lot 0.1.963: one villager bound to this house (house number is
          * its village record + 1); it is logged once at its spawn */
         int near = 0;
         for (int i = 0; i < MAX_MOBS; i++)
@@ -6957,7 +6957,7 @@ static void mob_steer(struct mob *m, const struct mobdef *d, fix vx, fix vz)
     m->vx = 0; m->vz = 0;
 }
 
-/* lot 0.1.962: monster spawner of the buried dungeons. While the player is
+/* lot 0.1.963: monster spawner of the buried dungeons. While the player is
  * within 20 blocks of a recorded spawner, the spawner tries to spawn a
  * zombie or a skeleton on a free floor cell of its room (up to four
  * hostile mobs within 8 blocks of the spawner). */
@@ -7121,7 +7121,7 @@ static void update_mobs(fix dt)
                 }
             }
         } else if (m->type == 8 && m->house > 0) {
-            /* lot 0.1.962: a village villager bound to its house: it works
+            /* lot 0.1.963: a village villager bound to its house: it works
              * at its profession block during the day (farmer wheat plot,
              * armorer furnace, librarian bookshelf, cleric brewing stand)
              * and walks back to its own bed at night and sleeps there until
@@ -7270,7 +7270,7 @@ static void update_mobs(fix dt)
                 int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
                 spawn_mob_natural(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21), 3);
             }
-            /* lot 0.1.962: monster spawners of the buried dungeons */
+            /* lot 0.1.963: monster spawners of the buried dungeons */
             spawner_tick();
             /* lot 0.1.948: villagers in the village houses; lot 0.1.958:
              * fill every house of the village in the same pass */
@@ -9430,7 +9430,7 @@ static void window_slide(int dx, int dz)
         if (!m->alive) continue;
         m->x -= (fix)(dx << 16); m->z -= (fix)(dz << 16);
         m->sx -= (fix)(dx << 16); m->sz -= (fix)(dz << 16);
-        /* lot 0.1.962: the local home, bed and job cells of a bound
+        /* lot 0.1.963: the local home, bed and job cells of a bound
          * villager follow the window exactly like the mob itself */
         if (m->house > 0) {
             m->home_x -= dx; m->home_z -= dz;

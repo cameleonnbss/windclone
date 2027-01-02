@@ -128,7 +128,7 @@ enum {
     WC_B_NETHER_WART,
     /* lot 0.1.944: brewing stand (alambic) */
     WC_B_BREWING_STAND,
-    /* lot 0.1.962: monster spawner of the buried dungeons (cage block that
+    /* lot 0.1.963: monster spawner of the buried dungeons (cage block that
      * spawns zombies and skeletons around it) */
     WC_B_SPAWNER,
     WC_BLOCK_COUNT
@@ -208,7 +208,7 @@ enum {
      * mob drops (rotten flesh, bone, gunpowder) */
     WC_I_APPLE, WC_I_CARROT, WC_I_POTATO,
     WC_I_ROTTEN_FLESH, WC_I_BONE, WC_I_GUNPOWDER,
-    /* lot 0.1.962: gold armor, appended after the other items so the
+    /* lot 0.1.963: gold armor, appended after the other items so the
      * existing item ids do not move (helmet, chestplate, leggings, boots) */
     WC_I_GOLD_HELMET, WC_I_GOLD_CHESTPLATE, WC_I_GOLD_LEGGINGS, WC_I_GOLD_BOOTS,
     WC_ITEM_COUNT

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Capture the WinCraft 0.1.962 proof screenshot: the fixed-seed 2024 village in
+"""Capture the WinCraft 0.1.963 proof screenshot: the fixed-seed 2024 village in
 a clean overview (hover flight with /fly, no camera fall).
 
-    python3 tools/shots/wincraft-962-shots.py [iso] [prefix]
+    python3 tools/shots/wincraft-963-shots.py [iso] [prefix]
 
 Boots the ISO, opens WinCraft, starts Solo, forces 2x SSAA, reloads the fixed
 seed 2024, hovers with /fly (cheat fly keeps the altitude, so the camera
@@ -213,7 +213,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 962 SHOTS OK")
+    print("WINCRAFT 963 SHOTS OK")
 
 
 if __name__ == "__main__":

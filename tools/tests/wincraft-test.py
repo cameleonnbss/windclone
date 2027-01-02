@@ -247,8 +247,22 @@ def run(proc):
         time.sleep(1.0)
 
     # ---- open from the desktop icon ------------------------------------
-    m.double_click(374, 534)
-    check(r"wincraft: opened", "WinCraft opens from the desktop icon")
+    # after the first-run wizard the desktop icons can still be settling:
+    # retry the double click on the icon until WinCraft logs its open line
+    opened_icon = False
+    for _try in range(8):
+        p0 = len(log_text())
+        m.double_click(374, 534)
+        try:
+            wait_for(r"wincraft: opened", 20, p0)
+            opened_icon = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if opened_icon:
+        print("PASS: WinCraft opens from the desktop icon")
+    else:
+        fail("WinCraft opens from the desktop icon (missing 'wincraft: opened')")
     check(r"wincraft: title ready", "title screen ready")
     time.sleep(0.5)
     m.shot("/tmp/wc-b8-title.ppm")
@@ -1321,7 +1335,7 @@ def run(proc):
         reaim()
         return None
 
-    def place_at(rx, spots=2, tries=96, turn=0, verbose=False):
+    def place_at(rx, spots=2, tries=96, turn=0, verbose=False, keep=False):
         """place_expect from a fresh aim straight down, raised 19 px to the
         first ring (the ground 0.5 to 1 block ahead): 96 clicks = 6 rings of
         16 yaws, from that ring out to about 3 blocks around the player.
@@ -1366,7 +1380,8 @@ def run(proc):
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
-                back_home()
+                if not keep:
+                    back_home()
                 return got
         ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         hx, hy, hz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
@@ -1387,9 +1402,10 @@ def run(proc):
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
-                back_home()
+                if not keep:
+                    back_home()
                 return got
-        if moved:
+        if moved and not keep:
             back_home()
         return None
 
@@ -1544,7 +1560,7 @@ def run(proc):
             continue
         rx = r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq
         if liq == "water":
-            got = place_at(rx, verbose=True)
+            got = place_at(rx, verbose=True, keep=True)
         else:
             got = None
             for cand in corners:
@@ -1552,7 +1568,7 @@ def run(proc):
                     continue
                 m.move_rel(300, 0)
                 reaim()
-                got = place_at(rx, verbose=True)
+                got = place_at(rx, verbose=True, keep=True)
                 if got:
                     break
         if got:
@@ -1591,7 +1607,7 @@ def run(proc):
             # the hand holds the filled bucket: it pours again. The cell the
             # source came from is already refilled by the flow, so a new pour
             # needs a free cell: same sweep as the first pour.
-            got3 = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq)
+            got3 = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, keep=True)
             if got3:
                 print("PASS: after taking the %s source back the hand holds the %s again (%s)"
                       % (liq, filled, got3))
@@ -1895,7 +1911,11 @@ def run(proc):
         # rounds=2: if the ring around the landing spot has no free cell left
         # (or the rays only meet the dirt just placed), place_expect hops
         # ahead and sweeps again
-        second_ok = bool(place_expect(r"creative place \d+ count=%s" % dirt_n, tries=96, sweep=True, rounds=2))
+        # a dropped block picked up meanwhile can raise the stack (4 -> 5):
+        # the check is that the stack does not go down, not an exact count
+        second_hit = place_expect(r"creative place \d+ count=\d+", tries=96, sweep=True, rounds=2)
+        second_ok = bool(second_hit) and \
+            int(re.search(r"count=(\d+)", second_hit).group(1)) >= int(dirt_n)
         if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:

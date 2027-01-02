@@ -105,7 +105,7 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "iron_leggings", WC_I_IRON_LEGGINGS }, { "iron_boots", WC_I_IRON_BOOTS },
         { "diamond_helmet", WC_I_DIAMOND_HELMET }, { "diamond_chestplate", WC_I_DIAMOND_CHESTPLATE },
         { "diamond_leggings", WC_I_DIAMOND_LEGGINGS }, { "diamond_boots", WC_I_DIAMOND_BOOTS },
-        /* lot 0.1.962: gold armor and the dungeon monster spawner */
+        /* lot 0.1.963: gold armor and the dungeon monster spawner */
         { "gold_helmet", WC_I_GOLD_HELMET }, { "gold_chestplate", WC_I_GOLD_CHESTPLATE },
         { "gold_leggings", WC_I_GOLD_LEGGINGS }, { "gold_boots", WC_I_GOLD_BOOTS },
         { "spawner", WC_B_SPAWNER }, { "monster_spawner", WC_B_SPAWNER },

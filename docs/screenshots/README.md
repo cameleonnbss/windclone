@@ -340,3 +340,15 @@ Captures reelles QEMU ouvertes a l'oeil. Iframe : avant sur l'ISO de release
 | `render3-after-iframe-isole.png` | Apres (0.1.943) : PARENT bleu, CHILD rouge dans un cadre 300x120 jaune avec barre de defilement, `enfant js tag=CHILD parent=null vw=300x120`. |
 | `render3-before-dialog.png` | Avant (0.1.920) : ni le `<dialog open>` ni le `<dialog>` ferme ne sont mis en page, le dialogue ouvert manque (hauteur 290). |
 | `render3-after-dialog.png` | Apres (0.1.943) : le `<dialog open>` s'affiche en boite jaune bordee, le `<dialog>` ferme reste masque (hauteur 332). |
+
+## Navigateur 0.1.961 : showModal() et ::backdrop
+
+Captures reelles QEMU ouvertes a l'oeil (`tools/tests/edge-render3.py`) :
+avant sur l'ISO 0.1.946 (`WC_RENDER3_BEFORE=1`), apres sur l'ISO 0.1.961.
+
+| File | What it shows |
+|---|---|
+| `render3-before-dialog-modal.png` | Avant (0.1.946) : `/dialog2.html` appelle `showModal()`, aucun dialogue ni fond assombri (page blanche, `dialogmodal=0 backdrop=0`). |
+| `render3-after-dialog-modal.png` | Apres (0.1.961) : fond gris assombri par `::backdrop` et boite jaune « dialogue modal ouvert » centree. |
+| `render3-before-iframe-modal.png` | Avant (0.1.946) : iframe `/child3.html` avec `showModal()`, cadre vide sans dialogue. |
+| `render3-after-iframe-modal.png` | Apres (0.1.961) : dialogue bleu « modal enfant » dans le cadre jaune, fond assombri, script enfant `modal=1 open=true`. |

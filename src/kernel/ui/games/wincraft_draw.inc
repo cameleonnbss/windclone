@@ -1670,7 +1670,7 @@ static void draw_mob_box(const uint32_t *tex, const uint32_t *btex, fix mx, fix 
     }
 }
 
-/* lot 0.1.962: real armor textures, one 16x16 tile per piece and material.
+/* lot 0.1.963: real armor textures, one 16x16 tile per piece and material.
  * Each piece has its own pattern: helmet shell with a rim and rivets, and a
  * front tile with the open face window; chestplate with a neck opening and
  * a belt; leggings with knee guards; boots with a cuff and a dark sole.
@@ -1859,7 +1859,7 @@ static void draw_player_model(void)
                      (fix)p->x1 << 12, (fix)p->y1 << 12, (fix)p->z1 << 12,
                      cs, sn, light);
     }
-    /* lot 0.1.962: the armor worn by the player, same per-piece textured
+    /* lot 0.1.963: the armor worn by the player, same per-piece textured
      * overlay as the humanoid mobs (leather, iron, diamond or gold) */
     {
         int at[4];
@@ -1925,7 +1925,7 @@ static void draw_mob_model(struct mob *m)
                      (fix)7 << 12, (fix)wtop << 12, (fix)4 << 12,
                      cs, sn, light);
     }
-    /* lot 0.1.962: real per-piece armor textures (helmet, chestplate,
+    /* lot 0.1.963: real per-piece armor textures (helmet, chestplate,
      * leggings, boots) in leather, iron, diamond or gold on the mob model */
     {
         int at[4];

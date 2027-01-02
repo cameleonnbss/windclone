@@ -3962,11 +3962,95 @@ Base main 0.1.947 (`0bea13ce`).
   durabilite par coup, comme pour le joueur). Les coffres de donjon ne
   conservent pas de butin specifique par structure au-dela du tag `DUNG` ;
   aucune ressource externe nouvelle.
+## Lot jeux 0.1.960 : fabrique et table de craft 3x3 (issue #498)
 
-## Lot jeux 0.1.962 : vrais donjons, textures d'armure par piece, villageois lies a leur maison
+Base main 0.1.958 (`882e97ba`) pour le rejeu, puis fusion de main 0.1.959
+(`a9fa9547`, lot Explorateur et autre lot WinCraft 0.1.958/0.1.959) et
+passage en 0.1.960 ; l'ISO 0.1.960 est reconstruite apres la fusion, sans
+nouveau rejeu complet (voir la note en fin de section).
 
-Base : main 0.1.959 (`a9fa9547`, lot Explorateur) ; version portee a
-**0.1.962** (0.1.960 et 0.1.961 n'existent pas dans ce lot). Les trois points
+- **Cause des 12 echecs de `wincraft-test.py`** : dans `wincraft_ui.cpp`,
+  `wcui_mouse_frame` deposait la pile tenue par la souris des que le bouton
+  etait relache, sans avoir vu un glisser. Un clic rapide relache puis deplace
+  entre deux trames deposait donc la pile sur la case suivante (piles fantomes
+  dans la grille : le four, la pioche, la porte puis le coffre et la sauvegarde
+  echouaient en cascade). Correctif : `g_drag_moved` ; le depot n'a lieu que si
+  le pointeur a ete vu sur une autre case bouton enfonce. Le vrai
+  glisser-deposer (teste par le harnais) fonctionne toujours.
+- **Etat de la grille** : a la fermeture de l'ecran (E ou Echap), les piles
+  restantes de la grille de craft reviennent a l'inventaire (journal
+  `wincraft: grid returned <objet>`) au lieu de rester cachees, comme sous
+  Minecraft ; l'etat du glisser est remis a zero.
+- **Recettes 3x3** : le rognage sur la boite englobante acceptait deja les
+  motifs decales dans la grille (anneau four/coffre, L escaliers aux quatre
+  coins) ; `match_grid` essaie maintenant aussi le motif miroir gauche-droite
+  comme Minecraft (hache a gauche ou a droite, epee, escalier), le test hote
+  `wincraft_logic_test` couvre decalage, miroir et anneau. La consomme de
+  chaque case reste 1 objet par fabrication.
+- **Fabrique** : cuisson du minerai de fer (lingot de fer), du minerai d'or,
+  du sable (verre), du cobblestone (pierre) et de la viande crue (boeuf, porc,
+  poulet), 150 ticks par cuisson, 1 unite de combustible consommee par cuisson
+  (charbon = 8 unites), sortie bloquee quand la pile de sortie est pleine,
+  `smelted` conserve dans la sauvegarde. Verifie par le test et le test hote.
+- **Cas du harnais corriges, sans en supprimer aucun** :
+  - `wincraft-test.py` : le second placement creatif verifie que la pile ne
+    baisse pas (un bloc de terre tombe peut etre ramasse entre-temps et
+    faire passer la pile de 4 a 5 ; une consommation la ferait baisser).
+  - `wincraft-test.py` : `place_at(..., keep=True)` pour les versements de
+    seau. Le repli `clean_spot` de `place_at` rappelait `tp_home` + `reaim`
+    apres avoir pose le liquide, donc le clic suivant ne visait plus la source
+    et le seau vide ne pouvait pas la reprendre (le cas echec « le seau vide
+    reprend la source »).
+  - `wincraft-test.py` (et fidelite/cheats/redstone/worlds) : le double clic
+    sur l'icone du Bureau est rejoue (jusqu'a 8 essais) s'il est perdu
+    pendant que le Bureau se pose apres l'assistant de premier demarrage ; l'assistant de premier
+    demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
+    cheats, redstone, worlds et games-test ; le double clic sur les icones
+    Tetris et Solitaire de games-test est rejoue de la meme facon.
+- **Tests sur `windclone-0.1.959.iso`** (`make -j4 windclone.iso` rc=0,
+  184 979 456 octets, sha256
+  `cae37b04625120d6384662e81293ff8635cfb6a4a263bdc5426c5d6b2bda4290`,
+  QEMU KVM, base main 0.1.958) :
+  - `wincraft-test.py` rc=0, 165 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
+    12 FAIL rc=1) ; le nombre de controles conditionnels varie de 1 ou 2
+    selon la graine (bloc au sol ramasse ou non, mobs hostiles observes) ;
+  - `wincraft-fidelite-test.py` rc=0, 59 PASS / 0 FAIL (avant 59/0 rc=0) ;
+  - `wincraft-cheats-test.py` rc=0, 66 PASS / 0 FAIL (avant 66/0 rc=0) ;
+  - `wincraft-redstone-test.py` rc=0, 19 PASS / 0 FAIL (avant 19/0 rc=0) ;
+  - `wincraft-worlds-test.py` rc=0, 22 PASS / 0 FAIL (avant 22/0 rc=0) ;
+  - `games-test.py` rc=0, 33 PASS / 0 FAIL ;
+  - `test-python.py` rc=0, `PYTHON TEST OK (90 script markers, MicroPython
+    via /bin/sh)` ; `tar_tests` rc=0, 261 passed / 0 failed ;
+  - `build/wincraft_logic_test` rc=0 (`wincraft_logic_test: OK`).
+- **Limites** : le combustible reste le charbon (pas de bois ni de seau de
+  lave) ; la cuisson s'arrete quand la pile de sortie est pleine ; pas de
+  fumee ni de son de four ; le test du four reste sur le minerai de fer.
+- **Note sur main** : les lots 0.1.954 et 0.1.955 avaient casse la
+  construction (version.h sans version_base.h, mkinitrd.sh non executable) ;
+  le lot noyau 0.1.956/0.1.957 de main l'a repare avant ce lot, qui n'a donc
+  plus qu'a passer en 0.1.959 dans `version.h` (0.1.958 pris par le lot Gestionnaire des taches). En revanche, l'allocation
+  paresseuse des tampons de WinCraft (~49 Mio par kmalloc, lot 0.1.957) ne
+  tenait pas dans la zone de grands blocs de 48 Mio (`OOM kmalloc 18350080
+  bytes (large VA area full)`, puis `wincraft: memoire insuffisante pour le
+  monde`, le jeu ne s'ouvrait plus) : ce lot porte le tas noyau a 128 Mio
+  (16 Mio slabs + 112 Mio grands blocs) dans `src/kernel/mm/kmalloc.c`.
+- **Fusion et limites** : le rejeu complet ci-dessus a ete fait sur
+  `windclone-0.1.959.iso` (sha256
+  `cae37b04625120d6384662e81293ff8635cfb6a4a263bdc5426c5d6b2bda4290`) ;
+  la fusion avec main 0.1.959 apporte l'autre lot WinCraft 0.1.958 (coffres,
+  armure des mobs, villages, donjons) et l'Explorateur 0.1.959, plus le meme
+  tas noyau a 128 Mio (valeur identique) ; l'ISO 0.1.960 reconstruite apres
+  fusion (`windclone-0.1.960.iso`, 185 008 128 octets, sha256
+  `5b81aaac9d49fca720c4c51ef828194ca7c039cff84d5d1dd5fec0c3d2c501fe`,
+  `make -j4 windclone.iso` rc=0, `wincraft_logic_test` OK) n'a pas ete
+  rejouee. La file GitHub Actions est saturee : la
+  release v0.1.960 peut rester sans actifs.
+
+## Lot jeux 0.1.963 : vrais donjons, textures d'armure par piece, villageois lies a leur maison
+
+Base : main 0.1.962 (`53950116`, lot cmd 24), apres fusion de main qui apporte
+le lot WinCraft 0.1.960 (fabrique et table de craft 3x3) ; version portee a
+**0.1.963** (0.1.962 etait deja pris par le lot cmd 24). Les trois points
 faibles du lot 0.1.958 sont corriges, plus la capture de village.
 
 - **Donjons enterres complets** (`build_dungeon`, `dg_room`, `dg_corridor`,
@@ -4014,10 +4098,10 @@ faibles du lot 0.1.958 sont corriges, plus la capture de village.
   errent comme avant.
 - **Capture de village** : `/fly` seul ne retombe plus au sol (l'ancien
   script envoyait `/gamemode creative` puis `/fly`, ce qui basculait le vol
-  en arriere et faisait chuter la camera). `tools/shots/wincraft-962-shots.py`
+  en arriere et faisait chuter la camera). `tools/shots/wincraft-963-shots.py`
   utilise `/fly` en survol, teleporte la camera au-dessus du carrefour du
   village de la graine 2024 et ecrit une vue d'ensemble
-  `docs/screenshots/wincraft-0.1.962-village.png` (camera stable a y=52
+  `docs/screenshots/wincraft-0.1.963-village.png` (camera stable a y=52
   pendant toute la prise de vue, village centre sur le carrefour). Le
   villageois nait centre dans une case libre a l'ouest du poste de travail
   (plus de chevauchement avec le lit), les coordonnees locales de sa maison,
@@ -4025,16 +4109,21 @@ faibles du lot 0.1.958 sont corriges, plus la capture de village.
   "a son poste" a 1,25 bloc du bloc de metier ou du lit (un lit est solide).
 - **Tests** : `make -j1 test-cxx` rc=0 (`wincraft_logic_test: OK`, 107
   recettes, ids d'objets/blocs verifies, 4 recettes d'armure en or, `/armor
-  gold` et `/armortest ... gold` parses) ; `wincraft-962-test.py` rc=0
-  (PASS ci-dessus : les 4 materiaux d'armure et leurs points, armure d'or
-  reduisant 8 degats a 4, donjon a 3 salles / 2 couloirs / 1 porte / profondeur
-  9-16, spawner et 5 coffres, 4 villageois lies, sommeil la nuit, reveil et
-  travail le jour, spawner qui fait apparaitre un monstre) ; les tests
-  existants adaptes aux ids d'objets decales de 1 (`wincraft-mobs-test.py`,
-  `wincraft-villagers-test.py`, `wincraft-chests-test.py`,
-  `wincraft-structures-test.py`, `wincraft-world-test.py`,
-  `wincraft-cheats-test.py`) restent PASS. Voir COORDINATION.md pour les
-  comptes et rc exacts du lot.
+  gold` et `/armortest ... gold` parses) ; `wincraft-963-test.py` 32 PASS
+  rc=0 (les 4 materiaux d'armure et leurs points, armure d'or reduisant 8
+  degats a 4 sur un zombie qui garde 16 pv, donjon a 3 salles / 2 couloirs /
+  1 porte / profondeur 9-16, spawner et 5 coffres, 4 villageois lies,
+  sommeil la nuit, reveil et travail le jour, spawner qui fait apparaitre un
+  monstre) ; `tools/shots/wincraft-963-shots.py` rc=0 (capture village,
+  camera y=52 -> 52 en survol) ; `check-icons.py` et `check-captures.py`
+  rc=0. Tests existants adaptes aux ids d'objets decales de 1 et rejoues
+  apres la fusion de main : `wincraft-structures-test.py` 16 PASS rc=0
+  (coffre du donjon le plus proche de la salle d'entree), `wincraft-villagers-test.py`
+  24 PASS rc=0, `wincraft-mobs-test.py` 48 PASS rc=0 (butin 258/259/220/260,
+  epee en fer 187, delai de frappe 90 s), `wincraft-chests-test.py` 46 PASS
+  rc=0, `wincraft-world-test.py` 33 PASS rc=0, `wincraft-cheats-test.py` 67
+  PASS rc=0 (nuit avant le test d'armure pour que le zombie ne brule pas).
+  Voir COORDINATION.md pour les comptes et rc exacts du lot.
 - **Limites** : la porte d'entree est en bois et s'ouvre a la main (pas de
   mecanisme a levier) ; le bloc spawner est cassable, nomme et donnable par `/give spawner`, mais il n'apparait que dans les donjons ; le donjon n'a
   pas de generateur par type de monstre (zombie ou squelette au hasard) ; les

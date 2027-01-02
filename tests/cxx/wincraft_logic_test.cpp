@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 107);  /* 103 of 0.1.944 + the four gold armor recipes (0.1.962) */
+    CHECK(c.n == 107);  /* 103 of 0.1.944 + the four gold armor recipes (0.1.963) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -157,6 +157,30 @@ int main()
     ch.sid[2] = WC_B_SAND; ch.sn[2] = 3;
     CHECK(ch.count(WC_B_DIRT) == 16 && ch.count(WC_B_SAND) == 3 && ch.total() == 19);
     CHECK(ch.count(0) == 0);
+
+    // 3x3 shapes at any offset in the grid, L stairs and the mirrored shape
+    { clear_grid(gid, gn);
+      /* crafting table shifted to the bottom right corner of the 3x3 grid */
+      int p[4] = { 4, 5, 7, 8 };
+      for (int k = 0; k < 4; k++) { gid[p[k]] = WC_B_PLANKS; gn[p[k]] = 1; }
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_CRAFTING_TABLE);
+      clear_grid(gid, gn); }
+    { clear_grid(gid, gn);
+      /* axe mirrored left-right: head on the right, sticks on the left */
+      gid[0] = WC_B_COBBLESTONE; gn[0] = 1;
+      gid[1] = WC_B_COBBLESTONE; gn[1] = 1;
+      gid[3] = WC_I_STICK; gn[3] = 1;
+      gid[4] = WC_B_COBBLESTONE; gn[4] = 1;
+      gid[6] = WC_I_STICK; gn[6] = 1;
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_STONE_AXE);
+      clear_grid(gid, gn); }
+    { clear_grid(gid, gn);
+      /* mirrored sword: stick at the bottom left instead of the bottom right */
+      gid[2] = WC_B_PLANKS; gn[2] = 1;
+      gid[4] = WC_B_PLANKS; gn[4] = 1;
+      gid[6] = WC_I_STICK; gn[6] = 1;
+      CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_WOOD_SWORD);
+      clear_grid(gid, gn); }
 
     // ---- furnace: input slot, fuel slot, output slot ----------------------
     CHECK(Furnace::result_of(WC_B_IRON_ORE) == WC_I_IRON_INGOT);
@@ -341,10 +365,12 @@ int main()
     clear_grid(gid, gn);
     for (int i = 0; i < 3; i++) { gid[i] = WC_B_WHITE_WOOL; gn[i] = 1; gid[3 + i] = WC_B_PLANKS; gn[3 + i] = 1; }
     CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_BED_BASE && on == 1);
-    // bucket: V of three iron ingots -> 1 empty bucket
+    // bucket: V of three iron ingots -> 1 empty bucket, table only
+    clear_grid(gid, gn);
+    for (int i = 0; i < 4; i++) { gid[i / 2 * 3 + i % 2] = WC_I_IRON_INGOT; gn[i / 2 * 3 + i % 2] = 1; }
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));   // no 2x2 iron recipe
     clear_grid(gid, gn); gid[0] = WC_I_IRON_INGOT; gn[0] = 1; gid[2] = WC_I_IRON_INGOT; gn[2] = 1;
     gid[4] = WC_I_IRON_INGOT; gn[4] = 1;
-    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
     CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BUCKET && on == 1);
     // lot 0.1.801 redstone: lever (stick over cobblestone), redstone torch
     // (redstone over stick), iron door (2x3 iron ingots -> 3 doors)
@@ -759,8 +785,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 265);   /* 260 of 0.1.951 + spawner block shift + 4 gold armor items 0.1.962 */
-    CHECK((int)WC_BLOCK_COUNT == 174);   /* 173 of 0.1.944 + monster spawner 0.1.962 */
+    CHECK((int)WC_ITEM_COUNT == 265);   /* 260 of 0.1.951 + spawner block shift + 4 gold armor items 0.1.963 */
+    CHECK((int)WC_BLOCK_COUNT == 174);   /* 173 of 0.1.944 + monster spawner 0.1.963 */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
           (int)WC_I_BOOK == (int)WC_I_LAPIS + 1 &&

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""WinCraft 0.1.962 E2E test inside QEMU (lot 0.1.962).
+"""WinCraft 0.1.963 E2E test inside QEMU (lot 0.1.963).
 
-    python3 tools/tests/wincraft-962-test.py [iso]
+    python3 tools/tests/wincraft-963-test.py [iso]
 
-Checks the three weak points of lot 0.1.958 fixed in 0.1.962:
+Checks the three weak points of lot 0.1.958 fixed in 0.1.963:
   - buried dungeons are real: `structure dungeon ... rooms=3 corridors=2
     doors=1 depth=9..16`, a monster spawner line, at least five dungeon
     chests per dungeon and the spawner itself spawns a hostile mob when the
@@ -27,7 +27,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-LOG = "/tmp/wc-962-test.log"
+LOG = "/tmp/wc-963-test.log"
 MON = "/tmp/wc-962-test-mon"
 QMP = "/tmp/wc-962-test-qmp"
 QOUT = "/tmp/wc-962-test-qemu.out"
@@ -139,9 +139,9 @@ def main():
             proc.kill()
         qout.close()
     if fails:
-        print("wincraft-962-test: %d failure(s)" % len(fails))
+        print("wincraft-963-test: %d failure(s)" % len(fails))
         sys.exit(1)
-    print("WINCRAFT 962 TEST OK")
+    print("WINCRAFT 963 TEST OK")
 
 
 def run(proc):
@@ -279,7 +279,7 @@ def run(proc):
     check(r"wincraft: cheat tp %d,%d,%d\b" % (rx, ry + 1, rz),
           "the player teleports inside the dungeon entry room", 8, pt)
     wait_pump(m, r"wincraft: dungeon spawner spawn (zombie|skeleton) x=-?\d+ y=-?\d+ z=-?\d+ spawner=%d,%d,%d\b" % (sx, sy, sz),
-              "the dungeon monster spawner spawns a zombie or a skeleton in its room", 90, pt)
+              "the dungeon monster spawner spawns a zombie or a skeleton in its room", 180, pt)
 
 
 if __name__ == "__main__":

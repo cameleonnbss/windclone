@@ -25,6 +25,7 @@
 #include "log.h"
 #include "serial.h"
 #include "string.h"
+#include "kmalloc.h"
 
 /* QEMU's SLIRP user-mode network hands the guest 10.0.2.15, answers for its
  * gateway at 10.0.2.2, replies to an ICMP echo sent there, and runs a BOOTP/
@@ -59,10 +60,36 @@ static int      req_port;
 static uint8_t  req_dst_ip[4];
 static int      req_dns_pending;
 static int      req_dns_done;
-/* Lot 23 : corps d'envoi 128 Kio (etait 64 Kio). */
-#define NET_REQ_POST_MAX 131072
-static char     req_post[NET_REQ_POST_MAX];
+/* Lot 24 : corps d'envoi jusqu'a 16 Mio (etait 128 Kio), tampon tas alloue
+ * a la demande et garde entre deux requetes. */
+#define NET_REQ_POST_MAX 16777216
+static char    *req_post;
+static int      req_post_cap;
 static int      req_post_len;
+static int net_post_ensure(int need)
+{
+    if (need <= req_post_cap)
+        return 1;
+    int cap = req_post_cap ? req_post_cap : 131072;
+    while (cap < need && cap < NET_REQ_POST_MAX)
+        cap *= 2;
+    if (cap > NET_REQ_POST_MAX)
+        cap = NET_REQ_POST_MAX;
+    if (need > cap)
+        return 0;
+    char *nb = (char *)kmalloc((size_t)cap);
+    if (nb == NULL)
+        return 0;
+    if (req_post != NULL) {
+        int cp = req_post_cap < need ? req_post_cap : need;
+        for (int i = 0; i < cp; i++)
+            nb[i] = req_post[i];
+        kfree(req_post);
+    }
+    req_post = nb;
+    req_post_cap = cap;
+    return 1;
+}
 /* Lot 17 : proxy HTTP (http://hote:port) et cible absolue de la requete. */
 static int      proxy_cfg_on;
 static char     proxy_cfg_host[64];
@@ -1247,7 +1274,8 @@ static int queue_request(int secure, const char *url, const char *dest,
     req_range_hi = range_hi;
     req_post_len = 0;
     if (post != 0 && postlen > 0) {
-        if (postlen > (int)sizeof req_post) postlen = (int)sizeof req_post;
+        if (postlen > NET_REQ_POST_MAX) postlen = NET_REQ_POST_MAX;
+        if (!net_post_ensure(postlen)) return 0;
         for (int i = 0; i < postlen; i++) req_post[i] = post[i];
         req_post_len = postlen;
     }
