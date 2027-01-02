@@ -3554,3 +3554,134 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   entraine en cascade les tests de four, porte, seau vide et l'etat de
   sauvegarde (`smelted: 0`). Journaux
   `captures/wincraft-0.1.935-local-*.log`.
+
+## Lot jeux 0.1.943 : Fortune, Toucher de soie, verrue replantable, finitions 0.1.893
+
+Base main 0.1.942 (`02d00a1a`).
+
+- **Fortune et Toucher de soie** : deux nouveaux enchantements de la table
+  (Fortune max III, Toucher de soie max I, outils et cisailles), portés
+  par `wc_fortune_mult` et `wc_silk_touch_block` dans `wincraft_logic.hpp`
+  et leurs copies C locales `wc_fortune_mult_c` / `wc_silk_touch_block_c`
+  dans `wincraft.c` (le moteur est en C). L'entier compacté garde 3 bits
+  par enchantement et passe de 7 à 9 enchantements (`WC_ENCH_N == 9`).
+  - Fortune multiplie le butin des minerais à lapis (4..8 × 1..(L+1)),
+    charbon, diamant et quartz (`fortune bonus block=N mult=M drop=D`).
+  - Toucher de soie fait tomber le bloc lui-même pour la pierre, l'herbe,
+    le verre, la glace, la bibliothèque, la glowstone, le grès et tous les
+    minerais (`silk touch block=N`), au lieu de leur item. Un outil trop
+    faible pour le minerai ne lâche toujours rien (Toucher de soie ne
+    contourne pas la règle de pioche).
+- **Correctif de génération** : la verrue du Nether était posée avant le
+  remplissage de la lave, qui l'écrasait presque toujours (d'où des
+  fenêtres à `wart=0`) ; elle est maintenant posée après, ce qui donne
+  des dizaines de plants par fenêtre (`wart=82` sur la graine de test,
+  63 à 96 selon la graine).
+- **Verrue du Nether replantable** : clic droit avec une verrue sur du
+  sable des âmes (ou sur la verrue, comme pour les graines) la replante
+  au-dessus, consomme l'objet hors créatif et journalise
+  `nether wart planted at x,y,z`. Le repiquage fonctionne comme dans
+  Minecraft (une verrue récoltée se replante). Les potions ne sont pas
+  encore là : WinCraft n'a ni alambic ni potions ; la verrue sert pour
+  l'instant à être replantée et récoltée, pas encore à brasser.
+- **Finitions 0.1.893** : le coût des offres de la table dit « 1 niveau »
+  au singulier et « N niveaux » au pluriel ; l'armure sur le bras est
+  vérifiée en capture (`docs/screenshots/wincraft-0.1.943-armor.png` :
+  casque, plastron, jambières et bottes en diamant visibles sur le bras
+  en vue subjective, peau entre les pièces) ; la profondeur du lapis
+  (Y 1..14, 14 chances sur 4096) est confirmée par
+  `tests/cxx/wincraft_caves_test.cpp`.
+- **Tests** : `make -j1 test-cxx` rc=0 (enchantements 9, Fortune,
+  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.943.iso`
+  (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
+  `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
+  28 PASS rc=0 (`wart=82`), `tools/shots/wincraft-943-shots.py` rc=0.
+  Les délais de quelques contrôles QEMU ont été élargis et le seuil fps
+  est passé à 3 (rendu logiciel 3 fps depuis le lot rendu 0.1.917).
+  Captures : `docs/screenshots/wincraft-0.1.943-enchanter.png` (table à
+  3 offres avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis,
+  niveau 20) et `docs/screenshots/wincraft-0.1.943-armor.png` (armure en
+  diamant sur le bras).
+- **Limites** : pas encore de potions ni d'alambic (la verrue est
+  replantable mais pas encore brassable) ; pas de villageois ni de table
+  de butin ; Toucher de soie ne couvre ni les feuilles, ni le gravier, ni
+  le sable (ils lâchent déjà leur bloc) ; pas d'enchantement Canalisation,
+  Éclair, Affinité aquatique, etc.
+
+## Lot jeux 0.1.944 : alambic et potions, effets temporises dans l'ATH
+
+Base main 0.1.943 (`9a2200ca`).
+
+- **Alambic** : nouveau bloc `WC_B_BREWING_STAND`, craft a l'etabli avec un
+  baton de blaze au-dessus de trois pierres (l'equivalent WinCraft de la
+  recette Minecraft a la pierre lisse ; il n'y a pas encore de bloc de
+  pierre lisse), texture derivee du cobblestone CC0, pioche recommandee.
+- **Fioles en verre** : trois blocs de verre en V donnent trois fioles a
+  l'etabli, comme dans Minecraft. Une fiole vide remplie sur un bloc d'eau
+  (clic droit) devient une **potion d'eau**.
+- **Brassage a l'alambic** (clic droit sur le bloc avec une fiole en main) :
+  l'alambic prend la fiole de la main, l'ingredient dont il a besoin dans
+  l'inventaire et consomme une poudre de blaze comme combustible (une de
+  plus pour la potion de force). Les recettes sont celles de Minecraft :
+  - potion d'eau + verrue du Nether = **potion etrange** ;
+  - potion etrange + larme de Ghast = **potion de soin** ;
+  - potion etrange + poudre de blaze = **potion de force** ;
+  - potion etrange + sucre = **potion de vitesse** ;
+  - potion de force ou de vitesse + poudre de redstone = **potion allongee**
+    (duree 8:00 au lieu de 3:00).
+  Si plusieurs ingredients sont presents, l'ordre est : larme de Ghast,
+  sucre, poudre de blaze pour la potion etrange, puis poudre de redstone.
+  L'interface est simplifiee par rapport a Minecraft : pas de grille a
+  3 fioles avec temps d'attente, le brassage est immediat et puise dans
+  l'inventaire. Les recettes, ingredients, durees et effets sont ceux du
+  jeu.
+- **Effets et consommation** (clic droit avec la potion en main, tient lieu
+  de boisson) : la potion est consommee et l'effet s'applique.
+  - **Soin** : rend 2 coeurs (4 points de vie) tout de suite.
+  - **Force** : +3 degats au corps a corps pendant 3:00 (8:00 allongee) ;
+    le journal affiche `strength bonus +3` a chaque coup porte.
+  - **Vitesse** : vitesse de marche x1,2 pendant 3:00 (8:00 allongee).
+  - Eau et potion etrange se boivent sans effet, comme dans Minecraft.
+  Les compteurs d'effet sont dans l'ATH : icone de fiole et temps restant
+  (mm:ss) en haut a droite, un cadre par effet actif (`HUD` :
+  `wcui_set_effects`). Le journal trace le debut, la fin et le temps
+  restant toutes les 2 secondes (`potion strength remaining=...`).
+- **Poudre de redstone** : le minerai de redstone donne maintenant 4 ou 5
+  poudres de redstone (regle Minecraft), multipliees par Fortune ; c'est
+  l'ingredient de duree. Plafond de l'inventaire inchange (64 par pile).
+- **Textures et icones** : l'alambic est un eclaircissement du cobblestone
+  CC0 ; les fioles (vide, eau, etrange, soin, force, vitesse) et les tas de
+  sucre, de poudre de redstone et la larme de Ghast sont des sprites 16x16
+  proceduraux ecrits dans `item_tex`, comme le levier et la torche de
+  redstone. Aucune nouvelle ressource externe, rien de non libre.
+- **Cheats** : `/brewtest` construit l'alambic a deux blocs et un bloc
+  d'eau a un bloc devant le joueur, avec 3 fioles, 4 verrues et 12 poudres
+  de blaze ; `/give` accepte `brewing_stand`/`alambic`, `glass_bottle`/
+  `fiole`, `potion_water`, `potion_awkward`, `potion_healing`,
+  `potion_strength`, `potion_strength_long`, `potion_speed`,
+  `potion_speed_long`, `sugar`, `ghast_tear`, `redstone_dust`.
+  Les identifiants numeriques des objets et blocs augmentent de 1 (bloc
+  alambic) puis de 11 nouveaux objets ; les tests existants qui citaient
+  les ids numeriques (fleche 219, ficelle 220, plume 221) sont mis a jour.
+- **Tests** : `make -j1 test-cxx` rc=0 (recettes de brassage, effets,
+  durees, bonus de force, facteur de vitesse, 4 ou 5 poudres de redstone,
+  recettes d'etabli de l'alambic et des fioles, ids et alias) ;
+  sur `windclone-0.1.944.iso` (build rc=0) :
+  `tools/tests/wincraft-potions-test.py` 22 PASS rc=0 (remplissage de la
+  fiole sur l'eau, potion etrange a la verrue, soin / force / vitesse,
+  allongement a la redstone, boisson et effets 9600 ticks, compteur qui
+  descend, potion d'eau sans effet, refus du sucre sans fiole) ;
+  tests existants toujours verts : `wincraft-cheats-test.py` 66 PASS rc=0,
+  `wincraft-nether-test.py` 28 PASS rc=0, `wincraft-world-test.py`
+  33 PASS rc=0 (ces deux derniers sur l'ISO 0.1.944 avant le dernier
+  ajustement de mise en page du texte d'effet, sans changement de logique) ;
+  `tools/ci/check-icons.py` et `tools/ci/check-captures.py` rc=0.
+  Captures : `docs/screenshots/wincraft-0.1.944-inventory.png` (inventaire
+  avec les fioles, sucre, larme de Ghast et poudre de redstone) et
+  `wincraft-0.1.944-alambic.png` (alambic, potion de soin en main, icones
+  d'effet force et vitesse avec le temps restant dans l'ATH).
+- **Limites** : pas encore de villageois ni de table de butin ; le sucre et
+  la larme de Ghast viennent pour l'instant de `/give` (aucune cane a sucre
+  ni aucun Ghast dans le monde) ; l'interface d'alambic est un clic droit
+  simplifie sans grille ; les potions jetables et les variantes II ne sont
+  pas la ; pas de particules de potion.

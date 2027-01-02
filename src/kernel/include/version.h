@@ -206,9 +206,25 @@
  * suppression de la source) et Maj+Suppr avec confirmation, renommage refuse
  * si vide ou caractere interdit, pied de fenetre elements + taille totale ;
  * scenario QEMU explorercopy. */
-/* 0.1.943 : navigateur, ecart Edge <dialog> : un dialogue ferme reste masque
+/* 0.1.943 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.942. */
+
+/* 0.1.944 : WinCraft lot jeux — alambic et potions (fioles en verre, potion
+ * d'eau, potion etrange a la verrue du Nether, soin, force, vitesse, duree
+ * allongee a la redstone), effets temporises avec icones dans l'ATH,
+ * consommation a la boisson, poudre de redstone du minerai de redstone. */
+/* 0.1.945 : Corbeille visible comme sous Windows — icone Bureau vide/pleine,
+ * fenetre Corbeille (nom, emplacement d'origine, date, taille, tri par date,
+ * total, Restaurer / Restaurer tout / Vider avec confirmation, refus si vide),
+ * menu contextuel Ouvrir / Vider la Corbeille, restauration avec dossiers
+ * recrees et renommage si homonyme ; scenario QEMU trashwindow. */
+/* 0.1.946 : navigateur, ecart Edge <dialog> : un dialogue ferme reste masque
  * et un dialogue ouvert s'affiche en boite bordee (compteurs dialog= et
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
- * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie. */
-#define WC_VERSION "0.1.943"
+ * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
+ * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
+#define WC_VERSION "0.1.946"
 #endif

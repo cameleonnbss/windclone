@@ -134,7 +134,7 @@ def game_wait(gt=0.2, pos=None, cap=25.0):
         time.sleep(0.05)
     return False
 
-def press_hold(m, button, gt=0.2, max_real=0.4):
+def press_hold(m, button, gt=0.2, max_real=0.9):
     """Hold a mouse button for gt seconds of game time (the 'wincraft: fps'
     lines: at 2 fps that is one frame, at 10 fps ten frames). While a menu
     screen is open (inventory, chest, crafting table, furnace) the game
@@ -358,11 +358,12 @@ def run(proc):
     time.sleep(1.5)
     m.shot("/tmp/wc-b8-play.ppm")
     fps = fps_values(log_text())
-    # the shared VM renders slowly (4 to 12 fps); the check is "frames keep
-    # coming", not an absolute frame rate: at least 5 samples, median >= 4 fps
+    # the shared VM renders slowly (3 to 12 fps since the 0.1.917 SSAA
+    # rendering); the check is "frames keep coming", not an absolute frame
+    # rate: at least 5 samples, median >= 3 fps
     med = sorted(fps)[len(fps) // 2] if fps else 0
     print("fps samples:", fps)
-    if len(fps) >= 5 and med >= 4:
+    if len(fps) >= 5 and med >= 3:
         print("PASS: frames rendered continuously (%d samples, median %d fps on the shared VM)" % (len(fps), med))
     else:
         fail("rendering stalled or too slow: median %r fps, samples %r" % (med, fps))
@@ -634,7 +635,7 @@ def run(proc):
 
     pos = len(log_text())
     m.qmp.chord("e")
-    check(r"wincraft: inventory opened", "E opens the inventory", 6, pos)
+    check(r"wincraft: inventory opened", "E opens the inventory", 20, pos)
     check(r"wincraft: cursor lock on", "the inventory screen locks its own cursor (cursor lock on)", 3, pos)
     time.sleep(0.4)
     g = get_layout(3, pos)
@@ -642,7 +643,7 @@ def run(proc):
 
     # move the oak log stack from the hotbar to storage slot 0
     lc(*g["hotbar"][1])
-    check(r"wincraft: picked Bûche de chêne", "clicking a slot picks up its stack", 2, pos)
+    check(r"wincraft: picked Bûche de chêne", "clicking a slot picks up its stack", 10, pos)
     lc(*g["storage"][10])
     # 7 oak logs -> 28 planks, one log placed by right click per craft
     for _ in range(7):
@@ -711,7 +712,7 @@ def run(proc):
     # put the crafted table in hotbar slot 1 (selected slot) for placing
     lc(*g["storage"][13])
     m.qmp.chord("1")
-    check(r"wincraft: hotbar slot Table de craft", "key 1 sends the held stack to hotbar slot 1", 2, pos)
+    check(r"wincraft: hotbar slot Table de craft", "key 1 sends the held stack to hotbar slot 1", 10, pos)
     lc(*g["storage"][13])             # put the swapped table back in its storage slot
     time.sleep(0.3)
     m.shot("/tmp/wc-b8-inventory.ppm")
@@ -769,7 +770,9 @@ def run(proc):
         if attempt_t:
             m.move_rel(3, 0)
             time.sleep(0.4)
+        wait_frames(2)
         press_hold(m, "right", 0.2)
+        wait_frames(1)
         try:
             wait_for(r"wincraft: crafting table opened", 25, pos)
             opened_t = True
@@ -787,17 +790,17 @@ def run(proc):
         prev = len(log_text())
         put_cells(g["storage"][11], ring)
         lc(*g["result"])
-        check(r"wincraft: crafted Coffre", "3x3 grid crafts a chest (8 planks ring)", 2, prev)
+        check(r"wincraft: crafted Coffre", "3x3 grid crafts a chest (8 planks ring)", 10, prev)
         lc(*g["storage"][15])
         prev = len(log_text())
         put_cells(g["storage"][11], [(0, 0), (0, 1)])
         lc(*g["result"])
-        check(r"wincraft: crafted Bâtons", "3x3 grid crafts sticks (vertical)", 2, prev)
+        check(r"wincraft: crafted Bâtons", "3x3 grid crafts sticks (vertical)", 10, prev)
         lc(*g["storage"][12])
         prev = len(log_text())
         put_cells(g["hotbar"][4], ring)
         lc(*g["result"])
-        check(r"wincraft: crafted Four", "3x3 grid crafts a furnace (8 cobblestone ring)", 2, prev)
+        check(r"wincraft: crafted Four", "3x3 grid crafts a furnace (8 cobblestone ring)", 10, prev)
         lc(*g["storage"][14])
         prev = len(log_text())
         put_cells(g["storage"][11], [(0, 0), (1, 0), (2, 0)])
@@ -806,12 +809,12 @@ def run(proc):
         rc(*g["cell"][(1, 2)])
         lc(*g["storage"][12])
         lc(*g["result"])
-        check(r"wincraft: crafted Pioche en bois", "3x3 grid crafts a wooden pickaxe", 2, prev)
+        check(r"wincraft: crafted Pioche en bois", "3x3 grid crafts a wooden pickaxe", 10, prev)
         lc(*g["storage"][16])
         prev = len(log_text())
         put_cells(g["storage"][11], [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)])
         lc(*g["result"])
-        check(r"wincraft: crafted Porte", "3x3 grid crafts a door (2x3 planks)", 2, prev)
+        check(r"wincraft: crafted Porte", "3x3 grid crafts a door (2x3 planks)", 10, prev)
         lc(*g["storage"][17])
         # ---- arrow keys drive the same slot cursor: Up/Left = previous slot,
         # Down/Right = next slot (keyboard.c sends them as ESC [ A/B/C/D) ----
@@ -858,7 +861,7 @@ def run(proc):
                 key_act(" ")                                    # put sticks back
                 key_nav(lambda kind, idx, name, n: kind == "out" and idx == 0)
                 key_act(" ")                                    # craft
-                if check(r"wincraft: crafted Pioche en bois", "keyboard crafts a wooden pickaxe in the 3x3 table", 2, prev):
+                if check(r"wincraft: crafted Pioche en bois", "keyboard crafts a wooden pickaxe in the 3x3 table", 10, prev):
                     key_nav(lambda kind, idx, name, n: kind == "inv" and idx == 16)
                     key_act(" ")                                # store the pickaxe
             else:
@@ -873,12 +876,12 @@ def run(proc):
     # ---- chest: move it to hotbar slot 9, place it, right-click it open --
     pos = len(log_text())
     m.qmp.chord("e")
-    wait_for(r"wincraft: inventory opened", 6, pos)
+    wait_for(r"wincraft: inventory opened", 20, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
     lc(*g["storage"][15])
     m.qmp.chord("9")
-    check(r"wincraft: hotbar slot Coffre", "chest moved to hotbar slot 9 with key 9", 2, pos)
+    check(r"wincraft: hotbar slot Coffre", "chest moved to hotbar slot 9 with key 9", 10, pos)
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory closed", 6, pos)
     m.qmp.chord("9")
@@ -888,7 +891,7 @@ def run(proc):
     pos = len(log_text())
     press_hold(m, "right", 0.2)
     if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
-        check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 2, pos)
+        check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 10, pos)
         time.sleep(0.4)
         g = get_layout(5, pos)
         time.sleep(0.3)
@@ -909,19 +912,19 @@ def run(proc):
         pos = len(log_text())
         m.qmp.chord("e")
         wait_for(r"wincraft: inventory closed", 6, pos)
-        check(r"wincraft: sfx chest_close", "closing the chest plays the chest sound", 2, pos)
+        check(r"wincraft: sfx chest_close", "closing the chest plays the chest sound", 10, pos)
 
     # ---- furnace: put it in hotbar slot 8, place it, cook iron ore ---
     pos = len(log_text())
     m.qmp.chord("8")
     time.sleep(0.3)
     m.qmp.chord("e")
-    wait_for(r"wincraft: inventory opened", 6, pos)
+    wait_for(r"wincraft: inventory opened", 20, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
     lc(*g["storage"][14])             # furnace stack from storage slot 4
     m.qmp.chord("8")
-    check(r"wincraft: hotbar slot Four", "furnace moved to hotbar slot 8 with key 8", 2, pos)
+    check(r"wincraft: hotbar slot Four", "furnace moved to hotbar slot 8 with key 8", 10, pos)
     lc(*g["storage"][10])             # put the swapped stack back if any
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory closed", 6, pos)
@@ -1027,7 +1030,7 @@ def run(proc):
     m.qmp.chord("3")
     time.sleep(0.3)
     m.qmp.chord("e")
-    wait_for(r"wincraft: inventory opened", 6, pos)
+    wait_for(r"wincraft: inventory opened", 20, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
     lc(*g["hotbar"][2])
@@ -1070,12 +1073,12 @@ def run(proc):
     m.qmp.chord("7")
     time.sleep(0.3)
     m.qmp.chord("e")
-    wait_for(r"wincraft: inventory opened", 6, pos)
+    wait_for(r"wincraft: inventory opened", 20, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
     lc(*g["storage"][17])
     m.qmp.chord("7")
-    if check(r"wincraft: hotbar slot Porte", "door moved to hotbar slot 7 with key 7", 2, pos):
+    if check(r"wincraft: hotbar slot Porte", "door moved to hotbar slot 7 with key 7", 10, pos):
         print("PASS: door selected in the hotbar")
     lc(*g["storage"][10])
     m.qmp.chord("e")
@@ -1114,13 +1117,13 @@ def run(proc):
     pos = len(log_text())
     press_hold(m, "right", 0.2)
     if check(r"wincraft: door opened", "right click opens the door", 5, pos):
-        check(r"wincraft: sfx door_open", "opening the door plays the door sound", 2, pos)
+        check(r"wincraft: sfx door_open", "opening the door plays the door sound", 10, pos)
         time.sleep(0.5)
         m.shot("/tmp/wc-b8-door.ppm")
         pos = len(log_text())
         press_hold(m, "right", 0.2)
         if check(r"wincraft: door closed", "right click closes the door again", 5, pos):
-            check(r"wincraft: sfx door_close", "closing the door plays the door sound", 2, pos)
+            check(r"wincraft: sfx door_close", "closing the door plays the door sound", 10, pos)
             m.move_rel(0, -95)    # raise the view: see the closed door from the side
             time.sleep(0.5)
             m.shot("/tmp/wc-b8-doorview.ppm")
@@ -1134,7 +1137,7 @@ def run(proc):
     def inv_storage():
         p0 = len(log_text())
         m.qmp.chord("e")
-        wait_for(r"wincraft: inventory opened", 6, p0)
+        wait_for(r"wincraft: inventory opened", 20, p0)
         time.sleep(0.3)
         mm = wait_for(r"wincraft: layout 3 x=(\d+) y=(\d+) w=(\d+) h=(\d+)", 8, p0)
         wx, wy, ww, wh = [int(v) for v in mm.groups()]
@@ -1786,7 +1789,7 @@ def run(proc):
     check(r"wincraft: cheat give \d+ 3\b", "three dirt given for the creative test", 8, pos)
     time.sleep(0.25)
     m.qmp.chord("e")
-    wait_for(r"wincraft: inventory opened", 6, pos)
+    wait_for(r"wincraft: inventory opened", 20, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
     kd = key_nav(lambda kind, idx, name, n: kind == "inv" and name == "Terre" and n >= 1)
@@ -1795,7 +1798,7 @@ def run(proc):
     else:
         key_act(" ")                                # pick the dirt on the cursor
     m.qmp.chord("2")
-    check(r"wincraft: hotbar slot Terre", "dirt moved to hotbar slot 2 with key 2", 2, pos)
+    check(r"wincraft: hotbar slot Terre", "dirt moved to hotbar slot 2 with key 2", 10, pos)
     lc(*g["storage"][10])   # park whatever stack was swapped out
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory closed", 6, pos)

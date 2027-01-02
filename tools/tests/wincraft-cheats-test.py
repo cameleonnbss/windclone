@@ -151,15 +151,15 @@ def run(proc):
     # lot 0.1.877: bow, arrow, string, feather; the bow fires an arrow
     pos = len(log_text())
     m.type_text("/give arrow 8\n")
-    check(r"wincraft: cheat give 218 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
+    check(r"wincraft: cheat give 219 8\b", "/give arrow 8 adds 8 arrows", 8, pos)
     m.type_text("/give string 4\n")
-    check(r"wincraft: cheat give 219 4\b", "/give string 4 adds 4 string", 8, pos)
+    check(r"wincraft: cheat give 220 4\b", "/give string 4 adds 4 string", 8, pos)
     m.type_text("/give feather 4\n")
-    check(r"wincraft: cheat give 220 4\b", "/give feather 4 adds 4 feathers", 8, pos)
+    check(r"wincraft: cheat give 221 4\b", "/give feather 4 adds 4 feathers", 8, pos)
     m.type_text("/mob villager 3\n")
     check(r"wincraft: mob spawn villager dist=3", "/mob villager 3 spawns a villager 3 blocks ahead", 8, pos)
     m.type_text("/hold bow 1\n")
-    check(r"wincraft: cheat hold 217 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
+    check(r"wincraft: cheat hold 218 1\b", "/hold bow 1 readies the bow in hand", 8, pos)
     txt = log_text()
     if ("wincraft: pointer captured" not in txt or
             txt.rfind("wincraft: pointer released") > txt.rfind("wincraft: pointer captured")):
@@ -317,7 +317,7 @@ def run(proc):
     zp = len(log_text())
     if spawn_flat("zombie", 2) is None:
         fail("the zombie for the armor test")
-    check(r"wincraft: armor reduced dmg=[23] to 1 points=15", "the iron armor lowers the zombie hit from 3 to 1", 30, zp)
+    check(r"wincraft: armor reduced dmg=[23] to 1 points=15", "the iron armor lowers the zombie hit from 3 to 1", 90, zp)
     check(r"wincraft: hurt zombie health=", "the zombie hurts the armored player", 8, zp)
 
     # critical hit while jumping and knockback: iron sword 8 -> 12 on a crit
@@ -366,13 +366,14 @@ def run(proc):
         tx, ty, tz = [int(v) for v in ms.groups()]
         pos = len(log_text())
         m.type_text("/hold bow 1\n")
-        wait_for(r"wincraft: cheat hold \d+ 1\b", 8, pos)
+        wait_for(r"wincraft: cheat hold \d+ 1\b", 20, pos)
         aim_at(tx, ty - 0.5, tz)
+        time.sleep(0.8)              # slow software rendering: let the aim frame land
         ep = len(log_text())
         m.qmp.button("right", True); time.sleep(0.1); m.qmp.button("right", False)
         check(r"wincraft: enchanting table opened",
-              "right click on the table opens the enchanting screen", 8, ep)
-        ml = wait_for(r"wincraft: layout 10 x=(\d+) y=(-?\d+) w=(\d+) h=(\d+)", 8, ep)
+              "right click on the table opens the enchanting screen", 20, ep)
+        ml = wait_for(r"wincraft: layout 10 x=(\d+) y=(-?\d+) w=(\d+) h=(\d+)", 20, ep)
         wx, wy, ww, wh = [int(v) for v in ml.groups()]
         px = wx + max(4, (ww - 352) // 2)
         py = wy + max(4, (wh - 332) // 2)

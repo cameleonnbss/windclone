@@ -3901,22 +3901,27 @@ static int ex_file_equal(const char *a, const char *b)
 static int ex_dir_equal(const char *src, const char *dst)
 {
     char sp[128], dp[128];
-    int sn = ex_len(src), dn = ex_len(dst);
+    const char *ss = src; while (*ss == '/') ss++;
+    const char *ds = dst; while (*ds == '/') ds++;
+    int sn = ex_len(ss), dn = ex_len(ds);
     if (sn < 1 || dn < 1 || sn > 120 || dn > 120) return 0;
-    for (int i = 0; i < sn; i++) sp[i] = src[i];
+    for (int i = 0; i < sn; i++) sp[i] = ss[i];
     sp[sn] = '/'; sp[sn + 1] = '\0';
-    for (int i = 0; i < dn; i++) dp[i] = dst[i];
+    for (int i = 0; i < dn; i++) dp[i] = ds[i];
     dp[dn] = '/'; dp[dn + 1] = '\0';
     unsigned sc = 0, dc = 0;
     for (uint64_t i = 0;; i++) {
         struct wc_dirent de;
         if (vfs_dirent(i, &de) < 0) break;
-        if (strncmp(de.name, sp, (size_t)sn + 1) == 0) {
+        /* vfs_dirent names carry the leading slash only in some stores. */
+        const char *dnm = de.name;
+        if (dnm[0] == '/') dnm++;
+        if (strncmp(dnm, sp, (size_t)sn + 1) == 0) {
             sc++;
-            const char *rel = de.name + sn + 1;
+            const char *rel = dnm + sn + 1;
             char b[128];
             int o = 0;
-            for (int k = 0; k < dn && o < 126; k++) b[o++] = dst[k];
+            for (int k = 0; dst[k] && o < 126; k++) b[o++] = dst[k];
             b[o++] = '/';
             for (int k = 0; rel[k] && o < 127; k++) b[o++] = rel[k];
             b[o] = '\0';
@@ -3926,7 +3931,7 @@ static int ex_dir_equal(const char *src, const char *dst)
                 return 0;
             }
         }
-        if (strncmp(de.name, dp, (size_t)dn + 1) == 0)
+        if (strncmp(dnm, dp, (size_t)dn + 1) == 0)
             dc++;
     }
     return sc == dc;
@@ -4068,9 +4073,27 @@ static int ex_dir_exists(const char *p)
     return 0;
 }
 
-/* Restore one trash item to its original path. When the original folder is
- * gone the restore is refused with a clear message instead of silently
- * recreating a tree the user removed. */
+/* Create the missing folders of an original path, top-down, the way
+ * Windows restores an item whose parent tree was removed. Returns how many
+ * folders were created. */
+static int ex_mkdir_p(const char *path)
+{
+    char acc[128];
+    int n = 0, made = 0;
+    if (!path || path[0] != '/') return 0;
+    for (int i = 0; path[i] && n < (int)sizeof acc - 1; i++) {
+        acc[n++] = path[i];
+        if (path[i] == '/' && i > 0) {
+            acc[n] = '\0';
+            if (!ex_dir_exists(acc) && vfs_mkdir(acc) >= 0) made++;
+        }
+    }
+    return made;
+}
+
+/* Restore one trash item to its original path. Missing folders of the
+ * original location are recreated; an existing homonym gets a " (2)" suffix
+ * through ex_move_path / WC_EEXIST handling below. */
 static int ex_restore_one(const char *trashpath)
 {
     char side[140];
@@ -4098,12 +4121,20 @@ static int ex_restore_one(const char *trashpath)
         if (parent[i] == '/') last = i;
     if (last >= 0) parent[last] = '\0';
     if (parent[0] && !ex_dir_exists(parent)) {
-        ex_status_set(tr("Emplacement d'origine introuvable"));
-        serial_write("trash: restore missing orig dir ");
+        int made = ex_mkdir_p(parent);
+        if (!ex_dir_exists(parent)) {
+            ex_status_set(tr("Emplacement d'origine introuvable"));
+            serial_write("trash: restore missing orig dir ");
+            serial_write(parent);
+            serial_write("\n");
+            klog("wm: explorer restore missing orig dir %s", parent);
+            return 0;
+        }
+        serial_write("trash: restore recreated dir ");
         serial_write(parent);
+        serial_write(" n=");
+        serial_write_dec((uint64_t)made);
         serial_write("\n");
-        klog("wm: explorer restore missing orig dir %s", parent);
-        return 0;
     }
     char dest[128];
     ex_copy(dest, (int)sizeof dest, orig);
@@ -4283,6 +4314,93 @@ static void ex_empty_trash(void)
     serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
     desktop_trash_changed();
+}
+
+/* --- Trash window API (desktop.c) ----------------------------------------
+ * These operate on /Corbeille directly, never on the focused Explorer
+ * instance, so the Recycle Bin window can restore or empty items while the
+ * Explorer shows another folder (or is closed). */
+
+int explorer_trash_restore_one(const char *trashpath)
+{
+    if (!trashpath || !trashpath[0]) return 0;
+    return ex_restore_one(trashpath);
+}
+
+static int ex_bin_name_skip(const char *nm)
+{
+    int l = ex_len(nm);
+    if (l > 5 && strcmp(nm + l - 5, ".orig") == 0) return 1;
+    if (strcmp(nm, ".wc-trash-meta") == 0) return 1;
+    return 0;
+}
+
+int explorer_trash_restore_all(void)
+{
+    const char *bin = tr("recycle_bin");
+    char items[EX_MAX][128];
+    int n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; n < EX_MAX; i++) {
+        if (vfs_dirent(i, &de) < 0) break;
+        char pref[40]; int pn = 0;
+        for (int k = 0; bin[k] && pn < 30; k++) pref[pn++] = bin[k];
+        pref[pn++] = '/'; pref[pn] = '\0';
+        const char *dn = de.name;
+        if (dn[0] == '/') dn++;
+        if (strncmp(dn, pref, (size_t)pn) != 0) continue;
+        const char *rest = dn + pn;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (nested || !rest[0] || ex_bin_name_skip(rest)) continue;
+        if (de.namelen >= (uint64_t)sizeof items[0]) continue;
+        ex_copy(items[n], (int)sizeof items[n], de.name);
+        n++;
+    }
+    int ok = 0, fail = 0;
+    for (int k = 0; k < n; k++) {
+        if (ex_restore_one(items[k])) ok++; else fail++;
+    }
+    serial_write("trash: restore all ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" failed=");
+    serial_write_dec((uint64_t)fail);
+    serial_write("\n");
+    disk_save();
+    desktop_trash_changed();
+    return ok;
+}
+
+int explorer_trash_empty(void)
+{
+    const char *bin = tr("recycle_bin");
+    char items[EX_MAX][128];
+    int n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; n < EX_MAX; i++) {
+        if (vfs_dirent(i, &de) < 0) break;
+        char pref[40]; int pn = 0;
+        for (int k = 0; bin[k] && pn < 30; k++) pref[pn++] = bin[k];
+        pref[pn++] = '/'; pref[pn] = '\0';
+        const char *dn = de.name;
+        if (dn[0] == '/') dn++;
+        if (strncmp(dn, pref, (size_t)pn) != 0) continue;
+        const char *rest = dn + pn;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (nested || !rest[0] || ex_bin_name_skip(rest)) continue;
+        if (de.namelen >= (uint64_t)sizeof items[0]) continue;
+        ex_copy(items[n], (int)sizeof items[n], de.name);
+        n++;
+    }
+    for (int k = 0; k < n; k++)
+        ex_remove_tree(items[k]);
+    disk_save();
+    serial_write("trash: emptied ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+    desktop_trash_changed();
+    return n;
 }
 
 int explorer_drop_move(const char *src, const char *folder, int copy)
