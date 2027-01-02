@@ -112,6 +112,7 @@ static int esc_p1, esc_p2, esc_semi;
 
 static void rebuild(void);
 static void log_sel(void);
+static void wp_sync_state(void);
 static void wp_page_dims(int *pw, int *ph)
 {
     int w = page_paper ? 12240 : 11906;
@@ -147,15 +148,6 @@ static void wp_page_apply(void)
     dirty = 1;
     wp_page_log("applied");
     rebuild();
-}
-
-static int prefix_w(char *s, int n)
-{
-    char save = s[n];
-    s[n] = '\0';
-    int w = gfx_text_ui_width(s);
-    s[n] = save;
-    return w;
 }
 
 static void wcopy(char *d, int cap, const char *s)
@@ -358,6 +350,112 @@ static void rebuild(void)
 static int has_sel(void) { return sel_anchor >= 0 && sel_anchor != caret; }
 static int sel_lo(void) { return sel_anchor < caret ? sel_anchor : caret; }
 static int sel_hi(void) { return sel_anchor < caret ? caret : sel_anchor; }
+
+/* Font size classes stored per character: 0 petite, 1 moyenne, 2 grande. */
+static int wp_size_pct(uint8_t s)
+{
+    return s == 0 ? 80 : (s == 2 ? 140 : 100);
+}
+
+static int wp_state_logged;
+static uint8_t wp_lf, wp_ls, wp_la;
+static int wp_lsel, wp_lslo, wp_lshi;
+
+/* Keep the format controls on the real state of the selection (or of the
+ * character at the caret when nothing is selected), then log it once per
+ * change. Every draw calls this before painting the toolbar. */
+static void wp_sync_state(void)
+{
+    if (has_sel()) {
+        int lo = sel_lo(), hi = sel_hi();
+        uint8_t f = 7;
+        for (int i = lo; i < hi; i++) f &= wp_fmt[i];
+        cur_fmt = f;
+        cur_size = wp_size[lo];
+        cur_align = wp_align[lo];
+        cur_list = wp_list[lo];
+        cur_indent = wp_indent[lo];
+    } else if (caret >= 0 && caret < len) {
+        cur_fmt = wp_fmt[caret];
+        cur_size = wp_size[caret];
+        cur_align = wp_align[caret];
+        cur_list = wp_list[caret];
+        cur_indent = wp_indent[caret];
+    }
+    int hs = has_sel() ? 1 : 0;
+    int slo = hs ? sel_lo() : -1, shi = hs ? sel_hi() : -1;
+    if (!wp_state_logged || cur_fmt != wp_lf || cur_size != wp_ls || cur_align != wp_la ||
+        hs != wp_lsel || slo != wp_lslo || shi != wp_lshi) {
+        wp_lf = cur_fmt; wp_ls = cur_size; wp_la = cur_align;
+        wp_lsel = hs; wp_lslo = slo; wp_lshi = shi;
+        wp_state_logged = 1;
+        serial_write("wordpad: state bold=");
+        serial_write_dec((uint64_t)((cur_fmt & 1) ? 1 : 0));
+        serial_write(" italic=");
+        serial_write_dec((uint64_t)((cur_fmt & 2) ? 2 : 0) / 2);
+        serial_write(" underline=");
+        serial_write_dec((uint64_t)((cur_fmt & 4) ? 1 : 0));
+        serial_write(" size=");
+        serial_write_dec((uint64_t)cur_size);
+        serial_write(" align=");
+        serial_write_dec((uint64_t)cur_align);
+        serial_write("\n");
+    }
+}
+
+static int wp_chunk_w(const char *t, int n, uint8_t f, uint8_t z)
+{
+    char tmp[512];
+    if (n > 511) n = 511;
+    for (int i = 0; i < n; i++) tmp[i] = (t[i] == '\t') ? ' ' : t[i];
+    tmp[n] = '\0';
+    int pct = wp_size_pct(z);
+    int w = (f & 2) ? gfx_text_ui_italic_width(tmp, pct) : gfx_text_ui_scaled_width(tmp, pct);
+    if (f & 1) w += 1;
+    return w;
+}
+
+static int wp_range_w(int s, int a, int b)
+{
+    int w = 0;
+    int i = a;
+    while (i < b) {
+        uint8_t f = wp_fmt[s + i], z = wp_size[s + i];
+        int j = i;
+        char tmp[512]; int tn = 0;
+        while (j < b && wp_fmt[s + j] == f && wp_size[s + j] == z && tn < 511) {
+            tmp[tn++] = (buf[s + j] == '\t') ? ' ' : buf[s + j];
+            j++;
+        }
+        w += wp_chunk_w(tmp, tn, f, z);
+        i = j;
+    }
+    return w;
+}
+
+static void wp_draw_chunk(int x, int y, const char *t, int n, uint8_t f, uint8_t z, uint32_t rgb)
+{
+    if (n <= 0) return;
+    char tmp[512];
+    if (n > 511) n = 511;
+    for (int i = 0; i < n; i++) tmp[i] = (t[i] == '\t') ? ' ' : t[i];
+    tmp[n] = '\0';
+    int pct = wp_size_pct(z);
+    int bold = (f & 1) != 0;
+    if (f & 2) {
+        gfx_text_ui_italic(x, y, tmp, rgb, pct);
+        if (bold) gfx_text_ui_italic(x + 1, y, tmp, rgb, pct);
+    } else {
+        gfx_text_ui_scaled(x, y, tmp, rgb, pct);
+        if (bold) gfx_text_ui_scaled(x + 1, y, tmp, rgb, pct);
+    }
+    if (f & 4) {
+        int w = wp_chunk_w(tmp, n, f, z);
+        int uy = y + (12 * pct) / 100;
+        gfx_fill(x, uy, w, pct >= 120 ? 2 : 1, rgb);
+    }
+}
+
 
 static int delete_sel(void)
 {
@@ -634,6 +732,47 @@ static int build_rtf(char *out, int cap)
     return o;
 }
 
+/* Count the rich attributes of the document (printable characters only)
+ * and the alignment of each non-empty paragraph. */
+static void wp_log_rich(const char *tag)
+{
+    int bold = 0, ital = 0, und = 0, small = 0, medium = 0, large = 0;
+    int alef = 0, acen = 0, arig = 0, ajust = 0;
+    for (int i = 0; i < len; i++) {
+        if (buf[i] == '\n') continue;
+        if (wp_fmt[i] & 1) bold++;
+        if (wp_fmt[i] & 2) ital++;
+        if (wp_fmt[i] & 4) und++;
+        if (wp_size[i] == 0) small++;
+        else if (wp_size[i] == 2) large++;
+        else medium++;
+    }
+    int p = 0;
+    while (p < len) {
+        int e = wp_para_end(p);
+        if (e > p) {
+            if (wp_align[p] == 0) alef++;
+            else if (wp_align[p] == 1) acen++;
+            else if (wp_align[p] == 2) arig++;
+            else ajust++;
+        }
+        p = e < len ? e + 1 : len;
+    }
+    serial_write("wordpad: rich ");
+    serial_write(tag);
+    serial_write(" bold="); serial_write_dec((uint64_t)bold);
+    serial_write(" italic="); serial_write_dec((uint64_t)ital);
+    serial_write(" underline="); serial_write_dec((uint64_t)und);
+    serial_write(" size_small="); serial_write_dec((uint64_t)small);
+    serial_write(" size_medium="); serial_write_dec((uint64_t)medium);
+    serial_write(" size_large="); serial_write_dec((uint64_t)large);
+    serial_write(" align_left="); serial_write_dec((uint64_t)alef);
+    serial_write(" align_center="); serial_write_dec((uint64_t)acen);
+    serial_write(" align_right="); serial_write_dec((uint64_t)arig);
+    serial_write(" align_justify="); serial_write_dec((uint64_t)ajust);
+    serial_write("\n");
+}
+
 static void save_to(const char *path, int rtf)
 {
     char target[160];
@@ -654,6 +793,7 @@ static void save_to(const char *path, int rtf)
             log_path("saved", target, rn);
             serial_write("wordpad: format rtf\n");
             wp_log_format("saved");
+            wp_log_rich("saved");
             wp_page_log("saved");
         }
     } else {
@@ -667,6 +807,7 @@ static void save_to(const char *path, int rtf)
         wcopy(status, (int)sizeof status, tr("wordpad_save_failed"));
         return;
     }
+    disk_save();
     wcopy(filename, sizeof filename, target);
     has_file = 1;
     dirty = 0;
@@ -886,6 +1027,7 @@ static void open_path(const char *path)
                tmp[2] == 'r' && tmp[3] == 't' && tmp[4] == 'f')) {
         len = load_rtf(tmp, n);
         wp_log_format("loaded");
+        wp_log_rich("loaded");
     } else {
         len = n < WP_MAX - 1 ? n : WP_MAX - 1;
         for (int i = 0; i < len; i++) buf[i] = tmp[i];
@@ -920,6 +1062,7 @@ void wordpad_open(const char *path)
     preview_page = 0;
     preview_pages = 1;
     esc_state = 0;
+    wp_state_logged = 0;
     wp_page_defaults();
     wp_image_clear();
     wp_table_clear();
@@ -1353,6 +1496,7 @@ void wordpad_ctx_action(int action)
 
 static void log_sel(void)
 {
+    wp_sync_state();
     if (has_sel()) {
         serial_write("wordpad: selection ");
         serial_write_dec((uint64_t)sel_lo());
@@ -1594,7 +1738,7 @@ void wordpad_key(int ch)
     if (esc_state == 1) {
         if (ch == '[') { esc_state = 2; esc_p1 = esc_p2 = esc_semi = 0; return; }
         esc_state = 0;
-        if (ch == 27) { sel_anchor = -1; return; }
+        if (ch == 27) { sel_anchor = -1; wp_sync_state(); return; }
     } else if (esc_state == 2) {
         if (ch >= '0' && ch <= '9') {
             if (esc_semi) esc_p2 = esc_p2 * 10 + (ch - '0');
@@ -1603,7 +1747,7 @@ void wordpad_key(int ch)
         }
         if (ch == ';') { esc_semi = 1; return; }
         esc_state = 0;
-        int shift = esc_semi && (esc_p2 == 2 || esc_p2 == 4); /* xterm: 1;2C */
+        int shift = esc_semi && esc_p2 > 0 && (((esc_p2 - 1) & 1) != 0); /* xterm: 1;2C */
         if (shift) { if (sel_anchor < 0) sel_anchor = caret; }
         else sel_anchor = -1;
         rebuild();
@@ -1641,6 +1785,23 @@ void wordpad_key(int ch)
         return;
     }
     if (ch == 22) { paste_clip(); rebuild(); return; } /* Ctrl+V */
+    if (ch == 2 || ch == 21) {                /* Ctrl+B bold, Ctrl+U underline */
+        int idx = ch == 2 ? 0 : 2;
+        wp_sync_state();
+        int on = (cur_fmt & (1 << idx)) == 0;
+        if (on) cur_fmt |= (uint8_t)(1 << idx); else cur_fmt &= (uint8_t)~(1 << idx);
+        if (has_sel()) {
+            int lo = sel_lo(), hi = sel_hi();
+            for (int i = lo; i < hi; i++) {
+                if (on) wp_fmt[i] |= (uint8_t)(1 << idx);
+                else wp_fmt[i] &= (uint8_t)~(1 << idx);
+            }
+            dirty = 1;
+        }
+        serial_write("wordpad: fmt toggle\n");
+        wp_sync_state();
+        return;
+    }
     if (ch == 9) { dlg_open(4); return; }     /* Ctrl+I / Tab: image */
     if (ch == 19) { /* Ctrl+S */
         if (has_file) save_to(filename, ends_ci(filename, ".rtf"));
@@ -1682,6 +1843,7 @@ void wordpad_key(int ch)
 void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
+    wp_sync_state();
     if (preview_mode) {
         (void)wh;
         int rx = mx - wx, ry = my - wy;
@@ -1871,45 +2033,61 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (rel < 90) {
             int idx = rel / 30;
             if (idx >= 0 && idx < 3) {
-                cur_fmt ^= (1 << idx);
-                /* apply to selection if any */
+                int on = (cur_fmt & (1 << idx)) == 0;
+                if (on) cur_fmt |= (uint8_t)(1 << idx);
+                else cur_fmt &= (uint8_t)~(1 << idx);
                 if (has_sel()) {
                     int lo = sel_lo(), hi = sel_hi();
-                    for (int i = lo; i < hi; i++) wp_fmt[i] ^= (1 << idx);
+                    for (int i = lo; i < hi; i++) {
+                        if (on) wp_fmt[i] |= (uint8_t)(1 << idx);
+                        else wp_fmt[i] &= (uint8_t)~(1 << idx);
+                    }
                     dirty = 1;
                 }
                 serial_write("wordpad: fmt toggle\n");
+                wp_sync_state();
                 return;
             }
         } else if (rel >= 94 && rel < 172) {
             int idx = (rel - 94) / 26;
             if (idx >= 0 && idx < 3) {
-                cur_size = idx;
+                cur_size = (uint8_t)idx;
                 if (has_sel()) {
                     int lo = sel_lo(), hi = sel_hi();
                     for (int i = lo; i < hi; i++) wp_size[i] = cur_size;
                     dirty = 1;
                 }
                 serial_write("wordpad: size change\n");
+                wp_sync_state();
                 return;
             }
         } else if (rel >= 178 && rel < 254) {
             int idx = (rel - 178) / 19;
             if (idx >= 0 && idx < 4) {
                 cur_align = (uint8_t)idx;
+                int first, last;
                 if (has_sel()) {
                     int lo = sel_lo(), hi = sel_hi();
-                    for (int i = lo; i < hi; i++) wp_align[i] = cur_align;
+                    first = wp_para_start(lo);
+                    last = wp_para_start(hi > lo ? hi - 1 : hi);
                 } else {
-                    /* apply to the current paragraph */
-                    int start = wp_para_start(caret), end = wp_para_end(start);
-                    for (int i = start; i < end; i++) wp_align[i] = cur_align;
+                    first = wp_para_start(caret);
+                    last = first;
+                }
+                int p = first;
+                for (;;) {
+                    int e = wp_para_end(p);
+                    for (int i = p; i < e; i++) wp_align[i] = cur_align;
+                    if (e < len) wp_align[e] = cur_align;
+                    if (p >= last || e >= len) break;
+                    p = e + 1;
                 }
                 dirty = 1;
                 serial_write("wordpad: align change\n");
                 serial_write("wordpad: align value ");
                 serial_write_dec((uint64_t)cur_align);
                 serial_write("\n");
+                wp_sync_state();
                 return;
             }
         }
@@ -1985,7 +2163,7 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
         caret = vstart[row] + col;
         if (caret > len) caret = len;
         sel_anchor = -1;
-        if (caret < len) { cur_align = wp_align[caret]; cur_list = wp_list[caret]; cur_indent = wp_indent[caret]; }
+        wp_sync_state();
         slog("caret", caret);
     }
 }
@@ -2091,6 +2269,7 @@ void wordpad_draw(int x, int y, int w, int h)
 {
     if (!active) return;
     if (preview_mode) { wp_draw_preview(x, y, w, h); return; }
+    wp_sync_state();
     int paper_ratio = 1000;
     if (page_paper) paper_ratio = page_land ? 1331 : 1028;
     else paper_ratio = page_land ? 1414 : 1000;
@@ -2208,62 +2387,44 @@ void wordpad_draw(int x, int y, int w, int h)
         int area_w = (ax + aw - 8) - area_x;
         if (area_w < 20) area_w = 20;
         int align = (s < len) ? wp_align[s] : 0;
-        int last_para = (l == 0) || (s + l >= len) || (buf[s + l] == '\n');
         if (l > 0) {
-            char tmp[512];
-            int n = l < 511 ? l : 511;
-            for (int i = 0; i < n; i++) tmp[i] = (buf[s + i] == '\t') ? ' ' : buf[s + i];
-            tmp[n] = '\0';
-            int tw = prefix_w(tmp, n);
+            int tw = wp_range_w(s, 0, l);
             int tx = area_x;
             if (align == 1 && tw < area_w) tx = area_x + (area_w - tw) / 2;
             else if (align == 2 && tw < area_w) tx = area_x + area_w - tw;
-            int spaces = 0;
-            for (int i = 0; i < n; i++) if (tmp[i] == ' ') spaces++;
-            int justify = (align == 3 && !last_para && spaces > 0 && tw < area_w);
-            int extra = justify ? (area_w - tw) / spaces : 0;
-            if (extra < 0) extra = 0;
             if (slo >= 0 && shi > slo && s < shi && s + l > slo) {
                 int hs = slo > s ? slo - s : 0;
                 int he = shi < s + l ? shi - s : l;
-                int x0 = tx + prefix_w(tmp, hs);
-                int x1 = tx + prefix_w(tmp, he);
-                gfx_fill(x0, ly - 2, x1 - x0, 15, gfx_rgb(0xCC, 0xE4, 0xF7));
+                int x0 = tx + wp_range_w(s, 0, hs);
+                int x1 = tx + wp_range_w(s, 0, he);
+                gfx_fill(x0, ly - 2, x1 - x0 > 0 ? x1 - x0 : 1, 15, gfx_rgb(0xCC, 0xE4, 0xF7));
             }
-            if (justify) {
-                int curx = tx;
-                for (int i = 0; i < n; i++) {
-                    char one[2] = { tmp[i], 0 };
-                    if (tmp[i] != ' ') gfx_text_ui(curx, ly, one, gfx_rgb(0x1A, 0x1A, 0x1A));
-                    curx += gfx_text_ui_width(one) + (tmp[i] == ' ' ? extra : 0);
+            int cx = tx;
+            int i = 0;
+            while (i < l) {
+                uint8_t f = (s + i < len) ? wp_fmt[s + i] : 0;
+                uint8_t z = (s + i < len) ? wp_size[s + i] : 1;
+                int j = i;
+                char tmp[512]; int tn = 0;
+                while (j < l && (s + j >= len ||
+                       (wp_fmt[s + j] == f && wp_size[s + j] == z)) && tn < 511) {
+                    tmp[tn++] = (buf[s + j] == '\t') ? ' ' : buf[s + j];
+                    j++;
                 }
-            } else {
-                gfx_text_ui(tx, ly, tmp, gfx_rgb(0x1A, 0x1A, 0x1A));
+                wp_draw_chunk(cx, ly, tmp, tn, f, z, gfx_rgb(0x1A, 0x1A, 0x1A));
+                cx += wp_chunk_w(tmp, tn, f, z);
+                i = j;
             }
         }
         if (cl == li) {
             int col = caret - s;
             if (col < 0) col = 0;
             if (col > l) col = l;
-            char tmp2[512];
-            int n = col < 511 ? col : 511;
-            for (int i = 0; i < n; i++) tmp2[i] = buf[s + i] == '\t' ? ' ' : buf[s + i];
-            tmp2[n] = '\0';
-            char full[512];
-            int fn = l < 511 ? l : 511;
-            for (int i = 0; i < fn; i++) full[i] = (buf[s+i]=='\t')?' ':buf[s+i];
-            full[fn]='\0';
-            int fw = prefix_w(full, fn);
+            int lw = wp_range_w(s, 0, l);
             int tx = area_x;
-            if (align == 1 && fw < area_w) tx = area_x + (area_w - fw) / 2;
-            else if (align == 2 && fw < area_w) tx = area_x + area_w - fw;
-            int cx = tx + prefix_w(tmp2, n);
-            if (align == 3 && !last_para && fw < area_w) {
-                int total_spaces = 0, before_spaces = 0;
-                for (int i = 0; i < fn; i++) if (full[i] == ' ') total_spaces++;
-                for (int i = 0; i < n; i++) if (tmp2[i] == ' ') before_spaces++;
-                if (total_spaces > 0) cx += ((area_w - fw) / total_spaces) * before_spaces;
-            }
+            if (align == 1 && lw < area_w) tx = area_x + (area_w - lw) / 2;
+            else if (align == 2 && lw < area_w) tx = area_x + area_w - lw;
+            int cx = tx + wp_range_w(s, 0, col);
             gfx_fill(cx, ly - 1, 1, 14, gfx_rgb(0x00, 0x00, 0x00));
         }
     }

@@ -14270,7 +14270,7 @@ void desktop_key(int ev)
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
             if (fk == WIN_PAINT) { paint_key(27); painted_once = 0; break; }
             if (fk == WIN_MEDIA) {
-                mediawin_key(27);
+                mediawin_escape();
                 if (!mediawin_active()) close_window(fid); else painted_once = 0;
                 break;
             }

@@ -150,6 +150,8 @@ int  gfx_text_mono_width(const char *s);
  * the glyph atlas is nearest-neighbour scaled so the text really changes size. */
 void gfx_text_ui_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
 int  gfx_text_ui_scaled_width(const char *s, int pct);
+void gfx_text_ui_italic(int x, int y, const char *s, uint32_t rgb, int pct);
+int  gfx_text_ui_italic_width(const char *s, int pct);
 void gfx_text_ui_big_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
 int  gfx_text_ui_big_scaled_width(const char *s, int pct);
 void gfx_text_ui_bold_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
