@@ -2104,7 +2104,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
 
-## Lot cmd 0.1.925 (issue #409)
+## Lot cmd 0.1.928 (issue #409)
 
 - Aucun code ni aucune ressource tiers ajoute : modifications originales
   WindClone (MIT) dans `shell.c`, `shell_findstr16.inc`, `net.c`, `tls.c`,
