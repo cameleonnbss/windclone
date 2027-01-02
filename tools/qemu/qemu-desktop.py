@@ -14090,7 +14090,7 @@ def run_explorercopy_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
         time.sleep(0.3)
         # The deleted file is really gone from /tmp before the restore.
-        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: redirect refused")
+        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: input refused")
         if "gamma-xyz" in seg:
             raise SystemExit("explorercopy: Renomme.md still in /tmp after Delete")
         seg = term_cmd("trash restore 1", r"Restored: /tmp/CopyDst/Renomme\.md")
