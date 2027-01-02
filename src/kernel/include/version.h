@@ -171,15 +171,51 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-/* 0.1.927 : noyau multiprocesseur, ordonnanceur par coeur et vol de travail :
- * etat courant, masques READY et pile/TSS/ancrages par coeur, tick LAPIC
- * periodique sur les AP, migration READY entre coeurs, kill differe d'un
- * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
- * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
- * kill -9 sur le second coeur) et -smp 1. */
-/* 0.1.930 : Explorateur, vue Tuiles reelle : icone selon le type (dossier,
- * texte, image, executable), nom complet et taille lisible sous chaque
- * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
- * courant et la selection ; scenario QEMU explorerview et capture. */
-#define WC_VERSION "0.1.930"
+/* 0.1.911 : navigateur, lot usage quotidien (integre sur main 0.1.910) :
+ * historique complet (edge://history, date par entree, filtre, suppression
+ * unitaire, effacement total, persistance disque sans reactivation au
+ * redemarrage), plein ecran F11 / Echap (chrome, onglets et favoris masques,
+ * page sur tout l'ecran), apercu d'impression A4 pagine avec export PDF dans
+ * /Documents, et ouverture d'un lien en onglet arriere-plan par Ctrl+clic ou
+ * clic milieu. */
+/* 0.1.912 : base Unix, partage de fichiers en reseau : ftpd (USER/PASS sur
+ * /etc/shadow, anonyme si /etc/ftpusers l'autorise, PWD/CWD/LIST/RETR/STOR/
+ * DELE/MKD/RMD, PASV/EPSV, refus 550 de toute sortie de la racine) et client
+ * ftp (mode automatique/script et commandes interactives). */
+/* 0.1.913 : noyau multiprocesseur : detection ACPI MADT + APIC local, reveil
+ * des AP par INIT/SIPI, trampoline reel->32->64 bits, pile par coeur, memoire
+ * et tables partagees protegees par spinlocks (PMM, kmalloc, VFS, processus,
+ * serie), test de contention 2 coeurs sur 10 000 pages sans perte ni doublon,
+ * /proc/cpuinfo multi-coeurs ; preuves QEMU -smp 2 et -smp 1. */
+/* 0.1.914 : shell utilisable au quotidien : completion Tab (commandes du
+ * PATH, fichiers, dossiers, chemin partiel, liste au second Tab), historique
+ * persistant ~/.sh_history avec history, !!, !N, !$ et Ctrl+R, alias et
+ * unalias avec liste, export/set/unset/fonctions, expansion ~ et ~utilisateur
+ * lue dans /etc/passwd (cd, ls, redirections). */
+/* 0.1.915 : applis Windows 11 et fidelite : barres d'onglets et volet details
+ * de l'Explorateur translucides, Widgets meteo par requete reseau reelle,
+ * flou local en pleine resolution lisant aussi les fenetres au-dessus. */
+/* 0.1.916 : editeur de ligne du shell : curseur en milieu de ligne (fleches,
+ * Debut/Fin, Ctrl+A/E, Retour arriere, Suppr, Ctrl+K/U), fleches haut/bas
+ * pour l'historique, Ctrl+R avec apercu (Tab accepte, Echap restaure la
+ * ligne), historique !-N, !prefixe et !?mot, completion des chemins avec
+ * espaces echappes ou guillemets et des options connues (ls --all/--long). */
+/* 0.1.917 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
+ * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
+ * 64 %, textures SSAA trilineaires des le mip 0. */
+/* 0.1.918 : base Unix : options courtes et longues pour toutes les commandes
+ * du shell (ls, cp, mv, rm, mkdir, tar, grep, ps, find...), option deja
+ * presente non reproposee, -- seul liste tout, ligne longue redessinee sur
+ * plusieurs lignes, scenario invite unixsh4 + test hote pty. */
+/* 0.1.920 : navigateur, iframe avec JavaScript et viewport separes : contexte
+ * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
+ * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
+ * les scripts parent, tests edge-render3 et preuves release. */
+/* 0.1.925 : noyau et pilotes : stockage USB de masse (classe 0x08, transport
+ * BOT sur UHCI, commandes SCSI TEST UNIT READY, INQUIRY, READ CAPACITY,
+ * READ/WRITE 10 et SYNCHRONIZE CACHE), cle USB exposee en slot 5 `usb0`
+ * (ATA_MAX_DEV 6), volume FAT16 monte en D:, preuve QEMU dediee avec image
+ * disque attachee en usb-storage et persistance apres redemarrage ; rebase
+ * sur main 0.1.924. */
+#define WC_VERSION "0.1.925"
 #endif
