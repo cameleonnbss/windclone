@@ -17944,6 +17944,7 @@ void desktop_frame(void)
     if (++scan_counter >= 60) { desktop_scan_bureau(); scan_counter = 0; }
     if (!gfx_ready())
         return;
+    gfx_set_gamma(settings_brightness(), settings_night_light());
     notif_quiet_flush();
 
     int W = gfx_width();
@@ -19842,13 +19843,16 @@ void desktop_frame(void)
         draw_clock_ctx();
     draw_switcher(W, H);               /* and the switcher above everything */
     fileclip_draw(W, H);               /* overwrite prompt or progress window */
+    /* Night light and brightness keep their on-screen veil; the display
+     * gamma LUT in gfx_flip_rect() also dims the curve and warms the white
+     * point, so changing the slider changes the rendered picture for real. */
     if (settings_night_light())
-        gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
+        gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 40);
     {
         int br = settings_brightness();
         if (br < 100) {
-            int alpha = (100 - br) * 2;
-            if (alpha > 200) alpha = 200;
+            int alpha = ((100 - br) * 3) / 2;
+            if (alpha > 180) alpha = 180;
             if (alpha > 0) gfx_blend_rect(0, 0, W, H, C_BLACK, alpha);
         }
     }

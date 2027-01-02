@@ -175,3 +175,38 @@ l'écran principal (Droite / Gauche) et choix de l'écran principal (Écran 1 /
 `settings: screen position left|right`, `settings: screen primary 0|1` et
 `gfx: screens reconfigured second=WxH left|right primary=N` ; les réglages
 sont conservés dans `/settings.ini` (`mon2_pos`, `mon2_res`, `mon_primary`).
+
+## Panneaux rapides — 0.1.929
+
+- **Luminosité réelle (voile et gamma)** : le curseur des Réglages rapides
+  règle toujours `settings: brightness <n>` et repeint le voile sombre, et le
+  compositeur applique désormais une **LUT gamma d'affichage** dans
+  `gfx_flip_rect()` (`gfx_set_gamma`) au moment où chaque rectangle quitte le
+  tampon arrière pour l'écran. La LUT combine une pente linéaire (40 à 100 %)
+  et une courbe gamma croissante quand la luminosité baisse ; le tampon
+  arrière reste intact, donc chaque flip de zone est corrigé une seule fois.
+  Journal : `gfx: gamma brightness=<n> night=on|off lut=active|off`. Preuve
+  par captures réelles : luminance moyenne 140,9 à 100 % -> 27,5 à 25 %.
+- **Veilleuse** : en plus du voile chaud, la LUT gamma applique la teinte
+  chaude (rouge renforcé, vert 92 %, bleu 74 %) sans toucher au tampon
+  arrière ; journal `gfx: gamma brightness=100 night=on lut=active`. La
+  capture réelle montre un point blanc franchement chaud puis le retour à
+  l'identique (`night=off lut=off`).
+- **Son** : le curseur de volume appelle `settings_set_volume()` ->
+  `desktop_volume_set()` -> `audio_set_volume()`, qui écrit le niveau réel
+  dans le mixeur SB16 (`audio: mixer volume 70%`) ; le bouton muet coupe le
+  mixeur (`audio: mixer volume 0%`, `settings: sound muted`), l'icône du
+  plateau devient le haut-parleur barré et le rétablissement restaure le
+  volume mémorisé.
+- **Wi-Fi, Bluetooth, mode avion, Ne pas déranger** : chaque tuile appelle le
+  setter réel (`settings_set_wifi_on`, `settings_set_bt`,
+  `settings_set_airplane`, `settings_dnd_set`) et écrit `/settings.ini`. Le
+  mode avion coupe la carte réseau et les radios (`settings: reseau desactive`,
+  `wifi: radio off`), son arrêt les rétablit (`settings: reseau actif`,
+  `wifi: radio on`). Après redémarrage, `settings: quickset wifi=... bt=...
+  airplane=... brightness=... nightlight=... dnd=...` et `settings: sound
+  volume=70 muted=1` sont relus, la LUT est réappliquée et les tuiles
+  repartent de l'état enregistré.
+- **Preuve QEMU** : scénario `quickset923` (deux démarrages sur le même
+  disque, audio SB16 actif) rc=0 sur l'ISO 0.1.929 ; captures
+  `/tmp/wc-quickset923-{base,night,bright}.png`.

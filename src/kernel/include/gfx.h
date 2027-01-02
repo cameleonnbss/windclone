@@ -249,6 +249,11 @@ void gfx_get_clip(int *x, int *y, int *w, int *h);
 uint64_t gfx_flip(void);
 uint64_t gfx_flip_rect(int x, int y, int w, int h);
 
+/* Display gamma applied while the back buffer is pushed to the screen:
+ * brightness 0..100 (100 = identity) and night light warm tint (0/1).
+ * The back buffer stays untouched, so every damage flip is corrected once. */
+void gfx_set_gamma(int brightness, int night);
+
 /* --- physical screens (0.1.767) -------------------------------------
  * Screen 0 is the Limine framebuffer (1024x768 under QEMU std-vga). A QEMU
  * bochs-display PCI device (class 0x038000) is driven directly as screen 1,
