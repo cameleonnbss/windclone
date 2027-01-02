@@ -388,7 +388,10 @@ def _ext_inode_blocks(img, bs, raw, size, rep, ino):
     out = []
     flags = _le32(raw, 32)
     nblocks = (size + bs - 1) // bs
-    if (flags & 0x80000) and nblocks:
+    if flags & 0x80000:
+        if not nblocks:
+            return out
+
         def walk(node, guard=0):
             if len(node) < 12 or _le16(node, 0) != 0xF30A:
                 rep.err("inode %d: extent invalide" % ino)
@@ -544,6 +547,9 @@ def _cmd_fs_ext(img, path, repair, rep):
     inode_refs = {}
     inode_missing = set()
     dirs = []
+    badblock_issues = []
+    size_issues = []
+    inode_io = {}
     for ino in range(1, inodes + 1):
         g = (ino - 1) // ipg
         i = (ino - 1) % ipg
@@ -571,10 +577,11 @@ def _cmd_fs_ext(img, path, repair, rep):
         size = _le32(raw, 4)
         if (mode & 0xF000) == 0x8000:
             size |= _le32(raw, 108) << 32
+        inode_io[ino] = io
         blocks = _ext_inode_blocks(img, bs, raw, size, rep, ino)
         for b in blocks:
             if b < first or b >= bcount:
-                rep.err("inode %d: bloc %d hors bornes" % (ino, b))
+                badblock_issues.append((ino, b))
             else:
                 inode_refs.setdefault(b, []).append(ino)
         for field, label in ((8, "atime"), (12, "ctime"), (16, "mtime")):
@@ -588,16 +595,223 @@ def _cmd_fs_ext(img, path, repair, rep):
         if (mode & 0xF000) == 0x4000:
             dirs.append((ino, size, blocks, _le32(raw, 0x64)))
         if ino > 10 and size > len(blocks) * bs and (mode & 0xF000) in (0x4000, 0x8000):
-            rep.err("inode %d: taille %d > blocs alloues %d" % (ino, size, len(blocks) * bs))
+            size_issues.append((ino, size, len(blocks) * bs))
             if repair:
                 newsz = len(blocks) * bs
                 _put32(raw, 4, newsz)
                 if (mode & 0xF000) == 0x8000:
                     _put32(raw, 108, newsz >> 32)
                 img[io:io + 128] = raw
-                rep.fix("inode %d: taille tronquee a %d octets" % (ino, newsz))
+
+    # Chemins depuis la racine (inode 2) pour signaler chaque erreur.
+    edges = []
+    for ino, dsize, blocks, gen in dirs:
+        for blk in blocks:
+            if blk < first or blk >= bcount:
+                continue
+            data = _ext_read_block(img, bs, blk)
+            off = 0
+            while off + 8 <= bs:
+                cino = _le32(data, off)
+                rec = _le16(data, off + 4)
+                nl = data[off + 6]
+                if rec < 8 or off + rec > bs or (rec & 3):
+                    break
+                if cino and nl and 8 + nl <= rec:
+                    nm = bytes(data[off + 8:off + 8 + nl]).decode("utf-8", "replace")
+                    if nm not in (".", ".."):
+                        edges.append((ino, nm, cino))
+                off += max(rec, 8)
+    paths = {2: "/"}
+    for _ in range(len(dirs) + 2):
+        changed = False
+        for par, nm, cino in edges:
+            if par in paths and cino not in paths:
+                paths[cino] = (paths[par].rstrip("/") + "/" + nm)
+                changed = True
+        if not changed:
+            break
+
+    def pth(ino):
+        return paths.get(ino, "/inode-%d" % ino)
+
+    for ino, b in badblock_issues:
+        rep.err("chemin %s: inode %d entree vers un bloc inexistant %d" %
+                (pth(ino), ino, b))
+    for ino, size, maxsz in size_issues:
+        rep.err("chemin %s: inode %d taille %d > blocs alloues %d" %
+                (pth(ino), ino, size, maxsz))
+    if repair:
+        for ino, b in badblock_issues:
+            io2 = inode_io.get(ino)
+            if io2 is None:
+                continue
+            raw2 = bytearray(img[io2:io2 + 128])
+            mode2 = _le16(raw2, 0)
+            if mode2 & 0xF000:
+                if _le32(raw2, 32) & 0x80000:
+                    _put16(raw2, 40, 0xF30A)
+                    _put16(raw2, 42, 0)
+                    _put16(raw2, 44, 4)
+                    _put16(raw2, 46, 0)
+                    for k in range(48, 100):
+                        raw2[k] = 0
+                else:
+                    for k in range(40, 100):
+                        raw2[k] = 0
+                _put32(raw2, 4, 0)
+                if (mode2 & 0xF000) == 0x8000:
+                    _put32(raw2, 108, 0)
+                _put32(raw2, 28, 0)
+                img[io2:io2 + 128] = raw2
+                for k in list(inode_refs):
+                    if ino in inode_refs[k]:
+                        inode_refs[k] = [x for x in inode_refs[k] if x != ino]
+                        if not inode_refs[k]:
+                            del inode_refs[k]
+                rep.fix("chemin %s: inode %d bloc(s) inexistant(s) retires, fichier vide" %
+                        (pth(ino), ino))
+        for ino, size, maxsz in size_issues:
+            rep.fix("chemin %s: inode %d taille tronquee a %d octets" %
+                    (pth(ino), ino, maxsz))
+
+    # Double allocation : un meme bloc de donnees appartient a deux fichiers.
+    def find_free_block(referenced):
+        for g in range(groups):
+            gd = gds[g]
+            bm = _ext_read_block(img, bs, gd["bb"])
+            start = first + g * bpg
+            gb = min(bpg, bcount - start)
+            it_blocks = (ipg * inode_size + bs - 1) // bs
+            meta = set(range(0, gd_base // bs + 1))
+            meta.add(gd["bb"])
+            meta.add(gd["ib"])
+            meta.update(range(gd["it"], gd["it"] + it_blocks))
+            for idx in range(gb):
+                blk = start + idx
+                if blk in referenced or blk in meta:
+                    continue
+                if not (bm[idx >> 3] & (1 << (idx & 7))):
+                    return blk
+        return None
+
+    def remap_inode_block(ino, oldblk, newblk):
+        io2 = inode_io.get(ino)
+        if io2 is None:
+            return False
+        raw2 = bytearray(img[io2:io2 + 128])
+        if _le32(raw2, 32) & 0x80000:
+            entries = _le16(raw2, 42)
+            depth = _le16(raw2, 46)
+            if depth == 0:
+                for i in range(entries):
+                    e = 40 + 12 + i * 12
+                    if e + 12 > 100:
+                        break
+                    ln = _le16(raw2, e + 4) & 0x7FFF
+                    start = (_le16(raw2, e + 6) << 32) | _le32(raw2, e + 8)
+                    if start <= oldblk < start + ln:
+                        nb = newblk - (oldblk - start)
+                        _put16(raw2, e + 6, (nb >> 32) & 0xFFFF)
+                        _put32(raw2, e + 8, nb & 0xFFFFFFFF)
+                        img[io2:io2 + 128] = raw2
+                        return True
+            return False
+        for i in range(12):
+            if _le32(raw2, 40 + 4 * i) == oldblk:
+                _put32(raw2, 40 + 4 * i, newblk)
+                img[io2:io2 + 128] = raw2
+                return True
+        return False
+
+    for blk in sorted(inode_refs):
+        inos = sorted(set(inode_refs[blk]))
+        if len(inos) <= 1:
+            continue
+        rep.err("bloc %d alloue a plusieurs fichiers: %s" %
+                (blk, ", ".join(pth(i) for i in inos)))
+        if not repair:
+            continue
+        keeper = inos[0]
+        for dup in inos[1:]:
+            newblk = find_free_block(set(inode_refs) | {blk})
+            if newblk is None:
+                rep.err("bloc %d duplique: aucun bloc libre pour %s" % (blk, pth(dup)))
+                continue
+            data_src = bytes(_ext_read_block(img, bs, blk))
+            img[newblk * bs:(newblk + 1) * bs] = data_src
+            if remap_inode_block(dup, blk, newblk):
+                inode_refs.setdefault(newblk, []).append(dup)
+                inode_refs[blk] = [x for x in inode_refs[blk] if x != dup]
+                rep.fix("bloc %d duplique: %s copie sur le bloc %d" %
+                        (blk, pth(dup), newblk))
+            else:
+                rep.err("bloc %d duplique: pointeur de %s non reparé" % (blk, pth(dup)))
+                # Retire la reference dupliquee de l'inode : taille 0.
+                io2 = inode_io.get(dup)
+                if io2 is not None:
+                    raw2 = bytearray(img[io2:io2 + 128])
+                    for k in range(40, 100):
+                        raw2[k] = 0
+                    _put32(raw2, 4, 0)
+                    _put32(raw2, 28, 0)
+                    img[io2:io2 + 128] = raw2
+                    inode_refs[blk] = [x for x in inode_refs[blk] if x != dup]
+                    rep.fix("bloc %d duplique: %s vide" % (blk, pth(dup)))
+        if not inode_refs.get(blk):
+            inode_refs[blk] = [keeper]
 
     # Repertoires : entrees, orphelins, tailles.
+    def lost_add(cino, srcname):
+        """Ajoute une entree dans /lost+found (inode 11) ; renvoie son nom."""
+        lino = 11
+        if lino > inodes:
+            return None
+        gg = (lino - 1) // ipg
+        ii = (lino - 1) % ipg
+        if gg >= groups:
+            return None
+        io2 = gds[gg]["it"] * bs + ii * inode_size
+        raw = bytearray(img[io2:io2 + 128])
+        if (_le16(raw, 0) & 0xF000) != 0x4000:
+            return None
+        lsize = _le32(raw, 4)
+        lblocks = _ext_inode_blocks(img, bs, raw, lsize, rep, lino)
+        if not lblocks:
+            return None
+        lb = lblocks[0]
+        data = bytearray(_ext_read_block(img, bs, lb))
+        tmode = 0
+        tg = (cino - 1) // ipg
+        ti = (cino - 1) % ipg
+        if tg < groups:
+            tio = gds[tg]["it"] * bs + ti * inode_size
+            traw = img[tio:tio + 128]
+            if len(traw) >= 2:
+                tmode = _le16(traw, 0)
+        clean = srcname.encode("utf-8", "replace")[:180]
+        nm = ("#%d-" % cino).encode() + clean
+        newrec = (8 + len(nm) + 3) & ~3
+        off = 0
+        while off + 8 <= bs:
+            rec = _le16(data, off + 4)
+            if rec < 8 or off + rec > bs or (rec & 3):
+                break
+            used = (8 + data[off + 6] + 3) & ~3
+            if used < 8:
+                used = 8
+            if rec - used >= newrec:
+                _put32(data, off + used, cino)
+                _put16(data, off + 4, used)
+                _put16(data, off + used + 4, rec - used)
+                data[off + used + 6] = len(nm)
+                data[off + used + 7] = 2 if (tmode & 0xF000) == 0x4000 else 1
+                data[off + used + 8:off + used + 8 + len(nm)] = nm
+                img[lb * bs:(lb + 1) * bs] = data
+                return nm.decode("utf-8", "replace")
+            off += rec
+        return None
+
     def scan_dir(ino, blks, gen):
         for blk in blks:
             if blk < first or blk >= bcount:
@@ -610,8 +824,8 @@ def _cmd_fs_ext(img, path, repair, rep):
                 calc = _ext_dir_csum(seed, ino, gen, data)
                 if stored != calc:
                     csum_bad["dir"].add((ino, blk))
-                    rep.err("repertoire inode %d: checksum bloc %d invalide (0x%08x != 0x%08x)" %
-                            (ino, blk, stored, calc))
+                    rep.err("chemin %s: checksum bloc repertoire %d invalide (0x%08x != 0x%08x)" %
+                            (pth(ino), blk, stored, calc))
             off = 0
             dirty = False
             while off + 8 <= bs:
@@ -619,7 +833,7 @@ def _cmd_fs_ext(img, path, repair, rep):
                 rec = _le16(data, off + 4)
                 nl = data[off + 6]
                 if rec < 8 or off + rec > bs or (rec & 3):
-                    rep.err("repertoire inode %d: entree de longueur invalide a %d" % (ino, off))
+                    rep.err("chemin %s: entree de longueur invalide a %d" % (pth(ino), off))
                     if repair:
                         _put16(data, off + 4, bs - off)
                         rec = bs - off
@@ -628,15 +842,41 @@ def _cmd_fs_ext(img, path, repair, rep):
                         break
                 if cino:
                     if cino > inodes:
-                        rep.err("repertoire inode %d: entree vers inode %d hors bornes" % (ino, cino))
+                        rep.err("chemin %s: entree vers inode %d hors bornes" % (pth(ino), cino))
                         if repair:
                             _put32(data, off, 0)
                             dirty = True
                     elif nl == 0 or 8 + nl > rec:
-                        rep.err("repertoire inode %d: nom de longueur invalide (%d)" % (ino, nl))
+                        raw = bytes(data[off + 8:min(off + 8 + nl, off + rec)]).split(b"\x00")[0]
+                        rname = raw.decode("utf-8", "replace")
+                        if 8 + nl > rec:
+                            rep.err("chemin %s/%s: nom trop long (%d octets pour une entree de %d)" %
+                                    (pth(ino).rstrip("/"), rname, nl, rec))
+                        else:
+                            rep.err("chemin %s/%s: nom de longueur invalide (%d)" %
+                                    (pth(ino).rstrip("/"), rname, nl))
                         if repair:
+                            moved = None
+                            if 8 + nl > rec:
+                                gg = (cino - 1) // ipg
+                                ii = (cino - 1) % ipg
+                                if gg < groups:
+                                    ibm2 = _ext_read_block(img, bs, gds[gg]["ib"])
+                                    ioff = gds[gg]["it"] * bs + ii * inode_size
+                                    iraw = img[ioff:ioff + 128]
+                                    if (ibm2[ii >> 3] & (1 << (ii & 7))) and \
+                                            (len(iraw) >= 2 and _le16(iraw, 0) & 0xF000):
+                                        moved = lost_add(cino, rname[:200])
                             _put32(data, off, 0)
+                            data[off + 6] = 0
                             dirty = True
+                            if moved:
+                                reachable.add(cino)
+                                rep.fix("chemin %s/%s: entree deplacee dans /lost+found sous le nom %s" %
+                                        (pth(ino).rstrip("/"), rname, moved))
+                            else:
+                                rep.fix("chemin %s/%s: entree invalide retiree" %
+                                        (pth(ino).rstrip("/"), rname))
                     else:
                         name = bytes(data[off + 8:off + 8 + nl]).decode("utf-8", "replace")
                         if name not in (".", ".."):
@@ -647,18 +887,20 @@ def _cmd_fs_ext(img, path, repair, rep):
                             if gg < groups:
                                 ibm2 = _ext_read_block(img, bs, gds[gg]["ib"])
                                 if not (ibm2[ii >> 3] & (1 << (ii & 7))):
-                                    rep.err("repertoire inode %d: entree '%s' vers inode %d libre" % (ino, name, cino))
+                                    rep.err("chemin %s/%s: entree vers inode %d libre" %
+                                            (pth(ino).rstrip("/"), name, cino))
                                     if repair:
                                         ibm2[ii >> 3] |= (1 << (ii & 7))
                                         img[gds[gg]["ib"] * bs:(gds[gg]["ib"] + 1) * bs] = ibm2
                                         gds[gg]["freei"] = max(0, gds[gg]["freei"] - 1)
                                         _put16(gds[gg]["raw"], 14, gds[gg]["freei"])
                                         img[gds[gg]["off"]:gds[gg]["off"] + desc_size] = gds[gg]["raw"]
-                                        rep.fix("inode %d: bitmap inode marque alloue" % cino)
+                                        rep.fix("chemin %s/%s: bitmap inode marque alloue" %
+                                                (pth(ino).rstrip("/"), name))
                 off += max(rec, 8)
             if dirty:
                 img[blk * bs:(blk + 1) * bs] = data
-                rep.fix("repertoire inode %d: bloc %d repare" % (ino, blk))
+                rep.fix("chemin %s: bloc repertoire %d repare" % (pth(ino), blk))
     for ino, size, blocks, gen in dirs:
         scan_dir(ino, blocks, gen)
     # Le repertoire racine (inode 2) et tout inode reference sont valides.

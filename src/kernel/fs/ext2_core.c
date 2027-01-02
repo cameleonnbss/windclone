@@ -1563,6 +1563,132 @@ int ext2_chown(struct ext2_fs *fs, uint32_t ino, uint32_t uid, uint32_t gid)
     return inode_write_raw(fs, ino, raw);
 }
 
+/* --- rejeu du journal JBD2 (ext3/ext4) ---------------------------------- */
+static uint32_t jbe32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+static uint16_t jbe16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+static void jst32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+/* Traduit un bloc logique du journal (inode 8) en bloc physique. Le journal
+ * occupe des extents ou des pointeurs directs/simples ; c'est tout ce dont
+ * le rejeu minimal a besoin. */
+static int jblock_map(struct ext2_fs *fs, const uint8_t raw[128],
+                      uint32_t lbn, uint32_t *out)
+{
+    uint32_t flags = ld32(raw + 32);
+    if (flags & 0x80000u) {
+        const uint8_t *ex = raw + 40;
+        if (ld16(ex) != 0xF30Au) return -1;
+        uint16_t entries = ld16(ex + 2), depth = ld16(ex + 6);
+        if (depth != 0) return -1;
+        for (uint16_t i = 0; i < entries && 12 + (i + 1) * 12 <= 60; i++) {
+            const uint8_t *e = ex + 12 + i * 12;
+            uint32_t eb = ld32(e);
+            uint32_t len = ld16(e + 4) & 0x7FFFu;
+            uint64_t start = ((uint64_t)ld16(e + 6) << 32) | ld32(e + 8);
+            if (lbn >= eb && lbn < eb + len) {
+                *out = (uint32_t)(start + (lbn - eb));
+                return 0;
+            }
+        }
+        return -1;
+    }
+    if (lbn < 12) {
+        uint32_t b = ld32(raw + 40 + lbn * 4);
+        if (!b) return -1;
+        *out = b;
+        return 0;
+    }
+    if (lbn < 12 + fs->block_size / 4) {
+        uint32_t ib = ld32(raw + 40 + 12 * 4);
+        if (!ib || blk_read(fs, ib, g_ind) < 0) return -1;
+        uint32_t b = ld32(g_ind + (lbn - 12) * 4);
+        if (!b) return -1;
+        *out = b;
+        return 0;
+    }
+    return -1;
+}
+
+static int ext2_journal_replay(struct ext2_fs *fs)
+{
+    uint8_t gd[64];
+    if (dev_read(fs, gd_offset(fs, 0), 64, gd) < 0) return -1;
+    uint32_t it = ld32(gd + 8);
+    uint8_t inode[128];
+    if (dev_read(fs, (uint64_t)it * fs->block_size + 7ULL * fs->inode_size,
+                 128, inode) < 0)
+        return -1;
+    if (!(ld16(inode) & 0xF000u)) return 0;
+    uint32_t jlbn = 0;
+    if (jblock_map(fs, inode, 0, &jlbn) != 0) return -1;
+    if (blk_read(fs, jlbn, g_data) < 0) return -1;
+    if (jbe32(g_data) != 0xC03B3998u) return 0;
+    uint32_t btype = jbe32(g_data + 4);
+    if (btype != 3 && btype != 4) return 0;
+    uint32_t jbs = jbe32(g_data + 12);
+    uint32_t jfirst = jbe32(g_data + 20);
+    uint32_t jseq = jbe32(g_data + 24);
+    uint32_t jstart = jbe32(g_data + 28);
+    if (jbs != fs->block_size || jstart == 0 || jstart < jfirst) return 0;
+    /* Copie du superbloc du journal : on effacera s_start a la fin. */
+    uint8_t jsuper[1024];
+    xmemcpy(jsuper, g_data, 1024);
+    uint32_t b = jstart;
+    int replayed = 0;
+    for (int guard = 0; guard < 4096; guard++) {
+        uint32_t phys = 0;
+        if (jblock_map(fs, inode, b, &phys) != 0) break;
+        if (blk_read(fs, phys, g_data) < 0) break;
+        if (jbe32(g_data) != 0xC03B3998u) break;
+        uint32_t t = jbe32(g_data + 4);
+        if (t == 2) {                 /* commit */
+            b++;
+            break;
+        }
+        if (t == 1) {                 /* descripteur */
+            if (jbe32(g_data + 8) != jseq) break;
+            uint32_t tags = (jbs - 12) / 16;
+            uint32_t used = 0;
+            for (uint32_t i = 0; i < tags; i++) {
+                const uint8_t *tg = g_data + 12 + i * 16;
+                uint32_t fsblk = jbe32(tg);
+                uint16_t tflags = jbe16(tg + 8);
+                uint32_t dphys = 0;
+                if (jblock_map(fs, inode, b + 1 + i, &dphys) != 0) break;
+                if (blk_read(fs, dphys, g_dir) < 0) break;
+                if (fsblk < fs->blocks_count && blk_write(fs, fsblk, g_dir) == 0)
+                    replayed++;
+                used++;
+                if (tflags & 8u) break;   /* dernier tag du descripteur */
+            }
+            b += 1 + used;
+            continue;
+        }
+        break;
+    }
+    jst32(jsuper + 28, 0);
+    if (dev_write(fs, (uint64_t)jlbn * fs->block_size, 1024, jsuper) < 0)
+        return -1;
+    uint32_t incompat = ld32(fs->sb + 96) & ~0x4u;   /* RECOVER efface */
+    st32(fs->sb + 96, incompat);
+    fs->feature_incompat = incompat;
+    st16(fs->sb + 58, 1);
+    if (dev_write(fs, 1024, 1024, fs->sb) < 0) return -1;
+    (void)replayed;
+    return 0;
+}
+
 /* --- montage / demontage ------------------------------------------------ */
 int ext2_mount(struct ext2_fs *fs, const struct ext2_dev *dev, int readonly)
 {
@@ -1605,6 +1731,13 @@ int ext2_mount(struct ext2_fs *fs, const struct ext2_dev *dev, int readonly)
     fs->readonly = readonly ? 1 : 0;
     fs->in_use = 1;
     fs->dirty = 0;
+    /* Rejoue le journal non vide avant toute ecriture de superbloc. */
+    if (fs->feature_incompat & 0x4u) {
+        if (ext2_journal_replay(fs) < 0) {
+            fs->in_use = 0;
+            return EXT2_EIO;
+        }
+    }
     if (!readonly) {
         uint16_t mc = ld16(fs->sb + 52);
         st16(fs->sb + 52, (uint16_t)(mc + 1));

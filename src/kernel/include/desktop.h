@@ -238,6 +238,12 @@ int desktop_delete_shortcut_owned(void);
 int desktop_selection_owned(void);
 int desktop_select_all_owned(void);
 
+/* Benchmarks internes (commande shell perfbench) : rendu complet, ouverture
+ * de la Calculatrice, bascule de fenetre. Renvoient des cycles RDTSC. */
+uint64_t desktop_perf_render(int reps);
+uint64_t desktop_perf_open(int reps);
+uint64_t desktop_perf_switch(int reps);
+
 #endif
 
 void desktop_oobe_activate(void);

@@ -14,6 +14,7 @@
 #include "ntfs.h"
 #include "ata.h"
 #include "kmalloc.h"
+#include "serial.h"
 
 #define NTFS_ATTR_SI      0x10u
 #define NTFS_ATTR_NAME    0x30u
@@ -696,6 +697,585 @@ int ntfs_readdir_rec(void *handle, uint64_t dir_rec, uint32_t index,
     if (child_rec) *child_rec = r.child;
     if (is_dir) *is_dir = r.is_dir;
     if (size) *size = r.size;
+    return 0;
+}
+
+/* --- ecriture NTFS (fichier non resident, index, suppression) ----------- */
+
+static void st16b(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+}
+static void st32b(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static void st64b(uint8_t *p, uint64_t v)
+{
+    st32b(p, (uint32_t)v);
+    st32b(p + 4, (uint32_t)(v >> 32));
+}
+
+static int nwrite(struct ntfs_fs *fs, uint64_t off, uint32_t len, const void *buf)
+{
+    if (off + len > (uint64_t)fs->sectors * 512ULL)
+        return -1;
+    const uint8_t *src = (const uint8_t *)buf;
+    uint64_t pos = (uint64_t)fs->start * 512ULL + off;
+    uint32_t done = 0;
+    uint8_t sec[512];
+    while (done < len) {
+        uint32_t insec = (uint32_t)(pos & 511u);
+        if (insec == 0 && len - done >= 512) {
+            uint32_t ns = (len - done) / 512u;
+            if (ns > 8) ns = 8;
+            if (ata_dev_write(fs->slot, (uint32_t)(pos / 512u), (uint8_t)ns,
+                              src + done) != 0)
+                return -1;
+            done += ns * 512u;
+            pos += (uint64_t)ns * 512u;
+            continue;
+        }
+        uint32_t chunk = 512u - insec;
+        if (chunk > len - done) chunk = len - done;
+        if (ata_dev_read(fs->slot, (uint32_t)(pos / 512u), 1, sec) != 0)
+            return -1;
+        for (uint32_t i = 0; i < chunk; i++)
+            sec[insec + i] = src[done + i];
+        if (ata_dev_write(fs->slot, (uint32_t)(pos / 512u), 1, sec) != 0)
+            return -1;
+        done += chunk;
+        pos += chunk;
+    }
+    return 0;
+}
+
+static int write_record(struct ntfs_fs *fs, uint64_t recno, uint8_t *rec)
+{
+    uint16_t usa_off = ld16(rec + 4), usa_cnt = ld16(rec + 6);
+    if (usa_cnt == 0 || (uint32_t)usa_off + 2u > fs->rec_size) return -1;
+    uint16_t seqv = ld16(rec + usa_off);
+    for (uint32_t i = 0; i < fs->rec_size / 512; i++) {
+        rec[(i + 1) * 512 - 2] = (uint8_t)(seqv & 0xFF);
+        rec[(i + 1) * 512 - 1] = (uint8_t)(seqv >> 8);
+    }
+    uint64_t byte_off = recno * fs->rec_size;
+    uint32_t done = 0;
+    while (done < fs->rec_size) {
+        uint64_t pos = byte_off + done;
+        uint64_t vcn = pos / fs->cluster;
+        uint64_t in_cl = pos % fs->cluster;
+        uint64_t lcn = 0;
+        int sparse = 0;
+        if (mft_cluster(fs, vcn, &lcn, &sparse) != 0) return -1;
+        uint32_t chunk = fs->cluster - (uint32_t)in_cl;
+        if (chunk > fs->rec_size - done) chunk = fs->rec_size - done;
+        if (sparse) {
+            done += chunk;
+            continue;
+        }
+        if (nwrite(fs, lcn * fs->cluster + in_cl, chunk, rec + done) != 0)
+            return -1;
+        done += chunk;
+    }
+    return 0;
+}
+
+static uint32_t build_attr_res(uint8_t *b, uint32_t type, const uint8_t *val,
+                               uint32_t vlen, uint8_t id)
+{
+    uint32_t ln = (24u + vlen + 7u) & ~7u;
+    for (uint32_t i = 0; i < ln; i++) b[i] = 0;
+    st32b(b, type);
+    st32b(b + 4, ln);
+    b[8] = 0;
+    b[9] = 0;
+    st16b(b + 14, id);
+    st32b(b + 16, vlen);
+    st16b(b + 20, 24);
+    for (uint32_t i = 0; i < vlen; i++) b[24 + i] = val[i];
+    return ln;
+}
+
+static uint32_t build_attr_nonres_data(uint8_t *b, uint64_t alloc, uint64_t real,
+                                       uint64_t lcn, uint32_t nclusters, uint8_t id)
+{
+    uint8_t run[16];
+    uint32_t rn = 0;
+    uint32_t lsz = nclusters <= 0xFFu ? 1u : 2u;
+    uint32_t osz = lcn <= 0xFFULL ? 1u : (lcn <= 0xFFFFULL ? 2u : 3u);
+    run[rn++] = (uint8_t)(lsz | (osz << 4));
+    for (uint32_t i = 0; i < lsz; i++)
+        run[rn++] = (uint8_t)(nclusters >> (8 * i));
+    for (uint32_t i = 0; i < osz; i++)
+        run[rn++] = (uint8_t)(lcn >> (8 * i));
+    run[rn++] = 0;
+    uint32_t ln = (64u + rn + 7u) & ~7u;
+    for (uint32_t i = 0; i < ln; i++) b[i] = 0;
+    st32b(b, NTFS_ATTR_DATA);
+    st32b(b + 4, ln);
+    b[8] = 1;
+    st16b(b + 14, id);
+    st16b(b + 32, 64);
+    st64b(b + 40, alloc);
+    st64b(b + 48, real);
+    st64b(b + 56, real);
+    for (uint32_t i = 0; i < rn; i++) b[64 + i] = run[i];
+    return ln;
+}
+
+static uint32_t put_utf16(uint8_t *dst, const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) {
+        uint16_t c = (uint8_t)s[n];
+        dst[n * 2] = (uint8_t)(c & 0xFF);
+        dst[n * 2 + 1] = (uint8_t)(c >> 8);
+        n++;
+    }
+    return n;
+}
+
+static uint32_t build_index_entry(uint8_t *b, uint64_t recno, const char *name,
+                                  uint64_t alloc, uint64_t real, uint32_t flags,
+                                  uint64_t ts)
+{
+    uint32_t nlen = 0;
+    while (name[nlen]) nlen++;
+    uint32_t klen = 66u + nlen * 2u;
+    uint32_t elen = (16u + klen + 7u) & ~7u;
+    for (uint32_t i = 0; i < elen; i++) b[i] = 0;
+    st64b(b, recno | (1ULL << 48));
+    st16b(b + 8, (uint16_t)elen);
+    st16b(b + 10, (uint16_t)klen);
+    st16b(b + 12, 0);
+    uint8_t *k = b + 16;
+    st64b(k, 5);
+    st64b(k + 8, ts); st64b(k + 16, ts); st64b(k + 24, ts); st64b(k + 32, ts);
+    st64b(k + 40, alloc);
+    st64b(k + 48, real);
+    st32b(k + 56, flags);
+    k[64] = (uint8_t)nlen;
+    k[65] = 3;
+    put_utf16(k + 66, name);
+    return elen;
+}
+
+static int name_cmp(const char *a, const char *b)
+{
+    for (uint32_t i = 0;; i++) {
+        int ca = (uint8_t)a[i], cb = (uint8_t)b[i];
+        if (ca >= 'a' && ca <= 'z') ca -= 32;
+        if (cb >= 'a' && cb <= 'z') cb -= 32;
+        if (ca != cb || ca == 0) return ca - cb;
+    }
+}
+
+/* Compte les enregistrements MFT couverts par le run $DATA de la MFT. */
+static uint32_t mft_record_count(struct ntfs_fs *fs)
+{
+    uint64_t clusters = 0;
+    if (fs->mft_run_n == 0) return 128;
+    for (int i = 0; i < fs->mft_run_n; i++)
+        clusters += fs->mft_runs[i].len;
+    uint64_t n = clusters * fs->cluster / fs->rec_size;
+    if (n > 1024) n = 1024;
+    return (uint32_t)n;
+}
+
+/* LCN libre suivant : fin du plus haut run $DATA alloue du volume. */
+static uint64_t next_free_lcn(struct ntfs_fs *fs, uint32_t nrecs)
+{
+    uint64_t end = fs->mft_lcn + 8;
+    for (uint32_t r = 0; r < nrecs; r++) {
+        uint8_t rec[1024];
+        if (read_mft(fs, r, rec) != 0) continue;
+        uint32_t off = ld16(rec + 20), type, len;
+        const uint8_t *a;
+        while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
+            if (a[8] != 1) continue;
+            uint16_t ro = ld16(a + 32);
+            if (ro < 64u || ro >= len) continue;
+            struct nrun rl[64];
+            int n = decode_runs(rl, 64, a + ro, len - ro, fs->cluster);
+            for (int i = 0; i < n; i++) {
+                if (rl[i].sparse) continue;
+                uint64_t e = rl[i].lcn + rl[i].len;
+                if (e > end) end = e;
+            }
+        }
+    }
+    return end;
+}
+
+static int ntfs_create_big(struct ntfs_fs *fs, const char *name, uint64_t size,
+                           uint64_t *rec_out)
+{
+    uint32_t nrecs = mft_record_count(fs);
+    uint32_t recno = 0;
+    uint8_t old[1024];
+    for (uint32_t r = 16; r < nrecs; r++) {
+        if (read_mft(fs, r, old) != 0) { recno = r; break; }
+    }
+    if (recno == 0) return -1;
+    uint32_t nclusters = (uint32_t)((size + fs->cluster - 1) / fs->cluster);
+    uint64_t lcn0 = next_free_lcn(fs, nrecs);
+    if (lcn0 + nclusters > fs->total_clusters) return -1;
+    uint8_t *buf = (uint8_t *)kmalloc(fs->cluster);
+    if (buf == 0) return -1;
+    uint64_t written = 0;
+    for (uint32_t c = 0; c < nclusters; c++) {
+        for (uint32_t k = 0; k < fs->cluster; k++) {
+            uint64_t j = written + k;
+            if (j < size)
+                buf[k] = (uint8_t)(((j * 31u + 7u) ^ (j >> 8)) & 0xFFu);
+            else
+                buf[k] = 0;
+        }
+        if (nwrite(fs, (lcn0 + c) * fs->cluster, fs->cluster, buf) != 0) {
+            kfree(buf);
+            return -1;
+        }
+        written += fs->cluster;
+    }
+    kfree(buf);
+    uint64_t ts = ((uint64_t)1798761600ULL + 11644473600ULL) * 10000000ULL;
+    uint8_t rec[1024];
+    for (uint32_t i = 0; i < 1024; i++) rec[i] = 0;
+    rec[0] = 'F'; rec[1] = 'I'; rec[2] = 'L'; rec[3] = 'E';
+    st16b(rec + 4, 48); st16b(rec + 6, 3);
+    st16b(rec + 16, 1); st16b(rec + 18, 1);
+    st16b(rec + 20, 56); st16b(rec + 22, 1);
+    st16b(rec + 40, 4);
+    st32b(rec + 44, recno);
+    uint8_t si[48], fn[66 + 2 * 64];
+    for (uint32_t i = 0; i < 48; i++) si[i] = 0;
+    st64b(si + 0, ts); st64b(si + 8, ts); st64b(si + 16, ts); st64b(si + 24, ts);
+    st32b(si + 32, 0x20);
+    uint32_t nlen = 0;
+    while (name[nlen]) nlen++;
+    for (uint32_t i = 0; i < sizeof fn; i++) fn[i] = 0;
+    st64b(fn, 5);
+    st64b(fn + 8, ts); st64b(fn + 16, ts); st64b(fn + 24, ts); st64b(fn + 32, ts);
+    st64b(fn + 40, (uint64_t)nclusters * fs->cluster);
+    st64b(fn + 48, size);
+    st32b(fn + 56, 0x20);
+    fn[64] = (uint8_t)nlen;
+    fn[65] = 3;
+    put_utf16(fn + 66, name);
+    uint32_t p = 56;
+    p += build_attr_res(rec + p, NTFS_ATTR_SI, si, 48, 1);
+    p += build_attr_res(rec + p, NTFS_ATTR_NAME, fn, 66 + nlen * 2, 2);
+    p += build_attr_nonres_data(rec + p, (uint64_t)nclusters * fs->cluster, size,
+                                lcn0, nclusters, 3);
+    st32b(rec + p, NTFS_ATTR_END);
+    p += 8;
+    st32b(rec + 24, p);
+    st32b(rec + 28, 1024);
+    st16b(rec + 48, 0x1234);
+    if (write_record(fs, recno, rec) != 0) return -1;
+
+    /* Insertion triee dans le $INDEX_ROOT du repertoire racine (record 5). */
+    uint8_t root[1024];
+    if (read_mft(fs, 5, root) != 0) return -1;
+    uint32_t off = ld16(root + 20), type, len;
+    const uint8_t *a;
+    uint32_t attr_off = 0;
+    while (attr_next(root, fs->rec_size, &off, &type, &len, &a)) {
+        if (type == NTFS_ATTR_IROOT) { attr_off = (uint32_t)(a - root); break; }
+    }
+    if (attr_off == 0) return -1;
+    uint32_t vo = ld16(root + attr_off + 20);
+    uint32_t vlen = ld32(root + attr_off + 16);
+    uint32_t oldal = ld32(root + attr_off + 4);
+    uint8_t entry[256];
+    uint32_t elen = build_index_entry(entry, recno, name,
+                                      (uint64_t)nclusters * fs->cluster, size,
+                                      0x20, ts);
+    uint32_t newvlen = vlen + elen;
+    uint32_t newal = (vo + newvlen + 7u) & ~7u;
+    uint32_t used = ld32(root + 24);
+    if (newvlen > 4096) return -1;
+    if (newal > oldal) {
+        uint32_t delta = newal - oldal;
+        if (used + delta > 1024) return -1;
+        for (uint32_t i = used; i > attr_off + oldal; i--)
+            root[i + delta - 1] = root[i - 1];
+        used += delta;
+    }
+    uint8_t *val = root + attr_off + vo;
+    uint32_t eoff = ld32(val + 16);
+    uint32_t esize = ld32(val + 20);
+    uint8_t *base = val + 16 + eoff;
+    uint32_t pos = 0;
+    while (pos + 16 <= esize) {
+        uint8_t *e = base + pos;
+        uint16_t fl = ld16(e + 12);
+        if (fl & 2) break;
+        char ename[128];
+        uint32_t nl = (e[16 + 64] < 127) ? e[16 + 64] : 127;
+        for (uint32_t i = 0; i < nl; i++)
+            ename[i] = (char)(e[16 + 66 + i * 2] & 0xFF);
+        ename[nl] = '\0';
+        if (name_cmp(name, ename) < 0) break;
+        uint16_t el = ld16(e + 8);
+        if (el < 16) break;
+        pos += el;
+    }
+    for (uint32_t i = esize; i > pos; i--) base[i + elen - 1] = base[i - 1];
+    for (uint32_t i = 0; i < elen; i++) base[pos + i] = entry[i];
+    st32b(val + 20, esize + elen);
+    st32b(val + 24, esize + elen);
+    for (uint32_t i = attr_off + vo + newvlen; i < attr_off + newal; i++)
+        root[i] = 0;
+    st32b(root + attr_off + 4, newal);
+    st32b(root + attr_off + 16, newvlen);
+    st32b(root + 24, used);
+    if (write_record(fs, 5, root) != 0) return -1;
+    *rec_out = recno;
+    return 0;
+}
+
+static int zero_record(struct ntfs_fs *fs, uint64_t recno)
+{
+    uint8_t z[1024];
+    for (uint32_t i = 0; i < 1024; i++) z[i] = 0;
+    uint64_t byte_off = recno * fs->rec_size;
+    uint32_t done = 0;
+    while (done < fs->rec_size) {
+        uint64_t pos = byte_off + done;
+        uint64_t vcn = pos / fs->cluster;
+        uint64_t in_cl = pos % fs->cluster;
+        uint64_t lcn = 0;
+        int sparse = 0;
+        if (mft_cluster(fs, vcn, &lcn, &sparse) != 0) return -1;
+        uint32_t chunk = fs->cluster - (uint32_t)in_cl;
+        if (chunk > fs->rec_size - done) chunk = fs->rec_size - done;
+        if (!sparse && nwrite(fs, lcn * fs->cluster + in_cl, chunk, z + done) != 0)
+            return -1;
+        done += chunk;
+    }
+    return 0;
+}
+
+static int ntfs_delete_child(struct ntfs_fs *fs, uint64_t dir_rec,
+                             const char *name, uint64_t *removed)
+{
+    uint8_t rec[1024];
+    if (read_mft(fs, dir_rec, rec) != 0) return -1;
+    uint32_t off = ld16(rec + 20), type, len;
+    const uint8_t *a;
+    uint32_t iroot_off = 0;
+    const uint8_t *runs = 0;
+    uint32_t runs_len = 0;
+    uint64_t rsize = 0;
+    uint32_t idx_size = fs->cluster;
+    while (attr_next(rec, fs->rec_size, &off, &type, &len, &a)) {
+        if (type == NTFS_ATTR_IROOT && !iroot_off) iroot_off = (uint32_t)(a - rec);
+        if (type == NTFS_ATTR_IALLOC) {
+            int nr = 0;
+            attr_value(rec, a, fs->rec_size, 0, &nr, &runs, &runs_len, &rsize);
+            if (!nr) runs = 0;
+        }
+    }
+    if (!iroot_off) return -1;
+    /* 1) entree dans $INDEX_ROOT ? */
+    {
+        uint32_t vo = ld16(rec + iroot_off + 20);
+        uint8_t *val = rec + iroot_off + vo;
+        uint32_t eoff = ld32(val + 16), esize = ld32(val + 20);
+        uint8_t *base = val + 16 + eoff;
+        uint32_t p = 0;
+        while (p + 16 <= esize) {
+            uint8_t *e = base + p;
+            uint16_t fl = ld16(e + 12), el = ld16(e + 8);
+            if (el < 16 || p + el > esize) break;
+            if (!(fl & 2) && e[16 + 64] < 127) {
+                char ename[128];
+                uint32_t nl = e[16 + 64];
+                for (uint32_t i = 0; i < nl; i++)
+                    ename[i] = (char)(e[16 + 66 + i * 2] & 0xFF);
+                ename[nl] = '\0';
+                if (name_cmp(name, ename) == 0) {
+                    uint64_t ref = ld64(e) & 0x0000FFFFFFFFFFFFULL;
+                    for (uint32_t i = p; i + el < esize; i++) base[i] = base[i + el];
+                    for (uint32_t i = esize - el; i < esize; i++) base[i] = 0;
+                    st32b(val + 20, esize - el);
+                    st32b(val + 24, esize - el);
+                    if (write_record(fs, dir_rec, rec) != 0) return -1;
+                    if (zero_record(fs, ref) != 0) return -1;
+                    *removed = ref;
+                    return 0;
+                }
+            }
+            if (fl & 2) break;
+            p += el;
+        }
+    }
+    /* 2) feuilles $INDEX_ALLOCATION : blocs INDX successifs. */
+    if (runs != 0 && rsize >= idx_size) {
+        struct nrun rl[64];
+        int n = decode_runs(rl, 64, runs, runs_len, fs->cluster);
+        uint8_t *blk = (uint8_t *)kmalloc(idx_size);
+        if (blk == 0) return -1;
+        for (uint64_t vcn = 0; vcn < rsize / fs->cluster; vcn++) {
+            uint64_t boff = vcn * fs->cluster;
+            if (read_runs(fs, rl, n, boff, blk, idx_size, rsize) < 0) break;
+            if (blk[0] != 'I' || blk[1] != 'N' || blk[2] != 'D' || blk[3] != 'X')
+                continue;
+            uint16_t usa_off = ld16(blk + 4), usa_cnt = ld16(blk + 6);
+            if ((uint32_t)usa_off + (uint32_t)usa_cnt * 2 > idx_size || usa_cnt == 0)
+                continue;
+            for (uint32_t i = 0; i < idx_size / 512 && i + 1 < (uint32_t)usa_cnt; i++) {
+                uint16_t fx = ld16(blk + usa_off + (i + 1) * 2);
+                blk[(i + 1) * 512 - 2] = (uint8_t)(fx & 0xFF);
+                blk[(i + 1) * 512 - 1] = (uint8_t)(fx >> 8);
+            }
+            uint32_t eoff = ld32(blk + 0x18), esize = ld32(blk + 0x1C);
+            uint8_t *base = blk + 24 + eoff;
+            uint32_t p = 0;
+            int found = 0;
+            while (p + 16 <= esize) {
+                uint8_t *e = base + p;
+                uint16_t fl = ld16(e + 12), el = ld16(e + 8);
+                if (el < 16 || p + el > esize) break;
+                if (!(fl & 2) && !(fl & 1) && e[16 + 64] < 127) {
+                    char ename[128];
+                    uint32_t nl = e[16 + 64];
+                    for (uint32_t i = 0; i < nl; i++)
+                        ename[i] = (char)(e[16 + 66 + i * 2] & 0xFF);
+                    ename[nl] = '\0';
+                    if (name_cmp(name, ename) == 0) {
+                        uint64_t ref = ld64(e) & 0x0000FFFFFFFFFFFFULL;
+                        for (uint32_t i = p; i + el < esize; i++)
+                            base[i] = base[i + el];
+                        for (uint32_t i = esize - el; i < esize; i++)
+                            base[i] = 0;
+                        st32b(blk + 0x1C, esize - el);
+                        st32b(blk + 0x20, esize - el);
+                        uint16_t seqv = ld16(blk + usa_off);
+                        for (uint32_t i = 0; i < idx_size / 512; i++) {
+                            blk[(i + 1) * 512 - 2] = (uint8_t)(seqv & 0xFF);
+                            blk[(i + 1) * 512 - 1] = (uint8_t)(seqv >> 8);
+                        }
+                        uint64_t plcn = 0;
+                        for (int k = 0; k < n; k++) {
+                            if (vcn >= rl[k].vcn && vcn < rl[k].vcn + rl[k].len) {
+                                plcn = rl[k].lcn + (vcn - rl[k].vcn);
+                                break;
+                            }
+                        }
+                        int wr = plcn ? nwrite(fs, plcn * fs->cluster,
+                                                idx_size, blk) : -1;
+                        kfree(blk);
+                        if (wr != 0) return -1;
+                        if (zero_record(fs, ref) != 0) return -1;
+                        *removed = ref;
+                        return 0;
+                    }
+                }
+                if (fl & 2) break;
+                p += el;
+            }
+            (void)found;
+        }
+        kfree(blk);
+    }
+    return -1;
+}
+
+static int ntfs_count_dir(struct ntfs_fs *fs, uint64_t dir_rec)
+{
+    int n = 0;
+    while (n < 512) {
+        char nm[256];
+        if (ntfs_readdir_rec(fs, dir_rec, (uint32_t)n, nm, sizeof nm,
+                             0, 0, 0) != 0)
+            break;
+        n++;
+    }
+    return n;
+}
+
+int ntfs_selftest_big(void *handle)
+{
+    struct ntfs_fs *fs = (struct ntfs_fs *)handle;
+    if (fs == 0 || !fs->used) return -1;
+    const char *name = "gros-4mio.bin";
+    uint64_t size = 4ULL * 1024ULL * 1024ULL;
+    uint64_t rec = 0;
+    serial_write("ntfsbig: ecriture fichier /");
+    serial_write(name);
+    serial_write(" taille 4194304 non resident\n");
+    if (ntfs_create_big(fs, name, size, &rec) != 0) {
+        serial_write("ntfsbig: echec creation\n");
+        return -1;
+    }
+    serial_write("ntfsbig: cree mft_rec=");
+    serial_write_dec(rec);
+    serial_write("\n");
+    uint64_t lrec = 0;
+    if (ntfs_lookup(fs, name, &lrec) != 0) {
+        serial_write("ntfsbig: lookup apres creation en echec\n");
+        return -1;
+    }
+    uint8_t *buf = (uint8_t *)kmalloc(fs->cluster);
+    if (buf == 0) return -1;
+    uint64_t off = 0;
+    int bad = 0;
+    while (off < size) {
+        uint32_t chunk = fs->cluster;
+        if (off + chunk > size) chunk = (uint32_t)(size - off);
+        int64_t got = ntfs_read_rec(fs, lrec, off, buf, chunk);
+        if (got != (int64_t)chunk) { bad = 1; break; }
+        for (uint32_t k = 0; k < chunk; k++) {
+            uint64_t j = off + k;
+            uint8_t want = (uint8_t)(((j * 31u + 7u) ^ (j >> 8)) & 0xFFu);
+            if (buf[k] != want) { bad = 1; break; }
+        }
+        if (bad) break;
+        off += chunk;
+    }
+    kfree(buf);
+    if (bad || off != size) {
+        serial_write("ntfsbig: relecture octet par octet en echec a ");
+        serial_write_dec(off);
+        serial_write("\n");
+        return -1;
+    }
+    serial_write("ntfsbig: relecture 4194304 octets identiques ok\n");
+
+    uint64_t dir = 0;
+    if (ntfs_lookup(fs, "Beaucoup", &dir) != 0) {
+        serial_write("ntfsbig: repertoire /Beaucoup introuvable\n");
+        return -1;
+    }
+    int before = ntfs_count_dir(fs, dir);
+    uint64_t removed = 0;
+    if (ntfs_delete_child(fs, dir, "fichier-25.txt", &removed) != 0) {
+        serial_write("ntfsbig: suppression /Beaucoup/fichier-25.txt en echec\n");
+        return -1;
+    }
+    int after = ntfs_count_dir(fs, dir);
+    uint64_t t = 0;
+    int gone = ntfs_lookup(fs, "Beaucoup/fichier-25.txt", &t) != 0;
+    int left_ok = ntfs_lookup(fs, "Beaucoup/fichier-24.txt", &t) == 0 &&
+                  ntfs_lookup(fs, "Beaucoup/fichier-26.txt", &t) == 0 &&
+                  ntfs_lookup(fs, "Beaucoup/fichier-39.txt", &t) == 0 &&
+                  ntfs_lookup(fs, "Beaucoup/fichier-00.txt", &t) == 0;
+    serial_write("ntfsbig: suppression /Beaucoup/fichier-25.txt avant=");
+    serial_write_dec((uint64_t)before);
+    serial_write(" apres=");
+    serial_write_dec((uint64_t)after);
+    serial_write(gone ? " absent=1" : " absent=0");
+    serial_write(left_ok ? " voisins=ok\n" : " voisins=ko\n");
+    if (before != 40 || after != 39 || !gone || !left_ok) {
+        serial_write("ntfsbig: index incoherent apres suppression\n");
+        return -1;
+    }
+    serial_write("ntfsbig: index /Beaucoup coherent (39 entrees, voisins lisibles)\n");
+    serial_write("ntfsbig: OK\n");
     return 0;
 }
 

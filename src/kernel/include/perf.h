@@ -30,6 +30,10 @@ void perf_note_frame(uint64_t cycles);
 /* Microbenchmarks that need the graphics back buffer. */
 void perf_bench(void);
 
+/* Benchmark sur demande (commande shell perfbench) : rendu du bureau,
+ * ouverture de fenetre, bascule et ecriture disque de 256 Kio. */
+void perf_run_bench(void);
+
 /* Print the full report (`perf` shell command and the boot summary). */
 void perf_report(void);
 

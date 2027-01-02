@@ -26,5 +26,6 @@ int64_t ntfs_read_rec(void *handle, uint64_t rec, uint64_t off, void *buf,
 int   ntfs_readdir_rec(void *handle, uint64_t dir_rec, uint32_t index,
                        char *name, uint32_t cap, uint64_t *child_rec,
                        int *is_dir, uint64_t *size);
+int   ntfs_selftest_big(void *handle);
 
 #endif

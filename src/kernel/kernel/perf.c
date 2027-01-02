@@ -21,6 +21,8 @@
 #include "desktop.h"
 #include "shell.h"
 #include "io.h"
+#include "vfs.h"
+#include "disk.h"
 
 static uint64_t boot_tsc;
 static uint64_t tsc_per_ms;
@@ -185,6 +187,50 @@ void perf_bench(void)
         gfx_flip_rect(0, 0, 320, 200);
     t1 = perf_rdtsc();
     bench_flip_tsc = t1 - t0;
+}
+
+static uint64_t perf_bench_disk_write(void)
+{
+    static uint8_t buf[4096];
+    for (int i = 0; i < (int)sizeof buf; i++)
+        buf[i] = (uint8_t)(i * 37 + 11);
+    int fd = (int)vfs_open_flags("/perfbench.tmp",
+                                 WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 0;
+    uint64_t t0 = perf_rdtsc();
+    int ok = 1;
+    for (int i = 0; i < 64; i++) {
+        if (vfs_write(fd, buf, sizeof buf) != (int64_t)sizeof buf) {
+            ok = 0;
+            break;
+        }
+    }
+    if (vfs_close(fd) != 0)
+        ok = 0;
+    disk_save();
+    uint64_t t1 = perf_rdtsc();
+    (void)vfs_remove("/perfbench.tmp");
+    disk_save();
+    return ok ? t1 - t0 : 0;
+}
+
+void perf_run_bench(void)
+{
+    if (!calibrated) return;
+    uint64_t render = desktop_perf_render(3);
+    uint64_t open = desktop_perf_open(5);
+    uint64_t sw = desktop_perf_switch(10);
+    uint64_t disk = perf_bench_disk_write();
+    serial_write("perf: bench vm desktop=3 reps ");
+    put_ms("", render);
+    serial_write(" open=5 reps ");
+    put_ms("", open);
+    serial_write(" switch=10 reps ");
+    put_ms("", sw);
+    serial_write(" disk=262144 bytes ");
+    put_ms("", disk);
+    serial_write("\n");
 }
 
 void perf_report(void)

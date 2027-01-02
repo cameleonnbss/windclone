@@ -69,5 +69,13 @@
  * cuisson) ; base main 0.1.959. */
 /* 0.1.961 : lot navigateur — rejeu memoire (0.1.947/0.1.960) et moteur
  * (voir docs/browser/BROWSER.md) ; base main 0.1.960. */
-#define WC_VERSION "0.1.961"
+/* 0.1.962 : lot robustesse systemes de fichiers — wc-fsck detecte et repare
+ * le nom trop long (deplace dans /lost+found), l'entree vers un bloc
+ * inexistant, la taille superieure aux blocs alloues et la double allocation
+ * d'un bloc ; NTFS ecrit un fichier de 4 Mio non resident, le relit octet par
+ * octet et supprime une entree au milieu de $INDEX_ALLOCATION ; ext4 rejoue
+ * un journal JBD2 non vide au montage ; commande perfbench (rendu, ouverture,
+ * bascule, ecriture disque 256 Kio) et nouveau releve dans
+ * docs/system/PERFORMANCES.md ; base main 0.1.961. */
+#define WC_VERSION "0.1.962"
 #endif

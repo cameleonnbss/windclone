@@ -60,9 +60,21 @@ def make_corrupted_ext4():
         fh.truncate(8 * 1024 * 1024)
     subprocess.run([MKE2FS, "-q", "-F", "-O", "metadata_csum", "-L", "WCEXT4", EXT4_IMG],
                    check=True)
+    for fname, content in (("nom-trop-long.txt", b"nom trop long\n"),
+                           ("bloc-inexistant.txt", b"bloc perdu\n"),
+                           ("taille-folle.txt", b"taille folle\n"),
+                           ("double-a.txt", b"double-a\n"),
+                           ("double-b.txt", b"double-b\n")):
+        p = "/tmp/wc-ext4-" + fname
+        open(p, "wb").write(content)
     for cmd in ("write /tmp/wc-ext4-payload.txt /rapport-ext4.txt",
                 "write /tmp/wc-ext4-orphelin.txt /orphelin.txt",
-                "write /tmp/wc-ext4-casse.txt /casse.txt"):
+                "write /tmp/wc-ext4-casse.txt /casse.txt",
+                "write /tmp/wc-ext4-nom-trop-long.txt /nom-trop-long.txt",
+                "write /tmp/wc-ext4-bloc-inexistant.txt /bloc-inexistant.txt",
+                "write /tmp/wc-ext4-taille-folle.txt /taille-folle.txt",
+                "write /tmp/wc-ext4-double-a.txt /double-a.txt",
+                "write /tmp/wc-ext4-double-b.txt /double-b.txt"):
         subprocess.run([DEBUGFS, "-w", "-R", cmd, EXT4_IMG],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     # L'inode 13 (orphelin.txt) reste alloue apres suppression de son entree.
@@ -92,6 +104,55 @@ def make_corrupted_ext4():
     if pos > 8:
         struct.pack_into("<I", img, pos - 8, 99999)
     # 5) bloc de l'orphelin laisse alloue (inode 13) : detecte par le fsck.
+    # 6) entree de nom trop long : name_len=255 pour un nom de 16 octets.
+    p = img.find(b"nom-trop-long.txt")
+    if p > 8:
+        img[p - 2] = 255
+    # 7) entree pointant vers un bloc inexistant : extent du fichier
+    #    /bloc-inexistant.txt pointe vers le bloc 999999.
+    def inode_of(path):
+        out = subprocess.run([DEBUGFS, "-R", "stat " + path, EXT4_IMG],
+                             capture_output=True, text=True).stdout
+        m = re.search(r"Inode: (\d+)", out)
+        return int(m.group(1)) if m else 0
+
+    def inode_off(ino):
+        g = (ino - 1) // (struct.unpack_from("<I", img, 1024 + 40)[0])
+        i = (ino - 1) % (struct.unpack_from("<I", img, 1024 + 40)[0])
+        gd2 = gd + g * (64 if struct.unpack_from("<I", img, 1024 + 96)[0] & 0x80 else 32)
+        it2 = struct.unpack_from("<I", img, gd2 + 8)[0]
+        return it2 * bs + i * inode_size
+
+    def extent_start(io2):
+        base = io2 + 40
+        if struct.unpack_from("<H", img, base)[0] != 0xF30A:
+            return None
+        ln = struct.unpack_from("<H", img, base + 12 + 4)[0] & 0x7FFF
+        start = (struct.unpack_from("<H", img, base + 12 + 6)[0] << 32) | \
+            struct.unpack_from("<I", img, base + 12 + 8)[0]
+        return ln, base + 12 + 8
+
+    ino_bad = inode_of("/bloc-inexistant.txt")
+    if ino_bad:
+        io2 = inode_off(ino_bad)
+        ext = extent_start(io2)
+        if ext:
+            struct.pack_into("<I", img, ext[1], 999999)
+            struct.pack_into("<H", img, ext[1] - 2, 0)
+    # 8) taille superieure aux blocs alloues : /taille-folle.txt (1 bloc).
+    ino_taille = inode_of("/taille-folle.txt")
+    if ino_taille:
+        io2 = inode_off(ino_taille)
+        struct.pack_into("<I", img, io2 + 4, 3 * bs)
+    # 9) double allocation : /double-b.txt pointe sur le bloc de /double-a.txt.
+    ino_da = inode_of("/double-a.txt")
+    ino_db = inode_of("/double-b.txt")
+    if ino_da and ino_db:
+        ea = extent_start(inode_off(ino_da))
+        eb = extent_start(inode_off(ino_db))
+        if ea and eb:
+            struct.pack_into("<I", img, eb[1], struct.unpack_from("<I", img, ea[1])[0])
+            struct.pack_into("<H", img, eb[1] - 2, 0)
     open(EXT4_IMG, "wb").write(img)
     print("image ext4 corrompue (metadata_csum) : %s (%d octets, premier bloc=%d)" %
           (EXT4_IMG, len(img), fileblk))
@@ -110,6 +171,17 @@ def main():
     r2 = run([sys.executable, FSCK, "check-fs", EXT4_IMG])
     if r1 != 1 or r2 != 1:
         raise SystemExit("check-fs doit detecter la corruption (rc=%d/%d)" % (r1, r2))
+    out2 = subprocess.run([sys.executable, FSCK, "check-fs", EXT4_IMG],
+                          capture_output=True, text=True).stdout
+    for pat in ("chemin /nom-trop-long.txt: nom trop long",
+                "chemin /bloc-inexistant.txt: inode ",
+                "entree vers un bloc inexistant 999999",
+                "chemin /taille-folle.txt: inode ",
+                "taille ",
+                "bloc ",
+                "alloue a plusieurs fichiers: /double-a.txt, /double-b.txt"):
+        if pat not in out2:
+            raise SystemExit("check-fs ext4: signalement absent: " + pat)
 
     print("\n== e2fsck -fn avant reparation (doit signaler la corruption) ==")
     if run([E2FSCK, "-fn", EXT4_IMG]) == 0:
@@ -117,9 +189,16 @@ def main():
 
     print("\n== wc-fsck repair-fs (journal des corrections) ==")
     r3 = run([sys.executable, FSCK, "repair-fs", NTFS_IMG])
-    r4 = run([sys.executable, FSCK, "repair-fs", EXT4_IMG])
+    cmd4 = [sys.executable, FSCK, "repair-fs", EXT4_IMG]
+    p4 = subprocess.run(cmd4, capture_output=True, text=True)
+    print("$ " + " ".join(cmd4))
+    print(p4.stdout.rstrip())
+    out4 = p4.stdout
+    r4 = p4.returncode
     if r3 != 0 or r4 != 0:
         raise SystemExit("repair-fs a echoue (rc=%d/%d)" % (r3, r4))
+    if "deplacee dans /lost+found" not in out4:
+        raise SystemExit("repair-fs ext4: nom trop long non deplace dans /lost+found")
 
     print("\n== wc-fsck check-fs (relecture apres reparation) ==")
     if run([sys.executable, FSCK, "check-fs", NTFS_IMG]) != 0:
@@ -165,6 +244,8 @@ def main():
         raise SystemExit("guest: repertoire NTFS $INDEX_ALLOCATION non lu")
     if "wcfsck: ext4_size ok" not in guest or "wcfsck: ext4_first ok" not in guest:
         raise SystemExit("guest: fichier ext4 non relu")
+    if "wcfsck: ext4_recup_ok" not in guest or "wcfsck: ext4_double_ok" not in guest:
+        raise SystemExit("guest: fichiers repares non relus")
     if re.search(r"panic|page fault|fatal exception", guest, re.I):
         raise SystemExit("panne detectee dans le journal")
     print("\nWCFSCK-TEST OK")

@@ -20188,6 +20188,60 @@ static void tb_refresh_previews(void)
     }
 }
 
+uint64_t desktop_perf_render(int reps)
+{
+    uint64_t t0 = perf_rdtsc();
+    for (int i = 0; i < reps; i++) {
+        painted_once = 0;
+        desktop_frame();
+    }
+    return perf_rdtsc() - t0;
+}
+
+uint64_t desktop_perf_open(int reps)
+{
+    uint64_t total = 0;
+    for (int i = 0; i < reps; i++) {
+        wins[WIN_CALC].open = 0;
+        wins[WIN_CALC].min = 0;
+        painted_once = 0;
+        desktop_frame();
+        uint64_t t0 = perf_rdtsc();
+        open_fixed(WIN_CALC);
+        painted_once = 0;
+        desktop_frame();
+        total += perf_rdtsc() - t0;
+        wins[WIN_CALC].open = 0;
+        painted_once = 0;
+        desktop_frame();
+    }
+    return total;
+}
+
+uint64_t desktop_perf_switch(int reps)
+{
+    open_fixed(WIN_NOTE);
+    open_fixed(WIN_CALC);
+    painted_once = 0;
+    desktop_frame();
+    int focus = WIN_CALC;
+    uint64_t total = 0;
+    for (int i = 0; i < reps; i++) {
+        int next = focus == WIN_CALC ? WIN_NOTE : WIN_CALC;
+        uint64_t t0 = perf_rdtsc();
+        raise_window(next);
+        painted_once = 0;
+        desktop_frame();
+        total += perf_rdtsc() - t0;
+        focus = next;
+    }
+    wins[WIN_CALC].open = 0;
+    wins[WIN_NOTE].open = 0;
+    painted_once = 0;
+    desktop_frame();
+    return total;
+}
+
 void desktop_frame(void)
 {
     static int scanned = 0;

@@ -751,6 +751,13 @@ static void *ntfs_fs_of(const struct wc_mount *m)
     return m != NULL ? m->ntfs : NULL;
 }
 
+int vfs_ntfs_selftest_big(const char *path)
+{
+    const struct wc_mount *m = ntfs_mount_for_path(path, NULL);
+    if (m == NULL || m->ntfs == NULL) return -1;
+    return ntfs_selftest_big(m->ntfs);
+}
+
 static int64_t ntfs_wc_stat(const struct wc_mount *m, const char *rel,
                             struct wc_stat *st)
 {

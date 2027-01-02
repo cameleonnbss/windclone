@@ -4884,6 +4884,8 @@ static void cmd_sockets(int argc, const char *const *argv);
 static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
+static void cmd_perfbench(int argc, const char *const *argv);
+static void cmd_ntfsbig(int argc, const char *const *argv);
 static void cmd_memload(int argc, const char *const *argv);
 static void cmd_mempressure(int argc, const char *const *argv);
 static void cmd_kerrtest(int argc, const char *const *argv);
@@ -5448,6 +5450,10 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
         cmd_perf(argc, argv);
+    else if (ci_equal(argv[0], "perfbench"))
+        cmd_perfbench(argc, argv);
+    else if (ci_equal(argv[0], "ntfsbig"))
+        cmd_ntfsbig(argc, argv);
     else if (ci_equal(argv[0], "memload"))
         cmd_memload(argc, argv);
     else if (ci_equal(argv[0], "mempressure"))
@@ -10341,6 +10347,21 @@ static void cmd_perf(int argc, const char *const *argv)
     (void)argc; (void)argv;
     perf_report();
     put_line("PERF: stats written to serial (perf:)");
+}
+
+static void cmd_perfbench(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    perf_run_bench();
+    put_line("PERF: bench done");
+}
+
+static void cmd_ntfsbig(int argc, const char *const *argv)
+{
+    const char *p = argc > 1 ? argv[1] : "/mnt/ntfs";
+    int rc = vfs_ntfs_selftest_big(p);
+    serial_write(rc == 0 ? "shell: ntfsbig done\n"
+                         : "shell: ntfsbig failed\n");
 }
 
 /* MEMINFO: PMM free-frame count plus each live process's page-table root

@@ -59,6 +59,16 @@ mount -t ext4 /dev/sdd /mnt/ext4
 check_rc ext4_mount "$?"
 check ext4_mount_second "$(head -n 1 /mnt/ext4/rapport-ext4.txt)" "EXT4-DEBUT-LONG"
 
+# Fichiers repares par wc-fsck avant le demarrage : nom trop long deplace
+# dans /lost+found, double allocation recopiee sur un nouveau bloc, taille
+# folle tronquee, bloc inexistant retire.
+lost_n=$(ls /mnt/ext4/lost+found 2>/dev/null | grep -c 'nom-trop-long')
+check ext4_recup_ok "$lost_n" 1
+check ext4_double_ok "$(cat /mnt/ext4/double-b.txt)" "double-a"
+check ext4_double_a "$(cat /mnt/ext4/double-a.txt)" "double-a"
+check ext4_taille_zero "$(stat -c '%s' /mnt/ext4/taille-folle.txt)" "4096"
+check ext4_badbloc_zero "$(stat -c '%s' /mnt/ext4/bloc-inexistant.txt)" "0"
+
 echo "wcfsck: ok=$ok bad=$bad"
 if [ "$bad" = "0" ]; then
     echo "wcfsck: GUEST OK"
