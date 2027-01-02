@@ -3794,11 +3794,11 @@ Base main 0.1.947 (`0bea13ce`).
 - **Tests** : `make -j1 test-cxx` rc=0 (ids 260, `/give 254` = apple,
   `/give 260` inconnu, alias, `/chesttest`, butin deterministe et pondere,
   outils uses, valeurs de nourriture) ; `tools/tests/wincraft-chests-test.py`
-  20 PASS rc=0 sur `windclone-0.1.951.iso` (coffre par maison, `/chesttest`,
+  19 PASS rc=0 sur `windclone-0.1.951.iso` (coffre par maison, `/chesttest`,
   clic droit et ecran layout 5, son, remplissage au premier clic, butin
   limite a la table de village, prise d'une pile, depot d'une pile, `E`
   ferme, reouverture du meme coffre sans rechargement, contenu conserve) ;
-  `tools/tests/wincraft-mobs-test.py` 27 PASS rc=0 (definitions hostiles,
+  `tools/tests/wincraft-mobs-test.py` 29 PASS rc=0 (definitions hostiles,
   zombie qui poursuit et frappe a 3 degats, epee en fer qui tue zombie,
   squelette, creeper, butins 257, 258, 219, 259, zombie qui brule au
   soleil et perd 1 hp) ; tests existants toujours verts :

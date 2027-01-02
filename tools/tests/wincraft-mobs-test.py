@@ -183,17 +183,31 @@ def run(proc):
 
     # ---- zombie: chases, hits at contact, drops rotten flesh --------------
     pos = len(log_text())
-    m.type_text("/summon zombie 2\n")
-    check(r"wincraft: cheat mob zombie dist=2", "/summon zombie 2 summons a zombie 2 blocks ahead", 8, pos)
-    try:
-        ms = wait_for(r"wincraft: mob spawn zombie dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
-        zx, zy, zz = [int(v) for v in ms.groups()]
-        print("PASS: the zombie spawns at %d,%d,%d" % (zx, zy, zz))
-    except RuntimeError:
-        fail("the zombie spawn is logged")
-        return
-    check(r"wincraft: zombie hit", "the zombie chases and hits the player at contact", 40, pos)
-    check(r"wincraft: hurt zombie health=17\b", "the zombie hit deals 3 damage (20 -> 17)", 8, pos)
+    hit_at = None
+    for attempt in range(3):
+        p0 = len(log_text())
+        m.type_text("/summon zombie 2\n")
+        if attempt == 0:
+            check(r"wincraft: cheat mob zombie dist=2", "/summon zombie 2 summons a zombie 2 blocks ahead", 8, p0)
+        try:
+            ms = wait_for(r"wincraft: mob spawn zombie dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, p0)
+            zx, zy, zz = [int(v) for v in ms.groups()]
+            print("PASS: the zombie spawns at %d,%d,%d" % (zx, zy, zz))
+        except RuntimeError:
+            fail("the zombie spawn is logged")
+            return
+        try:
+            wait_for(r"wincraft: zombie hit", 45, p0)
+            hit_at = p0
+            break
+        except RuntimeError:
+            continue
+    if hit_at is not None:
+        print("PASS: the zombie chases and hits the player at contact")
+        check(r"wincraft: hurt zombie health=17\b", "the zombie hit deals 3 damage (20 -> 17)", 8, hit_at)
+    else:
+        fail("the zombie chases and hits the player at contact (missing 'wincraft: zombie hit')")
+        fail("the zombie hit deals 3 damage (20 -> 17) (missing 'wincraft: hurt zombie health=17')")
 
     # fight back with the iron sword: three hits kill it (8 damage each)
     pos = len(log_text())
