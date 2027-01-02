@@ -3512,24 +3512,24 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   de rc=1 à rc=0 sont `unixfifo`, `unixfs2`, `unixsh2` et `unixusers`.
   Aucun code tiers ajouté.
 
-## Lot noyau 0.1.953 (stabilité et vitesse du noyau)
+## Lot noyau 0.1.956 (stabilité et vitesse du noyau)
 
 - **Mémoire du noyau** : les gros tampons statiques passent en allocations
   paresseuses `kmalloc` : `resp`/`dechunked`/`decoded` de http.c, `app` TLS,
   `net_big` de tmpfs, `dbuf` disque (4 Mio par fichier, libéré après usage),
   `exec_tmp` par cœur, `pcm` audio, tampon WAV par cœur et mondes de WinCraft
   (alloués à l'ouverture). Le `.bss` passe de 246 725 952 à 131 026 336
-  octets (-115 699 616 octets). Au boot QEMU `-m 512` : `pmm_free`
-  19 529 -> 47 696, `memfree free_kb` 78 116 -> 190 784 (min 176 992 Ko),
-  et le boot atteint le bureau composité.
+  octets (-115 699 616 octets). Au boot QEMU `-m 512` sur l'ISO 0.1.956 :
+  `pmm_free` 19 529 -> 47 616, `memfree free_kb` 78 116 -> 190 464 (min
+  176 572 Ko), et le boot atteint le bureau composité.
 - **Ordonnanceur** : les réveils frais (`wake_boost`) sont servis avant
   l'unwind du budget de visite dans `sched_switch` et `proc_timer_preempt` ;
   la boucle inactive n'anime plus le bureau tant qu'un processus vit et saute
   `hlt` si une tâche est prête. `waketest` : échec sur 0.1.952 (moyenne
-  62-82 ms) -> rc=0, `WAKETEST OK avg=26437 us` (max 1 548 473 us) sur
-  l'ISO finale ; `schedtest` : commutation moyenne 15 -> 12 us, max
-  2687 -> 3629 us, `user_cycles_per_switch` 29 272 152 -> 5 362 364 et
-  `pure_user_cycles_per_switch` 79 460 -> 45 299.
+  62-82 ms) -> rc=0, `WAKETEST OK avg=19242 us` (max 1 090 095 us) sur
+  l'ISO 0.1.956 ; `schedtest` : commutation moyenne 15 -> 10 us, max
+  2687 -> 1797 us, `user_cycles_per_switch` 29 272 152 -> 5 309 089 et
+  `pure_user_cycles_per_switch` 79 460 -> 51 547.
 - **Appels système et sortie des processus** : audit des bords (pointeurs
   utilisateur, tailles, fd) ; le tampon WAV par cœur est alloué paresseusement
   et un échec rend `WC_ENOMEM` au lieu d'écrire dans un pointeur nul ;
@@ -3542,8 +3542,10 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `security` rc=0 (`badptr` : -EFAULT puis SIGSEGV du seul fautif).
 - **SMP/IRQ** : `cpu_online` est publié en release par l'AP et lu en acquire ;
   `core_ticks/core_busy/core_work` passent en `__atomic_*` ; `pmm_free_bytes`
-  et `pmm_min_free_bytes` lisent les compteurs atomiques de pages. `smp1`,
-  `smp2` et `smp3` rc=0.
+  et `pmm_min_free_bytes` lisent les compteurs atomiques de pages. `smp1` et
+  `smp3` rc=0 ; `smp2` rc=0 après un premier essai bloqué dans une rafale de
+  fork du shell (course SMP préexistante du planificateur à deux cœurs,
+  toujours à surveiller).
 - **Pilotes** : ATA et AHCI bornent `lba`/`count` sans débordement ; l'attente
   initiale de port d'AHCI vérifie son succès et renvoie -1 avec un journal
   `ahci: port busy ...` au lieu de lancer une commande sur un port occupé. Les
@@ -3554,11 +3556,12 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   volet d'accrochage ouvert au survol le ferme sans avaler le clic (barre des
   tâches, autre fenêtre), tandis que le volet épinglé (Win+Z) reste modal. Ces
   deux correctifs stabilisent `memisol`.
-- **Preuves** : `make -j1 test-cxx` rc=0 ; `memisol` rc=0 (`MEMISOL OK`,
-  frames 78 -> 83), `procstress` rc=0 (`PROCSTRESS OK ... pmm_free=45375`),
-  `heapbench` rc=0 (`HEAPBENCH OK ... free=45390->45390`), `security`,
-  `smp1/2/3`, `waketest`, `schedtest`, `kernel-perf.py` (PERF OK, boot total
-  4 836 ms, `frame_avg=92 ms`) rc=0 ; `net-linux-test.py all` rc=0 (rtl8139
-  et e1000, netbench compris). ISO `windclone-0.1.953.iso` sha256
-  `51d89b92f7f3560c43840216fbb07dc9c860e34923d4277dde25031c62fe4545`
-  (`make -j4 windclone.iso` rc=0). Aucun code tiers ajouté.
+- **Preuves** : `make -j1 test-cxx` rc=0 ; `memisol` rc=0 (`MEMISOL OK`),
+  `procstress` rc=0, `heapbench` rc=0, `security` rc=0, `smp1/2/3` rc=0,
+  `waketest` rc=0, `schedtest` rc=0, `kernel-perf.py` (PERF OK, boot total
+  5 678 ms, `frame_avg=108 ms`) rc=0 ; `net-linux-test.py all` rc=0 (rtl8139
+  et e1000, netbench compris). ISO `windclone-0.1.956.iso` sha256
+  `4d51958e61026d7de4bec1d7ddc32ffec52818c2a31d47922ad84513d7a09347`
+  (`make -j4 windclone.iso` rc=0, après fusion de main 0.1.955 et réparation
+  de `version.h` / du bit exécutable de `mkinitrd.sh`). Aucun code tiers
+  ajouté.
