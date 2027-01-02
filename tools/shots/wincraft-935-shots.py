@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.935 proof screenshots (enchanting table + armor on the arm): the enchanting table screen with
-its three offers (cost in levels and lapis), the bow in the table slot, the
-lapis-lazuli in the hotbar and 20 experience levels.
+"""Capture WinCraft 0.1.935 fidelity proof screenshots and render profile.
 
-    python3 tools/shots/wincraft-893-shots.py [iso] [prefix]
+    python3 tools/shots/wincraft-887-shots.py [iso] [prefix]
 
-Boots the ISO, opens WinCraft from its desktop icon, forces the real 2x SSAA
-renderer with /aa ssaa, asks /arena, /xp 20 and /enchanttest (8 lapis and a
-real enchanting table 2 blocks ahead), readies the bow, aims at the table,
-right-clicks to open the 3-offer screen, puts the bow in the table slot, hovers
-the first offer and writes /tmp/<prefix>-enchant.png plus the serial log
-/tmp/<prefix>-cap.log.
+Boots the ISO, opens WinCraft from its desktop icon, loads seed 2024 at noon,
+forces the real 2x SSAA renderer with /aa ssaa and writes full-screen PPM
+dumps to /tmp/<prefix>-<name>.ppm. The serial log is kept in
+/tmp/<prefix>-cap.log (render path proof, cheat lines, "wincraft: prof" lines).
+
+Views:
+  jour      seed 2024, noon, at the spawn: terrain, trees, block shadows
+  brume     high above the spawn, looking at the horizon: distance fog
+  nuit      night, torches placed on the ground: sky light + warm block light
+The "wincraft: prof" lines of the jour view are summarised on stdout and in
+/tmp/<prefix>-prof.txt (same scene, same host, before/after comparison).
 """
+import importlib.util
 import os
 import re
 import signal
@@ -19,11 +23,10 @@ import socket
 import subprocess
 import sys
 import time
-import importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-PREFIX = sys.argv[2] if len(sys.argv) > 2 else "wc935"
+PREFIX = sys.argv[2] if len(sys.argv) > 2 else "wc917"
 LOG = "/tmp/%s-cap.log" % PREFIX
 MON = "/tmp/%s-cap-mon" % PREFIX
 QMP = "/tmp/%s-cap-qmp" % PREFIX
@@ -75,6 +78,23 @@ def click(m, x, y):
     time.sleep(0.35)
 
 
+def rclick(m):
+    m.qmp.button("right", True)
+    time.sleep(0.5)
+    m.qmp.button("right", False)
+    time.sleep(0.3)
+
+
+def move_chunks(m, dx, dy, step=20, pause=0.15):
+    while dx or dy:
+        sx = max(-step, min(step, dx))
+        sy = max(-step, min(step, dy))
+        m.move_rel(sx, sy)
+        time.sleep(pause)
+        dx -= sx
+        dy -= sy
+
+
 def run(proc):
     wait_for(r"boot: desktop ready", 150)
     m = qd.Monitor(MON, LOG)
@@ -84,7 +104,11 @@ def run(proc):
         wait_for(r"wm: unlocked|wm: login session", 15)
     time.sleep(1.5)
     if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
-        m.qmp.chord("ret")
+        for _ in range(40):
+            if "wm: oobe complete user=" in log_text():
+                break
+            m.qmp.chord("ret")
+            time.sleep(1.5)
         wait_for(r"wm: oobe complete user=", 15)
         time.sleep(1.0)
     m.double_click(374, 534)
@@ -92,88 +116,119 @@ def run(proc):
     wait_for(r"wincraft: title ready", 20)
     time.sleep(0.8)
 
-    click(m, 512, 333)                       # Solo
+    click(m, 512, 333)
+    click(m, 512, 333)
     wait_for(r"wincraft: world created seed=\d+", 60)
     time.sleep(1.0)
-    click(m, 500, 300)                       # capture the pointer
+    m.qmp.chord("9")
+    time.sleep(0.3)
+    click(m, 500, 300)
     wait_for(r"wincraft: pointer captured", 15)
     p = len(log_text())
     m.type_text("/aa ssaa\n")
     wait_for(r"wincraft: cheat aa ssaa", 15, p)
-    wait_for(r"wincraft: frame 818x581 render 1636x1162 aa ssaa2x full-res", 25, p)
+    wait_for(r"wincraft: render aa ssaa2x aniso on", 15, p)
+    wait_for(r"wincraft: prof 1636x1162 ", 30, p)
     time.sleep(1.0)
 
-    p = len(log_text())
-    m.type_text("/time set 6000\n")
-    time.sleep(0.3)
-    m.type_text("/arena\n")
-    wait_for(r"wincraft: cheat arena x=\d+ y=\d+ z=\d+ r=7", 10, p)
-    time.sleep(0.3)
-    m.type_text("/xp 20\n")
-    wait_for(r"wincraft: cheat xp level=20\b", 10, p)
-    m.type_text("/enchanttest\n")
-    mt = wait_for(r"wincraft: cheat enchanttest table=(-?\d+),(-?\d+),(-?\d+)", 10, p)
-    tx, ty, tz = [int(v) for v in mt.groups()]
-    m.type_text("/hold bow 1\n")
-    wait_for(r"wincraft: cheat hold 217 1\b", 10, p)
-    time.sleep(0.5)
-
-    # aim at the table centre (tx+0.5, ty+0.5, tz+0.5) through the view command
-    import math
-    for _ in range(8):
+    def view():
         pv = len(log_text())
         m.type_text("v")
-        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
-        ax, ay, az, ayaw, apitch = [int(v) for v in mv.groups()]
-        dx = tx + 0.5 - (ax + 0.5); dz = tz + 0.5 - (az + 0.5)
-        dy = ty + 0.5 - (ay + 1.62)
-        tyaw = int(round(math.atan2(dx, -dz) * 1024 / (2 * math.pi)))
-        dyaw = ((tyaw - ayaw + 512) & 1023) - 512
-        tpitch = int(round(math.atan2(dy, math.hypot(dx, dz)) * 1024 / (2 * math.pi)))
-        dp = tpitch - apitch
-        if abs(dyaw) <= 4 and abs(dp) <= 4:
-            break
-        m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
-        time.sleep(0.4)
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 4, pv)
+        return tuple(int(v) for v in mv.groups())
 
-    pe = len(log_text())
-    m.qmp.button("right", True)
-    time.sleep(0.08)
-    m.qmp.button("right", False)
-    wait_for(r"wincraft: enchanting table opened", 8, pe)
-    ml = wait_for(r"wincraft: layout 10 x=(\d+) y=(-?\d+) w=(\d+) h=(\d+)", 8, pe)
-    wx, wy, ww, wh = [int(v) for v in ml.groups()]
-    px = wx + max(4, (ww - 352) // 2)
-    py = wy + max(4, (wh - 332) // 2)
-    # pick up the bow (hotbar slot 0) and drop it in the enchanting slot
-    time.sleep(0.5)
-    m.move_to(px + 32, py + 300)
-    time.sleep(0.3)
-    m.click(px + 32, py + 300)
-    time.sleep(0.5)
-    m.move_to(px + 44, py + 88)
-    time.sleep(0.3)
-    m.click(px + 44, py + 88)
-    wait_for(r"wincraft: enchant table put Arc", 8, pe)
+    def set_pitch(target):
+        for _ in range(10):
+            pitch_v = view()[4]
+            dp = target - pitch_v
+            if abs(dp) <= 4:
+                break
+            m.move_rel(0, max(-60, min(60, -dp)))
+            time.sleep(0.3)
+
+    def cmd(line):
+        p = len(log_text())
+        m.type_text(line + "\n")
+        return p
+
+    # seed 2024 at noon: the same world as the 0.1.863 shadows capture
+    p = len(log_text())
+    m.type_text("/time set 6000\n")
     time.sleep(0.4)
-    # hover the first offer: it lights up with its name, level and cost
-    m.move_to(px + 214, py + 46)
+    m.type_text("/seed 2024\n")
+    wait_for(r"wincraft: cheat seed set 2024", 40, p)
+    wait_for(r"wincraft: world created seed=2024\b", 60, p)
+    time.sleep(4.0)
+    vx, vy, vz, _, _ = view()
+    print("spawn view:", vx, vy, vz)
+    # make sure we stand at the dry spawn
+    p = cmd("/tp %d %d %d" % (vx, vy, vz))
+    wait_for(r"wincraft: cheat tp %d,%d,%d" % (vx, vy, vz), 10, p)
+    set_pitch(-38)
+    time.sleep(2.5)
+    m.shot("/tmp/%s-jour.ppm" % PREFIX)
+    print("shot jour")
+
+    # render profile on this exact scene (view, seed, time, SSAA 2x)
+    prof_pos = len(log_text())
+    need = 8
+    t0 = time.time()
+    while time.time() - t0 < 150:
+        if len(re.findall(r"wincraft: prof ", log_text()[prof_pos:])) >= need:
+            break
+        time.sleep(0.5)
+    txt = log_text()[prof_pos:]
+    rows = re.findall(
+        r"wincraft: prof (\d+)x(\d+) sky (\d+) clear (\d+) blocks (\d+) liquid (\d+) entities (\d+) resolve (\d+) total (\d+) ticks10ms",
+        txt)
+    with open("/tmp/%s-prof.txt" % PREFIX, "w") as fh:
+        fh.write("scene jour seed=2024 time=6000 view=%d,%d,%d pitch=%d\n" % (vx, vy, vz, view()[4]))
+        for r in rows[:need]:
+            fh.write("prof %sx%s sky=%s clear=%s blocks=%s liquid=%s entities=%s resolve=%s total=%s\n" % r)
+        if rows:
+            sel = rows[:need]
+            n = len(sel)
+            def avg(i):
+                return sum(int(r[i]) for r in sel) / float(n)
+            tot = avg(8)
+            fh.write("frames=%d avg_total_ticks=%.2f avg_ms=%.1f fps=%.2f blocks=%.2f liquid=%.2f resolve=%.2f sky=%.2f entities=%.2f\n"
+                     % (n, tot, tot * 10.0, 100.0 / tot if tot else 0, avg(4), avg(5), avg(7), avg(2), avg(6)))
+    print(open("/tmp/%s-prof.txt" % PREFIX).read())
+
+    # distance fog: quarter turn toward the open water, low pitch so the
+    # far shore and the horizon sit in view
+    move_chunks(m, 256, 0, step=24, pause=0.12)
+    set_pitch(-12)
+    time.sleep(2.5)
+    m.shot("/tmp/%s-brume.ppm" % PREFIX)
+    print("shot brume")
+    move_chunks(m, -256, 0, step=24, pause=0.12)
+
+    # night: torches on the ground in front of the player
+    p = cmd("/time set 18000")
+    wait_for(r"wincraft: cheat time 18000", 10, p)
+    wait_for(r"wincraft: night", 20, p)
+    time.sleep(0.8)
+    p = cmd("/hold torch 16")
+    wait_for(r"wincraft: cheat hold \d+ 16\b", 10, p)
+    set_pitch(-62)
     time.sleep(0.6)
-    m.shot("/tmp/%s-enchant.png" % PREFIX)
+    rclick(m)                       # torch 1 ahead
     time.sleep(0.5)
-    # close the table (E returns the enchanted bow), wear the diamond set and
-    # capture the first-person arm with the armor bands
-    m.type_text("e")
-    wait_for(r"wincraft: enchant table return Arc", 8, pe)
+    move_chunks(m, 260, 0, step=22, pause=0.12)   # quarter turn
+    time.sleep(0.4)
+    rclick(m)                       # torch 2 to the side
+    time.sleep(0.4)
+    move_chunks(m, -130, 0, step=22, pause=0.12)  # half a quarter back
+    time.sleep(0.4)
+    rclick(m)                       # torch 3 in between
     time.sleep(0.5)
-    pa = len(log_text())
-    m.type_text("/armor diamond\n")
-    wait_for(r"wincraft: cheat armor tier=3 points=20", 10, pa)
-    time.sleep(0.3)
-    m.move_rel(180, 0)
-    time.sleep(0.6)
-    m.shot("/tmp/%s-armor.png" % PREFIX)
-    time.sleep(0.5)
+    move_chunks(m, -130, 0, step=22, pause=0.12)  # face the first torch again
+    set_pitch(-55)
+    time.sleep(2.2)
+    m.shot("/tmp/%s-nuit.ppm" % PREFIX)
+    print("shot nuit")
+
 
 def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
@@ -184,7 +239,7 @@ def main():
         except FileNotFoundError:
             pass
     for f in os.listdir("/tmp"):
-        if f.startswith(PREFIX + "-") and f.endswith((".ppm", ".png")):
+        if f.startswith(PREFIX + "-") and f.endswith(".ppm"):
             try:
                 os.remove("/tmp/" + f)
             except OSError:
@@ -209,7 +264,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 925 SHOTS OK")
+    print("WINCRAFT 935 SHOTS OK")
 
 
 if __name__ == "__main__":
