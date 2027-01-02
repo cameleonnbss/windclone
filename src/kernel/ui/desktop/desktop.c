@@ -3168,6 +3168,36 @@ static int dnd_path_under(const char *parent, const char *child)
     return n > 0 && strncmp(child, parent, (size_t)n) == 0 && child[n] == '/';
 }
 
+static char dnd_toast_msg[96];
+static int dnd_toast_err;
+static uint64_t dnd_toast_until;
+
+static void dnd_toast(const char *msg, int err)
+{
+    int i = 0;
+    while (msg && msg[i] && i < (int)sizeof dnd_toast_msg - 1) {
+        dnd_toast_msg[i] = msg[i];
+        i++;
+    }
+    dnd_toast_msg[i] = '\0';
+    dnd_toast_err = err;
+    dnd_toast_until = timer_ticks() + 600;
+    serial_write("wm: drop msg ");
+    serial_write(dnd_toast_msg);
+    serial_write("\n");
+    painted_once = 0;
+}
+
+static void dnd_toast_join(const char *a, const char *b, int err)
+{
+    char buf[96];
+    int n = 0;
+    for (int i = 0; a && a[i] && n < (int)sizeof buf - 1; i++) buf[n++] = a[i];
+    for (int i = 0; b && b[i] && n < (int)sizeof buf - 1; i++) buf[n++] = b[i];
+    buf[n] = '\0';
+    dnd_toast(buf, err);
+}
+
 static int is_bin_folder(const char *folder)
 {
     const char *f = dnd_skip_slash(folder);
@@ -3344,6 +3374,16 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
         return;
     }
 
+    /* The taskbar is never a drop target. */
+    if (!taskbar_at_top && my >= gfx_height() - TASKBAR_H) {
+        t->kind = DND_T_INVALID;
+        t->valid = 0;
+        t->reason = DND_R_WINDOW;
+        t->hx = 0; t->hy = gfx_height() - TASKBAR_H;
+        t->hw = gfx_width(); t->hh = TASKBAR_H;
+        return;
+    }
+
     /* Desktop shell icons: Corbeille accepts files, the others refuse them. */
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i]) continue;
@@ -3413,22 +3453,25 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
 
 static void dnd_refuse(const char *src, struct dnd_hit *t)
 {
+    const char *msg;
     if (t->reason == DND_R_FILE) {
         klog("wm: explorer drop refused onto file %s", src);
-        explorer_drop_message_inst(dnd_src_inst, "Impossible : deposer sur un fichier");
+        msg = "Impossible : déposer sur un fichier";
     } else if (t->reason == DND_R_SELF) {
         klog("wm: explorer drop refused into itself");
-        explorer_drop_message_inst(dnd_src_inst, "Impossible : dossier dans lui-meme ou sous-dossier");
+        msg = "Impossible : dossier dans lui-même ou sous-dossier";
     } else if (t->reason == DND_R_SYSTEM) {
         klog("wm: explorer drop refused system file");
-        explorer_drop_message_inst(dnd_src_inst, tr("fichier_systeme__lecture_seule"));
+        msg = tr("fichier_systeme__lecture_seule");
     } else if (t->reason == DND_R_WINDOW) {
         klog("wm: explorer drop refused onto window %s", src);
-        explorer_drop_message_inst(dnd_src_inst, "Depot impossible sur cet element");
+        msg = "Dépôt impossible sur cet élément";
     } else {
         klog("wm: explorer drop refused not folder %s", src);
-        explorer_drop_message_inst(dnd_src_inst, "Depot impossible");
+        msg = "Dépôt impossible";
     }
+    explorer_drop_message_inst(dnd_src_inst, msg);
+    dnd_toast(msg, 1);
 }
 
 static void dnd_execute(const char *src, int src_kind, int mx, int my)
@@ -3441,31 +3484,55 @@ static void dnd_execute(const char *src, int src_kind, int mx, int my)
         return;
     }
     if (t.kind == DND_T_TRASH) {
-        if (explorer_drop_recycle(src)) desktop_scan_bureau();
+        if (explorer_drop_recycle(src)) {
+            desktop_scan_bureau();
+            dnd_toast("Déplacé dans la Corbeille", 0);
+        } else {
+            dnd_toast("Mise à la Corbeille impossible", 1);
+        }
         return;
     }
     if (t.kind == DND_T_FOLDER) {
         int copy = keyboard_ctrl_down();
+        int same_parent = 0;
+        {
+            char par[128];
+            dnd_copy(par, (int)sizeof par, src);
+            int last = -1;
+            for (int q = 0; par[q]; q++) if (par[q] == '/') last = q;
+            if (last >= 0) par[last] = '\0'; else par[0] = '\0';
+            same_parent = dnd_path_same(par, t.folder);
+        }
         if (explorer_drop_move(src, t.folder, copy)) {
             desktop_scan_bureau();
             if (t.tab_idx >= 0 && t.tab_id >= 0 && wins[t.tab_id].open &&
                 wins[t.tab_id].kind == WIN_EXPLORER)
                 explorer_tab_drop_activate_inst(wins[t.tab_id].ex_inst, t.tab_idx);
+            if (dnd_path_same(t.folder, "Bureau") || dnd_path_same(t.folder, "/Bureau"))
+                dnd_toast(copy ? "Copié sur le Bureau" : "Déplacé sur le Bureau", 0);
+            else
+                dnd_toast_join(copy ? "Copié vers " : "Déplacé vers ", t.folder, 0);
+        } else {
+            dnd_toast(same_parent ? "Déplacement annulé" : "Déplacement impossible", 1);
         }
         return;
     }
     if (t.kind == DND_T_APP) {
         int kind = (t.app >= 0 && t.app < WIN_TOTAL) ? wins[t.app].kind : -1;
+        if (t.app >= 0 && t.app < WIN_TOTAL && wins[t.app].open)
+            raise_window(t.app);
         if (kind == WIN_NOTE) {
             serial_write("wm: dnd note ");
             serial_write(src);
             serial_write("\n");
             notewin_drop_file(src);
+            dnd_toast("Déposé dans le Bloc-notes", 0);
         } else if (kind == WIN_PAINT) {
             serial_write("wm: dnd paint ");
             serial_write(src);
             serial_write("\n");
             paint_drop_file(src);
+            dnd_toast("Image déposée dans Paint", 0);
         } else if (kind == WIN_WORDPAD) {
             serial_write("wm: dnd wordpad ");
             serial_write(src);
@@ -3476,6 +3543,7 @@ static void dnd_execute(const char *src, int src_kind, int mx, int my)
             serial_write(src);
             serial_write("\n");
             desktop_open_photo(src);
+            dnd_toast("Image ouverte dans Photos", 0);
         } else if (kind == WIN_PDF) {
             serial_write("wm: dnd pdf ");
             serial_write(src);
@@ -3688,7 +3756,12 @@ static void dnd_draw_overlay(int mx, int my, int W, int H)
         gfx_blend_rect(t.hx, t.hy, t.hw, t.hh, col, 55);
         gfx_frame(t.hx, t.hy, t.hw, t.hh, col);
     }
-    int gx = mx + 14, gy = my + 12;
+    /* Name card below the cursor badge so both stay readable. */
+    int gx = mx + 14, gy = my + 36;
+    if (gx + 196 > W) gx = W - 200;
+    if (gx < 4) gx = 4;
+    if (gy + 34 > H - TASKBAR_H) gy = my - 84;
+    if (gy < 4) gy = 4;
     uint32_t edge = (t.kind != DND_T_NONE && !t.valid)
                     ? gfx_rgb(0xC4, 0x2B, 0x1C) : gfx_rgb(0x00, 0x78, 0xD4);
     gfx_blend_rect(gx, gy, 190, 32, gfx_rgb(0xFF, 0xFF, 0xFF), 225);
@@ -3696,6 +3769,28 @@ static void dnd_draw_overlay(int mx, int my, int W, int H)
     gfx_round_rect(gx + 1, gy + 1, 188, 30, 4, gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_blit_icon((int)ic, 20, gx + 6, gy + 6);
     gfx_text_ui_ellipsis(gx + 32, gy + 10, label, 150, gfx_rgb(0x1A, 0x1A, 0x1A));
+}
+
+static void dnd_draw_toast(int W, int H)
+{
+    if (!dnd_toast_until) return;
+    if (timer_ticks() >= dnd_toast_until) {
+        dnd_toast_until = 0;
+        painted_once = 0;
+        return;
+    }
+    int tw = gfx_text_ui_width(dnd_toast_msg) + 40;
+    if (tw < 180) tw = 180;
+    if (tw > 560) tw = 560;
+    int tx = (W - tw) / 2;
+    int ty = H - TASKBAR_H - 46;
+    uint32_t accent = dnd_toast_err ? gfx_rgb(0xC4, 0x2B, 0x1C) : gfx_rgb(0x10, 0x7C, 0x10);
+    gfx_shadow_round(tx, ty, tw, 34, 8, 18, 6, 140);
+    gfx_round_rect(tx, ty, tw, 34, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_round_rect(tx, ty, tw, 34, 8, accent);
+    gfx_round_rect(tx + 1, ty + 1, tw - 2, 32, 7, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_round_rect(tx + 8, ty + 8, 4, 18, 2, accent);
+    gfx_text_ui_ellipsis(tx + 20, ty + 9, dnd_toast_msg, tw - 32, gfx_rgb(0x1A, 0x1A, 0x1A));
 }
 
 static int dnd_cursor_mode = -1;
@@ -3727,7 +3822,12 @@ static void dnd_draw_cursor_badge(int mx, int my)
         else serial_write("wm: drag cursor refuse\n");
     }
     uint32_t bg = valid ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0xC4, 0x2B, 0x1C);
+    int sw = gfx_width(), sh = gfx_height();
     int bx = mx + 13, by = my + 12;
+    if (bx + 100 > sw) bx = sw - 104;
+    if (bx < 4) bx = 4;
+    if (by + 20 > sh - TASKBAR_H) by = sh - TASKBAR_H - 24;
+    if (by < 4) by = 4;
     int bw = 100, bh = 20;
     gfx_fill(bx, by, bw, bh, gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_fill(bx + 1, by + 1, bw - 2, bh - 2, bg);
@@ -12952,6 +13052,21 @@ void desktop_key(int ev)
         /* Escape closes the topmost menu or flyout first, the way Windows
          * does. The calendar is already dismissed at the top of this
          * function for every event, so it is not repeated here. */
+        if (explorer_dnd_active_inst(0) || explorer_dnd_active_inst(1) ||
+            desktop_file_dragging || desktop_file_drag_armed ||
+            icon_dragging || icon_drag_armed) {
+            explorer_dnd_cancel_inst(0);
+            explorer_dnd_cancel_inst(1);
+            desktop_file_dragging = 0; desktop_file_drag_armed = 0;
+            desktop_file_drag_idx = -1;
+            icon_dragging = 0; icon_drag_armed = 0; icon_drag_idx = -1;
+            dnd_src_inst = 0;
+            serial_write("wm: drag cancel escape\n");
+            klog("wm: drag cancel escape");
+            dnd_toast("Glissement annulé", 0);
+            painted_once = 0;
+            break;
+        }
         if (focused() == WIN_TRASH && trashwin_confirm_open()) {
             tw_empty_cancel();
             serial_write("trashwin: key escape cancel\n");
@@ -20413,6 +20528,7 @@ void desktop_frame(void)
         }
     }
     dnd_draw_overlay(mx, my, W, H);
+    dnd_draw_toast(W, H);
     if (snip_mode) {
         if (snip_mode == 2) {
             gfx_blend_rect(0, 0, W, H, C_BLACK, 110);

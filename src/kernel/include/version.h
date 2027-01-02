@@ -233,5 +233,12 @@
  * (Base Unix). */
 /* 0.1.949 : lot noyau/base Unix — rm/trash FIFO et cross-store, ulimit,
  * login home, champ awk vide final ; base main 0.1.948 (WinCraft). */
-#define WC_VERSION "0.1.949"
+/* 0.1.950 : glisser-deposer comme sous Windows — fichier ou dossier de
+ * l'Explorateur depose sur un dossier (contenu entier, homonyme renomme
+ * "nom (2)", refus si dossier d'origine), dossier sur l'icone Corbeille
+ * (icone pleine + message), texte sur Bloc-notes, image sur Paint et Photos,
+ * depot sur le Bureau (Ctrl = copie), nom sous le curseur, cible mise en
+ * evidence, Echap annule, zone interdite refusee et dite ; scenario QEMU
+ * explorerdrag ; rebase sur main 0.1.949. */
+#define WC_VERSION "0.1.950"
 #endif
