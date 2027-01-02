@@ -15439,8 +15439,8 @@ static void layout(void)
     wins[WIN_EVENTLOG].kind  = WIN_EVENTLOG;
     wins[WIN_EVENTLOG].open  = 0;
 
-    wins[WIN_VREC].w = 440;  wins[WIN_VREC].h = 300;
-    wins[WIN_VREC].x = 420;  wins[WIN_VREC].y = 140;
+    wins[WIN_VREC].w = 480;  wins[WIN_VREC].h = 470;
+    wins[WIN_VREC].x = 380;  wins[WIN_VREC].y = 100;
     wins[WIN_VREC].title = "Outil Capture video";
     wins[WIN_VREC].task  = "Outil Capture video";
     wins[WIN_VREC].kind  = WIN_VREC;
