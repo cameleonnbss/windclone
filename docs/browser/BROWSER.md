@@ -1333,12 +1333,15 @@ Supporte :
   (`getContext('2d')`, `fillRect`, `strokeRect`, `arc`/`fill`, `fillText`,
   compteur `canvas=N`, 0.1.883), `<details>/<summary>` interactif (ferme
   masque le contenu, clic sur `summary` bascule, fleche `>`/`v`, journal
-  `browser: details toggle open=0|1`, 0.1.883).
+  `browser: details toggle open=0|1`, 0.1.883), `dialog` non modal (attribut
+  `open` : boite blanche bordee 1 px #767676, coins 6 px, padding 12/14 px,
+  marges 10 px ; sans `open` le dialogue et tout son contenu restent masques ;
+  compteurs `dialog=N dialogclosed=N` dans `gfx modern`, 0.1.943).
 
 Manque :
 - `frame`, `object`/`embed`, `audio`/`video` HTML natifs, MathML,
   `template`/Shadow DOM, composants web, `contenteditable`, glisser-deposer,
-  `dialog`, Geolocation et APIs d'application ; les balises inconnues sont
+  Geolocation et APIs d'application ; les balises inconnues sont
   rendues comme blocs/lignes generiques sans comportement. Limites de
   l'`iframe` 0.1.920 : la navigation interne (`location`, liens de l'enfant)
   n'est pas suivie dans le cadre, pas de `postMessage` ni de
@@ -2291,6 +2294,54 @@ telechargee 0.1.902 et apres sur l'ISO 0.1.920, ouvertes a l'oeil.
 - HTTP/2 inchange (mono-flux) ; preuve `http2=1` rejouee sur l'ISO de release
   0.1.920 (voir `docs/browser/HTTP2.md`).
 
+## Lot navigateur 0.1.943 : ecart Edge `<dialog>` et verification iframe
+
+Base : main 0.1.942 (`7e533128`), issue #478, branche
+`freebuff/navigateur-edge-0.1.943`. Rejeu sur l'ISO locale 0.1.943
+(`windclone-0.1.943.iso`, sha256
+`9b776972c1979d73d4d3d1876cecd1f85b7d9dfc3da2e9eb27c12ef58122552c`) : la
+file GitHub Actions reste saturee (192 runs en file), donc l'ISO de release
+n'est pas jointe a la release v0.1.943.
+
+### 1. iframe isole 0.1.920 verifie sur 0.1.943
+
+- `tools/tests/edge-render3.py` sur l'ISO locale 0.1.943 : rc=0, avec
+  `browser: iframe child url=.../child2.html ... js=1 ok=1 err=0 vw=300 vh=120`,
+  `js: console child tag=CHILD parent=null vw=300x120`,
+  `js: console parent tag=PARENT child=null`, `browser: iframe finish frames=1`
+  et molette -> `browser: scrollbox 1 scroll=...`.
+- Captures copiees dans `docs/screenshots/` : avant
+  `render3-before-iframe-isole.png` (ISO de release 0.1.902 : PARENT rouge
+  par fuite CSS, script enfant non execute, fond jaune sur toute la page,
+  aucun cadre) et apres `render3-after-iframe-isole.png` (ISO locale 0.1.943 :
+  PARENT bleu, CHILD rouge dans cadre 300x120 jaune avec barre de defilement,
+  `enfant js tag=CHILD parent=null vw=300x120`). Les deux captures ont ete
+  ouvertes a l'oeil.
+
+### 2. Ecart Edge `<dialog>` : mesure avant/apres
+
+- Avant (ISO locale 0.1.920, `WC_RENDER3_BEFORE=1`, rc=0) : la page
+  `/dialog.html` contient un `<dialog open>` (note jaune de 220 px) et un
+  `<dialog>` ferme (bloc rouge de 200 px). Aucun des deux n'est mis en page :
+  le dialogue ouvert manque a l'ecran, comme le contenu ferme ; journal
+  `h=290` (minimum de page) et pas de compteur `dialog=`. Cause : libcss n'a
+  pas de style HTML par defaut pour cette balise et la laissait en ligne,
+  ses enfants bloc n'etant alors pas mis en page.
+- Apres (0.1.943) : `g_style_ua()` et `g_style_for()` dans
+  `src/browser/render/browser_gfx.c` forcent `<dialog>` en bloc bordé quand
+  `open` est present (fond blanc, bord 1 px #767676, coins 6 px, padding
+  12/14 px, marges 10 px) et en `display:none` sinon. Journal
+  `dialog=1 dialogclosed=1` et `h=332` (note ouverte 220 px + padding + bord ;
+  le bloc ferme de 200 px n'ajoute rien) ; la capture montre la boite jaune
+  bordee « dialogue ouvert » sans le contenu ferme.
+- Test : `tools/tests/edge-render3.py` rc=0 sur l'ISO locale 0.1.943 ; mode
+  avant rc=0 sur 0.1.920 (`before dialog: h=290 open=False closed=False`).
+  Captures `docs/screenshots/render3-{before,after}-dialog.png` ouvertes a
+  l'oeil.
+- Limites : `open` est lu dans le DOM au rendu ; pas de `showModal()`/`show()`
+  JavaScript, pas de `::backdrop` modal, pas de fermeture par Echap ni de
+  formulaire `method=dialog`.
+
 ## Lot reduit 0.1.924 : Ctrl+Shift+T et pile des onglets fermes
 
 Base : main 0.1.923 (`d336092`), lot integre sur main en 0.1.924.
@@ -2322,3 +2373,36 @@ reelles `captures/edge-tab-reopen-stack-*.png`.
 Limites : la pile n'est pas persistee dans `/browser.ini` (vidage au
 redemarrage) ; les entrees non sauvegardees (nouvel onglet vide) ne sont pas
 empilees comme avant.
+
+### 3. Rejeu des 14 suites sur l'ISO locale 0.1.943
+
+Commande : chaque suite sur `windclone-0.1.943.iso` (sha256
+`9b776972c1979d73d4d3d1876cecd1f85b7d9dfc3da2e9eb27c12ef58122552c`) via
+`timeout 480 python3 tools/tests/...` ou `tools/qemu/qemu-desktop.py <iso> <scenario>`,
+sauf `tar_tests` : `sh tests/host/tar_tests.sh build`. Resultats : 10 rc=0,
+4 rc=1.
+
+| Suite | rc | Sortie cle |
+|---|---|---|
+| `edge-v2.py` | 0 | `EDGE V2 TEST OK` (9 ok, deux onglets) |
+| `edge-v2-real.py` | 1 | example.com et github.com ok `http2=1` ; echec wikipedia : OOM `pmm_alloc_frame exhausted (free 0 frames)` dans `/bin/browser` (pid 50, t=77s) |
+| `edgechrome` | 0 | `edgechrome` ok (onglets, menu, raccourcis, fenetre) |
+| `edgecss` | 0 | `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1` |
+| `edge-fidelite.py` | 1 | rendu/grille/formulaires ok ; echec wikipedia : OOM `pmm_alloc_frame exhausted` |
+| `edge-forms.py` | 0 | `EDGE FORMS TEST OK` |
+| `browserjs` | 1 | `js.html` ok (`title JS WindClone`) ; echec `huge.html` : OOM `pmm_alloc_frame exhausted` a t=45s |
+| `tls` | 0 | `TLS CERT REJECT OK` |
+| `tlscert` | 0 | `TLS CERT BROWSER OK` |
+| `browserhttps` | 0 | `https: status 2` |
+| `https_real` | 0 | example.com et github.com `https: status 2` |
+| `dlprogress` | 1 | `download cancel click` non journalise aux deux passages (telechargement deja a 100 % avant le clic, delai QEMU ; `slow.bin` termine 524288 o) |
+| `test-python.py` | 0 | `PYTHON TEST OK (90 script markers, MicroPython via /bin/sh)` |
+| `tar_tests.sh` | 0 | `tar host tests: 261 passed, 0 failed` |
+
+Cause des OOM : sur main 0.1.942, l'initrd fait 76 646 400 octets
+(597 fichiers) contre 71 905 280 (582 fichiers) sur l'ISO 0.1.920 et le PMM
+ne laisse que 6 952 frames libres au boot (contre 9 140 sur 0.1.920, QEMU
+`-m 512`) ; `rootfs/tmp/lot23big.txt` (4 570 907 octets, fixture cmd lot 23)
+en est la principale hausse. Controle : `edge-v2-real.py` sur l'ISO 0.1.920
+locale passe rc=0 (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`). Aucun
+changement memoire n'est fait dans ce lot.

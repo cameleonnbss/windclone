@@ -76,3 +76,15 @@ Un vrai multiplexage navigateur ne sera utile qu'avec un chargeur parallele
 (plusieurs images ou feuilles en attente simultanement). Il faudra alors
 ajouter l'ordonnanceur, le controle de flux par flux et des tests `http2=1`
 prouvant au moins deux flux concurrents sur une meme connexion.
+
+## Etat lot 0.1.943 (rejeu ISO locale)
+
+Le multiplexage au-dela du mono-flux n'est toujours pas fait ; la
+justification ci-dessus reste valable. Rejeu sur l'ISO locale 0.1.943
+(release non jointe, file GitHub Actions saturee) : `edge-v2.py` rc=0 ;
+`edge-v2-real.py` rc=1, example.com et github.com repondent bien
+`http2=1`, puis fr.wikipedia.org echoue sur OOM memoire du navigateur
+(`pmm_alloc_frame exhausted`) avant le titre, donc pas de nouveau verdict
+HTTP/2 sur ce lot. L'ISO locale 0.1.920 rejoue `edge-v2-real.py` rc=0 avec
+`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`. Voir `docs/browser/BROWSER.md`
+lot 0.1.943.

@@ -112,6 +112,19 @@ p{margin:8px 0 0 0}
 <p>apres svg</p>
 </body></html>"""
 
+P_DIALOG = """<html><head><title>Render3 dialogue</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:8px 0}
+.note{background:#fef3c7;padding:6px;height:220px}
+.grand{height:200px;background:#fecaca;padding:6px;margin:0}
+</style></head><body>
+<h1>dialogue Edge</h1>
+<dialog id="dlgFerme"><div class="grand">ferme: ne doit pas apparaitre</div></dialog>
+<dialog id="dlgOuvert" open><div class="note">dialogue ouvert</div></dialog>
+<p id="apres">apres dialogue</p>
+</body></html>"""
+
 P_EDGE = """<html><head><title>Render3 details</title><style>
 body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
 h1{font-size:18px;margin:0 0 8px 0}
@@ -132,6 +145,7 @@ PAGES = {
     "/canvas.html": P_CANVAS,
     "/svg.html": P_SVG,
     "/details.html": P_EDGE,
+    "/dialog.html": P_DIALOG,
 }
 REQS = []
 
@@ -339,6 +353,30 @@ def main():
             time.sleep(0.5)
             shot("edge-details")
             print("after details: clic summary ouvre le contenu")
+        # ---- 5. ecart Edge : <dialog> ferme masque, ouvert en boite ----
+        mark = goto("/dialog.html", "Render3 dialogue")
+        time.sleep(0.5)
+        shot("dialog")
+        mm = re.findall(r"browser: gfx modern ([^\n]+)", from_mark(log, mark))
+        line = mm[-1] if mm else ""
+        hm = re.search(r"\bh=(\d+)", line)
+        hgt = int(hm.group(1)) if hm else -1
+        print("dialog log: %s" % line[-160:])
+        if BEFORE:
+            print("before dialog: h=%d open=%s closed=%s" %
+                  (hgt, bool(re.search(r"\bdialog=1\b", line)),
+                   bool(re.search(r"\bdialogclosed=1\b", line))))
+        else:
+            if not re.search(r"\bdialog=1\b", line):
+                raise SystemExit("edge-render3: dialogue ouvert non compte: %s" % line[-300:])
+            if not re.search(r"\bdialogclosed=1\b", line):
+                raise SystemExit("edge-render3: dialogue ferme non compte: %s" % line[-300:])
+            # Seule la boite ouverte (note 220 px + padding) est mise en page :
+            # la hauteur de page depasse le minimum de 290 px, le dialogue
+            # ferme de 200 px n'ajoute rien.
+            if hgt < 320:
+                raise SystemExit("edge-render3: hauteur page avec dialogue ouvert = %d" % hgt)
+            print("after dialog: h=%d, ferme masque, ouvert en boite" % hgt)
         print("edge-render3 %s ok" % tag)
     finally:
         try:

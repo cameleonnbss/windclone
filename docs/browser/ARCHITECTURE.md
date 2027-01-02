@@ -979,3 +979,24 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
   ... child=null`, `browser: iframe child ... js=1 ok=1 err=0 vw=300 vh=120`,
   `browser: iframe finish frames=1`, molette -> `browser: scrollbox 1 scroll=`),
   captures `captures/render3-{before,after}-iframe-isole*.png`.
+
+## Lot navigateur 0.1.943 : `<dialog>` (base main 0.1.942, issue #478)
+
+- `src/browser/render/browser_gfx.c` : `g_dialog_open()` lit l'attribut `open`
+  sur `<dialog>` ; `g_style_ua()` lui donne un bloc bordé (fond blanc, bord
+  1 px #767676, coins 6 px, padding 12/14 px, marges 10 px) ou
+  `display:none` ; `g_style_for()` force ce display apres libcss, qui n'a pas
+  de defaut HTML pour `<dialog>` et le laissait en ligne. Le journal
+  `browser: gfx modern ...` ajoute `dialog=N dialogclosed=N`.
+- Preuve : `tools/tests/edge-render3.py` (page `/dialog.html`) rc=0 sur l'ISO
+  locale 0.1.943 (`h=332`, `dialog=1 dialogclosed=1`) ; mode avant rc=0 sur
+  0.1.920 (`h=290`, aucun dialogue mis en page) ; captures
+  `docs/screenshots/render3-{before,after}-dialog.png` et
+  `captures/render3-{before,after}-dialog.png`.
+- Verification iframe 0.1.920 sur la meme ISO locale : `edge-render3.py`
+  rc=0 (`js=1 ok=1 err=0 vw=300 vh=120`, `js: console child`/`parent`,
+  `iframe finish frames=1`, molette `scrollbox 1 scroll=`) ; captures
+  `docs/screenshots/render3-{before,after}-iframe-isole.png`.
+- Limites : attribut `open` seulement (pas de `showModal()`/`show()` JS, pas
+  de `::backdrop`, pas de `method=dialog`) ; HTTP/2 navigateur inchange
+  (mono-flux, voir `docs/browser/HTTP2.md`).

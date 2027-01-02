@@ -206,5 +206,9 @@
  * suppression de la source) et Maj+Suppr avec confirmation, renommage refuse
  * si vide ou caractere interdit, pied de fenetre elements + taille totale ;
  * scenario QEMU explorercopy. */
-#define WC_VERSION "0.1.942"
+/* 0.1.943 : navigateur, ecart Edge <dialog> : un dialogue ferme reste masque
+ * et un dialogue ouvert s'affiche en boite bordee (compteurs dialog= et
+ * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
+ * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie. */
+#define WC_VERSION "0.1.943"
 #endif

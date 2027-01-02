@@ -2127,3 +2127,12 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   NASM 2.16.01, xorriso 1.5.6, GCC mingw-w64 13 win32 et outils dosfstools
   / mtools (paquets Ubuntu 24.04 extraits dans `/tmp/wc911/tools`, hors
   depot) ; Linux KVM de l'hote pour les tests.
+
+## Lot navigateur 0.1.943 (issue #478)
+
+- Aucun code ni aucune ressource tiers ajoute : le support `<dialog>` dans
+  `src/browser/render/browser_gfx.c`, le test `tools/tests/edge-render3.py`
+  et les captures `docs/screenshots/render3-*` sont du code original
+  WindClone (MIT). Duktape (MIT), gumbo-parser (Apache-2.0) et libcss /
+  libparserutils / libwapcaplet (MIT) restent les seules briques tierces du
+  navigateur, deja creditees ci-dessus.

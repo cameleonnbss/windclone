@@ -327,3 +327,16 @@ même position. Journaux : `captures/wincraft-0.1.887-{shots,avant-shots}.log`.
 | `wincraft-0.1.935-brume.png` | Après (0.1.935) : relief lointain net, brouillard repoussé à 64 %. |
 | `wincraft-0.1.935-avant-nuit.png` | Avant (ISO 0.1.902) : nuit, la lave et la torche n'éclairent pas la couleur des faces. |
 | `wincraft-0.1.935-nuit.png` | Après (0.1.935) : nuit, lumière chaude ambre de la lave et des torches sur l'herbe et la pierre. |
+
+## Navigateur 0.1.943 : iframe isole (verification) et `<dialog>` Edge
+
+Captures reelles QEMU ouvertes a l'oeil. Iframe : avant sur l'ISO de release
+0.1.902, apres sur l'ISO locale 0.1.943. Dialogue : avant sur l'ISO locale
+0.1.920, apres sur l'ISO locale 0.1.943 (`tools/tests/edge-render3.py`).
+
+| File | What it shows |
+|---|---|
+| `render3-before-iframe-isole.png` | Avant (0.1.902) : PARENT rouge par fuite CSS enfant, script enfant non execute (« avant js enfant »), fond jaune sur toute la page, pas de cadre. |
+| `render3-after-iframe-isole.png` | Apres (0.1.943) : PARENT bleu, CHILD rouge dans un cadre 300x120 jaune avec barre de defilement, `enfant js tag=CHILD parent=null vw=300x120`. |
+| `render3-before-dialog.png` | Avant (0.1.920) : ni le `<dialog open>` ni le `<dialog>` ferme ne sont mis en page, le dialogue ouvert manque (hauteur 290). |
+| `render3-after-dialog.png` | Apres (0.1.943) : le `<dialog open>` s'affiche en boite jaune bordee, le `<dialog>` ferme reste masque (hauteur 332). |

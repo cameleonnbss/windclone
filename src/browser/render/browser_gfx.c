@@ -701,6 +701,15 @@ static int g_details_hidden(int ni)
     return 0;
 }
 
+/* <dialog>: hidden until the open attribute is present (non-modal dialog
+ * participates in the normal flow like HTML/Edge). */
+static int g_dialog_open(int di)
+{
+    if (!gd_tag_is(di, "dialog")) return 0;
+    char v[8];
+    return gd_get_attr(di, "open", v, sizeof v) ? 1 : 0;
+}
+
 static int gd_has_class(int ni, const char *cls, int clen)
 {
     const char *s = gd_attr_s(ni, gd[ni].cls_off);
@@ -4314,6 +4323,18 @@ static void g_style_ua(int ni, struct g_style *st)
                gd_tag_is(ni, "address") || gd_tag_is(ni, "center")) {
         st->display = GD_BLOCK;
         if (gd_tag_is(ni, "summary")) { st->bold = 1; st->pl = (int16_t)g_z(12); }
+    } else if (gd_tag_is(ni, "dialog")) {
+        if (g_dialog_open(ni)) {
+            st->display = GD_BLOCK;
+            st->bg = 0xffffff; st->has_bg = 1; st->color = 0x111827;
+            st->border_w = 1; st->border_c = 0x767676; st->has_border = 1;
+            st->radius = 6;
+            st->pt = st->pb = (int16_t)g_z(12);
+            st->pl = st->pr = (int16_t)g_z(14);
+            st->mt = st->mb = (int16_t)g_z(10);
+        } else {
+            st->display = GD_NONE;
+        }
     } else if (gd_tag_is(ni, "p")) {
         st->display = GD_BLOCK;
         st->mt = st->mb = g_z(8);
@@ -4636,6 +4657,9 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     /* libcss's HTML defaults can leave <summary> inline; keep it a block so
      * the disclosure marker and its click target get a real box. */
     if (gd_tag_is(ni, "summary")) out->display = GD_BLOCK;
+    /* <dialog>: libcss has no HTML default for this tag and would leave it
+     * inline; force a block box when open, hidden when closed. */
+    if (gd_tag_is(ni, "dialog")) out->display = g_dialog_open(ni) ? GD_BLOCK : GD_NONE;
     /* @media rules were kept out of the libcss sheets: apply the matching
      * ones now, after the bridge, before the inline style. */
     g_apply_rules_ex(ni, out, parent, 1);
@@ -8001,6 +8025,15 @@ static void g_log_modern(void)
     p = g_log_txt(p, " checked="); p = g_log_int(p, g_n_checked);
     p = g_log_txt(p, " svg="); p = g_log_int(p, g_n_inlinesvg);
     p = g_log_txt(p, " canvas="); p = g_log_int(p, g_n_canvas);
+    {
+        int dopen = 0, dclosed = 0;
+        for (int di = 0; di < gd_n; di++) {
+            if (!gd_tag_is(di, "dialog")) continue;
+            if (g_dialog_open(di)) dopen++; else dclosed++;
+        }
+        p = g_log_txt(p, " dialog="); p = g_log_int(p, dopen);
+        p = g_log_txt(p, " dialogclosed="); p = g_log_int(p, dclosed);
+    }
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
