@@ -3500,7 +3500,7 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   enregistrement se termine par le séparateur (`a:b:` -> `NF=3`), donc
   `shadow_fields` compte 9 champs.
 - **Rejeu sur l'ISO finale**   `windclone-0.1.949.iso` sha256
-  `SHA_PLACEHOLDER_949`
+  `45c95a5ddd83488ceb68c8b7b5ee461725740e3b57bc927abaf6f44ddbcbd509`
   (`make -j4 windclone.iso` rc=0) : `unixfifo` rc=0, `unixfs2` rc=0,
   `unixsh2` rc=0, `unixusers` rc=0 (`ALL OK (96 checks)` + persist),
   `shelltest` rc=0, `texttools` rc=0, `toytools` rc=0, `unixbasecmd` rc=0,
