@@ -16331,6 +16331,113 @@ def run_unixsh4_scenario(iso, shot=None):
     print("    ok: unixsh4 -> interactive sh keystrokes + validator")
 
 
+def run_unixjobs_scenario(iso, shot=None):
+    """Job-control scenario (0.1.919): launches `/bin/sh` interactively and
+    drives background jobs, jobs states, a real Ctrl+Z stop, bg/fg, kill %1,
+    wait return codes, ps stopped state T, nohup/disown, then validates the
+    produced files and history with rootfs/tmp/unixjobs.sh."""
+    disk = _fresh_disk("unixjobs")
+    log, monp, qmpp = ("/tmp/wc-unixjobs.log", "/tmp/wc-unixjobs-mon",
+                       "/tmp/wc-unixjobs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.35):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        mark = len(read_log())
+        send("sleep 30 &\n")
+        wait_serial_after(mark, r"\[1\] [0-9]+", 10)
+
+        mark = len(read_log())
+        send("sh -c 'sleep 3; exit 7' &\n")
+        wait_serial_after(mark, r"\[2\] [0-9]+", 10)
+
+        mark = len(read_log())
+        send("jobs\n", 0.5)
+        wait_serial_after(mark, r"\[1\] Running", 10)
+        wait_serial_after(mark, r"\[2\] Running", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs1\n", 0.4)
+
+        mark = len(read_log())
+        send("wait %2; echo wait2=$?\n", 0.4)
+        wait_serial_after(mark, r"wait2=7", 10)
+
+        mark = len(read_log())
+        send("sh -c 'exit 9' &\n")
+        wait_serial_after(mark, r"\[2\] [0-9]+", 10)
+        send("sleep 0.3\n", 0.6)
+
+        mark = len(read_log())
+        send("jobs\n", 0.5)
+        wait_serial_after(mark, r"\[2\] Done", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs_after_done\n", 0.4)
+
+        mark = len(read_log())
+        send("sh -c 'sleep 2; echo fg_done > /tmp/wc_unixjobs_fg; exit 5'\n", 0.4)
+        time.sleep(0.5)
+        mon.key("ctrl-z")
+        wait_serial_after(mark, r"\[2\] Stopped", 10)
+        time.sleep(0.4)
+        send("jobs > /tmp/wc_unixjobs_jobs_stopped\n", 0.4)
+
+        mark = len(read_log())
+        send("ps\n", 0.5)
+        wait_serial_after(mark, r" T ", 10)
+
+        mark = len(read_log())
+        send("bg %2\n", 0.5)
+        wait_serial_after(mark, r"\[2\] Running", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs_bg\n", 0.4)
+
+        mark = len(read_log())
+        send("fg %2; echo fg2=$?\n", 0.5)
+        wait_serial_after(mark, r"fg2=5", 10)
+
+        send("kill %1\n", 0.4)
+        mark = len(read_log())
+        send("wait %1; echo kill1=$?\n", 0.4)
+        wait_serial_after(mark, r"kill1=143", 10)
+
+        send("fg %1 2> /tmp/wc_unixjobs_err\n", 0.4)
+        send("jobs > /tmp/wc_unixjobs_jobs_empty\n", 0.4)
+
+        mark = len(read_log())
+        send("nohup sh -c 'sleep 4; echo survived > /tmp/wc_unixjobs_surv' "
+             "> /tmp/wc_unixjobs_nhlog 2>&1 &\n", 0.4)
+        wait_serial_after(mark, r"\[1\] [0-9]+", 10)
+        send("p=$!\n", 0.3)
+        send("kill -HUP \"$p\"\n", 0.3)
+        send("disown %1\n", 0.3)
+        send("jobs > /tmp/wc_unixjobs_jobs_disown\n", 0.4)
+        send("sleep 5\n", 0.3)
+        time.sleep(5.3)
+
+        mark = len(read_log())
+        send("cat /tmp/wc_unixjobs_surv\n", 0.4)
+        wait_serial_after(mark, r"survived", 10)
+
+        send("history > /tmp/wc_unixjobs_hist\n", 0.4)
+        mark = len(read_log())
+        send("sh /tmp/unixjobs.sh\n", 0.4)
+        wait_serial_after(mark, r"unixjobs: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixjobs -> interactive job control + Ctrl+Z + validator")
+
+
 def run_texttools_scenario(iso, shot=None):
     """sed/grep/awk self-test (0.1.595): types `sh /tmp/texttest.sh` in the
     desktop terminal and waits for the marker printed by rootfs/tmp/texttest.sh."""
@@ -37839,6 +37946,9 @@ def main():
     if sc == "unixsh4":
         run_unixsh4_scenario(iso, shot)
         return
+    if sc == "unixjobs":
+        run_unixjobs_scenario(iso, shot)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -38152,6 +38262,7 @@ def main():
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
             ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
             ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
+            ("unixjobs", lambda i, s=None: run_unixjobs_scenario(i, s)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),

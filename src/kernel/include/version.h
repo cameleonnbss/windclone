@@ -211,5 +211,9 @@
  * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
  * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
  * les scripts parent, tests edge-render3 et preuves release. */
-#define WC_VERSION "0.1.920"
+/* 0.1.921 : base Unix, controle des taches : Ctrl+Z suspend le premier plan
+ * (job Stopped), fg/bg %N, jobs Done signale une fois puis retire, wait rend
+ * les codes, kill %N, ps etat T, SIG_IGN conserve par exec pour nohup,
+ * disown, scenario invite unixjobs + validateur et test hote pty. */
+#define WC_VERSION "0.1.921"
 #endif

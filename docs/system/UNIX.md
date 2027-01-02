@@ -3332,3 +3332,42 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   de touches sur pty réel et exécute le même validateur (11 contrôles).
   `sh_tests.sh` reste à **246 contrôles**. QEMU est absent du bac à sable,
   le scénario invité `unixsh4` reste à rejouer sur `main` après fusion.
+
+## Base Unix 0.1.921 : contrôle des tâches (jobs, Ctrl+Z, fg/bg, wait, nohup/disown)
+
+- Arrière-plan : `commande &` rend le prompt immédiatement et affiche
+  `[n] pid` (numéro de tâche et pid du groupe), la commande continue pendant
+  qu'on tape autre chose. Les pipelines `a | b &` gardent le même numéro de
+  tâche.
+- `jobs` liste numéro, état (`Running`, `Stopped`, `Done`) et commande. Une
+  tâche terminée est signalée `Done` une fois puis retirée de la liste au
+  passage suivant ; `jobs -l` ajoute pid, code de sortie ou signal d'arrêt.
+- Premier plan et `Ctrl+Z` : une commande externe ou un pipeline lancé sans
+  `&` est inscrit dans la table des tâches et attendu avec `WUNTRACED` et
+  `WCONTINUED`. Le clavier transmet `Ctrl+Z` (octet 26) au terminal ; le
+  noyau envoie `SIGTSTP` au groupe au premier plan, le shell réaffiche
+  `[n] Stopped  commande` et rend le prompt. `fg` / `fg %N` reprend la tâche
+  au premier plan et rend son code de sortie, `bg` / `bg %N` la relance en
+  arrière-plan (`[n] Running`). `fg %1` ou `bg %3` sur une tâche inexistante
+  affiche `sh: fg: %1: no such job` (ou `sh: bg: ...`).
+- `wait` sans argument attend toutes les tâches en arrière-plan et rend le
+  code de la dernière, y compris une tâche déjà terminée dont le code est
+  conservé ; `wait %N` cible une tâche précise. `kill %2` tue le groupe de la
+  tâche 2 comme `kill pid`. `ps` affiche l'état `T` pour les processus
+  suspendus (arrêtés par `SIGTSTP`).
+- `nohup commande` ignore `SIGHUP` : `proc_exec` conserve désormais les
+  signaux en `SIG_IGN` à travers `exec` (et remet les handlers capturés à
+  `SIG_DFL`), donc la commande nohupée survit à la fermeture du terminal.
+  `disown` / `disown %N` retire une tâche de la table sans la tuer ni
+  l'attendre.
+- Tests : scénario invité `unixjobs` dans `tools/qemu/qemu-desktop.py` (deux
+  tâches en arrière-plan, `jobs`, tâche `Done`, commande au premier plan
+  stoppée par une vraie touche `Ctrl+Z`, `ps` état `T`, `bg %2`, `fg %2`,
+  `kill %1`, `wait %1`, `fg %1` inexistante, `nohup` + `SIGHUP` + `disown`,
+  puis exécution de `rootfs/tmp/unixjobs.sh`). Le même scénario tourne sans
+  QEMU dans `tests/host/unixjobs_test.py` sur pty réel (SIGTSTP envoyé au
+  groupe du processus au premier plan) et exécute le même validateur :
+  **14 contrôles**. `make test-unixjobs` et `make test-sh-line` l'incluent.
+  `sh_line_test.py` reste à 88 contrôles, `unixsh4_test.py` à 11 et
+  `sh_tests.sh` à 246. QEMU est absent du bac à sable, le scénario invité
+  `unixjobs` reste à rejouer sur `main` après fusion.
