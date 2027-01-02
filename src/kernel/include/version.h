@@ -28,5 +28,12 @@
  * port signalee, refus des longueurs 64 bits tronquees sur send/recv et
  * sommeil borne, journal sockets: released retabli a la sortie d'un
  * processus ; base main 0.1.956. */
+/* 0.1.957 : barre des taches comme sous Windows 11 — apercu au survol
+ * (une vignette par fenetre d'un groupe, clic active/restaure, rafraichissement
+ * du titre et du contenu, disparition a la sortie du curseur), epinglage
+ * persistant /taskbar.ini et lancement au clic sans voler la premiere place,
+ * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
+ * debordement des boutons, cloche de notification a gauche de l'horloge et
+ * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
 #define WC_VERSION "0.1.957"
 #endif
