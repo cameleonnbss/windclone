@@ -964,13 +964,14 @@ static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
             if (h <= NETHER_LAVA_Y + 1 &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 41, seed) & 3) == 0)
                 world[widx(lx, h, lz)] = WC_B_SOUL_SAND;
-            /* lot 0.1.893: nether wart grows on soul sand in the Nether
-             * (one soul sand column in 32 carries the plant above it) */
+            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
+                world[widx(lx, y, lz)] = WC_B_LAVA;
+            /* lot 0.1.897: nether wart grows on soul sand in the Nether
+             * (one soul sand column in 32 carries the plant above it). It is
+             * placed after the lava fill so the plant is not overwritten. */
             if (world[widx(lx, h, lz)] == WC_B_SOUL_SAND && h + 1 < WY &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 61, seed) & 31) == 0)
                 world[widx(lx, h + 1, lz)] = WC_B_NETHER_WART;
-            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
-                world[widx(lx, y, lz)] = WC_B_LAVA;
             for (int y = ceil; y < WY - 1; y++)
                 world[widx(lx, y, lz)] = WC_B_NETHERRACK;
             uint32_t rg = hash_u32((uint32_t)x, (uint32_t)z, 53, seed);
@@ -3744,6 +3745,28 @@ static void compute_target(void)
     }
 }
 
+/* Lot 0.1.894: same rules as wincraft_logic.hpp (Fortune multiplier and
+ * Silk Touch block list), kept local because the engine is plain C. */
+static int wc_fortune_mult_c(int lvl, uint32_t h)
+{
+    if (lvl <= 0) return 1;
+    return 1 + (int)(h % (uint32_t)(lvl + 1));
+}
+static int wc_silk_touch_block_c(int block)
+{
+    switch (block) {
+    case WC_B_STONE: case WC_B_GRASS: case WC_B_GLASS: case WC_B_ICE:
+    case WC_B_BOOKSHELF: case WC_B_GLOWSTONE: case WC_B_SANDSTONE:
+    case WC_B_COAL_ORE: case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_LAPIS_ORE:
+    case WC_B_NETHER_QUARTZ_ORE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static int wc_can_plant_wart_c(int target) { return target == WC_B_SOUL_SAND; }
+
 static uint8_t drop_of(uint8_t b)
 {
     switch (b) {
@@ -3842,17 +3865,45 @@ static void break_target(int bx, int by, int bz)
         serial_write_dec((uint64_t)wcui_mine_tool());
         serial_write("\n");
     }
-    if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
-    /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
-    if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
-    /* lot 0.1.893: lapis ore gives 4 to 8 lapis, nether wart 1 to 2 */
-    if (b == WC_B_LAPIS_ORE) {
-        drop = WC_I_LAPIS;
-        drop_n = 4 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 29, world_seed) % 5);
+    /* lot 0.1.894: Silk Touch makes stone, ores, grass, glass, ice,
+     * glowstone, bookshelf and sandstone drop themselves; Fortune multiplies
+     * the ore item drops (coal, diamond, quartz, lapis) by 1..(level+1). */
+    int silk = wcui_selected_ench(WC_ENCH_SILK_TOUCH);
+    int fort = wcui_selected_ench(WC_ENCH_FORTUNE);
+    int silk_drop = 0;
+    if (silk > 0 && drop != WC_B_AIR && wc_silk_touch_block_c((int)b)) {
+        drop = b; drop_n = 1; silk_drop = 1;
+        serial_write("wincraft: silk touch block=");
+        serial_write_dec((uint64_t)b);
+        serial_write("\n");
     }
-    if (b == WC_B_NETHER_WART) {
-        drop = WC_I_NETHER_WART;
-        drop_n = 1 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 31, world_seed) & 1);
+    if (!silk_drop) {
+        if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
+        /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
+        if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
+        /* lot 0.1.893: lapis ore gives 4 to 8 lapis, nether wart 1 to 2 */
+        uint32_t fh = hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 37, world_seed);
+        int fm = wc_fortune_mult_c(fort, fh);
+        if (b == WC_B_LAPIS_ORE) {
+            drop = WC_I_LAPIS;
+            drop_n = (4 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 29, world_seed) % 5)) * fm;
+        }
+        if (b == WC_B_COAL_ORE || b == WC_B_DIAMOND_ORE || b == WC_B_NETHER_QUARTZ_ORE)
+            drop_n = fm;
+        if (b == WC_B_NETHER_WART) {
+            drop = WC_I_NETHER_WART;
+            drop_n = 1 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 31, world_seed) & 1);
+        }
+        if (fort > 0 && fm > 1 && (b == WC_B_LAPIS_ORE || b == WC_B_COAL_ORE ||
+                                   b == WC_B_DIAMOND_ORE || b == WC_B_NETHER_QUARTZ_ORE)) {
+            serial_write("wincraft: fortune bonus block=");
+            serial_write_dec((uint64_t)b);
+            serial_write(" mult=");
+            serial_write_dec((uint64_t)fm);
+            serial_write(" drop=");
+            serial_write_dec((uint64_t)drop_n);
+            serial_write("\n");
+        }
     }
     if (drop != WC_B_AIR && !creative) {
         spawn_item_drop(bx, by, bz, drop, drop_n);
@@ -4094,6 +4145,27 @@ static void key_place_or_use(void)
             compute_target();
             return;
         }
+    }
+    /* lot 0.1.894: nether wart is replanted on soul sand, like Minecraft */
+    if (sel == WC_I_NETHER_WART) {
+        if (!target_valid) return;
+        int pxb = tx_b, pyb = ty_b, pzb = tz_b;
+        if (get_block(pxb, pyb, pzb) == WC_B_SOUL_SAND) pyb++;
+        if (!wc_can_plant_wart_c((int)get_block(pxb, pyb - 1, pzb))) return;
+        if (pyb >= WY || get_block(pxb, pyb, pzb) != WC_B_AIR) return;
+        set_block_raw(pxb, pyb, pzb, WC_B_NETHER_WART);
+        record_edit(pxb, pyb, pzb, WC_B_NETHER_WART);
+        rebuild_faces_around(pxb, pzb);
+        light_update_at(pxb, pzb);
+        if (!creative) wcui_inv_take(sel, 1);
+        sfx_place(WC_B_SOUL_SAND);
+        serial_write("wincraft: nether wart planted at ");
+        serial_write_dec((uint64_t)pxb); serial_write(",");
+        serial_write_dec((uint64_t)pyb); serial_write(",");
+        serial_write_dec((uint64_t)pzb); serial_write("\n");
+        view_valid = 0;
+        compute_target();
+        return;
     }
     /* wheat seeds: plant on farmland (the cell above the tilled soil) */
     if (sel == WC_I_WHEAT_SEEDS) {
