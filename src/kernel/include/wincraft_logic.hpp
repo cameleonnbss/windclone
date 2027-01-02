@@ -1102,6 +1102,61 @@ inline int wc_village_chest_loot(int seed, int x, int y, int z,
     return used;
 }
 
+/* Lot 0.1.952: weighted Nether fortress chest loot, near the Minecraft
+ * Java fortress table using the items WinCraft has: gold ingot 15 (1-3),
+ * iron ingot 10 (1-5), nether wart 5 (3-7), diamond 5 (1-3), flint and
+ * steel 5 (1), worn golden sword 5 (1) and obsidian 2 (2-4). Saddle and
+ * golden horse armor do not exist in WinCraft and are left out. 2 to 5
+ * stacks, deterministic per seed and chest position; sdur receives the
+ * remaining durability of the golden sword. Returns the filled slots. */
+inline int wc_fortress_chest_loot(int seed, int x, int y, int z,
+                                  int *sid, int *sn, int *sdur, int max) {
+    static const WcChestLoot tab[] = {
+        { WC_I_GOLD_INGOT, 15, 1, 3, 0 },
+        { WC_I_IRON_INGOT, 10, 1, 5, 0 },
+        { WC_I_NETHER_WART, 5, 3, 7, 0 },
+        { WC_I_DIAMOND, 5, 1, 3, 0 },
+        { WC_I_FLINT_AND_STEEL, 5, 1, 1, 0 },
+        { WC_I_GOLD_SWORD, 5, 1, 1, 1 },
+        { WC_B_OBSIDIAN, 2, 2, 4, 0 },
+    };
+    const int ntab = (int)(sizeof(tab) / sizeof(tab[0]));
+    int wsum = 0;
+    for (int i = 0; i < ntab; i++) wsum += tab[i].w;
+    for (int i = 0; i < max; i++) { sid[i] = 0; sn[i] = 0; if (sdur) sdur[i] = 0; }
+    uint32_t st = (uint32_t)seed * 2654435761u;
+    st ^= (uint32_t)x * 0x9E3779B1u; st ^= (uint32_t)y * 0x85EBCA77u; st ^= (uint32_t)z * 0xC2B2AE3Du;
+    st ^= 0x464F5254u;   /* "FORT" domain tag: other loot than a village chest */
+    if (st == 0) st = 0xA341316Cu;
+    for (int i = 0; i < 4; i++) wc_loot_next(&st);
+    int rolls = 2 + (int)(wc_loot_next(&st) % 4);   /* 2..5 stacks */
+    int used = 0;
+    for (int r = 0; r < rolls; r++) {
+        int pick = (int)(wc_loot_next(&st) % (uint32_t)wsum);
+        int ei = 0;
+        while (ei < ntab - 1 && pick >= tab[ei].w) { pick -= tab[ei].w; ei++; }
+        const WcChestLoot &e = tab[ei];
+        int cnt = e.lo + (int)(wc_loot_next(&st) % (uint32_t)(e.hi - e.lo + 1));
+        int slot = -1;
+        if (!e.tool)
+            for (int s = 0; s < used; s++) if (sid[s] == e.id) { slot = s; break; }
+        if (slot < 0) {
+            if (used >= max) continue;
+            slot = used++;
+            sid[slot] = e.id; sn[slot] = 0;
+            if (sdur) sdur[slot] = 0;
+        }
+        sn[slot] += cnt;
+        if (e.tool && sdur) {
+            int wear = 20 + (int)(wc_loot_next(&st) % 55);
+            int left = item_max_dur(e.id) * (100 - wear) / 100;
+            if (left < 1) left = 1;
+            sdur[slot] = left;
+        }
+    }
+    return used;
+}
+
 /* Lot 0.1.948: fixed villager trades (input taken from the inventory,
  * output given back). Same table as the trade screen in wincraft_ui.cpp:
  * 20 wheat -> 1 emerald, 1 emerald -> 3 bread, 3 emeralds -> 1 iron

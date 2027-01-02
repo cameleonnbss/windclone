@@ -1805,6 +1805,16 @@ static void draw_mob_model(struct mob *m)
                      (fix)pp[i].x1 << 12, (fix)pp[i].y1 << 12, (fix)pp[i].z1 << 12,
                      cs, sn, light);
     }
+    /* lot 0.1.952: the weapon held in the right hand (zombie iron sword or
+     * shovel, skeleton bow), a thin box textured with the item icon */
+    if (m->weapon > 0) {
+        const uint32_t *wtex = item_tex[m->weapon - WC_I_STICK];
+        int wtop = m->weapon == WC_I_IRON_SWORD ? 24 : m->weapon == WC_I_BOW ? 23 : 21;
+        draw_mob_box(wtex, (const uint32_t *)0, m->x, m->y, m->z,
+                     (fix)5 << 12, (fix)11 << 12, (fix)2 << 12,
+                     (fix)7 << 12, (fix)wtop << 12, (fix)4 << 12,
+                     cs, sn, light);
+    }
     /* lot 0.1.883: the player's arrows stick out of the mob, visible until
      * the mob dies (up to four) */
     if (m->stuck > 0) {

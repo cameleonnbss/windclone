@@ -3814,3 +3814,76 @@ Base main 0.1.947 (`0bea13ce`).
   autres conteneurs), apparence des mobs = modeles et textures Rosources
   deja credites (aucune ressource nouvelle), pas de coffres de village dans
   les autres structures.
+
+
+## Lot jeux 0.1.952 : persistance des coffres, armes des mobs, coffres de forteresse
+
+- **Persistance des coffres** : chaque coffre ouvert (village, forteresse ou
+  pose par le joueur) est enregistre par position, dimension (`dim` : 0
+  Overworld, 1 Nether), drapeau `filled` et ses 27 cases (objet, nombre,
+  durabilite) dans le fichier de sauvegarde du monde (`world.wcd` ou
+  `worlds/<nom>.wcd`), a la version 13 du format (`WC_SAVE_VER 13`, section
+  apres les editions du Nether, `SAVE_WORDS` porte a 40960). Les logs
+  `wincraft: saved ...` et `wincraft: loaded ...` gagnent
+  `cheststores=N`. Un coffre deja ouvert garde exactement son contenu et
+  n'est plus jamais rerempli ; un coffre vide reste vide ; un coffre jamais
+  ouvert n'est pas stocke et recoit son butin a sa premiere ouverture, une
+  seule fois. Le changement de zone (fenetre glissante, aller-retour au
+  Nether) garde les coffres en memoire par position absolue. Nouveaux
+  coffres (overworld et Nether) : `chest_stores[]` est remis a zero pour un
+  nouveau monde et recharge depuis la sauvegarde.
+- **Armes portees par les mobs** : chaque mob a un champ `weapon` (objet tenu
+  en main). Un squelette tient toujours son arc (`weapon=bow`, comme en
+  Minecraft) ; un zombie a une chance de tenir une epee en fer ou une pelle
+  en fer (`weapon=iron_sword` ou `weapon=iron_shovel`, 1 chance sur 16
+  chacune, tirage par graine et position) ; un creeper ne tient rien
+  (`weapon=none`). Le log `wincraft: mob spawn ...` finit par
+  `weapon=<nom>`. L'arme se voit dans le modele procedural 3D : une boite
+  mince texturee avec l'icone 16x16 de l'objet, dans la main droite
+  (`draw_mob_model`, `wincraft_draw.inc`). Le mob frappe avec son arme
+  (log `wincraft: mob strike zombie weapon=iron_sword` a l'attaque au
+  contact ; les degats restent ceux du type, comme les attributs des
+  zombies de Minecraft Java) et la lache parfois a la mort (une chance sur
+  deux, log `wincraft: mob weapon iron_sword dropped=1` et `wincraft: mob
+  drop 186 count=1` ; un squelette peut lacher son arc, item 218). Nouveau
+  cheat `/weapontest <zombie|skeleton|creeper>` : mob a deux blocs avec son
+  arme forcee (test).
+- **Coffres de forteresse** : le seul generateur de structure non-village
+  existant est la forteresse du Nether (`build_fortress`, `gen_nether_box`) ;
+  aucun donjon, temple, epave ni mineshaft n'existe et rien n'a ete invente.
+  Chaque forteresse pose un coffre dans la salle centrale et un dans chacune
+  des quatre salles d'extremite, contre un mur sur le sol (`put_clip ...
+  WC_B_CHEST`), notes par `record_fortress_chest` (`wincraft: fortress
+  chests count=N`, `wincraft: fortress chest x= y= z=` a l'entree du Nether).
+  Butin pondere par type de structure, proche de la table Minecraft Java
+  (`chest_fill_fortress_loot`, `wc_fortress_chest_loot`) : lingot d'or 15
+  (1-3), lingot de fer 10 (1-5), verrue du Nether 5 (3-7), diamant 5 (1-3),
+  briquet 5 (1), epee en or usee 5 (1, 20 a 74 % d'usure), obsidian 2 (2-4) ;
+  2 a 5 piles, deterministe par graine et position, domaine different des
+  coffres de village. Selle et armure de cheval en or n'existent pas dans
+  WinCraft et sont omises. Premiere ouverture : `wincraft: chest loot ...
+  village=0 fortress=1 slots=N items=M ids=...`.
+- **Tests** : `make -j1 test-cxx` rc=0 (butin de forteresse : ids de la
+  table, deterministe, epee en or usee, familles presentes, or plus frequent
+  que diamant, domaine distinct du coffre de village) ; sur
+  `windclone-0.1.952.iso` : `wincraft-chests-test.py` 31 PASS rc=0 (ajout :
+  sauvegarde `cheststores`, retour au titre, rechargement Solo, coffre
+  rouvert au meme endroit, non rerempli, meme contenu), `wincraft-mobs-test.py`
+  34 PASS rc=0 (ajout : `/weapontest` zombie epee en fer, squelette arc,
+  creeper aucun objet, lacher de l'epee en fer item 186, frappe avec l'arme),
+  `wincraft-nether-test.py` 32 PASS rc=0 (ajout : coffres de forteresse
+  comptes et localises, coffre de la salle centrale ouvert, butin `fortress=1`),
+  `wincraft-potions-test.py` 22 PASS rc=0, `wincraft-cheats-test.py` 66 PASS
+  rc=0, `wincraft-world-test.py` 33 PASS rc=0,
+  `wincraft-villagers-test.py` 24 PASS rc=0 ; `tools/ci/check-icons.py` rc=0,
+  `tools/ci/check-captures.py` rc=0 (569/569 PNG). Capture :
+  `docs/screenshots/wincraft-0.1.952-chest-reload.png` (ecran Coffre d'un
+  coffre de village rouvert apres sauvegarde et rechargement, premiere pile
+  prise dans l'inventaire, butin restant conserve). Script :
+  `tools/shots/wincraft-952-shots.py`.
+- **Limites** : les coffres hors de la fenetre chargee ne sont pas indexes
+  par structure apres un rechargement (ils restent stockes par position dans
+  la sauvegarde et se rouvrent tels quels une fois la zone regeneree) ;
+  aucun autre type de structure n'existe dans le generateur ; les mobs ne
+  portent que les objets listes (pas d'armure de mob) ; aucune ressource
+  externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.

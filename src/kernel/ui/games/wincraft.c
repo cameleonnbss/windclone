@@ -712,6 +712,11 @@ static struct village_rec villages[32];
 struct vchest_rec { int ax, ay, az; };
 static struct vchest_rec vchests[32];
 static int vchest_n;
+/* lot 0.1.952: absolute position of the chests of every Nether fortress in
+ * the window (central room and the four end rooms), recorded at generation */
+struct fchest_rec { int ax, ay, az; };
+static struct fchest_rec fchests[64];
+static int fchest_n;
 /* ---- villages (lot 0.1.764) ----------------------------------------- */
 static int vfloor(int v) { return v >= 0 ? v / VILLAGE_CELL : -((-v + VILLAGE_CELL - 1) / VILLAGE_CELL); }
 static void village_pos(int ci, int cj, uint32_t seed, int *ax, int *az)
@@ -917,6 +922,9 @@ static void build_fortress(int ax, int az, int fy)
 {
     uint8_t nb = WC_B_NETHER_BRICKS, nf = WC_B_NETHER_BRICK_FENCE;
     fort_room(ax, az, fy, 4);
+    /* lot 0.1.952: a chest against the wall of the central room, on the
+     * floor (Minecraft nether fortress has chests in its rooms) */
+    put_clip(ax + 2, fy + 1, az + 2, WC_B_CHEST);
     for (int s = -1; s <= 1; s += 2) {
         for (int d = -FORT_ARM; d <= FORT_ARM; d++) {
             if (d >= -3 && d <= 3) continue;            /* inside the central room */
@@ -943,9 +951,22 @@ static void build_fortress(int ax, int az, int fy)
         int end = FORT_ARM - 3;
         fort_room(ax + s * end, az, fy, s > 0 ? 0 : 1);
         fort_room(ax, az + s * end, fy, s > 0 ? 2 : 3);
+        /* lot 0.1.952: one chest per end room, in a corner on the floor */
+        put_clip(ax + s * end + 2, fy + 1, az + 2, WC_B_CHEST);
+        put_clip(ax + 2, fy + 1, az + s * end + 2, WC_B_CHEST);
     }
 }
 static int fort_floor_div(int v) { return v >= 0 ? v / FORT_CELL : -((-v + FORT_CELL - 1) / FORT_CELL); }
+static void record_fortress_chest(int ax, int ay, int az)
+{
+    if (ax < gen_ox || ax >= gen_ox + WX || az < gen_oz || az >= gen_oz + WZ) return;
+    for (int i = 0; i < fchest_n; i++)
+        if (fchests[i].ax == ax && fchests[i].ay == ay && fchests[i].az == az) return;
+    if (fchest_n < 64) {
+        fchests[fchest_n].ax = ax; fchests[fchest_n].ay = ay; fchests[fchest_n].az = az;
+        fchest_n++;
+    }
+}
 static void generate_fortresses(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
 {
     int X0 = gen_ox + lx0 - FORT_ARM - 4, X1 = gen_ox + lx1 + FORT_ARM + 4;
@@ -957,6 +978,14 @@ static void generate_fortresses(int lx0, int lx1, int lz0, int lz1, uint32_t see
             int ax, az, fy;
             if (!fort_anchor(ci, cj, seed, &ax, &az, &fy)) continue;
             build_fortress(ax, az, fy);
+            /* lot 0.1.952: record the fortress chests that fall in the
+             * loaded window, wherever the strip being generated is */
+            int end = FORT_ARM - 3;
+            record_fortress_chest(ax + 2, fy + 1, az + 2);
+            record_fortress_chest(ax + end + 2, fy + 1, az + 2);
+            record_fortress_chest(ax - end + 2, fy + 1, az + 2);
+            record_fortress_chest(ax + 2, fy + 1, az + end + 2);
+            record_fortress_chest(ax + 2, fy + 1, az - end + 2);
         }
 }
 
@@ -1148,7 +1177,7 @@ static void gen_world(uint32_t seed)
     cave_air_count = 0; cave_lava_count = 0;
     memset(tree_counts, 0, sizeof tree_counts);
     ravine_count = 0;
-    village_count = 0; village_nrec = 0; vchest_n = 0;
+    village_count = 0; village_nrec = 0; vchest_n = 0; fchest_n = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_dim = dim;
     gen_box(0, WX, 0, WZ, seed, 1);
@@ -2208,6 +2237,7 @@ static void gen_mob_sprites(void)
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
     int burn;                       /* lot 0.1.951: next tick the undead burns in the sun */
+    int weapon;                     /* lot 0.1.952: held item id (0 none, sword, shovel, bow) */
     /* lot 0.1.883: arrows stuck in the mob (visible), melee knockback
      * (kb ticks of pushed velocity kvx/kvz), sheep sheared state and timer */
     int stuck, kb, sheared, shear_t;
@@ -2794,14 +2824,26 @@ static void respawn_player(void)
 }
 
 /* ---- save / load ------------------------------------------------------- */
+/* lot 0.1.951/0.1.952: per-position chest stores (declared here because the
+ * save and load code below writes and reads them; the chest functions live
+ * in the chest section further down) */
+#define WC_CHEST_SLOTS 27
+#define MAX_CHEST_STORES 32
+struct chest_store {
+    int ax, ay, az, dim, filled;
+    int sid[WC_CHEST_SLOTS], sn[WC_CHEST_SLOTS], sdur[WC_CHEST_SLOTS];
+};
+static struct chest_store chest_stores[MAX_CHEST_STORES];
+static int chest_store_n, chest_cur = -1;
+static void chest_save_current(void);
 #define SAVE_DIR  "/Users/user/WinCraft"
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
 #define WORLDS_DIR "/Users/user/WinCraft/worlds"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
-#define WC_SAVE_VER 12            /* lot 0.1.844: Nether edits saved after the UI blob */
+#define WC_SAVE_VER 13            /* lot 0.1.952: per-position chest stores after the Nether edits */
 #define WORLD_LIST_N 8
 
-#define SAVE_WORDS 32768   /* lot 0.1.855: two 4096-edit lists + UI blob + drops */
+#define SAVE_WORDS 40960   /* lot 0.1.855/0.1.952: two 4096-edit lists + UI blob + drops + chests */
 static int32_t save_words[SAVE_WORDS];
 /* lot 0.1.831/0.1.844: the Overworld state kept while the player is in the
  * Nether (position, window origin, view) and stored by a save made there */
@@ -2972,6 +3014,7 @@ static void load_options(void)
 static void save_world(void)
 {
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_WORLDS) return;
+    chest_save_current();
     vfs_mkdir(SAVE_DIR);
     vfs_mkdir(WORLDS_DIR);
     int k = 0;
@@ -3039,6 +3082,26 @@ static void save_world(void)
                                     ((int)(edits_n[i].door & 3) << 14));
         save_words[k++] = (int32_t)(edits_n[i].lvl & 0xf);
     }
+    /* version 13 (lot 0.1.952): per-position chest stores (village and
+     * fortress chests): position, dimension, filled flag and the 27 slots
+     * with item, count and durability. A chest never opened is not stored
+     * and gets its loot on its first open after the reload; an opened chest
+     * keeps its exact content and is never refilled. */
+    int chest_rec_w = 5 + WC_CHEST_SLOTS * 3;
+    int ncsave = 0;
+    while (ncsave < chest_store_n &&
+           k + 1 + (ncsave + 1) * chest_rec_w <= SAVE_WORDS - 2) ncsave++;
+    save_words[k++] = ncsave;
+    for (int i = 0; i < ncsave; i++) {
+        struct chest_store *c = &chest_stores[i];
+        save_words[k++] = c->ax; save_words[k++] = c->ay; save_words[k++] = c->az;
+        save_words[k++] = c->dim; save_words[k++] = c->filled;
+        for (int j = 0; j < WC_CHEST_SLOTS; j++) {
+            save_words[k++] = c->sid[j];
+            save_words[k++] = c->sn[j];
+            save_words[k++] = c->sdur[j];
+        }
+    }
     if (state_save(cur_world_path, (const char *)save_words, k * 4) == 0) {
         worlds_dirty = 1;
         serial_write("wincraft: saved ");
@@ -3061,6 +3124,8 @@ static void save_world(void)
         serial_write(cur_world_name);
         serial_write(" nether_edits=");
         serial_write_dec((uint64_t)nsave);
+        serial_write(" cheststores=");
+        serial_write_dec((uint64_t)ncsave);
         serial_write("\n");
     } else {
         wincraft_log("save failed");
@@ -3211,6 +3276,31 @@ static int load_world(const char *path)
         }
         edit_count_n = nn;
     }
+    /* version 13 (lot 0.1.952): per-position chest stores restored from the
+     * save; old saves have none (chests open empty) */
+    chest_store_n = 0; chest_cur = -1;
+    int ncload = 0;
+    if (sver >= 13 && k < words) {
+        int n = save_words[k++];
+        if (n < 0) n = 0;
+        if (n > MAX_CHEST_STORES) n = MAX_CHEST_STORES;
+        int rec_w = 5 + WC_CHEST_SLOTS * 3;
+        for (int i = 0; i < n && k + rec_w <= words; i++) {
+            struct chest_store *c = &chest_stores[chest_store_n];
+            c->ax = save_words[k++]; c->ay = save_words[k++]; c->az = save_words[k++];
+            c->dim = save_words[k++]; c->filled = save_words[k++];
+            if (c->dim < 0 || c->dim > 1) c->dim = 0;
+            c->filled = c->filled ? 1 : 0;
+            for (int j = 0; j < WC_CHEST_SLOTS; j++) {
+                c->sid[j] = save_words[k++]; c->sn[j] = save_words[k++]; c->sdur[j] = save_words[k++];
+                if (c->sid[j] < 0 || c->sid[j] >= WC_ITEM_COUNT || c->sn[j] <= 0) {
+                    c->sid[j] = 0; c->sn[j] = 0; c->sdur[j] = 0;
+                } else if (c->sdur[j] < 0) c->sdur[j] = 0;
+            }
+            chest_store_n++;
+            ncload++;
+        }
+    }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
     on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0; creative = 0; fly_was_up = 0;
@@ -3241,6 +3331,8 @@ static int load_world(const char *path)
     serial_write(cur_world_name);
     serial_write(" nether_edits=");
     serial_write_dec((uint64_t)edit_count_n);
+    serial_write(" cheststores=");
+    serial_write_dec((uint64_t)ncload);
     serial_write("\n");
     return 1;
 }
@@ -3447,6 +3539,19 @@ static void music_update(void)
 
 /* ---- mobs -------------------------------------------------------------- */
 static const char *mob_name(int t) { return mobdefs[t].name; }
+/* lot 0.1.952: name of the item a mob holds in its hand ("none" if bare) */
+static const char *mob_weapon_name(int id)
+{
+    switch (id) {
+    case WC_I_IRON_SWORD: return "iron_sword";
+    case WC_I_IRON_SHOVEL: return "iron_shovel";
+    case WC_I_BOW: return "bow";
+    default: return "none";
+    }
+}
+/* lot 0.1.952: >= 0 forces the weapon of the next spawn (the /weapontest
+ * cheat); -1 lets the normal roll decide */
+static int forced_weapon = -1;
 
 static void log_mob(const char *what, int type)
 {
@@ -3590,6 +3695,17 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->burn = 0;
+    /* lot 0.1.952: held item, like Minecraft: a skeleton always holds its
+     * bow, a zombie sometimes spawns with an iron sword or an iron shovel
+     * (1 in 16 each), a creeper holds nothing */
+    m->weapon = 0;
+    if (forced_weapon >= 0) m->weapon = forced_weapon;
+    else if (type == 2) m->weapon = WC_I_BOW;
+    else if (type == 1) {
+        uint32_t wr = hash_u32((uint32_t)(x * 131 + z * 17 + y * 7), (uint32_t)timer_ticks(), 211, world_seed);
+        if ((wr & 31) == 0) m->weapon = WC_I_IRON_SWORD;
+        else if ((wr & 31) == 1) m->weapon = WC_I_IRON_SHOVEL;
+    }
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->steered = 0; m->light = light; m->fall_peak = 0;
     m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3609,7 +3725,10 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     serial_write(" pz="); serial_write_int(pz >> 16);
     serial_write(" yaw="); serial_write_int(yaw);
     serial_write(" pitch="); serial_write_int(pitch);
-    serial_write(" light="); serial_write_dec((uint64_t)light);
+    serial_write(" light=");
+    serial_write_dec((uint64_t)light);
+    serial_write(" weapon=");
+    serial_write(mob_weapon_name(m->weapon));
     serial_write("\n");
     sfx_mob(type);
     return 1;
@@ -3668,7 +3787,7 @@ static int spawn_village_villagers(void)
         if (get_block(lx, y, lz) != WC_B_AIR || get_block(lx, y + 1, lz) != WC_B_AIR) continue;
         struct mob *m = &mobs[slot];
         m->alive = 1; m->type = 8; m->hp = mobdefs[8].hp; m->hurt = 0; m->cd = 0;
-        m->burn = 0;
+        m->burn = 0; m->weapon = 0;
         m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
         m->steered = 0; m->light = light_level_at(lx, y, lz); m->fall_peak = 0;
         m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3700,15 +3819,6 @@ static int mob_count(int hostile)
  * Minecraft plains house table on the first open, once: closing and
  * reopening it keeps the loot and whatever the player deposited. Placed
  * chests use the same per-position storage, empty at first. */
-#define WC_CHEST_SLOTS 27
-#define MAX_CHEST_STORES 32
-struct chest_store {
-    int ax, ay, az, filled;
-    int sid[WC_CHEST_SLOTS], sn[WC_CHEST_SLOTS], sdur[WC_CHEST_SLOTS];
-};
-static struct chest_store chest_stores[MAX_CHEST_STORES];
-static int chest_store_n, chest_cur = -1;
-
 static uint32_t chest_next(uint32_t *s)
 {
     uint32_t x = *s;
@@ -3768,10 +3878,69 @@ static void chest_fill_village_loot(int seed, int ax, int ay, int az, struct che
         }
     }
 }
+static void chest_fill_fortress_loot(int seed, int ax, int ay, int az, struct chest_store *c)
+{
+    /* lot 0.1.952: Nether fortress chest table, near Minecraft Java:
+     * gold ingot 15 (1-3), iron ingot 10 (1-5), nether wart 5 (3-7),
+     * diamond 5 (1-3), flint and steel 5 (1), worn golden sword 5 (1) and
+     * obsidian 2 (2-4). Saddle and golden horse armor do not exist in
+     * WinCraft, so they are left out. 2 to 5 stacks, deterministic per seed
+     * and chest position. */
+    static const struct chest_loot_ent tab[] = {
+        { WC_I_GOLD_INGOT, 15, 1, 3, 0 },
+        { WC_I_IRON_INGOT, 10, 1, 5, 0 },
+        { WC_I_NETHER_WART, 5, 3, 7, 0 },
+        { WC_I_DIAMOND, 5, 1, 3, 0 },
+        { WC_I_FLINT_AND_STEEL, 5, 1, 1, 0 },
+        { WC_I_GOLD_SWORD, 5, 1, 1, 1 },
+        { WC_B_OBSIDIAN, 2, 2, 4, 0 },
+    };
+    const int ntab = (int)(sizeof(tab) / sizeof(tab[0]));
+    int wsum = 0;
+    for (int i = 0; i < ntab; i++) wsum += tab[i].w;
+    for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
+    uint32_t st = (uint32_t)seed * 2654435761u;
+    st ^= (uint32_t)ax * 0x9E3779B1u; st ^= (uint32_t)ay * 0x85EBCA77u; st ^= (uint32_t)az * 0xC2B2AE3Du;
+    st ^= 0x464F5254u;   /* "FORT" domain tag: other loot than a village chest */
+    if (st == 0) st = 0xA341316Cu;
+    for (int i = 0; i < 4; i++) chest_next(&st);
+    int rolls = 2 + (int)(chest_next(&st) % 4);   /* 2..5 stacks */
+    int used = 0;
+    for (int r = 0; r < rolls; r++) {
+        int pick = (int)(chest_next(&st) % (uint32_t)wsum);
+        int ei = 0;
+        while (ei < ntab - 1 && pick >= tab[ei].w) { pick -= tab[ei].w; ei++; }
+        int id = tab[ei].id, lo = tab[ei].lo, hi = tab[ei].hi, tool = tab[ei].tool;
+        int cnt = lo + (int)(chest_next(&st) % (uint32_t)(hi - lo + 1));
+        int slot = -1;
+        if (!tool)
+            for (int k = 0; k < used; k++) if (c->sid[k] == id) { slot = k; break; }
+        if (slot < 0) {
+            if (used >= WC_CHEST_SLOTS) continue;
+            slot = used++;
+            c->sid[slot] = id; c->sn[slot] = 0; c->sdur[slot] = 0;
+        }
+        c->sn[slot] += cnt;
+        if (tool) {
+            int wear = 20 + (int)(chest_next(&st) % 55);
+            int left = 33 * (100 - wear) / 100;   /* golden sword lasts 33 uses */
+            if (left < 1) left = 1;
+            c->sdur[slot] = left;
+        }
+    }
+}
 static int chest_is_village(int ax, int ay, int az)
 {
+    if (dim != 0) return 0;
     for (int i = 0; i < vchest_n; i++)
         if (vchests[i].ax == ax && vchests[i].ay == ay && vchests[i].az == az) return 1;
+    return 0;
+}
+static int chest_is_fortress(int ax, int ay, int az)
+{
+    if (dim != 1) return 0;
+    for (int i = 0; i < fchest_n; i++)
+        if (fchests[i].ax == ax && fchests[i].ay == ay && fchests[i].az == az) return 1;
     return 0;
 }
 static void chest_save_current(void)
@@ -3797,26 +3966,30 @@ static void open_chest_at(int ax, int ay, int az)
     chest_save_current();
     int idx = -1;
     for (int i = 0; i < chest_store_n; i++)
-        if (chest_stores[i].ax == ax && chest_stores[i].ay == ay && chest_stores[i].az == az) { idx = i; break; }
+        if (chest_stores[i].ax == ax && chest_stores[i].ay == ay &&
+            chest_stores[i].az == az && chest_stores[i].dim == dim) { idx = i; break; }
     if (idx < 0) {
         if (chest_store_n >= MAX_CHEST_STORES) idx = MAX_CHEST_STORES - 1;
         else idx = chest_store_n++;
         struct chest_store *c = &chest_stores[idx];
-        c->ax = ax; c->ay = ay; c->az = az; c->filled = 0;
+        c->ax = ax; c->ay = ay; c->az = az; c->dim = dim; c->filled = 0;
         for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
     }
     struct chest_store *c = &chest_stores[idx];
     if (!c->filled) {
         c->filled = 1;
         int vil = chest_is_village(ax, ay, az);
+        int fort = !vil && chest_is_fortress(ax, ay, az);
         if (vil) chest_fill_village_loot(world_seed, ax, ay, az, c);
+        else if (fort) chest_fill_fortress_loot(world_seed, ax, ay, az, c);
         serial_write("wincraft: chest loot x="); serial_write_int(ax);
         serial_write(" y="); serial_write_int(ay);
         serial_write(" z="); serial_write_int(az);
         serial_write(" village="); serial_write_dec((uint64_t)vil);
+        if (fort) serial_write(" fortress=1");
         serial_write(" slots="); serial_write_dec((uint64_t)chest_slots_used(c));
         serial_write(" items="); serial_write_dec((uint64_t)chest_items_total(c));
-        if (vil) {
+        if (vil || fort) {
             serial_write(" ids=");
             int first = 1;
             for (int i = 0; i < WC_CHEST_SLOTS; i++) {
@@ -4028,6 +4201,16 @@ static int damage_mob(int i, int dmg)
         if (m->type == 4) { li = WC_I_RAW_BEEF; ln = 2; li2 = WC_I_LEATHER; ln2 = 1; }
         if (li) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li, ln, "mob drop");
         if (li2) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, li2, ln2, "mob drop");
+        /* lot 0.1.952: a mob holding a weapon sometimes drops it on death
+         * (half the kills, decided by the tick, the mob and the seed) */
+        if (m->weapon) {
+            uint32_t wr = hash_u32((uint32_t)timer_ticks(), (uint32_t)(157 + m->type), world_seed, 0x5A17u);
+            int wdrop = (wr & 1) == 0;
+            if (wdrop) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, m->weapon, 1, "mob drop");
+            serial_write("wincraft: mob weapon ");
+            serial_write(mob_weapon_name(m->weapon));
+            serial_write(wdrop ? " dropped=1\n" : " dropped=0\n");
+        }
         /* lot 0.1.893: Looting, each level adds one extra roll of the drop
          * (half the rolls succeed, decided by the tick, mob and seed) */
         int loot = li ? wcui_selected_ench(WC_ENCH_LOOTING) : 0;
@@ -6119,6 +6302,11 @@ static void update_mobs(fix dt)
                 if (dist < 2 * FQ && m->cd == 0) {
                     m->cd = 100;
                     wincraft_log("zombie hit");
+                    if (m->weapon) {
+                        serial_write("wincraft: mob strike zombie weapon=");
+                        serial_write(mob_weapon_name(m->weapon));
+                        serial_write("\n");
+                    }
                     hurt_player(d->dmg, "zombie");
                 }
             } else if (m->type == 2) { /* skeleton: keep distance and shoot */
@@ -6572,6 +6760,7 @@ static void start_fresh_world(uint32_t seed)
     gen_world(world_seed);
     wcui_reset_kit();
     wcui_chest_clear();
+    chest_store_n = 0; chest_cur = -1;
     wcui_furnace_clear();
     respawn_player();
     was_night = 0;
@@ -6905,6 +7094,17 @@ static void enter_nether(void)
             serial_write(" z="); serial_write_int(fz);
             serial_write("\n");
         }
+    }
+    /* lot 0.1.952: the fortress chests of the window (one per room) */
+    serial_write("wincraft: fortress chests count=");
+    serial_write_dec((uint64_t)fchest_n);
+    serial_write("\n");
+    for (int i = 0; i < fchest_n; i++) {
+        serial_write("wincraft: fortress chest x=");
+        serial_write_int(fchests[i].ax - org_x);
+        serial_write(" y="); serial_write_int(fchests[i].ay);
+        serial_write(" z="); serial_write_int(fchests[i].az - org_z);
+        serial_write("\n");
     }
     serial_write("wincraft: nether portal arrived x=");
     serial_write_dec((uint64_t)ix); serial_write(" y=");
@@ -7507,8 +7707,24 @@ static void apply_cheat_line(const char *line)
         compute_target();
         break;
     }
+    case WC_CHEAT_WEAPONTEST: {
+        /* lot 0.1.952: a mob two blocks ahead with its weapon forced:
+         * zombie iron sword, skeleton bow, creeper none (tests) */
+        int w = 0;
+        if (c.item == 1) w = WC_I_IRON_SWORD;
+        else if (c.item == 2) w = WC_I_BOW;
+        forced_weapon = w;
+        spawn_mob_dir(c.item, 2, yaw);
+        forced_weapon = -1;
+        serial_write("wincraft: cheat weapontest ");
+        serial_write(mob_name(c.item));
+        serial_write(" weapon=");
+        serial_write(mob_weapon_name(w));
+        serial_write("\n");
+        break;
+    }
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest|chesttest\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest|chesttest|weapontest\n");
         break;
     default:
         break;

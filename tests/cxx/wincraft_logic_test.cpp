@@ -635,6 +635,51 @@ int main()
                   food_value(WC_I_POTATO) == 1 && food_value(WC_I_ROTTEN_FLESH) == 4 &&
                   food_value(WC_I_BONE) == 0 && food_value(WC_I_GUNPOWDER) == 0);
         }
+        // lot 0.1.952: Nether fortress chest loot (weighted, deterministic,
+        // worn golden sword, other domain than the village chests)
+        {
+            int sid[27], sn[27], sdur[27];
+            int n = wc_fortress_chest_loot(12345, 10, 20, 30, sid, sn, sdur, 27);
+            CHECK(n >= 1 && n <= 27);
+            int tot = 0, swords = 0;
+            for (int i = 0; i < n; i++) {
+                CHECK(sid[i] == WC_I_GOLD_INGOT || sid[i] == WC_I_IRON_INGOT ||
+                      sid[i] == WC_I_NETHER_WART || sid[i] == WC_I_DIAMOND ||
+                      sid[i] == WC_I_FLINT_AND_STEEL || sid[i] == WC_I_GOLD_SWORD ||
+                      sid[i] == WC_B_OBSIDIAN);
+                CHECK(sn[i] >= 1);
+                tot += sn[i];
+                if (sid[i] == WC_I_GOLD_SWORD) {
+                    swords++;
+                    CHECK(sdur[i] > 0 && sdur[i] < item_max_dur(WC_I_GOLD_SWORD));
+                } else CHECK(sdur[i] == 0);
+            }
+            CHECK(tot >= 2);
+            int sid2[27], sn2[27], sd2[27];
+            int n2 = wc_fortress_chest_loot(12345, 10, 20, 30, sid2, sn2, sd2, 27);
+            CHECK(n2 == n);
+            for (int i = 0; i < n; i++) CHECK(sid2[i] == sid[i] && sn2[i] == sn[i] && sd2[i] == sdur[i]);
+            // the same position gives another chest for a fortress than for a village
+            int vs[27], vn[27], vd[27];
+            int vn_slots = wc_village_chest_loot(12345, 10, 20, 30, vs, vn, vd, 27);
+            int same = (vn_slots == n);
+            if (same) for (int i = 0; i < n; i++) if (vs[i] != sid[i] || vn[i] != sn[i]) { same = 0; break; }
+            CHECK(!same);
+            int seen[WC_ITEM_COUNT];
+            for (int i = 0; i < WC_ITEM_COUNT; i++) seen[i] = 0;
+            for (int k = 0; k < 400; k++) {
+                int a[27], b[27], d[27];
+                int na = wc_fortress_chest_loot(99, k, 60 + k / 20, 70, a, b, d, 27);
+                for (int i = 0; i < na; i++) seen[a[i]]++;
+            }
+            CHECK(seen[WC_I_GOLD_INGOT] > 0 && seen[WC_I_IRON_INGOT] > 0 &&
+                  seen[WC_I_NETHER_WART] > 0 && seen[WC_I_DIAMOND] > 0 &&
+                  seen[WC_I_FLINT_AND_STEEL] > 0 && seen[WC_I_GOLD_SWORD] > 0 &&
+                  seen[WC_B_OBSIDIAN] > 0);
+            // gold ingots are more common than diamonds (15 against 5)
+            CHECK(seen[WC_I_DIAMOND] < seen[WC_I_GOLD_INGOT]);
+            CHECK(swords >= 0);
+        }
         {
             Crafting pc;
             pc.init();

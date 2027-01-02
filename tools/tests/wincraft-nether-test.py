@@ -235,6 +235,9 @@ def run(proc):
     except RuntimeError:
         fx, fy, fz = None, None, None
         fail("no 'wincraft: nether fortress' line in the Nether")
+    # lot 0.1.952: a chest in the central room and one per end room
+    check(r"wincraft: fortress chests count=[1-9]\d*", "the Nether fortress has chests", 5, pe)
+    check(r"wincraft: fortress chest x=-?\d+ y=\d+ z=-?\d+", "the fortress chests are located", 5, pe)
 
     # ---- return portal on the arrival shelf -----------------------------------
     # /tp and /liquid take window-local coordinates; the window slides when
@@ -282,6 +285,55 @@ def run(proc):
                 aim_at(fx - nox - 3 + 0.5, fy + 2.0, fz - noz + 2.5)
                 time.sleep(0.6)
                 m.shot("/tmp/wc-nether-fortress.ppm")
+            except RuntimeError:
+                pass
+            # ---- lot 0.1.952: a fortress chest in the central room, with
+            # the weighted fortress loot on first open -------------------
+            pc = len(log_text())
+            try:
+                # the window slides to follow the player: read the origin
+                # again so the tp and the aim use the current local cells
+                ox, oz = cur_org()
+                tp_local(fx - ox + 1, fy + 1, fz - oz + 1)
+                time.sleep(1.0)
+                mo = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text()[pc:])
+                nox = int(mo[-1][0]) if mo else ox
+                noz = int(mo[-1][1]) if mo else oz
+                cxw = fx + 2 - nox
+                czw = fz + 2 - noz
+                # put away the flint and steel (its right click returns early)
+                m.type_text("/hold stick 1\n")
+                wait_for(r"wincraft: cheat hold \d+ 1\b", 8)
+                opened = False
+                for _try in range(5):
+                    aim_at(cxw + 0.5, fy + 1.5, czw + 0.5)
+                    time.sleep(0.5)
+                    po = len(log_text())
+                    m.qmp.button("right", True)
+                    time.sleep(0.5)
+                    m.qmp.button("right", False)
+                    try:
+                        wait_for(r"wincraft: chest opened", 8, po)
+                        opened = True
+                        break
+                    except RuntimeError:
+                        time.sleep(0.6)
+                if opened:
+                    print("PASS: the Nether fortress chest opens in the central room")
+                    ml = wait_for(r"wincraft: chest loot x=(-?\d+) y=(-?\d+) z=(-?\d+) village=0 fortress=1 slots=(\d+) items=(\d+) ids=([\d,x]+)", 12, pc)
+                    fslots = int(ml.group(4)); fitems = int(ml.group(5))
+                    if 1 <= fslots <= 8 and fitems >= 2:
+                        print("PASS: the fortress chest fills with its weighted loot (%d slots, %d items)" % (fslots, fitems))
+                    else:
+                        fail("unexpected fortress chest loot slots=%d items=%d" % (fslots, fitems))
+                    time.sleep(0.3)
+                    m.type_text("e")
+                    try:
+                        wait_for(r"wincraft: inventory closed", 8, pc)
+                    except RuntimeError:
+                        pass
+                else:
+                    fail("the Nether fortress chest did not open")
             except RuntimeError:
                 pass
             try:
