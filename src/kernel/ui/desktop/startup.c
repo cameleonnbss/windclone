@@ -14,6 +14,8 @@
 #include "serial.h"
 #include "shell.h"
 #include "string.h"
+#include "winupdate.h"
+#include "sysinfo.h"
 
 #define ST_MAX 16
 #define ST_CMD 48
@@ -166,6 +168,11 @@ void startup_run_pending(void)
 {
     if (st_ran) return;
     st_ran = 1;
+    winupdate_boot_check();
+    if (wc_cmdline_flag("winupdateui")) {
+        serial_write("update: ecran Mise a jour Windows demande\n");
+        winupdate_ui_run();
+    }
     startup_reload();
     int en = 0;
     for (int i = 0; i < st_n; i++) if (st_on[i]) en++;

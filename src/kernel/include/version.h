@@ -35,5 +35,11 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
-#define WC_VERSION "0.1.957"
+/* 0.1.958 : Windows Update reelle — ecran plein ecran Mise a jour Windows
+ * (paquets WCUPD1 listes avec taille et etat disponible/en cours/installe/
+ * echec, Entree pour appliquer), ecriture reelle du payload dans /Windows/
+ * et version dans /etc/version relue au demarrage, journal
+ * /var/log/update.log consultable a l'ecran (J) et sur le port serie ;
+ * scenario QEMU installupd. */
+#define WC_VERSION "0.1.958"
 #endif
