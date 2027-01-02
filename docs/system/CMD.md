@@ -1051,4 +1051,54 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   PMM basses restant a 7071 malgre le correctif audio ; les 30 autres
   scenarios n'ont pas ete rejoues. Non fait : tubes sequentiels, limites
   16 Mio / 128 Kio / multiplex lot 21, `test-python.py`, `test-pe.py`,
-  `make test-cxx` sur ce lot.
+  `  make test-cxx` sur ce lot.
+
+## Lot 24 — cmd.exe/batch : rejeu memoire lots 13-22, corps curl et entree < 16 Mio, fc /b 64 Kio (0.1.962)
+
+- Rejeu memoire (main 0.1.961) : sur l'ISO `windclone-0.1.962.iso`
+  (sha256 `d3d6d2ddb60a367c739493523f15254821df10345f35d760b06a44f1451dc4ca`),
+  les 43 scenarios QEMU (les 42 des lots 13 a 23 plus le nouveau `lot24`)
+  sont rc=0. Les trois rouges du lot 23 sur 0.1.932 passent au vert par la
+  memoire : `lot13b`, `lot14c`, `lot15a` (rc=1 OOM sur 0.1.932, rc=0 sur
+  0.1.961 et 0.1.962 ; `systeminfo` reporte `mem_free_kb=177576` dans
+  lot18c). Les 30 autres scenarios n'avaient jamais ete rejoues depuis le
+  lot 13. `lot18c` avait un motif fige sur `version=0.1.884` remplace par
+  `version=\d+\.\d+\.\d+` ; le serveur h2 du lot 21 attendait 0,5 s avant
+  de fermer et le test figeait la taille des trames DATA du PUT ; delai
+  porte a 20 s et taille en `\d+`, aucune assertion de fond retiree.
+- Corps `curl -d @fichier`, `-d @-` et `-T` : plafond porte de 131 071
+  octets a 16 Mio (`CURL_BODY_MAX` 16 777 216). Les trois tampons
+  (`shell.c`, `req_post` dans `net.c`, `post_body` dans `tls.c`) sont
+  alloues sur le tas a la demande et gardes entre deux appels ; pour un
+  fichier, la taille VFS donne l'allocation juste. Troncature au-dela
+  journalisee (`shell: curl data truncated at 16777215 bytes`, idem
+  upload). Preuve `lot24.bat` : corps `lot24big.txt` de 2 097 102 octets
+  envoye en POST `-d @fichier`, POST `-d @-` par `< fichier` et PUT `-T`,
+  echo HTTP/2 identique verifie par `fc /b` (`identical=1 bytes=2097102`).
+- Entree redirigee `<` : plafond porte de 65 536 a 16 Mio
+  (`STD_IN_MAX` 16 777 216), tampon tas alloue d'apres `vfs_size` ;
+  `shell: input truncated at 16777216 bytes` au-dela.
+- HTTP/2 : file de trames `h2_q` 32 Kio avec reserve de 4 Kio
+  (`H2_CTRL_RESERVE`) pour les trames de controle ; un corps de 2 Mio
+  remplissait la file et `SETTINGS ACK` echouait sur `outgoing frame queue
+  full`. Limite reelle : la reponse decryptee tient dans `APP_MAX`
+  (8 454 144 octets), donc un echo de 16 Mio n'est pas verifie ; le test
+  verifie 2 Mio. Le chemin HTTP/1.1 garde ses petits tampons (4 Kio en
+  clair dans `http.c`, requete 69 632 octets dans `tls.c`).
+- `fc /b` : blocs de 64 Kio au lieu de 4 Kio (16 fois moins d'appels de
+  lecture) ; preuve `fc /b` sur `lot24big.txt` (2 097 102 octets)
+  `identical=1`.
+- Limites restantes : les etages d'un tube restent sequentiels (pas de
+  concurrence producteur/consommateur) ; temps reel non traite ; le
+  multiplex du lot 21 est rejoue (`lot21mux` rc=0) mais ses limites du
+  lot 21 restent (8 flux, 4 Mio par reponse des flux 2..8, `-L` meme
+  origine, pas de priorite). `findstr` et `for /f` restent a 16 Mio.
+- Scripts `rootfs/tmp/lot24.bat` et donnee `lot24big.txt` (2 097 102
+  octets, lignes de 62 octets + `ENDLINE-LOT24`), scenario QEMU `lot24`
+  dans `tools/tests/cmd-test.py`. Capture reelle `captures/cmd-lot24.png`
+  regardee (B1=0 B2=0 B3=0, FC /B: FICHIERS IDENTIQUES, LOT24-TERMINE).
+- Verification 0.1.962 : build local rc=0, `lot24` rc=0, 43/43 scenarios
+  rc=0 sur l'ISO finale, `sh tests/host/tar_tests.sh build` rc=0
+  (261 passed, 0 failed). Non rejoues : `test-python.py` (90 marqueurs
+  `WINDCLONE-PC` non modifies, verifie par `git diff` vide),
+  `wincraft-test.py`, suites navigateur.

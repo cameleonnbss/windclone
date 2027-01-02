@@ -2104,6 +2104,15 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
 
+## Lot cmd 0.1.962 (issue #542)
+
+- Aucun code ni aucune ressource tiers ajoute : modifications originales
+  WindClone (MIT) dans `src/kernel/ui/desktop/shell.c`, `src/kernel/net/net.c`,
+  `src/kernel/net/tls.c`, `src/kernel/include/version.h`, scripts et donnees
+  de test `rootfs/tmp/lot24*`, `tools/tests/cmd-test.py` et captures
+  `captures/cmd-lot24.png` / `captures/cmd-lot21mux-962.log`. Le serveur h2
+  des tests reste du code Python standard original.
+
 ## Lot cmd 0.1.932 (issue #409)
 
 - Aucun code ni aucune ressource tiers ajoute : modifications originales

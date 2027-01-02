@@ -2287,7 +2287,7 @@ def run_lot18c(iso, shot=None):
                 r"shell: net localgroup add group=Users user=alice hive=/net\.hive",
                 r"shell: net localgroup query group=Users members=1 hive=/net\.hive",
                 r"shell: net user delete name=alice hive=/net\.hive",
-                r"shell: systeminfo version=0\.1\.884 procs=\d+ mem_free_kb=\d+ disk=1 net=1",
+                r"shell: systeminfo version=\d+\.\d+\.\d+ procs=\d+ mem_free_kb=\d+ disk=1 net=1",
                 r"shell: sc query WindCloneFS state=(RUNNING|STOPPED) real=1",
                 r"shell: schtasks create task=Lot18Task cmd=echo hive=/schtasks\.hive",
                 r"shell: schtasks query task=Lot18Task cmd=echo hive=/schtasks\.hive",
@@ -3168,7 +3168,7 @@ def serve(c, idx):
         else:
             log("conn=%d unexpected" % idx)
         try:
-            c.settimeout(0.5)
+            c.settimeout(20.0)
             while True:
                 t, flags, sid, pl = read_frame(c)
                 log("conn=%d followup type=%d flags=0x%x stream=%d len=%d" % (idx, t, flags, sid, len(pl)))
@@ -3297,8 +3297,8 @@ def run_lot21mux(iso, shot=None):
                     r"shell: batch exec 'echo BRC=0'",
                     r"shell: findstr pattern=\"END-LOT21-96K\" matches=1",
                     r"shell: pipe carried 983\d\d bytes",
-                    r"http2: send DATA stream=1 bytes=9823",
-                    r"http2: send DATA stream=3 bytes=6358",
+                    r"http2: send DATA stream=1 bytes=\d+",
+                    r"http2: send DATA stream=3 bytes=\d+",
                     r"shell: curl url=https://10\.0\.2\.2:8443/put1 http=200 bytes=\d+ ok=1 secure=1 .* method=PUT resume=0 exit=0 .* upload=/tmp/l21/up\.txt streams=2 http2=1",
                     r"shell: batch exec 'echo ERC=0'",
                     r"shell: fc /b a=tmp/l21/up\.txt b=tmp/l21/e1\.txt identical=1 bytes=\d+",
