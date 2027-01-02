@@ -3539,9 +3539,9 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   de 2 à 3 ips médian sans lui) ; le soleil et la lune partagent la teinte
   froide du ciel.
 
-## Lot jeux 0.1.936 : Fortune, Toucher de soie, verrue replantable, finitions 0.1.893
+## Lot jeux 0.1.943 : Fortune, Toucher de soie, verrue replantable, finitions 0.1.893
 
-Base main 0.1.935 (`da6e6f1d`).
+Base main 0.1.942 (`02d00a1a`).
 
 - **Fortune et Toucher de soie** : deux nouveaux enchantements de la table
   (Fortune max III, Toucher de soie max I, outils et cisailles), portés
@@ -3570,22 +3570,22 @@ Base main 0.1.935 (`da6e6f1d`).
   l'instant à être replantée et récoltée, pas encore à brasser.
 - **Finitions 0.1.893** : le coût des offres de la table dit « 1 niveau »
   au singulier et « N niveaux » au pluriel ; l'armure sur le bras est
-  vérifiée en capture (`docs/screenshots/wincraft-0.1.936-armor.png` :
+  vérifiée en capture (`docs/screenshots/wincraft-0.1.943-armor.png` :
   casque, plastron, jambières et bottes en diamant visibles sur le bras
   en vue subjective, peau entre les pièces) ; la profondeur du lapis
   (Y 1..14, 14 chances sur 4096) est confirmée par
   `tests/cxx/wincraft_caves_test.cpp`.
 - **Tests** : `make -j1 test-cxx` rc=0 (enchantements 9, Fortune,
-  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.936.iso`
+  Toucher de soie, cible de repiquage) ; sur `windclone-0.1.943.iso`
   (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
   `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
   28 PASS rc=0 (`wart=74`), `wincraft-test.py` 166 PASS rc=0,
-  `tools/shots/wincraft-936-shots.py` rc=0. Les délais de quelques
+  `tools/shots/wincraft-943-shots.py` rc=0. Les délais de quelques
   contrôles QEMU ont été élargis et le seuil fps est passé à 3 (rendu
   logiciel 3 fps depuis le lot rendu 0.1.917). Captures :
-  `docs/screenshots/wincraft-0.1.936-enchanter.png` (table à 3 offres
+  `docs/screenshots/wincraft-0.1.943-enchanter.png` (table à 3 offres
   avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
-  et `docs/screenshots/wincraft-0.1.936-armor.png` (armure en diamant sur
+  et `docs/screenshots/wincraft-0.1.943-armor.png` (armure en diamant sur
   le bras).
 - **Limites** : pas encore de potions ni d'alambic (la verrue est
   replantable mais pas encore brassable) ; pas de villageois ni de table
