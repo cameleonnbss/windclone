@@ -266,6 +266,7 @@ static const char *item_name(int id)
     case WC_I_SUGAR: return "Sucre";
     case WC_I_GHAST_TEAR: return "Larme de Ghast";
     case WC_I_REDSTONE_DUST: return "Poudre de redstone";
+    case WC_I_EMERALD: return "Émeraude";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -1479,6 +1480,144 @@ static void wcui_draw_cursor(int x, int y, int w, int h)
         }
 }
 
+/* ---- lot 0.1.948: villager trade screen -------------------------------- */
+/* Three fixed offers (same table as wc_trade_offer in wincraft_logic.hpp):
+ * 20 wheat -> 1 emerald, 1 emerald -> 3 bread, 3 emeralds -> 1 iron
+ * pickaxe. Click a row to select it, click "Echanger" (or Space/Enter) to
+ * trade: the input is taken from the inventory and the output is added. */
+static int g_trade_sel = 0;
+static void trade_panel_rect(int x, int y, int w, int h, int *px, int *py)
+{
+    *px = x + (w - 440) / 2;
+    *py = y + (h - 320) / 2;
+    if (*px < x + 4) *px = x + 4;
+    if (*py < y + 4) *py = y + 4;
+}
+static void trade_row_rect(int x, int y, int w, int h, int row, int *ox, int *oy, int *ow, int *oh)
+{
+    int px, py;
+    trade_panel_rect(x, y, w, h, &px, &py);
+    if (row < 0) { *ox = px + 150; *oy = py + 246; *ow = 140; *oh = 34; }
+    else { *ox = px + 16; *oy = py + 54 + row * 62; *ow = 408; *oh = 54; }
+}
+static int trade_hit(int mx, int my, int ox, int oy, int ow, int oh)
+{
+    return mx >= ox && mx < ox + ow && my >= oy && my < oy + oh;
+}
+static int trade_afford(int row)
+{
+    const WcTradeOffer *o = wc_trade_offer(row);
+    return o && g_inv.count(o->in_id) >= o->in_n;
+}
+extern "C" void wcui_trade_open(void) { g_trade_sel = 0; }
+extern "C" int wcui_trade_selected(void) { return g_trade_sel; }
+extern "C" int wcui_trade_offer_info(int i, int *in_id, int *in_n, int *out_id, int *out_n)
+{
+    const WcTradeOffer *o = wc_trade_offer(i);
+    if (!o) return 0;
+    if (in_id) *in_id = o->in_id;
+    if (in_n) *in_n = o->in_n;
+    if (out_id) *out_id = o->out_id;
+    if (out_n) *out_n = o->out_n;
+    return 1;
+}
+static int trade_do(void)
+{
+    const WcTradeOffer *o = wc_trade_offer(g_trade_sel);
+    if (!o) return 0;
+    if (g_inv.count(o->in_id) < o->in_n) return 2;
+    if (!g_inv.take(o->in_id, o->in_n)) return 2;
+    g_inv.give(o->out_id, o->out_n);
+    return 1;
+}
+extern "C" int wcui_trade_key(int ch)
+{
+    if (ch == 'w' || ch == 'W' || ch == 'z' || ch == 'Z' || ch == 'a' || ch == 'A' || ch == 'q' || ch == 'Q') {
+        int old = g_trade_sel;
+        g_trade_sel = (g_trade_sel + 2) % 3;
+        return g_trade_sel != old ? 3 : 0;
+    }
+    if (ch == 's' || ch == 'S' || ch == 'd' || ch == 'D') {
+        int old = g_trade_sel;
+        g_trade_sel = (g_trade_sel + 1) % 3;
+        return g_trade_sel != old ? 3 : 0;
+    }
+    if (ch == ' ' || ch == '\n' || ch == '\r') return trade_do();
+    return 0;
+}
+extern "C" int wcui_trade_click(int mx, int my, int button, int x, int y, int w, int h)
+{
+    (void)button;
+    for (int row = 0; row < 3; row++) {
+        int ox, oy, ow, oh;
+        trade_row_rect(x, y, w, h, row, &ox, &oy, &ow, &oh);
+        if (trade_hit(mx, my, ox, oy, ow, oh)) {
+            if (g_trade_sel != row) { g_trade_sel = row; return 3; }
+            return 0;
+        }
+    }
+    int ox, oy, ow, oh;
+    trade_row_rect(x, y, w, h, -1, &ox, &oy, &ow, &oh);
+    if (trade_hit(mx, my, ox, oy, ow, oh)) return trade_do();
+    return 0;
+}
+static void draw_trade(int x, int y, int w, int h)
+{
+    int px, py;
+    trade_panel_rect(x, y, w, h, &px, &py);
+    gfx_fill(px - 2, py - 2, 444, 324, gfx_rgb(0x16, 0x16, 0x1A));
+    gfx_fill(px, py, 440, 320, gfx_rgb(0x38, 0x38, 0x3E));
+    gfx_fill(px, py, 440, 2, gfx_rgb(0x6A, 0x6A, 0x74));
+    gfx_fill(px, py + 318, 440, 2, gfx_rgb(0x20, 0x20, 0x24));
+    gfx_fill(px, py, 2, 320, gfx_rgb(0x6A, 0x6A, 0x74));
+    gfx_fill(px + 438, py, 2, 320, gfx_rgb(0x20, 0x20, 0x24));
+    wct(px + 14, py + 10, "Villageois", gfx_rgb(0xFF, 0xFF, 0xFF));
+    wct(px + 14, py + 30, "Echanges", gfx_rgb(0xC8, 0xC8, 0xD0));
+    /* emerald stock at the top right of the panel */
+    wincraft_draw_item_icon(WC_I_EMERALD, px + 392, py + 8, 32);
+    {
+        char num[8]; int k = 0;
+        scat_num(num, sizeof num, &k, g_inv.count(WC_I_EMERALD));
+        wct_cnt(px + 384 - wct_cnt_w(num), py + 16, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
+    for (int row = 0; row < 3; row++) {
+        int ox, oy, ow, oh;
+        trade_row_rect(x, y, w, h, row, &ox, &oy, &ow, &oh);
+        const WcTradeOffer *o = wc_trade_offer(row);
+        if (!o) continue;
+        int sel = row == g_trade_sel, can = trade_afford(row);
+        uint32_t bg = sel ? (can ? gfx_rgb(0x2C, 0x5E, 0x2C) : gfx_rgb(0x44, 0x3A, 0x2A))
+                          : gfx_rgb(0x2A, 0x2A, 0x30);
+        gfx_fill(ox, oy, ow, oh, bg);
+        gfx_fill(ox, oy, ow, 1, sel ? gfx_rgb(0x7A, 0xC8, 0x7A) : gfx_rgb(0x4A, 0x4A, 0x50));
+        if (sel) gfx_fill(ox, oy, 3, oh, gfx_rgb(0xFF, 0xD8, 0x40));
+        wincraft_draw_item_icon(o->in_id, ox + 10, oy + 11, 32);
+        wincraft_draw_item_icon(o->out_id, ox + 206, oy + 11, 32);
+        char b[96]; int k = 0;
+        scat_num(b, sizeof b, &k, o->in_n);
+        scat(b, sizeof b, &k, " ");
+        scat(b, sizeof b, &k, item_name(o->in_id));
+        wct(ox + 50, oy + 18, b, can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x9A, 0x9A, 0xA4));
+        wct(ox + 172, oy + 18, "->", gfx_rgb(0xC8, 0xC8, 0xD0));
+        k = 0;
+        scat_num(b, sizeof b, &k, o->out_n);
+        scat(b, sizeof b, &k, " ");
+        scat(b, sizeof b, &k, item_name(o->out_id));
+        wct(ox + 246, oy + 18, b, can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x9A, 0x9A, 0xA4));
+    }
+    {
+        int bx, by, bw, bh;
+        trade_row_rect(x, y, w, h, -1, &bx, &by, &bw, &bh);
+        int can = trade_afford(g_trade_sel);
+        gfx_fill(bx, by, bw, bh, can ? gfx_rgb(0x2C, 0x6E, 0x2C) : gfx_rgb(0x3A, 0x3A, 0x40));
+        gfx_fill(bx, by, bw, 1, can ? gfx_rgb(0x8A, 0xE0, 0x8A) : gfx_rgb(0x5A, 0x5A, 0x60));
+        const char *msg = "Echanger";
+        wct(bx + (bw - wct_tw(msg)) / 2, by + 8, msg,
+            can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x90, 0x90, 0x98));
+    }
+    wct(px + 16, py + 292, "W/S offre  Entree echanger  E fermer", gfx_rgb(0x9A, 0x9A, 0xA4));
+}
+
 void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hunger, int night)
 {
     (void)health; (void)hunger; (void)night;
@@ -1498,11 +1637,12 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_CHEST: g_screen = WC_SC_CHEST; draw_container(x, y, w, h); break;
     case WC_SC_FURNACE: g_screen = WC_SC_FURNACE; draw_container(x, y, w, h); break;
     case WC_SC_ENCHANT: g_screen = WC_SC_ENCHANT; draw_container(x, y, w, h); break;
+    case WC_SC_TRADE: g_screen = WC_SC_TRADE; draw_trade(x, y, w, h); break;
     default: break;
     }
     g_mx = lmx; g_my = lmy;
     if (screen == WC_SC_INV || screen == WC_SC_CRAFT || screen == WC_SC_CHEST ||
-        screen == WC_SC_FURNACE || screen == WC_SC_ENCHANT)
+        screen == WC_SC_FURNACE || screen == WC_SC_ENCHANT || screen == WC_SC_TRADE)
         wcui_draw_cursor(x, y, w, h);
 }
 

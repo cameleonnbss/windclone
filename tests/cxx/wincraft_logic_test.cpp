@@ -571,6 +571,20 @@ int main()
         CHECK(wc_potion_heal_amount() == 4 && wc_potion_strength_bonus(0) == 0 &&
               wc_potion_strength_bonus(1) == 3 && wc_potion_speed_q8(0) == 256 && wc_potion_speed_q8(1) == 307);
         CHECK(wc_redstone_drop(0) == 4 && wc_redstone_drop(1) == 5);
+        // lot 0.1.945: the three fixed villager offers
+        CHECK(wc_trade_count() == 3);
+        {
+            const WcTradeOffer *o = wc_trade_offer(0);
+            CHECK(o && o->in_id == WC_I_WHEAT && o->in_n == 20 &&
+                  o->out_id == WC_I_EMERALD && o->out_n == 1);
+            o = wc_trade_offer(1);
+            CHECK(o && o->in_id == WC_I_EMERALD && o->in_n == 1 &&
+                  o->out_id == WC_I_BREAD && o->out_n == 3);
+            o = wc_trade_offer(2);
+            CHECK(o && o->in_id == WC_I_EMERALD && o->in_n == 3 &&
+                  o->out_id == WC_I_IRON_PICKAXE && o->out_n == 1);
+            CHECK(wc_trade_offer(3) == 0 && wc_trade_offer(-1) == 0);
+        }
         {
             Crafting pc;
             pc.init();
@@ -592,7 +606,7 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 253);   /* 241 of 0.1.893 + brewing stand shift + 11 potion items 0.1.944 */
+    CHECK((int)WC_ITEM_COUNT == 254);   /* 253 of 0.1.944 + emerald 0.1.945 */
     CHECK((int)WC_BLOCK_COUNT == 173);   /* 172 of 0.1.893 + brewing stand */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
@@ -612,7 +626,8 @@ int main()
           (int)WC_I_SUGAR == (int)WC_I_POTION_SPEED_LONG + 1 &&
           (int)WC_I_GHAST_TEAR == (int)WC_I_SUGAR + 1 &&
           (int)WC_I_REDSTONE_DUST == (int)WC_I_GHAST_TEAR + 1 &&
-          (int)WC_I_REDSTONE_DUST + 1 == (int)WC_ITEM_COUNT);
+          (int)WC_I_EMERALD == (int)WC_I_REDSTONE_DUST + 1 &&
+          (int)WC_I_EMERALD + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -705,7 +720,14 @@ int main()
         CHECK(wc_cheat_parse_line("/give 219 1", &c) == 0 && c.item == WC_I_ARROW);
         CHECK(wc_cheat_parse_line("/give 241 1", &c) == 0 && c.item == WC_I_NETHER_WART);
         CHECK(wc_cheat_parse_line("/give 242 1", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
-        CHECK(wc_cheat_parse_line("/give 253 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 253 1", &c) == 0 && c.item == WC_I_EMERALD);
+        CHECK(wc_cheat_parse_line("/give 254 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give emerald 5", &c) == 0 && c.item == WC_I_EMERALD && c.count == 5);
+        CHECK(wc_cheat_parse_line("/give emeraude", &c) == 0 && c.item == WC_I_EMERALD);
+        /* lot 0.1.945: /summon is the Minecraft alias of /mob */
+        CHECK(wc_cheat_parse_line("/mob villager 2", &c) == 0 && c.kind == WC_CHEAT_MOB);
+        CHECK(wc_cheat_parse_line("/summon villager 2", &c) == 0 && c.kind == WC_CHEAT_MOB);
+        CHECK(wc_cheat_parse_line("/summon villager", &c) == 0 && c.kind == WC_CHEAT_MOB);
         CHECK(wc_cheat_parse_line("/give brewing_stand", &c) == 0 && c.item == WC_B_BREWING_STAND);
         CHECK(wc_cheat_parse_line("/give glass_bottle", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
         CHECK(wc_cheat_parse_line("/give potion_water", &c) == 0 && c.item == WC_I_POTION_WATER);

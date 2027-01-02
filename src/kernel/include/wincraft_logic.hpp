@@ -1026,6 +1026,22 @@ inline int wc_brew_pick(int base, int has_wart, int has_tear, int has_sugar, int
 /* Redstone ore gives 4 or 5 redstone dust (Minecraft count). */
 inline int wc_redstone_drop(int seed_hash) { return 4 + (seed_hash & 1); }
 
+/* Lot 0.1.948: fixed villager trades (input taken from the inventory,
+ * output given back). Same table as the trade screen in wincraft_ui.cpp:
+ * 20 wheat -> 1 emerald, 1 emerald -> 3 bread, 3 emeralds -> 1 iron
+ * pickaxe. */
+struct WcTradeOffer { int in_id, in_n, out_id, out_n; };
+inline int wc_trade_count(void) { return 3; }
+inline const WcTradeOffer *wc_trade_offer(int i) {
+    static const WcTradeOffer t[3] = {
+        { WC_I_WHEAT, 20, WC_I_EMERALD, 1 },
+        { WC_I_EMERALD, 1, WC_I_BREAD, 3 },
+        { WC_I_EMERALD, 3, WC_I_IRON_PICKAXE, 1 },
+    };
+    if (i < 0 || i > 2) return 0;
+    return &t[i];
+}
+
 struct Options {
     int render_distance;  /* blocks: 16, 24, 32, 48 */
     int sound;            /* 0 or 1 */
