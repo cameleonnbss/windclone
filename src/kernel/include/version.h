@@ -171,5 +171,9 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-#define WC_VERSION "0.1.926"
+/* 0.1.927 : Explorateur, vue Tuiles reelle : icone selon le type (dossier,
+ * texte, image, executable), nom complet et taille lisible sous chaque
+ * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
+ * courant et la selection ; scenario QEMU explorerview et capture. */
+#define WC_VERSION "0.1.927"
 #endif
