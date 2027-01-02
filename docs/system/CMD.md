@@ -975,7 +975,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `test-pe.py` rc=0.
 
 
-## Lot 23 — cmd.exe/batch : fc /b en flux, findstr et for /f 16 Mio, curl -d @- et corps 1 Mio (0.1.922)
+## Lot 23 — cmd.exe/batch : fc /b en flux, findstr et for /f 16 Mio, curl -d @- et corps 1 Mio (0.1.923)
 
 - `fc /b` (`cmd_fcb` dans `shell.c`) : comparaison en flux par blocs de
   4 Kio sur deux descripteurs VFS, sans les tampons statiques de 4096

@@ -2104,9 +2104,22 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
 
-## Lot cmd 0.1.922 (issue #409)
+## Lot cmd 0.1.923 (issue #409)
 
 - Aucun code ni aucune ressource tiers ajoute : modifications originales
   WindClone (MIT) dans `shell.c`, `shell_findstr16.inc`, `net.c`, `tls.c`,
   scripts et donnees de test `rootfs/tmp/lot23*` et `cmd-test.py`. Le
   serveur de test h2 reste du code de test original (Python standard).
+## Lot WinCraft 0.1.922 (issue #379)
+
+- Aucun code ni aucune ressource tiers ajoutes : couleur de lumiere par
+  face, brouillard a 64 % et fondu trilinéaire SSAA sont du code original
+  WindClone (MIT) dans `src/kernel/ui/games/wincraft.c` et
+  `src/kernel/ui/games/wincraft_draw.inc`. Les captures avant/apres
+  (`docs/screenshots/wincraft-0.1.922-*.png`), le script
+  `tools/shots/wincraft-917-shots.py` et les journaux
+  `captures/wincraft-0.1.922-*` sont originaux (MIT).
+- Outils de test seulement, non distribues dans l'ISO : QEMU 8.2.2,
+  NASM 2.16.01, xorriso 1.5.6, GCC mingw-w64 13 win32 et outils dosfstools
+  / mtools (paquets Ubuntu 24.04 extraits dans `/tmp/wc911/tools`, hors
+  depot) ; Linux KVM de l'hote pour les tests.
