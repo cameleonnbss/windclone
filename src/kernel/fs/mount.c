@@ -65,6 +65,7 @@ int mount_add_ex(const char *path, const char *type, const char *device,
         m->quota_slots = quota_slots;
         m->fat_vol = -1;
         m->ext2 = -1;
+        m->ntfs = NULL;
         m->used = 1;
         n_mounts++;
         return 0;
@@ -93,6 +94,15 @@ int mount_add_ext2(const char *path, const char *type, const char *device,
     struct wc_mount *m = (struct wc_mount *)mount_find(path);
     if (m != NULL)
         m->ext2 = ext2_handle;
+    return 0;
+}
+
+int mount_add_ntfs(const char *path, const char *device, void *ntfs_handle)
+{
+    int r = mount_add_ex(path, "ntfs", device, 1, -1, 0, 0);
+    if (r != 0) return r;
+    struct wc_mount *m = (struct wc_mount *)mount_find(path);
+    if (m != NULL) m->ntfs = ntfs_handle;
     return 0;
 }
 
