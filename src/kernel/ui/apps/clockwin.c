@@ -1,7 +1,7 @@
 /* WindClone — Horloge (application Horloge de Windows 11).
  *
  * Rail de navigation a gauche (Alarmes, Horloge mondiale, Minuteur,
- * Chronometre), cartes arrondies, accent systeme et theme clair/sombre
+ * Chronometre, Concentration), cartes arrondies, accent systeme et theme clair/sombre
  * synchronise avec le bureau. Tout est reel et persistant :
  *   - /horloge.ini : alarmes (heure, nom, jours de repetition, activation)
  *     et villes de l'horloge mondiale ;
@@ -33,6 +33,7 @@
 #define TAB_WORLD 1
 #define TAB_TIMER 2
 #define TAB_STOP  3
+#define TAB_FOCUS 4
 
 #define AL_MAX   8
 #define CITY_MAX 6
@@ -86,6 +87,14 @@ static int sw_lap_n;
 /* Minuteur. */
 static int tm_running, tm_done;
 static uint64_t tm_end, tm_rem_cs, tm_total_cs;
+
+/* Session de concentration : duree choisie, temps restant, etat et nombre
+ * de sessions terminees, tous persistes dans /horloge.ini. */
+static int fo_dur = 900;
+static uint64_t fo_rem_cs = 90000;
+static int fo_running, fo_done, fo_paused;
+static uint64_t fo_end;
+static int fo_sessions;
 
 /* Palette courante (remplie par palette() a chaque dessin). */
 static uint32_t C_BG, C_RAIL, C_CARD, C_INK, C_MUTED, C_EDGE;
@@ -251,6 +260,16 @@ static void alarm_save(void)
         pint(buf, (int)sizeof buf, &n, cities[i]);
         pstr(buf, (int)sizeof buf, &n, "\n");
     }
+    uint64_t frem = fo_running ? (fo_end > timer_ticks() ? fo_end - timer_ticks() : 0) : fo_rem_cs;
+    int fstate = fo_running ? 1 : (fo_done ? 3 : (fo_paused ? 2 : 0));
+    pstr(buf, (int)sizeof buf, &n, "focus.dur="); pint(buf, (int)sizeof buf, &n, fo_dur);
+    pstr(buf, (int)sizeof buf, &n, "\n");
+    pstr(buf, (int)sizeof buf, &n, "focus.rem_cs="); pint(buf, (int)sizeof buf, &n, (int)frem);
+    pstr(buf, (int)sizeof buf, &n, "\n");
+    pstr(buf, (int)sizeof buf, &n, "focus.state="); pint(buf, (int)sizeof buf, &n, fstate);
+    pstr(buf, (int)sizeof buf, &n, "\n");
+    pstr(buf, (int)sizeof buf, &n, "focus.sessions="); pint(buf, (int)sizeof buf, &n, fo_sessions);
+    pstr(buf, (int)sizeof buf, &n, "\n");
     state_save(HORLOGE_INI, buf, n);
 }
 
@@ -306,6 +325,17 @@ static void alarm_load(void)
                 } else if (starts_with(k, "name=")) {
                     copy_str(alarms[idx].name, AL_NAME_MAX, val);
                 }
+            } else if (starts_with(key, "focus.")) {
+                int v = 0;
+                if (parse_int(val, &v) != 0) continue;
+                if (starts_with(key + 6, "dur") && v >= 60 && v <= 7200) fo_dur = v;
+                else if (starts_with(key + 6, "rem_cs") && v >= 0) fo_rem_cs = (uint64_t)v;
+                else if (starts_with(key + 6, "state")) {
+                    fo_running = 0;
+                    fo_done = (v == 3);
+                    fo_paused = (v == 1 || v == 2);
+                    if (fo_done) fo_rem_cs = 0;
+                } else if (starts_with(key + 6, "sessions") && v >= 0) fo_sessions = v;
             } else if (starts_with(key, "city")) {
                 const char *k = key + 4;
                 int idx = 0, any = 0, v = 0;
@@ -322,6 +352,17 @@ static void alarm_load(void)
     if (alarm_n > AL_MAX) alarm_n = AL_MAX;
     if (city_n > CITY_MAX) city_n = CITY_MAX;
     if (!cities_seen || city_n == 0) cities_default();
+    if (fo_rem_cs > (uint64_t)fo_dur * 100) fo_rem_cs = (uint64_t)fo_dur * 100;
+    if (fo_running) { fo_running = 0; fo_paused = 1; }
+    serial_write("clock: focus loaded dur=");
+    serial_write_dec((uint64_t)fo_dur);
+    serial_write(" rem=");
+    serial_write_dec(fo_rem_cs / 100);
+    serial_write(" state=");
+    serial_write_dec((uint64_t)(fo_running ? 1 : (fo_done ? 3 : (fo_paused ? 2 : 0))));
+    serial_write(" sessions=");
+    serial_write_dec((uint64_t)fo_sessions);
+    serial_write("\n");
 }
 
 /* --- logique des alarmes ---------------------------------------------- */
@@ -444,6 +485,7 @@ void clockwin_open(void)
     picker_open = 0;
     sw_running = 0; sw_acc = 0; sw_start = 0; sw_lap_n = 0;
     tm_running = 0; tm_rem_cs = 0; tm_total_cs = 0; tm_done = 0;
+    fo_running = 0;
     /* Toujours relire /horloge.ini : fermer puis rouvrir l'application
      * relit ce qui vient d'etre sauvegarde, exactement comme au demarrage. */
     alarm_load();
@@ -573,6 +615,76 @@ static void tm_start_stop(void)
 
 /* --- horloge : boucle de tick ----------------------------------------- */
 
+/* --- sessions de concentration ---------------------------------------- */
+
+static void focus_preset(int sec)
+{
+    if (fo_running) { fo_running = 0; }
+    fo_dur = sec;
+    fo_rem_cs = (uint64_t)sec * 100;
+    fo_done = 0;
+    fo_paused = 0;
+    alarm_save();
+    serial_write("clock: focus preset ");
+    serial_write_dec((uint64_t)sec);
+    serial_write("\n");
+}
+
+static void focus_reset(void)
+{
+    fo_running = 0;
+    fo_done = 0;
+    fo_paused = 0;
+    fo_rem_cs = (uint64_t)fo_dur * 100;
+    alarm_save();
+    serial_write("clock: focus reset\n");
+}
+
+static void focus_start_pause(void)
+{
+    if (fo_running) {
+        uint64_t now = timer_ticks();
+        fo_rem_cs = fo_end > now ? fo_end - now : 0;
+        fo_running = 0;
+        fo_paused = fo_rem_cs > 0;
+        if (fo_rem_cs == 0) fo_done = 1;
+        alarm_save();
+        serial_write("clock: focus pause rem=");
+        serial_write_dec(fo_rem_cs / 100);
+        serial_write("\n");
+        return;
+    }
+    if (fo_done || fo_rem_cs == 0) {
+        fo_rem_cs = (uint64_t)fo_dur * 100;
+        fo_done = 0;
+    }
+    fo_paused = 0;
+    fo_end = timer_ticks() + fo_rem_cs;
+    fo_running = 1;
+    alarm_save();
+    serial_write("clock: focus start dur=");
+    serial_write_dec((uint64_t)fo_dur);
+    serial_write(" rem=");
+    serial_write_dec(fo_rem_cs / 100);
+    serial_write("\n");
+}
+
+static void focus_tick_done(void)
+{
+    fo_running = 0;
+    fo_paused = 0;
+    fo_done = 1;
+    fo_rem_cs = 0;
+    fo_sessions++;
+    audio_ui_beep(880, 250);
+    serial_write("clock: alarm beep\n");
+    serial_write("clock: focus done sessions=");
+    serial_write_dec((uint64_t)fo_sessions);
+    serial_write("\n");
+    desktop_notify("Horloge", "Session de concentration terminée", -1);
+    alarm_save();
+}
+
 static int weekday_monday0(void)
 {
     int d = 1, mo = 1, y = 2026;
@@ -633,6 +745,10 @@ int clockwin_tick(void)
         return force;
     }
     ring_force = 0;
+    if (fo_running && timer_ticks() >= fo_end) {
+        focus_tick_done();
+        return 1;
+    }
     if (tm_running && timer_ticks() >= tm_end) {
         tm_running = 0;
         tm_rem_cs = 0;
@@ -689,17 +805,17 @@ static void toggle_switch(int x, int y, int on)
 
 static void draw_rail(int x, int y, int h)
 {
-    static const char *const labels[4] = {
-        "Alarmes", "Horloge mondiale", "Minuteur", "Chronomètre"
+    static const char *const labels[5] = {
+        "Alarmes", "Horloge mondiale", "Minuteur", "Chronomètre", "Concentration"
     };
-    static const enum wc_icon icons[4] = {
-        WC_ICON_TRAY_BELL, WC_ICON_NETWORK_GLOBE, WC_ICON_CLOCK, WC_ICON_CALENDAR
+    static const enum wc_icon icons[5] = {
+        WC_ICON_TRAY_BELL, WC_ICON_NETWORK_GLOBE, WC_ICON_CLOCK, WC_ICON_CALENDAR, WC_ICON_CLOCK
     };
     gfx_fill(x, y, RAIL_W, h, C_RAIL);
     gfx_fill(x + RAIL_W - 1, y, 1, h, C_EDGE);
     icon_tinted(WC_ICON_CLOCK, 24, x + 14, y + 14, C_INK);
     text_b(x + 46, y + 20, "Horloge", C_INK);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int ry = y + 74 + i * 44;
         int sel = tab == i;
         if (sel) {
@@ -1042,6 +1158,48 @@ static void draw_stopwatch(int x, int y, int w, int h)
     text(x, y + h - 22, "Espace : démarrer/arrêter   L : tour   R : RAZ   Q : fermer", C_MUTED);
 }
 
+/* --- dessin : page Concentration -------------------------------------- */
+
+static void draw_focus(int x, int y, int w, int h)
+{
+    text_b(x, y + 20, "Concentration", C_INK);
+    uint64_t rem = fo_running ? (fo_end > timer_ticks() ? fo_end - timer_ticks() : 0) : fo_rem_cs;
+    char b[12]; fmt_timer(b, rem);
+    const int pct = 260;
+    int tw = gfx_text_ui_big_scaled_width(b, pct);
+    gfx_text_ui_big_scaled(x + (w - tw) / 2, y + 62, b, fo_done ? C_ACCENT : C_INK, pct);
+    gfx_round_rect(x, y + 136, w, 8, 4, C_TRACK);
+    uint64_t tot = (uint64_t)fo_dur * 100;
+    int fill = 0;
+    if (tot > 0) {
+        uint64_t done = tot > rem ? tot - rem : 0;
+        fill = (int)((done * (uint64_t)w) / tot);
+        if (fo_done) fill = w;
+    }
+    if (fill > 0) {
+        if (fill < 8) fill = 8;
+        gfx_round_rect(x, y + 136, fill, 8, 4, C_ACCENT);
+    }
+    const char *st = fo_done ? "Session terminée !" : (fo_running ? "En cours" : (fo_paused ? "En pause" : "Prêt"));
+    int sw = gfx_text_ui_width(st);
+    text(x + (w - sw) / 2, y + 152, st, fo_done ? C_ACCENT : C_MUTED);
+    char sb[48]; int sn = 0; sb[0] = '\0';
+    pstr(sb, (int)sizeof sb, &sn, "Sessions terminées : ");
+    pint(sb, (int)sizeof sb, &sn, fo_sessions);
+    text(x + (w - gfx_text_ui_width(sb)) / 2, y + 172, sb, C_MUTED);
+
+    static const char *const pnames[3] = { "15 min", "25 min", "45 min" };
+    static const int psecs[3] = { 900, 1500, 2700 };
+    for (int i = 0; i < 3; i++) {
+        int bx = x + i * 146;
+        button(bx, y + 202, 136, 34, pnames[i], 0);
+        (void)psecs;
+    }
+    button(x, y + 250, w, 42, fo_running ? "Pause" : (fo_paused ? "Reprendre" : "Démarrer"), 1);
+    button(x, y + 304, 110, 34, "RAZ", 0);
+    text(x, y + h - 22, "Espace : démarrer/pause   R : RAZ   Q : fermer", C_MUTED);
+}
+
 /* --- point d'entree dessin -------------------------------------------- */
 
 void clockwin_draw(int x, int y, int w, int h)
@@ -1058,6 +1216,7 @@ void clockwin_draw(int x, int y, int w, int h)
         case TAB_WORLD: draw_world(cx, y, cw, ch); break;
         case TAB_TIMER: draw_timer(cx, y, cw, ch); break;
         case TAB_STOP:  draw_stopwatch(cx, y, cw, ch); break;
+        case TAB_FOCUS: draw_focus(cx, y, cw, ch); break;
         default:        draw_alarms(cx, y, cw, ch); break;
     }
     if (ringing) draw_alarm_ring(cx, y + 60);
@@ -1082,7 +1241,8 @@ static void select_tab(int t)
         log_now_alarm();
     } else if (t == TAB_WORLD) serial_write("clock: tab world\n");
     else if (t == TAB_TIMER) serial_write("clock: tab timer\n");
-    else serial_write("clock: tab stopwatch\n");
+    else if (t == TAB_STOP) serial_write("clock: tab stopwatch\n");
+    else if (t == TAB_FOCUS) serial_write("clock: tab focus\n");
 }
 
 static void open_add_form(void)
@@ -1132,7 +1292,7 @@ void clockwin_click(int mx, int my, int x, int y, int w, int h)
 
     /* Rail de navigation. */
     if (cx < RAIL_W) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             if (in_rect(cx, cy, 8, 74 + i * 44, RAIL_W - 16, 40)) {
                 select_tab(i);
                 return;
@@ -1242,6 +1402,16 @@ void clockwin_click(int mx, int my, int x, int y, int w, int h)
         if (in_rect(cx, cy, rx + 280, 144, 130, 40)) { sw_reset(); return; }
         return;
     }
+
+    if (tab == TAB_FOCUS) {
+        static const int fsecs[3] = { 900, 1500, 2700 };
+        for (int i = 0; i < 3; i++) {
+            if (in_rect(cx, cy, rx + i * 146, 202, 136, 34)) { focus_preset(fsecs[i]); return; }
+        }
+        if (in_rect(cx, cy, rx, 250, cw, 42)) { focus_start_pause(); return; }
+        if (in_rect(cx, cy, rx, 304, 110, 34)) { focus_reset(); return; }
+        return;
+    }
 }
 
 /* --- clavier ---------------------------------------------------------- */
@@ -1316,6 +1486,7 @@ void clockwin_key(int ch)
     if (ch == '2') { select_tab(TAB_WORLD); return; }
     if (ch == '3') { select_tab(TAB_TIMER); return; }
     if (ch == '4') { select_tab(TAB_STOP); return; }
+    if (ch == '5') { select_tab(TAB_FOCUS); return; }
 
     if (tab == TAB_ALARM) {
         if (ch == 'a' || ch == 'A') open_add_form();
@@ -1341,6 +1512,11 @@ void clockwin_key(int ch)
         if (ch == ' ') sw_toggle();
         else if (ch == 'l' || ch == 'L') sw_lap();
         else if (ch == 'r' || ch == 'R') sw_reset();
+        return;
+    }
+    if (tab == TAB_FOCUS) {
+        if (ch == ' ') focus_start_pause();
+        else if (ch == 'r' || ch == 'R') focus_reset();
         return;
     }
 }
