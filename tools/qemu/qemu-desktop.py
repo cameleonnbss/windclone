@@ -380,6 +380,60 @@ def tray_pos(which, W, H):
     raise ValueError(which)
 
 
+TB_GRP_CARD_W = 216
+TB_GRP_CARD_H = 174
+TB_GRP_GAP = 8
+TB_OVERFLOW_W = 34
+TB_OVF_W = 280
+TB_OVF_ROW = 28
+
+
+def tb_group_card_rect(tb_x, W, H, idx, n):
+    """Card rectangle of a grouped hover preview (one card per window)."""
+    total = n * TB_GRP_CARD_W + (n - 1) * TB_GRP_GAP
+    gx = tb_x - total // 2
+    if gx < 4:
+        gx = 4
+    if gx + total > W - 4:
+        gx = W - 4 - total
+    if gx < 4:
+        gx = 4
+    gy = H - TASKBAR_H - 8 - TB_GRP_CARD_H
+    if gy < 4:
+        gy = 4
+    return (gx + idx * (TB_GRP_CARD_W + TB_GRP_GAP), gy,
+            TB_GRP_CARD_W, TB_GRP_CARD_H)
+
+
+def tb_ctx_menu_x(W, tb_x):
+    x = min(tb_x, W - 260)
+    if x < 4:
+        x = 4
+    return x
+
+
+def tb_ctx_item_y(W, H, tb_x, tb_y, nwin, item, recents=0):
+    """Y centre of a taskbar jumplist row: 0 new, 1 pin, 2 close, 3 close all."""
+    base = 26
+    if nwin > 1:
+        base += nwin * 24
+    if recents > 0:
+        base += (recents + 1) * 24
+    base += 3 * 24 + 6
+    full = base + 24
+    y = tb_y - base
+    if y < 4:
+        y = 4
+    if y + full > H - 4:
+        y = H - 4 - full
+    start = y + 26 + 2
+    if nwin > 1:
+        start += nwin * 24
+    if recents > 0:
+        start += (recents + 1) * 24
+    return start + item * 24 + 12
+
+
 def tray_hidden_rect(W, H, nitems):
     """Hidden-icons flyout: 4-column grid above the chevron."""
     rows = max(1, (nitems + HIDDEN_COLS - 1) // HIDDEN_COLS)
@@ -16412,16 +16466,34 @@ def run_taskthumb_scenario(iso, shot=None):
         mon.shot("/tmp/wc-taskthumb.png")
         if shot:
             mon.shot(shot)
-        # Click the thumbnail card of the focused window: it is minimised.
-        card_x = tb_x - 130
-        if card_x < 4:
-            card_x = 4
-        if card_x + 260 > W - 4:
-            card_x = W - 4 - 260
+        # Group of two: one card per window, clicking a card activates it.
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        gx, gy, gw, gh = tb_group_card_rect(tb_x, W, H, 0, 2)
+        mark = _log_size(log)
+        mon.move_rel(gx + gw // 2 - tb_x, gy + gh // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.4)
+        # Close the focused window; one Explorer stays, hover its single card.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        card_x = max(4, min(W - 4 - 260, tb_x - 130))
         card_y = H - TASKBAR_H - 8 - 210
         mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.3)
         mon.move_rel(card_x + 130 - tb_x, card_y + 100 - tb_y)
         time.sleep(0.4)
+        mark = _log_size(log)
         mon.cmd("mouse_button 1")
         time.sleep(0.25)
         mon.cmd("mouse_button 0")
@@ -16429,7 +16501,7 @@ def run_taskthumb_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: thumbnail minimise ", 20)
         _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
         time.sleep(0.4)
-        # Hover again and close the window with the middle click on the card.
+        # Hover again and close the last window with the middle click on the card.
         mark = _log_size(log)
         mon.move_to(tb_x, tb_y)
         _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
@@ -37468,6 +37540,348 @@ def run_taskbar766_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
 
 
+def run_taskbarprev_scenario(iso, shot=None):
+    """0.1.957: barre des taches comme sous Windows 11 : apercu au survol
+    (vignette par fenetre d'un groupe, clic active/restaure, rafraichissement,
+    disparition), epinglage Start/bouton persistant /taskbar.ini et lancement
+    sans voler la premiere place, jumplist (nom, fenetres, Epingler,
+    Fermer la fenetre, Fermer toutes les fenetres), debordement avec chevron,
+    cloche de notification a gauche de l'horloge et calendrier du mois."""
+    disk = _fresh_disk("taskbarprev")
+    log = "/tmp/wc-taskbarprev.log"
+    monp = "/tmp/wc-taskbarprev-mon"
+    qmpp = "/tmp/wc-taskbarprev-qmp"
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    tb_y = H - TASKBAR_H + 22
+
+    def tb_btn_x(idx):
+        sxc, _ = _wc_start_button(log, H)
+        # _wc_start_button returns the Start button centre (raw start x + 22);
+        # tb_first_app_off() already carries the +22 to the first app centre.
+        return sxc + tb_first_app_off() - TB_BTN // 2 + (TB_BTN + TB_GAP) * idx + TB_BTN // 2
+
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # 1) Explorer open, then pin Note from the Start menu. The new pin
+        #    must land after Explorer, never steal the first place.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H)
+        mon.right_click(rx, ry)
+        _settings_wait(log, r"wm: start menu context menu", 20)
+        time.sleep(0.3)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned note", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.5)
+        txt = open(log, errors="replace").read()
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        if not bms:
+            raise SystemExit("taskbarprev: no taskbar buttons log")
+        keys = bms[-1].split()
+        if len(keys) < 2 or not keys[-1].endswith("app:note") or not keys[0].startswith("win:"):
+            raise SystemExit("taskbarprev: new pin order wrong: %r" % (keys,))
+        explorer_key = keys[0]
+        # 2) Hover the pinned closed Note: app card, click launches it.
+        note_x = tb_btn_x(1)
+        mark = _log_size(log)
+        mon.move_to(note_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip state pinned closed", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip show ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-epingle-survol.png")
+        cx = max(4, min(W - 4 - 260, note_x - 130))
+        cy = H - TASKBAR_H - 8 - 210
+        mon.move_rel(cx + 130 - note_x, cy + 100 - tb_y)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: taskbar app launch note", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 30)
+        time.sleep(0.45)
+        txt = open(log, errors="replace").read()
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        keys2 = bms[-1].split() if bms else []
+        if not keys2 or keys2[0] != explorer_key:
+            raise SystemExit("taskbarprev: launched app stole the first place: %r" % (keys2,))
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-epingle-lance.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.45)
+        # 3) Single Explorer preview: content refresh while hovered, then hide
+        #    when the pointer leaves the card.
+        mon.click(220, 82)
+        time.sleep(0.35)
+        ex_x = tb_btn_x(0)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Downloads")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail refresh win=", 25)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-apercu-rafraichi.png")
+        mark = _log_size(log)
+        mon.move_to(600, 300)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip hide", 20)
+        time.sleep(0.3)
+        # 4) Group of two Explorer windows: a card per window, click activates
+        #    the chosen one, then minimized group card restores it.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "explorer2", r"wm: explorer window new 2", 30)
+        _settings_wait(log, r"wm: window group", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.5)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-groupe.png")
+        gx0, gy0, gw0, gh0 = tb_group_card_rect(ex_x, W, H, 0, 2)
+        gx1, gy1, gw1, gh1 = tb_group_card_rect(ex_x, W, H, 1, 2)
+        mark = _log_size(log)
+        mon.move_rel(gx0 + gw0 // 2 - ex_x, gy0 + gh0 // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.45)
+        # Minimize the whole group by clicking its taskbar button.
+        mark = _log_size(log)
+        mon.click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup minimise 2", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-groupe-reduit.png")
+        mark = _log_size(log)
+        mon.move_rel(gx1 + gw1 // 2 - ex_x, gy1 + gh1 // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.45)
+        # 5) Jumplist: app name, windows, pin/unpin, close one, close all.
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app ", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 0 ", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 1 ", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist pin 0", 20)
+        time.sleep(0.4)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-jumplist.png")
+        jx = tb_ctx_menu_x(W, ex_x)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 1, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned explorer", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action pin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist pin 1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 1, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar app unpinned explorer", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action unpin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 2, recents=2))
+        _settings_wait_after(log, mark, r"wm: jumplist action close", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.55)
+        # Reopen the second Explorer, close all windows from the jumplist.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "explorer2", r"wm: explorer window new 2", 30)
+        _settings_wait(log, r"wm: window group", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 3, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar close all 2", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action close_all", 20)
+        time.sleep(0.7)
+        # 6) Overflow: open 9 distinct apps (+ the Note pin) so buttons no
+        #    longer fit; the chevron lists hidden windows and a click activates.
+        for name, pat in [
+            ("calc", r"calc: ready"),
+            ("notepad", r"wm: note opened via shell"),
+            ("paint", r"wm: paint opened via shell"),
+            ("todo", r"todo: opened"),
+            ("devmgr", r"devmgr: opened"),
+            ("weather", r"wm: weather opened via shell"),
+            ("media", r"wm: media opened via shell"),
+            ("camera", r"camera: opened"),
+            ("wordpad", r"wm: wordpad opened via shell"),
+        ]:
+            _ui_run_open(mon, log, name, pat, 35)
+            time.sleep(0.25)
+        _settings_wait(log, r"wm: taskbar overflow ([1-9]\d*)", 30)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-debordement.png")
+        txt = open(log, errors="replace").read()
+        sxc, _ = _wc_start_button(log, H)
+        x0 = sxc + tb_first_app_off() - TB_BTN // 2
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        nb = len(bms[-1].split()) if bms else 0
+        avail = (tray_chevron_x(W) - 6) - x0
+        if avail < 0:
+            avail = 0
+        step = TB_BTN + TB_GAP
+        vis = (avail - (TB_OVERFLOW_W + TB_GAP)) // step
+        if vis < 0:
+            vis = 0
+        if vis >= nb:
+            vis = nb - 1
+        chev = x0 + vis * step
+        mark = _log_size(log)
+        mon.click(chev + TB_OVERFLOW_W // 2, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow opened", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-debordement-liste.png")
+        nums = re.findall(r"wm: taskbar overflow (\d+)", open(log, errors="replace").read())
+        novf = int(nums[-1]) if nums else 0
+        if novf <= 0:
+            raise SystemExit("taskbarprev: overflow list empty")
+        ph = 30 + novf * TB_OVF_ROW + 8
+        py = H - TASKBAR_H - 8 - ph
+        if py < 4:
+            py = 4
+        px = chev + TB_OVERFLOW_W // 2 - TB_OVF_W // 2
+        if px < 4:
+            px = 4
+        if px + TB_OVF_W > W - 4:
+            px = W - 4 - TB_OVF_W
+        mark = _log_size(log)
+        mon.click(px + 100, py + 30 + 14)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow pick ", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow closed", 20)
+        time.sleep(0.45)
+        # 7) Notification bell (left of the clock) opens the notification
+        #    center; the clock opens the month calendar with prev/next arrows.
+        mark = _log_size(log)
+        bxp, byp = tray_pos("bell", W, H)
+        mon.click(bxp, byp)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-notifications.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+        time.sleep(0.25)
+        txt = open(log, errors="replace").read()
+        dm = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)", txt)
+        if not dm:
+            raise SystemExit("taskbarprev: no rtc date")
+        day, month, yy = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+        year = 2000 + yy if yy <= 69 else 1900 + yy
+        cxp, cyp = tray_pos("clock", W, H)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened " + str(month) + "/" + str(year) +
+                             r", \d+ days, column \d+, today " + str(day), 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-calendrier.png")
+        calx = W - 300 - 12
+        caly = H - TASKBAR_H - 670 - 2
+        ay = caly + 150 + 298
+        nxt_m = month % 12 + 1
+        nxt_y = year + (1 if month == 12 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 300 - 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(nxt_m) + "/" + str(nxt_y), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(month) + "/" + str(year), 20)
+        prev_m = (month - 2) % 12 + 1
+        prev_y = year - (1 if month == 1 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(prev_m) + "/" + str(prev_y), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.6)
+    # Boot 2: the Note pin persists in /taskbar.ini and launches on click.
+    log2 = "/tmp/wc-taskbarprev-boot2.log"
+    monp2 = "/tmp/wc-taskbarprev-boot2-mon"
+    qmpp2 = "/tmp/wc-taskbarprev-boot2-qmp"
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"wm: taskbar app restored note", 40)
+        _settings_wait(log2, r"wm: taskbar loaded", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        time.sleep(0.45)
+        sxc2, _ = _wc_start_button(log2, H2)
+        note_x2 = sxc2 + tb_first_app_off() - TB_BTN // 2 + TB_BTN // 2
+        mark = _log_size(log2)
+        mon2.click(note_x2, H2 - TASKBAR_H + 22)
+        _settings_wait_after(log2, mark, r"wm: taskbar app launch note", 20)
+        _settings_wait_after(log2, mark, r"wm: note opened via shell", 30)
+        time.sleep(0.45)
+        mon2.wait_frames(3)
+        _shot_png(mon2, "/tmp/wc-w11-957-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: taskbarprev -> apercu groupe/rafraichi, epinglage persistant, jumplist complete, debordement, cloche et calendrier")
+
+
 def run_flouapp_scenario(iso, shot=None):
     """0.1.818 : flou gaussien par application (Terminal, Explorateur,
     Parametres) choisi dans Parametres > Personnalisation, Mica signe par
@@ -39946,6 +40360,9 @@ def main():
         return
     if sc == "taskbar766":
         run_taskbar766_scenario(iso, shot)
+        return
+    if sc == "taskbarprev":
+        run_taskbarprev_scenario(iso, shot)
         return
     if sc == "monitors767":
         run_monitors767_scenario(iso, shot)
