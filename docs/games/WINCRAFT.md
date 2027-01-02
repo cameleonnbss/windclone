@@ -3915,14 +3915,17 @@ Base main 0.1.957 (`dc064314`).
   (charbon = 8 unites), sortie bloquee quand la pile de sortie est pleine,
   `smelted` conserve dans la sauvegarde. Verifie par le test et le test hote.
 - **Cas du harnais corriges, sans en supprimer aucun** :
+  - `wincraft-test.py` : le second placement creatif verifie que la pile ne
+    baisse pas (un bloc de terre tombe peut etre ramasse entre-temps et
+    faire passer la pile de 4 a 5 ; une consommation la ferait baisser).
   - `wincraft-test.py` : `place_at(..., keep=True)` pour les versements de
     seau. Le repli `clean_spot` de `place_at` rappelait `tp_home` + `reaim`
     apres avoir pose le liquide, donc le clic suivant ne visait plus la source
     et le seau vide ne pouvait pas la reprendre (le cas echec « le seau vide
     reprend la source »).
   - `wincraft-test.py` (et fidelite/cheats/redstone/worlds) : le double clic
-    sur l'icone du Bureau est rejoue s'il est perdu pendant que le Bureau se
-    pose apres l'assistant de premier demarrage ; l'assistant de premier
+    sur l'icone du Bureau est rejoue (jusqu'a 8 essais) s'il est perdu
+    pendant que le Bureau se pose apres l'assistant de premier demarrage ; l'assistant de premier
     demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
     cheats, redstone, worlds et games-test ; le double clic sur les icones
     Tetris et Solitaire de games-test est rejoue de la meme facon.
@@ -3930,8 +3933,9 @@ Base main 0.1.957 (`dc064314`).
   184 930 304 octets, sha256
   `af13ccd3c573e3bc1d805da32ebcd2252f887b83ba76f59828c9e56bfbf22854`,
   QEMU KVM, base main 0.1.957) :
-  - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
-    12 FAIL rc=1) ;
+  - `wincraft-test.py` rc=0, 165 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
+    12 FAIL rc=1) ; le nombre de controles conditionnels varie de 1 ou 2
+    selon la graine (bloc au sol ramasse ou non, mobs hostiles observes) ;
   - `wincraft-fidelite-test.py` rc=0, 59 PASS / 0 FAIL (avant 59/0 rc=0) ;
   - `wincraft-cheats-test.py` rc=0, 66 PASS / 0 FAIL (avant 66/0 rc=0) ;
   - `wincraft-redstone-test.py` rc=0, 19 PASS / 0 FAIL (avant 19/0 rc=0) ;
