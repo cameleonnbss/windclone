@@ -68,6 +68,154 @@ static void copy_txt(char *dst, int cap, const char *src)
     dst[i] = '\0';
 }
 
+/* --- update history and boot guard ------------------------------------- */
+
+/* "YYYY-MM-DD HH:MM" stamp for the Settings update history. */
+static void hist_stamp(char *b)
+{
+    int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
+    rtc_now(&hh, &mm, NULL);
+    if (rtc_today(&dd, &mo, &yr) && hh >= 0 && mm >= 0) {
+        int n = 0;
+        const int vals[5] = { yr, mo, dd, hh, mm };
+        const int wids[5] = { 4, 2, 2, 2, 2 };
+        const char seps[5] = { '-', '-', ' ', ':', 0 };
+        for (int k = 0; k < 5; k++) {
+            int v = vals[k], w = wids[k], div = 1;
+            for (int q = 1; q < w; q++) div *= 10;
+            for (int q = 0; q < w; q++) {
+                b[n++] = (char)('0' + (v / div) % 10);
+                div /= 10;
+            }
+            if (seps[k]) b[n++] = seps[k];
+        }
+        b[n] = '\0';
+    } else {
+        copy_txt(b, 20, "date inconnue");
+    }
+}
+
+/* Prepend one entry to /update_history.ini, in the "entry=<stamp> - <result>"
+ * format the Settings > Mise a jour page reads at boot. */
+static void hist_add(const char *result)
+{
+    char stamp[24];
+    hist_stamp(stamp);
+    char line[128];
+    int ln = 0;
+    for (int i = 0; stamp[i] && ln < 100; i++) line[ln++] = stamp[i];
+    line[ln++] = ' '; line[ln++] = '-'; line[ln++] = ' ';
+    for (int i = 0; result && result[i] && ln < 124; i++) line[ln++] = result[i];
+    line[ln] = '\0';
+    char old[1100];
+    int oldn = state_load("/update_history.ini", old, (int)sizeof old - 1);
+    if (oldn < 0) oldn = 0;
+    char buf[1400];
+    int p = 0;
+    const char *tag = "entry=";
+    for (int i = 0; tag[i]; i++) buf[p++] = tag[i];
+    for (int i = 0; line[i] && p < (int)sizeof buf - 2; i++) buf[p++] = line[i];
+    buf[p++] = '\n';
+    for (int i = 0; i < oldn && p < (int)sizeof buf - 2; i++) buf[p++] = old[i];
+    if (p > 0 && buf[p - 1] != '\n' && p < (int)sizeof buf - 2) buf[p++] = '\n';
+    state_save("/update_history.ini", buf, p);
+    serial_write("update: history ");
+    serial_write(line);
+    serial_write("\n");
+}
+
+/* History text for an update event: prefix + version + suffix. */
+static void hist_event(char *out, int cap, const char *prefix, const char *ver, const char *suffix)
+{
+    int n = 0;
+    for (int i = 0; prefix && prefix[i] && n < cap - 1; i++) out[n++] = prefix[i];
+    for (int i = 0; ver && ver[i] && n < cap - 1; i++) out[n++] = ver[i];
+    for (int i = 0; suffix && suffix[i] && n < cap - 1; i++) out[n++] = suffix[i];
+    out[n] = '\0';
+}
+
+static void rbs(char **q, const char *s)
+{
+    while (s && *s) *(*q)++ = *s++;
+}
+
+static void rbd(char **q, unsigned long v)
+{
+    char t[24];
+    int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0) *(*q)++ = t[--n];
+}
+
+static const char *skip_line(const char *p)
+{
+    while (*p && *p != '\n') p++;
+    if (*p == '\n') p++;
+    return p;
+}
+
+/* Copy the current line (without its newline) into out. */
+static void copy_line(const char *p, char *out, int cap)
+{
+    int n = 0;
+    while (*p && *p != '\n' && n < cap - 1) out[n++] = *p++;
+    out[n] = '\0';
+}
+
+static int line_field(const char *text, const char *key, char *out, int cap)
+{
+    int kl = 0;
+    while (key[kl]) kl++;
+    const char *p = text;
+    while (*p) {
+        const char *ls = p;
+        const char *le = ls;
+        while (*le && *le != '\n') le++;
+        if (le - ls >= kl) {
+            int same = 1;
+            for (int i = 0; i < kl; i++)
+                if (ls[i] != key[i]) { same = 0; break; }
+            if (same) {
+                const char *v = ls + kl;
+                int n = 0;
+                while (v < le && n < cap - 1) out[n++] = *v++;
+                out[n] = '\0';
+                return 1;
+            }
+        }
+        p = *le == '\n' ? le + 1 : le;
+    }
+    return 0;
+}
+
+/* Find "key" (which ends with '=') as a space-separated token inside one
+ * line and copy its value. Used for "file=<name> existed=<0|1> len=<n>". */
+static int tok_val(const char *line, const char *key, char *out, int cap)
+{
+    int kl = 0;
+    while (key[kl]) kl++;
+    for (const char *p = line; *p; p++) {
+        if (p != line && p[-1] != ' ') continue;
+        int k = 0;
+        while (key[k] && p[k] == key[k]) k++;
+        if (key[k] != '\0') continue;
+        const char *v = p + kl;
+        int n = 0;
+        while (*v && *v != ' ' && *v != '\n' && n < cap - 1) out[n++] = *v++;
+        out[n] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+static int parse_dec(const char *s)
+{
+    int v = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+    return v;
+}
+
 /* Numeric dotted version compare: >0 when a is newer, <0 when older. */
 static int ver_cmp(const char *a, const char *b)
 {
@@ -249,6 +397,192 @@ static void rollback_files(void)
     }
 }
 
+/* Persistent rollback data: the replaced files and the previous version,
+ * written next to the boot state so a later boot can undo the update. */
+static char upd_rb[180 * 1024];
+
+static int save_rollback_state(const char *prev, const char *newv)
+{
+    char *q = upd_rb;
+    char *end = upd_rb + sizeof upd_rb - 64;
+    rbs(&q, "WCRB1\nversion=");
+    rbs(&q, prev);
+    rbs(&q, "\nnew=");
+    rbs(&q, newv);
+    rbs(&q, "\ncount=");
+    rbd(&q, (unsigned long)nback);
+    rbs(&q, "\n");
+    for (int i = 0; i < nback; i++) {
+        struct upd_bak *b = &backups[i];
+        if (q + b->len + 96 > end) return -1;
+        rbs(&q, "file=");
+        rbs(&q, b->name);
+        rbs(&q, " existed=");
+        rbd(&q, (unsigned long)(b->existed ? 1 : 0));
+        rbs(&q, " len=");
+        rbd(&q, (unsigned long)b->len);
+        rbs(&q, "\n");
+        if (b->len > 0) memcpy(q, backup_pool + b->off, (size_t)b->len);
+        q += b->len;
+    }
+    rbs(&q, "end\n");
+    if (state_save("/update/rollback.dat", upd_rb, (int)(q - upd_rb)) != 0) return -1;
+    char st[160];
+    char *s = st;
+    rbs(&s, "pending\nprev=");
+    rbs(&s, prev);
+    rbs(&s, "\nnew=");
+    rbs(&s, newv);
+    /* The boot that applied the package is trial 1: reaching the desktop
+     * clears this state, a boot that starts with it still pending rolls back. */
+    rbs(&s, "\ntries=1\n");
+    if (state_save("/update/boot.state", st, (int)(s - st)) != 0) return -2;
+    return 0;
+}
+
+/* Restore the files and version saved by save_rollback_state(). Returns the
+ * number of restored entries, or -1 when the data is missing or invalid. */
+static int restore_rollback_file(void)
+{
+    int len = state_load("/update/rollback.dat", upd_rb, (int)sizeof upd_rb - 1);
+    if (len < 8 || memcmp(upd_rb, "WCRB1\n", 6) != 0) {
+        serial_write("update: rollback data missing or invalid\n");
+        return -1;
+    }
+    const char *p = upd_rb + 6;
+    char line[128];
+    copy_line(p, line, (int)sizeof line); p = skip_line(p);   /* version=... */
+    char prev[32];
+    prev[0] = '\0';
+    line_field(line, "version=", prev, (int)sizeof prev);
+    copy_line(p, line, (int)sizeof line); p = skip_line(p);   /* new=... */
+    copy_line(p, line, (int)sizeof line); p = skip_line(p);   /* count=N */
+    int count = 0;
+    if (line_field(line, "count=", line + 100, 20)) count = parse_dec(line + 100);
+    if (count < 0 || count > UPD_BACKUP_MAX) count = 0;
+    int restored = 0;
+    for (int i = 0; i < count; i++) {
+        copy_line(p, line, (int)sizeof line); p = skip_line(p);
+        char hdr[128];
+        copy_txt(hdr, (int)sizeof hdr, line);
+        const char *fs = "file=";
+        int fl = 0; while (fs[fl]) fl++;
+        if (strncmp(hdr, fs, fl) != 0) break;
+        const char *name = hdr + fl;
+        const char *sp = name;
+        while (*sp && *sp != ' ') sp++;
+        char nm[TMPFS_NAME_MAX];
+        int nl = 0;
+        while (name + nl < sp && nl < TMPFS_NAME_MAX - 1) { nm[nl] = name[nl]; nl++; }
+        nm[nl] = '\0';
+        char exb[8];
+        exb[0] = '\0';
+        tok_val(line, "existed=", exb, (int)sizeof exb);
+        char lenb[16];
+        lenb[0] = '\0';
+        tok_val(line, "len=", lenb, (int)sizeof lenb);
+        int existed = parse_dec(exb);
+        int blen = parse_dec(lenb);
+        if (blen < 0 || blen > TMPFS_FILE_MAX || p + blen > upd_rb + len) {
+            serial_write("update: rollback entry truncated\n");
+            break;
+        }
+        if (existed) {
+            write_file_str(nm, p, blen);
+            serial_write("update: restored /");
+            serial_write(nm);
+            serial_write(" bytes=");
+            serial_write_dec((uint64_t)blen);
+            serial_write("\n");
+        } else {
+            vfs_remove(nm);
+            serial_write("update: removed /");
+            serial_write(nm);
+            serial_write("\n");
+        }
+        p += blen;
+        restored++;
+    }
+    if (prev[0]) {
+        write_file_str("etc/version", prev, (int)strlen(prev));
+        wc_version_set(prev);
+    }
+    return restored;
+}
+
+/* Called at the start of update_boot(): a pending update gets one trial boot;
+ * a boot that starts the installed version again never confirmed it, so the
+ * update is rolled back to the previous version and its files. */
+static void boot_guard(void)
+{
+    char st[160];
+    int n = state_load("/update/boot.state", st, (int)sizeof st - 1);
+    if (n <= 0) return;
+    st[n] = '\0';
+    if (strncmp(st, "pending", 7) != 0) return;
+    char prev[32], newv[32], tb[8];
+    prev[0] = newv[0] = tb[0] = '\0';
+    line_field(st, "prev=", prev, (int)sizeof prev);
+    line_field(st, "new=", newv, (int)sizeof newv);
+    line_field(st, "tries=", tb, (int)sizeof tb);
+    int tries = parse_dec(tb);
+    if (tries <= 0) tries = 1;
+    serial_write("update: boot guard pending tries=");
+    serial_write_dec((uint64_t)tries);
+    serial_write(" version=");
+    serial_write(newv);
+    serial_write("\n");
+    int restored = restore_rollback_file();
+    if (restored >= 0) {
+        jstamp();
+        jput("rollback reason=boot-failure candidate=");
+        jput(newv);
+        jput(" installed=");
+        jput(wc_version());
+        jput("\n");
+        jput("rollback complete installed=");
+        jput(wc_version());
+        jput(" restored=");
+        jput_dec((unsigned long)restored);
+        jput("\n");
+        char msg[96];
+        hist_event(msg, (int)sizeof msg, "Mise à jour ", newv, " annulée : échec au démarrage");
+        hist_add(msg);
+        serial_write("update: rollback reason=boot-failure installed=");
+        serial_write(wc_version());
+        serial_write(" restored=");
+        serial_write_dec((uint64_t)restored);
+        serial_write("\n");
+        serial_write("update: rollback complete installed=");
+        serial_write(wc_version());
+        serial_write("\n");
+    } else {
+        serial_write("update: rollback failed no data\n");
+    }
+    state_remove("/update/boot.state");
+    state_remove("/update/rollback.dat");
+    disk_save();
+}
+
+/* Called once the desktop of the installed system is up: the update applied
+ * on this boot is good, drop the rollback data. */
+void update_boot_confirm(void)
+{
+    char st[160];
+    int n = state_load("/update/boot.state", st, (int)sizeof st - 1);
+    if (n <= 0) return;
+    st[n] = '\0';
+    if (strncmp(st, "pending", 7) != 0) return;
+    char newv[32];
+    newv[0] = '\0';
+    line_field(st, "new=", newv, (int)sizeof newv);
+    state_remove("/update/boot.state");
+    state_remove("/update/rollback.dat");
+    serial_write("update: boot confirmed version=");
+    serial_write(newv);
+    serial_write("\n");
+}
+
 static void rollback_journal(const char *reason, const char *cand)
 {
     if (cand && cand[0]) {
@@ -348,6 +682,9 @@ void update_boot(void)
     backup_used = 0;
     upd_restored = 0;
     upd_fail_reason = NULL;
+
+    /* 0. A pending update gets one trial boot; no confirmation means rollback. */
+    boot_guard();
 
     /* 1. Restore the installed version (if an update changed it). */
     char ver[32];
@@ -487,6 +824,11 @@ void update_boot(void)
         serial_write("update: apply failed reason=");
         serial_write(upd_fail_reason);
         serial_write("\n");
+        {
+            char hmsg[96];
+            hist_event(hmsg, (int)sizeof hmsg, "Mise à jour ", pver, " annulée : échec de l'installation");
+            hist_add(hmsg);
+        }
         rollback_files();
         serial_write("update: rollback reason=");
         serial_write(upd_fail_reason);
@@ -506,6 +848,12 @@ void update_boot(void)
         return;
     }
 
+    /* Keep the replaced files and the previous version: the next desktop boot
+     * confirms the update, a boot that never gets there rolls it back. */
+    int armed = save_rollback_state(upd_current, pver) == 0;
+    char hmsg[96];
+    hist_event(hmsg, (int)sizeof hmsg, "Mise à jour ", pver, " installée");
+    hist_add(hmsg);
     jstamp();
     jput("applied version=");
     jput(pver);
@@ -522,6 +870,13 @@ void update_boot(void)
     serial_write("update: installed files=");
     serial_write_dec((uint64_t)files);
     serial_write("\n");
+    if (armed) {
+        serial_write("update: boot guard armed version=");
+        serial_write(pver);
+        serial_write("\n");
+    } else {
+        serial_write("update: boot guard failed\n");
+    }
     serial_write("update: applied version=");
     serial_write(pver);
     serial_write(" reboot=done\n");

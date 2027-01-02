@@ -224,5 +224,12 @@
  * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
  * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
  * quitte sans enregistrer, scenario invite unixedit + test hote. */
-#define WC_VERSION "0.1.923"
+/* 0.1.925 : Windows Update : historique persistant des mises a jour
+ * (/update_history.ini, page Mise a jour), garde de demarrage avec essai
+ * unique et retour arriere automatique (fichiers restaures, version
+ * precedente retablie, paquet retire) quand le bureau ne demarre pas apres
+ * application, confirmation par startup_run_pending() et journalisation
+ * update: applied / boot guard armed / boot confirmed / rollback ; rebase
+ * sur main 0.1.923. */
+#define WC_VERSION "0.1.925"
 #endif

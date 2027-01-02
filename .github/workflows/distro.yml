@@ -51,6 +51,10 @@ jobs:
         timeout-minutes: 10
         run: python3 tools/qemu/qemu-desktop.py windclone.iso safemode
 
+      - name: Scenario update rollback (confirmed update kept, failed boot rolled back)
+        timeout-minutes: 14
+        run: ./tools/tests/update-rollback-e2e.sh windclone.iso
+
       - name: Scenario update public (real GitHub releases API, SHA-256, network failure)
         timeout-minutes: 12
         run: ./tools/tests/update-public-e2e.sh windclone.iso

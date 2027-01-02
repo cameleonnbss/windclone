@@ -14,6 +14,7 @@
 #include "serial.h"
 #include "shell.h"
 #include "string.h"
+#include "update.h"
 
 #define ST_MAX 16
 #define ST_CMD 48
@@ -166,6 +167,8 @@ void startup_run_pending(void)
 {
     if (st_ran) return;
     st_ran = 1;
+    /* The desktop of the installed system is up: a pending update is good. */
+    update_boot_confirm();
     startup_reload();
     int en = 0;
     for (int i = 0; i < st_n; i++) if (st_on[i]) en++;

@@ -39,6 +39,11 @@ int update_verify_package(const uint8_t *buf, int len,
  *  - applies /update/staged.pkg if present and valid. */
 void update_boot(void);
 
+/* Called once the installed desktop is up: confirms the update applied on
+ * this boot and drops its rollback data. An update whose trial boot never
+ * reaches this point is rolled back at the next boot. */
+void update_boot_confirm(void);
+
 /* Boot self-test of the Rust package verifier (src/kernel/rust/wc_update.rs). */
 void update_rust_selftest(void);
 
