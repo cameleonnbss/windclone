@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
 REPAIR_BTN = (555, 558)
-CLOSE_BTN = (450, 286)
+CLOSE_BTN = (330, 295)
 
 
 def open_control(qd, mon, log):
