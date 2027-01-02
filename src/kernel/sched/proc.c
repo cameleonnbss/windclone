@@ -237,12 +237,13 @@ static uint32_t cpu_ready_mask[SMP_MAX_CPUS];
 static int cpu_ready_count[SMP_MAX_CPUS];
 static spinlock_t ready_lock = SPINLOCK_INIT;
 static inline __attribute__((always_inline))
-void proc_state_update(int old, int now, int idx)
+void proc_state_update(int now, int idx)
 {
     if (idx < 0 || idx >= PROC_MAX)
         return;
     uint64_t irqf;
     spin_lock_irqsave(&ready_lock, &irqf);
+    int old = table[idx].state;
     table[idx].state = now;
     uint32_t bit = 1u << idx;
     int cpu = table[idx].cpu;
@@ -265,9 +266,7 @@ void proc_state_update(int old, int now, int idx)
     spin_unlock_irqrestore(&ready_lock, irqf);
 }
 #define PROC_SET_STATE(p, st) do { \
-    int _prop_slot = (int)((p) - table); \
-    int _prop_old = (p)->state; \
-    proc_state_update(_prop_old, (st), _prop_slot); } while (0)
+    proc_state_update((st), (int)((p) - table)); } while (0)
 
 /* Wake latency: stamp the TSC when a blocked task becomes READY and account
  * it when the scheduler resumes that task. A task woken by an interrupt or by
@@ -2596,8 +2595,8 @@ static void wake_parent(int c, int code)
         struct proc *pp = &table[i];
         if (pp->pid != cc->parent)
             continue;
-        if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
-            !pp->wake_pending) {
+        if ((pp->state == PROC_BLOCKED || pp->state == PROC_RUNNING) &&
+            pp->blocked_on == BLOCK_CHILD && !pp->wake_pending) {
             if (!wait_filter_matches(pp->wait_pid, cc)) {
                 if (dead && pp->state != PROC_KERNEL)
                     proc_sig_notify(pp, SIGCHLD);
@@ -2605,13 +2604,16 @@ static void wake_parent(int c, int code)
             }
             int pid = cc->pid;
             uint64_t v = proc_min_vtime();
-            PROC_SET_STATE(pp, PROC_READY);
             wake_mark(pp);
             pp->vruntime = v;
             pp->ctx.rax = (uint64_t)pid;
+            pp->wake_pid = pid;
             pp->wake_code = code;
             pp->wake_pending = 1;
             pp->wait_pid = 0;
+            if (pp->state == PROC_BLOCKED)
+                PROC_SET_STATE(pp, PROC_READY);
+            pp->blocked_on = BLOCK_NONE;
 
             /* The promise has been made, so the zombie has been answered.
              * Everything a slot kept alive for — its pid and its exit code — is
@@ -2739,7 +2741,13 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         /* A wake may have raced in after the caller armed the sleep but
          * before this switch: stay runnable and let the caller retry. */
         if (table[c].blocked_on == BLOCK_NONE) {
-            PROC_SET_STATE(&table[c], PROC_READY);
+            /* Le reveil est arrive entre l'armement et la commutation (SMP):
+             * rester RUNNING et livrer la reponse au syscall courant. */
+            PROC_SET_STATE(&table[c], PROC_RUNNING);
+            if (table[c].wake_pending)
+                f->rax = (uint64_t)(int64_t)table[c].wake_pid;
+            wakeup_deliver(&table[c], f);
+            table[c].wait_ticks = 0;
             return;
         }
         PROC_SET_STATE(&table[c], PROC_BLOCKED);

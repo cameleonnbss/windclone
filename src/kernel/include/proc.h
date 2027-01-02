@@ -188,6 +188,7 @@ struct proc {
     int      wait_pid;              /* waitpid filter: >0 pid, <0 pgid, 0 any */
     uint64_t wait_out;              /* blocked waiter's int *user pointer, or 0 */
     int      wake_code;             /* exit code staged for that pointer        */
+    int      wake_pid;              /* pid staged for the race-path wake        */
     int      wake_pending;          /* 1 = a child's death has already promised
                                      * this wait() its pid; also the guard that
                                      * keeps a second death from overwriting it  */
