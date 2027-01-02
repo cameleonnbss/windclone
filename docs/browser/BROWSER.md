@@ -2291,3 +2291,34 @@ telechargee 0.1.902 et apres sur l'ISO 0.1.920, ouvertes a l'oeil.
 - HTTP/2 inchange (mono-flux) ; preuve `http2=1` rejouee sur l'ISO de release
   0.1.920 (voir `docs/browser/HTTP2.md`).
 
+## Lot reduit 0.1.924 : Ctrl+Shift+T et pile des onglets fermes
+
+Base : main 0.1.923 (`d336092`), lot integre sur main en 0.1.924.
+
+- `Ctrl+Shift+T` (`tab_reopen`) depile une pile LIFO de 8 onglets fermes
+  (`closed_store[8]`, `closed_hist[8][BR_HIST_MAX]`). Chaque entree garde la
+  page sauvegardee (`tab_store`), l'adresse, le titre, l'historique
+  avant/arriere (`hist`, `hist_pos`) et l'etat muet. Fermeture par `Ctrl+W`,
+  clic sur la croix, clic milieu ou menu d'onglet alimente la meme pile
+  (`closed_capture`, `closed_capture_of`) ; au-dela de 8 entrees, la plus
+  ancienne est oubliee.
+- `BR_TAB_MAX` passe a 8 pour permettre de rouvrir plusieurs onglets a la
+  suite ; la bande d'onglets se resserre (largeur minimale 48 px) et affiche
+  `MAXIMUM 8 ONGLETS` si elle est pleine.
+- Pile vide : le journal affiche `browser: tab reopen none`, un bandeau
+  court `AUCUN ONGLET FERME A ROUSVRIR` s'affiche 1,8 s en bas de la page
+  (et la barre d'etat texte prend le meme message) ; le navigateur reste
+  utilisable. `tab_restore_state` remet `ui_newtab`/`ui_sidebar` a 0 pour que
+  la page restauree s'affiche au lieu de l'accueil nouvel onglet.
+
+Preuve QEMU dediee `tools/tests/edge-tab-reopen-stack.py` (port 8094, une
+session) : 3 pages ouvertes (l'onglet 1 a deux pages d'historique p1a -> p1b),
+3 fermetures `Ctrl+W` (p3, p2, p1b), 3 `Ctrl+Shift+T` qui rouvrent dans
+l'ordre inverse p1b (`history=2/2`, retour vers p1a verifie), p2 puis p3 ;
+un 4e `Ctrl+Shift+T` sur pile vide affiche le message puis une navigation
+`Ctrl+L` vers p1a reussit. Resultat `EDGE TAB REOPEN STACK TEST OK` ; captures
+reelles `captures/edge-tab-reopen-stack-*.png`.
+
+Limites : la pile n'est pas persistee dans `/browser.ini` (vidage au
+redemarrage) ; les entrees non sauvegardees (nouvel onglet vide) ne sont pas
+empilees comme avant.

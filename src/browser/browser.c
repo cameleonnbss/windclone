@@ -60,7 +60,8 @@
  * a compact buffer, the rest of the page buffers live in BSS. */
 #define BR_IMG_FILE_MAX 524288
 #define BR_READER_CHUNK 12000
-#define BR_TAB_MAX     4
+#define BR_TAB_MAX     8
+#define BR_CLOSED_MAX  8
 #define BR_INI_PATH    "/browser.ini"
 #define BR_ZOOM_LEVELS 11
 #define BR_DL_MAX      10
@@ -96,6 +97,8 @@ static int addr_edit = 1;       /* typing goes to the bar */
 static int page_mode;           /* 0 address, 1 page */
 static int scroll;
 static char status[64];
+static char gfx_toast[64];
+static unsigned long gfx_toast_until;
 static char tls[96];
 static char current_url[BR_URL_MAX];
 static char yt_id[24];
@@ -257,12 +260,12 @@ static int ui_sidebar;
 static int ui_submenu = -1;
 static char ui_hover_url[BR_URL_MAX];
 
-/* Last closed tab: full page state plus its back/forward history. */
-static struct br_tab_store closed_store;
-static char closed_hist[BR_HIST_MAX][BR_URL_MAX];
-static char closed_hist_title[BR_HIST_MAX][BR_TITLE_MAX];
-static int closed_hist_n, closed_hist_pos;
-static int closed_muted, closed_valid;
+/* Stack of closed tabs (LIFO, 8 deep): page state plus back/forward history. */
+static struct br_tab_store closed_store[BR_CLOSED_MAX];
+static char closed_hist[BR_CLOSED_MAX][BR_HIST_MAX][BR_URL_MAX];
+static char closed_hist_title[BR_CLOSED_MAX][BR_HIST_MAX][BR_TITLE_MAX];
+static int closed_hist_n[BR_CLOSED_MAX], closed_hist_pos[BR_CLOSED_MAX];
+static int closed_muted[BR_CLOSED_MAX], closed_valid;
 
 /* Favorites, links found in the current document, and the optional picture
  * shown by the image mode. */
@@ -8577,6 +8580,8 @@ static void tab_restore_state(int t)
     yt_audio_url[0] = '\0';
     img_mode = 0;
     img_loaded = 0;
+    ui_newtab = 0;
+    ui_sidebar = 0;
     /* Only the first 1 KiB of HTML is kept per tab. A larger page cannot be
      * redrawn from its stored lines, so fetch it again (the page cache makes
      * this immediate): otherwise the previous tab's graphics stay on screen
@@ -8722,7 +8727,7 @@ static void tab_open_background(const char *url)
 {
     if (tab_count >= BR_TAB_MAX) {
         wc_puts("browser: tab background full\n");
-        scopy(status, sizeof status, "MAXIMUM 4 ONGLETS");
+        scopy(status, sizeof status, "MAXIMUM 8 ONGLETS");
         render_screen();
         return;
     }
@@ -8754,7 +8759,7 @@ static void tab_open_background(const char *url)
 static void tab_new(void)
 {
     if (tab_count >= BR_TAB_MAX) {
-        scopy(status, sizeof status, "MAXIMUM 4 ONGLETS");
+        scopy(status, sizeof status, "MAXIMUM 8 ONGLETS");
         render_screen();
         return;
     }
@@ -8788,62 +8793,91 @@ static void tab_new(void)
 static void closed_capture(void)
 {
     tab_save();
-    closed_store = tab_store[tab_idx];
+    if (closed_valid >= BR_CLOSED_MAX) closed_valid = BR_CLOSED_MAX - 1;
+    for (int k = closed_valid; k > 0; k--) {
+        closed_store[k] = closed_store[k - 1];
+        closed_hist_n[k] = closed_hist_n[k - 1];
+        closed_hist_pos[k] = closed_hist_pos[k - 1];
+        closed_muted[k] = closed_muted[k - 1];
+        for (int h = 0; h < BR_HIST_MAX; h++) {
+            scopy(closed_hist[k][h], BR_URL_MAX, closed_hist[k - 1][h]);
+            scopy(closed_hist_title[k][h], BR_TITLE_MAX, closed_hist_title[k - 1][h]);
+        }
+    }
+    closed_store[0] = tab_store[tab_idx];
     int hn = hist_n[tab_idx];
     if (hn < 0) hn = 0;
     if (hn > BR_HIST_MAX) hn = BR_HIST_MAX;
-    closed_hist_n = hn;
-    closed_hist_pos = hist_pos[tab_idx];
+    closed_hist_n[0] = hn;
+    closed_hist_pos[0] = hist_pos[tab_idx];
     for (int h = 0; h < hn; h++) {
-        scopy(closed_hist[h], BR_URL_MAX, hist[tab_idx][h]);
-        scopy(closed_hist_title[h], BR_TITLE_MAX, hist_title[tab_idx][h]);
+        scopy(closed_hist[0][h], BR_URL_MAX, hist[tab_idx][h]);
+        scopy(closed_hist_title[0][h], BR_TITLE_MAX, hist_title[tab_idx][h]);
     }
-    closed_muted = tab_muted[tab_idx];
-    closed_valid = 1;
+    closed_muted[0] = tab_muted[tab_idx];
+    closed_valid++;
 }
 
 static void tab_reopen(void)
 {
-    if (!closed_valid) {
+    if (closed_valid <= 0) {
         wc_puts("browser: tab reopen none\n");
+        scopy(status, sizeof status, "AUCUN ONGLET FERME A ROUSVRIR");
+        scopy(gfx_toast, sizeof gfx_toast, "AUCUN ONGLET FERME A ROUSVRIR");
+        gfx_toast_until = wc_ticks() + 180;
+        render_screen();
         return;
     }
     if (tab_count >= BR_TAB_MAX) {
         wc_puts("browser: tab reopen max\n");
+        scopy(status, sizeof status, "MAXIMUM 8 ONGLETS");
+        scopy(gfx_toast, sizeof gfx_toast, "MAXIMUM 8 ONGLETS");
+        gfx_toast_until = wc_ticks() + 180;
+        render_screen();
         return;
     }
     tab_save();
     int t = tab_count++;
-    tab_store[t] = closed_store;
+    tab_store[t] = closed_store[0];
     tab_saved[t] = 1;
-    scopy(tab_url[t], BR_URL_MAX, closed_store.url);
-    scopy(tab_title[t], BR_TITLE_MAX, closed_store.title[0] ? closed_store.title : "Sans titre");
-    for (int h = 0; h < closed_hist_n; h++) {
-        scopy(hist[t][h], BR_URL_MAX, closed_hist[h]);
-        scopy(hist_title[t][h], BR_TITLE_MAX, closed_hist_title[h]);
+    scopy(tab_url[t], BR_URL_MAX, closed_store[0].url);
+    scopy(tab_title[t], BR_TITLE_MAX, closed_store[0].title[0] ? closed_store[0].title : "Sans titre");
+    for (int h = 0; h < closed_hist_n[0]; h++) {
+        scopy(hist[t][h], BR_URL_MAX, closed_hist[0][h]);
+        scopy(hist_title[t][h], BR_TITLE_MAX, closed_hist_title[0][h]);
     }
-    hist_n[t] = closed_hist_n;
-    hist_pos[t] = closed_hist_pos;
-    tab_muted[t] = closed_muted;
+    hist_n[t] = closed_hist_n[0];
+    hist_pos[t] = closed_hist_pos[0];
+    tab_muted[t] = closed_muted[0];
     tab_pinned[t] = 0;
     tab_loading[t] = 0;
     tab_idx = t;
     img_mode = 0;
     find_reset_silent();
     dl_open = 0;
-    closed_valid = 0;
     char lb[384];
     unsigned n = wc_app_str(lb, 0, "browser: tab reopen ");
-    n = wc_app_str(lb, n, closed_store.url[0] ? closed_store.url : "about:home");
+    n = wc_app_str(lb, n, closed_store[0].url[0] ? closed_store[0].url : "about:home");
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
     char hb[96];
     n = wc_app_str(hb, 0, "browser: tab reopen history=");
-    n = wc_app_dec(hb, n, (unsigned long)(closed_hist_pos + 1));
+    n = wc_app_dec(hb, n, (unsigned long)(closed_hist_pos[0] + 1));
     n = wc_app_str(hb, n, "/");
-    n = wc_app_dec(hb, n, (unsigned long)closed_hist_n);
+    n = wc_app_dec(hb, n, (unsigned long)closed_hist_n[0]);
     hb[n++] = '\n';
     wc_write(STDOUT_FILENO, hb, n);
+    closed_valid--;
+    for (int k = 0; k < closed_valid; k++) {
+        closed_store[k] = closed_store[k + 1];
+        closed_hist_n[k] = closed_hist_n[k + 1];
+        closed_hist_pos[k] = closed_hist_pos[k + 1];
+        closed_muted[k] = closed_muted[k + 1];
+        for (int h = 0; h < BR_HIST_MAX; h++) {
+            scopy(closed_hist[k][h], BR_URL_MAX, closed_hist[k + 1][h]);
+            scopy(closed_hist_title[k][h], BR_TITLE_MAX, closed_hist_title[k + 1][h]);
+        }
+    }
     tab_restore_state(t);
     ini_save();
 }
@@ -8985,22 +9019,33 @@ static void closed_capture_of(int t)
 {
     if (t == tab_idx) { closed_capture(); return; }
     if (t < 0 || t >= BR_TAB_MAX) return;
-    closed_store = tab_store[t];
+    if (closed_valid >= BR_CLOSED_MAX) closed_valid = BR_CLOSED_MAX - 1;
+    for (int k = closed_valid; k > 0; k--) {
+        closed_store[k] = closed_store[k - 1];
+        closed_hist_n[k] = closed_hist_n[k - 1];
+        closed_hist_pos[k] = closed_hist_pos[k - 1];
+        closed_muted[k] = closed_muted[k - 1];
+        for (int h = 0; h < BR_HIST_MAX; h++) {
+            scopy(closed_hist[k][h], BR_URL_MAX, closed_hist[k - 1][h]);
+            scopy(closed_hist_title[k][h], BR_TITLE_MAX, closed_hist_title[k - 1][h]);
+        }
+    }
+    closed_store[0] = tab_store[t];
     if (!tab_saved[t]) {
-        scopy(closed_store.url, BR_URL_MAX, tab_url[t]);
-        scopy(closed_store.title, BR_TITLE_MAX, tab_title[t][0] ? tab_title[t] : "Sans titre");
+        scopy(closed_store[0].url, BR_URL_MAX, tab_url[t]);
+        scopy(closed_store[0].title, BR_TITLE_MAX, tab_title[t][0] ? tab_title[t] : "Sans titre");
     }
     int hn = hist_n[t];
     if (hn < 0) hn = 0;
     if (hn > BR_HIST_MAX) hn = BR_HIST_MAX;
-    closed_hist_n = hn;
-    closed_hist_pos = hist_pos[t];
+    closed_hist_n[0] = hn;
+    closed_hist_pos[0] = hist_pos[t];
     for (int h = 0; h < hn; h++) {
-        scopy(closed_hist[h], BR_URL_MAX, hist[t][h]);
-        scopy(closed_hist_title[h], BR_TITLE_MAX, hist_title[t][h]);
+        scopy(closed_hist[0][h], BR_URL_MAX, hist[t][h]);
+        scopy(closed_hist_title[0][h], BR_TITLE_MAX, hist_title[t][h]);
     }
-    closed_muted = tab_muted[t];
-    closed_valid = tab_saved[t] ? 1 : 0;
+    closed_muted[0] = tab_muted[t];
+    if (tab_saved[t]) closed_valid++;
 }
 
 /* Middle-click close: the active tab closes like Ctrl+W; a background tab is

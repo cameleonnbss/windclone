@@ -2275,6 +2275,17 @@ static int gfx_present(void)
         gfx_text_clip(14, GFX_H - 20, tip, 0, 0xf0f0f0, tw);
         gf_clip_set(0, 0, GFX_W, GFX_H);
     }
+    if (gfx_toast[0] && wc_ticks() < gfx_toast_until) {
+        int tw = gf_text_w(gfx_toast, slen(gfx_toast), 1, 1);
+        int bw = tw + 28;
+        if (bw > GFX_W - 16) bw = GFX_W - 16;
+        int bx = (GFX_W - bw) / 2, by = GFX_H - 42;
+        gf_clip_set(0, 0, GFX_W, GFX_H);
+        gf_rrect_fill(bx + 2, by + 2, bw, 24, 6, 0x333333);
+        gf_rrect_fill(bx, by, bw, 24, 6, 0x1f2937);
+        gf_rrect_border(bx, by, bw, 24, 6, 1, 0x4cc2ff);
+        gfx_text_clip(bx + 14, by + 5, gfx_toast, 1, 0xffffff, bw - 28);
+    }
     if (menu_open) gfx_draw_menu();
     if (popup_open) gfx_draw_popup();
     gf_clip_set(0, 0, GFX_W, GFX_H);
