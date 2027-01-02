@@ -136,6 +136,8 @@ static const entry_t table[] = {
     { "aucun_fichier_trouve", "Aucun fichier trouvé", "No files found" },
     { "bloque", "Bloqué", "Blocked" },
     { "ce_nom_existe_deja", "Ce nom existe déjà", "Name already exists" },
+    { "nom_vide", "Le nom ne peut pas être vide", "Name cannot be empty" },
+    { "nom_invalide", "Le nom contient un caractère interdit", "Name contains a forbidden character" },
     { "clavier__francais_azerty", "Clavier : Français (AZERTY)", "Keyboard: French (AZERTY)" },
     { "compte_en_memoire_vive__un_disque_persistant_nest_pas_encore_branche", "Compte en mémoire vive : un disque persistant n'est pas encore branché.", "Account in RAM: no persistent disk connected yet." },
     { "connecte", "Connecté", "Connected" },

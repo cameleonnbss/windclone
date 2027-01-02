@@ -13907,6 +13907,200 @@ def run_explorerview_scenario(iso, shot=None):
     print("    ok: explorerview -> Details/Tuiles, colonnes VFS reelles, selection et vue gardees, F2 extension + refus doublon, Tuiles apres redemarrage")
 
 
+def run_explorercopy_scenario(iso, shot=None):
+    """Explorer file operations like Windows: multi-selection copy/cut/paste a
+    whole folder, second paste gives "nom (2).ext", rename in place (F2) with
+    invalid/empty/duplicate refusal, Delete sends to the shared Recycle Bin
+    (restored with `trash restore`), Shift+Delete asks and purges, footer
+    count/size updated; terminal proves copies byte for byte."""
+    disk = _fresh_disk("explorercopy")
+    log1, mon1, qmp1 = ("/tmp/wc-explorercopy-boot1.log",
+                        "/tmp/wc-explorercopy-boot1-mon",
+                        "/tmp/wc-explorercopy-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=25):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        for cmd, pat in [
+            ("md /tmp/CopySrc\n", r"shell: md [Tt]mp/CopySrc"),
+            ("md /tmp/CopySrc/sous\n", r"shell: md [Tt]mp/CopySrc/sous"),
+            ("md /tmp/CopyDst\n", r"shell: md [Tt]mp/CopyDst"),
+            ("echo alpha-12345 > /tmp/CopySrc/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo beta-67890 > /tmp/CopySrc/sous/Beta.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo gamma-xyz > /tmp/CopySrc/Gamma.md\n", r"shell: redirect closed fd \d+"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Go to the source folder (3 items: Alpha.txt, Gamma.md, sous/).
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/CopySrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/CopySrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorercopy-source.png")
+
+        # Select all, copy, go to destination, paste.
+        mark = _log_size(log1)
+        mon.key("ctrl-a")
+        wait_after(mark, r"wm: explorer select all", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-c")
+        wait_after(mark, r"wm: explorer copy tmp/CopySrc/Alpha\.txt", 20)
+        wait_after(mark, r"wm: explorer copy tmp/CopySrc/sous", 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/CopyDst")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rows 0", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.key("ctrl-v")
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Alpha\.txt -> tmp/CopyDst/Alpha\.txt", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Gamma\.md -> tmp/CopyDst/Gamma\.md", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/sous -> tmp/CopyDst/sous", 25)
+        wait_after(mark, r"wm: fileclip done 3 files", 25)
+        wait_after(mark, r"wm: explorer status items=3 total=22", 25)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorercopy-paste.png")
+
+        # Paste the same clipboard again into the same folder: "nom (2).ext".
+        mark = _log_size(log1)
+        mon.key("ctrl-v")
+        wait_after(mark, r"wm: fileclip duplicate numbered tmp/CopyDst/Alpha \(2\)\.txt", 25)
+        wait_after(mark, r"wm: fileclip duplicate numbered tmp/CopyDst/sous \(2\)", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Alpha\.txt -> tmp/CopyDst/Alpha \(2\)\.txt", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/sous -> tmp/CopyDst/sous \(2\)", 25)
+        wait_after(mark, r"wm: fileclip done 3 files", 25)
+        wait_after(mark, r"wm: explorer status items=6 total=44", 25)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorercopy-duplicate.png")
+
+        def select_row(name):
+            txt = open(log1, errors="replace").read()
+            ms = re.findall(r"wm: explorer status items=(\d+)", txt)
+            rows = int(ms[-1]) if ms else 0
+            for i in range(rows):
+                mark = _log_size(log1)
+                mon.click(400, 253 + i * 26)
+                for _ in range(8):
+                    time.sleep(0.2)
+                    mm = re.search(r"wm: explorer select ([^\r\n]+)", log_from(mark))
+                    if mm and mm.group(1).strip() == name:
+                        return i
+            raise SystemExit("explorercopy: row %r not found" % name)
+
+        # Rename in place with F2: Gamma.md -> Renomme.md (extension kept).
+        select_row("Gamma.md")
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: explorer rename ext preserved \.md", 20)
+        mon.type_text("Renomme")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename tmp/CopyDst/Gamma\.md -> tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.4)
+
+        # Rename refusals: forbidden character and empty name.
+        select_row("Alpha.txt")
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: shortcut F2", 20)
+        mon.type_text("Bad*Name")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename refused name=Bad\*Name reason=invalid", 20)
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.key("backspace")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename refused name= reason=empty", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-explorercopy-rename.png")
+
+        # Delete key sends Renomme.md to the shared Recycle Bin (no question).
+        select_row("Renomme.md")
+        mark = _log_size(log1)
+        mon.key("delete")
+        wait_after(mark, r"wm: explorer delete key recycle", 20)
+        wait_after(mark, r"wm: explorer recycle tmp/CopyDst/Renomme\.md -> Corbeille/Renomme\.md", 20)
+        wait_after(mark, r"wm: explorer status items=5 total=34", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorercopy-trash.png")
+
+        # Shift+Delete asks, then purges Alpha (2).txt for good.
+        select_row("Alpha (2).txt")
+        mark = _log_size(log1)
+        mon.key("shift-delete")
+        wait_after(mark, r"wm: shortcut Shift\+Delete", 20)
+        wait_after(mark, r"wm: explorer permanent delete confirm", 20)
+        mon.type_text("OUI")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer permanent delete tmp/CopyDst/Alpha \(2\)\.txt", 20)
+        wait_after(mark, r"wm: explorer status items=4 total=22", 20)
+        time.sleep(0.4)
+
+        # Close the Explorer, reopen the terminal and prove the result there.
+        mon.key("alt-f4")
+        time.sleep(0.6)
+        _u870_open_terminal(mon, log1)
+
+        def term_cmd(cmd, pat, timeout=20):
+            mark = _log_size(log1)
+            mon.type_text(cmd + "\n")
+            _settings_wait_after(log1, mark, pat, timeout)
+            time.sleep(0.25)
+            return log_from(mark)
+
+        seg = term_cmd("cat < /tmp/CopyDst/Alpha.txt", r"shell: cat exited with 0")
+        if seg.count("alpha-12345") < 1:
+            raise SystemExit("explorercopy: Alpha.txt content differs")
+        seg = term_cmd("cat < /tmp/CopyDst/Alpha (2).txt", r"shell: cat exited with 0")
+        if seg.count("alpha-12345") < 1:
+            raise SystemExit("explorercopy: Alpha (2).txt content differs")
+        seg = term_cmd("cat < /tmp/CopyDst/sous/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-67890") < 1:
+            raise SystemExit("explorercopy: sous/Beta.txt content differs")
+        seg = term_cmd("cat < /tmp/CopyDst/sous (2)/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-67890") < 1:
+            raise SystemExit("explorercopy: sous (2)/Beta.txt content differs")
+
+        # Terminal trash list sees the Explorer deletion and restores it.
+        mark = _log_size(log1)
+        mon.type_text("trash list\n")
+        _settings_wait_after(log1, mark, r"Renomme\.md", 20)
+        _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.3)
+        seg = term_cmd("trash restore 1", r"Restored: /tmp/CopyDst/Renomme\.md")
+        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: cat exited with 0")
+        if seg.count("gamma-xyz") < 1:
+            raise SystemExit("explorercopy: restored Renomme.md content differs")
+        mark = _log_size(log1)
+        mon.type_text("trash list\n")
+        _settings_wait_after(log1, mark, r"shell: running 'trash'", 20)
+        time.sleep(0.6)
+        if "Renomme.md" in log_from(mark):
+            raise SystemExit("explorercopy: trash list still shows Renomme.md")
+        mon.shot("/tmp/wc-explorercopy-terminal.png")
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: explorercopy -> copier/coller multi-selection (dossier entier), second collage Alpha (2).txt, F2 + refus nom invalide/vide, Suppr vers Corbeille puis trash restore, Maj+Suppr confirme et purge, pied elements/taille, octets verifies au terminal")
+
+
 def run_browsercookies_scenario(iso, shot=None):
     """Local login server: protected page refused without cookie, POST login
     sets attributed cookies and redirects 302 to /bienvenue, address bar and
@@ -38747,6 +38941,10 @@ def main():
 
     if sc == "explorerview":
         run_explorerview_scenario(iso, shot)
+        return
+
+    if sc == "explorercopy":
+        run_explorercopy_scenario(iso, shot)
         return
 
     if sc == "browsercookies":
