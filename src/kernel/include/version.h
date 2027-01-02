@@ -240,5 +240,9 @@
  * depot sur le Bureau (Ctrl = copie), nom sous le curseur, cible mise en
  * evidence, Echap annule, zone interdite refusee et dite ; scenario QEMU
  * explorerdrag ; rebase sur main 0.1.949. */
-#define WC_VERSION "0.1.950"
+/* 0.1.951 : NTFS $INDEX_ALLOCATION (gros repertoires) et reparation ext4
+ * avec metadata_csum (recalcul des sommes de groupe, de bitmap, d'inode et
+ * de descripteur) ; wc-fsck verifie et repare les images checksumees.
+ * Rebase sur main 0.1.950. */
+#define WC_VERSION "0.1.951"
 #endif
