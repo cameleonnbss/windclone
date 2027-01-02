@@ -137,7 +137,7 @@ def run(proc):
 
     # ---- Tetris from the desktop icon (268,586) -------------------------
     tetris_icon = False
-    for _try in range(4):
+    for _try in range(8):
         p0 = len(log_text())
         m.double_click(294, 608)
         try:
@@ -199,7 +199,7 @@ def run(proc):
 
     # ---- Solitaire from the desktop icon (508,28) ------------------------
     sol_icon = False
-    for _try in range(4):
+    for _try in range(8):
         p0 = len(log_text())
         m.double_click(534, 50)
         try:

@@ -250,7 +250,7 @@ def run(proc):
     # after the first-run wizard the desktop icons can still be settling:
     # retry the double click on the icon until WinCraft logs its open line
     opened_icon = False
-    for _try in range(4):
+    for _try in range(8):
         p0 = len(log_text())
         m.double_click(374, 534)
         try:

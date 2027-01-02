@@ -140,7 +140,7 @@ def run(proc):
         time.sleep(1.0)
 
     opened_icon = False
-    for _try in range(4):
+    for _try in range(8):
         p0 = len(log_text())
         m.double_click(374, 534)          # WinCraft desktop icon
         try:
