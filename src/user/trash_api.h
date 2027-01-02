@@ -388,7 +388,7 @@ static inline int trash_copy_verify(const char *src, const char *dst)
 {
     if (ut_is_dir(src)) {
         if (ut_mkdir_p(dst) != 0 || !ut_is_dir(dst))
-            return -WC_EACCES;
+            return WC_EACCES;
         for (unsigned long i = 0; ; i++) {
             struct wc_dirent de;
             if (wc_readdir(src, i, &de) != 0)
@@ -410,7 +410,7 @@ static inline int trash_copy_verify(const char *src, const char *dst)
     if (r != 0)
         return r;
     if (!trash_file_equal(src, dst))
-        return -WC_EINVAL;
+        return WC_EINVAL;
     return 0;
 }
 
@@ -424,7 +424,7 @@ static inline int trash_xmove(const char *src, const char *dst)
     int rr = (int)wc_rename(src, dst);
     if (rr == 0)
         return 0;
-    if (rr != -WC_EINVAL)
+    if (rr != WC_EINVAL)
         return rr;
     int cr = trash_copy_verify(src, dst);
     if (cr != 0) {
