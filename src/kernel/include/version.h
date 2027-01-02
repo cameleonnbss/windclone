@@ -224,5 +224,9 @@
  * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
  * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
  * quitte sans enregistrer, scenario invite unixedit + test hote. */
-#define WC_VERSION "0.1.923"
+/* 0.1.927 : Recuperation : point de restauration du magasin persistant
+ * (/restore/point.dat) cree (C), consulte (L) et applique (P) depuis la
+ * console de recuperation (restore.c, recovery.c) ; rebase sur main
+ * 0.1.923. */
+#define WC_VERSION "0.1.927"
 #endif
