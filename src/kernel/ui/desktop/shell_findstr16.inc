@@ -377,7 +377,7 @@ static int findstr_scan(const char *buf, int len, const struct fs_pat *pats, int
  * des anciens tampons statiques. Le tampon double a partir de 8 Kio jusqu'a
  * FINDSTR_FILE_MAX (4 Mio) ; au-dela, la lecture s'arrete et le dit. Rend 0
  * (ok), -1 (ouverture impossible) ou -2 (memoire epuisee) et pose les deux sorties. */
-#define FINDSTR_FILE_MAX 4194304
+#define FINDSTR_FILE_MAX 16777216
 static int findstr_read_all(const char *raw, char **out, int *outlen, char *resolved, int rcap)
 {
     char sp[192];

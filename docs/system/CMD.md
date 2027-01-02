@@ -973,3 +973,52 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   rejouee sur cette ISO telechargee : 40 scenarios cmd rc=0 (dont
   `lot22` et `lot22mux`), `test-python.py` rc=0 (90 marqueurs),
   `test-pe.py` rc=0.
+
+
+## Lot 23 — cmd.exe/batch : fc /b en flux, findstr et for /f 16 Mio, curl -d @- et corps 1 Mio (0.1.922)
+
+- `fc /b` (`cmd_fcb` dans `shell.c`) : comparaison en flux par blocs de
+  4 Kio sur deux descripteurs VFS, sans les tampons statiques de 4096
+  octets. Plus de plafond a 4095 octets compares ; un fichier plus long
+  d'un cote est signale octet par octet apres la fin de l'autre (octet
+  manquant affiche `00`). Preuve `lot23.bat` : `fc /b` du fichier
+  `lot23big.txt` de 4 570 907 octets avec lui-meme -> `identical=1
+  bytes=4570907` ; avec `lot23bodybig.txt` (88 893 octets) -> `identical=0
+  diffs=... first=1`.
+- `findstr` et `for /f` sur fichier : le plafond de lecture sur le tas
+  passe de 4 Mio a 16 Mio (`FINDSTR_FILE_MAX` dans
+  `shell_findstr16.inc`, `FORF_FILE_MAX` dans `do_for_f`) ; au-dela le
+  message de troncature donne la nouvelle borne. Preuves `lot23.bat` :
+  `findstr /c:"ENDLINE-LOT23"` sur 4 570 907 octets -> `matches=1`,
+  `findstr /n` affiche `6001: ENDLINE-LOT23`, `for /f "skip=5999
+  tokens=*"` lit `lines=6001` et donne `LAST=ENDLINE-LOT23`.
+- `curl -d @-` (`cmd_curl` dans `shell.c`) : lit le corps sur l'entree
+  standard liee, redirection `< fichier` (`shell_input_bound`) ou tube
+  d'etage (`shell_pipe_bound`), dans le tampon `form` (1 Mio). Sans
+  entree liee : `CURL: -D @- SANS ENTREE STANDARD.` et
+  `shell: curl refused - stdin not bound exit=26`. Preuves `lot23mux.bat` :
+  corps de 3 531 octets par `<` et par `type ... | curl -d @-`, echo
+  HTTP/2 identique verifie par `fc /b`.
+- Corps `curl -d @fichier` et `-T fichier` : `form` passe de 65 536 a
+  1 048 576 octets (`CURL_BODY_MAX`), `req_post` (`net.c`) et `post_body`
+  (`tls.c`) a 1 Mio, et la file de trames HTTP/2 `h2_q` de 16 Kio a
+  128 Kio pour ne pas bloquer les ACK SETTINGS/WINDOW_UPDATE pendant un
+  gros corps. Troncature au-dela journalisee (`shell: curl data truncated
+  at 1048575 bytes`, `shell: curl upload truncated at 1048575 bytes`).
+  Preuves `lot23mux.bat` : POST `-d @fichier` et PUT `-T` de 88 893
+  octets echo HTTP/2 identique (`bytes=88893`, `fc /b identical=1`).
+- Limites restantes : les etages d'un tube restent sequentiels (pas de
+  concurrence producteur/consommateur) ; `findstr` et `for /f` sont
+  plafonnes a 16 Mio par fichier ; `-d @fichier` et `-T` sont bornes a
+  1 048 575 octets ; les limites curl multiplex du lot 21 restent
+  (8 flux, 4 Mio par reponse des flux 2..8, `-L` meme origine / 5 sauts,
+  methode et corps inchanges sur 3xx, pas de priorite ni de Push
+  Promise).
+- Scripts `rootfs/tmp/lot23.bat` et `lot23mux.bat`, donnees
+  `lot23big.txt` (4 570 907 octets), `lot23body.txt` (3 531 octets) et
+  `lot23bodybig.txt` (88 893 octets) ; scenarios QEMU `lot23` et
+  `lot23mux` dans `tools/tests/cmd-test.py` (serveur h2 du lot 22
+  corrige : accumulation des trames DATA malgre SETTINGS, drainage avant
+  fermeture, envoi espace). Captures PNG reelles `captures/cmd-lot23.png`
+  et `captures/cmd-lot23mux.png` verifiees a l'oeil, journaux
+  `captures/cmd-lot23*.log`.

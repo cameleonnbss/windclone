@@ -2103,3 +2103,10 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `tools/tests/edge-render3.py` sont du code original WindClone (MIT). Duktape
   (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
   navigateur, deja creditees ci-dessus.
+
+## Lot cmd 0.1.922 (issue #409)
+
+- Aucun code ni aucune ressource tiers ajoute : modifications originales
+  WindClone (MIT) dans `shell.c`, `shell_findstr16.inc`, `net.c`, `tls.c`,
+  scripts et donnees de test `rootfs/tmp/lot23*` et `cmd-test.py`. Le
+  serveur de test h2 reste du code de test original (Python standard).

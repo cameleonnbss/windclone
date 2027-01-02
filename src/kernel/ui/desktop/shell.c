@@ -8517,7 +8517,9 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
-    static char form[65536];
+    /* Lot 23 : corps -d/-T sur 1 Mio (tampon statique, libère la limite 65 535). */
+    #define CURL_BODY_MAX 1048576
+    static char form[CURL_BODY_MAX];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
     int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
@@ -8576,9 +8578,37 @@ static void cmd_curl(int argc, const char *const *argv)
             const char *d = argv[++i];
             if (d[0] == '@' && d[1] != '\0') {
                 /* Lot 22 : -d @fichier lit le corps depuis un fichier, ce qui
-                 * depasse la ligne batch de 1024 octets, jusqu'a 65535 octets
-                 * (tampon form) ; un fichier plus grand est tronque et le dit. */
+                 * depasse la ligne batch de 1024 octets ; lot 23 : 1 Mio. */
                 if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
+                if (d[1] == '-' && d[2] == '\0') {
+                    /* Lot 23 : -d @- lit l'entree standard : tube d'etage ou
+                     * fichier `<`. Sans source liee, refus explicite. */
+                    if (!shell_pipe_bound() && !shell_input_bound()) {
+                        put_line("CURL: -D @- SANS ENTREE STANDARD.");
+                        serial_write("shell: curl refused - stdin not bound exit=26\n");
+                        curl_cleanup();
+                        shell_set_errorlevel(26);
+                        return;
+                    }
+                    int trunc = 0;
+                    for (;;) {
+                        char probe;
+                        if (form_len >= (int)sizeof form - 1) {
+                            if (shell_pipe_bound() ? shell_pipe_read(&probe, 1) > 0
+                                                   : shell_input_read(&probe, 1) > 0)
+                                trunc = 1;
+                            break;
+                        }
+                        uint64_t rd = shell_pipe_bound()
+                            ? shell_pipe_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len))
+                            : shell_input_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len));
+                        if (rd == 0) break;
+                        form_len += (int)rd;
+                    }
+                    if (trunc)
+                        serial_write("shell: curl data truncated at 1048575 bytes\n");
+                    continue;
+                }
                 int rd = shell_file_read(d + 1, form + form_len,
                                          (int)sizeof form - form_len);
                 if (rd < 0) {
@@ -8590,7 +8620,7 @@ static void cmd_curl(int argc, const char *const *argv)
                 }
                 form_len += rd;
                 if (form_len >= (int)sizeof form - 1) {
-                    serial_write("shell: curl data truncated at 65535 bytes\n");
+                    serial_write("shell: curl data truncated at 1048575 bytes\n");
                 }
                 continue;
             }
@@ -8814,8 +8844,7 @@ static void cmd_curl(int argc, const char *const *argv)
     if (upload_file != NULL) {
         /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
          * les octets a partir de N partent, avec Content-Range. */
-        static char upbuf[65536];
-        int un = shell_file_read(upload_file, upbuf, (int)sizeof upbuf);
+        int un = shell_file_read(upload_file, form, (int)sizeof form);
         if (un < 0) {
             put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
             serial_write("shell: curl refused - upload file missing exit=26\n");
@@ -8830,9 +8859,15 @@ static void cmd_curl(int argc, const char *const *argv)
             shell_set_errorlevel(26);
             return;
         }
-        form_len = 0;
-        for (int k = (int)resume_off; k < un && form_len < (int)sizeof form - 1; k++)
-            form[form_len++] = upbuf[k];
+        if (resume_off > 0) {
+            form_len = 0;
+            for (int k = (int)resume_off; k < un; k++) form[form_len++] = form[k];
+        } else {
+            form_len = un;
+        }
+        form[form_len] = '\0';
+        if (un >= (int)sizeof form - 1)
+            serial_write("shell: curl upload truncated at 1048575 bytes\n");
         if (!http_has_extra_header("Content-Type:"))
             http_add_extra_header("Content-Type: application/octet-stream");
         if (resume_off > 0) {
@@ -9210,34 +9245,49 @@ static void cmd_fcb(int argc, const char *const *argv)
         shell_set_errorlevel(2);
         return;
     }
-    static char ba[4096], bb[4096];
-    int la = shell_file_read(pa, ba, sizeof ba);
-    int lb = shell_file_read(pb, bb, sizeof bb);
-    if (la < 0 || lb < 0) {
+    int la = 0, lb = 0;
+    int diffs = 0, first = -1, shown = 0;
+    /* Lot 23 : comparaison en flux par blocs de 4 Kio, sans le plafond de
+     * 4095 octets compares des anciens tampons statiques. */
+    int fda = vfs_open(pa), fdb = vfs_open(pb);
+    if (fda < 0 || fdb < 0) {
+        if (fda >= 0) vfs_close(fda);
+        if (fdb >= 0) vfs_close(fdb);
         put_line("FC: FICHIER INTROUVABLE.");
         serial_write("shell: fc /b missing a=");
-        serial_write(la < 0 ? "1" : "0");
+        serial_write(fda < 0 ? "1" : "0");
         serial_write(" b=");
-        serial_write(lb < 0 ? "1" : "0");
+        serial_write(fdb < 0 ? "1" : "0");
         serial_write("\n");
         shell_set_errorlevel(2);
         return;
     }
-    int min = la < lb ? la : lb;
-    int diffs = 0, first = -1, shown = 0;
-    for (int i = 0; i < min; i++) {
-        if (ba[i] != bb[i]) {
+    static unsigned char ca[4096], cb[4096];
+    uint64_t off = 0;
+    la = 0; lb = 0;
+    for (;;) {
+        int ra = (int)vfs_read(fda, ca, sizeof ca);
+        int rb = (int)vfs_read(fdb, cb, sizeof cb);
+        if (ra < 0) ra = 0;
+        if (rb < 0) rb = 0;
+        if (ra == 0 && rb == 0) break;
+        la += ra; lb += rb;
+        int m = ra < rb ? ra : rb;
+        int hi = ra > rb ? ra : rb;
+        for (int i = 0; i < hi; i++) {
+            int ea = i >= ra, eb = i >= rb;
+            if (!ea && !eb && ca[i] == cb[i]) continue;
             diffs++;
-            if (first < 0) first = i;
+            if (first < 0) first = (int)off + i;
             if (shown < 8) {
                 char row[SHELL_COLS + 1]; int r = 0;
                 const char *pre = "ECART A L'OCTET ";
                 for (int k = 0; pre[k] && r < 30; k++) row[r++] = pre[k];
-                dir_put_dec(row, &r, (unsigned long)(i + 1), SHELL_COLS);
+                dir_put_dec(row, &r, (unsigned long)(off + i + 1), SHELL_COLS);
                 const char *mid = " : ";
                 for (int k = 0; mid[k] && r < SHELL_COLS - 6; k++) row[r++] = mid[k];
                 const char *hx = "0123456789ABCDEF";
-                unsigned char ua = (unsigned char)ba[i], ub = (unsigned char)bb[i];
+                unsigned char ua = ea ? 0 : ca[i], ub = eb ? 0 : cb[i];
                 row[r++] = hx[ua >> 4]; row[r++] = hx[ua & 15];
                 row[r++] = ' ';
                 row[r++] = hx[ub >> 4]; row[r++] = hx[ub & 15];
@@ -9246,8 +9296,12 @@ static void cmd_fcb(int argc, const char *const *argv)
                 shown++;
             }
         }
+        (void)m;
+        off += (uint64_t)hi;
     }
-    if (diffs == 0 && la != lb) { diffs = 1; if (first < 0) first = min; }
+    vfs_close(fda);
+    vfs_close(fdb);
+    if (diffs == 0 && la != lb) { diffs = 1; first = la < lb ? la : lb; }
     if (diffs == 0) {
         put_line("FC /B: FICHIERS IDENTIQUES.");
         serial_write("shell: fc /b a=");
@@ -15260,7 +15314,8 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         }
     }
     /* Lot 22 : lecture du fichier entier sur le tas, sans le plafond de 4096
-     * octets : tampon qui double jusqu'a FORF_FILE_MAX (4 Mio). */
+     * octets ; lot 23 : FORF_FILE_MAX = 16 Mio. */
+    #define FORF_FILE_MAX 16777216
     char *fdata = NULL;
     int got = 0;
     {
@@ -15274,13 +15329,13 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int ftrunc = 0;
         for (;;) {
             if ((uint64_t)got >= cap) {
-                if (cap >= 4194304) {
+                if (cap >= FORF_FILE_MAX) {
                     char probe;
                     if (vfs_read(fd, &probe, 1) > 0) ftrunc = 1;
                     break;
                 }
                 uint64_t ncap = cap * 2;
-                if (ncap > 4194304) ncap = 4194304;
+                if (ncap > FORF_FILE_MAX) ncap = FORF_FILE_MAX;
                 char *nb = (char *)kmalloc((size_t)(ncap + 1));
                 if (nb == NULL) break;
                 for (int i = 0; i < got; i++) nb[i] = fdata[i];
@@ -15298,7 +15353,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         if (ftrunc) {
             serial_write("shell: ");
             serial_write(who);
-            serial_write(" for /f truncated at 4194304 bytes\n");
+            serial_write(" for /f truncated at 16777216 bytes\n");
         }
     }
     int lines = 0;

@@ -59,7 +59,9 @@ static int      req_port;
 static uint8_t  req_dst_ip[4];
 static int      req_dns_pending;
 static int      req_dns_done;
-static char     req_post[65536];
+/* Lot 23 : corps d'envoi 1 Mio (etait 64 Kio). */
+#define NET_REQ_POST_MAX 1048576
+static char     req_post[NET_REQ_POST_MAX];
 static int      req_post_len;
 /* Lot 17 : proxy HTTP (http://hote:port) et cible absolue de la requete. */
 static int      proxy_cfg_on;
