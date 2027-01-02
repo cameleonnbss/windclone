@@ -185,5 +185,10 @@
  * groupes, inodes, repertoires, ecriture/ajout/troncature/renommage/
  * suppression, ENOSPC propre, fsync, fstab, mount/umount/df, lecture seule,
  * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
-#define WC_VERSION "0.1.931"
+/* 0.1.932 : arret et redemarrage propres : FADT ACPI lu au demarrage, S5
+ * reel par PM1a_CNT, reset ACPI/8042, bouton d'alimentation (court = arret
+ * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
+ * services et demontage, message « Arret de WindClone... », confirmation du
+ * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
+#define WC_VERSION "0.1.932"
 #endif

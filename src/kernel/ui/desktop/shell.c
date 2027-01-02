@@ -5582,6 +5582,17 @@ static void run_line(char *line, int len, const char *origin)
         put_line("reboot: saving and restarting");
         power_reboot();
     }
+    else if (ci_equal(argv[0], "powerbtn")) {
+        if (argc > 1 && ci_equal(argv[1], "long")) {
+            put_line("powerbtn: appui long, coupure nette");
+            serial_write("shell: powerbtn long\n");
+            power_button_long();
+        } else {
+            put_line("powerbtn: appui court, arret propre");
+            serial_write("shell: powerbtn short\n");
+            power_button_short();
+        }
+    }
     else if (fat16_present() && ci_equal(argv[0], "echo")) {
         char msg[256]; int mi = 0;
         for (int i = 1; i < argc && mi < 254; i++) {
