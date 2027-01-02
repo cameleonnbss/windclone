@@ -17,6 +17,7 @@
 #include "string.h"
 #include "version.h"
 #include "sysinfo.h"
+#include "repairwin.h"
 
 #define CP_W 780
 #define CP_H 520
@@ -196,6 +197,7 @@ void controlwin_close(void)
 {
     if (!active) return;
     active = 0;
+    repairwin_reset();
     s_write("control: closed\n");
 }
 
@@ -229,6 +231,8 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
 
     if (page == 0) {
         int ly = y + 72;
+        if (repairwin_click(mx, my, x, y, w, h))
+            return;
         if (mx >= cx && mx < cx + 120 && my >= ly + 172 && my < ly + 196) {
             serial_write("control: about WindClone ");
             serial_write(wc_version());
@@ -287,6 +291,7 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
 void controlwin_key(int ch)
 {
     if (!active) return;
+    if (repairwin_key(ch)) return;
     if (net_edit_field >= 0) {
         if (ch == 27) { net_edit_field = -1; net_err_set = 0; serial_write("control: net edit cancel\n"); return; }
         if (ch == '\n') { net_commit_field(); return; }
@@ -570,4 +575,6 @@ void controlwin_draw(int x, int y, int w, int h)
     gfx_text_ui(cx + (240 - gfx_text_ui_width(actions[page])) / 2, y + 354,
                 actions[page], gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_text_ui(cx, y + 396, "Clavier : 1-8 pages, A action, Q fermer", gfx_rgb(0x66, 0x66, 0x66));
+    if (page == 0)
+        repairwin_draw(x, y, w, h);
 }

@@ -67,6 +67,10 @@ jobs:
         timeout-minutes: 10
         run: ./tools/tests/autoinstall-e2e.sh windclone.iso
 
+      - name: Scenario repair (Reparer le disque depuis Systeme et console de recuperation)
+        timeout-minutes: 14
+        run: ./tools/tests/repair-e2e.sh windclone.iso
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -91,6 +95,7 @@ jobs:
             captures/usb-demarrage.png
             captures/recovery-*.png
             captures/installation-automatique-*.png
+            captures/reparation-*.png
             /tmp/wc-installe2e-*.log
             /tmp/wc-updatee2e-*.log
             /tmp/wc-fscke2e-*.log
@@ -99,4 +104,5 @@ jobs:
             /tmp/wc-upgradee2e-*.log
             /tmp/wc-usbe2e-*.log
             /tmp/wc-autoe2e-*.log
+            /tmp/wc-repair-e2e-*.log
           if-no-files-found: warn
