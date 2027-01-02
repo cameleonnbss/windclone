@@ -162,6 +162,9 @@ static int ctrl_down;
  * right Win arrive as E0 38 / E0 5C and are not tracked - one working Alt and
  * one working Win key is the scope, exactly as with Ctrl. */
 static int alt_down;
+/* Set when another key is used while Alt is held, so releasing Alt can tell
+ * a real chord (Alt+Tab, Alt+F4, Alt+Space) from a tap of Alt alone. */
+static int alt_chord;
 /* The left Windows key and whether the chord it just ran was consumed. A tap
  * of Win on its own toggles the start menu, but Win+D must not do both: the
  * chord sets `win_chord`, and the Win release that follows sees it, clears it
@@ -408,6 +411,8 @@ static void keyboard_decode(uint8_t sc)
         ext_down[sc & 0x7F] = (sc & 0x80) ? 0 : 1;
         kb_raw_push(0x80 | (sc & 0x7F), (sc & 0x80) != 0);
         kb_state = K_NORMAL;
+        if (alt_down && !(sc & 0x80))
+            alt_chord = 1;
         /* The Windows key is the one E0 key with no character and a job: a
          * tap toggles the start menu, exactly as it does on the desktop this
          * one is modelled on. It acts on the *release*, so a chord that starts
@@ -434,10 +439,12 @@ static void keyboard_decode(uint8_t sc)
          * to the make-only guard and are dropped without a second event. */
         if (win_down) {
             int ev = WC_SYS_NONE;
-            if (sc == 0x4B)       ev = WC_SYS_SNAP_LEFT;
-            else if (sc == 0x4D)  ev = WC_SYS_SNAP_RIGHT;
-            else if (sc == 0x48)  ev = WC_SYS_SNAP_UP;
-            else if (sc == 0x50)  ev = WC_SYS_SNAP_DOWN;
+            if (shift_down && sc == 0x4B)      ev = WC_SYS_MOVE_HALF_LEFT;
+            else if (shift_down && sc == 0x4D) ev = WC_SYS_MOVE_HALF_RIGHT;
+            else if (sc == 0x4B)               ev = WC_SYS_SNAP_LEFT;
+            else if (sc == 0x4D)               ev = WC_SYS_SNAP_RIGHT;
+            else if (sc == 0x48)               ev = WC_SYS_SNAP_UP;
+            else if (sc == 0x50)               ev = WC_SYS_SNAP_DOWN;
             if (ev != WC_SYS_NONE) {
                 sys_push(ev);
                 win_chord = 1;
@@ -506,8 +513,13 @@ static void keyboard_decode(uint8_t sc)
             alt_down = 0;
             /* Letting go of Alt is the second half of Alt+Tab: the switcher
              * has been cycling while the key was held, and this is the moment
-             * the highlighted window becomes the focused one. */
+             * the highlighted window becomes the focused one. A release with
+             * no other key in between is an Alt tap: it opens the application
+             * menu, the keyboard gesture Windows teaches alongside F10. */
             sys_push(WC_SYS_ALT_UP);
+            if (!alt_chord && !ctrl_down && !win_down)
+                sys_push(WC_SYS_ALT_TAP);
+            alt_chord = 0;
         }
     } else {
         presses++;
@@ -516,8 +528,10 @@ static void keyboard_decode(uint8_t sc)
             shift_down = 1;
         if (base == 0x1D)
             ctrl_down = 1;
-        if (base == 0x38)
+        if (base == 0x38) {
             alt_down = 1;
+            alt_chord = 0;
+        }
         if (base == 0x3A)
             caps_lock = !caps_lock;
     }
@@ -525,6 +539,12 @@ static void keyboard_decode(uint8_t sc)
     /* Win+Plus / Win+Minus / Win+Escape: accessibility magnifier. Claimed
      * before the character tables so the chord never leaks a printable key. */
     if (!release && win_down && !ctrl_down && !alt_down) {
+        /* Win+Home: minimise or restore every window except the active one.
+         * Home is outside MAP_SIZE, so it must be claimed before the
+         * printable-key guard below. */
+        if (base == 0x47 && !shift_down) {
+            sys_push(WC_SYS_MIN_OTHERS); win_chord = 1; return;
+        }
         if (base == 0x0D || base == 0x4E) {
             sys_push(WC_SYS_MAGNIFY_IN); win_chord = 1; return;
         }
@@ -536,6 +556,12 @@ static void keyboard_decode(uint8_t sc)
         }
     }
 
+    /* F10 (set-1 make 0x44): application menu, as on Windows. */
+    if (!release && base == 0x44 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F10\n");
+        sys_push(WC_SYS_APP_MENU);
+        return;
+    }
     /* F11 (set-1 make 0x57) is outside the character table on purpose: it is a
      * desktop shortcut that the focused program receives as the xterm CSI
      * sequence ESC [ 2 3 ~, so a video player can toggle fullscreen without
@@ -579,6 +605,18 @@ static void keyboard_decode(uint8_t sc)
      * modifier released so every following letter types normally. */
     if (desktop_run_is_open())
         win_down = 0;
+
+    /* A plain Tab switches windows when the focused window has no internal
+     * focus of its own (Explorer and Settings outside an edit field). Apps
+     * that use Tab internally keep receiving the byte further down. */
+    if (base == 0x0F && !alt_down && !ctrl_down && !win_down && desktop_tab_cycles()) {
+        sys_push(WC_SYS_TAB_WINDOW);
+        return;
+    }
+    /* Any non-Alt key pressed while Alt is held turns the release into a
+     * chord, not an Alt tap. */
+    if (alt_down && base != 0x38)
+        alt_chord = 1;
 
     /* The two chords the desktop owns, taken before the layout turns them into
      * characters: Tab is a real character and Ctrl+W is a control code, so the

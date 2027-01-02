@@ -169,6 +169,7 @@ int  desktop_close_program_pid(int pid);
 /* Read by Parametres' animation switch. */
 extern int ui_anim;
 int desktop_ctx_menu_open(void);
+int desktop_tab_cycles(void);
 extern int ui_theme;
 extern int ui_scale;
 
