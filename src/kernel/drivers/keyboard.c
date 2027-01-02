@@ -346,7 +346,8 @@ static void kb_extended(uint8_t base)
     }
     /* Menu contextuel du bureau : les fleches choisissent la ligne ou le
      * sous-menu, sans jamais coller de sequence CSI dans une saisie. */
-    if ((desktop_ctx_menu_open() || explorer_ctx_menu_open() || desktop_power_screen_active()) &&
+    if ((desktop_ctx_menu_open() || explorer_ctx_menu_open() ||
+         desktop_power_screen_active() || desktop_shutdown_box_active()) &&
         (base == 0x48 || base == 0x50 || base == 0x4B || base == 0x4D)) {
         kb_enqueue(base == 0x48 ? (char)0x1E :
                    base == 0x50 ? (char)0x1F :
@@ -439,6 +440,13 @@ static void keyboard_decode(uint8_t sc)
          * to the make-only guard and are dropped without a second event. */
         if (win_down) {
             int ev = WC_SYS_NONE;
+            /* Home is E0-prefixed on a PS/2 keyboard, so Win+Home is claimed
+             * here before it becomes the Home CSI sequence. */
+            if (sc == 0x47 && !shift_down) {
+                sys_push(WC_SYS_MIN_OTHERS);
+                win_chord = 1;
+                return;
+            }
             if (shift_down && sc == 0x4B)      ev = WC_SYS_MOVE_HALF_LEFT;
             else if (shift_down && sc == 0x4D) ev = WC_SYS_MOVE_HALF_RIGHT;
             else if (sc == 0x4B)               ev = WC_SYS_SNAP_LEFT;
