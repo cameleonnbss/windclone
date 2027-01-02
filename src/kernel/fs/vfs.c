@@ -995,6 +995,76 @@ int vfs_umount(const char *target, int lazy)
     return 0;
 }
 
+/* --- arret propre : sync de tous les montages et demontage (0.1.932) --- */
+int vfs_sync_all(void)
+{
+    int failed = 0;
+    for (int i = 0; i < mount_count(); i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL)
+            continue;
+        if (m->ext2 >= 0) {
+            int r = ext2dev_sync(m->ext2);
+            serial_write("power: sync ext2 ");
+            serial_write(m->path);
+            serial_write(r == 0 ? " ok\n" : " failed\n");
+            if (r != 0)
+                failed = 1;
+        } else if (m->fat_vol >= 0) {
+            serial_write("power: sync fat ");
+            serial_write(m->path);
+            serial_write("\n");
+        }
+    }
+    disk_sync_all();
+    return failed ? WC_EINVAL : 0;
+}
+
+int vfs_shutdown(void)
+{
+    char paths[WC_MOUNT_MAX][64];
+    int ext2_h[WC_MOUNT_MAX];
+    int fat_v[WC_MOUNT_MAX];
+    int n = 0;
+    for (int i = 0; i < mount_count() && n < WC_MOUNT_MAX; i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL)
+            continue;
+        if (strcmp(m->path, "/") == 0 || strcmp(m->path, "/tmp") == 0 ||
+            strcmp(m->path, "/proc") == 0 || strcmp(m->path, "/sys") == 0 ||
+            strcmp(m->path, "/dev") == 0)
+            continue;
+        if (m->ext2 < 0 && m->fat_vol < 0)
+            continue;
+        size_t l = strlen(m->path);
+        if (l >= sizeof paths[n])
+            l = sizeof paths[n] - 1;
+        memcpy(paths[n], m->path, l);
+        paths[n][l] = '\0';
+        ext2_h[n] = m->ext2;
+        fat_v[n] = m->fat_vol;
+        n++;
+    }
+    for (int i = 0; i < n; i++) {
+        if (ext2_h[i] >= 0) {
+            (void)ext2dev_sync(ext2_h[i]);
+            ext2dev_umount(ext2_h[i]);
+            (void)mount_remove(paths[i]);
+            serial_write("power: umount ");
+            serial_write(paths[i]);
+            serial_write(" ok\n");
+        } else if (fat_v[i] >= 0) {
+            (void)mount_remove(paths[i]);
+            serial_write("power: umount ");
+            serial_write(paths[i]);
+            serial_write(" ok\n");
+        }
+    }
+    disk_sync_all();
+    serial_write("power: umount done\n");
+    return 0;
+}
+
 void vfs_init(void)
 {
     memset(slots, 0, sizeof slots);
