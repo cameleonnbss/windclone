@@ -6,12 +6,14 @@ layout change, reboot again and check that it comes back from the disk.
 Captures written to captures/:
   installation-langue.png, installation-clavier.png, installation-disque-cible.png,
   installation-partition.png, installation-utilisateur.png,
-  installation-mot-de-passe.png, installation-resume.png,
+  installation-mot-de-passe.png, installation-personnalisation.png,
+  installation-resume.png,
   installation-progression.png, installation-termine.png,
   bureau-persistant.png, bureau-persistant-redemarrage.png
 SPDX-License-Identifier: MIT
 """
 import os
+import re
 import sys
 import time
 
@@ -36,18 +38,20 @@ def main():
                        "/tmp/wc-installe2e-boot1-qmp")
     proc, mon, W, H_ = qd._wc_boot(iso, disk, log, monp, qmpp)
     try:
-        H.run_wizard(qd, mon, log, shot)
+        H.run_wizard(qd, mon, log, shot, perso=("s", "3"))
         txt = open(log, errors="replace").read()
         for need in ("installer: partition start=", "type=0x99",
                      "installer: store seeded files=3",
                      "installer: account user=user password=0",
+                     "installer: personalization theme=dark accent=2",
+                     "installer: summary lang=fr keyboard=azerty disk=primary master partition=data0x99 user=user password=0 theme=dark accent=2",
                      "installer: complete disk=primary master",
                      "installer: verify ok", "power: reboot requested"):
             if need not in txt:
                 raise SystemExit("install: missing serial marker %r" % need)
     finally:
         qd._wc_close(proc, mon)
-    print("    ok: install -> 7 wizard screens, write with progress, verify ok, reboot requested")
+    print("    ok: install -> 8 wizard screens (theme sombre, accent 2), write with progress, verify ok, reboot requested")
 
     start, count = H.check_installed_image(qd, disk, base)
     print("    ok: install -> disk matches windclone-base.iso + 0x99 partition start=%d sectors=%d" % (start, count))
@@ -58,6 +62,11 @@ def main():
     if r.returncode != 0 or "fsck: store ok" not in r.stdout:
         raise SystemExit("install: wc-fsck check failed on installed disk:\n" + r.stdout + r.stderr)
     print("    ok: install -> wc-fsck.py check: store ok (etc/accounts, etc/keyboard)")
+    files = H.read_store_files(disk)
+    settings = files.get("settings.ini", b"").decode(errors="replace")
+    if "theme=1" not in settings or "accent=2" not in settings:
+        raise SystemExit("install: seeded settings.ini has no personalization: %r" % settings)
+    print("    ok: install -> settings.ini seeded by the wizard: theme=1 accent=2")
 
     # 2. Boot the installed disk alone: no CD, login as 'user' (no password).
     log2, mon2p, qmp2p = ("/tmp/wc-installe2e-boot2.log",
@@ -72,6 +81,8 @@ def main():
                 raise SystemExit("install: installed disk boot missing %r" % need)
         if "wm: oobe activated" in txt2:
             raise SystemExit("install: installed disk fell back to OOBE")
+        if not re.search(r"settings: values .*accent=2 lang=\d+ privacy_cookies=\d+ theme=dark", txt2):
+            raise SystemExit("install: seeded personalization (dark, accent 2) was not applied on first boot")
         time.sleep(0.5)
         H.screenshot(mon2, os.path.join(H.CAPTURES, "bureau-persistant.png"))
         print("    capture: captures/bureau-persistant.png")
