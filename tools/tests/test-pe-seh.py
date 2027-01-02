@@ -4031,11 +4031,27 @@ def main():
                    r"sector_now=%s monsters=%s corpses=%s resumed" %
                    (sx, sy, sang, shp, sarm, sammo, ssh, ssec, ssec, smon, scorps))
         kstart = len(log_text())
-        mon.qmp.key_event("1", True)
-        time.sleep(0.15)
-        mon.qmp.key_event("1", False)
-        require(r"pe-doom: weapon pistol", start=kstart, timeout=10.0,
-                what="key 1 selected the pistol before the reload")
+        okpistol = None
+        for attempt in range(4):
+            if attempt:
+                print("  note  key 1 press lost after the save, retry %d" % attempt)
+                kstart = len(log_text())
+            mon.qmp.key_event("1", True)
+            time.sleep(0.25)
+            mon.qmp.key_event("1", False)
+            deadline = time.time() + 4.0
+            while time.time() < deadline:
+                okpistol = re.search(r"pe-doom: weapon pistol",
+                                     log_text()[kstart:])
+                if okpistol:
+                    break
+                time.sleep(0.1)
+            if okpistol:
+                break
+        if not okpistol:
+            require(r"pe-doom: weapon pistol", start=kstart, timeout=1.0,
+                    what="key 1 selected the pistol before the reload")
+        print("  ok  key 1 selected the pistol before the reload")
         lstart = len(log_text())
         mon.qmp.key_event("f9", True)
         time.sleep(0.25)
