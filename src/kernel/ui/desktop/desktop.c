@@ -8736,6 +8736,41 @@ static void notif_load(void)
     }
 }
 
+static int notif_badge_last = -1;
+static void notif_badge_sync(void)
+{
+    if (notif_badge_last == notif_count) return;
+    notif_badge_last = notif_count;
+    serial_write("wm: notification badge count=");
+    serial_write_dec((uint64_t)notif_count);
+    serial_write("\n");
+    klog("wm: notification badge %d", notif_count);
+}
+
+static void notif_remove_row(int row)
+{
+    if (row < 0 || row >= notif_count) return;
+    for (int i = row; i < notif_count - 1; i++) {
+        int j;
+        for (j = 0; j < 7 && notif_time[i+1][j]; j++) notif_time[i][j] = notif_time[i+1][j];
+        notif_time[i][j] = '\0';
+        for (j = 0; j < 31 && notif_title[i+1][j]; j++) notif_title[i][j] = notif_title[i+1][j];
+        notif_title[i][j] = '\0';
+        for (j = 0; j < 63 && notif_text[i+1][j]; j++) notif_text[i][j] = notif_text[i+1][j];
+        notif_text[i][j] = '\0';
+        notif_icon[i] = notif_icon[i+1];
+        notif_alarm[i] = notif_alarm[i+1];
+    }
+    notif_count--;
+    notif_alarm[notif_count] = -1;
+    notif_title[notif_count][0] = '\0';
+    notif_text[notif_count][0] = '\0';
+    notif_time[notif_count][0] = '\0';
+    notif_save();
+    painted_once = 0;
+    notif_badge_sync();
+}
+
 static void notif_push(const char *t, const char *x, int icon)
 {
     if (!notif_alarm_init) { for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1; notif_alarm_init = 1; }
@@ -8774,8 +8809,7 @@ static void notif_push(const char *t, const char *x, int icon)
     serial_write("notif: saved ");
     serial_write_dec((uint64_t)notif_count);
     serial_write("\n");
-    if (notif_count == 1)
-        klog("wm: notification badge");
+    notif_badge_sync();
     klog("wm: notification pushed %s", t ? t : "");
     if (notif_count > 1) {
         serial_write("wm: notifications stacked ");
@@ -8969,6 +9003,7 @@ static void notif_clear(void)
     for (int i = 0; i < NOTIF_MAX; i++) { notif_alarm[i] = -1; notif_title[i][0] = '\0'; notif_text[i][0] = '\0'; notif_time[i][0] = '\0'; }
     painted_once = 0;
     notif_save();
+    notif_badge_sync();
     klog("wm: notifications cleared");
     serial_write("notif: cleared\n");
 }
@@ -14175,22 +14210,22 @@ static void handle_press(int mx, int my, int W, int H)
                         if (mx >= x + 226 && mx < x + 282) { alarm_snooze(aidx, 10); painted_once = 0; return; }
                     }
                 }
-                for (int i = row; i < notif_count - 1; i++) {
-                    int j;
-                    for (j = 0; j < 7 && notif_time[i+1][j]; j++) notif_time[i][j] = notif_time[i+1][j];
-                    notif_time[i][j] = '\0';
-                    for (j = 0; j < 31 && notif_title[i+1][j]; j++) notif_title[i][j] = notif_title[i+1][j];
-                    notif_title[i][j] = '\0';
-                    for (j = 0; j < 63 && notif_text[i+1][j]; j++) notif_text[i][j] = notif_text[i+1][j];
-                    notif_text[i][j] = '\0';
-                    notif_icon[i] = notif_icon[i+1];
-                    notif_alarm[i] = notif_alarm[i+1];
+                int is_close = (mx >= x + NOTIF_W - 30 && mx < x + NOTIF_W - 8);
+                if (is_close) {
+                    serial_write("notif: closed one ");
+                    serial_write(notif_title[row]);
+                    serial_write("\n");
+                    notif_remove_row(row);
+                    serial_write("notif: remaining ");
+                    serial_write_dec((uint64_t)notif_count);
+                    serial_write("\n");
+                    return;
                 }
-                notif_count--;
-                notif_alarm[notif_count] = -1;
-                notif_save();
+                notif_remove_row(row);
                 serial_write("notif: dismissed\n");
-                painted_once = 0;
+                serial_write("notif: remaining ");
+                serial_write_dec((uint64_t)notif_count);
+                serial_write("\n");
                 /* open the related app or the Windows Update page */
                 desktop_notif_open_target(nicon);
             }
@@ -19683,7 +19718,14 @@ void desktop_frame(void)
                 gfx_text_ui(x + 32, ry + 16, notif_text[i], C_MUTED);
                 if (notif_time[i][0]) {
                     int tw = gfx_text_ui_width(notif_time[i]);
-                    gfx_text_ui(x + NOTIF_W - 12 - tw, ry, notif_time[i], C_MUTED);
+                    gfx_text_ui(x + NOTIF_W - 34 - tw, ry, notif_time[i], C_MUTED);
+                }
+                {
+                    int cx = x + NOTIF_W - 30, cw = 22;
+                    int hotc = mx >= cx && mx < cx + cw && my >= ry - 2 && my < ry + 20;
+                    if (hotc)
+                        gfx_round_rect(cx, ry - 2, cw, 22, 4, C_HOVER);
+                    gfx_text_ui(x + NOTIF_W - 21, ry, "x", hotc ? C_INK : C_MUTED);
                 }
                 if (notif_alarm[i] >= 0) {
                     int by = ry + 12;

@@ -187,5 +187,5 @@
  * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
 /* 0.1.932 : lot cmd 23 apres fusion 0.1.931 : findstr/for /f allouent la
  * taille reelle du fichier, tampons audio paresseux, exec_tmp AP paresseux. */
-#define WC_VERSION "0.1.932"
+#define WC_VERSION "0.1.934"
 #endif

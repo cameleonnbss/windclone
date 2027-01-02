@@ -303,3 +303,12 @@ Captures réelles (QEMU 1024x768, regardées) dans `captures/` : les captures
   `/var/log/mount.log` sont en anglais.
 - `make test-cxx` est vert ; le scénario QEMU `lang-en` a été rejoué vert sur
   l'ISO 0.1.751 (trois démarrages, FAT32 D: et rollback SHA-256).
+
+## Centre de notifications complet (0.1.934, issue #449)
+
+- **Vraies notifications des applis** : chaque ouverture de Calculatrice, Bloc-notes, Explorateur, Paramètres, etc. passe par `desktop_notify` et empile une entrée avec titre, texte, heure et icône (`notif: saved N`, `wm: notifications stacked N`).
+- **Fermeture une par une** : chaque ligne du panneau porte un bouton `x` ; un clic ferme uniquement cette notification sans ouvrir l'application (`notif: closed one <titre>`, `notif: remaining N`). Le clic sur le corps de la ligne ferme la notification et ouvre l'application liée (`notif: dismissed`, `wm: notification opened app`).
+- **Tout effacer** : le bouton vide la pile et l'historique enregistré (`notif: cleared`, `wm: notifications cleared`).
+- **Compteur de la cloche** : la pastille suit `notif_count` à chaque variation et chaque changement est journalisé (`wm: notification badge count=N`, 3 → 2 → 1 → 0).
+
+Preuve QEMU : scénario `notif934`, captures `/tmp/wc-notif934-{trois,unefois,lecture,vide}.png`.

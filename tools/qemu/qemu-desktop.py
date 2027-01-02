@@ -23674,6 +23674,71 @@ def _boot_login_screen(iso, disk, log, mon_path, qmp_path):
     return proc, mon, W, H
 
 
+
+def run_notif934_scenario(iso, shot=None):
+    """Centre de notifications : 3 vraies notifications empilees, lecture,
+    fermeture une par une avec bouton dedie, Tout effacer, compteur de cloche."""
+    disk = _fresh_disk("notif934")
+    log, monp, qmpp = ("/tmp/wc-notif934.log", "/tmp/wc-notif934-mon",
+                       "/tmp/wc-notif934-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait(log, r"notif: saved 1", 20)
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"notif: saved 2", 20)
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"notif: saved 3", 20)
+        _settings_wait_after(log, mark, r"wm: notification badge count=3", 20)
+        _settings_wait_after(log, mark, r"wm: notifications stacked 3", 20)
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notif934-trois.png")
+        x = W - 308
+        h = 3 * 40 + 72
+        y = H - TASKBAR_H - h - 8
+        # Bouton x de la premiere notification : ferme une seule ligne.
+        mark = _log_size(log)
+        mon.click(W - 26, y + 42 + 6)
+        _settings_wait_after(log, mark, r"notif: closed one ", 20)
+        _settings_wait_after(log, mark, r"notif: remaining 2", 20)
+        _settings_wait_after(log, mark, r"wm: notification badge count=2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notif934-unefois.png")
+        # Clic sur le corps : lit la notification et ouvre l'application liee.
+        h = 2 * 40 + 72
+        y = H - TASKBAR_H - h - 8
+        mark = _log_size(log)
+        mon.click(x + 60, y + 42 + 8)
+        _settings_wait_after(log, mark, r"notif: dismissed", 20)
+        _settings_wait_after(log, mark, r"notif: remaining 1", 20)
+        _settings_wait_after(log, mark, r"wm: notification badge count=1", 20)
+        _settings_wait_after(log, mark, r"wm: notification opened app", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notif934-lecture.png")
+        # Tout effacer : le compteur revient a zero.
+        h = 1 * 40 + 72
+        y = H - TASKBAR_H - h - 8
+        mark = _log_size(log)
+        mon.click(x + 300 - 55, y + h - 28 + 11)
+        _settings_wait_after(log, mark, r"notif: cleared", 20)
+        _settings_wait_after(log, mark, r"wm: notifications cleared", 20)
+        _settings_wait_after(log, mark, r"wm: notification badge count=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notif934-vide.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notif934 -> 3 notifications empilees, compteur 3/2/1/0, fermeture une par une avec x, lecture ouvre calc, Tout effacer")
+
+
 def run_notifcenter_scenario(iso, shot=None):
     """Notification centre: history with title, text and time, Tout effacer,
     and the history restored after a reboot."""
@@ -38754,6 +38819,7 @@ def main():
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
             ("notifcenter", run_notifcenter_scenario),
+            ("notif934", run_notif934_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
             ("calcunits", run_calcunits_scenario),
