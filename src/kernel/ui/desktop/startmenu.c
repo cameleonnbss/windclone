@@ -216,6 +216,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "solitaire", "app_solitaire" },
         { "sticky", "app_sticky" },
         { "eventlog", "app_eventlog" }, { "eventvwr", "app_eventlog" },
+        { "charmap", "app_charmap" }, { "caracteres", "app_charmap" },
         { "devmgr", "app_devmgr" }, { "gestionnaire", "app_devmgr" },
         { "installer", "app_installer" },
         { "certutil", "app_certutil" }, { "whoami", "app_whoami" },
@@ -331,7 +332,7 @@ static int menu_priority(const char *name)
         /* /bin applications. */
         "calc", "note", "browser", "imgview", "wordpad", "media", "weather",
         "recorder", "pdf", "view", "audiotest", "pkg", "certutil", "unzip",
-        "wed", "wguess", "wtool", "sticky", "eventlog", "devmgr", "installer",
+        "wed", "wguess", "wtool", "sticky", "eventlog", "devmgr", "installer", "charmap",
         /* Programs clicked by the launcher scenarios. */
         "hello", "whoami", "hold",
     };
@@ -388,7 +389,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "store", "terminal", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer" };
+        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "store", "terminal", "media", "wordpad", "weather", "recorder", "sticky", "eventlog", "devmgr", "pdf", "installer", "charmap" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && all_n < MENU_MAX; a++) {
             const char *v = kernel_apps[a];
             int k = 0;
@@ -2078,6 +2079,8 @@ static enum wc_icon program_icon(const char *name)
         { "devmgr",   WC_ICON_DEVMGR_APP },
         { "gestionnaire", WC_ICON_DEVMGR_APP },
         { "eventlog", WC_ICON_EVENTLOG_APP },
+        { "charmap", WC_ICON_NOTEPAD },
+        { "caracteres", WC_ICON_NOTEPAD },
         { "eventvwr", WC_ICON_EVENTLOG_APP },
         { "sticky",   WC_ICON_STICKY_APP },
         { "installer", WC_ICON_SETUP_APP },

@@ -506,6 +506,7 @@ static const entry_t table[] = {
     { "app_paint", "Paint", "Paint" },
     { "app_devmgr", "Gestionnaire de périphériques", "Device Manager" },
     { "app_eventlog", "Observateur d'événements", "Event Viewer" },
+    { "app_charmap", "Éditeur de caractères", "Character Map" },
     { "app_sticky", "Bloc-notes autocollants", "Sticky Notes" },
     { "app_installer", "Installateur WindClone", "WindClone Setup" },
     { "app_download", "Téléchargement", "Downloads" },
