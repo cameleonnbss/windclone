@@ -1991,3 +1991,13 @@ executable libre supplementaire et la stabilisation de `test-pe-seh.py`.
   recentre dans la fenetre Doom quand les virages a la souris l'approchent
   d'un bord : sinon un clic finissait sur une icone du bureau (image.png)
   au lieu du jeu.
+- Flakes Doom restants sur l'ISO de release 0.1.895 (deux passes rc=1,
+  trace complete dans `captures/test-pe-seh-failure.log`) : (1) apres F5,
+  la pression de la touche 1 peut etre perdue (timeout
+  `pe-doom: weapon pistol`) — un reessai de la touche 1 est ajoute au test ;
+  (2) le joueur revient vers l'alcove du medikit, l'imp adjacent le bloque a
+  (45,255) et le tue apres 10 tirs ; apres le redemarrage health=100, le
+  medikit (2012) n'est pas ramasse et `pe-doom: pickup medikit health=N`
+  n'arrive jamais (trace : positions bloquees x=45 y=255 puis respawn
+  health=100, imp a d=610). La stabilisation complete de cette etape reste
+  a faire.
