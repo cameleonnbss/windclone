@@ -37752,11 +37752,11 @@ def run_taskbarprev_scenario(iso, shot=None):
             ("notepad", r"wm: note opened via shell"),
             ("paint", r"wm: paint opened via shell"),
             ("todo", r"todo: opened"),
-            ("devmgr", r"devmgr: opened"),
             ("weather", r"wm: weather opened via shell"),
             ("media", r"wm: media opened via shell"),
             ("camera", r"camera: opened"),
             ("wordpad", r"wm: wordpad opened via shell"),
+            ("devmgr", r"devmgr: opened"),
         ]:
             rmark = _log_size(log)
             mon.qmp.chord("meta_l-r")
