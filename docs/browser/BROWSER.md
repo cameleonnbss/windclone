@@ -2406,3 +2406,16 @@ ne laisse que 6 952 frames libres au boot (contre 9 140 sur 0.1.920, QEMU
 en est la principale hausse. Controle : `edge-v2-real.py` sur l'ISO 0.1.920
 locale passe rc=0 (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`). Aucun
 changement memoire n'est fait dans ce lot.
+
+### 4. Fusion sur main 0.1.945 et ISO finale 0.1.946
+
+Apres le rejeu ci-dessus, main a avance jusqu'a 0.1.945 (Corbeille visible,
+WinCraft 0.1.943/0.1.944) ; `0.1.943` etait deja pris par WinCraft. La
+branche a fusionne `main` sans reecriture et `version.h` passe a `0.1.946`.
+ISO locale finale reconstruite : `windclone-0.1.946.iso`, 184 688 640 octets
+environ, sha256
+`11d877cb8cace33f08bb785adf5dbfb8f5207e68c6a3b7ba6b2e81dc65963743`
+(`make -j4 windclone.iso` rc=0). `edge-render3.py` rejoue rc=0 sur cette ISO
+finale (iframe isole + dialogue). Les rc des 14 suites du paragraphe 3 ont
+ete mesures sur l'ISO locale 0.1.943, construite avec le meme code navigateur
+et le meme initrd, avant le bump de version.

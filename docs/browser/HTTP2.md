@@ -88,3 +88,9 @@ justification ci-dessus reste valable. Rejeu sur l'ISO locale 0.1.943
 HTTP/2 sur ce lot. L'ISO locale 0.1.920 rejoue `edge-v2-real.py` rc=0 avec
 `EDGE V2 REAL HTTPS OK (3 sites, http2=1)`. Voir `docs/browser/BROWSER.md`
 lot 0.1.943.
+
+Note finale : fusion main 0.1.945 -> version 0.1.946, ISO locale finale
+`windclone-0.1.946.iso` sha256
+`11d877cb8cace33f08bb785adf5dbfb8f5207e68c6a3b7ba6b2e81dc65963743` ;
+les mesures ci-dessus restent celles de l'ISO locale 0.1.943 (meme code
+navigateur).
