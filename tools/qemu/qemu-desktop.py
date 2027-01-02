@@ -14105,8 +14105,11 @@ def run_explorercopy_scenario(iso, shot=None):
         mon.type_text("trash list\n")
         _settings_wait_after(log1, mark, r"shell: trash exited with 0", 20)
         time.sleep(0.6)
-        if "Renomme.md" in log_from(mark):
+        seg = log_from(mark)
+        if re.search(r"(?m)^\d+  \d{4}-\d{2}-\d{2} .*Renomme\.md", seg):
             raise SystemExit("explorercopy: trash list still shows Renomme.md")
+        if "shell: trash exited with 0" not in seg:
+            raise SystemExit("explorercopy: final trash list did not finish")
         mon.shot("/tmp/wc-explorercopy-terminal.png")
     finally:
         _settings_quit(proc, mon)
