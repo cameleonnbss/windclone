@@ -91,6 +91,11 @@ int64_t vfs_size(int fd);
 int64_t vfs_fsync(int fd);
 int vfs_mount_fstab(void);
 
+/* Arret propre (0.1.932) : synchronise tous les montages (ext2, FAT, disque)
+ * sans demonter, puis demonte les systemes de fichiers amovibles. */
+int vfs_sync_all(void);
+int vfs_shutdown(void);
+
 /* Delete a file, the way DEL does. The rule this header opened with decides
  * every answer here: the archive is read-only, so a name the initrd owns is
  * refused (-WC_EPERM) rather than freed from a store that never held it — and
