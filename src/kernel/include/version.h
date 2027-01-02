@@ -177,15 +177,5 @@
  * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
  * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
  * kill -9 sur le second coeur) et -smp 1. */
-/* 0.1.930 : Explorateur, vue Tuiles reelle : icone selon le type (dossier,
- * texte, image, executable), nom complet et taille lisible sous chaque
- * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
- * courant et la selection ; scenario QEMU explorerview et capture. */
-/* 0.1.931 : noyau, systeme de fichiers ext2 reel sur disque (superbloc,
- * groupes, inodes, repertoires, ecriture/ajout/troncature/renommage/
- * suppression, ENOSPC propre, fsync, fstab, mount/umount/df, lecture seule,
- * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
-/* 0.1.932 : lot cmd 23 apres fusion 0.1.931 : findstr/for /f allouent la
- * taille reelle du fichier, tampons audio paresseux, exec_tmp AP paresseux. */
-#define WC_VERSION "0.1.932"
+#define WC_VERSION "0.1.936"
 #endif

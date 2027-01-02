@@ -138,6 +138,9 @@ enum {
     WC_SYS_LOCK_ALT,     /* Ctrl+Alt+L: lock the session                  */
     WC_SYS_ZOOM_IN,      /* Ctrl+plus: zoom in the focused app            */
     WC_SYS_ZOOM_OUT,     /* Ctrl+minus: zoom out the focused app          */
+    WC_SYS_LANG_SWITCH,  /* Win+Space: switch the keyboard layout          */
+    WC_SYS_MINIMIZE_OTHERS, /* Win+Home: minimise every other window       */
+    WC_SYS_PRINTSCREEN,  /* Win+PrintScreen: full screen capture           */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

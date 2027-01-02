@@ -264,6 +264,7 @@ static uint32_t monitor_signature(int m, int W, int H)
 #define ANIM_OPEN_TICKS 18     /* a program window slides up over 180 ms */
 #define ANIM_MENU_TICKS 12     /* the start menu slides in over 120 ms      */
 #define ANIM_CLOSE_TICKS 80    /* a closing window shrinks over 800 ms      */
+#define ANIM_MAX_TICKS 22      /* maximise/restore rect morphs over 220 ms  */
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
@@ -317,6 +318,8 @@ struct window {
     int paint_close;           /* last minimise offset a frame painted        */
     uint64_t anim_close;       /* tick the close transition began, 0 = none   */
     int paint_close_anim;      /* last close-shrink step a frame painted     */
+    uint64_t anim_max;         /* tick the maximise/restore morph began, 0 = settled */
+    int max_from_x, max_from_y, max_from_w, max_from_h; /* rect before the morph */
     int ex_inst;               /* explorer instance: 0 or 1                   */
     int sd_hidden;             /* hidden by Win+D, so Win+D restores only it  */
     int log_id;                /* stable index for the per-window Mica log */
@@ -490,6 +493,9 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
+/* Window-to-window magnetic snap: which neighbour the current drag is
+ * attached to (-1 = none), and the last geometry logged for it. */
+static int drag_magnet_other = -1, drag_magnet_x, drag_magnet_y;
 static char drag_file[128];
 static int drag_file_active = 0;
 static int dnd_src_inst = 0;
@@ -1028,10 +1034,13 @@ static void snap_detach_for_resize(struct window *w)
     }
 }
 
+static uint64_t anim_clock(void);
+
 static void set_maximised(struct window *w, int on, int W, int H)
 {
     if (on == w->max)
         return;
+    int mfx = w->x, mfy = w->y, mfw = w->w, mfh = w->h;
     if (on) {
         /* A tiled window already holds the floating rect it came from; keep
          * it so Win+Up then Win+Down returns there instead of to the tile. */
@@ -1072,6 +1081,22 @@ static void set_maximised(struct window *w, int on, int W, int H)
         serial_write_dec((uint64_t)w->h);
         serial_write("\n");
         desktop_persist_windows();
+    }
+    w->max_from_x = mfx; w->max_from_y = mfy;
+    w->max_from_w = mfw; w->max_from_h = mfh;
+    w->anim_max = ui_anim ? anim_clock() : 0;
+    if (w->anim_max) {
+        serial_write("wm: max anim start from=");
+        serial_write_dec((uint64_t)mfx); serial_write(",");
+        serial_write_dec((uint64_t)mfy); serial_write(",");
+        serial_write_dec((uint64_t)mfw); serial_write(",");
+        serial_write_dec((uint64_t)mfh);
+        serial_write(" to=");
+        serial_write_dec((uint64_t)w->x); serial_write(",");
+        serial_write_dec((uint64_t)w->y); serial_write(",");
+        serial_write_dec((uint64_t)w->w); serial_write(",");
+        serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
     }
 }
 
@@ -1477,6 +1502,63 @@ static int snap_preview(int mx, int my, int W, int H,
         return 0;
     snap_rect(zone, W, H, rx, ry, rw, rh);
     return zone;
+}
+
+/* Magnetic snap between windows: while a floating window is dragged in open
+ * space, its edges pull flush to the edges of another visible window (attach
+ * on the side, or align left/right/top/bottom) within SNAP_MAGNET_PX. The
+ * screen edges always win, so Aero Snap previews are unchanged. */
+#define SNAP_MAGNET_PX 12
+static void drag_magnet_apply(int id, int mx, int my, int W, int H)
+{
+    struct window *w = &wins[id];
+    if (zone_at(mx, my, W, H) != 0) {
+        drag_magnet_other = -1;
+        return;
+    }
+    int x = w->x, y = w->y, x2 = x + w->w, y2 = y + w->h;
+    int nx = x, ny = y, other = -1, best = SNAP_MAGNET_PX + 1;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (i == id) continue;
+        struct window *o = &wins[i];
+        if (!o->open || o->min || o->fullscreen || o->kind == WIN_SNIP) continue;
+        if (o->desktop != -1 && o->desktop != current_desktop) continue;
+        int ox = o->x, oy = o->y, ox2 = ox + o->w, oy2 = oy + o->h;
+        if (y < oy2 && y2 > oy) {
+            int dxs[4] = { ox2 - x, ox - x2, ox - x, ox2 - x2 };
+            for (int k = 0; k < 4; k++) {
+                int d = dxs[k] < 0 ? -dxs[k] : dxs[k];
+                if (d < best) { best = d; other = i; nx = x + dxs[k]; ny = y; }
+            }
+        }
+        if (x < ox2 && x2 > ox) {
+            int dys[4] = { oy2 - y, oy - y2, oy - y, oy2 - y2 };
+            for (int k = 0; k < 4; k++) {
+                int d = dys[k] < 0 ? -dys[k] : dys[k];
+                if (d < best) { best = d; other = i; nx = x; ny = y + dys[k]; }
+            }
+        }
+    }
+    if (other >= 0) {
+        w->x = nx; w->y = ny;
+        clamp_to_desktop(w, W, H);
+        if (drag_magnet_other != other || drag_magnet_x != w->x || drag_magnet_y != w->y) {
+            drag_magnet_other = other;
+            drag_magnet_x = w->x;
+            drag_magnet_y = w->y;
+            serial_write("wm: snap magnet win=");
+            serial_write_dec((uint64_t)id);
+            serial_write(" other=");
+            serial_write_dec((uint64_t)other);
+            serial_write(" x=");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(" y=");
+            serial_write_dec((uint64_t)w->y);
+            serial_write("\n");
+        }
+    } else {
+        drag_magnet_other = -1;
+    }
 }
 
 /* --- painting ---------------------------------------------------------- */
@@ -2359,6 +2441,8 @@ static int anim_live(void)
         if (!wins[i].open)
             continue;
         if (wins[i].anim_close != 0)
+            return 1;
+        if (wins[i].anim_max != 0)
             return 1;
         if (!wins[i].min && wins[i].anim_open != 0)
             return 1;
@@ -11217,6 +11301,7 @@ static void close_window_now(int id)
     }
     w->open = 0; w->min = 0; w->max = 0; w->fullscreen = 0; w->snap = SNAP_NONE;
     w->anim_open = 0; w->anim_min = 0; w->anim_close = 0; w->paint_close_anim = 0;
+    w->anim_max = 0;
     klog("wm: window closed");
 }
 
@@ -11706,6 +11791,46 @@ void desktop_key(int ev)
             menu_paint_slide = ANIM_TRAVEL;
         }
         break;
+
+    case WC_SYS_LANG_SWITCH: {
+        serial_write("wm: shortcut Win+Space\n");
+        int az = keyboard_layout() ? 0 : 1;
+        keyboard_set_layout(az);
+        serial_write(az ? "wm: lang azerty\n" : "wm: lang qwerty\n");
+        klog(az ? "wm: lang switch azerty" : "wm: lang switch qwerty");
+        break;
+    }
+
+    case WC_SYS_MINIMIZE_OTHERS: {
+        serial_write("wm: shortcut Win+Home\n");
+        int keep = focused();
+        int n = 0;
+        for (int i = 0; i < WIN_TOTAL; i++) {
+            if (!wins[i].open || wins[i].min || i == keep) continue;
+            wins[i].min = 1;
+            wins[i].anim_min = anim_clock();
+            wins[i].paint_close = 0;
+            n++;
+        }
+        serial_write("wm: windows minimized others=");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+        klog("wm: minimize other windows %d", n);
+        painted_once = 0;
+        break;
+    }
+
+    case WC_SYS_PRINTSCREEN: {
+        serial_write("wm: shortcut Win+PrintScreen\n");
+        snip_mode = 0;
+        snip_dragging = 0;
+        snip_hover_ok = 0;
+        snip_full_stage = 1;
+        serial_write("snipping: fullscreen armed\n");
+        klog("wm: print screen armed");
+        painted_once = 0;
+        break;
+    }
 
     case WC_SYS_DESKTOP:
         /* Win+D: the same action row the start menu offers, reached from the
@@ -12561,10 +12686,14 @@ static void open_fixed(int id)
     w->min = 0;
     w->anim_min = 0;
     w->anim_open = anim_clock();
+    w->anim_max = 0;
     w->paint_slide = ANIM_TRAVEL;
     w->opened_tick = timer_ticks();
     w->desktop = current_desktop;
     raise_window(id);
+    serial_write("wm: open anim start win=");
+    serial_write_dec((uint64_t)id);
+    serial_write("\n");
     klog("wm: window opened from a panel");
     if (id == WIN_EXPLORER) desktop_notify(tr("app_explorer"), tr("window_opened"), WIN_EXPLORER);
     if (id == WIN_DEVMGR) desktop_notify(tr("app_devmgr"), tr("window_opened"), WIN_DEVMGR);
@@ -17914,6 +18043,7 @@ static void tb_render_preview(int id)
     if (sh > 768) { pv.h = 768; }
     pv.x = 0; pv.y = 0; pv.min = 0; pv.max = 0; pv.fullscreen = 0;
     pv.anim_open = 0; pv.anim_min = 0; pv.paint_slide = 0; pv.paint_close = 0;
+    pv.anim_close = 0; pv.anim_max = 0;
     gfx_set_target(tb_preview_buf, pv.w, pv.h);
     gfx_fill(0, 0, pv.w, pv.h, C_WHITE);
     g_draw_pos = WIN_TOTAL;
@@ -18453,9 +18583,11 @@ void desktop_frame(void)
             drag_armed = 0;
             drag_win = -1;
             drag_was_max = 0;
+            drag_magnet_other = -1;
         } else if (mx != drag_arm_x || my != drag_arm_y) {
             dragging = 1;
             drag_armed = 0;
+            drag_magnet_other = -1;
             if (drag_was_max && drag_win >= 0) {
                 /* Dragging a maximised title restores it first, the way
                  * Windows does, and the same drag can then snap it again. */
@@ -18607,7 +18739,7 @@ void desktop_frame(void)
         if (dragging && !resizing) {
             int zone = zone_at(mx, my, W, H);
             snap_now = try_snap(drag_win, mx, my, W, H);
-            if (zone == 0 && drag_restore) {
+            if (zone == 0 && drag_restore && drag_magnet_other < 0) {
                 struct window *dw = &wins[drag_win];
                 dw->x = dw->rx; dw->y = dw->ry; dw->w = dw->rw; dw->h = dw->rh;
                 clamp_to_desktop(dw, W, H);
@@ -18670,6 +18802,7 @@ void desktop_frame(void)
         resizing = 0;
         resize_mask = 0;
         resize_changed = 0;
+        drag_magnet_other = -1;
         desktop_persist_windows();
     }
     /* Taskbar tooltip hover tracking: name and state of the hovered button
@@ -18926,6 +19059,7 @@ void desktop_frame(void)
         w->x = mx - grab_dx;
         w->y = my - grab_dy;
         clamp_to_desktop(w, W, H);
+        if (!w->max) drag_magnet_apply(drag_win, mx, my, W, H);
     }
 
     /* Where the coming release would tile, while the drag is still live. The
@@ -19382,17 +19516,37 @@ void desktop_frame(void)
             draw_window(&shown, 0);
             continue;
         }
+        if (w->anim_max != 0) {
+            int s = ui_anim ? anim_steps(w->anim_max, ANIM_MAX_TICKS) : ANIM_STEPS;
+            if (s < ANIM_STEPS) {
+                struct window shown = *w;
+                shown.x = w->max_from_x + (w->x - w->max_from_x) * s / ANIM_STEPS;
+                shown.y = w->max_from_y + (w->y - w->max_from_y) * s / ANIM_STEPS;
+                shown.w = w->max_from_w + (w->w - w->max_from_w) * s / ANIM_STEPS;
+                shown.h = w->max_from_h + (w->h - w->max_from_h) * s / ANIM_STEPS;
+                if (shown.w < 8) shown.w = 8;
+                if (shown.h < 8) shown.h = 8;
+                g_draw_pos = WIN_TOTAL;
+                draw_window(&shown, 0);
+                continue;
+            }
+            w->anim_max = 0;
+            serial_write("wm: max anim done\n");
+        }
         if (w->min) {
             /* A minimised window is still painted while its slide is running:
              * that is the difference between a window going to the taskbar and
-             * a window blinking out. Once the travel is spent it is skipped, as
-             * it always was. */
-            if (motion)
-                w->paint_close = window_close_slide(w);
-            if (w->anim_min == 0 || w->paint_close >= ANIM_TRAVEL)
+             * a window blinking out. Progress follows the clock on every frame
+             * (not only motion frames): a blinking caret must not freeze the
+             * slide and leave the window painted over the desktop. Once the
+             * travel is spent it is skipped and the animation is cleared. */
+            int p = window_close_slide(w);
+            w->paint_close = p;
+            if (w->anim_min == 0 || p >= ANIM_TRAVEL) {
+                if (p >= ANIM_TRAVEL) w->anim_min = 0;
                 continue;
+            }
             struct window shown = *w;
-            int p = w->paint_close;
             if (p < 0) p = 0;
             if (p > ANIM_TRAVEL) p = ANIM_TRAVEL;
             int t1000 = p * 1000 / ANIM_TRAVEL;

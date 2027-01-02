@@ -32925,6 +32925,157 @@ def run_lot44win_scenario(iso, shot=None):
     print("    ok: lot44win -> dispositions 2 et 4 fenetres, double-clic restaure, ancrage Win+ gauche/droite")
 
 
+def run_winshell931_scenario(iso, shot=None):
+    """Barre des taches et fenetres 0.1.931: preview reelle au survol,
+    magnetisme entre fenetres, animations ouverture/fermeture/reduction/
+    agrandissement avec captures avant/apres, et raccourcis Windows ajoutes."""
+    disk = _fresh_disk("winshell931")
+    log, monp, qmpp = ("/tmp/wc-winshell931.log", "/tmp/wc-winshell931-mon",
+                       "/tmp/wc-winshell931-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-winshell931-avant.png")
+
+        # Ouverture de Notepad : capture avant (bureau), pendant et apres.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: open anim start win=", 30)
+        time.sleep(0.04)
+        _shot_png(mon, "/tmp/wc-winshell931-open-mid.png")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 40)
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-winshell931-open-after.png")
+
+        # Apercu au survol de la barre des taches : image reelle de la fenetre.
+        tx = 398
+        for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
+            tx = int(m.group(1))
+        found = False
+        for slot in range(4):
+            mark = _log_size(log)
+            mon.move_to(tx + tb_first_app_off() + (TB_BTN + TB_GAP) * slot + TB_BTN // 2,
+                        H - TASKBAR_H + 24)
+            try:
+                _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 3)
+                _settings_wait_after(log, mark, r"wm: tasktip show", 3)
+                found = True
+                break
+            except SystemExit:
+                pass
+        if not found:
+            raise SystemExit("winshell931: no taskbar thumbnail preview")
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-winshell931-preview.png")
+        mon.move_to(W // 2, H // 2)
+        time.sleep(0.3)
+
+        # Explorateur (autre fenetre reelle) pour le magnetisme entre fenetres.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 25)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 25)
+        _settings_wait_after(log, mark, r"wm: open anim start win=", 25)
+        time.sleep(0.45)
+
+        # Magnetisme avant : Explorateur deplace a 200,100, loin des bords
+        # de Notepad (aucun aimant actif).
+        mark = _log_size(log)
+        mon.drag(400, 76, 100, 36)
+        _settings_wait_after(log, mark, r"wm: window moved x=200 y=100", 20)
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-winshell931-magnet-before.png")
+        # Magnetisme apres : bords gauche/haut attires sur ceux de Notepad.
+        mark = _log_size(log)
+        mon.drag(300, 112, -76, -36)
+        _settings_wait_after(log, mark, r"wm: snap magnet win=\d+ other=\d+ x=120 y=64", 20)
+        _settings_wait_after(log, mark, r"wm: window moved x=120 y=64", 20)
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-winshell931-magnet-after.png")
+
+        # Agrandissement : avant, pendant le morphisme, apres.
+        _shot_png(mon, "/tmp/wc-winshell931-maximize-before.png")
+        mark = _log_size(log)
+        mon.click(*title_button((120, 64, 760, 480), 1))
+        _settings_wait_after(log, mark, r"wm: max anim start", 20)
+        time.sleep(0.06)
+        _shot_png(mon, "/tmp/wc-winshell931-maximize-mid.png")
+        _settings_wait_after(log, mark, r"wm: max anim done", 20)
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-winshell931-maximize-after.png")
+
+        # Reduction : avant, pendant la glissade, apres.
+        _shot_png(mon, "/tmp/wc-winshell931-minimize-before.png")
+        mark = _log_size(log)
+        mon.click(*title_button((0, 0, W, H - TASKBAR_H), 0))
+        _settings_wait_after(log, mark, r"wm: min start tick", 20)
+        time.sleep(0.06)
+        _shot_png(mon, "/tmp/wc-winshell931-minimize-mid.png")
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-winshell931-minimize-after.png")
+
+        # Fermeture de Notepad : avant, pendant la reduction, apres.
+        mon.click(135, 300)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-winshell931-close-before.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closing", 20)
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-winshell931-close-mid.png")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-winshell931-close-after.png")
+
+        # Win+Space : bascule de disposition du clavier.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Space", 20)
+        _settings_wait_after(log, mark, r"wm: lang (azerty|qwerty)", 20)
+        # Retour a la disposition precedente pour taper les commandes suivantes.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-spc")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Space", 20)
+        _settings_wait_after(log, mark, r"wm: lang (azerty|qwerty)", 20)
+
+        # Win+Home : minimise les autres fenetres, garde la fenetre active.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait(log, r"wm: explorer opened", 20)
+        time.sleep(0.6)
+        mon.click(135, 300)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-home")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Home", 20)
+        _settings_wait_after(log, mark, r"wm: windows minimized others=1", 20)
+
+        # Win+Ctrl+D / Droite / Gauche : bureaux virtuels reels.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-meta_l-d")
+        _settings_wait_after(log, mark, r"wm: virtual desktop created", 20)
+        mon.qmp.chord("ctrl-meta_l-right")
+        _settings_wait_after(log, mark, r"wm: virtual desktop next", 20)
+        mon.qmp.chord("ctrl-meta_l-left")
+        _settings_wait_after(log, mark, r"wm: virtual desktop prev", 20)
+
+        # Win+PrintScreen : capture plein ecran reelle.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-sysrq")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+PrintScreen", 20)
+        _settings_wait_after(log, mark, r"snipping: saved ", 20)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: winshell931 -> apercu reel au survol, magnetisme entre fenetres, animations ouverture/fermeture/reduction/agrandissement avec captures avant/apres, Win+Space/Win+Home/Win+Ctrl+bureaux/Win+PrintScreen")
+
+
 def run_lot44keys_scenario(iso, shot=None):
     """Lot 44: keyboard - real Alt+Tab preview, Win+D/E/L and Ctrl+Shift+Esc."""
     disk = _fresh_disk("lot44keys")
@@ -38446,6 +38597,9 @@ def main():
         return
     if sc == "lot44win":
         run_lot44win_scenario(iso, shot)
+        return
+    if sc == "winshell931":
+        run_winshell931_scenario(iso, shot)
         return
     if sc == "lot44keys":
         run_lot44keys_scenario(iso, shot)

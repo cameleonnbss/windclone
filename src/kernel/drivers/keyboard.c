@@ -432,16 +432,41 @@ static void keyboard_decode(uint8_t sc)
          * keeps the release that ends the chord from opening the start menu,
          * exactly as Win+D does. Arrow releases (E0 CB/CD/C8/D0) fall through
          * to the make-only guard and are dropped without a second event. */
-        if (win_down) {
-            int ev = WC_SYS_NONE;
-            if (sc == 0x4B)       ev = WC_SYS_SNAP_LEFT;
-            else if (sc == 0x4D)  ev = WC_SYS_SNAP_RIGHT;
-            else if (sc == 0x48)  ev = WC_SYS_SNAP_UP;
-            else if (sc == 0x50)  ev = WC_SYS_SNAP_DOWN;
-            if (ev != WC_SYS_NONE) {
-                sys_push(ev);
+        if (win_down && (sc & 0x80) == 0) {
+            /* Win+Ctrl+Left/Right switches virtual desktops; the virtual
+             * desktop chords must be claimed before the plain Win+arrow
+             * snap below or they would tile the window instead. */
+            if (ctrl_down && sc == 0x4B) {
+                sys_push(WC_SYS_PREVDESKTOP);
                 win_chord = 1;
                 return;
+            }
+            if (ctrl_down && sc == 0x4D) {
+                sys_push(WC_SYS_NEXTDESKTOP);
+                win_chord = 1;
+                return;
+            }
+            if (sc == 0x47) {                 /* Win+Home */
+                sys_push(WC_SYS_MINIMIZE_OTHERS);
+                win_chord = 1;
+                return;
+            }
+            if (sc == 0x37) {                 /* Win+PrintScreen */
+                sys_push(WC_SYS_PRINTSCREEN);
+                win_chord = 1;
+                return;
+            }
+            if (!ctrl_down && !shift_down) {
+                int ev = WC_SYS_NONE;
+                if (sc == 0x4B)       ev = WC_SYS_SNAP_LEFT;
+                else if (sc == 0x4D)  ev = WC_SYS_SNAP_RIGHT;
+                else if (sc == 0x48)  ev = WC_SYS_SNAP_UP;
+                else if (sc == 0x50)  ev = WC_SYS_SNAP_DOWN;
+                if (ev != WC_SYS_NONE) {
+                    sys_push(ev);
+                    win_chord = 1;
+                    return;
+                }
             }
         }
         /* Delete in Explorer moves the selected file to the Recycle Bin. The
@@ -651,6 +676,15 @@ static void keyboard_decode(uint8_t sc)
     }
     if (base == 0x11 && alt_down && ctrl_down) {
         sys_push(WC_SYS_WALLPAPER);
+        return;
+    }
+    /* Win+Space switches the keyboard layout (AZERTY/QWERTY), the same
+     * action as clicking the language indicator in the notification area. */
+    if (base == 0x39 && win_down && !alt_down && !ctrl_down && !shift_down &&
+        !desktop_run_is_open()) {
+        sys_push(WC_SYS_LANG_SWITCH);
+        win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+D shows the desktop, the third chord the window manager owns. The

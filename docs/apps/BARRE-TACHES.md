@@ -185,3 +185,49 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Lot coquille 0.1.936 (issue #439)
+
+La barre des taches et les fenetres sont completees par des effets reels,
+prouves par captures avant/apres sur l'ISO 0.1.936.
+
+- **Magnetisme entre fenetres** : pendant le glisser d'une fenetre flottante,
+  ses bords sont attires (seuil 12 px) sur les bords d'une autre fenetre visible
+  (coller a gauche/droite/haut/bas ou aligner). Les bords de l'ecran restent
+  prioritaires pour les dispositions Aero Snap. Journal
+  `wm: snap magnet win=<id> other=<id> x=<x> y=<y>`.
+- **Apercu au survol** : la carte de la barre des taches montre l'image reelle
+  de la fenetre (rendu `wm: thumbnail preview win=<id> w=<l> h=<h>`, carte
+  `wm: tasktip show <titre>`), pas une icone generique.
+- **Animations** : ouverture (`wm: open anim start win=<id>`), fermeture
+  (`wm: window closing` puis reduction), reduction (glissade vers la barre) et
+  agrandissement/restauration (morphisme du rectangle sur 220 ms,
+  `wm: max anim start from=... to=...`, `wm: max anim done`). Correction reelle :
+  la reduction avance desormais a chaque image et efface `anim_min` a la fin,
+  sinon un clignotement de curseur pouvait laisser la fenetre peinte.
+- **Raccourcis Windows ajoutes** : `Win+Espace` bascule la disposition du
+  clavier (AZERTY/QWERTY, journal `wm: lang ...`), `Win+Home` minimise les
+  autres fenetres en gardant l'active (`wm: windows minimized others=N`),
+  `Win+Ctrl+Gauche/Droite` change de bureau virtuel (corrige : les fleches
+  agrandies etaient auparavant capturees par Aero Snap avant le bureau virtuel),
+  et `Win+Impr.ecran` capture tout l'ecran (`snipping: saved ...`).
+- **Batterie** : aucun pilote ACPI batterie dans le noyau, donc l'affichage
+  reste honnete (« Aucune batterie detectee », icone absente). Aucune valeur
+  inventee n'est ajoutee.
+
+Preuve QEMU sur l'ISO reconstruite 0.1.936
+(sha256 `16c8d6ea2b3ef350fd51aa1af05024897a094852ed9bf7c2efb04d0482d158b9`) :
+
+```sh
+PATH=/tmp/bin:$PATH timeout 285 python3 tools/qemu/qemu-desktop.py windclone.iso winshell931 /tmp/wc-winshell931-final.png
+ok: winshell931 -> apercu reel au survol, magnetisme entre fenetres, animations ouverture/fermeture/reduction/agrandissement avec captures avant/apres, Win+Space/Win+Home/Win+Ctrl+bureaux/Win+PrintScreen
+```
+
+Captures avant/apres (QEMU 1024x768, memoire 768 Mo car l'initrd de main
+contient `rootfs/tmp/lot23big.txt`) : `/tmp/wc-winshell931-avant.png`,
+`open-after.png`, `preview.png`, `magnet-before.png`, `magnet-after.png`,
+`maximize-before.png`, `maximize-after.png`, `minimize-before.png`,
+`minimize-after.png`, `close-before.png`, `close-after.png`, et les images
+intermediaires `*-mid.png`. Ecarts moyens RVB mesures : ouverture 60,95,
+magnetisme 22,31, agrandissement 36,16, reduction 32,03, fermeture 59,17.
+
