@@ -250,6 +250,12 @@ static const char *item_name(int id)
     case WC_I_DIAMOND_CHESTPLATE: return "Plastron en diamant";
     case WC_I_DIAMOND_LEGGINGS: return "Jambières en diamant";
     case WC_I_DIAMOND_BOOTS: return "Bottes en diamant";
+    /* lot 0.1.962: gold armor and the dungeon monster spawner */
+    case WC_I_GOLD_HELMET: return "Casque en or";
+    case WC_I_GOLD_CHESTPLATE: return "Plastron en or";
+    case WC_I_GOLD_LEGGINGS: return "Jambières en or";
+    case WC_I_GOLD_BOOTS: return "Bottes en or";
+    case WC_B_SPAWNER: return "Spawner de monstres";
     case WC_B_ENCHANTING_TABLE: return "Table d'enchantement";
     case WC_B_LAPIS_ORE: return "Minerai de lapis";
     case WC_B_NETHER_WART: return "Verrue du Nether";
@@ -1958,13 +1964,14 @@ int wcui_set_selected_enchant(int lvl) {
     return 1;
 }
 int wcui_armor_equip_set(int tier) {
-    static const int ids[4][4] = {
+    static const int ids[5][4] = {
         { 0, 0, 0, 0 },
         { WC_I_LEATHER_HELMET, WC_I_LEATHER_CHESTPLATE, WC_I_LEATHER_LEGGINGS, WC_I_LEATHER_BOOTS },
         { WC_I_IRON_HELMET, WC_I_IRON_CHESTPLATE, WC_I_IRON_LEGGINGS, WC_I_IRON_BOOTS },
         { WC_I_DIAMOND_HELMET, WC_I_DIAMOND_CHESTPLATE, WC_I_DIAMOND_LEGGINGS, WC_I_DIAMOND_BOOTS },
+        { WC_I_GOLD_HELMET, WC_I_GOLD_CHESTPLATE, WC_I_GOLD_LEGGINGS, WC_I_GOLD_BOOTS },
     };
-    if (tier < 0 || tier > 3) return 0;
+    if (tier < 0 || tier > 4) return 0;
     for (int i = 0; i < 4; i++) {
         int id = ids[tier][i];
         g_inv.aid[i] = id;

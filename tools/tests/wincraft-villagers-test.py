@@ -169,7 +169,7 @@ def run(proc):
     check(r"wincraft: cheat give \d+ 25\b", "/give wheat 25 gives 25 wheat", 8, pos)
     pos = len(log_text())
     m.type_text("/give emerald 4\n")
-    check(r"wincraft: cheat give 253 4\b", "/give emerald 4 gives 4 emeralds (item 253)", 8, pos)
+    check(r"wincraft: cheat give 254 4\b", "/give emerald 4 gives 4 emeralds (item 254)", 8, pos)
     pos = len(log_text())
     m.type_text("/mob pig 2\n")
     wait_for(r"wincraft: mob spawn pig dist=2 .*\n", 8, pos)
@@ -242,7 +242,7 @@ def run(proc):
     # the starter kit already holds 2 bread)
     p = len(log_text())
     click_at(btn_x, btn_y)
-    check(r"wincraft: villager trade offer=1 in=\d+ x20 out=253 x1 emerald=5 wheat=5 bread=2 iron_pickaxe=0\b",
+    check(r"wincraft: villager trade offer=1 in=\d+ x20 out=254 x1 emerald=5 wheat=5 bread=2 iron_pickaxe=0\b",
           "the Echanger button trades 20 wheat for 1 emerald", 8, p)
 
     # offer 2: 1 emerald -> 3 bread
@@ -251,7 +251,7 @@ def run(proc):
     check(r"wincraft: villager trade select offer=2", "clicking the second row selects offer 2", 6, p)
     p = len(log_text())
     click_at(btn_x, btn_y)
-    check(r"wincraft: villager trade offer=2 in=253 x1 out=\d+ x3 emerald=4 wheat=5 bread=5 iron_pickaxe=0\b",
+    check(r"wincraft: villager trade offer=2 in=254 x1 out=\d+ x3 emerald=4 wheat=5 bread=5 iron_pickaxe=0\b",
           "1 emerald gives 3 bread", 8, p)
 
     # offer 3: 3 emeralds -> 1 iron pickaxe, then a refused trade
@@ -260,7 +260,7 @@ def run(proc):
     check(r"wincraft: villager trade select offer=3", "clicking the third row selects offer 3", 6, p)
     p = len(log_text())
     click_at(btn_x, btn_y)
-    check(r"wincraft: villager trade offer=3 in=253 x3 out=\d+ x1 emerald=1 wheat=5 bread=5 iron_pickaxe=1\b",
+    check(r"wincraft: villager trade offer=3 in=254 x3 out=\d+ x1 emerald=1 wheat=5 bread=5 iron_pickaxe=1\b",
           "3 emeralds give 1 iron pickaxe", 8, p)
     p = len(log_text())
     click_at(btn_x, btn_y)
@@ -273,7 +273,7 @@ def run(proc):
     check(r"wincraft: villager trade select offer=2", "W moves the selection up to offer 2", 6, p)
     p = len(log_text())
     m.type_text("\n")
-    check(r"wincraft: villager trade offer=2 in=253 x1 out=\d+ x3 emerald=0 wheat=5 bread=8 iron_pickaxe=1\b",
+    check(r"wincraft: villager trade offer=2 in=254 x1 out=\d+ x3 emerald=0 wheat=5 bread=8 iron_pickaxe=1\b",
           "Enter trades the selected offer (1 emerald -> 3 bread)", 8, p)
     p = len(log_text())
     m.type_text("e")

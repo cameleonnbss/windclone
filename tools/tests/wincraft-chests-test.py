@@ -40,10 +40,10 @@ fails = []
 
 # allowed village chest loot ids (see wincraft_items.h / wc_village_chest_loot)
 LOOT_IDS = {
-    176: "bread", 204: "wheat", 254: "apple", 255: "carrot", 256: "potato",
-    177: "coal", 178: "iron ingot", 181: "iron pickaxe", 186: "iron sword",
-    191: "iron axe", 196: "iron shovel", 201: "iron hoe", 253: "emerald",
-    212: "bucket",
+    177: "bread", 205: "wheat", 255: "apple", 256: "carrot", 257: "potato",
+    178: "coal", 179: "iron ingot", 182: "iron pickaxe", 187: "iron sword",
+    192: "iron axe", 197: "iron shovel", 202: "iron hoe", 254: "emerald",
+    213: "bucket",
 }
 
 

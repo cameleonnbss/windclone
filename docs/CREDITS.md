@@ -2218,3 +2218,19 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `docs/screenshots/wincraft-0.1.958-village.png` sont des captures d'ecran
   du jeu, qui contiennent le monde, les mobs et l'interface dessines par
   WinCraft a partir des ressources deja listees ci-dessus.
+
+## Lot WinCraft 0.1.962 (donjons complets, textures d'armure par piece, villageois lies)
+
+- Aucune nouvelle ressource externe : la tuile du spawner de monstres
+  (`T_SPAWNER`) est une teinte de la tuile cobblestone CC0 deja presente,
+  avec une grille de barreaux dessinee par le jeu ; les seize tuiles
+  d'armure (casque, casque avant, plastron, jambieres, bottes en cuir, fer,
+  diamant et or) sont des textures 16x16 procedurales dessinees par
+  `armor_tex_build` dans `wincraft_draw.inc` ; les icones d'armure en or
+  sont des teintes des icones d'armure en fer CC0 deja presentes. Le lit,
+  la terre labouree, le ble, le fourneau, la bibliotheque et l'alambic des
+  maisons de village reutilisent des blocs et des tuiles deja listes
+  ci-dessus. Aucune texture, aucun son, aucun modele tiers.
+- La capture `docs/screenshots/wincraft-0.1.962-village.png` est une capture
+  d'ecran du jeu, qui contient le monde, les mobs et l'interface dessines par
+  WinCraft a partir des ressources deja listees ci-dessus.

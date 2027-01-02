@@ -219,7 +219,10 @@ def run(proc):
         fail("a dungeon chest is available to open")
         return
     rx, ry, rz = [int(v) for v in drooms[0]]
-    cx, cy, cz = [int(v) for v in dchests[0]]
+    # lot 0.1.962: a dungeon holds five chests in three rooms; open the chest
+    # of the entry room the player teleports into (the nearest one)
+    cbest = min(dchests, key=lambda c: abs(int(c[0]) - rx) + abs(int(c[1]) - ry) + abs(int(c[2]) - rz))
+    cx, cy, cz = [int(v) for v in cbest]
     p = len(log_text())
     m.type_text("/tp %d %d %d\n" % (rx, ry + 1, rz))
     check(r"wincraft: cheat tp %d,%d,%d\b" % (rx, ry + 1, rz),

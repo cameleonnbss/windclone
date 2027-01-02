@@ -41,6 +41,7 @@ inline int stack_max(int id) {
     /* lot 0.1.883: bow, shield, shears and armor never stack, like Minecraft */
     if (id == WC_I_BOW || id == WC_I_SHIELD || id == WC_I_SHEARS) return 1;
     if (id >= WC_I_LEATHER_HELMET && id <= WC_I_DIAMOND_BOOTS) return 1;
+    if (id >= WC_I_GOLD_HELMET && id <= WC_I_GOLD_BOOTS) return 1;
     return WC_STACK_MAX;
 }
 
@@ -108,32 +109,51 @@ inline int food_value(int id) {
     }
 }
 
-/* Lot 0.1.883: armor slots (0 helmet, 1 chestplate, 2 leggings, 3 boots),
- * defense points, durability and the Protection enchant level stored per
- * worn piece. Minecraft numbers: leather 1/3/2/1, iron 2/6/5/2, diamond
- * 3/8/6/3; durability 55/80/75/65, 165/240/225/195, 363/528/495/429. */
+/* Lot 0.1.883 (0.1.962 adds gold): armor slots (0 helmet, 1 chestplate,
+ * 2 leggings, 3 boots), defense points, durability and the Protection
+ * enchant level stored per worn piece. Minecraft numbers: leather 1/3/2/1,
+ * iron 2/6/5/2, diamond 3/8/6/3, gold 2/5/3/1; durability 55/80/75/65,
+ * 165/240/225/195, 363/528/495/429, 77/112/105/91. */
 inline int armor_slot_of(int id) {
     switch (id) {
-    case WC_I_LEATHER_HELMET: case WC_I_IRON_HELMET: case WC_I_DIAMOND_HELMET: return 0;
-    case WC_I_LEATHER_CHESTPLATE: case WC_I_IRON_CHESTPLATE: case WC_I_DIAMOND_CHESTPLATE: return 1;
-    case WC_I_LEATHER_LEGGINGS: case WC_I_IRON_LEGGINGS: case WC_I_DIAMOND_LEGGINGS: return 2;
-    case WC_I_LEATHER_BOOTS: case WC_I_IRON_BOOTS: case WC_I_DIAMOND_BOOTS: return 3;
+    case WC_I_LEATHER_HELMET: case WC_I_IRON_HELMET: case WC_I_DIAMOND_HELMET:
+    case WC_I_GOLD_HELMET: return 0;
+    case WC_I_LEATHER_CHESTPLATE: case WC_I_IRON_CHESTPLATE: case WC_I_DIAMOND_CHESTPLATE:
+    case WC_I_GOLD_CHESTPLATE: return 1;
+    case WC_I_LEATHER_LEGGINGS: case WC_I_IRON_LEGGINGS: case WC_I_DIAMOND_LEGGINGS:
+    case WC_I_GOLD_LEGGINGS: return 2;
+    case WC_I_LEATHER_BOOTS: case WC_I_IRON_BOOTS: case WC_I_DIAMOND_BOOTS:
+    case WC_I_GOLD_BOOTS: return 3;
+    default: return -1;
+    }
+}
+/* Material of an armor piece: 0 leather, 1 iron, 2 diamond, 3 gold. */
+inline int armor_mat_of(int id) {
+    switch (id) {
+    case WC_I_LEATHER_HELMET: case WC_I_LEATHER_CHESTPLATE:
+    case WC_I_LEATHER_LEGGINGS: case WC_I_LEATHER_BOOTS: return 0;
+    case WC_I_IRON_HELMET: case WC_I_IRON_CHESTPLATE:
+    case WC_I_IRON_LEGGINGS: case WC_I_IRON_BOOTS: return 1;
+    case WC_I_DIAMOND_HELMET: case WC_I_DIAMOND_CHESTPLATE:
+    case WC_I_DIAMOND_LEGGINGS: case WC_I_DIAMOND_BOOTS: return 2;
+    case WC_I_GOLD_HELMET: case WC_I_GOLD_CHESTPLATE:
+    case WC_I_GOLD_LEGGINGS: case WC_I_GOLD_BOOTS: return 3;
     default: return -1;
     }
 }
 inline int armor_def(int id) {
-    static const int d[3][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 }, { 3, 8, 6, 3 } };
-    int s = armor_slot_of(id), m;
-    if (s < 0) return 0;
-    m = id >= WC_I_DIAMOND_HELMET ? 2 : id >= WC_I_IRON_HELMET ? 1 : 0;
+    static const int d[4][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 },
+                                 { 3, 8, 6, 3 }, { 2, 5, 3, 1 } };
+    int s = armor_slot_of(id), m = armor_mat_of(id);
+    if (s < 0 || m < 0) return 0;
     return d[m][s];
 }
 inline int item_max_dur(int id) {
-    static const int ad[3][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
-                                  { 363, 528, 495, 429 } };
+    static const int ad[4][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
+                                  { 363, 528, 495, 429 }, { 77, 112, 105, 91 } };
     int s = armor_slot_of(id);
     if (s >= 0) {
-        int m = id >= WC_I_DIAMOND_HELMET ? 2 : id >= WC_I_IRON_HELMET ? 1 : 0;
+        int m = armor_mat_of(id);
         return ad[m][s];
     }
     if (id == WC_I_BOW) return 384;          /* Minecraft bow durability */
@@ -260,8 +280,9 @@ inline int wc_can_plant_wart(int target)
 }
 inline int armor_tier_of(int id)
 {
-    if (armor_slot_of(id) < 0) return 0;
-    return id >= WC_I_DIAMOND_HELMET ? 3 : id >= WC_I_IRON_HELMET ? 2 : 1;
+    int m = armor_mat_of(id);
+    if (m < 0) return 0;
+    return m == 3 ? 4 : m + 1;     /* 1 leather, 2 iron, 3 diamond, 4 gold */
 }
 
 /* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
@@ -610,17 +631,18 @@ public:
         { int p[9] = { 0, WC_I_BOOK, 0, WC_I_DIAMOND, WC_B_OBSIDIAN, WC_I_DIAMOND,
                        WC_B_OBSIDIAN, WC_B_OBSIDIAN, WC_B_OBSIDIAN };
           add_shaped("Table d'enchantement", WC_B_ENCHANTING_TABLE, 1, p); }
-        static const int amat[3] = { WC_I_LEATHER, WC_I_IRON_INGOT, WC_I_DIAMOND };
-        static const int ahelm[3] = { WC_I_LEATHER_HELMET, WC_I_IRON_HELMET, WC_I_DIAMOND_HELMET };
-        static const int achest[3] = { WC_I_LEATHER_CHESTPLATE, WC_I_IRON_CHESTPLATE, WC_I_DIAMOND_CHESTPLATE };
-        static const int alegs[3] = { WC_I_LEATHER_LEGGINGS, WC_I_IRON_LEGGINGS, WC_I_DIAMOND_LEGGINGS };
-        static const int aboots[3] = { WC_I_LEATHER_BOOTS, WC_I_IRON_BOOTS, WC_I_DIAMOND_BOOTS };
-        static const char *const aname[3][4] = {
+        static const int amat[4] = { WC_I_LEATHER, WC_I_IRON_INGOT, WC_I_DIAMOND, WC_I_GOLD_INGOT };
+        static const int ahelm[4] = { WC_I_LEATHER_HELMET, WC_I_IRON_HELMET, WC_I_DIAMOND_HELMET, WC_I_GOLD_HELMET };
+        static const int achest[4] = { WC_I_LEATHER_CHESTPLATE, WC_I_IRON_CHESTPLATE, WC_I_DIAMOND_CHESTPLATE, WC_I_GOLD_CHESTPLATE };
+        static const int alegs[4] = { WC_I_LEATHER_LEGGINGS, WC_I_IRON_LEGGINGS, WC_I_DIAMOND_LEGGINGS, WC_I_GOLD_LEGGINGS };
+        static const int aboots[4] = { WC_I_LEATHER_BOOTS, WC_I_IRON_BOOTS, WC_I_DIAMOND_BOOTS, WC_I_GOLD_BOOTS };
+        static const char *const aname[4][4] = {
             { "Casque en cuir", "Tunique en cuir", "Pantalon en cuir", "Bottes en cuir" },
             { "Casque en fer", "Plastron en fer", "Jambières en fer", "Bottes en fer" },
             { "Casque en diamant", "Plastron en diamant", "Jambières en diamant", "Bottes en diamant" },
+            { "Casque en or", "Plastron en or", "Jambières en or", "Bottes en or" },
         };
-        for (int m = 0; m < 3; m++) {
+        for (int m = 0; m < 4; m++) {
             int mm = amat[m];
             { int p[9] = { mm, mm, mm, mm, 0, mm, 0, 0, 0 };
               add_shaped(aname[m][0], ahelm[m], 1, p); }

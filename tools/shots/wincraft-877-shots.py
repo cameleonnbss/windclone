@@ -105,7 +105,7 @@ def run(proc):
     m.type_text("/time set 6000\n")
     time.sleep(0.4)
     m.type_text("/give arrow 8\n")
-    wait_for(r"wincraft: cheat give 216 8\b", 10, p)
+    wait_for(r"wincraft: cheat give 217 8\b", 10, p)
     m.type_text("/mob villager 3\n")
     wait_for(r"wincraft: mob spawn villager dist=3", 10, p)
     m.type_text("/hold bow 1\n")

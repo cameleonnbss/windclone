@@ -105,6 +105,11 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "iron_leggings", WC_I_IRON_LEGGINGS }, { "iron_boots", WC_I_IRON_BOOTS },
         { "diamond_helmet", WC_I_DIAMOND_HELMET }, { "diamond_chestplate", WC_I_DIAMOND_CHESTPLATE },
         { "diamond_leggings", WC_I_DIAMOND_LEGGINGS }, { "diamond_boots", WC_I_DIAMOND_BOOTS },
+        /* lot 0.1.962: gold armor and the dungeon monster spawner */
+        { "gold_helmet", WC_I_GOLD_HELMET }, { "gold_chestplate", WC_I_GOLD_CHESTPLATE },
+        { "gold_leggings", WC_I_GOLD_LEGGINGS }, { "gold_boots", WC_I_GOLD_BOOTS },
+        { "spawner", WC_B_SPAWNER }, { "monster_spawner", WC_B_SPAWNER },
+        { "cage", WC_B_SPAWNER },
         { "enchanting_table", WC_B_ENCHANTING_TABLE }, { "table_enchantement", WC_B_ENCHANTING_TABLE },
         /* lot 0.1.893: lapis ore and nether wart */
         { "lapis_ore", WC_B_LAPIS_ORE }, { "minerai_de_lapis", WC_B_LAPIS_ORE },
@@ -375,6 +380,7 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (t1[0] == 'i' && t1[1] == 'r' && t1[2] == 'o' && t1[3] == 'n' && t1[4] == 0) out->a = 2;
         else if (t1[0] == 'l' && t1[1] == 'e' && t1[2] == 'a' && t1[3] == 't' && t1[4] == 'h' && t1[5] == 'e' && t1[6] == 'r' && t1[7] == 0) out->a = 1;
         else if (t1[0] == 'd' && t1[1] == 'i' && t1[2] == 'a' && t1[3] == 'm' && t1[4] == 'o' && t1[5] == 'n' && t1[6] == 'd' && t1[7] == 0) out->a = 3;
+        else if (t1[0] == 'g' && t1[1] == 'o' && t1[2] == 'l' && t1[3] == 'd' && t1[4] == 0) out->a = 4;
         else if (t1[0] == 'o' && t1[1] == 'f' && t1[2] == 'f' && t1[3] == 0) out->a = 0;
         else return 2;
         return 0;
@@ -434,7 +440,8 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
             else if (t2[0] == 'i' && t2[1] == 'r' && t2[2] == 'o' && t2[3] == 'n' && t2[4] == 0) out->a = 2;
             else if (t2[0] == 'd' && t2[1] == 'i' && t2[2] == 'a' && t2[3] == 'm' &&
                      t2[4] == 'o' && t2[5] == 'n' && t2[6] == 'd' && t2[7] == 0) out->a = 3;
-            else if (!wc_cheat_int(t2, &out->a) || out->a < 1 || out->a > 3) return 2;
+            else if (t2[0] == 'g' && t2[1] == 'o' && t2[2] == 'l' && t2[3] == 'd' && t2[4] == 0) out->a = 4;
+            else if (!wc_cheat_int(t2, &out->a) || out->a < 1 || out->a > 4) return 2;
         }
         return 0;
     }

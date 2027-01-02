@@ -55,11 +55,19 @@
  * 60 s plus disques et reseau lus du noyau, Demarrage persistant /startup.ini,
  * Utilisateurs avec session courante, taille minimale de fenetre ; scenario
  * QEMU taskmgr ; base main 0.1.957. */
+/* 0.1.962 : WinCraft — donjons enterres complets (3 salles, 2 couloirs 3x3,
+ * escalier et porte d'entree en surface, spawner de monstres dans la salle
+ * 9x9, 5 coffres, genere par graine), armure en vraies textures par piece
+ * (casque, plastron, jambieres, bottes) sur le modele du joueur et des mobs
+ * avec cuir/fer/diamant/or (objets d'or et recettes, 77/112/105/91, 2/5/3/1),
+ * villageois lies a leur maison (lit, metier : fermier, armurier, bibliothecaire,
+ * clerc) avec routine jour/nuit, bloc spawner de monstre, capture de village
+ * en vue d'ensemble. */
 /* 0.1.958 : WinCraft — index des coffres par chunk reconstruit au chargement
  * (coffres hors fenetre et chunks partages conserves), armure des mobs
  * (cuir/fer/diamant, reduction, usure, lacher, rendu), villages a chemins et
  * quatre maisons avec un villageois par maison, donjons enterres a coffres et
  * butin Java ; arene large du tas noyau portee a 112 Mio pour les buffers
  * WinCraft alloues depuis 0.1.953 ; base main 0.1.957. */
-#define WC_VERSION "0.1.959"
+#define WC_VERSION "0.1.962"
 #endif

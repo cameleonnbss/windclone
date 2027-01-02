@@ -1670,6 +1670,109 @@ static void draw_mob_box(const uint32_t *tex, const uint32_t *btex, fix mx, fix 
     }
 }
 
+/* lot 0.1.962: real armor textures, one 16x16 tile per piece and material.
+ * Each piece has its own pattern: helmet shell with a rim and rivets, and a
+ * front tile with the open face window; chestplate with a neck opening and
+ * a belt; leggings with knee guards; boots with a cuff and a dark sole.
+ * Materials: 1 leather, 2 iron, 3 diamond, 4 gold. Transparent texels (0)
+ * are cut out by the rasterizer, so the face and the neck show through. */
+static uint32_t wc_armor_tex[5][5][256];   /* [tier][piece 0..3, 4 = helmet front] */
+static int wc_armor_tex_ready;
+static void armor_tex_build(void)
+{
+    if (wc_armor_tex_ready) return;
+    wc_armor_tex_ready = 1;
+    static const int pal[5][3][3] = {
+        { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } },
+        { { 92, 58, 34 }, { 150, 98, 62 }, { 198, 144, 98 } },       /* leather */
+        { { 118, 122, 130 }, { 200, 204, 212 }, { 246, 248, 253 } }, /* iron */
+        { { 34, 132, 136 }, { 84, 218, 212 }, { 172, 248, 240 } },   /* diamond */
+        { { 162, 116, 20 }, { 244, 202, 60 }, { 255, 240, 150 } },   /* gold */
+    };
+    for (int t = 1; t <= 4; t++)
+        for (int p = 0; p < 5; p++)
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++) {
+                    int on = 1, sh = 1;      /* sh: 0 dark, 1 base, 2 light */
+                    if (p == 0) {            /* helmet shell: rim + rivets */
+                        if (y < 2 || y > 13) sh = 0;
+                        else if (y >= 5 && y <= 10 && (x == 2 || x == 13)) sh = 0;
+                        else if ((y == 3 || y == 11) && (x & 1) == 0) sh = 2;
+                        else if (x == 0 || x == 15) sh = 0;
+                    } else if (p == 4) {     /* helmet front: open face window */
+                        if (y >= 4 && y <= 13 && x >= 3 && x <= 12) on = 0;
+                        else if (y < 2 || y > 13) sh = 0;
+                        else if (x <= 2 || x >= 13) sh = (y == 3 || y == 11) ? 2 : 1;
+                    } else if (p == 1) {     /* chestplate: neck, belt, plates */
+                        if (y <= 1 && x >= 6 && x <= 9) on = 0;
+                        else if (y >= 13) sh = 0;
+                        else if (y == 12) sh = 2;
+                        else if (x == 0 || x == 15) sh = 0;
+                        else if ((x == 3 || x == 12) && y >= 3 && y <= 10) sh = (y & 1) ? 2 : 0;
+                        else if (y == 4 || y == 5) sh = 2;
+                    } else if (p == 2) {     /* leggings: knees + seam */
+                        if ((x == 7 || x == 8) && y >= 3) on = 0;
+                        else if (y < 2) sh = 0;
+                        else if (y == 2) sh = 2;
+                        else if (y == 8 || y == 9) sh = 2;
+                        else if (x == 0 || x == 15) sh = 0;
+                    } else {                 /* boots: cuff + dark sole */
+                        if (y >= 13) sh = 0;
+                        else if (y <= 2) sh = 2;
+                        else if ((x == 0 || x == 15) || (y == 3 && x > 0 && x < 15)) sh = 0;
+                        else if (y == 6 && (x & 1)) sh = 0;
+                    }
+                    if (!on) { wc_armor_tex[t][p][y * 16 + x] = 0; continue; }
+                    int r = pal[t][sh][0], g = pal[t][sh][1], b = pal[t][sh][2];
+                    /* light diagonal sheen on the base metal */
+                    if (sh == 1 && ((x + y) & 7) == 1) {
+                        r = r * 112 / 100; g = g * 112 / 100; b = b * 112 / 100;
+                        if (r > 255) r = 255;
+                        if (g > 255) g = 255;
+                        if (b > 255) b = 255;
+                    }
+                    wc_armor_tex[t][p][y * 16 + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                }
+}
+/* Worn armor overlay around the humanoid model (mob or player). Boxes are
+ * half a 1/16 block larger than the body parts, in 1/32 block units:
+ * helmet over the head (front tile with the face opening), chestplate over
+ * the torso and the upper arms (short sleeves), leggings over both legs
+ * (with a gap between them) and boots at the feet. */
+#define APX(n) ((fix)(n) * 2048)
+static void draw_armor_set(fix mx, fix my, fix mz, int cs, int sn, int light, const int tier[4])
+{
+    if (!tier[0] && !tier[1] && !tier[2] && !tier[3]) return;
+    armor_tex_build();
+    if (tier[0]) {
+        draw_mob_box(wc_armor_tex[tier[0]][4], wc_armor_tex[tier[0]][0], mx, my, mz,
+                     APX(-9), APX(43), APX(-9), APX(9), APX(61), APX(9), cs, sn, light);
+    }
+    if (tier[1]) {
+        const uint32_t *ct = wc_armor_tex[tier[1]][1];
+        draw_mob_box(ct, ct, mx, my, mz,
+                     APX(-8), APX(21), APX(-5), APX(8), APX(45), APX(5), cs, sn, light);
+        draw_mob_box(ct, ct, mx, my, mz,
+                     APX(-17), APX(21), APX(-5), APX(-8), APX(43), APX(5), cs, sn, light);
+        draw_mob_box(ct, ct, mx, my, mz,
+                     APX(8), APX(21), APX(-5), APX(17), APX(43), APX(5), cs, sn, light);
+    }
+    if (tier[2]) {
+        const uint32_t *lt = wc_armor_tex[tier[2]][2];
+        draw_mob_box(lt, lt, mx, my, mz,
+                     APX(-9), APX(2), APX(-5), APX(-1), APX(23), APX(5), cs, sn, light);
+        draw_mob_box(lt, lt, mx, my, mz,
+                     APX(1), APX(2), APX(-5), APX(9), APX(23), APX(5), cs, sn, light);
+    }
+    if (tier[3]) {
+        const uint32_t *bt = wc_armor_tex[tier[3]][3];
+        draw_mob_box(bt, bt, mx, my, mz,
+                     APX(-9), APX(0), APX(-5), APX(-1), APX(9), APX(5), cs, sn, light);
+        draw_mob_box(bt, bt, mx, my, mz,
+                     APX(1), APX(0), APX(-5), APX(9), APX(9), APX(5), cs, sn, light);
+    }
+}
+
 /* Entity shadow: dark translucent quad on the ground under a mob, shifted
  * away from the sun by the height over the sun elevation (lot 0.1.707).
  * Drawn with the blended pass (view_lzb) over the ground, z-tested. */
@@ -1756,6 +1859,13 @@ static void draw_player_model(void)
                      (fix)p->x1 << 12, (fix)p->y1 << 12, (fix)p->z1 << 12,
                      cs, sn, light);
     }
+    /* lot 0.1.962: the armor worn by the player, same per-piece textured
+     * overlay as the humanoid mobs (leather, iron, diamond or gold) */
+    {
+        int at[4];
+        for (int i = 0; i < 4; i++) at[i] = wcui_armor_tier(i);
+        draw_armor_set(px, py, pz, cs, sn, light, at);
+    }
 }
 
 /* One camera-facing cut-out quad for an arrow stuck in a mob (lot 0.1.883). */
@@ -1815,51 +1925,12 @@ static void draw_mob_model(struct mob *m)
                      (fix)7 << 12, (fix)wtop << 12, (fix)4 << 12,
                      cs, sn, light);
     }
-    /* lot 0.1.958: the armor worn by the mob, drawn as tinted plate boxes
-     * over the body parts in the tier colour (leather brown, iron grey,
-     * diamond cyan): helmet over the head, chestplate, leggings and boots */
-    if (m->armor[0] || m->armor[1] || m->armor[2] || m->armor[3]) {
-        static uint32_t mob_armor_tex[4][256];
-        static int mob_armor_tex_ready;
-        if (!mob_armor_tex_ready) {
-            static const int acol[4][3] = {
-                { 0, 0, 0 }, { 214, 168, 122 }, { 236, 240, 248 }, { 150, 228, 242 }
-            };
-            mob_armor_tex_ready = 1;
-            for (int t = 1; t <= 3; t++)
-                for (int y = 0; y < 16; y++)
-                    for (int x = 0; x < 16; x++) {
-                        int sh = 200;
-                        if (x == 0 || x == 15 || y == 0 || y == 15) sh = 150;
-                        else if ((x == 2 || x == 13) && (y == 2 || y == 13)) sh = 250;
-                        else if (((x + y) & 7) == 0) sh = 180;
-                        int r = acol[t][0] * sh / 255, g = acol[t][1] * sh / 255, b = acol[t][2] * sh / 255;
-                        if (r > 255) r = 255;
-                        if (g > 255) g = 255;
-                        if (b > 255) b = 255;
-                        mob_armor_tex[t][y * 16 + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-                    }
-        }
-        if (m->armor[0])
-            draw_mob_box(mob_armor_tex[m->armor[0]], (const uint32_t *)0, m->x, m->y, m->z,
-                         (fix)(-20480), (fix)24 << 12, (fix)(-20480),
-                         (fix)5 << 12, (fix)31 << 12, (fix)5 << 12, cs, sn, light);
-        if (m->armor[1])
-            draw_mob_box(mob_armor_tex[m->armor[1]], (const uint32_t *)0, m->x, m->y, m->z,
-                         (fix)(-20480), (fix)12 << 12, (fix)(-12288),
-                         (fix)5 << 12, (fix)22 << 12, (fix)3 << 12, cs, sn, light);
-        if (m->armor[2])
-            draw_mob_box(mob_armor_tex[m->armor[2]], (const uint32_t *)0, m->x, m->y, m->z,
-                         (fix)(-20480), (fix)4 << 12, (fix)(-12288),
-                         (fix)5 << 12, (fix)12 << 12, (fix)3 << 12, cs, sn, light);
-        if (m->armor[3]) {
-            draw_mob_box(mob_armor_tex[m->armor[3]], (const uint32_t *)0, m->x, m->y, m->z,
-                         (fix)(-16384), (fix)0 << 12, (fix)(-12288),
-                         (fix)0 << 12, (fix)4 << 12, (fix)3 << 12, cs, sn, light);
-            draw_mob_box(mob_armor_tex[m->armor[3]], (const uint32_t *)0, m->x, m->y, m->z,
-                         (fix)0 << 12, (fix)0 << 12, (fix)(-12288),
-                         (fix)4 << 12, (fix)4 << 12, (fix)3 << 12, cs, sn, light);
-        }
+    /* lot 0.1.962: real per-piece armor textures (helmet, chestplate,
+     * leggings, boots) in leather, iron, diamond or gold on the mob model */
+    {
+        int at[4];
+        for (int ai = 0; ai < 4; ai++) at[ai] = m->armor[ai];
+        draw_armor_set(m->x, m->y, m->z, cs, sn, light, at);
     }
     /* lot 0.1.883: the player's arrows stick out of the mob, visible until
      * the mob dies (up to four) */
@@ -1993,9 +2064,10 @@ static void arm_band(int t0, int t1, fix lift, fix toward,
 static void draw_arm_view(void)
 {
     arm_band(0, 1000, 0, 0, 256, 256, 256, 232);
-    /* armor colours per tier: 1 leather, 2 iron, 3 diamond */
-    static const int acol[4][3] = {
-        { 256, 256, 256 }, { 214, 168, 122 }, { 236, 240, 248 }, { 150, 228, 242 }
+    /* armor colours per tier: 1 leather, 2 iron, 3 diamond, 4 gold */
+    static const int acol[5][3] = {
+        { 256, 256, 256 }, { 214, 168, 122 }, { 236, 240, 248 }, { 150, 228, 242 },
+        { 250, 208, 76 }
     };
     int tier[4];
     for (int i = 0; i < 4; i++) tier[i] = wcui_armor_tier(i);

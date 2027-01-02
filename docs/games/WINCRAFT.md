@@ -3962,3 +3962,82 @@ Base main 0.1.947 (`0bea13ce`).
   durabilite par coup, comme pour le joueur). Les coffres de donjon ne
   conservent pas de butin specifique par structure au-dela du tag `DUNG` ;
   aucune ressource externe nouvelle.
+
+## Lot jeux 0.1.962 : vrais donjons, textures d'armure par piece, villageois lies a leur maison
+
+Base : main 0.1.959 (`a9fa9547`, lot Explorateur) ; version portee a
+**0.1.962** (0.1.960 et 0.1.961 n'existent pas dans ce lot). Les trois points
+faibles du lot 0.1.958 sont corriges, plus la capture de village.
+
+- **Donjons enterres complets** (`build_dungeon`, `dg_room`, `dg_corridor`,
+  `generate_dungeons`) : chaque donjon genere par la graine (grille 128x128,
+  cellule (0,0) toujours a (44,44), profondeur 9 a 16 blocs sous une terre
+  seche) comporte maintenant trois salles (entree 7x7, salle des monstres 9x9,
+  salle au tresor 7x7), deux couloirs de 3 blocs de large et 3 de haut en
+  cobblestone/mossy cobblestone, un escalier de 3 blocs de large sous une
+  porte d'entree en chene abritee par une arche en surface, cinq coffres de
+  butin (deux dans la salle des monstres, deux dans la salle au tresor, un
+  dans l'entree), des torches dans l'entree et le tresor, et un **spawner de
+  monstres** dans la salle 9x9 (`WC_B_SPAWNER`, cage en fer sombre derivee de
+  la tuile cobble CC0, bloc cassable). `spawner_tick` fait apparaitre un
+  zombie ou un squelette sur une case libre de la salle quand le joueur est a
+  moins de 20 blocs (maximum quatre hostiles a moins de 8 blocs). Journaux :
+  `structure dungeon x= y= z= rooms=3 corridors=2 doors=1 depth=N`, `dungeon
+  spawner x= y= z=`, `dungeon chest ...` (5 par donjon), `dungeon spawner
+  spawn zombie|skeleton x= y= z= spawner=x,y,z`. `dchests` porte a 96 entrees.
+- **Armure en vraies textures par piece** (`armor_tex_build`, `draw_armor_set`
+  dans `wincraft_draw.inc`) : les plaques teintees sont remplacees par des
+  tuiles 16x16 procedurals dessinees par le jeu, une par piece et par
+  materiau : casque (bord, rivets, et tuile avant avec fenetre de visage
+  transparente), plastron (ouverture du cou, ceinture, plaques, manches),
+  jambieres (genouilleres, entrejambe decoupe) et bottes (revers, semelle
+  sombre). Materiaux : cuir, fer, diamant et **or** (4e materiau, ajoute aux
+  objets et recettes : casque, plastron, jambieres, bottes en or, 2/5/3/1
+  points, durabilite 77/112/105/91, 11 points pour un ensemble complet). Le
+  surtour est dessine sur le modele du joueur (`draw_player_model`, pieces
+  portees via `wcui_armor_tier`) et sur les mobs humanoides
+  (`draw_mob_model`) ; `/armor gold` et `/armortest <mob> gold` (tier=4)
+  existent. Le bloc spawner etant ajoute avant les objets, tous les ids
+  d'objets sont decales de 1 (ids de blocs inchanges) ; les ids d'or sont
+  ajoutes apres `gunpowder` pour ne pas decaler les autres objets.
+- **Villageois lies a leur maison** (`build_house`, `spawn_village_villagers`,
+  routine dans `update_mobs`) : chaque maison recoit un lit (deux blocs), un
+  metier fixe par la graine (`village_prof` : fermier avec terre labouree et
+  ble mur, armurier avec fourneau, bibliothecaire avec bibliotheque, clerc
+  avec alambic) et deplace la torche au coin libre. Le villageois nait dans
+  sa maison et garde `house`, `prof`, `home`, `bed`, `job` ; jour : il va
+  travailler a son poste (journal `villager work prof=... x= z= house=N`),
+  nuit : il retourne a son lit et dort (`villager sleep x= y= z= house=N`),
+  puis se reveille a l'aube (`villager wake house=N`). Journal de spawn :
+  `village villager spawn x= y= z= village=N house=N prof=... bed=x,y,z
+  job=x,y,z`. Les villageois invoques par `/summon` restent sans maison et
+  errent comme avant.
+- **Capture de village** : `/fly` seul ne retombe plus au sol (l'ancien
+  script envoyait `/gamemode creative` puis `/fly`, ce qui basculait le vol
+  en arriere et faisait chuter la camera). `tools/shots/wincraft-962-shots.py`
+  utilise `/fly` en survol, teleporte la camera au-dessus du carrefour du
+  village de la graine 2024 et ecrit une vue d'ensemble
+  `docs/screenshots/wincraft-0.1.962-village.png` (camera stable a y=52
+  pendant toute la prise de vue, village centre sur le carrefour). Le
+  villageois nait centre dans une case libre a l'ouest du poste de travail
+  (plus de chevauchement avec le lit), les coordonnees locales de sa maison,
+  de son lit et de son poste suivent le glissement de la fenetre, et il est
+  "a son poste" a 1,25 bloc du bloc de metier ou du lit (un lit est solide).
+- **Tests** : `make -j1 test-cxx` rc=0 (`wincraft_logic_test: OK`, 107
+  recettes, ids d'objets/blocs verifies, 4 recettes d'armure en or, `/armor
+  gold` et `/armortest ... gold` parses) ; `wincraft-962-test.py` rc=0
+  (PASS ci-dessus : les 4 materiaux d'armure et leurs points, armure d'or
+  reduisant 8 degats a 4, donjon a 3 salles / 2 couloirs / 1 porte / profondeur
+  9-16, spawner et 5 coffres, 4 villageois lies, sommeil la nuit, reveil et
+  travail le jour, spawner qui fait apparaitre un monstre) ; les tests
+  existants adaptes aux ids d'objets decales de 1 (`wincraft-mobs-test.py`,
+  `wincraft-villagers-test.py`, `wincraft-chests-test.py`,
+  `wincraft-structures-test.py`, `wincraft-world-test.py`,
+  `wincraft-cheats-test.py`) restent PASS. Voir COORDINATION.md pour les
+  comptes et rc exacts du lot.
+- **Limites** : la porte d'entree est en bois et s'ouvre a la main (pas de
+  mecanisme a levier) ; le bloc spawner est cassable, nomme et donnable par `/give spawner`, mais il n'apparait que dans les donjons ; le donjon n'a
+  pas de generateur par type de monstre (zombie ou squelette au hasard) ; les
+  villageois dorment debout a cote du lit, sans animation allongee ni
+  propagation de rumeurs/echanges varies ; les captures restent des captures
+  d'ecran du jeu, sans ressource externe nouvelle.

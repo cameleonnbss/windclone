@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 103);  /* 101 of 0.1.893 + brewing stand and glass bottles (0.1.944) */
+    CHECK(c.n == 107);  /* 103 of 0.1.944 + the four gold armor recipes (0.1.962) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -759,8 +759,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 260);   /* 254 of 0.1.948 + 6 chest/mob items 0.1.951 */
-    CHECK((int)WC_BLOCK_COUNT == 173);   /* 172 of 0.1.893 + brewing stand */
+    CHECK((int)WC_ITEM_COUNT == 265);   /* 260 of 0.1.951 + spawner block shift + 4 gold armor items 0.1.962 */
+    CHECK((int)WC_BLOCK_COUNT == 174);   /* 173 of 0.1.944 + monster spawner 0.1.962 */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
           (int)WC_I_BOOK == (int)WC_I_LAPIS + 1 &&
@@ -786,7 +786,9 @@ int main()
           (int)WC_I_ROTTEN_FLESH == (int)WC_I_POTATO + 1 &&
           (int)WC_I_BONE == (int)WC_I_ROTTEN_FLESH + 1 &&
           (int)WC_I_GUNPOWDER == (int)WC_I_BONE + 1 &&
-          (int)WC_I_GUNPOWDER + 1 == (int)WC_ITEM_COUNT);
+          (int)WC_I_GOLD_HELMET == (int)WC_I_GUNPOWDER + 1 &&
+          (int)WC_I_GOLD_BOOTS == (int)WC_I_GOLD_HELMET + 3 &&
+          (int)WC_I_GOLD_BOOTS + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -875,13 +877,13 @@ int main()
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
         CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
-        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 0 && c.item == WC_I_BOW);
-        CHECK(wc_cheat_parse_line("/give 219 1", &c) == 0 && c.item == WC_I_ARROW);
-        CHECK(wc_cheat_parse_line("/give 241 1", &c) == 0 && c.item == WC_I_NETHER_WART);
-        CHECK(wc_cheat_parse_line("/give 242 1", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
-        CHECK(wc_cheat_parse_line("/give 253 1", &c) == 0 && c.item == WC_I_EMERALD);
-        CHECK(wc_cheat_parse_line("/give 254 1", &c) == 0 && c.item == WC_I_APPLE);
-        CHECK(wc_cheat_parse_line("/give 260 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 219 1", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give 220 1", &c) == 0 && c.item == WC_I_ARROW);
+        CHECK(wc_cheat_parse_line("/give 242 1", &c) == 0 && c.item == WC_I_NETHER_WART);
+        CHECK(wc_cheat_parse_line("/give 243 1", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
+        CHECK(wc_cheat_parse_line("/give 254 1", &c) == 0 && c.item == WC_I_EMERALD);
+        CHECK(wc_cheat_parse_line("/give 255 1", &c) == 0 && c.item == WC_I_APPLE);
+        CHECK(wc_cheat_parse_line("/give 265 1", &c) == 3);
         CHECK(wc_cheat_parse_line("/give apple", &c) == 0 && c.item == WC_I_APPLE);
         CHECK(wc_cheat_parse_line("/give pomme", &c) == 0 && c.item == WC_I_APPLE);
         CHECK(wc_cheat_parse_line("/give carrot", &c) == 0 && c.item == WC_I_CARROT);

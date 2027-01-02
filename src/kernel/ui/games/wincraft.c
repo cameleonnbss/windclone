@@ -250,6 +250,8 @@ enum {
     T_LAPIS_ORE, T_NETHER_WART,
     /* lot 0.1.944: brewing stand tile (colour shift of the CC0 cobble) */
     T_BREWING_STAND,
+    /* lot 0.1.962: monster spawner cage (dark iron tint of the CC0 iron door) */
+    T_SPAWNER,
     TEX_COUNT
 };
 
@@ -400,6 +402,8 @@ static void init_bdef(void)
     bdef[WC_B_NETHER_WART] = (struct blockdef){ T_NETHER_WART, T_NETHER_WART, T_NETHER_WART, 0, 1 };
     /* lot 0.1.944: brewing stand (stone base, pickaxe speed) */
     bdef[WC_B_BREWING_STAND] = (struct blockdef){ T_BREWING_STAND, T_BREWING_STAND, T_BREWING_STAND, 1, 4 };
+    /* lot 0.1.962: monster spawner cage (hard iron cage, pickaxe speed) */
+    bdef[WC_B_SPAWNER] = (struct blockdef){ T_SPAWNER, T_SPAWNER, T_SPAWNER, 1, 12 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -722,15 +726,22 @@ static int vchest_n;
 struct fchest_rec { int ax, ay, az; };
 static struct fchest_rec fchests[64];
 static int fchest_n;
-/* lot 0.1.958: buried dungeons on a 128x128 absolute grid, with their
- * chests (two per room), recorded at generation for the serial logs */
+/* lot 0.1.958 (0.1.962: real multi-room dungeon): buried dungeons on a
+ * 128x128 absolute grid, with their chests, monster spawner, corridors and
+ * entrance door, recorded at generation for the serial logs */
 #define DUNGEON_CELL 128
-struct dungeon_rec { int ax, ay, az; };
+#define DUNGEON_ROOMS 3
+#define DUNGEON_CORRIDORS 2
+#define DUNGEON_DOORS 1
+struct dungeon_rec { int ax, ay, az, depth; };
 static struct dungeon_rec dungeons[16];
 static int dungeon_count, dungeon_nrec;
 struct dchest_rec { int ax, ay, az; };
-static struct dchest_rec dchests[32];
+static struct dchest_rec dchests[96];
 static int dchest_n;
+struct spawner_rec { int ax, ay, az; };
+static struct spawner_rec spawners[8];
+static int spawner_n;
 static int village_path_cells;
 /* house origins relative to the village anchor (5x5 houses, north and south
  * rows around the crossroads at z = az) */
@@ -802,6 +813,12 @@ static void put_path(int ax, int az, uint32_t seed, int stats)
     if (stats && ax >= org_x && ax < org_x + WX && az >= org_z && az < org_z + WZ)
         village_path_cells++;
 }
+/* Profession of the villager of a house, fixed by the seed: 0 farmer,
+ * 1 armorer, 2 librarian, 3 cleric. */
+static int village_prof(int hx, int hz, uint32_t seed)
+{
+    return (int)(hash_u32((uint32_t)hx, (uint32_t)hz, 53, seed) & 3);
+}
 /* One 5x5 house: cobble floor and corners, plank walls, glass windows on
  * the four sides, oak door in the middle of the front wall (front 0 = the
  * -z wall at dz 0, front 1 = the +z wall at dz 4), plank roof, a torch
@@ -831,10 +848,24 @@ static void build_house(int ax, int h0, int az, uint32_t seed, int front)
             }
             put_clip(wx, h0 + 4, wz, WC_B_PLANKS);
         }
-    put_clip(ax + 1, h0 + 1, az + 1, WC_B_TORCH);
     /* lot 0.1.951: a chest against the back wall, on the floor */
     put_clip(ax + 1, h0 + 1, az + 3, WC_B_CHEST);
+    /* lot 0.1.962: a bed for the villager of the house (foot at 1,1 and head
+     * at 2,1, facing +x) and the profession work site at 3,1: farmer wheat
+     * plot (farmland below), armorer furnace, librarian bookshelf, cleric
+     * brewing stand. The torch moves to the free corner 3,3. */
+    put_clip(ax + 1, h0 + 1, az + 1, WC_B_BED_BASE);
+    put_clip(ax + 2, h0 + 1, az + 1, (uint8_t)(WC_B_BED_BASE + 1));
+    int prof = village_prof(ax, az, seed);
+    if (prof == 0) {
+        put_clip(ax + 3, h0, az + 1, WC_B_FARMLAND);
+        put_clip(ax + 3, h0 + 1, az + 1, WC_B_WHEAT_3);
+    } else if (prof == 1) put_clip(ax + 3, h0 + 1, az + 1, WC_B_FURNACE);
+    else if (prof == 2) put_clip(ax + 3, h0 + 1, az + 1, WC_B_BOOKSHELF);
+    else put_clip(ax + 3, h0 + 1, az + 1, WC_B_BREWING_STAND);
+    put_clip(ax + 3, h0 + 1, az + 3, WC_B_TORCH);
 }
+static const char *const village_prof_name[4] = { "farmer", "armorer", "librarian", "cleric" };
 static void record_village(int ax, int h0, int az)
 {
     village_count++;
@@ -902,14 +933,14 @@ static void force_village(uint32_t seed)
         }
 }
 
-/* ---- buried dungeons (lot 0.1.958) ------------------------------------ */
+/* ---- buried dungeons (lot 0.1.958; real layout lot 0.1.962) ----------- */
 static int dungeon_floor(int v)
 {
     return v >= 0 ? v / DUNGEON_CELL : -((-v + DUNGEON_CELL - 1) / DUNGEON_CELL);
 }
 /* A dungeon anchor on the 128x128 grid: one cell in two, and cell (0,0)
- * always holds one at (44,44) near the origin. The room is buried 9 to 16
- * blocks under the ground, only on dry land. */
+ * always holds one at (44,44) near the origin. The dungeon is buried 9 to
+ * 16 blocks under the ground, only on dry land. */
 static int dungeon_anchor(int ci, int cj, uint32_t seed, int *ax, int *az, int *ay)
 {
     uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 211, seed);
@@ -928,30 +959,138 @@ static int dungeon_anchor(int ci, int cj, uint32_t seed, int *ax, int *az, int *
     *ay = y;
     return 1;
 }
-/* A 7x7 buried room: cobblestone and mossy cobblestone walls, floor and
- * ceiling, 3 blocks of air inside, two chests in opposite corners. */
+/* Dungeon block: cobblestone, with a seeded share of mossy cobblestone. */
+static uint8_t dg_wall(int x, int y, int z, uint32_t seed)
+{
+    uint32_t r = hash_u32((uint32_t)x, (uint32_t)z, (uint32_t)(y * 13 + 5), seed);
+    return (r & 3) == 0 ? WC_B_MOSSY_COBBLE : WC_B_COBBLESTONE;
+}
+/* One empty room with floor, ceiling (3 blocks of air inside) and seeded
+ * cobble/mossy walls. */
+static void dg_room(int cx, int ay, int cz, int rx, int rz, uint32_t seed)
+{
+    for (int dx = -rx; dx <= rx; dx++)
+        for (int dz = -rz; dz <= rz; dz++) {
+            int x = cx + dx, z = cz + dz;
+            int edge = dx == -rx || dx == rx || dz == -rz || dz == rz;
+            uint8_t w = dg_wall(x, ay, z, seed);
+            put_clip(x, ay, z, w);
+            for (int y = ay + 1; y <= ay + 3; y++)
+                put_clip(x, y, z, edge ? dg_wall(x, y, z, seed) : WC_B_AIR);
+            put_clip(x, ay + 4, z, dg_wall(x, ay + 4, z, seed));
+        }
+}
+/* Carve an air cell in a wall or the rock around the dungeon. */
+static void dg_carve(int x, int y, int z)
+{
+    put_clip(x, y, z, WC_B_AIR);
+}
+/* A 3-wide, 3-high corridor between two rooms along one axis, with seeded
+ * cobble side walls, floor and ceiling. axis 0: along z (x is the centre),
+ * axis 1: along x (z is the centre). */
+static void dg_corridor(int ax0, int ax1, int c0, int c1, int ay, int axis, uint32_t seed)
+{
+    (void)c1;
+    for (int a = ax0; a <= ax1; a++)
+        for (int e = -1; e <= 1; e++) {
+            int x = axis == 0 ? c0 + e : a;
+            int z = axis == 0 ? a : c0 + e;
+            put_clip(x, ay, z, dg_wall(x, ay, z, seed));
+            for (int y = ay + 1; y <= ay + 3; y++) put_clip(x, y, z, WC_B_AIR);
+            put_clip(x, ay + 4, z, dg_wall(x, ay + 4, z, seed));
+            int sx = axis == 0 ? c0 + (e == 0 ? 0 : (e < 0 ? -2 : 2)) : a;
+            int sz = axis == 0 ? a : c0 + (e == 0 ? 0 : (e < 0 ? -2 : 2));
+            if (e == -1 || e == 1)
+                for (int y = ay + 1; y <= ay + 4; y++)
+                    put_clip(sx, y, sz, dg_wall(sx, y, sz, seed));
+        }
+}
+/* A real buried dungeon generated from the seed: an entry room reached by
+ * a staircase under a surface door, a 3-wide corridor to a 9x9 monster
+ * room (monster spawner in the middle, two chests), a second 3-wide
+ * corridor to a 7x7 treasure room (two chests), one more chest in the
+ * entry room. Writes are clipped to the box being generated, so a strip
+ * prepared for a slide gets the same dungeon. */
 static void build_dungeon(int cx, int cz, int ay, uint32_t seed)
 {
-    for (int dx = -3; dx <= 3; dx++)
-        for (int dz = -3; dz <= 3; dz++) {
-            int x = cx + dx, z = cz + dz;
-            int edge = dx == -3 || dx == 3 || dz == -3 || dz == 3;
-            uint32_t r = hash_u32((uint32_t)x, (uint32_t)z, (uint32_t)(ay * 13 + 5), seed);
-            uint8_t wall = (r & 3) == 0 ? WC_B_MOSSY_COBBLE : WC_B_COBBLESTONE;
-            put_clip(x, ay, z, wall);
-            for (int y = ay + 1; y <= ay + 3; y++) put_clip(x, y, z, edge ? wall : WC_B_AIR);
-            put_clip(x, ay + 4, z, wall);
+    struct colinfo c0;
+    column_info(cx, cz, seed, &c0);
+    int depth = c0.h - ay;
+    if (depth < 9) depth = 9;
+    if (depth > 16) depth = 16;
+    /* three rooms: entry (7x7), monster room (9x9), treasure room (7x7) */
+    dg_room(cx, ay, cz, 3, 3, seed);
+    dg_room(cx, ay, cz - 17, 4, 4, seed);
+    dg_room(cx + 13, ay, cz, 3, 3, seed);
+    /* corridor south: entry room -> monster room (along z) */
+    dg_corridor(cz - 12, cz - 4, cx, 0, ay, 0, seed);
+    for (int x = cx - 1; x <= cx + 1; x++) {
+        for (int y = ay + 1; y <= ay + 3; y++) {
+            dg_carve(x, y, cz - 3);      /* entry south wall */
+            dg_carve(x, y, cz - 13);     /* monster room north wall */
         }
-    put_clip(cx - 2, ay + 1, cz - 2, WC_B_CHEST);
-    put_clip(cx + 2, ay + 1, cz + 2, WC_B_CHEST);
+    }
+    /* corridor east: entry room -> treasure room (along x) */
+    dg_corridor(cx + 4, cx + 9, cz, 0, ay, 1, seed);
+    for (int z = cz - 1; z <= cz + 1; z++)
+        for (int y = ay + 1; y <= ay + 3; y++) {
+            dg_carve(cx + 3, y, z);      /* entry east wall */
+            dg_carve(cx + 10, y, z);     /* treasure room west wall */
+        }
+    /* staircase up toward the surface along +z, 3 wide, one block a step */
+    for (int x = cx - 1; x <= cx + 1; x++)
+        for (int y = ay + 1; y <= ay + 3; y++) dg_carve(x, y, cz + 3);
+    for (int i = 0; i < depth; i++) {
+        int z = cz + 4 + i, fy = ay + i;
+        for (int x = cx - 1; x <= cx + 1; x++) {
+            put_clip(x, fy, z, WC_B_COBBLESTONE);
+            for (int y = fy + 1; y <= fy + 3; y++) put_clip(x, y, z, WC_B_AIR);
+            put_clip(x, fy + 4, z, WC_B_COBBLESTONE);
+        }
+        for (int y = fy + 1; y <= fy + 3; y++) {
+            put_clip(cx - 2, y, z, dg_wall(cx - 2, y, z, seed));
+            put_clip(cx + 2, y, z, dg_wall(cx + 2, y, z, seed));
+        }
+    }
+    /* surface landing with the entrance door under a cobble arch */
+    int zt = cz + 4 + depth;
+    int ly = ay + depth;
+    struct colinfo ct;
+    column_info(cx, zt, seed, &ct);
+    if (ct.h > ly) ly = ct.h;
+    for (int x = cx - 1; x <= cx + 1; x++) {
+        for (int y = ly + 1; y <= WY - 2; y++) dg_carve(x, y, zt);
+        put_clip(x, ly, zt, WC_B_COBBLESTONE);
+    }
+    put_clip(cx - 1, ly + 1, zt, WC_B_COBBLESTONE);
+    put_clip(cx - 1, ly + 2, zt, WC_B_COBBLESTONE);
+    put_clip(cx + 1, ly + 1, zt, WC_B_COBBLESTONE);
+    put_clip(cx + 1, ly + 2, zt, WC_B_COBBLESTONE);
+    put_clip(cx - 1, ly + 3, zt, WC_B_COBBLESTONE);
+    put_clip(cx, ly + 3, zt, WC_B_COBBLESTONE);
+    put_clip(cx + 1, ly + 3, zt, WC_B_COBBLESTONE);
+    put_clip(cx, ly + 1, zt, WC_B_DOOR);
+    put_clip(cx, ly + 2, zt, WC_B_DOOR_UP);
+    /* the monster spawner in the middle of the 9x9 room, chests around */
+    put_clip(cx, ay + 1, cz - 17, WC_B_SPAWNER);
+    put_clip(cx - 3, ay + 1, cz - 20, WC_B_CHEST);
+    put_clip(cx + 3, ay + 1, cz - 14, WC_B_CHEST);
+    /* treasure room chests and an entry room chest */
+    put_clip(cx + 11, ay + 1, cz - 2, WC_B_CHEST);
+    put_clip(cx + 15, ay + 1, cz + 2, WC_B_CHEST);
+    put_clip(cx - 2, ay + 1, cz + 2, WC_B_CHEST);
+    /* torches in the entry and treasure rooms; the monster room stays dark */
+    put_clip(cx - 2, ay + 1, cz - 2, WC_B_TORCH);
+    put_clip(cx + 12, ay + 1, cz + 2, WC_B_TORCH);
 }
-static void record_dungeon(int cx, int ay, int cz)
+static void record_dungeon(int cx, int ay, int cz, int depth)
 {
     for (int i = 0; i < dungeon_nrec; i++)
         if (dungeons[i].ax == cx && dungeons[i].ay == ay && dungeons[i].az == cz) return;
     dungeon_count++;
     if (dungeon_nrec < 16) {
-        dungeons[dungeon_nrec].ax = cx; dungeons[dungeon_nrec].ay = ay; dungeons[dungeon_nrec].az = cz;
+        dungeons[dungeon_nrec].ax = cx; dungeons[dungeon_nrec].ay = ay;
+        dungeons[dungeon_nrec].az = cz; dungeons[dungeon_nrec].depth = depth;
         dungeon_nrec++;
     }
 }
@@ -959,26 +1098,45 @@ static void record_dchest(int ax, int ay, int az)
 {
     for (int i = 0; i < dchest_n; i++)
         if (dchests[i].ax == ax && dchests[i].ay == ay && dchests[i].az == az) return;
-    if (dchest_n < 32) {
+    if (dchest_n < 96) {
         dchests[dchest_n].ax = ax; dchests[dchest_n].ay = ay; dchests[dchest_n].az = az;
         dchest_n++;
+    }
+}
+static void record_spawner(int ax, int ay, int az)
+{
+    for (int i = 0; i < spawner_n; i++)
+        if (spawners[i].ax == ax && spawners[i].ay == ay && spawners[i].az == az) return;
+    if (spawner_n < 8) {
+        spawners[spawner_n].ax = ax; spawners[spawner_n].ay = ay; spawners[spawner_n].az = az;
+        spawner_n++;
     }
 }
 static void generate_dungeons(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
 {
     int X0 = gen_ox + lx0, X1 = gen_ox + lx1 - 1, Z0 = gen_oz + lz0, Z1 = gen_oz + lz1 - 1;
-    int ca0 = dungeon_floor(X0 - 4), ca1 = dungeon_floor(X1 + 4);
-    int cb0 = dungeon_floor(Z0 - 4), cb1 = dungeon_floor(Z1 + 4);
+    int ca0 = dungeon_floor(X0 - 20), ca1 = dungeon_floor(X1 + 20);
+    int cb0 = dungeon_floor(Z0 - 24), cb1 = dungeon_floor(Z1 + 24);
     for (int cj = cb0; cj <= cb1; cj++)
         for (int ci = ca0; ci <= ca1; ci++) {
             int cx, cz, ay;
             if (!dungeon_anchor(ci, cj, seed, &cx, &cz, &ay)) continue;
-            if (cx + 3 < X0 || cx - 3 > X1 || cz + 3 < Z0 || cz - 3 > Z1) continue;
+            struct colinfo c0;
+            column_info(cx, cz, seed, &c0);
+            int depth = c0.h - ay;
+            if (depth < 9) depth = 9;
+            if (depth > 16) depth = 16;
+            if (cx + 16 < X0 || cx - 4 > X1 || cz - 21 > Z1 || cz + 4 + depth < Z0) continue;
             build_dungeon(cx, cz, ay, seed);
-            if (stats) {
-                record_dungeon(cx, ay, cz);
-                record_dchest(cx - 2, ay + 1, cz - 2);
-                record_dchest(cx + 2, ay + 1, cz + 2);
+            if (stats && cx >= X0 && cx <= X1 && cz >= Z0 && cz <= Z1) {
+                record_dungeon(cx, ay, cz, depth);
+                /* treasure room chests first, then entry, then monster room */
+                record_dchest(cx + 11, ay + 1, cz - 2);
+                record_dchest(cx + 15, ay + 1, cz + 2);
+                record_dchest(cx - 2, ay + 1, cz + 2);
+                record_dchest(cx - 3, ay + 1, cz - 20);
+                record_dchest(cx + 3, ay + 1, cz - 14);
+                record_spawner(cx, ay + 1, cz - 17);
             }
         }
 }
@@ -1324,7 +1482,7 @@ static void gen_world(uint32_t seed)
     memset(tree_counts, 0, sizeof tree_counts);
     ravine_count = 0;
     village_count = 0; village_nrec = 0; vchest_n = 0; fchest_n = 0;
-    dungeon_count = 0; dungeon_nrec = 0; dchest_n = 0; village_path_cells = 0;
+    dungeon_count = 0; dungeon_nrec = 0; dchest_n = 0; spawner_n = 0; village_path_cells = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_dim = dim;
     gen_box(0, WX, 0, WZ, seed, 1);
@@ -1415,6 +1573,23 @@ static void log_structures(void)
         serial_write_int(dungeons[i].ay);
         serial_write(" z=");
         serial_write_int(dungeons[i].az - org_z);
+        serial_write(" rooms=");
+        serial_write_dec((uint64_t)DUNGEON_ROOMS);
+        serial_write(" corridors=");
+        serial_write_dec((uint64_t)DUNGEON_CORRIDORS);
+        serial_write(" doors=");
+        serial_write_dec((uint64_t)DUNGEON_DOORS);
+        serial_write(" depth=");
+        serial_write_dec((uint64_t)dungeons[i].depth);
+        serial_write("\n");
+    }
+    for (int i = 0; i < spawner_n; i++) {
+        serial_write("wincraft: dungeon spawner x=");
+        serial_write_int(spawners[i].ax - org_x);
+        serial_write(" y=");
+        serial_write_int(spawners[i].ay);
+        serial_write(" z=");
+        serial_write_int(spawners[i].az - org_z);
         serial_write("\n");
     }
     for (int i = 0; i < dchest_n; i++) {
@@ -1706,8 +1881,10 @@ typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_
                                   WC_I_ROTTEN_FLESH == WC_I_POTATO + 1 &&
                                   WC_I_BONE == WC_I_ROTTEN_FLESH + 1 &&
                                   WC_I_GUNPOWDER == WC_I_BONE + 1 &&
-                                  WC_I_GUNPOWDER + 1 == WC_ITEM_COUNT &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 87) ? 1 : -1];
+                                  WC_I_GOLD_HELMET == WC_I_GUNPOWDER + 1 &&
+                                  WC_I_GOLD_BOOTS == WC_I_GOLD_HELMET + 3 &&
+                                  WC_I_GOLD_BOOTS + 1 == WC_ITEM_COUNT &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 91) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1873,6 +2050,41 @@ static void gen_textures(void)
      * item_tex, like the lever and redstone torch sprites above; no new
      * artwork is added. */
     tex_tint(T_BREWING_STAND, T_COBBLE, 250, 248, 245);
+    /* lot 0.1.962: monster spawner cage: dark blue-black iron tint of the
+     * CC0 iron door tile with a lighter bar grid drawn over it, and the
+     * gold armor icons: warm gold tint of the CC0 iron armor icons. No new
+     * artwork is added. */
+    tex_tint(T_SPAWNER, T_COBBLE, 48, 62, 96);
+    for (int yy = 0; yy < 16; yy++)
+        for (int xx = 0; xx < 16; xx++) {
+            if ((xx & 3) == 1 || yy == 1 || yy == 7 || yy == 14) {
+                uint32_t c = tex_atlas[T_SPAWNER][yy * 16 + xx];
+                if (!c) continue;
+                int cr = (int)((c >> 16) & 255), cg = (int)((c >> 8) & 255), cb = (int)(c & 255);
+                tex_atlas[T_SPAWNER][yy * 16 + xx] = ((uint32_t)clamp255(cr * 170 / 100 + 20) << 16) |
+                                                      ((uint32_t)clamp255(cg * 170 / 100 + 26) << 8) |
+                                                      (uint32_t)clamp255(cb * 170 / 100 + 34);
+            }
+        }
+    {
+        static const int gold_src[4] = { WC_I_IRON_HELMET, WC_I_IRON_CHESTPLATE,
+                                         WC_I_IRON_LEGGINGS, WC_I_IRON_BOOTS };
+        static const int gold_dst[4] = { WC_I_GOLD_HELMET, WC_I_GOLD_CHESTPLATE,
+                                         WC_I_GOLD_LEGGINGS, WC_I_GOLD_BOOTS };
+        for (int g = 0; g < 4; g++) {
+            const uint32_t *s = item_tex[gold_src[g] - WC_BLOCK_COUNT];
+            uint32_t *d = item_tex[gold_dst[g] - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) {
+                uint32_t c = s[i];
+                if (!c) { d[i] = 0; continue; }
+                int r = (int)((c >> 16) & 255), gg = (int)((c >> 8) & 255), b = (int)(c & 255);
+                int l = (r * 77 + gg * 150 + b * 29) >> 8;
+                d[i] = ((uint32_t)clamp255(l * 250 / 128) << 16) |
+                       ((uint32_t)clamp255(l * 196 / 128) << 8) |
+                       (uint32_t)clamp255(l * 64 / 128);
+            }
+        }
+    }
     {
         static const uint32_t liquid[6] = { 0x000000, 0x3A6CE0, 0x8A4AC8, 0xE84A6A, 0x9A3030, 0x30B8E8 };
         static const int potion_item[6] = { WC_I_GLASS_BOTTLE, WC_I_POTION_WATER,
@@ -2413,6 +2625,13 @@ struct mob {
      * 3 boots): tier 0 none, 1 leather, 2 iron, 3 diamond, and the remaining
      * durability of each piece */
     int armor[4], adur[4];
+    /* lot 0.1.962: village bond of a villager: house number (0 = none),
+     * profession (0 farmer, 1 armorer, 2 librarian, 3 cleric), home cell
+     * (house centre), bed cell and job site cell (window coordinates),
+     * sleeping flag and routine state (0 none, 1 walking, 2 at work,
+     * 3 sleeping, 4 awake) for the day/night logs */
+    int house, prof, sleeping, routine, at_work;
+    int home_x, home_y, home_z, bed_x, bed_y, bed_z, job_x, job_y, job_z;
     /* lot 0.1.883: arrows stuck in the mob (visible), melee knockback
      * (kb ticks of pushed velocity kvx/kvz), sheep sheared state and timer */
     int stuck, kb, sheared, shear_t;
@@ -3776,29 +3995,34 @@ static const char *mob_weapon_name(int id)
 /* lot 0.1.952: >= 0 forces the weapon of the next spawn (the /weapontest
  * cheat); -1 lets the normal roll decide */
 static int forced_weapon = -1;
-/* lot 0.1.958: >= 1 forces a full armor set (leather/iron/diamond) of that
- * tier on the next spawn (the /armortest cheat); -1 lets the roll decide */
+/* lot 0.1.958: >= 1 forces a full armor set (leather/iron/diamond/gold) of
+ * that tier on the next spawn (the /armortest cheat); -1 lets the roll
+ * decide. Tiers: 1 leather, 2 iron, 3 diamond, 4 gold (gold appended so
+ * the existing test logs and tiers keep their numbers). */
 static int forced_armor = -1;
 static const char *const mob_armor_piece[4] = { "helmet", "chestplate", "leggings", "boots" };
-static const char *const mob_armor_tiername[4] = { "none", "leather", "iron", "diamond" };
-/* armor item id of a piece: the 12 armor items are contiguous by tier
- * (leather, iron, diamond) then slot (helmet .. boots) */
+static const char *const mob_armor_tiername[5] = { "none", "leather", "iron", "diamond", "gold" };
+/* armor item id of a piece: the 12 original armor items are contiguous by
+ * tier (leather, iron, diamond) then slot (helmet .. boots); gold is the
+ * separate block of 4 items appended at the end of the item list */
 static int mob_armor_item(int tier, int slot)
 {
-    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    if (tier < 1 || tier > 4 || slot < 0 || slot > 3) return 0;
+    if (tier == 4) return WC_I_GOLD_HELMET + slot;
     return WC_I_LEATHER_HELMET + (tier - 1) * 4 + slot;
 }
 static int mob_armor_def(int tier, int slot)
 {
-    static const int d[3][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 }, { 3, 8, 6, 3 } };
-    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    static const int d[4][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 },
+                                 { 3, 8, 6, 3 }, { 2, 5, 3, 1 } };
+    if (tier < 1 || tier > 4 || slot < 0 || slot > 3) return 0;
     return d[tier - 1][slot];
 }
 static int mob_armor_maxdur(int tier, int slot)
 {
-    static const int d[3][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
-                                  { 363, 528, 495, 429 } };
-    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    static const int d[4][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
+                                  { 363, 528, 495, 429 }, { 77, 112, 105, 91 } };
+    if (tier < 1 || tier > 4 || slot < 0 || slot > 3) return 0;
     return d[tier - 1][slot];
 }
 static int mob_armor_points(const struct mob *m)
@@ -3963,6 +4187,11 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->burn = 0;
+    /* lot 0.1.962: not bound to a village house */
+    m->house = 0; m->prof = 0; m->sleeping = 0; m->routine = 0; m->at_work = 0;
+    m->home_x = m->home_y = m->home_z = 0;
+    m->bed_x = m->bed_y = m->bed_z = 0;
+    m->job_x = m->job_y = m->job_z = 0;
     /* lot 0.1.952: held item, like Minecraft: a skeleton always holds its
      * bow, a zombie sometimes spawns with an iron sword or an iron shovel
      * (1 in 16 each), a creeper holds nothing */
@@ -3981,7 +4210,7 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     for (int i = 0; i < 4; i++) { m->armor[i] = 0; m->adur[i] = 0; }
     if (type == 1 || type == 2) {
         int ft = forced_armor;
-        if (ft >= 1 && ft <= 3) {
+        if (ft >= 1 && ft <= 4) {
             for (int i = 0; i < 4; i++) {
                 m->armor[i] = ft;
                 m->adur[i] = mob_armor_maxdur(ft, i);
@@ -4063,10 +4292,22 @@ static int spawn_village_villagers(void)
 {
     if (dim != 0 || village_nrec <= 0) return 0;
     for (int vi = 0; vi < village_nrec; vi++) {
-        int vbase_x = villages[vi].ax - org_x, vbase_z = villages[vi].az - org_z;
-        int lx = 0, lz = 0, found = 0;
-        /* lot 0.1.958: ring around the house (front, back and sides), feet
-         * may stand in tall grass or a flower like a natural mob spawn */
+        int hx = villages[vi].ax, h0 = villages[vi].ay, hz = villages[vi].az;
+        int vbase_x = hx - org_x, vbase_z = hz - org_z;
+        /* lot 0.1.962: one villager bound to this house (house number is
+         * its village record + 1); it is logged once at its spawn */
+        int near = 0;
+        for (int i = 0; i < MAX_MOBS; i++)
+            if (mobs[i].alive && mobs[i].type == 8 && mobs[i].house == vi + 1) near++;
+        if (near >= 1) continue;
+        int lx = vbase_x + 1, lz = vbase_z + 2, y = h0 + 1, found = 0;
+        /* first choice: a free cell of the house, one step west of the job
+         * stand cell so the villager really walks to work in the morning */
+        if (lx >= 4 && lx < WX - 4 && lz >= 4 && lz < WZ - 4 &&
+            get_block(lx, y, lz) == WC_B_AIR && get_block(lx, y + 1, lz) == WC_B_AIR &&
+            bdef[get_block(lx, y - 1, lz)].solid) found = 1;
+        /* fallback (0.1.958): ring around the house, feet may stand in tall
+         * grass or a flower like a natural mob spawn */
         for (int dz = -3; dz <= 8 && !found; dz++)
             for (int dx = 0; dx < 5 && !found; dx++) {
                 int cx = vbase_x + dx, cz = vbase_z + dz;
@@ -4077,24 +4318,13 @@ static int spawn_village_villagers(void)
                 uint8_t feet = get_block(cx, cy, cz);
                 if ((feet != WC_B_AIR && feet != WC_B_TALL_GRASS && feet != WC_B_FLOWER) ||
                     get_block(cx, cy + 1, cz) != WC_B_AIR) continue;
-                lx = cx; lz = cz; found = 1;
+                lx = cx; y = cy; lz = cz; found = 1;
             }
         if (!found) continue;
-        int near = 0;
-        for (int i = 0; i < MAX_MOBS; i++)
-            if (mobs[i].alive && mobs[i].type == 8 &&
-                (mobs[i].x >> 16) >= lx - 12 && (mobs[i].x >> 16) <= lx + 12 &&
-                (mobs[i].z >> 16) >= lz - 12 && (mobs[i].z >> 16) <= lz + 12) near++;
-        if (near >= 1) continue; /* lot 0.1.958: one villager per house */
         int slot = -1;
         for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
         if (slot < 0) return 0;
-        int y = find_spawn_y(lx, lz);
-        if (y < 2 || y >= WY - 2) continue;
-        if (!bdef[get_block(lx, y - 1, lz)].solid) continue;
         uint8_t sfeet = get_block(lx, y, lz);
-        if ((sfeet != WC_B_AIR && sfeet != WC_B_TALL_GRASS && sfeet != WC_B_FLOWER) ||
-            get_block(lx, y + 1, lz) != WC_B_AIR) continue;
         if (sfeet != WC_B_AIR) world[widx(lx, y, lz)] = WC_B_AIR;
         struct mob *m = &mobs[slot];
         m->alive = 1; m->type = 8; m->hp = mobdefs[8].hp; m->hurt = 0; m->cd = 0;
@@ -4103,7 +4333,16 @@ static int spawn_village_villagers(void)
         m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
         m->steered = 0; m->light = light_level_at(lx, y, lz); m->fall_peak = 0;
         m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
-        m->x = lx << 16; m->y = y << 16; m->z = lz << 16;
+        m->house = vi + 1;
+        m->prof = village_prof(hx, hz, world_seed);
+        m->sleeping = 0; m->routine = 0; m->at_work = 0;
+        m->home_x = vbase_x + 1; m->home_y = h0 + 1; m->home_z = vbase_z + 2;
+        m->bed_x = vbase_x + 1; m->bed_y = h0 + 1; m->bed_z = vbase_z + 1;
+        /* work stand cell in front of the profession block (free cell 3,2;
+         * the block itself is at 3,1) */
+        m->job_x = vbase_x + 3; m->job_y = h0 + 1; m->job_z = vbase_z + 2;
+        /* centred in the cell: a corner position would overlap the bed */
+        m->x = (lx << 16) + FQ / 2; m->y = y << 16; m->z = (lz << 16) + FQ / 2;
         m->sx = m->x; m->sz = m->z; m->moved = 0;
         m->vx = m->vy = m->vz = 0;
         m->yaw = atan2_1024(px - m->x, -(pz - m->z));
@@ -4111,6 +4350,14 @@ static int spawn_village_villagers(void)
         serial_write(" y="); serial_write_int(y);
         serial_write(" z="); serial_write_int(lz);
         serial_write(" village="); serial_write_dec((uint64_t)(vi + 1));
+        serial_write(" house="); serial_write_dec((uint64_t)(vi + 1));
+        serial_write(" prof="); serial_write(village_prof_name[m->prof]);
+        serial_write(" bed="); serial_write_int(m->bed_x);
+        serial_write(","); serial_write_int(m->bed_y);
+        serial_write(","); serial_write_int(m->bed_z);
+        serial_write(" job="); serial_write_int(m->job_x);
+        serial_write(","); serial_write_int(m->job_y);
+        serial_write(","); serial_write_int(m->job_z);
         serial_write("\n");
         return 1;
     }
@@ -6710,6 +6957,66 @@ static void mob_steer(struct mob *m, const struct mobdef *d, fix vx, fix vz)
     m->vx = 0; m->vz = 0;
 }
 
+/* lot 0.1.962: monster spawner of the buried dungeons. While the player is
+ * within 20 blocks of a recorded spawner, the spawner tries to spawn a
+ * zombie or a skeleton on a free floor cell of its room (up to four
+ * hostile mobs within 8 blocks of the spawner). */
+static void spawner_tick(void)
+{
+    if (dim != 0 || spawner_n <= 0) return;
+    int pxi = px >> 16, pzi = pz >> 16;
+    for (int si = 0; si < spawner_n; si++) {
+        int sx = spawners[si].ax - org_x, sy = spawners[si].ay, sz = spawners[si].az - org_z;
+        int ddx = sx - pxi, ddz = sz - pzi;
+        if (ddx < -20 || ddx > 20 || ddz < -20 || ddz > 20) continue;
+        int near = 0;
+        for (int i = 0; i < MAX_MOBS; i++)
+            if (mobs[i].alive && mobdefs[mobs[i].type].hostile &&
+                (mobs[i].x >> 16) >= sx - 8 && (mobs[i].x >> 16) <= sx + 8 &&
+                (mobs[i].z >> 16) >= sz - 8 && (mobs[i].z >> 16) <= sz + 8) near++;
+        if (near >= 4) continue;
+        uint32_t h = hash_u32((uint32_t)(timer_ticks() & 0x7fff), (uint32_t)(si + 1), 227, world_seed);
+        int type = (h & 1) ? 2 : 1;      /* zombie or skeleton */
+        for (int a = 0; a < 16; a++) {
+            uint32_t r = hash_u32((uint32_t)(si * 31 + a), (uint32_t)(timer_ticks() & 0x7fff), 229, world_seed);
+            int ox = (int)((r >> 2) % 9) - 4, oz = (int)((r >> 10) % 9) - 4;
+            if (ox == 0 && oz == 0) continue;
+            int lx = sx + ox, lz = sz + oz;
+            if (lx < 3 || lx >= WX - 3 || lz < 3 || lz >= WZ - 3) continue;
+            if (get_block(lx, sy, lz) != WC_B_AIR || get_block(lx, sy + 1, lz) != WC_B_AIR) continue;
+            if (!bdef[get_block(lx, sy - 1, lz)].solid) continue;
+            int slot = -1;
+            for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
+            if (slot < 0) return;
+            struct mob *m = &mobs[slot];
+            m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
+            m->burn = 0; m->weapon = type == 2 ? WC_I_BOW : 0;
+            for (int ai = 0; ai < 4; ai++) { m->armor[ai] = 0; m->adur[ai] = 0; }
+            m->house = 0; m->prof = 0; m->sleeping = 0; m->routine = 0; m->at_work = 0;
+            m->home_x = m->home_y = m->home_z = 0;
+            m->bed_x = m->bed_y = m->bed_z = 0;
+            m->job_x = m->job_y = m->job_z = 0;
+            m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
+            m->steered = 0; m->light = light_level_at(lx, sy, lz); m->fall_peak = 0;
+            m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
+            m->x = lx << 16; m->y = sy << 16; m->z = lz << 16;
+            m->sx = m->x; m->sz = m->z; m->moved = 0;
+            m->vx = m->vy = m->vz = 0;
+            m->yaw = atan2_1024(px - m->x, -(pz - m->z));
+            serial_write("wincraft: dungeon spawner spawn ");
+            serial_write(mob_name(type));
+            serial_write(" x="); serial_write_int(lx);
+            serial_write(" y="); serial_write_int(sy);
+            serial_write(" z="); serial_write_int(lz);
+            serial_write(" spawner="); serial_write_int(sx);
+            serial_write(","); serial_write_int(sy);
+            serial_write(","); serial_write_int(sz);
+            serial_write("\n");
+            break;
+        }
+    }
+}
+
 static void update_mobs(fix dt)
 {
     for (int i = 0; i < MAX_MOBS; i++) {
@@ -6813,6 +7120,70 @@ static void update_mobs(fix dt)
                     hurt_player(d->dmg, "spider");
                 }
             }
+        } else if (m->type == 8 && m->house > 0) {
+            /* lot 0.1.962: a village villager bound to its house: it works
+             * at its profession block during the day (farmer wheat plot,
+             * armorer furnace, librarian bookshelf, cleric brewing stand)
+             * and walks back to its own bed at night and sleeps there until
+             * dawn. Routine transitions are logged once each. */
+            int night = is_night_now;
+            /* walking speed of a bound villager: 0.6 block/s (the generic
+             * mob speed_q of 600 is a raw unit here, far too slow for a
+             * routine that must reach the bed or the job within a day) */
+            fix vspd = (fix)(FQ * 6 / 10);
+            int txb = night ? m->bed_x : m->job_x;
+            int tzb = night ? m->bed_z : m->job_z;
+            fix ex = (fix)(txb << 16) + FQ / 2 - m->x;
+            fix ez = (fix)(tzb << 16) + FQ / 2 - m->z;
+            int64_t d2 = (int64_t)ex * ex + (int64_t)ez * ez;
+            /* a bed is solid: the closest a mob can stand to the bed cell is
+             * one block, so "at site" means within 1.25 block */
+            int64_t sit = (int64_t)(FQ * 5 / 4);
+            int at_site = d2 < sit * sit;
+            if (night) {
+                if (at_site) {
+                    m->vx = m->vz = 0;
+                    if (!m->sleeping) {
+                        m->sleeping = 1; m->routine = 3; m->at_work = 0;
+                        serial_write("wincraft: villager sleep x="); serial_write_int(m->x >> 16);
+                        serial_write(" y="); serial_write_int(m->y >> 16);
+                        serial_write(" z="); serial_write_int(m->z >> 16);
+                        serial_write(" house="); serial_write_dec((uint64_t)m->house);
+                        serial_write("\n");
+                    }
+                } else {
+                    m->sleeping = 0; m->routine = 1;
+                    fix dist = (fix)isqrt64((uint64_t)d2);
+                    m->vx = fmul(fdiv(ex, dist), vspd);
+                    m->vz = fmul(fdiv(ez, dist), vspd);
+                    m->yaw = atan2_1024(ex, -ez);
+                }
+            } else {
+                if (m->sleeping) {
+                    m->sleeping = 0; m->routine = 4;
+                    serial_write("wincraft: villager wake house=");
+                    serial_write_dec((uint64_t)m->house);
+                    serial_write("\n");
+                }
+                if (at_site) {
+                    m->vx = m->vz = 0;
+                    if (!m->at_work) {
+                        m->at_work = 1; m->routine = 2;
+                        serial_write("wincraft: villager work prof=");
+                        serial_write(village_prof_name[m->prof]);
+                        serial_write(" x="); serial_write_int(m->x >> 16);
+                        serial_write(" z="); serial_write_int(m->z >> 16);
+                        serial_write(" house="); serial_write_dec((uint64_t)m->house);
+                        serial_write("\n");
+                    }
+                } else {
+                    m->at_work = 0; m->routine = 1;
+                    fix dist = (fix)isqrt64((uint64_t)d2);
+                    m->vx = fmul(fdiv(ex, dist), vspd);
+                    m->vz = fmul(fdiv(ez, dist), vspd);
+                    m->yaw = atan2_1024(ex, -ez);
+                }
+            }
         } else {
             /* passive wandering */
             if (m->ai_timer <= 0) {
@@ -6899,6 +7270,8 @@ static void update_mobs(fix dt)
                 int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
                 spawn_mob_natural(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21), 3);
             }
+            /* lot 0.1.962: monster spawners of the buried dungeons */
+            spawner_tick();
             /* lot 0.1.948: villagers in the village houses; lot 0.1.958:
              * fill every house of the village in the same pass */
             for (int vsp = 0; vsp < VILLAGE_HOUSES; vsp++)
@@ -9057,6 +9430,13 @@ static void window_slide(int dx, int dz)
         if (!m->alive) continue;
         m->x -= (fix)(dx << 16); m->z -= (fix)(dz << 16);
         m->sx -= (fix)(dx << 16); m->sz -= (fix)(dz << 16);
+        /* lot 0.1.962: the local home, bed and job cells of a bound
+         * villager follow the window exactly like the mob itself */
+        if (m->house > 0) {
+            m->home_x -= dx; m->home_z -= dz;
+            m->bed_x -= dx; m->bed_z -= dz;
+            m->job_x -= dx; m->job_z -= dz;
+        }
         int mx = m->x >> 16, mz = m->z >> 16;
         if (mx < 0 || mx >= WX || mz < 0 || mz >= WZ) { m->alive = 0; log_mob("mob despawn", m->type); }
     }

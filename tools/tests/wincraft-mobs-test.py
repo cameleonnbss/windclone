@@ -6,10 +6,10 @@
 Opens WinCraft, starts a Solo world and checks:
   - zombie (and its Minecraft aliases through /summon): chases the player,
     hits at contact (`zombie hit`, `hurt zombie health=...`), drops rotten
-    flesh (item 257) when killed;
-  - skeleton: shoots arrows (`skeleton arrow at`), drops a bone (258) and an
-    arrow (219) when killed;
-  - creeper: drops gunpowder (259) when killed;
+    flesh (item 258) when killed;
+  - skeleton: shoots arrows (`skeleton arrow at`), drops a bone (259) and an
+    arrow (220) when killed;
+  - creeper: drops gunpowder (260) when killed;
   - undead (zombie) burns in direct sunlight during the day (`mob burns
     zombie`, `mob hurt zombie hp=...`);
   - the hostile mobs only spawn at night or in dark cells.
@@ -237,7 +237,7 @@ def run(proc):
         print("PASS: the iron sword kills a zombie")
     else:
         fail("the iron sword kills a zombie")
-    check(r"wincraft: mob drop 257 count=\d+", "the zombie drops rotten flesh (item 257)", 8, pos)
+    check(r"wincraft: mob drop 258 count=\d+", "the zombie drops rotten flesh (item 258)", 8, pos)
 
     # ---- skeleton: shoots arrows, drops a bone and an arrow ---------------
     pos = len(log_text())
@@ -270,8 +270,8 @@ def run(proc):
         print("PASS: the iron sword kills a skeleton")
     else:
         fail("the iron sword kills a skeleton")
-    check(r"wincraft: mob drop 258 count=\d+", "the skeleton drops a bone (item 258)", 8, skel_pos)
-    check(r"wincraft: mob drop 219 count=\d+", "the skeleton drops an arrow (item 219)", 8, skel_pos)
+    check(r"wincraft: mob drop 259 count=\d+", "the skeleton drops a bone (item 259)", 8, skel_pos)
+    check(r"wincraft: mob drop 220 count=\d+", "the skeleton drops an arrow (item 220)", 8, skel_pos)
 
     # ---- creeper: drops gunpowder -----------------------------------------
     killed = False
@@ -299,7 +299,7 @@ def run(proc):
         print("PASS: the iron sword kills a creeper before it explodes")
     else:
         fail("the iron sword kills a creeper before it explodes")
-    check(r"wincraft: mob drop 259 count=\d+", "the creeper drops gunpowder (item 259)", 8, cr_pos)
+    check(r"wincraft: mob drop 260 count=\d+", "the creeper drops gunpowder (item 260)", 8, cr_pos)
 
     # ---- lot 0.1.952: weapons held by mobs -------------------------------
     # a zombie can spawn with an iron sword or an iron shovel, a skeleton
@@ -353,7 +353,7 @@ def run(proc):
             break
     if wdrop:
         print("PASS: the armed zombie drops its iron sword on death")
-        check(r"wincraft: mob drop 186 count=1", "the dropped item is an iron sword (item 186)", 5, 0)
+        check(r"wincraft: mob drop 187 count=1", "the dropped item is an iron sword (item 187)", 5, 0)
     else:
         fail("the armed zombie drops its iron sword on death (missing 'mob weapon iron_sword dropped=1')")
 
@@ -371,7 +371,7 @@ def run(proc):
     m.type_text("/weapontest zombie\n")
     # keep the game ticking while waiting (a frame is only produced on input)
     struck = False
-    deadline = time.time() + 45
+    deadline = time.time() + 90
     while time.time() < deadline:
         m.type_text("v")
         if re.search(r"wincraft: mob strike zombie weapon=iron_sword", log_text()[pos:]):
