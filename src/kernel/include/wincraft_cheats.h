@@ -45,7 +45,8 @@ enum {
     WC_CHEAT_ENCHANTTEST, /* lot 0.1.883: enchanting table rig in front of the player */
     WC_CHEAT_ARENA,     /* lot 0.1.884: flat stone arena around the player for the tests */
     WC_CHEAT_BREWTEST,  /* lot 0.1.944: brewing stand rig, water block and ingredients */
-    WC_CHEAT_CHESTTEST  /* lot 0.1.951: village chest with loot in front of the player */
+    WC_CHEAT_CHESTTEST, /* lot 0.1.951: village chest with loot in front of the player */
+    WC_CHEAT_WEAPONTEST /* lot 0.1.952: mob with a forced weapon in front of the player */
 };
 
 struct wc_cheat {
@@ -397,6 +398,18 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     if (cmd[0] == 'c' && cmd[1] == 'h' && cmd[2] == 'e' && cmd[3] == 's' && cmd[4] == 't' &&
         cmd[5] == 't' && cmd[6] == 'e' && cmd[7] == 's' && cmd[8] == 't' && cmd[9] == 0) {
         out->kind = WC_CHEAT_CHESTTEST;
+        return 0;
+    }
+    if (cmd[0] == 'w' && cmd[1] == 'e' && cmd[2] == 'a' && cmd[3] == 'p' && cmd[4] == 'o' &&
+        cmd[5] == 'n' && cmd[6] == 't' && cmd[7] == 'e' && cmd[8] == 's' && cmd[9] == 't' &&
+        cmd[10] == 0) {
+        /* /weapontest <mob>: a zombie with an iron sword, a skeleton with a
+         * bow or a creeper with no item, two blocks ahead (tests) */
+        out->kind = WC_CHEAT_WEAPONTEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int len = 0; while (t1[len]) len++;
+        out->item = wc_cheat_mob_id(t1, len);
+        if (out->item < 0) return 3;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {

@@ -192,8 +192,20 @@ def run(proc):
         return
     time.sleep(0.4)
 
-    # aim at the chest and right click to open the 27-slot screen
+    # /arena leaves the player on a cell corner; /tp centres the player in
+    # the cell so the aim below points straight at the chest
     import math
+    pv = len(log_text())
+    m.type_text("v")
+    mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
+    pax, pay, paz = int(mv.group(1)), int(mv.group(2)), int(mv.group(3))
+    pt = len(log_text())
+    m.type_text("/tp %d %d %d\n" % (pax, pay, paz))
+    check(r"wincraft: cheat tp %d,%d,%d" % (pax, pay, paz),
+          "the player is centred in the cell before aiming", 8, pt)
+    time.sleep(0.4)
+
+    # aim at the chest and right click to open the 27-slot screen
     for _ in range(10):
         pv = len(log_text())
         m.type_text("v")
@@ -211,10 +223,21 @@ def run(proc):
         time.sleep(0.4)
     time.sleep(0.6)
     ep = len(log_text())
-    m.qmp.button("right", True)
-    time.sleep(0.1)
-    m.qmp.button("right", False)
-    check(r"wincraft: chest opened", "right click opens the chest screen", 15, ep)
+    opened = False
+    for _try in range(5):
+        m.qmp.button("right", True)
+        time.sleep(0.6)
+        m.qmp.button("right", False)
+        try:
+            wait_for(r"wincraft: chest opened", 8, ep)
+            opened = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if not opened:
+        fail("right click opens the chest screen (missing 'wincraft: chest opened')")
+        return
+    print("PASS: right click opens the chest screen")
     check(r"wincraft: sfx chest_open", "the chest open sound plays", 8, ep)
     try:
         ml = wait_for(r"wincraft: chest loot x=(-?\d+) y=(-?\d+) z=(-?\d+) village=1 slots=(\d+) items=(\d+) ids=([\d,x]+)",
@@ -280,10 +303,21 @@ def run(proc):
     check(r"wincraft: inventory closed", "E closes the chest screen", 8, p)
     time.sleep(0.5)
     p = len(log_text())
-    m.qmp.button("right", True)
-    time.sleep(0.1)
-    m.qmp.button("right", False)
-    check(r"wincraft: chest opened", "right click reopens the same chest", 15, p)
+    opened = False
+    for _try in range(5):
+        m.qmp.button("right", True)
+        time.sleep(0.6)
+        m.qmp.button("right", False)
+        try:
+            wait_for(r"wincraft: chest opened", 8, p)
+            opened = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if not opened:
+        fail("right click reopens the same chest")
+        return
+    print("PASS: right click reopens the same chest")
     try:
         mr = wait_for(r"wincraft: chest reopen x=(-?\d+) y=(-?\d+) z=(-?\d+) slots=(\d+) items=(\d+)", 10, p)
         rx, ry, rz, rslots, ritems = mr.groups()
@@ -309,6 +343,91 @@ def run(proc):
     p = len(log_text())
     m.type_text("e")
     check(r"wincraft: inventory closed", "E closes the chest screen again", 8, p)
+
+    # ---- lot 0.1.952: the chest survives save, reload and restart ---------
+    # save from the pause menu, go back to the title and reload the world:
+    # the chest keeps its content, is not refilled, and the loot fill does
+    # not happen again
+    time.sleep(0.3)
+    p = len(log_text())
+    m.qmp.chord("esc")
+    check(r"wincraft: pause", "Escape opens the pause screen", 8, p)
+    time.sleep(0.4)
+    m.click(512, 340)  # Sauvegarder
+    check(r"wincraft: saved /Users/user/WinCraft/world\.wcd edits=\d+ .*cheststores=[1-9]\d*",
+          "the save stores the opened chest (cheststores)", 10, p)
+    time.sleep(0.3)
+    p = len(log_text())
+    m.click(512, 436)  # Retour au titre
+    check(r"wincraft: title\n", "back to the title screen after the save", 8, p)
+    time.sleep(0.6)
+    p = len(log_text())
+    m.click(512, 333)  # Solo -> reload the saved world
+    check(r"wincraft: loaded /Users/user/WinCraft/world\.wcd edits=\d+ .*cheststores=[1-9]\d*",
+          "Solo reloads the world with the saved chest store", 30, p)
+    time.sleep(1.5)
+    if ("wincraft: pointer captured" not in log_text() or
+            log_text().rfind("wincraft: pointer released") > log_text().rfind("wincraft: pointer captured")):
+        pcap = len(log_text())
+        m.click(512, 400)
+        check(r"wincraft: pointer captured", "the reloaded world captures the pointer again", 8, pcap)
+    time.sleep(0.4)
+    load_pos = len(log_text())
+
+    # aim at the same chest and open it again after the reload
+    for _ in range(10):
+        pv = len(log_text())
+        m.type_text("v")
+        mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv)
+        ax, ay, az, ayaw, apitch = [int(v) for v in mv.groups()]
+        dx = cx + 0.5 - (ax + 0.5); dz = cz + 0.5 - (az + 0.5)
+        dy = cy + 0.5 - (ay + 1.62)
+        tyaw = int(round(math.atan2(dx, -dz) * 1024 / (2 * math.pi)))
+        dyaw = ((tyaw - ayaw + 512) & 1023) - 512
+        tpitch = int(round(math.atan2(dy, math.hypot(dx, dz)) * 1024 / (2 * math.pi)))
+        dp = tpitch - apitch
+        if abs(dyaw) <= 4 and abs(dp) <= 4:
+            break
+        m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+        time.sleep(0.4)
+    time.sleep(0.6)
+    opened = False
+    for _try in range(5):
+        pr = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.5)
+        m.qmp.button("right", False)
+        try:
+            wait_for(r"wincraft: chest opened", 10, pr)
+            opened = True
+            break
+        except RuntimeError:
+            time.sleep(0.6)
+    if not opened:
+        fail("the reloaded village chest opens again")
+        return
+    print("PASS: the village chest opens again after the reload")
+    try:
+        mr2 = wait_for(r"wincraft: chest reopen x=(-?\d+) y=(-?\d+) z=(-?\d+) slots=(\d+) items=(\d+)", 10, load_pos)
+        rx2, ry2, rz2, rslots2, ritems2 = [int(v) for v in mr2.groups()]
+        if (rx2, ry2, rz2) != (int(lx), int(ly), int(lz)):
+            fail("the reloaded chest is not the same position")
+        else:
+            print("PASS: the reloaded chest is the same chest at %d,%d,%d" % (rx2, ry2, rz2))
+        if "wincraft: chest loot" in log_text()[load_pos:]:
+            fail("the chest was refilled after the reload")
+        else:
+            print("PASS: the reloaded chest is not refilled")
+        if ritems2 == ritems:
+            print("PASS: the reloaded chest keeps its saved content (%d items)" % ritems2)
+        else:
+            fail("reloaded chest content: %d items (expected %d after reload)" % (ritems2, ritems))
+    except RuntimeError:
+        fail("the reopened chest after reload logs its kept content (chest reopen)")
+    time.sleep(0.3)
+    p = len(log_text())
+    m.type_text("e")
+    check(r"wincraft: inventory closed", "E closes the chest after the reload check", 8, p)
 
 
 if __name__ == "__main__":

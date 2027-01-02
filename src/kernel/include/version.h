@@ -247,5 +247,12 @@
  * (zombie, squelette, creeper : butin chair pourrie, os et fleches, poudre
  * a canon, brulure au soleil, invulnerabilite courte, despawn au loin) ;
  * base main 0.1.950. */
-#define WC_VERSION "0.1.951"
+/* 0.1.952 : WinCraft lot jeux — persistance des coffres (contenu, durabilite
+ * et dimension dans world.wcd, version 13 ; un coffre jamais ouvert recoit
+ * son butin a la premiere ouverture), armes portees par les mobs (zombie :
+ * epee ou pelle en fer selon le hasard, squelette : arc visible, creeper :
+ * aucun objet ; l'arme se voit dans le modele, sert a frapper et tombe
+ * parfois a la mort) et coffres de forteresse du Nether avec butin pondere
+ * proche de Minecraft (/weapontest pour les tests) ; base main 0.1.951. */
+#define WC_VERSION "0.1.952"
 #endif

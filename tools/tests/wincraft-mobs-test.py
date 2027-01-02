@@ -301,6 +301,74 @@ def run(proc):
         fail("the iron sword kills a creeper before it explodes")
     check(r"wincraft: mob drop 259 count=\d+", "the creeper drops gunpowder (item 259)", 8, cr_pos)
 
+    # ---- lot 0.1.952: weapons held by mobs -------------------------------
+    # a zombie can spawn with an iron sword or an iron shovel, a skeleton
+    # always spawns with its bow, a creeper holds nothing; the weapon can be
+    # dropped when the mob dies
+    pos = len(log_text())
+    m.type_text("/heal\n")
+    wait_for(r"wincraft: cheat heal health=20 hunger=20", 8, pos)
+    pos = len(log_text())
+    m.type_text("/weapontest zombie\n")
+    check(r"wincraft: cheat weapontest zombie weapon=iron_sword",
+          "/weapontest zombie spawns an armed zombie", 8, pos)
+    check(r"wincraft: mob spawn zombie dist=2 .* weapon=iron_sword",
+          "the zombie spawn logs its iron sword", 5, pos)
+    pos = len(log_text())
+    m.type_text("/weapontest skeleton\n")
+    check(r"wincraft: mob spawn skeleton dist=2 .* weapon=bow",
+          "the skeleton always spawns with a bow", 8, pos)
+    pos = len(log_text())
+    m.type_text("/weapontest creeper\n")
+    check(r"wincraft: mob spawn creeper dist=2 .* weapon=none",
+          "the creeper spawns with no item", 8, pos)
+
+    # kill armed zombies until one drops its iron sword (half the kills)
+    wdrop = False
+    for attempt in range(10):
+        pos = len(log_text())
+        m.type_text("/heal\n")
+        try:
+            wait_for(r"wincraft: cheat heal health=20 hunger=20", 6, pos)
+        except RuntimeError:
+            pass
+        pos = len(log_text())
+        m.type_text("/weapontest zombie\n")
+        try:
+            ms = wait_for(r"wincraft: mob spawn zombie dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
+        except RuntimeError:
+            continue
+        vx, vy, vz = [int(v) for v in ms.groups()]
+        aim_at(vx, vy, vz)
+        for _ in range(7):
+            m.qmp.button("left", True)
+            time.sleep(0.14)
+            m.qmp.button("left", False)
+            time.sleep(0.08)
+            if "wincraft: mob killed zombie" in log_text()[pos:]:
+                if re.search(r"wincraft: mob weapon iron_sword dropped=1", log_text()[pos:]):
+                    wdrop = True
+                break
+        if wdrop:
+            break
+    if wdrop:
+        print("PASS: the armed zombie drops its iron sword on death")
+        check(r"wincraft: mob drop 186 count=1", "the dropped item is an iron sword (item 186)", 5, 0)
+    else:
+        fail("the armed zombie drops its iron sword on death (missing 'mob weapon iron_sword dropped=1')")
+
+    # the zombie still hits with its weapon at contact (same damage as bare)
+    pos = len(log_text())
+    m.type_text("/heal\n")
+    try:
+        wait_for(r"wincraft: cheat heal health=20 hunger=20", 6, pos)
+    except RuntimeError:
+        pass
+    pos = len(log_text())
+    m.type_text("/weapontest zombie\n")
+    check(r"wincraft: mob strike zombie weapon=iron_sword",
+          "the armed zombie strikes with its iron sword", 45, pos)
+
     # ---- undead burns in direct sunlight during the day -------------------
     pos = len(log_text())
     m.type_text("/time set day\n")

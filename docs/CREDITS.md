@@ -2191,3 +2191,16 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `wincraft-0.1.951-mobs.png` sont des captures d'ecran du jeu, qui contient
   le monde, les mobs et l'interface dessines par WinCraft a partir des
   ressources CC0 deja listees ci-dessus.
+
+
+## Lot WinCraft 0.1.952 (persistance des coffres, armes des mobs, coffres de forteresse)
+
+- Aucune nouvelle ressource externe : les armes portees par les mobs
+  reutilisent les icones 16x16 procedurales ou CC0 deja presentes et
+  creditees ci-dessus (epee en fer, pelle en fer, arc), dessinees comme une
+  boite du modele 3D procedural ; les coffres de forteresse reutilisent le
+  bloc coffre et le modele 3D de forteresse deja presents. Aucune texture,
+  aucun son, aucun modele importe.
+- La capture `docs/screenshots/wincraft-0.1.952-chest-reload.png` est une
+  capture d'ecran du jeu, qui contient le monde, le coffre et l'interface
+  dessines par WinCraft a partir des ressources deja listees ci-dessus.
