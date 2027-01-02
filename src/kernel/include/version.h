@@ -35,5 +35,12 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
-#define WC_VERSION "0.1.957"
+/* 0.1.959 : Calculatrice scientifique et Securite Windows — factorielle n!
+ * (bouton scientifique et clavier, entiers 0..14) en plus des fonctions
+ * trigonometriques, logarithme, puissance, racine, parentheses, memoire et
+ * historique ; Securite Windows avec base de signatures datee, protection en
+ * temps reel activable et persistante, analyse rapide d'un dossier avec
+ * lecture reelle des fichiers et signatures, historique des detections
+ * conserve sur disque ; base main 0.1.957. */
+#define WC_VERSION "0.1.959"
 #endif
