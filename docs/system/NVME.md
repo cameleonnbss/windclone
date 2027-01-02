@@ -79,7 +79,7 @@ Sortie du scenario :
 NVME-TEST OK
 ```
 
-Capture : `captures/nvme-0.1.912.png`.
+Capture : `captures/nvme-0.1.923.png`.
 
 ## Limites
 
