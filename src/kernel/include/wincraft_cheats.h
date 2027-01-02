@@ -44,7 +44,8 @@ enum {
     WC_CHEAT_XP,        /* lot 0.1.883: add experience levels */
     WC_CHEAT_ENCHANTTEST, /* lot 0.1.883: enchanting table rig in front of the player */
     WC_CHEAT_ARENA,     /* lot 0.1.884: flat stone arena around the player for the tests */
-    WC_CHEAT_BREWTEST   /* lot 0.1.944: brewing stand rig, water block and ingredients */
+    WC_CHEAT_BREWTEST,  /* lot 0.1.944: brewing stand rig, water block and ingredients */
+    WC_CHEAT_CHESTTEST  /* lot 0.1.951: village chest with loot in front of the player */
 };
 
 struct wc_cheat {
@@ -185,6 +186,13 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "redstone_dust", WC_I_REDSTONE_DUST }, { "poudre_de_redstone", WC_I_REDSTONE_DUST },
         /* lot 0.1.948: emerald for the villager trades */
         { "emerald", WC_I_EMERALD }, { "emeraude", WC_I_EMERALD },
+        /* lot 0.1.951: village chest loot and hostile mob drops */
+        { "apple", WC_I_APPLE }, { "pomme", WC_I_APPLE },
+        { "carrot", WC_I_CARROT }, { "carotte", WC_I_CARROT },
+        { "potato", WC_I_POTATO }, { "pomme_de_terre", WC_I_POTATO },
+        { "rotten_flesh", WC_I_ROTTEN_FLESH }, { "chair_pourrie", WC_I_ROTTEN_FLESH },
+        { "bone", WC_I_BONE }, { "os", WC_I_BONE },
+        { "gunpowder", WC_I_GUNPOWDER }, { "poudre_a_canon", WC_I_GUNPOWDER },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;
@@ -384,6 +392,11 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     if (cmd[0] == 'b' && cmd[1] == 'r' && cmd[2] == 'e' && cmd[3] == 'w' && cmd[4] == 't' &&
         cmd[5] == 'e' && cmd[6] == 's' && cmd[7] == 't' && cmd[8] == 0) {
         out->kind = WC_CHEAT_BREWTEST;
+        return 0;
+    }
+    if (cmd[0] == 'c' && cmd[1] == 'h' && cmd[2] == 'e' && cmd[3] == 's' && cmd[4] == 't' &&
+        cmd[5] == 't' && cmd[6] == 'e' && cmd[7] == 's' && cmd[8] == 't' && cmd[9] == 0) {
+        out->kind = WC_CHEAT_CHESTTEST;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {

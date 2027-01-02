@@ -240,5 +240,12 @@
  * depot sur le Bureau (Ctrl = copie), nom sous le curseur, cible mise en
  * evidence, Echap annule, zone interdite refusee et dite ; scenario QEMU
  * explorerdrag ; rebase sur main 0.1.949. */
-#define WC_VERSION "0.1.950"
+/* 0.1.951 : WinCraft lot jeux — coffres de village (un coffre par maison,
+ * butin pondere tire par graine : pain, ble, pommes, carottes, patates,
+ * charbon, lingots de fer, outils en fer uses, emeraudes, seaux vides,
+ * contenu garde par position pendant la session) et mobs hostiles
+ * (zombie, squelette, creeper : butin chair pourrie, os et fleches, poudre
+ * a canon, brulure au soleil, invulnerabilite courte, despawn au loin) ;
+ * base main 0.1.950. */
+#define WC_VERSION "0.1.951"
 #endif

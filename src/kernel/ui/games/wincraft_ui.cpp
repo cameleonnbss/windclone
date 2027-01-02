@@ -267,6 +267,13 @@ static const char *item_name(int id)
     case WC_I_GHAST_TEAR: return "Larme de Ghast";
     case WC_I_REDSTONE_DUST: return "Poudre de redstone";
     case WC_I_EMERALD: return "Émeraude";
+    /* lot 0.1.951: village chest loot and hostile mob drops */
+    case WC_I_APPLE: return "Pomme";
+    case WC_I_CARROT: return "Carotte";
+    case WC_I_POTATO: return "Pomme de terre";
+    case WC_I_ROTTEN_FLESH: return "Chair pourrie";
+    case WC_I_BONE: return "Os";
+    case WC_I_GUNPOWDER: return "Poudre à canon";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -908,7 +915,18 @@ static void slot_set(const UiSlot *s, int id, int n)
         break;
     }
     case SK_GRID: g_grid_id[s->idx] = id; g_grid_n[s->idx] = n; break;
-    case SK_CHEST: g_chest.sid[s->idx] = id; g_chest.sn[s->idx] = n; break;
+    case SK_CHEST: {
+        /* lot 0.1.951: chest tools keep their durability (worn iron tools
+         * from the village chest loot) */
+        int old = g_chest.sid[s->idx], od = g_chest.sdur[s->idx];
+        g_chest.sid[s->idx] = id; g_chest.sn[s->idx] = n;
+        if (id <= 0) g_chest.sdur[s->idx] = 0;
+        else if (!is_durable(id)) g_chest.sdur[s->idx] = 0;
+        else if (id == old && od > 0) g_chest.sdur[s->idx] = od;
+        else g_chest.sdur[s->idx] = g_cur_dur > 0 ? g_cur_dur : item_max_dur(id);
+        g_cur_dur = 0;
+        break;
+    }
     case SK_FIN: g_furnace.in_id = id; g_furnace.in_n = n; break;
     case SK_FOUT: g_furnace.out_id = id; g_furnace.out_n = n; break;
     case SK_ENCH:
@@ -1047,7 +1065,8 @@ static int act_slot(const UiSlot *s, int right)
     slot_get(s, &id, &n);
     if (g_cur_id == 0) {
         if (id <= 0 || n <= 0) return 0;
-        g_cur_dur = (s->kind == SK_INV && is_durable(id)) ? g_inv.sdur[s->idx] : 0;
+        g_cur_dur = (s->kind == SK_INV && is_durable(id)) ? g_inv.sdur[s->idx] :
+                    (s->kind == SK_CHEST && is_durable(id)) ? g_chest.sdur[s->idx] : 0;
         g_cur_ench = (s->kind == SK_INV) ? g_inv.sench[s->idx] : 0;
         take_from_stack(&id, &n, right);
         slot_set(s, id, n);
@@ -1981,6 +2000,23 @@ int wcui_is_food(int id) { return food_value(id); }
 const char *wcui_item_name(int id) { return item_name(id); }
 int wcui_chest_count(int id) { return g_chest.count(id); }
 void wcui_chest_clear(void) { g_chest.clear(); }
+/* lot 0.1.951: per-position chest storage in the C engine (village chests
+ * keep their loot and the player's deposits during the session) */
+void wcui_chest_save(int *sid, int *sn, int *sdur)
+{
+    for (int i = 0; i < WC_CHEST_N; i++) {
+        sid[i] = g_chest.sid[i]; sn[i] = g_chest.sn[i];
+        if (sdur) sdur[i] = g_chest.sdur[i];
+    }
+}
+void wcui_chest_load(const int *sid, const int *sn, const int *sdur)
+{
+    for (int i = 0; i < WC_CHEST_N; i++) {
+        int id = sid[i], n = sn[i];
+        g_chest.sid[i] = id; g_chest.sn[i] = n;
+        g_chest.sdur[i] = (id > 0 && n > 0 && sdur && is_durable(id)) ? sdur[i] : 0;
+    }
+}
 int wcui_furnace_tick(int steps)
 {
     int id = g_furnace.in_id;
@@ -2140,6 +2176,7 @@ int wcui_import(const int *src, int n)
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
         g_cur_id = src[k++]; g_cur_n = src[k++];
         for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        for (int i = 0; i < WC_CHEST_N; i++) g_chest.sdur[i] = 0;
         g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
         g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
         g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
@@ -2178,6 +2215,7 @@ int wcui_import(const int *src, int n)
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
         g_cur_id = src[k++]; g_cur_n = src[k++];
         for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        for (int i = 0; i < WC_CHEST_N; i++) g_chest.sdur[i] = 0;
         g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
         g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
         g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
@@ -2199,6 +2237,7 @@ int wcui_import(const int *src, int n)
         for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
         g_cur_id = src[k++]; g_cur_n = src[k++];
         for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        for (int i = 0; i < WC_CHEST_N; i++) g_chest.sdur[i] = 0;
         g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
         g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
         g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];

@@ -100,6 +100,10 @@ inline int food_value(int id) {
     case WC_I_COOKED_BEEF: case WC_I_COOKED_PORK: return 8;
     case WC_I_RAW_CHICKEN: return 2;
     case WC_I_COOKED_CHICKEN: return 6;
+    /* lot 0.1.951: Minecraft food values of the chest and mob items */
+    case WC_I_APPLE: case WC_I_ROTTEN_FLESH: return 4;
+    case WC_I_CARROT: return 3;
+    case WC_I_POTATO: return 1;
     default: return 0;
     }
 }
@@ -794,8 +798,12 @@ class ChestStore {
 public:
     int sid[WC_CHEST_N];
     int sn[WC_CHEST_N];
+    /* lot 0.1.951: durability of the tools stored in the chest (0 for
+     * every other item); chest tools keep their wear while moved in and
+     * out of the chest */
+    int sdur[WC_CHEST_N];
     void clear() {
-        for (int i = 0; i < WC_CHEST_N; i++) { sid[i] = 0; sn[i] = 0; }
+        for (int i = 0; i < WC_CHEST_N; i++) { sid[i] = 0; sn[i] = 0; sdur[i] = 0; }
     }
     int count(int id) const {
         int t = 0;
@@ -1025,6 +1033,74 @@ inline int wc_brew_pick(int base, int has_wart, int has_tear, int has_sugar, int
 }
 /* Redstone ore gives 4 or 5 redstone dust (Minecraft count). */
 inline int wc_redstone_drop(int seed_hash) { return 4 + (seed_hash & 1); }
+
+/* Lot 0.1.951: weighted village house chest loot, Minecraft plains house
+ * table: bread (1-4), wheat (1-7), apple (1-3), carrot (1-7), potato (1-7),
+ * coal (1-4), iron ingot (1-5), a worn iron tool (pickaxe, sword, axe,
+ * shovel, hoe; light weights), emerald (1-3, rare) and an empty bucket.
+ * Deterministic per world seed and chest position: 3 to 8 stacks, merged
+ * into at most `max` slots; sdur receives the remaining durability of the
+ * tools. Returns the number of filled slots. */
+struct WcChestLoot { int id, w, lo, hi, tool; };
+inline uint32_t wc_loot_next(uint32_t *s) {
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *s = x;
+    return x;
+}
+inline int wc_village_chest_loot(int seed, int x, int y, int z,
+                                 int *sid, int *sn, int *sdur, int max) {
+    static const WcChestLoot tab[] = {
+        { WC_I_BREAD, 8, 1, 4, 0 },
+        { WC_I_WHEAT, 8, 1, 7, 0 },
+        { WC_I_APPLE, 4, 1, 3, 0 },
+        { WC_I_CARROT, 5, 1, 7, 0 },
+        { WC_I_POTATO, 5, 1, 7, 0 },
+        { WC_I_COAL, 5, 1, 4, 0 },
+        { WC_I_IRON_INGOT, 5, 1, 5, 0 },
+        { WC_I_IRON_PICKAXE, 1, 1, 1, 1 },
+        { WC_I_IRON_SWORD, 1, 1, 1, 1 },
+        { WC_I_IRON_AXE, 1, 1, 1, 1 },
+        { WC_I_IRON_SHOVEL, 1, 1, 1, 1 },
+        { WC_I_IRON_HOE, 1, 1, 1, 1 },
+        { WC_I_EMERALD, 2, 1, 3, 0 },
+        { WC_I_BUCKET, 4, 1, 1, 0 },
+    };
+    const int ntab = (int)(sizeof(tab) / sizeof(tab[0]));
+    int wsum = 0;
+    for (int i = 0; i < ntab; i++) wsum += tab[i].w;
+    for (int i = 0; i < max; i++) { sid[i] = 0; sn[i] = 0; if (sdur) sdur[i] = 0; }
+    uint32_t st = (uint32_t)seed * 2654435761u;
+    st ^= (uint32_t)x * 0x9E3779B1u; st ^= (uint32_t)y * 0x85EBCA77u; st ^= (uint32_t)z * 0xC2B2AE3Du;
+    if (st == 0) st = 0xA341316Cu;
+    for (int i = 0; i < 4; i++) wc_loot_next(&st);
+    int rolls = 3 + (int)(wc_loot_next(&st) % 6);   /* 3..8 stacks */
+    int used = 0;
+    for (int r = 0; r < rolls; r++) {
+        int pick = (int)(wc_loot_next(&st) % (uint32_t)wsum);
+        int ei = 0;
+        while (ei < ntab - 1 && pick >= tab[ei].w) { pick -= tab[ei].w; ei++; }
+        const WcChestLoot &e = tab[ei];
+        int cnt = e.lo + (int)(wc_loot_next(&st) % (uint32_t)(e.hi - e.lo + 1));
+        int slot = -1;
+        if (!e.tool)
+            for (int s = 0; s < used; s++) if (sid[s] == e.id) { slot = s; break; }
+        if (slot < 0) {
+            if (used >= max) continue;
+            slot = used++;
+            sid[slot] = e.id; sn[slot] = 0;
+            if (sdur) sdur[slot] = 0;
+        }
+        sn[slot] += cnt;
+        if (e.tool && sdur) {
+            int wear = 20 + (int)(wc_loot_next(&st) % 55);   /* 20..74 % used */
+            int left = item_max_dur(e.id) * (100 - wear) / 100;
+            if (left < 1) left = 1;
+            sdur[slot] = left;
+        }
+    }
+    return used;
+}
 
 /* Lot 0.1.948: fixed villager trades (input taken from the inventory,
  * output given back). Same table as the trade screen in wincraft_ui.cpp:

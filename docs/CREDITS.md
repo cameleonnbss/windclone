@@ -2178,3 +2178,16 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - La capture `docs/screenshots/wincraft-0.1.948-trade.png` est une capture
   d'ecran du jeu, qui contient le monde, les mobs et l'interface dessines
   par WinCraft a partir des ressources CC0 deja listees ci-dessus.
+
+
+## Lot WinCraft 0.1.951 (coffres de village et mobs hostiles)
+
+- Aucune nouvelle ressource externe : les icones 16x16 de pomme, carotte,
+  pomme de terre, chair pourrie, os et poudre a canon sont des sprites
+  proceduraux ecrits dans le code (`item_tex`), comme l'emeraude et les
+  fioles ; les mobs hostiles reutilisent les modeles 3D et les textures
+  16x16 Rosources deja presents et credites ci-dessus.
+- Les captures `docs/screenshots/wincraft-0.1.951-chest.png` et
+  `wincraft-0.1.951-mobs.png` sont des captures d'ecran du jeu, qui contient
+  le monde, les mobs et l'interface dessines par WinCraft a partir des
+  ressources CC0 deja listees ci-dessus.
