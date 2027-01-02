@@ -1453,3 +1453,43 @@ journaux `captures/w11-766-*.log`.
 - **Hors lot déjà livré** : patch séparé 0.1.957 `dc06431` (issue #524) — le
   Gestionnaire de périphériques au premier plan n'avale plus les touches
   destinées au dialogue Exécuter.
+
+## 0.1.959 — Recherche récursive dans l'Explorateur de fichiers
+
+- **Zone de recherche** : loupe et champ « Rechercher » en haut à droite de la
+  fenêtre Explorateur, sous `src/kernel/ui/desktop/explorer.c`. La recherche
+  descend dans tous les sous-dossiers réels du VFS à partir du dossier courant
+  (pas seulement les enfants directs) et ignore le sous-arbre de la Corbeille
+  (`tr` de `recycle_bin`). Les lignes portent le nom de base, le chemin complet
+  et le dossier parent dans `orig`.
+- **Filtres par type** : puces `*.*`, `*.txt`, `*.png`, `*.jpg`, `*.bmp`,
+  `*.exe` et « Dossiers seulement » dans le panneau de recherche (moteur C++
+  `explorer_filter.cpp` / `explorer_filter.hpp`, tokens stables
+  `all/txt/png/jpg/bmp/exe/dirs`). Un champ vide efface les filtres et
+  réaffiche le dossier ; une recherche est insensible à la casse.
+- **Résultats** : affichés dans la même fenêtre avec la colonne « Emplacement »
+  (dossier d'origine, modèle de détail C++ partagé avec la Corbeille) et le
+  compteur `N résultats` / `1 résultat` dans la barre d'état. Entrée lance la
+  recherche (`wm: explorer search launched`), Échap l'annule et revient au
+  dossier (`wm: explorer search cancelled`). Les journaux existants restent
+  disponibles (`wm: explorer search "…" N results`, `explorer: search filter …`,
+  `explorer: search results N`, `explorer: search order …`).
+- **Actions sur les résultats** : double-clic ouvre via les associations de
+  0.1.953 (`.txt` -> Bloc-notes, etc.), F2 est refusé avec le message
+  « Renommage impossible dans les résultats de recherche »
+  (`wm: explorer rename refused search results`), Suppr envoie l'élément à la
+  Corbeille et rafraîchit les résultats, le clic droit ouvre le menu fichier
+  habituel.
+- **Scénarios QEMU** : `exsearch` réécrit pour la recherche récursive (filtres,
+  Emplacement, compteur, Entrée/Échap, F2 refusé, double-clic Bloc-notes,
+  Suppr vers la Corbeille, clic droit, absence de la Corbeille depuis `C:\`),
+  `navsearch` mis à jour (le fichier imbriqué `secret.txt` est maintenant
+  trouvé). Les anciens scénarios du Gestionnaire de tâches `taskwin11`,
+  `taskdetail`, `endtask` et `taskperf` sont réalignés sur la géométrie 0.1.958
+  (fenêtre 720×500 à 120,60, barre latérale, en-têtes et lignes de 30 px,
+  pied et boutons) et passent rc=0 sur l'ISO finale.
+- **Preuve** : `make test-cxx test-rust test-python` rc=0 (dont le test hôte
+  `tests/cxx/explorer_filter_test.cpp` et le selftest noyau
+  `explorer_filter_selftest` mis à jour pour les sept types). Captures réelles
+  regardées et contrôlées : `docs/screenshots/w11-959-search-panel.png`,
+  `-results.png`, `-f2.png`, `-trash.png`, `-folder.png`.

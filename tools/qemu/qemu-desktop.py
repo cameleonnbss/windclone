@@ -12509,31 +12509,31 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"taskmgr: opened")
         time.sleep(0.3)
         mark = len(read_log())
-        mon.click(640, 140)                    # Performances tab
+        mon.click(211, 217)                    # Performances tab
         wait_serial_after(mark, r"taskmgr: tab performance")
         wait_serial_after(mark, r"taskmgr: perf tab .*procs=\d+ uptime=\d+s")
         time.sleep(0.4)
         mon.shot("/tmp/wc-taches-performances.png")
         mark = len(read_log())
-        mon.click(525, 140)                    # Démarrage tab
+        mon.click(211, 255)                    # Démarrage tab
         wait_serial_after(mark, r"taskmgr: tab startup")
         wait_serial_after(mark, r"taskmgr: startup \d+ entries")
         wait_serial_after(mark, r"taskmgr: startup_row pid \d+ name \w+ state \w+")
         time.sleep(0.4)
         mon.shot("/tmp/wc-taches-demarrage.png")
         mark = len(read_log())
-        mon.click(339, 526)                    # Fin de tâche (disabled here)
+        mon.click(775, 537)                    # Fin de tâche (disabled here)
         wait_serial_after(mark, r"taskmgr: cannot end this task")
         if "taskmgr: killed" in read_log()[mark:]:
             raise SystemExit("taskperf: end task killed a process on Démarrage")
         mark = len(read_log())
-        mon.click(425, 140)                    # Processus tab
+        mon.click(211, 179)                    # Processus tab
         wait_serial_after(mark, r"taskmgr: tab process")
-        mon.click(227, 526)                    # Actualiser
+        mon.click(667, 537)                    # Actualiser
         wait_serial_after(mark, r"taskmgr: refresh")
         wait_serial_after(mark, r"taskmgr: row pid \d+ name \w+")
         mark = len(read_log())
-        mon.click(*title_button((170, 90, 600, 460), 2))
+        mon.click(*title_button((120, 60, 720, 500), 2))
         wait_serial_after(mark, r"taskmgr: closed")
 
     elif sc == "endtask":
@@ -12561,13 +12561,13 @@ def scenario_actions(sc, mon, W, H):
                     if int(p) == cpid and n == "calc"), None)
         if idx is None:
             raise SystemExit("taskmgr did not list calc pid %d: %r" % (cpid, rows))
-        # Task Manager geometry: window (170,90,600,460), title 32; client
-        # origin (171,122), rows start at client y+86, each row 18 px; the
-        # Fin de tâche button is client x+112..224 at y+h-36.
-        cx, cy = 171, 122
-        mon.click(cx + 100, cy + 86 + idx * 18 + 9)
+        # Task Manager geometry 0.1.958: window (120,60,720,500), title 38;
+        # client origin (121,98), rows start at client y+78, each row 30 px;
+        # the Fin de tâche button is client x+600..708 at y+425..453.
+        cx, cy = 121, 98
+        mon.click(cx + 300, cy + 78 + idx * 30 + 15)
         wait_serial(r"taskmgr: selected %d" % idx)
-        mon.click(cx + 168, cy + 427 - 36 + 13)
+        mon.click(cx + 654, cy + 439)
         wait_serial(r"taskmgr: killed process calc pid %d" % cpid)
         wait_serial(r"wm: program window closed 'calc' pid %d" % cpid)
         wait_serial(r"wm: window closed")
@@ -12575,11 +12575,11 @@ def scenario_actions(sc, mon, W, H):
 
         # Task Manager is still alive: click Actualiser and see its refresh.
         mark = len(read_log())
-        mon.click(cx + 56, cy + 427 - 36 + 13)
+        mon.click(cx + 546, cy + 439)
         wait_serial_after(mark, r"taskmgr: refresh")
         # Close Task Manager, then prove the desktop/taskbar still answer.
         mark = len(read_log())
-        mon.click(*title_button((170, 90, 600, 460), 2))
+        mon.click(*title_button((120, 60, 720, 500), 2))
         wait_serial_after(mark, r"taskmgr: closed")
         # The taskbar group recentres when the Task Manager window closes; wait
         # for that layout line before clicking where Start now is.
@@ -22616,7 +22616,7 @@ def run_navpane_scenario(iso, shot=None):
         mon.shot("/tmp/wc-navpane-expanded.png")
         # First child appears one row below Documents: click it to open at right.
         mark = _log_size(log)
-        mon.click(150, 275)
+        mon.click(150, 299)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         time.sleep(0.5)
@@ -23544,7 +23544,8 @@ def run_traynet2_scenario(iso, shot=None):
 
 def run_navsearch_scenario(iso, shot=None):
     """Explorer keeps the current folder highlighted in the navigation pane
-    and the search field filters only the displayed folder while typing."""
+    and the search field searches recursively from the displayed folder while
+    typing, then resets when navigating to a child folder."""
     disk = _fresh_disk("navsearch")
     log, monp, qmpp = ("/tmp/wc-navsearch.log", "/tmp/wc-navsearch-mon", "/tmp/wc-navsearch-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
@@ -23564,11 +23565,12 @@ def run_navsearch_scenario(iso, shot=None):
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         _settings_wait(log, r"wm: explorer address docs", 20)
         time.sleep(0.4)
-        # Search text only in a nested child: must give 0 result in docs.
+        # Search text only in a nested child: recursive search finds it from docs.
         mon.click(760, 187)
         _settings_wait(log, r"wm: explorer search edit", 20)
         mon.type_text("secret")
-        _settings_wait(log, r'wm: explorer search "secret" 0 results', 20)
+        _settings_wait(log, r'wm: explorer search "secret" 1 results', 20)
+        _settings_wait(log, r'explorer: search order.* secret\.txt', 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-navsearch-nested.png")
         mon.click(829, 187)
@@ -23591,7 +23593,7 @@ def run_navsearch_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(150, 275)
+        mon.click(150, 299)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
@@ -23599,7 +23601,7 @@ def run_navsearch_scenario(iso, shot=None):
         mon.shot("/tmp/wc-navsearch-sub.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: navsearch -> dossier courant surligne, filtre direct au fil de la frappe, sous-dossier hors resultats")
+    print("    ok: navsearch -> dossier courant surligne, recherche recursive au fil de la frappe, sous-dossier trouve, navigation reinitialise la recherche")
 
 
 def run_paintpipe_scenario(iso, shot=None):
@@ -29720,7 +29722,7 @@ def run_lockslide_scenario(iso, shot=None):
 
 def run_taskdetail_scenario(iso, shot=None):
     """Task Manager: Utilisateurs tab, Détails tab with sortable columns and a
-    right-click priority menu on a process."""
+    right-click priority menu on a process (0.1.958 geometry)."""
     disk = _fresh_disk("taskdetail")
     log, monp, qmpp = ("/tmp/wc-taskdetail.log", "/tmp/wc-taskdetail-mon", "/tmp/wc-taskdetail-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
@@ -29731,38 +29733,45 @@ def run_taskdetail_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: program window opened 'calc' pid (\d+)", 25)
         time.sleep(0.4)
         _wc_clean_desktop(mon, W, H)
+        TMX, TMY, TMW, TMH = 120, 60, 720, 500
+        CX, CY = TMX + 1, TMY + TITLE_H
+        CW, CH = TMW - 2, TMH - TITLE_H - 1
+        NAVX = CX + 90
+        HDRY = CY + 48 + 15
+        ROW0 = CY + 48 + 30
         m = _log_size(log)
         mon.key("ctrl-shift-esc")
         _settings_wait_after(log, m, r"taskmgr: opened", 20)
         time.sleep(0.4)
-        # Utilisateurs tab (bottom button at client x+232..332).
+        # Utilisateurs tab (sidebar entry 3).
         mark = _log_size(log)
-        mon.click(171 + 282, 122 + 427 - 36 + 13)
+        mon.click(NAVX, CY + 64 + 3 * 38 + 17)
         _settings_wait_after(log, mark, r"taskmgr: tab users", 20)
         _settings_wait_after(log, mark, r"taskmgr: users \d+", 20)
         _settings_wait_after(log, mark, r"taskmgr: user user session 1 state connected mem \d+MB active=1", 20)
+        _settings_wait_after(log, mark, r"taskmgr: current session user user session=1", 20)
         time.sleep(0.5)
-        mon.shot("/tmp/wc-taskdetail-users.png")
-        # Détails tab (bottom button at client x+340..420).
+        _shot_png(mon, "/tmp/wc-taskdetail-users.png")
+        # Détails tab (sidebar entry 4).
         mark = _log_size(log)
-        mon.click(171 + 380, 122 + 427 - 36 + 13)
+        mon.click(NAVX, CY + 64 + 4 * 38 + 17)
         _settings_wait_after(log, mark, r"taskmgr: tab details", 20)
         _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
         _settings_wait_after(log, mark, r"taskmgr: details_row pid \d+ name \w+ cpu \d+% prio -?\d+ mem \d+K", 20)
         time.sleep(0.5)
-        # Sort by mémoire asc then desc, processeur asc then desc, priorité, nom.
-        for sx, pat in [(171 + 300, r"taskmgr: details sort mem asc"),
-                        (171 + 300, r"taskmgr: details sort mem desc"),
-                        (171 + 500, r"taskmgr: details sort cpu asc"),
-                        (171 + 500, r"taskmgr: details sort cpu desc"),
-                        (171 + 400, r"taskmgr: details sort prio asc"),
-                        (171 + 80, r"taskmgr: details sort name asc")]:
+        # Detail columns: name / pid / mem / prio / cpu.
+        for sx, pat in [(CX + 439, r"taskmgr: details sort mem asc"),
+                        (CX + 439, r"taskmgr: details sort mem desc"),
+                        (CX + 649, r"taskmgr: details sort cpu asc"),
+                        (CX + 649, r"taskmgr: details sort cpu desc"),
+                        (CX + 559, r"taskmgr: details sort prio asc"),
+                        (CX + 239, r"taskmgr: details sort name asc")]:
             mk = _log_size(log)
-            mon.click(sx, 122 + 74)
+            mon.click(sx, HDRY)
             _settings_wait_after(log, mk, pat, 20)
             time.sleep(0.25)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-taskdetail.png")
+        _shot_png(mon, "/tmp/wc-taskdetail.png")
         # Right-click the calc row, open the priority menu and choose Haute (5).
         body = open(log, errors="replace").read()
         seg = body.split("taskmgr: details sort name asc")[-1]
@@ -29771,20 +29780,19 @@ def run_taskdetail_scenario(iso, shot=None):
             cpid = int([p for (p, n) in rows if n == "calc"][-1])
         except IndexError:
             raise SystemExit("taskdetail: calc row not listed in details")
-        # The right-click handler reloads proc_list before sorting, so use
-        # the initial process order (shell first, then calc) for the row.
+        # The right-click handler reloads proc_list before sorting, so the
+        # row it selects follows the initial process order (shell then calc).
         oseg = body.split("taskmgr: opened")[-1].split("taskmgr: tab users")[0]
         orows = re.findall(r"taskmgr: row pid (\d+) name (\w+)", oseg)
         idx = next(i for i, (p, n) in enumerate(orows) if int(p) == cpid)
-        rx = 171 + 240
-        ry = 122 + 86 + idx * 18 + 9
+        rx = CX + 250
+        ry = ROW0 + idx * 30 + 15
         mark = _log_size(log)
         mon.right_click(rx, ry)
         _settings_wait_after(log, mark, r"taskmgr: priority menu pid %d" % cpid, 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-taskdetail-priority.png")
+        _shot_png(mon, "/tmp/wc-taskdetail-priority.png")
         mark = _log_size(log)
-        # Menu top at the click position; Haute (5) is entry index 2.
         mon.click(rx + 60, ry + 4 + 2 * 22 + 11)
         _settings_wait_after(log, mark, r"taskmgr: priority pid %d name calc value 5 result 0" % cpid, 20)
         _settings_wait_after(log, mark, r"taskmgr: row pid %d name calc .* prio 5 " % cpid, 20)
@@ -29818,45 +29826,47 @@ def run_taskwin11_scenario(iso, shot=None):
         mon.shot("/tmp/wc-taches-processus.png")
         # Tri par CPU ascendant puis descendant, puis par memoire.
         mark = _log_size(log)
-        mon.click(385, 206)
+        mon.click(508, 161)
         _settings_wait_after(log, mark, r"taskmgr: sort cpu asc", 20)
         mark = _log_size(log)
-        mon.click(385, 206)
+        mon.click(508, 161)
         _settings_wait_after(log, mark, r"taskmgr: sort cpu desc", 20)
         mark = _log_size(log)
-        mon.click(690, 206)
+        mon.click(577, 161)
         _settings_wait_after(log, mark, r"taskmgr: sort mem asc", 20)
         _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-taches-tri.png")
         # Performances : courbes CPU et memoire libre.
         mark = _log_size(log)
-        mon.click(640, 140)
+        mon.click(211, 217)
         _settings_wait_after(log, mark, r"taskmgr: tab performance", 20)
         _settings_wait_after(log, mark, r"taskmgr: perf tab .*cpu=\d+% free=\d+MB used=\d+MB total=\d+MB hist=\d+ procs=\d+ uptime=\d+s", 20)
         time.sleep(0.7)
         mon.shot("/tmp/wc-taches-performances.png")
         # Demarrage : lecture seule, Fin de tache refusee.
         mark = _log_size(log)
-        mon.click(525, 140)
+        mon.click(211, 255)
         _settings_wait_after(log, mark, r"taskmgr: tab startup", 20)
         _settings_wait_after(log, mark, r"taskmgr: startup \d+ entries", 20)
         mark = _log_size(log)
-        mon.click(339, 526)
+        mon.click(775, 537)
         _settings_wait_after(log, mark, r"taskmgr: cannot end this task", 20)
         if "taskmgr: killed" in open(log, errors="replace").read()[mark:]:
             raise SystemExit("taskwin11: end task killed a process on Demarrage")
         # Retour Processus + Actualiser.
         mark = _log_size(log)
-        mon.click(425, 140)
+        mon.click(211, 179)
         _settings_wait_after(log, mark, r"taskmgr: tab process", 20)
         mark = _log_size(log)
-        mon.click(227, 526)
+        mon.click(667, 537)
         _settings_wait_after(log, mark, r"taskmgr: refresh", 20)
         _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
         # Fermer, theme sombre via Personnaliser, rouvrir le gestionnaire.
         mark = _log_size(log)
-        mon.click(*title_button((170, 90, 600, 460), 2))
+        mon.click(*title_button((120, 60, 720, 500), 2))
+        time.sleep(0.5)
+        mon.move_to(W // 2, 24)
         _settings_wait_after(log, mark, r"taskmgr: closed", 20)
         mark = _log_size(log)
         mon.right_click(W // 2, 24)
@@ -30659,19 +30669,25 @@ def run_wordtable_scenario(iso, shot=None):
 
 
 def run_exsearch_scenario(iso, shot=None):
-    """Explorer: search bar with name/type/date/size filters, sorted results
-    and column header sort in Details view."""
+    """Explorer: recursive search from the current folder, type filters, Emplacement
+    column, result count, Enter/Esc and file actions on results."""
     disk = _fresh_disk("exsearch")
     log, monp, qmpp = ("/tmp/wc-exsearch.log", "/tmp/wc-exsearch-mon", "/tmp/wc-exsearch-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
+        mark = _log_size(log)
         _ui_term_type(mon, W, H, "mkdir /docs/Filtre\n")
-        _settings_wait(log, r"shell: md docs/Filtre", 30)
-        for name, text in (("alpha.txt", "alpha"), ("beta.md", "beta"),
-                           ("img.png", "image"), ("a.zip", "archive"),
-                           ("app.exe", "programme")):
+        _settings_wait_after(log, mark, r"shell: md docs/Filtre", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Filtre/data\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Filtre/data", 30)
+        files = (("alpha.txt", "alpha"), ("beta.md", "beta"),
+                 ("canard.jpg", "jpg"), ("cadre.bmp", "bmp"),
+                 ("app.exe", "exe"), ("a.zip", "zip"),
+                 ("data/gamma.txt", "gamma"), ("data/bravo.png", "png"))
+        for rel, text in files:
             mark = _log_size(log)
-            _ui_term_type(mon, W, H, "echo %s > /docs/Filtre/%s\n" % (text, name))
+            _ui_term_type(mon, W, H, "echo %s > /docs/Filtre/%s\n" % (text, rel))
             _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -30683,59 +30699,137 @@ def run_exsearch_scenario(iso, shot=None):
         mon.type_text("C:/Users/user/Documents/Filtre")
         mon.key("ret")
         _settings_wait(log, r"wm: explorer address docs/Filtre", 20)
-        _settings_wait(log, r"wm: explorer rows 5", 20)
+        _settings_wait(log, r"wm: explorer rows 7", 20)
         time.sleep(0.4)
-        # Search by name: a -> alpha.txt, beta.md, a.zip, app.exe.
+        # Recursive search from /docs/Filtre: "a" matches files in the folder
+        # and in data/ (9 results including the data folder itself).
         mark = _log_size(log)
         mon.click(760, 187)
         _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
         mon.type_text("a")
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=all date=all size=all results=4', 20)
-        time.sleep(0.3)
-        # Type filter: all -> dirs (0) -> docs (2: alpha.txt, beta.md).
-        mark = _log_size(log)
-        mon.click(520, 254)
-        _settings_wait_after(log, mark, r"explorer: filter type=dirs", 20)
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=dirs .* results=0', 20)
-        mark = _log_size(log)
-        mon.click(520, 254)
-        _settings_wait_after(log, mark, r"explorer: filter type=docs", 20)
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=all size=all results=2', 20)
-        # Date filter: today.
-        mark = _log_size(log)
-        mon.click(647, 254)
-        _settings_wait_after(log, mark, r"explorer: filter date=today", 20)
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=all results=\d+', 20)
-        # Size filter: small.
-        mark = _log_size(log)
-        mon.click(778, 254)
-        _settings_wait_after(log, mark, r"explorer: filter size=small", 20)
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small results=\d+', 20)
+        _settings_wait_after(log, mark, r'wm: explorer search "a" 9 results', 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=all date=all size=all results=9', 20)
+        _settings_wait_after(log, mark, r'explorer: search order.* gamma\.txt', 20)
+        _settings_wait_after(log, mark, r'explorer: search results 9', 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-exsearch.png")
-        # Close the filter panel and sort by clicking the column headers.
+        _shot_png(mon, "/tmp/wc-959-search-panel.png")
+        # Type filter chips: *.txt *.png *.jpg *.bmp *.exe Dossiers seulement.
+        for x, tok, res in ((378, "txt", 2), (440, "png", 1), (502, "jpg", 1),
+                            (564, "bmp", 1), (626, "exe", 1), (735, "dirs", 1)):
+            mark = _log_size(log)
+            mon.click(x, 254)
+            _settings_wait_after(log, mark, r"explorer: filter type=" + tok, 20)
+            _settings_wait_after(log, mark,
+                                 r'explorer: search filter name="a" type=' + tok +
+                                 r' date=all size=all results=%d' % res, 20)
+            time.sleep(0.2)
+            if tok == "dirs":
+                _settings_wait_after(log, mark, r'explorer: search order.* data', 20)
+        mark = _log_size(log)
+        mon.click(322, 254)
+        _settings_wait_after(log, mark, r"explorer: filter type=all", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=all date=all size=all results=9', 20)
+        # An empty search field clears the filters and shows the folder again.
+        mark = _log_size(log)
+        mon.click(378, 254)
+        _settings_wait_after(log, mark, r"explorer: filter type=txt", 20)
+        mark = _log_size(log)
+        mon.key("backspace")
+        _settings_wait_after(log, mark, r"wm: explorer search cleared", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=7 total=\d+", 20)
+        time.sleep(0.3)
+        # Launch a new search with Enter: results stay, Emplacement column and
+        # "9 résultats" in the status bar.
+        mark = _log_size(log)
+        mon.type_text("a")
+        _settings_wait_after(log, mark, r'wm: explorer search "a" 9 results', 20)
+        mark = _log_size(log)
         mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer search launched", 20)
+        _settings_wait_after(log, mark, r"explorer: search results 9", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-959-search-results.png")
+        body = open(log, errors="replace").read()
+        order = re.findall(r"explorer: search order(.*)", body)[-1].split()
+        if "gamma.txt" not in order or "bravo.png" not in order or "data" not in order:
+            raise SystemExit("exsearch: recursive results missing: %r" % order)
+        ly = 236
+        def row_y(name):
+            if name not in order:
+                raise SystemExit("exsearch: %s not in results %r" % (name, order))
+            return ly + order.index(name) * 26 + 13
+        # F2 is refused in a result view with a clear message.
+        mark = _log_size(log)
+        mon.click(450, row_y("alpha.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer rename refused search results", 20)
+        if "wm: explorer dialog rename" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("exsearch: F2 opened rename dialog in results")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-959-search-f2.png")
+        # Right click on a result opens the normal file context menu.
+        mark = _log_size(log)
+        mon.right_click(450, row_y("alpha.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(330, 222)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 0", 20)
-        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small .* sort=name ', 20)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        # Double click opens with the existing association (.txt -> Bloc-notes).
         mark = _log_size(log)
-        mon.click(660, 222)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 3", 20)
+        mon.double_click(450, row_y("alpha.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer open docs/Filtre/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: assoc txt note docs/Filtre/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer notewin docs/Filtre/alpha\.txt", 20)
         mark = _log_size(log)
-        mon.click(550, 222)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 2", 20)
-        mark = _log_size(log)
-        mon.click(400, 222)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 1", 20)
+        mon.key("alt-f4")
+        time.sleep(0.5)
+        mon.move_to(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-exsearch-tri.png")
+        # Suppr sends a result to the Recycle Bin and refreshes the result list.
+        mark = _log_size(log)
+        mon.click(450, row_y("a.zip"))
+        _settings_wait_after(log, mark, r"wm: explorer select a\.zip", 20)
+        mark = _log_size(log)
+        mon.key("delete")
+        _settings_wait_after(log, mark, r"wm: explorer delete key recycle", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/Filtre/a\.zip -> (?:Corbeille|Recycle Bin)/a\.zip", 30)
+        _settings_wait_after(log, mark, r'wm: explorer search "a" 8 results', 30)
+        _settings_wait_after(log, mark, r"explorer: search results 8", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-959-search-trash.png")
+        # Echap cancels the search and shows the folder again.
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer search cancelled", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=6 total=\d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-959-search-folder.png")
+        # From C:\, the Recycle Bin copy a.zip must not appear in results.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address C:\\", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(760, 187)
+        _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
+        mon.type_text("a.zip")
+        _settings_wait_after(log, mark, r'wm: explorer search "a\.zip" 0 results', 20)
+        _settings_wait_after(log, mark, r"explorer: search results 0", 20)
+        time.sleep(0.3)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer search cancelled", 20)
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: exsearch -> recherche nom/type/date/taille, resultats filtres tries, tri par clic sur les en-tetes")
+    print("    ok: exsearch -> recherche recursive, filtres type, colonne Emplacement, compteur, Entree/Echap, F2 refuse, double-clic, Suppr, clic droit, Corbeille exclue")
 
 
 def run_regimport_scenario(iso, shot=None):
