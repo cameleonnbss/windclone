@@ -190,5 +190,9 @@
 /* 0.1.933 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
  * par face (ciel froide, blocs chauds), brouillard de distance a 64 %,
  * textures SSAA trilineaires des le mip 0 ; rebase sur main 0.1.932. */
-#define WC_VERSION "0.1.933"
+/* 0.1.937 : applis Windows 11, Bloc-notes : enregistrement automatique toutes
+ * les 2 s des onglets modifies dans /notewin.session (ecriture atomique et
+ * synchronisation disque), journal notewin: autosave saved et recuperation au
+ * lancement notewin: autosave recovered apres un arret brutal. */
+#define WC_VERSION "0.1.937"
 #endif
