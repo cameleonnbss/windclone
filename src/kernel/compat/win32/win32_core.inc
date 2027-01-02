@@ -142,6 +142,8 @@ struct win32_window {
     int ctrl;              /* 0 fenetre, 1 BUTTON, 2 STATIC, 3 EDIT, 4 TAB, 5 STATUS, 6 controle utilisateur */
     uint16_t wtext[256];
     uint16_t wtext2[128];
+    int check;             /* etat BM_SETCHECK des BUTTON (0/1/2) */
+    int combo;             /* index dans st.combos, ou -1 */
     uint64_t menu;
     int client_dy;         /* hauteur de la barre de menu */
     int pressed;
@@ -191,6 +193,14 @@ struct win32_lview {
     char cols[4][32];
     int colw[4];
     char cells[32][4][48];
+};
+
+/* lot 0.1.960 : etat reel des COMBOBOX (32 entrees, selection, liste ouverte) */
+#define WIN32_MAX_COMBOS 8
+struct win32_combo {
+    int used;
+    int n, sel, dropped;
+    char items[32][64];
 };
 
 struct win32_find {
@@ -330,6 +340,7 @@ struct win32_state {
     struct win32_menu menus[WIN32_MAX_MENUS];
     struct win32_lbox lboxes[WIN32_MAX_LBOXES];
     struct win32_lview lviews[WIN32_MAX_LVIEWS];
+    struct win32_combo combos[WIN32_MAX_COMBOS];
     int dlg_hwnd, dlg_done;
     int64_t dlg_result;
     int dlg_prev_last;
@@ -2021,6 +2032,8 @@ static uint32_t win32_vk_from_scancode(uint8_t base)
 /* Drain the PS/2 raw ring into WM_KEYDOWN messages for the most recent
  * Win32 window, the same way the message queue already carries WM_TIMER,
  * WM_PAINT and PostMessageA messages. */
+static int gui_ctl_key(uint32_t vk, int shift, int down);
+
 static void win32_pump_keys(void)
 {
     struct win32_window *focus = NULL;
@@ -2044,7 +2057,11 @@ static void win32_pump_keys(void)
             continue;
         }
         uint32_t vk = win32_vk_from_scancode(sc);
-        if (vk == 0 || st.msg_count >= WIN32_MAX_MSGS)
+        if (vk == 0)
+            continue;
+        if (down && gui_ctl_key(vk, st.kbd_shift, 1))
+            continue;
+        if (st.msg_count >= WIN32_MAX_MSGS)
             continue;
         struct win32_pmsg *m = &st.msgs[st.msg_count++];
         m->hwnd = focus->hwnd;
@@ -5609,6 +5626,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         if (w == NULL) return 0;
         int prev = w->enabled;
         w->enabled = a2 ? 1 : 0;
+        if (prev != w->enabled) {
+            if (w->is_child) {
+                struct win32_window *p = win_for(w->parent);
+                if (p) present_window(p);
+            } else if (w->visible) {
+                present_window(w);
+            }
+        }
         return prev;
     }
     case WIN32_API_MoveWindow: {

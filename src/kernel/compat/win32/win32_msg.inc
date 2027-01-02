@@ -552,19 +552,6 @@ static int64_t msg_send_message(struct syscall_frame *f, uint64_t hwnd,
         serial_write_dec(lp);
         serial_write("\n");
     }
-    if (w->is_child && w->ctrl == 1 && msg == 0x00F5) { /* BM_CLICK */
-        serial_write("win32: SendMessage hwnd ");
-        serial_write_hex(hwnd);
-        serial_write(" BM_CLICK\n");
-        if (w->parent != 0) {
-            uint64_t id = w->ctrl_id & 0xFFFF;
-            serial_write("win32: button click id ");
-            serial_write_dec(id);
-            serial_write("\n");
-            gui_post_message(w->parent, MSG_WM_COMMAND, id, w->hwnd);
-        }
-        return 1;
-    }
     int64_t r = gui_send_message(f, hwnd, msg, wp, lp, wide, upcalled);
     if (!*upcalled)
         msg_notify_check();
