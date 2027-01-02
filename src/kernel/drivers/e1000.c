@@ -103,6 +103,7 @@ static uint8_t     *tx_buf;                   /* one 4 KiB page              */
 static uint64_t     tx_buf_phys;
 
 static unsigned rdh, rdt, tdt;
+static uint64_t tx_frames, rx_frames, tx_bytes, rx_bytes;
 
 static inline uint32_t r32(uint32_t off) { return mmio[off / 4]; }
 static inline void w32(uint32_t off, uint32_t v) { mmio[off / 4] = v; }
@@ -349,8 +350,11 @@ int e1000_tx(const uint8_t *frame, int len)
      * wbinvd is the blunt, correct version and this loop is not hot. */
     for (int guard = 0; guard < 100000; guard++) {
         cache_sync();
-        if (tx_ring[i].upper & DESC_DD)
+        if (tx_ring[i].upper & DESC_DD) {
+            tx_frames++;
+            tx_bytes += (uint64_t)len;
             return len;
+        }
     }
     return -1;                                   /* the card never took it     */
 }
@@ -395,5 +399,15 @@ int e1000_rx(uint8_t *out, int maxlen)
     rdh = (rdh + 1) % RING;
     rdt = (rdh + RING - 1) % RING;
     w32(R_RDT, rdt);
+    rx_frames++;
+    rx_bytes += (uint64_t)len;
     return len;
+}
+
+void e1000_stats(uint64_t *txf, uint64_t *rxf, uint64_t *txb, uint64_t *rxb)
+{
+    if (txf) *txf = tx_frames;
+    if (rxf) *rxf = rx_frames;
+    if (txb) *txb = tx_bytes;
+    if (rxb) *rxb = rx_bytes;
 }

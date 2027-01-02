@@ -324,16 +324,16 @@ TRAY_VISIBLE_ICON = 16
 HIDDEN_COLS, HIDDEN_CELL, HIDDEN_STEP, HIDDEN_PAD = 4, 36, 40, 10
 
 
-def tray_bell_x(W):
-    return W - SHOWDESK_W - TRAY_BELL_W
-
-
 def tray_clock_x(W):
-    return tray_bell_x(W) - TRAY_CLOCK_W
+    return W - SHOWDESK_W - TRAY_CLOCK_W
+
+
+def tray_bell_x(W):
+    return tray_clock_x(W) - TRAY_BELL_W
 
 
 def tray_lang_x(W):
-    return tray_clock_x(W) - TRAY_LANG_W
+    return tray_bell_x(W) - TRAY_LANG_W
 
 
 def tray_battery_present():
@@ -378,6 +378,60 @@ def tray_pos(which, W, H):
     if which == "chevron":
         return (tray_chevron_x(W) + TRAY_SLOT // 2, y)
     raise ValueError(which)
+
+
+TB_GRP_CARD_W = 216
+TB_GRP_CARD_H = 174
+TB_GRP_GAP = 8
+TB_OVERFLOW_W = 34
+TB_OVF_W = 280
+TB_OVF_ROW = 28
+
+
+def tb_group_card_rect(tb_x, W, H, idx, n):
+    """Card rectangle of a grouped hover preview (one card per window)."""
+    total = n * TB_GRP_CARD_W + (n - 1) * TB_GRP_GAP
+    gx = tb_x - total // 2
+    if gx < 4:
+        gx = 4
+    if gx + total > W - 4:
+        gx = W - 4 - total
+    if gx < 4:
+        gx = 4
+    gy = H - TASKBAR_H - 8 - TB_GRP_CARD_H
+    if gy < 4:
+        gy = 4
+    return (gx + idx * (TB_GRP_CARD_W + TB_GRP_GAP), gy,
+            TB_GRP_CARD_W, TB_GRP_CARD_H)
+
+
+def tb_ctx_menu_x(W, tb_x):
+    x = min(tb_x, W - 260)
+    if x < 4:
+        x = 4
+    return x
+
+
+def tb_ctx_item_y(W, H, tb_x, tb_y, nwin, item, recents=0):
+    """Y centre of a taskbar jumplist row: 0 new, 1 pin, 2 close, 3 close all."""
+    base = 26
+    if nwin > 1:
+        base += nwin * 24
+    if recents > 0:
+        base += (recents + 1) * 24
+    base += 3 * 24 + 6
+    full = base + 24
+    y = tb_y - base
+    if y < 4:
+        y = 4
+    if y + full > H - 4:
+        y = H - 4 - full
+    start = y + 26 + 2
+    if nwin > 1:
+        start += nwin * 24
+    if recents > 0:
+        start += (recents + 1) * 24
+    return start + item * 24 + 12
 
 
 def tray_hidden_rect(W, H, nitems):
@@ -12148,15 +12202,302 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"shell: batch ran \d+ commands from /Bureau/script\.bat")
 
     elif sc == "taskmgr":
-        # Ctrl+Shift+Esc opens the task manager with the live process list.
+        # Lot 0.1.958 : Gestionnaire des taches Windows 11 complet.
+        # Processus groupes/triables, rafraichissement 1 s/2 s sans perte de
+        # selection, fin de tache reelle (bouton + clic droit) et refus
+        # critique, Performances UC/memoire 60 s + disques/reseau kernel,
+        # Demarrage persistant /startup.ini, Utilisateurs session courante.
+        _wc_clean_desktop(mon, W, H)
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("cpuhog")
+        mon.key("ret")
+        mark, hm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+)", 30)
+        hpid = int(hm.group(1))
+        wait_serial_after(mark, r"\[cpuhog\] start pid %d" % hpid, 20)
+        # Geometry of the Windows 11 Task Manager window: (120,60,720,500),
+        # title bar 38 px, client origin (121,98), client 718x461.
+        TMX, TMY, TMW, TMH = 120, 60, 720, 500
+        CX, CY = TMX + 1, TMY + TITLE_H
+        CW, CH = TMW - 2, TMH - TITLE_H - 1
+        NAVX = CX + 90
+        def nav_y(i):
+            return CY + 64 + i * 38 + 17
+        ROW0 = CY + 48 + 30
+        HDRY = CY + 48 + 15
+        FOOTY = CY + CH - 44 + 22
+        FINX = CX + CW - 10 - 108 + 54
+        ACTX = CX + CW - 10 - 108 - 8 - 92 + 46
+        INTX = CX + CW - 10 - 108 - 8 - 92 - 8 - 42 + 21
+        def proc_rows(since):
+            seg = read_log()[since:]
+            parts = seg.split("taskmgr: view group apps count")
+            if len(parts) < 2:
+                return {}, {}
+            seg = "taskmgr: view group apps count" + parts[-1]
+            rows, heads = [], {}
+            for ln in seg.splitlines():
+                mm = re.match(r"taskmgr: view_row (\d+) group (apps|background)$", ln)
+                if mm:
+                    heads[mm.group(2)] = int(mm.group(1))
+                    continue
+                mm = re.match(r"taskmgr: view_row (\d+) pid (\d+) name (\w+) group (\w+) cpu (\d+) mem (\d+)K user (\w+) state (\w+) selected (\d+)", ln)
+                if mm:
+                    rows.append({
+                        "pos": int(mm.group(1)), "pid": int(mm.group(2)),
+                        "name": mm.group(3), "group": mm.group(4),
+                        "cpu": int(mm.group(5)), "mem": int(mm.group(6)),
+                        "user": mm.group(7), "state": mm.group(8),
+                        "sel": int(mm.group(9))})
+            return rows, heads
+        def row_pid(rows, pid):
+            return next((r for r in rows if r["pid"] == pid), None)
+
         mark = len(read_log())
         mon.key("ctrl-shift-esc")
-        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc")
-        wait_serial_after(mark, r"wm: taskmgr opened via shell")
-        wait_serial_after(mark, r"taskmgr: opened")
-        wait_serial_after(mark, r"taskmgr: row pid \d+ name \w+ cpu \d+ prio -?\d+ mem \d+K ")
-        if count_serial(r"taskmgr: listed \d+ processes") < 1:
-            raise SystemExit("taskmgr listed no processes")
+        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        wait_serial_after(mark, r"wm: taskmgr opened via shell", 20)
+        wait_serial_after(mark, r"taskmgr: opened", 20)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hpid, 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-958-processus.png")
+        rows, heads = proc_rows(mark)
+        hrow = row_pid(rows, hpid)
+        if hrow is None or hrow["group"] != "apps":
+            raise SystemExit("taskmgr: cpuhog window not in Applications group: %r" % rows)
+        if not any(r["group"] == "background" for r in rows):
+            raise SystemExit("taskmgr: no background process listed: %r" % rows)
+        if hrow["user"] not in ("user", "SYSTEM"):
+            raise SystemExit("taskmgr: cpuhog user column missing: %r" % hrow)
+
+        # Groups repliables : Applications puis Processus d'arriere-plan.
+        apps_h, bg_h = heads.get("apps", 0), heads.get("background", 0)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + apps_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group apps collapsed", 15)
+        wait_serial_after(mark, r"taskmgr: view group apps count \d+ collapsed 1", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + apps_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group apps expanded", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + bg_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group background collapsed", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + bg_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group background expanded", 15)
+
+        # Tri par en-tetes cliquables (processeur, memoire, utilisateur, PID,
+        # etat, nom).
+        for hx, pat in [(508, r"taskmgr: sort cpu asc"),
+                        (508, r"taskmgr: sort cpu desc"),
+                        (577, r"taskmgr: sort mem asc"),
+                        (650, r"taskmgr: sort user asc"),
+                        (725, r"taskmgr: sort pid asc"),
+                        (780, r"taskmgr: sort state asc"),
+                        (350, r"taskmgr: sort name asc")]:
+            mark = len(read_log())
+            mon.click(hx, HDRY)
+            wait_serial_after(mark, pat, 15)
+            time.sleep(0.15)
+
+        # Reglage 2 s puis retour a 1 s.
+        mark = len(read_log())
+        mon.click(INTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: interval 2s", 15)
+        mark = len(read_log())
+        mon.click(INTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: interval 1s", 15)
+
+        # Relance un cpuhog supplementaire (charge CPU pour que mmaptest dure
+        # plusieurs echantillons) puis mmaptest (travail memoire) : ses pages
+        # bougent pendant que Task Manager echantillonne toutes les secondes.
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("cpuhog")
+        mon.key("ret")
+        mark, hx = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+)", 30)
+        hxpid = int(hx.group(1))
+        wait_serial_after(mark, r"\[cpuhog\] start pid %d" % hxpid, 20)
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("mmaptest")
+        mon.key("ret")
+        mark, mm = wait_serial_after(
+            mark, r"proc: spawned /bin/mmaptest as pid (\d+)", 30)
+        mpid = int(mm.group(1))
+        mem_start = mark
+        s_deadline = time.time() + 30
+        cpu_vals = []
+        moved = {}
+        while time.time() < s_deadline:
+            seg = read_log()[mem_start:]
+            vals = re.findall(r"taskmgr: metric pid %d name cpuhog cpu (\d+)%% mem (\d+)K" % hpid, seg)
+            cpu_vals = [int(a) for a, b in vals]
+            by_pid = {}
+            for mp, mn, mc, mmem in re.findall(
+                    r"taskmgr: metric pid (\d+) name (\w+) cpu (\d+)% mem (\d+)K", seg):
+                by_pid.setdefault(int(mp), set()).add(int(mmem))
+            moved = {k: v for k, v in by_pid.items() if len(v) >= 2}
+            if (len(vals) >= 2 and len(set(cpu_vals)) >= 2 and max(cpu_vals) > 0
+                    and moved):
+                break
+            time.sleep(0.4)
+        else:
+            raise SystemExit("taskmgr: CPU/memory values did not move across refreshes: cpu=%r mem=%r"
+                             % (cpu_vals, moved))
+
+        # Revenir au Gestionnaire (bande de titre libre au-dessus des fenetres
+        # des programmes), actualiser, puis selectionner cpuhog.
+        time.sleep(0.3)
+        mon.click(TMX + TMW // 2, TMY + 8)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hpid, 15)
+        rows, _ = proc_rows(mark)
+        hrow = row_pid(rows, hpid)
+        if hrow is None:
+            raise SystemExit("taskmgr: cpuhog row missing after sort: %r" % rows)
+        hpos = hrow["pos"]
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + hpos * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected (\d+)", 15)
+        # Actualiser ne perd ni la selection ni la ligne visible.
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps .* selected 1" % hpid, 15)
+
+        # Refus propre d'un processus systeme critique (shell), avec message.
+        rows, _ = proc_rows(mark)
+        shell_row = next((r for r in rows if r["name"] == "shell"), None)
+        if shell_row is None:
+            raise SystemExit("taskmgr: shell row missing: %r" % rows)
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + shell_row["pos"] * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected \d+", 15)
+        mark = len(read_log())
+        mon.click(FINX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: cannot end this task", 15)
+        wait_serial_after(mark, r"taskmgr: critical process shell pid \d+ refused", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-refus-critique.png")
+        if "taskmgr: killed process shell" in read_log()[mark:]:
+            raise SystemExit("taskmgr: critical shell was killed")
+
+        # Fin de tache reelle par bouton : cpuhog disparait, sa fenetre ferme.
+        rows, _ = proc_rows(0)
+        hrow = row_pid(rows, hpid)
+        if hrow is None:
+            raise SystemExit("taskmgr: cpuhog row missing before end task")
+        cpos = hrow["pos"]
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + cpos * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected \d+", 15)
+        mark = len(read_log())
+        mon.click(FINX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: killed process cpuhog pid %d" % hpid, 30)
+        wait_serial_after(mark, r"wm: program window closed 'cpuhog' pid %d" % hpid, 60)
+        wait_serial_after(mark, r"taskmgr: window gone", 30)
+        if re.search(r"taskmgr: view_row \d+ pid %d name cpuhog" % hpid, read_log()[mark:]):
+            raise SystemExit("taskmgr: cpuhog row still listed after kill")
+
+        # Fin de tache reelle par clic droit : le cpuhog supplementaire.
+        time.sleep(0.3)
+        mon.click(TMX + TMW // 2, TMY + 8)  # raise Task Manager via free title strip
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hxpid, 15)
+        rows, _ = proc_rows(mark)
+        xrow = row_pid(rows, hxpid)
+        if xrow is None:
+            raise SystemExit("taskmgr: second cpuhog row missing before right-click kill")
+        hpos = xrow["pos"]
+        rcx, rcy = CX + 320, ROW0 + hpos * 30 + 15
+        mark = len(read_log())
+        mon.right_click(rcx, rcy)
+        wait_serial_after(mark, r"taskmgr: process menu pid %d" % hxpid, 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-menu-contextuel.png")
+        mark = len(read_log())
+        mon.click(rcx + 60, rcy + 4 + 12)
+        wait_serial_after(mark, r"taskmgr: killed process cpuhog pid %d" % hxpid, 30)
+        wait_serial_after(mark, r"taskmgr: window gone", 30)
+
+        # Performances : UC 60 s, memoire, disques et reseau du noyau.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(1))
+        wait_serial_after(mark, r"taskmgr: tab performance", 15)
+        wait_serial_after(mark, r"taskmgr: perf tab .*cpu=\d+% free=\d+MB used=\d+MB total=\d+MB hist=\d+ procs=\d+ uptime=\d+s", 15)
+        wait_serial_after(mark, r"taskmgr: perf disk (?:none|name=\S+ sectors=\d+ mb=\d+)", 15)
+        wait_serial_after(mark, r"taskmgr: perf net link=[01] dhcp=[01] lease=[01] ip=\d+\.\d+\.\d+\.\d+", 15)
+        wait_serial_after(mark, r"taskmgr: perf sample .*hist=([2-9]|\d{2,}) ", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-performances.png")
+
+        # Demarrage : ajout puis activation/desactivation par bouton,
+        # enregistre dans /startup.ini.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(2))
+        wait_serial_after(mark, r"taskmgr: tab startup", 15)
+        wait_serial_after(mark, r"taskmgr: startup \d+ entries", 15)
+        mark = len(read_log())
+        mon.key("a")
+        wait_serial_after(mark, r"taskmgr: startup add prompt", 15)
+        mon.type_text("calc")
+        mon.key("ret")
+        wait_serial_after(mark, r"startup: added calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup add calc ok", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state active source /startup.ini", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-demarrage.png")
+        TOGX = CX + CW - 10 - 108 + 54
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: disabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup toggle calc disabled", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state desactive source /startup.ini", 15)
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: enabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state active source /startup.ini", 15)
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: disabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state desactive source /startup.ini", 15)
+
+        # Utilisateurs : session courante et compte connecte.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(3))
+        wait_serial_after(mark, r"taskmgr: tab users", 15)
+        wait_serial_after(mark, r"taskmgr: users \d+", 15)
+        wait_serial_after(mark, r"taskmgr: user user session 1 state connected mem \d+MB active=1", 15)
+        wait_serial_after(mark, r"taskmgr: current session user user session=1", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-utilisateurs.png")
+
+        # Details : onglet conservé, tri C++ et colonnes.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(4))
+        wait_serial_after(mark, r"taskmgr: tab details", 15)
+        wait_serial_after(mark, r"taskmgr: details_row pid \d+ name \w+ cpu \d+% prio -?\d+ mem \d+K", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-details.png")
+        mark = len(read_log())
+        mon.click(*title_button((TMX, TMY, TMW, TMH), 2))
+        wait_serial_after(mark, r"taskmgr: closed", 15)
+        print("    ok: taskmgr -> groupes repliables, tri, 1s/2s, fin de tache bouton+clic droit, refus critique, performances 60s+disques+reseau, demarrage, utilisateurs")
 
     elif sc == "taskperf":
         # Task Manager tabs: Processus, Performances (memory, process count,
@@ -16412,16 +16753,34 @@ def run_taskthumb_scenario(iso, shot=None):
         mon.shot("/tmp/wc-taskthumb.png")
         if shot:
             mon.shot(shot)
-        # Click the thumbnail card of the focused window: it is minimised.
-        card_x = tb_x - 130
-        if card_x < 4:
-            card_x = 4
-        if card_x + 260 > W - 4:
-            card_x = W - 4 - 260
+        # Group of two: one card per window, clicking a card activates it.
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        gx, gy, gw, gh = tb_group_card_rect(tb_x, W, H, 0, 2)
+        mark = _log_size(log)
+        mon.move_rel(gx + gw // 2 - tb_x, gy + gh // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.4)
+        # Close the focused window; one Explorer stays, hover its single card.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        card_x = max(4, min(W - 4 - 260, tb_x - 130))
         card_y = H - TASKBAR_H - 8 - 210
         mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.3)
         mon.move_rel(card_x + 130 - tb_x, card_y + 100 - tb_y)
         time.sleep(0.4)
+        mark = _log_size(log)
         mon.cmd("mouse_button 1")
         time.sleep(0.25)
         mon.cmd("mouse_button 0")
@@ -16429,7 +16788,7 @@ def run_taskthumb_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: thumbnail minimise ", 20)
         _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
         time.sleep(0.4)
-        # Hover again and close the window with the middle click on the card.
+        # Hover again and close the last window with the middle click on the card.
         mark = _log_size(log)
         mon.move_to(tb_x, tb_y)
         _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
@@ -23524,7 +23883,7 @@ def run_tabreboot_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -29685,7 +30044,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -29736,7 +30095,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log2, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log2, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log2, mark, r"power: 8042 reset", 20)
         try:
             proc2.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -31679,6 +32038,20 @@ def run_runapps_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"msinfo: opened", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-runapps-msinfo.png")
+        # Devmgr focused must not swallow keys aimed at the Run dialog.
+        open_run()
+        mon.type_text("devmgr")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'devmgr' from the prompt", 20)
+        _settings_wait_after(log, mark, r"devmgr: opened", 20)
+        open_run()
+        mon.type_text("weather")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'weather' from the prompt", 20)
+        _settings_wait_after(log, mark, r"wm: weather opened via shell", 20)
+        _settings_wait_after(log, mark, r"weather: opened", 20)
         # Unknown command: clear error, dialog stays open, Annuler closes it.
         open_run()
         mon.type_text("inconnu")
@@ -37468,6 +37841,354 @@ def run_taskbar766_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
 
 
+def run_taskbarprev_scenario(iso, shot=None):
+    """0.1.957: barre des taches comme sous Windows 11 : apercu au survol
+    (vignette par fenetre d'un groupe, clic active/restaure, rafraichissement,
+    disparition), epinglage Start/bouton persistant /taskbar.ini et lancement
+    sans voler la premiere place, jumplist (nom, fenetres, Epingler,
+    Fermer la fenetre, Fermer toutes les fenetres), debordement avec chevron,
+    cloche de notification a gauche de l'horloge et calendrier du mois."""
+    disk = _fresh_disk("taskbarprev")
+    log = "/tmp/wc-taskbarprev.log"
+    monp = "/tmp/wc-taskbarprev-mon"
+    qmpp = "/tmp/wc-taskbarprev-qmp"
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    tb_y = H - TASKBAR_H + 22
+
+    def tb_btn_x(idx):
+        sxc, _ = _wc_start_button(log, H)
+        # _wc_start_button returns the Start button centre (raw start x + 22);
+        # tb_first_app_off() already carries the +22 to the first app centre.
+        return sxc + tb_first_app_off() - TB_BTN // 2 + (TB_BTN + TB_GAP) * idx + TB_BTN // 2
+
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # 1) Explorer open, then pin Note from the Start menu. The new pin
+        #    must land after Explorer, never steal the first place.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H)
+        mon.right_click(rx, ry)
+        _settings_wait(log, r"wm: start menu context menu", 20)
+        time.sleep(0.3)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned note", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.5)
+        txt = open(log, errors="replace").read()
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        if not bms:
+            raise SystemExit("taskbarprev: no taskbar buttons log")
+        keys = bms[-1].split()
+        if len(keys) < 2 or not keys[-1].endswith("app:note") or not keys[0].startswith("win:"):
+            raise SystemExit("taskbarprev: new pin order wrong: %r" % (keys,))
+        explorer_key = keys[0]
+        # 2) Hover the pinned closed Note: app card, click launches it.
+        note_x = tb_btn_x(1)
+        mark = _log_size(log)
+        mon.move_to(note_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip state pinned closed", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip show ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-epingle-survol.png")
+        cx = max(4, min(W - 4 - 260, note_x - 130))
+        cy = H - TASKBAR_H - 8 - 210
+        mon.move_rel(cx + 130 - note_x, cy + 100 - tb_y)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: taskbar app launch note", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 30)
+        time.sleep(0.45)
+        txt = open(log, errors="replace").read()
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        keys2 = bms[-1].split() if bms else []
+        if not keys2 or keys2[0] != explorer_key:
+            raise SystemExit("taskbarprev: launched app stole the first place: %r" % (keys2,))
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-epingle-lance.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.45)
+        # 3) Single Explorer preview: content refresh while hovered, then hide
+        #    when the pointer leaves the card.
+        mon.click(220, 82)
+        time.sleep(0.35)
+        ex_x = tb_btn_x(0)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Downloads")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail refresh win=", 25)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-apercu-rafraichi.png")
+        mark = _log_size(log)
+        mon.move_to(600, 300)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip hide", 20)
+        time.sleep(0.3)
+        # 4) Group of two Explorer windows: a card per window, click activates
+        #    the chosen one, then minimized group card restores it.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "explorer2", r"wm: explorer window new 2", 30)
+        _settings_wait(log, r"wm: window group", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.5)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-groupe.png")
+        gx0, gy0, gw0, gh0 = tb_group_card_rect(ex_x, W, H, 0, 2)
+        gx1, gy1, gw1, gh1 = tb_group_card_rect(ex_x, W, H, 1, 2)
+        mark = _log_size(log)
+        mon.move_rel(gx0 + gw0 // 2 - ex_x, gy0 + gh0 // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.45)
+        # Minimize the whole group by clicking its taskbar button.
+        mark = _log_size(log)
+        mon.click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup minimise 2", 20)
+        time.sleep(0.45)
+        mark = _log_size(log)
+        mon.move_to(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail group 2 ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-groupe-reduit.png")
+        mark = _log_size(log)
+        mon.move_rel(gx1 + gw1 // 2 - ex_x, gy1 + gh1 // 2 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.45)
+        # 5) Jumplist: app name, windows, pin/unpin, close one, close all.
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app ", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 0 ", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 1 ", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist pin 0", 20)
+        time.sleep(0.4)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-jumplist.png")
+        jx = tb_ctx_menu_x(W, ex_x)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 1, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned explorer", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action pin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist pin 1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 1, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar app unpinned explorer", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action unpin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 2, recents=2))
+        _settings_wait_after(log, mark, r"wm: jumplist action close", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.55)
+        # Reopen the second Explorer, close all windows from the jumplist.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "explorer2", r"wm: explorer window new 2", 30)
+        _settings_wait(log, r"wm: window group", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(ex_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup .* 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(jx + 100, tb_ctx_item_y(W, H, ex_x, tb_y, 2, 3, recents=2))
+        _settings_wait_after(log, mark, r"wm: taskbar close all 2", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action close_all", 20)
+        time.sleep(0.7)
+        # 6) Overflow: open 9 distinct apps (+ the Note pin) so buttons no
+        #    longer fit; the chevron lists hidden windows and a click activates.
+        for name, pat in [
+            ("calc", r"calc: ready"),
+            ("notepad", r"wm: note opened via shell"),
+            ("paint", r"wm: paint opened via shell"),
+            ("todo", r"todo: opened"),
+            ("weather", r"wm: weather opened via shell"),
+            ("media", r"wm: media opened via shell"),
+            ("camera", r"camera: opened"),
+            ("wordpad", r"wm: wordpad opened via shell"),
+            ("devmgr", r"devmgr: opened"),
+        ]:
+            rmark = _log_size(log)
+            mon.qmp.chord("meta_l-r")
+            _settings_wait_after(log, rmark, r"wm: run dialog opened", 20)
+            time.sleep(0.7)  # let the dialog animation finish before typing
+            mon.type_text(name)
+            mon.key("ret")
+            _settings_wait_after(log, rmark, pat, 40)
+            time.sleep(0.45)
+        _settings_wait(log, r"wm: taskbar overflow ([1-9]\d*)", 30)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-debordement.png")
+        txt = open(log, errors="replace").read()
+        sxc, _ = _wc_start_button(log, H)
+        x0 = sxc + tb_first_app_off() - TB_BTN // 2
+        bms = re.findall(r"wm: taskbar buttons([^\r\n]*)", txt)
+        nb = len(bms[-1].split()) if bms else 0
+        avail = (tray_chevron_x(W) - 6) - x0
+        if avail < 0:
+            avail = 0
+        step = TB_BTN + TB_GAP
+        vis = (avail - (TB_OVERFLOW_W + TB_GAP)) // step
+        if vis < 0:
+            vis = 0
+        if vis >= nb:
+            vis = nb - 1
+        chev = x0 + vis * step
+        mark = _log_size(log)
+        mon.click(chev + TB_OVERFLOW_W // 2, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow opened", 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-debordement-liste.png")
+        nums = re.findall(r"wm: taskbar overflow (\d+)", open(log, errors="replace").read())
+        novf = int(nums[-1]) if nums else 0
+        if novf <= 0:
+            raise SystemExit("taskbarprev: overflow list empty")
+        ph = 30 + novf * TB_OVF_ROW + 8
+        py = H - TASKBAR_H - 8 - ph
+        if py < 4:
+            py = 4
+        px = chev + TB_OVERFLOW_W // 2 - TB_OVF_W // 2
+        if px < 4:
+            px = 4
+        if px + TB_OVF_W > W - 4:
+            px = W - 4 - TB_OVF_W
+        mark = _log_size(log)
+        mon.click(px + 100, py + 30 + 14)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow pick ", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar overflow closed", 20)
+        time.sleep(0.45)
+        # 7) Notification bell (left of the clock) opens the notification
+        #    center; the clock opens the month calendar with prev/next arrows.
+        mark = _log_size(log)
+        bxp, byp = tray_pos("bell", W, H)
+        mon.click(bxp, byp)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-notifications.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: notifications closed", 20)
+        time.sleep(0.25)
+        txt = open(log, errors="replace").read()
+        dm = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)", txt)
+        if not dm:
+            raise SystemExit("taskbarprev: no rtc date")
+        day, month, yy = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+        year = 2000 + yy if yy <= 69 else 1900 + yy
+        cxp, cyp = tray_pos("clock", W, H)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened " + str(month) + "/" + str(year) +
+                             r", \d+ days, column \d+, today " + str(day), 20)
+        time.sleep(0.45)
+        mon.wait_frames(3)
+        _shot_png(mon, "/tmp/wc-w11-957-calendrier.png")
+        calx = W - 300 - 12
+        caly = H - TASKBAR_H - 670 - 2
+        ay = caly + 150 + 298
+        nxt_m = month % 12 + 1
+        nxt_y = year + (1 if month == 12 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 300 - 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(nxt_m) + "/" + str(nxt_y), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(month) + "/" + str(year), 20)
+        prev_m = (month - 2) % 12 + 1
+        prev_y = year - (1 if month == 1 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(prev_m) + "/" + str(prev_y), 20)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.6)
+    # Boot 2: the Note pin persists in /taskbar.ini and launches on click.
+    log2 = "/tmp/wc-taskbarprev-boot2.log"
+    monp2 = "/tmp/wc-taskbarprev-boot2-mon"
+    qmpp2 = "/tmp/wc-taskbarprev-boot2-qmp"
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"wm: taskbar app restored note", 40)
+        _settings_wait(log2, r"wm: taskbar loaded", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        time.sleep(0.45)
+        sxc2, _ = _wc_start_button(log2, H2)
+        note_x2 = sxc2 + tb_first_app_off() - TB_BTN // 2 + TB_BTN // 2
+        mark = _log_size(log2)
+        mon2.click(note_x2, H2 - TASKBAR_H + 22)
+        _settings_wait_after(log2, mark, r"wm: taskbar app launch note", 20)
+        _settings_wait_after(log2, mark, r"wm: note opened via shell", 30)
+        time.sleep(0.45)
+        mon2.wait_frames(3)
+        _shot_png(mon2, "/tmp/wc-w11-957-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: taskbarprev -> apercu groupe/rafraichi, epinglage persistant, jumplist complete, debordement, cloche et calendrier")
+
+
 def run_flouapp_scenario(iso, shot=None):
     """0.1.818 : flou gaussien par application (Terminal, Explorateur,
     Parametres) choisi dans Parametres > Personnalisation, Mica signe par
@@ -39946,6 +40667,9 @@ def main():
         return
     if sc == "taskbar766":
         run_taskbar766_scenario(iso, shot)
+        return
+    if sc == "taskbarprev":
+        run_taskbarprev_scenario(iso, shot)
         return
     if sc == "monitors767":
         run_monitors767_scenario(iso, shot)

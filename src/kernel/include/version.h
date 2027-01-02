@@ -28,5 +28,27 @@
  * port signalee, refus des longueurs 64 bits tronquees sur send/recv et
  * sommeil borne, journal sockets: released retabli a la sortie d'un
  * processus ; base main 0.1.956. */
+/* 0.1.957 : barre des taches comme sous Windows 11 — apercu au survol
+ * (une vignette par fenetre d'un groupe, clic active/restaure, rafraichissement
+ * du titre et du contenu, disparition a la sortie du curseur), epinglage
+ * persistant /taskbar.ini et lancement au clic sans voler la premiere place,
+ * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
+ * debordement des boutons, cloche de notification a gauche de l'horloge et
+ * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
+/* 0.1.958 : Gestionnaire des taches comme sous Windows 11 — onglets a
+ * gauche en barre laterale, Processus groupes Applications / Processus
+ * d'arriere-plan repliables avec tri par en-tete et colonne utilisateur,
+ * rafraichissement 1 s ou 2 s sans perte de selection ni de defilement,
+ * fin de tache reelle (bouton et clic droit) avec refus et message pour un
+ * processus systeme critique, Performances avec courbes UC et memoire sur
+ * 60 s plus disques et reseau lus du noyau, Demarrage persistant /startup.ini,
+ * Utilisateurs avec session courante, taille minimale de fenetre ; scenario
+ * QEMU taskmgr ; base main 0.1.957. */
+/* 0.1.958 : WinCraft — index des coffres par chunk reconstruit au chargement
+ * (coffres hors fenetre et chunks partages conserves), armure des mobs
+ * (cuir/fer/diamant, reduction, usure, lacher, rendu), villages a chemins et
+ * quatre maisons avec un villageois par maison, donjons enterres a coffres et
+ * butin Java ; arene large du tas noyau portee a 112 Mio pour les buffers
+ * WinCraft alloues depuis 0.1.953 ; base main 0.1.957. */
 #define WC_VERSION "0.1.958"
 #endif
