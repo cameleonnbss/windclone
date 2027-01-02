@@ -37820,7 +37820,7 @@ def run_taskbarprev_scenario(iso, shot=None):
         _shot_png(mon, "/tmp/wc-w11-957-notifications.png")
         mark = _log_size(log)
         mon.key("esc")
-        _settings_wait_after(log, mark, r"notif: closed", 20)
+        _settings_wait_after(log, mark, r"wm: notifications closed", 20)
         time.sleep(0.25)
         txt = open(log, errors="replace").read()
         dm = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)", txt)
