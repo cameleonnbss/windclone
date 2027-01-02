@@ -22144,7 +22144,7 @@ def run_medialist_scenario(iso, shot=None):
         time.sleep(0.5)
         log2, mon2, qmp2 = ("/tmp/wc-medialist-boot2.log",
                             "/tmp/wc-medialist-boot2-mon", "/tmp/wc-medialist-boot2-qmp")
-        proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+        proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav, mem=768)
         try:
             _wc_clean_desktop(mon2, W2, H2)
             mark = _ui_run_open(mon2, log2, "media", r"wm: media opened via shell", 30)
@@ -25162,7 +25162,7 @@ def run_recordlist_scenario(iso, shot=None):
     log2, mon2, qmp2 = ("/tmp/wc-recordlist-boot2.log",
                         "/tmp/wc-recordlist-boot2-mon",
                         "/tmp/wc-recordlist-boot2-qmp")
-    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav, mem=768)
     try:
         _wc_clean_desktop(mon2, W2, H2)
         _ui_start_pin(mon2, log2, W2, H2, 4, r"shell: launched 'recorder' from the start menu")
@@ -26837,6 +26837,164 @@ def run_quicksetreal_scenario(iso, shot=None):
     print("    ok: quicksetreal -> Wi-Fi/avion/DND/luminosite 50/veilleuse/projection reels et persistes apres redemarrage")
 
 
+def run_quickset923_scenario(iso, shot=None):
+    """Quick settings 0.1.923: brightness veil + gamma LUT visibly change the
+    rendered frame (pixel comparison of real captures), night light warms the
+    white point, volume and mute drive the SB16 mixer, and Wi-Fi/Bluetooth/
+    airplane/DND/brightness/volume/mute are restored after a real reboot."""
+    disk = _fresh_disk("quickset923")
+    wav = "/tmp/wc-quickset923.wav"
+    log1, mon1, qmp1 = ("/tmp/wc-quickset923-boot1.log",
+                        "/tmp/wc-quickset923-boot1-mon",
+                        "/tmp/wc-quickset923-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1, audio_wav=wav, mem=768)
+    try:
+        _settings_wait(log1, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+
+        def mean_rgb(path):
+            w, h, bpp, rows = _png_rgb(path)
+            tr = tg = tb = n = 0
+            for y in range(0, h, 8):
+                r = rows[y]
+                for x in range(0, w, 8):
+                    tr += r[x * bpp]
+                    tg += r[x * bpp + 1]
+                    tb += r[x * bpp + 2]
+                    n += 1
+            return tr / n, tg / n, tb / n
+
+        base = "/tmp/wc-quickset923-base.png"
+        _shot_png(mon, base)
+        br0, bg0, bb0 = mean_rgb(base)
+        lum0 = (br0 + bg0 + bb0) / 3.0
+
+        mark = _log_size(log1)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+
+        # Night light at full brightness: warm white point via the gamma LUT.
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset nightlight on", 20)
+        _settings_wait_after(log1, mark, r"gfx: gamma brightness=100 night=on lut=active", 20)
+        mon.click(300, 200)
+        _settings_wait_after(log1, mark, r"wm: quick settings closed", 20)
+        time.sleep(0.4)
+        warm = "/tmp/wc-quickset923-night.png"
+        _shot_png(mon, warm)
+        wr, wg, wb = mean_rgb(warm)
+        if wb >= bb0 * 0.95 or (wr / max(wb, 1.0)) <= (br0 / max(bb0, 1.0)) * 1.03:
+            raise SystemExit("quickset923: night light did not warm the rendered frame")
+
+        # Back to neutral, then brightness down to ~25 %: dark veil + gamma.
+        mark = _log_size(log1)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+        mon.click(W - 304, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset nightlight off", 20)
+        _settings_wait_after(log1, mark, r"gfx: gamma brightness=100 night=off lut=off", 20)
+        mark = _log_size(log1)
+        mon.click(W - 272, H - 223)
+        _settings_wait_after(log1, mark, r"wm: brightness (1[5-9]|2[0-9]|3[0-5])\b", 20)
+        _, gm = _settings_wait_after(log1, mark, r"gfx: gamma brightness=(1[5-9]|2[0-9]|3[0-5]) night=off lut=active", 20)
+        bright_val = int(gm.group(1))
+        mon.click(300, 200)
+        _settings_wait_after(log1, mark, r"wm: quick settings closed", 20)
+        time.sleep(0.4)
+        dark = "/tmp/wc-quickset923-bright.png"
+        _shot_png(mon, dark)
+        dr, dg, db = mean_rgb(dark)
+        lum1 = (dr + dg + db) / 3.0
+        if lum1 > lum0 * 0.65:
+            raise SystemExit("quickset923: brightness did not darken the frame (%.1f -> %.1f)"
+                             % (lum0, lum1))
+
+        # Volume slider -> real SB16 mixer level; mute -> 0, UI glyph mute.
+        mark = _log_size(log1)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+        mon.click(W - 127, H - 167)
+        _settings_wait_after(log1, mark, r"audio: mixer volume 70%", 20)
+        _settings_wait_after(log1, mark, r"wm: volume 70", 20)
+        mark = _log_size(log1)
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log1, mark, r"wm: mute on", 20)
+        _settings_wait_after(log1, mark, r"settings: sound muted", 20)
+        _settings_wait_after(log1, mark, r"audio: mixer volume 0%", 20)
+
+        # Airplane mode cuts radios and the network, turning it off restores.
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset airplane on", 20)
+        _settings_wait_after(log1, mark, r"settings: reseau desactive", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio off", 20)
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset airplane off", 20)
+        _settings_wait_after(log1, mark, r"settings: reseau actif", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio on", 20)
+
+        # Final persisted state: Wi-Fi off, Bluetooth on, DND on.
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 442)
+        _settings_wait_after(log1, mark, r"wm: quickset wifi off", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio off", 20)
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset bluetooth on", 20)
+        _settings_wait_after(log1, mark, r"settings: bluetooth on", 20)
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset dnd on", 20)
+        _settings_wait_after(log1, mark, r"notif: dnd on 22-7", 20)
+        mon.click(300, 200)
+        _settings_wait_after(log1, mark, r"wm: quick settings closed", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-quickset923.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-quickset923-boot2.log",
+                        "/tmp/wc-quickset923-boot2-mon",
+                        "/tmp/wc-quickset923-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav, mem=768)
+    try:
+        _settings_wait(log2, r"settings: sound volume=70 muted=1", 40)
+        _settings_wait(log2, r"settings: quickset wifi=off bt=on airplane=off saver=off accessibility=off projection=0 brightness=%d nightlight=off dnd=1" % bright_val, 40)
+        _settings_wait(log2, r"gfx: gamma brightness=%d night=off lut=active" % bright_val, 40)
+        _settings_wait(log2, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.click(*tray_pos("volume", W2, H2))
+        _settings_wait_after(log2, mark, r"wm: quick settings opened", 20)
+        # Saved mute is on: the first click unmutes and restores volume 70.
+        mark = _log_size(log2)
+        mon2.click(W2 - 46, H2 - 192)
+        _settings_wait_after(log2, mark, r"wm: mute off", 20)
+        _settings_wait_after(log2, mark, r"audio: mixer volume 70%", 20)
+        # Saved Wi-Fi off, Bluetooth on and DND on: one click reverses each.
+        mark = _log_size(log2)
+        mon2.click(W2 - 304, H2 - 442)
+        _settings_wait_after(log2, mark, r"wm: quickset wifi on", 20)
+        _settings_wait_after(log2, mark, r"wifi: radio on", 20)
+        mark = _log_size(log2)
+        mon2.click(W2 - 192, H2 - 433)
+        _settings_wait_after(log2, mark, r"wm: quickset bluetooth off", 20)
+        _settings_wait_after(log2, mark, r"settings: bluetooth off", 20)
+        mark = _log_size(log2)
+        mon2.click(W2 - 192, H2 - 293)
+        _settings_wait_after(log2, mark, r"wm: quickset dnd off", 20)
+        _settings_wait_after(log2, mark, r"notif: dnd off 22-7", 20)
+        time.sleep(0.4)
+        if shot:
+            _shot_png(mon2, shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: quickset923 -> lum %.1f->%.1f et veilleuse chaude par voile+gamma, volume 70/muet dans le mixeur SB16, avion/Wi-Fi/Bluetooth/DND/luminosite/volume/muet persistes apres redemarrage" % (lum0, lum1))
+
+
 def run_dropwindow_scenario(iso, shot=None):
     """Desktop files dragged into Notepad/Paint open in the window; a dirty
     document asks before being replaced."""
@@ -28497,7 +28655,7 @@ def run_soundpage_scenario(iso, shot=None):
     time.sleep(0.5)
     log2, mon2, qmp2 = ("/tmp/wc-soundpage-boot2.log",
                         "/tmp/wc-soundpage-boot2-mon", "/tmp/wc-soundpage-boot2-qmp")
-    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav, mem=768)
     try:
         _settings_wait(log2, r"settings: audio devices out=headphones in=line startup=0 notif=0", 30)
         _settings_wait(log2, r"audio: app volume calc \d+", 30)
@@ -38508,6 +38666,7 @@ def main():
             ("startpin", run_startpin_scenario),
             ("quickaccess", run_quickaccess_scenario),
             ("quicksetreal", run_quicksetreal_scenario),
+            ("quickset923", run_quickset923_scenario),
             ("dropwindow", run_dropwindow_scenario),
             ("notifquiet", run_notifquiet_scenario),
             ("ziptools", run_ziptools_scenario),

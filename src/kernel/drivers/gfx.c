@@ -220,6 +220,12 @@ static void screens_log(void)
  * bounds what a recompose touches, which is what makes a small damage region
  * cost a small amount of work instead of the whole 1024x768. */
 static uint32_t *bb;
+/* Display gamma LUT (0.1.923): brightness curve and warm night light applied
+ * when a rectangle leaves the back buffer for the physical screen. */
+static uint8_t gamma_r[256], gamma_g[256], gamma_b[256];
+static int gamma_on = 0;
+static int gamma_bri = 100;
+static int gamma_night = 0;
 static int ui_text_scale = 100;
 static int ui_contrast = 0;
 void gfx_set_text_scale(int pct)
@@ -1933,6 +1939,47 @@ void gfx_get_clip(int *x, int *y, int *w, int *h)
  * in that (clamped) rectangle - the honest measure of how much a frame touched,
  * whether we copied them (bb present) or already wrote them straight to fb
  * (no back buffer, so the flip has nothing to do but the work still happened). */
+void gfx_set_gamma(int brightness, int night)
+{
+    if (brightness < 0) brightness = 0;
+    if (brightness > 100) brightness = 100;
+    night = night ? 1 : 0;
+    if (brightness == gamma_bri && night == gamma_night)
+        return;
+    gamma_bri = brightness;
+    gamma_night = night;
+    gamma_on = (brightness != 100 || night);
+    if (gamma_on) {
+        int lin = 40 + (60 * brightness) / 100;          /* 40..100 % linear */
+        int curve = ((100 - brightness) * 60) / 100;     /* 0..60 % gamma curve */
+        for (int i = 0; i < 256; i++) {
+            int v = (i * lin) / 100;
+            int curved = (v * v) / 255;
+            v = (v * (100 - curve) + curved * curve) / 100;
+            int r = v, g = v, b = v;
+            if (night) {
+                r = r + ((255 - r) * 12) / 100;          /* warm red */
+                g = (g * 92) / 100;
+                b = (b * 74) / 100;
+            }
+            if (r < 0) r = 0;
+            if (r > 255) r = 255;
+            if (g < 0) g = 0;
+            if (g > 255) g = 255;
+            if (b < 0) b = 0;
+            if (b > 255) b = 255;
+            gamma_r[i] = (uint8_t)r;
+            gamma_g[i] = (uint8_t)g;
+            gamma_b[i] = (uint8_t)b;
+        }
+    }
+    serial_write("gfx: gamma brightness=");
+    serial_write_dec((uint64_t)brightness);
+    serial_write(" night=");
+    serial_write(night ? "on" : "off");
+    serial_write(gamma_on ? " lut=active\n" : " lut=off\n");
+}
+
 uint64_t gfx_flip_rect(int x, int y, int w, int h)
 {
     if (fb == NULL)
@@ -1948,17 +1995,32 @@ uint64_t gfx_flip_rect(int x, int y, int w, int h)
         if (x1 <= x0 || y1 <= y0) continue;
         int n = x1 - x0;
         if (bb != NULL) {
-            for (int row = y0; row < y1; row++) {
-                volatile uint32_t *d = s->fb + (uint32_t)(row - s->vy) * s->stride
-                                            + (uint32_t)(x0 - s->vx);
-                const uint32_t *src = bb + (uint32_t)row * stride_px + (uint32_t)x0;
-                int k = 0;
-                if (((uintptr_t)d & 7) != 0 && n > 0) { d[0] = src[0]; k = 1; }
-                for (; k + 1 < n; k += 2) {
-                    uint64_t v = ((uint64_t)src[k + 1] << 32) | (uint64_t)src[k];
-                    *(volatile uint64_t *)(d + k) = v;
+            if (gamma_on) {
+                for (int row = y0; row < y1; row++) {
+                    volatile uint32_t *d = s->fb + (uint32_t)(row - s->vy) * s->stride
+                                                + (uint32_t)(x0 - s->vx);
+                    const uint32_t *src = bb + (uint32_t)row * stride_px + (uint32_t)x0;
+                    for (int k = 0; k < n; k++) {
+                        uint32_t p = src[k];
+                        uint32_t r = gamma_r[(p >> 16) & 0xFFu];
+                        uint32_t g = gamma_g[(p >> 8) & 0xFFu];
+                        uint32_t b = gamma_b[p & 0xFFu];
+                        d[k] = (p & 0xFF000000u) | (r << 16) | (g << 8) | b;
+                    }
                 }
-                if (k < n) d[k] = src[k];
+            } else {
+                for (int row = y0; row < y1; row++) {
+                    volatile uint32_t *d = s->fb + (uint32_t)(row - s->vy) * s->stride
+                                                + (uint32_t)(x0 - s->vx);
+                    const uint32_t *src = bb + (uint32_t)row * stride_px + (uint32_t)x0;
+                    int k = 0;
+                    if (((uintptr_t)d & 7) != 0 && n > 0) { d[0] = src[0]; k = 1; }
+                    for (; k + 1 < n; k += 2) {
+                        uint64_t v = ((uint64_t)src[k + 1] << 32) | (uint64_t)src[k];
+                        *(volatile uint64_t *)(d + k) = v;
+                    }
+                    if (k < n) d[k] = src[k];
+                }
             }
         }
         area += (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
