@@ -67,5 +67,13 @@
  * recettes decalees et miroir gauche-droite, four (minerais, sable,
  * cobblestone, nourriture, 150 ticks par cuisson, 1 combustible par
  * cuisson) ; base main 0.1.959. */
-#define WC_VERSION "0.1.960"
+/* 0.1.961 : controles Win32 communs — BUTTON (bouton, case a cocher, bouton
+ * radio), STATIC (SS_LEFT, SS_CENTER), EDIT simple ligne et COMBOBOX crees
+ * par CreateWindowExW et dessines dans la fenetre parente ; messages reels
+ * BM_SETCHECK/BM_GETCHECK/BM_CLICK, WM_SETTEXT/WM_GETTEXT, CB_ADDSTRING,
+ * CB_SETCURSEL/CB_GETCURSEL, WM_COMMAND avec identifiant et BN_CLICKED ou
+ * CBN_SELCHANGE, bouton grise par EnableWindow(FALSE) insensible au clic,
+ * focus au clavier par Tab et activation d'un bouton par Espace ; scenario
+ * QEMU test-pe-ctrls ; base main 0.1.960. */
+#define WC_VERSION "0.1.961"
 #endif

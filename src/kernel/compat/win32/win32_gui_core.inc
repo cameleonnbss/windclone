@@ -48,6 +48,14 @@ static struct win32_edit *gui_edit_for(struct win32_window *w)
     return e->used ? e : NULL;
 }
 
+static struct win32_combo *gui_combo_for(struct win32_window *w)
+{
+    if (w == NULL || w->combo < 0 || w->combo >= WIN32_MAX_COMBOS)
+        return NULL;
+    struct win32_combo *cb = &st.combos[w->combo];
+    return cb->used ? cb : NULL;
+}
+
 static void gui_str_to_wtext(const char *src, uint16_t *out, unsigned cap)
 {
     ascii_to_wtext(src, out, cap);
@@ -275,23 +283,62 @@ static void gui_draw_control(struct win32_window *top, struct win32_window *c)
     int x0 = ox, y0 = oy, x1 = ox + c->w, y1 = oy + c->h;
     if (c->w <= 0 || c->h <= 0) return;
     if (c->ctrl == 1) { /* BUTTON */
-        int pr = c->pressed ? 1 : 0;
-        uint32_t face = c->enabled ? (pr ? 0xBDB9B0u : 0xD4D0C8u) : 0xD4D0C8u;
-        gui_fill(top, x0, y0, x1, y1, face);
-        gui_fill(top, x0, y0, x1, y0 + 1, 0xFFFFFF);
-        gui_fill(top, x0, y0, x0 + 1, y1, 0xFFFFFF);
-        gui_fill(top, x0, y1 - 2, x1, y1, 0x404040);
-        gui_fill(top, x1 - 2, y0, x1, y1, 0x404040);
-        gui_fill(top, x0, y1 - 1, x1, y1, 0x808080);
-        gui_fill(top, x1 - 1, y0, x1, y1, 0x808080);
+        uint32_t bs = c->style & 0xFu;
+        int checkable = (bs == 2 || bs == 3 || bs == 4 || bs == 5 ||
+                         bs == 6 || bs == 9);
         char lab[128];
         gui_wtext_to_str(c->wtext, lab, sizeof lab);
-        int len = gui_text_len(lab);
-        int sc = (len * 16 <= c->w - 8 && c->h >= 26) ? 2 : 1;
-        int tx = x0 + (c->w - len * 8 * sc) / 2 + pr;
-        int ty = y0 + (c->h - 8 * sc) / 2 + pr;
-        gui_text_at(top, tx, ty, lab, c->enabled ? 0x000000u : 0x808080u,
-                    sc, x1 - 2);
+        uint32_t fg = c->enabled ? 0x000000u : 0x808080u;
+        if (checkable) {
+            gui_fill(top, x0, y0, x1, y1, 0xF0F0F0);
+            int radio = (bs == 4 || bs == 9);
+            int bh = 13, bx = x0 + 6, by = y0 + (c->h - bh) / 2;
+            gui_fill(top, bx, by, bx + bh, by + bh, 0xFFFFFF);
+            gui_frame(top, bx, by, bx + bh - 1, by + bh - 1,
+                      c->enabled ? 0x404040u : 0xA0A0A0u);
+            if (radio) {
+                gui_px(top, bx, by, 0xFFFFFF);
+                gui_px(top, bx + bh - 1, by, 0xFFFFFF);
+                gui_px(top, bx, by + bh - 1, 0xFFFFFF);
+                gui_px(top, bx + bh - 1, by + bh - 1, 0xFFFFFF);
+                if (c->check == 1) {
+                    gui_fill(top, bx + 3, by + 4, bx + bh - 3, by + bh - 4, fg);
+                    gui_fill(top, bx + 4, by + 3, bx + bh - 4, by + bh - 3, fg);
+                }
+            } else if (c->check == 1 || c->check == 2) {
+                for (int k = 0; k < 6; k++) {
+                    gui_px(top, bx + 3 + k, by + 5 + k, fg);
+                    gui_px(top, bx + 4 + k, by + 5 + k, fg);
+                }
+                for (int k = 0; k < 3; k++) {
+                    gui_px(top, bx + 9 - k, by + 10 - k, fg);
+                    gui_px(top, bx + 10 - k, by + 10 - k, fg);
+                }
+            }
+            if (c->check == 2)
+                gui_fill(top, bx + 4, by + 6, bx + bh - 4, by + 7, fg);
+            int tx = x0 + 24;
+            int ty = y0 + (c->h - 8) / 2;
+            gui_text_at(top, tx, ty, lab, fg, 1, x1 - 2);
+            if (st.focus_hwnd == c->hwnd)
+                gui_frame(top, tx - 3, ty - 2, x1 - 2, ty + 10, 0x3A7BD5u);
+        } else {
+            int pr = c->pressed ? 1 : 0;
+            uint32_t face = c->enabled ? (pr ? 0xBDB9B0u : 0xD4D0C8u) : 0xD4D0C8u;
+            gui_fill(top, x0, y0, x1, y1, face);
+            gui_fill(top, x0, y0, x1, y0 + 1, 0xFFFFFF);
+            gui_fill(top, x0, y0, x0 + 1, y1, 0xFFFFFF);
+            gui_fill(top, x1 - 2, y0, x1, y1, 0x404040);
+            gui_fill(top, x0, y1 - 1, x1, y1, 0x808080);
+            gui_fill(top, x1 - 1, y0, x1, y1, 0x808080);
+            int len = gui_text_len(lab);
+            int sc = (len * 16 <= c->w - 8 && c->h >= 26) ? 2 : 1;
+            int tx = x0 + (c->w - len * 8 * sc) / 2 + pr;
+            int ty = y0 + (c->h - 8 * sc) / 2 + pr;
+            gui_text_at(top, tx, ty, lab, fg, sc, x1 - 2);
+            if (st.focus_hwnd == c->hwnd)
+                gui_frame(top, x0 + 3, y0 + 3, x1 - 4, y1 - 4, 0x606060u);
+        }
     } else if (c->ctrl == 2) { /* STATIC */
         gui_fill(top, x0, y0, x1, y1, 0xFFFFFF);
         char lab[256];
@@ -352,6 +399,24 @@ static void gui_draw_control(struct win32_window *top, struct win32_window *c)
                     gui_fill(top, cx, cy, cx + 1, cy + 9, 0x000000);
             }
         }
+    } else if (c->ctrl == 9) { /* COMBOBOX */
+        struct win32_combo *cb = gui_combo_for(c);
+        uint32_t fg = c->enabled ? 0x000000u : 0x808080u;
+        gui_fill(top, x0, y0, x1, y1, c->enabled ? 0xFFFFFFu : 0xF0F0F0u);
+        gui_frame(top, x0, y0, x1 - 1, y1 - 1,
+                  st.focus_hwnd == c->hwnd ? 0x3A7BD5u : 0x808080u);
+        int ab = 18;
+        if (ab > c->w / 2) ab = c->w / 2;
+        gui_fill(top, x1 - ab, y0 + 1, x1 - 1, y1 - 1,
+                 c->enabled ? 0xD4D0C8u : 0xE8E8E8u);
+        gui_fill(top, x1 - ab, y0 + 1, x1 - ab + 1, y1 - 1, 0x808080u);
+        int ax = x1 - ab / 2, ay = y0 + c->h / 2;
+        for (int k = 0; k < 4; k++)
+            gui_fill(top, ax - k, ay - 3 + k, ax + k + 1, ay - 2 + k,
+                     c->enabled ? 0x202020u : 0x808080u);
+        if (cb != NULL && cb->sel >= 0 && cb->sel < cb->n)
+            gui_text_at(top, x0 + 5, y0 + (c->h - 8) / 2, cb->items[cb->sel],
+                        fg, 1, x1 - ab - 2);
     } else if (c->ctrl == 4) { /* TAB */
         gui_fill(top, x0, y0, x1, y1, 0xF0F0F0);
         for (int i = 0; i < c->tab_n; i++) {
@@ -444,6 +509,25 @@ static void gui_draw_control(struct win32_window *top, struct win32_window *c)
     }
 }
 
+static void gui_draw_combo_drop(struct win32_window *top, struct win32_window *c)
+{
+    struct win32_combo *cb = gui_combo_for(c);
+    if (cb == NULL || !cb->dropped || cb->n <= 0)
+        return;
+    int ox = c->x, oy = c->y + top->client_dy + c->h;
+    int cw = c->w, ch = cb->n * 16 + 2;
+    gui_fill(top, ox, oy, ox + cw, oy + ch, 0xFFFFFF);
+    gui_frame(top, ox, oy, ox + cw - 1, oy + ch - 1, 0x404040);
+    for (int i = 0; i < cb->n; i++) {
+        int ry = oy + 1 + i * 16;
+        int sel = i == cb->sel;
+        if (sel)
+            gui_fill(top, ox + 1, ry, ox + cw - 1, ry + 16, 0x3399FF);
+        gui_text_at(top, ox + 5, ry + 4, cb->items[i],
+                    sel ? 0xFFFFFFu : 0x000000u, 1, ox + cw - 2);
+    }
+}
+
 static void gui_render_overlays(struct win32_window *w)
 {
     if (!w->used || w->is_child || w->slot < 0)
@@ -454,6 +538,13 @@ static void gui_render_overlays(struct win32_window *w)
         if (!c->used || !c->is_child || c->parent != w->hwnd || !c->visible)
             continue;
         gui_draw_control(w, c);
+    }
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        struct win32_window *c = &st.wins[i];
+        if (!c->used || !c->is_child || c->parent != w->hwnd || !c->visible)
+            continue;
+        if (c->ctrl == 9)
+            gui_draw_combo_drop(w, c);
     }
     if (w->menu != 0 && st.open_menu >= 0)
         gui_draw_popup(w);
@@ -553,6 +644,8 @@ static void gui_destroy_window(struct win32_window *w)
             st.lboxes[w->lb].used = 0;
         if (w->ctrl == 8 && w->lv >= 0 && w->lv < WIN32_MAX_LVIEWS)
             st.lviews[w->lv].used = 0;
+        if (w->ctrl == 9 && w->combo >= 0 && w->combo < WIN32_MAX_COMBOS)
+            st.combos[w->combo].used = 0;
         if (st.focus_hwnd == w->hwnd) st.focus_hwnd = 0;
         w->used = 0;
         struct win32_window *p = win_for(par);
@@ -1471,6 +1564,290 @@ static int64_t gui_lview_proc(struct win32_window *w, uint32_t msg, uint64_t wp,
     }
 }
 
+static void gui_combo_notify(struct win32_window *w, uint32_t code)
+{
+    if (w == NULL || w->parent == 0)
+        return;
+    struct win32_window *p = win_for(w->parent);
+    if (p) present_window(p);
+    uint64_t id = w->ctrl_id & 0xFFFF;
+    serial_write("win32: combobox command id ");
+    serial_write_dec(id);
+    serial_write(" code ");
+    serial_write_dec(code);
+    serial_write("\n");
+    gui_post_message(w->parent, WM_COMMAND,
+                     id | ((uint64_t)code << 16), w->hwnd);
+}
+
+static int64_t gui_combo_proc(struct win32_window *w, uint32_t msg,
+                              uint64_t wp, uint64_t lp)
+{
+    struct win32_combo *cb = gui_combo_for(w);
+    if (cb == NULL)
+        return 0;
+    switch (msg) {
+    case 0x0143: { /* CB_ADDSTRING */
+        if (cb->n >= 32)
+            return -1;
+        char txt[64];
+        if (gui_read_text(lp, gui_wide, txt, sizeof txt, NULL, 0) < 0)
+            return -1;
+        copy_str(cb->items[cb->n], 64, txt);
+        cb->n++;
+        serial_write("win32: combobox add hwnd ");
+        serial_write_hex(w->hwnd);
+        serial_write(" index ");
+        serial_write_dec((uint64_t)(cb->n - 1));
+        serial_write(" '");
+        serial_write(txt);
+        serial_write("'\n");
+        gui_child_repaint(w);
+        return cb->n - 1;
+    }
+    case 0x0146: /* CB_GETCOUNT */
+        return cb->n;
+    case 0x0147: /* CB_GETCURSEL */
+        return cb->sel;
+    case 0x0148: { /* CB_GETLBTEXT */
+        int i = (int)wp;
+        if (i < 0 || i >= cb->n || lp == 0)
+            return -1;
+        const char *item = cb->items[i];
+        int n = 0;
+        while (item[n]) n++;
+        if (gui_wide) {
+            for (int k = 0; k < n; k++) {
+                uint16_t ch = (uint8_t)item[k];
+                u_write(lp + (uint64_t)k * 2, &ch, 2);
+            }
+            uint16_t z = 0;
+            u_write(lp + (uint64_t)n * 2, &z, 2);
+        } else {
+            u_write(lp, item, (uint64_t)n + 1);
+        }
+        return n;
+    }
+    case 0x0149: { /* CB_GETLBTEXTLEN */
+        int i = (int)wp;
+        if (i < 0 || i >= cb->n)
+            return -1;
+        int n = 0;
+        while (cb->items[i][n]) n++;
+        return n;
+    }
+    case 0x014B: /* CB_RESETCONTENT */
+        cb->n = 0;
+        cb->sel = -1;
+        cb->dropped = 0;
+        gui_child_repaint(w);
+        return 0;
+    case 0x014E: { /* CB_SETCURSEL */
+        int i = (int32_t)wp;
+        if (i == -1) {
+            cb->sel = -1;
+            gui_child_repaint(w);
+            return 0;
+        }
+        if (i < 0 || i >= cb->n)
+            return -1;
+        cb->sel = i;
+        serial_write("win32: combobox setcursel hwnd ");
+        serial_write_hex(w->hwnd);
+        serial_write(" sel ");
+        serial_write_dec((uint64_t)i);
+        serial_write("\n");
+        gui_child_repaint(w);
+        return i;
+    }
+    case 0x014F: /* CB_SHOWDROPDOWN */
+        cb->dropped = wp != 0;
+        gui_child_repaint(w);
+        return 0;
+    case 0x0157: /* CB_GETDROPPEDSTATE */
+        return cb->dropped;
+    case WM_LBUTTONDOWN:
+        if (!w->enabled)
+            return 0;
+        cb->dropped = cb->dropped ? 0 : 1;
+        serial_write("win32: combobox toggle id ");
+        serial_write_dec(w->ctrl_id & 0xFFFF);
+        serial_write(" dropped ");
+        serial_write_dec((uint64_t)(cb->dropped ? 1 : 0));
+        serial_write("\n");
+        gui_child_repaint(w);
+        return 0;
+    case WM_KEYDOWN: {
+        int vk = (int)wp;
+        if (!w->enabled)
+            return 0;
+        if (vk == 0x28 || vk == 0x26) {
+            if (cb->n > 0) {
+                int idx = cb->sel;
+                if (idx < 0)
+                    idx = vk == 0x28 ? 0 : cb->n - 1;
+                else
+                    idx += vk == 0x28 ? 1 : -1;
+                if (idx < 0) idx = 0;
+                if (idx >= cb->n) idx = cb->n - 1;
+                if (idx != cb->sel) {
+                    cb->sel = idx;
+                    gui_combo_notify(w, 1);
+                }
+            }
+            return 0;
+        }
+        if (vk == 0x0D || vk == 0x20) {
+            cb->dropped = 0;
+            if (cb->sel < 0 && cb->n > 0) {
+                cb->sel = 0;
+                gui_combo_notify(w, 1);
+            } else {
+                gui_child_repaint(w);
+            }
+            return 0;
+        }
+        return 0;
+    }
+    case WM_PAINT:
+    case WM_ERASEBKGND:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static void gui_ctl_activate(struct win32_window *w)
+{
+    if (w == NULL || !w->enabled || w->parent == 0)
+        return;
+    uint32_t bs = w->style & 0xFu;
+    if (bs == 2 || bs == 3 || bs == 5 || bs == 6) {
+        if (bs == 2 || bs == 3)
+            w->check = w->check == 1 ? 0 : 1;
+        else
+            w->check = (w->check + 1) % 3;
+    } else if (bs == 4 || bs == 9) {
+        w->check = 1;
+        for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+            struct win32_window *s = &st.wins[i];
+            if (s == w || !s->used || !s->is_child || s->parent != w->parent ||
+                s->ctrl != 1 || s->hwnd == w->hwnd)
+                continue;
+            uint32_t sb = s->style & 0xFu;
+            if (sb == 4 || sb == 9)
+                s->check = 0;
+        }
+    }
+    uint64_t id = w->ctrl_id & 0xFFFF;
+    serial_write("win32: button click id ");
+    serial_write_dec(id);
+    serial_write("\n");
+    gui_post_message(w->parent, WM_COMMAND, id, w->hwnd);
+    struct win32_window *p = win_for(w->parent);
+    if (p) present_window(p);
+}
+
+static int gui_combo_drop_click(struct win32_window *top, int cx, int cy)
+{
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        struct win32_window *c = &st.wins[i];
+        if (!c->used || !c->is_child || c->parent != top->hwnd ||
+            !c->visible || c->ctrl != 9)
+            continue;
+        struct win32_combo *cb = gui_combo_for(c);
+        if (cb == NULL || !cb->dropped || cb->n <= 0)
+            continue;
+        int top_y = c->y + c->h;
+        if (cx >= c->x && cx < c->x + c->w && cy >= top_y &&
+            cy < top_y + cb->n * 16) {
+            int idx = (cy - top_y) / 16;
+            if (idx >= 0 && idx < cb->n) {
+                cb->sel = idx;
+                cb->dropped = 0;
+                serial_write("win32: combobox select id ");
+                serial_write_dec(c->ctrl_id & 0xFFFF);
+                serial_write(" row ");
+                serial_write_dec((uint64_t)idx);
+                serial_write("\n");
+                gui_combo_notify(c, 1);
+            }
+            return 1;
+        }
+    }
+    int any = 0;
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        struct win32_window *c = &st.wins[i];
+        if (!c->used || !c->is_child || c->parent != top->hwnd ||
+            c->ctrl != 9)
+            continue;
+        struct win32_combo *cb = gui_combo_for(c);
+        if (cb != NULL && cb->dropped) {
+            cb->dropped = 0;
+            any = 1;
+        }
+    }
+    if (any) {
+        present_window(top);
+        return 1;
+    }
+    return 0;
+}
+
+static int gui_ctl_key(uint32_t vk, int shift, int down)
+{
+    if (!down)
+        return 0;
+    struct win32_window *top = NULL;
+    if (st.last_win >= 0 && st.last_win < WIN32_MAX_WINDOWS &&
+        st.wins[st.last_win].used && !st.wins[st.last_win].is_child)
+        top = &st.wins[st.last_win];
+    if (top == NULL)
+        return 0;
+    if (vk == 0x09) { /* Tab : cycle le focus entre les controles actifs */
+        struct win32_window *list[WIN32_MAX_WINDOWS];
+        int n = 0, cur = -1;
+        for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+            struct win32_window *c = &st.wins[i];
+            if (!c->used || !c->is_child || c->parent != top->hwnd ||
+                !c->visible || !c->enabled)
+                continue;
+            if (c->ctrl != 1 && c->ctrl != 3 && c->ctrl != 9)
+                continue;
+            if (c->hwnd == st.focus_hwnd)
+                cur = n;
+            list[n++] = c;
+        }
+        if (n == 0)
+            return 0;
+        int next;
+        if (cur < 0)
+            next = shift ? n - 1 : 0;
+        else
+            next = shift ? (cur + n - 1) % n : (cur + 1) % n;
+        struct win32_window *c = list[next];
+        st.focus_hwnd = c->hwnd;
+        serial_write("win32: focus hwnd ");
+        serial_write_hex(c->hwnd);
+        serial_write(" ctrl ");
+        serial_write_dec((uint64_t)c->ctrl);
+        serial_write(" id ");
+        serial_write_dec(c->ctrl_id & 0xFFFF);
+        serial_write("\n");
+        present_window(top);
+        return 1;
+    }
+    if (vk == 0x20) { /* Espace active le bouton qui a le focus */
+        struct win32_window *w = win_for(st.focus_hwnd);
+        if (w != NULL && w->is_child && w->ctrl == 1) {
+            if (w->enabled)
+                gui_ctl_activate(w);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int64_t gui_control_proc(struct win32_window *w, uint32_t msg,
                                 uint64_t wp, uint64_t lp)
 {
@@ -1480,8 +1857,48 @@ static int64_t gui_control_proc(struct win32_window *w, uint32_t msg,
     if (w->ctrl == 5) return gui_status_proc(w, msg, wp, lp);
     if (w->ctrl == 7) return gui_lbox_proc(w, msg, wp, lp);
     if (w->ctrl == 8) return gui_lview_proc(w, msg, wp, lp);
+    if (w->ctrl == 9) return gui_combo_proc(w, msg, wp, lp);
     if (w->ctrl == 1) { /* BUTTON */
+        if (msg == 0x00F1) { /* BM_SETCHECK */
+            int stv = (int)(wp & 3);
+            uint32_t bs = w->style & 0xFu;
+            if (bs == 4 || bs == 9) {
+                if (stv) {
+                    w->check = 1;
+                    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+                        struct win32_window *s = &st.wins[i];
+                        if (s == w || !s->used || !s->is_child ||
+                            s->parent != w->parent || s->ctrl != 1)
+                            continue;
+                        uint32_t sb = s->style & 0xFu;
+                        if (sb == 4 || sb == 9)
+                            s->check = 0;
+                    }
+                } else {
+                    w->check = 0;
+                }
+            } else {
+                w->check = stv;
+            }
+            serial_write("win32: BM_SETCHECK hwnd ");
+            serial_write_hex(w->hwnd);
+            serial_write(" state ");
+            serial_write_dec((uint64_t)w->check);
+            serial_write("\n");
+            gui_child_repaint(w);
+            return 0;
+        }
+        if (msg == 0x00F0) /* BM_GETCHECK */
+            return w->check & 3;
+        if (msg == 0x00F5) { /* BM_CLICK */
+            if (!w->enabled)
+                return 0;
+            gui_ctl_activate(w);
+            return 1;
+        }
         if (msg == WM_LBUTTONDOWN) {
+            if (!w->enabled)
+                return 0;
             w->pressed = 1;
             struct win32_window *p = win_for(w->parent);
             if (p) present_window(p);
@@ -1492,13 +1909,8 @@ static int64_t gui_control_proc(struct win32_window *w, uint32_t msg,
             w->pressed = 0;
             struct win32_window *p = win_for(w->parent);
             if (p) present_window(p);
-            if (was && w->enabled && w->parent != 0) {
-                uint64_t id = w->ctrl_id & 0xFFFF;
-                serial_write("win32: button click id ");
-                serial_write_dec(id);
-                serial_write("\n");
-                gui_post_message(w->parent, WM_COMMAND, id, w->hwnd);
-            }
+            if (was && w->enabled && w->parent != 0)
+                gui_ctl_activate(w);
             return 0;
         }
         if (msg == WM_PAINT || msg == WM_ERASEBKGND) return 1;
@@ -1522,7 +1934,7 @@ static int gui_builtin_ctrl(const char *cls)
     if (lcase_eq(cls, "statusclassname")) return 5;
     if (lcase_eq(cls, "listbox")) return 7;
     if (lcase_eq(cls, "syslistview32")) return 8;
-    if (lcase_eq(cls, "combobox")) return 6;
+    if (lcase_eq(cls, "combobox")) return 9;
     return 0;
 }
 
@@ -1594,6 +2006,7 @@ static uint64_t gui_create_window(struct syscall_frame *f, uint64_t exstyle,
         win->edit = -1;
         win->lb = -1;
         win->lv = -1;
+        win->combo = -1;
         win->sb_enabled = 1;
         win->sb_min = 0; win->sb_max = 100; win->sb_page = 10; win->sb_pos = 0;
         win->sb_show = (style & 0x00200000u) != 0;
@@ -1663,6 +2076,17 @@ static uint64_t gui_create_window(struct syscall_frame *f, uint64_t exstyle,
                         st.lviews[e].used = 1;
                         st.lviews[e].sel = -1;
                         win->lv = (int)e;
+                        break;
+                    }
+                }
+            }
+            if (ctrl == 9) {
+                for (unsigned e = 0; e < WIN32_MAX_COMBOS; e++) {
+                    if (!st.combos[e].used) {
+                        memset(&st.combos[e], 0, sizeof st.combos[e]);
+                        st.combos[e].used = 1;
+                        st.combos[e].sel = -1;
+                        win->combo = (int)e;
                         break;
                     }
                 }
@@ -1975,6 +2399,10 @@ static void gui_pump_mouse(void)
         if (top->menu != 0 && (y < top->client_dy || st.open_menu >= 0)) {
             gui_menu_click(top, x, y, 1);
         } else if (inside) {
+            if (gui_combo_drop_click(top, cx, cy)) {
+                st.mouse_x = x; st.mouse_y = y; st.mouse_left = left;
+                return;
+            }
             uint64_t th = 0;
             struct win32_window *tc = gui_hit_child(top, cx, cy, &th);
             int lx = cx - (tc == top ? 0 : tc->x);
@@ -1987,8 +2415,11 @@ static void gui_pump_mouse(void)
             serial_write(" y ");
             serial_write_dec((uint64_t)(uint32_t)ly);
             serial_write("\n");
-            if (tc != top && tc->ctrl != 0)
+            if (tc == top) {
+                st.focus_hwnd = top->hwnd;
+            } else if (tc->ctrl != 0 && tc->enabled) {
                 st.focus_hwnd = tc->hwnd;
+            }
             gui_queue_mouse(tc->hwnd, WM_LBUTTONDOWN, lx, ly);
         }
     }
