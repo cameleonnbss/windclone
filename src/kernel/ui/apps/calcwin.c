@@ -197,7 +197,7 @@ static const char *L(int r,int c) {
         {"4","5","6","*"},
         {"1","2","3","-"},
         {"0",".","+/-","+"},
-        {"=","","",""},
+        {"=","n!","",""},
     };
     if (sci) return sc[r][c];
     return std[r][c];
@@ -294,7 +294,7 @@ static long long parse_number(void){
     return neg? -v : v;
 }
 
-static long long parse_primary(void){
+static long long parse_primary_atom(void){
     while(*pp==' ') pp++;
     if(*pp=='('){ pp++; long long v=parse_expr(); while(*pp==' ')pp++; if(*pp==')') pp++; return v; }
     /* functions */
@@ -311,6 +311,21 @@ static long long parse_primary(void){
     if(*pp=='e'){ pp++; return E_CONST; }
     if(*pp=='\xb1') { pp++; /* handled as unary? */ }
     return parse_number();
+}
+
+/* Postfixe : factorielle n! pour un entier de 0 a 14 (14! tient en virgule fixe). */
+static long long parse_primary(void){
+    long long v=parse_primary_atom();
+    while(*pp=='!'){
+        pp++;
+        if(v<0 || v%SCALE!=0){ perr=1; return 0; }
+        long long n=v/SCALE;
+        if(n>14){ perr=1; return 0; }
+        long long f=1;
+        for(long long i=2;i<=n;i++) f*=i;
+        v=f*SCALE;
+    }
+    return v;
 }
 
 static long long parse_factor(void){
@@ -803,6 +818,7 @@ static void handle_label(const char *lab){
     if(strcmp(lab,"(")==0){ append("("); return; }
     if(strcmp(lab,")")==0){ append(")"); return; }
     if(strcmp(lab,"x^y")==0){ append("^"); return; }
+    if(strcmp(lab,"n!")==0){ append("!"); return; }
     /* digits and ops */
     append(lab);
 }
@@ -1484,6 +1500,7 @@ void calcwin_key(int ch){
     if(ch=='+'||ch=='-'||ch=='*'||ch=='/'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='%'){ handle_label("%"); return; }
     if(ch=='^'){ handle_label("x^y"); return; }
+    if(ch=='!'){ handle_label("n!"); return; }
     if(ch=='('||ch==')'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='\n'||ch=='='){ handle_label("="); return; }
     if(ch=='\b' || ch==127){ handle_label("DEL"); return; }

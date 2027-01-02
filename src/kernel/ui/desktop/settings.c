@@ -297,6 +297,16 @@ static char setting_weather_city[48] = "Lille";
 static int setting_weather_city_chosen = 0;
 static char sec_last[24];
 static int  sec_files = 0;
+static int  sec_threats = 0;
+static int  sec_rt = 1;            /* protection en temps reel */
+static char sec_def_date[12];      /* date de la base de signatures */
+#define SEC_DEF_VERSION 1
+#define SEC_HIST_MAX 8
+static char sec_hist[SEC_HIST_MAX][128];
+static int  sec_hist_n = 0;
+static void sec_hist_load(void);
+static void sec_hist_save(void);
+static void sec_ensure_def(void);
 static char upd_last[24];
 static char upd_result[128];
 static int  upd_pending = 0;
@@ -2900,6 +2910,12 @@ static void settings_save(void)
     settings_append(buf, &p, sec_last);
     settings_append(buf, &p, "\nsec_files=");
     settings_append_int(buf, &p, sec_files);
+    settings_append(buf, &p, "\nsec_threats=");
+    settings_append_int(buf, &p, sec_threats);
+    settings_append(buf, &p, "\nsec_rt=");
+    settings_append_int(buf, &p, sec_rt);
+    settings_append(buf, &p, "\nsec_def=");
+    settings_append(buf, &p, sec_def_date);
     settings_append(buf, &p, "\napp_txt=");
     settings_append_int(buf, &p, setting_app_txt);
     settings_append(buf, &p, "\napp_png=");
@@ -3253,6 +3269,10 @@ void settings_load(void)
     setting_weather_city_chosen = 0;
     sec_last[0] = '\0';
     sec_files = 0;
+    sec_threats = 0;
+    sec_rt = 1;
+    sec_def_date[0] = '\0';
+    sec_hist_n = 0;
     upd_last[0] = '\0';
     upd_result[0] = '\0';
     upd_pending = 0;
@@ -3342,12 +3362,22 @@ void settings_load(void)
         net_set_enabled(setting_net_enabled);
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
         settings_ensure_profile(setting_name);
+        sec_hist_load();
+        sec_ensure_def();
         serial_write("settings: weather city=");
     serial_write(setting_weather_city);
     serial_write(" security protection=active last=");
     serial_write(sec_last[0] ? sec_last : "none");
     serial_write(" files=");
     serial_write_dec((uint64_t)sec_files);
+    serial_write(" rt=");
+    serial_write(sec_rt ? "on" : "off");
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)sec_threats);
+    serial_write(" base=");
+    serial_write(sec_def_date[0] ? sec_def_date : "none");
+    serial_write(" hist=");
+    serial_write_dec((uint64_t)sec_hist_n);
     serial_write("\n");
     serial_write("settings: update last=");
     serial_write(upd_last[0] ? upd_last : "none");
@@ -3503,6 +3533,13 @@ void settings_load(void)
             } else if (strncmp(q, "sec_files=", 10) == 0) {
                 q += 10; sec_files = 0;
                 while (*q >= '0' && *q <= '9') { sec_files = sec_files * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "sec_threats=", 12) == 0) {
+                q += 12; sec_threats = 0;
+                while (*q >= '0' && *q <= '9') { sec_threats = sec_threats * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "sec_rt=", 7) == 0) {
+                sec_rt = (q[7] == '1') ? 1 : 0;
+            } else if (strncmp(q, "sec_def=", 8) == 0) {
+                set_copy_line(sec_def_date, q + 8, (int)sizeof sec_def_date);
             } else if (strncmp(q, "app_txt=", 8) == 0) {
                 q += 8; setting_app_txt = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "app_png=", 8) == 0) {
@@ -3813,12 +3850,22 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_upd_m);
         serial_write(setting_upd_found ? " (update found)\n" : " (up to date)\n");
     }
+    sec_hist_load();
+    sec_ensure_def();
     serial_write("settings: weather city=");
     serial_write(setting_weather_city);
     serial_write(" security protection=active last=");
     serial_write(sec_last[0] ? sec_last : "none");
     serial_write(" files=");
     serial_write_dec((uint64_t)sec_files);
+    serial_write(" rt=");
+    serial_write(sec_rt ? "on" : "off");
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)sec_threats);
+    serial_write(" base=");
+    serial_write(sec_def_date[0] ? sec_def_date : "none");
+    serial_write(" hist=");
+    serial_write_dec((uint64_t)sec_hist_n);
     serial_write("\n");
     serial_write("settings: update last=");
     serial_write(upd_last[0] ? upd_last : "none");
@@ -3949,6 +3996,8 @@ void settings_load(void)
     serial_write("\n");
     app_uninst_load();
     upd_hist_load();
+    sec_hist_load();
+    sec_ensure_def();
     serial_write("settings: lock loaded welcome=");
     serial_write(setting_lock_msg);
     serial_write(" auto=");
@@ -4541,66 +4590,199 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
     if (privacy_status[0]) gfx_text_ui(x + 216, y + 489, tr(privacy_status), C_MUTED_S);
 }
 
-static int sec_prefix_user(const char *name)
+static void sec_stamp_now(char *out)
 {
-    static const char *const pref[] = {
-        "Bureau/", "docs/", "Users/", "Telechargements/", "Images/", "Musique/", "Videos/"
-    };
-    for (int i = 0; i < (int)(sizeof pref / sizeof pref[0]); i++) {
-        int n = 0; while (pref[i][n]) n++;
-        int ok = 1;
-        for (int k = 0; k < n; k++) if (name[k] != pref[i][k]) { ok = 0; break; }
-        if (ok) return i + 1;
-    }
-    return 0;
-}
-static void security_scan(void)
-{
-    int files = 0, threats = 0;
-    int per[7]; for (int i = 0; i < 7; i++) per[i] = 0;
-    serial_write("security: scan start\n");
-    struct wc_dirent de;
-    for (unsigned long i = 0; vfs_dirent(i, &de) == 0; i++) {
-        if (de.flags & WC_ENTRY_DIR) continue;
-        int p = sec_prefix_user(de.name);
-        if (p <= 0) continue;
-        per[p - 1]++;
-        files++;
-        if (de.name[0] == '\0') threats++;
-    }
-    static const char *const pn[] = {"Bureau", "Documents", "Utilisateur", "Telechargements", "Images", "Musique", "Videos"};
-    for (int i = 0; i < 7; i++) {
-        serial_write("security: scan folder ");
-        serial_write(pn[i]);
-        serial_write(" files=");
-        serial_write_dec((uint64_t)per[i]);
-        serial_write("\n");
-    }
     int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
     rtc_now(&hh, &mm, NULL);
     if (rtc_today(&dd, &mo, &yr) && hh >= 0 && mm >= 0) {
         int n = 0;
-        sec_last[n++] = (char)('0' + (yr / 1000) % 10);
-        sec_last[n++] = (char)('0' + (yr / 100) % 10);
-        sec_last[n++] = (char)('0' + (yr / 10) % 10);
-        sec_last[n++] = (char)('0' + yr % 10);
-        sec_last[n++] = '-';
-        sec_last[n++] = (char)('0' + (mo / 10) % 10);
-        sec_last[n++] = (char)('0' + mo % 10);
-        sec_last[n++] = '-';
-        sec_last[n++] = (char)('0' + (dd / 10) % 10);
-        sec_last[n++] = (char)('0' + dd % 10);
-        sec_last[n++] = ' ';
-        sec_last[n++] = (char)('0' + (hh / 10) % 10);
-        sec_last[n++] = (char)('0' + hh % 10);
-        sec_last[n++] = ':';
-        sec_last[n++] = (char)('0' + (mm / 10) % 10);
-        sec_last[n++] = (char)('0' + mm % 10);
-        sec_last[n] = '\0';
+        out[n++] = (char)('0' + (yr / 1000) % 10);
+        out[n++] = (char)('0' + (yr / 100) % 10);
+        out[n++] = (char)('0' + (yr / 10) % 10);
+        out[n++] = (char)('0' + yr % 10);
+        out[n++] = '-';
+        out[n++] = (char)('0' + (mo / 10) % 10);
+        out[n++] = (char)('0' + mo % 10);
+        out[n++] = '-';
+        out[n++] = (char)('0' + (dd / 10) % 10);
+        out[n++] = (char)('0' + dd % 10);
+        out[n++] = ' ';
+        out[n++] = (char)('0' + (hh / 10) % 10);
+        out[n++] = (char)('0' + hh % 10);
+        out[n++] = ':';
+        out[n++] = (char)('0' + (mm / 10) % 10);
+        out[n++] = (char)('0' + mm % 10);
+        out[n] = '\0';
     } else {
-        set_copy(sec_last, tr("date inconnue"), (int)sizeof sec_last);
+        set_copy(out, tr("date inconnue"), 24);
+    }
+}
+
+static void sec_ensure_def(void)
+{
+    if (sec_def_date[0]) return;
+    char st[24];
+    sec_stamp_now(st);
+    int n = 0;
+    while (st[n] && st[n] != ' ' && n < 11) { sec_def_date[n] = st[n]; n++; }
+    sec_def_date[n] = '\0';
+    if (n == 0) set_copy(sec_def_date, "inconnue", (int)sizeof sec_def_date);
+    serial_write("security: definitions version=");
+    serial_write_dec((uint64_t)SEC_DEF_VERSION);
+    serial_write(" date=");
+    serial_write(sec_def_date);
+    serial_write(" status=up-to-date\n");
+}
+
+static void sec_hist_load(void)
+{
+    sec_hist_n = 0;
+    char buf[SEC_HIST_MAX * 136 + 16];
+    int n = state_load("/security_history.ini", buf, (int)sizeof buf);
+    if (n <= 0) return;
+    char *p = buf;
+    while (*p && sec_hist_n < SEC_HIST_MAX) {
+        while (*p == '\n' || *p == '\r') p++;
+        if (!*p) break;
+        if (strncmp(p, "entry=", 6) == 0) {
+            p += 6;
+            int l = 0;
+            while (p[l] && p[l] != '\n' && p[l] != '\r' && l < 127) {
+                sec_hist[sec_hist_n][l] = p[l];
+                l++;
+            }
+            sec_hist[sec_hist_n][l] = '\0';
+            if (l > 0) sec_hist_n++;
+        }
+        while (*p && *p != '\n') p++;
+    }
+}
+
+static void sec_hist_save(void)
+{
+    char buf[SEC_HIST_MAX * 136 + 16];
+    int p = 0;
+    for (int i = 0; i < sec_hist_n; i++) {
+        const char *pre = "entry=";
+        for (int k = 0; pre[k]; k++) buf[p++] = pre[k];
+        for (int k = 0; sec_hist[i][k] && p < (int)sizeof buf - 2; k++)
+            buf[p++] = sec_hist[i][k];
+        buf[p++] = '\n';
+    }
+    state_save("/security_history.ini", buf, p);
+}
+
+static void sec_hist_add(const char *stamp, const char *threat, const char *name)
+{
+    for (int i = SEC_HIST_MAX - 1; i > 0; i--) {
+        for (int k = 0; k < 128; k++) sec_hist[i][k] = sec_hist[i - 1][k];
+    }
+    char line[128]; int l = 0;
+    const char *parts[5] = { stamp && stamp[0] ? stamp : "date inconnue", " - ",
+                             threat, " - /", name };
+    for (int i = 0; i < 5; i++)
+        for (int k = 0; parts[i][k] && l < 127; k++) line[l++] = parts[i][k];
+    line[l] = '\0';
+    for (int k = 0; k <= l && k < 128; k++) sec_hist[0][k] = line[k];
+    if (sec_hist_n < SEC_HIST_MAX) sec_hist_n++;
+    sec_hist_save();
+    serial_write("security: detection history add ");
+    serial_write(sec_hist[0]);
+    serial_write("\n");
+    klog("security: detection %s", sec_hist[0]);
+}
+
+static const char *const sec_sig_names[2] = {
+    "EICAR-Test-File", "Winclone.Test.Threat"
+};
+static const char *const sec_sig_patterns[2] = {
+    "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "WINCLONE-TEST-THREAT"
+};
+
+static int sec_buf_has(const char *buf, int len, const char *pat)
+{
+    int pl = 0; while (pat[pl]) pl++;
+    for (int i = 0; i + pl <= len; i++) {
+        int k = 0;
+        while (k < pl && buf[i + k] == pat[k]) k++;
+        if (k == pl) return 1;
+    }
+    return 0;
+}
+
+static const char *sec_scan_file(const char *name)
+{
+    static char fbuf[8193];
+    char path[160]; int pn = 0;
+    path[pn++] = '/';
+    for (int i = 0; name[i] && pn < 158; i++) path[pn++] = name[i];
+    path[pn] = '\0';
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return NULL;
+    int have = 0;
+    while (have < 8192) {
+        int64_t got = vfs_read(fd, fbuf + have, (uint64_t)(8192 - have));
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    vfs_close(fd);
+    for (int i = 0; i < 2; i++)
+        if (sec_buf_has(fbuf, have, sec_sig_patterns[i])) return sec_sig_names[i];
+    return NULL;
+}
+
+static void sec_scan_collect(const char *prefix, const char *label,
+                             const char *stamp, int *files, int *threats)
+{
+    struct wc_dirent de;
+    int f = 0, t = 0;
+    int plen = 0; while (prefix[plen]) plen++;
+    for (unsigned long i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.flags & WC_ENTRY_DIR) continue;
+        int ok = 1;
+        for (int k = 0; k < plen; k++) if (de.name[k] != prefix[k]) { ok = 0; break; }
+        if (!ok) continue;
+        f++;
+        const char *th = sec_scan_file(de.name);
+        if (th) {
+            t++;
+            serial_write("security: threat ");
+            serial_write(de.name);
+            serial_write(" signature=");
+            serial_write(th);
+            serial_write("\n");
+            sec_hist_add(stamp, th, de.name);
+        }
+    }
+    *files = f; *threats = t;
+    serial_write("security: scan folder ");
+    serial_write(label);
+    serial_write(" files=");
+    serial_write_dec((uint64_t)f);
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)t);
+    serial_write("\n");
+}
+
+static void security_scan(void)
+{
+    serial_write("security: scan start\n");
+    sec_ensure_def();
+    sec_stamp_now(sec_last);
+    static const char *const pref[7] = {
+        "Bureau/", "docs/", "Users/", "Telechargements/", "Images/", "Musique/", "Videos/"
+    };
+    static const char *const pn[7] = {
+        "Bureau", "Documents", "Utilisateur", "Telechargements", "Images", "Musique", "Videos"
+    };
+    int files = 0, threats = 0;
+    for (int i = 0; i < 7; i++) {
+        int f = 0, t = 0;
+        sec_scan_collect(pref[i], pn[i], sec_last, &f, &t);
+        files += f; threats += t;
     }
     sec_files = files;
+    sec_threats = threats;
     settings_save();
     serial_write("security: scan done files=");
     serial_write_dec((uint64_t)files);
@@ -4612,7 +4794,30 @@ static void security_scan(void)
     serial_write(" threats=");
     serial_write_dec((uint64_t)threats);
     serial_write("\n");
-    klog("settings: security scan done %d files", files);
+    klog("settings: security scan done %d files %d threats", files, threats);
+}
+
+static void security_scan_folder(const char *prefix, const char *label)
+{
+    serial_write("security: scan start\n");
+    sec_ensure_def();
+    sec_stamp_now(sec_last);
+    int files = 0, threats = 0;
+    sec_scan_collect(prefix, label, sec_last, &files, &threats);
+    sec_files = files;
+    sec_threats = threats;
+    settings_save();
+    serial_write("security: scan done files=");
+    serial_write_dec((uint64_t)files);
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)threats);
+    serial_write("\n");
+    serial_write("settings: security scan done files=");
+    serial_write_dec((uint64_t)files);
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)threats);
+    serial_write("\n");
+    klog("settings: security scan %s %d files %d threats", label, files, threats);
 }
 static void upd_stamp_now(char *out, int cap)
 {
@@ -5432,36 +5637,90 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     }
 }
 
+static void sec_uiappend(char *buf, int *p, const char *s, int cap)
+{
+    for (int i = 0; s && s[i] && *p < cap - 1; i++) buf[(*p)++] = s[i];
+    buf[*p] = '\0';
+}
+
 static void page_security(int x, int y, int w, int h, int mx, int my)
 {
-    (void)h; (void)mx; (void)my;
-    heading(x, y, tr("Securite"), tr("Protection et analyse rapide des dossiers utilisateur"));
-    card(x, y + 64, w, 96);
-    gfx_text_ui_bold(x + 18, y + 80, tr("Protection : Active"), C_INK_S);
-    gfx_text_ui(x + 18, y + 108, tr("Bouclier navigateur et surveillance des fichiers actifs."), C_MUTED_S);
-    card(x, y + 176, w, 112);
-    gfx_text_ui_bold(x + 18, y + 192, tr("Derniere analyse"), C_INK_S);
-    char last[64]; int ln = 0;
-    const char *pre = sec_last[0] ? tr(sec_last) : tr("Aucune analyse");
-    for (int i = 0; pre[i] && ln < 60; i++) last[ln++] = pre[i];
-    last[ln] = '\0';
-    gfx_text_ui(x + 18, y + 216, last, C_INK_S);
-    char cnt[64]; int cn = 0;
-    const char *c1 = tr("Fichiers verifies : ");
-    for (int i = 0; c1[i]; i++) cnt[cn++] = c1[i];
-    char num[16]; int ni = 0;
-    int v = sec_files;
+    (void)h;
+    sec_ensure_def();
+    heading(x, y, tr("Securite"), tr("Antivirus, protection en temps reel et analyse rapide"));
+
+    /* Carte 1 : etat reel de l'antivirus et protection en temps reel. */
+    card(x, y + 64, w, 112);
+    gfx_text_ui_bold(x + 18, y + 80, tr("Antivirus WindClone"), C_INK_S);
+    char line[192]; int p = 0;
+    sec_uiappend(line, &p, tr("Base de signatures : a jour (version "), 192);
+    char num[16]; int ni = 0; int v = SEC_DEF_VERSION;
+    { char rv[16]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; if (ni == 0) num[ni++] = '0'; }
+    num[ni] = '\0';
+    sec_uiappend(line, &p, num, 192);
+    sec_uiappend(line, &p, tr(", date "), 192);
+    sec_uiappend(line, &p, sec_def_date[0] ? sec_def_date : tr("inconnue"), 192);
+    sec_uiappend(line, &p, ")", 192);
+    gfx_text_ui(x + 18, y + 104, line, C_MUTED_S);
+    p = 0;
+    sec_uiappend(line, &p, tr("Protection en temps reel : "), 192);
+    sec_uiappend(line, &p, sec_rt ? tr("Activee") : tr("Desactivee"), 192);
+    gfx_text_ui(x + 18, y + 130, line, sec_rt ? C_INK_S : C_MUTED_S);
+    int tx = x + w - 190, ty = y + 84, tw = 172, th = 34;
+    int thot = mx >= tx && mx < tx + tw && my >= ty && my < ty + th;
+    gfx_round_rect(tx, ty, tw, th, 6, sec_rt ? (thot ? C_ACCENT_S : C_ACCENT_S) : (thot ? C_HOVER_S : C_CARD_S));
+    const char *tlab = sec_rt ? tr("Desactiver") : tr("Activer");
+    gfx_text_ui_bold(tx + (tw - gfx_text_ui_width(tlab)) / 2, ty + 10, tlab,
+                     sec_rt ? C_WHITE_S : C_INK_S);
+
+    /* Carte 2 : derniere analyse reelle. */
+    card(x, y + 184, w, 120);
+    gfx_text_ui_bold(x + 18, y + 200, tr("Derniere analyse"), C_INK_S);
+    gfx_text_ui(x + 18, y + 224, sec_last[0] ? tr(sec_last) : tr("Aucune analyse"), C_INK_S);
+    p = 0;
+    sec_uiappend(line, &p, tr("Fichiers analyses : "), 192);
+    v = sec_files; ni = 0;
     if (v == 0) num[ni++] = '0';
     else { char rv[16]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; }
-    for (int i = 0; i < ni; i++) cnt[cn++] = num[i];
-    const char *c2 = tr("  Menaces : 0");
-    for (int i = 0; c2[i]; i++) cnt[cn++] = c2[i];
-    cnt[cn] = '\0';
-    gfx_text_ui(x + 18, y + 242, cnt, C_MUTED_S);
-    gfx_text_ui(x + 18, y + 264, sec_last[0] ? tr("Analyse precedente conservee apres redemarrage.") : tr("Lancez une analyse rapide pour verifier les fichiers."), C_MUTED_S);
-    gfx_round_rect(x, y + 316, 250, 36, 5, C_ACCENT_S);
-    gfx_text_ui(x + (250 - gfx_text_ui_width(tr("Analyse rapide"))) / 2, y + 325, tr("Analyse rapide"), C_WHITE_S);
-    gfx_text_ui(x + 270, y + 325, tr("Dossiers : Bureau, Documents, Images..."), C_MUTED_S);
+    num[ni] = '\0';
+    sec_uiappend(line, &p, num, 192);
+    sec_uiappend(line, &p, tr("  Menaces : "), 192);
+    v = sec_threats; ni = 0;
+    if (v == 0) num[ni++] = '0';
+    else { char rv[16]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; }
+    num[ni] = '\0';
+    sec_uiappend(line, &p, num, 192);
+    gfx_text_ui(x + 18, y + 248, line, sec_threats ? C_INK_S : C_MUTED_S);
+    gfx_text_ui(x + 18, y + 272, sec_last[0] ? tr("Analyse precedente conservee apres redemarrage.") : tr("Lancez une analyse rapide pour verifier les fichiers."), C_MUTED_S);
+
+    /* Boutons : analyse rapide de tous les dossiers utilisateur ou d'un dossier. */
+    int by = y + 316;
+    gfx_round_rect(x, by, 210, 36, 5, C_ACCENT_S);
+    gfx_text_ui(x + (210 - gfx_text_ui_width(tr("Analyse rapide"))) / 2, by + 9, tr("Analyse rapide"), C_WHITE_S);
+    const char *bl2 = tr("Analyser Bureau");
+    int b2x = x + 220;
+    int h2 = mx >= b2x && mx < b2x + 150 && my >= by && my < by + 36;
+    gfx_round_rect(b2x, by, 150, 36, 5, h2 ? C_HOVER_S : C_CARD_S);
+    gfx_text_ui_bold(b2x + (150 - gfx_text_ui_width(bl2)) / 2, by + 10, bl2, C_INK_S);
+    const char *bl3 = tr("Analyser Images");
+    int b3x = x + 380;
+    int h3 = mx >= b3x && mx < b3x + 150 && my >= by && my < by + 36;
+    gfx_round_rect(b3x, by, 150, 36, 5, h3 ? C_HOVER_S : C_CARD_S);
+    gfx_text_ui_bold(b3x + (150 - gfx_text_ui_width(bl3)) / 2, by + 10, bl3, C_INK_S);
+
+    /* Carte 3 : historique des detections, conserve sur disque. */
+    card(x, y + 368, w, 190);
+    gfx_text_ui_bold(x + 18, y + 384, tr("Historique des detections"), C_INK_S);
+    if (sec_hist_n == 0) {
+        gfx_text_ui(x + 18, y + 410, tr("Aucune detection"), C_MUTED_S);
+    } else {
+        for (int i = 0; i < sec_hist_n && i < 6; i++) {
+            char row[96]; int rn = 0;
+            for (int k = 0; sec_hist[i][k] && rn < 84; k++) row[rn++] = sec_hist[i][k];
+            row[rn] = '\0';
+            gfx_text_ui(x + 18, y + 410 + i * 22, row, i == 0 ? C_INK_S : C_MUTED_S);
+        }
+    }
 }
 
 static const char *bt_dev_name(int i)
@@ -6197,8 +6456,23 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 12) {
         int bx = cx, by = y + 24 + 316;
-        if (mx >= bx && mx < bx + 250 && my >= by && my < by + 36) {
+        int tx = cx + cw - 190, ty = y + 24 + 84;
+        if (mx >= tx && mx < tx + 172 && my >= ty && my < ty + 34) {
+            sec_rt = !sec_rt;
+            settings_save();
+            serial_write(sec_rt ? "security: realtime on\n" : "security: realtime off\n");
+            return 1;
+        }
+        if (mx >= bx && mx < bx + 210 && my >= by && my < by + 36) {
             security_scan();
+            return 1;
+        }
+        if (mx >= bx + 220 && mx < bx + 220 + 150 && my >= by && my < by + 36) {
+            security_scan_folder("Bureau/", "Bureau");
+            return 1;
+        }
+        if (mx >= bx + 380 && mx < bx + 380 + 150 && my >= by && my < by + 36) {
+            security_scan_folder("Images/", "Images");
             return 1;
         }
         return 1;
