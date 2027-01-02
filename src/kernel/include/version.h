@@ -194,5 +194,9 @@
  * 100,100 160x120 en images RGB24 toutes les 100 ms dans /Videos/capture.wcap
  * (format WCV1, images FRM1, 60 max), debut/fin au clavier R/S, duree et
  * nombre d'images affiches, relecture du fichier a l'arret. */
-#define WC_VERSION "0.1.938"
+/* 0.1.939 : Outil Capture video v2 : zone choisie a la souris par deux clics
+ * dans le plan d'ecran, nombre d'images sans limite (fin a S), fichier ecrit
+ * sur le disque /Videos/capture.wcap (VFS + disk_save) et relu apres
+ * redemarrage (vrec: disk file ...). */
+#define WC_VERSION "0.1.939"
 #endif
