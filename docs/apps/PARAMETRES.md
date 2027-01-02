@@ -175,3 +175,20 @@ l'écran principal (Droite / Gauche) et choix de l'écran principal (Écran 1 /
 `settings: screen position left|right`, `settings: screen primary 0|1` et
 `gfx: screens reconfigured second=WxH left|right primary=N` ; les réglages
 sont conservés dans `/settings.ini` (`mon2_pos`, `mon2_res`, `mon_primary`).
+
+## Applications de démarrage (0.1.914)
+
+La page **Applications** porte le bouton **Applications de démarrage** en haut
+à droite, qui ouvre la sous-page (page 21) avec un bouton **Retour** ; l'entrée
+**Applications** du rail reste sélectionnée. La sous-page affiche les entrées
+réelles de `/startup.ini` (jusqu'à 16) avec leur état et un interrupteur : un
+clic appelle `startup_set_enabled()`, écrit `/startup.ini` et journalise
+`startup: disabled|enabled <cmd>` puis
+`settings: startup toggle <cmd> off|on enabled=N/M`. À l'ouverture :
+`settings: page applications_demarrage`, `settings: startup state entries=N
+enabled=M` et `settings: startup app <cmd> enabled=0|1`. La recherche
+Paramètres reconnaît « applications de démarrage », « startup » et
+« démarrage ». Au démarrage suivant, une entrée désactivée donne
+`startup: skipped <cmd>` et aucune fenêtre, une entrée active
+`startup: run <cmd>`. Preuve QEMU : scénario `w11901`
+(`docs/apps/W11-STARTUP-914.md`).

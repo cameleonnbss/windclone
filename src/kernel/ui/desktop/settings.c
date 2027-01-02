@@ -44,6 +44,7 @@
 #include "wallpaper_data.h"
 #include "update.h"
 #include "sha256.h"
+#include "startup.h"
 #include "sysinfo.h"
 
 #define C_INK_S w11_ink()
@@ -353,7 +354,8 @@ static int search_page_id(int id)
     if (id == 17) return 15;
     if (id == 18) return 16;
     if (id == 19) return 17;
-    return 20;
+    if (id == 20) return 20;
+    return 21;
 }
 
 static int nav_y(int y, int i)
@@ -362,7 +364,7 @@ static int nav_y(int y, int i)
 }
 
 /* ---- Recherche de parametres (champ en haut du rail) ---- */
-#define SEARCH_PAGES 21
+#define SEARCH_PAGES 22
 #define SEARCH_MAX 8
 static int search_focus = 0;
 static char search_buf[32];
@@ -388,7 +390,8 @@ static const char *const search_keywords[SEARCH_PAGES] = {
     "stockage storage disque espace",
     "alimentation power batterie veille ecran",
     "date et heure date_heure horloge",
-    "reinitialiser reset usine effacer reglages fichiers utilisateur redemarrer"
+    "reinitialiser reset usine effacer reglages fichiers utilisateur redemarrer",
+    "applications de demarrage startup apps lancees a l'ouverture de session demarrage"
 };
 static const char *const search_extra_labels[4] = { "Stockage", "Alimentation", "Date et heure", "Reinitialiser" };
 
@@ -401,11 +404,13 @@ static const char *search_page_key(int id)
 {
     if (id < NAV_N) return nav[id].key;
     return id == 17 ? "stockage" : (id == 18 ? "alimentation" :
-           (id == 19 ? "date_heure" : "reinitialiser"));
+           (id == 19 ? "date_heure" : (id == 20 ? "reinitialiser" :
+           "applications_demarrage")));
 }
 static void search_label(int id, char *out, int cap)
 {
-    const char *s = id < NAV_N ? tr(nav[id].key) : tr(search_extra_labels[id - NAV_N]);
+    const char *s = id == 21 ? tr("applications_demarrage") :
+                    (id < NAV_N ? tr(nav[id].key) : tr(search_extra_labels[id - NAV_N]));
     int i = 0;
     while (s && s[i] && i < cap - 1) { out[i] = s[i]; i++; }
     out[i] = '\0';
@@ -1148,6 +1153,25 @@ static void apps_log_list(void)
     serial_write("\n");
 }
 
+/* Applications de demarrage : etat reel de /startup.ini. */
+static void startup_log_state(void)
+{
+    int n = startup_count(), en = 0;
+    for (int i = 0; i < n; i++) if (startup_is_enabled(i)) en++;
+    serial_write("settings: startup state entries=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" enabled=");
+    serial_write_dec((uint64_t)en);
+    serial_write("\n");
+    for (int i = 0; i < n; i++) {
+        serial_write("settings: startup app ");
+        serial_write(startup_name(i));
+        serial_write(" enabled=");
+        serial_write_dec((uint64_t)startup_is_enabled(i));
+        serial_write("\n");
+    }
+}
+
 static enum wc_icon app_icon(const char *name)
 {
     if (strcmp(name, "note") == 0) return WC_ICON_NOTEPAD;
@@ -1316,6 +1340,13 @@ static void page_apps(int x, int y, int w, int h)
     if (pages < 1) pages = 1;
     if (app_page >= pages) app_page = pages - 1;
     heading(x, y, tr("applications_installees"), tr("programmes_et_fonctionnalites"));
+    {
+        int sbx = x + w - 220, sby = y + 6;
+        gfx_round_rect(sbx, sby, 220, 30, 5, C_CARD_S);
+        gfx_round_rect(sbx, sby, 220, 30, 5, C_BORDER_S);
+        const char *sl = tr("applications_demarrage");
+        gfx_text_ui(sbx + (220 - gfx_text_ui_width(sl)) / 2, sby + 8, sl, C_ACCENT_S);
+    }
 
     char line[64]; int o = 0;
     const char *p = tr("programmes_installes__");
@@ -1891,6 +1922,7 @@ static void settings_log_page_state(int p)
             serial_write("\n");
         }
     }
+    if (p == 21) startup_log_state();
     if (p == 18) bt_devices_log();
     if (p == 19) {
         serial_write("settings: lock state welcome=");
@@ -2723,7 +2755,8 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 30;
-        rail_row(x, ry, nav[i].icon, tr(nav[i].key), nav_page(i) == page, hot);
+        int act = nav_page(i) == page || (page == 21 && i == 4);
+        rail_row(x, ry, nav[i].icon, tr(nav[i].key), act, hot);
     }
 
     /* Champ de recherche en haut du rail et liste des resultats filtres. */
@@ -5712,6 +5745,32 @@ static void page_reset(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 280, "Les fichiers du système et les applications ne sont pas touchés.", C_MUTED_S);
 }
 
+/* Applications de demarrage : liste reelle de /startup.ini, interrupteurs
+ * persistants et pris en compte au prochain demarrage. */
+static void page_startup_apps(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    int n = startup_count();
+    heading(x, y, tr("applications_demarrage"), tr("applications_lancees_a_l_ouverture_de_session"));
+    card(x, y + 64, w, 380);
+    if (n == 0)
+        gfx_text_ui(x + 18, y + 88, tr("aucune_application_de_demarrage"), C_MUTED_S);
+    for (int i = 0; i < n && i < 16; i++) {
+        int ry = y + 68 + i * 23;
+        if (i > 0) gfx_fill(x + 18, ry, w - 36, 1, C_BORDER_S);
+        int on = startup_is_enabled(i);
+        gfx_text_ui_bold(x + 18, ry + 6, startup_name(i), C_INK_S);
+        gfx_text_ui(x + 210, ry + 6, on ? tr("activee") : tr("desactivee"), C_MUTED_S);
+        int tx = x + w - 18 - 36, ty = ry + 2;
+        gfx_round_rect(tx, ty, 36, 18, 9, on ? C_ACCENT_S : C_BORDER_S);
+        gfx_round_rect(tx + (on ? 20 : 2), ty + 2, 14, 14, 7, on ? C_WHITE_S : C_CARD_S);
+    }
+    gfx_round_rect(x, y + 466, 120, 28, 5, C_CARD_S);
+    gfx_round_rect(x, y + 466, 120, 28, 5, C_BORDER_S);
+    const char *bl = tr("back");
+    gfx_text_ui(x + (120 - gfx_text_ui_width(bl)) / 2, y + 474, bl, C_INK_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -5742,6 +5801,7 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 17) page_datetime(cx, y + 24, cw, h, mx, my);
     else if (page == 18) page_bluetooth(cx, y + 24, cw, h, mx, my);
     else if (page == 19) page_lock(cx, y + 24, cw, h, mx, my);
+    else if (page == 21) page_startup_apps(cx, y + 24, cw, h, mx, my);
     else page_reset(cx, y + 24, cw, h, mx, my);
 
     if (uninstall_confirm && page == 4) {
@@ -5980,6 +6040,12 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         if (app_page < 0) app_page = 0;
         if (app_page >= pages) app_page = pages - 1;
         int py = y + 24;
+        if (mx >= cx + cw - 220 && mx < cx + cw && my >= py + 6 && my < py + 36) {
+            page = 21;
+            serial_write("settings: page applications_demarrage\n");
+            startup_log_state();
+            return 1;
+        }
         if (mx >= cx && mx < cx + 96 && my >= py + 464 && my < py + 492) {
             if (app_page > 0) app_page--;
             serial_write("settings: app page "); serial_write_dec((uint64_t)app_page); serial_write("\n");
@@ -6019,6 +6085,40 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 desktop_launch_app(nm);
                 return 1;
             }
+        }
+        return 1;
+    }
+
+    if (page == 21) {
+        int py = y + 24;
+        int n = startup_count();
+        for (int i = 0; i < n && i < 16; i++) {
+            int ry = py + 68 + i * 23;
+            if (my >= ry && my < ry + 23 && mx >= cx + 8 && mx < cx + cw - 8) {
+                int on = startup_is_enabled(i);
+                char cmd[48];
+                int cl = 0;
+                const char *src = startup_name(i);
+                while (src && src[cl] && cl < 47) { cmd[cl] = src[cl]; cl++; }
+                cmd[cl] = '\0';
+                startup_set_enabled(i, !on);
+                int en = 0;
+                for (int k = 0; k < n; k++) if (startup_is_enabled(k)) en++;
+                serial_write("settings: startup toggle ");
+                serial_write(cmd);
+                serial_write(on ? " off enabled=" : " on enabled=");
+                serial_write_dec((uint64_t)en);
+                serial_write("/");
+                serial_write_dec((uint64_t)n);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        if (mx >= cx && mx < cx + 120 && my >= py + 466 && my < py + 494) {
+            page = 4;
+            serial_write("settings: page applications\n");
+            apps_log_list();
+            return 1;
         }
         return 1;
     }
@@ -7016,7 +7116,7 @@ void settings_open_page(int p)
 {
     search_focus = 0; search_len = 0; search_buf[0] = '\0';
     if (p < 0) p = 0;
-    if (p > 20) p = 13;
+    if (p > 21) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
@@ -7033,6 +7133,8 @@ void settings_open_page(int p)
         serial_write("settings: page ecran_de_verrouillage\n");
     } else if (p == 20) {
         serial_write("settings: page reinitialiser\n");
+    } else if (p == 21) {
+        serial_write("settings: page applications_demarrage\n");
     }
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();

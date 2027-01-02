@@ -218,5 +218,8 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.921 : applis Windows 11, Parametres > Applications > Applications de
+ * demarrage : liste reelle de /startup.ini, interrupteurs persistants actifs
+ * au redemarrage suivant, recherche et scenario QEMU dedie w11901. */
+#define WC_VERSION "0.1.923"
 #endif
