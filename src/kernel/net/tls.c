@@ -57,8 +57,8 @@ static int      tls_stream_chunked = 0;
 static char     url[2048];
 static char     dest[64];
 static char     host[64];
-/* Lot 23 : corps d'envoi 1 Mio (etait 64 Kio). */
-#define TLS_POST_BODY_MAX 1048576
+/* Lot 23 : corps d'envoi 128 Kio (etait 64 Kio). */
+#define TLS_POST_BODY_MAX 131072
 static char     post_body[TLS_POST_BODY_MAX];
 static int      post_len;
 static uint64_t range_lo, range_hi;
@@ -480,9 +480,9 @@ static char     h2_err[96];
 
 static struct hpack_ctx h2_enc;
 static struct hpack_ctx h2_dec;
-/* Lot 23 : file de trames 128 Kio (etait 16 Kio) pour un corps > 64 Kio
+/* Lot 23 : file de trames 32 Kio (etait 16 Kio) pour un corps > 64 Kio
  * sans bloquer les ACK SETTINGS/WINDOW_UPDATE en cours de route. */
-static uint8_t  h2_q[131072];
+static uint8_t  h2_q[32768];
 static int      h2_qlen;
 static uint8_t  h2_in[65536];
 static int      h2_inlen;

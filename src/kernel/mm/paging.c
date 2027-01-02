@@ -6,19 +6,29 @@
 #include "serial.h"
 #include "string.h"
 #include "usermode.h"   /* USER_BASE / USER_ADDR_LIMIT for the clone window */
+#include "smp.h"
 
 void panic(const char *why);
 
 #define VGA_PHYS 0xB8000ULL          /* classic text-mode MMIO window */
 
-static uint64_t *p4;                 /* the table the walker edits now    */
-static uint64_t *p4_kernel;          /* the boot table, kept for cloning  */
+static int pcpu(void)
+{
+    int c = smp_cpu_id();
+    return (c >= 0 && c < SMP_MAX_CPUS) ? c : 0;
+}
+static uint64_t *p4_per_cpu[SMP_MAX_CPUS];  /* walker per core */
+static uint64_t *p4_kernel;                  /* boot table, kept for cloning */
+#define p4 (p4_per_cpu[pcpu()])
 
 /* When non-NULL, next_table() reports every frame it newly allocates here so
  * the caller can free a whole private tree by list. See paging.h. */
-static uint64_t *tbl_sink;
-static unsigned  *tbl_sink_n;
-static unsigned   tbl_sink_cap;
+static uint64_t *tbl_sink_per_cpu[SMP_MAX_CPUS];
+static unsigned  *tbl_sink_n_per_cpu[SMP_MAX_CPUS];
+static unsigned   tbl_sink_cap_per_cpu[SMP_MAX_CPUS];
+#define tbl_sink (tbl_sink_per_cpu[pcpu()])
+#define tbl_sink_n (tbl_sink_n_per_cpu[pcpu()])
+#define tbl_sink_cap (tbl_sink_cap_per_cpu[pcpu()])
 
 static void sink_add(uint64_t phys);
 
@@ -163,6 +173,8 @@ void paging_init(void)
     memset(p4, 0, FRAME_SIZE);
     for (int i = 256; i < 512; i++)
         p4[i] = limine_p4[i];
+    for (int c = 1; c < SMP_MAX_CPUS; c++)
+        p4_per_cpu[c] = p4_kernel;
 
     /* 3. Go live with our tables. */
     __asm__ volatile("mov %0, %%cr3" : : "r"(p4_phys) : "memory");

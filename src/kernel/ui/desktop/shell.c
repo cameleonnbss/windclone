@@ -3376,7 +3376,10 @@ static int launch(int argc, const char *const *argv,
         if (std_in_open)
             std_in_owner = stage_pid;
 
-        while (proc_pid_live(stage_pid) && guard++ < PIPE_SPIN_MAX)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < PIPE_SPIN_MAX)))
             proc_sched_visit();
 
         if (proc_pid_live(stage_pid)) {
@@ -3439,7 +3442,10 @@ static int launch(int argc, const char *const *argv,
         if (slot >= 0 && redir_err_follow)
             shell_program_merge_stderr(slot);
         int guard = 0;
-        while (proc_pid_live(stage_pid) && guard++ < 2000000)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < 2000000)))
             proc_sched_visit();
         if (slot >= 0)
             shell_program_pump();
@@ -8518,7 +8524,7 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
     /* Lot 23 : corps -d/-T sur 1 Mio (tampon statique, libère la limite 65 535). */
-    #define CURL_BODY_MAX 1048576
+    #define CURL_BODY_MAX 131072
     static char form[CURL_BODY_MAX];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
@@ -8606,7 +8612,7 @@ static void cmd_curl(int argc, const char *const *argv)
                         form_len += (int)rd;
                     }
                     if (trunc)
-                        serial_write("shell: curl data truncated at 1048575 bytes\n");
+                        serial_write("shell: curl data truncated at 131071 bytes\n");
                     continue;
                 }
                 int rd = shell_file_read(d + 1, form + form_len,
@@ -8620,7 +8626,7 @@ static void cmd_curl(int argc, const char *const *argv)
                 }
                 form_len += rd;
                 if (form_len >= (int)sizeof form - 1) {
-                    serial_write("shell: curl data truncated at 1048575 bytes\n");
+                    serial_write("shell: curl data truncated at 131071 bytes\n");
                 }
                 continue;
             }
@@ -8867,7 +8873,7 @@ static void cmd_curl(int argc, const char *const *argv)
         }
         form[form_len] = '\0';
         if (un >= (int)sizeof form - 1)
-            serial_write("shell: curl upload truncated at 1048575 bytes\n");
+            serial_write("shell: curl upload truncated at 131071 bytes\n");
         if (!http_has_extra_header("Content-Type:"))
             http_add_extra_header("Content-Type: application/octet-stream");
         if (resume_off > 0) {

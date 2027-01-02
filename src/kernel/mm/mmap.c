@@ -11,6 +11,7 @@
 #include "string.h"
 #include "serial.h"
 #include "wcabi.h"
+#include "spinlock.h"
 
 
 /* --- copy-on-write frame pool (v0.1.785) --------------------------------
@@ -21,6 +22,7 @@
  * frame is already private. The table is open-addressed with tombstones. */
 #define COW_TAB_SIZE 16384u
 #define COW_TOMBSTONE 1ULL
+static spinlock_t cow_lock = SPINLOCK_INIT;
 struct cow_slot { uint64_t phys; uint32_t refs; };
 static struct cow_slot cow_tab[COW_TAB_SIZE];
 
@@ -66,17 +68,25 @@ int proc_cow_addref(uint64_t phys)
 {
     if (phys == 0)
         return 0;
+    uint64_t irqf;
+    spin_lock_irqsave(&cow_lock, &irqf);
     struct cow_slot *s = cow_find(phys);
     if (s != NULL) {
-        if (s->refs == 0xFFFFFFFFu)
+        if (s->refs == 0xFFFFFFFFu) {
+            spin_unlock_irqrestore(&cow_lock, irqf);
             return 0;
+        }
         s->refs++;
+        spin_unlock_irqrestore(&cow_lock, irqf);
         return 1;
     }
     s = cow_slot_new(phys);
-    if (s == NULL)
+    if (s == NULL) {
+        spin_unlock_irqrestore(&cow_lock, irqf);
         return 0;
+    }
     s->refs = 2;
+    spin_unlock_irqrestore(&cow_lock, irqf);
     return 1;
 }
 
@@ -94,17 +104,22 @@ void proc_cow_release(uint64_t phys)
 {
     if (phys == 0)
         return;
+    uint64_t irqf;
+    spin_lock_irqsave(&cow_lock, &irqf);
     struct cow_slot *s = cow_find(phys);
     if (s == NULL) {
+        spin_unlock_irqrestore(&cow_lock, irqf);
         pmm_free_frame(phys);
         return;
     }
     if (s->refs > 1) {
         s->refs--;
+        spin_unlock_irqrestore(&cow_lock, irqf);
         return;
     }
     s->phys = COW_TOMBSTONE;
     s->refs = 0;
+    spin_unlock_irqrestore(&cow_lock, irqf);
     pmm_free_frame(phys);
 }
 
@@ -115,16 +130,23 @@ static int cow_break_page(struct proc *p, unsigned idx)
     uint64_t phys = p->pages[idx].phys;
     uint64_t flags = PTE_USER | PTE_WRITE |
                      (p->pages[idx].exec ? 0 : PTE_NX);
+    uint64_t irqf;
+    spin_lock_irqsave(&cow_lock, &irqf);
     struct cow_slot *s = cow_find(phys);
     if (s != NULL && s->refs > 1) {
         uint64_t np = pmm_alloc_frame();
-        if (np == 0)
+        if (np == 0) {
+            spin_unlock_irqrestore(&cow_lock, irqf);
             return 0;
+        }
         memcpy(pmm_phys_to_virt(np), pmm_phys_to_virt(phys), 0x1000);
-        proc_cow_release(phys);
+        s = cow_find(phys);
+        if (s != NULL && s->refs > 1)
+            s->refs--;
         paging_map_page(va, np, flags);
         p->pages[idx].phys = np;
         p->pages[idx].cow = 0;
+        spin_unlock_irqrestore(&cow_lock, irqf);
         serial_write("proc: cow copy pid ");
         serial_write_dec((uint64_t)p->pid);
         serial_write(" va ");
@@ -136,6 +158,7 @@ static int cow_break_page(struct proc *p, unsigned idx)
         serial_write("\n");
     } else {
         cow_drop_slot(phys);
+        spin_unlock_irqrestore(&cow_lock, irqf);
         paging_map_page(va, phys, flags);
         p->pages[idx].cow = 0;
     }
