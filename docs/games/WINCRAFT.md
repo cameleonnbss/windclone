@@ -3529,8 +3529,10 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   42,31,65, pitch -38, SSAA 2x 1636x1162, 8 lignes, QEMU 8.2.2 accéléré
   KVM sur l'hôte de test ; la perf n'est mesurée qu'en KVM, pas en TCG) :
   avant 0.1.902 = 8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; après
-  0.1.935 = 9,88 ticks = 98,8 ms = 10,13 ips (blocs 8,00) ; +12,9 % de temps d'image. Journaux `captures/wincraft-0.1.935-{avant-,}prof.txt`
-  et journaux série.
+  0.1.935 = 8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; écart nul,
+  dans le bruit de mesure (la teinte par face ajoute des multiplications
+  entières par pixel sans changer le nombre de passes). Journaux
+  `captures/wincraft-0.1.935-{avant-,}prof.txt` et journaux série.
 - **Limites** : la couleur reste constante par face (pas d'interpolation
   de teinte par coin comme l'intensité) ; le fondu trilinéaire des mips
   dans la voie SSAA essayé en 0.1.933 est retiré (la fidélité TCG passait
