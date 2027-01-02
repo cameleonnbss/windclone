@@ -324,16 +324,16 @@ TRAY_VISIBLE_ICON = 16
 HIDDEN_COLS, HIDDEN_CELL, HIDDEN_STEP, HIDDEN_PAD = 4, 36, 40, 10
 
 
-def tray_bell_x(W):
-    return W - SHOWDESK_W - TRAY_BELL_W
-
-
 def tray_clock_x(W):
-    return tray_bell_x(W) - TRAY_CLOCK_W
+    return W - SHOWDESK_W - TRAY_CLOCK_W
+
+
+def tray_bell_x(W):
+    return tray_clock_x(W) - TRAY_BELL_W
 
 
 def tray_lang_x(W):
-    return tray_clock_x(W) - TRAY_LANG_W
+    return tray_bell_x(W) - TRAY_LANG_W
 
 
 def tray_battery_present():
