@@ -563,7 +563,7 @@ static int r_fog_on, r_fr, r_fg, r_fb;
  * across the face in the rasterizer, with ambient occlusion at the corners */
 static int r_smooth;
 static int r_s00, r_s10, r_s01, r_s11;
-/* lot 0.1.917: per-face light colour (Q8, 256 = neutral): cool sky light and
+/* lot 0.1.933: per-face light colour (Q8, 256 = neutral): cool sky light and
  * warm torch/lava light tint the face channels; the corner smoothing above
  * still scales the intensity. Reset to 256 by every non-face primitive. */
 static int r_lr = 256, r_lg = 256, r_lb = 256;
@@ -758,7 +758,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                             if (lv == 4) {
                                 tc = mip_level(rtl, 4)[0];
                             } else {
-                                /* lot 0.1.917: blend the two mip levels
+                                /* lot 0.1.933: blend the two mip levels
                                  * around the footprint (trilinear) instead
                                  * of switching at one threshold, so the mip
                                  * bands fade smoothly in the SSAA path */
@@ -839,7 +839,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int r = (int)(((tc >> 16) & 255) * mm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * mm) >> 8;
                     int b = (int)((tc & 255) * mm) >> 8;
-                    /* lot 0.1.917: per-face light colour (cool sky, warm block) */
+                    /* lot 0.1.933: per-face light colour (cool sky, warm block) */
                     r = (r * rcol_r) >> 8; if (r > 255) r = 255;
                     g = (g * rcol_g) >> 8; if (g > 255) g = 255;
                     b = (b * rcol_b) >> 8; if (b > 255) b = 255;
@@ -946,7 +946,7 @@ static int face_shade_ex(int dir, int blk, int x, int y, int z, int *out_lum)
     int lw = lr * 2 + lg * 3 + lb;
     int light = lw / 6;
     if (out_lum) *out_lum = light;
-    /* lot 0.1.917: colour of this face's light, relative to its brightness
+    /* lot 0.1.933: colour of this face's light, relative to its brightness
      * (256 = neutral): cool sky light, warm amber torch/lava light. */
     {
         int d = lw > 0 ? lw : 1;
@@ -2291,7 +2291,7 @@ static void render_world(int ww, int wh)
     fix max_t = maxdist << 16;
     /* lot 0.1.841: dense crimson haze in the Nether (fog colour comes from
      * the horizon colour set by compute_sky) */
-    fix fogstart = fmul(max_t, dim ? 34000 : 64000);   /* lot 0.1.917: 64 % (Nether 34 %) */
+    fix fogstart = fmul(max_t, dim ? 34000 : 64000);   /* lot 0.1.933: 64 % (Nether 34 %) */
     r_fogstart0 = fogstart;
     r_fogmaxt = max_t;
     r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));

@@ -3500,7 +3500,7 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   ci-dessus (pas de Fortune, Soie, Canalisation, etc.) ; le tirage des
   offres utilise un hash simple, pas le générateur de Minecraft.
 
-## Lot jeux 0.1.922 : couleur de lumière par face, brouillard 64 %, textures SSAA trilinéaires (issue #379)
+## Lot jeux 0.1.933 : couleur de lumière par face, brouillard 64 %, textures SSAA trilinéaires (issue #379)
 
 - **Couleur de lumière par face** (`wincraft.c`, `wincraft_draw.inc`) :
   `light_sample` renvoie une couleur RVB réelle : terme ciel froid
@@ -3522,8 +3522,8 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   `wincraft: render tex ssaa trilinear mip0 sharp`.
 - **Captures avant/après** (`tools/shots/wincraft-917-shots.py`, rc=0 sur
   les deux ISO) : avant = ISO de release 0.1.902, après = build local
-  0.1.911 (même code que 0.1.922) ; 6 PNG `docs/screenshots/
-  wincraft-0.1.922-{jour,brume,nuit}.png` et `-avant-*.png`. À l'œil :
+  0.1.911 (même code que 0.1.933) ; 6 PNG `docs/screenshots/
+  wincraft-0.1.933-{jour,brume,nuit}.png` et `-avant-*.png`. À l'œil :
   nuit, l'herbe et la pierre autour de la lave et des torches passent du
   gris-vert froid à un halo ambre/rouge (couleur de lumière des blocs) ;
   jour, les faces éclairées par le ciel prennent une teinte plus chaude et
@@ -3533,8 +3533,8 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   42,31,65, pitch -38, SSAA 2x 1636x1162, 8 lignes) : avant 0.1.902 =
   8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; après = 9,62 ticks =
   96,2 ms = 10,39 ips (blocs 7,88) ; +9,9 % de temps d'image. Journaux
-  `captures/wincraft-0.1.922-{avant-,}prof.txt` et journaux série.
+  `captures/wincraft-0.1.933-{avant-,}prof.txt` et journaux série.
 - **Limites** : la couleur reste constante par face (pas d'interpolation
   de teinte par coin comme l'intensité) ; pas de nouvelle mesure de perf
   sur l'ISO de release ; les captures « après » viennent du build local
-  0.1.911 (code identique à 0.1.922, seul le numéro de version change).
+  0.1.911 (code identique à 0.1.933, seul le numéro de version change).
