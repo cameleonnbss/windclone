@@ -40,7 +40,7 @@ WindClone serial console online (COM1)
 step: memmap ok
 firmware: x86 BIOS
 RAM (usable): 27 MiB
-boot: windclone 0.1.933, firmware x86 BIOS, usable RAM 27 MiB
+boot: windclone 0.1.934, firmware x86 BIOS, usable RAM 27 MiB
 boot: error journal armed (32 entries)
 gdt: our own table live, ring-3 selectors + TSS ready
 gdt: base=0xffffffff80c15720 limit=0xa7
@@ -122,7 +122,7 @@ WindClone serial console online (COM1)
 disk: no WindClone data disk, persistence disabled
 ext2: fstab mount skipped /dev/sdb
 ext2: fstab mount skipped /dev/sdd
-version: runtime 0.1.933
+version: runtime 0.1.934
 update: runtime version default
 update: no staged package
 wm: sticky loaded 0
@@ -148,7 +148,7 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-rtc: hardware clock 05:37:42 24h bcd
+rtc: hardware clock 05:37:37 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -170,7 +170,7 @@ WindClone serial console online (COM1)
 wm: mica surface blur real
 wm: mica local backdrop real
 wm: mica title blur real
-wm: about version 0.1.933
+wm: about version 0.1.934
 wm: acrylic local backdrop fullres r=4 above=0
 wm: acrylic body translucent alpha=112
 wm: acrylic surface blur real
@@ -193,33 +193,33 @@ WindClone serial console online (COM1)
 wm: taskbar date lang=fr
 wm: calendar firstday=mon
 gfx: flip 1 rects, 786432 px
-perf: tsc 3874 kHz/1000 calibrated over 50 ms
-perf: boot pmm 21.184 ms (+21.184 ms)
-perf: boot paging 25.532 ms (+4.348 ms)
-perf: boot gfx 331.835 ms (+306.303 ms)
-perf: boot heap 352.985 ms (+21.150 ms)
-perf: boot interrupts 964.629 ms (+611.643 ms)
-perf: boot initrd 981.216 ms (+16.587 ms)
-perf: boot vfs 1002.841 ms (+21.624 ms)
-perf: boot disk 1353.916 ms (+351.074 ms)
-perf: boot rtc 1392.390 ms (+38.474 ms)
-perf: boot mouse 1395.768 ms (+3.377 ms)
-perf: boot shell-init 1398.497 ms (+2.729 ms)
-perf: boot backbuffer 1406.029 ms (+7.531 ms)
-perf: boot wallpaper 1435.461 ms (+29.431 ms)
-perf: boot wallblit 1447.454 ms (+11.993 ms)
-perf: boot winpaint 1506.372 ms (+58.918 ms)
-perf: boot taskbar 1518.990 ms (+12.618 ms)
-perf: boot compose 1582.225 ms (+63.234 ms)
-perf: boot desktop 1594.413 ms (+12.187 ms)
-perf: boot total 1619.485 ms
+perf: tsc 3508 kHz/1000 calibrated over 50 ms
+perf: boot pmm 22.196 ms (+22.196 ms)
+perf: boot paging 26.781 ms (+4.585 ms)
+perf: boot gfx 348.629 ms (+321.847 ms)
+perf: boot heap 370.598 ms (+21.968 ms)
+perf: boot interrupts 1084.362 ms (+713.763 ms)
+perf: boot initrd 1103.733 ms (+19.370 ms)
+perf: boot vfs 1128.551 ms (+24.818 ms)
+perf: boot disk 1538.780 ms (+410.228 ms)
+perf: boot rtc 1566.584 ms (+27.804 ms)
+perf: boot mouse 1569.787 ms (+3.203 ms)
+perf: boot shell-init 1572.513 ms (+2.725 ms)
+perf: boot backbuffer 1580.311 ms (+7.798 ms)
+perf: boot wallpaper 1608.760 ms (+28.448 ms)
+perf: boot wallblit 1622.103 ms (+13.343 ms)
+perf: boot winpaint 1670.787 ms (+48.683 ms)
+perf: boot taskbar 1681.284 ms (+10.496 ms)
+perf: boot compose 1728.202 ms (+46.918 ms)
+perf: boot desktop 1737.121 ms (+8.918 ms)
+perf: boot total 1759.945 ms
 boot: desktop ready
 services: boot rc.d
 services: rc.d S15syslog start
 proc: spawned /bin/sh as pid 2, pages 1812, entry 0x4254c0, prio 0, level 1, quantum 4t
 proc: forked pid 3 from 2
-proc: cow copy pid 2 va 0x7fe9000 old 0xb8e000 new 0xc01000
-proc: cow copy pid 3 va 0x8ec000 old 0x9ce000 new 0xc02000
+proc: cow copy pid 3 va 0x8ec000 old 0x9ce000 new 0xc01000
+proc: cow copy pid 3 va 0x7fe9000 old 0xb8e000 new 0xc02000
 proc: cow copy pid 3 va 0x83c000 old 0x91e000 new 0xc03000
 proc: cow copy pid 3 va 0x83b000 old 0x91d000 new 0xc04000
 proc: cow copy pid 3 va 0x8f4000 old 0x9d6000 new 0xc05000
@@ -859,7 +859,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 clock: alarms saved 1
-uptime: 2s (ticks 251)
+uptime: 2s (ticks 245)
 user: starting /bin/hello from the initrd
 user: /bin/hello elf64, entry 0x400000, 2 segments, 2 pages (2 read-only), 103 bytes loaded, 0 zeroed, argv 1, entering ring 3
 hello from ring 3: this line was written by a user program
@@ -947,34 +947,34 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 533 cycles/call
-asmbench: memcpy 64B x4096 = 19 cycles/call
-asmbench: memset 4096B x256 = 501 cycles/call
-asmbench: strlen 255B x4096 = 102 cycles/call
-asmbench: ctxcopy 176B x4096 = 25 cycles/call
-asmbench: memmove 4096B x256 ref=8010 cycles/call asm=1024 cycles/call gain=87%
+asmbench: memcpy 4096B x128 = 641 cycles/call
+asmbench: memcpy 64B x4096 = 23 cycles/call
+asmbench: memset 4096B x256 = 605 cycles/call
+asmbench: strlen 255B x4096 = 124 cycles/call
+asmbench: ctxcopy 176B x4096 = 30 cycles/call
+asmbench: memmove 4096B x256 ref=9982 cycles/call asm=1226 cycles/call gain=87%
 step: asm copy ok (memcpy/memmove/memset/memcmp/memchr/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 5 pages (2 read-only), 3076 bytes loaded, 8480 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 332 cycles/call (SYS_TICKS, asm fast path)
+asmbench: ticks 20000 calls = 416 cycles/call (SYS_TICKS, asm fast path)
 shell: line wrapped
-asmbench: getpid 20000 calls = 316 cycles/call (SYS_GETPID, asm fast path)
+asmbench: getpid 20000 calls = 391 cycles/call (SYS_GETPID, asm fast path)
 shell: line wrapped
-asmbench: lang 20000 calls = 316 cycles/call (SYS_LANG, asm fast path)
+asmbench: lang 20000 calls = 415 cycles/call (SYS_LANG, asm fast path)
 shell: line wrapped
-asmbench: getppid 20000 calls = 331 cycles/call (SYS_GETPPID, asm fast path)
+asmbench: getppid 20000 calls = 395 cycles/call (SYS_GETPPID, asm fast path)
 shell: line wrapped
-asmbench: getuid 20000 calls = 317 cycles/call (SYS_GETUID)
-asmbench: getgid 20000 calls = 325 cycles/call (SYS_GETGID)
-asmbench: yield 20000 calls = 328 cycles/call (SYS_SCHED_YIELD)
+asmbench: getuid 20000 calls = 395 cycles/call (SYS_GETUID)
+asmbench: getgid 20000 calls = 413 cycles/call (SYS_GETGID)
+asmbench: yield 20000 calls = 393 cycles/call (SYS_SCHED_YIELD)
 shell: line wrapped
 keyboard: key decoded end-to-end
-asmbench: file_write 20000 calls = 4577642 cycles/call (SYS_WRITE 64 B tmpfs file)
+asmbench: file_write 20000 calls = 4086546 cycles/call (SYS_WRITE 64 B tmpfs file)
 shell: line wrapped
-asmbench: file_read 20000 calls = 4968573 cycles/call (SYS_READ 64 B tmpfs file)
+asmbench: file_read 20000 calls = 4025159 cycles/call (SYS_READ 64 B tmpfs file)
 shell: line wrapped
-asmbench: file_write_big 512 calls = 4071128 cycles/call (SYS_WRITE 4096 B tmpfs file)
+asmbench: file_write_big 512 calls = 4314453 cycles/call (SYS_WRITE 4096 B tmpfs file)
 shell: line wrapped
-asmbench: file_read_big 512 calls = 4380798 cycles/call (SYS_READ 4096 B tmpfs file)
+asmbench: file_read_big 512 calls = 3721684 cycles/call (SYS_READ 4096 B tmpfs file)
 shell: line wrapped
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
@@ -1039,8 +1039,8 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 4, pages 1812, entry 0x4254c0, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 5 from 4
-proc: cow copy pid 4 va 0x7f9b000 old 0xd43000 new 0xd68000
-proc: cow copy pid 5 va 0x8ec000 old 0xb35000 new 0xd69000
+proc: cow copy pid 5 va 0x8ec000 old 0xb35000 new 0xd68000
+proc: cow copy pid 4 va 0x7f9b000 old 0xd43000 new 0xd69000
 proc: cow copy pid 5 va 0x83c000 old 0xa85000 new 0xd6a000
 proc: cow copy pid 5 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 5 va 0x8f4000 old 0xb3d000 new 0xd6c000
@@ -1049,112 +1049,113 @@ WindClone serial console online (COM1)
 PYTEST split: ['a', 'b', 'c'] a-b-c
 proc: forked pid 6 from 4
 proc: cow copy pid 6 va 0x8ec000 old 0xb35000 new 0xd60000
-proc: cow copy pid 6 va 0x7fa6000 old 0xd38000 new 0xd61000
+proc: cow copy pid 4 va 0x7fa6000 old 0xd38000 new 0xd61000
 proc: cow copy pid 6 va 0x83c000 old 0xa85000 new 0xd62000
 proc: cow copy pid 6 va 0x83b000 old 0xa84000 new 0xd63000
 proc: cow copy pid 6 va 0x8f4000 old 0xb3d000 new 0xd64000
 PYTEST sh: 42
 proc: forked pid 7 from 4
-proc: cow copy pid 4 va 0x7fb4000 old 0xd2a000 new 0xd60000
+proc: cow copy pid 7 va 0x8ec000 old 0xb35000 new 0xd64000
+proc: cow copy pid 7 va 0x7fb1000 old 0xd2d000 new 0xd65000
+proc: cow copy pid 7 va 0x83c000 old 0xa85000 new 0xd66000
+proc: cow copy pid 4 va 0x7fb4000 old 0xd2a000 new 0xd67000
 proc: forked pid 8 from 4
-proc: cow copy pid 4 va 0x7fb4000 old 0xd60000 new 0xd72000
-proc: cow copy pid 4 va 0x7fb1000 old 0xd2d000 new 0xd73000
-proc: cow copy pid 7 va 0x8ec000 old 0xb35000 new 0xd74000
-proc: cow copy pid 7 va 0x7fb1000 old 0xd2d000 new 0xd75000
-proc: cow copy pid 7 va 0x83c000 old 0xa85000 new 0xd76000
-proc: cow copy pid 8 va 0x8ec000 old 0xb35000 new 0xd77000
-proc: cow copy pid 8 va 0x83c000 old 0xa85000 new 0xd78000
-proc: cow copy pid 8 va 0x83b000 old 0xa84000 new 0xd79000
-proc: cow copy pid 8 va 0x7fb0000 old 0xd2e000 new 0xd7a000
-proc: cow copy pid 8 va 0x7faf000 old 0xd2f000 new 0xd7b000
-proc: cow copy pid 8 va 0x7fae000 old 0xd30000 new 0xd7c000
-proc: cow copy pid 8 va 0x7fad000 old 0xd31000 new 0xd7d000
-proc: cow copy pid 7 va 0x83b000 old 0xa84000 new 0xd7e000
-proc: cow copy pid 7 va 0x7fb0000 old 0xd2e000 new 0xd7f000
-proc: cow copy pid 7 va 0x7faf000 old 0xd2f000 new 0xd80000
-proc: cow copy pid 7 va 0x7fae000 old 0xd30000 new 0xd81000
-proc: cow copy pid 7 va 0x7fad000 old 0xd31000 new 0xd82000
-proc: cow copy pid 7 va 0x7fac000 old 0xd32000 new 0xd83000
-proc: cow copy pid 7 va 0x7fab000 old 0xd33000 new 0xd84000
-proc: cow copy pid 8 va 0x7fac000 old 0xd32000 new 0xd85000
-proc: cow copy pid 8 va 0x7fab000 old 0xd33000 new 0xd86000
-proc: cow copy pid 8 va 0x7faa000 old 0xd34000 new 0xd87000
-proc: cow copy pid 8 va 0x7fa9000 old 0xd35000 new 0xd88000
-proc: cow copy pid 8 va 0x7fa8000 old 0xd36000 new 0xd89000
-proc: cow copy pid 8 va 0x7fa7000 old 0xd37000 new 0xd8a000
-proc: cow copy pid 8 va 0x7fa6000 old 0xd38000 new 0xd8b000
-proc: cow copy pid 8 va 0x429000 old 0x1670000 new 0xd8c000
-proc: cow copy pid 7 va 0x7faa000 old 0xd34000 new 0xd8d000
-proc: cow copy pid 7 va 0x7fa9000 old 0xd35000 new 0xd8e000
-proc: cow copy pid 7 va 0x7fa8000 old 0xd36000 new 0xd8f000
-proc: cow copy pid 7 va 0x7fa7000 old 0xd37000 new 0xd90000
-proc: cow copy pid 7 va 0x7fa6000 old 0xd38000 new 0xd91000
-proc: cow copy pid 7 va 0x429000 old 0x1670000 new 0xd92000
-proc: cow copy pid 7 va 0x519000 old 0x1760000 new 0xd93000
-proc: cow copy pid 8 va 0x519000 old 0x1760000 new 0xd94000
-proc: cow copy pid 8 va 0x7fa5000 old 0xd39000 new 0xd95000
-proc: cow copy pid 8 va 0x7fa4000 old 0xd3a000 new 0xd96000
-proc: cow copy pid 8 va 0x823000 old 0xa6c000 new 0xd97000
-proc: cow copy pid 8 va 0x824000 old 0xa6d000 new 0xd98000
-proc: cow copy pid 7 va 0x7fa5000 old 0xd39000 new 0xd99000
-proc: cow copy pid 7 va 0x7fa4000 old 0xd3a000 new 0xd9a000
-proc: cow copy pid 7 va 0x823000 old 0xa6c000 new 0xd9b000
-proc: cow copy pid 7 va 0x824000 old 0xa6d000 new 0xd9c000
-proc: cow copy pid 7 va 0x543000 old 0x178a000 new 0xd9d000
-proc: cow copy pid 7 va 0x544000 old 0x178b000 new 0xd9e000
-proc: cow copy pid 8 va 0x543000 old 0x178a000 new 0xd5f000
+proc: cow copy pid 7 va 0x83b000 old 0xa84000 new 0xd75000
+proc: cow copy pid 7 va 0x7fb0000 old 0xd2e000 new 0xd76000
+proc: cow copy pid 7 va 0x7faf000 old 0xd2f000 new 0xd77000
+proc: cow copy pid 7 va 0x7fae000 old 0xd30000 new 0xd78000
+proc: cow copy pid 7 va 0x7fad000 old 0xd31000 new 0xd79000
+proc: cow copy pid 8 va 0x8ec000 old 0xb35000 new 0xd7a000
+proc: cow copy pid 8 va 0x7fb1000 old 0xd2d000 new 0xd7b000
+proc: cow copy pid 8 va 0x83c000 old 0xa85000 new 0xd7c000
+proc: cow copy pid 8 va 0x83b000 old 0xa84000 new 0xd7d000
+proc: cow copy pid 8 va 0x7fb0000 old 0xd2e000 new 0xd7e000
+proc: cow copy pid 4 va 0x7fb4000 old 0xd67000 new 0xd7f000
+proc: cow copy pid 7 va 0x7fac000 old 0xd32000 new 0xd80000
+proc: cow copy pid 7 va 0x7fab000 old 0xd33000 new 0xd81000
+proc: cow copy pid 7 va 0x7faa000 old 0xd34000 new 0xd82000
+proc: cow copy pid 7 va 0x7fa9000 old 0xd35000 new 0xd83000
+proc: cow copy pid 7 va 0x7fa8000 old 0xd36000 new 0xd84000
+proc: cow copy pid 8 va 0x7faf000 old 0xd2f000 new 0xd85000
+proc: cow copy pid 8 va 0x7fae000 old 0xd30000 new 0xd86000
+proc: cow copy pid 8 va 0x7fad000 old 0xd31000 new 0xd87000
+proc: cow copy pid 8 va 0x7fac000 old 0xd32000 new 0xd88000
+proc: cow copy pid 8 va 0x7fab000 old 0xd33000 new 0xd89000
+proc: cow copy pid 8 va 0x7faa000 old 0xd34000 new 0xd8a000
+proc: cow copy pid 8 va 0x7fa9000 old 0xd35000 new 0xd8b000
+proc: cow copy pid 7 va 0x7fa7000 old 0xd37000 new 0xd8c000
+proc: cow copy pid 7 va 0x7fa6000 old 0xd61000 new 0xd8d000
+proc: cow copy pid 7 va 0x429000 old 0x1670000 new 0xd8e000
+proc: cow copy pid 7 va 0x519000 old 0x1760000 new 0xd8f000
+proc: cow copy pid 7 va 0x7fa5000 old 0xd39000 new 0xd90000
+proc: cow copy pid 7 va 0x7fa4000 old 0xd3a000 new 0xd91000
+proc: cow copy pid 7 va 0x823000 old 0xa6c000 new 0xd92000
+proc: cow copy pid 7 va 0x824000 old 0xa6d000 new 0xd93000
+proc: cow copy pid 8 va 0x7fa8000 old 0xd36000 new 0xd94000
+proc: cow copy pid 8 va 0x7fa7000 old 0xd37000 new 0xd95000
+proc: cow copy pid 8 va 0x7fa6000 old 0xd61000 new 0xd96000
+proc: cow copy pid 8 va 0x429000 old 0x1670000 new 0xd97000
+proc: cow copy pid 8 va 0x519000 old 0x1760000 new 0xd98000
+proc: cow copy pid 8 va 0x7fa5000 old 0xd39000 new 0xd99000
+proc: cow copy pid 8 va 0x7fa4000 old 0xd3a000 new 0xd9a000
+proc: cow copy pid 8 va 0x823000 old 0xa6c000 new 0xd9b000
+proc: cow copy pid 7 va 0x543000 old 0x178a000 new 0xd9c000
+proc: cow copy pid 7 va 0x544000 old 0x178b000 new 0xd9d000
+proc: cow copy pid 8 va 0x824000 old 0xa6d000 new 0xd60000
+proc: cow copy pid 8 va 0x543000 old 0x178a000 new 0xd38000
 proc: forked pid 9 from 8
-proc: cow copy pid 8 va 0x7fa6000 old 0xd8b000 new 0xd9a000
-proc: cow copy pid 9 va 0x8ec000 old 0xd77000 new 0xd9b000
-proc: cow copy pid 9 va 0x83c000 old 0xd78000 new 0xd8e000
-proc: cow copy pid 9 va 0x83b000 old 0xd79000 new 0xd8f000
-proc: cow copy pid 9 va 0x8f4000 old 0xb3d000 new 0xd7e000
+proc: cow copy pid 8 va 0x7fa6000 old 0xd96000 new 0xd6a000
+proc: cow copy pid 9 va 0x8ec000 old 0xd7a000 new 0xd6b000
+proc: cow copy pid 9 va 0x83c000 old 0xd7c000 new 0xd78000
+proc: cow copy pid 9 va 0x83b000 old 0xd7d000 new 0xd79000
+proc: cow copy pid 9 va 0x8f4000 old 0xb3d000 new 0xd76000
 PYTEST repl: 3.5
 proc: forked pid 10 from 4
-proc: cow copy pid 10 va 0x8ec000 old 0xb35000 new 0xd74000
-proc: cow copy pid 10 va 0x7fbc000 old 0xd22000 new 0xd75000
-proc: cow copy pid 10 va 0x83c000 old 0xa85000 new 0xd76000
-proc: cow copy pid 10 va 0x83b000 old 0xa84000 new 0xd77000
+proc: cow copy pid 10 va 0x8ec000 old 0xb35000 new 0xd7c000
+proc: cow copy pid 10 va 0x7fbc000 old 0xd22000 new 0xd7d000
+proc: cow copy pid 10 va 0x83c000 old 0xa85000 new 0xd62000
+proc: cow copy pid 10 va 0x83b000 old 0xa84000 new 0xd63000
 proc: cow copy pid 10 va 0x8f4000 old 0xb3d000 new 0xd6c000
 WindClone system report
 hostname: WINDCLONE-PC
-kernel: Linux version 0.1.933 (WindClone Unix) #1 SMP x86_64
-uptime: 54.24 s
+kernel: Linux version 0.1.934 (WindClone Unix) #1 SMP x86_64
+uptime: 46.57 s
 memory: 29036 kB total, 1348 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 54.24 version ok True
+PYTEST sysinfo: WINDCLONE-PC uptime 46.57 version ok True
 PYTEST mem: 29036 kB 1348 kB
 proc: forked pid 11 from 4
-proc: cow copy pid 11 va 0x8ec000 old 0xb35000 new 0xd6c000
-proc: cow copy pid 11 va 0x7fc7000 old 0xd17000 new 0xd6d000
-proc: cow copy pid 11 va 0x83c000 old 0xa85000 new 0xd6e000
-proc: cow copy pid 11 va 0x83b000 old 0xa84000 new 0xd6f000
-proc: cow copy pid 11 va 0x8f4000 old 0xb3d000 new 0xd74000
+proc: cow copy pid 4 va 0x7fc8000 old 0xd16000 new 0xd7c000
+proc: cow copy pid 11 va 0x8ec000 old 0xb35000 new 0xd7d000
+proc: cow copy pid 11 va 0x7fc7000 old 0xd17000 new 0xd62000
+proc: cow copy pid 11 va 0x83c000 old 0xa85000 new 0xd63000
+proc: cow copy pid 11 va 0x83b000 old 0xa84000 new 0xd78000
+proc: cow copy pid 11 va 0x8f4000 old 0xb3d000 new 0xd79000
 WindClone system report
 proc: forked pid 12 from 4
-proc: cow copy pid 12 va 0x8ec000 old 0xb35000 new 0xd74000
-proc: cow copy pid 12 va 0x7fd3000 old 0xd0b000 new 0xd75000
-proc: cow copy pid 12 va 0x83c000 old 0xa85000 new 0xd76000
-proc: cow copy pid 12 va 0x83b000 old 0xa84000 new 0xd77000
-proc: cow copy pid 12 va 0x8f4000 old 0xb3d000 new 0xd6c000
-proc: cow copy pid 12 va 0x7fd2000 old 0xd0c000 new 0xd6d000
+proc: cow copy pid 4 va 0x7fd3000 old 0xd0b000 new 0xd6a000
+proc: cow copy pid 12 va 0x8ec000 old 0xb35000 new 0xd6b000
+proc: cow copy pid 12 va 0x83c000 old 0xa85000 new 0xd62000
+proc: cow copy pid 12 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 12 va 0x8f4000 old 0xb3d000 new 0xd64000
+proc: cow copy pid 12 va 0x7fd2000 old 0xd0c000 new 0xd65000
 PYTEST wc: 9 74 396 /etc/motd
 proc: forked pid 13 from 4
-proc: cow copy pid 13 va 0x8ec000 old 0xb35000 new 0xd6c000
-proc: cow copy pid 13 va 0x7fde000 old 0xd00000 new 0xd6d000
-proc: cow copy pid 13 va 0x83c000 old 0xa85000 new 0xd6e000
-proc: cow copy pid 13 va 0x83b000 old 0xa84000 new 0xd6f000
-proc: cow copy pid 13 va 0x8f4000 old 0xb3d000 new 0xd74000
-proc: cow copy pid 13 va 0x7fdd000 old 0xd01000 new 0xd75000
+proc: cow copy pid 13 va 0x8ec000 old 0xb35000 new 0xd0b000
+proc: cow copy pid 13 va 0x7fde000 old 0xd00000 new 0xd6b000
+proc: cow copy pid 13 va 0x83c000 old 0xa85000 new 0xd62000
+proc: cow copy pid 13 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 13 va 0x8f4000 old 0xb3d000 new 0xd6c000
+proc: cow copy pid 13 va 0x7fdd000 old 0xd01000 new 0xd6d000
 backup: archived 12 files, 0 dirs, 3772 bytes -> /tmp/backup.tar
 shell: line wrapped
 PYTEST backup: python 12 3772
 proc: forked pid 14 from 4
-proc: cow copy pid 4 va 0x7fe9000 old 0xcf5000 new 0xd74000
-proc: cow copy pid 14 va 0x8ec000 old 0xb35000 new 0xd75000
-proc: cow copy pid 14 va 0x83c000 old 0xa85000 new 0xd76000
-proc: cow copy pid 14 va 0x83b000 old 0xa84000 new 0xd77000
-proc: cow copy pid 14 va 0x8f4000 old 0xb3d000 new 0xd6c000
+proc: cow copy pid 14 va 0x8ec000 old 0xb35000 new 0xd6b000
+proc: cow copy pid 14 va 0x7fe9000 old 0xcf5000 new 0xd0b000
+proc: cow copy pid 14 va 0x83c000 old 0xa85000 new 0xd62000
+proc: cow copy pid 14 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 14 va 0x8f4000 old 0xb3d000 new 0xd64000
 PYTEST backup tar: True True True
 sched: all processes exited
 proc: spawned /bin/sh as pid 15, pages 1812, entry 0x4254c0, prio 0, level 1, quantum 4t
@@ -1170,8 +1171,8 @@ WindClone serial console online (COM1)
 findfile: 1 match(es) for fib.py in /tests/python
 PYTEST findfile: True 1
 proc: forked pid 17 from 15
-proc: cow copy pid 17 va 0x8ec000 old 0xb35000 new 0xd60000
-proc: cow copy pid 17 va 0x7fe9000 old 0xcf5000 new 0xd61000
+proc: cow copy pid 15 va 0x7fe9000 old 0xcf5000 new 0xd60000
+proc: cow copy pid 17 va 0x8ec000 old 0xb35000 new 0xd61000
 proc: cow copy pid 17 va 0x83c000 old 0xa85000 new 0xd62000
 proc: cow copy pid 17 va 0x83b000 old 0xa84000 new 0xd63000
 proc: cow copy pid 17 va 0x8f4000 old 0xb3d000 new 0xd64000
@@ -1191,15 +1192,15 @@ WindClone serial console online (COM1)
 WindClone system information
 ----------------------------------------
 Host        : WINDCLONE-PC
-Kernel      : Linux version 0.1.933 (WindClone Unix) #1 SMP x86_64
+Kernel      : Linux version 0.1.934 (WindClone Unix) #1 SMP x86_64
 shell: line wrapped
-Uptime      : 54.97 s
+Uptime      : 47.39 s
 Processes   : 3
 Memory total: 29036 kB
 Memory free : 1348 kB
 Python libs : 7 modules in /lib/python
 wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
-PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.933 (WindClone Unix) #1 SMP x86_64 mem 29036 kB procs True pkgs True
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.934 (WindClone Unix) #1 SMP x86_64 mem 29036 kB procs True pkgs True
 shell: line wrapped
 proc: forked pid 20 from 18
 proc: cow copy pid 20 va 0x8ec000 old 0xb35000 new 0xd68000
@@ -1210,8 +1211,8 @@ WindClone serial console online (COM1)
 proc: cow copy pid 20 va 0x7fdd000 old 0xd01000 new 0xd6d000
 WindClone system information
 proc: forked pid 21 from 18
-proc: cow copy pid 21 va 0x8ec000 old 0xb35000 new 0xd68000
-proc: cow copy pid 21 va 0x7fe9000 old 0xcf5000 new 0xd69000
+proc: cow copy pid 18 va 0x7fe9000 old 0xcf5000 new 0xd68000
+proc: cow copy pid 21 va 0x8ec000 old 0xb35000 new 0xd69000
 proc: cow copy pid 21 va 0x83c000 old 0xa85000 new 0xd6a000
 proc: cow copy pid 21 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 21 va 0x8f4000 old 0xb3d000 new 0xd6c000
@@ -1232,19 +1233,19 @@ WindClone serial console online (COM1)
 findfile: 1 match(es) for fib.py in /tmp/restored
 PYTEST findfile: True 1
 proc: forked pid 24 from 22
-proc: cow copy pid 24 va 0x8ec000 old 0xb35000 new 0xd60000
-proc: cow copy pid 24 va 0x7fde000 old 0xd00000 new 0xd61000
+proc: cow copy pid 22 va 0x7fde000 old 0xd00000 new 0xd60000
+proc: cow copy pid 24 va 0x8ec000 old 0xb35000 new 0xd61000
 proc: cow copy pid 24 va 0x83c000 old 0xa85000 new 0xd62000
 proc: cow copy pid 24 va 0x83b000 old 0xa84000 new 0xd63000
 proc: cow copy pid 24 va 0x8f4000 old 0xb3d000 new 0xd64000
 proc: cow copy pid 24 va 0x7fdd000 old 0xd01000 new 0xd65000
 PYTEST restored: True
 proc: forked pid 25 from 22
-proc: cow copy pid 22 va 0x7fe9000 old 0xcf5000 new 0xd60000
-proc: cow copy pid 25 va 0x8ec000 old 0xb35000 new 0xd61000
-proc: cow copy pid 25 va 0x83c000 old 0xa85000 new 0xd62000
-proc: cow copy pid 25 va 0x83b000 old 0xa84000 new 0xd63000
-proc: cow copy pid 25 va 0x8f4000 old 0xb3d000 new 0xd64000
+proc: cow copy pid 25 va 0x8ec000 old 0xb35000 new 0xd64000
+proc: cow copy pid 25 va 0x7fe9000 old 0xcf5000 new 0xd65000
+proc: cow copy pid 25 va 0x83c000 old 0xa85000 new 0xd66000
+proc: cow copy pid 25 va 0x83b000 old 0xa84000 new 0xd67000
+proc: cow copy pid 25 va 0x8f4000 old 0xb3d000 new 0xd6c000
 /lib/python/wcinfo.py - !/bin/mpy
 /lib/python/wclib.py - WindClone embedded Python helper library (imported from /lib/python).
 shell: line wrapped
@@ -1256,35 +1257,35 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 26, pages 1812, entry 0x4254c0, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 27 from 26
-proc: cow copy pid 27 va 0x8ec000 old 0xb35000 new 0xd68000
-proc: cow copy pid 27 va 0x7fc7000 old 0xd17000 new 0xd69000
-proc: cow copy pid 27 va 0x83c000 old 0xa85000 new 0xd6a000
-proc: cow copy pid 26 va 0x7fc8000 old 0xd16000 new 0xd6b000
+proc: cow copy pid 26 va 0x7fc8000 old 0xd16000 new 0xd68000
+proc: cow copy pid 27 va 0x8ec000 old 0xb35000 new 0xd69000
+proc: cow copy pid 27 va 0x7fc7000 old 0xd17000 new 0xd6a000
+proc: cow copy pid 27 va 0x83c000 old 0xa85000 new 0xd6b000
 proc: cow copy pid 27 va 0x83b000 old 0xa84000 new 0xd6c000
 proc: cow copy pid 27 va 0x8f4000 old 0xb3d000 new 0xd6d000
 PYTEST js: 42
 proc: forked pid 28 from 26
-proc: cow copy pid 28 va 0x8ec000 old 0xb35000 new 0xd60000
-proc: cow copy pid 28 va 0x7fd3000 old 0xd0b000 new 0xd61000
+proc: cow copy pid 26 va 0x7fd3000 old 0xd0b000 new 0xd60000
+proc: cow copy pid 28 va 0x8ec000 old 0xb35000 new 0xd61000
 proc: cow copy pid 28 va 0x83c000 old 0xa85000 new 0xd62000
 proc: cow copy pid 28 va 0x83b000 old 0xa84000 new 0xd63000
 proc: cow copy pid 28 va 0x8f4000 old 0xb3d000 new 0xd64000
 proc: cow copy pid 28 va 0x7fd2000 old 0xd0c000 new 0xd65000
 js stats: lines=9 words=74 bytes=396
 proc: forked pid 29 from 26
-proc: cow copy pid 26 va 0x7fde000 old 0xd00000 new 0xd60000
-proc: cow copy pid 29 va 0x8ec000 old 0xb35000 new 0xd61000
-proc: cow copy pid 29 va 0x83c000 old 0xa85000 new 0xd62000
-proc: cow copy pid 29 va 0x83b000 old 0xa84000 new 0xd63000
-proc: cow copy pid 29 va 0x8f4000 old 0xb3d000 new 0xd64000
-proc: cow copy pid 29 va 0x7fdd000 old 0xd01000 new 0xd65000
+proc: cow copy pid 29 va 0x8ec000 old 0xb35000 new 0xd64000
+proc: cow copy pid 26 va 0x7fde000 old 0xd00000 new 0xd65000
+proc: cow copy pid 29 va 0x83c000 old 0xa85000 new 0xd66000
+proc: cow copy pid 29 va 0x83b000 old 0xa84000 new 0xd67000
+proc: cow copy pid 29 va 0x8f4000 old 0xb3d000 new 0xd6c000
+proc: cow copy pid 29 va 0x7fdd000 old 0xd01000 new 0xd6d000
 1: Welcome to WindClone.
 js findword: 1
 proc: forked pid 30 from 26
-proc: cow copy pid 26 va 0x7fe9000 old 0xcf5000 new 0xd64000
-proc: cow copy pid 30 va 0x8ec000 old 0xb35000 new 0xd65000
-proc: cow copy pid 30 va 0x83c000 old 0xa85000 new 0xd66000
-proc: cow copy pid 30 va 0x83b000 old 0xa84000 new 0xd67000
+proc: cow copy pid 30 va 0x8ec000 old 0xb35000 new 0xd62000
+proc: cow copy pid 30 va 0x7fe9000 old 0xcf5000 new 0xd63000
+proc: cow copy pid 30 va 0x83c000 old 0xa85000 new 0xd6a000
+proc: cow copy pid 30 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 30 va 0x8f4000 old 0xb3d000 new 0xd6c000
 {
   "langages": [
@@ -1306,27 +1307,27 @@ WindClone serial console online (COM1)
 proc: spawned /bin/sh as pid 31, pages 1812, entry 0x4254c0, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: forked pid 32 from 31
-proc: cow copy pid 32 va 0x8ec000 old 0xb35000 new 0xd68000
-proc: cow copy pid 32 va 0x7fb1000 old 0xd2d000 new 0xd69000
+proc: cow copy pid 31 va 0x7fb1000 old 0xd2d000 new 0xd68000
+proc: cow copy pid 32 va 0x8ec000 old 0xb35000 new 0xd69000
 proc: cow copy pid 32 va 0x83c000 old 0xa85000 new 0xd6a000
 proc: cow copy pid 32 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 32 va 0x8f4000 old 0xb3d000 new 0xd6c000
 java primecount: 46
 proc: forked pid 33 from 31
-proc: cow copy pid 33 va 0x8ec000 old 0xb35000 new 0xd68000
-proc: cow copy pid 33 va 0x7fbc000 old 0xd22000 new 0xd69000
-proc: cow copy pid 33 va 0x83c000 old 0xa85000 new 0xd6a000
-proc: cow copy pid 33 va 0x83b000 old 0xa84000 new 0xd6b000
-proc: cow copy pid 33 va 0x8f4000 old 0xb3d000 new 0xd6c000
+proc: cow copy pid 31 va 0x7fbc000 old 0xd22000 new 0xd60000
+proc: cow copy pid 33 va 0x8ec000 old 0xb35000 new 0xd61000
+proc: cow copy pid 33 va 0x83c000 old 0xa85000 new 0xd62000
+proc: cow copy pid 33 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 33 va 0x8f4000 old 0xb3d000 new 0xd64000
 java argsinfo: argc = 2
 arg: WindClone
 arg: Java
 proc: forked pid 34 from 31
-proc: cow copy pid 34 va 0x8ec000 old 0xb35000 new 0xd68000
-proc: cow copy pid 34 va 0x7fc7000 old 0xd17000 new 0xd69000
-proc: cow copy pid 31 va 0x7fc8000 old 0xd16000 new 0xd6a000
-proc: cow copy pid 34 va 0x83c000 old 0xa85000 new 0xd6b000
-proc: cow copy pid 34 va 0x83b000 old 0xa84000 new 0xd6c000
+proc: cow copy pid 34 va 0x8ec000 old 0xb35000 new 0xd64000
+proc: cow copy pid 34 va 0x7fc7000 old 0xd17000 new 0xd65000
+proc: cow copy pid 34 va 0x83c000 old 0xa85000 new 0xd66000
+proc: cow copy pid 34 va 0x83b000 old 0xa84000 new 0xd67000
+proc: cow copy pid 31 va 0x7fc8000 old 0xd16000 new 0xd6c000
 proc: cow copy pid 34 va 0x8f4000 old 0xb3d000 new 0xd6d000
 java textstats upper: WINDCLONE
 java textstats: lines=3 words=3 chars=15 vowels=5 consonants=10 other=0
@@ -1339,10 +1340,10 @@ WindClone serial console online (COM1)
 shell: line wrapped
 java textstats: err ok last=vm
 proc: forked pid 35 from 31
-proc: cow copy pid 35 va 0x8ec000 old 0xb35000 new 0xd60000
-proc: cow copy pid 35 va 0x7fd3000 old 0xd0b000 new 0xd61000
-proc: cow copy pid 35 va 0x83c000 old 0xa85000 new 0xd62000
-proc: cow copy pid 35 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 35 va 0x8ec000 old 0xb35000 new 0xd62000
+proc: cow copy pid 35 va 0x7fd3000 old 0xd0b000 new 0xd63000
+proc: cow copy pid 35 va 0x83c000 old 0xa85000 new 0xd6a000
+proc: cow copy pid 35 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 35 va 0x8f4000 old 0xb3d000 new 0xd64000
 proc: cow copy pid 35 va 0x7fd2000 old 0xd0c000 new 0xd65000
 java base: rev=enolCdniW len=9
@@ -1355,10 +1356,10 @@ WindClone serial console online (COM1)
 java base: math=9 5 3 3
 java base: copy=4,8,15
 proc: forked pid 36 from 31
-proc: cow copy pid 31 va 0x7fde000 old 0xd00000 new 0xd60000
-proc: cow copy pid 36 va 0x8ec000 old 0xb35000 new 0xd61000
-proc: cow copy pid 36 va 0x83c000 old 0xa85000 new 0xd62000
-proc: cow copy pid 36 va 0x83b000 old 0xa84000 new 0xd63000
+proc: cow copy pid 36 va 0x8ec000 old 0xb35000 new 0xd62000
+proc: cow copy pid 36 va 0x7fde000 old 0xd00000 new 0xd63000
+proc: cow copy pid 36 va 0x83c000 old 0xa85000 new 0xd6a000
+proc: cow copy pid 36 va 0x83b000 old 0xa84000 new 0xd6b000
 proc: cow copy pid 36 va 0x8f4000 old 0xb3d000 new 0xd64000
 proc: cow copy pid 36 va 0x7fdd000 old 0xd01000 new 0xd65000
 <h1>WindClone Langages</h1>
@@ -1374,11 +1375,11 @@ WindClone serial console online (COM1)
 shell: line wrapped
 shell: line wrapped
 proc: forked pid 37 from 31
-proc: cow copy pid 37 va 0x8ec000 old 0xb35000 new 0xd64000
-proc: cow copy pid 37 va 0x7fe9000 old 0xcf5000 new 0xd65000
-proc: cow copy pid 37 va 0x83c000 old 0xa85000 new 0xd66000
-proc: cow copy pid 37 va 0x83b000 old 0xa84000 new 0xd67000
-proc: cow copy pid 37 va 0x8f4000 old 0xb3d000 new 0xd6c000
+proc: cow copy pid 31 va 0x7fe9000 old 0xcf5000 new 0xd62000
+proc: cow copy pid 37 va 0x8ec000 old 0xb35000 new 0xd63000
+proc: cow copy pid 37 va 0x83c000 old 0xa85000 new 0xd6a000
+proc: cow copy pid 37 va 0x83b000 old 0xa84000 new 0xd6b000
+proc: cow copy pid 37 va 0x8f4000 old 0xb3d000 new 0xd64000
 cxxstl: sorted=1,2,3,5,8
 cxxstl: words=alpha,beta,gamma
 cxxstl: opt=42 7
@@ -1394,12 +1395,12 @@ WindClone serial console online (COM1)
 sched: round-robin over the process table
 [tick A] step 1 pid 38
 [tick B] step 1 pid 39
-[tick B] step 2 pid 39
 [tick A] step 2 pid 38
-[tick B] step 3 pid 39
+[tick B] step 2 pid 39
 [tick A] step 3 pid 38
-[tick B] done
+[tick B] step 3 pid 39
 [tick A] done
+[tick B] done
 sched: all processes exited
 step: scheduler ok (two processes, round-robin)
 sched: two compute-heavy procs, no yields
@@ -1410,12 +1411,12 @@ WindClone serial console online (COM1)
 [spin B] start pid 41
 [spin B] round 1
 [spin A] round 1
-[spin A] round 2
 [spin B] round 2
-[spin A] round 3
+[spin A] round 2
 [spin B] round 3
-[spin B] round 4
+[spin A] round 3
 [spin A] round 4
+[spin B] round 4
 [spin B] round 5
 [spin A] round 5
 [spin A] done
@@ -1441,15 +1442,15 @@ WindClone serial console online (COM1)
 proc: spawned /bin/vanish as pid 46, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: spawned /bin/bell as pid 47, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
-[reaper] spawned pid 47
 [vanish] bye pid 46
+proc: killed pid 46 (signal 9) by pid 46
 [bell] ringing pid 47
 [bell] round 1
 [bell] round 2
 [bell] round 3
 [bell] round 4
+[reaper] spawned pid 47
 [bell] round 5
-proc: killed pid 46 (signal 9) by pid 46
 proc: killed pid 47 (signal 9) by pid 45
 [reaper] kill 47 -> 0
 [reaper] reaped pid 47 code -9
@@ -1463,10 +1464,10 @@ WindClone serial console online (COM1)
 proc: spawned /bin/orphan as pid 48, pages 131, entry 0x4000d0, prio 0, level 1, quantum 4t
 sched: round-robin over the process table
 proc: spawned /bin/nest as pid 49, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
-[nest] round 1 pid 49 ppid 48
 [orphan] pid 48 ppid 0 child 49
 [orphan] leaving now, I will not wait
 proc: pid 49 adopted by pid 1 (parent 48 is gone)
+[nest] round 1 pid 49 ppid 1
 [nest] round 2 pid 49 ppid 1
 [nest] round 3 pid 49 ppid 1
 [nest] round 4 pid 49 ppid 1
@@ -1476,41 +1477,40 @@ WindClone serial console online (COM1)
 shell: reaped pid 49 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 21.184 ms (+21.184 ms)
-perf: boot paging 25.532 ms (+4.348 ms)
-perf: boot gfx 331.835 ms (+306.303 ms)
-perf: boot heap 352.985 ms (+21.150 ms)
-perf: boot interrupts 964.629 ms (+611.643 ms)
-perf: boot initrd 981.216 ms (+16.587 ms)
-perf: boot vfs 1002.841 ms (+21.624 ms)
-perf: boot disk 1353.916 ms (+351.074 ms)
-perf: boot rtc 1392.390 ms (+38.474 ms)
-perf: boot mouse 1395.768 ms (+3.377 ms)
-perf: boot shell-init 1398.497 ms (+2.729 ms)
-perf: boot backbuffer 1406.029 ms (+7.531 ms)
-perf: boot wallpaper 1435.461 ms (+29.431 ms)
-perf: boot wallblit 1447.454 ms (+11.993 ms)
-perf: boot winpaint 1506.372 ms (+58.918 ms)
-perf: boot taskbar 1518.990 ms (+12.618 ms)
-perf: boot compose 1582.225 ms (+63.234 ms)
-perf: boot desktop 1594.413 ms (+12.187 ms)
-perf: boot icons 2362.341 ms (+767.927 ms)
-perf: boot e1000 2368.846 ms (+6.505 ms)
-perf: boot audio 2380.902 ms (+12.055 ms)
-perf: boot net 2381.841 ms (+0.938 ms)
-perf: boot dns 2381.841 ms (+0.000 ms)
-perf: boot rand 2683.698 ms (+301.857 ms)
-perf: boot bench 2730.416 ms (+46.718 ms)
-perf: boot demo 57568.869 ms (+54838.452 ms)
-perf: boot total 57605.271 ms
-perf: syscalls=43227 heap_live=16873200 heap_peak=16873200 heap_mapped=16875520 heap_used=16875520 heap_allocs=18 heap_frees=8 heap_blocks=10 ctx=88 ctx_avg=682207 cycles ctx_max=13088673 ctx_avg_us=176 ctx_max_us=3378
-perf: sched wake_count=29 wake_avg_cycles=486510 wake_max_cycles=6327906 wake_avg_us=125 wake_max_us=1633
-perf: pmm_free=2494 procs=0 frames=1 frame_avg=74 ms frame_max=74 ms
+perf: boot pmm 22.196 ms (+22.196 ms)
+perf: boot paging 26.781 ms (+4.585 ms)
+perf: boot gfx 348.629 ms (+321.847 ms)
+perf: boot heap 370.598 ms (+21.968 ms)
+perf: boot interrupts 1084.362 ms (+713.763 ms)
+perf: boot initrd 1103.733 ms (+19.370 ms)
+perf: boot vfs 1128.551 ms (+24.818 ms)
+perf: boot disk 1538.780 ms (+410.228 ms)
+perf: boot rtc 1566.584 ms (+27.804 ms)
+perf: boot mouse 1569.787 ms (+3.203 ms)
+perf: boot shell-init 1572.513 ms (+2.725 ms)
+perf: boot backbuffer 1580.311 ms (+7.798 ms)
+perf: boot wallpaper 1608.760 ms (+28.448 ms)
+perf: boot wallblit 1622.103 ms (+13.343 ms)
+perf: boot winpaint 1670.787 ms (+48.683 ms)
+perf: boot taskbar 1681.284 ms (+10.496 ms)
+perf: boot compose 1728.202 ms (+46.918 ms)
+perf: boot desktop 1737.121 ms (+8.918 ms)
+perf: boot icons 2457.501 ms (+720.380 ms)
+perf: boot e1000 2464.818 ms (+7.316 ms)
+perf: boot audio 2478.959 ms (+14.140 ms)
+perf: boot net 2480.243 ms (+1.284 ms)
+perf: boot dns 2480.243 ms (+0.000 ms)
+perf: boot rand 2871.425 ms (+391.182 ms)
+perf: boot bench 2908.633 ms (+37.207 ms)
+perf: boot demo 55043.065 ms (+52134.432 ms)
+perf: boot total 55071.081 ms
+perf: syscalls=43226 heap_live=16873200 heap_peak=16873200 heap_mapped=16875520 heap_used=16875520 heap_allocs=18 heap_frees=8 heap_blocks=10 ctx=88 ctx_avg=478731 cycles ctx_max=4647669 ctx_avg_us=136 ctx_max_us=1324
+perf: sched wake_count=30 wake_avg_cycles=4506658 wake_max_cycles=128168274 wake_avg_us=1284 wake_max_us=36535
+perf: pmm_free=2494 procs=0 frames=1 frame_avg=101 ms frame_max=101 ms
 perf: memfree free_kb=9976 total_kb=29036 min_free_kb=0
-perf: bench text_ui=400 reps 6 ms text8=400 reps 1 ms flip=8x320x200 38 ms
+perf: bench text_ui=400 reps 5 ms text8=400 reps 1 ms flip=8x320x200 29 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
-shell: cursor blink off
 profile: /users/user
 profile: /users/user
 settings: saved
@@ -1550,24 +1550,18 @@ WindClone serial console online (COM1)
 shell: term saved
 shell: term saved
 shell: term saved
-shell: term saved
-shell: term saved
-shell: term saved
-shell: term saved
-shell: term saved
-shell: cursor blink on
 wm: taskbar date lang=en
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 57s (ticks 5712)
+uptime: 49s (ticks 4942)
 log ring (most recent): key: code 10 down (sc 0x1c) | key: code 10 down (sc 0x1c) | arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved | wm: taskbar date lang=en
 icmp: echo request to 10.0.2.2 (seq 0)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
+wm: wallpaper phase 7
 wm: frame painted
 icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
+shell: cursor blink off
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 dhcp: discover broadcast
 dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
@@ -1576,26 +1570,25 @@ WindClone serial console online (COM1)
 dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3
 tcp: connecting to 10.0.2.2:8080/ from the leased address
 tcp: syn sent
-shell: cursor blink off
 shell: cursor blink on
-uptime: 58s (ticks 5812)
-log ring (most recent): dhcp: request 10.0.2.15 from 10.0.2.2 | dhcp: ack 10.0.2.15 from 10.0.2.2 - lease bound 86400 s | dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent
+tcp: peer reset the connectionmouse: first packet decoded (dx/dy sign bits ok)
+
+net: fetch failed stage=tcp code=0 bytes=0 detail=connexion TCP impossible (pas de reponse ou refus)
+wm: cursor resize 4
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-tcp: peer reset the connection
-net: fetch failed stage=tcp code=0 bytes=0 detail=connexion TCP impossible (pas de reponse ou refus)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
 wm: frame painted
-mouse: first packet decoded (dx/dy sign bits ok)
+uptime: 50s (ticks 5046)
+log ring (most recent): dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4
+wm: cursor resize 0
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
 wm: frame painted
 shell: cursor blink off
-wm: cursor resize 4
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: cursor resize 0
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
@@ -1609,8 +1602,6 @@ WindClone serial console online (COM1)
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 59s (ticks 5914)
-log ring (most recent): tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
@@ -1622,13 +1613,17 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
 wm: frame painted
-shell: cursor blink off
+uptime: 51s (ticks 5147)
+log ring (most recent): tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -1643,18 +1638,18 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 20
 wm: frame painted
-uptime: 60s (ticks 6016)
-log ring (most recent): tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
 wm: frame painted
+uptime: 52s (ticks 5254)
+log ring (most recent): tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
 shell: cursor blink off
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -1666,25 +1661,16 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
 wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink on
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
-uptime: 61s (ticks 6117)
-log ring (most recent): tcp: syn sent | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: render tex 16x16 bilinear mips 5 trilinear aniso 4x
 wincraft: render aa ssaa2x aniso on
@@ -1709,7 +1695,6 @@ WindClone serial console online (COM1)
 wincraft: render tex ssaa bilinear mip0 sharp
 wincraft: render fog distance 64pct horizon
 wincraft: render light color face sky cool block warm
-wincraft: render tex ssaa trilinear mip0 sharp
 wincraft: render prof sky clear blocks liquid entities resolve ticks10ms
 wincraft: mobdef creeper hp=20 hostile=1 model=3d tex=16x16
 wincraft: mobdef zombie hp=20 hostile=1 model=3d tex=16x16
@@ -1742,8 +1727,14 @@ WindClone serial console online (COM1)
 wm: tray apps 2
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 53s (ticks 5368)
+log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
 wincraft: frame 818x581 render 1636x1162 aa ssaa2x full-res
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 4 liquid 0 entities 0 resolve 1 total 6 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 6 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -1753,8 +1744,36 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 62s (ticks 6222)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 54s (ticks 5482)
 log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -1764,114 +1783,17 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 63s (ticks 6336)
+uptime: 55s (ticks 5585)
 log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
 wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 64s (ticks 6455)
-log ring (most recent): wm: cursor resize 0 | wm: window opened from a panel | wm: WinCraft opened from icon | wm: window opened from icon
-shell: cursor blink off
-wm: cursor resize 1
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: cursor resize 0
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 65s (ticks 6556)
-log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 66s (ticks 6657)
-log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 4 liquid 0 entities 0 resolve 1 total 6 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -1886,11 +1808,34 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 67s (ticks 6759)
-log ring (most recent): wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 shell: cursor blink off
 wm: cursor resize 0
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 56s (ticks 5697)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -1904,57 +1849,88 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 58s (ticks 5812)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 6 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 59s (ticks 5913)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 60s (ticks 6020)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: window raised pid 0
 wm: window raised id=28
 wincraft: world new name=Monde principal path=/Users/user/WinCraft/world.wcd
-wincraft: world created seed=766256819
-wincraft: biomes ocean=317 beach=535 plains=3828 forest=2158 desert=892 snow=6350 mountains=2304
-wincraft: caves air=78840 lava=25810
-wincraft: ores coal=14887 iron=3964 gold=339 diamond=113 redstone=681 lapis=546
-wincraft: trees oak=26 birch=20 spruce=60 acacia=14
-wincraft: ravines count=620
-wincraft: structures village count=1
-wincraft: structure village x=44 y=29 z=17 org x=0 z=0
-wincraft: view x=83 y=34 z=86 yaw=906 pitch=-78
-wincraft: world spawn x=83 y=34 z=86 yaw=906 org x=0 z=0
-wincraft: test water none
-wincraft: test lava x=83 y=34 z=91 org x=0 z=0
+wincraft: world created seed=1797027067
+wincraft: biomes ocean=918 beach=364 plains=1714 forest=1705 desert=11 snow=3447 mountains=8225
+wincraft: caves air=81365 lava=26910
+wincraft: ores coal=16420 iron=3781 gold=374 diamond=89 redstone=689 lapis=544
+wincraft: trees oak=12 birch=14 spruce=17 acacia=0
+wincraft: ravines count=351
+wincraft: structures village count=0
+wincraft: view x=51 y=45 z=72 yaw=158 pitch=-78
+wincraft: world spawn x=51 y=45 z=72 yaw=158 org x=0 z=0
+wincraft: test water x=12 y=22 z=54 org x=0 z=0
+wincraft: test lava x=51 y=48 z=77 org x=0 z=0
 wincraft: hud biome plains
-shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 68s (ticks 6896)
-log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0
 wincraft: music enabled (SB16 absent)
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water flow 88,34,86 lv=1
-wincraft: water flow 86,34,86 lv=1
-wincraft: water flow 87,34,87 lv=1
-wincraft: water flow 87,34,85 lv=1
-wincraft: water flow 89,34,86 lv=2
-wincraft: water flow 88,34,87 lv=2
-wincraft: water flow 90,34,86 lv=3
-wincraft: water flow 89,34,87 lv=3
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -1964,231 +1940,11 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: water flow 86,34,85 lv=2
-wincraft: water flow 87,34,84 lv=2
-wincraft: water flow 85,34,86 lv=2
-wincraft: water flow 86,34,87 lv=2
-wincraft: water flow 89,34,85 lv=3
-wincraft: water flow 91,34,86 lv=4
-wincraft: water flow 90,34,87 lv=4
-wincraft: water flow 90,34,85 lv=4
-wincraft: fps 5shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 70s (ticks 7010)
-log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water flow 86,34,84 lv=3
-wincraft: water flow 87,34,83 lv=3
-wincraft: water flow 91,34,85 lv=5
-wincraft: water flow 90,34,84 lv=5
-wincraft: water flow 92,34,85 lv=6
-wincraft: water flow 91,34,84 lv=6
-wincraft: water flow 84,34,86 lv=3
-wincraft: water flow 85,34,87 lv=3
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
-wincraft: fps 4shell: cursor blink on
-wm: cursor resize 1
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 71s (ticks 7115)
-log ring (most recent): wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1
-wincraft: water flow 86,34,83 lv=4
-wincraft: water flow 85,34,84 lv=4
-wincraft: water flow 92,34,84 lv=7
-wincraft: water flow 84,34,87 lv=4
-wincraft: water flow 84,34,85 lv=4
-wincraft: water flow 92,34,86 lv=5
-wincraft: water flow 91,34,87 lv=5
-wincraft: water flow 83,34,87 lv=5
-wm: cursor resize 0
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water flow 86,34,82 lv=5
-wincraft: water flow 83,34,85 lv=5
-wincraft: water flow 82,34,87 lv=6
-wincraft: water flow 83,34,88 lv=6
-wincraft: water flow 84,34,88 lv=5
-wincraft: water flow 86,34,88 lv=3
-wincraft: water flow 88,34,88 lv=3
-wincraft: water flow 89,34,88 lv=4
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 1 entities 0 resolve 1 total 7 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: lava flow 84,34,91 lv=1
-wincraft: lava flow 83,34,92 lv=1
-wincraft: lava flow 83,34,90 lv=1
-wincraft: lava flow 84,34,92 lv=2
-wincraft: lava flow 84,34,90 lv=2
-wincraft: lava flow 84,34,93 lv=3
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 72s (ticks 7228)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water flow 82,34,85 lv=6
-wincraft: water flow 83,34,84 lv=6
-wincraft: water flow 82,34,86 lv=7
-wincraft: water flow 90,34,88 lv=5
-wincraft: water flow 92,34,87 lv=6
-wincraft: water flow 91,34,88 lv=6
-wincraft: water flow 83,34,89 lv=7
-wincraft: water flow 84,34,89 lv=6
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: particles fire on
-wincraft: prof 1636x1162 sky 2 clear 0 blocks 9 liquid 5 entities 0 resolve 1 total 17 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water lava contact cobblestone 83,34,90
-wincraft: water lava contact cobblestone 84,34,90
-wincraft: water flow 82,34,84 lv=7
-wincraft: water flow 81,34,85 lv=7
-wincraft: water flow 86,34,89 lv=4
-wincraft: water flow 88,34,89 lv=4
-wincraft: water flow 89,34,89 lv=5
-wincraft: water flow 90,34,89 lv=6
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 73s (ticks 7345)
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 10 liquid 7 entities 0 resolve 1 total 19 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: water flow 92,34,88 lv=7
-wincraft: water flow 91,34,89 lv=7
-wincraft: water flow 86,34,90 lv=5
-wincraft: water flow 89,34,90 lv=6
-wincraft: water flow 90,34,90 lv=7
-wincraft: water flow 86,34,91 lv=6
-wincraft: water flow 89,34,91 lv=7
-wincraft: water flow 86,34,92 lv=7
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 74s (ticks 7458)
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 3 entities 1 resolve 0 total 11 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: window raised pid 0
-wm: window raised id=28
-wincraft: pointer captured
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 75s (ticks 7592)
-log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0
-wincraft: render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)
-wincraft: render tex 16x16 bilinear mips 5 fast trilinear
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-wincraft: frame 818x581 render 818x581 aa fxaa full-res
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 77s (ticks 7701)
+wincraft: water flow 55,48,73 lv=1
+wincraft: water flow 55,48,71 lv=1
+wincraft: water flow 55,48,74 lv=2
+wincraft: water flow 55,48,75 lv=3
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 3 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -2198,45 +1954,18 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 61s (ticks 6124)
+log ring (most recent): wm: WinCraft opened from icon | wm: window opened from icon | wm: cursor resize 1 | wm: cursor resize 0
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: water flow 55,48,70 lv=2
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 7shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 78s (ticks 7801)
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 6 ticks10ms
 wincraft: fps 6shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -2250,18 +1979,17 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 79s (ticks 7905)
-wincraft: mob spawn chicken dist=19 x=99 y=34 z=97 px=83 py=34 pz=86 yaw=630 pitch=-15 light=14
-wincraft: sfx mob_chicken
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 62s (ticks 6237)
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2275,7 +2003,36 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+shell: cursor blink on
+wm: cursor resize 1
 wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: lava flow 50,48,77 lv=1
+wincraft: lava flow 51,48,76 lv=1
+wm: cursor resize 0
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 63s (ticks 6342)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2284,8 +2041,32 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 80s (ticks 8012)
-log ring (most recent): wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0 | key: '9' down (sc 0x0a)
+wincraft: particles fire on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 6 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 64s (ticks 6460)
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2303,24 +2084,17 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 6wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 65s (ticks 6576)
+log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 6 ticks10ms
+wincraft: fps 5wm: cursor resize 1
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+wincraft: lava flow 50,48,76 lv=2
 shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 81s (ticks 8116)
+wm: cursor resize 0
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2334,53 +2108,20 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 8wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 82s (ticks 8222)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mining block 1 need=36 tool=0
 wm: window raised pid 0
 wm: window raised id=28
+wincraft: pointer captured
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 7wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
+uptime: 66s (ticks 6685)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2389,12 +2130,15 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 83s (ticks 8330)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: cheat open
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -2404,6 +2148,36 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 67s (ticks 6789)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 68s (ticks 6893)
 wincraft: fps 5shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -2413,8 +2187,225 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 84s (ticks 8431)
+wincraft: mob spawn pig dist=18 x=66 y=53 z=61 px=51 py=45 pz=72 yaw=782 pitch=185 light=14
+wincraft: sfx mob_pig
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 0 liquid 0 entities 0 resolve 1 total 1 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mob move pig
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 2 liquid 1 entities 0 resolve 1 total 4 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 69s (ticks 6998)
+wincraft: fps 6shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 1 liquid 0 entities 0 resolve 2 total 3 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 71s (ticks 7108)
+log ring (most recent): wm: cursor resize 0 | wm: cursor resize 1 | wm: cursor resize 0 | key: '9' down (sc 0x0a)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wincraft: fps 6shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 1 liquid 0 entities 0 resolve 1 total 3 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 72s (ticks 7219)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 2 liquid 0 entities 0 resolve 1 total 3 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 73s (ticks 7324)
+wincraft: fps 6wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 1 entities 0 resolve 0 total 6 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 74s (ticks 7428)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wincraft: fps 6wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mining block 1 need=36 tool=0
+wm: window raised pid 0
+wm: window raised id=28
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat open
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 75s (ticks 7535)
+log ring (most recent): wm: cursor resize 1 | wm: cursor resize 0 | key: '9' down (sc 0x0a) | key: '/' down (sc 0x35)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 76s (ticks 7643)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2432,21 +2423,11 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
-wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 85s (ticks 8534)
-log ring (most recent): key: 's' down (sc 0x1f) | key: 's' down (sc 0x1f) | key: 'a' down (sc 0x1e) | key: 'a' down (sc 0x1e)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
 wincraft: cheat cmd /aa ssaa
 wincraft: cheat aa ssaa
 wincraft: render aa ssaa2x aniso on
@@ -2472,10 +2453,22 @@ WindClone serial console online (COM1)
 wincraft: render tex ssaa bilinear mip0 sharp
 wincraft: render fog distance 64pct horizon
 wincraft: render light color face sky cool block warm
-wincraft: render tex ssaa trilinear mip0 sharp
 wincraft: render prof sky clear blocks liquid entities resolve ticks10ms
-wincraft: frame 818x581 render 1636x1162 aa ssaa2x full-res
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 8 liquid 6 entities 0 resolve 2 total 17 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 77s (ticks 7758)
+shell: cursor blink off
+wincraft: fps 6wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2485,38 +2478,26 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 86s (ticks 8645)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 5 entities 0 resolve 1 total 13 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wincraft: cheat open
-shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 6 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+uptime: 78s (ticks 7869)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 87s (ticks 8770)
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 5 liquid 7 entities 0 resolve 1 total 14 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2526,39 +2507,7 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 88s (ticks 8883)
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 7 liquid 6 entities 1 resolve 1 total 16 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 90s (ticks 9000)
-log ring (most recent): key: ' ' down (sc 0x39) | key: '6' down (sc 0x07) | key: '0' down (sc 0x0b) | key: '0' down (sc 0x0b)
-shell: cursor blink on
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 7 entities 0 resolve 1 total 14 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2568,9 +2517,78 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 79s (ticks 7987)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 1 resolve 2 total 7 ticks10ms
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 1 resolve 1 total 6 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 80s (ticks 8088)
+log ring (most recent): key: 'e' down (sc 0x12) | key: 't' down (sc 0x14) | key: ' ' down (sc 0x39) | key: '6' down (sc 0x07)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 81s (ticks 8199)
+shell: cursor blink on
 wincraft: cheat cmd /time set 6000
 wincraft: cheat time 6000 night=0
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2578,10 +2596,36 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 91s (ticks 9111)
-shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wincraft: cheat open
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 6 liquid 7 entities 0 resolve 1 total 15 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 83s (ticks 8309)
+shell: cursor blink on
+wincraft: fps 6wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2591,42 +2635,40 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 1 resolve 0 total 6 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 84s (ticks 8428)
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 4 liquid 0 entities 0 resolve 1 total 5 ticks10ms
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 92s (ticks 9216)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 5 entities 0 resolve 2 total 13 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 93s (ticks 9327)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 5 entities 1 resolve 1 total 14 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
 wincraft: cheat cmd /seed 2024
 wincraft: world created seed=2024
 wincraft: biomes ocean=1575 beach=1075 plains=3126 forest=3656 desert=447 snow=5684 mountains=821
@@ -2643,11 +2685,13 @@ WindClone serial console online (COM1)
 wincraft: cheat seed set 2024
 wincraft: sfx step_grass
 wincraft: hud biome forest
-wincraft: fps 2wm: mica local backdrop fullres r=4 above=2
+wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
+uptime: 85s (ticks 8558)
+log ring (most recent): key: '0' down (sc 0x0b) | key: '2' down (sc 0x03) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c)
+shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2663,59 +2707,8 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 94s (ticks 9452)
-shell: cursor blink off
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 11 liquid 1 entities 0 resolve 1 total 14 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 95s (ticks 9552)
-log ring (most recent): key: '0' down (sc 0x0b) | key: '2' down (sc 0x03) | key: '4' down (sc 0x05) | key: code 10 down (sc 0x1c)
-shell: cursor blink off
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 13 liquid 0 entities 0 resolve 1 total 14 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 10 liquid 0 entities 0 resolve 1 total 12 ticks10ms
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 96s (ticks 9671)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 4shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2725,138 +2718,31 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: lava flow 48,30,69 lv=1
-wincraft: lava flow 46,30,69 lv=1
-wincraft: lava flow 47,30,70 lv=1
-wincraft: lava flow 47,30,68 lv=1
-wincraft: lava flow 48,30,70 lv=2
-wincraft: lava flow 48,30,68 lv=2
-wincraft: lava flow 47,30,71 lv=2
-wincraft: lava flow 47,30,72 lv=3
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 10 liquid 1 entities 0 resolve 1 total 13 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 97s (ticks 9785)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-78
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat open
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 11 liquid 1 entities 0 resolve 1 total 14 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 98s (ticks 9894)
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 1 entities 0 resolve 2 total 13 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 100s (ticks 10000)
-log ring (most recent): key: '4' down (sc 0x05) | key: '2' down (sc 0x03) | key: ' ' down (sc 0x39) | key: '3' down (sc 0x04)
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 8 liquid 1 entities 0 resolve 1 total 11 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 101s (ticks 10113)
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: cheat cmd /tp 42 31 65
-wincraft: cheat tp 42,31,65
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-78
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 10 liquid 1 entities 0 resolve 1 total 13 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 102s (ticks 10220)
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-38
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: fps 3shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 1 entities 0 resolve 1 total 11 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 103s (ticks 10340)
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 86s (ticks 8674)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -2865,6 +2751,7 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 87s (ticks 8792)
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -2874,15 +2761,50 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 104s (ticks 10457)
-shell: cursor blink off
-wincraft: lava flow 46,30,68 lv=2
-wincraft: lava flow 48,30,67 lv=3
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 9 liquid 0 entities 0 resolve 1 total 11 ticks10ms
+wincraft: lava flow 48,30,69 lv=1
+wincraft: lava flow 46,30,69 lv=1
+wincraft: lava flow 47,30,70 lv=1
+wincraft: lava flow 47,30,68 lv=1
+wincraft: lava flow 48,30,70 lv=2
+wincraft: lava flow 48,30,68 lv=2
+wincraft: lava flow 47,30,71 lv=2
+wincraft: lava flow 47,30,72 lv=3
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 10 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 89s (ticks 8908)
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 2 total 11 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-78
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat open
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2892,6 +2814,9 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 90s (ticks 9027)
+log ring (most recent): key: 'v' down (sc 0x2f) | key: '/' down (sc 0x35) | key: 't' down (sc 0x14) | key: 'p' down (sc 0x19)
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 13 liquid 2 entities 0 resolve 1 total 17 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2901,85 +2826,11 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 105s (ticks 10583)
-log ring (most recent): key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 9 ticks10ms
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wincraft: mob spawn chicken dist=36 x=37 y=32 z=30 px=42 py=31 pz=65 yaw=245 pitch=-38 light=12
-wincraft: sfx mob_chicken
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 11 liquid 1 entities 0 resolve 0 total 12 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 106s (ticks 10695)
 wincraft: fps 4shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 1 entities 0 resolve 1 total 12 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 107s (ticks 10798)
-wincraft: fps 3shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 9 liquid 1 entities 0 resolve 1 total 12 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 109s (ticks 10902)
-shell: cursor blink on
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -2989,13 +2840,49 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 91s (ticks 9141)
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 7 liquid 0 entities 1 resolve 0 total 9 ticks10ms
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 92s (ticks 9253)
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: cheat cmd /tp 42 31 65
+wincraft: cheat tp 42,31,65
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 110s (ticks 11025)
-log ring (most recent): key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-78
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3005,17 +2892,18 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 12 liquid 0 entities 0 resolve 1 total 14 ticks10ms
+uptime: 93s (ticks 9371)
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-38
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 11 ticks10ms
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 111s (ticks 11134)
 wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3025,8 +2913,79 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 2 total 9 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 94s (ticks 9488)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: lava flow 46,30,68 lv=2
+wincraft: lava flow 48,30,67 lv=3
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 12 liquid 1 entities 0 resolve 1 total 14 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 96s (ticks 9603)
+log ring (most recent): key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wincraft: mob spawn pig dist=22 x=63 y=26 z=73 px=42 py=31 pz=65 yaw=245 pitch=-38 light=14
+wincraft: sfx mob_pig
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: mob move pig
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 10 liquid 1 entities 0 resolve 2 total 14 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: mob avoids obstacle pig
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 97s (ticks 9728)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 0 entities 0 resolve 2 total 12 ticks10ms
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -3039,9 +2998,208 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 112s (ticks 11259)
+uptime: 98s (ticks 9847)
 shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 1 entities 0 resolve 1 total 11 ticks10ms
+wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 99s (ticks 9957)
+shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 1 entities 0 resolve 1 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 100s (ticks 10057)
+log ring (most recent): key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 1 blocks 9 liquid 0 entities 0 resolve 1 total 12 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 101s (ticks 10158)
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 102s (ticks 10277)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 10 liquid 1 entities 0 resolve 1 total 13 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 103s (ticks 10394)
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 9 ticks10ms
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 105s (ticks 10505)
+log ring (most recent): key: '5' down (sc 0x06) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink on
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-38
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 10 ticks10ms
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 106s (ticks 10617)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 6 liquid 1 entities 0 resolve 1 total 9 ticks10ms
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 107s (ticks 10743)
+wincraft: fps 3shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -3059,94 +3217,14 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 113s (ticks 11367)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-38
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 5 liquid 0 entities 1 resolve 0 total 7 ticks10ms
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 114s (ticks 11477)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 10 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 115s (ticks 11579)
-log ring (most recent): key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 6 liquid 1 entities 0 resolve 1 total 9 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 116s (ticks 11687)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
+uptime: 108s (ticks 10847)
 wincraft: view x=42 y=31 z=65 yaw=501 pitch=-38
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 6 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+wincraft: fps 4shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 1 resolve 1 total 9 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3155,18 +3233,137 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+shell: cursor blink on
 wincraft: view x=42 y=31 z=65 yaw=501 pitch=-12
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 117s (ticks 11795)
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 109s (ticks 10951)
+shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 110s (ticks 11060)
+log ring (most recent): key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink off
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 111s (ticks 11166)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 112s (ticks 11268)
+wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 2 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 113s (ticks 11382)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 1 resolve 1 total 7 ticks10ms
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 114s (ticks 11497)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 1 resolve 1 total 8 ticks10ms
 wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -3185,96 +3382,40 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 7 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 10 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 119s (ticks 11900)
-shell: cursor blink on
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+uptime: 116s (ticks 11609)
+log ring (most recent): key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: cheat open
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 120s (ticks 12001)
-log ring (most recent): key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
 shell: cursor blink on
-wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink off
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 121s (ticks 12107)
-shell: cursor blink on
+uptime: 117s (ticks 11726)
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 0 resolve 1 total 6 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 1 entities 0 resolve 1 total 7 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 122s (ticks 12215)
-wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
@@ -3293,17 +3434,17 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 123s (ticks 12316)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 1 resolve 1 total 10 ticks10ms
+uptime: 118s (ticks 11839)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 9 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3317,93 +3458,13 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 124s (ticks 12417)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 10 ticks10ms
-shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: cheat open
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 125s (ticks 12534)
-log ring (most recent): key: 'v' down (sc 0x2f) | key: '/' down (sc 0x35) | key: 't' down (sc 0x14) | key: 'i' down (sc 0x17)
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 8 liquid 0 entities 0 resolve 1 total 10 ticks10ms
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 8 liquid 1 entities 0 resolve 2 total 12 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 126s (ticks 12640)
+uptime: 119s (ticks 11945)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 1 entities 0 resolve 1 total 8 ticks10ms
 wincraft: fps 4shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 127s (ticks 12749)
-shell: cursor blink off
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
-shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3415,19 +3476,8 @@ WindClone serial console online (COM1)
 wincraft: cheat cmd /time set 18000
 wincraft: night
 wincraft: cheat time 18000 night=1
-wincraft: mob spawn creeper dist=13 x=44 y=33 z=78 px=42 py=31 pz=65 yaw=245 pitch=-12 light=3
-wincraft: sfx mob_creeper
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 128s (ticks 12865)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 11 ticks10ms
+wincraft: mob spawn zombie dist=22 x=25 y=41 z=49 px=42 py=31 pz=65 yaw=245 pitch=-12 light=1
+wincraft: sfx mob_zombie
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -3437,27 +3487,49 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: cheat open
-shell: cursor blink off
+uptime: 120s (ticks 12046)
+log ring (most recent): key: '0' down (sc 0x0b) | key: '0' down (sc 0x0b) | key: '0' down (sc 0x0b) | key: code 10 down (sc 0x1c)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 1 entities 0 resolve 2 total 13 ticks10ms
+wincraft: fps 3shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 129s (ticks 12968)
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: cheat open
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 121s (ticks 12165)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 0 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3467,9 +3539,7 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 130s (ticks 13070)
-log ring (most recent): key: 'o' down (sc 0x18) | key: 'l' down (sc 0x26) | key: 'd' down (sc 0x20) | key: ' ' down (sc 0x39)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 2 total 9 ticks10ms
+uptime: 122s (ticks 12268)
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3479,26 +3549,27 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 2 total 10 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 131s (ticks 13175)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 123s (ticks 12381)
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink on
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 10 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3507,18 +3578,7 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 10 ticks10ms
 shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 132s (ticks 13288)
-wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3529,209 +3589,9 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 124s (ticks 12491)
 wincraft: view x=42 y=31 z=65 yaw=245 pitch=-12
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 6 liquid 1 entities 1 resolve 0 total 9 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-62
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 134s (ticks 13405)
-shell: cursor blink on
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 0 total 9 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-mouse: right button down
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 135s (ticks 13517)
-log ring (most recent): key: '6' down (sc 0x07) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 2 total 11 ticks10ms
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: mob move chicken
-wincraft: prof 1636x1162 sky 1 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 10 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 136s (ticks 13635)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 0 entities 0 resolve 1 total 10 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 137s (ticks 13745)
-wincraft: fps 4shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 138s (ticks 13861)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 1 resolve 0 total 8 ticks10ms
-wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-mouse: right button down
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 7 liquid 1 entities 0 resolve 1 total 10 ticks10ms
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 139s (ticks 13963)
-wincraft: fps 4wincraft: block placed 47 at 42,31,67
-wincraft: sfx place_stone
-wincraft: torch light 14 at 42,31,67
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 140s (ticks 14080)
-log ring (most recent): key: '6' down (sc 0x07) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: particles smoke on
-wincraft: prof 1636x1162 sky 0 clear 1 blocks 8 liquid 0 entities 0 resolve 1 total 10 ticks10ms
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 141s (ticks 14194)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -3741,17 +3601,221 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-62
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
-mouse: right button down
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 1 resolve 1 total 10 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 1 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 126s (ticks 12609)
+log ring (most recent): key: '6' down (sc 0x07) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink on
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+mouse: right button down
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 1 entities 0 resolve 1 total 10 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 127s (ticks 12718)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 128s (ticks 12834)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 1 resolve 0 total 9 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 129s (ticks 12944)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 0 entities 0 resolve 1 total 10 ticks10ms
+wincraft: fps 4shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 130s (ticks 13059)
+log ring (most recent): key: '6' down (sc 0x07) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink off
+wincraft: fps 5wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 5 liquid 0 entities 1 resolve 0 total 6 ticks10ms
+shell: cursor blink on
+mouse: right button down
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: block placed 47 at 42,31,67
+wincraft: sfx place_stone
+wincraft: torch light 14 at 42,31,67
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: particles smoke on
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 131s (ticks 13166)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 132s (ticks 13287)
+wincraft: fps 4shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 6 liquid 0 entities 0 resolve 1 total 8 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 133s (ticks 13394)
+wincraft: fps 4shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+mouse: right button down
+gfx: flip 1 rects, 786432 px
+wm: frame painted
 wincraft: block placed 22 at 45,31,68
 wincraft: sfx place_stone
 wincraft: torch light 14 at 45,31,68
@@ -3759,18 +3823,18 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 143s (ticks 14318)
-shell: cursor blink on
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 6 liquid 0 entities 0 resolve 1 total 7 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 134s (ticks 13496)
+wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3779,18 +3843,12 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 144s (ticks 14430)
-wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
 shell: cursor blink off
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 7 liquid 0 entities 0 resolve 1 total 8 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
@@ -3799,59 +3857,64 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 145s (ticks 14547)
+uptime: 136s (ticks 13603)
 log ring (most recent): key: '6' down (sc 0x07) | key: code 10 down (sc 0x1c) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 0 entities 1 resolve 1 total 12 ticks10ms
-wincraft: fps 4shell: cursor blink off
+wincraft: fps 4shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 1 clear 0 blocks 10 liquid 0 entities 0 resolve 1 total 12 ticks10ms
+shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 137s (ticks 13718)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: view x=42 y=31 z=65 yaw=245 pitch=-62
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: view x=42 y=31 z=65 yaw=245 pitch=-55
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 11 liquid 1 entities 0 resolve 1 total 13 ticks10ms
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 8 liquid 0 entities 0 resolve 1 total 9 ticks10ms
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 146s (ticks 14665)
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wincraft: view x=42 y=31 z=65 yaw=245 pitch=-55
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 138s (ticks 13834)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 1 entities 0 resolve 2 total 12 ticks10ms
 wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-shell: cursor blink on
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 11 liquid 0 entities 1 resolve 1 total 13 ticks10ms
 shell: cursor blink off
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
@@ -3861,51 +3924,63 @@ WindClone serial console online (COM1)
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 147s (ticks 14791)
-wincraft: fps 3shell: cursor blink on
+shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
+uptime: 139s (ticks 13942)
+wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 0 entities 0 resolve 1 total 11 ticks10ms
+wincraft: fps 3shell: cursor blink off
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wincraft: prof 1636x1162 sky 0 clear 1 blocks 9 liquid 0 entities 1 resolve 1 total 12 ticks10ms
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 140s (ticks 14061)
+log ring (most recent): key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
+shell: cursor blink off
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+wm: mica local backdrop fullres r=4 above=2
+wm: mica local backdrop fullres r=4 above=0
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 wincraft: prof 1636x1162 sky 0 clear 0 blocks 9 liquid 0 entities 1 resolve 1 total 11 ticks10ms
-shell: cursor blink off
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 149s (ticks 14901)
-shell: cursor blink on
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
 shell: cursor blink off
-wincraft: prof 1636x1162 sky 0 clear 0 blocks 10 liquid 0 entities 0 resolve 1 total 11 ticks10ms
 wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-wm: mica local backdrop fullres r=4 above=2
+uptime: 141s (ticks 14180)
+wincraft: fps 4wm: mica local backdrop fullres r=4 above=2
 wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-uptime: 150s (ticks 15009)
-log ring (most recent): key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f) | key: 'v' down (sc 0x2f)
-shell: cursor blink on
-wincraft: fps 3wm: mica local backdrop fullres r=4 above=2
-wm: mica local backdrop fullres r=4 above=0
-gfx: flip 1 rects, 786432 px
-wm: frame painted
 
