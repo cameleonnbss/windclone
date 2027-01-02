@@ -1507,9 +1507,6 @@ static int ex_assoc_load(const char *ext);
 static void ex_assoc_save(const char *ext, int idx);
 static void ex_open_file(const char *full)
 {
-    char cmd[128];
-    int n = 0;
-
     klog("wm: explorer open %s", full);
 
     /* Network file: download to /Téléchargements. */
@@ -1535,6 +1532,33 @@ static void ex_open_file(const char *full)
         serial_write(full + 4);
         serial_write("\n");
         return;
+    }
+
+    /* Missing or unreadable files get a clear message, never a crash or a
+     * silent fallback to the wrong editor. */
+    if (!vfs_exists(full)) {
+        serial_write("wm: assoc missing ");
+        serial_write(full);
+        serial_write("\n");
+        klog("wm: assoc missing %s", full);
+        desktop_show_message("Fichier introuvable",
+                             "Le fichier n'existe plus. Il a ete deplace ou supprime.");
+        ex_status_set(tr("Fichier introuvable"));
+        return;
+    }
+    {
+        int64_t rfd = vfs_open(full);
+        if (rfd < 0) {
+            serial_write("wm: assoc unreadable ");
+            serial_write(full);
+            serial_write("\n");
+            klog("wm: assoc unreadable %s", full);
+            desktop_show_message("Fichier illisible",
+                                 "Impossible de lire ce fichier. Verifiez ses droits d'acces.");
+            ex_status_set(tr("Fichier illisible"));
+            return;
+        }
+        vfs_close((int)rfd);
     }
 
     if (ex_ends_with(full, ".exe")) {
@@ -1622,138 +1646,43 @@ static void ex_open_file(const char *full)
         return;
     }
 
-    /* Persisted tr("Ouvrir avec") choice. */
+    /* Shared associations: /assoc.ini first, then the built-in defaults
+     * (.txt Bloc-notes, .bmp Paint, .png/.jpg Photos). */
     {
         char ext[16]; ex_ext_of(full, ext, sizeof ext);
-        int a = ex_assoc_load(ext);
-        if (a >= 0 && a <= 4) {
-            const char *f = full;
-            if (a == 0) { desktop_open_note(f); ex_status_set(tr("Bloc-notes ouvert")); }
-            else if (a == 1) { desktop_open_wordpad(f); ex_status_set(tr("WordPad ouvert")); }
-            else if (a == 2) { desktop_open_photo(f); ex_status_set(tr("Photos ouvert")); }
-            else if (a == 3) { desktop_open_media(f); ex_status_set(tr("Lecteur ouvert")); }
-            else if (a == 4) { desktop_open_pdf(f); ex_status_set(tr("PDF ouvert")); }
-            serial_write("wm: explorer openwith assoc\n");
+        const char *bare = ext[0] == '.' ? ext + 1 : ext;
+        int app = explorer_assoc_effective(ext);
+        if (app >= 0) {
+            serial_write("wm: assoc ");
+            serial_write(bare);
+            serial_write(" ");
+            serial_write(explorer_assoc_key(app));
+            serial_write(" ");
+            serial_write(full);
+            serial_write("\n");
+            klog("wm: assoc %s %s %s", bare, explorer_assoc_key(app), full);
+            if (app == 0) {
+                serial_write("wm: explorer notewin ");
+                serial_write(full);
+                serial_write("\n");
+                desktop_open_note(full);
+                ex_status_set(tr("Bloc-notes ouvert"));
+            } else if (app == 1) {
+                desktop_open_paint(full);
+                ex_status_set(tr("Paint ouvert"));
+            } else if (app == 2) {
+                desktop_open_photo(full);
+                ex_status_set(tr("photos_title"));
+            } else if (app == 3) {
+                desktop_launch_file_with(full, 3);
+                ex_status_set(tr("Editeur ouvert"));
+            }
             return;
         }
     }
 
-    /* Default apps chosen in Settings apply to every configured extension. */
-    {
-        int kind = -1;
-        const char *ext_nm = NULL;
-        if (ex_ends_with(full, ".txt")) { kind = 0; ext_nm = "txt"; }
-        else if (ex_ends_with(full, ".png")) { kind = 1; ext_nm = "png"; }
-        else if (ex_ends_with(full, ".mp4")) { kind = 2; ext_nm = "mp4"; }
-        else if (ex_ends_with(full, ".md")) { kind = 3; ext_nm = "md"; }
-        else if (ex_ends_with(full, ".csv")) { kind = 4; ext_nm = "csv"; }
-        else if (ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) { kind = 5; ext_nm = "jpg"; }
-        else if (ex_ends_with(full, ".bmp")) { kind = 6; ext_nm = "bmp"; }
-        else if (ex_ends_with(full, ".pdf")) { kind = 7; ext_nm = "pdf"; }
-        else if (ex_ends_with(full, ".zip")) { kind = 8; ext_nm = "zip"; }
-        else if (ex_ends_with(full, ".html") || ex_ends_with(full, ".htm")) { kind = 9; ext_nm = "html"; }
-        if (kind >= 0) {
-            int app = settings_default_app(kind);
-            if (kind == 0) {
-                serial_write("wm: explorer default app txt ");
-                serial_write(app == 1 ? "wordpad\n" : "note\n");
-                if (app == 1) {
-                    desktop_open_wordpad(full);
-                    ex_status_set(tr("WordPad ouvert"));
-                    return;
-                }
-            } else if (kind == 1) {
-                serial_write("wm: explorer default app png ");
-                serial_write(app == 1 ? "photos\n" : "paint\n");
-                if (app == 1) {
-                    desktop_open_photo(full);
-                    ex_status_set(tr("photos_title"));
-                    return;
-                }
-            } else if (kind == 2) {
-                serial_write("wm: explorer default app mp4 ");
-                serial_write(app == 1 ? "media\n" : "vidplay\n");
-                if (app == 1) {
-                    desktop_open_media(full);
-                    ex_status_set(tr("Lecteur multimedia ouvert"));
-                    return;
-                }
-            } else if (kind == 3 || kind == 4) {
-                serial_write("wm: explorer default app "); serial_write(ext_nm);
-                serial_write(app == 1 ? " wordpad\n" : " note\n");
-                if (app == 1) {
-                    desktop_open_wordpad(full);
-                    ex_status_set(tr("WordPad ouvert"));
-                    return;
-                }
-                desktop_open_note(full);
-                ex_status_set(tr("Bloc-notes ouvert"));
-                return;
-            } else if (kind == 5 || kind == 6) {
-                serial_write("wm: explorer default app "); serial_write(ext_nm);
-                serial_write(app == 1 ? " photos\n" : " paint\n");
-                if (app == 1) {
-                    desktop_open_photo(full);
-                    ex_status_set(tr("photos_title"));
-                    return;
-                }
-                desktop_open_paint(full);
-                ex_status_set(tr("Paint ouvert"));
-                return;
-            } else if (kind == 7) {
-                serial_write("wm: explorer default app pdf ");
-                serial_write(app == 1 ? "note\n" : "pdf\n");
-                if (app == 1) {
-                    desktop_open_note(full);
-                    ex_status_set(tr("Bloc-notes ouvert"));
-                    return;
-                }
-                desktop_open_pdf(full);
-                ex_status_set(tr("Visionneuse PDF ouverte"));
-                serial_write("wm: explorer pdf ");
-                serial_write(full);
-                serial_write("\n");
-                return;
-            } else if (kind == 9) {
-                serial_write("wm: explorer default app html ");
-                serial_write(app == 1 ? "note\n" : "browser\n");
-                if (app == 1) {
-                    desktop_open_note(full);
-                    ex_status_set(tr("Bloc-notes ouvert"));
-                    return;
-                }
-                desktop_open_help_html(full);
-                ex_status_set(tr("Navigateur ouvert"));
-                return;
-            } else if (kind == 8) {
-                serial_write("wm: explorer default app zip ");
-                serial_write(app == 1 ? "explorer\n" : "unzip\n");
-                if (app == 1) {
-                    char parent[128]; int pn = 0;
-                    const char *last = full;
-                    for (const char *q = full; *q; q++) if (*q == '/') last = q + 1;
-                    while (full + pn < last && pn < (int)sizeof parent - 1) {
-                        parent[pn] = full[pn]; pn++;
-                    }
-                    if (pn == 0) parent[pn++] = '/';
-                    parent[pn] = '\0';
-                    ex_open_at_do(parent);
-                    ex_status_set(tr("Dossier de l'archive ouvert"));
-                    return;
-                }
-            }
-        }
-    }
-
-    if (ex_ends_with(full, ".txt")) {
-        /* open in the graphical notepad */
-        desktop_open_note(full);
-        ex_status_set(tr("Bloc-notes ouvert"));
-        serial_write("wm: explorer notewin ");
-        serial_write(full);
-        serial_write("\n");
-        return;
-    } else if (ex_ends_with(full, ".rtf")) {
+    /* Legacy formats without a chooser entry keep their dedicated app. */
+    if (ex_ends_with(full, ".rtf")) {
         desktop_open_wordpad(full);
         ex_status_set(tr("wordpad_title"));
         serial_write("wm: explorer wordpad ");
@@ -1788,42 +1717,23 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
-    } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png")) {
-        /* Open in Paint, which loads the image. */
-        desktop_open_paint(full);
-        ex_status_set(tr("Paint ouvert"));
-        serial_write("wm: explorer paint ");
-        serial_write(full);
-        serial_write("\n");
+    } else if (ex_ends_with(full, ".md") || ex_ends_with(full, ".csv")) {
+        desktop_open_note(full);
+        ex_status_set(tr("Bloc-notes ouvert"));
         return;
-    } else if (ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
-        /* Open in the real Photos window. */
-        desktop_open_photo(full);
-        ex_status_set(tr("photos_title"));
-        serial_write("wm: explorer photos ");
-        serial_write(full);
-        serial_write("\n");
+    } else if (ex_ends_with(full, ".html") || ex_ends_with(full, ".htm")) {
+        desktop_open_help_html(full);
+        ex_status_set(tr("Navigateur ouvert"));
         return;
-    } else if (ex_ends_with(full, ".zip")) {
-        const char *u = "unzip /";
-        while (*u) cmd[n++] = *u++;
-        while (*full) cmd[n++] = *full++;
-        const char *t = " /tmp";
-        while (*t) cmd[n++] = *t++;
-    } else {
-        const char *verb = (ex_ends_with(full, ".bmp") ||
-                            ex_ends_with(full, ".png") ||
-                            ex_ends_with(full, ".jpg") ||
-                            ex_ends_with(full, ".jpeg"))
-                           ? "imgview /" : "view /";
-        while (*verb) cmd[n++] = *verb++;
-        while (*full) cmd[n++] = *full++;
     }
-    cmd[n] = '\0';
-    shell_exec_line(cmd);
-    serial_write("wm: explorer exec ");
-    serial_write(cmd);
+
+    /* Unknown type: "Ouvrir avec" dialog, logged and clearly marked. */
+    serial_write("wm: assoc unknown ");
+    serial_write(full);
     serial_write("\n");
+    klog("wm: assoc unknown %s", full);
+    desktop_open_with_dialog(full, 0);
+    ex_status_set(tr("Choisir une application"));
 }
 
 #define EX_STATE "/explorer.ini"
@@ -2981,9 +2891,8 @@ static void ex_open_with(int idx)
 {
     if (idx < 0 || idx >= ex_count) return;
     ex_copy(ex_openwith_file, (int)sizeof ex_openwith_file, ex_rows[idx].full);
-    ex_openwith = 1;
     ex_status_set(tr("Choisir une application"));
-    klog("wm: explorer open with %s", ex_openwith_file);
+    desktop_open_with_dialog(ex_openwith_file, 0);
 }
 
 static void ex_ext_of(const char *path, char *out, int cap)
@@ -2997,72 +2906,141 @@ static void ex_ext_of(const char *path, char *out, int cap)
     out[j] = '\0';
 }
 
-static int ex_assoc_load(const char *ext)
+#define EX_ASSOC_MAX 32
+struct ex_assoc_kv { char ext[16]; int app; };
+static const char *const ex_assoc_names[4] = {
+    "Bloc-notes", "Paint", "Photos", "Éditeur du terminal"
+};
+static const char *const ex_assoc_keys[4] = { "note", "paint", "photos", "terminal" };
+
+static void ex_assoc_norm(const char *ext, char *out, int cap)
 {
-    char buf[1024]; int len = state_load("/assoc.ini", buf, sizeof buf);
-    if (len < 0) return -1;
+    int i = 0, o = 0;
+    if (!ext) { if (cap > 0) out[0] = '\0'; return; }
+    while (ext[i] == '.') i++;
+    while (ext[i] && o < cap - 1) {
+        char c = ext[i++];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '=') break;
+        out[o++] = c;
+    }
+    out[o] = '\0';
+}
+
+static int ex_assoc_parse_app(const char *v)
+{
+    while (*v == ' ' || *v == '\t') v++;
+    char tmp[48]; int n = 0;
+    while (*v && *v != '\r' && *v != '\n' && n < 47) tmp[n++] = *v++;
+    while (n > 0 && (tmp[n-1] == ' ' || tmp[n-1] == '\t')) n--;
+    tmp[n] = '\0';
+    if (n == 0) return -1;
+    if (n == 1 && tmp[0] >= '0' && tmp[0] <= '3') return tmp[0] - '0';
+    for (int i = 0; i < 4; i++)
+        if (strcmp(tmp, ex_assoc_names[i]) == 0 || strcmp(tmp, ex_assoc_keys[i]) == 0)
+            return i;
+    if (strcmp(tmp, "WordPad") == 0) return 0;
+    return -1;
+}
+
+static int ex_assoc_read(struct ex_assoc_kv *ents, int max)
+{
+    char buf[2048];
+    int len = state_load("/assoc.ini", buf, (int)sizeof buf);
+    if (len < 0) return 0;
     buf[len] = '\0';
-    char line[64]; int li = 0, i = 0;
-    while (1) {
+    int n = 0, li = 0;
+    char line[96];
+    for (int i = 0; ; i++) {
         if (buf[i] == '\n' || buf[i] == '\0') {
             line[li] = '\0';
-            /* parse ext=idx */
-            char *eq = 0; for (int k = 0; line[k]; k++) if (line[k] == '=') { eq = &line[k]; break; }
+            li = 0;
+            char *eq = 0;
+            for (int k = 0; line[k]; k++) if (line[k] == '=') { eq = &line[k]; break; }
             if (eq) {
                 *eq = '\0';
-                if (strcmp(line, ext) == 0) {
-                    int idx = 0; for (char *q = eq + 1; *q >= '0' && *q <= '9'; q++) idx = idx*10 + (*q - '0');
-                    return idx;
+                char ext[16]; ex_assoc_norm(line, ext, (int)sizeof ext);
+                int app = ex_assoc_parse_app(eq + 1);
+                if (ext[0] && app >= 0) {
+                    int found = -1;
+                    for (int k = 0; k < n; k++)
+                        if (strcmp(ents[k].ext, ext) == 0) { found = k; break; }
+                    if (found >= 0) ents[found].app = app;
+                    else if (n < max) {
+                        int el = 0;
+                        while (ext[el] && el < 15) { ents[n].ext[el] = ext[el]; el++; }
+                        ents[n].ext[el] = '\0';
+                        ents[n].app = app;
+                        n++;
+                    }
                 }
             }
-            li = 0;
             if (buf[i] == '\0') break;
-            i++;
             continue;
         }
-        if (li < 63) line[li++] = buf[i];
-        i++;
+        if (buf[i] != '\r' && li < 94) line[li++] = buf[i];
     }
+    return n;
+}
+
+static void ex_assoc_write(struct ex_assoc_kv *ents, int n)
+{
+    char out[2048]; int on = 0;
+    for (int i = 0; i < n; i++) {
+        int app = ents[i].app;
+        if (app < 0 || app > 3) continue;
+        const char *ext = ents[i].ext;
+        const char *nm = ex_assoc_names[app];
+        for (int k = 0; ext[k] && on < (int)sizeof out - 64; k++) out[on++] = ext[k];
+        out[on++] = '=';
+        for (int k = 0; nm[k] && on < (int)sizeof out - 2; k++) out[on++] = nm[k];
+        out[on++] = '\n';
+    }
+    out[on] = '\0';
+    state_save("/assoc.ini", out, on);
+}
+
+static int ex_assoc_load(const char *ext)
+{
+    char key[16]; ex_assoc_norm(ext, key, (int)sizeof key);
+    if (!key[0]) return -1;
+    struct ex_assoc_kv ents[EX_ASSOC_MAX];
+    int n = ex_assoc_read(ents, EX_ASSOC_MAX);
+    for (int i = 0; i < n; i++)
+        if (strcmp(ents[i].ext, key) == 0) return ents[i].app;
     return -1;
 }
 
 static void ex_assoc_save(const char *ext, int idx)
 {
-    char buf[1024]; int len = state_load("/assoc.ini", buf, sizeof buf);
-    char out[1024]; int on = 0;
-    if (len >= 0) {
-        buf[len] = '\0';
-        /* copy lines except matching ext */
-        char line[64]; int li = 0, i = 0;
-        while (1) {
-            if (buf[i] == '\n' || buf[i] == '\0') {
-                line[li] = '\0';
-                char *eq = 0; for (int k = 0; line[k]; k++) if (line[k] == '=') { eq = &line[k]; break; }
-                int skip = 0;
-                if (eq) { *eq = '\0'; if (strcmp(line, ext) == 0) skip = 1; *eq = '='; }
-                if (!skip && line[0]) {
-                    for (int k = 0; line[k]; k++) out[on++] = line[k];
-                    out[on++] = '\n';
-                }
-                li = 0;
-                if (buf[i] == '\0') break;
-                i++;
-                continue;
-            }
-            if (li < 63) line[li++] = buf[i];
-            i++;
+    char key[16]; ex_assoc_norm(ext, key, (int)sizeof key);
+    if (!key[0]) return;
+    struct ex_assoc_kv ents[EX_ASSOC_MAX];
+    int n = ex_assoc_read(ents, EX_ASSOC_MAX);
+    int found = -1;
+    for (int i = 0; i < n; i++)
+        if (strcmp(ents[i].ext, key) == 0) { found = i; break; }
+    if (idx < 0) {
+        if (found >= 0) {
+            for (int i = found; i < n - 1; i++) ents[i] = ents[i + 1];
+            n--;
+        }
+    } else if (idx <= 3) {
+        if (found >= 0) ents[found].app = idx;
+        else if (n < EX_ASSOC_MAX) {
+            int el = 0;
+            while (key[el] && el < 15) { ents[n].ext[el] = key[el]; el++; }
+            ents[n].ext[el] = '\0';
+            ents[n].app = idx;
+            n++;
         }
     }
-    /* append new */
-    for (int k = 0; ext[k]; k++) out[on++] = ext[k];
-    out[on++] = '=';
-    char num[8]; int ni = 0, v = idx;
-    if (v == 0) num[ni++] = '0'; else { char t[8]; int tn=0; while (v) { t[tn++] = (char)('0' + v%10); v/=10; } while (tn) num[ni++] = t[--tn]; }
-    num[ni] = '\0';
-    for (int k = 0; num[k]; k++) out[on++] = num[k];
-    out[on++] = '\n';
-    out[on] = '\0';
-    state_save("/assoc.ini", out, on);
+    ex_assoc_write(ents, n);
+    serial_write("assoc: saved ");
+    serial_write(key);
+    serial_write("=");
+    serial_write(idx >= 0 && idx <= 3 ? ex_assoc_names[idx] : "default");
+    serial_write("\n");
 }
 
 int explorer_assoc_get(const char *ext)
@@ -3073,6 +3051,50 @@ int explorer_assoc_get(const char *ext)
 void explorer_assoc_set(const char *ext, int app)
 {
     ex_assoc_save(ext, app);
+}
+
+void explorer_assoc_clear(const char *ext)
+{
+    ex_assoc_save(ext, -1);
+}
+
+void explorer_assoc_reset(void)
+{
+    state_remove("/assoc.ini");
+    serial_write("assoc: reset\n");
+}
+
+const char *explorer_assoc_name(int app)
+{
+    return (app >= 0 && app <= 3) ? ex_assoc_names[app] : "";
+}
+
+const char *explorer_assoc_key(int app)
+{
+    return (app >= 0 && app <= 3) ? ex_assoc_keys[app] : "";
+}
+
+int explorer_assoc_effective(const char *ext)
+{
+    int a = ex_assoc_load(ext);
+    if (a >= 0) return a;
+    char key[16]; ex_assoc_norm(ext, key, (int)sizeof key);
+    if (strcmp(key, "txt") == 0) return 0;
+    if (strcmp(key, "bmp") == 0) return 1;
+    if (strcmp(key, "png") == 0 || strcmp(key, "jpg") == 0 || strcmp(key, "jpeg") == 0) return 2;
+    return -1;
+}
+
+int explorer_assoc_entry(int index, char *ext, int cap, int *app)
+{
+    struct ex_assoc_kv ents[EX_ASSOC_MAX];
+    int n = ex_assoc_read(ents, EX_ASSOC_MAX);
+    if (index < 0 || index >= n) return -1;
+    int o = 0;
+    while (ents[index].ext[o] && o < cap - 1) { ext[o] = ents[index].ext[o]; o++; }
+    ext[o] = '\0';
+    if (app) *app = ents[index].app;
+    return 0;
 }
 
 static void ex_rename(void)
@@ -7033,7 +7055,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
             gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
             gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
             gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-            const char *items[18] = { tr("exp_ctx_open"), tr("exp_ctx_open_with"), tr("exp_ctx_copy"), tr("exp_ctx_cut"), tr("exp_ctx_paste"), tr("exp_ctx_rename"), tr("exp_ctx_delete"), tr("exp_ctx_properties"), tr("exp_ctx_new_folder"), tr("exp_ctx_new_text"), tr("exp_ctx_pin_taskbar"), tr("exp_ctx_refresh"), tr("exp_ctx_view"), tr("exp_ctx_send_to"), tr("exp_ctx_copy_path"), tr("exp_ctx_pin_quick"), tr("exp_ctx_open_terminal"), tr("exp_ctx_open_cmd") };
+            const char *items[18] = { tr("exp_ctx_open"), "Ouvrir avec...", tr("exp_ctx_copy"), tr("exp_ctx_cut"), tr("exp_ctx_paste"), tr("exp_ctx_rename"), tr("exp_ctx_delete"), tr("exp_ctx_properties"), tr("exp_ctx_new_folder"), tr("exp_ctx_new_text"), tr("exp_ctx_pin_taskbar"), tr("exp_ctx_refresh"), tr("exp_ctx_view"), tr("exp_ctx_send_to"), tr("exp_ctx_copy_path"), tr("exp_ctx_pin_quick"), tr("exp_ctx_open_terminal"), tr("exp_ctx_open_cmd") };
             for (int i = 0; i < nctx; i++) {
                 int iy = y + myr + 4 + i * item_h;
                 if (ex_ctx_kbd && ex_ctx_sel == i && !ex_ctx_view && !ex_ctx_send)
@@ -7057,6 +7079,12 @@ static void explorer_draw_body(int x, int y, int w, int h)
                 }
                 gfx_text_ui(x + mxr + (ci >= 0 ? 30 : 10), iy + 5, items[i],
                             (i == 4 && fileclip_count() <= 0) ? C_MUTED_CHROME : C_INK_CHROME);
+                if (i == 0 && ex_ctx_idx >= 0 && ex_ctx_idx < ex_count && !ex_rows[ex_ctx_idx].dir) {
+                    char eb[16]; ex_ext_of(ex_rows[ex_ctx_idx].full, eb, (int)sizeof eb);
+                    int da = explorer_assoc_effective(eb);
+                    if (da >= 0)
+                        gfx_text_ui_bold(x + mxr + 62, iy + 5, explorer_assoc_name(da), C_INK_CHROME);
+                }
                 if (i == 12 || i == 13)
                     gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
             }
@@ -9226,6 +9254,14 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     if (idx >= 0) {
         serial_write(" ");
         serial_write(ex_rows[idx].name);
+    }
+    if (idx >= 0 && idx < ex_count && !ex_rows[idx].dir) {
+        char eb[16]; ex_ext_of(ex_rows[idx].full, eb, (int)sizeof eb);
+        int da = explorer_assoc_effective(eb);
+        if (da >= 0) {
+            serial_write(" default=");
+            serial_write(explorer_assoc_key(da));
+        }
     }
     serial_write("\n");
     return 1;

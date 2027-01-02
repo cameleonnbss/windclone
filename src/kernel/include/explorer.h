@@ -121,9 +121,16 @@ int  explorer_tab_drop_hit_inst(int inst, int x, int y, int mx, int my,
                                 int *hx, int *hy, int *hw, int *hh);
 void explorer_tab_drop_activate_inst(int inst, int tab_idx);
 
-/* Persisted "Ouvrir avec" association table (/assoc.ini), shared with the desktop. */
-int  explorer_assoc_get(const char *ext);
-void explorer_assoc_set(const char *ext, int app);
+/* Persisted "Ouvrir avec" association table (/assoc.ini), readable text
+ * ("txt=Bloc-notes"), shared by Explorer, desktop double-click and Settings. */
+int  explorer_assoc_get(const char *ext);          /* explicit choice or -1 */
+void explorer_assoc_set(const char *ext, int app); /* app 0..3 */
+void explorer_assoc_clear(const char *ext);
+void explorer_assoc_reset(void);
+int  explorer_assoc_effective(const char *ext);    /* explicit, else default */
+const char *explorer_assoc_name(int app);
+const char *explorer_assoc_key(int app);
+int  explorer_assoc_entry(int index, char *ext, int cap, int *app);
 
 /* Shared file history (desktop + every Explorer window): Ctrl+Z / Ctrl+Y. */
 enum { EX_H_NONE = 0, EX_H_RENAME, EX_H_MOVE, EX_H_RECYCLE, EX_H_COPY };

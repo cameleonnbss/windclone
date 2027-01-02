@@ -14399,6 +14399,361 @@ def run_trashwindow_scenario(iso, shot=None):
 
 
 
+
+def run_openwith_scenario(iso, shot=None):
+    """File associations and "Ouvrir avec" like Windows: double-click .txt ->
+    Notepad, .png/.jpg -> Photos, .bmp -> Paint, .exe launches, folder opens in
+    Explorer; unknown type -> dialog with always-use checkbox, stored in readable
+    /assoc.ini, survives reboot, editable in Settings and Reset; context menu
+    shows Ouvrir, Ouvrir avec... and bold default app; missing/unreadable files
+    get a clear message; empty file opens cleanly."""
+    disk = _fresh_disk("openwith")
+    log1, mon1, qmp1 = ("/tmp/wc-openwith-boot1.log",
+                        "/tmp/wc-openwith-boot1-mon", "/tmp/wc-openwith-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=30):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        # Close the boot About box but keep the terminal for seeding and proofs.
+        mon.click(493, 104)
+        time.sleep(0.35)
+        seed = [
+            ("md /docs/Assoc\n", r"shell: md docs/Assoc"),
+            ("md /docs/Assoc/Dossier\n", r"shell: md docs/Assoc/Dossier"),
+            ("echo bonjour-assoc-12345 > /docs/Assoc/Note.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo donnees-inconnues > /docs/Assoc/Fichier.dat\n", r"shell: redirect closed fd \d+"),
+            ("echo /docs/Assoc/Inexistant.txt > /Bureau/Raccourci.lnk\n", r"shell: redirect closed fd \d+"),
+            ("echo secret-illisible > /docs/Assoc/Illisible.txt\n", r"shell: redirect closed fd \d+"),
+            ("copy /Images/foret.png /docs/Assoc/Photo.png\n", r"shell: copied /Images/foret\.png -> /docs/Assoc/Photo\.png \(\d+ bytes\)"),
+            ("copy /Images/aube.png /docs/Assoc/Image.jpg\n", r"shell: copied /Images/aube\.png -> /docs/Assoc/Image\.jpg \(\d+ bytes\)"),
+            ("copy /src/logo.bmp /docs/Assoc/Image.bmp\n", r"shell: copied /src/logo\.bmp -> /docs/Assoc/Image\.bmp \(\d+ bytes\)"),
+            ("copy /src/pe42.exe /docs/Assoc/Programme.exe\n", r"shell: copied /src/pe42\.exe -> /docs/Assoc/Programme\.exe \(\d+ bytes\)"),
+            ("touch /docs/Assoc/Vide.txt\n", r"shell: touch exited with 0"),
+            ("chmod 000 /docs/Assoc/Illisible.txt\n", r"shell: chmod exited with 0"),
+        ]
+        for cmd, pat in seed:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.15)
+
+        # Open Explorer on docs/Assoc (9 entries: Dossier + 8 files).
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Assoc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address docs/Assoc", 20)
+        wait_after(mark, r"wm: explorer rows 9", 20)
+        time.sleep(0.5)
+
+        def row_index(name, rows_hint=9, x=300):
+            mon.click(350, 75)                 # raise Explorer title bar
+            time.sleep(0.25)
+
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return ss[-1].strip() if ss else None
+            for i in range(rows_hint):
+                prev = cur_sel()
+                mon.click(x, 245 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.2)
+                    cur = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("openwith: row %r not found" % name)
+
+        def open_row(name, rows_hint=9):
+            i = row_index(name, rows_hint)
+            mark = _log_size(log1)
+            mon.double_click(300, 245 + i * 26)
+            return mark
+
+        # Folder double-click opens it in Explorer.
+        di = row_index("Dossier")
+        mark = _log_size(log1)
+        mon.double_click(300, 245 + di * 26)
+        wait_after(mark, r"wm: explorer enter docs/Assoc/Dossier", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Assoc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address docs/Assoc", 20)
+        wait_after(mark, r"wm: explorer rows 9", 20)
+        time.sleep(0.4)
+
+        # Context menu: Ouvrir, Ouvrir avec..., default app bold (Bloc-notes).
+        ni = row_index("Note.txt")
+        mark = _log_size(log1)
+        mon.right_click(300, 245 + ni * 26)
+        wait_after(mark, r"wm: explorer context menu Note\.txt default=note", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-menu.png")
+        mark = _log_size(log1)
+        mon.key("esc")
+        wait_after(mark, r"wm: explorer context menu closed", 20)
+        time.sleep(0.3)
+
+        # .txt -> Bloc-notes with its content.
+        mark = open_row("Note.txt")
+        wait_after(mark, r"wm: assoc txt note docs/Assoc/Note\.txt", 20)
+        wait_after(mark, r"wm: explorer notewin docs/Assoc/Note\.txt", 20)
+        wait_after(mark, r"wm: notewin opened /?docs/Assoc/Note\.txt 20 bytes", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-txt.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # .png -> Photos.
+        mark = open_row("Photo.png")
+        wait_after(mark, r"wm: assoc png photos docs/Assoc/Photo\.png", 20)
+        wait_after(mark, r"photo: show docs/Assoc/Photo\.png \d+x\d+ PNG", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-photos.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # .bmp -> Paint.
+        mark = open_row("Image.bmp")
+        wait_after(mark, r"wm: assoc bmp paint docs/Assoc/Image\.bmp", 20)
+        wait_after(mark, r"paint: loaded docs/Assoc/Image\.bmp", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-bmp.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # .jpg -> Photos as well.
+        mark = open_row("Image.jpg")
+        wait_after(mark, r"wm: assoc jpg photos docs/Assoc/Image\.jpg", 20)
+        wait_after(mark, r"photo: show docs/Assoc/Image\.jpg", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Empty .txt opens cleanly with 0 bytes.
+        mark = open_row("Vide.txt")
+        wait_after(mark, r"wm: assoc txt note docs/Assoc/Vide\.txt", 20)
+        wait_after(mark, r"wm: notewin opened /?docs/Assoc/Vide\.txt 0 bytes", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-openwith-vide.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # .exe launches directly (PE through the Windows loader).
+        mark = open_row("Programme.exe")
+        wait_after(mark, r"wm: explorer pe docs/Assoc/Programme\.exe", 20)
+        wait_after(mark, r"win32: child done 'docs/Assoc/Programme\.exe' exit \d+", 20)
+        time.sleep(0.4)
+
+        # Unreadable file: clear refusal, no crash, msgbox OK.
+        mark = open_row("Illisible.txt")
+        wait_after(mark, r"wm: assoc unreadable docs/Assoc/Illisible\.txt", 20)
+        wait_after(mark, r"wm: msgbox Fichier illisible", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-illisible.png")
+        mark = _log_size(log1)
+        mon.key("ret")
+        wait_after(mark, r"wm: msgbox ok", 20)
+        time.sleep(0.3)
+
+        # Unknown type: Ouvrir avec dialog, select Bloc-notes, tick always-use,
+        # click Ouvrir; choice saved in readable /assoc.ini and opens the file.
+        mark = open_row("Fichier.dat")
+        wait_after(mark, r"wm: assoc unknown docs/Assoc/Fichier\.dat", 20)
+        wait_after(mark, r"wm: openwith dialog docs/Assoc/Fichier\.dat apps=4", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-dialog.png")
+        dx, dy, dw, dh = (W - 392) // 2, (H - 276) // 2, 392, 276
+        mark = _log_size(log1)
+        mon.click(dx + 120, dy + 64 + 0 * 26 + 12)
+        wait_after(mark, r"wm: openwith select note", 20)
+        mark = _log_size(log1)
+        mon.click(dx + 120, dy + 64 + 4 * 26 + 8 + 6)
+        wait_after(mark, r"wm: openwith always 1", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-openwith-dialog-always.png")
+        mark = _log_size(log1)
+        mon.click(dx + dw - 184 + 40, dy + dh - 42 + 15)
+        wait_after(mark, r"wm: openwith note docs/Assoc/Fichier\.dat always=1", 20)
+        wait_after(mark, r"assoc: saved dat=Bloc-notes", 20)
+        wait_after(mark, r"wm: notewin opened /?docs/Assoc/Fichier\.dat \d+ bytes", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-dat-note.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Terminal proof: /assoc.ini is readable and stores dat=Bloc-notes.
+        mon.click(600, 600)
+        time.sleep(0.35)
+        mark = _log_size(log1)
+        mon.type_text("cat < /assoc.ini\n")
+        wait_after(mark, r"shell: cat exited with 0", 20)
+        time.sleep(0.3)
+        seg = log_from(mark)
+        if "dat=Bloc-notes" not in seg:
+            raise SystemExit("openwith: /assoc.ini readable content missing dat=Bloc-notes: %r" % seg[-600:])
+        mon.shot("/tmp/wc-openwith-associni.png")
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"program window closed 'cat'", 20)
+        time.sleep(0.35)
+
+        # Missing file: the desktop shortcut Raccourci.lnk points to a file
+        # that does not exist. Double-click shows a clear message, opens no
+        # app, and Enter/OK closes the modal even though the terminal had focus.
+        wait_after(0, r"wm: bureau file Raccourci\.lnk at \d+,\d+", 30)
+        txt = open(log1, errors="replace").read()
+        mbs = re.findall(r"wm: bureau file Raccourci\.lnk at (\d+),(\d+)", txt)
+        if not mbs:
+            raise SystemExit("openwith: desktop Raccourci.lnk position missing")
+        bx, by = int(mbs[-1][0]) + 26, int(mbs[-1][1]) + 30
+        mark = _log_size(log1)
+        mon.double_click(bx, by)
+        wait_after(mark, r"wm: assoc lnk missing /docs/Assoc/Inexistant\.txt", 20)
+        wait_after(mark, r"wm: msgbox Fichier introuvable", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-openwith-absent.png")
+        mark = _log_size(log1)
+        mon.key("ret")
+        wait_after(mark, r"wm: msgbox ok", 20)
+        time.sleep(0.3)
+        seg = log_from(mark)
+        if "notewin opened" in seg or "openwith dialog" in seg:
+            raise SystemExit("openwith: missing shortcut still opened an app")
+    finally:
+        _wc_close(proc, mon)
+
+    # Reboot with the same disk: choice persists, then modify and Reset in Settings.
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-openwith-boot2.log",
+                        "/tmp/wc-openwith-boot2-mon", "/tmp/wc-openwith-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2, mem=768)
+    try:
+        def wait2(mark, pat, timeout=30):
+            return _settings_wait_after(log2, mark, pat, timeout)
+
+        _settings_wait(log2, r"settings: loaded", 60)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait2(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        mon2.qmp.chord("ctrl-l")
+        wait2(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon2.type_text("C:/Users/user/Documents/Assoc")
+        mon2.key("ret")
+        wait2(mark, r"wm: explorer address docs/Assoc", 20)
+        wait2(mark, r"wm: explorer rows 9", 20)
+        time.sleep(0.45)
+
+        def row2(name, rows_hint=9):
+            mon2.click(350, 75)                # raise Explorer title bar
+            time.sleep(0.25)
+
+            def cur_sel():
+                t = open(log2, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return ss[-1].strip() if ss else None
+            for i in range(rows_hint):
+                prev = cur_sel()
+                mon2.click(300, 245 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.2)
+                    cur = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("openwith reboot: row %r not found" % name)
+
+        di = row2("Fichier.dat")
+        mark = _log_size(log2)
+        mon2.double_click(300, 245 + di * 26)
+        wait2(mark, r"wm: assoc dat note docs/Assoc/Fichier\.dat", 20)
+        wait2(mark, r"wm: notewin opened /?docs/Assoc/Fichier\.dat \d+ bytes", 20)
+        time.sleep(0.45)
+        mon2.shot("/tmp/wc-openwith-persist.png")
+        seg = open(log2, errors="replace").read()[mark:]
+        if "openwith dialog" in seg:
+            raise SystemExit("openwith reboot: remembered choice did not skip dialog")
+        mark = _log_size(log2)
+        mon2.key("alt-f4")
+        wait2(mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Settings > Applications par defaut: list with .dat, change it, Reset.
+        _ui_open_settings_page(mon2, log2, 9, "applications_par_defaut")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-openwith-settings.png")
+        sx, sy = 347, 126
+        mark = _log_size(log2)
+        mon2.click(sx + 104 + 1 * 104 + 49, sy + 70 + 4 * 48 + 7 + 14)  # .dat -> Paint
+        wait2(mark, r"settings: default app dat paint", 20)
+        wait2(mark, r"assoc: saved dat=Paint", 20)
+        wait2(mark, r"settings: saved", 20)
+        time.sleep(0.9)
+        mon2.shot("/tmp/wc-openwith-settings-paint.png")
+        mark = _log_size(log2)
+        mon2.click(sx + 80, sy + 70 + 5 * 48 + 10 + 16)               # Réinitialiser
+        wait2(mark, r"settings: default apps reset", 20)
+        wait2(mark, r"assoc: reset", 20)
+        time.sleep(0.45)
+        mon2.shot("/tmp/wc-openwith-reset.png")
+        if shot:
+            mon2.shot(shot)
+
+        # After Reset, .dat is unknown again: dialog comes back.
+        mark = _log_size(log2)
+        mon2.key("alt-f4")
+        wait2(mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        di = row2("Fichier.dat")
+        mark = _log_size(log2)
+        mon2.double_click(300, 245 + di * 26)
+        wait2(mark, r"wm: assoc unknown docs/Assoc/Fichier\.dat", 20)
+        wait2(mark, r"wm: openwith dialog docs/Assoc/Fichier\.dat apps=4", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-openwith-reset-dialog.png")
+        mark = _log_size(log2)
+        mon2.key("esc")
+        wait2(mark, r"wm: openwith cancel docs/Assoc/Fichier\.dat", 20)
+        time.sleep(0.25)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: openwith -> double-clic .txt Bloc-notes, .png/.jpg Photos, .bmp Paint, .exe lance, dossier Explorateur; type inconnu -> dialogue Ouvrir avec + Toujours utiliser -> /assoc.ini lisible; choix tenu apres redemarrage; modifie puis Reinitialiser dans Parametres; clic droit Ouvrir/Ouvrir avec.../defaut en gras; absent, vide et illisible geres proprement")
+
+
 def run_explorerdrag_scenario(iso, shot=None):
     """Explorer drag and drop like Windows: file onto folder (homonym renamed
     "nom (2)"), folder onto the desktop Recycle Bin (icon full + confirmation),
@@ -39925,7 +40280,8 @@ def main():
             ("calcdates", run_calcdates_scenario),
             ("shellfor", run_shellfor_scenario),
             ("mpyrepl", run_mpyrepl_scenario),
-            ("explorerdrag", run_explorerdrag_scenario)]:
+            ("explorerdrag", run_explorerdrag_scenario),
+            ("openwith", run_openwith_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

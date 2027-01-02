@@ -254,5 +254,14 @@
  * aucun objet ; l'arme se voit dans le modele, sert a frapper et tombe
  * parfois a la mort) et coffres de forteresse du Nether avec butin pondere
  * proche de Minecraft (/weapontest pour les tests) ; base main 0.1.951. */
-#define WC_VERSION "0.1.952"
+/* 0.1.953 : associations de fichiers et "Ouvrir avec" comme sous Windows —
+ * double-clic .txt Bloc-notes, .png/.jpg Photos, .bmp Paint, .exe lance,
+ * dossier dans l'Explorateur ; type inconnu -> dialogue Ouvrir avec
+ * (Bloc-notes, Paint, Photos, editeur du terminal) avec case "Toujours
+ * utiliser" ; table lisible /assoc.ini, modifiable dans Parametres >
+ * Applications par defaut avec Reinitialiser ; clic droit Ouvrir / Ouvrir
+ * avec... / application par defaut en gras ; fichier absent ou illisible
+ * refuse avec message clair ; scenario QEMU openwith ; rebase sur main
+ * 0.1.952. */
+#define WC_VERSION "0.1.953"
 #endif
