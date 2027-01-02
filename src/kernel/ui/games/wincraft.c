@@ -72,6 +72,8 @@ extern int  wcui_eat_selected(void);
 extern const char *wcui_item_name(int id);
 extern int  wcui_chest_count(int id);
 extern void wcui_chest_clear(void);
+extern void wcui_chest_save(int *sid, int *sn, int *sdur);
+extern void wcui_chest_load(const int *sid, const int *sn, const int *sdur);
 extern int  wcui_furnace_tick(int steps);
 extern void wcui_furnace_clear(void);
 extern int  wcui_mine_ticks(int block, int hard);
@@ -705,6 +707,11 @@ static void serial_write_int(int v);
 struct village_rec { int ax, ay, az; };
 static int village_count, village_nrec;
 static struct village_rec villages[32];
+/* lot 0.1.951: absolute position of the chest of every recorded village
+ * house (chest against the back wall, on the floor) */
+struct vchest_rec { int ax, ay, az; };
+static struct vchest_rec vchests[32];
+static int vchest_n;
 /* ---- villages (lot 0.1.764) ----------------------------------------- */
 static int vfloor(int v) { return v >= 0 ? v / VILLAGE_CELL : -((-v + VILLAGE_CELL - 1) / VILLAGE_CELL); }
 static void village_pos(int ci, int cj, uint32_t seed, int *ax, int *az)
@@ -780,6 +787,8 @@ static void build_house(int ax, int h0, int az, uint32_t seed)
             put_clip(wx, h0 + 4, wz, WC_B_PLANKS);
         }
     put_clip(ax + 1, h0 + 1, az + 1, WC_B_TORCH);
+    /* lot 0.1.951: a chest against the back wall, on the floor */
+    put_clip(ax + 1, h0 + 1, az + 3, WC_B_CHEST);
 }
 static void record_village(int ax, int h0, int az)
 {
@@ -787,6 +796,10 @@ static void record_village(int ax, int h0, int az)
     if (village_nrec < 32) {
         villages[village_nrec].ax = ax; villages[village_nrec].ay = h0; villages[village_nrec].az = az;
         village_nrec++;
+    }
+    if (vchest_n < 32) {
+        vchests[vchest_n].ax = ax + 1; vchests[vchest_n].ay = h0 + 1; vchests[vchest_n].az = az + 3;
+        vchest_n++;
     }
 }
 static void generate_villages(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
@@ -1135,7 +1148,7 @@ static void gen_world(uint32_t seed)
     cave_air_count = 0; cave_lava_count = 0;
     memset(tree_counts, 0, sizeof tree_counts);
     ravine_count = 0;
-    village_count = 0; village_nrec = 0;
+    village_count = 0; village_nrec = 0; vchest_n = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_dim = dim;
     gen_box(0, WX, 0, WZ, seed, 1);
@@ -1202,6 +1215,15 @@ static void log_structures(void)
         serial_write_int(org_x);
         serial_write(" z=");
         serial_write_int(org_z);
+        serial_write("\n");
+    }
+    for (int i = 0; i < vchest_n; i++) {
+        serial_write("wincraft: village chest x=");
+        serial_write_int(vchests[i].ax - org_x);
+        serial_write(" y=");
+        serial_write_int(vchests[i].ay);
+        serial_write(" z=");
+        serial_write_int(vchests[i].az - org_z);
         serial_write("\n");
     }
 }
@@ -1478,8 +1500,14 @@ typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_
                                   WC_I_NETHER_WART == WC_I_DIAMOND_BOOTS + 1 &&
                                   WC_I_GLASS_BOTTLE == WC_I_NETHER_WART + 1 &&
                                   WC_I_EMERALD == WC_I_REDSTONE_DUST + 1 &&
-                                  WC_I_EMERALD + 1 == WC_ITEM_COUNT &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 81) ? 1 : -1];
+                                  WC_I_APPLE == WC_I_EMERALD + 1 &&
+                                  WC_I_CARROT == WC_I_APPLE + 1 &&
+                                  WC_I_POTATO == WC_I_CARROT + 1 &&
+                                  WC_I_ROTTEN_FLESH == WC_I_POTATO + 1 &&
+                                  WC_I_BONE == WC_I_ROTTEN_FLESH + 1 &&
+                                  WC_I_GUNPOWDER == WC_I_BONE + 1 &&
+                                  WC_I_GUNPOWDER + 1 == WC_ITEM_COUNT &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 87) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1705,6 +1733,92 @@ static void gen_textures(void)
                     int edge = x == gem_x0[r] || x == gem_x1[r] || r == 0 || r == 11;
                     uint32_t c = edge ? 0x0E7A3C : 0x2EE06A;
                     if (!edge && x == 6 && y >= 4 && y <= 6) c = 0xB8FFD0;
+                    d[y * 16 + x] = c;
+                }
+            }
+        }
+        {
+            /* lot 0.1.951: apple, carrot, potato (village chest loot) and
+             * rotten flesh, bone, gunpowder (hostile mob drops): procedural
+             * 16x16 sprites in the Minecraft colours */
+            uint32_t *d = item_tex[WC_I_APPLE - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 4; y <= 13; y++)
+                for (int x = 3; x <= 12; x++) {
+                    int dx = x - 7, dy = y - 9;
+                    if (dx * dx * 2 + dy * dy * 3 > 62) continue;
+                    uint32_t c = 0xC81E1E;
+                    if (dx + dy < -4) c = 0xE84A3A;
+                    if (dx < -3 && dy < -1) c = 0xF09080;
+                    if (dx * dx * 2 + dy * dy * 3 > 44) c = 0x8C1414;
+                    d[y * 16 + x] = c;
+                }
+            for (int y = 1; y <= 4; y++) d[y * 16 + 7] = 0x6B4420;
+            for (int x = 8; x <= 10; x++) d[3 * 16 + x] = 0x3E8C2A;
+            d[2 * 16 + 8] = 0x3E8C2A; d[2 * 16 + 9] = 0x3E8C2A;
+
+            d = item_tex[WC_I_CARROT - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 5; y <= 14; y++) {
+                int cx = 11 - (y - 5) / 2, hw = 1 + (y - 5) / 5;
+                for (int x = cx - hw; x <= cx + hw; x++) {
+                    if (x < 2 || x > 13 || y > 14) continue;
+                    d[y * 16 + x] = (x == cx - hw) ? 0xD86A10 : ((x == cx + hw) ? 0xF59030 : 0xE87A20);
+                }
+            }
+            for (int k = 0; k < 5; k++) { d[(3 + k / 2) * 16 + (8 + k)] = 0x2E8C20; d[(4 - k / 2) * 16 + (8 + k)] = 0x3CA82A; }
+
+            d = item_tex[WC_I_POTATO - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 4; y <= 12; y++)
+                for (int x = 3; x <= 12; x++) {
+                    int dx = x - 7, dy = y - 8;
+                    if (dx * dx * 3 + dy * dy * 2 > 66) continue;
+                    uint32_t c = 0xB89454;
+                    if (dx + dy < -4) c = 0xD8B878;
+                    if (dx * dx * 3 + dy * dy * 2 > 46) c = 0x8C6C3C;
+                    d[y * 16 + x] = c;
+                }
+            d[6 * 16 + 6] = 0x5C4424; d[9 * 16 + 9] = 0x5C4424; d[8 * 16 + 5] = 0x6C5430;
+
+            d = item_tex[WC_I_ROTTEN_FLESH - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 4; y <= 13; y++)
+                for (int x = 3; x <= 12; x++) {
+                    int dx = x - 7, dy = y - 8;
+                    if (dx * dx + dy * dy > 26) continue;
+                    if (((x + y) % 5) == 0 && (x + y) % 2 == 0) continue;
+                    uint32_t c = 0x8C4A3A;
+                    if (dx < 0 && dy < 0) c = 0xB0644A;
+                    if ((x * 3 + y) % 7 == 0) c = 0x6A3228;
+                    d[y * 16 + x] = c;
+                }
+
+            d = item_tex[WC_I_BONE - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int t = 2; t <= 13; t++) {
+                int x = t, y = 14 - t;
+                for (int o = 0; o < 2; o++) {
+                    int xx = x - o, yy = y + o;
+                    if (xx >= 0 && xx < 16 && yy >= 0 && yy < 16) d[yy * 16 + xx] = (o == 0 ? 0xE4E0D0 : 0xB8B4A4);
+                }
+            }
+            for (int o = 0; o < 4; o++) {
+                d[(13 - o) * 16 + (2 - (o < 2 ? o : 0)) + 1] = 0xEEEAE0;
+                d[(2 + o) * 16 + (13 - (o < 2 ? o : 0)) - 1] = 0xEEEAE0;
+            }
+            d[13 * 16 + 2] = 0xF0ECE0; d[13 * 16 + 1] = 0xEAE6D8; d[12 * 16 + 2] = 0xEAE6D8;
+
+            d = item_tex[WC_I_GUNPOWDER - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 8; y <= 14; y++) {
+                int hw = (y - 7);
+                for (int x = 8 - hw; x <= 7 + hw; x++) {
+                    if (x < 2 || x > 13) continue;
+                    if (((x * 5 + y * 3) % 11) == 0 && y < 13) continue;
+                    uint32_t c = 0x4A4A4A;
+                    if ((x * 7 + y * 5) % 5 == 0) c = 0x6E6E6E;
+                    if (y == 14) c = 0x2E2E2E;
                     d[y * 16 + x] = c;
                 }
             }
@@ -2093,6 +2207,7 @@ static void gen_mob_sprites(void)
 #define MAX_ARROWS 12
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
+    int burn;                       /* lot 0.1.951: next tick the undead burns in the sun */
     /* lot 0.1.883: arrows stuck in the mob (visible), melee knockback
      * (kb ticks of pushed velocity kvx/kvz), sheep sheared state and timer */
     int stuck, kb, sheared, shear_t;
@@ -2193,7 +2308,7 @@ static fix fall_peak;
 static fix step_x, step_z, step_acc;
 static int step_init;
 static int health = 20, hunger = 20;
-static int hunger_timer, regen_timer, hurt_flash;
+static int hunger_timer, regen_timer, hurt_flash, hurt_cool;
 /* lot 0.1.944: potion effects, timers in hundredths of a second (100 Hz PIT);
  * the serial logs and the HUD show game ticks (20 per second, /5) */
 static int fx_strength, fx_speed;
@@ -2674,7 +2789,7 @@ static void respawn_player(void)
     pitch = -78;                            /* about 14 degrees down: ground and horizon */
     cam_mode = 0;
     on_ground = 1; fall_peak = py;
-    health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
+    health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0; hurt_cool = 0;
     air_meter = WC_SURV_AIR_MAX; air_timer = 0; burn_ticks = 0; burn_timer = 0; was_in_water = 0;
 }
 
@@ -3474,6 +3589,7 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     }
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
+    m->burn = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->steered = 0; m->light = light; m->fall_peak = 0;
     m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3552,6 +3668,7 @@ static int spawn_village_villagers(void)
         if (get_block(lx, y, lz) != WC_B_AIR || get_block(lx, y + 1, lz) != WC_B_AIR) continue;
         struct mob *m = &mobs[slot];
         m->alive = 1; m->type = 8; m->hp = mobdefs[8].hp; m->hurt = 0; m->cd = 0;
+        m->burn = 0;
         m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
         m->steered = 0; m->light = light_level_at(lx, y, lz); m->fall_peak = 0;
         m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3577,11 +3694,164 @@ static int mob_count(int hostile)
     return n;
 }
 
+/* ---- lot 0.1.951: per-position chests and village chest loot --------- */
+/* Every chest block keeps its own 27 slots for the session. A village chest
+ * (recorded in vchests by record_village) is filled with the weighted
+ * Minecraft plains house table on the first open, once: closing and
+ * reopening it keeps the loot and whatever the player deposited. Placed
+ * chests use the same per-position storage, empty at first. */
+#define WC_CHEST_SLOTS 27
+#define MAX_CHEST_STORES 32
+struct chest_store {
+    int ax, ay, az, filled;
+    int sid[WC_CHEST_SLOTS], sn[WC_CHEST_SLOTS], sdur[WC_CHEST_SLOTS];
+};
+static struct chest_store chest_stores[MAX_CHEST_STORES];
+static int chest_store_n, chest_cur = -1;
+
+static uint32_t chest_next(uint32_t *s)
+{
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *s = x;
+    return x;
+}
+struct chest_loot_ent { int id, w, lo, hi, tool; };
+static void chest_fill_village_loot(int seed, int ax, int ay, int az, struct chest_store *c)
+{
+    static const struct chest_loot_ent tab[] = {
+        { WC_I_BREAD, 8, 1, 4, 0 },
+        { WC_I_WHEAT, 8, 1, 7, 0 },
+        { WC_I_APPLE, 4, 1, 3, 0 },
+        { WC_I_CARROT, 5, 1, 7, 0 },
+        { WC_I_POTATO, 5, 1, 7, 0 },
+        { WC_I_COAL, 5, 1, 4, 0 },
+        { WC_I_IRON_INGOT, 5, 1, 5, 0 },
+        { WC_I_IRON_PICKAXE, 1, 1, 1, 1 },
+        { WC_I_IRON_SWORD, 1, 1, 1, 1 },
+        { WC_I_IRON_AXE, 1, 1, 1, 1 },
+        { WC_I_IRON_SHOVEL, 1, 1, 1, 1 },
+        { WC_I_IRON_HOE, 1, 1, 1, 1 },
+        { WC_I_EMERALD, 2, 1, 3, 0 },
+        { WC_I_BUCKET, 4, 1, 1, 0 },
+    };
+    const int ntab = (int)(sizeof(tab) / sizeof(tab[0]));
+    int wsum = 0;
+    for (int i = 0; i < ntab; i++) wsum += tab[i].w;
+    for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
+    uint32_t st = (uint32_t)seed * 2654435761u;
+    st ^= (uint32_t)ax * 0x9E3779B1u; st ^= (uint32_t)ay * 0x85EBCA77u; st ^= (uint32_t)az * 0xC2B2AE3Du;
+    if (st == 0) st = 0xA341316Cu;
+    for (int i = 0; i < 4; i++) chest_next(&st);
+    int rolls = 3 + (int)(chest_next(&st) % 6);   /* 3..8 stacks */
+    int used = 0;
+    for (int r = 0; r < rolls; r++) {
+        int pick = (int)(chest_next(&st) % (uint32_t)wsum);
+        int ei = 0;
+        while (ei < ntab - 1 && pick >= tab[ei].w) { pick -= tab[ei].w; ei++; }
+        int id = tab[ei].id, lo = tab[ei].lo, hi = tab[ei].hi, tool = tab[ei].tool;
+        int cnt = lo + (int)(chest_next(&st) % (uint32_t)(hi - lo + 1));
+        int slot = -1;
+        if (!tool)
+            for (int k = 0; k < used; k++) if (c->sid[k] == id) { slot = k; break; }
+        if (slot < 0) {
+            if (used >= WC_CHEST_SLOTS) continue;
+            slot = used++;
+            c->sid[slot] = id; c->sn[slot] = 0; c->sdur[slot] = 0;
+        }
+        c->sn[slot] += cnt;
+        if (tool) {
+            int wear = 20 + (int)(chest_next(&st) % 55);
+            int left = 251 * (100 - wear) / 100;   /* iron tools last 251 uses */
+            if (left < 1) left = 1;
+            c->sdur[slot] = left;
+        }
+    }
+}
+static int chest_is_village(int ax, int ay, int az)
+{
+    for (int i = 0; i < vchest_n; i++)
+        if (vchests[i].ax == ax && vchests[i].ay == ay && vchests[i].az == az) return 1;
+    return 0;
+}
+static void chest_save_current(void)
+{
+    if (chest_cur < 0 || chest_cur >= chest_store_n) return;
+    struct chest_store *c = &chest_stores[chest_cur];
+    wcui_chest_save(c->sid, c->sn, c->sdur);
+}
+static int chest_items_total(const struct chest_store *c)
+{
+    int t = 0;
+    for (int i = 0; i < WC_CHEST_SLOTS; i++) t += c->sn[i];
+    return t;
+}
+static int chest_slots_used(const struct chest_store *c)
+{
+    int t = 0;
+    for (int i = 0; i < WC_CHEST_SLOTS; i++) if (c->sn[i] > 0) t++;
+    return t;
+}
+static void open_chest_at(int ax, int ay, int az)
+{
+    chest_save_current();
+    int idx = -1;
+    for (int i = 0; i < chest_store_n; i++)
+        if (chest_stores[i].ax == ax && chest_stores[i].ay == ay && chest_stores[i].az == az) { idx = i; break; }
+    if (idx < 0) {
+        if (chest_store_n >= MAX_CHEST_STORES) idx = MAX_CHEST_STORES - 1;
+        else idx = chest_store_n++;
+        struct chest_store *c = &chest_stores[idx];
+        c->ax = ax; c->ay = ay; c->az = az; c->filled = 0;
+        for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
+    }
+    struct chest_store *c = &chest_stores[idx];
+    if (!c->filled) {
+        c->filled = 1;
+        int vil = chest_is_village(ax, ay, az);
+        if (vil) chest_fill_village_loot(world_seed, ax, ay, az, c);
+        serial_write("wincraft: chest loot x="); serial_write_int(ax);
+        serial_write(" y="); serial_write_int(ay);
+        serial_write(" z="); serial_write_int(az);
+        serial_write(" village="); serial_write_dec((uint64_t)vil);
+        serial_write(" slots="); serial_write_dec((uint64_t)chest_slots_used(c));
+        serial_write(" items="); serial_write_dec((uint64_t)chest_items_total(c));
+        if (vil) {
+            serial_write(" ids=");
+            int first = 1;
+            for (int i = 0; i < WC_CHEST_SLOTS; i++) {
+                if (c->sn[i] <= 0) continue;
+                if (!first) serial_write(",");
+                first = 0;
+                serial_write_dec((uint64_t)c->sid[i]);
+                serial_write("x"); serial_write_dec((uint64_t)c->sn[i]);
+            }
+        }
+        serial_write("\n");
+    } else {
+        serial_write("wincraft: chest reopen x="); serial_write_int(ax);
+        serial_write(" y="); serial_write_int(ay);
+        serial_write(" z="); serial_write_int(az);
+        serial_write(" slots="); serial_write_dec((uint64_t)chest_slots_used(c));
+        serial_write(" items="); serial_write_dec((uint64_t)chest_items_total(c));
+        serial_write("\n");
+    }
+    wcui_chest_load(c->sid, c->sn, c->sdur);
+    chest_cur = idx;
+    g_state = WC_SC_CHEST; wcui_set_screen(WC_SC_CHEST);
+    wincraft_log("chest opened");
+    sfx(SFX_CHEST_OPEN);
+}
+
 static void hurt_player(int dmg, const char *why)
 {
     if (g_state != WC_SC_PLAY) return;
     if (cheat_god) { serial_write("wincraft: cheat god blocked "); serial_write(why); serial_write("\n"); return; }
     if (creative) return;           /* creative mode: no damage at all */
+    if (hurt_cool > 0) {            /* lot 0.1.951: short invulnerability window */
+        serial_write("wincraft: hurt blocked invulnerable\n");
+        return;
+    }
     /* lot 0.1.883: armor then Protection. Minecraft rule: each armor point
      * removes 4% of the damage (max 80%), each Protection level removes 4%
      * more (max 80%); worn pieces lose one durability point per hit. */
@@ -3627,6 +3897,7 @@ static void hurt_player(int dmg, const char *why)
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
     hurt_flash = 30;                    /* 30 ticks of the 100 Hz PIT = 0.3 s */
+    hurt_cool = 20;                     /* 0.2 s where further hits are ignored */
     serial_write("wincraft: hurt ");
     serial_write(why);
     serial_write(" health=");
@@ -3737,10 +4008,14 @@ static int damage_mob(int i, int dmg)
         m->alive = 0;
         wincraft_log("mob killed");
         log_mob("mob killed", m->type);
-        /* loot on the ground (lot 0.1.810): meat, wool, skeleton stick */
+        /* loot on the ground (lot 0.1.810): meat, wool and drops; lot
+         * 0.1.951: creeper gunpowder, zombie rotten flesh, skeleton bone
+         * and arrows (Minecraft drops) */
         int li = 0, ln = 0, li2 = 0, ln2 = 0;
         switch (m->type) {
-        case 2: li = WC_I_STICK; ln = 1; li2 = WC_I_ARROW; ln2 = 1; break;
+        case 0: li = WC_I_GUNPOWDER; ln = 1; break;
+        case 1: li = WC_I_ROTTEN_FLESH; ln = 1; break;
+        case 2: li = WC_I_BONE; ln = 1; li2 = WC_I_ARROW; ln2 = 1; break;
         case 3: li = WC_I_STRING; ln = 2; break;
         case 4: li = WC_I_RAW_BEEF; ln = 2; break;
         case 5: li = WC_I_RAW_PORK; ln = 2; break;
@@ -4731,9 +5006,7 @@ static void key_place_or_use(void)
             return;
         }
         if (tb == WC_B_CHEST) {
-            g_state = WC_SC_CHEST; wcui_set_screen(WC_SC_CHEST);
-            wincraft_log("chest opened");
-            sfx(SFX_CHEST_OPEN);
+            open_chest_at(org_x + tx_b, ty_b, org_z + tz_b);
             return;
         }
         if (tb == WC_B_FURNACE) {
@@ -5270,6 +5543,10 @@ static void update_player(fix dt, int steps)
         hurt_flash -= steps;
         if (hurt_flash < 0) hurt_flash = 0;
     }
+    if (hurt_cool > 0) {
+        hurt_cool -= steps;
+        if (hurt_cool < 0) hurt_cool = 0;
+    }
 }
 
 /* ---- particles (lot 0.1.764): torch smoke, lava embers, rain ----------- */
@@ -5794,6 +6071,22 @@ static void update_mobs(fix dt)
          * mobs) or toward the walk direction */
         if (d->hostile || dist < 8 * FQ) m->yaw = atan2_1024(dx, -dz);
         else if (m->vx || m->vz) m->yaw = atan2_1024(m->vx, -m->vz);
+        /* lot 0.1.951: undead (zombie, skeleton) burn in direct sunlight
+         * during the day, one point every second, like Minecraft */
+        if ((m->type == 1 || m->type == 2) && dim == 0) {
+            int mxb = m->x >> 16, myb = (m->y >> 16) + 1, mzb = m->z >> 16;
+            int sky = (mxb >= 0 && mxb < WX && myb >= 0 && myb < WY && mzb >= 0 && mzb < WZ)
+                      ? sky_light[widx(mxb, myb, mzb)] : 0;
+            if (!is_night_now && sky >= 12) {
+                int now = (int)timer_ticks();
+                if (m->burn == 0) m->burn = now + 100;
+                if (now >= m->burn) {
+                    m->burn = now + 100;
+                    log_mob("mob burns", m->type);
+                    if (damage_mob(i, 1)) continue;
+                }
+            } else m->burn = 0;
+        }
         if (distb > 64) {  /* outside the loaded area: despawn */
             m->alive = 0;
             log_mob("mob despawn", m->type);
@@ -5998,6 +6291,7 @@ static void start_solo(void)
         gen_world(world_seed);
         wcui_reset_kit();
         wcui_chest_clear();
+        chest_store_n = 0; chest_cur = -1;
         wcui_furnace_clear();
         respawn_player();          /* chooses the spawn and places the springs */
         was_night = 0;
@@ -6943,7 +7237,7 @@ static void apply_cheat_line(const char *line)
         serial_write("\n");
         break;
     case WC_CHEAT_HEAL:
-        health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
+        health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0; hurt_cool = 0;
         serial_write("wincraft: cheat heal health=20 hunger=20\n");
         break;
     case WC_CHEAT_TP:
@@ -7171,8 +7465,50 @@ static void apply_cheat_line(const char *line)
         } else serial_write("wincraft: cheat bad args\n");
         break;
     }
+    case WC_CHEAT_CHESTTEST: {
+        /* lot 0.1.951: a village chest (with loot) two blocks in front of the
+         * player, on the ground, for the chest test and its capture */
+        int cdx = fmul(qsin(yaw), 2 << 16) >> 16;
+        int cdz = -(fmul(qcos(yaw), 2 << 16) >> 16);
+        int cx3 = (px >> 16) + cdx, cz3 = (pz >> 16) + cdz, cy3 = -1;
+        int py3 = py >> 16;
+        if (cx3 >= 1 && cx3 < WX - 1 && cz3 >= 1 && cz3 < WZ - 2) {
+            for (int d = 0; d <= 8 && cy3 < 0; d++) {
+                for (int k = 0; k < 2 && cy3 < 0; k++) {
+                    int yy = k ? py3 - d : py3 + d;
+                    if (d == 0 && k) break;
+                    if (yy < 1 || yy >= WY - 2) continue;
+                    if (bdef[get_block(cx3, yy - 1, cz3)].solid &&
+                        get_block(cx3, yy, cz3) != WC_B_WATER && get_block(cx3, yy, cz3) != WC_B_LAVA &&
+                        bdef[get_block(cx3, yy, cz3)].solid == 0) cy3 = yy;
+                }
+            }
+        }
+        if (cy3 < 0) { serial_write("wincraft: cheat bad args\n"); break; }
+        if (get_block(cx3, cy3, cz3) != WC_B_AIR) set_block_raw(cx3, cy3, cz3, WC_B_AIR);
+        if (get_block(cx3, cy3 + 1, cz3) != WC_B_AIR) set_block_raw(cx3, cy3 + 1, cz3, WC_B_AIR);
+        set_block_raw(cx3, cy3, cz3, WC_B_CHEST);
+        record_edit(cx3, cy3, cz3, WC_B_CHEST);
+        rebuild_faces_around(cx3, cz3);
+        light_update_at(cx3, cz3);
+        int rx = org_x + cx3, rz = org_z + cz3;
+        int dup = 0;
+        for (int i = 0; i < vchest_n; i++)
+            if (vchests[i].ax == rx && vchests[i].ay == cy3 && vchests[i].az == rz) dup = 1;
+        if (!dup && vchest_n < 32) {
+            vchests[vchest_n].ax = rx; vchests[vchest_n].ay = cy3; vchests[vchest_n].az = rz;
+            vchest_n++;
+        }
+        serial_write("wincraft: cheat chesttest x="); serial_write_int(cx3);
+        serial_write(" y="); serial_write_int(cy3);
+        serial_write(" z="); serial_write_int(cz3);
+        serial_write("\n");
+        view_valid = 0;
+        compute_target();
+        break;
+    }
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest|chesttest\n");
         break;
     default:
         break;
@@ -7208,6 +7544,7 @@ static int wc_csi, wc_csi_tick;
 
 static void container_close(void)
 {
+    if (g_state == WC_SC_CHEST) { chest_save_current(); chest_cur = -1; }
     if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
     wcui_close_screen();       /* a stack on the mouse goes back */
     pointer_capture();

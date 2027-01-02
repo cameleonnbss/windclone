@@ -585,6 +585,56 @@ int main()
                   o->out_id == WC_I_IRON_PICKAXE && o->out_n == 1);
             CHECK(wc_trade_offer(3) == 0 && wc_trade_offer(-1) == 0);
         }
+        // lot 0.1.951: village chest loot (weighted, deterministic, worn tools)
+        {
+            int sid[27], sn[27], sdur[27];
+            int n = wc_village_chest_loot(12345, 10, 20, 30, sid, sn, sdur, 27);
+            CHECK(n >= 1 && n <= 27);
+            int tot = 0, tools = 0;
+            for (int i = 0; i < n; i++) {
+                CHECK(sid[i] >= WC_I_STICK && sid[i] < WC_ITEM_COUNT);
+                CHECK(sn[i] >= 1);
+                tot += sn[i];
+                if (is_tool(sid[i])) {
+                    tools++;
+                    CHECK(sdur[i] > 0 && sdur[i] < item_max_dur(sid[i]));
+                } else CHECK(sdur[i] == 0);
+            }
+            CHECK(tot >= 3);
+            // same seed and position: same chest; another position: other chest
+            int sid2[27], sn2[27], sd2[27];
+            int n2 = wc_village_chest_loot(12345, 10, 20, 30, sid2, sn2, sd2, 27);
+            CHECK(n2 == n);
+            for (int i = 0; i < n; i++) CHECK(sid2[i] == sid[i] && sn2[i] == sn[i] && sd2[i] == sdur[i]);
+            int diff = 0;
+            for (int k = 0; k < 20; k++) {
+                int a[27], b[27], d[27], e[27];
+                int na = wc_village_chest_loot(777, k, 40, 50, a, b, d, 27);
+                int nb = wc_village_chest_loot(777, k + 1, 40, 50, e, b, d, 27);
+                if (na != nb) diff++;
+                else for (int i = 0; i < na; i++) if (a[i] != e[i]) { diff++; break; }
+            }
+            CHECK(diff > 10);
+            // across many chests the table yields every loot family
+            int seen[WC_ITEM_COUNT];
+            for (int i = 0; i < WC_ITEM_COUNT; i++) seen[i] = 0;
+            for (int k = 0; k < 400; k++) {
+                int a[27], b[27], d[27];
+                int na = wc_village_chest_loot(99, k, 60 + k / 20, 70, a, b, d, 27);
+                for (int i = 0; i < na; i++) seen[a[i]]++;
+            }
+            CHECK(seen[WC_I_BREAD] > 0 && seen[WC_I_WHEAT] > 0 && seen[WC_I_APPLE] > 0 &&
+                  seen[WC_I_CARROT] > 0 && seen[WC_I_POTATO] > 0 && seen[WC_I_COAL] > 0 &&
+                  seen[WC_I_IRON_INGOT] > 0 && seen[WC_I_EMERALD] > 0 && seen[WC_I_BUCKET] > 0 &&
+                  (seen[WC_I_IRON_PICKAXE] + seen[WC_I_IRON_SWORD] + seen[WC_I_IRON_AXE] +
+                   seen[WC_I_IRON_SHOVEL] + seen[WC_I_IRON_HOE]) > 0);
+            // emerald is rarer than bread (weight 2 against 8)
+            CHECK(seen[WC_I_EMERALD] < seen[WC_I_BREAD]);
+            // food values of the new items
+            CHECK(food_value(WC_I_APPLE) == 4 && food_value(WC_I_CARROT) == 3 &&
+                  food_value(WC_I_POTATO) == 1 && food_value(WC_I_ROTTEN_FLESH) == 4 &&
+                  food_value(WC_I_BONE) == 0 && food_value(WC_I_GUNPOWDER) == 0);
+        }
         {
             Crafting pc;
             pc.init();
@@ -606,7 +656,7 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 254);   /* 253 of 0.1.944 + emerald 0.1.945 */
+    CHECK((int)WC_ITEM_COUNT == 260);   /* 254 of 0.1.948 + 6 chest/mob items 0.1.951 */
     CHECK((int)WC_BLOCK_COUNT == 173);   /* 172 of 0.1.893 + brewing stand */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
@@ -627,7 +677,13 @@ int main()
           (int)WC_I_GHAST_TEAR == (int)WC_I_SUGAR + 1 &&
           (int)WC_I_REDSTONE_DUST == (int)WC_I_GHAST_TEAR + 1 &&
           (int)WC_I_EMERALD == (int)WC_I_REDSTONE_DUST + 1 &&
-          (int)WC_I_EMERALD + 1 == (int)WC_ITEM_COUNT);
+          (int)WC_I_APPLE == (int)WC_I_EMERALD + 1 &&
+          (int)WC_I_CARROT == (int)WC_I_APPLE + 1 &&
+          (int)WC_I_POTATO == (int)WC_I_CARROT + 1 &&
+          (int)WC_I_ROTTEN_FLESH == (int)WC_I_POTATO + 1 &&
+          (int)WC_I_BONE == (int)WC_I_ROTTEN_FLESH + 1 &&
+          (int)WC_I_GUNPOWDER == (int)WC_I_BONE + 1 &&
+          (int)WC_I_GUNPOWDER + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -721,7 +777,18 @@ int main()
         CHECK(wc_cheat_parse_line("/give 241 1", &c) == 0 && c.item == WC_I_NETHER_WART);
         CHECK(wc_cheat_parse_line("/give 242 1", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
         CHECK(wc_cheat_parse_line("/give 253 1", &c) == 0 && c.item == WC_I_EMERALD);
-        CHECK(wc_cheat_parse_line("/give 254 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 254 1", &c) == 0 && c.item == WC_I_APPLE);
+        CHECK(wc_cheat_parse_line("/give 260 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give apple", &c) == 0 && c.item == WC_I_APPLE);
+        CHECK(wc_cheat_parse_line("/give pomme", &c) == 0 && c.item == WC_I_APPLE);
+        CHECK(wc_cheat_parse_line("/give carrot", &c) == 0 && c.item == WC_I_CARROT);
+        CHECK(wc_cheat_parse_line("/give potato", &c) == 0 && c.item == WC_I_POTATO);
+        CHECK(wc_cheat_parse_line("/give rotten_flesh", &c) == 0 && c.item == WC_I_ROTTEN_FLESH);
+        CHECK(wc_cheat_parse_line("/give chair_pourrie", &c) == 0 && c.item == WC_I_ROTTEN_FLESH);
+        CHECK(wc_cheat_parse_line("/give bone", &c) == 0 && c.item == WC_I_BONE);
+        CHECK(wc_cheat_parse_line("/give os", &c) == 0 && c.item == WC_I_BONE);
+        CHECK(wc_cheat_parse_line("/give gunpowder", &c) == 0 && c.item == WC_I_GUNPOWDER);
+        CHECK(wc_cheat_parse_line("/chesttest", &c) == 0 && c.kind == WC_CHEAT_CHESTTEST);
         CHECK(wc_cheat_parse_line("/give emerald 5", &c) == 0 && c.item == WC_I_EMERALD && c.count == 5);
         CHECK(wc_cheat_parse_line("/give emeraude", &c) == 0 && c.item == WC_I_EMERALD);
         /* lot 0.1.945: /summon is the Minecraft alias of /mob */

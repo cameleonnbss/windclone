@@ -201,6 +201,10 @@ enum {
     WC_I_SUGAR, WC_I_GHAST_TEAR, WC_I_REDSTONE_DUST,
     /* lot 0.1.948: emerald (villager trades) */
     WC_I_EMERALD,
+    /* lot 0.1.951: village chest loot (apple, carrot, potato) and hostile
+     * mob drops (rotten flesh, bone, gunpowder) */
+    WC_I_APPLE, WC_I_CARROT, WC_I_POTATO,
+    WC_I_ROTTEN_FLESH, WC_I_BONE, WC_I_GUNPOWDER,
     WC_ITEM_COUNT
 };
 

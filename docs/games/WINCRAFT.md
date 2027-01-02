@@ -3747,3 +3747,70 @@ Base main 0.1.947 (`0bea13ce`).
 - **Limites** : offres fixes (pas de progression ni de metiers), pas de
   file d'attente ni de rechargement des offres, pas encore de coffres de
   village ni de mobs hostiles supplementaires.
+
+
+## Lot jeux 0.1.951 : coffres de village et mobs hostiles
+
+- **Coffres de village** : chaque maison de village pose un coffre contre le
+  mur du fond, sur le sol (`build_house`, position notee par
+  `record_village` : `wincraft: village chest x= y= z=`, log
+  `wincraft: structures village count=N` inchange). Le butin est tire par
+  graine au premier clic seulement (`wc_village_chest_loot`, table ponderee
+  de maison de plaine Minecraft : pain 8, ble 8, pommes 4, carottes 5,
+  patates 5, charbon 5, lingots de fer 5, un des cinq outils en fer
+  (pioche, epee, hache, pelle, houe) poids 1 chacun avec 20 a 74 % de
+  durabilite usee, emeraude 2 (1 a 3), seau vide 4 ; 3 a 8 piles,
+  deterministe pour une graine et des coordonnees donnees). Le coffre
+  s'ouvre avec l'ecran de coffre existant (27 cases, layout 5), se remplit
+  au premier clic (`wincraft: chest loot x= y= z= village=1 slots=N
+  items=M ids=IDxN,...`), garde son contenu par position pendant la session
+  (`chest_stores[]` cote C, sauvegarde/chargement dans l'ecran), ne se
+  remplit plus quand on le rouvre (`wincraft: chest reopen ...`) ; tout
+  prendre (G) et tout deposer fonctionnent comme dans un coffre normal, y
+  compris la durabilite des outils echanges (`sdur[27]` dans `ChestStore`).
+  `/chesttest` (cheat) pose un coffre de village a deux blocs devant le
+  joueur pour les tests et la capture.
+- **Mobs hostiles** : zombie, squelette et creeper (deja presents avec
+  leur modele et leurs couleurs Minecraft, leurs apparitions la nuit ou
+  dans les cases sombres, leur poursuite, les fleches du squelette et
+  l'explosion du creeper) recoivent : degats au contact avec fenetre
+  courte d'invulnerabilite (`hurt_cool`, 20 ticks, log `wincraft: hurt
+  blocked invulnerable`), brulure au soleil pour les morts-vivants (zombie
+  et squelette, lumiere du ciel >= 12 et jour, 1 degat tous les 100 ticks,
+  logs `wincraft: mob burns zombie` et `wincraft: mob hurt zombie hp=...`),
+  disparition au loin inchangee (`mob despawn` au-dela de 64 blocs) et butin
+  a la mort : chair pourrie 257 pour le zombie, os 258 et fleche 219 pour
+  le squelette, poudre a canon 259 pour le creeper (`wincraft: mob drop
+  <id> count=N at x,y,z`, ramassable comme les autres objets, `wincraft:
+  picked up <id> count=N`). Nouveaux objets a la fin de l'enum :
+  pomme 254, carotte 255, pomme de terre 256, chair pourrie 257, os 258,
+  poudre a canon 259 (`WC_ITEM_COUNT` = 260, 87 objets hors blocs), avec
+  valeurs de nourriture Minecraft (pomme et chair pourrie 4, carotte 3,
+  pomme de terre 1), icones 16x16 procedurales dans `item_tex`, alias
+  `/give` (`apple`/`pomme`, `carrot`/`carotte`, `potato`/`pomme_de_terre`,
+  `rotten_flesh`/`chair_pourrie`, `bone`/`os`, `gunpowder`/
+  `poudre_a_canon`). Le tir a l'arc garde sa priorite sur l'echange de
+  villageois (aucune modification de cette regle).
+- **Tests** : `make -j1 test-cxx` rc=0 (ids 260, `/give 254` = apple,
+  `/give 260` inconnu, alias, `/chesttest`, butin deterministe et pondere,
+  outils uses, valeurs de nourriture) ; `tools/tests/wincraft-chests-test.py`
+  20 PASS rc=0 sur `windclone-0.1.951.iso` (coffre par maison, `/chesttest`,
+  clic droit et ecran layout 5, son, remplissage au premier clic, butin
+  limite a la table de village, prise d'une pile, depot d'une pile, `E`
+  ferme, reouverture du meme coffre sans rechargement, contenu conserve) ;
+  `tools/tests/wincraft-mobs-test.py` 27 PASS rc=0 (definitions hostiles,
+  zombie qui poursuit et frappe a 3 degats, epee en fer qui tue zombie,
+  squelette, creeper, butins 257, 258, 219, 259, zombie qui brule au
+  soleil et perd 1 hp) ; tests existants toujours verts :
+  `wincraft-potions-test.py`, `wincraft-cheats-test.py`,
+  `wincraft-nether-test.py`, `wincraft-world-test.py`,
+  `wincraft-villagers-test.py` ; `tools/ci/check-icons.py` et
+  `tools/ci/check-captures.py` rc=0. Captures :
+  `docs/screenshots/wincraft-0.1.951-chest.png` (ecran de coffre de village
+  ouvert avec son butin) et `docs/screenshots/wincraft-0.1.951-mobs.png`
+  (creeper et zombie la nuit, eclaires par une torche).
+- **Limites** : pas d'equipement ni d'armes portees par les mobs, pas de
+  persistance disque des coffres de village (session seulement, comme les
+  autres conteneurs), apparence des mobs = modeles et textures Rosources
+  deja credites (aucune ressource nouvelle), pas de coffres de village dans
+  les autres structures.
