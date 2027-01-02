@@ -48,4 +48,16 @@ int  usbhid_gamepad_pov(int idx, int *pov);
 int  usbhid_device_info(int idx, uint16_t *vid, uint16_t *pid, int *kind,
                         int *nbtn, int *naxes);
 
+/* One bulk transfer on a UHCI endpoint (used by the USB mass-storage driver
+ * in usbmsc.c). `len` is at most 4096 bytes and `mps` the endpoint packet
+ * size (one packet per transfer descriptor). `toggle` is the initial DATA
+ * toggle. Returns 0 on success and stores the byte count in *actual. */
+int  uhci_bulk_xfer(uint8_t addr, uint8_t ep, uint16_t mps, int in,
+                    void *buf, uint32_t len, int toggle, uint32_t *actual);
+
+/* One control transfer on endpoint 0 (class requests for usbmsc.c). */
+int  uhci_ctrl(uint8_t addr, uint8_t rtype, uint8_t req, uint16_t value,
+               uint16_t index, const uint8_t *out, uint8_t *in,
+               uint16_t wlen, uint16_t *actual);
+
 #endif
