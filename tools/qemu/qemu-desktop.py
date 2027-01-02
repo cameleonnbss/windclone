@@ -29181,6 +29181,97 @@ def run_quotidien_scenario(iso, shot=None):
     print("    ok: quotidien -> souris/redimension/maximise+restauration, snap+apercu+Win+fleches, Alt+Tab, Win+D, recherche /bin+Bureau cliquable, copie/deplacement avec progression reelle et confirmation d'ecrasement, geometrie restauree au reboot")
 
 
+
+def run_startmenu937_scenario(iso, shot=None):
+    """Menu Demarrer : recommandations = fichiers recents reels, liste des
+    applis avec lettres, recherche qui lance calc, epingles fixes reordonnables."""
+    disk = _fresh_disk("startmenu937")
+    log, monp, qmpp = ("/tmp/wc-startmenu937.log", "/tmp/wc-startmenu937-mon",
+                       "/tmp/wc-startmenu937-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo trace933 > /Bureau/rec937.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /Bureau/rec937\.txt", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log, mark, r"start: recent files \d+ [^\n]*rec937\.txt", 20)
+        txt = open(log, errors="replace").read()
+        mrf = re.search(r"start: recent files \d+([^\n]*)", txt)
+        paths = mrf.group(1).split() if mrf else []
+        rec_idx = paths.index("/Bureau/rec937.txt") if "/Bureau/rec937.txt" in paths else 0
+        left = max(8, (W - 600) // 2)
+        top = H - TASKBAR_H - 8 - 646
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startmenu937-reco.png")
+        rec_y = top + 52 + 26 + 276 + 28
+        mark = _log_size(log)
+        mon.click(left + 220, rec_y + rec_idx * 32 + 16)
+        _settings_wait_after(log, mark, r"wm: start recommended /Bureau/rec937\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: start opened file /Bureau/rec937\.txt", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startmenu937-fichier.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Liste de toutes les applications, avec la lettre de chaque groupe.
+        mark = _log_size(log)
+        mon.key("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        by = top + 52 + 26 + 276 + 28 + 3 * 32 + 10 + 76
+        mark = _log_size(log)
+        mon.click(left + 200, by + 16)
+        _settings_wait_after(log, mark, r"wm: menu view all", 20)
+        _settings_wait_after(log, mark, r"wm: menu letter [A-Z] ", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startmenu937-applis.png")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.3)
+        # Recherche qui lance vraiment.
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "calc")
+        mark = _log_size(log)
+        mon.click(rx, ry)
+        _settings_wait_after(log, mark, r"shell: launched 'calc' from the start menu", 20)
+        _settings_wait_after(log, mark, r"calc: ready", 25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startmenu937-recherche.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Vignettes fixes reordonnables : clic droit sur Calculatrice, Descendre.
+        mark = _log_size(log)
+        mon.key("meta_l")
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startmenu937-avant.png")
+        left = max(8, (W - 600) // 2)
+        top = H - TASKBAR_H - 8 - 646
+        tx = left + 51 + 60
+        ty = top + 78 + 44
+        mark = _log_size(log)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-startmenu937-menu.png")
+        mark = _log_size(log)
+        mon.click(tx + 20, ty + 4 + 4 * 24 + 12)   # Descendre
+        _settings_wait_after(log, mark, r"start: pinned reordered calc 1", 20)
+        _settings_wait_after(log, mark, r"start: pins saved", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startmenu937-apres.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: startmenu937 -> recommandations = fichiers recents reels ouverts, liste des applis avec lettres, recherche lance calc, epingles reordonnables")
+
+
 def run_startsearch_scenario(iso, shot=None):
     """Start menu search: recent applications at the top, typed query filters
     apps and files, results are grouped, arrows move and Enter launches."""
@@ -38828,6 +38919,7 @@ def main():
             ("exviewopts", run_exviewopts_scenario),
             ("safemode", run_safemode_scenario),
             ("startctx", run_startctx_scenario),
+            ("startmenu937", run_startmenu937_scenario),
             ("clockdatetime", run_clockdatetime_scenario),
             ("photocropflip", run_photocropflip_scenario),
             ("pspipe", run_pspipe_scenario),

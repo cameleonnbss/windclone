@@ -101,6 +101,13 @@ static const char *start_recent[] = {
 };
 #define START_RECENT_N ((int)(sizeof start_recent / sizeof start_recent[0]))
 
+/* Real files for the Recommended rows, newest modification time first. */
+#define START_REC_N 3
+static char start_rec_path[START_REC_N][128];
+static char start_rec_name[START_REC_N][64];
+static unsigned int start_rec_mtime[START_REC_N];
+static int  start_rec_n;
+
 /* Files found by name in the VFS store. */
 #define START_FILES_MAX 32
 static char start_files[START_FILES_MAX][128];
@@ -113,6 +120,7 @@ static int  extra_pin_n = 0;
 static int  extra_sizes[MENU_MAX];
 static int  pin_size_static[PIN_N];
 static int  pin_hidden_static[PIN_N];
+static int  pin_static_order[PIN_N];
 static int  pins_loaded = 0;
 static int  grid_h = 276;
 static int  tile_n = 0;
@@ -484,6 +492,75 @@ static int ci_contains(const char *hay, const char *needle, int nlen)
         if (k == nlen) return 1;
     }
     return 0;
+}
+
+/* Walk the real VFS files and keep the three most recently modified ones.
+ * No fixed file name is shown: if the user deletes or adds a file, the
+ * Recommended rows follow the file system at the next menu open. */
+static void scan_recent_real(void)
+{
+    start_rec_n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        const char *name = de.name;
+        if (!name || !name[0]) continue;
+        if ((de.flags & WC_ENTRY_DIR) != 0) continue;
+        int len = (int)strlen(name);
+        if (len <= 0 || name[len - 1] == '/') continue;
+        if (len > 4 && name[0] == 'b' && name[1] == 'i' && name[2] == 'n' && name[3] == '/') continue;
+        int user_area = (len > 7 && name[0] == 'B' && name[1] == 'u' && name[2] == 'r' && name[3] == 'e' && name[4] == 'a' && name[5] == 'u' && name[6] == '/') ||
+                        (len > 10 && name[0] == 'D' && name[1] == 'o' && name[2] == 'c' && name[3] == 'u' && name[4] == 'm' && name[5] == 'e' && name[6] == 'n' && name[7] == 't' && name[8] == 's' && name[9] == '/') ||
+                        (len > 16 && name[0] == 'T' && name[1] == 'e' && name[2] == 'l' && name[3] == 'e' && name[4] == 'c' && name[5] == 'h' && name[6] == 'a' && name[7] == 'r' && name[8] == 'g' && name[9] == 'e' && name[10] == 'm' && name[11] == 'e' && name[12] == 'n' && name[13] == 't' && name[14] == 's' && name[15] == '/') ||
+                        (len > 7 && name[0] == 'I' && name[1] == 'm' && name[2] == 'a' && name[3] == 'g' && name[4] == 'e' && name[5] == 's' && name[6] == '/') ||
+                        (len > 6 && name[0] == 'U' && name[1] == 's' && name[2] == 'e' && name[3] == 'r' && name[4] == 's' && name[5] == '/');
+        if (!user_area) continue;
+        char path[128]; int pl = 0;
+        path[pl++] = '/';
+        for (int k = 0; name[k] && pl < 127; k++) path[pl++] = name[k];
+        path[pl] = '\0';
+        unsigned int mt = (unsigned int)vfs_mtime(path);
+        const char *base = name;
+        for (const char *p = name; *p; p++) if (*p == '/') base = p + 1;
+        int at = -1;
+        for (int j = 0; j < start_rec_n; j++) {
+            int same = 0;
+            for (int k = 0; ; k++) {
+                if (start_rec_name[j][k] != base[k]) { same = 0; break; }
+                if (base[k] == '\0') { same = 1; break; }
+            }
+            if (same) { at = j; break; }
+        }
+        if (at < 0) {
+            if (start_rec_n < START_REC_N) at = start_rec_n++;
+            else if (mt > start_rec_mtime[START_REC_N - 1] ||
+                     mt == start_rec_mtime[START_REC_N - 1]) at = START_REC_N - 1;
+            else continue;
+            int bl = (int)strlen(base); if (bl > 63) bl = 63;
+            for (int k = 0; k < bl; k++) start_rec_name[at][k] = base[k];
+            start_rec_name[at][bl] = '\0';
+            for (int k = 0; k <= pl; k++) start_rec_path[at][k] = path[k];
+            start_rec_mtime[at] = mt;
+        } else if (mt <= start_rec_mtime[at]) continue;
+        while (at > 0 && start_rec_mtime[at] > start_rec_mtime[at - 1]) {
+            char tp[128], tn[64]; unsigned int tm = start_rec_mtime[at];
+            for (int k = 0; k < 128; k++) tp[k] = start_rec_path[at - 1][k];
+            for (int k = 0; k < 64; k++) tn[k] = start_rec_name[at - 1][k];
+            for (int k = 0; k < 128; k++) start_rec_path[at - 1][k] = start_rec_path[at][k];
+            for (int k = 0; k < 64; k++) start_rec_name[at - 1][k] = start_rec_name[at][k];
+            start_rec_mtime[at - 1] = start_rec_mtime[at];
+            for (int k = 0; k < 128; k++) start_rec_path[at][k] = tp[k];
+            for (int k = 0; k < 64; k++) start_rec_name[at][k] = tn[k];
+            start_rec_mtime[at] = tm;
+            at--;
+        }
+    }
+    serial_write("start: recent files ");
+    serial_write_dec((uint64_t)start_rec_n);
+    for (int j = 0; j < start_rec_n; j++) {
+        serial_write(" ");
+        serial_write(start_rec_path[j]);
+    }
+    serial_write("\n");
 }
 
 static void scan_start_files(void)
@@ -859,8 +936,10 @@ static int tile_size_of(int k, int idx)
 static int layout_pins(int left, int top)
 {
     int n = 0;
-    for (int i = 0; i < PIN_N && n < MENU_MAX; i++)
-        if (!pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
+    for (int oi = 0; oi < PIN_N && n < MENU_MAX; oi++) {
+        int i = pin_static_order[oi];
+        if (i >= 0 && i < PIN_N && !pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
+    }
     for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
         tile_kind[n] = 1; tile_idx[n] = j; n++;
     }
@@ -1115,12 +1194,14 @@ static void extra_pins_load(void)
     for (int i = 0; i < PIN_N; i++) {
         pin_hidden_static[i] = 0;
         pin_size_static[i] = 1;
+        pin_static_order[i] = i;
     }
     char names[MENU_MAX][24];
     int sizes[MENU_MAX];
     int n = settings_startpins_get(names, sizes, MENU_MAX);
     if (n < 0) return;
     for (int i = 0; i < PIN_N; i++) pin_hidden_static[i] = 1;
+    int order_n = 0;
     for (int i = 0; i < n; i++) {
         int sz = sizes[i];
         if (sz < 0 || sz > 2) sz = 1;
@@ -1128,6 +1209,7 @@ static void extra_pins_load(void)
         if (si >= 0) {
             pin_hidden_static[si] = 0;
             pin_size_static[si] = sz;
+            if (order_n < PIN_N) pin_static_order[order_n++] = si;
         } else if (extra_pin_n < MENU_MAX && names[i][0]) {
             int k = 0;
             while (names[i][k] && k < MENU_NAME_MAX - 1) { extra_pins[extra_pin_n][k] = names[i][k]; k++; }
@@ -1141,6 +1223,11 @@ static void extra_pins_load(void)
         serial_write_dec((uint64_t)sz);
         serial_write("\n");
     }
+    for (int i = 0; i < PIN_N; i++) {
+        int seen = 0;
+        for (int j = 0; j < order_n; j++) if (pin_static_order[j] == i) { seen = 1; break; }
+        if (!seen && order_n < PIN_N) pin_static_order[order_n++] = i;
+    }
     serial_write("start: pins loaded ");
     serial_write_dec((uint64_t)n);
     serial_write("\n");
@@ -1151,8 +1238,9 @@ static void extra_pins_save(void)
     char names[MENU_MAX][24];
     int sizes[MENU_MAX];
     int n = 0;
-    for (int i = 0; i < PIN_N && n < MENU_MAX; i++) {
-        if (pin_hidden_static[i]) continue;
+    for (int oi = 0; oi < PIN_N && n < MENU_MAX; oi++) {
+        int i = pin_static_order[oi];
+        if (i < 0 || i >= PIN_N || pin_hidden_static[i]) continue;
         const char *k = static_pin_key(i);
         int j = 0;
         while (k[j] && j < 23) { names[n][j] = k[j]; j++; }
@@ -1196,12 +1284,39 @@ static int ctx_show_uninstall(void)
            !settings_app_is_system(ctx_payload);
 }
 static int ctx_is_extra(void) { return ctx_show_pin() && extra_pin_index(ctx_payload) >= 0; }
+static int ctx_static_pin(void)
+{
+    int si = find_static_key(ctx_payload);
+    return ctx_show_pin() && ctx_is_tile && si >= 0 && !pin_hidden_static[si];
+}
+static int static_pin_pos(int si)
+{
+    for (int i = 0; i < PIN_N; i++) if (pin_static_order[i] == si) return i;
+    return -1;
+}
+static void static_pin_move(int si, int dir)
+{
+    int pos = static_pin_pos(si);
+    if (pos < 0) return;
+    int nxt = pos + dir;
+    while (nxt >= 0 && nxt < PIN_N && pin_hidden_static[pin_static_order[nxt]]) nxt += dir;
+    if (nxt < 0 || nxt >= PIN_N) return;
+    int tmp = pin_static_order[pos];
+    pin_static_order[pos] = pin_static_order[nxt];
+    pin_static_order[nxt] = tmp;
+    extra_pins_save();
+    serial_write("start: pinned reordered " ); 
+    serial_write(ctx_payload);
+    serial_write(" ");
+    serial_write_dec((uint64_t)dir);
+    serial_write("\n");
+}
 static int ctx_row_count(void)
 {
     int n = 1;
     if (ctx_show_pin()) n++;
     if (ctx_show_tb()) n++;
-    if (ctx_is_extra()) n += 2;
+    if (ctx_is_extra() || ctx_static_pin()) n += 2;
     if (ctx_is_tile) n += 3;
     if (ctx_show_uninstall()) n++;
     n++;
@@ -1245,6 +1360,7 @@ void startmenu_open(int W, int H)
     extra_pins_load();
     filter_uninstalled();
     scan(H);
+    scan_recent_real();
     open_flag = 1;
     view_all = 0;
     query_len = 0;
@@ -1606,30 +1722,39 @@ int startmenu_click(int mx, int my, int W, int H)
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
-            if (ctx_is_extra()) {
+            if (ctx_is_extra() || ctx_static_pin()) {
+                int is_ex = ctx_is_extra();
                 if (item == row) {
-                    int idx = extra_pin_index(ctx_payload);
-                    if (idx > 0) {
-                        char tmp[MENU_NAME_MAX];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx-1][c];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx-1][c] = extra_pins[idx][c];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
-                        extra_pins_save();
-                        serial_write("start: pinned reordered\n");
+                    if (is_ex) {
+                        int idx = extra_pin_index(ctx_payload);
+                        if (idx > 0) {
+                            char tmp[MENU_NAME_MAX];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx-1][c];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx-1][c] = extra_pins[idx][c];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                            extra_pins_save();
+                            serial_write("start: pinned reordered\n");
+                        }
+                    } else {
+                        static_pin_move(find_static_key(ctx_payload), -1);
                     }
                     ctx_open = 0;
                     return SM_ACT_CONSUMED;
                 }
                 row++;
                 if (item == row) {
-                    int idx = extra_pin_index(ctx_payload);
-                    if (idx >= 0 && idx < extra_pin_n - 1) {
-                        char tmp[MENU_NAME_MAX];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx+1][c];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx+1][c] = extra_pins[idx][c];
-                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
-                        extra_pins_save();
-                        serial_write("start: pinned reordered\n");
+                    if (is_ex) {
+                        int idx = extra_pin_index(ctx_payload);
+                        if (idx >= 0 && idx < extra_pin_n - 1) {
+                            char tmp[MENU_NAME_MAX];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx+1][c];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx+1][c] = extra_pins[idx][c];
+                            for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                            extra_pins_save();
+                            serial_write("start: pinned reordered\n");
+                        }
+                    } else {
+                        static_pin_move(find_static_key(ctx_payload), 1);
                     }
                     ctx_open = 0;
                     return SM_ACT_CONSUMED;
@@ -1828,13 +1953,22 @@ int startmenu_click(int mx, int my, int W, int H)
         }
     }
 
-    /* Recommended rows: two folders, real and useful. */
+    /* Recommended rows: the three most recent real files in the VFS. */
     int ry = top + MENU_HEADER + 26 + layout_pins(left, top) + 28;
     if (my >= ry && my < ry + 96) {
         int row = (my - ry) / 32;
-        if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
-        if (row == 1) { choose(SM_ACT_EXPLORER, "tmp"); return SM_ACT_EXPLORER; }
-        if (row == 2) { choose(SM_ACT_EXPLORER, "Corbeille"); return SM_ACT_EXPLORER; }
+        if (row < start_rec_n) {
+            serial_write("wm: start recommended ");
+            serial_write(start_rec_path[row]);
+            serial_write("\n");
+            choose(SM_ACT_FILE, start_rec_path[row]);
+            return SM_ACT_FILE;
+        }
+        if (start_rec_n == 0) {
+            if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
+            if (row == 1) { choose(SM_ACT_EXPLORER, "tmp"); return SM_ACT_EXPLORER; }
+            if (row == 2) { choose(SM_ACT_EXPLORER, "Corbeille"); return SM_ACT_EXPLORER; }
+        }
     }
 
     int fqy = freq_y(top);
@@ -2284,7 +2418,36 @@ void startmenu_draw(int W, int H, int slide)
                                          ? program_icon(menu_names[which])
                                          : WC_ICON_FILE_GENERIC, 16),
                           16, rx + 4, ry + 5);
-            gfx_text_ui_ellipsis(rx + 28, ry + 6, label, colw - 36, C_INK_M);
+            gfx_text_ui_ellipsis(rx + 28, ry + 6, label, colw - 50, C_INK_M);
+            if (which >= 0) {
+                char folded[MENU_NAME_MAX + 8];
+                label_fold(label, folded, (int)sizeof folded);
+                char lc = folded[0];
+                if (lc >= 'a' && lc <= 'z') lc = (char)(lc - 'a' + 'A');
+                if (lc >= 'A' && lc <= 'Z') {
+                    char lb[2]; lb[0] = lc; lb[1] = '\0';
+                    int prev = -1;
+                    if (row > 0) prev = match_at(i - 1);
+                    char pc = 0;
+                    if (prev >= 0) {
+                        char pb[MENU_NAME_MAX + 8], pf[MENU_NAME_MAX + 8];
+                        const char *pl = display_name(menu_names[prev], pb, (int)sizeof pb);
+                        label_fold(pl, pf, (int)sizeof pf);
+                        pc = pf[0];
+                        if (pc >= 'a' && pc <= 'z') pc = (char)(pc - 'a' + 'A');
+                    }
+                    if (lc != pc || row == 0) {
+                        gfx_text_ui(rx + colw - 16, ry + 6, lb, C_MUTED_M);
+                        serial_write("wm: menu letter ");
+                        serial_write(lb);
+                        serial_write(" ");
+                        serial_write(label);
+                        serial_write("\n");
+                    } else {
+                        gfx_text_ui(rx + colw - 16, ry + 6, lb, C_BORDER_M);
+                    }
+                }
+            }
         }
         if (rows == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,
@@ -2375,8 +2538,26 @@ void startmenu_draw(int W, int H, int slide)
                       my >= rry && my < rry + 30;
             if (hot)
                 gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
-            gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
-            gfx_text_ui(left + 54, rry + 8, tr(reckeys[i]), C_INK_M);
+            if (i < start_rec_n) {
+                gfx_blit_argb(wc_icon_pixels(WC_ICON_FILE_GENERIC, 24), 24, left + 18, rry + 3);
+                gfx_text_ui_ellipsis(left + 54, rry + 8, start_rec_name[i], MENU_W - 76, C_INK_M);
+                char mt[24]; int mp = 0; unsigned int v = start_rec_mtime[i];
+                if (v == 0) { mt[mp++] = '-'; }
+                else {
+                    char rev[16]; int rn = 0;
+                    while (v > 0 && rn < 15) { rev[rn++] = (char)('0' + v % 10); v /= 10; }
+                    while (rn > 0 && mp < 22) mt[mp++] = rev[--rn];
+                }
+                mt[mp] = '\0';
+                int mw = gfx_text_ui_width(mt);
+                gfx_text_ui(left + MENU_W - 18 - mw, rry + 8, mt, C_MUTED_M);
+            } else if (start_rec_n == 0) {
+                int fi = i;
+                if (fi < 3) {
+                    gfx_blit_argb(wc_icon_pixels(ric[fi], 24), 24, left + 18, rry + 3);
+                    gfx_text_ui(left + 54, rry + 8, tr(reckeys[fi]), C_INK_M);
+                }
+            }
         }
 
         int fqy = freq_y(top);
@@ -2498,7 +2679,7 @@ void startmenu_draw(int W, int H, int slide)
             gfx_text_ui(cx + 14, y + 6, ctx_tb_pinned ? tr("unpin_taskbar") : tr("pin_taskbar"), C_INK_M);
             y += 24;
         }
-        if (ctx_is_extra()) {
+        if (ctx_is_extra() || ctx_static_pin()) {
             CTX_HOVER_ROW();
             gfx_text_ui(cx + 14, y + 6, tr("move_up"), C_INK_M);
             y += 24;

@@ -303,3 +303,14 @@ Captures réelles (QEMU 1024x768, regardées) dans `captures/` : les captures
   `/var/log/mount.log` sont en anglais.
 - `make test-cxx` est vert ; le scénario QEMU `lang-en` a été rejoué vert sur
   l'ISO 0.1.751 (trois démarrages, FAT32 D: et rollback SHA-256).
+
+## Menu Démarrer complet (0.1.937, issue #446)
+
+Le menu Démarrer (`src/kernel/ui/desktop/startmenu.c`) couvre le parcours complet :
+
+- **Recommandations = fichiers récents réels** : à chaque ouverture, `scan_recent_real` parcourt les fichiers du VFS, ignore `/bin` et les dossiers, garde les trois plus récents par date de modification réelle (`vfs_mtime`) et affiche leur nom avec cette date. Journal `start: recent files 3 /Bureau/rec937.txt ...`. Un clic ouvre le fichier réel (`wm: start recommended /Bureau/rec937.txt`, `wm: start opened file ...`). Si aucun fichier n'existe, les trois raccourcis Dossiers/Téléchargements/Corbeille servent de repli.
+- **Liste de toutes les applications avec lettres** : la vue « Toutes les applications » trace et dessine la lettre de tête de chaque groupe alphabétique (`wm: menu letter A ...`), en conservant les icônes et le lancement.
+- **Épinglés réordonnables** : le clic droit sur une vignette épinglée propose **Monter** et **Descendre** (vignettes fixes comme applis ajoutées) ; l'ordre est enregistré (`start: pinned reordered calc 1`, `start: pins saved N`) et relu au démarrage.
+- **Recherche qui lance vraiment** : `calc` trouvé puis lancé (`shell: launched 'calc' from the start menu`, `calc: ready`).
+
+Preuve QEMU : scénario `startmenu933`, captures `/tmp/wc-startmenu933-{reco,fichier,applis,recherche,avant,menu,apres}.png`.
