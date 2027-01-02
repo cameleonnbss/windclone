@@ -253,6 +253,130 @@ static int64_t clip_enum(uint64_t prev)
     return (int64_t)r;
 }
 
+#include "pe.h"
+
+/* --- version.dll : GetFileVersionInfo*, VerQueryValue* (0.1.964) ------- */
+static int ver_file_block(uint64_t upath, int wide, uint8_t **out, uint32_t *size)
+{
+    char raw[200], path[200];
+    if (wide) {
+        if (u_wstr_ascii(upath, raw, sizeof raw) < 0)
+            return 0;
+    } else if (u_cstr(upath, raw, sizeof raw) < 0) {
+        return 0;
+    }
+    if (win32_normalize_path(raw, path, sizeof path) != 0)
+        return 0;
+    return pe_file_version_resource(path, out, size);
+}
+
+static int64_t ver_info_size(uint64_t upath, uint64_t phandle, int wide)
+{
+    uint32_t zero = 0;
+    if (phandle != 0)
+        u_write(phandle, &zero, 4);
+    uint8_t *block = NULL;
+    uint32_t size = 0;
+    if (!ver_file_block(upath, wide, &block, &size)) {
+        st.last_error = 1813;           /* ERROR_RESOURCE_TYPE_NOT_FOUND */
+        return 0;
+    }
+    kfree(block);
+    return (int64_t)size;
+}
+
+static int64_t ver_info_copy(uint64_t upath, uint64_t handle, uint64_t ulen,
+                             uint64_t udata, int wide)
+{
+    (void)handle;
+    if (udata == 0 || ulen == 0) {
+        st.last_error = 87;
+        return 0;
+    }
+    uint8_t *block = NULL;
+    uint32_t size = 0;
+    if (!ver_file_block(upath, wide, &block, &size)) {
+        st.last_error = 1813;
+        return 0;
+    }
+    if (ulen < size || !u_write(udata, block, size)) {
+        kfree(block);
+        st.last_error = 122;            /* ERROR_INSUFFICIENT_BUFFER */
+        return 0;
+    }
+    kfree(block);
+    return 1;
+}
+
+static int64_t ver_query(uint64_t ublock, uint64_t usub, uint64_t upout,
+                         uint64_t ulenout, int wide)
+{
+    if (ublock == 0 || usub == 0 || upout == 0) {
+        st.last_error = 87;
+        return 0;
+    }
+    char sub[160];
+    if (wide) {
+        if (u_wstr_ascii(usub, sub, sizeof sub) < 0)
+            return 0;
+    } else if (u_cstr(usub, sub, sizeof sub) < 0) {
+        return 0;
+    }
+    uint8_t hdr[6];
+    if (!u_read(ublock, hdr, 6)) {
+        st.last_error = 87;
+        return 0;
+    }
+    uint32_t bsize = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8);
+    if (bsize < 6 || bsize > (1u << 20)) {
+        st.last_error = 1812;           /* ERROR_RESOURCE_DATA_NOT_FOUND */
+        return 0;
+    }
+    uint8_t *tmp = (uint8_t *)kmalloc(bsize);
+    if (tmp == NULL)
+        return 0;
+    if (!u_read(ublock, tmp, bsize)) {
+        kfree(tmp);
+        st.last_error = 87;
+        return 0;
+    }
+    uint32_t off = 0, len = 0;
+    int is_string = 0;
+    if (!pe_version_block_query(tmp, bsize, sub, &off, &len, &is_string)) {
+        kfree(tmp);
+        st.last_error = 1812;
+        return 0;
+    }
+    uint64_t ptr = ublock + off;
+    uint32_t outlen = len;
+    if (!wide && is_string) {
+        char abuf[512];
+        wtext_to_ascii((const uint16_t *)(const void *)(tmp + off), abuf,
+                       sizeof abuf);
+        uint32_t n = 0;
+        while (abuf[n] && n + 1 < sizeof abuf)
+            n++;
+        uint64_t p = heap_alloc_user((uint64_t)n + 1, 0);
+        if (p == 0 || !u_write(p, abuf, (uint64_t)n + 1)) {
+            kfree(tmp);
+            st.last_error = 8;
+            return 0;
+        }
+        ptr = p;
+        outlen = n + 1;
+    }
+    kfree(tmp);
+    if (!u_write(upout, &ptr, 8)) {
+        st.last_error = 87;
+        return 0;
+    }
+    if (ulenout != 0 && !u_write(ulenout, &outlen, 4)) {
+        st.last_error = 87;
+        return 0;
+    }
+    return 1;
+}
+
 static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
                               uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                               int *upcalled)
@@ -281,6 +405,26 @@ static int64_t win32_gui_call(struct syscall_frame *f, unsigned id,
         return clip_available(a1);
     case WIN32_API_EnumClipboardFormats:
         return clip_enum(a1);
+    case WIN32_API_GetFileVersionInfoSizeA:
+        return ver_info_size(a1, a2, 0);
+    case WIN32_API_GetFileVersionInfoSizeW:
+        return ver_info_size(a1, a2, 1);
+    case WIN32_API_GetFileVersionInfoA:
+        return ver_info_copy(a1, a2, a3, a4, 0);
+    case WIN32_API_GetFileVersionInfoW:
+        return ver_info_copy(a1, a2, a3, a4, 1);
+    case WIN32_API_VerQueryValueA:
+        return ver_query(a1, a2, a3, a4, 0);
+    case WIN32_API_VerQueryValueW:
+        return ver_query(a1, a2, a3, a4, 1);
+    case WIN32_API_GetFileVersionInfoSizeExA:
+        return ver_info_size(a2, a3, 0);
+    case WIN32_API_GetFileVersionInfoSizeExW:
+        return ver_info_size(a2, a3, 1);
+    case WIN32_API_GetFileVersionInfoExA:
+        return ver_info_copy(a2, a3, a4, arg_on_stack(f, 5), 0);
+    case WIN32_API_GetFileVersionInfoExW:
+        return ver_info_copy(a2, a3, a4, arg_on_stack(f, 5), 1);
     default:
         break;
     }

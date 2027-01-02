@@ -1,0 +1,22 @@
+1 VERSIONINFO
+FILEVERSION 3,7,42,9
+PRODUCTVERSION 3,7,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Atelier Test"
+      VALUE "FileDescription", "Validateur de version PE"
+      VALUE "FileVersion", "3.7.42.9"
+      VALUE "InternalName", "HelloVersion"
+      VALUE "OriginalFilename", "HelloVersion.exe"
+      VALUE "ProductName", "HelloVersion"
+      VALUE "ProductVersion", "3.7"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

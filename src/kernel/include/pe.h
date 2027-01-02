@@ -69,4 +69,24 @@ int pe_map_sections(const uint8_t *data, unsigned len);
 const char *pe_machine_name(unsigned machine);
 const char *pe_subsystem_name(unsigned subsystem);
 
+/* Version resource d'un fichier PE (lot 0.1.964). Le bloc brut RT_VERSION
+ * est rendu dans un tampon kmalloc (a liberer avec kfree) ; les chaines
+ * d'identification sont extraites de StringFileInfo. */
+struct pe_app_version {
+    int found;             /* 1 si une ressource RT_VERSION existe          */
+    char product[80];
+    char version[32];
+    char publisher[80];
+    char description[96];
+};
+int pe_file_version_resource(const char *path, uint8_t **data_out,
+                             uint32_t *size_out);
+int pe_read_app_version(const char *path, struct pe_app_version *out);
+/* Interroge un bloc VS_VERSIONINFO deja charge. Rend 1 et un decalage dans
+ * le bloc, la longueur (octets ou caracteres UTF-16) et le type (1 = chaine
+ * UTF-16). */
+int pe_version_block_query(const uint8_t *block, uint32_t size,
+                           const char *subblock, uint32_t *off_out,
+                           uint32_t *len_out, int *is_string);
+
 #endif
