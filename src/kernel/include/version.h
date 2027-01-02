@@ -1,4 +1,4 @@
-/* WindClone - version (surcouche lot messages de fenetre 0.1.955).
+/* WindClone - version (surcouche lots 0.1.956).
  * Le journal historique reste dans version_base.h ; seule WC_VERSION change.
  * SPDX-License-Identifier: MIT
  */
@@ -19,6 +19,5 @@
  * contenu ; Win+Shift+fleche deplace sur l'autre moitie sans changer la
  * taille, Win+Home reduit/restaure tout sauf l'active, Win+Echap annule le
  * glisser en cours ; scenario QEMU winkeys ; rebase sur main 0.1.955. */
-#define WC_VERSION "0.1.954"
 #define WC_VERSION "0.1.956"
 #endif
