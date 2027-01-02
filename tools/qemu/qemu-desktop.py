@@ -13994,7 +13994,7 @@ def run_explorercopy_scenario(iso, shot=None):
         def select_row(name):
             def cur_sel():
                 t = open(log1, errors="replace").read()
-                ss = re.findall(r"wm: explorer select ([^\r\n]+)", t)
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
                 return (ss[-1].strip() if ss else None), t
             prev, t = cur_sel()
             ms = re.findall(r"wm: explorer status items=(\d+)", t)
