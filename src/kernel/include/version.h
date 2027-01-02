@@ -211,5 +211,10 @@
  * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
  * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
  * les scripts parent, tests edge-render3 et preuves release. */
-#define WC_VERSION "0.1.920"
+/* 0.1.921 : reinitialisation de Windows 11 depuis la page SYSTEME du Panneau
+ * de configuration : « Conserver mes fichiers » (donnees utilisateur gardees,
+ * reglages effaces) et « Tout supprimer » (magasin vide), ecran de confirmation,
+ * progression reelle element par element, redemarrage propre ; scenario QEMU
+ * installe sur disque. */
+#define WC_VERSION "0.1.921"
 #endif
