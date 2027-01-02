@@ -49,10 +49,10 @@ extern "C" void explorer_detail_selftest(void)
     wcex::DetailLayout normal = wcex::detail_layout(0);
     dcheck("normal columns", normal.count, 4);
     dcheck("normal title name", wcex::natcmp(normal.cols[0].title, "Nom"), 0);
-    dcheck("normal title size", wcex::natcmp(normal.cols[1].title, "Taille"), 0);
+    dcheck("normal title date", wcex::natcmp(normal.cols[1].title, "Date de modification"), 0);
     dcheck("normal title type", wcex::natcmp(normal.cols[2].title, "Type"), 0);
-    dcheck("normal title date", wcex::natcmp(normal.cols[3].title, "Date"), 0);
-    dcheck("normal height", normal.cols[0].width, 130);
+    dcheck("normal title size", wcex::natcmp(normal.cols[3].title, "Taille"), 0);
+    dcheck("normal height", normal.cols[0].width, 180);
 
     wcex::DetailLayout bin = wcex::detail_layout(1);
     dcheck("bin columns", bin.count, 4);
@@ -61,9 +61,9 @@ extern "C" void explorer_detail_selftest(void)
     dcheck("bin key size", bin.cols[3].key, 3);
 
     dcheck("hit name", wcex::detail_hit_column(normal, 50), 0);
-    dcheck("hit size", wcex::detail_hit_column(normal, 200), 3);
-    dcheck("hit type", wcex::detail_hit_column(normal, 300), 2);
-    dcheck("hit date", wcex::detail_hit_column(normal, 500), 1);
+    dcheck("hit date", wcex::detail_hit_column(normal, 250), 1);
+    dcheck("hit type", wcex::detail_hit_column(normal, 400), 2);
+    dcheck("hit size", wcex::detail_hit_column(normal, 550), 3);
     dcheck("hit bin orig", wcex::detail_hit_column(bin, 200), 4);
     dcheck("hit bin size", wcex::detail_hit_column(bin, 600), 3);
 

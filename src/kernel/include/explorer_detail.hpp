@@ -27,17 +27,17 @@ struct DetailLayout {
     int count;
 };
 
-/* Columns: name, size, type, date for a normal folder; name, original
- * location, deletion date, size for the recycle bin. Positions and widths
- * match the detail-view cell drawing; hit_x mirrors the clickable header
- * thresholds. */
+/* Columns: name, modification date, type, size for a normal folder; name,
+ * original location, deletion date, size for the recycle bin. Positions and
+ * widths match the detail-view cell drawing; hit_x mirrors the clickable
+ * header thresholds. */
 inline DetailLayout detail_layout(int recycle_bin)
 {
     static const ex_detail_col normal[] = {
-        { 0, "Nom",    44, 130,   0, 6 },
-        { 3, "Taille", 178, 66, 178, 6 },
-        { 2, "Type",   250, 106, 250, 6 },
-        { 1, "Date",   360, 145, 360, 6 },
+        { 0, "Nom",                 44, 180,   0, 6 },
+        { 1, "Date de modification", 230, 148, 224, 4 },
+        { 2, "Type",                384, 120, 378, 4 },
+        { 3, "Taille",              510,  60, 504, 4 },
     };
     static const ex_detail_col bin[] = {
         { 0, "Nom",                   44, 124,   0, 6 },

@@ -150,6 +150,7 @@ static int ex_has_selection(void) {
 }
 static struct ex_row ex_rows[EX_MAX];
 static char ex_status[72] = "Prêt";
+static int ex_status_sticky;      /* error message kept over the selection summary */
 
 /* Right-click context menu. */
 static int  ex_ctx;
@@ -882,6 +883,13 @@ static const char *ex_tab_name(void)
 static void ex_status_set(const char *s)
 {
     ex_copy(ex_status, (int)sizeof ex_status, s);
+    ex_status_sticky = 0;
+}
+
+static void ex_status_error(const char *s)
+{
+    ex_copy(ex_status, (int)sizeof ex_status, s);
+    ex_status_sticky = 1;
 }
 
 static void ex_join(char *out, int cap, const char *base, const char *name)
@@ -1868,7 +1876,7 @@ static void ex_meta_apply(const char *path)
         serial_write("wm: explorer folder flags ext 1 hidden 0\n");
         return;
     }
-    ex_view = m->view;
+    /* Keep ex_view: changing folder must not leave Tuiles/Détails. */
     ex_sort_col = m->sort;
     ex_sort_asc = m->asc ? 1 : 0;
     ex_show_ext = m->show_ext ? 1 : 0;
@@ -2243,11 +2251,15 @@ static void ex_path_save(void)
 {
     if (!ex_saved_tabs_loaded) ex_saved_tabs_parse_file();
     ex_tabs_save_live(ex_cur_inst);
-    /* A path change first adopts that folder's own view/sort, then records
-     * the current state under it. View/sort clicks keep the same path and
-     * only update the entry. */
-    if (!ex_last_valid || strcmp(ex_last_path, ex_path) != 0)
+    /* A path change keeps the active view mode (Détails/Tuiles) across
+     * folders, adopts that folder's sort/options, then records the current
+     * state under it. View/sort clicks keep the same path. */
+    if (!ex_last_valid || strcmp(ex_last_path, ex_path) != 0) {
         ex_meta_apply(ex_path);
+        serial_write("wm: explorer keep view ");
+        serial_write_dec((uint64_t)ex_view);
+        serial_write("\n");
+    }
     ex_meta_store(ex_path);
     if (!ex_last_valid || strcmp(ex_last_path, ex_path) != 0)
         ex_quick_add(ex_path);
@@ -2318,7 +2330,7 @@ static int ex_path_restore(void)
             have_path = 1;
         } else if (ll >= 5 && strncmp(line, "view=", 5) == 0) {
             gview = line[5] - '0';
-            if (gview < 0 || gview > 2) gview = 0;
+            if (gview < 0 || gview > 3) gview = 0;
         } else if (ll >= 5 && strncmp(line, "sort=", 5) == 0) {
             gsort = line[5] - '0';
             if (gsort < 0 || gsort > 3) gsort = 0;
@@ -2340,7 +2352,7 @@ static int ex_path_restore(void)
                 m->asc = (unsigned char)(line[6] == '0' ? 0 : 1);
                 m->show_ext = 1;
                 m->show_hidden = 0;
-                if (m->view > 2) m->view = 0;
+                if (m->view > 3) m->view = 0;
                 if (m->sort > 3) m->sort = 0;
                 int k = 8, o = 0;
                 while (k < ll && o < (int)sizeof m->path - 1)
@@ -2791,11 +2803,17 @@ static void ex_dialog_commit(void)
             disk_save();
             ex_scan();
         } else {
-            ex_status_set(r == WC_EPERM ? tr("element_protege") :
-                          r == WC_EEXIST ? tr("ce_nom_existe_deja") :
-                          r == WC_EBUSY ? tr("Fichier en cours d'utilisation") :
-                          tr("Renommage impossible"));
+            ex_status_error(r == WC_EPERM ? tr("element_protege") :
+                            r == WC_EEXIST ? tr("ce_nom_existe_deja") :
+                            r == WC_EBUSY ? tr("Fichier en cours d'utilisation") :
+                            tr("Renommage impossible"));
             klog("wm: explorer rename refused %d", (int)r);
+            serial_write("wm: explorer rename refused name=");
+            serial_write(target);
+            serial_write(" reason=");
+            serial_write(r == WC_EEXIST ? "exists" : r == WC_EPERM ? "protected" :
+                         r == WC_EBUSY ? "busy" : "refused");
+            serial_write("\n");
         }
     }
     ex_dlg = 0;
@@ -5501,6 +5519,10 @@ static void ex_set_view(int v)
     serial_write("wm: explorer view name ");
     serial_write(ex_view == 0 ? "details" : ex_view == 2 ? "liste" : (ex_view == 3 ? "tuiles" : "grandes icones"));
     serial_write("\n");
+    serial_write("wm: explorer view selection ");
+    if (ex_sel >= 0 && ex_sel < ex_count) serial_write(ex_rows[ex_sel].name);
+    else serial_write("-");
+    serial_write("\n");
 }
 
 static void ex_sort_by(int col)
@@ -5639,29 +5661,23 @@ static void explorer_draw_body(int x, int y, int w, int h)
             gfx_round_rect(tabx, y + 2, 24, 21, 6, C_HOVER_CHROME);
         gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
     }
-    /* Bascule de vue Détails / Grandes icônes, dans la barre d'outils. */
+    /* Bascule de vue Détails / Tuiles, dans la barre d'outils. */
     {
         int tgx = x + w - 310;
         int tgy = y + 3;
-        int dact = (ex_view == 0), iact = (ex_view == 1);
+        int dact = (ex_view == 0), tact = (ex_view == 3);
         int dhot = tmx >= tgx && tmx < tgx + 58 && tmy >= tgy && tmy < tgy + 20;
-        int ihot = tmx >= tgx + 60 && tmx < tgx + 158 && tmy >= tgy && tmy < tgy + 20;
+        int thot = tmx >= tgx + 60 && tmx < tgx + 118 && tmy >= tgy && tmy < tgy + 20;
         gfx_round_rect(tgx, tgy, 58, 20, 6,
                        dact ? C_ACTIVE_CHROME : dhot ? C_HOVER_CHROME : C_WHITE_CHROME);
         gfx_round_rect(tgx, tgy, 58, 20, 6, dact ? C_ACCENT_CHROME : C_BORDER_CHROME);
         gfx_text_ui(tgx + (58 - gfx_text_ui_width(tr("Détails"))) / 2, tgy + 4, tr("Détails"),
                     dact ? C_ACCENT_CHROME : C_INK_CHROME);
-        gfx_round_rect(tgx + 60, tgy, 98, 20, 6,
-                       iact ? C_ACTIVE_CHROME : ihot ? C_HOVER_CHROME : C_WHITE_CHROME);
-        gfx_round_rect(tgx + 60, tgy, 98, 20, 6, iact ? C_ACCENT_CHROME : C_BORDER_CHROME);
-        if (gfx_text_ui_width(tr("Grandes icônes")) <= 92) {
-            gfx_text_ui(tgx + 60 + (98 - gfx_text_ui_width(tr("Grandes icônes"))) / 2, tgy + 4,
-                        tr("Grandes icônes"), iact ? C_ACCENT_CHROME : C_INK_CHROME);
-        } else {
-            int sw = gfx_text_ui_scaled_width(tr("Grandes icônes"), 80);
-            gfx_text_ui_scaled(tgx + 60 + (98 - sw) / 2, tgy + 4, tr("Grandes icônes"),
-                               iact ? C_ACCENT_CHROME : C_INK_CHROME, 80);
-        }
+        gfx_round_rect(tgx + 60, tgy, 58, 20, 6,
+                       tact ? C_ACTIVE_CHROME : thot ? C_HOVER_CHROME : C_WHITE_CHROME);
+        gfx_round_rect(tgx + 60, tgy, 58, 20, 6, tact ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        gfx_text_ui(tgx + 60 + (58 - gfx_text_ui_width(tr("Tuiles"))) / 2, tgy + 4,
+                    tr("Tuiles"), tact ? C_ACCENT_CHROME : C_INK_CHROME);
     }
     /* Command bar: onglet Accueil et ruban compact, translucent. */
     gfx_blend_rect(x, y + 24, w, EX_CMD_H - 24, w11_layer(), 70);
@@ -5823,9 +5839,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
 
     /* View selector button. */
     int view_x = cx0 + cw - 260;
-    const char *view_labels[3] = { "D", "G", "L" };
+    static const char *const view_labels[4] = { "D", "G", "L", "T" };
+    int vlabel = (ex_view >= 0 && ex_view < 4) ? ex_view : 0;
     w11_box(view_x, ay, 28, 30, 6, (mx>=view_x&&mx<view_x+28&&my>=ay&&my<ay+30)?w11_hover():C_WHITE_CHROME, C_BORDER_CHROME);
-    gfx_text_ui(view_x + 9, ay + 7, view_labels[ex_view], C_INK_CHROME);
+    gfx_text_ui(view_x + 9, ay + 7, view_labels[vlabel], C_INK_CHROME);
 
     /* Star button: pin/unpin the current folder as a favorite. */
     int star_x = cx0 + cw - 226;
@@ -5921,8 +5938,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
 
     int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
     /* Column headings come from the C++ detail-view model: normal folders
-     * show Nom/Taille/Type/Date, the recycle bin shows Nom/Emplacement
-     * d'origine/Date de suppression/Taille. The active sort column gets the
+     * show Nom/Date de modification/Type/Taille, the recycle bin shows Nom/
+     * Emplacement d'origine/Date de suppression/Taille. The active sort column gets the
      * arrow at its title's right edge. */
     const struct ex_detail_col *ex_cols = 0;
     int ex_ndetail = ex_detail_columns(is_bin ? 1 : 0, &ex_cols);
@@ -6176,7 +6193,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
     } else {
         int selcount = 0, selidx = -1;
         for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { selcount++; selidx = i; }
-        if (selcount == 1 && selidx >= 0) {
+        if (selcount == 1 && selidx >= 0 && !ex_status_sticky) {
             static char sbuf[160];
             int ri = 0;
             for (int i = 0; ex_rows[selidx].name[i] && ri < 60; i++) sbuf[ri++] = ex_rows[selidx].name[i];
@@ -6194,9 +6211,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
             }
             sbuf[ri] = '\0';
             status = sbuf;
-        } else if (strcmp(ex_status, "Prêt") != 0 && strcmp(ex_status, tr("ready")) != 0 &&
+        } else if (ex_status_sticky ||
+                   (strcmp(ex_status, "Prêt") != 0 && strcmp(ex_status, tr("ready")) != 0 &&
                    strcmp(ex_status, "fichiers_trouves") != 0 && strcmp(ex_status, tr("fichiers_trouves")) != 0 &&
-                   ex_status[0] != '\0') {
+                   ex_status[0] != '\0')) {
             status = ex_status;
         } else {
         /* Status bar: item count + free space. */
@@ -6236,7 +6254,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int warn = ex_contains(status, "introuvable") ||
                    ex_contains(status, tr("annule")) ||
                    ex_contains(status, "protege") ||
-                   ex_contains(status, "impossible");
+                   ex_contains(status, "impossible") ||
+                   ex_contains(status, tr("ce_nom_existe_deja"));
         if (ex_filter_len > 0)
             badge = WC_ICON_SEARCH;
         else if (warn)
@@ -6860,7 +6879,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             }
             return 1;
         }
-        /* Bascule de vue Détails / Grandes icônes (barre d'outils). */
+        /* Bascule de vue Détails / Tuiles (barre d'outils). */
         {
             int tgx = x + w - 310;
             if (my >= y + 3 && my < y + 23) {
@@ -6870,10 +6889,10 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                     klog("wm: explorer view toggle details");
                     return 1;
                 }
-                if (mx >= tgx + 60 && mx < tgx + 158) {
-                    ex_set_view(1);
-                    serial_write("wm: explorer view toggle grandes icones\n");
-                    klog("wm: explorer view toggle grandes icones");
+                if (mx >= tgx + 60 && mx < tgx + 118) {
+                    ex_set_view(3);
+                    serial_write("wm: explorer view toggle tuiles\n");
+                    klog("wm: explorer view toggle tuiles");
                     return 1;
                 }
             }
@@ -7564,6 +7583,8 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     /* View cycle button: Details -> Icones -> Liste -> Details. */
     if (my >= cy + 8 && my < cy + 38 &&
         mx >= x + w - 260 && mx < x + w - 232) {
+        /* Keep the legacy 3-step cycle (Details, Icones, Liste);
+         * Tuiles (3) is reached from the toolbar toggle button. */
         ex_set_view((ex_view + 1) % 3);
         return 1;
     }
@@ -7965,6 +7986,19 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             serial_write("\n");
         }
         klog("wm: explorer select %s", ex_rows[idx].name);
+        {
+            char idate[24];
+            ex_fmt_date(ex_rows[idx].mtime, idate, (int)sizeof idate);
+            serial_write("wm: explorer item ");
+            serial_write(ex_rows[idx].name);
+            serial_write(" size=");
+            serial_write_dec((uint64_t)ex_rows[idx].size);
+            serial_write(" type=");
+            serial_write(ex_type_label(&ex_rows[idx]));
+            serial_write(" modified=");
+            serial_write(idate);
+            serial_write("\n");
+        }
         return 1;
     }
 
