@@ -3538,3 +3538,19 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   dans la voie SSAA essayé en 0.1.933 est retiré (la fidélité TCG passait
   de 2 à 3 ips médian sans lui) ; le soleil et la lune partagent la teinte
   froide du ciel.
+- **Tests sur l'ISO locale 0.1.935** (pas l'ISO de release : le workflow
+  `release` du tag `v0.1.935`, run 53236771538, est reste `queued`, la file
+  GitHub Actions est saturee depuis 01:21 et la release n'a pas d'actifs) :
+  `python3 -u tools/tests/wincraft-fidelite-test.py windclone-0.1.935.iso`
+  rc=0 (59 PASS, `WINCRAFT FIDELITE TEST OK`, fps médian 3 en TCG) ;
+  `wincraft-cheats-test.py` rc=0 (66 PASS, OK) ;
+  `wincraft-redstone-test.py` rc=0 (19 PASS, OK) ;
+  `wincraft-worlds-test.py` rc=0 (22 PASS, OK) ;
+  `test-python.py` rc=0 (`PYTHON TEST OK`, 90 marqueurs) ;
+  `sh tests/host/tar_tests.sh build` rc=0 (261 passed, 0 failed) ;
+  `python3 -u tools/tests/wincraft-test.py windclone-0.1.935.iso` (KVM)
+  rc=1, 140 PASS, 12 FAIL : la fabrique 3x3 ne produit pas le four
+  (`wincraft: crafted Four` absent), puis la pioche et la porte, ce qui
+  entraine en cascade les tests de four, porte, seau vide et l'etat de
+  sauvegarde (`smelted: 0`). Journaux
+  `captures/wincraft-0.1.935-local-*.log`.
