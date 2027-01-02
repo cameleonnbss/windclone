@@ -3551,7 +3551,7 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
 - **Correctif de generation** : la verrue du Nether etait posee avant le
   remplissage de la lave, qui l'ecrasait presque toujours (d'ou des
   fenetres a `wart=0`) ; elle est maintenant posee apres, ce qui donne
-  des dizaines de plants par fenetre (`wart=89` sur la graine de test, 75 a 96 selon la graine).
+  des dizaines de plants par fenetre (`wart=63` sur la graine de test, 63 a 96 selon la graine).
 - **Verrue du Nether replantable** : clic droit avec une verrue sur du
   sable des âmes (ou sur la verrue, comme pour les graines) la replante
   au-dessus, consomme l'objet hors créatif et journalise
@@ -3575,7 +3575,7 @@ Base main 0.1.893 (`c4dc02e6`, fusion de la PR #314 du lot 0.1.893), rebase sur 
   Toucher de soie, cible de repiquage) ; sur `windclone-0.1.925.iso`
   (build rc=0) : `wincraft-cheats-test.py` 66 PASS rc=0,
   `wincraft-world-test.py` 33 PASS rc=0, `wincraft-nether-test.py`
-  28 PASS rc=0 (`wart=89`), `wincraft-test.py` 167 PASS rc=0,
+  28 PASS rc=0 (`wart=63`), `wincraft-test.py` 167 PASS rc=0,
   `tools/shots/wincraft-925-shots.py` rc=0. Captures :
   `docs/screenshots/wincraft-0.1.925-enchanter.png` (table à 3 offres
   avec « 1 niveau, 1 lapis », arc dans l'emplacement, 8 lapis, niveau 20)
