@@ -211,18 +211,5 @@
  * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
  * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
  * les scripts parent, tests edge-render3 et preuves release. */
-/* 0.1.921 : base Unix, controle des taches : Ctrl+Z suspend le premier plan
- * (job Stopped), fg/bg %N, jobs Done signale une fois puis retire, wait rend
- * les codes, kill %N, ps etat T, SIG_IGN conserve par exec pour nohup,
- * disown, scenario invite unixjobs + validateur et test hote pty. */
-/* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
- * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
- * 64 %, textures SSAA trilineaires des le mip 0. */
-/* 0.1.923 : base Unix, editeur plein ecran /bin/edit : nom du fichier en
- * haut, raccourcis en bas, fleches/Debut/Fin/Page precedent/suivant, saisie
- * et corrections, Ctrl+O avec confirmation, Ctrl+X avec proposition de
- * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
- * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
- * quitte sans enregistrer, scenario invite unixedit + test hote. */
-#define WC_VERSION "0.1.923"
+#define WC_VERSION "0.1.924"
 #endif
