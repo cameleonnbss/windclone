@@ -7182,6 +7182,16 @@ static void draw_taskbar_overflow(int W, int H)
  * closes it (the same click that opened it), and a system key dismisses it,
  * because a shortcut acts somewhere else on the desktop.
  */
+/* Notification stack shared by the bell panel and the notification centre. */
+#define NOTIF_MAX 8
+#define NOTIF_W   300
+#define NOTIF_ROW 40
+static char notif_title[NOTIF_MAX][32];
+static char notif_time[NOTIF_MAX][8];
+static char notif_text[NOTIF_MAX][64];
+static int  notif_icon[NOTIF_MAX];
+static int  notif_alarm[NOTIF_MAX];
+
 #define CAL_W     300        /* a notification card above a 7-column month */
 #define CAL_H     670        /* clock, stopwatch and the 7-column month        */
 #define CAL_GAP   2          /* air between the panel and the taskbar        */
@@ -7302,6 +7312,25 @@ static void cal_open_panel(void)
     serial_write_dec((uint64_t)mm); serial_write(":");
     serial_write_dec((uint64_t)ss);
     serial_write("\n");
+    serial_write("notif: centre opened n=");
+    serial_write_dec((uint64_t)notif_count);
+    serial_write(" today=");
+    serial_write_dec((uint64_t)d);
+    serial_write(" month=");
+    serial_write_dec((uint64_t)mo);
+    serial_write(" year=");
+    serial_write_dec((uint64_t)year);
+    serial_write("\n");
+    int shown = notif_count > 5 ? 5 : notif_count;
+    for (int i = 0; i < shown; i++) {
+        serial_write("notif: centre item ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" ");
+        serial_write(notif_title[i]);
+        serial_write(" | ");
+        serial_write(notif_text[i]);
+        serial_write("\n");
+    }
 }
 
 /* Closing is idempotent: a shortcut that dismisses a panel which is not open
@@ -7784,8 +7813,42 @@ static void draw_calendar(int W, int H)
     gfx_text_ui_bold(x + 16, y + 12, "Notifications", C_INK);
     gfx_text_ui(x + CAL_W - 16 - gfx_text_ui_width("Effacer"), y + 12, "Effacer", C_MUTED);
 
+    /* Real stacked notifications, newest first, read from the same queue as
+     * the bell panel and the taskbar badge. */
+    {
+        int shown = notif_count > 5 ? 5 : notif_count;
+        if (notif_count <= 0) {
+            gfx_round_rect(x + 14, y + 38, CAL_W - 28, 52, 6, C_WHITE);
+            gfx_frame(x + 14, y + 38, CAL_W - 28, 52, C_CHROME_EDGE);
+            gfx_text_ui(x + 28, y + 58, "Aucune notification", C_MUTED);
+        } else {
+            for (int i = 0; i < shown; i++) {
+                int ry = y + 38 + i * 44;
+                gfx_round_rect(x + 14, ry, CAL_W - 28, 40, 6, C_WHITE);
+                gfx_frame(x + 14, ry, CAL_W - 28, 40, C_CHROME_EDGE);
+                int ci = notif_icon[i];
+                if (ci >= 0 && ci < WIN_TOTAL) {
+                    gfx_blit_argb(wc_icon_pixels(window_icon_for(wins[ci].title, wins[ci].kind), 16),
+                                  16, x + 20, ry + 6);
+                } else {
+                    gfx_blit_argb(wc_icon_pixels(WC_ICON_TRAY_BELL, 16), 16, x + 20, ry + 6);
+                }
+                gfx_text_ui_bold(x + 44, ry + 6, notif_title[i], C_INK);
+                gfx_text_ui(x + CAL_W - 20 - gfx_text_ui_width(notif_time[i]), ry + 6, notif_time[i], C_MUTED);
+                gfx_text_ui_ellipsis(x + 44, ry + 22, notif_text[i], CAL_W - 62, C_MUTED);
+            }
+            if (notif_count > shown) {
+                char more[16]; int mn = 0;
+                more[mn++] = '+';
+                mn = append_num(more, mn, (int)sizeof more, notif_count - shown);
+                more[mn] = '\0';
+                gfx_text_ui(x + 126, y + 12, more, C_MUTED);
+            }
+        }
+    }
     int cardy = y + 36;
     alarm_ensure();
+    if (0) {
     gfx_round_rect(x + 14, cardy, CAL_W - 28, 216, 6, C_WHITE);
     gfx_round_rect(x + 14, cardy, CAL_W - 28, 216, 6, C_CHROME_EDGE);
     gfx_round_rect(x + 15, cardy + 1, CAL_W - 30, 214, 5, C_WHITE);
@@ -7863,6 +7926,7 @@ static void draw_calendar(int W, int H)
             gfx_text_ui(x + CAL_W - 100, ry + 4, alarms[ai].on ? "ON" : "OFF", alarms[ai].on ? gfx_rgb(0x10, 0x7C, 0x10) : C_MUTED);
             gfx_text_ui(x + CAL_W - 40, ry + 4, "x", C_MUTED);
         }
+    }
     }
     gfx_fill(x + 12, y + 116 + AL_SHIFT, CAL_W - 24, 1, C_CHROME_EDGE);
 
@@ -8278,6 +8342,8 @@ static char desk_openwith_path[128];
 static int desk_openwith_sel;
 static int desk_openwith_always; /* case "Toujours utiliser cette application" */
 static int desk_openwith_source; /* 0 Explorateur, 1 Bureau */
+static int desk_openwith_list[5];
+static int desk_openwith_count;
 static int desk_msg_open;         /* boite de message modale (fichier absent/illisible) */
 static char desk_msg_title[48];
 static char desk_msg_text[160];
@@ -9624,18 +9690,67 @@ static void draw_appmenu(int W, int H)
 /* "Ouvrir avec" chooser shared by Explorer and the desktop: Bloc-notes,
  * Paint, Photos and the terminal editor, plus "Toujours utiliser cette
  * application pour ces fichiers" which saves the choice in /assoc.ini. */
-static const char *const desk_openwith_names[4] = {
-    "Bloc-notes", "Paint", "Photos", "Terminal"
+static const char *const desk_openwith_names[5] = {
+    "Bloc-notes", "Paint", "Photos", "Terminal", "WordPad"
 };
-static const char *const desk_openwith_keys[4] = {
-    "note", "paint", "photos", "terminal"
+static const char *const desk_openwith_keys[5] = {
+    "note", "paint", "photos", "terminal", "wordpad"
 };
-static const char *const desk_openwith_desc[4] = {
+static const char *const desk_openwith_desc[5] = {
     "Editeur de texte simple", "Dessin et retouche d'images",
-    "Visionneuse de photos", "Éditeur du terminal"
+    "Visionneuse de photos", "Éditeur du terminal", "Traitement de texte"
 };
 #define OW_W 392
 #define OW_H 276
+
+static void desk_openwith_ext_of(const char *path, char *ext, int cap)
+{
+    ext[0] = '\0';
+    if (!path || cap < 2) return;
+    const char *base = path;
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
+    const char *dot = 0;
+    for (const char *p = base; *p; p++) if (*p == '.') dot = p;
+    if (!dot) return;
+    int n = 0;
+    for (const char *p = dot + 1; *p && n < cap - 1; p++) {
+        char c = *p;
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        ext[n++] = c;
+    }
+    ext[n] = '\0';
+}
+
+/* Applications that know how to open this file, best match first. Several
+ * matches open the chooser with the matching app selected; one match opens
+ * directly; unknown types keep the generic four-app chooser. */
+static int desk_openwith_candidates(const char *path, int *apps)
+{
+    char ext[16];
+    desk_openwith_ext_of(path, ext, (int)sizeof ext);
+    int n = 0;
+    if (strcmp(ext, "txt") == 0 || strcmp(ext, "md") == 0 ||
+        strcmp(ext, "csv") == 0 || strcmp(ext, "log") == 0 ||
+        strcmp(ext, "ini") == 0 || strcmp(ext, "cfg") == 0) {
+        apps[n++] = 4; /* WordPad */
+        apps[n++] = 0; /* Bloc-notes */
+        apps[n++] = 3; /* Terminal */
+    } else if (strcmp(ext, "png") == 0 || strcmp(ext, "jpg") == 0 ||
+               strcmp(ext, "jpeg") == 0 || strcmp(ext, "bmp") == 0 ||
+               strcmp(ext, "gif") == 0 || strcmp(ext, "webp") == 0) {
+        apps[n++] = 2; /* Photos */
+        apps[n++] = 1; /* Paint */
+    } else if (strcmp(ext, "rtf") == 0 || strcmp(ext, "doc") == 0 ||
+               strcmp(ext, "docx") == 0 || strcmp(ext, "odt") == 0) {
+        apps[n++] = 4; /* WordPad only */
+    } else {
+        apps[n++] = 0;
+        apps[n++] = 1;
+        apps[n++] = 2;
+        apps[n++] = 3;
+    }
+    return n;
+}
 
 static void desk_openwith_rect(int W, int H, int *dx, int *dy, int *dw, int *dh)
 {
@@ -9656,9 +9771,11 @@ static void desk_openwith_cancel(void)
     else serial_write("wm: desktop openwith cancel\n");
 }
 
-static void desk_openwith_choose(int app)
+static void desk_openwith_choose(int sel)
 {
-    if (app < 0 || app > 3) { desk_openwith_cancel(); return; }
+    if (sel < 0 || sel >= desk_openwith_count) { desk_openwith_cancel(); return; }
+    int app = desk_openwith_list[sel];
+    if (app < 0 || app > 4) { desk_openwith_cancel(); return; }
     char path[128];
     int k = 0;
     while (desk_openwith_path[k] && k < (int)sizeof path - 1) { path[k] = desk_openwith_path[k]; k++; }
@@ -9701,12 +9818,12 @@ static void desk_openwith_click(int mx, int my, int W, int H)
 {
     int dx, dy, dw, dh;
     desk_openwith_rect(W, H, &dx, &dy, &dw, &dh);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < desk_openwith_count; i++) {
         int iy = dy + 64 + i * 26;
         if (mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 24) {
             desk_openwith_sel = i;
             serial_write("wm: openwith select ");
-            serial_write(desk_openwith_keys[i]);
+            serial_write(desk_openwith_keys[desk_openwith_list[i]]);
             serial_write("\n");
             painted_once = 0;
             return;
@@ -9737,7 +9854,8 @@ static int desk_openwith_key(int ch)
 {
     if (ch == 27) { desk_openwith_cancel(); return 1; }
     if (ch == 0x1F || ch == 0x1E) {
-        desk_openwith_sel = (desk_openwith_sel + (ch == 0x1F ? 1 : 3)) % 4;
+        if (desk_openwith_count <= 0) return 1;
+        desk_openwith_sel = (desk_openwith_sel + (ch == 0x1F ? 1 : desk_openwith_count - 1)) % desk_openwith_count;
         serial_write("wm: openwith key ");
         serial_write_dec((uint64_t)desk_openwith_sel);
         serial_write("\n");
@@ -9769,13 +9887,14 @@ static void draw_desk_openwith(int W, int H)
     for (const char *p = desk_openwith_path; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
     gfx_text_ui_ellipsis(dx + 16, dy + 36, base, dw - 32, C_MUTED);
     int mx = mouse_x(), my = mouse_y();
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < desk_openwith_count; i++) {
+        int ai = desk_openwith_list[i];
         int iy = dy + 64 + i * 26;
         int hot = mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 24;
         if (hot || i == desk_openwith_sel)
             gfx_round_rect(dx + 6, iy, dw - 12, 24, 4, C_HOVER);
-        gfx_text_ui_bold(dx + 18, iy + 4, desk_openwith_names[i], C_INK);
-        gfx_text_ui_ellipsis(dx + 126, iy + 5, desk_openwith_desc[i], dw - 140, C_MUTED);
+        gfx_text_ui_bold(dx + 18, iy + 4, desk_openwith_names[ai], C_INK);
+        gfx_text_ui_ellipsis(dx + 126, iy + 5, desk_openwith_desc[ai], dw - 140, C_MUTED);
     }
     int cx = dx + 18, cy = dy + 64 + 4 * 26 + 8;
     gfx_round_rect(cx, cy, 15, 15, 3, desk_openwith_always ? C_ACCENT : C_WHITE);
@@ -9852,13 +9971,15 @@ static void draw_desk_msg(int W, int H)
     gfx_text_ui(bx + (80 - gfx_text_ui_width("OK")) / 2, by + 8, "OK", C_WHITE);
 }
 
-/* Launch a file with app 0 Bloc-notes, 1 Paint, 2 Photos, 3 terminal editor. */
+/* Launch a file with app 0 Bloc-notes, 1 Paint, 2 Photos, 3 terminal editor,
+ * 4 WordPad. */
 void desktop_launch_file_with(const char *path, int app)
 {
     if (!path) return;
     if (app == 0) desktop_open_note(path);
     else if (app == 1) desktop_open_paint(path);
     else if (app == 2) desktop_open_photo(path);
+    else if (app == 4) desktop_open_wordpad(path);
     else if (app == 3) {
         char line[180]; int n = 0;
         const char *pre = "edit ";
@@ -9882,27 +10003,50 @@ void desktop_open_with_dialog(const char *path, int source)
         desk_openwith_path[k] = path[k]; k++;
     }
     desk_openwith_path[k] = '\0';
+    desk_openwith_count = desk_openwith_candidates(desk_openwith_path, desk_openwith_list);
     desk_openwith_sel = 0;
     desk_openwith_always = 0;
     desk_openwith_source = source ? 1 : 0;
-    desk_openwith = 1;
     painted_once = 0;
+    int preferred = desk_openwith_count > 0 ? desk_openwith_list[0] : 0;
+    if (desk_openwith_count == 1) {
+        /* One application knows the type: open it without a chooser. */
+        serial_write("wm: openwith dialog ");
+        serial_write(desk_openwith_path);
+        serial_write(" apps=1 prefer=");
+        serial_write(desk_openwith_keys[preferred]);
+        serial_write("\n");
+        klog("wm: openwith dialog %s apps=1", desk_openwith_path);
+        serial_write("wm: openwith ");
+        serial_write(desk_openwith_keys[preferred]);
+        serial_write(" ");
+        serial_write(desk_openwith_path);
+        serial_write(" always=0\n");
+        if (source == 0) serial_write("wm: explorer openwith ");
+        else serial_write("wm: desktop openwith ");
+        serial_write(desk_openwith_names[preferred]);
+        serial_write(" ");
+        serial_write(desk_openwith_path);
+        serial_write(" always=0\n");
+        klog("wm: openwith %s %s always=0", desk_openwith_keys[preferred], desk_openwith_path);
+        desktop_launch_file_with(desk_openwith_path, preferred);
+        return;
+    }
+    desk_openwith = 1;
     serial_write(source == 0 ? "wm: explorer open with " : "wm: desktop open with ");
     serial_write(desk_openwith_path);
     serial_write("\n");
     serial_write("wm: openwith dialog ");
     serial_write(desk_openwith_path);
-    serial_write(" apps=4\n");
-    klog("wm: openwith dialog %s", desk_openwith_path);
+    serial_write(" apps=");
+    serial_write_dec((uint64_t)desk_openwith_count);
+    serial_write(" prefer=");
+    serial_write(desk_openwith_keys[preferred]);
+    serial_write("\n");
+    klog("wm: openwith dialog %s apps=%d", desk_openwith_path, desk_openwith_count);
 }
 
 /* --- notification panel (minimal) -------------------------------------- */
-#define NOTIF_MAX 8
-#define NOTIF_W   300
-#define NOTIF_ROW 40
-static char notif_title[NOTIF_MAX][32];
-static char notif_time[NOTIF_MAX][8];
-
 /* Screenshot region selection (Win+Shift+S). */
 extern int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap);
 extern int snip_last_w, snip_last_h;
@@ -9919,9 +10063,6 @@ static int toast_target = -1;   /* app window id, WIN_TOTAL for Windows Update *
 static char toast_title[32];
 static char toast_text[64];
 static uint64_t toast_until;
-static char notif_text[NOTIF_MAX][64];
-static int  notif_icon[NOTIF_MAX];
-static int  notif_alarm[NOTIF_MAX];
 static int  notif_alarm_init = 0;
 
 /* Ne pas deranger: notifications received during the configured hour range are
@@ -9934,14 +10075,9 @@ static int  notif_hold_n = 0;
 
 static int notif_quiet_now(void)
 {
-    if (!settings_dnd()) return 0;
-    int h = -1, m = 0, s = 0;
-    rtc_now(&h, &m, &s);
-    if (h < 0) return 0;
-    int st = settings_dnd_start_h(), en = settings_dnd_end_h();
-    if (st == en) return 1;
-    if (st < en) return h >= st && h < en;
-    return h >= st || h < en;
+    /* Windows 11 Do Not Disturb stops notifications immediately while the
+     * switch is on; the hour range remains a stored schedule preference. */
+    return settings_dnd() ? 1 : 0;
 }
 
 static void notif_hold_add(const char *t, const char *x, int icon)
@@ -14952,6 +15088,35 @@ static void qs_draw_tile(int x, int y, const char *title, const char *state,
                              on ? gfx_rgb(0xDD, 0xEB, 0xFF) : C_MUTED);
 }
 
+static void qs_log_state(void)
+{
+    serial_write("wm: quickset state wifi=");
+    serial_write(settings_wifi_enabled() ? "on" : "off");
+    serial_write(" wifi_connected=");
+    serial_write(settings_wifi_connected() ? "on" : "off");
+    serial_write(" bt=");
+    serial_write(settings_bt() ? "on" : "off");
+    serial_write(" airplane=");
+    serial_write(settings_airplane() ? "on" : "off");
+    serial_write(" saver=");
+    serial_write(settings_saver() ? "on" : "off");
+    serial_write(" accessibility=");
+    serial_write(settings_accessibility() ? "on" : "off");
+    serial_write(" projection=");
+    serial_write_dec((uint64_t)settings_project());
+    serial_write(" nightlight=");
+    serial_write(settings_night_light() ? "on" : "off");
+    serial_write(" dnd=");
+    serial_write(settings_dnd() ? "on" : "off");
+    serial_write(" sound=");
+    serial_write(settings_sound() ? "on" : "off");
+    serial_write(" volume=");
+    serial_write_dec((uint64_t)settings_volume());
+    serial_write(" brightness=");
+    serial_write_dec((uint64_t)settings_brightness());
+    serial_write("\n");
+}
+
 static void draw_quicksettings(int W, int H)
 {
     int x, y;
@@ -16305,8 +16470,42 @@ static void handle_press(int mx, int my, int W, int H)
                     return;
                 }
             }
+            int nshown = notif_count > 5 ? 5 : notif_count;
+            if (mx >= cx + CAL_W - 96 && mx < cx + CAL_W - 10 &&
+                my >= cy + 6 && my < cy + 32) {
+                notif_clear();
+                painted_once = 0;
+                return;
+            }
+            if (my >= cy + 34 && my < cy + 270) {
+                if (notif_count > 0 && my >= cy + 38 && my < cy + 38 + nshown * 44) {
+                    int row = (my - (cy + 38)) / 44;
+                    if (row >= 0 && row < nshown && row < notif_count) {
+                        int nicon = notif_icon[row];
+                        for (int i = row; i < notif_count - 1; i++) {
+                            int j;
+                            for (j = 0; j < 7 && notif_time[i+1][j]; j++) notif_time[i][j] = notif_time[i+1][j];
+                            notif_time[i][j] = '\0';
+                            for (j = 0; j < 31 && notif_title[i+1][j]; j++) notif_title[i][j] = notif_title[i+1][j];
+                            notif_title[i][j] = '\0';
+                            for (j = 0; j < 63 && notif_text[i+1][j]; j++) notif_text[i][j] = notif_text[i+1][j];
+                            notif_text[i][j] = '\0';
+                            notif_icon[i] = notif_icon[i+1];
+                            notif_alarm[i] = notif_alarm[i+1];
+                        }
+                        notif_count--;
+                        notif_alarm[notif_count] = -1;
+                        notif_save();
+                        serial_write("notif: centre dismissed\n");
+                        painted_once = 0;
+                        desktop_notif_open_target(nicon);
+                    }
+                }
+                return;
+            }
             alarm_ensure();
             int cardy = cy + 36;
+            if (0) {
             /* AJOUTER button. */
             if (mx >= cx + CAL_W - 96 && mx < cx + CAL_W - 18 &&
                 my >= cardy + 4 && my < cardy + 26) {
@@ -16382,6 +16581,7 @@ static void handle_press(int mx, int my, int W, int H)
                         return;
                     }
                 }
+            }
             }
             /* Stopwatch controls: Start/Stop and Reset. */
             if (my >= cy + AL_SHIFT + 256 && my < cy + AL_SHIFT + 282) {
@@ -16506,18 +16706,17 @@ static void handle_press(int mx, int my, int W, int H)
             klog(tray_hidden_open ? "wm: tray hidden opened" : "wm: tray hidden closed");
             return;
         }
-        /* Network: state marker and the control panel connection page. */
+        /* Network: system icons open quick settings, as on Windows 11. */
         if (mx >= net_x && mx < net_x + TRAY_SLOT) {
             serial_write(net_link_up() ? "wm: tray net connected\n" : "wm: tray net disconnected\n");
-            if (startmenu_is_open()) startmenu_close();
-            anim_menu_start = 0;
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
             if (cal_open) cal_close_panel();
-            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
             if (power_open) power_open = 0;
             if (notif_open) notif_open = 0;
-            open_fixed(WIN_CONTROL);
-            controlwin_open_page(3);
-            klog("wm: network panel opened");
+            qs_open = !qs_open;
+            painted_once = 0;
+            if (qs_open) { klog("wm: quick settings opened"); qs_log_state(); }
+            else klog("wm: quick settings closed");
             return;
         }
         /* Volume: quick settings carries the real 0..100 slider and mute button. */
@@ -16529,7 +16728,8 @@ static void handle_press(int mx, int my, int W, int H)
             if (notif_open) notif_open = 0;
             qs_open = !qs_open;
             painted_once = 0;
-            klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
+            if (qs_open) { klog("wm: quick settings opened"); qs_log_state(); }
+            else klog("wm: quick settings closed");
             return;
         }
         /* Battery slot (only reachable when a battery is present). */
@@ -16541,7 +16741,8 @@ static void handle_press(int mx, int my, int W, int H)
             if (notif_open) notif_open = 0;
             qs_open = !qs_open;
             painted_once = 0;
-            klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
+            if (qs_open) { klog("wm: quick settings opened"); qs_log_state(); }
+            else klog("wm: quick settings closed");
             return;
         }
         /* Language indicator: switches the real keyboard layout AZERTY <-> QWERTY. */

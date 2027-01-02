@@ -2959,10 +2959,10 @@ static void ex_ext_of(const char *path, char *out, int cap)
 
 #define EX_ASSOC_MAX 32
 struct ex_assoc_kv { char ext[16]; int app; };
-static const char *const ex_assoc_names[4] = {
-    "Bloc-notes", "Paint", "Photos", "Éditeur du terminal"
+static const char *const ex_assoc_names[5] = {
+    "Bloc-notes", "Paint", "Photos", "Éditeur du terminal", "WordPad"
 };
-static const char *const ex_assoc_keys[4] = { "note", "paint", "photos", "terminal" };
+static const char *const ex_assoc_keys[5] = { "note", "paint", "photos", "terminal", "wordpad" };
 
 static void ex_assoc_norm(const char *ext, char *out, int cap)
 {
@@ -2986,11 +2986,10 @@ static int ex_assoc_parse_app(const char *v)
     while (n > 0 && (tmp[n-1] == ' ' || tmp[n-1] == '\t')) n--;
     tmp[n] = '\0';
     if (n == 0) return -1;
-    if (n == 1 && tmp[0] >= '0' && tmp[0] <= '3') return tmp[0] - '0';
-    for (int i = 0; i < 4; i++)
+    if (n == 1 && tmp[0] >= '0' && tmp[0] <= '4') return tmp[0] - '0';
+    for (int i = 0; i < 5; i++)
         if (strcmp(tmp, ex_assoc_names[i]) == 0 || strcmp(tmp, ex_assoc_keys[i]) == 0)
             return i;
-    if (strcmp(tmp, "WordPad") == 0) return 0;
     return -1;
 }
 
@@ -3039,7 +3038,7 @@ static void ex_assoc_write(struct ex_assoc_kv *ents, int n)
     char out[2048]; int on = 0;
     for (int i = 0; i < n; i++) {
         int app = ents[i].app;
-        if (app < 0 || app > 3) continue;
+        if (app < 0 || app > 4) continue;
         const char *ext = ents[i].ext;
         const char *nm = ex_assoc_names[app];
         for (int k = 0; ext[k] && on < (int)sizeof out - 64; k++) out[on++] = ext[k];
@@ -3076,7 +3075,7 @@ static void ex_assoc_save(const char *ext, int idx)
             for (int i = found; i < n - 1; i++) ents[i] = ents[i + 1];
             n--;
         }
-    } else if (idx <= 3) {
+    } else if (idx <= 4) {
         if (found >= 0) ents[found].app = idx;
         else if (n < EX_ASSOC_MAX) {
             int el = 0;
@@ -3090,7 +3089,7 @@ static void ex_assoc_save(const char *ext, int idx)
     serial_write("assoc: saved ");
     serial_write(key);
     serial_write("=");
-    serial_write(idx >= 0 && idx <= 3 ? ex_assoc_names[idx] : "default");
+    serial_write(idx >= 0 && idx <= 4 ? ex_assoc_names[idx] : "default");
     serial_write("\n");
 }
 
@@ -3117,12 +3116,12 @@ void explorer_assoc_reset(void)
 
 const char *explorer_assoc_name(int app)
 {
-    return (app >= 0 && app <= 3) ? ex_assoc_names[app] : "";
+    return (app >= 0 && app <= 4) ? ex_assoc_names[app] : "";
 }
 
 const char *explorer_assoc_key(int app)
 {
-    return (app >= 0 && app <= 3) ? ex_assoc_keys[app] : "";
+    return (app >= 0 && app <= 4) ? ex_assoc_keys[app] : "";
 }
 
 int explorer_assoc_effective(const char *ext)

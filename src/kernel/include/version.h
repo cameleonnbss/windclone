@@ -67,5 +67,15 @@
  * recettes decalees et miroir gauche-droite, four (minerais, sable,
  * cobblestone, nourriture, 150 ticks par cuisson, 1 combustible par
  * cuisson) ; base main 0.1.959. */
-#define WC_VERSION "0.1.960"
+/* 0.1.961 : bureau et coquille Windows 11 — Ouvrir avec choisit les
+ * applications selon le type reel (.txt/.md vers WordPad, images vers
+ * Photos, liste des applications compatibles avec l'application du type
+ * preselectionnee, WordPad ajoute aux associations) ; le clic sur l'horloge
+ * ouvre le centre de notifications avec les notifications empilees et le
+ * calendrier du mois courant (jour du jour mis en evidence), les icones
+ * systeme ouvrent les reglages rapides, etat de chaque tuile relu depuis son
+ * reglage (Wi-Fi, son 0..100, luminosite, mode avion, Ne pas deranger qui
+ * coupe les notifications) ; scenarios QEMU deskopen et quicktiles ; base
+ * main 0.1.960. */
+#define WC_VERSION "0.1.961"
 #endif

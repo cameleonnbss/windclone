@@ -40677,6 +40677,297 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+def run_deskopen_scenario(iso, shot=None):
+    """Lot 0.1.961 : Ouvrir avec choisit l'application selon le type reel.
+    Bureau : .txt -> liste apps=3 preselection WordPad et Entree ouvre
+    WordPad ; image -> apps=2 preselection Photos et Entree ouvre Photos.
+    Explorateur : menu contextuel d'un .txt -> meme liste, WordPad s'ouvre."""
+    disk = _fresh_disk("deskopen")
+    log, monp, qmpp = ("/tmp/wc-deskopen.log", "/tmp/wc-deskopen-mon", "/tmp/wc-deskopen-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        txt = open(log, errors="replace").read()
+        mn = re.search(r"wm: bureau file notes\.txt at (\d+),(\d+)", txt)
+        mi = re.search(r"wm: bureau file image\.png at (\d+),(\d+)", txt)
+        if not mn or not mi:
+            raise SystemExit("deskopen: desktop file positions not logged")
+        nx, ny = int(mn.group(1)), int(mn.group(2))
+        ix, iy = int(mi.group(1)), int(mi.group(2))
+
+        # Bureau : clic droit notes.txt -> Ouvrir avec -> liste WordPad
+        # preselectionne, Entree ouvre WordPad (jamais Photos).
+        mark = _log_size(log)
+        mon.right_click(nx + 26, ny + 30)
+        _settings_wait_after(log, mark, r"wm: desktop file select notes\.txt right", 20)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(nx + 26 + 80, ny + 30 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop open with /Bureau/notes\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: openwith dialog /Bureau/notes\.txt apps=3 prefer=wordpad", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskopen-txt-liste.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: openwith wordpad /Bureau/notes\.txt always=0", 20)
+        _settings_wait_after(log, mark, r"wm: desktop openwith WordPad /Bureau/notes\.txt", 20)
+        _settings_wait_after(log, mark, r"wordpad: opened /Bureau/notes\.txt \d+ chars", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "wm: openwith photos /Bureau/notes.txt" in seg or "photo: show /Bureau/notes.txt" in seg:
+            raise SystemExit("deskopen: un .txt a encore ouvert Photos")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskopen-txt-wordpad.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wordpad: closed", 20)
+        time.sleep(0.3)
+
+        # Bureau : clic droit image.png -> liste Photos preselectionne, Entree ouvre Photos.
+        mark = _log_size(log)
+        mon.right_click(ix + 26, iy + 30)
+        _settings_wait_after(log, mark, r"wm: desktop file select image\.png right", 20)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ix + 26 + 80, iy + 30 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop open with /Bureau/image\.png", 20)
+        _settings_wait_after(log, mark, r"wm: openwith dialog /Bureau/image\.png apps=2 prefer=photos", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskopen-image-liste.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: openwith photos /Bureau/image\.png always=0", 20)
+        _settings_wait_after(log, mark, r"wm: desktop openwith Photos /Bureau/image\.png", 20)
+        _settings_wait_after(log, mark, r"photo: show /?Bureau/image\.png", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+
+        # Explorateur : creer un .txt dans docs, puis menu contextuel -> Ouvrir avec.
+        _u870_open_terminal(mon, log)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo texte-explorateur > /docs/NotesExpl.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows \d+", 20)
+        time.sleep(0.5)
+        txt = open(log, errors="replace").read()
+        mr = re.search(r"wm: explorer rows (\d+)", txt[::-1][:4000][::-1])
+        rows = int(mr.group(1)) if mr else 12
+        target_y = None
+        for i in range(min(rows, 14)):
+            mon.click(350, 75)
+            time.sleep(0.15)
+            mark = _log_size(log)
+            mon.click(300, 245 + i * 26)
+            for _ in range(15):
+                time.sleep(0.2)
+                seg = open(log, errors="replace").read()[mark:]
+                if "wm: explorer select " in seg:
+                    if "wm: explorer select NotesExpl.txt" in seg:
+                        target_y = 245 + i * 26
+                    break
+            if target_y is not None:
+                break
+        if target_y is None:
+            raise SystemExit("deskopen: NotesExpl.txt introuvable dans l'Explorateur")
+        mark = _log_size(log)
+        mon.right_click(300, target_y)
+        _settings_wait_after(log, mark, r"wm: explorer context menu NotesExpl\.txt default=note", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 0", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate open with", 20)
+        _settings_wait_after(log, mark, r"wm: openwith dialog docs/NotesExpl\.txt apps=3 prefer=wordpad", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskopen-expl-liste.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: openwith wordpad docs/NotesExpl\.txt always=0", 20)
+        _settings_wait_after(log, mark, r"wm: explorer openwith WordPad docs/NotesExpl\.txt", 20)
+        _settings_wait_after(log, mark, r"wordpad: opened docs/NotesExpl\.txt \d+ chars", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "wm: openwith photos docs/NotesExpl.txt" in seg:
+            raise SystemExit("deskopen: Ouvrir avec Explorateur a ouvert Photos")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskopen-expl-wordpad.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: deskopen -> .txt WordPad et image Photos (listes apps=3/apps=2, type reel), Explorateur .txt -> WordPad")
+
+
+def run_quicktiles_scenario(iso, shot=None):
+    """Lot 0.1.961 : horloge -> centre de notifications (pile reelle + mois
+    courant, jour du jour) ; icone reseau -> reglages rapides ; chaque tuile
+    agit (Wi-Fi, avion, son + niveau, luminosite, DND qui coupe les
+    notifications) et l'etat relu depuis les reglages survit au redemarrage."""
+    disk = _fresh_disk("quicktiles")
+    log1, mon1, qmp1 = ("/tmp/wc-quicktiles-boot1.log",
+                        "/tmp/wc-quicktiles-boot1-mon", "/tmp/wc-quicktiles-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Trois notifications reelles empilees.
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait(log1, r"notif: saved 1", 20)
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 25)
+        _settings_wait(log1, r"wm: notifications stacked 2", 20)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait(log1, r"wm: notifications stacked 3", 20)
+        time.sleep(0.4)
+
+        # Clic horloge : centre de notifications + calendrier du mois courant.
+        mark = _log_size(log1)
+        mon.click(*tray_pos("clock", W, H))
+        _settings_wait_after(log1, mark, r"wm: calendar opened \d+/\d+, \d+ days, column \d+, today \d+", 20)
+        _settings_wait_after(log1, mark, r"notif: centre opened n=3 today=21 month=8 year=2026", 20)
+        for i in range(3):
+            _settings_wait_after(log1, mark, r"notif: centre item %d .+ \| .+" % i, 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        if len(re.findall(r"notif: centre item \d ", seg)) < 3:
+            raise SystemExit("quicktiles: pile de notifications incomplete dans le centre")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-quicktiles-centre.png")
+
+        # Effacer vide la pile ; calendrier ferme.
+        cx = W - 300 - 12
+        cy = H - 48 - 670 - 2
+        mark = _log_size(log1)
+        mon.click(cx + 300 - 50, cy + 18)
+        _settings_wait_after(log1, mark, r"notif: cleared", 20)
+        time.sleep(0.3)
+        mon.click(300, 300)
+        _settings_wait(log1, r"wm: calendar closed", 20)
+        time.sleep(0.3)
+
+        # Clic icone reseau -> reglages rapides ; etat relu des reglages.
+        mark = _log_size(log1)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+        _settings_wait_after(log1, mark, r"wm: quickset state wifi=on wifi_connected=off bt=off airplane=off saver=off accessibility=off projection=0 nightlight=off dnd=off sound=on volume=54 brightness=100", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-quicktiles-qs.png")
+
+        # Wi-Fi : off puis on, effet reel et journalise.
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 442)
+        _settings_wait_after(log1, mark, r"wm: quickset wifi off", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio off", 20)
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 442)
+        _settings_wait_after(log1, mark, r"wm: quickset wifi on", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio on", 20)
+        # Mode avion : on puis off.
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset airplane on", 20)
+        _settings_wait_after(log1, mark, r"settings: airplane on", 20)
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset airplane off", 20)
+        _settings_wait_after(log1, mark, r"settings: airplane off", 20)
+        # Volume 70 (vrai niveau), luminosite 40, muet puis reactive.
+        mark = _log_size(log1)
+        mon.click(W - 127, H - 179)
+        _settings_wait_after(log1, mark, r"wm: volume 70", 20)
+        mark = _log_size(log1)
+        mon.click(W - 224, H - 223)
+        _settings_wait_after(log1, mark, r"wm: brightness 40", 20)
+        _settings_wait_after(log1, mark, r"settings: brightness 40", 20)
+        mark = _log_size(log1)
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log1, mark, r"wm: quickset sound off", 20)
+        _settings_wait_after(log1, mark, r"settings: sound muted", 20)
+        mark = _log_size(log1)
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log1, mark, r"wm: quickset sound on", 20)
+        _settings_wait_after(log1, mark, r"settings: sound unmuted", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-quicktiles-qs-reglages.png")
+
+        # Ne pas deranger : active, une nouvelle notification est retenue ;
+        # desactive, elle est liberee et empilee.
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset dnd on", 20)
+        _settings_wait_after(log1, mark, r"notif: dnd on", 20)
+        mon.click(300, 300)
+        _settings_wait(log1, r"wm: quick settings closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait_after(log1, mark, r"notif: quiet held ", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        if "notif: saved 1" in seg:
+            raise SystemExit("quicktiles: une notification a ete empilee malgre Ne pas deranger")
+        mark = _log_size(log1)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+        _settings_wait_after(log1, mark, r"wm: quickset state .*dnd=on", 20)
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset dnd off", 20)
+        _settings_wait_after(log1, mark, r"notif: dnd off", 20)
+        _settings_wait_after(log1, mark, r"notif: quiet released 1", 20)
+        _settings_wait_after(log1, mark, r"notif: saved 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-quicktiles-dnd-libere.png")
+
+        # Fermer puis rouvrir : l'etat de chaque tuile est relu depuis les reglages.
+        mark = _log_size(log1)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings closed", 20)
+        time.sleep(0.25)
+        mark = _log_size(log1)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+        _settings_wait_after(log1, mark, r"wm: quickset state wifi=on wifi_connected=\w+ bt=off airplane=off saver=off accessibility=off projection=\d+ nightlight=\w+ dnd=off sound=on volume=70 brightness=40", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-quicktiles-boot2.log",
+                        "/tmp/wc-quicktiles-boot2-mon", "/tmp/wc-quicktiles-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, mem=768)
+    try:
+        _settings_wait(log2, r"settings: sound volume=70 muted=0", 45)
+        _settings_wait(log2, r"settings: quickset wifi=on bt=off airplane=off saver=off accessibility=off projection=\d+ brightness=40 nightlight=\w+ dnd=0", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.click(*tray_pos("network", W2, H2))
+        _settings_wait_after(log2, mark, r"wm: quick settings opened", 20)
+        _settings_wait_after(log2, mark, r"wm: quickset state wifi=on wifi_connected=\w+ bt=off airplane=off saver=off accessibility=off projection=\d+ nightlight=\w+ dnd=off sound=on volume=70 brightness=40", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-quicktiles-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: quicktiles -> horloge centre notifications+calendrier, icone reseau reglages rapides, Wi-Fi/avion/son 70/luminosite 40/DND reels et persistants")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -41419,7 +41710,9 @@ def main():
             ("shellfor", run_shellfor_scenario),
             ("mpyrepl", run_mpyrepl_scenario),
             ("explorerdrag", run_explorerdrag_scenario),
-            ("openwith", run_openwith_scenario)]:
+            ("openwith", run_openwith_scenario),
+            ("deskopen", run_deskopen_scenario),
+            ("quicktiles", run_quicktiles_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

@@ -2619,8 +2619,8 @@ static int default_apps_exts(char exts[][16], int max)
     return n;
 }
 
-static const char *const default_apps_short[4] = {
-    "Bloc-notes", "Paint", "Photos", "Terminal"
+static const char *const default_apps_short[5] = {
+    "Bloc-notes", "Paint", "Photos", "Terminal", "WordPad"
 };
 
 static void page_default_apps(int x, int y, int w, int h, int mx, int my)
@@ -2637,7 +2637,7 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
         label[l] = '\0';
         gfx_text_ui_bold(x + 16, ry + 13, label, C_INK_S);
         int app = explorer_assoc_effective(exts[r]);
-        for (int a = 0; a < 4; a++) {
+        for (int a = 0; a < 5; a++) {
             int bx = x + 104 + a * 104, by = ry + 7;
             int sel = app == a;
             int hot = mx >= bx && mx < bx + 98 && my >= by && my < by + 28;
@@ -6113,7 +6113,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int n = default_apps_exts(exts, 8);
         for (int r = 0; r < n; r++) {
             int ry = py + 70 + r * 48;
-            for (int a = 0; a < 4; a++) {
+            for (int a = 0; a < 5; a++) {
                 int bx = cx + 104 + a * 104, by = ry + 7;
                 if (mx >= bx && mx < bx + 98 && my >= by && my < by + 28) {
                     explorer_assoc_set(exts[r], a);
