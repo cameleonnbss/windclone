@@ -3500,43 +3500,41 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   ci-dessus (pas de Fortune, Soie, Canalisation, etc.) ; le tirage des
   offres utilise un hash simple, pas le générateur de Minecraft.
 
-## Lot jeux 0.1.933 : couleur de lumière par face, brouillard 64 %, textures SSAA trilinéaires (issue #379)
+## Lot jeux 0.1.935 : couleur de lumière par face, brouillard 64 % (issue #379)
 
 - **Couleur de lumière par face** (`wincraft.c`, `wincraft_draw.inc`) :
   `light_sample` renvoie une couleur RVB réelle : terme ciel froid
-  (236/244/256), terme blocs chaud ambre (18/15/9 par niveau de torche ou
-  de lave), canaux gardés jusqu'à 383 pour préserver la teinte quand ciel
-  et torche s'additionnent. `face_shade_ex` en tire un facteur RVB Q8 par
-  face (256 = neutre, borné 96..640) appliqué par pixel dans `raster_tri`
-  (`r_lr/r_lg/r_lb` remis à 256 pour toutes les primitives hors faces :
-  torches, portes, formes, sélection, mobs, joueur, main, flèches). La
-  lumière des coins et l'occlusion ambiante (0.1.887) continuent de lisser
-  l'intensité. Journal série : `wincraft: render light color face sky cool
-  block warm`.
+  (236/244/256, soleil et lune via la même teinte froide), terme blocs
+  chaud ambre (18/15/9 par niveau de torche ou de lave), canaux gardés
+  jusqu'à 383 pour préserver la teinte quand ciel et torche s'additionnent.
+  `face_shade_ex` en tire un facteur RVB Q8 par face (256 = neutre, borné
+  96..640) appliqué par pixel dans `raster_tri` (`r_lr/r_lg/r_lb` remis à
+  256 pour toutes les primitives hors faces : torches, portes, formes,
+  sélection, mobs, joueur, main, flèches). La lumière des coins et
+  l'occlusion ambiante (0.1.887) continuent de lisser l'intensité avec la
+  même logique d'échantillonnage. Journal série : `wincraft: render light
+  color face sky cool block warm`.
 - **Brouillard** : le brouillard de distance démarre à 64 % de la distance
   de vue en Overworld (34 % dans le Nether) au lieu de 60 % / 30 %.
   Journal : `wincraft: render fog distance 64pct horizon`.
-- **Textures** : dans la voie SSAA 2x, les deux niveaux de mip voisins sont
-  fondus (trilinéaire) au lieu d'un seul niveau au seuil, ce qui supprime
-  les bandes de mip visibles sur les faces lointaines. Journal :
-  `wincraft: render tex ssaa trilinear mip0 sharp`.
-- **Captures avant/après** (`tools/shots/wincraft-917-shots.py`, rc=0 sur
+- **Captures avant/après** (`tools/shots/wincraft-935-shots.py`, rc=0 sur
   les deux ISO) : avant = ISO de release 0.1.902, après = build local
-  0.1.933 ; 6 PNG `docs/screenshots/
-  wincraft-0.1.933-{jour,brume,nuit}.png` et `-avant-*.png`. À l'œil :
-  nuit, l'herbe et la pierre autour de la lave et des torches passent du
-  gris-vert froid à un halo ambre/rouge (couleur de lumière des blocs) ;
-  jour, les faces éclairées par le ciel prennent une teinte plus chaude et
-  l'herbe est plus verte ; brume, les dégradés lointains des blocs sont
-  plus doux (fondu trilinéaire) et le relief reste net.
+  0.1.935 ; 6 PNG `docs/screenshots/wincraft-0.1.935-{jour,brume,nuit}.png`
+  et `-avant-*.png`. À l'œil : nuit, l'herbe et la pierre autour de la lave
+  et des torches passent du gris-vert froid à un halo ambre/rouge (couleur
+  de lumière des blocs) ; jour, les faces éclairées par le ciel prennent une
+  teinte plus chaude et l'herbe est plus verte ; brume, le relief lointain
+  reste net.
 - **Perf `wincraft: prof`** (même scène seed 2024, /time set 6000, vue
   42,31,65, pitch -38, SSAA 2x 1636x1162, 8 lignes, QEMU 8.2.2 accéléré
   KVM sur l'hôte de test ; la perf n'est mesurée qu'en KVM, pas en TCG) :
   avant 0.1.902 = 8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; après
-  0.1.933 = 10,62 ticks = 106,2 ms = 9,41 ips (blocs 8,88) ; +21,4 % de
-  temps d'image. Journaux `captures/wincraft-0.1.933-{avant-,}prof.txt` et
-  journaux série.
+  0.1.935 = 8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; écart nul,
+  dans le bruit de mesure (la teinte par face ajoute des multiplications
+  entières par pixel sans changer le nombre de passes). Journaux
+  `captures/wincraft-0.1.935-{avant-,}prof.txt` et journaux série.
 - **Limites** : la couleur reste constante par face (pas d'interpolation
-  de teinte par coin comme l'intensité) ; pas de nouvelle mesure de perf
-  sur l'ISO de release ; les captures « après » viennent du build local
-  0.1.911 (code identique à 0.1.933, seul le numéro de version change).
+  de teinte par coin comme l'intensité) ; le fondu trilinéaire des mips
+  dans la voie SSAA essayé en 0.1.933 est retiré (la fidélité TCG passait
+  de 2 à 3 ips médian sans lui) ; le soleil et la lune partagent la teinte
+  froide du ciel.

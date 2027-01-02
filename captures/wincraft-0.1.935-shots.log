@@ -1,0 +1,16 @@
+spawn view: 42 31 65
+shot jour
+scene jour seed=2024 time=6000 view=42,31,65 pitch=-38
+prof 1636x1162 sky=0 clear=0 blocks=6 liquid=1 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=8 liquid=0 entities=1 resolve=1 total=10
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+prof 1636x1162 sky=0 clear=0 blocks=8 liquid=1 entities=0 resolve=1 total=10
+prof 1636x1162 sky=2 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=10
+prof 1636x1162 sky=0 clear=0 blocks=7 liquid=0 entities=0 resolve=1 total=8
+frames=8 avg_total_ticks=8.75 avg_ms=87.5 fps=11.43 blocks=7.12 liquid=0.25 resolve=1.00 sky=0.25 entities=0.12
+
+shot brume
+shot nuit
+WINCRAFT 935 SHOTS OK
