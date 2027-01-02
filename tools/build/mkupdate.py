@@ -32,6 +32,12 @@ def make_payload(version, extra):
         "etc/motd": ("WindClone %s\nMise a jour appliquee au demarrage.\n" % version).encode(),
         "windows/windclone-update.txt": ("WindClone %s\nUpdate package copied to the system disk at boot.\n" % version).encode(),
         "docs/mise-a-jour.txt": ("WindClone %s - paquet de mise a jour.\n" % version).encode(),
+        "windows/notes-%s.txt" % version: (
+            "Notes de version WindClone %s\n"
+            "- Mise a jour WindClone %s livree dans ce paquet.\n"
+            "- Ecran Mise a jour Windows, application reelle dans /Windows.\n"
+            "- Points de restauration, desinstallation et etat de la distribution.\n"
+            % (version, version)).encode(),
     }
     for item in extra or []:
         path, _, content = item.partition("=")

@@ -17,6 +17,7 @@
 #include "winupdate.h"
 #include "winupdate_internal.h"
 #include "sysinfo.h"
+#include "windist.h"
 
 #define ST_MAX 16
 #define ST_CMD 48
@@ -174,6 +175,14 @@ void startup_run_pending(void)
     if (wc_cmdline_flag("winupdateui")) {
         serial_write("update: ecran Mise a jour Windows demande\n");
         winupdate_ui_run();
+    }
+    if (wc_cmdline_flag("winsysui")) {
+        serial_write("update: page Systeme demandee\n");
+        winsys_ui_run();
+    }
+    if (wc_cmdline_flag("windistui")) {
+        serial_write("update: ecran Etat de la distribution demande\n");
+        windist_ui_run();
     }
     startup_reload();
     int en = 0;

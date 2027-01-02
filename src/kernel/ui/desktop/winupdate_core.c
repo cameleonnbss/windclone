@@ -7,6 +7,7 @@
 #include "tmpfs.h"
 #include "string.h"
 #include "sysinfo.h"
+#include "rtc.h"
 
 struct wu_pkg wu_pkgs[WU_MAX_PKGS];
 int  wu_npkgs;
@@ -14,6 +15,9 @@ int  wu_sel;
 char wu_status[160];
 int  wu_status_kind;
 int  wu_show_journal;
+int  wu_show_notes;
+char wu_notes_buf[WU_NOTES];
+int  wu_nlen;
 char wu_jbuf[WU_JOURNAL];
 int  wu_jlen;
 
@@ -82,17 +86,114 @@ void wu_journal_load(void)
     wu_jlen = n;
     wu_jbuf[wu_jlen] = '\0';
 }
+static void wu_stamp(char *b, int cap)
+{
+    int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
+    rtc_now(&hh, &mm, 0);
+    if (!rtc_today(&dd, &mo, &yr) || hh < 0 || mm < 0) {
+        cp(b, cap, "[date inconnue] ");
+        return;
+    }
+    const int vals[5] = { yr, mo, dd, hh, mm };
+    const int wids[5] = { 4, 2, 2, 2, 2 };
+    const char seps[5] = { '-', '-', ' ', ':', 0 };
+    int n = 0;
+    if (n < cap - 1) b[n++] = '[';
+    for (int k = 0; k < 5; k++) {
+        int v = vals[k], w = wids[k], div = 1;
+        for (int q = 1; q < w; q++) div *= 10;
+        for (int q = 0; q < w; q++) {
+            if (n < cap - 1) b[n++] = (char)('0' + (v / div) % 10);
+            div /= 10;
+        }
+        if (seps[k] && n < cap - 1) b[n++] = seps[k];
+    }
+    if (n < cap - 1) b[n++] = ']';
+    if (n < cap - 1) b[n++] = ' ';
+    b[n] = '\0';
+}
 void wu_journal_add(const char *line)
 {
     wu_journal_load();
     if (wu_jlen > 0 && wu_jbuf[wu_jlen - 1] != '\n' && wu_jlen < WU_JOURNAL - 2)
         wu_jbuf[wu_jlen++] = '\n';
     int room = WU_JOURNAL - 2 - wu_jlen;
+    char ts[24];
+    wu_stamp(ts, (int)sizeof ts);
     int n = 0;
-    while (line[n] && n < room) { wu_jbuf[wu_jlen++] = line[n++]; }
+    while (ts[n] && n < room) { wu_jbuf[wu_jlen++] = ts[n++]; }
+    int k = 0;
+    while (line[k] && k < room - n) { wu_jbuf[wu_jlen++] = line[k++]; }
     wu_jbuf[wu_jlen++] = '\n';
     wu_jbuf[wu_jlen] = '\0';
     wu_store_write("var/log/update.log", (const uint8_t *)wu_jbuf, wu_jlen);
+}
+
+static int wu_notes_path(char *out, int cap)
+{
+    out[0] = '\0';
+    const char *pre = "Windows/notes-";
+    int n = 0;
+    while (pre[n] && n < cap - 1) { out[n] = pre[n]; n++; }
+    const char *v = wc_version();
+    for (int i = 0; v[i] && n < cap - 1; i++) out[n++] = v[i];
+    const char *suf = ".txt";
+    for (int i = 0; suf[i] && n < cap - 1; i++) out[n++] = suf[i];
+    out[n] = '\0';
+    return n;
+}
+int wu_notes_load_current(void)
+{
+    char path[80];
+    wu_notes_path(path, (int)sizeof path);
+    int n = wu_store_read(path, (uint8_t *)wu_notes_buf, WU_NOTES - 1);
+    if (n < 0) n = 0;
+    wu_nlen = n;
+    wu_notes_buf[n] = '\0';
+    return n;
+}
+static void wu_notes_lines(const char *tag)
+{
+    int s = 0;
+    for (int i = 0; i <= wu_nlen; i++) {
+        if (i == wu_nlen || wu_notes_buf[i] == '\n') {
+            if (i > s) {
+                serial_write(tag);
+                serial_write_len(wu_notes_buf + s, (size_t)(i - s));
+                serial_write("\n");
+            }
+            s = i + 1;
+        }
+    }
+}
+void wu_notes_dump(void)
+{
+    wu_notes_load_current();
+    char path[80];
+    wu_notes_path(path, (int)sizeof path);
+    serial_write("winupdate: notes file=");
+    serial_write(path);
+    serial_write(" bytes=");
+    serial_write_dec((uint64_t)wu_nlen);
+    serial_write(" version=");
+    serial_write(wc_version());
+    serial_write("\n");
+    wu_notes_lines("winupdate: note ");
+}
+void wu_notes_boot_check(void)
+{
+    int n = wu_notes_load_current();
+    if (n <= 0) return;
+    char path[80];
+    wu_notes_path(path, (int)sizeof path);
+    serial_write("winupdate: boot notes file=");
+    serial_write(path);
+    serial_write(" bytes=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" version=");
+    serial_write(wc_version());
+    serial_write("\n");
+    wu_notes_lines("winupdate: boot note ");
 }
 
 void wu_scan_packages(void)
@@ -159,6 +260,7 @@ void wu_dump_journal(void)
 /* Trace au demarrage : fichier ecrit dans /Windows/ et version relue. */
 void winupdate_boot_check(void)
 {
+    wu_notes_boot_check();
     int idx = raw_lookup("Windows/windclone-update.txt");
     if (idx < 0) return;
     char buf[96];

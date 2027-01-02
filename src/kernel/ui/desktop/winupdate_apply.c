@@ -190,6 +190,8 @@ void wu_apply_selected(void)
     ap(wu_status, (int)sizeof wu_status, pver);
     ap(wu_status, (int)sizeof wu_status, " (redemarrez pour confirmer).");
     wu_status_kind = 0;
+    wu_show_notes = 1;
+    wu_notes_dump();
     serial_write("winupdate: package=");
     serial_write(p->name);
     serial_write(" state=installe version=");

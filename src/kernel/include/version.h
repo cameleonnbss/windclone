@@ -58,5 +58,15 @@
  * touche U pour desinstaller la mise a jour et revenir a la version d'avant ;
  * journal /var/log/update.log et traces serie winrestore ; scenario QEMU
  * winrestore ; base Lot 1 0.1.958. */
-#define WC_VERSION "0.1.959"
+/* 0.1.960 : distribution de WindClone — page Systeme complete et reelle
+ * (version lue dans /etc/version, date de la derniere mise a jour lue dans
+ * /var/log/update.log, espace disque et memoire reels, nom de la machine
+ * depuis settings.ini, bouton Verifier les mises a jour qui ouvre le chemin
+ * de mise a jour), notes de version Windows/notes-<version>.txt livrees avec
+ * le paquet et affichees apres application puis apres redemarrage, ecran
+ * Etat de la distribution (version, points de restauration restore/ avec
+ * date et taille reelles, paquets appliques du journal), fichiers stables
+ * windclone-version.txt et windclone.iso.sha256 a cote de l'ISO ; scenarios
+ * QEMU distrib ; base Lot 2 0.1.959. */
+#define WC_VERSION "0.1.960"
 #endif
