@@ -50,6 +50,7 @@ int  wc_clip_len = 0;
 extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
+#include "win32.h"
 #include "fileclip.h"
 #include "net.h"
 #include "calcwin.h"
@@ -8021,6 +8022,11 @@ static int ctx_kbd;           /* 1 quand la selection vient du clavier */
 static int desk_openwith;     /* choix d'application "Ouvrir avec" */
 static char desk_openwith_path[128];
 static int desk_openwith_sel;
+static int desk_openwith_always; /* case "Toujours utiliser cette application" */
+static int desk_openwith_source; /* 0 Explorateur, 1 Bureau */
+static int desk_msg_open;         /* boite de message modale (fichier absent/illisible) */
+static char desk_msg_title[48];
+static char desk_msg_text[160];
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -8779,15 +8785,7 @@ static void ctx_act_legacy(int row, int W, int H)
                 serial_write(desktop_files[idx].name);
                 serial_write("\n");
             } else {
-                int k = 0;
-                while (path[k] && k < (int)sizeof desk_openwith_path - 1) { desk_openwith_path[k] = path[k]; k++; }
-                desk_openwith_path[k] = '\0';
-                desk_openwith_sel = 0;
-                desk_openwith = 1;
-                painted_once = 0;
-                serial_write("wm: desktop open with ");
-                serial_write(path);
-                serial_write("\n");
+                desktop_open_with_dialog(path, 1);
             }
         } else if (row == 2) {
             /* Renommer */
@@ -9078,6 +9076,19 @@ static void draw_ctx(int W, int H)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         uint32_t col = ctx_row_disabled(i) ? C_MUTED : C_INK;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
+        if (ctx_kind == CTX_DESKTOP_FILE && i == 0 && ctx_desktop_file >= 0 &&
+            ctx_desktop_file < desktop_file_count && !desktop_files[ctx_desktop_file].is_dir) {
+            char eb[8]; int eo = 0;
+            const char *nm = desktop_files[ctx_desktop_file].name;
+            const char *dt = 0;
+            for (const char *q = nm; *q; q++) if (*q == '.') dt = q;
+            if (dt) for (const char *q = dt + 1; *q && eo < 7; q++) {
+                char c = *q; if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); eb[eo++] = c;
+            }
+            eb[eo] = '\0';
+            int da = explorer_assoc_effective(eb);
+            if (da >= 0) gfx_text_ui_bold(ctx_x + 62, ry + 8, explorer_assoc_name(da), C_INK);
+        }
         if ((ctx_kind == CTX_DESKTOP && (i == 0 || i == 1 || i == 3)) ||
             (ctx_kind == CTX_TASKBAR && i == 0))
             gfx_text_ui(ctx_x + CTX_W - 18, ry + 8, ">", C_MUTED);
@@ -9110,19 +9121,25 @@ static void draw_ctx(int W, int H)
     }
 }
 
-/* "Ouvrir avec" chooser for a desktop file, same six rows and geometry as
- * the Explorer popup. The chosen application is stored in /assoc.ini so the
- * next double-click on the desktop or in the Explorer uses the same app. */
-static const char *const desk_openwith_apps[6] = {
-    "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler"
+/* "Ouvrir avec" chooser shared by Explorer and the desktop: Bloc-notes,
+ * Paint, Photos and the terminal editor, plus "Toujours utiliser cette
+ * application pour ces fichiers" which saves the choice in /assoc.ini. */
+static const char *const desk_openwith_names[4] = {
+    "Bloc-notes", "Paint", "Photos", "Terminal"
 };
-static const char *const desk_openwith_keys[6] = {
-    "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler"
+static const char *const desk_openwith_keys[4] = {
+    "note", "paint", "photos", "terminal"
 };
+static const char *const desk_openwith_desc[4] = {
+    "Editeur de texte simple", "Dessin et retouche d'images",
+    "Visionneuse de photos", "Éditeur du terminal"
+};
+#define OW_W 392
+#define OW_H 276
 
 static void desk_openwith_rect(int W, int H, int *dx, int *dy, int *dw, int *dh)
 {
-    *dw = 220; *dh = 6 * 24 + 16;
+    *dw = OW_W; *dh = OW_H;
     *dx = (W - *dw) / 2; *dy = (H - *dh) / 2;
 }
 
@@ -9130,67 +9147,107 @@ static void desk_openwith_cancel(void)
 {
     desk_openwith = 0;
     desk_openwith_sel = 0;
+    desk_openwith_always = 0;
     painted_once = 0;
-    serial_write("wm: desktop openwith cancel\n");
+    serial_write("wm: openwith cancel ");
+    serial_write(desk_openwith_path);
+    serial_write("\n");
+    if (desk_openwith_source == 0) serial_write("wm: explorer openwith cancel\n");
+    else serial_write("wm: desktop openwith cancel\n");
 }
 
 static void desk_openwith_choose(int app)
 {
+    if (app < 0 || app > 3) { desk_openwith_cancel(); return; }
     char path[128];
     int k = 0;
     while (desk_openwith_path[k] && k < (int)sizeof path - 1) { path[k] = desk_openwith_path[k]; k++; }
     path[k] = '\0';
-    if (app < 0 || app > 4) { desk_openwith_cancel(); return; }
     const char *base = path;
     for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
     const char *dot = 0;
     for (const char *p = base; *p; p++) if (*p == '.') dot = p;
+    char ext[16]; int el = 0;
     if (dot) {
-        char ext[8]; int el = 0;
         for (const char *p = dot + 1; *p && el < 7; p++) {
             char c = *p;
             if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
             ext[el++] = c;
         }
-        ext[el] = '\0';
-        if (ext[0]) explorer_assoc_set(ext, app);
     }
+    ext[el] = '\0';
+    int always = desk_openwith_always ? 1 : 0;
+    if (always && ext[0]) explorer_assoc_set(ext, app);
     desk_openwith = 0;
     desk_openwith_sel = 0;
-    serial_write("wm: desktop openwith ");
-    serial_write(desk_openwith_apps[app]);
+    desk_openwith_always = 0;
+    serial_write("wm: openwith ");
+    serial_write(desk_openwith_keys[app]);
     serial_write(" ");
     serial_write(path);
-    serial_write("\n");
-    klog("wm: desktop openwith %s %s", desk_openwith_apps[app], path);
-    if (app == 0) { desktop_open_note(path); painted_once = 0; }
-    else if (app == 1) { desktop_open_wordpad(path); painted_once = 0; }
-    else if (app == 2) { desktop_open_photo(path); painted_once = 0; }
-    else if (app == 3) { desktop_open_media(path); painted_once = 0; }
-    else if (app == 4) { desktop_open_pdf(path); painted_once = 0; }
+    serial_write(always ? " always=1\n" : " always=0\n");
+    if (desk_openwith_source == 0) serial_write("wm: explorer openwith ");
+    else serial_write("wm: desktop openwith ");
+    serial_write(desk_openwith_names[app]);
+    serial_write(" ");
+    serial_write(path);
+    serial_write(always ? " always=1\n" : " always=0\n");
+    klog("wm: openwith %s %s always=%d", desk_openwith_keys[app], path, always);
+    desktop_launch_file_with(path, app);
+    painted_once = 0;
 }
 
 static void desk_openwith_click(int mx, int my, int W, int H)
 {
     int dx, dy, dw, dh;
     desk_openwith_rect(W, H, &dx, &dy, &dw, &dh);
-    for (int i = 0; i < 6; i++) {
-        int iy = dy + 30 + i * 24;
-        if (mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22) {
-            desk_openwith_choose(i);
+    for (int i = 0; i < 4; i++) {
+        int iy = dy + 64 + i * 26;
+        if (mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 24) {
+            desk_openwith_sel = i;
+            serial_write("wm: openwith select ");
+            serial_write(desk_openwith_keys[i]);
+            serial_write("\n");
+            painted_once = 0;
             return;
         }
     }
-    desk_openwith_cancel();
+    int cy = dy + 64 + 4 * 26 + 8;
+    if (mx >= dx + 10 && mx < dx + dw - 10 && my >= cy - 4 && my < cy + 20) {
+        desk_openwith_always = desk_openwith_always ? 0 : 1;
+        serial_write("wm: openwith always ");
+        serial_write_dec((uint64_t)desk_openwith_always);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    int by = dy + dh - 42;
+    int ox = dx + dw - 184, ax = dx + dw - 96;
+    if (mx >= ox && mx < ox + 80 && my >= by && my < by + 30) {
+        desk_openwith_choose(desk_openwith_sel);
+        return;
+    }
+    if (mx >= ax && mx < ax + 80 && my >= by && my < by + 30) {
+        desk_openwith_cancel();
+        return;
+    }
 }
 
 static int desk_openwith_key(int ch)
 {
     if (ch == 27) { desk_openwith_cancel(); return 1; }
     if (ch == 0x1F || ch == 0x1E) {
-        desk_openwith_sel = (desk_openwith_sel + (ch == 0x1F ? 1 : 5)) % 6;
-        serial_write("wm: desktop openwith key ");
+        desk_openwith_sel = (desk_openwith_sel + (ch == 0x1F ? 1 : 3)) % 4;
+        serial_write("wm: openwith key ");
         serial_write_dec((uint64_t)desk_openwith_sel);
+        serial_write("\n");
+        painted_once = 0;
+        return 1;
+    }
+    if (ch == ' ') {
+        desk_openwith_always = desk_openwith_always ? 0 : 1;
+        serial_write("wm: openwith always ");
+        serial_write_dec((uint64_t)desk_openwith_always);
         serial_write("\n");
         painted_once = 0;
         return 1;
@@ -9207,15 +9264,136 @@ static void draw_desk_openwith(int W, int H)
     gfx_shadow_round(dx, dy, dw, dh, 8, 22, 7, 150);
     gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE);
     gfx_frame(dx, dy, dw, dh, C_CHROME_EDGE);
-    gfx_text_ui_bold(dx + 12, dy + 10, tr("Ouvrir avec"), C_INK);
+    gfx_text_ui_bold(dx + 16, dy + 12, "Ouvrir avec", C_INK);
+    const char *base = desk_openwith_path;
+    for (const char *p = desk_openwith_path; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
+    gfx_text_ui_ellipsis(dx + 16, dy + 36, base, dw - 32, C_MUTED);
     int mx = mouse_x(), my = mouse_y();
-    for (int i = 0; i < 6; i++) {
-        int iy = dy + 30 + i * 24;
-        int hot = mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22;
+    for (int i = 0; i < 4; i++) {
+        int iy = dy + 64 + i * 26;
+        int hot = mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 24;
         if (hot || i == desk_openwith_sel)
-            gfx_round_rect(dx + 4, iy, dw - 8, 22, 4, C_HOVER);
-        gfx_text_ui(dx + 16, iy + 4, tr(desk_openwith_keys[i]), C_INK);
+            gfx_round_rect(dx + 6, iy, dw - 12, 24, 4, C_HOVER);
+        gfx_text_ui_bold(dx + 18, iy + 4, desk_openwith_names[i], C_INK);
+        gfx_text_ui_ellipsis(dx + 126, iy + 5, desk_openwith_desc[i], dw - 140, C_MUTED);
     }
+    int cx = dx + 18, cy = dy + 64 + 4 * 26 + 8;
+    gfx_round_rect(cx, cy, 15, 15, 3, desk_openwith_always ? C_ACCENT : C_WHITE);
+    gfx_frame(cx, cy, 15, 15, desk_openwith_always ? C_ACCENT : C_MUTED);
+    if (desk_openwith_always) {
+        int d1x = cx + 3, d1y = cy + 7;
+        for (int k = 0; k < 5; k++) gfx_fill(d1x + k, d1y + (k < 2 ? k : (k < 3 ? 2 : 4 - k)), 2, 2, C_WHITE);
+        for (int k = 0; k < 7; k++) gfx_fill(d1x + 4 + k, d1y - (k > 6 ? 0 : k), 2, 2, C_WHITE);
+    }
+    gfx_text_ui(dx + 40, cy + 1, "Toujours utiliser cette application pour ces fichiers", C_INK);
+    int by = dy + dh - 42;
+    int ox = dx + dw - 184, ax = dx + dw - 96;
+    gfx_round_rect(ox, by, 80, 30, 4, C_ACCENT);
+    gfx_text_ui(ox + (80 - gfx_text_ui_width("Ouvrir")) / 2, by + 8, "Ouvrir", C_WHITE);
+    gfx_round_rect(ax, by, 80, 30, 4, C_WHITE);
+    gfx_frame(ax, by, 80, 30, C_CHROME_EDGE);
+    gfx_text_ui(ax + (80 - gfx_text_ui_width("Annuler")) / 2, by + 8, "Annuler", C_INK);
+}
+
+/* Modal message box for missing/unreadable files. */
+void desktop_show_message(const char *title, const char *text)
+{
+    int k = 0;
+    while (title && title[k] && k < (int)sizeof desk_msg_title - 1) { desk_msg_title[k] = title[k]; k++; }
+    desk_msg_title[k] = '\0';
+    k = 0;
+    while (text && text[k] && k < (int)sizeof desk_msg_text - 1) { desk_msg_text[k] = text[k]; k++; }
+    desk_msg_text[k] = '\0';
+    desk_msg_open = 1;
+    painted_once = 0;
+    serial_write("wm: msgbox ");
+    serial_write(desk_msg_title);
+    serial_write(" ");
+    serial_write(desk_msg_text);
+    serial_write("\n");
+    klog("wm: msgbox %s", desk_msg_title);
+}
+
+static void desk_msg_close(void)
+{
+    desk_msg_open = 0;
+    painted_once = 0;
+    serial_write("wm: msgbox ok\n");
+}
+
+static void desk_msg_click(int mx, int my, int W, int H)
+{
+    int dw = 400, dh = 164;
+    int dx = (W - dw) / 2, dy = (H - dh) / 2;
+    int bx = dx + dw - 104, by = dy + dh - 42;
+    if (mx >= bx && mx < bx + 80 && my >= by && my < by + 30) desk_msg_close();
+    (void)dx; (void)dy;
+    painted_once = 0;
+}
+
+static int desk_msg_key(int ch)
+{
+    if (ch == 27 || ch == '\n' || ch == '\r' || ch == ' ') { desk_msg_close(); return 1; }
+    return 1;
+}
+
+static void draw_desk_msg(int W, int H)
+{
+    int dw = 400, dh = 164;
+    int dx = (W - dw) / 2, dy = (H - dh) / 2;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 110);
+    gfx_shadow_round(dx, dy, dw, dh, 8, 22, 7, 160);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE);
+    gfx_frame(dx, dy, dw, dh, C_CHROME_EDGE);
+    gfx_text_ui_bold(dx + 20, dy + 18, desk_msg_title, C_INK);
+    gfx_text_ui_ellipsis(dx + 20, dy + 54, desk_msg_text, dw - 40, C_INK);
+    int bx = dx + dw - 104, by = dy + dh - 42;
+    gfx_round_rect(bx, by, 80, 30, 4, C_ACCENT);
+    gfx_text_ui(bx + (80 - gfx_text_ui_width("OK")) / 2, by + 8, "OK", C_WHITE);
+}
+
+/* Launch a file with app 0 Bloc-notes, 1 Paint, 2 Photos, 3 terminal editor. */
+void desktop_launch_file_with(const char *path, int app)
+{
+    if (!path) return;
+    if (app == 0) desktop_open_note(path);
+    else if (app == 1) desktop_open_paint(path);
+    else if (app == 2) desktop_open_photo(path);
+    else if (app == 3) {
+        char line[180]; int n = 0;
+        const char *pre = "edit ";
+        while (*pre) line[n++] = *pre++;
+        for (int i = 0; path[i] && n < (int)sizeof line - 2; i++) line[n++] = path[i];
+        line[n] = '\0';
+        desktop_open_terminal_at("");
+        serial_write("wm: terminal editor ");
+        serial_write(path);
+        serial_write("\n");
+        klog("wm: terminal editor %s", path);
+        shell_exec_line(line);
+    }
+    painted_once = 0;
+}
+
+void desktop_open_with_dialog(const char *path, int source)
+{
+    int k = 0;
+    while (path && path[k] && k < (int)sizeof desk_openwith_path - 1) {
+        desk_openwith_path[k] = path[k]; k++;
+    }
+    desk_openwith_path[k] = '\0';
+    desk_openwith_sel = 0;
+    desk_openwith_always = 0;
+    desk_openwith_source = source ? 1 : 0;
+    desk_openwith = 1;
+    painted_once = 0;
+    serial_write(source == 0 ? "wm: explorer open with " : "wm: desktop open with ");
+    serial_write(desk_openwith_path);
+    serial_write("\n");
+    serial_write("wm: openwith dialog ");
+    serial_write(desk_openwith_path);
+    serial_write(" apps=4\n");
+    klog("wm: openwith dialog %s", desk_openwith_path);
 }
 
 /* --- notification panel (minimal) -------------------------------------- */
@@ -9952,7 +10130,23 @@ static void handle_right_press(int mx, int my, int W, int H)
     if (ctx_kind == CTX_DESKTOP_FILE) {
         serial_write("wm: desktop file menu ");
         serial_write(desktop_files[df_idx].name);
-        serial_write(" ouvrir ouvrir-avec renommer copier couper coller supprimer proprietes\n");
+        serial_write(" ouvrir ouvrir-avec renommer copier couper coller supprimer proprietes");
+        if (!desktop_files[df_idx].is_dir) {
+            char eb[8]; int eo = 0;
+            const char *nm = desktop_files[df_idx].name;
+            const char *dt = 0;
+            for (const char *q = nm; *q; q++) if (*q == '.') dt = q;
+            if (dt) for (const char *q = dt + 1; *q && eo < 7; q++) {
+                char c = *q; if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); eb[eo++] = c;
+            }
+            eb[eo] = '\0';
+            int da = explorer_assoc_effective(eb);
+            if (da >= 0) {
+                serial_write(" default=");
+                serial_write(explorer_assoc_key(da));
+            }
+        }
+        serial_write("\n");
     }
 }
 
@@ -10686,6 +10880,7 @@ int desktop_typing(void)
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
+                           desk_msg_open || desk_openwith ||
                            quicklink_open || power_screen || tb_ctx_open ||
                            fileclip_modal() || uac_open || app);
 }
@@ -10779,6 +10974,11 @@ int desktop_key_char(int ch)
         login_key(ch);
         return 1;
     }
+    /* Modal file messages and the Ouvrir avec dialog own the keyboard even
+     * when a window such as the terminal still has the focus (desktop icon
+     * double-click). */
+    if (desk_msg_open) return desk_msg_key(ch);
+    if (desk_openwith) return desk_openwith_key(ch);
     if (fileclip_modal()) {
         if (fileclip_key(ch)) { painted_once = 0; return 1; }
     }
@@ -11296,6 +11496,7 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (desk_msg_open) return desk_msg_key(ch);
     if (desk_openwith) return desk_openwith_key(ch);
     if (desk_props_open) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') desk_props_close();
@@ -13075,6 +13276,7 @@ void desktop_key(int ev)
         int closed = 1;
         if (power_screen) { power_screen_cancel(); }
         else if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
+        else if (desk_msg_open) { desk_msg_close(); }
         else if (desk_openwith) { desk_openwith_cancel(); }
         else if (desk_props_open) { desk_props_close(); }
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
@@ -14347,6 +14549,10 @@ static void handle_press(int mx, int my, int W, int H)
     }
     if (mixer_open) {
         mixer_click(mx, my, W, H);
+        return;
+    }
+    if (desk_msg_open) {
+        desk_msg_click(mx, my, W, H);
         return;
     }
     if (desk_openwith) {
@@ -17432,9 +17638,10 @@ void desktop_launch_app(const char *name)
     launch_program(name);
 }
 
-/* File associations used by desktop double-click (and Enter on a selected
- * file): text opens the Notepad, images open the Photos viewer, and a .bat
- * runs in the shell. Explorer keeps its own open-with table. */
+/* File associations used by desktop double-click and Enter on a selected
+ * file: shared /assoc.ini table first, then defaults (.txt Bloc-notes, .bmp
+ * Paint, .png/.jpg Photos), executables launched directly, unknown types get
+ * the "Ouvrir avec" chooser. Missing and unreadable files get a clear box. */
 void desktop_open_file(const char *path)
 {
     if (path == NULL || path[0] == '\0')
@@ -17488,7 +17695,6 @@ void desktop_open_file(const char *path)
             serial_write(path);
             serial_write("\n");
         } else {
-            /* Drop a C: drive prefix: the store is the VFS root. */
             const char *t = target;
             if (t[1] == ':' && (t[0] == 'C' || t[0] == 'c')) t += 2;
             char full[140];
@@ -17520,30 +17726,196 @@ void desktop_open_file(const char *path)
             } else if (vfs_exists(full)) {
                 desktop_open_file(full);
             } else {
-                serial_write("wm: shortcut missing ");
+                serial_write("wm: assoc lnk missing ");
                 serial_write(full);
                 serial_write("\n");
+                desktop_show_message("Fichier introuvable",
+                                     "Le raccourci pointe vers un fichier qui n'existe plus.");
             }
         }
-    } else if (strcmp(ext, "bat") == 0) {
+        painted_once = 0;
+        return;
+    }
+    if (!vfs_exists(path)) {
+        serial_write("wm: assoc missing ");
+        serial_write(path);
+        serial_write("\n");
+        klog("wm: assoc missing %s", path);
+        desktop_show_message("Fichier introuvable",
+                             "Le fichier n'existe plus. Il a ete deplace ou supprime.");
+        painted_once = 0;
+        return;
+    }
+    if (vfs_isdir(path) == 1) {
+        explorer_open_at(path);
+        wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+        serial_write("wm: desktop folder opened ");
+        serial_write(base);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    {
+        int64_t rfd = vfs_open(path);
+        if (rfd < 0) {
+            serial_write("wm: assoc unreadable ");
+            serial_write(path);
+            serial_write("\n");
+            klog("wm: assoc unreadable %s", path);
+            desktop_show_message("Fichier illisible",
+                                 "Impossible de lire ce fichier. Verifiez ses droits d'acces.");
+            painted_once = 0;
+            return;
+        }
+        vfs_close((int)rfd);
+    }
+    if (strcmp(ext, "bat") == 0) {
         serial_write("wm: assoc bat shell ");
         serial_write(path);
         serial_write("\n");
         open_fixed(WIN_TERM);
         shell_run_bat_file(path);
-    } else if (strcmp(ext, "png") == 0 || strcmp(ext, "bmp") == 0 ||
-               strcmp(ext, "jpg") == 0 || strcmp(ext, "jpeg") == 0 ||
-               strcmp(ext, "gif") == 0) {
-        serial_write("wm: assoc image viewer ");
-        serial_write(path);
-        serial_write("\n");
-        desktop_open_photo(path);
-    } else {
-        serial_write("wm: assoc txt note ");
-        serial_write(path);
-        serial_write("\n");
-        desktop_open_note(path);
+        painted_once = 0;
+        return;
     }
+    if (strcmp(ext, "exe") == 0) {
+        int64_t pfd = vfs_open(path);
+        char magic[2] = { 0, 0 };
+        if (pfd >= 0) {
+            int64_t got = vfs_read((int)pfd, magic, 2);
+            vfs_close((int)pfd);
+            if (got == 2 && magic[0] == 'M' && magic[1] == 'Z') {
+                serial_write("wm: assoc exe pe ");
+                serial_write(path);
+                serial_write("\n");
+                klog("wm: assoc exe pe %s", path);
+                const char *sargv[1];
+                sargv[0] = path;
+                if (win32_spawn(path, 1, sargv) > 0) {
+                    painted_once = 0;
+                    return;
+                }
+                char line[160]; int n = 0;
+                const char *pre = "perun ";
+                while (*pre && n < 150) line[n++] = *pre++;
+                for (int i = 0; path[i] && n < 158; i++) line[n++] = path[i];
+                line[n] = '\0';
+                shell_exec_line(line);
+                painted_once = 0;
+                return;
+            }
+        }
+        char bname[64]; int bi = 0;
+        for (const char *q = base; *q && *q != '.' && bi < (int)sizeof bname - 1; q++)
+            bname[bi++] = *q;
+        bname[bi] = '\0';
+        char binpath[80]; int k = 0;
+        const char *bp = "bin/"; while (*bp) binpath[k++] = *bp++;
+        for (int i = 0; bname[i]; i++) binpath[k++] = bname[i];
+        binpath[k] = '\0';
+        if (bname[0] && vfs_exists(binpath)) {
+            shell_exec_line(bname);
+            serial_write("wm: assoc exe ");
+            serial_write(bname);
+            serial_write("\n");
+            painted_once = 0;
+            return;
+        }
+        serial_write("wm: assoc exe unsupported ");
+        serial_write(path);
+        serial_write("\n");
+        desktop_show_message("Programme non pris en charge",
+                             "Ce fichier .exe n'est pas un programme WindClone reconnu.");
+        painted_once = 0;
+        return;
+    }
+
+    /* Shared association table / defaults. */
+    int app = explorer_assoc_effective(ext);
+    if (app >= 0) {
+        serial_write("wm: assoc ");
+        serial_write(ext);
+        serial_write(" ");
+        serial_write(explorer_assoc_key(app));
+        serial_write(" ");
+        serial_write(path);
+        serial_write("\n");
+        if (strcmp(ext, "txt") == 0 && app == 0) {
+            serial_write("wm: assoc txt note ");
+            serial_write(path);
+            serial_write("\n");
+        }
+        if ((strcmp(ext, "png") == 0 || strcmp(ext, "jpg") == 0 ||
+             strcmp(ext, "jpeg") == 0) && app == 2) {
+            serial_write("wm: assoc image viewer ");
+            serial_write(path);
+            serial_write("\n");
+        }
+        desktop_launch_file_with(path, app);
+        painted_once = 0;
+        return;
+    }
+
+    /* Legacy formats keep their dedicated app. */
+    if (strcmp(ext, "rtf") == 0) {
+        desktop_open_wordpad(path);
+        serial_write("wm: assoc rtf wordpad ");
+        serial_write(path);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    if (strcmp(ext, "pdf") == 0) {
+        desktop_open_pdf(path);
+        serial_write("wm: assoc pdf pdf ");
+        serial_write(path);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    if (strcmp(ext, "mp4") == 0 || strcmp(ext, "avi") == 0 ||
+        strcmp(ext, "mkv") == 0 || strcmp(ext, "mov") == 0) {
+        desktop_open_media(path);
+        serial_write("wm: assoc ");
+        serial_write(ext);
+        serial_write(" media ");
+        serial_write(path);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    if (strcmp(ext, "wav") == 0 || strcmp(ext, "mp3") == 0 ||
+        strcmp(ext, "ogg") == 0 || strcmp(ext, "flac") == 0) {
+        desktop_open_media(path);
+        serial_write("wm: assoc ");
+        serial_write(ext);
+        serial_write(" media ");
+        serial_write(path);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+    if (strcmp(ext, "md") == 0 || strcmp(ext, "csv") == 0 ||
+        strcmp(ext, "html") == 0 || strcmp(ext, "htm") == 0) {
+        if (strcmp(ext, "html") == 0 || strcmp(ext, "htm") == 0)
+            desktop_open_help_html(path);
+        else
+            desktop_open_note(path);
+        serial_write("wm: assoc ");
+        serial_write(ext);
+        serial_write(" note ");
+        serial_write(path);
+        serial_write("\n");
+        painted_once = 0;
+        return;
+    }
+
+    /* Unknown type: "Ouvrir avec" chooser. */
+    serial_write("wm: assoc unknown ");
+    serial_write(path);
+    serial_write("\n");
+    klog("wm: assoc unknown %s", path);
+    desktop_open_with_dialog(path, 1);
     painted_once = 0;
 }
 
@@ -20437,6 +20809,8 @@ void desktop_frame(void)
         draw_desk_props(W, H);
     if (desk_openwith)
         draw_desk_openwith(W, H);
+    if (desk_msg_open)
+        draw_desk_msg(W, H);
     if (uac_open) {
         gfx_blend_rect(0, 0, W, H, C_BLACK, 80);
         int pw = 360, ph = 140;

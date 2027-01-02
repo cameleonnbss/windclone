@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "desktop.h"
+#include "explorer.h"
 #include "disk.h"
 #include "fat.h"
 #include "fat16.h"
@@ -2598,63 +2599,62 @@ static void page_about(int x, int y, int w, int h)
                 tr("Rechercher des mises a jour"), C_WHITE_S);
 }
 
-static void page_default_apps(int x, int y, int w, int h, int mx, int my)
+static int default_apps_exts(char exts[][16], int max)
 {
-    (void)h; (void)mx; (void)my;
-    heading(x, y, tr("applications_par_defaut"), tr("Programme qui ouvre chaque type de fichier"));
-    static const char *const ext_lbl[4] = { ".txt", ".png", ".mp4", ".html" };
-    static const char *const type_lbl[4] = { "Document texte", "Image", "Video", "Page web" };
-    static const char *const opts[4][2] = {
-        { "Bloc-notes", "WordPad" },
-        { "Paint", "Photos" },
-        { "Lecteur video", "Lecteur multimedia" },
-        { "Navigateur", "Bloc-notes" }
-    };
-    int vals[4] = { setting_app_txt, setting_app_png, setting_app_mp4, setting_app_html };
-    for (int k = 0; k < 4; k++) {
-        int ry = y + 74 + k * 86;
-        card(x, ry, w, 78);
-        gfx_text_ui_bold(x + 20, ry + 12, ext_lbl[k], C_INK_S);
-        gfx_text_ui(x + 86, ry + 12, tr(type_lbl[k]), C_MUTED_S);
-        for (int i = 0; i < 2; i++) {
-            int bx = x + 20 + i * 194, by = ry + 38;
-            int sel = vals[k] == i;
-            gfx_round_rect(bx, by, 182, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
-            if (!sel) gfx_round_rect(bx, by, 182, 28, 4, C_BORDER_S);
-            gfx_text_ui(bx + (182 - gfx_text_ui_width(opts[k][i])) / 2, by + 7,
-                        opts[k][i], sel ? C_WHITE_S : C_INK_S);
-        }
+    static const char *const known[4] = { "txt", "png", "jpg", "bmp" };
+    int n = 0;
+    for (int i = 0; i < 4 && n < max; i++) {
+        int k = 0; while (known[i][k] && k < 15) { exts[n][k] = known[i][k]; k++; }
+        exts[n][k] = '\0'; n++;
     }
-    /* More file types, compact grid under the main cards. */
-    static const char *const ext2[6] = { ".md", ".csv", ".jpg", ".bmp", ".pdf", ".zip" };
-    static const char *const opt2[6][2] = {
-        { "Bloc-notes", "WordPad" }, { "Bloc-notes", "WordPad" },
-        { "Paint", "Photos" }, { "Paint", "Photos" },
-        { "Visionneuse PDF", "Bloc-notes" }, { "Decompresseur", "Explorateur" }
-    };
-    int vals2[6] = { setting_app_md, setting_app_csv, setting_app_jpg,
-                     setting_app_bmp, setting_app_pdf, setting_app_zip };
-    gfx_text_ui_bold(x, y + 426, tr("Autres extensions"), C_INK_S);
-    int cardw = (w - 8) / 2;
-    for (int e = 0; e < 6; e++) {
-        int col = e % 2, row = e / 2;
-        int px = x + col * (cardw + 8);
-        int ry = y + 448 + row * 46;
-        card(px, ry, cardw, 42);
-        gfx_text_ui_bold(px + 10, ry + 12, ext2[e], C_INK_S);
-        for (int i = 0; i < 2; i++) {
-            int bx = px + 70 + i * 98, by = ry + 7;
-            int sel = vals2[e] == i;
-            gfx_round_rect(bx, by, 94, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
-            if (!sel) gfx_round_rect(bx, by, 94, 28, 4, C_BORDER_S);
-            gfx_text_ui(bx + (94 - gfx_text_ui_width(opt2[e][i])) / 2, by + 7,
-                        opt2[e][i], sel ? C_WHITE_S : C_INK_S);
-        }
+    for (int i = 0; i < 16 && n < max; i++) {
+        char ext[16]; int app = 0;
+        if (explorer_assoc_entry(i, ext, (int)sizeof ext, &app) != 0) break;
+        int dup = 0;
+        for (int k = 0; k < n; k++) if (strcmp(exts[k], ext) == 0) { dup = 1; break; }
+        if (dup) continue;
+        int k = 0; while (ext[k] && k < 15) { exts[n][k] = ext[k]; k++; }
+        exts[n][k] = '\0'; n++;
     }
-    gfx_text_ui(x, y + 590, tr("Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers."),
-                C_MUTED_S);
+    return n;
 }
 
+static const char *const default_apps_short[4] = {
+    "Bloc-notes", "Paint", "Photos", "Terminal"
+};
+
+static void page_default_apps(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    heading(x, y, tr("applications_par_defaut"), "Programme qui ouvre chaque type de fichier");
+    char exts[8][16];
+    int n = default_apps_exts(exts, 8);
+    for (int r = 0; r < n; r++) {
+        int ry = y + 70 + r * 48;
+        card(x, ry, w, 42);
+        char label[18]; label[0] = '.'; int l = 1;
+        for (int k = 0; exts[r][k] && l < 17; k++) label[l++] = exts[r][k];
+        label[l] = '\0';
+        gfx_text_ui_bold(x + 16, ry + 13, label, C_INK_S);
+        int app = explorer_assoc_effective(exts[r]);
+        for (int a = 0; a < 4; a++) {
+            int bx = x + 104 + a * 104, by = ry + 7;
+            int sel = app == a;
+            int hot = mx >= bx && mx < bx + 98 && my >= by && my < by + 28;
+            gfx_round_rect(bx, by, 98, 28, 4, sel ? C_ACCENT_S : (hot ? C_HOVER_S : C_CARD_S));
+            if (!sel) gfx_frame(bx, by, 98, 28, C_BORDER_S);
+            gfx_text_ui(bx + (98 - gfx_text_ui_width(default_apps_short[a])) / 2, by + 7,
+                        default_apps_short[a], sel ? C_WHITE_S : C_INK_S);
+        }
+    }
+    int by = y + 70 + n * 48 + 10;
+    gfx_round_rect(x, by, 170, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + (170 - gfx_text_ui_width("Réinitialiser")) / 2, by + 8,
+                "Réinitialiser", C_WHITE_S);
+    gfx_text_ui(x, by + 46, "Le choix est enregistre dans /assoc.ini et s'applique au double-clic.",
+                C_MUTED_S);
+    (void)mx; (void)my;
+}
 
 void settings_check_updates(void)
 {
@@ -6109,50 +6109,35 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 9) {
         int py = y + 24;
-        static const char *const keys3[4] = { "txt", "png", "mp4", "html" };
-        for (int k = 0; k < 4; k++) {
-            int ry = py + 74 + k * 86;
-            for (int i = 0; i < 2; i++) {
-                int bx = cx + 20 + i * 194, by = ry + 38;
-                if (mx >= bx && mx < bx + 182 && my >= by && my < by + 28) {
-                    if (k == 0) setting_app_txt = i;
-                    else if (k == 1) setting_app_png = i;
-                    else if (k == 2) setting_app_mp4 = i;
-                    else setting_app_html = i;
-                    settings_save();
+        char exts[8][16];
+        int n = default_apps_exts(exts, 8);
+        for (int r = 0; r < n; r++) {
+            int ry = py + 70 + r * 48;
+            for (int a = 0; a < 4; a++) {
+                int bx = cx + 104 + a * 104, by = ry + 7;
+                if (mx >= bx && mx < bx + 98 && my >= by && my < by + 28) {
+                    explorer_assoc_set(exts[r], a);
                     serial_write("settings: default app ");
-                    serial_write(keys3[k]);
+                    serial_write(exts[r]);
                     serial_write(" ");
-                    serial_write_dec((uint64_t)i);
+                    serial_write(explorer_assoc_key(a));
                     serial_write("\n");
+                    klog("settings: default app %s %s", exts[r], explorer_assoc_key(a));
+                    settings_save();
                     return 1;
                 }
             }
         }
-        static const char *const keys2[6] = { "md", "csv", "jpg", "bmp", "pdf", "zip" };
-        int cardw = (cw - 8) / 2;
-        for (int e = 0; e < 6; e++) {
-            int col = e % 2, row = e / 2;
-            int px = cx + col * (cardw + 8);
-            int ry = py + 448 + row * 46;
-            for (int i = 0; i < 2; i++) {
-                int bx = px + 70 + i * 98, by = ry + 7;
-                if (mx >= bx && mx < bx + 94 && my >= by && my < by + 28) {
-                    if (e == 0) setting_app_md = i;
-                    else if (e == 1) setting_app_csv = i;
-                    else if (e == 2) setting_app_jpg = i;
-                    else if (e == 3) setting_app_bmp = i;
-                    else if (e == 4) setting_app_pdf = i;
-                    else setting_app_zip = i;
-                    settings_save();
-                    serial_write("settings: default app ");
-                    serial_write(keys2[e]);
-                    serial_write(" ");
-                    serial_write_dec((uint64_t)i);
-                    serial_write("\n");
-                    return 1;
-                }
-            }
+        int by = py + 70 + n * 48 + 10;
+        if (mx >= cx && mx < cx + 170 && my >= by && my < by + 32) {
+            explorer_assoc_reset();
+            setting_app_txt = setting_app_png = setting_app_mp4 = 0;
+            setting_app_md = setting_app_csv = setting_app_jpg = 0;
+            setting_app_bmp = setting_app_pdf = setting_app_zip = setting_app_html = 0;
+            settings_save();
+            serial_write("settings: default apps reset\n");
+            klog("settings: default apps reset");
+            return 1;
         }
         return 1;
     }
