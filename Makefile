@@ -1650,4 +1650,4 @@ clean:
 # the stale .o: USER_ARG_MAX was raised in usermode.h while proc.o still refused
 # a wider command line, and the mismatch only showed up at run time. -include
 # tolerates the first build, when no .d exists yet.
--include $(wildcard build/*.d build/*/*.d build/*/*/*.d)
+-include $(filter-out build/initrd-root/%,$(wildcard build/*.d build/*/*.d build/*/*/*.d))
