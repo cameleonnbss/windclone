@@ -39,12 +39,17 @@ with open(os.path.join(ROOT, "src", "kernel", "include", "wcabi.h"), encoding="u
 
 def parse():
     apis = []
-    with open(HEADER, "r", encoding="utf-8") as fh:
-        for line in fh:
-            m = RE_API.match(line.strip())
-            if not m:
-                continue
-            apis.append((m.group(1), int(m.group(2)), m.group(3).lower()))
+    headers = [HEADER]
+    base = os.path.join(os.path.dirname(HEADER), "win32_api_base.h")
+    if os.path.exists(base):
+        headers.insert(0, base)
+    for path in headers:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                m = RE_API.match(line.strip())
+                if not m:
+                    continue
+                apis.append((m.group(1), int(m.group(2)), m.group(3).lower()))
     if not apis:
         raise SystemExit("make-win32-dll: no WIN32_API_* entries in %s" % HEADER)
     ids = [a[1] for a in apis]
