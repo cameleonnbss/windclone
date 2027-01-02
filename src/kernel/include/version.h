@@ -218,5 +218,10 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.923 : applis Windows 11, Editeur de caracteres : fenetre dediee, table
+ * de 256 glyphes U+0020..U+011F dessines avec le moteur de texte, navigation
+ * au clavier, nom et code U+XXXX, recherche par nom ou code, copie UTF-8 reelle
+ * dans le presse-papiers du bureau avec relecture (charmap: selected U+0041,
+ * charmap: copy char U+0041 bytes=1). */
+#define WC_VERSION "0.1.923"
 #endif

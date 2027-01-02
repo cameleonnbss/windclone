@@ -24,7 +24,10 @@ QEMU    ?= qemu-system-x86_64
 # amalgamated codec sources included by the files beside it, never compiled
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
 KERNEL_DIRS := init arch/x86 mm sched kernel compat/win32 fs drivers net ipc crypto lib lib/media rust ui/desktop ui/apps ui/games
-KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
+# Applications Windows 11 declarees explicitement dans ce Makefile (en plus
+# des sources decouvertes dans KERNEL_DIRS).
+KERNEL_W11_APPS := src/kernel/ui/apps/charmap.c
+KERNEL_SRC := $(filter-out $(KERNEL_W11_APPS),$(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))) $(KERNEL_W11_APPS)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o build/smp_trampoline_blob.o
 KERNEL_ASM := $(filter-out src/kernel/arch/x86/smp_trampoline.asm,$(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm)))
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
