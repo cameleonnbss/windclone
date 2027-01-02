@@ -3889,7 +3889,7 @@ Base main 0.1.947 (`0bea13ce`).
   externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.
 ## Lot jeux 0.1.958 : fabrique et table de craft 3x3 (issue #498)
 
-Base main 0.1.957 (`b0405999`).
+Base main 0.1.957 (`dc064314`).
 
 - **Cause des 12 echecs de `wincraft-test.py`** : dans `wincraft_ui.cpp`,
   `wcui_mouse_frame` deposait la pile tenue par la souris des que le bouton
@@ -3927,8 +3927,8 @@ Base main 0.1.957 (`b0405999`).
     cheats, redstone, worlds et games-test ; le double clic sur les icones
     Tetris et Solitaire de games-test est rejoue de la meme facon.
 - **Tests sur `windclone-0.1.958.iso`** (`make -j4 windclone.iso` rc=0,
-  184 901 632 octets, sha256
-  `173f64016f095171bbe40ab04ef1fc513c9012068fe4e6785db6054664ece280`,
+  184 930 304 octets, sha256
+  `af13ccd3c573e3bc1d805da32ebcd2252f887b83ba76f59828c9e56bfbf22854`,
   QEMU KVM, base main 0.1.957) :
   - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
     12 FAIL rc=1) ;
