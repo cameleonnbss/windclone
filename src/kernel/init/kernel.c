@@ -715,6 +715,7 @@ void kmain_c(void)
         disk_init();
         fat16_init();
         mounts_register_fat();
+        (void)vfs_mount_fstab();
         account_files_seed();
         syslog_files_seed();
         perf_mark("disk");
