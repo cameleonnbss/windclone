@@ -321,9 +321,9 @@ même position. Journaux : `captures/wincraft-0.1.887-{shots,avant-shots}.log`.
 | `wincraft-0.1.887-brume.png` | Après (0.1.887) : brouillard repoussé à 60 % de la distance, relief lointain plus lisible, raccord horizon conservé. |
 | `wincraft-0.1.887-avant-nuit.png` | Avant (0.1.863) : nuit, torches au sol, halo chaud étroit et bords durs. |
 | `wincraft-0.1.887-nuit.png` | Après (0.1.887) : lumière des blocs additionnée au clair de lune, halo chaud plus large et dégradé lissé sur l'herbe. |
-| `wincraft-0.1.917-avant-jour.png` | Avant (ISO 0.1.902) : jour, éclairage sans couleur par face. |
-| `wincraft-0.1.917-jour.png` | Après (0.1.917) : jour, lumière du ciel colorée par face, herbe plus verte, teinte plus chaude. |
-| `wincraft-0.1.917-avant-brume.png` | Avant (ISO 0.1.902) : vue dégagée, transitions de mip visibles sur les blocs lointains. |
-| `wincraft-0.1.917-brume.png` | Après (0.1.917) : transitions de mip fondues (trilinéaire SSAA), brouillard repoussé à 64 %. |
-| `wincraft-0.1.917-avant-nuit.png` | Avant (ISO 0.1.902) : nuit, la lave et la torche n'éclairent pas la couleur des faces. |
-| `wincraft-0.1.917-nuit.png` | Après (0.1.917) : nuit, lumière chaude ambre de la lave et des torches sur l'herbe et la pierre. |
+| `wincraft-0.1.922-avant-jour.png` | Avant (ISO 0.1.902) : jour, éclairage sans couleur par face. |
+| `wincraft-0.1.922-jour.png` | Après (0.1.922) : jour, lumière du ciel colorée par face, herbe plus verte, teinte plus chaude. |
+| `wincraft-0.1.922-avant-brume.png` | Avant (ISO 0.1.902) : vue dégagée, transitions de mip visibles sur les blocs lointains. |
+| `wincraft-0.1.922-brume.png` | Après (0.1.922) : transitions de mip fondues (trilinéaire SSAA), brouillard repoussé à 64 %. |
+| `wincraft-0.1.922-avant-nuit.png` | Avant (ISO 0.1.902) : nuit, la lave et la torche n'éclairent pas la couleur des faces. |
+| `wincraft-0.1.922-nuit.png` | Après (0.1.922) : nuit, lumière chaude ambre de la lave et des torches sur l'herbe et la pierre. |

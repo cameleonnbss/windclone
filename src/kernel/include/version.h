@@ -215,5 +215,8 @@
  * (job Stopped), fg/bg %N, jobs Done signale une fois puis retire, wait rend
  * les codes, kill %N, ps etat T, SIG_IGN conserve par exec pour nohup,
  * disown, scenario invite unixjobs + validateur et test hote pty. */
-#define WC_VERSION "0.1.921"
+/* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
+ * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
+ * 64 %, textures SSAA trilineaires des le mip 0. */
+#define WC_VERSION "0.1.922"
 #endif

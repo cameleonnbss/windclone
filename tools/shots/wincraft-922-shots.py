@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.917 fidelity proof screenshots and render profile.
+"""Capture WinCraft 0.1.922 fidelity proof screenshots and render profile.
 
     python3 tools/shots/wincraft-887-shots.py [iso] [prefix]
 
