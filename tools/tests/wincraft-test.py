@@ -134,7 +134,7 @@ def game_wait(gt=0.2, pos=None, cap=25.0):
         time.sleep(0.05)
     return False
 
-def press_hold(m, button, gt=0.2, max_real=0.4):
+def press_hold(m, button, gt=0.2, max_real=0.9):
     """Hold a mouse button for gt seconds of game time (the 'wincraft: fps'
     lines: at 2 fps that is one frame, at 10 fps ten frames). While a menu
     screen is open (inventory, chest, crafting table, furnace) the game
@@ -770,7 +770,9 @@ def run(proc):
         if attempt_t:
             m.move_rel(3, 0)
             time.sleep(0.4)
+        wait_frames(2)
         press_hold(m, "right", 0.2)
+        wait_frames(1)
         try:
             wait_for(r"wincraft: crafting table opened", 25, pos)
             opened_t = True
