@@ -1,5 +1,7 @@
 # Bloc-notes — enregistrement automatique et récupération (0.1.937, issue #427)
 
+Base : main 0.1.933 (`fbe0b34a`). Version montée à **0.1.937**.
+
 ## État avant
 
 Le Bloc-notes (`src/kernel/ui/apps/notewin.c`) sauvegardait déjà sa session
@@ -27,7 +29,7 @@ entre deux actions perdait le texte tapé depuis la dernière sauvegarde.
 python3 tools/qemu/w11905.py windclone-0.1.937.iso
 ```
 
-ISO 0.1.937 construite localement (`make -j4`, 175 079 424 octets), disque
+ISO 0.1.937 construite localement (`make -j4`, 184 565 760 octets), disque
 neuf, un démarrage puis un redémarrage après arrêt brutal :
 
 1. Notepad > saisie de `bonjour autosave` (16 caractères) :
