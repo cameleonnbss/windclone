@@ -187,8 +187,5 @@
  * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
 /* 0.1.932 : lot cmd 23 apres fusion 0.1.931 : findstr/for /f allouent la
  * taille reelle du fichier, tampons audio paresseux, exec_tmp AP paresseux. */
-/* 0.1.933 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
- * par face (ciel froide, blocs chauds), brouillard de distance a 64 %,
- * textures SSAA trilineaires des le mip 0 ; rebase sur main 0.1.932. */
-#define WC_VERSION "0.1.933"
+#define WC_VERSION "0.1.937"
 #endif
