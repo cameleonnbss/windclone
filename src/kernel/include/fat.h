@@ -61,6 +61,7 @@ struct fat_vol {
     int      check_errors;       /* mount integrity check result */
     int      check_repaired;     /* harmless metadata copies repaired */
     int      read_only;          /* 1 while a mount is read-only (0.1.840) */
+    int      stream_bulk;        /* flux d'ecriture ouverts : pas de flush par appel */
     /* one-sector FAT read cache (write-through) */
     uint8_t  fat_cache[512];
     uint32_t fat_cache_lba;
@@ -96,6 +97,20 @@ int  fat_stat(int vidx, const char *path, struct fat_entry *out);
 int  fat_read_file(int vidx, const char *path, void *buf, uint32_t cap,
                    uint32_t *size_out);
 int  fat_write_file(int vidx, const char *path, const void *data, uint32_t size);
+
+/* Flux de fichier sans limite de taille (0.1.933) : ouvert pour lecture ou
+ * ecriture, lu/ecrit a une position, la taille FAT est mise a jour a la
+ * fermeture. Sert aux fichiers plus grands que le tampon VFS de 64 Kio
+ * (ISO telechargee par wget, verification sha256sum). */
+int  fat_stream_open(int vidx, const char *path, int write, int truncate,
+                     int *handle_out, uint32_t *size_out);
+int  fat_stream_read(int handle, uint64_t offset, void *buf, uint32_t len,
+                     uint32_t *got_out);
+int  fat_stream_write(int handle, uint64_t offset, const void *buf,
+                      uint32_t len, uint32_t *written_out);
+int  fat_stream_sync(int handle);
+int  fat_stream_close(int handle);
+
 int  fat_mkdir(int vidx, const char *path);
 int  fat_mkdir_p(int vidx, const char *path);
 int  fat_delete(int vidx, const char *path);

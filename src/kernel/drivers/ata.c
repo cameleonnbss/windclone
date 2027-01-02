@@ -414,7 +414,8 @@ int ata_dev_flush(int slot)
     return (st & (ATA_SR_ERR | ATA_SR_DF)) ? -1 : 0;
 }
 
-static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int write)
+static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf,
+                      int write, int do_flush)
 {
     if (slot == 4) {
         if (write)
@@ -447,7 +448,7 @@ static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int wri
             return -1;
         done += n;
     }
-    if (write) {
+    if (write && do_flush) {
         if (ata_dev_flush(slot) != 0 && ata_dev_flush(slot) != 0) {
             ata_rw_fail(d, lba, count, write, 5, 0);
             return -1;
@@ -458,12 +459,17 @@ static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int wri
 
 int ata_dev_read(int slot, uint64_t lba, uint32_t count, void *buf)
 {
-    return ata_rw_dev(slot, lba, count, buf, 0);
+    return ata_rw_dev(slot, lba, count, buf, 0, 0);
 }
 
 int ata_dev_write(int slot, uint64_t lba, uint32_t count, const void *buf)
 {
-    return ata_rw_dev(slot, lba, count, (void *)buf, 1);
+    return ata_rw_dev(slot, lba, count, (void *)buf, 1, 1);
+}
+
+int ata_dev_write_bulk(int slot, uint64_t lba, uint32_t count, const void *buf)
+{
+    return ata_rw_dev(slot, lba, count, (void *)buf, 1, 0);
 }
 
 int ata_present(void) { return ata_first_slot() >= 0; }

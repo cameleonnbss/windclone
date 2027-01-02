@@ -1032,6 +1032,14 @@ static inline long wc_mem_limit(long bytes)
     return wc_call1(SYS_MEM_LIMIT, bytes);
 }
 
+/* Per-process CPU budget in 100 Hz ticks: 0 queries, -1 resets the default
+ * (6000 ticks), a positive value sets a new cap. Returns the previous
+ * effective limit, negative -WC_* on error. */
+static inline long wc_cpu_limit(long ticks)
+{
+    return wc_call1(SYS_CPU_LIMIT, ticks);
+}
+
 static inline void *wc_mmap(void *addr, unsigned long len, long prot,
                             long flags, long fd, unsigned long offset)
 {

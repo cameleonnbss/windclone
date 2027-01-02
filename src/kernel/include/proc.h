@@ -236,6 +236,7 @@ struct proc {
     uint32_t ruid;               /* real uid saved across a setuid exec     */
     uint64_t mmap_next;          /* next free address for mmap()           */
     uint64_t mem_limit;          /* per-process address-space bytes, 0 = default static caps */
+    uint64_t cpu_limit;          /* per-process CPU ticks, 0 = PROC_CPU_LIMIT_TICKS */
     struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */

@@ -212,5 +212,9 @@
  * dans la table, armure sur le bras verifiee en capture ; rebase sur main
  * 0.1.942. */
 
-#define WC_VERSION "0.1.943"
+/* 0.1.944 : noyau et pilotes : reseau reel (DHCP, DNS, telechargement HTTPS
+ * verifie par SHA-256, wget --sha256, telechargement de l'ISO complet vers
+ * un disque FAT32 depuis le systeme et controle des empreintes invite et
+ * hote), scenario QEMU netreal ; rebase sur main 0.1.943. */
+#define WC_VERSION "0.1.944"
 #endif

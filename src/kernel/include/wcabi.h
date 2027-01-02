@@ -379,6 +379,7 @@
 #define SYS_DNS_RESOLVE   159 /* (name, buf, len, timeout_ms) -> 0 ou -err     */
 #define SYS_SOCKETPAIR    160 /* (domain, type, proto, int out[2]) -> 0 ou -err */
 #define SYS_NET_SOCKETS   161 /* (struct wc_sock_info *out, max) -> n ou -err  */
+#define SYS_CPU_LIMIT     162 /* (ticks, 0 = query, -1 = default) -> old limit ticks ou -err */
 
 /* Etat d'une socket TCP renvoye par net_sockets (ss/netstat). */
 #define WC_TCP_LISTEN      0

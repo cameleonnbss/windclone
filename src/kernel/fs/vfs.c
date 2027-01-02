@@ -60,9 +60,11 @@ struct open_file {
     uint64_t        size;      /* archive files: fixed. tmpfs: a snapshot,
                                 * and current_size() is what reads it live. */
     uint64_t        offset;
-    int             fat;       /* 1 = backed by a FAT volume */
+    int             fat;       /* 1 = tampon FAT, 2 = flux FAT */
     int             fat_vol;
     int             fat_dirty;
+    int             fat_stream; /* 1 = descripteur de flux FAT (0.1.933) */
+    int             fat_handle; /* index dans la table des flux FAT */
     int             ext2;      /* 1 = descripteur sur un montage ext2        */
     int             ext2_mnt;  /* handle ext2dev du montage                   */
     uint32_t        ext2_ino;  /* inode ext2 ouvert                           */
@@ -1209,60 +1211,67 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags,
     if (dirflag)
         return WC_ENOTDIR;
 
+    if (!exists && !create)
+        return WC_ENOENT;
+    if (exists && create && excl)
+        return WC_EEXIST;
+
+    /* Les ecritures FAT et les lectures de plus de 64 Kio passent par un
+     * flux (0.1.933) : pas de tampon par descripteur, la chaine de
+     * clusters grandit et la taille est ecrite dans l'entree a la
+     * fermeture. Le petit tampon historique reste pour la lecture des
+     * fichiers courants. */
+    int use_stream = want_write || (exists && e.size > VFS_FAT_FILE_MAX);
     struct open_file *f = reserve();
     if (f == NULL)
         return WC_EMFILE;
     int slot_i = (int)(f - slots);
-    uint8_t *buf = fat_bufs[slot_i];
     memset(f, 0, sizeof *f);
     f->used = 1;
     f->refs = 1;
     f->owner = vfs_owner();
-
-    uint64_t size = exists ? e.size : 0;
-    if (size > VFS_FAT_FILE_MAX) {
-        f->used = 0; live--;
-        return WC_ENOSPC;
-    }
-    if (!exists) {
-        if (!create) {
-            f->used = 0; live--;
-            return WC_ENOENT;
-        }
-        int wr = fat_write_file(fv, rel, "", 0);
-        if (wr != FAT_OK) {
-            f->used = 0; live--;
-            return wr;
-        }
-        size = 0;
-    } else if (create && excl) {
-        f->used = 0; live--;
-        return WC_EEXIST;
-    }
-
-    f->fat = 1;
     f->fat_vol = fv;
-    f->fat_dirty = want_write && (trunc || !exists) ? 1 : 0;
-    memcpy(f->fat_path, rel, strlen(rel) + 1);
+    f->tidx = -1;
+    f->offset = 0;
+    f->append = ((flags & WC_O_APPEND) != 0) && want_write;
     set_open_path(f, rel);
     f->inode = inode_get(rel, WC_INODE_FILE);
-    f->data = buf;
-    f->writable = want_write ? buf : NULL;
-    f->tidx = -1;
-    f->gen = 0;
-    f->offset = 0;
-    if (exists && !trunc) {
-        uint32_t got = 0;
-        int rr = fat_read_file(fv, rel, buf, VFS_FAT_FILE_MAX, &got);
-        if (rr < 0) {
+
+    if (use_stream) {
+        int handle = -1;
+        uint32_t ssize = 0;
+        int sr2 = fat_stream_open(fv, rel, want_write, trunc, &handle, &ssize);
+        if (sr2 != FAT_OK) {
+            inode_put(f->inode);
+            f->inode = NULL;
             f->used = 0; live--;
-            return rr;
+            return sr2;
         }
-        size = got;
-        if (want_write)
-            f->fat_dirty = 0;   /* unchanged until a write arrives */
+        f->fat = 2;
+        f->fat_stream = 1;
+        f->fat_handle = handle;
+        f->writable = want_write ? (uint8_t *)1 : NULL;
+        f->size = ssize;
+        return (int64_t)(3 + slot_i);
     }
-    f->size = size;
+
+    uint8_t *buf = fat_bufs[slot_i];
+    uint64_t size = exists ? e.size : 0;
+    f->fat = 1;
+    f->fat_dirty = 0;
+    memcpy(f->fat_path, rel, strlen(rel) + 1);
+    f->data = buf;
+    f->writable = NULL;
+    uint32_t got = 0;
+    int rr = fat_read_file(fv, rel, buf, VFS_FAT_FILE_MAX, &got);
+    if (rr < 0) {
+        inode_put(f->inode);
+        f->inode = NULL;
+        f->used = 0; live--;
+        return rr;
+    }
+    f->size = got;
+    (void)size;
     return (int64_t)(3 + slot_i);
 }
 
@@ -1673,9 +1682,15 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
         return WC_EFAULT;
     if (f->ext2) {
         struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
-        if (efs == NULL)
-            return WC_EBADF;
+        if (efs == NULL) return WC_EBADF;
         return ext2_read(efs, f->ext2_ino, off, buf, len);
+    }
+    if (f->fat == 2) {
+        uint32_t got = 0;
+        uint32_t want = len > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)len;
+        int r = fat_stream_read(f->fat_handle, off, buf, want, &got);
+        if (r != FAT_OK) return r;
+        return (int64_t)got;
     }
 
     /* A read past the end is 0 bytes, not an error: that is how a caller
@@ -2376,6 +2391,16 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
         if (fv != NULL && fv->read_only)
             return WC_EROFS;
     }
+    if (f->fat == 2) {
+        uint32_t written = 0;
+        uint32_t want = len > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)len;
+        int r = fat_stream_write(f->fat_handle, f->offset, buf, want, &written);
+        if (r != FAT_OK) return r;
+        f->offset += written;
+        if (f->offset > f->size)
+            f->size = f->offset;
+        return (int64_t)written;
+    }
     if (f->fat) {
         if (len == 0) return 0;
         if (f->offset >= VFS_FAT_FILE_MAX)
@@ -2403,6 +2428,12 @@ int64_t vfs_fsync(int fd)
     struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->fat == 2) {
+        int r = fat_stream_sync(f->fat_handle);
+        if (r != FAT_OK) return r;
+        fat_sync(f->fat_vol);
+        return 0;
+    }
     if (!f->ext2)
         return 0;
     return ext2dev_sync(f->ext2_mnt);
@@ -2430,7 +2461,13 @@ int64_t vfs_close(int fd)
 static int64_t vfs_close_locked(struct open_file *f)
 {
     int64_t result = 0;
-    if (f->fat && f->fat_dirty) {
+    if (f->fat == 2) {
+        int wr = fat_stream_close(f->fat_handle);
+        if (wr != FAT_OK)
+            result = wr;
+        else
+            fat_sync(f->fat_vol);
+    } else if (f->fat && f->fat_dirty) {
         int wr = fat_write_file(f->fat_vol, f->fat_path,
                                 f->data, (uint32_t)f->size);
         if (wr != FAT_OK)
@@ -2452,6 +2489,8 @@ static int64_t vfs_close_locked(struct open_file *f)
     f->size = f->offset = 0;
     f->fat = 0;
     f->fat_dirty = 0;
+    f->fat_stream = 0;
+    f->fat_handle = -1;
     f->ext2 = 0;
     f->ext2_mnt = -1;
     f->ext2_ino = 0;

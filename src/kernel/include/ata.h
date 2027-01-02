@@ -40,6 +40,9 @@ int ata_first_slot(void);
 
 int ata_dev_read(int slot, uint64_t lba, uint32_t count, void *buf);
 int ata_dev_write(int slot, uint64_t lba, uint32_t count, const void *buf);
+/* Ecriture sans FLUSH CACHE par appel : le volume FAT en gros flux groupe
+ * les ecritures et ne flushe qu'a la synchronisation (0.1.933). */
+int ata_dev_write_bulk(int slot, uint64_t lba, uint32_t count, const void *buf);
 int ata_dev_flush(int slot);
 
 /* Compatibility single-disk helpers (first present ATA disk). */

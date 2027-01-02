@@ -66,6 +66,7 @@
 #define SHELL_COLS 62
 #define SHELL_ROWS_MAX 32   /* live grid capacity; a taller window shows more rows */
 #define SURF_PENDING_MAX 4096 /* editable output line kept across wraps */
+#define SHELL_LINE_MAX   512  /* typed command line (grid still 62 columns) */
 #define TERM_HIST_MAX  400  /* scrollback rows kept per terminal tab (issue #84)  */
 #define SHELL_CWD_MAX 72
 
@@ -428,7 +429,7 @@ static const uint32_t color_ink[COLOR_PALETTE] = {
     0x64748B,   /* 7 dim:     comments               */
 };
 
-static char input[SHELL_COLS + 1];
+static char input[SHELL_LINE_MAX];
 
 /* cmd.exe colours: default light gray on black. `color` rewrites both. */
 static uint32_t term_fg_color = 0xC0C0C0;
@@ -452,10 +453,10 @@ static int  input_pos;
  * older line for the first time stashes that fresh line in hist_draft so Down
  * can bring it back instead of losing what was half-typed. */
 #define HIST_MAX 8
-static char hist[HIST_MAX][SHELL_COLS + 1];
+static char hist[HIST_MAX][SHELL_LINE_MAX];
 static int  hist_n;               /* how many lines are stored        */
 static int  hist_pos = -1;        /* which one is on screen, -1 = none */
-static char hist_draft[SHELL_COLS + 1];
+static char hist_draft[SHELL_LINE_MAX];
 
 /* The extended-key parser's state, one keypress at a time: 0 typing, 1 after
  * ESC, 2 inside ESC [ (parameters are collected until the final byte). A
@@ -17750,14 +17751,14 @@ static void execute(void)
     /* Echo the prompt line into the scrollback first, so history reads
      * like a transcript instead of a series of answers. */
     /* Room for prompt + a full input line so surf_row() can auto-wrap it. */
-    char echo[SHELL_COLS * 2 + 8];
+    char echo[SHELL_LINE_MAX + 48];
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
     int n = 0;
     for (int i = 0; prompt[i] != '\0' && n < SHELL_COLS - 2; i++)
         echo[n++] = prompt[i];
     echo[n++] = ' ';
-    for (int i = 0; i < input_len && n < SHELL_COLS * 2 - 2; i++)
+    for (int i = 0; i < input_len && n < (int)sizeof echo - 1; i++)
         echo[n++] = input[i];
     echo[n] = '\0';
     put_line(echo);
@@ -17773,7 +17774,7 @@ static void execute(void)
          * the other scenarios read. `resolved` is a local copy: run_line will
          * NUL its spaces in place, and the caller's `input` stays pristine for
          * the scrollback echo that already happened above. */
-        char resolved[SHELL_COLS * 2 + 1];
+        char resolved[SHELL_LINE_MAX];
         int rl = prompt_expand(input, resolved, sizeof resolved);
         keep_errorlevel = 0;
         if (strcmp(resolved, input) != 0) {
@@ -17816,7 +17817,7 @@ static void execute(void)
  * path a keystroke takes, which is the point. */
 int shell_exec_line(const char *line)
 {
-    char saved[SHELL_COLS + 1];
+    char saved[SHELL_LINE_MAX];
     int saved_len = input_len;
     int saved_pos = input_pos;
     int n = 0;
@@ -17824,11 +17825,11 @@ int shell_exec_line(const char *line)
     if (line == NULL || line[0] == '\0')
         return -1;
 
-    for (int i = 0; i <= saved_len && i < SHELL_COLS; i++)
+    for (int i = 0; i <= saved_len && i < SHELL_LINE_MAX - 1; i++)
         saved[i] = input[i];
-    saved[SHELL_COLS] = '\0';
+    saved[SHELL_LINE_MAX - 1] = '\0';
 
-    while (line[n] != '\0' && n < SHELL_COLS - 1) {
+    while (line[n] != '\0' && n < SHELL_LINE_MAX - 1) {
         input[n] = line[n];
         n++;
     }
@@ -17838,8 +17839,9 @@ int shell_exec_line(const char *line)
 
     execute();
 
-    for (int i = 0; i <= saved_len && i < SHELL_COLS; i++)
+    for (int i = 0; i <= saved_len && i < SHELL_LINE_MAX - 1; i++)
         input[i] = saved[i];
+    input[saved_len < SHELL_LINE_MAX ? saved_len : SHELL_LINE_MAX - 1] = '\0';
     input_len = saved_len;
     input_pos = saved_pos;
     term.dirty = 1;
@@ -18036,7 +18038,7 @@ static void prompt_copy(char *dst, const char *src)
 {
     int i = 0;
 
-    while (src[i] != '\0' && i < SHELL_COLS) {
+    while (src[i] != '\0' && i < SHELL_LINE_MAX - 1) {
         dst[i] = src[i];
         i++;
     }
@@ -18310,7 +18312,7 @@ void shell_key(int c)
             return;
         }
         int n = 0;
-        for (int i = 0; i < got && input_len < SHELL_COLS - 1; i++) {
+        for (int i = 0; i < got && input_len < SHELL_LINE_MAX - 1; i++) {
             char ch = buf[i];
             if (ch == '\n' || ch == '\r')
                 break;
@@ -18394,7 +18396,7 @@ void shell_key(int c)
         if (ncand == 1) {
             /* complete */
             int add = 0;
-            while (cands[0][plen + add] != '\0' && input_len < SHELL_COLS - 1) {
+            while (cands[0][plen + add] != '\0' && input_len < SHELL_LINE_MAX - 1) {
                 char ch = cands[0][plen + add];
                 for (int i = input_len; i > input_pos; i++)
                     input[i] = input[i - 1];
@@ -18408,7 +18410,7 @@ void shell_key(int c)
             if (!at_start) {
                 char full[160];
                 if (shell_path(cands[0], full, sizeof full) == 0 && vfs_isdir(full) == 1) {
-                    if (input_len < SHELL_COLS - 1) {
+                    if (input_len < SHELL_LINE_MAX - 1) {
                         for (int i = input_len; i > input_pos; i--) input[i] = input[i - 1];
                         input[input_pos] = '/';
                         input_len++; input_pos++;
@@ -18431,7 +18433,7 @@ void shell_key(int c)
         return;
     }
 
-    if (c >= 32 && c < 127 && input_len < SHELL_COLS - 1) {
+    if (c >= 32 && c < 127 && input_len < SHELL_LINE_MAX - 1) {
         /* Insert at the caret and push the tail right, instead of appending. */
         for (int i = input_len; i > input_pos; i--)
             input[i] = input[i - 1];
@@ -18526,30 +18528,47 @@ static void shell_draw_scroll_badge(int x, int y)
     gfx_text_mono(x + 8, py, buf, gfx_rgb(0xFD, 0xE6, 0x8A));
 }
 
-static void shell_draw_prompt(int x, int y, int active)
+static void shell_draw_prompt(int x, int y, int active, int width)
 {
     int py = y + term_grid_rows() * LINE_H + 2;
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
+    int prompt_w = gfx_text_mono_width(prompt);
     gfx_text_mono(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
                                          : term_fg_color);
     if (!active) return;
+    int cols = (width - prompt_w - 16) / GLYPH_W;
+    if (cols < 8) cols = 8;
+    if (cols > SHELL_COLS) cols = SHELL_COLS;
+    int start = 0;
+    if (input_len > cols) {
+        start = input_pos > cols - 1 ? input_pos - (cols - 1) : 0;
+        if (start > input_len - cols) start = input_len - cols;
+        if (start < 0) start = 0;
+    }
+    int end = start + cols;
+    if (end > input_len) end = input_len;
+    int px = x + prompt_w + 6;
     char head[SHELL_COLS + 1];
-    int i;
-    for (i = 0; i < input_pos; i++)
-        head[i] = input[i];
-    head[i] = '\0';
-    int px = x + gfx_text_mono_width(prompt) + 6;
+    int n = 0;
+    for (int i = start; i < input_pos && i < end; i++)
+        head[n++] = input[i];
+    head[n] = '\0';
     gfx_text_mono(px, py, head, gfx_rgb(0xF8, 0xFA, 0xFC));
     int cx = px + gfx_text_mono_width(head);
     /* Blinking block cursor (issue #84): on draws the block over the cell,
      * off draws the character itself, so the line stays readable. */
+    int tail = input_pos;
     if (cursor_blink_phase) {
         gfx_fill(cx, py + 1, GLYPH_W, LINE_H - 3, gfx_rgb(0x22, 0xC5, 0x5E));
-        gfx_text_mono(cx + GLYPH_W, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
-    } else {
-        gfx_text_mono(cx, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
+        cx += GLYPH_W;
+        tail++;
     }
+    n = 0;
+    for (int i = tail; i < end; i++)
+        head[n++] = input[i];
+    head[n] = '\0';
+    gfx_text_mono(cx, py, head, gfx_rgb(0xF8, 0xFA, 0xFC));
 }
 
 void shell_draw(int x, int y, int width, int height)
@@ -18568,21 +18587,21 @@ void shell_draw(int x, int y, int width, int height)
         if (ls == &term && term.sb_view > 0)
             shell_draw_scroll_badge(x, y);
         else
-            shell_draw_prompt(x, y, left_active ? 1 : 0);
+            shell_draw_prompt(x, y, left_active ? 1 : 0, half);
         gfx_fill(x + half + 5, y, 2, rows * LINE_H + LINE_H + 4,
                  gfx_rgb(0x60, 0xCD, 0xFF));
         surf_draw(rs, right_x, y, right_w, rows * LINE_H + 4);
         if (rs == &term && term.sb_view > 0)
             shell_draw_scroll_badge(right_x, y);
         else
-            shell_draw_prompt(right_x, y, left_active ? 0 : 1);
+            shell_draw_prompt(right_x, y, left_active ? 0 : 1, right_w);
         return;
     }
     surf_draw(&term, x, y, width, rows * LINE_H + 4);
     if (term.sb_view > 0)
         shell_draw_scroll_badge(x, y);
     else
-        shell_draw_prompt(x, y, 1);
+        shell_draw_prompt(x, y, 1, width);
 }
 
 int shell_dirty(void)

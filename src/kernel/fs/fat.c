@@ -84,7 +84,10 @@ static int vol_write(struct fat_vol *v, uint32_t lba, uint32_t count, const void
             fat_cache[i].lba >= lba && fat_cache[i].lba < lba + count)
             fat_cache[i].valid = 0;
     }
-    if (ata_dev_write(v->ata_slot, lba, count, buf) != 0)
+    int wr = v->stream_bulk > 0
+             ? ata_dev_write_bulk(v->ata_slot, lba, count, buf)
+             : ata_dev_write(v->ata_slot, lba, count, buf);
+    if (wr != 0)
         return FAT_EIO;
     return FAT_OK;
 }
@@ -1152,6 +1155,296 @@ int fat_write_file(int vidx, const char *path, const void *data, uint32_t size)
     }
     fat_update_fsinfo(v);
     return FAT_OK;
+}
+
+/* --- flux de fichiers sans limite de taille (0.1.933) ------------------ */
+
+#define FAT_STREAM_MAX 8
+
+struct fat_stream {
+    int used;
+    struct fat_vol *v;
+    int vidx;
+    int writable;
+    int dirty;
+    uint32_t dir_lba;
+    int dir_slot;
+    uint32_t first_cluster;
+    uint32_t last_cluster;
+    uint32_t clusters;
+    uint32_t size;
+    uint32_t rd_index;
+    uint32_t rd_cluster;
+    int rd_valid;
+};
+
+static struct fat_stream fat_streams[FAT_STREAM_MAX];
+
+static int stream_cluster_at(struct fat_stream *st, uint32_t index,
+                             uint32_t *out)
+{
+    struct fat_vol *v = st->v;
+    uint32_t c;
+    uint32_t i;
+    if (st->first_cluster < 2) return FAT_EIO;
+    if (st->rd_valid && index >= st->rd_index) {
+        c = st->rd_cluster;
+        i = st->rd_index;
+    } else {
+        c = st->first_cluster;
+        i = 0;
+    }
+    while (i < index) {
+        uint32_t next = 0;
+        if (fat_get(v, c, &next) != FAT_OK) return FAT_EIO;
+        if (fat_is_end(v, next) || fat_is_bad(v, next) || next < 2)
+            return FAT_EIO;
+        c = next;
+        i++;
+    }
+    if (c < 2 || c > v->total_clusters + 1) return FAT_EIO;
+    st->rd_index = index;
+    st->rd_cluster = c;
+    st->rd_valid = 1;
+    *out = c;
+    return FAT_OK;
+}
+
+static int stream_grow(struct fat_stream *st, uint32_t need)
+{
+    struct fat_vol *v = st->v;
+    while (st->clusters < need) {
+        uint32_t c = 0;
+        int r = alloc_cluster(v, &c);
+        if (r != FAT_OK) return r;
+        if (st->first_cluster < 2) {
+            st->first_cluster = c;
+            st->last_cluster = c;
+        } else {
+            r = fat_set(v, st->last_cluster, c);
+            if (r != FAT_OK) { free_chain(v, c); return r; }
+            st->last_cluster = c;
+        }
+        st->clusters++;
+    }
+    return FAT_OK;
+}
+
+static int stream_flush_entry(struct fat_stream *st)
+{
+    if (!st->writable || !st->dirty) return FAT_OK;
+    uint8_t e[32];
+    int r = dir_read_slot(st->v, st->dir_lba, st->dir_slot, e);
+    if (r != FAT_OK) return r;
+    entry_set_cluster(st->v, e, st->first_cluster >= 2 ? st->first_cluster : 0);
+    wr32(e + 28, st->size);
+    e[11] = (uint8_t)((e[11] & ~ATTR_DIR) | ATTR_ARCHIVE);
+    r = dir_write_slot(st->v, st->dir_lba, st->dir_slot, e);
+    if (r == FAT_OK) {
+        st->dirty = 0;
+        fat_update_fsinfo(st->v);
+    }
+    return r;
+}
+
+int fat_stream_open(int vidx, const char *path, int write, int truncate,
+                    int *handle_out, uint32_t *size_out)
+{
+    if (vidx < 0 || vidx >= nvols || !vols[vidx].used || !path ||
+        !handle_out)
+        return FAT_EINVAL;
+    struct fat_vol *v = &vols[vidx];
+    if (write && v->read_only) return FAT_EPERM;
+    char rel[FAT_NAME_MAX * 2];
+    int r = fat_norm_path_internal(v, path, rel, sizeof rel);
+    if (r != FAT_OK) return r;
+    char parent[FAT_NAME_MAX * 2], name[FAT_NAME_MAX];
+    r = split_parent(rel, parent, sizeof parent, name, sizeof name);
+    if (r != FAT_OK) return r;
+    if (str_len(name) >= FAT_NAME_MAX) return FAT_ENAMETOOLONG;
+    uint32_t pfirst = 0;
+    r = resolve_parent_cluster(v, parent, &pfirst);
+    if (r != FAT_OK) return r;
+
+    struct fat_entry existing;
+    uint32_t slots_idx[21];
+    int nslots = 0;
+    int existed = (dir_find(v, pfirst, name, &existing, slots_idx, &nslots) == FAT_OK);
+    if (existed && existing.is_dir) return FAT_EISDIR;
+    if (!existed) {
+        if (!write) return FAT_ENOENT;
+        r = add_dir_entry(v, pfirst, name, ATTR_ARCHIVE, 0, 0, NULL);
+        if (r != FAT_OK) return r;
+        r = dir_find(v, pfirst, name, &existing, slots_idx, &nslots);
+        if (r != FAT_OK) return r;
+    }
+    if (nslots <= 0) return FAT_EIO;
+    uint32_t lba = 0;
+    int slot = 0;
+    if (!dir_locate(v, pfirst, slots_idx[nslots - 1], &lba, &slot))
+        return FAT_EIO;
+
+    struct fat_stream *st = NULL;
+    for (int i = 0; i < FAT_STREAM_MAX; i++) {
+        if (!fat_streams[i].used) { st = &fat_streams[i]; break; }
+    }
+    if (st == NULL) return FAT_ENOSPC;
+    memset(st, 0, sizeof *st);
+    st->used = 1;
+    st->v = v;
+    st->vidx = vidx;
+    st->writable = write ? 1 : 0;
+    st->dirty = write ? 1 : 0;
+    st->dir_lba = lba;
+    st->dir_slot = slot;
+    st->first_cluster = existed ? existing.first_cluster : 0;
+    st->size = existed ? existing.size : 0;
+
+    if (write && truncate && existed) {
+        if (st->first_cluster >= 2)
+            free_chain(v, st->first_cluster);
+        st->first_cluster = 0;
+        st->last_cluster = 0;
+        st->clusters = 0;
+        st->size = 0;
+        uint8_t e[32];
+        r = dir_read_slot(v, lba, slot, e);
+        if (r == FAT_OK) {
+            entry_set_cluster(v, e, 0);
+            wr32(e + 28, 0);
+            r = dir_write_slot(v, lba, slot, e);
+        }
+        if (r != FAT_OK) { st->used = 0; return r; }
+    } else if (write && st->first_cluster >= 2) {
+        uint32_t c = st->first_cluster;
+        uint32_t guard = 0;
+        while (c >= 2 && c <= v->total_clusters + 1 &&
+               guard++ <= v->total_clusters + 1) {
+            st->last_cluster = c;
+            st->clusters++;
+            uint32_t next = 0;
+            if (fat_get(v, c, &next) != FAT_OK) break;
+            if (fat_is_end(v, next) || fat_is_bad(v, next) || next < 2) break;
+            c = next;
+        }
+    }
+    if (st->first_cluster < 2) {
+        st->first_cluster = 0;
+        st->last_cluster = 0;
+        st->clusters = 0;
+    }
+    if (write)
+        v->stream_bulk++;
+    *handle_out = (int)(st - fat_streams);
+    if (size_out) *size_out = st->size;
+    return FAT_OK;
+}
+
+int fat_stream_read(int handle, uint64_t offset, void *buf, uint32_t len,
+                    uint32_t *got_out)
+{
+    if (handle < 0 || handle >= FAT_STREAM_MAX || !fat_streams[handle].used)
+        return FAT_EINVAL;
+    if (!buf && len > 0) return FAT_EINVAL;
+    struct fat_stream *st = &fat_streams[handle];
+    uint32_t got = 0;
+    if (offset < st->size && len > 0) {
+        uint64_t avail = (uint64_t)st->size - offset;
+        uint32_t want = (uint64_t)len < avail ? len : (uint32_t)avail;
+        static uint8_t cbuf[FAT_CLUSTER_MAX];
+        while (got < want) {
+            uint32_t idx = (uint32_t)(offset / st->v->cluster_bytes);
+            uint32_t in = (uint32_t)(offset % st->v->cluster_bytes);
+            uint32_t c = 0;
+            int r = stream_cluster_at(st, idx, &c);
+            if (r != FAT_OK) return r;
+            r = read_cluster(st->v, c, cbuf);
+            if (r != FAT_OK) return r;
+            uint32_t chunk = st->v->cluster_bytes - in;
+            if (chunk > want - got) chunk = want - got;
+            memcpy((uint8_t *)buf + got, cbuf + in, chunk);
+            got += chunk;
+            offset += chunk;
+        }
+    }
+    if (got_out) *got_out = got;
+    return FAT_OK;
+}
+
+int fat_stream_write(int handle, uint64_t offset, const void *buf,
+                     uint32_t len, uint32_t *written_out)
+{
+    if (handle < 0 || handle >= FAT_STREAM_MAX || !fat_streams[handle].used)
+        return FAT_EINVAL;
+    struct fat_stream *st = &fat_streams[handle];
+    if (!st->writable) return FAT_EPERM;
+    if (!buf && len > 0) return FAT_EINVAL;
+    if (st->v->read_only) return FAT_EPERM;
+    if (written_out) *written_out = 0;
+    if (len == 0) return FAT_OK;
+    if (offset + len > 0xFFFFFFFFULL) return FAT_ENOSPC;
+    static uint8_t cbuf[FAT_CLUSTER_MAX];
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t idx = (uint32_t)(offset / st->v->cluster_bytes);
+        uint32_t in = (uint32_t)(offset % st->v->cluster_bytes);
+        uint32_t before = st->clusters;
+        int r = stream_grow(st, idx + 1);
+        if (r != FAT_OK) return r;
+        int is_new = idx >= before;
+        uint32_t c = 0;
+        if (is_new) {
+            c = st->last_cluster;
+            st->rd_valid = 0;
+        } else {
+            r = stream_cluster_at(st, idx, &c);
+            if (r != FAT_OK) return r;
+        }
+        uint32_t chunk = st->v->cluster_bytes - in;
+        if (chunk > len - done) chunk = len - done;
+        const uint8_t *src = (const uint8_t *)buf + done;
+        if (in == 0 && chunk == st->v->cluster_bytes) {
+            memcpy(cbuf, src, chunk);
+        } else {
+            if (is_new)
+                memset(cbuf, 0, st->v->cluster_bytes);
+            else {
+                r = read_cluster(st->v, c, cbuf);
+                if (r != FAT_OK) return r;
+            }
+            memcpy(cbuf + in, src, chunk);
+        }
+        r = write_cluster(st->v, c, cbuf);
+        if (r != FAT_OK) return r;
+        done += chunk;
+        offset += chunk;
+        if (offset > st->size) st->size = (uint32_t)offset;
+        st->dirty = 1;
+    }
+    if (written_out) *written_out = done;
+    return FAT_OK;
+}
+
+int fat_stream_sync(int handle)
+{
+    if (handle < 0 || handle >= FAT_STREAM_MAX || !fat_streams[handle].used)
+        return FAT_EINVAL;
+    return stream_flush_entry(&fat_streams[handle]);
+}
+
+int fat_stream_close(int handle)
+{
+    if (handle < 0 || handle >= FAT_STREAM_MAX || !fat_streams[handle].used)
+        return FAT_EINVAL;
+    struct fat_stream *st = &fat_streams[handle];
+    struct fat_vol *v = st->v;
+    int vidx = st->vidx;
+    int r = stream_flush_entry(st);
+    if (st->writable && v->stream_bulk > 0)
+        v->stream_bulk--;
+    st->used = 0;
+    fat_sync(vidx);
+    return r;
 }
 
 /* --- directories ------------------------------------------------------- */

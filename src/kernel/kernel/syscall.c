@@ -75,7 +75,7 @@ extern void syscall_stub(void);
 /* One page is as much as a single call may move, and one screen-width path is
  * as long as a name may be. Both caps exist so the address check below can
  * stay a short loop instead of a scan of the whole requested range. */
-#define USER_BUF_MAX  4096ULL
+#define USER_BUF_MAX  32768ULL
 #define USER_PATH_MAX 2048
 
 /* A descriptor is passed in a 64-bit register. Narrowing it to int before the
@@ -3276,6 +3276,36 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_CPU_LIMIT: {
+        /* Per-process CPU budget in 100 Hz ticks: 0 queries, -1 restores the
+         * default (PROC_CPU_LIMIT_TICKS), a positive value sets a new cap.
+         * Returns the previous/current effective limit. */
+        struct proc *cp = proc_current_proc();
+        if (cp == NULL) {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+            break;
+        }
+        uint64_t old = cp->cpu_limit ? cp->cpu_limit
+                                     : (uint64_t)PROC_CPU_LIMIT_TICKS;
+        uint64_t arg = f->rdi;
+        if (arg == 0) {
+            f->rax = old;
+            break;
+        }
+        if (arg == (uint64_t)-1) {
+            cp->cpu_limit = 0;
+            f->rax = old;
+            break;
+        }
+        if (arg < 100ULL || arg > 600000ULL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        cp->cpu_limit = arg;
+        f->rax = old;
+        break;
+    }
+
     case SYS_WIN32:
         f->rax = (uint64_t)win32_syscall(f);
         break;
@@ -3748,8 +3778,11 @@ send_done:
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
-        if (cap > (int)sizeof sys_bounce)
-            cap = (int)sizeof sys_bounce;
+        /* Copie directe anneau RX -> utilisateur : pas de tampon
+         * intermediaire, donc une reception peut couvrir tout l'anneau
+         * TCP (0.1.933, telechargement de gros fichiers). */
+        if (cap > 65536)
+            cap = 65536;
         if (!user_buf_ok(ubuf, (uint64_t)cap, 1)) {
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
             break;

@@ -1,0 +1,9 @@
+# Coordination — lot reseau 0.1.944
+
+Entree dediee : `docs/dev/COORDINATION.md` pese plus de 400 Ko, au-dela de ce
+que l'API GitHub accepte en une mise a jour de fichier. Le detail du lot est
+donc consigne ici et signale dans la PR.
+
+| Date | Agent | Lot | Fichiers | Version | Verification | Branche |
+|---|---|---|---|---|---|---|
+| 2027-01-02 | Buffy (noyau, pilotes, materiel) | Issue #448 — lot noyau/pilotes 0.1.944 (base main 0.1.943 `9a2200ca`, branche `freebuff/noyau-reseau-944`) : ligne de commande du shell portee a 512 octets avec retour a la ligne et defilement dans l'invite, telechargement `wget --sha256` avec SHA-256 integre et sortie `wget: sha256 OK`, flux FAT sans limite de taille (`fat_stream_*`) et ecritures groupees `ata_dev_write_bulk`, `SYS_RECV`/`SYS_WRITE` a 32 Kio, pompage reseau dense pendant les attentes, `SYS_CPU_LIMIT` (plafond CPU par processus reglable, 60000 ticks pour `wget`). Preuve QEMU : `PATH=/tmp/bin:$PATH python3 tools/qemu/netreal.py windclone.iso` -> `NETREAL-TEST OK` (DHCP, DNS, README HTTPS + sha256, ISO 184659968 octets telecharge par `wget --sha256` vers D:/windclone.iso, `sha256sum` invite et hote identiques `3e9eaeb88b9b1ae6e416d1acabd16afebb0acdeabed283ab19c229964b848c02`, `fsck.vfat -n` propre). Docs : `docs/system/RESEAU.md`, `docs/dev/COORDINATION-NETRESEAU.md`. | `src/kernel/ui/desktop/shell.c`, `src/user/wget.c`, `src/kernel/fs/fat.c`, `src/kernel/include/fat.h`, `src/kernel/fs/vfs.c`, `src/kernel/drivers/ata.c`, `src/kernel/include/ata.h`, `src/kernel/kernel/syscall.c`, `src/kernel/sched/proc.c`, `src/kernel/include/proc.h`, `src/kernel/include/wcabi.h`, `src/user/wcuser.h`, `src/kernel/init/kernel.c`, `src/kernel/include/version.h`, `tools/qemu/netreal.py`, `docs/system/RESEAU.md`, `docs/dev/COORDINATION-NETRESEAU.md` | 0.1.944 | preuve QEMU `PATH=/tmp/bin:$PATH python3 tools/qemu/netreal.py windclone.iso` verte (`NETREAL-TEST OK`) | `freebuff/noyau-reseau-944` |

@@ -867,9 +867,6 @@ void kmain_c(void)
      *    buffered boot messages are readable long after they fired. */
     uint64_t last_second = 0;
     uint64_t last_paint_tick = 0;
-    uint64_t last_irq_tick = timer_ticks();
-    uint64_t net_wait_tick = 0;
-    int net_wait_seen = 0;
     int dump_at_second = 5;
     int user_ran = 0;
     for (;;) {
@@ -881,43 +878,22 @@ void kmain_c(void)
          * de dormir jusqu'au tick suivant. */
         if (netnic_irq_armed()) {
             int had = net_want_poll() ? proc_net_waiters() : 0;
-            int woke = 0;
-            int irq_starved = 0;
             if (had > 0) {
-                if (!net_wait_seen) {
-                    net_wait_tick = timer_ticks();
-                    net_wait_seen = 1;
-                }
-                if (netnic_irq_take())
-                    last_irq_tick = timer_ticks();
+                /* Une tache attend le reseau : pompage dense immediat, sans
+                 * attendre un tick de 10 ms par segment (0.1.933). Le
+                 * telechargement d'un gros fichier passe ainsi de ~128 Kio/s
+                 * a la vitesse de la carte. */
+                netnic_irq_take();
                 net_visit();
                 dns_visit();
-                woke = proc_net_waiters() < had;
-                if (!woke) {
-                    if (netnic_irq_take())
-                        last_irq_tick = timer_ticks();
-                    uint64_t nowt = timer_ticks();
-                    uint64_t wait_ref = net_wait_tick;
-                    if (last_irq_tick > wait_ref)
-                        wait_ref = last_irq_tick;
-                    irq_starved = nowt - wait_ref >= 2;
-                }
-            } else {
-                net_wait_seen = 0;
-            }
-            if (irq_starved) {
-                /* IRQ absente depuis 2 ticks alors qu'une tache attend :
-                 * pompage dense en secours, sans hlt, jusqu'a la trame. */
                 net_visit();
                 dns_visit();
                 __asm__ volatile("pause");
-            } else if (!woke) {
+            } else if (!net_want_poll()) {
                 uint64_t iflags;
                 __asm__ volatile("pushfq; pop %0; cli" : "=r"(iflags) : : "memory");
                 if (!netnic_irq_take()) {
                     __asm__ volatile("sti; hlt" : : : "memory");
-                } else if (had > 0) {
-                    last_irq_tick = timer_ticks();
                 }
                 __asm__ volatile("push %0; popfq" : : "r"(iflags) : "memory");
             }

@@ -1139,6 +1139,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
         p->gid = spawner->gid;
         p->ruid = spawner->ruid;
         p->mem_limit = spawner->mem_limit;
+        p->cpu_limit = spawner->cpu_limit;
     } else {
         fds_init(p->fds);
         env_default(p);
@@ -1528,6 +1529,7 @@ int proc_fork(struct syscall_frame *f)
     ch->ruid = par->ruid;
     ch->mmap_next = par->mmap_next;
     ch->mem_limit = par->mem_limit;
+    ch->cpu_limit = par->cpu_limit;
     ch->pgid = par->pgid;
     proc_mmap_fork_copy(ch, par);
     memcpy(ch->sig_handler, par->sig_handler, sizeof ch->sig_handler);
@@ -1667,6 +1669,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     memset(tmp, 0, sizeof *tmp);
     tmp->pipe_id = -1;
     tmp->mem_limit = table[current].mem_limit;
+    tmp->cpu_limit = table[current].cpu_limit;
     env_default(tmp);
     if (envp != NULL) {
         memset(tmp->env, 0, sizeof tmp->env);
@@ -2962,11 +2965,13 @@ int proc_timer_preempt(struct syscall_frame *f)
      * interrupt it survives. Once it crosses the per-task cap it is retired
      * through the ordinary exit arm with -SIGKILL, so its parent reaps it and
      * the machine keeps running. */
-    if (table[c].cpu_ticks >= PROC_CPU_LIMIT_TICKS) {
+    uint64_t cpu_lim = table[c].cpu_limit ? table[c].cpu_limit
+                                           : (uint64_t)PROC_CPU_LIMIT_TICKS;
+    if (table[c].cpu_ticks >= cpu_lim) {
         serial_write("proc: pid ");
         serial_write_dec((uint64_t)table[c].pid);
         serial_write(" exceeded the per-process CPU limit (");
-        serial_write_dec((uint64_t)PROC_CPU_LIMIT_TICKS);
+        serial_write_dec(cpu_lim);
         serial_write(" ticks) - killed\n");
         kerror("proc: pid %d (%s) exceeded CPU limit %llu ticks",
                table[c].pid, table[c].name,
@@ -3851,7 +3856,7 @@ int proc_get_info(int pid, struct wc_proc_info *out)
     out->pages_limit = p->mem_limit ? p->mem_limit / 4096ULL
                                     : (uint64_t)PROC_MEM_LIMIT_PAGES;
     out->cpu_ticks = p->cpu_ticks;
-    out->cpu_limit = PROC_CPU_LIMIT_TICKS;
+    out->cpu_limit = p->cpu_limit ? p->cpu_limit : (uint64_t)PROC_CPU_LIMIT_TICKS;
     out->kstack_size = PROC_KSTACK_SIZE;
     out->cpu = p->cpu;
     return 0;
