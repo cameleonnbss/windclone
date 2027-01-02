@@ -18,6 +18,7 @@
 #include "rtc.h"
 #include "pdfout.h"
 #include "win11.h"
+#include "user/inflate.h"
 
 #define P_BG w11_bg()
 #define P_TOOLBAR w11_layer()
@@ -29,8 +30,9 @@
 #define P_DIALOG w11_card()
 #define P_SEL w11_accent_soft()
 
-#define CW 320
-#define CH 240
+/* Full-screen captures (1024x768) open at their exact size in Paint. */
+#define CW 1024
+#define CH 768
 #define TOOLBAR 60
 #define DLG_MAX 48
 
@@ -74,7 +76,7 @@ static char drop_path[160];
 static int stroking = 0;
 static int shape_x0, shape_y0;
 static uint32_t shape_backup[CW * CH];
-#define UNDO_MAX 8
+#define UNDO_MAX 4
 static uint32_t undo_buf[UNDO_MAX][CW * CH];
 static int undo_w[UNDO_MAX], undo_h[UNDO_MAX];
 static uint32_t redo_buf[UNDO_MAX][CW * CH];
@@ -1224,7 +1226,7 @@ static void load_paint_path(const char *path) {
         if (h > CH) h = CH;
         img_w = w; img_h = h;
     } else if (data[0] == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71) {
-        int w = 0, h = 0, ctype = 2, off = 8, got = 0;
+        int w = 0, h = 0, depth = 8, ctype = 2, interlace = 0, off = 8, idn = 0, have = 0;
         uint8_t pal[768]; int pal_n = 0;
         for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
         while (off + 12 <= sz) {
@@ -1234,63 +1236,82 @@ static void load_paint_path(const char *path) {
             if (data[off + 4] == 'I' && data[off + 5] == 'H' && data[off + 6] == 'D' && data[off + 7] == 'R') {
                 w = (data[off + 8] << 24) | (data[off + 9] << 16) | (data[off + 10] << 8) | data[off + 11];
                 h = (data[off + 12] << 24) | (data[off + 13] << 16) | (data[off + 14] << 8) | data[off + 15];
+                depth = data[off + 16];
                 ctype = data[off + 17];
+                interlace = data[off + 20];
+                have = 1;
             } else if (data[off + 4] == 'P' && data[off + 5] == 'L' && data[off + 6] == 'T' && data[off + 7] == 'E') {
                 pal_n = (int)clen / 3; if (pal_n > 256) pal_n = 256;
                 for (int i = 0; i < (int)clen && i < 768; i++) pal[i] = data[off + 8 + i];
             } else if (data[off + 4] == 'I' && data[off + 5] == 'D' && data[off + 6] == 'A' && data[off + 7] == 'T') {
-                int z = off + 8;
-                int zend = off + 8 + (int)clen;
-                if (z + 2 <= zend && data[z] == 0x78) z += 2;
-                while (z + 5 <= zend) {
-                    uint8_t fl = data[z++];
-                    if ((fl & 0x06) == 0) {
-                        int blen = data[z] | (data[z + 1] << 8);
-                        z += 4;
-                        int copy = blen;
-                        if (z + copy > zend) copy = zend - z;
-                        for (int i = 0; i < copy && got < (int)sizeof png_raw; i++) png_raw[got++] = data[z + i];
-                        z += blen;
-                    } else {
-                        z += 1; /* unsupported block: stop cleanly */
-                        break;
-                    }
-                    if (fl & 1) break;
-                }
+                for (int i = 0; i < (int)clen && idn < (int)sizeof save_buf; i++)
+                    save_buf[idn++] = data[off + 8 + i];
             }
             off += 12 + (int)clen;
         }
-        if (w < 16) w = 16;
-        if (w > CW) w = CW;
-        if (h < 16) h = 16;
-        if (h > CH) h = CH;
-        img_w = w; img_h = h;
-        if (ctype == 3) {
-            /* Each decoded row is one filter byte + w palette indices. */
-            int pos = 0;
-            for (int y = 0; y < h; y++) {
-                if (pos >= got) break;
-                pos++;
-                for (int x = 0; x < w; x++) {
-                    if (pos >= got) break;
-                    int idx = png_raw[pos++];
-                    if (idx < pal_n)
-                        canvas[y * CW + x] = ((uint32_t)pal[idx * 3] << 16) |
-                                             ((uint32_t)pal[idx * 3 + 1] << 8) | pal[idx * 3 + 2];
-                }
-            }
-        } else {
-            int pos = 0;
-            for (int y = 0; y < h; y++) {
-                if (pos >= got) break;
-                pos++;
-                for (int x = 0; x < w && pos + 2 < got; x++) {
-                    canvas[y * CW + x] = ((uint32_t)png_raw[pos] << 16) |
-                                         ((uint32_t)png_raw[pos + 1] << 8) | png_raw[pos + 2];
-                    pos += 3;
-                }
-            }
+        if (!have || w < 1 || h < 1 || depth != 8 || interlace != 0 || idn < 6 ||
+            (save_buf[0] & 0x0F) != 8 ||
+            ctype == 1 || ctype == 5) {
+            serial_write("paint: png unsupported format\n");
+            return;
         }
+        if (w > CW) w = CW;
+        if (h > CH) h = CH;
+        int channels = (ctype == 0) ? 1 : (ctype == 2) ? 3 : (ctype == 3) ? 1 :
+                       (ctype == 4) ? 2 : 4;
+        unsigned long need = (unsigned long)h * ((unsigned long)w * channels + 1UL);
+        unsigned long produced = 0;
+        int ir = inflate_bytes(save_buf + 2, (unsigned long)(idn - 6), png_raw,
+                               sizeof png_raw, &produced);
+        if (ir != INFLATE_OK || produced < need) {
+            serial_write("paint: png decode failed\n");
+            return;
+        }
+        /* Undo the per-row PNG filters in place, then map to RGB pixels. */
+        int bpp = channels;
+        unsigned long rp = 0;
+        uint8_t *prev = 0;
+        for (int y = 0; y < h; y++) {
+            uint8_t ft = png_raw[rp++];
+            uint8_t *cur = &png_raw[rp];
+            for (int i = 0; i < w * channels; i++) {
+                uint8_t a = i >= bpp ? cur[i - bpp] : 0;
+                uint8_t b = prev ? prev[i] : 0;
+                uint8_t c = (prev && i >= bpp) ? prev[i - bpp] : 0;
+                if (ft == 1) cur[i] = (uint8_t)(cur[i] + a);
+                else if (ft == 2) cur[i] = (uint8_t)(cur[i] + b);
+                else if (ft == 3) cur[i] = (uint8_t)(cur[i] + ((a + b) >> 1));
+                else if (ft == 4) {
+                    int pa = (int)b - (int)c, pb = (int)a - (int)c, pc = pa + pb;
+                    if (pa < 0) pa = -pa;
+                    if (pb < 0) pb = -pb;
+                    if (pc < 0) pc = -pc;
+                    int pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+                    cur[i] = (uint8_t)(cur[i] + pr);
+                }
+            }
+            for (int x = 0; x < w; x++) {
+                uint8_t r = 0, g = 0, bl = 0;
+                const uint8_t *p = &cur[x * channels];
+                if (ctype == 0 || ctype == 4) r = g = bl = p[0];
+                else if (ctype == 2 || ctype == 6) { r = p[0]; g = p[1]; bl = p[2]; }
+                else {
+                    int idx = p[0];
+                    if (idx < pal_n) { r = pal[idx * 3]; g = pal[idx * 3 + 1]; bl = pal[idx * 3 + 2]; }
+                }
+                canvas[y * CW + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | bl;
+            }
+            prev = cur;
+            rp += (unsigned long)w * channels;
+        }
+        img_w = w; img_h = h;
+        serial_write("paint: png decoded " );
+        serial_write_dec((uint64_t)w);
+        serial_write("x");
+        serial_write_dec((uint64_t)h);
+        serial_write(" type=");
+        serial_write_dec((uint64_t)ctype);
+        serial_write("\n");
     } else if (data[0] == 'P' && data[1] == 'A' && data[5] == '2' && sz > 15) {
         for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
         int rw = data[7] | (data[8] << 8);
@@ -1831,7 +1852,13 @@ void paint_key(int ch) {
     if (ch == 'h' || ch == 'H') { flip_canvas(1); return; }
     if (ch == 'p' || ch == 'P') { flip_canvas(0); return; }
     if (ch == 'g' || ch == 'G') { crop_to_selection(); return; }
-    if (ch == 'n' || ch == 'N') { undo_push(); canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; paint_dirty = 0; serial_write("paint: new\n"); return; }
+    if (ch == 'n' || ch == 'N') {
+        canvas_clear(); img_w = CW; img_h = CH;
+        undo_n = 0; redo_n = 0; clip_valid = 0; stroking = 0;
+        prev_x = -1; prev_y = -1;
+        filename[0] = '\0'; filename_len = 0; has_file = 0; paint_dirty = 0;
+        serial_write("paint: new\n"); return;
+    }
     if (ch == 'o' || ch == 'O') { dlg_open(2, dlg_dir); return; }
     if (ch == 19 || ch == 's' || ch == 'S') {
         if (ch == 19) serial_write("paint: shortcut Ctrl+S\n");
@@ -2121,7 +2148,10 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
     }
     if (press && dialog == 0 && mx >= wx && mx < wx + ww && my >= wy && my < wy + 36) {
         if (mx >= wx + 4 && mx < wx + 52) {
-            canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0;
+            canvas_clear(); img_w = CW; img_h = CH;
+            undo_n = 0; redo_n = 0; clip_valid = 0; stroking = 0;
+            prev_x = -1; prev_y = -1;
+            filename[0] = '\0'; filename_len = 0; has_file = 0;
             serial_write("paint: new\n");
         } else if (mx >= wx + 56 && mx < wx + 104) {
             dlg_open(2, dlg_dir);

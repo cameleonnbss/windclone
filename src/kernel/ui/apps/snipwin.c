@@ -1,7 +1,7 @@
 /* WindClone — Outil Capture d'écran Fluent.
  *
  * Choisit une zone (rectangle, fenêtre active ou plein écran), capture vers
- * /Users/user/Pictures puis relit le PNG enregistré pour afficher un aperçu.
+ * /Images puis relit le PNG enregistré pour afficher un aperçu.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -243,7 +243,7 @@ void snipwin_draw(int x, int y, int w, int h)
     /* Panneau gauche : modes, delai, bouton principal. */
     gfx_text_ui_bold(x + 20, y + 12, "Capture d'écran", w11_ink());
     gfx_text_ui_ellipsis(x + 20, y + 30,
-                         "Les images vont dans /Users/user/Pictures.",
+                         "Les images vont dans /Images.",
                          250, w11_muted());
 
     static const char *const labels[3] = { "Rectangle", "Fenêtre active", "Plein écran" };
