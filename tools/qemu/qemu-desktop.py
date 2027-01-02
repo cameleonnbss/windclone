@@ -13994,15 +13994,16 @@ def run_explorercopy_scenario(iso, shot=None):
         def select_row(name):
             txt = open(log1, errors="replace").read()
             ms = re.findall(r"wm: explorer status items=(\d+)", txt)
-            rows = int(ms[-1]) if ms else 0
+            rows = int(ms[-1]) if ms else 6
+            if rows < 1 or rows > 12:
+                rows = 6
             for i in range(rows):
-                mark = _log_size(log1)
                 mon.click(400, 253 + i * 26)
-                for _ in range(30):
-                    time.sleep(0.2)
-                    mm = re.search(r"wm: explorer select ([^\r\n]+)", log_from(mark))
-                    if mm and mm.group(1).strip() == name:
-                        return i
+                time.sleep(0.6)
+                txt = open(log1, errors="replace").read()
+                sels = re.findall(r"wm: explorer select ([^\r\n]+)", txt)
+                if sels and sels[-1].strip() == name:
+                    return i
             raise SystemExit("explorercopy: row %r not found" % name)
 
         # Rename in place with F2: Gamma.md -> Renomme.md (extension kept).
@@ -14037,6 +14038,7 @@ def run_explorercopy_scenario(iso, shot=None):
         mark = _log_size(log1)
         mon.key("delete")
         wait_after(mark, r"wm: explorer delete key recycle", 20)
+        wait_after(mark, r"wm: explorer copy verified tmp/CopyDst/Renomme\.md -> Corbeille/Renomme\.md", 20)
         wait_after(mark, r"wm: explorer recycle tmp/CopyDst/Renomme\.md -> Corbeille/Renomme\.md", 20)
         wait_after(mark, r"wm: explorer status items=5 total=34", 20)
         time.sleep(0.4)
@@ -14085,13 +14087,17 @@ def run_explorercopy_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"Renomme\.md", 20)
         _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
         time.sleep(0.3)
+        # The deleted file is really gone from /tmp before the restore.
+        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: redirect refused")
+        if "gamma-xyz" in seg:
+            raise SystemExit("explorercopy: Renomme.md still in /tmp after Delete")
         seg = term_cmd("trash restore 1", r"Restored: /tmp/CopyDst/Renomme\.md")
         seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: cat exited with 0")
         if seg.count("gamma-xyz") < 1:
             raise SystemExit("explorercopy: restored Renomme.md content differs")
         mark = _log_size(log1)
         mon.type_text("trash list\n")
-        _settings_wait_after(log1, mark, r"shell: running 'trash'", 20)
+        _settings_wait_after(log1, mark, r"shell: trash exited with 0", 20)
         time.sleep(0.6)
         if "Renomme.md" in log_from(mark):
             raise SystemExit("explorercopy: trash list still shows Renomme.md")

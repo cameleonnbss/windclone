@@ -3867,11 +3867,77 @@ static int ex_trash_count(void)
     return n;
 }
 
+/* Byte-for-byte check of two regular files. */
+static int ex_file_equal(const char *a, const char *b)
+{
+    struct wc_stat sa, sb;
+    if (vfs_stat(a, &sa) != 0 || vfs_stat(b, &sb) != 0)
+        return 0;
+    if (sa.size != sb.size)
+        return 0;
+    int64_t fa = vfs_open(a), fb = vfs_open(b);
+    if (fa < 3 || fb < 3) {
+        if (fa >= 3) vfs_close(fa);
+        if (fb >= 3) vfs_close(fb);
+        return 0;
+    }
+    unsigned char ba[256], bb[256];
+    int ok = 1;
+    for (;;) {
+        int64_t ra = vfs_read(fa, ba, sizeof ba);
+        int64_t rb = vfs_read(fb, bb, sizeof bb);
+        if (ra < 0 || rb < 0 || ra != rb) { ok = 0; break; }
+        if (ra == 0) break;
+        for (int64_t i = 0; i < ra; i++)
+            if (ba[i] != bb[i]) { ok = 0; break; }
+        if (!ok) break;
+    }
+    vfs_close(fa);
+    vfs_close(fb);
+    return ok;
+}
+
+/* Verify a copied directory: same children and same bytes for every file. */
+static int ex_dir_equal(const char *src, const char *dst)
+{
+    char sp[128], dp[128];
+    int sn = ex_len(src), dn = ex_len(dst);
+    if (sn < 1 || dn < 1 || sn > 120 || dn > 120) return 0;
+    for (int i = 0; i < sn; i++) sp[i] = src[i];
+    sp[sn] = '/'; sp[sn + 1] = '\0';
+    for (int i = 0; i < dn; i++) dp[i] = dst[i];
+    dp[dn] = '/'; dp[dn + 1] = '\0';
+    unsigned sc = 0, dc = 0;
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0) break;
+        if (strncmp(de.name, sp, (size_t)sn + 1) == 0) {
+            sc++;
+            const char *rel = de.name + sn + 1;
+            char b[128];
+            int o = 0;
+            for (int k = 0; k < dn && o < 126; k++) b[o++] = dst[k];
+            b[o++] = '/';
+            for (int k = 0; rel[k] && o < 127; k++) b[o++] = rel[k];
+            b[o] = '\0';
+            if (vfs_isdir(de.name) == 1) {
+                if (vfs_isdir(b) != 1) return 0;
+            } else if (!ex_file_equal(de.name, b)) {
+                return 0;
+            }
+        }
+        if (strncmp(de.name, dp, (size_t)dn + 1) == 0)
+            dc++;
+    }
+    return sc == dc;
+}
+
 /* Move a file or a folder to another path. A plain rename covers the common
  * case inside one store; when source and destination live in different stores
  * (for example /tmp and the root store, like the Recycle Bin), vfs_rename
- * refuses with EINVAL, so copy the whole item first and remove the source only
- * after the copy succeeded. */
+ * refuses with EINVAL. Then copy the whole item, verify the copy byte for
+ * byte, and remove the source only after that check succeeded: a failed copy
+ * leaves the original untouched. */
 static int64_t ex_move_path(const char *src, const char *dst)
 {
     int64_t r = vfs_rename(src, dst);
@@ -3883,6 +3949,14 @@ static int64_t ex_move_path(const char *src, const char *dst)
     r = vfs_copy_path(src, dst, is_dir ? &files : NULL, is_dir ? &bytes : NULL);
     if (r < 0)
         return r;
+    int ok = is_dir ? ex_dir_equal(src, dst) : ex_file_equal(src, dst);
+    if (!ok) {
+        if (is_dir) (void)vfs_remove_tree(dst);
+        else (void)vfs_remove(dst);
+        klog("wm: explorer copy verify failed %s -> %s", src, dst);
+        return WC_ENOSPC;
+    }
+    klog("wm: explorer copy verified %s -> %s", src, dst);
     int64_t d = is_dir ? vfs_remove_tree(src) : vfs_remove(src);
     return d < 0 ? d : 0;
 }
