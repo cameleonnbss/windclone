@@ -1222,6 +1222,11 @@ static const entry_t table[] = {
     { "dlg_hint", "Entrée : valider  Flèches : choisir  Retour arrière : parent  Échap : annuler", "Enter: confirm  Arrows: choose  Backspace: parent  Esc: cancel" },
     { "dlg_places", "Emplacements", "Places" },
     { "dlg_volume", "Volume", "Volume" },
+    { "applications_demarrage", "Applications de démarrage", "Startup apps" },
+    { "applications_lancees_a_l_ouverture_de_session", "Applications lancées à l'ouverture de session", "Apps that run when you sign in" },
+    { "aucune_application_de_demarrage", "Aucune application de démarrage", "No startup apps" },
+    { "activee", "Activée", "On" },
+    { "desactivee", "Désactivée", "Off" },
     { NULL, NULL, NULL }
 };
 
