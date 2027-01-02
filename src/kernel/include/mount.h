@@ -32,6 +32,7 @@ struct wc_mount {
     uint32_t    quota_slots;/* max entries of that store (0 = default)     */
     int         fat_vol;    /* FAT volume index, -1 for non-FAT mounts     */
     int         ext2;       /* handle ext2 noyau, -1 sinon                  */
+    void       *ntfs;       /* handle NTFS lecture seule, NULL sinon        */
 };
 
 struct wc_inode {
@@ -53,6 +54,7 @@ int  mount_add_fat(const char *path, const char *type, const char *device,
                    int readonly, int fat_vol);
 int  mount_add_ext2(const char *path, const char *type, const char *device,
                     int readonly, int ext2_handle);
+int  mount_add_ntfs(const char *path, const char *device, void *ntfs_handle);
 int  mount_set_readonly(const char *path, int readonly);
 int  mount_remove(const char *path);
 const struct wc_mount *mount_find(const char *path);
