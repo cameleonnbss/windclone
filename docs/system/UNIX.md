@@ -3371,3 +3371,43 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `sh_line_test.py` reste à 88 contrôles, `unixsh4_test.py` à 11 et
   `sh_tests.sh` à 246. QEMU est absent du bac à sable, le scénario invité
   `unixjobs` reste à rejouer sur `main` après fusion.
+
+## Base Unix 0.1.923 : éditeur plein écran `edit`
+
+- `edit [fichier]` ouvre un fichier existant ou crée un fichier vide. La
+  première ligne affiche `edit  <nom>` avec la ligne, la colonne et les
+  marqueurs `[Modified]` / `NUM` ; la dernière ligne garde la barre de
+  raccourcis `^O Save  ^X Exit  ^W Find  ^K Cut  ^U Paste  ^L Num  ^G Help`.
+  `nano` n'est pas modifié et reste disponible.
+- Déplacement : flèches gauche/droite/haut/bas, Début/Fin, Page précédente
+  et Page suivante (`ESC [ 5~` / `ESC [ 6~`) ; un fichier de 500 lignes
+  défile sans ralentissement, avec retour à la ligne automatique (ou `-w`
+  en défilement horizontal).
+- Saisie et correction : texte inséré au curseur (UTF-8 conservé), Retour
+  arrière, Suppr, Entrée coupe la ligne au curseur, Retour arrière en début
+  de ligne recolle à la ligne précédente.
+- Enregistrement : `Ctrl+O` affiche `Save to <fichier>? (y/n)` et n'écrit
+  qu'après `y` ; `Ctrl+X` demande `Save modified buffer? (y/n)` si le
+  tampon a changé. `n` quitte sans écrire et laisse le fichier d'origine
+  intact ; `y` enregistre (avec demande de nom si le fichier est nouveau).
+  `Ctrl+W` ouvre `Search: `, place le curseur sur la première occurrence
+  (avec retour au début) et affiche `Not found: <mot>` si absent.
+- Lignes : `Ctrl+K` coupe la ligne courante, `Ctrl+U` la recolle au curseur,
+  `Ctrl+L` active/désactive les numéros de ligne, `Ctrl+G` ouvre la page
+  d'aide des raccourcis (toute touche revient au texte).
+- Sécurité : ouvrir un dossier est refusé avec
+  `edit: <chemin>: Is a directory` et un code de sortie 1 ; un fichier
+  illisible ou protégé affiche `edit: cannot open <chemin>: <raison>`, et
+  une sauvegarde impossible affiche `Cannot write <nom>: <raison>` sans
+  quitter l'éditeur.
+- Tests : scénario invité `unixedit` dans `tools/qemu/qemu-desktop.py`
+  (trois lignes saisies, `Ctrl+O` + `y`, `Ctrl+X`, `cat` puis comparaison
+  octet par octet avec `rootfs/tmp/unixedit.sh`, sortie sans enregistrer
+  qui conserve l'original, refus d'un dossier). Test hôte
+  `tests/host/unixedit_test.py` (**19 contrôles**) qui rejoue les touches
+  sans QEMU : déplacement, insertion au milieu, Entrée/Retour arrière,
+  Suppr, recherche trouvée/absente, coupe et collage, numéros de ligne,
+  aide, confirmation d'écriture, abandon sans écraser, création de fichier,
+  dossier refusé, erreur d'écriture et fichier de 500 lignes. Cibles
+  `make test-unixedit` et `make test-sh-line`. QEMU est absent du bac à
+  sable, le scénario invité `unixedit` reste à rejouer sur `main`.
