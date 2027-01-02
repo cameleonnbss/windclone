@@ -195,9 +195,5 @@
  * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
  * services et demontage, message « Arret de WindClone... », confirmation du
  * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
-/* 0.1.935 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
- * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
- * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
- * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
-#define WC_VERSION "0.1.935"
+#define WC_VERSION "0.1.940"
 #endif

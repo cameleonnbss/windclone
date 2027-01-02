@@ -16,8 +16,17 @@
 
 #include <stdint.h>
 
+struct pci_dev_info {
+    uint8_t  bus, dev, func;
+    uint16_t vendor, device;
+    uint32_t class_code;   /* classe (0x08) << 16 | sous-classe << 8 | prog-if */
+};
+
 void pci_init(void);
 int  pci_devices(void);
+/* Liste reelle des appareils PCI trouves par pci_init(), dans l'ordre du bus. */
+int  pci_dev_info_count(void);
+int  pci_dev_info_get(int idx, struct pci_dev_info *out);
 int  pci_mmio_bars(void);
 
 /* Fill out[0..2] with bus/device/function of the first device matching this
