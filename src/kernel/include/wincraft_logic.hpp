@@ -703,17 +703,26 @@ public:
                         if (y > rmaxy) rmaxy = y;
                     }
                 if (gcells != rcells) continue;
-                if (gw != rmaxx - rminx + 1 || gh != rmaxy - rminy + 1) continue;
-                bool ok = true;
-                for (int y = 0; y < gh && ok; y++)
-                    for (int x = 0; x < gw; x++) {
-                        int gk = (gminy + y) * 3 + (gminx + x);
-                        int rk = (rminy + y) * 3 + (rminx + x);
-                        int want = q.pat[rk];
-                        if (want) {
-                            if (gid[gk] != want || gn[gk] != 1) { ok = false; break; }
-                        } else if (gid[gk] > 0 && gn[gk] > 0) { ok = false; break; }
-                    }
+                int rw = rmaxx - rminx + 1, rh = rmaxy - rminy + 1;
+                if (gw != rw || gh != rh) continue;
+                /* the grid is cropped to its bounding box, so a recipe drawn
+                 * anywhere in the 3x3 grid matches; the pattern is also tried
+                 * mirrored left-right, like Minecraft's shaped recipes (left
+                 * and right handed axes, swords and stairs) */
+                bool ok = false;
+                for (int mirror = 0; mirror < 2 && !ok; mirror++) {
+                    bool m = true;
+                    for (int y = 0; y < gh && m; y++)
+                        for (int x = 0; x < gw; x++) {
+                            int gk = (gminy + y) * 3 + (gminx + x);
+                            int rx = mirror ? (rminx + rw - 1 - x) : (rminx + x);
+                            int want = q.pat[(rminy + y) * 3 + rx];
+                            if (want) {
+                                if (gid[gk] != want || gn[gk] != 1) { m = false; break; }
+                            } else if (gid[gk] > 0 && gn[gk] > 0) { m = false; break; }
+                        }
+                    if (m) ok = true;
+                }
                 if (!ok) continue;
                 if (out_id) *out_id = q.out_id;
                 if (out_n) *out_n = q.out_count;

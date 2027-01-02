@@ -786,6 +786,7 @@ static void g_ench_offer_rect(int row, int px, int py, int *ox, int *oy, int *ow
     *ox = px + 92; *oy = py + 24 + row * 44; *ow = 244; *oh = 40;
 }
 static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
+static int g_drag_moved = 0;   /* pointer seen over another slot with the button down */
 static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
 static int g_kb = -1;                   /* slot under the keyboard cursor */
 
@@ -1444,7 +1445,7 @@ void wcui_reset_kit(void)
     g_furnace.clear();
     for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
     g_cur_id = 0; g_cur_n = 0;
-    g_drag_on = 0; g_drag_from = -1;
+    g_drag_on = 0; g_drag_from = -1; g_drag_moved = 0;
 }
 int wcui_inv_total(void)
 {
@@ -1459,7 +1460,7 @@ void wcui_inv_clear(void)
     g_inv.clear();
     for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
     g_cur_id = 0; g_cur_n = 0;
-    g_drag_on = 0; g_drag_from = -1;
+    g_drag_on = 0; g_drag_from = -1; g_drag_moved = 0;
 }
 int wcui_chest_total(void) { return g_chest.total(); }
 int wcui_furnace_smelted(void) { return g_furnace.smelted; }
@@ -1795,9 +1796,9 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         int crafted = act_slot(&g_slots[idx], button == 2);
         if (!crafted && g_cur_id != 0 && g_slots[idx].kind != SK_OUT) {
             /* a press that picked up a stack may start a drag-and-drop */
-            g_drag_on = 1; g_drag_from = idx; g_drag_right = button == 2;
+            g_drag_on = 1; g_drag_from = idx; g_drag_right = button == 2; g_drag_moved = 0;
         } else {
-            g_drag_on = 0; g_drag_from = -1;
+            g_drag_on = 0; g_drag_from = -1; g_drag_moved = 0;
         }
         return crafted ? WC_ACT_CRAFT_RECIPE : WC_ACT_NONE;
     }
@@ -1829,11 +1830,21 @@ int  wcui_take_selected_one(void)
     if (g_inv.sn[i] <= 0) { g_inv.sn[i] = 0; g_inv.sid[i] = 0; }
     return id;
 }
-/* Closing a container screen (E, Echap): a stack still held by the mouse
- * goes back to the inventory (merged into its stack or the first free
- * slot) instead of staying on the cursor, invisible, for the next screen. */
+/* Closing a container screen (E, Echap): the items left in the crafting
+ * grid and a stack still held by the mouse go back to the inventory (merged
+ * into their stack or the first free slot) instead of staying hidden in the
+ * grid or on the cursor for the next screen, like Minecraft. */
 void wcui_close_screen(void)
 {
+    g_drag_on = 0; g_drag_from = -1; g_drag_moved = 0;
+    for (int i = 0; i < 9; i++) {
+        int gid = g_grid_id[i], gn = g_grid_n[i];
+        g_grid_id[i] = 0; g_grid_n[i] = 0;
+        if (gid <= 0 || gn <= 0) continue;
+        int left = g_inv.give(gid, gn);
+        if (left > 0) slog_item("grid stack lost ", gid);
+        else slog_item("grid returned ", gid);
+    }
     if (g_ench_item > 0) {
         int left = g_inv.give_kept(g_ench_item, g_ench_n, g_ench_dur, g_ench_packed);
         if (left > 0) slog_item("enchant stack lost ", g_ench_item);
@@ -2424,29 +2435,37 @@ int wcui_container_click(int mx, int my, int button, int x, int y, int w, int h)
     if (g_ench_bought) return WC_ACT_ENCHANT;
     if (!crafted && g_slots[idx].kind != SK_OUT && g_slots[idx].kind != SK_FFUEL &&
         g_slots[idx].kind != SK_FIN && g_slots[idx].kind != SK_FOUT) {
-        g_drag_on = 1; g_drag_from = idx; g_drag_right = right;
+        g_drag_on = 1; g_drag_from = idx; g_drag_right = right; g_drag_moved = 0;
     } else {
-        g_drag_on = 0; g_drag_from = -1;
+        g_drag_on = 0; g_drag_from = -1; g_drag_moved = 0;
     }
     return crafted ? WC_ACT_CRAFT_RECIPE : WC_ACT_NONE;
 }
 
-/* Called from the kernel frame loop while a container screen is open. */
+/* Called from the kernel frame loop while a container screen is open.
+ * A drag only drops when the pointer was seen over another slot while the
+ * button was held down. The release alone is not enough: a fast click can
+ * be released and moved away between two frames, and the button state alone
+ * would then drop the stack on the next slot the pointer reached (the grid
+ * was filled with phantom stacks that way). */
 void wcui_mouse_frame(int mx, int my, int left, int right)
 {
     g_mx = mx; g_my = my;
-    if (g_drag_on && !left && !right) {
-        g_drag_on = 0;
+    if (!g_drag_on) return;
+    if (left || right) {
         int idx = slot_at(mx, my);
-        if (idx >= 0 && idx != g_drag_from && g_cur_id != 0) {
-            int before_id = g_cur_id, before_n = g_cur_n;
-            act_slot(&g_slots[idx], g_drag_right);
-            if (g_cur_n != before_n || g_cur_id != before_id) slog_item("drag drop ", before_id);
-        } else if (idx >= 0 && idx == g_drag_from) {
-            /* released on the same slot: nothing to do, keep the stack held */
-        }
-        g_drag_from = -1;
+        if (idx != g_drag_from) g_drag_moved = 1;
+        return;
     }
+    g_drag_on = 0;
+    int idx = slot_at(mx, my);
+    if (g_drag_moved && idx >= 0 && idx != g_drag_from && g_cur_id != 0) {
+        int before_id = g_cur_id, before_n = g_cur_n;
+        act_slot(&g_slots[idx], g_drag_right);
+        if (g_cur_n != before_n || g_cur_id != before_id) slog_item("drag drop ", before_id);
+    }
+    g_drag_from = -1;
+    g_drag_moved = 0;
 }
 
 /* Keyboard inside a container screen: 1-9 send the held stack to the hotbar

@@ -44,5 +44,12 @@
  * 60 s plus disques et reseau lus du noyau, Demarrage persistant /startup.ini,
  * Utilisateurs avec session courante, taille minimale de fenetre ; scenario
  * QEMU taskmgr ; base main 0.1.957. */
-#define WC_VERSION "0.1.958"
+/* 0.1.959 : WinCraft lot jeux — fabrique et table de craft 3x3 : glisser-
+ * deposer sans chute fantome (la grille n'est plus remplie par des clics
+ * rapides, g_drag_moved), grille rendue a l'inventaire a la fermeture,
+ * recettes decalees et miroir gauche-droite, four (minerais, sable,
+ * cobblestone, nourriture, 150 ticks par cuisson, 1 combustible par
+ * cuisson) ; tas noyau porte a 128 Mio pour les tampons WinCraft (~49 Mio
+ * alloues a l'ouverture par le lot 0.1.957) ; base main 0.1.958. */
+#define WC_VERSION "0.1.959"
 #endif
