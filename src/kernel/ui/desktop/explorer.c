@@ -103,16 +103,22 @@ static int  ex_tab_active = 0;
 static char ex_tab_path[4][128];
 static char ex_filter[64];
 static int  ex_filter_len = 0;
-/* Filtres combinables avec la recherche par nom. Les jetons sont stables et
- * journalises pour les scenarios : type all/dirs/docs/images/archives/apps,
- * date all/today/7d/30d, size all/small/medium/large. */
+static int  ex_search_active = 0;   /* resultats de recherche affiches */
+static char ex_search_root[96];     /* dossier courant au lancement */
+/* Filtres par type de la recherche : *.*, *.txt, *.png, *.jpg, *.bmp, *.exe
+ * et Dossiers seulement. Jetons stables pour les scenarios. */
 static int  ex_ftype = 0;
 static int  ex_fdate = 0;
 static int  ex_fsize = 0;
+static const char *const ex_ft_labels[7] = {
+    "*.*", "*.txt", "*.png", "*.jpg", "*.bmp", "*.exe", "Dossiers seulement"
+};
+static const int ex_ft_widths[7] = { 44, 56, 56, 56, 56, 56, 150 };
+static const int ex_ft_gap = 6;
 
 static const char *ex_ftype_token(void) {
-    static const char *const t[6] = { "all", "dirs", "docs", "images", "archives", "apps" };
-    return t[ex_ftype < 0 || ex_ftype > 5 ? 0 : ex_ftype];
+    static const char *const t[7] = { "all", "txt", "png", "jpg", "bmp", "exe", "dirs" };
+    return t[ex_ftype < 0 || ex_ftype > 6 ? 0 : ex_ftype];
 }
 static const char *ex_fdate_token(void) {
     static const char *const t[4] = { "all", "today", "7d", "30d" };
@@ -128,6 +134,7 @@ static int ex_filters_active(void) {
 static void ex_filters_reset(void) {
     ex_filter[0] = '\0'; ex_filter_len = 0;
     ex_ftype = 0; ex_fdate = 0; ex_fsize = 0;
+    ex_search_active = 0; ex_search_root[0] = '\0';
 }
 /* Column lookup in the C++ detail-view model (explorer_detail.cpp). */
 static const struct ex_detail_col *ex_detail_col_key(
@@ -1013,9 +1020,24 @@ static void ex_scan_recent(void)
     }
 }
 
+static int ex_in_trash_path(const char *path)
+{
+    const char *rb = tr("recycle_bin");
+    int rl = ex_len(rb);
+    if (rl <= 0 || path == 0) return 0;
+    if (strncmp(path, rb, (size_t)rl) != 0) return 0;
+    return path[rl] == '\0' || path[rl] == '/';
+}
+
 static void ex_scan(void)
 {
     ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+    int searching = ex_filter_len > 0;
+    if (searching && strcmp(ex_search_root, ex_path) != 0) {
+        ex_filters_reset();
+        searching = 0;
+    }
+    ex_search_active = searching;
     if (strcmp(ex_path, "recent") == 0) {
         ex_scan_recent();
         return;
@@ -1243,7 +1265,7 @@ static void ex_scan(void)
     /* C:\ is a real location now. The archive has no directory records, so
      * the five system folders are named here; Corbeille exists once something
      * has been thrown away. */
-    if (!scanned_fat && plen == 0) {
+    if (!scanned_fat && plen == 0 && !searching) {
         static const char *const tops[] = { "docs", "tmp", "src", "bin", "etc" };
         for (int i = 0; i < 5; i++) {
             struct ex_row *r = &ex_rows[n++];
@@ -1279,18 +1301,29 @@ static void ex_scan(void)
     prefix[plen] = '/';
     prefix[plen + 1] = '\0';
 
-    for (uint64_t i = 0; !scanned_fat && plen > 0 && vfs_dirent(i, &de) == 0; i++) {
-        if (de.namelen <= (uint64_t)plen + 1 || !ex_has_prefix(de.name, prefix))
+    for (uint64_t i = 0; !scanned_fat && (searching || plen > 0) &&
+         vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen == 0)
             continue;
-        const char *rest = de.name + plen + 1;
-        if (*rest == '\0')
+        const char *rest;
+        if (plen > 0) {
+            if (de.namelen <= (uint64_t)plen + 1 || !ex_has_prefix(de.name, prefix))
+                continue;
+            rest = de.name + plen + 1;
+            if (*rest == '\0')
+                continue;
+        } else {
+            rest = de.name;
+        }
+        /* La recherche ne descend jamais dans la Corbeille. */
+        if (searching && ex_in_trash_path(de.name))
             continue;
         /* A name below a child folder is not part of this folder's list.
-         * The search field filters only the folder currently displayed. */
+         * En recherche recursive, tous les sous-dossiers reels sont inclus. */
         int nested = 0;
         for (const char *p = rest; *p != '\0'; p++)
             if (*p == '/') { nested = 1; break; }
-        if (nested)
+        if (nested && !searching)
             continue;
         /* Hide Recycle Bin sidecar files (.orig) from the listing. */
         if (!nested && strcmp(ex_path, tr("recycle_bin")) == 0) {
@@ -1302,13 +1335,30 @@ static void ex_scan(void)
             break;
 
         struct ex_row *r = &ex_rows[n++];
-        ex_copy(r->name, (int)sizeof r->name, rest);
         ex_copy(r->full, (int)sizeof r->full, de.name);
         r->size = (unsigned)de.size;
         r->mtime = vfs_mtime(de.name);
         r->dir = (de.flags & WC_ENTRY_DIR) != 0;
         r->hidden = ((de.flags & WC_ENTRY_HIDDEN) != 0) || rest[0] == '.';
         r->orig[0] = '\0';
+        if (searching) {
+            const char *base = rest;
+            for (const char *p = rest; *p != '\0'; p++)
+                if (*p == '/') base = p + 1;
+            ex_copy(r->name, (int)sizeof r->name, base);
+            r->hidden = ((de.flags & WC_ENTRY_HIDDEN) != 0) || base[0] == '.';
+            int parent_len = (int)(base - de.name) - 1;
+            if (parent_len <= 0) {
+                ex_copy(r->orig, (int)sizeof r->orig, "C:\\");
+            } else {
+                if (parent_len >= (int)sizeof r->orig)
+                    parent_len = (int)sizeof r->orig - 1;
+                for (int q = 0; q < parent_len; q++) r->orig[q] = de.name[q];
+                r->orig[parent_len] = '\0';
+            }
+        } else {
+            ex_copy(r->name, (int)sizeof r->name, rest);
+        }
         if (strcmp(ex_path, tr("recycle_bin")) == 0) {
             char side[140];
             ex_copy(side, (int)sizeof side, de.name);
@@ -1346,7 +1396,7 @@ static void ex_scan(void)
     }
 
     /* Filtres combines : nom (insensible a la casse), type, date de
-     * modification et taille. Ils portent uniquement sur le dossier courant. */
+     * modification et taille, sur les resultats de la recherche recursive. */
     if (ex_filters_active()) {
         uint64_t now = rtc_unix_now();
         int m = 0;
@@ -2492,6 +2542,7 @@ static void ex_enter(int row)
         return;
     struct ex_row *r = &ex_rows[row];
     if (r->dir) {
+        ex_filters_reset(); ex_search_edit = 0;
         ex_copy(ex_path, (int)sizeof ex_path, r->full);
         ex_hist_push(ex_path);
         ex_path_save();
@@ -3099,6 +3150,12 @@ int explorer_assoc_entry(int index, char *ext, int cap, int *app)
 
 static void ex_rename(void)
 {
+    if (ex_search_active) {
+        ex_status_error(tr("renommage_impossible_resultats"));
+        serial_write("wm: explorer rename refused search results\n");
+        klog("wm: explorer rename refused search results");
+        return;
+    }
     int any = 0;
     for (int i = 0; i < ex_count && i < EX_MAX; i++)
         if (ex_selected[i]) { any = 1; break; }
@@ -5263,6 +5320,7 @@ static void ex_address_commit(void)
     char parsed[96];
     ex_parse_path(ex_addr, parsed, (int)sizeof parsed);
     if (parsed[0] == '\0' || ex_is_dir(parsed)) {
+        ex_filters_reset(); ex_search_edit = 0;
         ex_copy(ex_path, (int)sizeof ex_path, parsed);
         ex_hist_push(ex_path);
         ex_path_save();
@@ -6260,48 +6318,28 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (ex_filter_len > 0)
         gfx_text_ui(cx0 + cw - 22, ay + 8, "x", C_MUTED_CHROME);
 
-    /* Panneau de filtres : visible pendant l'edition de la recherche. Les
-     * trois puces cyclent Type, Date et Taille sans deplacer la liste. */
+    /* Panneau de filtres : visible pendant l'edition de la recherche.
+     * Puces de type : *.*, *.txt, *.png, *.jpg, *.bmp, *.exe et Dossiers
+     * seulement ; un clic choisit directement le filtre. */
     if (ex_search_edit) {
-        int fx = cx0 + cw - 408;
+        int fx = cx0 + cw - 568;
         int fy = ay + 36;
-        int fw = 400, fh = 74;
+        int fw = 560, fh = 74;
         gfx_round_rect(fx - 2, fy - 2, fw + 4, fh + 4, 6, C_BORDER_CHROME);
         gfx_round_rect(fx, fy, fw, fh, 5, C_CARD_CHROME);
         gfx_round_rect(fx, fy, fw, fh, 5, C_BORDER_CHROME);
         gfx_text_ui_bold(fx + 10, fy + 8, tr("Filtres"), C_INK_CHROME);
-        gfx_text_ui(fx + 70, fy + 8, tr("Type, date de modification et taille"), C_MUTED_CHROME);
-        static const char *const tl[6] = { "Tous", "Dossiers", "Docs", "Images", "Zips", "Apps" };
-        static const char *const dl[4] = { "Toutes", "Aujourd'hui", "7 jours", "30 jours" };
-        static const char *const sl[4] = { "Toutes", "< 1 Ko", "1-10 Ko", "> 10 Ko" };
-        char lab[40]; int n = 0;
-        const char *p = tr("Type: ");
-        while (*p) lab[n++] = *p++;
-        p = tr(tl[ex_ftype < 0 || ex_ftype > 5 ? 0 : ex_ftype]);
-        while (*p && n < 36) lab[n++] = *p++;
-        lab[n] = '\0';
+        gfx_text_ui(fx + 70, fy + 8, tr("Type de fichier"), C_MUTED_CHROME);
         int tx = fx + 8, ty = fy + 32;
-        gfx_round_rect(tx, ty, 122, 28, 4, ex_ftype ? C_ACTIVE_CHROME : C_BTN_CHROME);
-        gfx_round_rect(tx, ty, 122, 28, 4, ex_ftype ? C_ACCENT_CHROME : C_BORDER_CHROME);
-        gfx_text_ui(tx + 8, ty + 8, lab, ex_ftype ? C_ACCENT_CHROME : C_INK_CHROME);
-        n = 0; p = tr("Date: ");
-        while (*p) lab[n++] = *p++;
-        p = tr(dl[ex_fdate < 0 || ex_fdate > 3 ? 0 : ex_fdate]);
-        while (*p && n < 36) lab[n++] = *p++;
-        lab[n] = '\0';
-        tx = fx + 136;
-        gfx_round_rect(tx, ty, 120, 28, 4, ex_fdate ? C_ACTIVE_CHROME : C_BTN_CHROME);
-        gfx_round_rect(tx, ty, 120, 28, 4, ex_fdate ? C_ACCENT_CHROME : C_BORDER_CHROME);
-        gfx_text_ui(tx + 8, ty + 8, lab, ex_fdate ? C_ACCENT_CHROME : C_INK_CHROME);
-        n = 0; p = tr("Taille: ");
-        while (*p) lab[n++] = *p++;
-        p = tr(sl[ex_fsize < 0 || ex_fsize > 3 ? 0 : ex_fsize]);
-        while (*p && n < 36) lab[n++] = *p++;
-        lab[n] = '\0';
-        tx = fx + 262;
-        gfx_round_rect(tx, ty, 130, 28, 4, ex_fsize ? C_ACTIVE_CHROME : C_BTN_CHROME);
-        gfx_round_rect(tx, ty, 130, 28, 4, ex_fsize ? C_ACCENT_CHROME : C_BORDER_CHROME);
-        gfx_text_ui(tx + 8, ty + 8, lab, ex_fsize ? C_ACCENT_CHROME : C_INK_CHROME);
+        for (int j = 0; j < 7; j++) {
+            int tw = ex_ft_widths[j];
+            int on = ex_ftype == j;
+            gfx_round_rect(tx, ty, tw, 28, 4, on ? C_ACTIVE_CHROME : C_BTN_CHROME);
+            gfx_round_rect(tx, ty, tw, 28, 4, on ? C_ACCENT_CHROME : C_BORDER_CHROME);
+            gfx_text_ui_ellipsis(tx + 6, ty + 8, tr(ex_ft_labels[j]), tw - 10,
+                                 on ? C_ACCENT_CHROME : C_INK_CHROME);
+            tx += tw + ex_ft_gap;
+        }
     }
 
     /* Column headings (details mode), then the rows / grid / list. While
@@ -6319,7 +6357,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (icon_rows < 1) icon_rows = 1;
     int shown = ex_grid_mode() ? icon_rows : vis;
 
-    int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
+    int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0 || ex_search_active;
     /* Column headings come from the C++ detail-view model: normal folders
      * show Nom/Date de modification/Type/Taille, the recycle bin shows Nom/
      * Emplacement d'origine/Date de suppression/Taille. The active sort column gets the
@@ -6329,9 +6367,15 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (ex_view == 0) {
         for (int ci = 0; ci < ex_ndetail; ci++) {
             int cx = cx0 + ex_cols[ci].x;
-            gfx_text_ui(cx, ly, tr(ex_cols[ci].title), C_MUTED_CHROME);
+            const char *ctitle = ex_cols[ci].title;
+            if (ex_search_active && ex_cols[ci].key == 4)
+                ctitle = "Emplacement";
+            else if (ex_search_active && ex_cols[ci].key == 1)
+                ctitle = "Date de modification";
+            const char *ct = tr(ctitle);
+            gfx_text_ui(cx, ly, ct, C_MUTED_CHROME);
             if (ex_sort_col == ex_cols[ci].key)
-                gfx_text_ui(cx + gfx_text_ui_width(tr(ex_cols[ci].title)) + ex_cols[ci].gap,
+                gfx_text_ui(cx + gfx_text_ui_width(ct) + ex_cols[ci].gap,
                             ly, ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
         }
     }
@@ -6558,19 +6602,18 @@ static void explorer_draw_body(int x, int y, int w, int h)
     const char *status = ex_status;
     if (ex_filter_len > 0) {
         int ri = 0;
-        const char *pfx = tr("search_results_prefix");
-        for (int i = 0; pfx[i] && ri < 122; i++) sres[ri++] = pfx[i];
-        sres[ri++] = ' '; sres[ri++] = '"'; sres[ri++] = '\'';
-        for (int i = 0; ex_filter[i] && ri < 122; i++) sres[ri++] = ex_filter[i];
-        sres[ri++] = '\''; sres[ri++] = '"'; sres[ri++] = ' '; sres[ri++] = ':'; sres[ri++] = ' ';
         int n2 = ex_count;
         char tmp2[12]; int t2 = 0;
         if (n2 == 0) tmp2[t2++] = '0';
         else { char r2[12]; int rt2 = 0; while (n2 > 0) { r2[rt2++] = (char)('0' + n2 % 10); n2 /= 10; } while (rt2 > 0) tmp2[t2++] = r2[--rt2]; }
         for (int i = 0; i < t2 && ri < 126; i++) sres[ri++] = tmp2[i];
         sres[ri++] = ' ';
-        const char *sfx = tr("search_results_suffix");
+        const char *sfx = tr(ex_count == 1 ? "resultat" : "resultats");
         for (int i = 0; sfx[i] && ri < 158; i++) sres[ri++] = sfx[i];
+        if (ex_status_sticky && ex_status[0]) {
+            sres[ri++] = ' '; sres[ri++] = '-'; sres[ri++] = ' ';
+            for (int i = 0; ex_status[i] && ri < 158; i++) sres[ri++] = ex_status[i];
+        }
         sres[ri] = '\0';
         status = sres;
     } else {
@@ -6639,10 +6682,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
                    ex_contains(status, "protege") ||
                    ex_contains(status, "impossible") ||
                    ex_contains(status, tr("ce_nom_existe_deja"));
-        if (ex_filter_len > 0)
-            badge = WC_ICON_SEARCH;
-        else if (warn)
+        if (warn)
             badge = WC_ICON_ERROR;
+        else if (ex_filter_len > 0)
+            badge = WC_ICON_SEARCH;
         if (badge != WC_ICON_COUNT)
             gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
         int stx = cx0 + (badge != WC_ICON_COUNT ? 32 : 12);
@@ -7985,6 +8028,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             if (mx >= ex_crumb_x[i] && mx < ex_crumb_x[i] + ex_crumb_w[i]) {
                 if (ex_crumb_path[i][0] != '\0' &&
                     strcmp(ex_crumb_path[i], ex_path) != 0) {
+                    ex_filters_reset(); ex_search_edit = 0;
                     ex_copy(ex_path, (int)sizeof ex_path, ex_crumb_path[i]);
                     ex_hist_push(ex_path);
                     ex_path_save();
@@ -8021,45 +8065,41 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             klog("wm: explorer search cleared");
             return 1;
         }
+        ex_filters_reset();
         ex_search_edit = 1;
-        ex_filter_len = 0;
-        ex_filter[0] = '\0';
+        ex_scan();
         ex_status_set(tr("Recherche"));
         klog("wm: explorer search edit");
         return 1;
         }
     }
 
-    /* Filtres : puces Type / Date / Taille du panneau de recherche. */
+    /* Filtres : puces de type du panneau de recherche. */
     if (ex_search_edit) {
-        int fx = x + EX_SIDE_W + (w - EX_SIDE_W) - 408;
+        int fx = x + EX_SIDE_W + (w - EX_SIDE_W) - 568;
         int fy = cy + 8 + 36 + 32;
-        if (my >= fy && my < fy + 28 && mx >= fx + 8 && mx < fx + 130) {
-            ex_ftype = (ex_ftype + 1) % 6;
-            ex_page = 0;
-            serial_write("explorer: filter type=");
-            serial_write(ex_ftype_token());
-            serial_write("\n");
-            ex_scan();
-            return 1;
-        }
-        if (my >= fy && my < fy + 28 && mx >= fx + 136 && mx < fx + 256) {
-            ex_fdate = (ex_fdate + 1) % 4;
-            ex_page = 0;
-            serial_write("explorer: filter date=");
-            serial_write(ex_fdate_token());
-            serial_write("\n");
-            ex_scan();
-            return 1;
-        }
-        if (my >= fy && my < fy + 28 && mx >= fx + 262 && mx < fx + 392) {
-            ex_fsize = (ex_fsize + 1) % 4;
-            ex_page = 0;
-            serial_write("explorer: filter size=");
-            serial_write(ex_fsize_token());
-            serial_write("\n");
-            ex_scan();
-            return 1;
+        if (my >= fy && my < fy + 28) {
+            int tx = fx + 8;
+            for (int j = 0; j < 7; j++) {
+                int tw = ex_ft_widths[j];
+                if (mx >= tx && mx < tx + tw) {
+                    if (ex_filter_len <= 0) {
+                        ex_filters_reset();
+                        ex_scan();
+                        ex_status_set(tr("ready"));
+                        klog("wm: explorer search cleared");
+                        return 1;
+                    }
+                    ex_ftype = j;
+                    ex_page = 0;
+                    serial_write("explorer: filter type=");
+                    serial_write(ex_ftype_token());
+                    serial_write("\n");
+                    ex_scan();
+                    return 1;
+                }
+                tx += tw + ex_ft_gap;
+            }
         }
     }
 
@@ -8072,7 +8112,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         int ly = ay + 40 + (ex_search_edit ? 78 : 0);
         if (ex_view == 0 && mx >= _cx0 + 8 && mx < _cx0 + list_cw - 8 &&
             my >= ly && my < ly + 22) {
-            int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
+            int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0 || ex_search_active;
             ex_sort_by(ex_detail_hit_column(is_bin ? 1 : 0, mx - _cx0));
             return 1;
         }
@@ -8179,6 +8219,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                 if (volume_get(i, &v) != 0) continue;
                 int ry = drive0 + i * 26;
                 if (my >= ry && my < ry + 24) {
+                    ex_filters_reset(); ex_search_edit = 0;
                     if (v.kind == 0) {
                         ex_path[0] = '\0';
                     } else {
@@ -8217,6 +8258,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                     ex_fav_remove(i);
                     return 1;
                 }
+                ex_filters_reset(); ex_search_edit = 0;
                 ex_copy(ex_path, (int)sizeof ex_path, ex_favs[i]);
                 ex_hist_push(ex_path);
                 ex_path_save();
@@ -8237,6 +8279,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     if (my >= cy + 8 && my < cy + 38 && mx >= x + EX_SIDE_W + 8 &&
         mx < x + EX_SIDE_W + 40) {
         if (ex_hist_i > 0) {
+            ex_filters_reset(); ex_search_edit = 0;
             ex_hist_i--;
             ex_copy(ex_path, (int)sizeof ex_path, ex_hist[ex_hist_i]);
             ex_path_save();
@@ -8277,7 +8320,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
 
     /* Rows (details/list) or tiles (icons): click selects, double-click
      * within half a second opens, Ctrl/Shift extend the selection. */
-    int ly = cy + 40 + 22;
+    int ly = cy + 40 + (ex_search_edit ? 78 : 0) + 22;
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
     int list_cw = (w - EX_SIDE_W) - ex_preview_w(w);
     int cols = ex_grid_cols(list_cw);
@@ -8725,11 +8768,49 @@ static int explorer_key_body(int ch)
     }
 
     if (ex_search_edit) {
-        if (ch == 27) { ex_search_edit = 0; ex_filters_reset(); ex_scan(); ex_status_set(tr("ready")); return 1; }
-        if (ch == '\n') { ex_search_edit = 0; return 1; }
-        if (ch == '\b') { if (ex_filter_len > 0) { ex_filter_len--; ex_filter[ex_filter_len]='\0'; } ex_scan(); return 1; }
+        if (ch == 27) {
+            ex_search_edit = 0;
+            ex_filters_reset();
+            ex_scan();
+            ex_status_set(tr("ready"));
+            klog("wm: explorer search cancelled");
+            return 1;
+        }
+        if (ch == '\n') {
+            ex_search_edit = 0;
+            if (ex_filter_len > 0) {
+                ex_search_active = 1;
+                ex_scan();
+                klog("wm: explorer search launched");
+            } else {
+                ex_filters_reset();
+                ex_scan();
+                ex_status_set(tr("ready"));
+            }
+            return 1;
+        }
+        if (ch == '\b') {
+            if (ex_filter_len > 0) {
+                ex_filter_len--; ex_filter[ex_filter_len] = '\0';
+            }
+            if (ex_filter_len <= 0) {
+                ex_filters_reset();
+                ex_scan();
+                ex_status_set(tr("ready"));
+                klog("wm: explorer search cleared");
+            } else {
+                ex_scan();
+            }
+            return 1;
+        }
         if (ch >= 32 && ch < 127 && ex_filter_len < 63) {
-            ex_filter[ex_filter_len++] = (char)ch; ex_filter[ex_filter_len]='\0'; ex_scan();
+            if (ex_filter_len == 0) {
+                ex_copy(ex_search_root, (int)sizeof ex_search_root, ex_path);
+                ex_ftype = 0;
+            }
+            ex_filter[ex_filter_len++] = (char)ch; ex_filter[ex_filter_len]='\0';
+            ex_search_active = 1;
+            ex_scan();
             return 1;
         }
         return 1;
@@ -8792,6 +8873,17 @@ static int explorer_key_body(int ch)
             return 1;
         }
         return 0;
+    }
+
+    /* Echap dans une vue de resultats annule la recherche et revient au dossier. */
+    if (ch == 27 && !ex_addr_edit && !ex_search_edit && !ex_confirming && !ex_dlg &&
+        ex_search_active) {
+        ex_filters_reset();
+        ex_scan();
+        ex_status_set(tr("ready"));
+        serial_write("wm: explorer search cancelled\n");
+        klog("wm: explorer search cancelled");
+        return 1;
     }
 
     /* Esc goes up to parent folder. */
@@ -9193,7 +9285,7 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
         }
     }
     /* Rows / tiles. */
-    int ly = cy + 40 + 22;
+    int ly = cy + 40 + (ex_search_edit ? 78 : 0) + 22;
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
     int list_cw = (w - EX_SIDE_W) - ex_preview_w(w);
     int cols = ex_grid_cols(list_cw);
@@ -9283,6 +9375,7 @@ int explorer_active(void) { return 1; }
 
 static void ex_go_parent_do(void)
 {
+    ex_filters_reset(); ex_search_edit = 0;
     char p[96]; ex_copy(p, (int)sizeof p, ex_path);
     int len = ex_len(p);
     while (len > 0 && p[len-1] == '/') len--;

@@ -35,6 +35,17 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
+/* 0.1.959 : recherche recursive dans l'Explorateur de fichiers — loupe et
+ * champ Rechercher en haut a droite, descente dans tous les sous-dossiers
+ * reels du VFS sans la Corbeille, filtres par type (*.*, *.txt, *.png, *.jpg,
+ * *.bmp, *.exe, Dossiers seulement), resultats dans la meme fenetre avec
+ * colonne Emplacement et compteur "N resultats" dans la barre d'etat ;
+ * Entree lance, Echap annule et revient au dossier, champ vide efface les
+ * filtres ; F2 refuse avec message en vue de resultats, double-clic via les
+ * associations, Suppr vers la Corbeille et clic droit normaux ; scenarios
+ * QEMU exsearch/navsearch realignes, anciens scenarios du Gestionnaire de
+ * taches (taskwin11, taskdetail, endtask, taskperf) realignes sur la
+ * geometrie 0.1.958 ; base main 0.1.958. */
 /* 0.1.958 : Gestionnaire des taches comme sous Windows 11 — onglets a
  * gauche en barre laterale, Processus groupes Applications / Processus
  * d'arriere-plan repliables avec tri par en-tete et colonne utilisateur,
@@ -50,5 +61,5 @@
  * quatre maisons avec un villageois par maison, donjons enterres a coffres et
  * butin Java ; arene large du tas noyau portee a 112 Mio pour les buffers
  * WinCraft alloues depuis 0.1.953 ; base main 0.1.957. */
-#define WC_VERSION "0.1.958"
+#define WC_VERSION "0.1.959"
 #endif

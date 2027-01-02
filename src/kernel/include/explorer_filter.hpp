@@ -5,8 +5,9 @@
  *   - query tokens (whitespace separated, AND semantics),
  *   - `*` and `?` wildcards, plain tokens are substrings,
  *   - `-term` / `!term` exclusion tokens,
- *   - type (dirs/docs/images/archives/apps), date (today/7d/30d) and size
- *     (small/medium/large) filters matching the Explorer search panel.
+ *   - type filters matching the Explorer search panel: *.*, *.txt, *.png,
+ *     *.jpg, *.bmp, *.exe and Dossiers seulement, plus the historical date
+ *     (today/7d/30d) and size (small/medium/large) rules.
  *
  * No libc/libstdc++ dependency: the kernel compiles explorer_filter.cpp with
  * -ffreestanding -fno-exceptions -fno-rtti; tests/cxx builds the same header
@@ -155,32 +156,22 @@ inline bool type_matches(const char *full, bool is_dir, int ftype)
 {
     if (ftype == 0)
         return true;
-    if (ftype == 1)
+    if (ftype == 6)
         return is_dir;
     if (is_dir)
         return false;
     if (full == 0)
         return false;
-    if (ftype == 2) {
-        static const char *const exts[] = {
-            ".txt", ".md", ".csv", ".pdf", ".rtf", ".log"
-        };
-        return any_suffix(full, exts, 6);
-    }
-    if (ftype == 3) {
-        static const char *const exts[] = {
-            ".bmp", ".png", ".jpg", ".jpeg", ".gif"
-        };
-        return any_suffix(full, exts, 5);
-    }
-    if (ftype == 4) {
-        static const char *const exts[] = { ".zip" };
-        return any_suffix(full, exts, 1);
-    }
-    if (ftype == 5) {
-        static const char *const exts[] = { ".exe", ".bat", ".com" };
-        return any_suffix(full, exts, 3);
-    }
+    if (ftype == 1)
+        return ends_with_ci(full, ".txt");
+    if (ftype == 2)
+        return ends_with_ci(full, ".png");
+    if (ftype == 3)
+        return ends_with_ci(full, ".jpg");
+    if (ftype == 4)
+        return ends_with_ci(full, ".bmp");
+    if (ftype == 5)
+        return ends_with_ci(full, ".exe");
     return true;
 }
 

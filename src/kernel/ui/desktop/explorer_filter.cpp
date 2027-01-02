@@ -62,32 +62,37 @@ extern "C" void explorer_filter_selftest(void)
     fcheck("all pass", wcex::ExplorerFilter::matches("a.png", "docs/a.png", 0,
                                                      today, 500, spec), 1);
     spec.ftype = 1;
+    fcheck("type txt", wcex::ExplorerFilter::matches("a.TXT", "a.TXT", 0,
+                                                      today, 1, spec), 1);
+    fcheck("type txt miss", wcex::ExplorerFilter::matches("a.md", "a.md", 0,
+                                                           today, 1, spec), 0);
+    fcheck("type txt dir", wcex::ExplorerFilter::matches("d.txt", "d.txt", 1,
+                                                         today, 0, spec), 0);
+    spec.ftype = 2;
+    fcheck("type png", wcex::ExplorerFilter::matches("a.PNG", "a.PNG", 0,
+                                                      today, 1, spec), 1);
+    fcheck("type png jpg miss", wcex::ExplorerFilter::matches("a.jpg", "a.jpg", 0,
+                                                               today, 1, spec), 0);
+    spec.ftype = 3;
+    fcheck("type jpg", wcex::ExplorerFilter::matches("a.JPG", "a.JPG", 0,
+                                                      today, 1, spec), 1);
+    fcheck("type jpg png miss", wcex::ExplorerFilter::matches("a.png", "a.png", 0,
+                                                               today, 1, spec), 0);
+    spec.ftype = 4;
+    fcheck("type bmp", wcex::ExplorerFilter::matches("a.BMP", "a.BMP", 0,
+                                                      today, 1, spec), 1);
+    fcheck("type bmp miss", wcex::ExplorerFilter::matches("a.gif", "a.gif", 0,
+                                                           today, 1, spec), 0);
+    spec.ftype = 5;
+    fcheck("type exe", wcex::ExplorerFilter::matches("a.EXE", "a.EXE", 0,
+                                                      today, 1, spec), 1);
+    fcheck("type exe bat miss", wcex::ExplorerFilter::matches("a.bat", "a.bat", 0,
+                                                               today, 1, spec), 0);
+    spec.ftype = 6;
     fcheck("type dirs", wcex::ExplorerFilter::matches("docs", "docs", 1,
                                                       today, 0, spec), 1);
     fcheck("type dirs file", wcex::ExplorerFilter::matches("a.txt", "a.txt", 0,
                                                            today, 0, spec), 0);
-    spec.ftype = 2;
-    fcheck("type docs txt", wcex::ExplorerFilter::matches("a.TXT", "a.TXT", 0,
-                                                          today, 1, spec), 1);
-    fcheck("type docs pdf", wcex::ExplorerFilter::matches("a.pdf", "a.pdf", 0,
-                                                          today, 1, spec), 1);
-    fcheck("type docs png", wcex::ExplorerFilter::matches("a.png", "a.png", 0,
-                                                          today, 1, spec), 0);
-    fcheck("type docs dir", wcex::ExplorerFilter::matches("d", "d", 1,
-                                                          today, 0, spec), 0);
-    spec.ftype = 3;
-    fcheck("type images", wcex::ExplorerFilter::matches("a.JPEG", "a.JPEG", 0,
-                                                        today, 1, spec), 1);
-    spec.ftype = 4;
-    fcheck("type archives", wcex::ExplorerFilter::matches("a.zip", "a.zip", 0,
-                                                          today, 1, spec), 1);
-    fcheck("type archives miss", wcex::ExplorerFilter::matches("a.txt", "a.txt", 0,
-                                                               today, 1, spec), 0);
-    spec.ftype = 5;
-    fcheck("type apps", wcex::ExplorerFilter::matches("a.exe", "a.exe", 0,
-                                                      today, 1, spec), 1);
-    fcheck("type apps bat", wcex::ExplorerFilter::matches("a.bat", "a.bat", 0,
-                                                          today, 1, spec), 1);
 
     spec.ftype = 0;
     spec.fdate = 1;
