@@ -3454,3 +3454,26 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `trash empty`, corbeille vide, refus et codes d'usage. Cibles
   `make test-unixtrash` et `make test-sh-line`. QEMU est absent du bac à
   sable, le scénario invité `unixtrash` reste à rejouer sur `main`.
+
+## Lot noyau/base Unix 0.1.947 (mémoire : persistance disque et flou de fond)
+
+- **`disk_save()` sans double tampon de 64 Mio** : l'ancien `databuf` statique
+  recopiait tout le pool tmpfs avant de l'écrire sur disque. Limine réservait
+  donc physiquement 64 Mio de `.bss` en plus du pool `data_pool` de 64 Mio.
+  La sauvegarde écrit désormais chaque fichier directement depuis tmpfs par
+  blocs de 64 Kio, avec les mêmes index et offsets alignés sur 512 octets ;
+  le contenu du disque et le journal `disk_save:` sont inchangés.
+- **Flou de fond paresseux** : le cache `wall_blur` (3 Mio de tas noyau)
+  n'est plus construit à chaque rendu du fond ; il n'est alloué qu'en repli
+  quand aucune surface locale n'est disponible. Sur un démarrage normal,
+  les allocations de tas passent de 16 873 200 à 13 727 472 octets vivants.
+- **Fuite de `mica_bg`** : l'ancien tampon plein écran est libéré par `kfree`
+  avant d'être réalloué lors d'un changement de résolution.
+- **Mesure QEMU `-m 512`** (scénario `unixmem2`, rc=0) :
+  `pmm: frames=7159 free=6903` avant, `frames=23586 free=23330` après
+  (+16 427 pages, 64,2 Mio) ; après démarrage `perf: pmm_free=2390`
+  (9 560 Ko libres, total 28 636 Ko) avant, `perf: pmm_free=19585`
+  (78 340 Ko libres, total 94 344 Ko) après ; `heap_live` 16 873 200 ->
+  13 727 472 octets. ISO finale `windclone-0.1.947.iso` sha256
+  `2a1f68a80155717eca9e7ef2f61a256bedf095427e70bb82951abb9ab3957622`
+  (`make -j4 windclone.iso` rc=0). Aucun code tiers ajouté.

@@ -2155,3 +2155,9 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `wincraft-0.1.944-alambic.png` sont des captures d'ecran du jeu, qui
   contient le monde, les mobs et l'interface dessines par WinCraft a partir
   des ressources CC0 deja listees ci-dessus.
+
+## Lot noyau/base Unix 0.1.947 (memoire)
+
+- Aucun code ni aucune ressource tiers ajoute : la sauvegarde disque en flux
+  (`src/kernel/drivers/disk.c`) et le flou de fond paresseux
+  (`src/kernel/ui/desktop/desktop.c`) sont du code original WindClone (MIT).

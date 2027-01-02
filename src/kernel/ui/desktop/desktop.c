@@ -2030,7 +2030,6 @@ static void wall_render(int W, int H)
     if (wc_safe_mode()) {
         gfx_fill(0, 0, W, H, gfx_rgb(0x12, 0x28, 0x45));
         gfx_set_target(NULL, 0, 0);
-        wall_blur_build(W, H);
         return;
     }
 
@@ -2040,7 +2039,6 @@ static void wall_render(int W, int H)
         if (img != NULL && iw > 0 && ih > 0) {
             wall_cover_rgb(img, iw, ih, W, H);
             gfx_set_target(NULL, 0, 0);
-            wall_blur_build(W, H);
             return;
         }
     }
@@ -2048,7 +2046,6 @@ static void wall_render(int W, int H)
     if (wall_style == 1) {
         wall_photo(W, H);
         gfx_set_target(NULL, 0, 0);
-        wall_blur_build(W, H);
         return;
     }
 
@@ -2106,7 +2103,6 @@ static void wall_render(int W, int H)
     }
 
     gfx_set_target(NULL, 0, 0);
-    wall_blur_build(W, H);
 }
 
 /* One way to change the picture, for the shortcut, the desktop menu and the
@@ -4811,8 +4807,13 @@ static void draw_window(struct window *w, int front)
         int SW = gfx_width(), SH = gfx_height();
         if (SW > 0 && SH > 0) {
             if (mica_bg == NULL || mica_bg_w != SW || mica_bg_h != SH) {
+                if (mica_bg != NULL) {
+                    kfree(mica_bg);
+                    mica_bg = NULL;
+                }
                 mica_bg = gfx_alloc_surface(SW, SH);
-                mica_bg_w = SW; mica_bg_h = SH;
+                mica_bg_w = SW;
+                mica_bg_h = SH;
             }
             if (mica_bg != NULL) {
                 /* Per-monitor Mica: the window belongs to the logical monitor
@@ -4901,6 +4902,8 @@ static void draw_window(struct window *w, int front)
                 gfx_blit_surface(mica_bg + (uint32_t)fy * (uint32_t)mica_bg_w + (uint32_t)fx,
                                  fx, fy, fw, fh, mica_bg_w);
             } else {
+                if (!wall_blur_ready && wall != NULL && wall_w > 0 && wall_h > 0)
+                    wall_blur_build(wall_w, wall_h);
                 const uint32_t *wsrc = wall_blur_ready ? wall_blur : wall;
                 if (wsrc != NULL && wall_w > 0 && wall_h > 0) {
                     for (int row = 0; row < fh; row++) {
@@ -5084,6 +5087,8 @@ static void draw_window(struct window *w, int front)
                         gfx_blit_surface(mica_bg + (uint32_t)ty * (uint32_t)mica_bg_w + (uint32_t)tx,
                                          tx, ty, bw, bh, mica_bg_w);
                 } else {
+                    if (!wall_blur_ready && wall != NULL && wall_w > 0 && wall_h > 0)
+                        wall_blur_build(wall_w, wall_h);
                     const uint32_t *wsrc2 = wall_blur_ready ? wall_blur : wall;
                     if (wsrc2 != NULL && wall_w > 0 && wall_h > 0) {
                         int sx = tx % wall_w; if (sx < 0) sx += wall_w;
