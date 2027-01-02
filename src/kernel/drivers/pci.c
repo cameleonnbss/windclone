@@ -32,6 +32,10 @@ static int mmio_bars;
 static int io_bars;
 static int host_bridges;
 
+#define PCI_LIST_MAX 64
+static struct pci_dev_info pci_list[PCI_LIST_MAX];
+static int pci_list_n;
+
 static uint32_t cfg_addr(uint8_t bus, uint8_t dev, uint8_t func, uint8_t off)
 {
     return 0x80000000u | ((uint32_t)bus << 16) |
@@ -198,6 +202,13 @@ void pci_init(void)
                 uint32_t class24  = (ccrev >> 8) & 0xFFFFFFu;
 
                 device_count++;
+                if (pci_list_n < PCI_LIST_MAX) {
+                    struct pci_dev_info *di = &pci_list[pci_list_n++];
+                    di->bus = (uint8_t)bus; di->dev = (uint8_t)dev; di->func = (uint8_t)func;
+                    di->vendor = (uint16_t)(vd & 0xFFFFu);
+                    di->device = (uint16_t)(vd >> 16);
+                    di->class_code = class24;
+                }
                 klog("pci %02x:%02x.%x vendor=0x%04x device=0x%04x class=0x%06x",
                      bus, dev, func, vd & 0xFFFFu, vd >> 16, class24);
 
@@ -224,6 +235,18 @@ void pci_init(void)
 int pci_devices(void)
 {
     return device_count;
+}
+
+int pci_dev_info_count(void)
+{
+    return pci_list_n;
+}
+
+int pci_dev_info_get(int idx, struct pci_dev_info *out)
+{
+    if (idx < 0 || idx >= pci_list_n || !out) return -1;
+    *out = pci_list[idx];
+    return 0;
 }
 
 int pci_mmio_bars(void)
