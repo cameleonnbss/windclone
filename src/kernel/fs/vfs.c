@@ -31,6 +31,7 @@
 #include "spinlock.h"
 #include "ext2dev.h"
 #include "ext2.h"
+#include "ntfs.h"
 
 /* Verrou de la table globale des fichiers ouverts (0.1.910). */
 static spinlock_t vfs_lock = SPINLOCK_INIT;
@@ -42,6 +43,11 @@ static const struct wc_mount *ext2_mount_for_path(const char *path,
 static struct ext2_fs *ext2_fs_of(const struct wc_mount *m);
 static int64_t ext2_wc_stat(const struct wc_mount *m, uint32_t ino,
                             int nofollow, struct wc_stat *st);
+static const struct wc_mount *ntfs_mount_for_path(const char *path,
+                                                  const char **rel_out);
+static void *ntfs_fs_of(const struct wc_mount *m);
+static int64_t ntfs_wc_stat(const struct wc_mount *m, const char *rel,
+                            struct wc_stat *st);
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -66,6 +72,9 @@ struct open_file {
     int             ext2;      /* 1 = descripteur sur un montage ext2        */
     int             ext2_mnt;  /* handle ext2dev du montage                   */
     uint32_t        ext2_ino;  /* inode ext2 ouvert                           */
+    int             ntfs;      /* 1 = descripteur sur un montage NTFS         */
+    void           *ntfs_mnt;  /* handle NTFS du montage                      */
+    uint64_t        ntfs_rec;  /* enregistrement MFT ouvert                   */
     int             refs;      /* descriptor references (dup/fork share it) */
     int             procfs;    /* 1 = virtual /proc or /sys file               */
     int             dev;       /* virtual /dev char device kind (0=none)       */
@@ -709,6 +718,106 @@ static int64_t ext2_wc_stat(const struct wc_mount *m, uint32_t ino,
     return 0;
 }
 
+static const struct wc_mount *ntfs_mount_for_path(const char *path,
+                                                  const char **rel_out)
+{
+    if (path == NULL || path[0] != '/')
+        return NULL;
+    const struct wc_mount *best = NULL;
+    size_t best_len = 0;
+    for (int i = 0; i < mount_count(); i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL || m->ntfs == NULL)
+            continue;
+        size_t ml = strlen(m->path);
+        if (ml > best_len && strncmp(path, m->path, ml) == 0 &&
+            (path[ml] == '\0' || path[ml] == '/')) {
+            best = m;
+            best_len = ml;
+        }
+    }
+    if (best == NULL)
+        return NULL;
+    const char *r = path + best_len;
+    while (*r == '/')
+        r++;
+    if (rel_out != NULL)
+        *rel_out = r;
+    return best;
+}
+
+static void *ntfs_fs_of(const struct wc_mount *m)
+{
+    return m != NULL ? m->ntfs : NULL;
+}
+
+static int64_t ntfs_wc_stat(const struct wc_mount *m, const char *rel,
+                            struct wc_stat *st)
+{
+    void *h = ntfs_fs_of(m);
+    uint64_t rec = 0;
+    struct ntfs_stat ns;
+    if (h == NULL) return WC_EINVAL;
+    if (ntfs_lookup(h, rel ? rel : "", &rec) != 0) return WC_ENOENT;
+    if (ntfs_stat_rec(h, rec, &ns) != 0) return -5;
+    memset(st, 0, sizeof *st);
+    st->size = ns.size;
+    st->mtime = ns.mtime;
+    st->ctime = ns.ctime;
+    st->atime = ns.atime;
+    st->mode = ns.is_dir ? 0040755u : 0100644u;
+    st->type = ns.is_dir ? WC_ENTRY_DIR : 0;
+    st->nlink = 1;
+    st->ino = ns.rec;
+    st->uid = 0;
+    st->gid = 0;
+    return 0;
+}
+
+static int64_t ntfs_vfs_open_flags(const struct wc_mount *m, const char *rel,
+                                   uint64_t flags, const char *full)
+{
+    void *h = ntfs_fs_of(m);
+    if (h == NULL) return WC_EINVAL;
+    if ((flags & WC_O_ACCMODE) != WC_O_RDONLY ||
+        (flags & (WC_O_CREAT | WC_O_TRUNC | WC_O_APPEND)))
+        return WC_EROFS;
+    uint64_t rec = 0;
+    if (ntfs_lookup(h, rel, &rec) != 0) return WC_ENOENT;
+    struct ntfs_stat ns;
+    if (ntfs_stat_rec(h, rec, &ns) != 0) return -5;
+    int dirflag = (flags & WC_O_DIRECTORY) != 0;
+    if (ns.is_dir && !dirflag) return WC_EISDIR;
+    if (!ns.is_dir && dirflag) return WC_ENOTDIR;
+    struct open_file *f = reserve();
+    if (f == NULL) return WC_EMFILE;
+    f->refs = 1;
+    f->owner = vfs_owner();
+    f->tidx = -1;
+    f->fat_vol = -1;
+    f->ext2 = 0;
+    f->ntfs = 1;
+    f->ntfs_mnt = h;
+    f->ntfs_rec = rec;
+    f->isdir = ns.is_dir;
+    f->size = ns.size;
+    f->offset = 0;
+    if (ns.is_dir) {
+        size_t dn = strlen(full);
+        if (dn >= sizeof f->dir_path) {
+            f->used = 0; live--;
+            return WC_ENAMETOOLONG;
+        }
+        memcpy(f->dir_path, full, dn + 1);
+        set_open_path(f, full);
+        f->inode = inode_get(full, WC_INODE_DIR);
+    } else {
+        set_open_path(f, full);
+        f->inode = inode_get(full, WC_INODE_FILE);
+    }
+    return (int64_t)(3 + (int)(f - slots));
+}
+
 static int64_t ext2_vfs_open_flags(const struct wc_mount *m, const char *rel,
                                    uint64_t flags, const char *full)
 {
@@ -858,9 +967,34 @@ int vfs_mount_flags(const char *source, const char *target, const char *fstype,
         uint32_t start = 0, sectors = 0;
         if (disk_find_dev(source, &slot, &start, &sectors, &is_part) != 0)
             return WC_ENOENT;
+        int want_ntfs = (strcmp(fstype, "ntfs") == 0);
+        if (want_ntfs || strcmp(fstype, "auto") == 0) {
+            void *nh = ntfsdev_mount(slot, start, sectors);
+            if (nh != NULL) {
+                if (mount_add_ntfs(target, source, nh) != 0) {
+                    ntfsdev_umount(nh);
+                    return WC_ENOSPC;
+                }
+                return 0;
+            }
+            if (want_ntfs)
+                return WC_EINVAL;
+        }
         int want_ext2 = (strcmp(fstype, "ext2") == 0 ||
-                         strcmp(fstype, "ext2fs") == 0);
+                         strcmp(fstype, "ext2fs") == 0 ||
+                         strcmp(fstype, "ext3") == 0 ||
+                         strcmp(fstype, "ext4") == 0);
         int want_auto = (strcmp(fstype, "auto") == 0);
+        if (want_auto) {
+            void *nh = ntfsdev_mount(slot, start, sectors);
+            if (nh != NULL) {
+                if (mount_add_ntfs(target, source, nh) != 0) {
+                    ntfsdev_umount(nh);
+                    return WC_ENOSPC;
+                }
+                return 0;
+            }
+        }
         if (want_ext2 || want_auto) {
             int eh = ext2dev_mount(slot, start, sectors, readonly ? 1 : 0);
             if (eh >= 0) {
@@ -980,6 +1114,12 @@ int vfs_umount(const char *target, int lazy)
     }
     if (m->ext2 >= 0) {
         ext2dev_umount(m->ext2);
+        if (mount_remove(target) != 0)
+            return WC_EINVAL;
+        return 0;
+    }
+    if (m->ntfs != NULL) {
+        ntfsdev_umount(m->ntfs);
         if (mount_remove(target) != 0)
             return WC_EINVAL;
         return 0;
@@ -1391,6 +1531,9 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     full_path[fp] = '\0';
     {
         const char *erel = NULL;
+        const struct wc_mount *nm = ntfs_mount_for_path(path, &erel);
+        if (nm != NULL)
+            return ntfs_vfs_open_flags(nm, erel, flags, full_path);
         const struct wc_mount *em = ext2_mount_for_path(path, &erel);
         if (em != NULL)
             return ext2_vfs_open_flags(em, erel, flags, full_path);
@@ -1677,6 +1820,11 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
             return WC_EBADF;
         return ext2_read(efs, f->ext2_ino, off, buf, len);
     }
+    if (f->ntfs) {
+        if (f->ntfs_mnt == NULL)
+            return WC_EBADF;
+        return ntfs_read_rec(f->ntfs_mnt, f->ntfs_rec, off, buf, len);
+    }
 
     /* A read past the end is 0 bytes, not an error: that is how a caller
      * loop finds EOF without special-casing the last chunk. */
@@ -1880,6 +2028,8 @@ void vfs_set_console_sink(vfs_sink_fn fn)
 int vfs_writable(const char *path)
 {
     if (path == NULL || path[0] == '\0')
+        return 0;
+    if (ntfs_mount_for_path(path, NULL) != NULL)
         return 0;
     if (ext2_mount_for_path(path, NULL) != NULL)
         return 1;
@@ -2844,6 +2994,9 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
         return WC_EINVAL;
     {
         const char *erel = NULL;
+        const struct wc_mount *nm = ntfs_mount_for_path(path, &erel);
+        if (nm != NULL)
+            return ntfs_wc_stat(nm, erel, st);
         const struct wc_mount *em = ext2_mount_for_path(path, &erel);
         if (em != NULL) {
             struct ext2_fs *efs = ext2_fs_of(em);
@@ -3393,6 +3546,28 @@ int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
         return WC_EINVAL;
     {
         const char *erel = NULL;
+        const struct wc_mount *nm = ntfs_mount_for_path(path, &erel);
+        if (nm != NULL) {
+            void *h = ntfs_fs_of(nm);
+            uint64_t rec = 0;
+            if (h == NULL) return WC_EINVAL;
+            if (ntfs_lookup(h, erel, &rec) != 0) return WC_ENOENT;
+            char name[256];
+            uint64_t child = 0, size = 0;
+            int is_dir = 0;
+            int rr = ntfs_readdir_rec(h, rec, (uint32_t)index, name,
+                                      sizeof name, &child, &is_dir, &size);
+            if (rr != 0) return WC_ENOENT;
+            memset(out, 0, sizeof *out);
+            size_t l = strlen(name);
+            if (l > WC_NAME_MAX - 1) l = WC_NAME_MAX - 1;
+            memcpy(out->name, name, l);
+            out->name[l] = '\0';
+            out->namelen = l;
+            out->size = is_dir ? 0 : size;
+            out->flags = is_dir ? WC_ENTRY_DIR : 0;
+            return 0;
+        }
         const struct wc_mount *em = ext2_mount_for_path(path, &erel);
         if (em != NULL) {
             struct ext2_fs *efs = ext2_fs_of(em);
@@ -3752,6 +3927,12 @@ int vfs_isdir(const char *path)
         return 0;
     {
         const char *erel = NULL;
+        const struct wc_mount *nm = ntfs_mount_for_path(path, &erel);
+        if (nm != NULL) {
+            struct wc_stat nst;
+            if (ntfs_wc_stat(nm, erel, &nst) != 0) return -1;
+            return nst.type == WC_ENTRY_DIR ? 1 : 0;
+        }
         const struct wc_mount *em = ext2_mount_for_path(path, &erel);
         if (em != NULL) {
             struct ext2_fs *efs = ext2_fs_of(em);
@@ -4090,7 +4271,10 @@ int vfs_mount_fstab(void)
         }
         if (nf < 3)
             continue;
-        if (strcmp(f[2], "ext2") != 0 && strcmp(f[2], "ext2fs") != 0)
+        const char *fsname = f[2];
+        if (strcmp(fsname, "ext2") != 0 && strcmp(fsname, "ext2fs") != 0 &&
+            strcmp(fsname, "ext3") != 0 && strcmp(fsname, "ext4") != 0 &&
+            strcmp(fsname, "ntfs") != 0)
             continue;
         if (strncmp(f[0], "/dev/", 5) != 0)
             continue;
@@ -4098,7 +4282,8 @@ int vfs_mount_fstab(void)
         int ro = 0;
         if (nf >= 4 && strcmp(f[3], "ro") == 0)
             ro = 1;
-        int r = vfs_mount_flags(f[0], f[1], "ext2", 0, ro);
+        if (strcmp(fsname, "ntfs") == 0) ro = 1;
+        int r = vfs_mount_flags(f[0], f[1], fsname, 0, ro);
         if (r == 0) {
             mounted++;
             serial_write("ext2: fstab mounted ");

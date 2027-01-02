@@ -324,12 +324,62 @@ static void raw_touch(uint8_t raw[128], uint32_t now)
     st32(raw + 16, now);   /* mtime */
 }
 
+/* Ext4 : arbre d'extents (i_flags & EXT4_EXTENTS_FL). Les noeuds internes
+ * pointent vers des blocs d'index, les feuilles portent une plage continue
+ * [ee_block, ee_block + ee_len[. Le bit 0x8000 de ee_len marque un extent
+ * non ecrit (lu comme des zeros). */
+static int raw_get_extent_block(struct ext2_fs *fs, const uint8_t raw[128],
+                                uint32_t idx, uint32_t *out)
+{
+    uint8_t node[4096];
+    const uint8_t *p = raw + 40;
+    int r;
+    for (int depth_guard = 0; depth_guard < 8; depth_guard++) {
+        if (ld16(p + 0) != 0xF30A) return EXT2_EIO;
+        uint16_t entries = ld16(p + 2);
+        uint16_t depth = ld16(p + 6);
+        if (entries > 340) return EXT2_EIO;
+        if (depth == 0) {
+            for (uint16_t i = 0; i < entries; i++) {
+                const uint8_t *e = p + 12 + (uint32_t)i * 12;
+                uint32_t ee_block = ld32(e + 0);
+                uint16_t ee_len = ld16(e + 4);
+                uint32_t start = ((uint32_t)ld16(e + 6) << 16) | ld32(e + 8);
+                uint32_t len = ee_len & 0x7FFFu;
+                if (len == 0) continue;
+                if (idx >= ee_block && idx < ee_block + len) {
+                    if (ee_len & 0x8000u) { *out = 0; return 0; }
+                    *out = start + (idx - ee_block);
+                    return 0;
+                }
+            }
+            *out = 0;
+            return 0;
+        }
+        uint32_t child = 0;
+        for (uint16_t i = 0; i < entries; i++) {
+            const uint8_t *e = p + 12 + (uint32_t)i * 12;
+            if (ld32(e + 0) <= idx)
+                child = ((uint32_t)ld16(e + 8) << 16) | ld32(e + 4);
+            else
+                break;
+        }
+        if (child == 0) { *out = 0; return 0; }
+        r = blk_read(fs, child, node);
+        if (r < 0) return r;
+        p = node;
+    }
+    return EXT2_EIO;
+}
+
 /* Pointeur de bloc existant (lecture seule). */
 static int raw_get_block(struct ext2_fs *fs, const uint8_t raw[128],
                          uint32_t idx, uint32_t *out)
 {
     uint32_t ppb = fs->block_size / 4;
     *out = 0;
+    if ((ld32(raw + 32) & 0x80000u) && (fs->feature_incompat & 0x40u))
+        return raw_get_extent_block(fs, raw, idx, out);
     if (idx < 12) {
         *out = ld32(raw + 40 + idx * 4);
         return 0;
@@ -1544,10 +1594,11 @@ int ext2_mount(struct ext2_fs *fs, const struct ext2_dev *dev, int readonly)
         fs->blocks_count <= fs->first_data_block ||
         fs->block_size > EXT2_BLOCK_MAX)
         return EXT2_EINVAL;
-    /* Extents / 64bit / meta_bg ne font pas partie d'ext2 classique. */
-    if (fs->feature_incompat & (0x10u | 0x40u | 0x80u))
+    /* Ext2/3/4 en lecture : extents (0x40) et 64bit (0x80) sont acceptes.
+     * meta_bg (0x10), encryption, casefold et inline_data restent refuses. */
+    if (fs->feature_incompat & ~(0x2u | 0x4u | 0x40u | 0x80u | 0x200u))
         return EXT2_EINVAL;
-    fs->desc_size = 32;
+    fs->desc_size = (fs->feature_incompat & 0x80u) ? 64 : 32;
     uint32_t data_blocks = fs->blocks_count - fs->first_data_block;
     fs->groups = (data_blocks + fs->blocks_per_group - 1) / fs->blocks_per_group;
     if (fs->groups == 0 || fs->groups > 1024) return EXT2_EINVAL;

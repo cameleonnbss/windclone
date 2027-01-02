@@ -226,5 +226,10 @@
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
  * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
  * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
-#define WC_VERSION "0.1.947"
+/* 0.1.947 : wc-fsck complet (superbloc, tables, bitmaps, chaines de blocs,
+ * entrees de repertoire, inodes orphelins, tailles et dates, reparation) et
+ * montage lecture seule NTFS (MFT, attributs resident/non resident, noms
+ * longs) + ext2/ext3/ext4 (extents, 64bit, groupes, inodes, repertoires).
+ * Rebase sur main 0.1.947. */
+#define WC_VERSION "0.1.948"
 #endif
