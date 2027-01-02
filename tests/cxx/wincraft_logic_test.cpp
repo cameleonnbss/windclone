@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 101);  /* 85 of 0.1.877 + blaze powder, shears, shield, enchanting table, 12 armor (0.1.883) */
+    CHECK(c.n == 103);  /* 101 of 0.1.893 + brewing stand and glass bottles (0.1.944) */
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -532,6 +532,57 @@ int main()
         // Nether wart replanting target
         CHECK(wc_can_plant_wart(WC_B_SOUL_SAND) && !wc_can_plant_wart(WC_B_NETHERRACK) &&
               !wc_can_plant_wart(WC_B_SAND));
+        // lot 0.1.944: potions, brewing recipes and effects
+        CHECK((int)WC_B_BREWING_STAND == (int)WC_B_NETHER_WART + 1);
+        CHECK((int)WC_I_GLASS_BOTTLE == (int)WC_I_NETHER_WART + 1);
+        CHECK(wc_brew_result(WC_I_POTION_WATER, WC_I_NETHER_WART) == WC_I_POTION_AWKWARD);
+        CHECK(wc_brew_result(WC_I_POTION_AWKWARD, WC_I_GHAST_TEAR) == WC_I_POTION_HEALING);
+        CHECK(wc_brew_result(WC_I_POTION_AWKWARD, WC_I_BLAZE_POWDER) == WC_I_POTION_STRENGTH);
+        CHECK(wc_brew_result(WC_I_POTION_AWKWARD, WC_I_SUGAR) == WC_I_POTION_SPEED);
+        CHECK(wc_brew_result(WC_I_POTION_STRENGTH, WC_I_REDSTONE_DUST) == WC_I_POTION_STRENGTH_LONG);
+        CHECK(wc_brew_result(WC_I_POTION_SPEED, WC_I_REDSTONE_DUST) == WC_I_POTION_SPEED_LONG);
+        CHECK(wc_brew_result(WC_I_POTION_HEALING, WC_I_REDSTONE_DUST) == 0);
+        CHECK(wc_brew_result(WC_I_POTION_WATER, WC_I_SUGAR) == 0);
+        CHECK(wc_brew_result(WC_I_POTION_SPEED, WC_I_SUGAR) == 0);
+        CHECK(wc_brew_result(WC_I_POTION_AWKWARD, WC_I_REDSTONE_DUST) == 0);
+        CHECK(wc_brew_pick(WC_I_POTION_WATER, 1, 0, 0, 0, 0) == WC_I_NETHER_WART);
+        CHECK(wc_brew_pick(WC_I_POTION_WATER, 0, 1, 1, 1, 1) == 0);
+        CHECK(wc_brew_pick(WC_I_POTION_AWKWARD, 0, 1, 1, 1, 1) == WC_I_GHAST_TEAR);
+        CHECK(wc_brew_pick(WC_I_POTION_AWKWARD, 0, 0, 1, 1, 1) == WC_I_SUGAR);
+        CHECK(wc_brew_pick(WC_I_POTION_AWKWARD, 0, 0, 0, 1, 1) == WC_I_BLAZE_POWDER);
+        CHECK(wc_brew_pick(WC_I_POTION_AWKWARD, 0, 0, 0, 0, 1) == 0);
+        CHECK(wc_brew_pick(WC_I_POTION_STRENGTH, 1, 1, 1, 1, 1) == WC_I_REDSTONE_DUST);
+        CHECK(wc_brew_pick(WC_I_POTION_SPEED, 1, 1, 1, 1, 0) == 0);
+        CHECK(wc_potion_effect(WC_I_POTION_HEALING) == WC_FX_HEAL &&
+              wc_potion_effect(WC_I_POTION_STRENGTH) == WC_FX_STRENGTH &&
+              wc_potion_effect(WC_I_POTION_STRENGTH_LONG) == WC_FX_STRENGTH &&
+              wc_potion_effect(WC_I_POTION_SPEED) == WC_FX_SPEED &&
+              wc_potion_effect(WC_I_POTION_SPEED_LONG) == WC_FX_SPEED &&
+              wc_potion_effect(WC_I_POTION_WATER) == WC_FX_NONE &&
+              wc_potion_effect(WC_I_POTION_AWKWARD) == WC_FX_NONE &&
+              wc_potion_effect(WC_I_SUGAR) == WC_FX_NONE);
+        CHECK(wc_potion_is_drink(WC_I_POTION_WATER) && wc_potion_is_drink(WC_I_POTION_AWKWARD) &&
+              wc_potion_is_drink(WC_I_POTION_HEALING) && wc_potion_is_drink(WC_I_POTION_SPEED_LONG) &&
+              !wc_potion_is_drink(WC_I_GLASS_BOTTLE) && !wc_potion_is_drink(WC_I_BLAZE_POWDER));
+        CHECK(wc_potion_ticks(WC_I_POTION_STRENGTH) == 3600 && wc_potion_ticks(WC_I_POTION_SPEED) == 3600 &&
+              wc_potion_ticks(WC_I_POTION_STRENGTH_LONG) == 9600 &&
+              wc_potion_ticks(WC_I_POTION_SPEED_LONG) == 9600 &&
+              wc_potion_ticks(WC_I_POTION_HEALING) == 0);
+        CHECK(wc_potion_heal_amount() == 4 && wc_potion_strength_bonus(0) == 0 &&
+              wc_potion_strength_bonus(1) == 3 && wc_potion_speed_q8(0) == 256 && wc_potion_speed_q8(1) == 307);
+        CHECK(wc_redstone_drop(0) == 4 && wc_redstone_drop(1) == 5);
+        {
+            Crafting pc;
+            pc.init();
+            int ri = recipe_index(pc, WC_B_BREWING_STAND);
+            CHECK(ri >= 0 && pc.r[ri].out_count == 1 && pc.r[ri].shaped == 1 &&
+                  pc.r[ri].pat[1] == WC_I_BLAZE_ROD && pc.r[ri].pat[3] == WC_B_STONE &&
+                  pc.r[ri].pat[4] == WC_B_STONE && pc.r[ri].pat[5] == WC_B_STONE);
+            int gi = recipe_index(pc, WC_I_GLASS_BOTTLE);
+            CHECK(gi >= 0 && pc.r[gi].out_count == 3 && pc.r[gi].shaped == 1 &&
+                  pc.r[gi].pat[0] == WC_B_GLASS && pc.r[gi].pat[2] == WC_B_GLASS &&
+                  pc.r[gi].pat[4] == WC_B_GLASS);
+        }
     }
 
     // Options defaults and bounds.
@@ -541,8 +592,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 241);   /* 238 of 0.1.888 shifted by 2 new blocks + nether wart item 0.1.893 */
-    CHECK((int)WC_BLOCK_COUNT == 172);   /* 170 of 0.1.888 + lapis ore and nether wart blocks */
+    CHECK((int)WC_ITEM_COUNT == 253);   /* 241 of 0.1.893 + brewing stand shift + 11 potion items 0.1.944 */
+    CHECK((int)WC_BLOCK_COUNT == 173);   /* 172 of 0.1.893 + brewing stand */
     CHECK((int)WC_B_ENCHANTING_TABLE == (int)WC_B_NETHER_BRICK_FENCE + 1);
     CHECK((int)WC_I_LAPIS == (int)WC_I_BLAZE_POWDER + 1 &&
           (int)WC_I_BOOK == (int)WC_I_LAPIS + 1 &&
@@ -550,7 +601,18 @@ int main()
           (int)WC_I_LEATHER_HELMET == (int)WC_I_SHIELD + 1 &&
           (int)WC_I_DIAMOND_BOOTS == (int)WC_I_LEATHER_HELMET + 11 &&
           (int)WC_I_NETHER_WART == (int)WC_I_DIAMOND_BOOTS + 1 &&
-          (int)WC_I_NETHER_WART + 1 == (int)WC_ITEM_COUNT);
+          (int)WC_I_GLASS_BOTTLE == (int)WC_I_NETHER_WART + 1 &&
+          (int)WC_I_POTION_WATER == (int)WC_I_GLASS_BOTTLE + 1 &&
+          (int)WC_I_POTION_AWKWARD == (int)WC_I_POTION_WATER + 1 &&
+          (int)WC_I_POTION_HEALING == (int)WC_I_POTION_AWKWARD + 1 &&
+          (int)WC_I_POTION_STRENGTH == (int)WC_I_POTION_HEALING + 1 &&
+          (int)WC_I_POTION_STRENGTH_LONG == (int)WC_I_POTION_STRENGTH + 1 &&
+          (int)WC_I_POTION_SPEED == (int)WC_I_POTION_STRENGTH_LONG + 1 &&
+          (int)WC_I_POTION_SPEED_LONG == (int)WC_I_POTION_SPEED + 1 &&
+          (int)WC_I_SUGAR == (int)WC_I_POTION_SPEED_LONG + 1 &&
+          (int)WC_I_GHAST_TEAR == (int)WC_I_SUGAR + 1 &&
+          (int)WC_I_REDSTONE_DUST == (int)WC_I_GHAST_TEAR + 1 &&
+          (int)WC_I_REDSTONE_DUST + 1 == (int)WC_ITEM_COUNT);
     CHECK((int)WC_B_NETHER_PORTAL == (int)WC_B_OBSIDIAN + 5);
     CHECK((int)WC_B_NETHER_BRICKS == (int)WC_B_NETHER_PORTAL + 1);
     CHECK((int)WC_B_NETHER_BRICK_FENCE == (int)WC_B_NETHER_BRICKS + 1);
@@ -639,10 +701,24 @@ int main()
         CHECK(wc_cheat_parse_line("/give 202 1", &c) == 0 && c.item == 202);
         CHECK(wc_cheat_parse_line("/give 203 1", &c) == 0 && c.item == 203);
         CHECK(wc_cheat_parse_line("/give 213 1", &c) == 0 && c.item == 213);
-        CHECK(wc_cheat_parse_line("/give 217 1", &c) == 0 && c.item == WC_I_BOW);
-        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 0 && c.item == WC_I_ARROW);
-        CHECK(wc_cheat_parse_line("/give 240 1", &c) == 0 && c.item == WC_I_NETHER_WART);
-        CHECK(wc_cheat_parse_line("/give 241 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 218 1", &c) == 0 && c.item == WC_I_BOW);
+        CHECK(wc_cheat_parse_line("/give 219 1", &c) == 0 && c.item == WC_I_ARROW);
+        CHECK(wc_cheat_parse_line("/give 241 1", &c) == 0 && c.item == WC_I_NETHER_WART);
+        CHECK(wc_cheat_parse_line("/give 242 1", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
+        CHECK(wc_cheat_parse_line("/give 253 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give brewing_stand", &c) == 0 && c.item == WC_B_BREWING_STAND);
+        CHECK(wc_cheat_parse_line("/give glass_bottle", &c) == 0 && c.item == WC_I_GLASS_BOTTLE);
+        CHECK(wc_cheat_parse_line("/give potion_water", &c) == 0 && c.item == WC_I_POTION_WATER);
+        CHECK(wc_cheat_parse_line("/give potion_awkward", &c) == 0 && c.item == WC_I_POTION_AWKWARD);
+        CHECK(wc_cheat_parse_line("/give potion_healing", &c) == 0 && c.item == WC_I_POTION_HEALING);
+        CHECK(wc_cheat_parse_line("/give potion_strength", &c) == 0 && c.item == WC_I_POTION_STRENGTH);
+        CHECK(wc_cheat_parse_line("/give potion_strength_long", &c) == 0 && c.item == WC_I_POTION_STRENGTH_LONG);
+        CHECK(wc_cheat_parse_line("/give potion_speed", &c) == 0 && c.item == WC_I_POTION_SPEED);
+        CHECK(wc_cheat_parse_line("/give potion_speed_long", &c) == 0 && c.item == WC_I_POTION_SPEED_LONG);
+        CHECK(wc_cheat_parse_line("/give sugar", &c) == 0 && c.item == WC_I_SUGAR);
+        CHECK(wc_cheat_parse_line("/give ghast_tear", &c) == 0 && c.item == WC_I_GHAST_TEAR);
+        CHECK(wc_cheat_parse_line("/give redstone_dust", &c) == 0 && c.item == WC_I_REDSTONE_DUST);
+        CHECK(wc_cheat_parse_line("/brewtest", &c) == 0 && c.kind == WC_CHEAT_BREWTEST);
         CHECK(wc_cheat_parse_line("/give lapis_ore", &c) == 0 && c.item == WC_B_LAPIS_ORE);
         CHECK(wc_cheat_parse_line("/give nether_wart", &c) == 0 && c.item == WC_B_NETHER_WART);
         CHECK(wc_cheat_parse_line("/give verrue", &c) == 0 && c.item == WC_I_NETHER_WART);

@@ -2135,3 +2135,15 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   `wincraft-0.1.943-armor.png` sont des captures d'écran du jeu, qui
   n'utilise que les ressources déjà créditées ci-dessus (pack Rosources,
   CC0 1.0 Universal, et le travail propre du projet).
+
+## Lot WinCraft 0.1.944 (alambic et potions)
+
+- Aucune nouvelle ressource externe : l'alambic est un eclaircissement de la
+  tuile cobblestone CC0 deja creditee (Rosources), et les icones de fioles,
+  de sucre, de larme de Ghast et de poudre de redstone sont des sprites
+  16x16 proceduraux ecrits dans le code (`item_tex`), comme le levier et la
+  torche de redstone.
+- Les captures `docs/screenshots/wincraft-0.1.944-inventory.png` et
+  `wincraft-0.1.944-alambic.png` sont des captures d'ecran du jeu, qui
+  contient le monde, les mobs et l'interface dessines par WinCraft a partir
+  des ressources CC0 deja listees ci-dessus.
