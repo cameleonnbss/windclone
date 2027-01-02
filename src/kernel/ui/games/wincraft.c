@@ -1415,7 +1415,7 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
      * light adds its own warm torch/lava colour on top, both clamped. */
     int s = (sky * dayl) / LIGHT_MAX_TOP;
     if (s > 240) s = 240;
-    /* lot 0.1.933: the sky term is cool (blue slightly above red), the block
+    /* lot 0.1.934: the sky term is cool (blue slightly above red), the block
      * term is warm amber (torch/lava). Channels are kept up to 383 instead
      * of being clamped to 255 one by one, so a bright sky plus a torch keeps
      * its hue (the face brightness clamps later); the caller turns this into
@@ -1553,7 +1553,6 @@ static void render_log(void)
     serial_write("wincraft: render tex ssaa bilinear mip0 sharp\n");
     serial_write("wincraft: render fog distance 64pct horizon\n");
     serial_write("wincraft: render light color face sky cool block warm\n");
-    serial_write("wincraft: render tex ssaa trilinear mip0 sharp\n");
     serial_write("wincraft: render prof sky clear blocks liquid entities resolve ticks10ms\n");
 }
 
