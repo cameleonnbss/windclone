@@ -48,6 +48,12 @@ void explorer_refresh(void);
 void explorer_restore_selected(void);
 void explorer_restore_all(void);
 void explorer_empty_prompt(void);
+/* Recycle Bin window helpers: act on /Corbeille itself, whatever folder the
+ * Explorer shows. Return 1/0 for one restore, restored count for all, and
+ * deleted count for empty. */
+int  explorer_trash_restore_one(const char *trashpath);
+int  explorer_trash_restore_all(void);
+int  explorer_trash_empty(void);
 
 /* Called by the shared file-op engine when a paste finishes or is cancelled:
  * updates the status line and rescans so counters and rows are current. */
