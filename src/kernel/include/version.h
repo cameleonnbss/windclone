@@ -35,6 +35,15 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
+/* 0.1.958 : Gestionnaire des taches comme sous Windows 11 — onglets a
+ * gauche en barre laterale, Processus groupes Applications / Processus
+ * d'arriere-plan repliables avec tri par en-tete et colonne utilisateur,
+ * rafraichissement 1 s ou 2 s sans perte de selection ni de defilement,
+ * fin de tache reelle (bouton et clic droit) avec refus et message pour un
+ * processus systeme critique, Performances avec courbes UC et memoire sur
+ * 60 s plus disques et reseau lus du noyau, Demarrage persistant /startup.ini,
+ * Utilisateurs avec session courante, taille minimale de fenetre ; scenario
+ * QEMU taskmgr ; base main 0.1.957. */
 /* 0.1.958 : Windows Update reelle — ecran plein ecran Mise a jour Windows
  * (paquets WCUPD1 listes avec taille et etat disponible/en cours/installe/
  * echec, Entree pour appliquer), ecriture reelle du payload dans /Windows/
