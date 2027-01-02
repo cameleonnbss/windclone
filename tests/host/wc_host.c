@@ -93,9 +93,12 @@ static long host_open_dir(int dirfd, const char *path, long flags)
     if (flags & WC_O_EXCL) f |= O_EXCL;
     if (flags & WC_O_APPEND) f |= O_APPEND;
     if (flags & WC_O_DIRECTORY) f |= O_DIRECTORY;
-    if (dirfd == WC_AT_FDCWD)
-        return open(host_map_path(path), f, 0644);
-    return openat((int)dirfd, host_map_path(path), f, 0644);
+    if (dirfd == WC_AT_FDCWD) {
+        int r = open(host_map_path(path), f, 0644);
+        return r < 0 ? neg_errno() : r;
+    }
+    int r = openat((int)dirfd, host_map_path(path), f, 0644);
+    return r < 0 ? neg_errno() : r;
 }
 
 static long host_open(const char *path, long flags)

@@ -16438,6 +16438,77 @@ def run_unixjobs_scenario(iso, shot=None):
     print("    ok: unixjobs -> interactive job control + Ctrl+Z + validator")
 
 
+def run_unixedit_scenario(iso, shot=None):
+    """Editor scenario (0.1.923): runs `/bin/edit` in the desktop terminal,
+    types three lines, saves with Ctrl+O + y, quits with Ctrl+X, reads the
+    file back with `cat` and compares it byte-for-byte with the expected file
+    through rootfs/tmp/unixedit.sh.  Also checks that quitting without saving
+    keeps the original and that opening a directory is refused."""
+    disk = _fresh_disk("unixedit")
+    log, monp, qmpp = ("/tmp/wc-unixedit.log", "/tmp/wc-unixedit-mon",
+                       "/tmp/wc-unixedit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.4):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        send("echo first line > /tmp/wc_unixedit_want\n")
+        send("echo second line >> /tmp/wc_unixedit_want\n")
+        send("echo third line >> /tmp/wc_unixedit_want\n")
+
+        mark = len(read_log())
+        send("edit /tmp/wc_unixedit_file\n", 0.6)
+        wait_serial_after(mark, r"edit  wc_unixedit_file", 15)
+        send("first line\nsecond line\nthird line", 0.6)
+
+        mark = len(read_log())
+        mon.key("ctrl-o")
+        wait_serial_after(mark, r"Save to wc_unixedit_file\? \(y/n\)", 15)
+        mon.type_fast("y")
+        mark = len(read_log())
+        wait_serial_after(mark, r"Saved wc_unixedit_file", 15)
+        mon.key("ctrl-x")
+        time.sleep(0.8)
+
+        send("cat /tmp/wc_unixedit_file > /tmp/wc_unixedit_got\n", 0.6)
+
+        send("echo keep > /tmp/wc_unixedit_keep\n")
+        mark = len(read_log())
+        send("edit /tmp/wc_unixedit_keep\n", 0.6)
+        wait_serial_after(mark, r"edit  wc_unixedit_keep", 15)
+        send("changed", 0.4)
+        mark = len(read_log())
+        mon.key("ctrl-x")
+        wait_serial_after(mark, r"Save modified buffer\? \(y/n\)", 15)
+        mon.type_fast("n")
+        time.sleep(0.8)
+        send("cat /tmp/wc_unixedit_keep > /tmp/wc_unixedit_keep_got\n", 0.6)
+
+        send("edit /tmp 2> /tmp/wc_unixedit_direrr\n", 0.8)
+        send("echo $? > /tmp/wc_unixedit_dirrc\n", 0.4)
+        send("history > /tmp/wc_unixedit_hist\n", 0.4)
+
+        mark = len(read_log())
+        send("sh /tmp/unixedit.sh\n", 0.4)
+        wait_serial_after(mark, r"unixedit: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixedit -> full-screen editor keystrokes + byte-exact validator")
+
+
 def run_texttools_scenario(iso, shot=None):
     """sed/grep/awk self-test (0.1.595): types `sh /tmp/texttest.sh` in the
     desktop terminal and waits for the marker printed by rootfs/tmp/texttest.sh."""
@@ -37949,6 +38020,9 @@ def main():
     if sc == "unixjobs":
         run_unixjobs_scenario(iso, shot)
         return
+    if sc == "unixedit":
+        run_unixedit_scenario(iso, shot)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -38263,6 +38337,7 @@ def main():
             ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
             ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
             ("unixjobs", lambda i, s=None: run_unixjobs_scenario(i, s)),
+            ("unixedit", lambda i, s=None: run_unixedit_scenario(i, s)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),

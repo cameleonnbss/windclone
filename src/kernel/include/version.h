@@ -218,5 +218,11 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.923 : base Unix, editeur plein ecran /bin/edit : nom du fichier en
+ * haut, raccourcis en bas, fleches/Debut/Fin/Page precedent/suivant, saisie
+ * et corrections, Ctrl+O avec confirmation, Ctrl+X avec proposition de
+ * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
+ * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
+ * quitte sans enregistrer, scenario invite unixedit + test hote. */
+#define WC_VERSION "0.1.923"
 #endif
