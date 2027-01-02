@@ -115,7 +115,7 @@ def run(proc):
     mt = wait_for(r"wincraft: cheat enchanttest table=(-?\d+),(-?\d+),(-?\d+)", 10, p)
     tx, ty, tz = [int(v) for v in mt.groups()]
     m.type_text("/hold bow 1\n")
-    wait_for(r"wincraft: cheat hold 217 1\b", 10, p)
+    wait_for(r"wincraft: cheat hold 218 1\b", 10, p)
     time.sleep(0.5)
 
     # aim at the table centre (tx+0.5, ty+0.5, tz+0.5) through the view command

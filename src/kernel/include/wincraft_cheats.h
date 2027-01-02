@@ -43,7 +43,8 @@ enum {
     WC_CHEAT_ARMOR,     /* lot 0.1.883: wear a full armor set (leather/iron/diamond/off) */
     WC_CHEAT_XP,        /* lot 0.1.883: add experience levels */
     WC_CHEAT_ENCHANTTEST, /* lot 0.1.883: enchanting table rig in front of the player */
-    WC_CHEAT_ARENA      /* lot 0.1.884: flat stone arena around the player for the tests */
+    WC_CHEAT_ARENA,     /* lot 0.1.884: flat stone arena around the player for the tests */
+    WC_CHEAT_BREWTEST   /* lot 0.1.944: brewing stand rig, water block and ingredients */
 };
 
 struct wc_cheat {
@@ -165,6 +166,23 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         /* lot 0.1.801: redstone items */
         { "lever", WC_B_LEVER_OFF }, { "redstone_torch", WC_B_REDSTONE_TORCH },
         { "iron_door", WC_B_IRON_DOOR },
+        /* lot 0.1.944: brewing stand, glass bottles, potions and ingredients */
+        { "brewing_stand", WC_B_BREWING_STAND }, { "alambic", WC_B_BREWING_STAND },
+        { "glass_bottle", WC_I_GLASS_BOTTLE }, { "fiole", WC_I_GLASS_BOTTLE },
+        { "fiole_en_verre", WC_I_GLASS_BOTTLE },
+        { "potion_water", WC_I_POTION_WATER }, { "potion_eau", WC_I_POTION_WATER },
+        { "water_bottle", WC_I_POTION_WATER },
+        { "potion_awkward", WC_I_POTION_AWKWARD }, { "potion_etrange", WC_I_POTION_AWKWARD },
+        { "potion_healing", WC_I_POTION_HEALING }, { "potion_soin", WC_I_POTION_HEALING },
+        { "healing_potion", WC_I_POTION_HEALING },
+        { "potion_strength", WC_I_POTION_STRENGTH }, { "potion_force", WC_I_POTION_STRENGTH },
+        { "potion_strength_long", WC_I_POTION_STRENGTH_LONG },
+        { "potion_speed", WC_I_POTION_SPEED }, { "potion_vitesse", WC_I_POTION_SPEED },
+        { "potion_speed_long", WC_I_POTION_SPEED_LONG },
+        { "sugar", WC_I_SUGAR }, { "sucre", WC_I_SUGAR },
+        { "ghast_tear", WC_I_GHAST_TEAR }, { "larme", WC_I_GHAST_TEAR },
+        { "larme_de_ghast", WC_I_GHAST_TEAR },
+        { "redstone_dust", WC_I_REDSTONE_DUST }, { "poudre_de_redstone", WC_I_REDSTONE_DUST },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;
@@ -359,6 +377,11 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     }
     if (cmd[0] == 'a' && cmd[1] == 'r' && cmd[2] == 'e' && cmd[3] == 'n' && cmd[4] == 'a' && cmd[5] == 0) {
         out->kind = WC_CHEAT_ARENA;
+        return 0;
+    }
+    if (cmd[0] == 'b' && cmd[1] == 'r' && cmd[2] == 'e' && cmd[3] == 'w' && cmd[4] == 't' &&
+        cmd[5] == 'e' && cmd[6] == 's' && cmd[7] == 't' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_BREWTEST;
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {

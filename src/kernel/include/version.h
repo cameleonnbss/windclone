@@ -212,5 +212,9 @@
  * dans la table, armure sur le bras verifiee en capture ; rebase sur main
  * 0.1.942. */
 
-#define WC_VERSION "0.1.943"
+/* 0.1.944 : WinCraft lot jeux — alambic et potions (fioles en verre, potion
+ * d'eau, potion etrange a la verrue du Nether, soin, force, vitesse, duree
+ * allongee a la redstone), effets temporises avec icones dans l'ATH,
+ * consommation a la boisson, poudre de redstone du minerai de redstone. */
+#define WC_VERSION "0.1.944"
 #endif
