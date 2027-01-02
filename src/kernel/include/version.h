@@ -218,5 +218,8 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.921 : applis Windows 11, Parametres > Applications : la desinstallation
+ * retire aussi l'enregistrement du paquet de /var/lib/winget/installed.db et
+ * les fichiers listes, puis reecrit la base ; preuve QEMU w11902. */
+#define WC_VERSION "0.1.923"
 #endif
