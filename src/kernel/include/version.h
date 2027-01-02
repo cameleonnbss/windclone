@@ -35,5 +35,11 @@
  * jumplist avec Fermer la fenetre et Fermer toutes les fenetres, chevron de
  * debordement des boutons, cloche de notification a gauche de l'horloge et
  * calendrier du mois ; scenario QEMU taskbarprev ; rebase sur main 0.1.956. */
-#define WC_VERSION "0.1.957"
+/* 0.1.958 : Capture d'écran et Paint — capture d'une région à la souris, d'une
+ * fenêtre active ou de l'écran entier en PNG à la taille exacte dans
+ * /Images ; l'image capturée s'ouvre dans Paint ; Paint passe au format
+ * plein écran 1024x768, décode les PNG déflate (stored, fixe et dynamique)
+ * avec les filtres de ligne, et vérifie le PNG enregistré ; base main
+ * 0.1.957. */
+#define WC_VERSION "0.1.958"
 #endif

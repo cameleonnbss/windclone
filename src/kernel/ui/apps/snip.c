@@ -205,8 +205,9 @@ static int snip_chunk_end(int64_t fd, uint32_t crc)
     return snip_put32(fd, crc);
 }
 
-/* Capture the given screen rectangle into /Users/user/Pictures/Capture_<date>-
- * <time>.png. Returns 1 and fills out with the VFS path on success. */
+/* Capture the given screen rectangle, at its exact pixel size, into
+ * /Images/Capture_<date>-<time>.png. Returns 1 and fills out with the VFS
+ * path on success. */
 int snip_last_w, snip_last_h;
 
 int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
@@ -218,29 +219,10 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     if (ry + rh > gfx_height()) rh = gfx_height() - ry;
     if (rw < 1 || rh < 1) return 0;
 
-    /* tmpfs caps a regular file at 512 KiB. A photo wallpaper makes a full
-     * 1024x768 PNG too big for that cap, so very large captures are scaled
-     * down to fit (at most 640x480); smaller regions keep every pixel.
-     * 640x480 also matches the Photos decoder used by the tool preview. */
+    /* The PNG keeps every captured pixel: the region, the active window or
+     * the whole screen is saved at its exact size (tmpfs holds 4 MiB files
+     * and the fixed-Huffman deflate of a desktop screen stays well below). */
     int out_w = rw, out_h = rh;
-    if (out_w > 640 || out_h > 480) {
-        int s = out_w * 1000 / 640;
-        int s2 = out_h * 1000 / 480;
-        if (s2 > s) s = s2;
-        out_w = rw * 1000 / s;
-        out_h = rh * 1000 / s;
-        if (out_w < 1) out_w = 1;
-        if (out_h < 1) out_h = 1;
-        serial_write("snipping: scaling ");
-        serial_write_dec((uint64_t)rw);
-        serial_write("x");
-        serial_write_dec((uint64_t)rh);
-        serial_write(" -> ");
-        serial_write_dec((uint64_t)out_w);
-        serial_write("x");
-        serial_write_dec((uint64_t)out_h);
-        serial_write("\n");
-    }
     snip_last_w = out_w;
     snip_last_h = out_h;
     size_t rawlen = (size_t)out_h * ((size_t)out_w * 3 + 1);
@@ -380,16 +362,14 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     zbuf[zp++] = (uint8_t)(adler >> 8); zbuf[zp++] = (uint8_t)adler;
     kfree(raw);
 
-    vfs_mkdir("/Users");
-    vfs_mkdir("/Users/user");
-    vfs_mkdir("/Users/user/Pictures");
+    vfs_mkdir("/Images");
     int dd = 1, mo = 1, yy2 = 2026, hh = 0, mm = 0, ss = 0;
     rtc_today(&dd, &mo, &yy2);
     rtc_now(&hh, &mm, &ss);
     char path[128];
     for (int attempt = 1; attempt < 100; attempt++) {
         int n = 0;
-        const char *pre = "/Users/user/Pictures/Capture_";
+        const char *pre = "/Images/Capture_";
         while (*pre && n < 90) path[n++] = *pre++;
         char buf[8]; int bl;
         buf[0] = (char)('0' + (yy2 / 1000) % 10); buf[1] = (char)('0' + (yy2 / 100) % 10);

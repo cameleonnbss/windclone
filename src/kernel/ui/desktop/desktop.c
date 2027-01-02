@@ -10204,11 +10204,19 @@ static void snip_finish_save(int ax, int ay, int sw, int sh)
         desktop_notify(tr("app_screenshot"), tr("screenshot_saved_text"), -1);
         klog("wm: snip saved %s", path);
         if (snipwin_active()) snipwin_saved(path, pw, ph);
+        snip_restore_tool();
+        /* Like Windows 11 Snipping Tool: the capture opens in Paint. */
+        open_fixed(WIN_PAINT);
+        paint_open_file(path);
+        serial_write("snipping: opened in paint ");
+        serial_write(path);
+        serial_write("\n");
+        klog("wm: snip opened in paint %s", path);
     } else {
         serial_write("snipping: failed\n");
         klog("wm: snip failed");
+        snip_restore_tool();
     }
-    snip_restore_tool();
 }
 
 /* Called by the Snipping Tool window: hide the tool, then start the chosen
