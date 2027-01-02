@@ -1,0 +1,27 @@
+// WindClone — ressources de HelloCompat.exe (lot 0.1.898).
+// 101 : modele DLGTEMPLATE ANSI (DialogBoxParamA).
+// 102 : modele DLGTEMPLATEEX Unicode (DialogBoxParamW).
+// SPDX-License-Identifier: MIT
+#include <windows.h>
+
+101 DIALOG 0, 0, 200, 100
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Dialogue ressource A"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT "Nom :", 202, 10, 10, 40, 12
+    EDITTEXT 201, 55, 10, 100, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 40, 70, 50, 14
+    PUSHBUTTON "Annuler", IDCANCEL, 110, 70, 50, 14
+END
+
+102 DIALOGEX 0, 0, 200, 100
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Dialogue ressource W"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT "Nom :", 202, 10, 10, 40, 12
+    EDITTEXT 201, 55, 10, 100, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 40, 70, 50, 14
+    PUSHBUTTON "Annuler", IDCANCEL, 110, 70, 50, 14
+END
