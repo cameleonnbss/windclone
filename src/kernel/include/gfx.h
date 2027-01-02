@@ -268,4 +268,13 @@ int  gfx_screen_at(int x, int y);
  * primary screen index (0 or 1). Safe to call when no second screen exists. */
 void gfx_apply_screens(int res_idx, int left, int primary);
 
+/* --- VESA/VBE et curseur matériel (0.1.946) --------------------------
+ * gfx_set_mode() change la résolution du framebuffer principal à chaud
+ * (VBE dispi ou VMware SVGA-II). Retourne 0 si le matériel a accepté.
+ * Le curseur matériel SVGA remplace le curseur logiciel quand il est prêt. */
+int  gfx_set_mode(int w, int h);
+int  gfx_hw_cursor_available(void);
+void gfx_hw_cursor_move(int x, int y);
+void gfx_hw_cursor_show(int on);
+
 #endif
