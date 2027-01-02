@@ -216,5 +216,10 @@
  * d'eau, potion etrange a la verrue du Nether, soin, force, vitesse, duree
  * allongee a la redstone), effets temporises avec icones dans l'ATH,
  * consommation a la boisson, poudre de redstone du minerai de redstone. */
-#define WC_VERSION "0.1.944"
+/* 0.1.945 : Corbeille visible comme sous Windows — icone Bureau vide/pleine,
+ * fenetre Corbeille (nom, emplacement d'origine, date, taille, tri par date,
+ * total, Restaurer / Restaurer tout / Vider avec confirmation, refus si vide),
+ * menu contextuel Ouvrir / Vider la Corbeille, restauration avec dossiers
+ * recrees et renommage si homonyme ; scenario QEMU trashwindow. */
+#define WC_VERSION "0.1.945"
 #endif

@@ -14116,6 +14116,288 @@ def run_explorercopy_scenario(iso, shot=None):
     print("    ok: explorercopy -> copier/coller multi-selection (dossier entier), second collage Alpha (2).txt, F2 + refus nom invalide/vide, Suppr vers Corbeille puis trash restore, Maj+Suppr confirme et purge, pied elements/taille, octets verifies au terminal")
 
 
+
+def run_trashwindow_scenario(iso, shot=None):
+    """Recycle Bin like Windows: two files and a folder deleted in Explorer
+    show up on the desktop icon (full) and in the Corbeille window (name,
+    original location, date, size, sorted newest first, total). Restore one
+    item and prove it byte for byte in the terminal, Restore all, delete
+    again elsewhere to test Empty with confirmation, then verify the bin is
+    empty and the empty actions are refused cleanly."""
+    disk = _fresh_disk("trashwindow")
+    log1, mon1, qmp1 = ("/tmp/wc-trashwindow-boot1.log",
+                        "/tmp/wc-trashwindow-boot1-mon",
+                        "/tmp/wc-trashwindow-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=30):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        # Seed /tmp/TrashSrc with two files and one folder with a file.
+        for cmd, pat in [
+            ("md /tmp/TrashSrc\n", r"shell: md tmp/TrashSrc"),
+            ("md /tmp/TrashSrc/Dossier\n", r"shell: md tmp/TrashSrc/Dossier"),
+            ("echo alpha-trash-12345 > /tmp/TrashSrc/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo beta-trash-67890 > /tmp/TrashSrc/Beta.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo dossier-contenu > /tmp/TrashSrc/Dossier/Note.txt\n", r"shell: redirect closed fd \d+"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log1, W, "fr")
+
+        # Open Explorer and delete Alpha.txt, Beta.txt, then Dossier/.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/TrashSrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/TrashSrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        def select_row(name, rows_hint=3):
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return (ss[-1].strip() if ss else None), t
+            prev, t = cur_sel()
+            ms = re.findall(r"wm: explorer status items=(\d+)", t)
+            rows = int(ms[-1]) if ms else rows_hint
+            if rows < 1 or rows > 12:
+                rows = rows_hint
+            for i in range(rows):
+                prev, _ = cur_sel()
+                mon.click(400, 253 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.25)
+                    cur, _ = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("trashwindow: row %r not found" % name)
+
+        for name, expect_items, delay in [
+            ("Alpha.txt", 2, 0.0),
+            ("Beta.txt", 1, 1.4),
+            ("Dossier", 0, 1.4),
+        ]:
+            select_row(name)
+            if delay:
+                time.sleep(delay)
+            mark = _log_size(log1)
+            mon.key("delete")
+            wait_after(mark, r"wm: explorer delete key recycle", 20)
+            wait_after(mark, r"wm: explorer recycle tmp/TrashSrc/" + re.escape(name) +
+                             r" -> Corbeille/" + re.escape(name), 30)
+            wait_after(mark, r"wm: explorer status items=%d" % expect_items, 20)
+            time.sleep(0.4)
+        wait_after(mark, r"trash: icon full 3", 20)
+        mon.shot("/tmp/wc-trashwindow-explorer.png")
+        mon.key("alt-f4")
+        time.sleep(0.6)
+
+        # Right click the desktop icon: Ouvrir / Vider la Corbeille.
+        mark = _log_size(log1)
+        mon.right_click(54, 378)
+        wait_after(mark, r"trashwin: menu open items=2 row0=Ouvrir row1=Vider la Corbeille", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashwindow-menu.png")
+        mon.key("esc")
+        time.sleep(0.4)
+
+        # Double click opens the Corbeille window and lists the 3 items.
+        mark = _log_size(log1)
+        mon.double_click(54, 378)
+        wait_after(mark, r"trashwin: opened from icon", 20)
+        wait_after(mark, r"trashwin: list count=3 total=51", 20)
+        time.sleep(0.5)
+        seg = log_from(mark)
+        idx = seg.rfind("trashwin: list count=3 total=51")
+        if idx < 0:
+            raise SystemExit("trashwindow: list count=3 total=51 missing")
+        block = seg[idx:]
+        stop = block.find("trashwin: list count=", 10)
+        if stop > 0:
+            block = block[:stop]
+        entries = []
+        for line in block.splitlines():
+            line = line.strip()
+            if not line.startswith("trashwin: item "):
+                continue
+            m = re.match(r"trashwin: item (\S+) orig=(.+?) size=(\d+) date=(.+) dir=(\d)$", line)
+            if not m:
+                raise SystemExit("trashwindow: bad item line %r" % line)
+            entries.append((m.group(1), m.group(2), int(m.group(3)), m.group(4), m.group(5)))
+        names = [e[0] for e in entries]
+        if names != ["Dossier", "Beta.txt", "Alpha.txt"]:
+            raise SystemExit("trashwindow: order %r not newest-first" % names)
+        origs = [e[1] for e in entries]
+        if origs != ["/tmp/TrashSrc/Dossier", "/tmp/TrashSrc/Beta.txt", "/tmp/TrashSrc/Alpha.txt"]:
+            raise SystemExit("trashwindow: originals %r wrong" % origs)
+        sizes = {e[0]: e[2] for e in entries}
+        if sizes != {"Dossier": 16, "Beta.txt": 17, "Alpha.txt": 18}:
+            raise SystemExit("trashwindow: sizes %r wrong" % sizes)
+        if entries[0][4] != "1" or entries[1][4] != "0" or entries[2][4] != "0":
+            raise SystemExit("trashwindow: dir flags wrong")
+        mon.shot("/tmp/wc-trashwindow-list.png")
+
+        # Select Alpha.txt (row 3) and click Restaurer.
+        mark = _log_size(log1)
+        mon.click(400, 308 + 2 * 26 + 13)
+        wait_after(mark, r"trashwin: select Alpha\.txt", 20)
+        mark = _log_size(log1)
+        mon.click(285, 567)
+        wait_after(mark, r"trashwin: button restore", 20)
+        wait_after(mark, r"trashwin: restore Alpha\.txt path=/Corbeille/Alpha\.txt", 20)
+        wait_after(mark, r"trash: restored /tmp/TrashSrc/Alpha\.txt", 30)
+        wait_after(mark, r"trashwin: restore result ok=1 count=2", 30)
+        wait_after(mark, r"trashwin: list count=2 total=33", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-restored.png")
+
+        # Terminal proof: Alpha.txt is back byte for byte.
+        _u870_open_terminal(mon, log1)
+
+        def term_cmd(cmd, pat, timeout=25):
+            mark = _log_size(log1)
+            mon.type_text(cmd + "\n")
+            _settings_wait_after(log1, mark, pat, timeout)
+            time.sleep(0.25)
+            return log_from(mark)
+
+        def close_cat():
+            # Alt+F4 closes the command's output window; the Terminal window
+            # stays open underneath and out of the Corbeille title bar.
+            mark = _log_size(log1)
+            mon.key("alt-f4")
+            _settings_wait_after(log1, mark, r"program window closed 'cat'", 25)
+            time.sleep(0.4)
+
+        seg = term_cmd("cat < /tmp/TrashSrc/Alpha.txt", r"shell: cat exited with 0")
+        if seg.count("alpha-trash-12345") < 1:
+            raise SystemExit("trashwindow: restored Alpha.txt content differs")
+        close_cat()
+
+        # Raise the Corbeille by its title bar and use the T shortcut
+        # (Restaurer tout): the remaining two items go back to their places.
+        mark = _log_size(log1)
+        mon.click(600, 200)
+        wait_after(mark, r"wm: window raised id=1", 20)
+        mark = _log_size(log1)
+        mon.key("t")
+        wait_after(mark, r"trashwin: key restore_all", 20)
+        wait_after(mark, r"trashwin: restore all start count=2", 20)
+        wait_after(mark, r"trash: restore all ok=2 failed=0", 30)
+        wait_after(mark, r"trashwin: restore all result ok=2 count=0", 30)
+        wait_after(mark, r"trashwin: list count=0 total=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-all.png")
+
+        # Raise the terminal (its visible right strip) and prove the restored
+        # files byte for byte, closing each cat output window after its check.
+        mark = _log_size(log1)
+        mon.click(900, 400)
+        wait_after(mark, r"wm: window raised id=2", 20)
+        time.sleep(0.4)
+        seg = term_cmd("cat < /tmp/TrashSrc/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-trash-67890") < 1:
+            raise SystemExit("trashwindow: restored Beta.txt content differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/TrashSrc/Dossier/Note.txt", r"shell: cat exited with 0")
+        if seg.count("dossier-contenu") < 1:
+            raise SystemExit("trashwindow: restored Dossier/Note.txt content differs")
+        close_cat()
+
+        # Delete Beta.txt again from Explorer: the open window must refresh.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/TrashSrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/TrashSrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        select_row("Beta.txt", rows_hint=3)
+        mark = _log_size(log1)
+        mon.key("delete")
+        wait_after(mark, r"wm: explorer recycle tmp/TrashSrc/Beta\.txt -> Corbeille/Beta\.txt", 30)
+        wait_after(mark, r"wm: explorer status items=2", 20)
+        wait_after(mark, r"trashwin: list count=1 total=17", 20)
+        wait_after(mark, r"trash: icon full 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 25)
+        time.sleep(0.5)
+
+        # Raise the Corbeille title bar (terminal stays underneath), then
+        # Vider la corbeille -> confirmation -> real erase.
+        mark = _log_size(log1)
+        mon.click(600, 200)
+        wait_after(mark, r"wm: window raised id=1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(616, 567)
+        wait_after(mark, r"trashwin: button empty", 20)
+        wait_after(mark, r"trashwin: confirm open count=1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashwindow-confirm.png")
+        mark = _log_size(log1)
+        mon.click(433, 455)
+        wait_after(mark, r"trashwin: button empty_yes", 20)
+        wait_after(mark, r"trashwin: empty confirmed count=1", 20)
+        wait_after(mark, r"trash: emptied 1", 30)
+        wait_after(mark, r"trashwin: emptied n=1 count=0", 30)
+        wait_after(mark, r"trashwin: list count=0 total=0", 20)
+        wait_after(mark, r"trash: icon empty 0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-empty.png")
+
+        # Empty bin: all three actions refuse cleanly, no confirmation opens.
+        mark = _log_size(log1)
+        mon.click(616, 567)
+        wait_after(mark, r"trashwin: refused empty action=empty", 20)
+        mon.click(285, 567)
+        wait_after(mark, r"trashwin: refused empty action=restore", 20)
+        mon.click(440, 567)
+        wait_after(mark, r"trashwin: refused empty action=restore_all", 20)
+        time.sleep(0.3)
+        if "trashwin: confirm open" in log_from(mark):
+            raise SystemExit("trashwindow: empty bin opened confirmation")
+
+        # Terminal: the bin is empty and Beta.txt is gone for good.
+        _u870_open_terminal(mon, log1)
+        seg = term_cmd("trash list", r"shell: trash exited with 0")
+        if "Beta.txt" in seg:
+            raise SystemExit("trashwindow: trash list still mentions Beta.txt")
+        if re.search(r"(?m)^\d+  \d{4}-\d{2}-\d{2}", seg):
+            raise SystemExit("trashwindow: trash list still lists items")
+        seg = term_cmd("cat < /tmp/TrashSrc/Beta.txt", r"shell: input refused")
+        if "beta-trash-67890" in seg:
+            raise SystemExit("trashwindow: Beta.txt still in /tmp after Empty")
+        mon.shot("/tmp/wc-trashwindow-terminal.png")
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: trashwindow -> icone pleine/vide, menu Ouvrir/Vider, fenetre triee (nom/origine/date/taille, total), Restaurer (octets verifies au terminal), Restaurer tout, Vider avec confirmation, refus si vide, /Corbeille vide")
+
+
 def run_browsercookies_scenario(iso, shot=None):
     """Local login server: protected page refused without cookie, POST login
     sets attributed cookies and redirects 302 to /bienvenue, address bar and
@@ -38960,6 +39242,10 @@ def main():
 
     if sc == "explorercopy":
         run_explorercopy_scenario(iso, shot)
+        return
+
+    if sc == "trashwindow":
+        run_trashwindow_scenario(iso, shot)
         return
 
     if sc == "browsercookies":
