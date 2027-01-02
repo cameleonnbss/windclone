@@ -23,6 +23,8 @@ int  settings_key(int ch);
  * 0 Système, 1 Personnalisation, 2 Applications, 3 Comptes, 4 Réseau,
  * 5 Mises à jour. */
 void settings_open_page(int page);
+int  settings_search_query(const char *q, int *pages, int max);
+void settings_page_label(int page, char *out, int cap);
 /* Open the manual date/time page (taskbar clock right-click > Ajuster). */
 void settings_open_datetime(void);
 int  settings_dst_auto(void);

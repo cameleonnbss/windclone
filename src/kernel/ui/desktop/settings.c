@@ -7012,6 +7012,28 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     return 1;
 }
 
+/* Recherche unifiee : pages Parametres correspondant a une requete et
+ * libelle lisible d'une page (index reel 0..20). */
+int settings_search_query(const char *q, int *pages, int max)
+{
+    int ids[32];
+    int n = search_fill(q, ids, 32, NULL);
+    int out = 0;
+    for (int i = 0; i < n && out < max; i++) pages[out++] = search_page_id(ids[i]);
+    return out;
+}
+
+void settings_page_label(int page, char *out, int cap)
+{
+    if (cap < 1) return;
+    out[0] = '\0';
+    for (int id = 0; id < SEARCH_PAGES; id++) {
+        if (search_page_id(id) != page) continue;
+        search_label(id, out, cap);
+        return;
+    }
+}
+
 void settings_open_page(int p)
 {
     search_focus = 0; search_len = 0; search_buf[0] = '\0';
