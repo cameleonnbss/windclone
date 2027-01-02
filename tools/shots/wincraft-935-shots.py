@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.925 proof screenshots (enchanting table + armor on the arm): the enchanting table screen with
+"""Capture WinCraft 0.1.935 proof screenshots (enchanting table + armor on the arm): the enchanting table screen with
 its three offers (cost in levels and lapis), the bow in the table slot, the
 lapis-lazuli in the hotbar and 20 experience levels.
 
@@ -23,7 +23,7 @@ import importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-PREFIX = sys.argv[2] if len(sys.argv) > 2 else "wc925"
+PREFIX = sys.argv[2] if len(sys.argv) > 2 else "wc935"
 LOG = "/tmp/%s-cap.log" % PREFIX
 MON = "/tmp/%s-cap-mon" % PREFIX
 QMP = "/tmp/%s-cap-qmp" % PREFIX
