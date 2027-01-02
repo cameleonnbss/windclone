@@ -1499,8 +1499,8 @@ int proc_fork(struct syscall_frame *f)
     if (par->state != PROC_RUNNING)
         return WC_EINVAL;
 
-    if (par->mem_limit && proc_mem_used_bytes(par) > par->mem_limit)
-        return WC_ENOMEM;
+    int par_over_limit = par->mem_limit &&
+                         proc_mem_used_bytes(par) > par->mem_limit;
 
     int slot = -1;
     uint64_t irqf;
@@ -1563,8 +1563,10 @@ int proc_fork(struct syscall_frame *f)
     for (unsigned i = 0; i < par->npages; i++) {
         if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
         if (par->pages[i].phys == 0) { ok = 0; break; }
-        /* Child maps only page-table frames for COW pages; one branch at a time. */
-        if (!proc_mem_within_limit(ch, 1)) { ok = 0; break; }
+        /* Child maps only page-table frames for COW pages; one branch at a time.
+         * A lowered limit does not forbid fork itself: the child may inherit
+         * an address space above the new limit, but cannot grow it. */
+        if (!par_over_limit && !proc_mem_within_limit(ch, 1)) { ok = 0; break; }
         uint64_t phys = par->pages[i].phys;
         uint64_t flags;
         int cow = 0;

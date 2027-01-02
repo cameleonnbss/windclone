@@ -231,5 +231,7 @@
  * (20 ble -> 1 emeraude, 1 emeraude -> 3 pains, 3 emeraudes -> 1 pioche en
  * fer), emeraude ramassable avec icone 16x16 procedurale ; base main 0.1.947
  * (Base Unix). */
-#define WC_VERSION "0.1.948"
+/* 0.1.949 : lot noyau/base Unix — rm/trash FIFO et cross-store, ulimit,
+ * login home, champ awk vide final ; base main 0.1.948 (WinCraft). */
+#define WC_VERSION "0.1.949"
 #endif

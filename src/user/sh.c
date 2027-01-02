@@ -2046,6 +2046,7 @@ static int cmdsub_status;
 
 static int run_cmdsub(const char *cmd)
 {
+    csub_buf[0] = '\0';
     char path[64];
     int o = 0;
     app_strn(path, &o, sizeof path, "/tmp/.shc");
@@ -2069,8 +2070,10 @@ static int run_cmdsub(const char *cmd)
             st = shell_exit_code;
         shell_finish(st);
     }
-    if (pid < 0)
-        return -1;
+    if (pid < 0) {
+        had_cmdsub = 1;
+        return 0;
+    }
     int code = 0;
     long r;
     do {

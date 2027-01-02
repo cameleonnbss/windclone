@@ -193,7 +193,7 @@ static inline int account_append_user(const struct wp_user *u, char gecos)
     o = wp_app_u32(line, o, sizeof line, u->uid);
     o = wp_app(line, o, sizeof line, ":");
     o = wp_app_u32(line, o, sizeof line, u->gid);
-    o = wp_app(line, o, sizeof line, ":");
+    o = wp_app(line, o, sizeof line, "::"); /* empty GECOS field */
     o = wp_app(line, o, sizeof line, u->dir);
     o = wp_app(line, o, sizeof line, ":");
     o = wp_app(line, o, sizeof line, u->shell);
