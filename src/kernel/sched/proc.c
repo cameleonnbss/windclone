@@ -31,6 +31,7 @@
 #include "sched.h"      /* scheduling policy in Rust (sched.c / wc_sched.rs) */
 #include "tmpfs.h"       /* session user -> default uid/gid for new processes */
 #include "spinlock.h"    /* table des processus protegee pour SMP (0.1.910) */
+#include "smp.h"
 
 void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
@@ -95,12 +96,14 @@ static unsigned proc_image_cap(const struct proc *p)
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
                            uint64_t argc, uint64_t argv, uint64_t auxv);
 extern void usermode_resume(struct syscall_frame *ctx);
+extern void usermode_resume_cpu(struct syscall_frame *ctx, int cpu);
 /* src/kernel/context_asm.asm: 176-byte syscall_frame copy (22 qwords). */
 extern void ctx_copy_asm(void *dst, const void *src);
 /* src/kernel/context_asm.asm: resume a saved frame directly (noreturn). */
 extern void ctx_resume_asm(const struct syscall_frame *ctx)
     __attribute__((noreturn));
 extern void user_exit_to_kernel(void) __attribute__((noreturn));
+extern void user_exit_to_kernel_cpu(int cpu) __attribute__((noreturn));
 
 /* Ring-3 selectors, matching the GDT layout in gdt.c and the values
  * usermode_enter() pushes: cs = 0x20|3, ss = 0x18|3, rflags.IF set. */
@@ -129,7 +132,14 @@ void proc_fx_init(void)
 }
 
 static struct proc table[PROC_MAX];
-static int current = -1;    /* index into table of the running process */
+/* Per-core running slot and scheduler state (0.1.914). */
+static int sched_current[SMP_MAX_CPUS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static inline int sched_cpu(void)
+{
+    int c = smp_cpu_id();
+    return (c >= 0 && c < SMP_MAX_CPUS) ? c : 0;
+}
+#define current (sched_current[sched_cpu()])
 static spinlock_t proc_table_lock = SPINLOCK_INIT;
 
 /* --- FPU/SSE paresseux (0.1.840) --------------------------------------
@@ -139,7 +149,8 @@ static spinlock_t proc_table_lock = SPINLOCK_INIT;
  * leve #NM (vecteur 7) au premier usage reel. Le gestionnaire sauve alors
  * l'etat du proprietaire courant (fpu_owner) et charge celui de la tache
  * qui reprend. Une tache qui n'utilise pas le FPU ne paie aucun FXSAVE. */
-static int fpu_owner = -1;   /* slot dont l'etat est vivant dans le CPU */
+static int sched_fpu_owner[SMP_MAX_CPUS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+#define fpu_owner (sched_fpu_owner[sched_cpu()])
 
 static inline void fpu_set_ts(void)
 {
@@ -207,8 +218,9 @@ static void fpu_copy_state(struct proc *dst, int parent_idx)
 /* Oublie l'etat d'une tache qui sort ou dont l'image est remplacee. */
 static void fpu_forget_slot(int idx)
 {
-    if (fpu_owner == idx)
-        fpu_owner = -1;
+    for (int c = 0; c < SMP_MAX_CPUS; c++)
+        if (sched_fpu_owner[c] == idx)
+            sched_fpu_owner[c] = -1;
     if (idx >= 0 && idx < PROC_MAX)
         table[idx].fx_valid = 0;
 }
@@ -220,28 +232,41 @@ static void fpu_forget_slot(int idx)
  * current task is RUNNING when it issues a syscall, so any READY bit is
  * another task. */
 volatile uint64_t wc_yield_other_ready;
-static uint32_t ready_mask;
-static int ready_count;
+volatile uint8_t wc_smp_mode;
+static uint32_t cpu_ready_mask[SMP_MAX_CPUS];
+static int cpu_ready_count[SMP_MAX_CPUS];
+static spinlock_t ready_lock = SPINLOCK_INIT;
 static inline __attribute__((always_inline))
 void proc_state_update(int old, int now, int idx)
 {
     if (idx < 0 || idx >= PROC_MAX)
         return;
+    uint64_t irqf;
+    spin_lock_irqsave(&ready_lock, &irqf);
+    table[idx].state = now;
     uint32_t bit = 1u << idx;
+    int cpu = table[idx].cpu;
+    if (cpu < 0 || cpu >= SMP_MAX_CPUS)
+        cpu = 0;
     if (old == PROC_READY && now != PROC_READY) {
-        ready_mask &= ~bit;
-        if (ready_count > 0)
-            ready_count--;
+        cpu_ready_mask[cpu] &= ~bit;
+        if (cpu_ready_count[cpu] > 0)
+            cpu_ready_count[cpu]--;
     } else if (old != PROC_READY && now == PROC_READY) {
-        ready_mask |= bit;
-        ready_count++;
+        cpu_ready_mask[cpu] |= bit;
+        cpu_ready_count[cpu]++;
     }
-    wc_yield_other_ready = (uint64_t)(ready_count != 0);
+    wc_smp_mode = (smp_online_cpus() > 1) ? 1 : 0;
+    uint64_t any = 0;
+    for (int c = 0; c < SMP_MAX_CPUS; c++)
+        if (cpu_ready_count[c] > 0)
+            any = 1;
+    wc_yield_other_ready = any;
+    spin_unlock_irqrestore(&ready_lock, irqf);
 }
 #define PROC_SET_STATE(p, st) do { \
     int _prop_slot = (int)((p) - table); \
     int _prop_old = (p)->state; \
-    (p)->state = (st); \
     proc_state_update(_prop_old, (st), _prop_slot); } while (0)
 
 /* Wake latency: stamp the TSC when a blocked task becomes READY and account
@@ -337,8 +362,10 @@ static inline void proc_publish_current(void)
         wc_current_ruid = 0;
     }
 }
-static int rr;              /* round-robin cursor: next index to try */
-static int sched_active;    /* non-zero while proc_run_all drives the CPU */
+static int sched_rr[SMP_MAX_CPUS]; /* round-robin cursor per core */
+static int sched_active_cpu[SMP_MAX_CPUS]; /* visit active per core */
+#define rr (sched_rr[sched_cpu()])
+#define sched_active (sched_active_cpu[sched_cpu()])
 static int shell_pid;       /* the shell's own slot, 0 until it is claimed */
 
 /* A dead process is not a window's owner, but a window outlives the process it
@@ -384,8 +411,11 @@ static int adopt_pid;
  * process cannot starve input or a repaint. A few slices keeps a short program
  * finishing inside one visit — where it behaves just like the synchronous path —
  * while guaranteeing the screen turns over for anything longer. */
-static int sched_idle_driven;
-static int visit_slices;
+static int sched_idle_cpu[SMP_MAX_CPUS];
+static volatile int sched_boot_serial = 1;
+static int sched_slices[SMP_MAX_CPUS];
+#define sched_idle_driven (sched_idle_cpu[sched_cpu()])
+#define visit_slices (sched_slices[sched_cpu()])
 #define WC_VISIT_SLICES 6
 
 /* Defined with the async block below, but used by the switch and the tick's
@@ -576,8 +606,11 @@ static int proc_setup_stack(struct proc *p, int argc,
         p->cmdline[p->cmdline_len++] = '\0';
     }
 
-    static uint64_t envptrs[PROC_ENV_MAX];
-    static char envtmp[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+    static uint64_t envptrs_cpu[SMP_MAX_CPUS][PROC_ENV_MAX];
+    static char envtmp_cpu[SMP_MAX_CPUS][PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+    int ecpu = sched_cpu();
+    uint64_t *envptrs = envptrs_cpu[ecpu];
+    char (*envtmp)[PROC_ENV_NAME + PROC_ENV_VALUE + 2] = envtmp_cpu[ecpu];
     int envc = 0;
     for (int i = 0; i < PROC_ENV_MAX; i++) {
         if (!p->env[i].used || p->env[i].name[0] == '\0')
@@ -865,14 +898,8 @@ static uint64_t proc_min_vtime(void)
  * wins, ties broken by the round-robin cursor), so a low priority number is
  * stronger but can never starve the others. -1 when nothing is READY. The
  * choice is wc_sched's pick_ready(); proc.c only supplies the READY view. */
-static int pick_ready_excluding(int from, int exclude)
+static int pick_from_mask(uint32_t mask, int from)
 {
-    /* Chemin rapide : une seule tache PRETE (cas courant d'un ping-pong ou
-     * d'une reprise apres reveil). Le masque est tenu a jour par
-     * PROC_SET_STATE, donc pas de balayage ni d'arbre a construire. */
-    uint32_t mask = ready_mask;
-    if (exclude >= 0 && exclude < PROC_MAX)
-        mask &= ~(1u << exclude);
     if (mask == 0)
         return -1;
     if ((mask & (mask - 1)) == 0)
@@ -923,9 +950,55 @@ static int pick_ready_excluding(int from, int exclude)
     return m != NULL ? m->pid : -1;
 }
 
+static int pick_ready_excluding(int from, int exclude)
+{
+    int cpu = sched_cpu();
+    uint64_t irqf;
+    spin_lock_irqsave(&ready_lock, &irqf);
+    uint32_t mask = cpu_ready_mask[cpu];
+    if (exclude >= 0 && exclude < PROC_MAX)
+        mask &= ~(1u << exclude);
+    int best = pick_from_mask(mask, from);
+    if (best < 0) {
+        /* Vol de travail: un autre coeur a plus d'un processus PRET. On en
+         * prend un, en conservant vruntime et cpu_ticks dans la table. */
+        for (int other = 0; other < SMP_MAX_CPUS; other++) {
+            if (other == cpu || cpu_ready_count[other] <= 1)
+                continue;
+            uint32_t om = cpu_ready_mask[other];
+            if (om == 0)
+                continue;
+            int n = pick_from_mask(om, sched_rr[other]);
+            if (n >= 0) {
+                cpu_ready_mask[other] &= ~(1u << n);
+                cpu_ready_count[other]--;
+                table[n].cpu = cpu;
+                cpu_ready_mask[cpu] |= (1u << n);
+                cpu_ready_count[cpu]++;
+                best = n;
+                break;
+            }
+        }
+    }
+    spin_unlock_irqrestore(&ready_lock, irqf);
+    return best;
+}
+
 static int pick_ready(int from)
 {
     return pick_ready_excluding(from, -1);
+}
+
+int proc_cpu_has_ready(int cpu)
+{
+    if (cpu < 0 || cpu >= SMP_MAX_CPUS)
+        return 0;
+    return __atomic_load_n(&cpu_ready_count[cpu], __ATOMIC_RELAXED) > 0;
+}
+
+int proc_tick_account_cpu(void)
+{
+    return current >= 0;
 }
 
 /* Check the running task's kernel stack high-water mark and canary. Called at
@@ -1189,6 +1262,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
      * so every newborn started at 0 and monopolised the CPU until it caught
      * up with the existing tasks — a long-running hog lost most of its share
      * right after a normal process was spawned. */
+    p->cpu = sched_cpu();
     uint64_t born_vtime = proc_min_vtime();
     PROC_SET_STATE(p, PROC_READY);
     p->vruntime = born_vtime;
@@ -1554,6 +1628,7 @@ int proc_fork(struct syscall_frame *f)
     ch->slice_left = proc_quantum_ticks(ch->priority);
     ch->vruntime = proc_min_vtime();
     ch->pid = next_pid++;
+    ch->cpu = sched_cpu();
     PROC_SET_STATE(ch, PROC_READY);
     kstack_bind(ch, slot);
     elf_dl_fork(par->pid, ch->pid);
@@ -1574,13 +1649,14 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     if (path == NULL || path[0] == '\0' || argc < 0 || argc > USER_ARG_MAX)
         return WC_EINVAL;
 
-    static struct proc tmp;
-    memset(&tmp, 0, sizeof tmp);
-    tmp.pipe_id = -1;
-    tmp.mem_limit = table[current].mem_limit;
-    env_default(&tmp);
+    static struct proc exec_tmp[SMP_MAX_CPUS];
+    struct proc *tmp = &exec_tmp[sched_cpu()];
+    memset(tmp, 0, sizeof *tmp);
+    tmp->pipe_id = -1;
+    tmp->mem_limit = table[current].mem_limit;
+    env_default(tmp);
     if (envp != NULL) {
-        memset(tmp.env, 0, sizeof tmp.env);
+        memset(tmp->env, 0, sizeof tmp->env);
         for (int i = 0; i < envc && i < PROC_ENV_MAX; i++) {
             const char *s = envp[i];
             if (s == NULL)
@@ -1593,66 +1669,66 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
             char nm[PROC_ENV_NAME];
             for (unsigned k = 0; k < nl; k++) nm[k] = s[k];
             nm[nl] = '\0';
-            (void)env_set_in(&tmp, nm, s + nl + 1);
+            (void)env_set_in(tmp, nm, s + nl + 1);
         }
     }
 
     struct proc *p = &table[current];
     uint64_t *old_working = paging_get_working();
-    paging_set_table_sink(tmp.tables, &tmp.ntables, PROC_TABLES_MAX);
+    paging_set_table_sink(tmp->tables, &tmp->ntables, PROC_TABLES_MAX);
     uint64_t cr3 = paging_clone_address_space();
     if (cr3 == 0) {
         paging_set_table_sink(NULL, NULL, 0);
-        paging_free_table_frames(tmp.tables, tmp.ntables);
+        paging_free_table_frames(tmp->tables, tmp->ntables);
         return WC_ENOMEM;
     }
-    tmp.cr3 = cr3;
-    tmp.p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
-    paging_set_working((uint64_t *)(uintptr_t)tmp.p4_virt);
-    proc_sig_tramp_map(&tmp);
+    tmp->cr3 = cr3;
+    tmp->p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
+    paging_set_working((uint64_t *)(uintptr_t)tmp->p4_virt);
+    proc_sig_tramp_map(tmp);
 
     int64_t fd = vfs_open(path);
     if (fd < 0) {
         paging_set_table_sink(NULL, NULL, 0);
         paging_set_working(old_working);
-        proc_free_mem(&tmp);
+        proc_free_mem(tmp);
         return (int)fd;
     }
 
     struct elf_report rep;
     memset(&rep, 0, sizeof rep);
     uint64_t rsp = 0, auxv = 0;
-    unsigned cap = proc_image_cap(&tmp);
+    unsigned cap = proc_image_cap(tmp);
     int rc = -1;
     if (cap > 0)
-        rc = elf_load_pages((int)fd, &rep, tmp.pages, cap, &tmp.npages);
+        rc = elf_load_pages((int)fd, &rep, tmp->pages, cap, &tmp->npages);
     if (rc == 0)
-        rc = proc_setup_stack(&tmp, argc, argv, &rep, &auxv, &rsp);
+        rc = proc_setup_stack(tmp, argc, argv, &rep, &auxv, &rsp);
     int exec_err = WC_ENOEXEC;
-    if (rc != 0 && tmp.mem_limit &&
-        (cap == 0 || proc_mem_used_bytes(&tmp) + 4ULL * 4096ULL > tmp.mem_limit))
+    if (rc != 0 && tmp->mem_limit &&
+        (cap == 0 || proc_mem_used_bytes(tmp) + 4ULL * 4096ULL > tmp->mem_limit))
         exec_err = WC_ENOMEM;
     vfs_close((int)fd);
     paging_set_table_sink(NULL, NULL, 0);
     if (rc != 0) {
         paging_set_working(old_working);
-        proc_free_mem(&tmp);
+        proc_free_mem(tmp);
         return exec_err;
     }
 
     /* Commit: switch to the fresh address space, then release the old one. */
-    paging_switch(tmp.cr3);
+    paging_switch(tmp->cr3);
     proc_mmap_cleanup(p);
     proc_free_mem(p);
     memset(p->vma, 0, sizeof p->vma);
-    for (unsigned i = 0; i < tmp.npages; i++)
-        p->pages[i] = tmp.pages[i];
-    p->npages = tmp.npages;
-    for (unsigned i = 0; i < tmp.ntables; i++)
-        p->tables[i] = tmp.tables[i];
-    p->ntables = tmp.ntables;
-    p->cr3 = tmp.cr3;
-    p->p4_virt = tmp.p4_virt;
+    for (unsigned i = 0; i < tmp->npages; i++)
+        p->pages[i] = tmp->pages[i];
+    p->npages = tmp->npages;
+    for (unsigned i = 0; i < tmp->ntables; i++)
+        p->tables[i] = tmp->tables[i];
+    p->ntables = tmp->ntables;
+    p->cr3 = tmp->cr3;
+    p->p4_virt = tmp->p4_virt;
     /* Setuid-root initrd executable: the effective (single) uid becomes 0
      * and the caller's id is kept in ruid for su/sudo/passwd to authenticate. */
     p->ruid = p->uid;
@@ -1682,9 +1758,9 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->poll_n = 0;
     p->poll_deadline = 0;
     p->fcntl_armed = 0;
-    memcpy(p->env, tmp.env, sizeof p->env);
-    memcpy(p->cmdline, tmp.cmdline, sizeof p->cmdline);
-    p->cmdline_len = tmp.cmdline_len;
+    memcpy(p->env, tmp->env, sizeof p->env);
+    memcpy(p->cmdline, tmp->cmdline, sizeof p->cmdline);
+    p->cmdline_len = tmp->cmdline_len;
     name_copy(p->name, path);
     p->sleep_until = 0;
     p->wake_tsc = 0;
@@ -2714,9 +2790,8 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     int n = pick_ready(rr);
     if (n >= 0) {
         struct proc *q = &table[n];
-        if (mode == SWITCH_EXIT)
-            proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
+        q->cpu = sched_cpu();
         proc_publish_current();
         PROC_SET_STATE(q, PROC_RUNNING);
         if (q->wake_tsc != 0 || q->wake_boost)
@@ -2727,6 +2802,10 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
         paging_switch(q->cr3);
+        /* Liberer l'ancien espace seulement une fois q charge: sous SMP un
+         * autre coeur peut reutiliser ses tables des qu'elles sont rendues. */
+        if (mode == SWITCH_EXIT)
+            proc_free_space(&table[c]);
         /* Etat FPU charge paresseusement au premier #NM de q. */
         /* ctx_resume_asm reloads q's 176-byte frame straight from the table
          * (same iretq shape as the syscall stub epilogue), so the second copy
@@ -2802,7 +2881,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     current = -1;
     proc_publish_current();
     gdt_set_irq_stack_top(gdt_boot_stack_top());
-    user_exit_to_kernel();
+    user_exit_to_kernel_cpu(sched_cpu());
 }
 
 void proc_yield(struct syscall_frame *f)
@@ -2854,6 +2933,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     PROC_SET_STATE(&table[c], PROC_READY);
     table[c].wait_ticks = 0;
     table[c].cpu_ticks++;
+    smp_busy_tick(sched_cpu());
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
 
     /* The CPU budget: a runaway compute loop is charged one tick per timer
@@ -2952,12 +3032,14 @@ int proc_timer_preempt(struct syscall_frame *f)
          * arrival does not preempt instantly on a stale zero slice. */
         if (table[c].slice_left <= 0)
             table[c].slice_left = proc_quantum_ticks(table[c].priority);
+        table[c].cpu = sched_cpu();
         PROC_SET_STATE(&table[c], PROC_RUNNING);
         return 0;
     }
 
     struct proc *q = &table[n];
     current = n;
+    q->cpu = sched_cpu();
     proc_publish_current();
     PROC_SET_STATE(q, PROC_RUNNING);
     wake_account(q);
@@ -3539,6 +3621,15 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
         return WC_EPERM;        /* not reached */
     }
 
+    /* Cible en cours d'execution sur un autre coeur: on pose le signal, le
+     * tick de ce coeur la fera sortir proprement (pas de liberation de son
+     * espace pendant qu'elle tourne). */
+    if (v->state == PROC_RUNNING && v->cpu != sched_cpu()) {
+        v->sig_pending |= bit;
+        v->sig_wait_mode = 0;
+        return 0;
+    }
+
     PROC_SET_STATE(v, PROC_EXITED);
     v->exit_code = -sig;
     record_exit(v->pid, -sig);
@@ -3740,6 +3831,7 @@ int proc_get_info(int pid, struct wc_proc_info *out)
     out->cpu_ticks = p->cpu_ticks;
     out->cpu_limit = PROC_CPU_LIMIT_TICKS;
     out->kstack_size = PROC_KSTACK_SIZE;
+    out->cpu = p->cpu;
     return 0;
 }
 
@@ -3857,6 +3949,7 @@ void proc_run_all(void)
     serial_write("sched: round-robin over the process table\n");
     sched_active = 1;
     current = first;
+    table[first].cpu = sched_cpu();
     proc_publish_current();
     PROC_SET_STATE(&table[first], PROC_RUNNING);
     wake_account(&table[first]);
@@ -3883,6 +3976,12 @@ void proc_run_all(void)
     paging_use_kernel();
     proc_table_sweep();
     serial_write("sched: all processes exited\n");
+}
+
+/* Le coeur secondaire ne vole des taches qu'apres la fin des demos de boot. */
+void proc_smp_sched_enable(void)
+{
+    sched_boot_serial = 0;
 }
 
 /* The last '/' in a stored path, or the start if there is none. proc_create()
@@ -3917,7 +4016,7 @@ static void sched_unwind_to_idle(int free_idx)
     paging_use_kernel();
     if (free_idx >= 0)
         proc_free_space(&table[free_idx]);
-    user_exit_to_kernel();
+    user_exit_to_kernel_cpu(sched_cpu());
 }
 
 /* Reap what a visit left finished: only the shell's own EXITED children. A
@@ -4007,6 +4106,7 @@ int proc_list(struct proc_info *out, int cap)
                            (uint64_t)table[i].ntables * 4096ULL;
         out[n].priority = table[i].priority;
         out[n].cpu_ticks = table[i].cpu_ticks;
+        out[n].cpu = table[i].cpu;
         out[n].kstack_peak = table[i].kstack_peak;
         out[n].kstack_overflow = table[i].kstack_overflow;
         out[n].kstack_base = table[i].kstack_base;
@@ -4067,6 +4167,8 @@ int proc_spawn_async_prio(const char *path, int argc, const char *const *argv,
  * by proc_reap_live(). */
 void proc_sched_visit(void)
 {
+    if (sched_cpu() != 0 && sched_boot_serial)
+        return;
     int first = pick_ready(rr);
     if (first < 0) {
         /* Nothing runnable right now, but a visit is cheap and this is how a
@@ -4075,7 +4177,7 @@ void proc_sched_visit(void)
          * untouched for a later visit. If a sleeper is waiting on a timer and
          * the shell is driving us in a tight loop, sleep until the next tick so
          * a foreground `sleep` or `fg` does not burn the loop guard in a blink. */
-        proc_reap_live();
+        if (sched_cpu() == 0) proc_reap_live();
         int sleepers = 0;
         for (int i = 0; i < PROC_MAX; i++)
             if (table[i].state == PROC_BLOCKED &&
@@ -4092,8 +4194,9 @@ void proc_sched_visit(void)
     visit_slices = 0;
 
     current = first;
-    proc_publish_current();
     struct proc *p = &table[first];
+    p->cpu = sched_cpu();
+    proc_publish_current();
     PROC_SET_STATE(p, PROC_RUNNING);
     wake_account(p);
     p->slice_left = proc_quantum_ticks(p->priority);
@@ -4116,7 +4219,7 @@ void proc_sched_visit(void)
      * process, not only where a switch chooses one. */
     wakeup_deliver(p, &p->ctx);
     fpu_set_ts();                 /* FPU charge paresseusement au #NM */
-    usermode_resume(&p->ctx);
+    usermode_resume_cpu(&p->ctx, sched_cpu());
 
     /* Back only when a switch or a preempt handed the CPU home. */
     sched_active = 0;
@@ -4125,7 +4228,7 @@ void proc_sched_visit(void)
     proc_publish_current();
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
-    proc_reap_live();
+    if (sched_cpu() == 0) proc_reap_live();
 }
 
 
@@ -4158,6 +4261,11 @@ static int proc_kill_kernel_sig(int pid, int sig, const char *who)
     serial_write("\n");
 
     struct proc *v = &table[t];
+    if (v->state == PROC_RUNNING && v->cpu != sched_cpu()) {
+        v->sig_pending |= WC_KILL_BIT(sig);
+        v->sig_wait_mode = 0;
+        return 0;
+    }
     PROC_SET_STATE(v, PROC_EXITED);
     v->exit_code = -sig;
     record_exit(v->pid, -sig);

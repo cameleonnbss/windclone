@@ -37971,6 +37971,14 @@ def main():
                              need=("smp: local APIC bsp=0 cpus=1",
                                    "smp: uniprocessor mode (1 core)"))
         return
+    if sc == "smp3":
+        run_unix770_scenario(iso, shot, sc, "smp3.sh",
+                             r"smp3: ALL OK", 180, mem=1024, smp=2,
+                             need=("smp: local APIC bsp=0 cpus=2",
+                                   "smp: apic 1 online",
+                                   "smp: contention cores=2 alloc=10000 unique=10000 dup=0 free=10000",
+                                   "work0=10000 work1=10000 ok"))
+        return
     if sc == "unixpkg2":
         run_unix770_scenario(iso, shot, sc, "unixpkg2.sh",
                              r"unixpkg2: ALL OK", 120,
@@ -38267,6 +38275,7 @@ def main():
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),
             ("smp1", lambda i, s=None: run_unix770_scenario(i, s, "smp1", "smp1.sh", r"smp1: ALL OK", 180, mem=1024, smp=1)),
+            ("smp3", lambda i, s=None: run_unix770_scenario(i, s, "smp3", "smp3.sh", r"smp3: ALL OK", 180, mem=1024, smp=2)),
             ("unixpkg2", lambda i, s=None: run_unix770_scenario(i, s, "unixpkg2", "unixpkg2.sh", r"unixpkg2: ALL OK", 120, "unixpkg2_persist.sh", r"unixpkg2: PERSIST OK", 120)),
             ("unixservices", lambda i, s=None: run_unix770_scenario(i, s, "unixservices", "unixservices.sh", r"services: ALL OK", 180, "unixservices_persist.sh", r"services: PERSIST OK", 180)),
             ("unixsyslog", lambda i, s=None: run_unix770_scenario(i, s, "unixsyslog", "unixsyslog.sh", r"syslog: ALL OK", 180)),

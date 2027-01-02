@@ -702,6 +702,7 @@ struct wc_proc_info {
     uint64_t cpu_ticks;             /* 100 Hz ticks charged to this task         */
     uint64_t cpu_limit;             /* PROC_CPU_LIMIT_TICKS                      */
     uint64_t kstack_size;           /* PROC_KSTACK_SIZE                          */
+    int32_t  cpu;                   /* owning core (0 = BSP, 1 = AP)             */
 };
 
 struct wc_rtc {

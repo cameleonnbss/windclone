@@ -10,6 +10,9 @@
 #include "paging.h"
 #include "serial.h"
 #include "timer.h"
+#include "gdt.h"
+#include "idt.h"
+#include "proc.h"
 #include "string.h"
 #include <stdint.h>
 #include <stddef.h>
@@ -26,6 +29,11 @@ extern const uint8_t _binary_smp_trampoline_bin_end[];
 #define LAPIC_SVR   0x0F0
 #define LAPIC_ICRLO 0x300
 #define LAPIC_ICRHI 0x310
+#define LAPIC_TIMER_LVT 0x320
+#define LAPIC_TIMER_ICR 0x380
+#define LAPIC_TIMER_CCR 0x390
+#define LAPIC_TIMER_DIV 0x3E0
+#define AP_TIMER_VECTOR 48
 
 static volatile uint32_t *lapic;
 static uint32_t cpu_apic[SMP_MAX_CPUS];
@@ -33,6 +41,7 @@ static int cpu_n = 1;
 static int cpu_online[SMP_MAX_CPUS];
 static uint64_t core_work[SMP_MAX_CPUS];
 static uint64_t core_ticks[SMP_MAX_CPUS];
+static uint64_t core_busy[SMP_MAX_CPUS];
 static int smp_up;
 
 static uint8_t ap_stacks[SMP_MAX_CPUS][16 * 1024] __attribute__((aligned(16)));
@@ -85,6 +94,21 @@ uint64_t smp_core_ticks(int index)
     if (index < 0 || index >= SMP_MAX_CPUS)
         return 0;
     return core_ticks[index];
+}
+uint64_t smp_core_busy(int index)
+{
+    if (index < 0 || index >= SMP_MAX_CPUS)
+        return 0;
+    return core_busy[index];
+}
+void smp_busy_tick(int cpu)
+{
+    if (cpu >= 0 && cpu < SMP_MAX_CPUS)
+        core_busy[cpu]++;
+}
+void smp_eoi(void)
+{
+    lapic_write(LAPIC_EOI, 0);
 }
 void smp_tick(int cpu)
 {
@@ -280,6 +304,23 @@ static void contention_free(int cpu)
     contention_done[cpu] = 1;
 }
 
+static void ap_timer_start(void)
+{
+    lapic_write(LAPIC_SVR, 0x1FFu);
+    lapic_write(LAPIC_TIMER_DIV, 0x3u);          /* divide by 16 */
+    lapic_write(LAPIC_TIMER_LVT, AP_TIMER_VECTOR | (1u << 17)); /* periodic */
+    lapic_write(LAPIC_TIMER_ICR, 0xFFFFFFFFu);
+    uint64_t start = timer_ms();
+    while (timer_ms() - start < 20)
+        cpu_relax();
+    uint32_t rem = lapic_read(LAPIC_TIMER_CCR);
+    uint32_t elapsed = 0xFFFFFFFFu - rem;
+    uint32_t per10 = elapsed / 2;                /* 20 ms -> 10 ms tick */
+    if (per10 == 0)
+        per10 = 625000u;
+    lapic_write(LAPIC_TIMER_ICR, per10);
+}
+
 void smp_ap_entry(uint64_t cpu64)
 {
     int cpu = (int)cpu64;
@@ -295,9 +336,21 @@ void smp_ap_entry(uint64_t cpu64)
     contention_free(cpu);
     while (!contention_release)
         cpu_relax();
-    /* Le coeur rendu au repos reste en veille, interruptions masquees. */
-    for (;;)
-        __asm__ volatile("cli; hlt");
+
+    /* Le coeur secondaire entre dans l'ordonnanceur: GDT/TSS/IDT propres,
+     * horloge LAPIC locale, puis boucle de visite. */
+    gdt_init_cpu(cpu);
+    idt_load_cpu();
+    gdt_set_irq_stack_top(gdt_boot_stack_top());
+    ap_timer_start();
+    __asm__ volatile("sti" ::: "memory");
+    for (;;) {
+        proc_sched_visit();
+        if (!proc_cpu_has_ready(cpu))
+            __asm__ volatile("sti; hlt" ::: "memory");
+        else
+            __asm__ volatile("pause" ::: "memory");
+    }
 }
 
 static void ap_init(int idx)

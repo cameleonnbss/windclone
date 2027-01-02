@@ -15,8 +15,10 @@
 #define GDT_USER_DS   0x18      /* | 3 at use time -> 0x1B */
 #define GDT_USER_CS   0x20      /* | 3 at use time -> 0x23 */
 #define GDT_TSS_SELECTOR 0x28
+#define GDT_TSS_SELECTOR_CPU(c) (0x28 + (c) * 16)
 
 void gdt_init(void);     /* install our GDT + TSS, then verify CS */
+void gdt_init_cpu(int cpu); /* reload GDT and load this CPU's TSS */
 void gdt_report(void);   /* dump the live GDT + selectors to serial */
 
 /* The stack the CPU switches to on an interrupt taken from ring 3. gdt_init()
