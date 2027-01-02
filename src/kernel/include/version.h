@@ -190,5 +190,9 @@
 /* 0.1.933 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
  * par face (ciel froide, blocs chauds), brouillard de distance a 64 %,
  * textures SSAA trilineaires des le mip 0 ; rebase sur main 0.1.932. */
-#define WC_VERSION "0.1.933"
+/* 0.1.936 : applis Windows 11, Horloge : sessions de concentration (duree de
+ * travail et de pause, pause/reprise, notification et bip a la fin, compteurs
+ * focus.dur/focus.rem_cs/focus.state/focus.sessions persistes dans /horloge.ini
+ * et restaures apres redemarrage). */
+#define WC_VERSION "0.1.936"
 #endif
