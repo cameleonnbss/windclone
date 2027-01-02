@@ -11787,7 +11787,7 @@ int desktop_key_char(int ch)
      * ever open. */
     {
         int df = focused();
-        if (df >= 0 && wins[df].open && wins[df].kind == WIN_DEVMGR) {
+        if (df >= 0 && wins[df].open && wins[df].kind == WIN_DEVMGR && !run_open) {
             devmgr_key(ch);
             if (!devmgr_active()) close_window(df); else painted_once = 0;
             return 1;
