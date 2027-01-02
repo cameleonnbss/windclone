@@ -3120,11 +3120,14 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_FSYNC: {
         struct proc *curp = proc_current_proc();
         int fd = fd_arg(f->rdi);
+        struct pfd *pf = curp != NULL ? fds_get(curp->fds, fd) : NULL;
         if (curp == NULL || fd < 0 || fd >= PROC_FD_MAX ||
             curp->fds[fd].kind == PFD_FREE)
             f->rax = (uint64_t)(int64_t)WC_EBADF;
+        else if (pf != NULL && pf->kind == PFD_VFS)
+            f->rax = (uint64_t)vfs_fsync(pf->arg);
         else
-            f->rax = 0;             /* VFS writes are immediate in RAM */
+            f->rax = 0;
         break;
     }
 

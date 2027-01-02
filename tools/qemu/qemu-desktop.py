@@ -14671,8 +14671,12 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         args += ["-drive", "file=%s,format=raw%s" %
                  (disk, ",if=ide,index=0" if extra_disks else "")]
     if extra_disks:
-        for idx, ed in enumerate(extra_disks, start=1):
-            args += ["-drive", "file=%s,format=raw,if=ide,index=%d" % (ed, idx)]
+        # index 2 is the secondary master, taken by -cdrom; extra disks use
+        # primary slave (1) then secondary slave (3).
+        ide_slots = [1, 3]
+        for idx, ed in enumerate(extra_disks):
+            slot = ide_slots[idx] if idx < len(ide_slots) else idx + 1
+            args += ["-drive", "file=%s,format=raw,if=ide,index=%d" % (ed, slot)]
     if audio_wav:
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
@@ -17204,6 +17208,123 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
     finally:
         LOG = log0
 
+
+
+def _ext2_tool(*names):
+    for n in names:
+        if os.path.isabs(n) and os.path.exists(n):
+            return n
+        w = shutil.which(n)
+        if w:
+            return w
+    raise SystemExit("ext2rw: missing host tool %s" % names[0])
+
+
+def make_ext2_rw_image(path, label, files, dirs=(), links=()):
+    """Build a real ext2 image with mke2fs, populate it with debugfs."""
+    mke2fs = _ext2_tool("/usr/sbin/mke2fs", "/sbin/mke2fs", "mke2fs",
+                        "/usr/sbin/mkfs.ext2", "mkfs.ext2")
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    with open(path, "wb") as fh:
+        fh.truncate(8 * 1024 * 1024)
+    subprocess.run([mke2fs, "-q", "-t", "ext2", "-b", "1024", "-F",
+                    "-L", label, path], check=True)
+    work = path + ".work"
+    try:
+        os.makedirs(work, exist_ok=True)
+        for d in dirs:
+            subprocess.run([debugfs, "-w", "-R", "mkdir " + d, path],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        for name, data in files.items():
+            src = os.path.join(work, name.replace("/", "_"))
+            with open(src, "wb") as fh:
+                fh.write(data)
+            subprocess.run([debugfs, "-w", "-R", "write %s %s" % (src, name),
+                            path], check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        for name, target in links:
+            subprocess.run([debugfs, "-w", "-R",
+                            "symlink %s %s" % (name, target), path],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    subprocess.run([_ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck"),
+                    "-fn", path], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+def _ext2_host_check(cmd, img, want):
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    r = subprocess.run([debugfs, "-R", cmd, img], capture_output=True)
+    if want not in r.stdout:
+        raise SystemExit("ext2rw: host check %r missing %r on %s" %
+                         (cmd, want, img))
+
+
+def run_ext2rw_scenario(iso, shot=None):
+    """Real ext2 disk proof (0.1.928): two real ext2 images attached as data
+    disks /dev/sdb and /dev/sdc, mounted at boot from /etc/fstab, exercised
+    via /tmp/ext2rw.sh, then checked on the host with e2fsck and debugfs."""
+    disk = _fresh_disk("ext2rw")
+    img_a = "/tmp/wc-ext2rw-a.img"
+    img_b = "/tmp/wc-ext2rw-b.img"
+    pattern = bytes(((i * 37 + 11) & 0xff) for i in range(12345))
+    make_ext2_rw_image(img_a, "WCEXT2A",
+                       {"readme.txt": b"hello ext2\n",
+                        "data/pattern.bin": pattern},
+                       dirs=("data",), links=(("link.txt", "readme.txt"),))
+    make_ext2_rw_image(img_b, "WCEXT2B",
+                       {"bonly.txt": b"seulement-disque-B"})
+    log, monp, qmpp = ("/tmp/wc-ext2rw.log", "/tmp/wc-ext2rw-mon",
+                       "/tmp/wc-ext2rw-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img_a, img_b], mem=1024)
+    try:
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/ext2rw.sh\n")
+        mark, _ = wait_serial_after(mark, r"ext2rw: ALL OK", 300)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    for img in (img_a, img_b):
+        r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+        if r.returncode != 0:
+            raise SystemExit("ext2rw: e2fsck failed on %s\n%s" %
+                             (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /readme.txt", img_a, b"hello ext2")
+    _ext2_host_check("cat /docs/inside.txt", img_a, b"inside-data")
+    _ext2_host_check("cat /fsynced.txt", img_a, b"FSYNCQEMU-928")
+    _ext2_host_check("cat /same.txt", img_a, b"DISK-A-NOUVEAU")
+    _ext2_host_check("cat /same.txt", img_b, b"DISK-B-928-EXT2")
+    _ext2_host_check("cat /bonly.txt", img_b, b"seulement-disque-B")
+    _ext2_host_check("cat /trunc.txt", img_a, b"0123")
+    _ext2_host_check("cat /data/pattern.bin", img_a, pattern)
+    _ext2_host_check("stat /link.txt", img_a, b'Fast link dest: "readme.txt"')
+    _ext2_host_check("stat /mega.bin", img_a, b"Size: 1048576")
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    for gone in ("work.txt", "moved.txt", "fill.bin", "rodeny.txt"):
+        rr = subprocess.run([debugfs, "-R", "stat /" + gone, img_a],
+                            capture_output=True)
+        if b"Inode:" in rr.stdout:
+            raise SystemExit("ext2rw: deleted file still present: " + gone)
+    print("    ok: ext2rw -> sh /tmp/ext2rw.sh (ALL OK), e2fsck clean, "
+          "debugfs contents + two disks + 1 MiB + fsync OK")
 
 def run_unixfat_scenario(iso, shot=None):
     """Real FAT16 disk proof (0.1.764): boots a 16 MiB FAT16 superfloppy as the
@@ -38253,6 +38374,9 @@ def main():
                                    "smp: contention cores=2 alloc=10000 unique=10000 dup=0 free=10000",
                                    "work0=10000 work1=10000 ok"))
         return
+    if sc == "ext2rw":
+        run_ext2rw_scenario(iso, shot)
+        return
     if sc == "smp1":
         run_unix770_scenario(iso, shot, sc, "smp1.sh",
                              r"smp1: ALL OK", 180, mem=1024, smp=1,
@@ -38555,6 +38679,7 @@ def main():
             ("unixpkupgrade", lambda i, s=None: run_unix770_scenario(i, s, "unixpkupgrade", "pkgupgrade.sh", r"pkgupgrade: ALL OK", 120, "pkgupgrade_persist.sh", r"pkgupgrade: PERSIST OK", 120)),
             ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
+            ("ext2rw", lambda i, s=None: run_ext2rw_scenario(i, s)),
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
             ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
             ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),

@@ -29,12 +29,19 @@
 #include "devfs.h"
 #include "ata.h"
 #include "spinlock.h"
+#include "ext2dev.h"
+#include "ext2.h"
 
 /* Verrou de la table globale des fichiers ouverts (0.1.910). */
 static spinlock_t vfs_lock = SPINLOCK_INIT;
 
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid);
 static void console_write(int fd, const void *buf, uint64_t len);
+static const struct wc_mount *ext2_mount_for_path(const char *path,
+                                                  const char **rel_out);
+static struct ext2_fs *ext2_fs_of(const struct wc_mount *m);
+static int64_t ext2_wc_stat(const struct wc_mount *m, uint32_t ino,
+                            int nofollow, struct wc_stat *st);
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -56,6 +63,9 @@ struct open_file {
     int             fat;       /* 1 = backed by a FAT volume */
     int             fat_vol;
     int             fat_dirty;
+    int             ext2;      /* 1 = descripteur sur un montage ext2        */
+    int             ext2_mnt;  /* handle ext2dev du montage                   */
+    uint32_t        ext2_ino;  /* inode ext2 ouvert                           */
     int             refs;      /* descriptor references (dup/fork share it) */
     int             procfs;    /* 1 = virtual /proc or /sys file               */
     int             dev;       /* virtual /dev char device kind (0=none)       */
@@ -351,6 +361,17 @@ int64_t vfs_symlink(const char *target, const char *linkpath)
 {
     if (target == NULL || target[0] == '\0' || linkpath == NULL || linkpath[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(linkpath, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t cuid = 0, cgid = 0;
+            vfs_current_ids(&cuid, &cgid);
+            if (efs == NULL || erel[0] == '\0') return WC_EINVAL;
+            return ext2_symlink(efs, target, erel, cuid, cgid);
+        }
+    }
     if (link_find(linkpath) >= 0 || unixfs_exists(linkpath) || procfs_exists(linkpath))
         return WC_EEXIST;
     int64_t lr = link_add(linkpath, target, 1);
@@ -370,6 +391,19 @@ int64_t vfs_link(const char *oldpath, const char *newpath)
 {
     if (oldpath == NULL || oldpath[0] == '\0' || newpath == NULL || newpath[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *orel = NULL, *nrel = NULL;
+        const struct wc_mount *om = ext2_mount_for_path(oldpath, &orel);
+        const struct wc_mount *nm = ext2_mount_for_path(newpath, &nrel);
+        if (om != NULL || nm != NULL) {
+            if (om == NULL || nm == NULL || om->ext2 != nm->ext2)
+                return WC_EINVAL;
+            struct ext2_fs *efs = ext2_fs_of(om);
+            if (efs == NULL || orel[0] == '\0' || nrel[0] == '\0')
+                return WC_EINVAL;
+            return ext2_link(efs, orel, nrel);
+        }
+    }
     char resolved[512];
     int rr = vfs_resolve_links(oldpath, resolved, sizeof resolved, 1);
     if (rr < 0)
@@ -392,6 +426,27 @@ int64_t vfs_readlink(const char *path, char *buf, size_t cap)
 {
     if (path != NULL && procfs_islink(path))
         return procfs_readlink(path, buf, cap);
+    if (path != NULL) {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL || erel[0] == '\0') return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 0, &ino);
+            if (lr < 0) return lr;
+            char tgt[EXT2_PATH_MAX];
+            int tl = ext2_readlink(efs, ino, tgt, sizeof tgt);
+            if (tl < 0) return tl;
+            if (buf == NULL || cap == 0)
+                return WC_EINVAL;
+            size_t n = (size_t)tl;
+            if (n >= cap) n = cap - 1;
+            memcpy(buf, tgt, n);
+            buf[n] = '\0';
+            return (int64_t)tl;
+        }
+    }
     int li = link_find(path);
     if (li < 0 || !links[li].symlink)
         return WC_EINVAL;
@@ -409,6 +464,18 @@ int64_t vfs_lstat(const char *path, struct wc_stat *st)
 {
     if (path == NULL || path[0] == '\0' || st == NULL)
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL) return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 0, &ino);
+            if (lr < 0) return lr;
+            return ext2_wc_stat(em, ino, 1, st);
+        }
+    }
     if (procfs_islink(path)) {
         char tgt[160];
         int64_t n = procfs_readlink(path, tgt, sizeof tgt);
@@ -574,6 +641,202 @@ static int path_readonly(const char *path)
     return best != NULL && best->readonly;
 }
 
+
+/* --- ext2 : montages, descripteurs et metadonnees (0.1.928) ------------- */
+static const struct wc_mount *ext2_mount_for_path(const char *path,
+                                                  const char **rel_out)
+{
+    if (path == NULL || path[0] != '/')
+        return NULL;
+    const struct wc_mount *best = NULL;
+    size_t best_len = 0;
+    for (int i = 0; i < mount_count(); i++) {
+        const struct wc_mount *m = mount_at(i);
+        if (m == NULL || m->ext2 < 0)
+            continue;
+        size_t ml = strlen(m->path);
+        if (ml > best_len && strncmp(path, m->path, ml) == 0 &&
+            (path[ml] == '\0' || path[ml] == '/')) {
+            best = m;
+            best_len = ml;
+        }
+    }
+    if (best == NULL)
+        return NULL;
+    const char *r = path + best_len;
+    while (*r == '/')
+        r++;
+    if (rel_out != NULL)
+        *rel_out = r;
+    return best;
+}
+
+static struct ext2_fs *ext2_fs_of(const struct wc_mount *m)
+{
+    return m != NULL && m->ext2 >= 0 ? ext2dev_fs(m->ext2) : NULL;
+}
+
+static int64_t ext2_wc_stat(const struct wc_mount *m, uint32_t ino,
+                            int nofollow, struct wc_stat *st)
+{
+    struct ext2_fs *fs = ext2_fs_of(m);
+    if (fs == NULL)
+        return WC_EINVAL;
+    struct ext2_stat es;
+    int r = ext2_stat_ino(fs, ino, &es);
+    if (r < 0)
+        return r;
+    memset(st, 0, sizeof *st);
+    st->size = es.size;
+    st->mode = es.mode;
+    st->mtime = es.mtime;
+    st->ctime = es.ctime;
+    st->atime = es.atime;
+    st->uid = es.uid;
+    st->gid = es.gid;
+    st->ino = es.ino;
+    st->nlink = es.links;
+    st->blocks = (uint64_t)es.blocks512 * 512ULL;
+    uint32_t kind = es.mode & EXT2_S_IFMT;
+    if (kind == EXT2_S_IFDIR) {
+        st->type = WC_ENTRY_DIR;
+        st->size = 0;
+    } else if (kind == EXT2_S_IFLNK && nofollow) {
+        st->type = WC_ENTRY_LINK;
+    } else {
+        st->type = 0;
+    }
+    return 0;
+}
+
+static int64_t ext2_vfs_open_flags(const struct wc_mount *m, const char *rel,
+                                   uint64_t flags, const char *full)
+{
+    struct ext2_fs *fs = ext2_fs_of(m);
+    if (fs == NULL)
+        return WC_EINVAL;
+    const uint64_t mode = flags & WC_O_ACCMODE;
+    const int want_write = mode != WC_O_RDONLY;
+    const int create = (flags & WC_O_CREAT) != 0;
+    const int excl   = (flags & WC_O_EXCL) != 0;
+    const int trunc  = (flags & WC_O_TRUNC) != 0;
+    const int append = (flags & WC_O_APPEND) != 0;
+    const int dirflag = (flags & WC_O_DIRECTORY) != 0;
+
+    uint32_t ino = 0;
+    int lr = ext2_lookup(fs, rel, 1, &ino);
+    int exists = (lr == 0);
+    if (lr < 0 && lr != WC_ENOENT)
+        return lr;
+    if (exists) {
+        struct ext2_stat es;
+        int r = ext2_stat_ino(fs, ino, &es);
+        if (r < 0)
+            return r;
+        uint32_t kind = es.mode & EXT2_S_IFMT;
+        if (kind == EXT2_S_IFDIR) {
+            if (!dirflag)
+                return WC_EISDIR;
+            if (want_write)
+                return WC_EISDIR;
+            if (create && excl)
+                return WC_EEXIST;
+            struct open_file *df = reserve();
+            if (df == NULL)
+                return WC_EMFILE;
+            df->refs = 1;
+            df->owner = vfs_owner();
+            df->tidx = -1;
+            df->gen = 0;
+            df->ext2 = 1;
+            df->ext2_mnt = m->ext2;
+            df->ext2_ino = ino;
+            df->isdir = 1;
+            df->size = 0;
+            size_t dn = strlen(full);
+            if (dn >= sizeof df->dir_path) {
+                df->used = 0; live--;
+                return WC_ENAMETOOLONG;
+            }
+            memcpy(df->dir_path, full, dn + 1);
+            set_open_path(df, full);
+            df->inode = inode_get(full, WC_INODE_DIR);
+            return (int64_t)(3 + (int)(df - slots));
+        }
+        if (dirflag)
+            return WC_ENOTDIR;
+        if (create && excl)
+            return WC_EEXIST;
+        if (want_write && m->readonly)
+            return WC_EROFS;
+        if (trunc && want_write) {
+            int tr = ext2_truncate(fs, ino, 0);
+            if (tr < 0)
+                return tr;
+        }
+    } else {
+        if (!create || dirflag)
+            return dirflag ? WC_ENOENT : WC_ENOENT;
+        if (m->readonly)
+            return WC_EROFS;
+        uint32_t cuid = 0, cgid = 0;
+        vfs_current_ids(&cuid, &cgid);
+        struct proc *cp = proc_current_proc();
+        uint32_t um = cp ? (cp->umask & 0777u) : 0u;
+        int cr = ext2_create(fs, rel, 0666u & ~um, cuid, cgid, &ino);
+        if (cr < 0)
+            return cr;
+    }
+    struct open_file *f = reserve();
+    if (f == NULL) {
+        if (!exists && create)
+            (void)ext2_unlink(fs, rel, 0);
+        return WC_EMFILE;
+    }
+    struct ext2_stat es;
+    int sr = ext2_stat_ino(fs, ino, &es);
+    if (sr < 0) {
+        f->used = 0; live--;
+        return sr;
+    }
+    f->refs = 1;
+    f->owner = vfs_owner();
+    f->data = NULL;
+    f->writable = want_write ? (uint8_t *)1 : NULL;
+    f->tidx = -1;
+    f->gen = 0;
+    f->ext2 = 1;
+    f->ext2_mnt = m->ext2;
+    f->ext2_ino = ino;
+    f->size = es.size;
+    f->offset = (append && want_write) ? es.size : 0;
+    f->append = append && want_write;
+    set_open_path(f, full);
+    f->inode = inode_get(full, WC_INODE_FILE);
+    return (int64_t)(3 + (int)(f - slots));
+}
+
+static void fs_type_set(struct wc_statfs *st, const char *type);
+static int64_t statfs_ext2_mount(const struct wc_mount *m, struct wc_statfs *st)
+{
+    struct ext2_fs *fs = ext2_fs_of(m);
+    if (fs == NULL)
+        return WC_EINVAL;
+    struct ext2_info info;
+    int r = ext2_statfs(fs, &info);
+    if (r < 0)
+        return r;
+    fs_type_set(st, "ext2");
+    st->bsize = info.block_size;
+    st->blocks = info.blocks_count;
+    st->bfree = info.free_blocks;
+    st->bavail = info.free_blocks;
+    st->files = info.inodes_count;
+    st->ffree = info.free_inodes;
+    st->namelen = info.max_name;
+    return 0;
+}
+
 /* Real runtime mounts: tmpfs bind layers on existing directories.  The
  * kernel mount table drives /proc/mounts and mount(8); unmounting removes
  * every tmpfs entry and link that lived under the mount point. */
@@ -595,6 +858,22 @@ int vfs_mount_flags(const char *source, const char *target, const char *fstype,
         uint32_t start = 0, sectors = 0;
         if (disk_find_dev(source, &slot, &start, &sectors, &is_part) != 0)
             return WC_ENOENT;
+        int want_ext2 = (strcmp(fstype, "ext2") == 0 ||
+                         strcmp(fstype, "ext2fs") == 0);
+        int want_auto = (strcmp(fstype, "auto") == 0);
+        if (want_ext2 || want_auto) {
+            int eh = ext2dev_mount(slot, start, sectors, readonly ? 1 : 0);
+            if (eh >= 0) {
+                if (mount_add_ext2(target, "ext2", source, readonly ? 1 : 0,
+                                   eh) != 0) {
+                    ext2dev_umount(eh);
+                    return WC_ENOSPC;
+                }
+                return 0;
+            }
+            if (want_ext2)
+                return eh;
+        }
         int fi = -1;
         for (int i = 0; i < fat_volume_count(); i++) {
             struct fat_vol *v = fat_volume_at(i);
@@ -674,6 +953,8 @@ int vfs_remount(const char *target, int readonly)
         if (fv != NULL)
             fv->read_only = readonly ? 1 : 0;
     }
+    if (m->ext2 >= 0)
+        ext2dev_set_readonly(m->ext2, readonly ? 1 : 0);
     if (mount_set_readonly(target, readonly ? 1 : 0) != 0)
         return WC_EINVAL;
     return 0;
@@ -693,6 +974,12 @@ int vfs_umount(const char *target, int lazy)
     if (!lazy && proc_any_cwd_under(target))
         return WC_EBUSY;
     if (m->fat_vol >= 0) {
+        if (mount_remove(target) != 0)
+            return WC_EINVAL;
+        return 0;
+    }
+    if (m->ext2 >= 0) {
+        ext2dev_umount(m->ext2);
         if (mount_remove(target) != 0)
             return WC_EINVAL;
         return 0;
@@ -757,6 +1044,13 @@ static uint64_t current_size(const struct open_file *f)
         return procfs_size(f->proc_path);
     if (f->fat)
         return f->size;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        struct ext2_stat es;
+        if (efs != NULL && ext2_stat_ino(efs, f->ext2_ino, &es) == 0)
+            return es.size;
+        return f->size;
+    }
     return f->tidx >= 0 ? tmpfs_size(f->tidx) : f->size;
 }
 
@@ -1025,6 +1319,12 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         fp++;
     }
     full_path[fp] = '\0';
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL)
+            return ext2_vfs_open_flags(em, erel, flags, full_path);
+    }
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0)
         return rr;
@@ -1301,6 +1601,12 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
         return WC_EISDIR;
     if (buf == NULL)
         return WC_EFAULT;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL)
+            return WC_EBADF;
+        return ext2_read(efs, f->ext2_ino, off, buf, len);
+    }
 
     /* A read past the end is 0 bytes, not an error: that is how a caller
      * loop finds EOF without special-casing the last chunk. */
@@ -1505,6 +1811,8 @@ int vfs_writable(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
+    if (ext2_mount_for_path(path, NULL) != NULL)
+        return 1;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1519,6 +1827,16 @@ int vfs_exists(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL) return 0;
+            return ext2_lookup(efs, erel, 1, &ino) == 0 ? 1 : 0;
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1548,6 +1866,19 @@ uint64_t vfs_mtime(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            struct ext2_stat es;
+            if (efs != NULL && ext2_lookup(efs, erel, 1, &ino) == 0 &&
+                ext2_stat_ino(efs, ino, &es) == 0)
+                return es.mtime;
+            return 0;
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1605,6 +1936,19 @@ uint64_t vfs_ctime(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            struct ext2_stat es;
+            if (efs != NULL && ext2_lookup(efs, erel, 1, &ino) == 0 &&
+                ext2_stat_ino(efs, ino, &es) == 0)
+                return es.ctime;
+            return 0;
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1773,6 +2117,19 @@ int64_t vfs_truncate(const char *path, uint64_t len)
         return WC_EINVAL;
     if (path_readonly(path))
         return WC_EROFS;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL) return WC_EINVAL;
+            if (erel[0] == '\0') return WC_EISDIR;
+            int lr = ext2_lookup(efs, erel, 1, &ino);
+            if (lr < 0) return lr;
+            return ext2_truncate(efs, ino, len);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -1802,6 +2159,17 @@ int64_t vfs_ftruncate(int fd, uint64_t len)
     struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->ext2) {
+        if (f->writable == NULL)
+            return WC_EBADF;
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL)
+            return WC_EBADF;
+        int64_t er = ext2_truncate(efs, f->ext2_ino, len);
+        if (er == 0 && f->offset > len)
+            f->offset = len;
+        return er;
+    }
     if (f->tidx < 0 || f->fat || f->procfs || f->dev)
         return WC_EPERM;
     if (f->writable == NULL)
@@ -1914,6 +2282,21 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
         f->offset += n;
         return (int64_t)n;
     }
+    if (f->ext2) {
+        if (f->writable == NULL)
+            return WC_EBADF;
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL)
+            return WC_EBADF;
+        if (f->append)
+            f->offset = current_size(f);
+        int64_t er = ext2_write(efs, f->ext2_ino, f->offset, buf, len);
+        if (er > 0) {
+            f->offset += (uint64_t)er;
+            f->size = f->offset;
+        }
+        return er;
+    }
     if (f->writable == NULL)
         return WC_EBADF;      /* read-only object or read-only open */
     if (f->append)
@@ -1944,6 +2327,16 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
 }
 
 static int64_t vfs_close_locked(struct open_file *f);
+
+int64_t vfs_fsync(int fd)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (!f->ext2)
+        return 0;
+    return ext2dev_sync(f->ext2_mnt);
+}
 
 int64_t vfs_close(int fd)
 {
@@ -1989,6 +2382,9 @@ static int64_t vfs_close_locked(struct open_file *f)
     f->size = f->offset = 0;
     f->fat = 0;
     f->fat_dirty = 0;
+    f->ext2 = 0;
+    f->ext2_mnt = -1;
+    f->ext2_ino = 0;
     f->refs = 0;
     f->procfs = 0;
     f->dev = 0;
@@ -2089,6 +2485,16 @@ int64_t vfs_remove(const char *path)
         return WC_EINVAL;
     if (path_readonly(path))
         return WC_EROFS;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            if (efs == NULL) return WC_EINVAL;
+            if (erel[0] == '\0') return WC_EPERM;
+            return ext2_unlink(efs, erel, 0);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2150,6 +2556,16 @@ int64_t vfs_rmdir(const char *path)
         return WC_EINVAL;
     if (path_readonly(path))
         return WC_EROFS;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            if (efs == NULL) return WC_EINVAL;
+            if (erel[0] == '\0') return WC_EBUSY;
+            return ext2_unlink(efs, erel, 1);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2196,6 +2612,20 @@ int64_t vfs_mkdir(const char *path)
         return WC_EROFS;
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            if (efs == NULL) return WC_EINVAL;
+            if (erel[0] == '\0') return WC_EEXIST;
+            uint32_t cuid = 0, cgid = 0;
+            vfs_current_ids(&cuid, &cgid);
+            struct proc *cp = proc_current_proc();
+            uint32_t um = cp ? (cp->umask & 0777u) : 0u;
+            return ext2_mkdir(efs, erel, 0777u & ~um, cuid, cgid, NULL);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2342,6 +2772,18 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
 {
     if (path == NULL || path[0] == '\0' || st == NULL)
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL) return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 1, &ino);
+            if (lr < 0) return lr;
+            return ext2_wc_stat(em, ino, 0, st);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2420,6 +2862,12 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st)
     if (path == NULL || path[0] == '\0' || st == NULL)
         return WC_EINVAL;
     memset(st, 0, sizeof *st);
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL)
+            return statfs_ext2_mount(em, st);
+    }
     st->bsize = 4096;
     st->namelen = WC_NAME_MAX - 1;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
@@ -2483,6 +2931,21 @@ int64_t vfs_fstatfs(int fd, struct wc_statfs *st)
     memset(st, 0, sizeof *st);
     st->bsize = 4096;
     st->namelen = WC_NAME_MAX - 1;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL) return WC_EBADF;
+        struct ext2_info info;
+        if (ext2_statfs(efs, &info) < 0) return WC_EBADF;
+        fs_type_set(st, "ext2");
+        st->bsize = info.block_size;
+        st->blocks = info.blocks_count;
+        st->bfree = info.free_blocks;
+        st->bavail = info.free_blocks;
+        st->files = info.inodes_count;
+        st->ffree = info.free_inodes;
+        st->namelen = info.max_name;
+        return 0;
+    }
     if (f->fat)
         return statfs_fat(f->fat_vol, st);
     if (f->isdir) {
@@ -2520,6 +2983,18 @@ int64_t vfs_chmod(const char *path, uint32_t mode)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL || erel[0] == '\0') return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 1, &ino);
+            if (lr < 0) return lr;
+            return ext2_chmod(efs, ino, mode);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2551,6 +3026,18 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL || erel[0] == '\0') return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 1, &ino);
+            if (lr < 0) return lr;
+            return ext2_chown(efs, ino, uid, gid);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2583,6 +3070,18 @@ int64_t vfs_lchown(const char *path, uint32_t uid, uint32_t gid)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL || erel[0] == '\0') return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 0, &ino);
+            if (lr < 0) return lr;
+            return ext2_chown(efs, ino, uid, gid);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -2735,6 +3234,22 @@ int64_t vfs_fstat(int fd, struct wc_stat *st)
         return WC_EBADF;
     if (st == NULL)
         return WC_EINVAL;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL) return WC_EBADF;
+        struct ext2_stat es;
+        if (ext2_stat_ino(efs, f->ext2_ino, &es) < 0) return WC_EBADF;
+        memset(st, 0, sizeof *st);
+        st->size = es.size;
+        st->mode = es.mode;
+        st->mtime = es.mtime; st->ctime = es.ctime; st->atime = es.atime;
+        st->uid = es.uid; st->gid = es.gid; st->ino = es.ino;
+        st->nlink = es.links;
+        st->blocks = (uint64_t)es.blocks512 * 512ULL;
+        st->type = (es.mode & EXT2_S_IFMT) == EXT2_S_IFDIR ? WC_ENTRY_DIR : 0;
+        if (st->type == WC_ENTRY_DIR) st->size = 0;
+        return 0;
+    }
     if (f->isdir)
         return vfs_lstat(f->dir_path, st);
     if (f->fat)
@@ -2751,6 +3266,11 @@ int64_t vfs_fchmod(int fd, uint32_t mode)
     struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL) return WC_EBADF;
+        return ext2_chmod(efs, f->ext2_ino, mode);
+    }
     if (f->fat)
         return WC_ENOSYS;
     if (f->isdir)
@@ -2765,6 +3285,11 @@ int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid)
     struct open_file *f = live_file(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->ext2) {
+        struct ext2_fs *efs = ext2dev_fs(f->ext2_mnt);
+        if (efs == NULL) return WC_EBADF;
+        return ext2_chown(efs, f->ext2_ino, uid, gid);
+    }
     if (f->fat)
         return WC_ENOSYS;
     if (f->isdir)
@@ -2796,6 +3321,34 @@ int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
 {
     if (path == NULL || path[0] == '\0' || out == NULL)
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t dino = 0;
+            if (efs == NULL) return WC_EINVAL;
+            int lr = ext2_lookup(efs, erel, 1, &dino);
+            if (lr < 0) return lr;
+            char nm[EXT2_NAME_MAX];
+            uint32_t ci = 0, cm = 0;
+            uint64_t cs = 0;
+            int rr = ext2_readdir(efs, dino, (uint32_t)index, nm, sizeof nm,
+                                  &ci, &cm, &cs);
+            if (rr < 0) return rr;
+            memset(out, 0, sizeof *out);
+            size_t l = strlen(nm);
+            if (l > WC_NAME_MAX - 1) l = WC_NAME_MAX - 1;
+            memcpy(out->name, nm, l);
+            out->name[l] = '\0';
+            out->namelen = l;
+            uint32_t kind = cm & EXT2_S_IFMT;
+            out->size = kind == EXT2_S_IFDIR ? 0 : cs;
+            out->flags = kind == EXT2_S_IFDIR ? WC_ENTRY_DIR :
+                         kind == EXT2_S_IFLNK ? WC_ENTRY_LINK : 0;
+            return 0;
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -3127,6 +3680,20 @@ int vfs_isdir(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            struct ext2_fs *efs = ext2_fs_of(em);
+            uint32_t ino = 0;
+            if (efs == NULL) return -1;
+            int lr = ext2_lookup(efs, erel, 1, &ino);
+            if (lr < 0) return -1;
+            struct ext2_stat es;
+            if (ext2_stat_ino(efs, ino, &es) < 0) return -1;
+            return (es.mode & EXT2_S_IFMT) == EXT2_S_IFDIR ? 1 : 0;
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -3184,10 +3751,53 @@ static int64_t remove_tmpfs_tree(const char *path)
     return vfs_remove(norm);
 }
 
+static int64_t ext2_remove_tree_m(const struct wc_mount *m, const char *rel,
+                                  int depth)
+{
+    if (depth > 16)
+        return WC_ELOOP;
+    struct ext2_fs *efs = ext2_fs_of(m);
+    if (efs == NULL) return WC_EINVAL;
+    uint32_t ino = 0;
+    int lr = ext2_lookup(efs, rel, 0, &ino);
+    if (lr < 0) return lr;
+    struct ext2_stat es;
+    int sr = ext2_stat_ino(efs, ino, &es);
+    if (sr < 0) return sr;
+    if ((es.mode & EXT2_S_IFMT) != EXT2_S_IFDIR)
+        return ext2_unlink(efs, rel, 0);
+    for (uint32_t i = 0; i < 512; i++) {
+        char nm[EXT2_NAME_MAX];
+        uint32_t ci = 0, cm = 0;
+        uint64_t cs = 0;
+        int rr = ext2_readdir(efs, ino, i, nm, sizeof nm, &ci, &cm, &cs);
+        if (rr < 0) break;
+        char child[EXT2_PATH_MAX];
+        size_t rl = strlen(rel), nl = strlen(nm);
+        if (rl + 1 + nl >= sizeof child)
+            return WC_ENAMETOOLONG;
+        memcpy(child, rel, rl);
+        child[rl] = '/';
+        memcpy(child + rl + 1, nm, nl + 1);
+        int64_t cr = ext2_remove_tree_m(m, child, depth + 1);
+        if (cr < 0) return cr;
+    }
+    return ext2_unlink(efs, rel, 1);
+}
+
 int64_t vfs_remove_tree(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *erel = NULL;
+        const struct wc_mount *em = ext2_mount_for_path(path, &erel);
+        if (em != NULL) {
+            if (path_readonly(path)) return WC_EROFS;
+            if (erel[0] == '\0') return WC_EBUSY;
+            return ext2_remove_tree_m(em, erel, 0);
+        }
+    }
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rpath = NULL;
     int fatvol = -1;
@@ -3214,6 +3824,19 @@ int64_t vfs_rename(const char *from, const char *to)
         return WC_EROFS;
     if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0')
         return WC_EINVAL;
+    {
+        const char *frel = NULL, *trel = NULL;
+        const struct wc_mount *fm = ext2_mount_for_path(from, &frel);
+        const struct wc_mount *tm = ext2_mount_for_path(to, &trel);
+        if (fm != NULL || tm != NULL) {
+            if (fm == NULL || tm == NULL || fm->ext2 != tm->ext2)
+                return WC_EINVAL;
+            struct ext2_fs *efs = ext2_fs_of(fm);
+            if (efs == NULL || frel[0] == '\0' || trel[0] == '\0')
+                return WC_EINVAL;
+            return ext2_rename(efs, frel, trel);
+        }
+    }
     char from_scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     char to_scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
     const char *rf = NULL, *rt = NULL;
@@ -3334,4 +3957,90 @@ int vfs_describe_fd(int fd, char *out, unsigned cap)
     memcpy(out, src, l);
     out[l] = '\0';
     return 0;
+}
+
+
+/* --- /etc/fstab au demarrage (0.1.928) --------------------------------- */
+static void fstab_ensure_dir(const char *path)
+{
+    char tmp[160];
+    size_t n = strlen(path);
+    if (n == 0 || n >= sizeof tmp || path[0] != '/')
+        return;
+    if (unixfs_isdir(path) == 1)
+        return;
+    size_t i = 1;
+    while (i <= n) {
+        if (i == n || path[i] == '/') {
+            size_t k = i;
+            if (k >= sizeof tmp) return;
+            memcpy(tmp, path, k);
+            tmp[k] = '\0';
+            if (k > 0 && unixfs_isdir(tmp) != 1)
+                (void)vfs_mkdir(tmp);
+        }
+        i++;
+    }
+}
+
+int vfs_mount_fstab(void)
+{
+    int64_t fd = vfs_open("/etc/fstab");
+    if (fd < 0)
+        return 0;
+    char buf[2048];
+    int64_t got = vfs_read((int)fd, buf, sizeof buf - 1);
+    vfs_close((int)fd);
+    if (got <= 0)
+        return 0;
+    buf[got] = '\0';
+    int mounted = 0;
+    char *p = buf;
+    while (*p) {
+        char *line = p;
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') *p++ = '\0';
+        size_t ll = strlen(line);
+        if (ll > 0 && line[ll - 1] == '\r') line[ll - 1] = '\0';
+        while (*line == ' ' || *line == '\t') line++;
+        if (*line == '\0' || *line == '#')
+            continue;
+        char f[4][80];
+        int nf = 0;
+        char *q = line;
+        while (*q && nf < 4) {
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == '\0' || *q == '#') break;
+            int k = 0;
+            while (*q && *q != ' ' && *q != '\t' && *q != '#' && k < 79)
+                f[nf][k++] = *q++;
+            f[nf][k] = '\0';
+            nf++;
+            if (*q == '#') break;
+        }
+        if (nf < 3)
+            continue;
+        if (strcmp(f[2], "ext2") != 0 && strcmp(f[2], "ext2fs") != 0)
+            continue;
+        if (strncmp(f[0], "/dev/", 5) != 0)
+            continue;
+        fstab_ensure_dir(f[1]);
+        int ro = 0;
+        if (nf >= 4 && strcmp(f[3], "ro") == 0)
+            ro = 1;
+        int r = vfs_mount_flags(f[0], f[1], "ext2", 0, ro);
+        if (r == 0) {
+            mounted++;
+            serial_write("ext2: fstab mounted ");
+            serial_write(f[0]);
+            serial_write(" on ");
+            serial_write(f[1]);
+            serial_write("\n");
+        } else {
+            serial_write("ext2: fstab mount skipped ");
+            serial_write(f[0]);
+            serial_write("\n");
+        }
+    }
+    return mounted;
 }

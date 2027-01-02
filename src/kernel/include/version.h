@@ -181,5 +181,9 @@
  * texte, image, executable), nom complet et taille lisible sous chaque
  * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
  * courant et la selection ; scenario QEMU explorerview et capture. */
-#define WC_VERSION "0.1.930"
+/* 0.1.931 : noyau, systeme de fichiers ext2 reel sur disque (superbloc,
+ * groupes, inodes, repertoires, ecriture/ajout/troncature/renommage/
+ * suppression, ENOSPC propre, fsync, fstab, mount/umount/df, lecture seule,
+ * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
+#define WC_VERSION "0.1.931"
 #endif

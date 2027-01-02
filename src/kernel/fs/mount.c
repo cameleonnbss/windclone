@@ -64,6 +64,7 @@ int mount_add_ex(const char *path, const char *type, const char *device,
         m->quota_bytes = quota_bytes;
         m->quota_slots = quota_slots;
         m->fat_vol = -1;
+        m->ext2 = -1;
         m->used = 1;
         n_mounts++;
         return 0;
@@ -80,6 +81,18 @@ int mount_add_fat(const char *path, const char *type, const char *device,
     struct wc_mount *m = (struct wc_mount *)mount_find(path);
     if (m != NULL)
         m->fat_vol = fat_vol;
+    return 0;
+}
+
+int mount_add_ext2(const char *path, const char *type, const char *device,
+                   int readonly, int ext2_handle)
+{
+    int r = mount_add_ex(path, type, device, readonly, -1, 0, 0);
+    if (r != 0)
+        return r;
+    struct wc_mount *m = (struct wc_mount *)mount_find(path);
+    if (m != NULL)
+        m->ext2 = ext2_handle;
     return 0;
 }
 
