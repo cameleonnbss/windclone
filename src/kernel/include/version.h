@@ -28,5 +28,5 @@
  * port signalee, refus des longueurs 64 bits tronquees sur send/recv et
  * sommeil borne, journal sockets: released retabli a la sortie d'un
  * processus ; base main 0.1.956. */
-#define WC_VERSION "0.1.957"
+#define WC_VERSION "0.1.958"
 #endif

@@ -429,6 +429,268 @@ def run(proc):
     m.type_text("e")
     check(r"wincraft: inventory closed", "E closes the chest after the reload check", 8, p)
 
+    # ---- lot 0.1.958: chests outside the loaded window, shared chunk ------
+    # The first chest (A) was opened, taken from and reloaded above. Place a
+    # second village chest (B) in the SAME 16x16 chunk, open it and take a
+    # stack, then slide the world window 128 blocks east so that the chunk of
+    # A and B is no longer loaded when the world is saved. After the reload
+    # the window is slid back and both chests must reopen, in the same order
+    # and with the same content, without ever being refilled.
+    def view_now():
+        pv2 = len(log_text())
+        m.type_text("v")
+        mv2 = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 6, pv2)
+        return [int(v) for v in mv2.groups()]
+
+    def aim_local(tx, ty, tz):
+        for _ in range(10):
+            ax, ay, az, ayaw, apitch = view_now()
+            dx = tx + 0.5 - (ax + 0.5); dz = tz + 0.5 - (az + 0.5)
+            dy = ty + 0.5 - (ay + 1.62)
+            tyaw = int(round(math.atan2(dx, -dz) * 1024 / (2 * math.pi)))
+            dyaw = ((tyaw - ayaw + 512) & 1023) - 512
+            tpitch = int(round(math.atan2(dy, math.hypot(dx, dz)) * 1024 / (2 * math.pi)))
+            dp = tpitch - apitch
+            if abs(dyaw) <= 4 and abs(dp) <= 4:
+                break
+            m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+            time.sleep(0.35)
+        time.sleep(0.5)
+
+    def open_at_local(tx, ty, tz):
+        aim_local(tx, ty, tz)
+        ep2 = len(log_text())
+        for _try in range(6):
+            m.qmp.button("right", True)
+            time.sleep(0.5)
+            m.qmp.button("right", False)
+            try:
+                wait_for(r"wincraft: chest opened", 10, ep2)
+                return True
+            except RuntimeError:
+                time.sleep(0.4)
+        return False
+
+    time.sleep(0.3)
+    home = view_now()
+    hx, hy, hz = home[0], home[1], home[2]
+    yaw0 = home[3]
+    ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text())
+    orgx0, orgz0 = (int(ms[-1][0]), int(ms[-1][1])) if ms else (0, 0)
+    axA, ayA, azA = orgx0 + int(lx), int(ly), orgz0 + int(lz)
+    chunkA = (axA // 16, azA // 16)
+    cxB = cyB = czB = None
+    for d_ang in (256, 512, 768):
+        tyaw = yaw0 + d_ang
+        for _ in range(12):
+            cxv, cyv, czv, ayaw2, ap2 = view_now()
+            want = ((tyaw + 512) & 1023) - 512
+            cur = ((ayaw2 + 512) & 1023) - 512
+            dyaw = ((want - cur + 512) & 1023) - 512
+            if abs(dyaw) <= 4:
+                break
+            m.move_rel(max(-60, min(60, dyaw)), 0)
+            time.sleep(0.35)
+        p = len(log_text())
+        m.type_text("/chesttest\n")
+        mc2 = wait_for(r"wincraft: cheat chesttest x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, p)
+        tx2, ty2, tz2 = [int(v) for v in mc2.groups()]
+        absx, absz = orgx0 + tx2, orgz0 + tz2
+        if (absx // 16, absz // 16) == chunkA and (absx, absz) != (axA, azA):
+            cxB, cyB, czB = tx2, ty2, tz2
+            break
+    if cxB is None:
+        fail("a second chest is placed in the same 16x16 chunk as the first")
+        return
+    print("PASS: a second village chest (%d,%d,%d) shares the 16x16 chunk (%d,%d) with the first"
+          % (cxB, cyB, czB, chunkA[0], chunkA[1]))
+    if not open_at_local(cxB, cyB, czB):
+        fail("right click opens the second chest")
+        return
+    try:
+        mlB = wait_for(r"wincraft: chest loot x=(-?\d+) y=(-?\d+) z=(-?\d+) village=1 slots=(\d+) items=(\d+) ids=([\d,x]+)",
+                       15, p)
+        lootB = int(mlB.group(5))
+        entriesB = [e.split("x") for e in mlB.group(6).split(",")]
+        print("PASS: the second chest is filled with village loot (%d items)" % lootB)
+    except RuntimeError:
+        fail("the second chest loot is filled on first open")
+        return
+    ml = wait_for(r"wincraft: layout 5 x=(\d+) y=(-?\d+) w=(\d+) h=(\d+)", 20, len(log_text()) - 4000)
+    wx, wy, ww, wh = [int(v) for v in ml.groups()]
+    px = wx + max(4, (ww - 352) // 2)
+    py = wy + max(4, (wh - 332) // 2)
+    chest_xy = [(px + 14 + (i % 9) * 36 + 18, py + 34 + (i // 9) * 36 + 18) for i in range(27)]
+    storage_xy = [(px + 14 + (i % 9) * 36 + 18, py + 166 + (i // 9) * 36 + 18) for i in range(9)]
+    p = len(log_text())
+    m.move_to(*chest_xy[0]); time.sleep(0.25); m.click(*chest_xy[0]); time.sleep(0.35)
+    try:
+        mwB = wait_for(r"wincraft: chest withdraw ([^\n]+)", 6, p)
+        print("PASS: the first stack of the second chest is taken (%s)" % mwB.group(1).strip())
+    except RuntimeError:
+        fail("the first stack of the second chest can be taken")
+        return
+    m.move_to(*storage_xy[0]); time.sleep(0.25); m.click(*storage_xy[0]); time.sleep(0.4)
+    takenB = int(entriesB[0][1])
+    p = len(log_text())
+    m.type_text("e")
+    check(r"wincraft: inventory closed", "E closes the second chest", 8, p)
+    time.sleep(0.4)
+
+    # slide the loaded window 8 x 16 = 128 blocks east: the chunk of both
+    # chests leaves the loaded window
+    p = len(log_text())
+    m.type_text("/gamemode creative\n")
+    try:
+        wait_for(r"wincraft: cheat gamemode", 6, p)
+    except RuntimeError:
+        pass
+    m.type_text("/heal\n")
+    time.sleep(0.3)
+    _, pyh, _, _, _ = view_now()
+    org_now = (orgx0, orgz0)
+    for _ in range(8):
+        p0 = len(log_text())
+        m.type_text("/tp 100 %d 64\n" % pyh)
+        mo = wait_for(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", 12, p0)
+        org_now = (int(mo.group(1)), int(mo.group(2)))
+        time.sleep(0.2)
+    outsideA = axA < org_now[0] or axA >= org_now[0] + 128 or azA < org_now[1] or azA >= org_now[1] + 128
+    axB = orgx0 + cxB
+    outsideB = axB < org_now[0] or axB >= org_now[0] + 128
+    if outsideA and outsideB:
+        print("PASS: the chunk of both opened chests is outside the loaded window at save time (org %d,%d)"
+              % org_now)
+    else:
+        fail("the chest chunk is outside the loaded window at save time (org %d,%d)" % org_now)
+
+    # save, back to title, reload: the saves must carry both chest stores
+    time.sleep(0.3)
+    p = len(log_text())
+    m.qmp.chord("esc")
+    check(r"wincraft: pause", "Escape opens the pause screen with the window slid away", 8, p)
+    time.sleep(0.4)
+    m.click(512, 340)  # Sauvegarder
+    saved_stores = None
+    try:
+        msv = wait_for(r"wincraft: saved /Users/user/WinCraft/world\.wcd .*cheststores=(\d+)", 12, p)
+        saved_stores = int(msv.group(1))
+    except RuntimeError:
+        fail("the save stores the chests outside the loaded window")
+    if saved_stores is not None and saved_stores >= 2:
+        print("PASS: the save stores %d chest(s), including the out-of-window chests" % saved_stores)
+    elif saved_stores is not None:
+        fail("the save stores %d chest(s), expected at least 2" % saved_stores)
+    time.sleep(0.3)
+    p = len(log_text())
+    m.click(512, 436)  # Retour au titre
+    check(r"wincraft: title\n", "back to the title after the out-of-window save", 8, p)
+    time.sleep(0.6)
+    p = len(log_text())
+    m.click(512, 333)  # Solo -> reload
+    try:
+        mlv = wait_for(r"wincraft: loaded /Users/user/WinCraft/world\.wcd .*cheststores=(\d+)", 30, p)
+        loaded_stores = int(mlv.group(1))
+    except RuntimeError:
+        fail("Solo reloads the world with the out-of-window chest stores")
+        return
+    if saved_stores is not None and loaded_stores == saved_stores:
+        print("PASS: the reload restores all %d saved chest stores" % loaded_stores)
+    else:
+        fail("the reload restores %d chest stores (saved %s)" % (loaded_stores, saved_stores))
+    time.sleep(1.5)
+    if ("wincraft: pointer captured" not in log_text() or
+            log_text().rfind("wincraft: pointer released") > log_text().rfind("wincraft: pointer captured")):
+        pcap = len(log_text())
+        m.click(512, 400)
+        check(r"wincraft: pointer captured", "the reloaded out-of-window world captures the pointer again", 8, pcap)
+    time.sleep(0.4)
+    # slide the window back 2 x 64 = 128 blocks west to the original origin
+    p = len(log_text())
+    m.type_text("/gamemode creative\n")
+    try:
+        wait_for(r"wincraft: cheat gamemode", 6, p)
+    except RuntimeError:
+        pass
+    for _ in range(12):
+        ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+)", log_text())
+        if ms and (int(ms[-1][0]), int(ms[-1][1])) == (orgx0, orgz0):
+            break
+        _, pyh, _, _, _ = view_now()
+        m.type_text("/tp 20 %d 64\n" % pyh)
+        time.sleep(0.3)
+        for _f in range(8):
+            m.type_text("v")          # a frame is needed for each slide
+            time.sleep(0.35)
+            ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+)", log_text())
+            if ms and (int(ms[-1][0]), int(ms[-1][1])) == (orgx0, orgz0):
+                break
+    ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+)", log_text())
+    back_org = (int(ms[-1][0]), int(ms[-1][1])) if ms else (0, 0)
+    if back_org == (orgx0, orgz0):
+        print("PASS: the window slides back to the chest chunk (%d,%d)" % back_org)
+    else:
+        fail("the window slides back to the chest chunk: %s, want %s" % (back_org, (orgx0, orgz0)))
+    # back at the player's save position: both chests must reopen with their
+    # exact saved content and no new loot roll
+    p = len(log_text())
+    m.type_text("/tp %d %d %d\n" % (hx, hy, hz))
+    try:
+        wait_for(r"wincraft: cheat tp ", 8, p)
+    except RuntimeError:
+        pass
+    time.sleep(0.5)
+    load_pos = len(log_text())
+    if not open_at_local(cxB, cyB, czB):
+        fail("the out-of-window second chest opens again after the reload")
+    else:
+        print("PASS: the out-of-window second chest opens again after the reload")
+        try:
+            mrB = wait_for(r"wincraft: chest reopen x=(-?\d+) y=(-?\d+) z=(-?\d+) slots=(\d+) items=(\d+)", 10, load_pos)
+            rxB, ryB, rzB, rslB, ritB = [int(v) for v in mrB.groups()]
+            if (rxB, ryB, rzB) != (cxB, cyB, czB):
+                fail("the reloaded second chest is not the same position")
+            elif "wincraft: chest loot" in log_text()[load_pos:]:
+                fail("the reloaded second chest was refilled")
+            elif ritB == lootB - takenB:
+                print("PASS: the out-of-window second chest keeps its saved content (%d items, not refilled)" % ritB)
+            else:
+                fail("out-of-window second chest content: %d items (expected %d)" % (ritB, lootB - takenB))
+        except RuntimeError:
+            fail("the reopened out-of-window second chest logs its kept content")
+        p = len(log_text())
+        m.type_text("e")
+        try:
+            wait_for(r"wincraft: inventory closed", 8, p)
+        except RuntimeError:
+            pass
+        time.sleep(0.4)
+        load_pos = len(log_text())
+        if not open_at_local(int(lx), int(ly), int(lz)):
+            fail("the out-of-window first chest opens again after the reload")
+        else:
+            print("PASS: the out-of-window first chest opens again after the reload")
+            try:
+                mrA = wait_for(r"wincraft: chest reopen x=(-?\d+) y=(-?\d+) z=(-?\d+) slots=(\d+) items=(\d+)", 10, load_pos)
+                rx1, ry1, rz1, rsl1, rit1 = [int(v) for v in mrA.groups()]
+                if (rx1, ry1, rz1) != (int(lx), int(ly), int(lz)):
+                    fail("the reloaded out-of-window first chest is not the same position")
+                elif "wincraft: chest loot" in log_text()[load_pos:]:
+                    fail("the reloaded out-of-window first chest was refilled")
+                elif rit1 == ritems2:
+                    print("PASS: the out-of-window first chest keeps its saved content (%d items, not refilled)" % rit1)
+                else:
+                    fail("out-of-window first chest content: %d items (expected %d)" % (rit1, ritems2))
+            except RuntimeError:
+                fail("the reopened out-of-window first chest logs its kept content")
+            p = len(log_text())
+            m.type_text("e")
+            try:
+                wait_for(r"wincraft: inventory closed", 8, p)
+            except RuntimeError:
+                pass
+            time.sleep(0.3)
+
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))

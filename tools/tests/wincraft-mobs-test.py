@@ -359,6 +359,9 @@ def run(proc):
 
     # the zombie still hits with its weapon at contact (same damage as bare)
     pos = len(log_text())
+    m.type_text("/clearmobs\n")
+    check(r"wincraft: cheat clearmobs", "/clearmobs empties the arena before the strike check", 6, pos)
+    pos = len(log_text())
     m.type_text("/heal\n")
     try:
         wait_for(r"wincraft: cheat heal health=20 hunger=20", 6, pos)
@@ -366,8 +369,114 @@ def run(proc):
         pass
     pos = len(log_text())
     m.type_text("/weapontest zombie\n")
-    check(r"wincraft: mob strike zombie weapon=iron_sword",
-          "the armed zombie strikes with its iron sword", 45, pos)
+    # keep the game ticking while waiting (a frame is only produced on input)
+    struck = False
+    deadline = time.time() + 45
+    while time.time() < deadline:
+        m.type_text("v")
+        if re.search(r"wincraft: mob strike zombie weapon=iron_sword", log_text()[pos:]):
+            struck = True
+            break
+        time.sleep(0.35)
+    if struck:
+        print("PASS: the armed zombie strikes with its iron sword")
+    else:
+        fail("the armed zombie strikes with its iron sword (missing 'wincraft: mob strike zombie weapon=iron_sword')")
+
+    # ---- lot 0.1.958: mob armor (damage reduction, drops, rendering) ------
+    pos = len(log_text())
+    m.type_text("/clearmobs\n")
+    check(r"wincraft: cheat clearmobs", "/clearmobs empties the arena before the armor check", 6, pos)
+    pos = len(log_text())
+    m.type_text("/heal\n")
+    time.sleep(0.3)
+    m.type_text("/hold iron_sword 1\n")
+    check(r"wincraft: cheat hold \d+ 1\b", "/hold iron_sword 1 readies the sword for the armor check", 8, pos)
+    pos = len(log_text())
+    m.type_text("/armortest zombie iron\n")
+    check(r"wincraft: cheat armortest zombie tier=2",
+          "/armortest zombie iron forces a full iron armor set", 8, pos)
+    check(r"wincraft: mob spawn zombie dist=2 x=-?\d+ y=-?\d+ z=-?\d+ .*armor=2,2,2,2 points=15",
+          "the armored zombie spawns with 15 armor points (full iron set)", 8, pos)
+    try:
+        ms = wait_for(r"wincraft: mob spawn zombie dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
+        azx, azy, azz = [int(v) for v in ms.groups()]
+    except RuntimeError:
+        azx = None
+    if azx is not None:
+        aim_at(azx, azy, azz)
+        hp = len(log_text())
+        for _ in range(8):
+            m.qmp.button("left", True)
+            time.sleep(0.35)
+            m.qmp.button("left", False)
+            time.sleep(0.45)
+            if "wincraft: mob armor reduced dmg=8 to 3 points=15" in log_text()[hp:]:
+                break
+        check(r"wincraft: mob armor reduced dmg=8 to 3 points=15",
+              "the iron armor reduces a sword hit from 8 to 3 damage", 4, hp)
+        check(r"wincraft: mob hurt zombie hp=17\b",
+              "the armored zombie keeps 17 hp after the 3 damage hit", 5, hp)
+        kp = len(log_text())
+        m.type_text("/hurtmob 100\n")
+        check(r"wincraft: cheat hurtmob zombie", "/hurtmob damages the armored zombie", 6, kp)
+        check(r"wincraft: mob killed zombie", "the armored zombie is killed", 8, kp)
+        check(r"wincraft: mob armor drop zombie iron-[a-z]+ dropped=[01]",
+              "worn zombie armor pieces roll their drop on death", 5, pos)
+    else:
+        fail("the armored zombie spawn is logged")
+    pos = len(log_text())
+    m.type_text("/clearmobs\n")
+    try:
+        wait_for(r"wincraft: cheat clearmobs", 6, pos)
+    except RuntimeError:
+        pass
+    pos = len(log_text())
+    m.type_text("/armortest skeleton diamond\n")
+    check(r"wincraft: cheat armortest skeleton tier=3",
+          "/armortest skeleton diamond forces a full diamond set", 8, pos)
+    check(r"wincraft: mob spawn skeleton dist=2 .*armor=3,3,3,3 points=20",
+          "the diamond skeleton spawns with 20 armor points (full diamond set)", 8, pos)
+
+    # armor pieces drop with the Minecraft rate (8.5 % each): kill armored
+    # zombies until one piece drops (about one kill in three drops a piece)
+    adrop = False
+    for attempt in range(16):
+        pos = len(log_text())
+        m.type_text("/clearmobs\n")
+        try:
+            wait_for(r"wincraft: cheat clearmobs", 6, pos)
+        except RuntimeError:
+            pass
+        pos = len(log_text())
+        m.type_text("/heal\n")
+        try:
+            wait_for(r"wincraft: cheat heal", 5, pos)
+        except RuntimeError:
+            pass
+        pos = len(log_text())
+        m.type_text("/armortest zombie iron\n")
+        try:
+            ms = wait_for(r"wincraft: mob spawn zombie dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pos)
+        except RuntimeError:
+            continue
+        vx, vy, vz = [int(v) for v in ms.groups()]
+        kp = len(log_text())
+        m.type_text("/hurtmob 100\n")
+        try:
+            wait_for(r"wincraft: mob killed zombie", 8, kp)
+        except RuntimeError:
+            continue
+        if re.search(r"wincraft: mob armor drop zombie iron-[a-z]+ dropped=1", log_text()[kp:]):
+            adrop = True
+        if adrop:
+            break
+        if adrop:
+            break
+    if adrop:
+        print("PASS: an armored zombie drops an iron armor piece on death")
+    else:
+        fail("an armored zombie drops an iron armor piece on death")
 
     # ---- undead burns in direct sunlight during the day -------------------
     pos = len(log_text())

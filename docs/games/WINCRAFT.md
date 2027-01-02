@@ -3887,3 +3887,78 @@ Base main 0.1.947 (`0bea13ce`).
   aucun autre type de structure n'existe dans le generateur ; les mobs ne
   portent que les objets listes (pas d'armure de mob) ; aucune ressource
   externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.
+
+## Lot jeux 0.1.958 : coffres hors fenetre, armure des mobs, villages et donjons
+
+- **Coffres hors de la fenetre chargee** : l'index des coffres n'est plus
+  construire a partir de la seule fenetre chargee. `chest_store` porte un
+  `kind` (0 pose par le joueur, 1 village, 2 forteresse, 3 donjon) et un
+  index par chunk 16x16 et dimension (`chest_index_bucket`, 128 buckets en
+  listes chainees) est reconstruit integralement au chargement de la
+  sauvegarde (`chest_index_rebuild`), meme pour un chunk hors fenetre et meme
+  quand plusieurs coffres partagent le meme chunk 16x16. `MAX_CHEST_STORES`
+  passe de 32 a 64, `WC_SAVE_VER` de 13 a 14 (lecture du format 13 sans
+  `kind` conservee), `SAVE_WORDS` reste 40960. La classification d'un coffre
+  de structure par position reste pure et deterministe
+  (`chest_village_pos`, `chest_dungeon_pos`, `chest_fortress_pos`). Un coffre
+  deja ouvert garde son contenu et son `filled` apres un glissement de
+  fenetre (chunk hors fenetre au moment de la sauvegarde), un retour au
+  titre et un rechargement Solo : il n'est jamais rerempli ; un coffre vide
+  reste vide. Journal de chargement : `wincraft: window org x=<x> z=<z>
+  slides=0`.
+- **Armure sur les mobs** : `struct mob` gagne `armor[4]` (tier : 1 cuir,
+  2 fer, 3 diamant) et `adur[4]` (durabilite). Points d'armure par piece
+  (`mob_armor_def`) : cuir 1/3/2/1, fer 2/6/5/2, diamant 3/8/6/3 ; chaque
+  point reduit les degats de 4 % (maximum 80 %), comme le joueur. L'usure
+  est de 1 par coup recu et une piece casse a 0 (`mob armor broke ...`). Un
+  spawn naturel de zombie ou de squelette peut porter des pieces aleatoires
+  (environ 15 % par case, cuir le plus frequent, puis fer, puis diamant) ;
+  `/summon` et les autres mobs n'ont pas d'armure. `/armortest <mob>
+  [leather|iron|diamond]` force un ensemble complet pour les tests. A la
+  mort, chaque piece portee est lachee avec environ 8,3 % de chance
+  (`mob armor drop <mob> <tier>-<piece> dropped=1/0`, tirage deterministe
+  par tick, case, type et graine), proche des 8,5 % de Minecraft. Le rendu
+  se voit sur le modele : `draw_mob_model` dessine des boites teintees
+  (casque, plastron, jambieres, bottes) sur le corps du mob, avec la
+  texture procedurale `mob_armor_tex`. Nouveaux test helpers `/clearmobs` (vide les mobs vivants) et
+  `/hurtmob <dmg>` (blesse le mob le plus proche via `damage_mob`) pour
+  isoler les verifications.
+- **Villages et donjons** : un village est maintenant un carrefour de
+  chemins en gravel (`put_path`) avec quatre maisons 5x5 autour
+  (`vhouse_dx = {-11, 7, -11, 7}`, `vhouse_dz = {-11, -11, 3, 3}`,
+  `build_village`), chacune avec sa porte tournee vers le chemin, son coffre
+  et son villageois. `spawn_village_villagers` limite a un villageois par
+  maison (`near >= 1`, spawn sur le pourtour de la maison, herbes hautes et
+  fleurs tolerees) et remplit toutes les maisons du village dans la meme
+  passe. Les donjons enterres sont sur une grille 128x128
+  (`DUNGEON_CELL`, `dungeon_anchor` : une cellule sur deux, la cellule (0,0)
+  toujours a (44,44)) : salle 7x7x5 en cobblestone et mossy cobblestone
+  enterree 9 a 16 blocs sous une terre seche (`build_dungeon`), deux coffres
+  aux coins et table de butin proche du donjon Minecraft Java
+  (`wc_dungeon_chest_loot`, tag `"DUNG"`, 1 a 3 piles, sans selle, pomme
+  d'or ni armure de cheval). Journaux : `structures paths count=`,
+  `structures dungeon count=`, `structure dungeon x= y= z=`, `dungeon chest
+  x= y= z=`, `chest loot ... village=0 dungeon=1`. Les tableaux `villages`,
+  `vchests`, `dungeons` et `dchests` sont portes a 64/64/16/32 entrees.
+- **Memoire du jeu** : le lot noyau 0.1.953 avait deplace les ~67 Mio de
+  buffers de WinCraft du `.bss` vers `kmalloc`, mais l'arene large de 48 Mio
+  ne pouvait pas les contenir (OOM au lancement de WinCraft, `memoire
+  insuffisante pour le monde`). L'arene large du tas noyau passe a 112 Mio
+  (`HEAP_MAX_SIZE` 128 Mio, `SLAB_AREA_SIZE` 16 Mio) pour que WinCraft se
+  lance comme avant 0.1.953.
+- **Tests** : `make -j1 test-cxx` rc=0 (butin de donjon : 1 a 3 piles,
+  familles presentes, deterministe, domaine distinct des coffres de village
+  et de forteresse ; parse de `/armortest`, `/clearmobs` et `/hurtmob`) ; sur
+  `windclone-0.1.958.iso` : `wincraft-structures-test.py` 16 PASS rc=0 (graines 2024 et 7 : village de 4 maisons, 4 coffres de maison, 210 cases de chemin en gravel, 1 donjon enterre a 2 coffres, 1 villageois par maison, coffre de donjon ouvert avec butin `dungeon=1`), `wincraft-mobs-test.py` 47 PASS rc=0 (ajout : armure de fer 15 points reduit 8 en 3 degats, hp 17, mort, butin d'armure journalise, squelette diamant 20 points, lacher effectif d'une piece en fer), `wincraft-chests-test.py` 46 PASS rc=0 (ajout : deux coffres de village dans le meme chunk 16x16, fenetre glissee de 128 a l'est donc chunk hors fenetre a la sauvegarde, `cheststores=2` sauve et recharge, retour de la fenetre, les deux coffres rouvrent avec leur contenu et sans reremplissage), `wincraft-villagers-test.py` 24 PASS rc=0, `wincraft-world-test.py` 33 PASS rc=0, `wincraft-test.py` 167 PASS rc=0 ; `tools/ci/check-icons.py` rc=0.
+- **Captures** : `docs/screenshots/wincraft-0.1.958-armored-mob.png` et
+  `docs/screenshots/wincraft-0.1.958-village.png`, script
+  `tools/shots/wincraft-958-shots.py` (graine fixe 2024, zombie en armure de
+  fer via `/armortest`, village vu depuis le sol, maisons et chemins en gravel).
+- **Limites** : la generation des structures ne pose que des villages
+  (carrefour, quatre maisons, chemins, coffres, villageois) et des donjons
+  d'une seule salle 7x7 ; pas de portes de donjon, de couloirs, de
+  generateurs ni de mineshaft. L'armure des mobs n'a pas de table de butin
+  d'enchantement ni d'usure acceleree par les degats d'un coup (1 point de
+  durabilite par coup, comme pour le joueur). Les coffres de donjon ne
+  conservent pas de butin specifique par structure au-dela du tag `DUNG` ;
+  aucune ressource externe nouvelle.

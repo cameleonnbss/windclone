@@ -7,6 +7,8 @@
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
  *   /mob <name> [dist]           /summon <name> [dist]   /kill   /redstone
+ *   /clearmobs                   (lot 0.1.958, test helper)
+ *   /hurtmob <dmg>               (lot 0.1.958, damage the nearest mob)
  *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
  *   /weather clear|rain          /help
  *                                (springs along a column or row of the window)
@@ -46,7 +48,10 @@ enum {
     WC_CHEAT_ARENA,     /* lot 0.1.884: flat stone arena around the player for the tests */
     WC_CHEAT_BREWTEST,  /* lot 0.1.944: brewing stand rig, water block and ingredients */
     WC_CHEAT_CHESTTEST, /* lot 0.1.951: village chest with loot in front of the player */
-    WC_CHEAT_WEAPONTEST /* lot 0.1.952: mob with a forced weapon in front of the player */
+    WC_CHEAT_WEAPONTEST, /* lot 0.1.952: mob with a forced weapon in front of the player */
+    WC_CHEAT_ARMORTEST, /* lot 0.1.958: mob with a forced full armor set in front of the player */
+    WC_CHEAT_CLEARMOBS, /* lot 0.1.958: remove every living mob (test isolation) */
+    WC_CHEAT_HURTMOB    /* lot 0.1.958: damage the nearest living mob (armor tests) */
 };
 
 struct wc_cheat {
@@ -412,6 +417,27 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (out->item < 0) return 3;
         return 0;
     }
+    if (cmd[0] == 'a' && cmd[1] == 'r' && cmd[2] == 'm' && cmd[3] == 'o' &&
+        cmd[4] == 'r' && cmd[5] == 't' && cmd[6] == 'e' && cmd[7] == 's' &&
+        cmd[8] == 't' && cmd[9] == 0) {
+        /* /armortest <mob> [1|2|3|leather|iron|diamond]: a mob with a full
+         * armor set of that tier, two blocks ahead (tests) */
+        out->kind = WC_CHEAT_ARMORTEST;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int len = 0; while (t1[len]) len++;
+        out->item = wc_cheat_mob_id(t1, len);
+        if (out->item < 0) return 3;
+        out->a = 2;
+        if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
+            if (t2[0] == 'l' && t2[1] == 'e' && t2[2] == 'a' && t2[3] == 't' &&
+                t2[4] == 'h' && t2[5] == 'e' && t2[6] == 'r' && t2[7] == 0) out->a = 1;
+            else if (t2[0] == 'i' && t2[1] == 'r' && t2[2] == 'o' && t2[3] == 'n' && t2[4] == 0) out->a = 2;
+            else if (t2[0] == 'd' && t2[1] == 'i' && t2[2] == 'a' && t2[3] == 'm' &&
+                     t2[4] == 'o' && t2[5] == 'n' && t2[6] == 'd' && t2[7] == 0) out->a = 3;
+            else if (!wc_cheat_int(t2, &out->a) || out->a < 1 || out->a > 3) return 2;
+        }
+        return 0;
+    }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {
         out->kind = WC_CHEAT_GOD;
         return 0;
@@ -461,6 +487,18 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     }
     if (cmd[0] == 'k' && cmd[1] == 'i' && cmd[2] == 'l' && cmd[3] == 'l' && cmd[4] == 0) {
         out->kind = WC_CHEAT_KILL;
+        return 0;
+    }
+    if (cmd[0] == 'c' && cmd[1] == 'l' && cmd[2] == 'e' && cmd[3] == 'a' && cmd[4] == 'r' &&
+        cmd[5] == 'm' && cmd[6] == 'o' && cmd[7] == 'b' && cmd[8] == 's' && cmd[9] == 0) {
+        out->kind = WC_CHEAT_CLEARMOBS;
+        return 0;
+    }
+    if (cmd[0] == 'h' && cmd[1] == 'u' && cmd[2] == 'r' && cmd[3] == 't' && cmd[4] == 'm' &&
+        cmd[5] == 'o' && cmd[6] == 'b' && cmd[7] == 0) {
+        out->kind = WC_CHEAT_HURTMOB;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (!wc_cheat_int(t1, &out->a) || out->a < 1 || out->a > 100) return 2;
         return 0;
     }
     if (cmd[0] == 'l' && cmd[1] == 'i' && cmd[2] == 'q' && cmd[3] == 'u' && cmd[4] == 'i' &&
