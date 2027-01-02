@@ -66,6 +66,7 @@ static int font_sel = 0;   /* 0 Selawik, 1 Grande, 2 Gras */
 static int font_menu = 0;
 static int format_menu = 0;
 static int status_logged = 0;
+static uint64_t note_auto_last = 0;
 static int status_last_line = -1, status_last_col = -1;
 static int status_last_lines = -1, status_last_words = -1, status_last_chars = -1;
 static int zoom_pct = 100;
@@ -276,6 +277,29 @@ static void note_state_save(void){
         serial_write(" tabs\n");
     }
 }
+/* Enregistrement automatique : toutes les 2 s, tant qu'un onglet a des
+ * modifications non enregistrees, l'etat complet (onglets, textes, curseur,
+ * chemin) est reecrit dans /notewin.session via state_save(), qui ecrit un
+ * fichier temporaire, le renomme et synchronise le disque de donnees. Un
+ * arret brutal (coupure, reset) ne perd donc que les 2 dernieres secondes. */
+static void note_autosave_tick(void){
+    if(!active) return;
+    uint64_t now = timer_ticks();
+    if(now - note_auto_last < 200) return;
+    note_auto_last = now;
+    int any_dirty = dirty ? 1 : 0;
+    for(int i=0;i<ntab;i++) if(tabs[i].dirty) any_dirty = 1;
+    if(!any_dirty) return;
+    note_state_save();
+    int total = 0;
+    for(int i=0;i<ntab;i++) total += tabs[i].buf_len;
+    serial_write("notewin: autosave saved bytes=");
+    serial_write_dec((uint64_t)total);
+    serial_write(" tabs=");
+    serial_write_dec((uint64_t)ntab);
+    serial_write("\n");
+}
+
 static int ns_read_int(const char *line, const char *key, int *out){
     int k = 0; while (key[k]) k++;
     if (strncmp(line, key, k) != 0) return 0;
@@ -352,6 +376,14 @@ static int note_state_load(void){
         serial_write_dec((uint64_t)font_sel);
         serial_write("\n");
     }
+    int rec_dirty = 0, rec_bytes = 0;
+    for (int i = 0; i < ntab; i++) { if (tabs[i].dirty) rec_dirty = 1; rec_bytes += tabs[i].buf_len; }
+    serial_write("notewin: autosave recovered dirty=");
+    serial_write_dec((uint64_t)rec_dirty);
+    serial_write(" bytes=");
+    serial_write_dec((uint64_t)rec_bytes);
+    serial_write("\n");
+    note_auto_last = timer_ticks();
     return 1;
 }
 
@@ -1832,6 +1864,7 @@ void notewin_wheel(int delta){
 void notewin_open(const char *path){
     active=1;
     ntab=1; curtab=0;
+    note_auto_last=0;
     font_sel=0; font_menu=0; format_menu=0; zoom_idx=1; zoom_pct=100;
     print_preview=0;
     { char pb[96]; int pl=state_load("/printer.ini", pb, (int)sizeof pb - 1);
@@ -2679,6 +2712,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
 
 void notewin_draw(int x,int y,int w,int h){
     if(!active) return;
+    note_autosave_tick();
     esc_timeout_check();
     int mx = mouse_x(), my = mouse_y();
     gfx_fill(x,y,w,h,N_BG);
