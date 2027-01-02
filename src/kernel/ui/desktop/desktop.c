@@ -88,6 +88,7 @@ static void open_fixed(int id);
 #include "recorder.h"
 #include "audio.h"
 #include "eventlog.h"
+#include "tasksch.h"
 #include "controlwin.h"
 #include "devmgr.h"
 #include "regedit.h"
@@ -270,7 +271,7 @@ static uint32_t monitor_signature(int m, int W, int H)
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE, WIN_TASKSCH, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -289,7 +290,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        33
+#define WIN_FIXED        34
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -485,7 +486,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
                                 WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO,
                                 WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE,
-                                WIN_PROGRAM, WIN_PROGRAM + 1, WIN_PROGRAM + 2,
+                                WIN_TASKSCH, WIN_PROGRAM, WIN_PROGRAM + 1, WIN_PROGRAM + 2,
                                 WIN_PROGRAM + 3, WIN_PROGRAM + 4, WIN_PROGRAM + 5 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
@@ -2405,6 +2406,9 @@ int desktop_wants_frame(void)
         return 1;
     if (eventlog_wants_frame())
         return 1;
+    tasksch_tick();
+    if (tasksch_wants_frame())
+        return 1;
     if (wall == NULL)
         return 0;
     return wall_phase_now() != wall_painted_phase;
@@ -2493,6 +2497,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_STORE) return WC_ICON_STORE;
     if (kind == WIN_TASKMGR) return WC_ICON_TASKMGR_APP;
     if (kind == WIN_EVENTLOG) return WC_ICON_EVENTLOG_APP;
+    if (kind == WIN_TASKSCH) return WC_ICON_CLOCK;
     if (kind == WIN_MEDIA) return WC_ICON_MEDIA_APP;
     if (kind == WIN_PHOTOS) return WC_ICON_PHOTOS;
     if (kind == WIN_RECORDER) return WC_ICON_RECORDER_APP;
@@ -4744,6 +4749,8 @@ static void draw_window(struct window *w, int front)
         taskmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_EVENTLOG)
         eventlog_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_TASKSCH)
+        tasksch_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_MEDIA)
         mediawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PHOTOS) {
@@ -10040,7 +10047,7 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
+               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_TASKSCH || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
                fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM ||
@@ -10365,6 +10372,7 @@ int desktop_key_char(int ch)
             strcmp(line, "write") != 0 && strcmp(line, "media") != 0 &&
             strcmp(line, "store") != 0 && strcmp(line, "terminal") != 0 &&
             strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
+            strcmp(line, "tasksch") != 0 && strcmp(line, "planificateur") != 0 &&
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
@@ -10455,6 +10463,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
                 serial_write("shell: running 'eventlog' from the prompt\n");
                 desktop_open_eventlog();
+            } else if (strcmp(line, "tasksch") == 0 || strcmp(line, "planificateur") == 0) {
+                serial_write("shell: running 'tasksch' from the prompt\n");
+                desktop_open_tasksch();
             } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
                 serial_write("shell: running 'control' from the prompt\n");
                 open_fixed(WIN_CONTROL);
@@ -10786,6 +10797,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_EVENTLOG) {
             eventlog_key(ch);
             if (!eventlog_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_TASKSCH) {
+            tasksch_key(ch);
+            if (!tasksch_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_CALC) {
@@ -11130,6 +11146,9 @@ static void close_window_now(int id)
     }
     if (w->kind == WIN_EVENTLOG) {
         eventlog_close();
+    }
+    if (w->kind == WIN_TASKSCH) {
+        tasksch_close();
     }
     if (w->kind == WIN_MEDIA) {
         mediawin_close();
@@ -12703,6 +12722,7 @@ static void launch_program(const char *p)
     if (strcmp(p, "recorder") == 0) { desktop_open_recorder(); return; }
     if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) { desktop_open_taskmgr(); return; }
     if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) { desktop_open_eventlog(); return; }
+    if (strcmp(p, "tasksch") == 0 || strcmp(p, "planificateur") == 0) { desktop_open_tasksch(); return; }
     if (strcmp(p, "devmgr") == 0 || strcmp(p, "gestionnaire") == 0) {
         desktop_open_devmgr();
         return;
@@ -12787,6 +12807,7 @@ static void taskbar_ctx_new_window(void)
         case WIN_SETTINGS: prog = "settings"; break;
         case WIN_TERM: prog = "terminal"; break;
         case WIN_EVENTLOG: prog = "eventlog"; break;
+        case WIN_TASKSCH: prog = "tasksch"; break;
         case WIN_MEDIA: prog = "media"; break;
         case WIN_PHOTOS: prog = "imgview"; break;
         case WIN_WORDPAD: prog = "wordpad"; break;
@@ -12927,6 +12948,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) {
             serial_write("shell: launched 'eventlog' from the start menu\n");
             desktop_open_eventlog();
+            break;
+        }
+        if (strcmp(p, "tasksch") == 0 || strcmp(p, "planificateur") == 0) {
+            serial_write("shell: launched 'tasksch' from the start menu\n");
+            desktop_open_tasksch();
             break;
         }
         if (strcmp(p, "devmgr") == 0 || strcmp(p, "gestionnaire") == 0) {
@@ -14949,6 +14975,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_EVENTLOG)
             eventlog_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_TASKSCH)
+            tasksch_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         else if (w->kind == WIN_MEDIA)
             mediawin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
@@ -15410,6 +15439,13 @@ static void layout(void)
     wins[WIN_EVENTLOG].task  = "Observateur d'evenements";
     wins[WIN_EVENTLOG].kind  = WIN_EVENTLOG;
     wins[WIN_EVENTLOG].open  = 0;
+
+    wins[WIN_TASKSCH].w = 640;  wins[WIN_TASKSCH].h = 460;
+    wins[WIN_TASKSCH].x = 180;  wins[WIN_TASKSCH].y = 110;
+    wins[WIN_TASKSCH].title = "Planificateur de taches";
+    wins[WIN_TASKSCH].task  = "Planificateur de taches";
+    wins[WIN_TASKSCH].kind  = WIN_TASKSCH;
+    wins[WIN_TASKSCH].open  = 0;
 
     wins[WIN_MEDIA].w = 620;  wins[WIN_MEDIA].h = 460;
     wins[WIN_MEDIA].x = 160;  wins[WIN_MEDIA].y = 80;
@@ -16950,6 +16986,30 @@ void desktop_open_eventlog(void)
     serial_write("wm: eventlog opened via shell\n");
 }
 
+int desktop_launch_program(const char *p)
+{
+    if (!p || !p[0]) return -1;
+    launch_program(p);
+    return 0;
+}
+
+void desktop_open_tasksch(void)
+{
+    open_fixed(WIN_TASKSCH);
+    tasksch_open();
+    painted_once = 0;
+    serial_write("wm: tasksch opened via shell\n");
+}
+
+void desktop_focus_tasksch(void)
+{
+    if (wins[WIN_TASKSCH].open) {
+        wins[WIN_TASKSCH].min = 0;
+        raise_window(WIN_TASKSCH);
+        painted_once = 0;
+    }
+}
+
 char term_title_buf[96] = "C:\\Windows\\System32\\cmd.exe";
 void desktop_open_terminal_at(const char *path)
 {
@@ -18152,6 +18212,7 @@ void desktop_frame(void)
         case WIN_SETTINGS: prog = "settings"; break;
         case WIN_TERM: prog = "terminal"; break;
                 case WIN_EVENTLOG: prog = "eventlog"; break;
+                case WIN_TASKSCH: prog = "tasksch"; break;
                 case WIN_MEDIA: prog = "media"; break;
                 case WIN_PHOTOS: prog = "imgview"; break;
                 case WIN_WORDPAD: prog = "wordpad"; break;
