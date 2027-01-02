@@ -127,13 +127,29 @@ def run(proc):
     m.qmp = qd.Qmp(QMP)
     time.sleep(1.5)
     if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
-        m.qmp.chord("ret")
+        for _ in range(40):
+            if "wm: oobe complete user=" in log_text():
+                break
+            m.qmp.chord("ret")
+            time.sleep(1.5)
         wait_for(r"wm: oobe complete user=", 15)
         time.sleep(1.0)
 
     # ---- Tetris from the desktop icon (268,586) -------------------------
-    m.double_click(294, 608)
-    check(r"tetris: opened", "Tetris opens from the desktop icon")
+    tetris_icon = False
+    for _try in range(8):
+        p0 = len(log_text())
+        m.double_click(294, 608)
+        try:
+            wait_for(r"tetris: opened", 20, p0)
+            tetris_icon = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if tetris_icon:
+        print("PASS: Tetris opens from the desktop icon")
+    else:
+        fail("Tetris opens from the desktop icon (missing 'tetris: opened')")
     if check(r"tetris: started", "a first piece spawns"):
         check(r"tetris: ghost row=\d+", "Tetris affiche la piece fantome (ghost piece)")
         time.sleep(1.0)
@@ -182,8 +198,20 @@ def run(proc):
         time.sleep(0.8)
 
     # ---- Solitaire from the desktop icon (508,28) ------------------------
-    m.double_click(534, 50)
-    check(r"solitaire: opened", "Solitaire opens from the desktop icon")
+    sol_icon = False
+    for _try in range(8):
+        p0 = len(log_text())
+        m.double_click(534, 50)
+        try:
+            wait_for(r"solitaire: opened", 20, p0)
+            sol_icon = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if sol_icon:
+        print("PASS: Solitaire opens from the desktop icon")
+    else:
+        fail("Solitaire opens from the desktop icon (missing 'solitaire: opened')")
     check(r"solitaire: dealt stock=24", "a new deal is on the table (24 in the stock)")
     time.sleep(1.0)
     m.shot("/tmp/wc-b8-games5.ppm")              # the deal

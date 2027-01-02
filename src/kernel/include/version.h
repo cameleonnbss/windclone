@@ -61,5 +61,11 @@
  * quatre maisons avec un villageois par maison, donjons enterres a coffres et
  * butin Java ; arene large du tas noyau portee a 112 Mio pour les buffers
  * WinCraft alloues depuis 0.1.953 ; base main 0.1.957. */
-#define WC_VERSION "0.1.959"
+/* 0.1.960 : WinCraft lot jeux — fabrique et table de craft 3x3 : glisser-
+ * deposer sans chute fantome (la grille n'est plus remplie par des clics
+ * rapides, g_drag_moved), grille rendue a l'inventaire a la fermeture,
+ * recettes decalees et miroir gauche-droite, four (minerais, sable,
+ * cobblestone, nourriture, 150 ticks par cuisson, 1 combustible par
+ * cuisson) ; base main 0.1.959. */
+#define WC_VERSION "0.1.960"
 #endif
