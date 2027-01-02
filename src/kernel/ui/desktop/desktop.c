@@ -4757,6 +4757,21 @@ static void scene_prev_capture(int W, int H)
         gfx_copy_out(scene_prev, W, 0, 0, W, H);
 }
 
+#define MICA_CACHE_SLOTS 2
+struct mica_cache_entry {
+    uint32_t *px;
+    int cap;
+    int valid;
+    int win_id;
+    int kx, ky, kw, kh;
+    int above_n;
+    int above[WIN_TOTAL * 4];
+    uint32_t msig;
+    int phase, blur, theme, wall_style, accent, desktop, mon, sel;
+};
+static struct mica_cache_entry mica_cache[MICA_CACHE_SLOTS];
+static int mica_cache_rr;
+
 /* `front` is passed in rather than derived from the pointer, because an
  * animating window is drawn from a shifted copy of itself: comparing that copy
  * against &wins[] would make the focused window paint as if it were behind. */
@@ -4849,11 +4864,101 @@ static void draw_window(struct window *w, int front)
                         }
                         if (above_n > 0) above = scene_prev;
                     }
-                    gfx_local_backdrop_ex(NULL, 0, above, above_rects, above_n,
-                                          x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
-                                          mx0, my0, mx1, my1,
-                                          mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
-                                          SW);
+                    /* Cache du fond flou par fenetre : le voile Mica ne
+                     * change que si la geometrie, les fenetres au-dessus, la
+                     * phase du fond d'ecran, le flou ou le theme changent.
+                     * Un deplacement de souris ou un rafraichissement partiel
+                     * reutilise le buffer deja calcule au lieu de refaire un
+                     * flou gaussien plein cadre a chaque image. */
+                    int widx = (w >= wins && w < wins + WIN_TOTAL)
+                               ? (int)(w - wins) : -1;
+                    int phase_now = (int)wall_phase_now();
+                    int cacheable = (widx >= 0 && fx >= 0 && fy >= 0 &&
+                                     fx + fw <= SW && fy + fh <= SH);
+                    int hit = -1;
+                    if (cacheable) {
+                        for (int ci = 0; ci < MICA_CACHE_SLOTS; ci++) {
+                            struct mica_cache_entry *c = &mica_cache[ci];
+                            if (!c->valid || c->win_id != widx ||
+                                c->kx != fx || c->ky != fy || c->kw != fw || c->kh != fh ||
+                                c->above_n != above_n || c->msig != msig ||
+                                c->phase != phase_now || c->blur != wblur ||
+                                c->theme != ui_theme || c->wall_style != wall_style ||
+                                c->accent != accent_idx || c->desktop != current_desktop ||
+                                c->mon != mon || c->sel != sel_icon ||
+                                c->px == NULL)
+                                continue;
+                            if (above_n > 0 &&
+                                memcmp(c->above, above_rects,
+                                       (size_t)above_n * 4 * sizeof(int)) != 0)
+                                continue;
+                            hit = ci;
+                            break;
+                        }
+                    }
+                    if (hit >= 0) {
+                        struct mica_cache_entry *c = &mica_cache[hit];
+                        for (int row = 0; row < fh; row++)
+                            memcpy(mica_bg + (uint32_t)(fy + row) * (uint32_t)SW + (uint32_t)fx,
+                                   c->px + (uint32_t)row * (uint32_t)fw,
+                                   (size_t)fw * 4);
+                        mica_cache_rr = hit;
+                    } else {
+                        gfx_local_backdrop_ex(NULL, 0, above, above_rects, above_n,
+                                              x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
+                                              mx0, my0, mx1, my1,
+                                              mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
+                                              SW);
+                        if (cacheable) {
+                            int slot = -1;
+                            for (int ci = 0; ci < MICA_CACHE_SLOTS; ci++)
+                                if (mica_cache[ci].valid && mica_cache[ci].win_id == widx) {
+                                    slot = ci;
+                                    break;
+                                }
+                            if (slot < 0) {
+                                for (int ci = 0; ci < MICA_CACHE_SLOTS; ci++)
+                                    if (!mica_cache[ci].valid) { slot = ci; break; }
+                            }
+                            if (slot < 0) {
+                                mica_cache_rr = (mica_cache_rr + 1) % MICA_CACHE_SLOTS;
+                                slot = mica_cache_rr;
+                            }
+                            struct mica_cache_entry *c = &mica_cache[slot];
+                            int need = fw * fh;
+                            if (c->cap < need) {
+                                uint32_t *np = (uint32_t *)kmalloc((size_t)need * 4);
+                                if (np != NULL) {
+                                    if (c->px != NULL) kfree(c->px);
+                                    c->px = np;
+                                    c->cap = need;
+                                }
+                            }
+                            if (c->px != NULL) {
+                                for (int row = 0; row < fh; row++)
+                                    memcpy(c->px + (uint32_t)row * (uint32_t)fw,
+                                           mica_bg + (uint32_t)(fy + row) * (uint32_t)SW + (uint32_t)fx,
+                                           (size_t)fw * 4);
+                                c->valid = 1;
+                                c->win_id = widx;
+                                c->kx = fx; c->ky = fy; c->kw = fw; c->kh = fh;
+                                c->above_n = above_n;
+                                if (above_n > 0)
+                                    memcpy(c->above, above_rects,
+                                           (size_t)above_n * 4 * sizeof(int));
+                                c->msig = msig;
+                                c->phase = phase_now;
+                                c->blur = wblur;
+                                c->theme = ui_theme;
+                                c->wall_style = wall_style;
+                                c->accent = accent_idx;
+                                c->desktop = current_desktop;
+                                c->mon = mon;
+                                c->sel = sel_icon;
+                                mica_cache_rr = slot;
+                            }
+                        }
+                    }
                     local_ok = 1;
                     {
                         static int fr_r[2] = { -1, -1 }, fr_a[2] = { -1, -1 };
@@ -13103,7 +13208,7 @@ static void open_fixed(int id)
     if (id == WIN_DOOM) doom_open();
     if (id == WIN_TETRIS) tetris_open();
     if (id == WIN_SOLITAIRE) solitaire_open();
-    if (audio_present()) audio_beep(880, 40);
+    if (audio_present()) audio_queue_beep(880, 40);
     w->open = 1;
     w->min = 0;
     w->anim_min = 0;
@@ -18494,6 +18599,60 @@ static void tb_render_preview(int id)
     serial_write(" h=");
     serial_write_dec((uint64_t)sh);
     serial_write("\n");
+}
+
+uint64_t desktop_perf_render(int reps)
+{
+    uint64_t t0 = perf_rdtsc();
+    for (int i = 0; i < reps; i++) {
+        painted_once = 0;
+        desktop_frame();
+    }
+    return perf_rdtsc() - t0;
+}
+
+uint64_t desktop_perf_open(int reps)
+{
+    uint64_t total = 0;
+    for (int i = 0; i < reps; i++) {
+        wins[WIN_CALC].open = 0;
+        wins[WIN_CALC].min = 0;
+        painted_once = 0;
+        desktop_frame();
+        uint64_t t0 = perf_rdtsc();
+        open_fixed(WIN_CALC);
+        painted_once = 0;
+        desktop_frame();
+        total += perf_rdtsc() - t0;
+        wins[WIN_CALC].open = 0;
+        painted_once = 0;
+        desktop_frame();
+    }
+    return total;
+}
+
+uint64_t desktop_perf_switch(int reps)
+{
+    open_fixed(WIN_NOTE);
+    open_fixed(WIN_CALC);
+    painted_once = 0;
+    desktop_frame();
+    int focus = WIN_CALC;
+    uint64_t total = 0;
+    for (int i = 0; i < reps; i++) {
+        int next = focus == WIN_CALC ? WIN_NOTE : WIN_CALC;
+        uint64_t t0 = perf_rdtsc();
+        raise_window(next);
+        painted_once = 0;
+        desktop_frame();
+        total += perf_rdtsc() - t0;
+        focus = next;
+    }
+    wins[WIN_CALC].open = 0;
+    wins[WIN_NOTE].open = 0;
+    painted_once = 0;
+    desktop_frame();
+    return total;
 }
 
 void desktop_frame(void)

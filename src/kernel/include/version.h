@@ -226,5 +226,11 @@
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
  * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
  * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
-#define WC_VERSION "0.1.947"
+/* 0.1.947 : performances — remplissage graphique 64 bits, flou Mica mis en
+ * cache par fenetre et coeur de flou sans tests de bord, controle des icones
+ * avec sortie anticipee, bip d'ouverture de fenetre asynchrone, transferts
+ * ATA PIO en REP OUTSW/INSW ; commande shell perfbench et scenario QEMU
+ * perf.py (demarrage, rendu, ouverture, bascule, ecriture disque).
+ * Rebase sur main 0.1.947. */
+#define WC_VERSION "0.1.948"
 #endif

@@ -51,6 +51,11 @@ static int icon_ok(const uint32_t *px, int size)
         } else if (a < 40) {
             clear++;
         }
+        /* Les trois witnesses sont trouves : au moins un pixel opaque, une
+         * couleur differente et un pixel transparent. Inutile de parcourir
+         * les 4096 pixels d'une icone 64x64 sous TCG. */
+        if (opaque > 0 && (varied || clear > 0))
+            return 1;
     }
 
     if (opaque == 0)
