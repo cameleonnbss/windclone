@@ -67,6 +67,8 @@ static int      notify_sound = 1;
 static char     app_names[AUDIO_APP_MAX][24];
 static int      app_vols[AUDIO_APP_MAX];
 static int      app_n;
+static char     active_app[24] = "system";
+static int      skip_begin_gain;
 
 static void short_delay(void)
 {
@@ -275,10 +277,58 @@ static int next_chunk(void)
     return 0;
 }
 
+/* Gain par application : 0 = muet, 100 = neutre. Le mixeur materiel SB16
+ * reste le volume maitre ; ceci attenue les echantillons du flux courant.
+ * Chaque piste est mise a l'echelle une seule fois, a son demarrage. */
+static void audio_apply_app_gain(uint8_t *buf, uint32_t len)
+{
+    int vol = audio_app_volume_get(active_app);
+    if (vol < 0) vol = 0;
+    if (vol > 100) vol = 100;
+    if (vol != 100) {
+        for (uint32_t i = 0; i < len; i++) {
+            int s = ((int)buf[i] - 128) * vol / 100;
+            if (s < -128) s = -128;
+            if (s > 127) s = 127;
+            buf[i] = (uint8_t)(s + 128);
+        }
+    }
+    if (vol == 0) {
+        serial_write("audio: app muted app=");
+        serial_write(active_app);
+    } else {
+        serial_write("audio: app mix app=");
+        serial_write(active_app);
+        serial_write(" volume=");
+        serial_write_dec((uint64_t)vol);
+    }
+    serial_write(" samples=");
+    serial_write_dec(len);
+    serial_write("\n");
+}
+
+void audio_set_app(const char *app)
+{
+    if (app == 0 || app[0] == '\0') app = "system";
+    int i = 0;
+    while (app[i] && i < (int)sizeof active_app - 1) {
+        char c = app[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        active_app[i] = c;
+        i++;
+    }
+    active_app[i] = '\0';
+}
+
+const char *audio_active_app(void) { return active_app; }
+
 static int begin_track(uint32_t total, uint32_t rate)
 {
     if (!present || total == 0 || rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
         return -1;
+    if (!skip_begin_gain)
+        audio_apply_app_gain(pcm, total);
+    skip_begin_gain = 0;
     if (ensure_dma() != 0)
         return -1;
     halt_engine();
@@ -372,11 +422,16 @@ int audio_mix_pcm(const uint8_t *src, uint32_t len, uint32_t rate)
         uint64_t j = ((uint64_t)i * rate) / out_rate;
         if (j < len)
             b = src[(uint32_t)j];
-        int s = (a - 0x80) + (b - 0x80);
+        int vol = audio_app_volume_get(active_app);
+        if (vol < 0) vol = 0;
+        if (vol > 100) vol = 100;
+        int bs = ((b - 0x80) * vol) / 100;
+        int s = (a - 0x80) + bs;
         if (s < -128) s = -128;
         if (s > 127) s = 127;
         pcm[i] = (uint8_t)(s + 0x80);
     }
+    skip_begin_gain = 1;
     if (begin_track(outlen, out_rate) != 0)
         return -1;
     serial_write("audio: pcm mix voices=2 len=");
@@ -947,12 +1002,18 @@ int audio_play_pcm16_append(const int16_t *samples, unsigned len, unsigned rate)
 
     if (!pcm_stream_mode) {
         uint32_t at = 0;
+        int vol = audio_app_volume_get(active_app);
+        if (vol < 0) vol = 0;
+        if (vol > 100) vol = 100;
         for (uint32_t i = 0; i < len && at < outlen; i += step) {
-            int s = ((int)samples[i] >> 8) + 128;
+            int s = ((int)samples[i] >> 8);
+            s = s * vol / 100;
+            s += 128;
             if (s < 0) s = 0;
             if (s > 255) s = 255;
             pcm[at++] = (uint8_t)s;
         }
+        skip_begin_gain = 1;
         if (at == 0 || begin_track(at, rate) != 0)
             return -1;
         pcm_stream_mode = 1;
@@ -983,8 +1044,13 @@ int audio_play_pcm16_append(const int16_t *samples, unsigned len, unsigned rate)
     uint32_t room = AUDIO_PCM_MAX - pcm_total;
     if (outlen > room) outlen = room;
     uint32_t at = pcm_total;
+    int vol = audio_app_volume_get(active_app);
+    if (vol < 0) vol = 0;
+    if (vol > 100) vol = 100;
     for (uint32_t i = 0; i < len && outlen > 0; i += step) {
-        int s = ((int)samples[i] >> 8) + 128;
+        int s = ((int)samples[i] >> 8);
+        s = s * vol / 100;
+        s += 128;
         if (s < 0) s = 0;
         if (s > 255) s = 255;
         pcm[at++] = (uint8_t)s;

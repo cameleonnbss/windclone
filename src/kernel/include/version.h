@@ -226,5 +226,8 @@
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
  * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
  * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
-#define WC_VERSION "0.1.946"
+/* 0.1.947 : audio par application — gain logiciel du volume par application
+ * (Lecteur multimedia = media, autres = system) applique a chaque piste WAV,
+ * PCM, beep et flux continu ; volume 0 = muet pour cette application. */
+#define WC_VERSION "0.1.947"
 #endif
