@@ -3926,10 +3926,10 @@ Base main 0.1.952 (`a0df09fe`).
     demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
     cheats, redstone, worlds et games-test ; le double clic sur les icones
     Tetris et Solitaire de games-test est rejoue de la meme facon.
-- **Tests sur `windclone-0.1.951.iso`** (`make -j4 windclone.iso` rc=0,
-  184 750 080 octets, sha256
-  `6dead95130b5b82dcdd6c3717fe76b856d78330baa541c558797e8a39af7a8fc`,
-  QEMU KVM) :
+- **Tests sur `windclone-0.1.953.iso`** (`make -j4 windclone.iso` rc=0,
+  184 766 464 octets, sha256
+  `9b6dc3935a5e27972140588dd37f6f0f0bb7f39e2e026cfe66dedfb192e384f9`,
+  QEMU KVM, base main 0.1.952) :
   - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
     12 FAIL rc=1) ;
   - `wincraft-fidelite-test.py` rc=0, 59 PASS / 0 FAIL (avant 59/0 rc=0) ;
@@ -3943,6 +3943,6 @@ Base main 0.1.952 (`a0df09fe`).
 - **Limites** : le combustible reste le charbon (pas de bois ni de seau de
   lave) ; la cuisson s'arrete quand la pile de sortie est pleine ; pas de
   fumee ni de son de four ; le test du four reste sur le minerai de fer.
-- **Release** : tag `v0.1.951` pousse ; la file GitHub Actions est saturee,
+- **Release** : tag `v0.1.953` pousse ; la file GitHub Actions est saturee,
   la release peut rester sans actifs (pas d'ISO jointe tant que le workflow
   n'a pas tourne).
