@@ -211,12 +211,9 @@
  * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
  * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
  * les scripts parent, tests edge-render3 et preuves release. */
-/* 0.1.921 : base Unix, controle des taches : Ctrl+Z suspend le premier plan
- * (job Stopped), fg/bg %N, jobs Done signale une fois puis retire, wait rend
- * les codes, kill %N, ps etat T, SIG_IGN conserve par exec pour nohup,
- * disown, scenario invite unixjobs + validateur et test hote pty. */
-/* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
- * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
- * 64 %, textures SSAA trilineaires des le mip 0. */
+/* 0.1.922 : reparation du disque depuis la page SYSTEME des Parametres :
+ * verification et reparation du systeme de fichiers du magasin, resultat
+ * affiche et journalise (repair: ...) ; meme operation que la touche F de la
+ * console de recuperation ; scenario QEMU. */
 #define WC_VERSION "0.1.922"
 #endif
