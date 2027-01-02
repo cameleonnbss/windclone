@@ -6,7 +6,7 @@
  *   /heal                        /tp <x> <y> <z>
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
- *   /mob <name> [dist]           /kill       /redstone
+ *   /mob <name> [dist]           /summon <name> [dist]   /kill   /redstone
  *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
  *   /weather clear|rain          /help
  *                                (springs along a column or row of the window)
@@ -183,6 +183,8 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "ghast_tear", WC_I_GHAST_TEAR }, { "larme", WC_I_GHAST_TEAR },
         { "larme_de_ghast", WC_I_GHAST_TEAR },
         { "redstone_dust", WC_I_REDSTONE_DUST }, { "poudre_de_redstone", WC_I_REDSTONE_DUST },
+        /* lot 0.1.948: emerald for the villager trades */
+        { "emerald", WC_I_EMERALD }, { "emeraude", WC_I_EMERALD },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;
@@ -405,7 +407,10 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else return 2;
         return 0;
     }
-    if (cmd[0] == 'm' && cmd[1] == 'o' && cmd[2] == 'b' && cmd[3] == 0) {
+    if ((cmd[0] == 'm' && cmd[1] == 'o' && cmd[2] == 'b' && cmd[3] == 0) ||
+        (cmd[0] == 's' && cmd[1] == 'u' && cmd[2] == 'm' && cmd[3] == 'm' &&
+         cmd[4] == 'o' && cmd[5] == 'n' && cmd[6] == 0)) {
+        /* /mob <name> [dist] and its Minecraft alias /summon <name> [dist] */
         out->kind = WC_CHEAT_MOB;
         if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
         int len = 0; while (t1[len]) len++;

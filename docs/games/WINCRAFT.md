@@ -3685,3 +3685,65 @@ Base main 0.1.943 (`9a2200ca`).
   ni aucun Ghast dans le monde) ; l'interface d'alambic est un clic droit
   simplifie sans grille ; les potions jetables et les variantes II ne sont
   pas la ; pas de particules de potion.
+
+## Lot jeux 0.1.948 : villageois passifs et echanges a l'emeraude
+
+Base main 0.1.947 (`0bea13ce`).
+
+- **Villageois passifs** : le villageois de `mobdefs` (type 8, 20 PV,
+  hostile 0, vitesse 600 = deplacement lent) erre sans jamais attaquer.
+  Il apparait maintenant dans les villages : a chaque passe de spawn
+  (toutes les 2 secondes, en surface), un villageois sort devant une maison
+  enregistree de la fenetre, deux au maximum par village, sur une case
+  d'air avec un sol solide. Journal : `wincraft: village villager spawn
+  x=.. y=.. z=.. village=..`. Il reste aussi invocable par `/mob villager`
+  et par son alias Minecraft **`/summon villager [dist]`** (meme
+  comportement, distance par defaut 4).
+- **Interface d'echange** (clic droit sur le villageois, prioritaire sur
+  les blocs et objets) : nouvel ecran dedie `WC_SC_TRADE` (layout 11)
+  dessine en C++ (`wincraft_ui.cpp`), panneau centre de 440x320 avec le
+  titre « Villageois », le stock d'emeraudes en haut a droite, trois lignes
+  d'offres fixes (icones d'entree et de sortie, quantites, noms), la ligne
+  selectionnee surlignee en vert (ou orange si l'objet manque), un bouton
+  « Echanger » (vert si l'offre est possible, gris sinon) et l'aide
+  clavier. Les offres sont celles de Minecraft :
+  - offre 1 : 20 ble -> 1 emeraude ;
+  - offre 2 : 1 emeraude -> 3 pains ;
+  - offre 3 : 3 emeraudes -> 1 pioche en fer.
+  L'objet d'entree est pris dans l'inventaire et l'objet de sortie y est
+  ajoute. Navigation a la souris (clic sur une ligne, sur le bouton) ou au
+  clavier (W/S ou Z/Q/A/D pour changer d'offre, Entree ou Espace pour
+  echanger, E ou Echap pour fermer, comme les autres ecrans). Sons
+  existants : `sfx(SFX_CLICK)` a l'ouverture, au changement d'offre et a
+  l'echange. Journal : `wincraft: villager trade opened`, `...
+  select offer=N`, `... offer=N in=ID xN out=ID xN emerald=.. wheat=..
+  bread=.. iron_pickaxe=..` (succes), `... missing offer=N` (objets
+  manquants), `... closed`.
+- **Emeraude** : nouvel objet `WC_I_EMERALD` = 253 ajoute a la fin de
+  l'enum (aucun id existant ne bouge, `WC_ITEM_COUNT` = 254, 81 objets
+  hors blocs), icone 16x16 procedurale dans `item_tex` (gemme verte a bord
+  sombre et reflet clair), ramassable comme les autres objets, visible
+  dans l'inventaire, la barre rapide et l'ecran d'echange. `/give` accepte
+  `emerald`, `emeraude` et l'id 253.
+- **Tests** : `make -j1 test-cxx` rc=0 (ids, `/give emerald`, `/summon
+  villager`, les trois offres `wc_trade_offer`) ;
+  `tools/tests/wincraft-villagers-test.py` 24 PASS rc=0 sur
+  `windclone-0.1.948.iso` (spawn villageois dans le village, `/summon
+  villager 2`, clic droit qui ouvre l'ecran, layout 11, selection des
+  trois lignes a la souris, echange par le bouton des trois offres,
+  compteurs d'objets verifies, offre 3 refusee sans les 3 emeraudes,
+  navigation W, echange a Entree, fermeture a E, villageois qui ne blesse
+  jamais le joueur ; sur un seed sans village valide dans la fenetre,
+  `structures village count=0`, le controle de spawn au village est saute
+  et signale, /summon reste verifie) ; tests existants toujours verts :
+  `wincraft-potions-test.py` 22 PASS rc=0, `wincraft-cheats-test.py`
+  66 PASS rc=0, `wincraft-nether-test.py` 28 PASS rc=0,
+  `wincraft-world-test.py` 33 PASS rc=0 (ces quatre tests sur l'ISO finale
+  0.1.948, build rc=0) ;
+  `tools/ci/check-icons.py` et `tools/ci/check-captures.py` rc=0.
+  Capture : `docs/screenshots/wincraft-0.1.948-trade.png` (ecran
+  d'echange ouvert devant un villageois, 4 emeraudes en stock, les trois
+  offres avec leurs icones et le bouton Echanger).
+- **Limites** : offres fixes (pas de progression ni de metiers), pas de
+  file d'attente ni de rechargement des offres, pas encore de coffres de
+  village ni de mobs hostiles supplementaires.

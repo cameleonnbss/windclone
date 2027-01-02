@@ -41,6 +41,12 @@ extern void wcui_draw_screen(int screen, int x, int y, int w, int h,
 extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
 extern void wcui_set_effects(int strength_ticks, int speed_ticks);
+/* lot 0.1.948: villager trade screen */
+extern void wcui_trade_open(void);
+extern int  wcui_trade_selected(void);
+extern int  wcui_trade_key(int ch);
+extern int  wcui_trade_click(int mx, int my, int button, int x, int y, int w, int h);
+extern int  wcui_trade_offer_info(int i, int *in_id, int *in_n, int *out_id, int *out_n);
 extern void wcui_pointer_hint(int x, int y, int w, int h);
 extern void wcui_damage_flash(int x, int y, int w, int h, int strength);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
@@ -1471,8 +1477,9 @@ typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_STICK + 1 &&
                                   WC_I_NETHER_WART == WC_I_DIAMOND_BOOTS + 1 &&
                                   WC_I_GLASS_BOTTLE == WC_I_NETHER_WART + 1 &&
-                                  WC_I_REDSTONE_DUST + 1 == WC_ITEM_COUNT &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 80) ? 1 : -1];
+                                  WC_I_EMERALD == WC_I_REDSTONE_DUST + 1 &&
+                                  WC_I_EMERALD + 1 == WC_ITEM_COUNT &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 81) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1683,6 +1690,24 @@ static void gen_textures(void)
             for (int i = 0; i < 256; i++) d[i] = 0;
             for (int y = 9; y < 15; y++) for (int x = 3 + (14 - y); x < 12 - (14 - y) / 2; x++)
                 d[y * 16 + x] = (y == 14 || x == 3 + (14 - y)) ? 0x901010 : 0xE02820;
+        }
+        {
+            /* lot 0.1.948: emerald, a green gem with a light edge and a
+             * bright highlight (procedural 16x16 sprite, like the bottle
+             * icons) */
+            uint32_t *d = item_tex[WC_I_EMERALD - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            static const int8_t gem_x0[12] = { 6, 5, 4, 3, 3, 3, 3, 3, 3, 3, 4, 5 };
+            static const int8_t gem_x1[12] = { 9, 10, 11, 12, 12, 12, 12, 12, 12, 12, 11, 10 };
+            for (int r = 0; r < 12; r++) {
+                int y = r + 2;
+                for (int x = gem_x0[r]; x <= gem_x1[r]; x++) {
+                    int edge = x == gem_x0[r] || x == gem_x1[r] || r == 0 || r == 11;
+                    uint32_t c = edge ? 0x0E7A3C : 0x2EE06A;
+                    if (!edge && x == 6 && y >= 4 && y <= 6) c = 0xB8FFD0;
+                    d[y * 16 + x] = c;
+                }
+            }
         }
     }
     /* four wheat stages: young green to ripe golden, tinted from the CC0
@@ -3491,6 +3516,59 @@ static int spawn_mob_natural(int type, int dist, int vary)
     return 0;
 }
 
+/* lot 0.1.948: villagers live in the villages (up to two per recorded
+ * village house in the window). They are passive: speed 600 (slow walk),
+ * no attack. Returns 1 when one villager appeared. */
+static int spawn_village_villagers(void)
+{
+    if (dim != 0 || village_nrec <= 0) return 0;
+    for (int vi = 0; vi < village_nrec; vi++) {
+        int vbase_x = villages[vi].ax - org_x, vbase_z = villages[vi].az - org_z;
+        int lx = 0, lz = 0, found = 0;
+        static const int8_t off_z[6] = { -2, -3, -1, 5, 6, 7 };
+        for (int oi = 0; oi < 6 && !found; oi++)
+            for (int dx = 0; dx < 5 && !found; dx++) {
+                int cx = vbase_x + dx, cz = vbase_z + off_z[oi];
+                if (cx < 4 || cx >= WX - 4 || cz < 4 || cz >= WZ - 4) continue;
+                int cy = find_spawn_y(cx, cz);
+                if (cy < 2 || cy >= WY - 2) continue;
+                if (!bdef[get_block(cx, cy - 1, cz)].solid) continue;
+                if (get_block(cx, cy, cz) != WC_B_AIR || get_block(cx, cy + 1, cz) != WC_B_AIR) continue;
+                lx = cx; lz = cz; found = 1;
+            }
+        if (!found) continue;
+        int near = 0;
+        for (int i = 0; i < MAX_MOBS; i++)
+            if (mobs[i].alive && mobs[i].type == 8 &&
+                (mobs[i].x >> 16) >= lx - 12 && (mobs[i].x >> 16) <= lx + 12 &&
+                (mobs[i].z >> 16) >= lz - 12 && (mobs[i].z >> 16) <= lz + 12) near++;
+        if (near >= 2) continue;
+        int slot = -1;
+        for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
+        if (slot < 0) return 0;
+        int y = find_spawn_y(lx, lz);
+        if (y < 2 || y >= WY - 2) continue;
+        if (!bdef[get_block(lx, y - 1, lz)].solid) continue;
+        if (get_block(lx, y, lz) != WC_B_AIR || get_block(lx, y + 1, lz) != WC_B_AIR) continue;
+        struct mob *m = &mobs[slot];
+        m->alive = 1; m->type = 8; m->hp = mobdefs[8].hp; m->hurt = 0; m->cd = 0;
+        m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
+        m->steered = 0; m->light = light_level_at(lx, y, lz); m->fall_peak = 0;
+        m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
+        m->x = lx << 16; m->y = y << 16; m->z = lz << 16;
+        m->sx = m->x; m->sz = m->z; m->moved = 0;
+        m->vx = m->vy = m->vz = 0;
+        m->yaw = atan2_1024(px - m->x, -(pz - m->z));
+        serial_write("wincraft: village villager spawn x="); serial_write_int(lx);
+        serial_write(" y="); serial_write_int(y);
+        serial_write(" z="); serial_write_int(lz);
+        serial_write(" village="); serial_write_dec((uint64_t)(vi + 1));
+        serial_write("\n");
+        return 1;
+    }
+    return 0;
+}
+
 static int mob_count(int hostile)
 {
     int n = 0;
@@ -4270,6 +4348,49 @@ static void brew_stand_use(void)
     sfx(SFX_CRAFT);
 }
 
+/* lot 0.1.948: villager trade screen. Right click on a villager opens the
+ * fixed offer list; the screen itself is drawn and clicked in
+ * wincraft_ui.cpp (wcui_trade_*), the engine only logs the results. */
+static void open_villager_trade(void)
+{
+    g_state = WC_SC_TRADE;
+    wcui_set_screen(WC_SC_TRADE);
+    wcui_trade_open();
+    serial_write("wincraft: villager trade opened\n");
+    sfx(SFX_CLICK);
+}
+static void log_trade_result(int res)
+{
+    int i = wcui_trade_selected();
+    int in_id = 0, in_n = 0, out_id = 0, out_n = 0;
+    if (!wcui_trade_offer_info(i, &in_id, &in_n, &out_id, &out_n)) return;
+    if (res == 1) {
+        serial_write("wincraft: villager trade offer=");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write(" in="); serial_write_dec((uint64_t)in_id);
+        serial_write(" x"); serial_write_dec((uint64_t)in_n);
+        serial_write(" out="); serial_write_dec((uint64_t)out_id);
+        serial_write(" x"); serial_write_dec((uint64_t)out_n);
+        serial_write(" emerald="); serial_write_dec((uint64_t)wcui_inv_count(WC_I_EMERALD));
+        serial_write(" wheat="); serial_write_dec((uint64_t)wcui_inv_count(WC_I_WHEAT));
+        serial_write(" bread="); serial_write_dec((uint64_t)wcui_inv_count(WC_I_BREAD));
+        serial_write(" iron_pickaxe="); serial_write_dec((uint64_t)wcui_inv_count(WC_I_IRON_PICKAXE));
+        serial_write("\n");
+        wincraft_log("villager trade done");
+        sfx(SFX_CLICK);
+    } else if (res == 2) {
+        serial_write("wincraft: villager trade missing offer=");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write("\n");
+        wincraft_log("villager trade missing items");
+    } else if (res == 3) {
+        serial_write("wincraft: villager trade select offer=");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write("\n");
+        sfx(SFX_CLICK);
+    }
+}
+
 /* lot 0.1.893: the enchanting table opens its own 3-offer screen; the offers
  * are drawn from the world seed and the table position (wcui_enchant_open) */
 static void open_enchant_table(int bx, int by, int bz)
@@ -4299,6 +4420,13 @@ static void key_place_or_use(void)
         return;
     }
     if (sel == WC_I_BOW) return;
+    /* lot 0.1.948: right click on a villager opens the trade screen, like
+     * Minecraft (the villager is passive, it never hits back). The bow
+     * keeps its priority above so a shot aimed at a villager still fires. */
+    if (mob_target_valid && mobs[mob_target].alive && mobs[mob_target].type == 8) {
+        open_villager_trade();
+        return;
+    }
     /* lot 0.1.883: shears on a sheep: the wool (and one feather) drop, the
      * sheep stays sheared for 20 s and the shears wear by one point */
     if (sel == WC_I_SHEARS && mob_target_valid) {
@@ -5816,6 +5944,8 @@ static void update_mobs(fix dt)
                 int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
                 spawn_mob_natural(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21), 3);
             }
+            /* lot 0.1.948: villagers in the village houses */
+            spawn_village_villagers();
         }
     }
 }
@@ -5948,7 +6078,8 @@ int wincraft_active(void) { return active; }
 int wincraft_captures_mouse(void)
 {
     if (!active || !g_focused || cheat_open) return 0;
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT)
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
+        g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT || g_state == WC_SC_TRADE)
         return 1;                      /* cursor lock of the slot screens (0.1.778) */
     return g_state == WC_SC_PLAY && pointer_locked;
 }
@@ -6119,6 +6250,7 @@ void wincraft_draw(int x, int y, int w, int h)
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_FURNACE) wcui_draw_screen(WC_SC_FURNACE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_ENCHANT) wcui_draw_screen(WC_SC_ENCHANT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
+    else if (g_state == WC_SC_TRADE) wcui_draw_screen(WC_SC_TRADE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     if (hurt_flash > 0 && (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE))
         wcui_damage_flash(x, y, w, h, hurt_flash * 4);
 }
@@ -7122,6 +7254,16 @@ void wincraft_key(int ch)
         }
         return;
     }
+    if (g_state == WC_SC_TRADE) {
+        if (ch == 'e' || ch == 'E' || ch == 27) {
+            container_close();
+            serial_write("wincraft: villager trade closed\n");
+            return;
+        }
+        int r = wcui_trade_key(ch);
+        if (r) log_trade_result(r);
+        return;
+    }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
         if (wc_csi == 2) {                 /* final byte of ESC [ x */
             wc_csi = 0;
@@ -7248,6 +7390,11 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
     wcui_set_mouse(mx - wx, my - wy);
+    if (g_state == WC_SC_TRADE) {
+        int r = wcui_trade_click(mx - wx, my - wy, button, 0, 0, ww, wh);
+        if (r) log_trade_result(r);
+        return;
+    }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
         g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
         int act = wcui_container_click(mx - wx, my - wy, button, 0, 0, ww, wh);
@@ -7880,7 +8027,8 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         render_world(ww, wh);
         return 1;
     }
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT) {
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
+        g_state == WC_SC_FURNACE || g_state == WC_SC_ENCHANT || g_state == WC_SC_TRADE) {
         /* dedicated cursor lock: the pointer belongs to the game in the slot
          * screens (desktop cursor hidden, wincraft_captures_mouse() true,
          * WinCraft draws its own arrow, kept inside the client area by
