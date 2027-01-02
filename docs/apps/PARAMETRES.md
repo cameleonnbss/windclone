@@ -175,3 +175,15 @@ l'écran principal (Droite / Gauche) et choix de l'écran principal (Écran 1 /
 `settings: screen position left|right`, `settings: screen primary 0|1` et
 `gfx: screens reconfigured second=WxH left|right primary=N` ; les réglages
 sont conservés dans `/settings.ini` (`mon2_pos`, `mon2_res`, `mon_primary`).
+
+## Désinstallation réelle et base winget (0.1.915)
+
+`settings_app_uninstall()` retire l'entrée du menu Démarrer
+(`/uninstalled.ini`), supprime `/bin/<nom>` du magasin inscriptible ou masque
+l'entrée de l'archive (`settings: app files removed|hidden /bin/<nom>`).
+L'enregistrement de `/uninstalled.ini` fait aussi retirer la ligne du paquet
+de `/var/lib/winget/installed.db` (`nom version chemin1 chemin2 ...`) et
+chaque fichier qu'elle liste (`settings: winget file removed <chemin>`), puis
+réécrire la base (`settings: winget record removed <nom> files=N db=M`). La
+liste Paramètres est reconstruite sans l'application. Preuve QEMU : scénario
+`w11902` (`docs/apps/W11-UNINSTALL-915.md`).
