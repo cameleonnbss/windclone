@@ -218,5 +218,11 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.923 : noyau multiprocesseur, ordonnanceur par coeur et vol de travail :
+ * etat courant, masques READY et pile/TSS/ancrages par coeur, tick LAPIC
+ * periodique sur les AP, migration READY entre coeurs, kill differe d'un
+ * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
+ * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
+ * kill -9 sur le second coeur) et -smp 1. */
+#define WC_VERSION "0.1.923"
 #endif
