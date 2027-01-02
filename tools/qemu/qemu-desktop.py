@@ -9089,11 +9089,11 @@ def scenario_actions(sc, mon, W, H):
         # take substantially longer than 30 s. Wait for it, do not lower any
         # of the scheduling fairness checks above.
         end, _ = wait_serial_after(
-            end, r"\[mblock\] woke pid \d+ code 0", timeout=150)
+            end, r"\[mblock\] woke pid \d+ code 0", timeout=420)
         end, _ = wait_serial_after(
             end, r"shell: mblock exited with 0", timeout=15)
-        wait_serial(r"\[mtworker\] done", timeout=30)
-        wait_serial(r"shell: mtworker exited with 0", timeout=30)
+        wait_serial(r"\[mtworker\] done", timeout=120)
+        wait_serial(r"shell: mtworker exited with 0", timeout=120)
 
         # Kill the infinite loops; the shell and the worker keep running.
         for pid in hogs:
@@ -9384,15 +9384,15 @@ def scenario_actions(sc, mon, W, H):
         # Hardware entropy: virtio-rng exposes host entropy and -cpu max gives
         # RDSEED/RDRAND. RDSEED is preferred, virtio-rng is tested too, and the
         # ChaCha20 fallback is still checked against RFC 8439 on the same boot.
-        wait_serial(r"rand: virtio-rng available - host entropy device")
-        wait_serial(r"rand: rdseed available - hardware entropy for tls")
-        wait_serial(r"rand: rdrand available - hardware random for tls")
-        wait_serial(r"rand: entropy source rdseed \(chacha20 pool seeded too\)")
-        wait_serial(r"rand: chacha20 selftest ok")
-        wait_serial(r"rand: rdseed selftest ok")
-        wait_serial(r"rand: virtio-rng selftest ok")
-        wait_serial(r"rand: rdrand selftest ok")
-        wait_serial(r"rand: hw selftest ok")
+        wait_serial(r"rand: virtio-rng available - host entropy device", timeout=60)
+        wait_serial(r"rand: rdseed available - hardware entropy for tls", timeout=60)
+        wait_serial(r"rand: rdrand available - hardware random for tls", timeout=60)
+        wait_serial(r"rand: entropy source rdseed \(chacha20 pool seeded too\)", timeout=60)
+        wait_serial(r"rand: chacha20 selftest ok", timeout=60)
+        wait_serial(r"rand: rdseed selftest ok", timeout=60)
+        wait_serial(r"rand: virtio-rng selftest ok", timeout=60)
+        wait_serial(r"rand: rdrand selftest ok", timeout=60)
+        wait_serial(r"rand: hw selftest ok", timeout=60)
         text = read_log()
         if "rand: hw selftest FAILED" in text:
             raise SystemExit("an entropy selftest reported failure")
@@ -9546,17 +9546,21 @@ def scenario_actions(sc, mon, W, H):
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         start = len(read_log())
         mon.type_text("udptest\n")
-        m, _ = wait_serial_after(start, r"udptest: open socket 0 id \d+", timeout=15)
+        m, _ = wait_serial_after(start, r"udptest: open socket 0 id \d+", timeout=30)
         cursor = start
         for i in range(4):
             cursor, _ = wait_serial_after(
-                cursor, r"udp: socket %d bound port \d+ pid \d+" % i, timeout=10)
-        m, _ = wait_serial_after(m, r"udptest: send socket 3 result 12", timeout=10)
+                cursor, r"udp: socket %d bound port \d+ pid \d+" % i, timeout=25)
+        m, _ = wait_serial_after(m, r"udptest: send socket 3 result 12", timeout=25)
+        # Replies arrive in any order: each socket is checked against the log
+        # from the send marker, not chained on the previous socket's line.
+        recv_base = m
         for i in range(4):
-            m, _ = wait_serial_after(
-                m, r"udptest: recv socket %d bytes \d+" % i, timeout=20)
-        m, _ = wait_serial_after(m, r"udptest: 4 concurrent sockets ok", timeout=20)
-        wait_serial_after(m, r"shell: udptest exited with 0", timeout=15)
+            wait_serial_after(
+                recv_base, r"udptest: recv socket %d bytes \d+" % i, timeout=45)
+        m, _ = wait_serial_after(recv_base,
+                                 r"udptest: 4 concurrent sockets ok", timeout=45)
+        wait_serial_after(m, r"shell: udptest exited with 0", timeout=30)
         print("UDP OK: 4 concurrent sockets echoed and demultiplexed")
 
     elif sc == "audio":

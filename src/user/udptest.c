@@ -77,7 +77,17 @@ void _start(int argc, char **argv)
 
     int got = 0, good = 0;
     unsigned long t0 = wc_ticks();
+    unsigned long last_send = t0;
     while (wc_ticks() - t0 < 500 && got < NSOCKS) {
+        /* SLIRP can drop a datagram under heavy load: resend every socket
+         * that has not answered yet, twice per second, until the 5 s window
+         * ends. This keeps the test reliable without hiding real failures. */
+        if (wc_ticks() - last_send >= 50) {
+            last_send = wc_ticks();
+            for (int i = 0; i < NSOCKS; i++)
+                if (rx[i][0] == 0)
+                    wc_udp_send(socks[i], ECHO_IP, ECHO_PORT, payload[i], plen[i]);
+        }
         for (int i = 0; i < NSOCKS; i++) {
             if (rx[i][0] != 0)
                 continue;

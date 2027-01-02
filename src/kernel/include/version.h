@@ -240,5 +240,9 @@
  * depot sur le Bureau (Ctrl = copie), nom sous le curseur, cible mise en
  * evidence, Echap annule, zone interdite refusee et dite ; scenario QEMU
  * explorerdrag ; rebase sur main 0.1.949. */
-#define WC_VERSION "0.1.950"
+/* 0.1.951 : lot stabilite QEMU — deux passes des scenarios du harnais
+ * tools/qemu/qemu-desktop.py, attentes durcies pour les etapes sensibles au
+ * temps, doc docs/system/STABILITE-QEMU.md (tableau avant/apres).
+ * Rebase sur main 0.1.950. */
+#define WC_VERSION "0.1.951"
 #endif
