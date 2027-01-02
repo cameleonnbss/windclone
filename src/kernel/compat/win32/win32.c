@@ -16,11 +16,26 @@
 #undef win32_syscall
 
 #include "win32_msg.inc"
+#include "pe.h"
 
 void win32_begin(const struct win32_run_info *info)
 {
     win32_core_begin(info);
     msg_reset();
+    /* Ressource RT_VERSION : nom et version de l'application (0.1.964). */
+    {
+        struct pe_app_version av;
+        const char *ep = pe_exe_path();
+        if (ep != NULL && pe_read_app_version(ep, &av)) {
+            serial_write("pe: app name=");
+            serial_write(av.product[0] ? av.product : av.description);
+            serial_write(" version=");
+            serial_write(av.version);
+            serial_write(" publisher=");
+            serial_write(av.publisher);
+            serial_write("\n");
+        }
+    }
 }
 
 void win32_child_end(void)

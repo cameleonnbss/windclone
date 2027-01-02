@@ -80,5 +80,11 @@
 /* 0.1.962 : lot cmd.exe/batch 24 — rejeu des lots 13 a 22 sur main 0.1.961
  * (memoire 0.1.947/0.1.960 : les 3 rouges OOM passent au vert), corps curl
  * -d/-T porte a 16 Mio, fc /b en blocs de 64 Kio ; base main 0.1.961. */
-#define WC_VERSION "0.1.963"
+/* 0.1.964 : compatibilite .exe — ressources de version PE et version.dll :
+ * GetFileVersionInfoSize/GetFileVersionInfo/VerQueryValue A et W (Ex
+ * compris), lecture du bloc RT_VERSION brut, des chaines StringFileInfo et
+ * de VarFileInfo/Translation ; nom, version et editeur de l'application lus
+ * dans la ressource RT_VERSION par le chargeur au demarrage ; base main
+ * 0.1.963. */
+#define WC_VERSION "0.1.964"
 #endif
