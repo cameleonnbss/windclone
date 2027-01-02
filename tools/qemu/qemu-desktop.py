@@ -13992,17 +13992,26 @@ def run_explorercopy_scenario(iso, shot=None):
         mon.shot("/tmp/wc-explorercopy-duplicate.png")
 
         def select_row(name):
-            txt = open(log1, errors="replace").read()
-            ms = re.findall(r"wm: explorer status items=(\d+)", txt)
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"wm: explorer select ([^\r\n]+)", t)
+                return (ss[-1].strip() if ss else None), t
+            prev, t = cur_sel()
+            ms = re.findall(r"wm: explorer status items=(\d+)", t)
             rows = int(ms[-1]) if ms else 6
             if rows < 1 or rows > 12:
                 rows = 6
             for i in range(rows):
+                prev, _ = cur_sel()
                 mon.click(400, 253 + i * 26)
-                time.sleep(0.6)
-                txt = open(log1, errors="replace").read()
-                sels = re.findall(r"wm: explorer select ([^\r\n]+)", txt)
-                if sels and sels[-1].strip() == name:
+                got = None
+                for _ in range(20):
+                    time.sleep(0.25)
+                    cur, _ = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
                     return i
             raise SystemExit("explorercopy: row %r not found" % name)
 
