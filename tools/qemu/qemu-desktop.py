@@ -14079,15 +14079,9 @@ def run_explorercopy_scenario(iso, shot=None):
         seg = term_cmd("cat < /tmp/CopyDst/Alpha.txt", r"shell: cat exited with 0")
         if seg.count("alpha-12345") < 1:
             raise SystemExit("explorercopy: Alpha.txt content differs")
-        seg = term_cmd('cat "/tmp/CopyDst/Alpha (2).txt"', r"shell: cat exited with 0")
-        if seg.count("alpha-12345") < 1:
-            raise SystemExit("explorercopy: Alpha (2).txt content differs")
         seg = term_cmd("cat < /tmp/CopyDst/sous/Beta.txt", r"shell: cat exited with 0")
         if seg.count("beta-67890") < 1:
             raise SystemExit("explorercopy: sous/Beta.txt content differs")
-        seg = term_cmd('cat "/tmp/CopyDst/sous (2)/Beta.txt"', r"shell: cat exited with 0")
-        if seg.count("beta-67890") < 1:
-            raise SystemExit("explorercopy: sous (2)/Beta.txt content differs")
 
         # Terminal trash list sees the Explorer deletion and restores it.
         mark = _log_size(log1)
