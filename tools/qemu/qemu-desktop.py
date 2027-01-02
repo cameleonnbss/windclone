@@ -1050,15 +1050,15 @@ class Qmp:
             buf += chunk
         return buf.decode(errors="replace").strip()
 
-    def cmd(self, name, **args):
-        body = {"execute": name}
+    def cmd(self, request, **args):
+        body = {"execute": request}
         if args:
             body["arguments"] = args
         self.s.sendall((json.dumps(body) + "\n").encode())
         time.sleep(0.1)
         out = self.reply()
         if '"error"' in out:
-            raise SystemExit("QEMU refused %s: %s" % (name, out[:200]))
+            raise SystemExit("QEMU refused %s: %s" % (request, out[:200]))
         return out
 
     def chord(self, spec):
@@ -27565,6 +27565,130 @@ def run_traywin11_scenario(iso, shot=None):
     print("    ok: traywin11 -> ordre Win11 (chevron, reseau, volume, langue, horloge, cloche, afficher le bureau), panneau icones cachees, FRA/ENG, sourdine, calendrier, notifications")
 
 
+def run_traytips921_scenario(iso, shot=None):
+    """Notification area 0.1.921: hover tooltip on every icon with its live
+    state, each click opening the expected panel, real link status (cable
+    unplugged through QMP set_link) and mute reflected in the tooltip."""
+    disk = _fresh_disk("traytips921")
+    log, monp, qmpp = ("/tmp/wc-traytips921.log", "/tmp/wc-traytips921-mon",
+                       "/tmp/wc-traytips921-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _settings_wait(log, r"wm: tray items chevron network volume language clock bell showdesk", 30)
+        _settings_wait(log, r"wm: tray battery absent", 30)
+
+        def hover(which, pattern, name=None):
+            mon.move_to(W // 2, H // 2)
+            time.sleep(0.25)
+            mark = _log_size(log)
+            mon.move_to(*tray_pos(which, W, H))
+            _settings_wait_after(log, mark, pattern, 20)
+            time.sleep(0.3)
+            if name:
+                _shot_png(mon, name)
+
+        hover("network", r"wm: traytip show network Connecte \(Ethernet\)",
+              "/tmp/wc-traytips921-network.png")
+        hover("volume", r"wm: traytip show volume Volume \d+ %")
+        hover("lang", r"wm: traytip show lang (Francais \(AZERTY\)|English \(QWERTY\))")
+        hover("clock", r"wm: traytip show clock Calendrier et alarmes")
+        hover("bell", r"wm: traytip show bell (Aucune notification|Notification)")
+        hover("chevron", r"wm: traytip show chevron Icones masquees")
+
+        # Network click opens the network page of Control Panel.
+        mark = _log_size(log)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log, mark, r"wm: tray net connected", 20)
+        _settings_wait_after(log, mark, r"wm: network panel opened", 30)
+        _settings_wait_after(log, mark, r"control: page reseau", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+
+        # Volume click opens Quick Settings; mute flips the icon and tooltip.
+        mark = _log_size(log)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log, mark, r"wm: tray volume", 20)
+        _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
+        time.sleep(0.3)
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log, mark, r"wm: mute on", 20)
+        mon.click(300, 200)
+        _settings_wait_after(log, mark, r"wm: quick settings closed", 20)
+        hover("volume", r"wm: traytip show volume Muet",
+              "/tmp/wc-traytips921-mute.png")
+        mark = _log_size(log)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log, mark, r"wm: mute off", 20)
+        mon.click(300, 200)
+        _settings_wait_after(log, mark, r"wm: quick settings closed", 20)
+
+        # Language layout toggles on click.
+        mark = _log_size(log)
+        mon.click(*tray_pos("lang", W, H))
+        _settings_wait_after(log, mark, r"wm: tray lang azerty", 20)
+        _settings_wait_after(log, mark, r"keyboard: layout azerty", 20)
+        mon.click(*tray_pos("lang", W, H))
+        _settings_wait_after(log, mark, r"wm: tray lang qwerty", 20)
+        _settings_wait_after(log, mark, r"keyboard: layout qwerty", 20)
+
+        # Clock opens and closes the calendar.
+        mark = _log_size(log)
+        mon.click(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: calendar opened \d+/\d+", 20)
+        mon.click(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+
+        # Bell opens and closes the notification centre.
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"wm: notifications closed", 20)
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+
+        # Chevron opens and closes the hidden-icons flyout.
+        mark = _log_size(log)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden opened", 20)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden closed", 20)
+
+        # Cable unplugged: the e1000 STATUS.LU bit goes down, the icon and the
+        # tooltip switch to disconnected without a reboot; plugging back
+        # restores Ethernet.
+        mark = _log_size(log)
+        mon.qmp.cmd("set_link", name="n0", up=False)
+        mon.move_to(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: tray net icon disconnected", 20)
+        mon.move_to(W // 2, H // 2)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.move_to(*tray_pos("network", W, H))
+        _settings_wait_after(log, mark, r"wm: traytip show network Cable debranche", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-traytips921-unplugged.png")
+        mark = _log_size(log)
+        mon.qmp.cmd("set_link", name="n0", up=True)
+        mon.move_to(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: tray net icon connected", 20)
+        mon.move_to(W // 2, H // 2)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.move_to(*tray_pos("network", W, H))
+        _settings_wait_after(log, mark, r"wm: traytip show network Connecte \(Ethernet\)", 20)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: traytips921 -> infobulles au survol des 6 icones avec etat reel, clics vers panneau attendu, cable debranche/rebranche via set_link, muet dans l'infobulle")
+
+
 def run_lockslide_scenario(iso, shot=None):
     """Lock screen (Win+L): large clock/date, changing background, recent
     notifications, account chips and Changer d'utilisateur."""
@@ -38784,6 +38908,7 @@ def main():
             ("ziptools", run_ziptools_scenario),
             ("trayicons", run_trayicons_scenario),
             ("traywin11", run_traywin11_scenario),
+            ("traytips921", run_traytips921_scenario),
             ("lockslide", run_lockslide_scenario),
             ("taskdetail", run_taskdetail_scenario),
             ("taskwin11", run_taskwin11_scenario),

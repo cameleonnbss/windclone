@@ -439,6 +439,13 @@ static char tb_tip_title[64];
 static char tb_tip_state[32];
 static int tb_tip_count = 0;
 static int tb_tip_app = -1;
+/* Notification-area hover tooltip (0.1.921). */
+static int traytip_key = 0;
+static int traytip_shown = 0;
+static uint64_t traytip_tick = 0;
+static char traytip_title[64];
+static char traytip_state[64];
+static int traytip_anchor = 0;
 #define TB_CARD_W 260
 #define TB_CARD_H 210
 static void tb_card_rect(int W, int H, int *x, int *y)
@@ -5547,6 +5554,116 @@ static int tray_volume_x(int W) {
 static int tray_network_x(int W) { return tray_volume_x(W) - TRAY_SLOT; }
 static int tray_chevron_x(int W) { return tray_network_x(W) - TRAY_SLOT; }
 
+static void tray_tip_copy(char *dst, const char *src)
+{
+    int i = 0;
+    while (src && src[i] && i < 63) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+/* Title and second line of the hover tooltip for one tray slot. Key: 1 chevron,
+ * 2 network, 3 volume, 4 battery, 5 language, 6 clock, 7 bell. */
+static int tray_tip_content(int key, char *title, char *state)
+{
+    char num[16];
+    int v, n = 0;
+    switch (key) {
+    case 1:
+        tray_tip_copy(title, "Afficher les icones masquees");
+        tray_tip_copy(state, tray_hidden_open ? "Panneau ouvert" : "Icones masquees");
+        return 1;
+    case 2:
+        tray_tip_copy(title, "Reseau");
+        if (!net_card_enabled()) tray_tip_copy(state, "Desactive");
+        else if (net_link_up()) tray_tip_copy(state, "Connecte (Ethernet)");
+        else tray_tip_copy(state, "Cable debranche");
+        return 1;
+    case 3:
+        tray_tip_copy(title, "Son");
+        if (!settings_sound() || settings_volume() == 0) {
+            tray_tip_copy(state, "Muet");
+        } else {
+            v = settings_volume();
+            if (v > 100) v = 100;
+            if (v == 0) num[n++] = '0';
+            else {
+                char rev[8]; int rn = 0;
+                while (v > 0) { rev[rn++] = (char)('0' + v % 10); v /= 10; }
+                while (rn > 0) num[n++] = rev[--rn];
+            }
+            num[n++] = ' '; num[n++] = '%'; num[n] = '\0';
+            tray_tip_copy(state, "Volume ");
+            int i = 0; while (state[i]) i++;
+            int j = 0; while (num[j] && i < 62) state[i++] = num[j++];
+            state[i] = '\0';
+        }
+        return 1;
+    case 4:
+        tray_tip_copy(title, "Batterie");
+        tray_tip_copy(state, "Aucune batterie detectee");
+        return 1;
+    case 5:
+        tray_tip_copy(title, "Langue de saisie");
+        tray_tip_copy(state, keyboard_layout() ? "Francais (AZERTY)" : "English (QWERTY)");
+        return 1;
+    case 6:
+        tray_tip_copy(title, "Date et heure");
+        tray_tip_copy(state, "Calendrier et alarmes");
+        return 1;
+    case 7:
+        tray_tip_copy(title, "Notifications");
+        if (notif_count <= 0) {
+            tray_tip_copy(state, "Aucune notification");
+        } else {
+            int c = notif_count > 99 ? 99 : notif_count;
+            if (c == 0) num[n++] = '0';
+            else {
+                char rev[8]; int rn = 0;
+                while (c > 0) { rev[rn++] = (char)('0' + c % 10); c /= 10; }
+                while (rn > 0) num[n++] = rev[--rn];
+            }
+            num[n++] = ' '; num[n] = '\0';
+            tray_tip_copy(state, "Notification");
+            if (notif_count > 1) {
+                int i = 0; while (state[i]) i++;
+                state[i++] = 's'; state[i] = '\0';
+            }
+            int i = 0; while (state[i]) i++;
+            state[i++] = ' ';
+            int j = 0; while (num[j] && i < 62) state[i++] = num[j++];
+            state[i] = '\0';
+        }
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static void draw_tray_tooltip(int W, int H)
+{
+    if (!traytip_shown || !traytip_key)
+        return;
+    if (qs_open || notif_open || cal_open || power_open || tray_hidden_open ||
+        startmenu_is_open() || tb_ctx_open || quicklink_open)
+        return;
+    int tw = gfx_text_ui_width(traytip_title);
+    int sw = gfx_text_ui_width(traytip_state);
+    int bw = tw > sw ? tw : sw;
+    int w = bw + 22;
+    if (w < 96) w = 96;
+    if (w > 320) w = 320;
+    int x = traytip_anchor - w / 2;
+    if (x < 6) x = 6;
+    if (x + w > W - 6) x = W - 6 - w;
+    int y = H - TASKBAR_H - 48;
+    if (y < 4) y = 4;
+    gfx_shadow_round(x, y, w, 42, 6, 12, 4, 70);
+    gfx_round_rect(x, y, w, 42, 6, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, w - 2, 40, 5, C_WHITE);
+    gfx_text_ui_ellipsis(x + 10, y + 7, traytip_title, w - 20, C_INK);
+    gfx_text_ui_ellipsis(x + 10, y + 24, traytip_state, w - 20, C_MUTED);
+}
+
 /* The hidden-icons flyout: a 4-column grid of 36 px cells above the chevron.
  * First cell is the Recycle Bin (whose icon mirrors the bin's real state),
  * then one cell per open window, the same entries the old taskbar row
@@ -6199,9 +6316,9 @@ static void draw_taskbar(int W, int H)
     int hot_vol = on_bar && mx >= vol_x && mx < vol_x + TRAY_SLOT;
     if (hot_vol || (qs_open && !bat_present))
         gfx_round_rect(vol_x + 4, y + 6, TRAY_SLOT - 8, TASKBAR_H - 12, 4, C_HOVER);
-    gfx_blit_argb_tint(wc_icon_pixels(settings_sound() ? WC_ICON_TRAY_VOLUME
+    gfx_blit_argb_tint(wc_icon_pixels(settings_sound() && settings_volume() > 0 ? WC_ICON_TRAY_VOLUME
                                                        : WC_ICON_TRAY_MUTE, TRAY_ICON),
-                       TRAY_ICON, vol_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
+                           TRAY_ICON, vol_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
 
     /* Battery: only drawn when the machine actually reports one. */
     if (bat_present) {
@@ -13223,9 +13340,13 @@ static void draw_quicksettings(int W, int H)
 
     int fy = y + QS_H - 42;
     gfx_fill(x + 12, fy - 8, QS_W - 24, 1, C_CHROME_EDGE);
-    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_BATTERY, 16), 16,
-                       x + 18, fy + 4, C_INK);
-    gfx_text_ui(x + 42, fy + 5, "88 %", C_INK);
+    if (tray_battery_present()) {
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_BATTERY, 16), 16,
+                           x + 18, fy + 4, C_INK);
+        gfx_text_ui(x + 42, fy + 5, "Batterie detectee", C_INK);
+    } else {
+        gfx_text_ui(x + 18, fy + 5, "Aucune batterie detectee", C_MUTED);
+    }
     gfx_blit_argb(wc_icon_pixels(WC_ICON_SETTINGS, 16), 16, x + QS_W - 112, fy + 4);
     gfx_text_ui(x + QS_W - 88, fy + 5, tr("parametres"), C_INK);
 }
@@ -18766,6 +18887,78 @@ void desktop_frame(void)
         }
     }
 
+    /* Notification-area tooltip on hover: one slot at a time, shown after
+     * the same short dwell as the taskbar card and refreshed when its live
+     * state (link, volume, layout, notification count) changes. */
+    {
+        int tkey = 0, anchor = 0;
+        int overlays = tb_ctx_open || qs_open || notif_open || cal_open ||
+                       power_open || tray_hidden_open || startmenu_is_open() ||
+                       ctx_open || quicklink_open || clock_ctx_open;
+        if (!overlays && my >= H - TASKBAR_H && my < H) {
+            int cx0 = tray_chevron_x(W), nx0 = tray_network_x(W);
+            int vx0 = tray_volume_x(W), bx0 = tray_battery_x(W);
+            int lx0 = tray_lang_x(W), kx0 = tray_clock_x(W), ex0 = tray_bell_x(W);
+            if (mx >= cx0 && mx < cx0 + TRAY_SLOT) {
+                tkey = 1; anchor = cx0 + TRAY_SLOT / 2;
+            } else if (mx >= nx0 && mx < nx0 + TRAY_SLOT) {
+                tkey = 2; anchor = nx0 + TRAY_SLOT / 2;
+            } else if (mx >= vx0 && mx < vx0 + TRAY_SLOT) {
+                tkey = 3; anchor = vx0 + TRAY_SLOT / 2;
+            } else if (tray_battery_present() && mx >= bx0 && mx < bx0 + TRAY_SLOT) {
+                tkey = 4; anchor = bx0 + TRAY_SLOT / 2;
+            } else if (mx >= lx0 && mx < lx0 + TRAY_LANG_W) {
+                tkey = 5; anchor = lx0 + TRAY_LANG_W / 2;
+            } else if (mx >= kx0 && mx < kx0 + TRAY_CLOCK_W) {
+                tkey = 6; anchor = kx0 + TRAY_CLOCK_W / 2;
+            } else if (mx >= ex0 && mx < ex0 + TRAY_BELL_W) {
+                tkey = 7; anchor = ex0 + TRAY_BELL_W / 2;
+            }
+        }
+        if (tkey != traytip_key) {
+            traytip_key = tkey;
+            traytip_tick = timer_ticks();
+        }
+        if (tkey) {
+            char ttitle[64], tstate[64];
+            ttitle[0] = tstate[0] = '\0';
+            tray_tip_content(tkey, ttitle, tstate);
+            traytip_anchor = anchor;
+            int differs = 0;
+            for (int i = 0; i < 64; i++) {
+                if (traytip_title[i] != ttitle[i] || traytip_state[i] != tstate[i]) {
+                    differs = 1;
+                    break;
+                }
+            }
+            if (differs) {
+                for (int i = 0; i < 64; i++) {
+                    traytip_title[i] = ttitle[i];
+                    traytip_state[i] = tstate[i];
+                }
+                if (traytip_shown)
+                    painted_once = 0;
+            }
+            if (!traytip_shown && (timer_ticks() - traytip_tick) > 15) {
+                traytip_shown = 1;
+                painted_once = 0;
+                static const char *const tnames[8] = {
+                    "", "chevron", "network", "volume", "battery",
+                    "lang", "clock", "bell"
+                };
+                serial_write("wm: traytip show ");
+                serial_write(tnames[tkey]);
+                serial_write(" ");
+                serial_write(traytip_state);
+                serial_write("\n");
+            }
+        } else if (traytip_shown) {
+            traytip_shown = 0;
+            painted_once = 0;
+            serial_write("wm: traytip hide\n");
+        }
+    }
+
     /* Snap layouts: hovering the maximise button of a window for a short
      * while opens a popup of snap zones. */
     {
@@ -19433,6 +19626,7 @@ void desktop_frame(void)
     }
     { static int m; if (!m) { m = 1; perf_mark("taskbar"); } }
     draw_widgets(W, H);
+    draw_tray_tooltip(W, H);
     if (tb_thumb_open) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);

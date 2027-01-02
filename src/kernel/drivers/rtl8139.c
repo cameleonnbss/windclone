@@ -190,6 +190,8 @@ int rtl8139_init(void)
 
 int rtl8139_present(void) { return ready ? 0 : -1; }
 
+int rtl8139_link_up(void) { return ready ? 1 : 0; }
+
 int rtl8139_irq_armed(void) { return irq_armed; }
 
 int rtl8139_irq_ack(void)

@@ -185,3 +185,37 @@ panneau rouvert par la cloche). Captures : `captures/w11-766-taskbar-reduite.png
 `captures/w11-766-taskbar-historique.png`,
 `captures/w11-766-taskbar-epingle.png`. `taskbar743` et `taskbar682` restent
 verts sur l'ISO 0.1.766.
+
+## Zone de notification — 0.1.922
+
+- **Infobulles au survol** : chaque emplacement de la zone de notification
+  (chevron des icônes masquées, réseau, volume, langue, horloge, cloche, et
+  batterie si elle est présente) affiche après un court délai une carte
+  blanche à deux lignes au-dessus de la barre. Le titre nomme l'élément, la
+  seconde ligne donne son état réel et se rafraîchit quand il change :
+  `Reseau` / `Connecte (Ethernet)` ou `Cable debranche` ou `Desactive`,
+  `Son` / `Volume N %` ou `Muet`, `Langue de saisie` / `Francais (AZERTY)`
+  ou `English (QWERTY)`, `Date et heure` / `Calendrier et alarmes`,
+  `Notifications` / `Aucune notification` ou `Notification(s) N`,
+  `Afficher les icones masquees` / `Icones masquees` ou `Panneau ouvert`.
+  Journaux : `wm: traytip show <element> <etat>` et `wm: traytip hide`.
+- **Clics** : chevron ouvre/ferme les icônes masquées (`wm: tray hidden
+  opened|closed`), réseau ouvre la page Réseau des Paramètres (`wm: network
+  panel opened`, `control: page reseau`), volume ouvre/ferme les Réglages
+  rapides (`wm: tray volume`, `wm: quick settings opened|closed`), langue
+  bascule AZERTY/QWERTY (`wm: tray lang azerty|qwerty`, `keyboard: layout`),
+  horloge ouvre/ferme le calendrier (`wm: calendar opened|closed`), cloche
+  ouvre/ferme le centre de notifications (`wm: notifications opened|closed`,
+  `notif: opened|closed`).
+- **État réel** : le lien réseau lit désormais `STATUS.LU` du contrôleur
+  e1000 (`e1000_link_up`) à travers `netnic_link_up` et `net_link_up` ;
+  débrancher le câble (`set_link n0 off`) fait passer l'icône Ethernet au
+  globe et l'infobulle à `Cable debranche` sans redémarrage, rebrancher
+  restaure Ethernet. Le volume à 0 ou muet affiche le haut-parleur barré et
+  l'infobulle `Muet`. Aucune batterie n'est modélisée sur la machine QEMU :
+  l'icône batterie reste absente (`wm: tray battery absent`) et les Réglages
+  rapides affichent « Aucune batterie detectee » au lieu d'un pourcentage
+  inventé.
+- **Preuve QEMU** : scénario `traytips921` (survol des six icônes, clic sur
+  chacune, sourdine, `set_link` off/on) rc=0 sur l'ISO 0.1.922 ; captures
+  `/tmp/wc-traytips921-{network,mute,unplugged}.png`.

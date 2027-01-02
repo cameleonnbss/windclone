@@ -24,6 +24,9 @@ int netnic_init(void);
 /* 0 when a card is present and ready, negative otherwise. */
 int netnic_present(void);
 
+/* 1 when the active card reports a live link on the wire. */
+int netnic_link_up(void);
+
 /* The active card's MAC address, valid once present() is 0. */
 void netnic_mac(uint8_t out[6]);
 

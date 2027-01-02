@@ -37,6 +37,15 @@ int netnic_present(void)
     return -1;
 }
 
+int netnic_link_up(void)
+{
+    if (active == NIC_E1000)
+        return e1000_link_up();
+    if (active == NIC_RTL8139)
+        return rtl8139_link_up();
+    return 0;
+}
+
 void netnic_mac(uint8_t out[6])
 {
     if (active == NIC_E1000) {

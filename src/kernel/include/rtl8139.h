@@ -21,6 +21,9 @@ int rtl8139_init(void);
 /* 0 when the card is ready to send and receive, negative otherwise. */
 int rtl8139_present(void);
 
+/* 1 when the card is up; the RTL8139 has no standard link status bit. */
+int rtl8139_link_up(void);
+
 /* The card's MAC address, valid once present(). */
 void rtl8139_mac(uint8_t out[6]);
 

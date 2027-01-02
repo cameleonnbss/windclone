@@ -304,6 +304,15 @@ int e1000_init(void)
 
 int e1000_present(void) { return ready ? 0 : -1; }
 
+int e1000_link_up(void)
+{
+    if (!ready || !mmio)
+        return 0;
+    /* 82540EM STATUS bit 1 (LU): set by the PHY while the cable carries a
+     * link, cleared by QEMU when the netdev link is set down. */
+    return (r32(R_STATUS) & 0x2u) ? 1 : 0;
+}
+
 void e1000_mac(uint8_t out[6])
 {
     for (int i = 0; i < 6; i++)

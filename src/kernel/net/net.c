@@ -982,7 +982,7 @@ const uint8_t *net_dns_server(void)
 }
 
 int net_card_enabled(void) { return net_enabled; }
-int net_link_up(void) { return net_inited && net_enabled && netnic_present() == 0; }
+int net_link_up(void) { return net_inited && net_enabled && netnic_present() == 0 && netnic_link_up(); }
 void net_set_enabled(int on)
 {
     on = on ? 1 : 0;

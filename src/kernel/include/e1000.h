@@ -29,6 +29,9 @@ int e1000_init(void);
 /* 0 = the card is present and ready to send and receive; negative otherwise. */
 int e1000_present(void);
 
+/* 1 when the controller reports a live physical link (STATUS.LU). */
+int e1000_link_up(void);
+
 /* The card's burned-in MAC address (six bytes), valid once present. */
 void e1000_mac(uint8_t out[6]);
 
