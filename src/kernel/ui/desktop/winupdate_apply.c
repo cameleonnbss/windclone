@@ -144,6 +144,7 @@ void wu_apply_selected(void)
         wu_draw();
         return;
     }
+    wr_before_apply();
     int winfiles = 0;
     int files = apply_payload(pbuf + poff, plen, &winfiles);
     if (files < 0) {

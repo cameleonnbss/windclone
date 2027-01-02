@@ -38,4 +38,10 @@ void wu_apply_selected(void);
 void wu_draw(void);
 const char *wu_state_label(int st);
 
+void wr_create_point(void);
+void wr_restore_point(void);
+void wr_before_apply(void);
+void wr_uninstall(void);
+void wr_boot_check(void);
+
 #endif

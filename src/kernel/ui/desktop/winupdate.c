@@ -122,7 +122,7 @@ void wu_draw(void)
         uint32_t c = wu_status_kind == 0 ? grn : wu_status_kind == 1 ? red : yel;
         gfx_text_ui_bold(48, H - 96, wu_status, c);
     }
-    gfx_text_ui_bold(48, H - 64, "Entree = installer   J = journal complet   R = redemarrer   Echap = continuer", ink);
+    gfx_text_ui_bold(48, H - 64, "Entree=installer P=point T=restaurer U=desinstaller J=journal R=redemarrer E=continuer", ink);
     gfx_flip();
 }
 
@@ -145,7 +145,7 @@ void winupdate_ui_run(void)
     for (;;) {
         int ch = keyboard_take_char();
         if (ch < 0) { hlt(); continue; }
-        if (ch == 27) {
+        if (ch == 27 || ch == 'e' || ch == 'E') {
             serial_write("winupdate: continue to desktop\n");
             return;
         }
@@ -163,6 +163,18 @@ void winupdate_ui_run(void)
             continue;
         }
         if (wu_show_journal) continue;
+        if (ch == 'p' || ch == 'P') {
+            wr_create_point();
+            continue;
+        }
+        if (ch == 't' || ch == 'T') {
+            wr_restore_point();
+            continue;
+        }
+        if (ch == 'u' || ch == 'U') {
+            wr_uninstall();
+            continue;
+        }
         if (ch == '\t' || ch == 256 + 2 || ch == 's' || ch == 'S') {
             if (wu_npkgs > 0) wu_sel = (wu_sel + 1) % wu_npkgs;
             wu_draw();
