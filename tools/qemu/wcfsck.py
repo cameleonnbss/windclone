@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Preuve QEMU wc-fsck 0.1.948 : images corrompues, verification, reparation,
-puis relecture invite d'un fichier NTFS et d'un fichier ext4.
+"""Preuve QEMU wc-fsck (0.1.951) : images corrompues NTFS (repertoire a
+index deborde en $INDEX_ALLOCATION) et ext4 avec metadata_csum, verification,
+reparation avec recalcul des sommes, puis relecture invite des fichiers NTFS
+et ext4.
 
-Usage : python3 tools/qemu/wcfsck.py [windclone-0.1.948.iso]
+Usage : python3 tools/qemu/wcfsck.py [windclone-0.1.951.iso]
 """
 import importlib.util
 import os
@@ -56,7 +58,7 @@ def make_corrupted_ext4():
         os.remove(EXT4_IMG)
     with open(EXT4_IMG, "wb") as fh:
         fh.truncate(8 * 1024 * 1024)
-    subprocess.run([MKE2FS, "-q", "-F", "-O", "^metadata_csum", "-L", "WCEXT4", EXT4_IMG],
+    subprocess.run([MKE2FS, "-q", "-F", "-O", "metadata_csum", "-L", "WCEXT4", EXT4_IMG],
                    check=True)
     for cmd in ("write /tmp/wc-ext4-payload.txt /rapport-ext4.txt",
                 "write /tmp/wc-ext4-orphelin.txt /orphelin.txt",
@@ -91,12 +93,12 @@ def make_corrupted_ext4():
         struct.pack_into("<I", img, pos - 8, 99999)
     # 5) bloc de l'orphelin laisse alloue (inode 13) : detecte par le fsck.
     open(EXT4_IMG, "wb").write(img)
-    print("image ext4 corrompue : %s (%d octets, premier bloc=%d)" %
+    print("image ext4 corrompue (metadata_csum) : %s (%d octets, premier bloc=%d)" %
           (EXT4_IMG, len(img), fileblk))
 
 
 def main():
-    iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone-0.1.948.iso")
+    iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone-0.1.951.iso")
     if not os.path.exists(iso):
         raise SystemExit("ISO introuvable: " + iso)
     print("== fabrication des images corrompues ==")
@@ -108,6 +110,10 @@ def main():
     r2 = run([sys.executable, FSCK, "check-fs", EXT4_IMG])
     if r1 != 1 or r2 != 1:
         raise SystemExit("check-fs doit detecter la corruption (rc=%d/%d)" % (r1, r2))
+
+    print("\n== e2fsck -fn avant reparation (doit signaler la corruption) ==")
+    if run([E2FSCK, "-fn", EXT4_IMG]) == 0:
+        raise SystemExit("e2fsck -fn ne signale aucune erreur avant reparation")
 
     print("\n== wc-fsck repair-fs (journal des corrections) ==")
     r3 = run([sys.executable, FSCK, "repair-fs", NTFS_IMG])
@@ -155,6 +161,8 @@ def main():
         raise SystemExit("guest: relecture NTFS/ext4 en echec")
     if "wcfsck: ntfs_resident ok" not in guest or "wcfsck: ntfs_long_size ok" not in guest:
         raise SystemExit("guest: fichiers NTFS non relus")
+    if "wcfsck: ntfs_many_ls ok" not in guest or "wcfsck: ntfs_many_last ok" not in guest:
+        raise SystemExit("guest: repertoire NTFS $INDEX_ALLOCATION non lu")
     if "wcfsck: ext4_size ok" not in guest or "wcfsck: ext4_first ok" not in guest:
         raise SystemExit("guest: fichier ext4 non relu")
     if re.search(r"panic|page fault|fatal exception", guest, re.I):

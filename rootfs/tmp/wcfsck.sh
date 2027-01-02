@@ -36,6 +36,15 @@ ls /mnt/ntfs > /tmp/wcfsck.ls
 check ntfs_ls_long "$(grep -c 'Rapport long NTFS.txt' /tmp/wcfsck.ls)" 1
 check ntfs_ls_res "$(grep -c 'bonjour.txt' /tmp/wcfsck.ls)" 1
 
+# Repertoire /Beaucoup : 40 fichiers, index deborde en $INDEX_ALLOCATION
+# (deux blocs INDX : entrees 0..19, cle separateur 20, entrees 21..39).
+ls -1 /mnt/ntfs/Beaucoup > /tmp/wcfsck.many
+check ntfs_many_ls "$(grep -c 'fichier-' /tmp/wcfsck.many)" 40
+check ntfs_many_first "$(cat /mnt/ntfs/Beaucoup/fichier-00.txt)" "contenu fichier 00"
+check ntfs_many_mid "$(cat /mnt/ntfs/Beaucoup/fichier-20.txt)" "contenu fichier 20"
+check ntfs_many_last "$(cat /mnt/ntfs/Beaucoup/fichier-39.txt)" "contenu fichier 39"
+check ntfs_many_size "$(stat -c '%s' /mnt/ntfs/Beaucoup/fichier-39.txt)" "19"
+
 # ext4 : monte au boot par fstab (/dev/sdd -> /mnt/ext2b), fichier 5531 octets
 # sur deux blocs de 4096 octets via extents.
 check ext4_mount_list "$(grep -c ' /mnt/ext2b ' /proc/mounts)" 1
