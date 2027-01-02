@@ -54,32 +54,37 @@ int main()
     check("all pass", ExplorerFilter::matches("a.png", "docs/a.png", false,
                                               today, 500, spec), 1);
     spec.ftype = 1;
+    check("type txt", ExplorerFilter::matches("a.TXT", "a.TXT", false,
+                                              today, 1, spec), 1);
+    check("type txt miss", ExplorerFilter::matches("a.md", "a.md", false,
+                                                   today, 1, spec), 0);
+    check("type txt dir", ExplorerFilter::matches("d.txt", "d.txt", true,
+                                                  today, 0, spec), 0);
+    spec.ftype = 2;
+    check("type png", ExplorerFilter::matches("a.PNG", "a.PNG", false,
+                                              today, 1, spec), 1);
+    check("type png jpg miss", ExplorerFilter::matches("a.jpg", "a.jpg", false,
+                                                       today, 1, spec), 0);
+    spec.ftype = 3;
+    check("type jpg", ExplorerFilter::matches("a.JPG", "a.JPG", false,
+                                              today, 1, spec), 1);
+    check("type jpg png miss", ExplorerFilter::matches("a.png", "a.png", false,
+                                                       today, 1, spec), 0);
+    spec.ftype = 4;
+    check("type bmp", ExplorerFilter::matches("a.BMP", "a.BMP", false,
+                                              today, 1, spec), 1);
+    check("type bmp miss", ExplorerFilter::matches("a.gif", "a.gif", false,
+                                                   today, 1, spec), 0);
+    spec.ftype = 5;
+    check("type exe", ExplorerFilter::matches("a.EXE", "a.EXE", false,
+                                              today, 1, spec), 1);
+    check("type exe bat miss", ExplorerFilter::matches("a.bat", "a.bat", false,
+                                                       today, 1, spec), 0);
+    spec.ftype = 6;
     check("type dirs", ExplorerFilter::matches("docs", "docs", true,
                                                today, 0, spec), 1);
     check("type dirs file", ExplorerFilter::matches("a.txt", "a.txt", false,
                                                     today, 0, spec), 0);
-    spec.ftype = 2;
-    check("type docs txt", ExplorerFilter::matches("a.TXT", "a.TXT", false,
-                                                   today, 1, spec), 1);
-    check("type docs pdf", ExplorerFilter::matches("a.pdf", "a.pdf", false,
-                                                   today, 1, spec), 1);
-    check("type docs png", ExplorerFilter::matches("a.png", "a.png", false,
-                                                   today, 1, spec), 0);
-    check("type docs dir", ExplorerFilter::matches("d", "d", true,
-                                                   today, 0, spec), 0);
-    spec.ftype = 3;
-    check("type images", ExplorerFilter::matches("a.JPEG", "a.JPEG", false,
-                                                 today, 1, spec), 1);
-    spec.ftype = 4;
-    check("type archives", ExplorerFilter::matches("a.zip", "a.zip", false,
-                                                   today, 1, spec), 1);
-    check("type archives miss", ExplorerFilter::matches("a.txt", "a.txt", false,
-                                                        today, 1, spec), 0);
-    spec.ftype = 5;
-    check("type apps", ExplorerFilter::matches("a.exe", "a.exe", false,
-                                               today, 1, spec), 1);
-    check("type apps bat", ExplorerFilter::matches("a.bat", "a.bat", false,
-                                                   today, 1, spec), 1);
 
     spec.ftype = 0;
     spec.fdate = 1;
