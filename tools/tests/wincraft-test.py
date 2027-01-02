@@ -358,11 +358,12 @@ def run(proc):
     time.sleep(1.5)
     m.shot("/tmp/wc-b8-play.ppm")
     fps = fps_values(log_text())
-    # the shared VM renders slowly (4 to 12 fps); the check is "frames keep
-    # coming", not an absolute frame rate: at least 5 samples, median >= 4 fps
+    # the shared VM renders slowly (3 to 12 fps since the 0.1.917 SSAA
+    # rendering); the check is "frames keep coming", not an absolute frame
+    # rate: at least 5 samples, median >= 3 fps
     med = sorted(fps)[len(fps) // 2] if fps else 0
     print("fps samples:", fps)
-    if len(fps) >= 5 and med >= 4:
+    if len(fps) >= 5 and med >= 3:
         print("PASS: frames rendered continuously (%d samples, median %d fps on the shared VM)" % (len(fps), med))
     else:
         fail("rendering stalled or too slow: median %r fps, samples %r" % (med, fps))
