@@ -15,6 +15,7 @@
 #include "shell.h"
 #include "string.h"
 #include "winupdate.h"
+#include "winupdate_internal.h"
 #include "sysinfo.h"
 
 #define ST_MAX 16
@@ -169,6 +170,7 @@ void startup_run_pending(void)
     if (st_ran) return;
     st_ran = 1;
     winupdate_boot_check();
+    wr_boot_check();
     if (wc_cmdline_flag("winupdateui")) {
         serial_write("update: ecran Mise a jour Windows demande\n");
         winupdate_ui_run();

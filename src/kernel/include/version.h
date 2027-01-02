@@ -50,5 +50,13 @@
  * et version dans /etc/version relue au demarrage, journal
  * /var/log/update.log consultable a l'ecran (J) et sur le port serie ;
  * scenario QEMU installupd. */
-#define WC_VERSION "0.1.958"
+/* 0.1.959 : points de restauration et desinstallation d'une mise a jour —
+ * touche P cree un point (copie reelle des fichiers systeme etc/ et Windows/,
+ * settings.ini, startup.ini sous restore/1/ avec manifeste), touche T
+ * restaure ce point (reecriture des fichiers et suppression des fichiers
+ * ajoutes depuis), sauvegarde automatique restore/pre avant chaque paquet et
+ * touche U pour desinstaller la mise a jour et revenir a la version d'avant ;
+ * journal /var/log/update.log et traces serie winrestore ; scenario QEMU
+ * winrestore ; base Lot 1 0.1.958. */
+#define WC_VERSION "0.1.959"
 #endif
