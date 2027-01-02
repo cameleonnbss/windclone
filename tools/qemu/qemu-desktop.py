@@ -12202,15 +12202,302 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"shell: batch ran \d+ commands from /Bureau/script\.bat")
 
     elif sc == "taskmgr":
-        # Ctrl+Shift+Esc opens the task manager with the live process list.
+        # Lot 0.1.958 : Gestionnaire des taches Windows 11 complet.
+        # Processus groupes/triables, rafraichissement 1 s/2 s sans perte de
+        # selection, fin de tache reelle (bouton + clic droit) et refus
+        # critique, Performances UC/memoire 60 s + disques/reseau kernel,
+        # Demarrage persistant /startup.ini, Utilisateurs session courante.
+        _wc_clean_desktop(mon, W, H)
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("cpuhog")
+        mon.key("ret")
+        mark, hm = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+)", 30)
+        hpid = int(hm.group(1))
+        wait_serial_after(mark, r"\[cpuhog\] start pid %d" % hpid, 20)
+        # Geometry of the Windows 11 Task Manager window: (120,60,720,500),
+        # title bar 38 px, client origin (121,98), client 718x461.
+        TMX, TMY, TMW, TMH = 120, 60, 720, 500
+        CX, CY = TMX + 1, TMY + TITLE_H
+        CW, CH = TMW - 2, TMH - TITLE_H - 1
+        NAVX = CX + 90
+        def nav_y(i):
+            return CY + 64 + i * 38 + 17
+        ROW0 = CY + 48 + 30
+        HDRY = CY + 48 + 15
+        FOOTY = CY + CH - 44 + 22
+        FINX = CX + CW - 10 - 108 + 54
+        ACTX = CX + CW - 10 - 108 - 8 - 92 + 46
+        INTX = CX + CW - 10 - 108 - 8 - 92 - 8 - 42 + 21
+        def proc_rows(since):
+            seg = read_log()[since:]
+            parts = seg.split("taskmgr: view group apps count")
+            if len(parts) < 2:
+                return {}, {}
+            seg = "taskmgr: view group apps count" + parts[-1]
+            rows, heads = [], {}
+            for ln in seg.splitlines():
+                mm = re.match(r"taskmgr: view_row (\d+) group (apps|background)$", ln)
+                if mm:
+                    heads[mm.group(2)] = int(mm.group(1))
+                    continue
+                mm = re.match(r"taskmgr: view_row (\d+) pid (\d+) name (\w+) group (\w+) cpu (\d+) mem (\d+)K user (\w+) state (\w+) selected (\d+)", ln)
+                if mm:
+                    rows.append({
+                        "pos": int(mm.group(1)), "pid": int(mm.group(2)),
+                        "name": mm.group(3), "group": mm.group(4),
+                        "cpu": int(mm.group(5)), "mem": int(mm.group(6)),
+                        "user": mm.group(7), "state": mm.group(8),
+                        "sel": int(mm.group(9))})
+            return rows, heads
+        def row_pid(rows, pid):
+            return next((r for r in rows if r["pid"] == pid), None)
+
         mark = len(read_log())
         mon.key("ctrl-shift-esc")
-        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc")
-        wait_serial_after(mark, r"wm: taskmgr opened via shell")
-        wait_serial_after(mark, r"taskmgr: opened")
-        wait_serial_after(mark, r"taskmgr: row pid \d+ name \w+ cpu \d+ prio -?\d+ mem \d+K ")
-        if count_serial(r"taskmgr: listed \d+ processes") < 1:
-            raise SystemExit("taskmgr listed no processes")
+        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        wait_serial_after(mark, r"wm: taskmgr opened via shell", 20)
+        wait_serial_after(mark, r"taskmgr: opened", 20)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hpid, 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-958-processus.png")
+        rows, heads = proc_rows(mark)
+        hrow = row_pid(rows, hpid)
+        if hrow is None or hrow["group"] != "apps":
+            raise SystemExit("taskmgr: cpuhog window not in Applications group: %r" % rows)
+        if not any(r["group"] == "background" for r in rows):
+            raise SystemExit("taskmgr: no background process listed: %r" % rows)
+        if hrow["user"] not in ("user", "SYSTEM"):
+            raise SystemExit("taskmgr: cpuhog user column missing: %r" % hrow)
+
+        # Groups repliables : Applications puis Processus d'arriere-plan.
+        apps_h, bg_h = heads.get("apps", 0), heads.get("background", 0)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + apps_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group apps collapsed", 15)
+        wait_serial_after(mark, r"taskmgr: view group apps count \d+ collapsed 1", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + apps_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group apps expanded", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + bg_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group background collapsed", 15)
+        mark = len(read_log())
+        mon.click(CX + 220, ROW0 + bg_h * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: group background expanded", 15)
+
+        # Tri par en-tetes cliquables (processeur, memoire, utilisateur, PID,
+        # etat, nom).
+        for hx, pat in [(508, r"taskmgr: sort cpu asc"),
+                        (508, r"taskmgr: sort cpu desc"),
+                        (577, r"taskmgr: sort mem asc"),
+                        (650, r"taskmgr: sort user asc"),
+                        (725, r"taskmgr: sort pid asc"),
+                        (780, r"taskmgr: sort state asc"),
+                        (350, r"taskmgr: sort name asc")]:
+            mark = len(read_log())
+            mon.click(hx, HDRY)
+            wait_serial_after(mark, pat, 15)
+            time.sleep(0.15)
+
+        # Reglage 2 s puis retour a 1 s.
+        mark = len(read_log())
+        mon.click(INTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: interval 2s", 15)
+        mark = len(read_log())
+        mon.click(INTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: interval 1s", 15)
+
+        # Relance un cpuhog supplementaire (charge CPU pour que mmaptest dure
+        # plusieurs echantillons) puis mmaptest (travail memoire) : ses pages
+        # bougent pendant que Task Manager echantillonne toutes les secondes.
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("cpuhog")
+        mon.key("ret")
+        mark, hx = wait_serial_after(
+            mark, r"proc: spawned /bin/cpuhog as pid (\d+)", 30)
+        hxpid = int(hx.group(1))
+        wait_serial_after(mark, r"\[cpuhog\] start pid %d" % hxpid, 20)
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("mmaptest")
+        mon.key("ret")
+        mark, mm = wait_serial_after(
+            mark, r"proc: spawned /bin/mmaptest as pid (\d+)", 30)
+        mpid = int(mm.group(1))
+        mem_start = mark
+        s_deadline = time.time() + 30
+        cpu_vals = []
+        moved = {}
+        while time.time() < s_deadline:
+            seg = read_log()[mem_start:]
+            vals = re.findall(r"taskmgr: metric pid %d name cpuhog cpu (\d+)%% mem (\d+)K" % hpid, seg)
+            cpu_vals = [int(a) for a, b in vals]
+            by_pid = {}
+            for mp, mn, mc, mmem in re.findall(
+                    r"taskmgr: metric pid (\d+) name (\w+) cpu (\d+)% mem (\d+)K", seg):
+                by_pid.setdefault(int(mp), set()).add(int(mmem))
+            moved = {k: v for k, v in by_pid.items() if len(v) >= 2}
+            if (len(vals) >= 2 and len(set(cpu_vals)) >= 2 and max(cpu_vals) > 0
+                    and moved):
+                break
+            time.sleep(0.4)
+        else:
+            raise SystemExit("taskmgr: CPU/memory values did not move across refreshes: cpu=%r mem=%r"
+                             % (cpu_vals, moved))
+
+        # Revenir au Gestionnaire (bande de titre libre au-dessus des fenetres
+        # des programmes), actualiser, puis selectionner cpuhog.
+        time.sleep(0.3)
+        mon.click(TMX + TMW // 2, TMY + 8)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hpid, 15)
+        rows, _ = proc_rows(mark)
+        hrow = row_pid(rows, hpid)
+        if hrow is None:
+            raise SystemExit("taskmgr: cpuhog row missing after sort: %r" % rows)
+        hpos = hrow["pos"]
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + hpos * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected (\d+)", 15)
+        # Actualiser ne perd ni la selection ni la ligne visible.
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps .* selected 1" % hpid, 15)
+
+        # Refus propre d'un processus systeme critique (shell), avec message.
+        rows, _ = proc_rows(mark)
+        shell_row = next((r for r in rows if r["name"] == "shell"), None)
+        if shell_row is None:
+            raise SystemExit("taskmgr: shell row missing: %r" % rows)
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + shell_row["pos"] * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected \d+", 15)
+        mark = len(read_log())
+        mon.click(FINX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: cannot end this task", 15)
+        wait_serial_after(mark, r"taskmgr: critical process shell pid \d+ refused", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-refus-critique.png")
+        if "taskmgr: killed process shell" in read_log()[mark:]:
+            raise SystemExit("taskmgr: critical shell was killed")
+
+        # Fin de tache reelle par bouton : cpuhog disparait, sa fenetre ferme.
+        rows, _ = proc_rows(0)
+        hrow = row_pid(rows, hpid)
+        if hrow is None:
+            raise SystemExit("taskmgr: cpuhog row missing before end task")
+        cpos = hrow["pos"]
+        mark = len(read_log())
+        mon.click(CX + 320, ROW0 + cpos * 30 + 15)
+        wait_serial_after(mark, r"taskmgr: selected \d+", 15)
+        mark = len(read_log())
+        mon.click(FINX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: killed process cpuhog pid %d" % hpid, 30)
+        wait_serial_after(mark, r"wm: program window closed 'cpuhog' pid %d" % hpid, 60)
+        wait_serial_after(mark, r"taskmgr: window gone", 30)
+        if re.search(r"taskmgr: view_row \d+ pid %d name cpuhog" % hpid, read_log()[mark:]):
+            raise SystemExit("taskmgr: cpuhog row still listed after kill")
+
+        # Fin de tache reelle par clic droit : le cpuhog supplementaire.
+        time.sleep(0.3)
+        mon.click(TMX + TMW // 2, TMY + 8)  # raise Task Manager via free title strip
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(ACTX, FOOTY)
+        wait_serial_after(mark, r"taskmgr: refresh", 15)
+        wait_serial_after(mark, r"taskmgr: view_row \d+ pid %d name cpuhog group apps" % hxpid, 15)
+        rows, _ = proc_rows(mark)
+        xrow = row_pid(rows, hxpid)
+        if xrow is None:
+            raise SystemExit("taskmgr: second cpuhog row missing before right-click kill")
+        hpos = xrow["pos"]
+        rcx, rcy = CX + 320, ROW0 + hpos * 30 + 15
+        mark = len(read_log())
+        mon.right_click(rcx, rcy)
+        wait_serial_after(mark, r"taskmgr: process menu pid %d" % hxpid, 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-menu-contextuel.png")
+        mark = len(read_log())
+        mon.click(rcx + 60, rcy + 4 + 12)
+        wait_serial_after(mark, r"taskmgr: killed process cpuhog pid %d" % hxpid, 30)
+        wait_serial_after(mark, r"taskmgr: window gone", 30)
+
+        # Performances : UC 60 s, memoire, disques et reseau du noyau.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(1))
+        wait_serial_after(mark, r"taskmgr: tab performance", 15)
+        wait_serial_after(mark, r"taskmgr: perf tab .*cpu=\d+% free=\d+MB used=\d+MB total=\d+MB hist=\d+ procs=\d+ uptime=\d+s", 15)
+        wait_serial_after(mark, r"taskmgr: perf disk (?:none|name=\S+ sectors=\d+ mb=\d+)", 15)
+        wait_serial_after(mark, r"taskmgr: perf net link=[01] dhcp=[01] lease=[01] ip=\d+\.\d+\.\d+\.\d+", 15)
+        wait_serial_after(mark, r"taskmgr: perf sample .*hist=([2-9]|\d{2,}) ", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-performances.png")
+
+        # Demarrage : ajout puis activation/desactivation par bouton,
+        # enregistre dans /startup.ini.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(2))
+        wait_serial_after(mark, r"taskmgr: tab startup", 15)
+        wait_serial_after(mark, r"taskmgr: startup \d+ entries", 15)
+        mark = len(read_log())
+        mon.key("a")
+        wait_serial_after(mark, r"taskmgr: startup add prompt", 15)
+        mon.type_text("calc")
+        mon.key("ret")
+        wait_serial_after(mark, r"startup: added calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup add calc ok", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state active source /startup.ini", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-demarrage.png")
+        TOGX = CX + CW - 10 - 108 + 54
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: disabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup toggle calc disabled", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state desactive source /startup.ini", 15)
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: enabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state active source /startup.ini", 15)
+        mark = len(read_log())
+        mon.click(TOGX, CY + 48 + 15)
+        wait_serial_after(mark, r"startup: disabled calc", 15)
+        wait_serial_after(mark, r"taskmgr: startup_row name calc state desactive source /startup.ini", 15)
+
+        # Utilisateurs : session courante et compte connecte.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(3))
+        wait_serial_after(mark, r"taskmgr: tab users", 15)
+        wait_serial_after(mark, r"taskmgr: users \d+", 15)
+        wait_serial_after(mark, r"taskmgr: user user session 1 state connected mem \d+MB active=1", 15)
+        wait_serial_after(mark, r"taskmgr: current session user user session=1", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-958-utilisateurs.png")
+
+        # Details : onglet conservé, tri C++ et colonnes.
+        mark = len(read_log())
+        mon.click(NAVX, nav_y(4))
+        wait_serial_after(mark, r"taskmgr: tab details", 15)
+        wait_serial_after(mark, r"taskmgr: details_row pid \d+ name \w+ cpu \d+% prio -?\d+ mem \d+K", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-958-details.png")
+        mark = len(read_log())
+        mon.click(*title_button((TMX, TMY, TMW, TMH), 2))
+        wait_serial_after(mark, r"taskmgr: closed", 15)
+        print("    ok: taskmgr -> groupes repliables, tri, 1s/2s, fin de tache bouton+clic droit, refus critique, performances 60s+disques+reseau, demarrage, utilisateurs")
 
     elif sc == "taskperf":
         # Task Manager tabs: Processus, Performances (memory, process count,
@@ -23596,7 +23883,7 @@ def run_tabreboot_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -29757,7 +30044,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log1, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log1, mark, r"power: 8042 reset", 20)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -29808,7 +30095,7 @@ def run_startup11_scenario(iso, shot=None):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         _settings_wait_after(log2, mark, r"power: reboot requested", 20)
-        _settings_wait_after(log2, mark, r"power: reboot screen shown", 20)
+        _settings_wait_after(log2, mark, r"power: 8042 reset", 20)
         try:
             proc2.wait(timeout=10)
         except subprocess.TimeoutExpired:

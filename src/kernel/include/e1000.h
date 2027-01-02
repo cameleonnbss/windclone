@@ -48,4 +48,8 @@ int e1000_irq_ack(void);
 /* 1 if a receive IRQ arrived since the last call; clears the latch. */
 int e1000_irq_take(void);
 
+/* Real driver counters since boot (frames and bytes in/out). */
+void e1000_stats(uint64_t *tx_frames, uint64_t *rx_frames,
+                 uint64_t *tx_bytes, uint64_t *rx_bytes);
+
 #endif

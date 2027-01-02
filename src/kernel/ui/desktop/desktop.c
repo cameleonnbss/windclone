@@ -251,6 +251,8 @@ static uint32_t monitor_signature(int m, int W, int H)
 #define RESIZE_EDGE 5          /* px band that counts as a border grab */
 #define MIN_W       200        /* floors: keep console/program text usable */
 #define MIN_H       120
+#define TASKMGR_MIN_W 620      /* Windows 11 Task Manager minimum size */
+#define TASKMGR_MIN_H 440
 #define SNAP_MARGIN 24         /* drag the title this close to an edge to snap */
 /* A double-click is two presses on the same title bar, close in time and in
  * place. 60 ticks is 600 ms - Windows' default is 500 ms and a person with a
@@ -1073,7 +1075,9 @@ static void desktop_load_windows(int W, int H)
         if (id < 0 || id >= WIN_TOTAL) continue;
         struct window *w = &wins[id];
         if (w->w <= 0 || w->h <= 0 || w->title == NULL || w->title[0] == '\0') continue;
-        if (v[3] < MIN_W || v[4] < MIN_H) continue;
+        int minw = (id == WIN_TASKMGR) ? TASKMGR_MIN_W : MIN_W;
+        int minh = (id == WIN_TASKMGR) ? TASKMGR_MIN_H : MIN_H;
+        if (v[3] < minw || v[4] < minh) continue;
         /* Keep the saved rectangle inside the current virtual desktop. */
         w->x = v[1]; w->y = v[2]; w->w = v[3]; w->h = v[4]; w->max = v[5] ? 1 : 0;
         w->rx = v[6]; w->ry = v[7]; w->rw = v[8]; w->rh = v[9];
@@ -14362,6 +14366,10 @@ static void toggle_show_desktop(void)
 static void open_fixed(int id)
 {
     struct window *w = &wins[id];
+    if (id == WIN_TASKMGR) {
+        if (w->w < TASKMGR_MIN_W) w->w = 800;
+        if (w->h < TASKMGR_MIN_H) w->h = 560;
+    }
     if (id == WIN_STORE) storewin_open();
     if (id == WIN_WINCRAFT) wincraft_open();
     if (id == WIN_DOOM) doom_open();
@@ -17378,8 +17386,8 @@ static void layout(void)
     wins[WIN_PAINT].kind  = WIN_PAINT;
     wins[WIN_PAINT].open  = 0;
 
-    wins[WIN_TASKMGR].w = 600;  wins[WIN_TASKMGR].h = 460;
-    wins[WIN_TASKMGR].x = 170;  wins[WIN_TASKMGR].y = 90;
+    wins[WIN_TASKMGR].w = 720;  wins[WIN_TASKMGR].h = 500;
+    wins[WIN_TASKMGR].x = 120;  wins[WIN_TASKMGR].y = 60;
     wins[WIN_TASKMGR].title = tr("gestionnaire_des_taches");
     wins[WIN_TASKMGR].task  = tr("gestionnaire_des_taches");
     wins[WIN_TASKMGR].kind  = WIN_TASKMGR;
@@ -19169,6 +19177,16 @@ int desktop_task_info(int idx, int *out_id, char *name, int namesz,
     return -1;
 }
 
+int desktop_pid_has_window(int pid)
+{
+    if (pid <= 0) return 0;
+    for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
+        if (wins[i].open && wins[i].kind == WIN_PROGRAM && wins[i].pid == pid)
+            return 1;
+    }
+    return 0;
+}
+
 /* Close the program window bound to `pid` after Task Manager kills it, so the
  * screen is freed at once and the focused window/repaint state drops it. */
 int desktop_close_program_pid(int pid)
@@ -19178,7 +19196,7 @@ int desktop_close_program_pid(int pid)
     for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
         if (!wins[i].open || wins[i].kind != WIN_PROGRAM || wins[i].pid != pid)
             continue;
-        close_window(i);
+        close_window_now(i);
         painted_once = 0;
         serial_write("taskmgr: window closed pid ");
         serial_write_dec((uint64_t)pid);
@@ -21232,8 +21250,10 @@ void desktop_frame(void)
         if (resize_mask & RS_TOP)    { ny = my; nh = bottom - my; }
         if (resize_mask & RS_BOTTOM) { nh = my - w->y; }
         /* floors: a left/top drag holds its fixed edge when it hits MIN */
-        if (nw < MIN_W) { if (resize_mask & RS_LEFT) nx = right - MIN_W; nw = MIN_W; }
-        if (nh < MIN_H) { if (resize_mask & RS_TOP)  ny = bottom - MIN_H; nh = MIN_H; }
+        int mnw = (w->kind == WIN_TASKMGR) ? TASKMGR_MIN_W : MIN_W;
+        int mnh = (w->kind == WIN_TASKMGR) ? TASKMGR_MIN_H : MIN_H;
+        if (nw < mnw) { if (resize_mask & RS_LEFT) nx = right - mnw; nw = mnw; }
+        if (nh < mnh) { if (resize_mask & RS_TOP)  ny = bottom - mnh; nh = mnh; }
         /* the grabbed top/left edge cannot pass the screen origin */
         if (nx < 0) nx = 0;
         if (ny < 0) ny = 0;
@@ -21242,8 +21262,8 @@ void desktop_frame(void)
         /* clamp to the desktop, then re-assert the floor */
         if (nx + nw > W)                nw = W - nx;
         if (ny + nh > H - TASKBAR_H)    nh = H - TASKBAR_H - ny;
-        if (nw < MIN_W) nw = MIN_W;
-        if (nh < MIN_H) nh = MIN_H;
+        if (nw < mnw) nw = mnw;
+        if (nh < mnh) nh = mnh;
         if (nx != w->x || ny != w->y || nw != w->w || nh != w->h) {
             w->x = nx; w->y = ny; w->w = nw; w->h = nh;
             resize_changed = 1;
@@ -21369,6 +21389,7 @@ void desktop_frame(void)
             }
         }
     }
+    int tm_repaint = (wins[WIN_TASKMGR].open && !wins[WIN_TASKMGR].min) ? taskmgr_dirty_take() : 0;
     int full = !painted_once || structural || motion || login_active || magnify_zoom > 100 ||
                uac_open || install_active || glass_open;
 
@@ -21380,6 +21401,10 @@ void desktop_frame(void)
         dmg_add(W, H, mx, my, CURSOR_W, CURSOR_H);
         if (prev_mx >= 0)
             dmg_add(W, H, prev_mx, prev_my, CURSOR_W, CURSOR_H);
+        if (tm_repaint) {
+            struct window *tw = &wins[WIN_TASKMGR];
+            dmg_add(W, H, tw->x + 1, tw->y + TITLE_H, tw->w - 2, tw->h - TITLE_H - 1);
+        }
 
         /* A title-bar button lights on hover, so when the pointer is in (or has
          * just left) a window's title strip, that strip is damaged too - the

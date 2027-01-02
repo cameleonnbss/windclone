@@ -170,22 +170,20 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   échantillons), 2 enregistrements sauvegardés, pause/reprise lecture, renommage
   réel, suppression annulée puis confirmée. `audio.c` : `wait_ms` fait `hlt`
   quand les interruptions sont ouvertes pour que l'interface reste réactive.
-- **Gestionnaire des tâches** (`WIN_TASKMGR`) : trois onglets cliquables
-  (`Processus`, `Démarrage`, `Performances` ; touches `t`/`1`/`2`/`3`).
-  **Processus** : liste réelle des processus du noyau (`proc_list` : nom, PID,
-  état, CPU par processus, mémoire), barre d'occupation mémoire, sélection au
-  clic, boutons Actualiser et Terminer — Terminer tue réellement le processus
-  sélectionné (`SIGKILL`, code -9 journalisé). **Démarrage** : entrées réelles
-  de démarrage issues de la table des processus (PID parent 0 ou tâches noyau,
-  nom/PID/état, journal `taskmgr: startup_row …`). **Performances** : CPU total
-  (%) et mémoire libre/occupée/totale mesurés en direct toutes les secondes
-  (`taskmgr: perf sample cpu=…% free=…MB used=…MB total=…MB hist=N`), avec une
-  petite courbe CPU (bleue) et mémoire libre (verte) mise à jour sur 48
-  échantillons ; clic sur Actualiser relance aussi une mesure. La ligne
-  sélectionnée (PID) est mémorisée dans `/taskmgr.ini` et restaurée à la
-  réouverture/au redémarrage si le processus existe encore. Testé QEMU :
-  lignes processus réelles, onglet Démarrage (1 entrée noyau réelle), onglet
-  Performances avec historique qui progresse 10→11→12 et captures.
+- **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre Windows 11 complète
+  (barre de titre, onglets à gauche `Processus`, `Performances`, `Démarrage`,
+  `Utilisateurs`, `Détails`, pied nombre de processus + UC + mémoire).
+  **Processus** : liste réelle du noyau (nom, PID, utilisateur, processeur,
+  mémoire, état), tri par les 6 en-têtes, groupes repliables `Applications`
+  (fenêtres ouvertes) et `Processus d'arrière-plan`, rafraîchissement 1 s/2 s
+  sans clignotement (sélection par PID et défilement conservés), valeurs CPU
+  et mémoire échantillonnées ; **Fin de tâche** par bouton et clic droit tue
+  réellement le processus et ferme sa fenêtre, avec refus et message pour un
+  processus système critique. **Performances** : courbe UC 60 s, mémoire
+  totale/utilisée/libre + courbe, disques et réseau depuis le noyau.
+  **Démarrage** : `/startup.ini` réel avec activer/désactiver persistant.
+  **Utilisateurs** : session courante et utilisateur connecté. Détail du lot
+  0.1.958 en fin d'audit.
 - **Boîte Exécuter**, **paramètres rapides** (volume synchronisé avec
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
@@ -1395,3 +1393,63 @@ journaux `captures/w11-766-*.log`.
 - **Débordement** : quand les boutons ne tiennent plus entre Démarrer et la zone de notification, seuls ceux qui précèdent le chevron « … » restent visibles ; le chevron ouvre une liste « Fenêtres masquées » des fenêtres et applications épinglées non affichées (`wm: taskbar overflow N`, `wm: taskbar overflow opened`, `wm: taskbar overflow pick <titre>`, `wm: taskbar overflow closed`). Cliquer sur une entrée active ou restaure sa fenêtre, ou relance l'application ; Échap ferme la liste.
 - **Zone de notification** : la cloche de notification est placée à gauche de l'horloge (largeur totale de la zone inchangée, positions de la langue, du volume, du réseau et du chevron conservées) ; un clic sur la cloche ouvre le centre de notifications (`wm: notifications opened`, `notif: opened`, fermeture par Échap : `wm: notifications closed`). Un clic sur l'horloge ouvre le panneau du mois courant (`wm: calendar opened M/AAAA, N days, column C, today J firstday=...`) : grille des jours, jour courant en évidence, flèches mois précédent/suivant (`wm: calendar month M/AAAA`), fermeture par un nouveau clic sur l'horloge (`wm: calendar closed`).
 - **Preuve QEMU** : scénario dédié `taskbarprev` (dans `tools/qemu/qemu-desktop.py` et `DESKTOP_SCENARIOS` de `tools/tests/local-test.sh`) rc=0 sur l'ISO finale 0.1.957. Boot 1 : épinglage de Bloc-notes depuis le menu Démarrer (ordre `win:3 app:note`, la première place reste à Explorer), survol de l'épingle fermée (`tasktip state pinned closed`, carte « Pinned app »), clic sur la carte qui lance Notepad sans voler la première place ; aperçu d'Explorer rafraîchi après Ctrl+L et navigation vers `Downloads` (`wm: explorer address`, `wm: thumbnail refresh win=3`), puis disparition au départ du curseur ; groupe de 2 fenêtres Explorer avec 2 cartes réelles (`thumbnail group 2`), clic sur la carte 1 qui active la fenêtre, réduction du groupe (`taskgroup minimise 2`), nouveau survol avec 2 cartes réduites et clic sur la carte 2 qui restaure (`window restored from taskbar`) ; jumplist complète (nom, 2 fenêtres, fichiers récents, Nouvelle fenêtre, Épingler/Désépingler, Fermer la fenêtre, Fermer toutes les fenêtres) avec actions réelles : épinglage puis désépinglage d'Explorer, fermeture d'une fenêtre, fermeture des 2 fenêtres (`taskbar close all 2`) ; débordement avec 9 applications ouvertes + épingle Note (`taskbar overflow 3`), capture du chevron « … », ouverture de la liste « Hidden windows » (Gestionnaire de périphériques, Caméra, To Do) et clic sur la première entrée qui active le Gestionnaire de périphériques (`taskbar overflow pick`), fermeture ; cloche à gauche de l'horloge qui ouvre le centre de notifications (`notifications stacked 6`), Échap le ferme ; clic sur l'horloge qui ouvre le calendrier d'août 2026 (31 jours, colonne 5, aujourd'hui 21), flèches mois suivant (9/2026), retour (8/2026) puis mois précédent (7/2026), fermeture. Boot 2 sur le même disque : l'épingle Bloc-notes est restaurée depuis `/taskbar.ini` (`taskbar app restored note`, `taskbar loaded`) et un clic sur le bouton relance Notepad (`taskbar app launch note`, `note opened via shell`). Captures réelles regardées et contrôlées : `docs/screenshots/w11-957-epingle-survol.png`, `-epingle-lance.png`, `-apercu-rafraichi.png`, `-groupe.png`, `-groupe-reduit.png`, `-jumplist.png`, `-debordement.png`, `-debordement-liste.png`, `-notifications.png`, `-calendrier.png`, `-redemarrage.png`.
+
+
+## 0.1.958 — Le Gestionnaire des tâches comme sous Windows 11 (issue #523)
+
+- **Fenêtre Win11** (`src/kernel/ui/desktop/taskmgr.c`, `desktop.c`) : barre de
+  titre WM, onglets à gauche (Processus, Performances, Démarrage, Utilisateurs,
+  Détails), pied avec `Processus : N  UC : X %  Mémoire : Y %`, boutons
+  `1 s`/`2 s`, Actualiser, Fin de tâche. Taille minimale 620×440 (défaut 720×500
+  à 120,60), Ctrl+Maj+Échap ouvre le Gestionnaire, entrée existante dans le menu
+  Démarrer et Paramètres. Le rendu partiel (damage) ne redessine que la zone du
+  Gestionnaire lors des ticks ; sélection, onglet et défilement restent en place.
+- **Processus** : liste réelle `proc_list` avec nom, PID, utilisateur
+  (`proc_uid_of_pid`), processeur, mémoire et état ; tri ascendant/descendant
+  par clic sur Nom, Processeur, Mémoire, Utilisateur, PID, État. Groupes
+  repliables `Applications` (processus ayant une fenêtre ouverte via
+  `desktop_pid_has_window`) et `Processus d'arrière-plan` (les autres), comptés
+  dans l'en-tête. Les valeurs viennent des compteurs du noyau : CPU par
+  échantillonnage des ticks par processus et mémoire `n_pages × 4 Kio`.
+  Scénario : `cpuhog` (Applications) à 15–18 % puis 6 % d'un échantillon à
+  l'autre, `mmaptest` dont la mémoire passe de 552 K à 576 K pendant son travail
+  de mapping, `shell` en arrière-plan (Noyau/SYSTEM).
+- **Rafraîchissement 1 s / 2 s** : réglage par le bouton du pied, tous les
+  échantillons sont journalisés (`taskmgr: interval 2s`, `sample cpu=…%`,
+  `metric pid … name … cpu …% mem …K state …`) ; clic sur Actualiser et
+  sélection `cpuhog` conservée (`view_row … selected 1`), aucun plein
+  redessin entre deux ticks.
+- **Fin de tâche réelle** : bouton et clic droit (menu contexte processus avec
+  Fin de tâche + priorités) envoient `proc_kill_from_kernel` puis
+  `desktop_close_program_pid`. Preuve : `killed process cpuhog pid 54`,
+  `wm: program window closed 'cpuhog' pid 54`, `taskmgr: window gone`, ligne
+  disparue de `view_row` et bouton retiré de la barre des tâches ; second
+  `cpuhog` tué par clic droit. Refus propre pour le shell/noyau :
+  `taskmgr: cannot end this task`, `taskmgr: critical process shell pid 1
+  refused`, message visible « Processus système critique : refusé ».
+- **Performances** : cartes Processeur (% courant + courbe 60 s), Mémoire
+  (totale, utilisée, libre + courbe %), Disques (`disk_hw_*`, `volume_*`,
+  volume C: libre/total) et Réseau (lien, DHCP, IP, passerelle, MAC, trames et
+  octets e1000 via `e1000_stats`). Journal `perf tab`, `perf sample`, `perf
+  disk`, `perf volume`, `perf net link=… dhcp=… lease=… ip=… gw=… mac=…
+  rxframes=… txframes=… rxbytes=… txbytes=…`.
+- **Démarrage** : `/startup.ini` est la source réelle ; ajout de `calc`,
+  bascule actif/désactivé par le bouton (et clavier A/D), source `/startup.ini`
+  affichée (`startup_row name calc state active|desactive source /startup.ini`),
+  persistance après redémarrage vérifiée par le scénario `startup11` existant
+  (boot 2 lance `calc`, boot 3 l'ignore après désactivation).
+- **Utilisateurs** : tableau des sessions réelles, ligne sélectionnée et
+  rappel `Session courante : user | Session 1 | Connecté`
+  (`taskmgr: current session user user session=1`).
+- **Preuve QEMU** : scénario dédié `taskmgr` (dans `tools/qemu/qemu-desktop.py`
+  et `DESKTOP_SCENARIOS` de `tools/tests/local-test.sh`), rc=0 sur l'ISO finale
+  0.1.958 : Ctrl+Maj+Échap, groupes repliables, 6 tris, 1 s/2 s, CPU/mémoire qui
+  bougent, sélection conservée, refus critique, fin de tâche bouton + clic droit,
+  performances 60 s + disques + réseau, ajout/bascule Démarrage, Utilisateurs,
+  Détails. `make test-cxx test-rust test-python` rc=0. Captures réelles
+  regardées et contrôlées : `docs/screenshots/w11-958-processus.png`,
+  `-refus-critique.png`, `-menu-contextuel.png`, `-performances.png`,
+  `-demarrage.png`, `-utilisateurs.png`, `-details.png`.
+- **Hors lot déjà livré** : patch séparé 0.1.957 `dc06431` (issue #524) — le
+  Gestionnaire de périphériques au premier plan n'avale plus les touches
+  destinées au dialogue Exécuter.

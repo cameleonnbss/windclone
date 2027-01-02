@@ -166,6 +166,10 @@ int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
 void desktop_task_kill(int id);
 int  desktop_close_program_pid(int pid);
 
+/* 1 when `pid` owns an open program window (Application group in the Task
+ * Manager). Closing a window without killing the process keeps it here. */
+int  desktop_pid_has_window(int pid);
+
 /* Read by Parametres' animation switch. */
 extern int ui_anim;
 int desktop_ctx_menu_open(void);
