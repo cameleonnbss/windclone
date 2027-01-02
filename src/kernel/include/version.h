@@ -224,5 +224,9 @@
  * sauvegarde, Ctrl+W recherche, Ctrl+K/U coupe/collage, Ctrl+L numeros de
  * ligne, Ctrl+G aide, dossier refuse et fichier d'origine intact si on
  * quitte sans enregistrer, scenario invite unixedit + test hote. */
-#define WC_VERSION "0.1.923"
+/* 0.1.926 : Distribution : tools/ci/release-sums.sh construit ISO et canal
+ * de mise a jour, ecrit SHA256SUMS et RELEASE.txt et les verifie avec
+ * sha256sum -c avant la publication de la release stable (workflow
+ * release.yml) ; rebase sur main 0.1.923. */
+#define WC_VERSION "0.1.926"
 #endif

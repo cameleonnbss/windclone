@@ -142,15 +142,16 @@ jobs:
 
       - name: Package
         run: |
+          set -e
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          cp windclone.iso "windclone-${TAG}.iso"
-          sha256sum "windclone-${TAG}.iso" > SHA256SUMS
-          # Public update channel assets: the package, its detached SHA-256
-          # and version.txt, served next to the ISO by the GitHub release.
-          UPD_VER="${TAG#v}"
-          python3 tools/build/mkupdate.py --version "$UPD_VER" --outdir dist-update
-          cp dist-update/update.wcup dist-update/update.wcup.sha256 dist-update/version.txt .
-          cat SHA256SUMS
+          # Builds the ISO + public update channel assets, writes RELEASE.txt
+          # and SHA256SUMS for all of them and verifies every line with
+          # sha256sum -c before anything is published (tools/ci/release-sums.sh).
+          ./tools/ci/release-sums.sh "$TAG" windclone.iso dist-release
+          cp dist-release/windclone-${TAG}.iso dist-release/SHA256SUMS \
+             dist-release/RELEASE.txt \
+             dist-release/update.wcup dist-release/update.wcup.sha256 \
+             dist-release/version.txt .
 
       - name: Publish GitHub release
         env:
@@ -159,10 +160,10 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt --clobber
+              "windclone-${TAG}.iso" SHA256SUMS RELEASE.txt update.wcup update.wcup.sha256 version.txt --clobber
           else
             gh release create "$TAG" \
-              "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt \
+              "windclone-${TAG}.iso" SHA256SUMS RELEASE.txt update.wcup update.wcup.sha256 version.txt \
               --title "WindClone ${TAG}" \
               --generate-notes
           fi
