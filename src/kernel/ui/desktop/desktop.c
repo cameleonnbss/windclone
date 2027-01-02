@@ -88,6 +88,7 @@ static void open_fixed(int id);
 #include "recorder.h"
 #include "audio.h"
 #include "eventlog.h"
+#include "perfmon.h"
 #include "controlwin.h"
 #include "devmgr.h"
 #include "regedit.h"
@@ -270,7 +271,7 @@ static uint32_t monitor_signature(int m, int W, int H)
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE, WIN_PERFMON, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -289,7 +290,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        33
+#define WIN_FIXED        34
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -485,6 +486,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
                                 WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO,
                                 WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_STORE,
+                                WIN_PERFMON,
                                 WIN_PROGRAM, WIN_PROGRAM + 1, WIN_PROGRAM + 2,
                                 WIN_PROGRAM + 3, WIN_PROGRAM + 4, WIN_PROGRAM + 5 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
@@ -2405,6 +2407,8 @@ int desktop_wants_frame(void)
         return 1;
     if (eventlog_wants_frame())
         return 1;
+    if (perfmon_wants_frame())
+        return 1;
     if (wall == NULL)
         return 0;
     return wall_phase_now() != wall_painted_phase;
@@ -2503,6 +2507,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_CONTROL) return WC_ICON_CONTROL_APP;
     if (kind == WIN_REGEDIT) return WC_ICON_REGEDIT_APP;
     if (kind == WIN_DEVMGR) return WC_ICON_DEVMGR_APP;
+    if (kind == WIN_PERFMON) return WC_ICON_TASKMGR_APP;
     if (kind == WIN_SNIP) return WC_ICON_SNIP_APP;
     if (kind == WIN_CALENDAR) return WC_ICON_CALENDAR;
     if (kind == WIN_CLOCK) return WC_ICON_CLOCK;
@@ -4744,6 +4749,8 @@ static void draw_window(struct window *w, int front)
         taskmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_EVENTLOG)
         eventlog_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PERFMON)
+        perfmon_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_MEDIA)
         mediawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PHOTOS) {
@@ -9692,6 +9699,7 @@ int desktop_program_winid(const char *prog)
     if (strcmp(prog, "control") == 0 || strcmp(prog, "panneau") == 0) return WIN_CONTROL;
     if (strcmp(prog, "regedit") == 0 || strcmp(prog, "reg") == 0) return WIN_REGEDIT;
     if (strcmp(prog, "devmgr") == 0 || strcmp(prog, "gestionnaire") == 0) return WIN_DEVMGR;
+    if (strcmp(prog, "perfmon") == 0 || strcmp(prog, "moniteur") == 0) return WIN_PERFMON;
     return -1;
 }
 
@@ -10040,7 +10048,7 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
+               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_PERFMON || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
                fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM ||
@@ -10365,7 +10373,8 @@ int desktop_key_char(int ch)
             strcmp(line, "write") != 0 && strcmp(line, "media") != 0 &&
             strcmp(line, "store") != 0 && strcmp(line, "terminal") != 0 &&
             strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
-            strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
+            strcmp(line, "eventvwr") != 0 && strcmp(line, "perfmon") != 0 &&
+            strcmp(line, "moniteur") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
             strcmp(line, "msinfo") != 0 && strcmp(line, "msinfo32") != 0 &&
@@ -10455,6 +10464,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
                 serial_write("shell: running 'eventlog' from the prompt\n");
                 desktop_open_eventlog();
+            } else if (strcmp(line, "perfmon") == 0 || strcmp(line, "moniteur") == 0) {
+                serial_write("shell: running 'perfmon' from the prompt\n");
+                desktop_open_perfmon();
             } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
                 serial_write("shell: running 'control' from the prompt\n");
                 open_fixed(WIN_CONTROL);
@@ -10786,6 +10798,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_EVENTLOG) {
             eventlog_key(ch);
             if (!eventlog_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_PERFMON) {
+            perfmon_key(ch);
+            if (!perfmon_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_CALC) {
@@ -11157,6 +11174,9 @@ static void close_window_now(int id)
     }
     if (w->kind == WIN_DEVMGR) {
         devmgr_close();
+    }
+    if (w->kind == WIN_PERFMON) {
+        perfmon_close();
     }
     if (w->kind == WIN_EXPLORER) {
         explorer_reset_instance(w->ex_inst);
@@ -12787,6 +12807,7 @@ static void taskbar_ctx_new_window(void)
         case WIN_SETTINGS: prog = "settings"; break;
         case WIN_TERM: prog = "terminal"; break;
         case WIN_EVENTLOG: prog = "eventlog"; break;
+                case WIN_PERFMON: prog = "perfmon"; break;
         case WIN_MEDIA: prog = "media"; break;
         case WIN_PHOTOS: prog = "imgview"; break;
         case WIN_WORDPAD: prog = "wordpad"; break;
@@ -14949,6 +14970,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_EVENTLOG)
             eventlog_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_PERFMON)
+            perfmon_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         else if (w->kind == WIN_MEDIA)
             mediawin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
@@ -15563,6 +15587,13 @@ static void layout(void)
     wins[WIN_DEVMGR].task  = "Gestionnaire de peripheriques";
     wins[WIN_DEVMGR].kind  = WIN_DEVMGR;
     wins[WIN_DEVMGR].open  = 0;
+
+    wins[WIN_PERFMON].w = 760;  wins[WIN_PERFMON].h = 540;
+    wins[WIN_PERFMON].x = 140;  wins[WIN_PERFMON].y = 70;
+    wins[WIN_PERFMON].title = "Moniteur de performance";
+    wins[WIN_PERFMON].task  = "Moniteur de performance";
+    wins[WIN_PERFMON].kind  = WIN_PERFMON;
+    wins[WIN_PERFMON].open  = 0;
 
     wins[WIN_EXPLORER2].w = 760;  wins[WIN_EXPLORER2].h = 480;
     wins[WIN_EXPLORER2].x = 220;  wins[WIN_EXPLORER2].y = 120;
@@ -16950,6 +16981,14 @@ void desktop_open_eventlog(void)
     serial_write("wm: eventlog opened via shell\n");
 }
 
+void desktop_open_perfmon(void)
+{
+    open_fixed(WIN_PERFMON);
+    perfmon_open();
+    painted_once = 0;
+    serial_write("wm: perfmon opened via shell\n");
+}
+
 char term_title_buf[96] = "C:\\Windows\\System32\\cmd.exe";
 void desktop_open_terminal_at(const char *path)
 {
@@ -18152,6 +18191,7 @@ void desktop_frame(void)
         case WIN_SETTINGS: prog = "settings"; break;
         case WIN_TERM: prog = "terminal"; break;
                 case WIN_EVENTLOG: prog = "eventlog"; break;
+                case WIN_PERFMON: prog = "perfmon"; break;
                 case WIN_MEDIA: prog = "media"; break;
                 case WIN_PHOTOS: prog = "imgview"; break;
                 case WIN_WORDPAD: prog = "wordpad"; break;

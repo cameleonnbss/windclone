@@ -55,6 +55,11 @@ uint64_t perf_tsc_per_ms(void)
     return tsc_per_ms;
 }
 
+uint64_t perf_frame_cycles(void)
+{
+    return frame_tsc_total;
+}
+
 void perf_start(void)
 {
     boot_tsc = perf_rdtsc();
