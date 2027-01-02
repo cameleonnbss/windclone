@@ -43,7 +43,7 @@ static const entry_t table[] = {
     { "pictures", "Images", "Pictures" },
     { "programs", "Programmes", "Programs" },
     { "config", "Configuration", "Settings" },
-    { "recycle_bin", "Corbeille", "Recycle Bin" },
+    { "recycle_bin", "Corbeille", "Corbeille" },
     { "drives", "Lecteurs", "Drives" },
     { "favorites", "Favoris", "Favorites" },
     { "none", "(aucun)", "(none)" },
