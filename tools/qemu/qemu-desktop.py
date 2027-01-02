@@ -14093,7 +14093,11 @@ def run_explorercopy_scenario(iso, shot=None):
         seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: input refused")
         if "gamma-xyz" in seg:
             raise SystemExit("explorercopy: Renomme.md still in /tmp after Delete")
-        seg = term_cmd("trash restore 1", r"Restored: /tmp/CopyDst/Renomme\.md")
+        mark = _log_size(log1)
+        mon.type_text("trash restore 1\n")
+        _settings_wait_after(log1, mark, r"Restored:", 20)
+        _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.3)
         seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: cat exited with 0")
         if seg.count("gamma-xyz") < 1:
             raise SystemExit("explorercopy: restored Renomme.md content differs")
