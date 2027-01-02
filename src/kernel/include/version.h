@@ -28,5 +28,9 @@
  * port signalee, refus des longueurs 64 bits tronquees sur send/recv et
  * sommeil borne, journal sockets: released retabli a la sortie d'un
  * processus ; base main 0.1.956. */
-#define WC_VERSION "0.1.957"
+/* 0.1.958 : Parametres — memoire utilisee reelle sur la page Systeme et
+ * journal d'etat avec version/memoire ; scenario QEMU setpers956 (theme,
+ * fond, accent, texte, reseau, nom affiche, machine, desinstallation
+ * conserves apres redemarrage) ; rebase sur main 0.1.957. */
+#define WC_VERSION "0.1.958"
 #endif
