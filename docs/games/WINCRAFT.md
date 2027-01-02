@@ -3887,9 +3887,9 @@ Base main 0.1.947 (`0bea13ce`).
   aucun autre type de structure n'existe dans le generateur ; les mobs ne
   portent que les objets listes (pas d'armure de mob) ; aucune ressource
   externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.
-## Lot jeux 0.1.956 : fabrique et table de craft 3x3 (issue #498)
+## Lot jeux 0.1.958 : fabrique et table de craft 3x3 (issue #498)
 
-Base main 0.1.955 (`7e58b5be`).
+Base main 0.1.957 (`b0405999`).
 
 - **Cause des 12 echecs de `wincraft-test.py`** : dans `wincraft_ui.cpp`,
   `wcui_mouse_frame` deposait la pile tenue par la souris des que le bouton
@@ -3926,10 +3926,10 @@ Base main 0.1.955 (`7e58b5be`).
     demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
     cheats, redstone, worlds et games-test ; le double clic sur les icones
     Tetris et Solitaire de games-test est rejoue de la meme facon.
-- **Tests sur `windclone-0.1.956.iso`** (`make -j4 windclone.iso` rc=0,
-  184 864 768 octets, sha256
-  `b95ec719541b05e567c2d9f2643b5cdfa063ffb9b983e3f15d64d1f1a578dfcc`,
-  QEMU KVM, base main 0.1.955) :
+- **Tests sur `windclone-0.1.958.iso`** (`make -j4 windclone.iso` rc=0,
+  184 901 632 octets, sha256
+  `6c05816d4d36f3ef9ca9ac87b9f248bcca75c5f8496431591505f973e4d1f6cf`,
+  QEMU KVM, base main 0.1.957) :
   - `wincraft-test.py` rc=0, 167 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
     12 FAIL rc=1) ;
   - `wincraft-fidelite-test.py` rc=0, 59 PASS / 0 FAIL (avant 59/0 rc=0) ;
@@ -3943,12 +3943,10 @@ Base main 0.1.955 (`7e58b5be`).
 - **Limites** : le combustible reste le charbon (pas de bois ni de seau de
   lave) ; la cuisson s'arrete quand la pile de sortie est pleine ; pas de
   fumee ni de son de four ; le test du four reste sur le minerai de fer.
-- **Main reparee par ce lot** : les lots 0.1.954 et 0.1.955 avaient remplace
-  `src/kernel/include/version.h` par un ecran incluant `version_base.h`, jamais
-  commite (noyau impossible a construire), et le lot 0.1.954 avait mis
-  `tools/build/mkinitrd.sh` en 100644 (Permission denied). Ce lot restaure le
-  journal complet de `version.h` (avec les lots 0.1.953, 0.1.954, 0.1.955 et
-  0.1.956) et remet `mkinitrd.sh` executable (100755).
-- **Release** : tag `v0.1.956` pousse ; la file GitHub Actions est saturee,
+- **Note sur main** : les lots 0.1.954 et 0.1.955 avaient casse la
+  construction (version.h sans version_base.h, mkinitrd.sh non executable) ;
+  le lot noyau 0.1.956/0.1.957 de main l'a repare avant ce lot, qui n'a donc
+  plus qu'a passer en 0.1.958 dans `version.h`.
+- **Release** : tag `v0.1.958` pousse ; la file GitHub Actions est saturee,
   la release peut rester sans actifs (pas d'ISO jointe tant que le workflow
   n'a pas tourne).
