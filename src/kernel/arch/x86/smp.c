@@ -73,7 +73,7 @@ int smp_online_cpus(void)
 {
     int n = 0;
     for (int i = 0; i < cpu_n; i++)
-        if (cpu_online[i])
+        if (__atomic_load_n(&cpu_online[i], __ATOMIC_ACQUIRE))
             n++;
     return n;
 }
@@ -87,24 +87,24 @@ uint64_t smp_core_work(int index)
 {
     if (index < 0 || index >= SMP_MAX_CPUS)
         return 0;
-    return core_work[index];
+    return __atomic_load_n(&core_work[index], __ATOMIC_RELAXED);
 }
 uint64_t smp_core_ticks(int index)
 {
     if (index < 0 || index >= SMP_MAX_CPUS)
         return 0;
-    return core_ticks[index];
+    return __atomic_load_n(&core_ticks[index], __ATOMIC_RELAXED);
 }
 uint64_t smp_core_busy(int index)
 {
     if (index < 0 || index >= SMP_MAX_CPUS)
         return 0;
-    return core_busy[index];
+    return __atomic_load_n(&core_busy[index], __ATOMIC_RELAXED);
 }
 void smp_busy_tick(int cpu)
 {
     if (cpu >= 0 && cpu < SMP_MAX_CPUS)
-        core_busy[cpu]++;
+        __atomic_fetch_add(&core_busy[cpu], 1, __ATOMIC_RELAXED);
 }
 void smp_eoi(void)
 {
@@ -113,7 +113,7 @@ void smp_eoi(void)
 void smp_tick(int cpu)
 {
     if (cpu >= 0 && cpu < SMP_MAX_CPUS)
-        core_ticks[cpu]++;
+        __atomic_fetch_add(&core_ticks[cpu], 1, __ATOMIC_RELAXED);
 }
 
 int smp_cpu_id(void)
@@ -283,7 +283,7 @@ static void contention_alloc(int cpu)
         uint64_t p = pmm_alloc_frame();
         alloc_buf[cpu][i] = p;
         if (p != 0) {
-            core_work[cpu]++;
+            __atomic_fetch_add(&core_work[cpu], 1, __ATOMIC_RELAXED);
             ap_got[cpu]++;
         }
     }
@@ -297,7 +297,7 @@ static void contention_free(int cpu)
         if (p != 0) {
             pmm_free_frame(p);
             alloc_buf[cpu][i] = 0;
-            core_work[cpu]++;
+            __atomic_fetch_add(&core_work[cpu], 1, __ATOMIC_RELAXED);
             ap_free[cpu]++;
         }
     }
@@ -327,7 +327,7 @@ void smp_ap_entry(uint64_t cpu64)
     if (cpu <= 0 || cpu >= SMP_MAX_CPUS) {
         for (;;) { __asm__ volatile("cli; hlt"); }
     }
-    cpu_online[cpu] = 1;
+    __atomic_store_n(&cpu_online[cpu], 1, __ATOMIC_RELEASE);
     while (!contention_go)
         cpu_relax();
     contention_alloc(cpu);
@@ -371,9 +371,10 @@ static void ap_init(int idx)
     send_ipi(id, 0x00000600u | vec);
     wait_ms(1);
     uint64_t start = timer_ms();
-    while (!cpu_online[idx] && timer_ms() - start < 1000)
+    while (!__atomic_load_n(&cpu_online[idx], __ATOMIC_ACQUIRE) &&
+           timer_ms() - start < 1000)
         cpu_relax();
-    if (cpu_online[idx]) {
+    if (__atomic_load_n(&cpu_online[idx], __ATOMIC_ACQUIRE)) {
         serial_write("smp: apic ");
         serial_write_dec(id);
         serial_write(" online\n");
@@ -403,7 +404,7 @@ void smp_init(uint64_t rsdp_phys, uint64_t hhdm)
         cpu_n = SMP_MAX_CPUS;
     cpu_apic[0] = bsp;
     smp_up = 1;
-    cpu_online[0] = 1;
+    __atomic_store_n(&cpu_online[0], 1, __ATOMIC_RELEASE);
 
     serial_write("smp: local APIC bsp=");
     serial_write_dec(bsp);
@@ -444,7 +445,7 @@ void smp_init(uint64_t rsdp_phys, uint64_t hhdm)
      *    compte libre exact, puis les deux coeurs liberent en meme temps. */
     int active = 1;
     for (int i = 1; i < cpu_n; i++)
-        if (cpu_online[i])
+        if (__atomic_load_n(&cpu_online[i], __ATOMIC_ACQUIRE))
             active++;
     uint64_t before = pmm_free_frames();
     memset(ap_seen, 0, sizeof ap_seen);
@@ -518,5 +519,5 @@ void smp_init(uint64_t rsdp_phys, uint64_t hhdm)
     serial_write_dec(core_work[1]);
     serial_write(alloc_ok && free_ok ? " ok\n" : " FAIL\n");
     contention_release = 1;
-    core_work[0]++;
+    __atomic_fetch_add(&core_work[0], 1, __ATOMIC_RELAXED);
 }

@@ -261,10 +261,20 @@ static uint8_t *sys_audio_bounce_buf(void)
         sys_audio_bounce_cpu[c] = (uint8_t *)kmalloc(AUDIO_PCM_MAX * 2);
     return sys_audio_bounce_cpu[c];
 }
-static uint8_t sys_wav_bounce_cpu[SMP_MAX_CPUS][AUDIO_WAV_MAX];
+/* Tampon WAV paresseux par coeur (0.1.953 : 512 Kio de .bss en moins). */
+static uint8_t *sys_wav_bounce_cpu[SMP_MAX_CPUS];
+static uint8_t *sys_wav_bounce_buf(void)
+{
+    int c = smp_cpu_id();
+    if (c < 0 || c >= SMP_MAX_CPUS)
+        c = 0;
+    if (!sys_wav_bounce_cpu[c])
+        sys_wav_bounce_cpu[c] = (uint8_t *)kmalloc(AUDIO_WAV_MAX);
+    return sys_wav_bounce_cpu[c];
+}
 #define sys_bounce (sys_bounce_cpu[smp_cpu_id()])
 #define sys_audio_bounce (sys_audio_bounce_buf())
-#define sys_wav_bounce (sys_wav_bounce_cpu[smp_cpu_id()])
+#define sys_wav_bounce (sys_wav_bounce_buf())
 
 static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
 {
@@ -2743,6 +2753,10 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)WC_EINVAL;
             break;
         }
+        if (sys_wav_bounce == NULL) {
+            f->rax = (uint64_t)WC_ENOMEM;
+            break;
+        }
         if (!copy_from_user_buf(sys_wav_bounce, f->rdi, len)) {
             f->rax = (uint64_t)WC_EFAULT;
             break;
@@ -3677,12 +3691,14 @@ void syscall_handler(struct syscall_frame *f)
         int fd = sock_slot_for(cur, (int)f->rdi);
         if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         uint64_t ubuf = f->rsi;
-        int len = (int)f->rdx;
-        int timeout = (int)f->r10;
-        if (len < 0) {
+        /* 0.1.953 : une longueur 64 bits hors int ne doit pas se tronquer
+         * en une petite taille valide. */
+        if (f->rdx > 0x7FFFFFFFULL) {
             f->rax = (uint64_t)(int64_t)WC_EINVAL;
             break;
         }
+        int len = (int)f->rdx;
+        int timeout = (int)f->r10;
         /* Copie directe : le tampon utilisateur est valide page par page
          * puis passe tel quel a wc_send(); plus de sys_bounce intermediaire. */
         if (len > 0 && !user_buf_ok(ubuf, (uint64_t)len, 0)) {
@@ -3742,6 +3758,10 @@ send_done:
         int fd = sock_slot_for(cur, (int)f->rdi);
         if (fd < 0) { f->rax = (uint64_t)(int64_t)fd; break; }
         uint64_t ubuf = f->rsi;
+        if (f->rdx > 0x7FFFFFFFULL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
         int cap = (int)f->rdx;
         int timeout = (int)f->r10;
         if (cap <= 0 || !user_ptr_ok(ubuf, 1, 1)) {

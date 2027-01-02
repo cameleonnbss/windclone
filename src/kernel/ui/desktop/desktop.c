@@ -14368,6 +14368,10 @@ static void handle_press(int mx, int my, int W, int H)
             snap_layout_pinned = 0;
             snap_layout_win = -1;
             painted_once = 0;
+            /* 0.1.953 : cliquer le bouton Agrandir doit aussi donner le focus
+             * a la fenetre ; le volet d'accrochage ouvert au survol sautait
+             * raise_window() et les frappes restaient a l'ancienne fenetre. */
+            raise_window(sw);
             set_maximised(&wins[sw], !wins[sw].max, W, H);
             return;
         }
@@ -14409,11 +14413,16 @@ static void handle_press(int mx, int my, int W, int H)
                 desktop_persist_windows();
             }
         }
+        /* Volet ouvert au survol : un clic hors du volet le ferme sans
+         * avaler le clic (barre des taches, autre fenetre). Le volet epingle
+         * (Win+Z, clic droit) garde son clic modal. */
+        int was_pinned = snap_layout_pinned;
         snap_layout_open = 0;
         snap_layout_pinned = 0;
         snap_layout_win = -1;
         painted_once = 0;
-        return;
+        if (was_pinned)
+            return;
     }
     if (tb_thumb_open && tb_thumb_win < 0 && tb_tip_app >= 0) {
         int cx, cy;

@@ -17,6 +17,7 @@
 #include "serial.h"
 #include "timer.h"
 #include "log.h"
+#include "kmalloc.h"
 
 #define SB_BASE        0x220
 #define SB_MIXER_ADDR  (SB_BASE + 0x04)
@@ -44,7 +45,15 @@ static unsigned version_major, version_minor;
  * register can only address the first 16 MiB, so this frame must live there. */
 static uint64_t dma_phys;
 static uint8_t *dma_buf;
-static uint8_t  pcm[AUDIO_PCM_MAX];
+/* 0.1.953 : file PCM de 1 Mio allouee au premier son, plus dans le .bss. */
+static uint8_t *pcm_buf;
+static uint8_t *pcm_get(void)
+{
+    if (pcm_buf == NULL)
+        pcm_buf = (uint8_t *)kmalloc(AUDIO_PCM_MAX);
+    return pcm_buf;
+}
+#define pcm (pcm_get())
 static int      pcm_active;
 static uint32_t pcm_rate;
 static uint32_t pcm_total;

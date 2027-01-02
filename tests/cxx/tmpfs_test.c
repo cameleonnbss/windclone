@@ -33,6 +33,11 @@ uint64_t timer_ticks(void) { return 0; }
 /* FIFO objects belong to the kernel pipe pool; this host test does not create
  * any, so removal only needs the link symbol. */
 void pipe_destroy(int id) { (void)id; }
+/* 0.1.953 : le grand tampon net_big de tmpfs est desormais alloue par
+ * kmalloc ; ce test hote fournit un tas minimal. */
+#include <stdlib.h>
+void *kmalloc(size_t bytes) { return calloc(1, bytes ? bytes : 1); }
+void kfree(void *ptr) { free(ptr); }
 
 static int has_sub(const char *s, const char *n)
 {

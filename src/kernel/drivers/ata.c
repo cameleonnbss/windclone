@@ -426,7 +426,8 @@ static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int wri
     struct ata_slot *d = &slots[slot];
     if (buf == NULL || count == 0)
         return -1;
-    if (lba + count > d->info.sectors)
+    /* 0.1.953 : pas de debordement de lba + count sur un tres grand offset. */
+    if (count > d->info.sectors || lba > d->info.sectors - count)
         return -1;
 
     uint8_t *p = (uint8_t *)buf;

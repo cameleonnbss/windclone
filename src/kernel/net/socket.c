@@ -789,6 +789,11 @@ int wc_socket_ref(int fd)
     return 0;
 }
 
+int wc_socket_alive(int fd)
+{
+    return sock_of(fd) != NULL;
+}
+
 int wc_socket_unref(int fd)
 {
     struct wc_socket *s = sock_of(fd);

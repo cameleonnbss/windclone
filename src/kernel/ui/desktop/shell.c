@@ -18585,18 +18585,28 @@ void shell_draw(int x, int y, int width, int height)
         shell_draw_prompt(x, y, 1);
 }
 
-int shell_dirty(void)
+int shell_dirty_content(void)
+{
+    return term.dirty;
+}
+
+int shell_blink(void)
 {
     /* The cursor blink phase flips every 500 ms and asks for one repaint;
      * the flag persists until the frame is painted (shell_clear_dirty), so
-     * every shell_dirty() caller in a frame sees the same answer. */
+     * every caller in a frame sees the same answer. */
     int b = cursor_blink_on();
     if (b != cursor_blink_phase) {
         cursor_blink_phase = b;
         blink_dirty = 1;
         serial_write(b ? "shell: cursor blink on\n" : "shell: cursor blink off\n");
     }
-    return term.dirty || blink_dirty;
+    return blink_dirty;
+}
+
+int shell_dirty(void)
+{
+    return term.dirty || shell_blink();
 }
 
 void shell_clear_dirty(void)

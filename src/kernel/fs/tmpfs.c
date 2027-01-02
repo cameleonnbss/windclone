@@ -13,6 +13,7 @@
 #include "mount.h"
 #include "pipes.h"
 #include "timer.h"
+#include "kmalloc.h"
 
 static uint32_t mtime_sub_now(void);
 static uint32_t mtime_seq_next(void);
@@ -94,8 +95,15 @@ const char *tmpfs_full_reason(void)
 static uint8_t block_used[TMPFS_POOL_BLOCKS / 8];
 static unsigned block_hint;
 /* Full fetched pages live in their own buffer so a page larger than the
- * per-file cap still fits. */
-static uint8_t net_big[TMPFS_NET_MAX];
+ * per-file cap still fits. Allocated on first use (0.1.953): the 8 Mio buffer
+ * is no longer paid at boot when no fetched page exists. */
+static uint8_t *net_big;
+static int net_big_ensure(void)
+{
+    if (net_big == NULL)
+        net_big = (uint8_t *)kmalloc(TMPFS_NET_MAX);
+    return net_big != NULL;
+}
 static int is_net_file(const struct tfile *f)
 {
     return f && strcmp(f->name, "net/fetched") == 0;
@@ -158,8 +166,11 @@ static int file_zero_range(struct tfile *f, uint64_t from, uint64_t to)
     if (is_net_file(f)) {
         if (to > TMPFS_NET_MAX)
             to = TMPFS_NET_MAX;
-        if (from < to)
+        if (from < to) {
+            if (!net_big_ensure())
+                return 0;
             memset(net_big + from, 0, (size_t)(to - from));
+        }
         return 1;
     }
     while (from < to) {
@@ -719,8 +730,11 @@ int64_t tmpfs_read(int idx, uint64_t off, void *buf, uint64_t len)
     if (len < n)
         n = len;
     if (is_net_file(f)) {
-        if (n > 0)
+        if (n > 0) {
+            if (net_big == NULL || off + n > TMPFS_NET_MAX)
+                return 0;
             memcpy(buf, net_big + off, (size_t)n);
+        }
         return (int64_t)n;
     }
     uint8_t *out = (uint8_t *)buf;
@@ -794,6 +808,8 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
     uint64_t old_size = f->size;
     if (is_net_file(f)) {
         /* The network buffer is contiguous and not block-backed. */
+        if (len > 0 && !net_big_ensure())
+            return WC_ENOMEM;
         if (len > old_size)
             memset(net_big + old_size, 0, (size_t)(len - old_size));
         else if (len < old_size)
@@ -1071,6 +1087,8 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
 
     uint64_t old_size = f->size;
     if (is_net_file(f)) {
+        if (!net_big_ensure())
+            return WC_ENOMEM;
         if (off > f->size)
             memset(net_big + f->size, 0, (size_t)(off - f->size));
         memcpy(net_big + off, buf, (size_t)n);

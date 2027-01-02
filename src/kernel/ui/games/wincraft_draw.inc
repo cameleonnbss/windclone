@@ -43,7 +43,7 @@ static inline fix rcp16(fix a)
 #define NCZ (WZ / CH)
 #define NCH (NCX * NCZ)
 #define FACES_PER_CHUNK 1536
-static uint32_t chunk_faces[NCH][FACES_PER_CHUNK];
+static uint32_t (*chunk_faces)[FACES_PER_CHUNK];
 static uint16_t chunk_nfaces[NCH];
 static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 /* torches: camera-facing billboards with an animated flame (draw_torch) */

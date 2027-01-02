@@ -34,6 +34,7 @@
 #include "string.h"
 #include "inflate.h"
 #include "settings.h"
+#include "kmalloc.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
 #define RESP_MAX      8454144    /* the whole response, headers and body (8 MiB+) */
@@ -44,7 +45,8 @@
 enum { H_IDLE, H_REQ, H_DONE, H_FAILED };
 
 static int      hstate;
-static uint8_t  resp[RESP_MAX];
+/* 0.1.953 : reponse allouee a la premiere requete au lieu de 8 Mio de .bss. */
+static uint8_t *resp;
 static int      resp_len;
 static int      req_sent;
 
@@ -1360,10 +1362,12 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         blen = 0;
     http_cookie_observe(r, n);
 
-    /* De-chunk if Transfer-Encoding: chunked */
-    static uint8_t dechunked[RESP_MAX];
+    /* De-chunk if Transfer-Encoding: chunked (tampon paresseux, 0.1.953) */
+    static uint8_t *dechunked;
+    if (dechunked == NULL)
+        dechunked = (uint8_t *)kmalloc(RESP_MAX);
     int dechunked_len = 0;
-    if (http_is_chunked(r, body) && blen > 0) {
+    if (dechunked != NULL && http_is_chunked(r, body) && blen > 0) {
         const uint8_t *p = r + body;
         const uint8_t *end = p + blen;
         while (p < end) {
@@ -1383,8 +1387,8 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
             while (p < end && *p != '\n') p++;
             if (p < end) p++; /* skip \n */
             if (sz == 0) break; /* last chunk */
-            if (dechunked_len + sz > (int)sizeof(dechunked)) sz = (int)sizeof(dechunked) - dechunked_len;
-            for (int i = 0; i < sz && p < end && dechunked_len < (int)sizeof(dechunked); i++) {
+            if (dechunked_len + sz > RESP_MAX) sz = RESP_MAX - dechunked_len;
+            for (int i = 0; i < sz && p < end && dechunked_len < RESP_MAX; i++) {
                 dechunked[dechunked_len++] = *p++;
             }
             /* skip trailing \r\n */
@@ -1419,7 +1423,7 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         }
         if (loc_start >= 0 && loc_end > loc_start) {
             int llen = loc_end - loc_start;
-            if (llen > 0 && llen < (int)sizeof(dechunked)) {
+            if (dechunked != NULL && llen > 0 && llen < RESP_MAX) {
                 for (int i = 0; i < llen; i++) dechunked[i] = r[loc_start + i];
                 dechunked[llen] = '\0';
                 blen = llen;
@@ -1439,9 +1443,12 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
     const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
     int enc = http_content_encoding(r, body);
     if (enc && blen > 0) {
-        static uint8_t decoded[RESP_MAX];
+        static uint8_t *decoded;
+        if (decoded == NULL)
+            decoded = (uint8_t *)kmalloc(RESP_MAX);
         int dlen = 0;
-        if (inflate_decode(write_ptr, blen, enc, decoded, (int)sizeof decoded,
+        if (decoded != NULL &&
+            inflate_decode(write_ptr, blen, enc, decoded, RESP_MAX,
                            &dlen) == 0) {
             write_dec_log(enc == 1 ? 1 : 0, blen, dlen);
             write_ptr = decoded;
@@ -1515,6 +1522,15 @@ int http_visit(void)
 
     if (hstate == H_DONE || hstate == H_FAILED || hstate == H_IDLE)
         return 1;
+    if (resp == NULL) {
+        resp = (uint8_t *)kmalloc(RESP_MAX);
+        if (resp == NULL) {
+            set_fail(WC_NET_STAGE_HTTP, "memoire insuffisante pour la reponse HTTP");
+            hstate = H_FAILED;
+            tcp_close();
+            return 1;
+        }
+    }
     if (tcp_failed()) {
         hstate = H_FAILED;
         if (!last_stage) {

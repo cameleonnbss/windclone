@@ -62,6 +62,7 @@ int  sockets_count(void);
  * processus pour ne pas laisser la table WC_SOCK_MAX pleine pour toujours.
  * Retourne le nombre de sockets liberes. */
 int  sockets_release_pid(int pid);
+int  wc_socket_alive(int fd);
 void sockets_list(void);
 void sockets_selftest(void);
 

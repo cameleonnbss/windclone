@@ -10,6 +10,7 @@
 #include "vfs.h"
 #include "serial.h"
 #include "string.h"
+#include "kmalloc.h"
 #include <stdint.h>
 
 #define DISK_MAGIC   "WINDCLONE-DISK"
@@ -783,11 +784,14 @@ void disk_init(void)
         if (!isdir && size > 0) {
             uint64_t lba = data_lba + (off / 512);
             uint32_t sectors = (uint32_t)((size + 511) / 512);
-            static uint8_t dbuf[TMPFS_FILE_MAX];
-            if (sectors * 512 <= sizeof(dbuf)) {
+            /* 0.1.953 : tampon de lecture alloue seulement pour un fichier
+             * du disque au lieu de 4 Mio de .bss permanents. */
+            uint8_t *dbuf = (uint8_t *)kmalloc(TMPFS_FILE_MAX);
+            if (dbuf != NULL && sectors * 512 <= TMPFS_FILE_MAX) {
                 if (ata_dev_read(data_slot, lba, sectors, dbuf) == 0) {
                     tmpfs_write(idx, 0, dbuf, size);
                 } else {
+                    kfree(dbuf);
                     serial_write("disk_load: read FAIL /");
                     serial_write(name);
                     serial_write("\n");
@@ -796,6 +800,8 @@ void disk_init(void)
                     continue;
                 }
             }
+            if (dbuf != NULL)
+                kfree(dbuf);
         }
         uint32_t ctime32 = get_u32(e + 116);
         uint32_t mtime32 = get_u32(e + 120);

@@ -759,9 +759,22 @@ static void proc_free_space(struct proc *p)
     if (p->pid > 0)
         unix_fcntl_release_pid(p->pid);
     int vfs_closed = 0;
-    for (int i = 0; i < PROC_FD_MAX; i++)
+    int sock_slots[WC_SOCK_MAX];
+    int n_sock_slots = 0;
+    for (int i = 0; i < PROC_FD_MAX; i++) {
         if (p->fds[i].kind == PFD_VFS)
             vfs_closed++;
+        else if (p->fds[i].kind == PFD_SOCK) {
+            /* 0.1.953 : compter les sockets reellement liberes par la sortie
+             * du processus (un dup du meme slot ne compte qu'une fois). */
+            int sfd = p->fds[i].arg;
+            int seen = 0;
+            for (int j = 0; j < n_sock_slots; j++)
+                if (sock_slots[j] == sfd) { seen = 1; break; }
+            if (!seen && n_sock_slots < WC_SOCK_MAX)
+                sock_slots[n_sock_slots++] = sfd;
+        }
+    }
     fds_release_all(p->fds);
     if (p->pid > 0) {
         if (vfs_closed > 0) {
@@ -774,7 +787,11 @@ static void proc_free_space(struct proc *p)
         /* Les sockets utilisateur (UDP et TCP) du processus sortant sont
          * fermés ici : sans cela, un programme qui échoue sans close() laisse
          * la table WC_SOCK_MAX pleine et les handles TCP occupés pour toujours. */
-        int socks_freed = sockets_release_pid(p->pid);
+        int socks_freed = 0;
+        for (int j = 0; j < n_sock_slots; j++)
+            if (!wc_socket_alive(sock_slots[j]))
+                socks_freed++;
+        socks_freed += sockets_release_pid(p->pid);
         if (socks_freed > 0) {
             serial_write("sockets: released ");
             serial_write_dec((uint64_t)socks_freed);
@@ -987,6 +1004,42 @@ static int pick_ready_excluding(int from, int exclude)
 static int pick_ready(int from)
 {
     return pick_ready_excluding(from, -1);
+}
+
+/* 0.1.953 : premiere tache PRETE qui vient d'etre reveillee (wake_boost).
+ * Le budget de visite ne doit pas renvoyer la tache au repos avant de l'avoir
+ * servie, sinon la latence de reveil inclut toute la peinture du bureau. */
+static int pick_wake_boost_excluding(int from, int exclude)
+{
+    int cpu = sched_cpu();
+    if (cpu < 0 || cpu >= SMP_MAX_CPUS)
+        return -1;
+    uint64_t irqf;
+    spin_lock_irqsave(&ready_lock, &irqf);
+    uint32_t mask = cpu_ready_mask[cpu];
+    if (exclude >= 0 && exclude < PROC_MAX)
+        mask &= ~(1u << exclude);
+    uint32_t bm = 0;
+    for (int i = 0; i < PROC_MAX; i++)
+        if ((mask & (1u << i)) && table[i].state == PROC_READY && table[i].wake_boost)
+            bm |= 1u << i;
+    int best = pick_from_mask(bm, from);
+    spin_unlock_irqrestore(&ready_lock, irqf);
+    return best;
+}
+
+int proc_any_ready(void)
+{
+    int any = 0;
+    uint64_t irqf;
+    spin_lock_irqsave(&ready_lock, &irqf);
+    for (int c = 0; c < SMP_MAX_CPUS; c++)
+        if (cpu_ready_count[c] > 0) {
+            any = 1;
+            break;
+        }
+    spin_unlock_irqrestore(&ready_lock, irqf);
+    return any;
 }
 
 int proc_cpu_has_ready(int cpu)
@@ -1651,21 +1704,19 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     if (path == NULL || path[0] == '\0' || argc < 0 || argc > USER_ARG_MAX)
         return WC_EINVAL;
 
-    /* struct proc is ~540 KiB: one static copy for the BSP, lazily allocated
-     * for an AP (0.1.929: an 8-core table cost 4.3 MiB of .bss at boot). */
-    static struct proc exec_tmp_bsp;
-    static struct proc *exec_tmp_ap[SMP_MAX_CPUS];
+    /* struct proc is ~540 KiB: one lazy heap copy per CPU (0.1.953, also for
+     * the BSP: the static copy was half a MiB of .bss paid at boot). */
+    static struct proc *exec_tmp_cpu[SMP_MAX_CPUS];
     int ecpu = sched_cpu();
-    struct proc *tmp;
-    if (ecpu <= 0 || ecpu >= SMP_MAX_CPUS) {
-        tmp = &exec_tmp_bsp;
-    } else {
-        if (!exec_tmp_ap[ecpu])
-            exec_tmp_ap[ecpu] = (struct proc *)kmalloc(sizeof(struct proc));
-        tmp = exec_tmp_ap[ecpu];
+    if (ecpu < 0 || ecpu >= SMP_MAX_CPUS)
+        ecpu = 0;
+    struct proc *tmp = exec_tmp_cpu[ecpu];
+    if (tmp == NULL) {
+        tmp = (struct proc *)kmalloc(sizeof(struct proc));
+        if (tmp == NULL)
+            return WC_ENOMEM;
+        exec_tmp_cpu[ecpu] = tmp;
     }
-    if (tmp == NULL)
-        return WC_ENOMEM;
     memset(tmp, 0, sizeof *tmp);
     tmp->pipe_id = -1;
     tmp->mem_limit = table[current].mem_limit;
@@ -1822,6 +1873,10 @@ int proc_sleep(struct syscall_frame *f, uint64_t ms)
         return WC_ENOSYS;
     if (ms == 0)
         return 0;
+    /* 0.1.953 : borner un sommeil enorme pour que (ms + 9) et
+     * timer_ticks() + ticks ne debordent jamais. */
+    if (ms > 30ULL * 24ULL * 3600ULL * 1000ULL)
+        ms = 30ULL * 24ULL * 3600ULL * 1000ULL;
     uint64_t ticks = (ms + 9) / 10;
     if (ticks == 0)
         ticks = 1;
@@ -2807,11 +2862,20 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * it does not spend the repaint/input budget, so ring 3 can time a real
      * switch without the idle hlt loop. Timer preemption still increments
      * visit_slices in proc_timer_preempt(), so a rogue loop is bounded. */
-    if (mode != SWITCH_YIELD_PURE && sched_idle_driven &&
-        ++visit_slices >= WC_VISIT_SLICES)
-        sched_unwind_to_idle(mode == SWITCH_EXIT ? c : -1);
-
-    int n = pick_ready(rr);
+    int budget_hit = (mode != SWITCH_YIELD_PURE && sched_idle_driven &&
+                      ++visit_slices >= WC_VISIT_SLICES);
+    int n;
+    if (budget_hit) {
+        /* 0.1.953 : une tache qui vient d'etre reveillee est servie avant le
+         * retour au repos ; sinon elle attendait la peinture complete du
+         * bureau (plusieurs centaines de ms sous TCG). */
+        n = pick_wake_boost_excluding(rr, c);
+        if (n < 0)
+            sched_unwind_to_idle(mode == SWITCH_EXIT ? c : -1);
+        visit_slices = WC_VISIT_SLICES - 1;
+    } else {
+        n = pick_ready(rr);
+    }
     if (n >= 0) {
         struct proc *q = &table[n];
         current = n;
@@ -2983,8 +3047,7 @@ int proc_timer_preempt(struct syscall_frame *f)
      * this process READY and fully alive (nobody exits on a preempt, so nothing
      * is freed) — to repaint before resuming it on the next visit. Without this
      * the compositor would still freeze behind a compute loop. */
-    if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
-        sched_unwind_to_idle(-1);
+    int budget_hit = (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES);
 
     /* Priority quantum: decrement this tick's slice. A runnable task from a
      * higher scheduling level preempts at once; a same-or-lower level task can
@@ -3039,6 +3102,18 @@ int proc_timer_preempt(struct syscall_frame *f)
      * picked another READY task (n >= 0), weighted fairness (vruntime)
      * decides; the guard overriding that choice skewed equal-priority tasks
      * (scenario multitask: 10 vs 14 ticks over 80). */
+    if (budget_hit) {
+        /* 0.1.953 : servir un reveil frais avant de rendre la main au repos. */
+        int boosted = -1;
+        if (n >= 0 && table[n].wake_boost)
+            boosted = n;
+        if (boosted < 0)
+            boosted = pick_wake_boost_excluding(rr, c);
+        if (boosted < 0)
+            sched_unwind_to_idle(-1);
+        n = boosted;
+        visit_slices = WC_VISIT_SLICES - 1;
+    }
     if (starve >= 0 && n < 0) {
         n = starve;
         if (starve_reports < 8) {

@@ -921,7 +921,8 @@ void kmain_c(void)
                 }
                 __asm__ volatile("push %0; popfq" : : "r"(iflags) : "memory");
             }
-        } else if (!net_want_poll()) {
+        } else if (!net_want_poll() && !proc_any_ready()) {
+            /* 0.1.953 : une tache prete n'attend pas le prochain tick. */
             hlt();
         }
 
@@ -962,9 +963,16 @@ void kmain_c(void)
         services_supervise();
         power_poll();
 
-        int redraw = mouse_take_dirty() || shell_dirty()
+        /* 0.1.953 : le clignotement du curseur et les animations du bureau
+         * demandent une frame plein ecran (~200 ms sous TCG). Tant qu'un
+         * programme vit, on les suspend : une frame en cours retarderait le
+         * reveil d'un processus endormi, meme s'il n'est pas encore PRET.
+         * Le vrai contenu (sortie programme, saisie, souris) reste peint. */
+        int blink = shell_blink();
+        int live = proc_live_count() > 0;
+        int redraw = mouse_take_dirty() || shell_dirty_content()
                                      || shell_program_dirty_any()
-                                     || desktop_wants_frame();
+                                     || (!live && (blink || desktop_wants_frame()));
         /* One keyboard, two customers, and the idle loop is the only place that
          * can arbitrate: the IRQ handler just queues a byte. The rule is the
          * desktop's and the scheduler's, read together — a byte goes to a program

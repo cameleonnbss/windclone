@@ -106,10 +106,21 @@ static int ahci_exec(int p, uint8_t command, uint64_t lba, uint16_t count,
 {
     if (bytes > 4096)
         return -1;
+    int port_ready = 0;
     for (unsigned i = 0; i < 2000000; i++) {
-        if ((pr32(p, PX_TFD) & (PXTFD_BSY | PXTFD_DRQ)) == 0)
+        if ((pr32(p, PX_TFD) & (PXTFD_BSY | PXTFD_DRQ)) == 0) {
+            port_ready = 1;
             break;
+        }
         __asm__ volatile("pause");
+    }
+    if (!port_ready) {
+        serial_write("ahci: port busy before command opcode=0x");
+        serial_write_hex(command);
+        serial_write(" lba=");
+        serial_write_dec(lba);
+        serial_write("\n");
+        return -1;
     }
 
     memset(clb_virt, 0, 4096);
@@ -438,7 +449,8 @@ uint64_t ahci_sectors(void) { return present ? sectors : 0; }
 
 int ahci_read(uint64_t lba, uint32_t count, void *buf)
 {
-    if (!present || port < 0 || (lba + count > sectors) || (buf == NULL && count))
+    if (!present || port < 0 || count > sectors || lba > sectors - count ||
+        (buf == NULL && count))
         return -1;
     uint8_t *p = (uint8_t *)buf;
     while (count > 0) {
@@ -455,7 +467,8 @@ int ahci_read(uint64_t lba, uint32_t count, void *buf)
 
 int ahci_write(uint64_t lba, uint32_t count, const void *buf)
 {
-    if (!present || port < 0 || (lba + count > sectors) || (buf == NULL && count))
+    if (!present || port < 0 || count > sectors || lba > sectors - count ||
+        (buf == NULL && count))
         return -1;
     const uint8_t *p = (const uint8_t *)buf;
     uint64_t start = lba;

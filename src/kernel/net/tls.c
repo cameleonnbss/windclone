@@ -45,8 +45,16 @@ static char     last_error[96];
 static int      get_sent, peer_closed, eng_started, cert_valid, cert_seen;
 static int      have_summary, srvhello_logged, cert_logged;
 
-static uint8_t  app[APP_MAX];
+/* 0.1.953 : reponse dechiffree allouee a la premiere requete (8 Mio de .bss
+ * en moins au boot). */
+static uint8_t *app;
 static int      app_len;
+static int app_ensure(void)
+{
+    if (app == NULL)
+        app = (uint8_t *)kmalloc(APP_MAX);
+    return app != NULL;
+}
 
 /* Streaming state (unchanged from the previous client). */
 static int      tls_stream_idx = -1;
@@ -1452,6 +1460,10 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     } else {
         serial_write(" - tls 1.2, BearSSL client, racines root_store\n");
     }
+    if (!app_ensure()) {
+        fail_at(WC_NET_STAGE_HTTP, "memoire insuffisante pour la reponse TLS");
+        return;
+    }
 }
 
 const char *tls_summary(void) { return have_summary ? summary : (const char *)0; }
@@ -1543,6 +1555,10 @@ int tls_visit(void)
 {
     if (tstate == TLS_DONE || tstate == TLS_FAIL || tstate == TLS_IDLE)
         return 1;
+    if (!app_ensure()) {
+        fail_at(WC_NET_STAGE_HTTP, "memoire insuffisante pour la reponse TLS");
+        return 1;
+    }
     if (tcp_failed()) {
         if (tstate == TLS_APP)
             fail_at(WC_NET_STAGE_HTTP, "connection closed before the HTTP response arrived");

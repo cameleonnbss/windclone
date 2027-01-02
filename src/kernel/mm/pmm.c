@@ -201,8 +201,8 @@ uint64_t pmm_total_frames(void) { return total_frames; }
 uint64_t pmm_free_frames(void)  { return __atomic_load_n(&free_frames, __ATOMIC_RELAXED); }
 uint64_t pmm_min_free_frames(void) { return __atomic_load_n(&min_free_frames, __ATOMIC_RELAXED); }
 uint64_t pmm_total_bytes(void)  { return total_frames * FRAME_SIZE; }
-uint64_t pmm_free_bytes(void)   { return free_frames * FRAME_SIZE; }
-uint64_t pmm_min_free_bytes(void) { return min_free_frames * FRAME_SIZE; }
+uint64_t pmm_free_bytes(void)   { return pmm_free_frames() * FRAME_SIZE; }
+uint64_t pmm_min_free_bytes(void) { return pmm_min_free_frames() * FRAME_SIZE; }
 
 /* Statistiques par zone : compte les pages gerees et libres dans
  * [lo_phys, hi_phys). Utilise par mm/zones.c et la commande mmstats. */

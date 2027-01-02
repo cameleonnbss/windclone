@@ -586,6 +586,7 @@ extern volatile uint8_t wc_smp_mode;
 int  proc_tick_account_cpu(void);
 
 int  proc_live_count(void);
+int  proc_any_ready(void);
 
 /* Wake latency counters (RDTSC from BLOCKED -> READY to the resume switch). */
 void proc_wake_stats(uint64_t *count, uint64_t *avg_cycles, uint64_t *max_cycles);

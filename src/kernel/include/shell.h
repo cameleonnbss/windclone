@@ -90,6 +90,8 @@ int  shell_term_split_mouse(int mx, int x, int width, int left);
 
 /* True when the shell changed something (so the compositor can redraw). */
 int  shell_dirty(void);
+int  shell_dirty_content(void);
+int  shell_blink(void);
 void shell_clear_dirty(void);
 
 /* --- a program's own window ------------------------------------------
