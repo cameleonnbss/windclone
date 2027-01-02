@@ -1,10 +1,9 @@
-/* WindClone - Win32 layer entry (lot messages de fenetre 0.1.953).
+/* WindClone - Win32 layer entry (lot GDI texte et dessin 0.1.957).
  *
- * Le corps historique reste dans win32_core.inc, inclus tel quel. Ce fichier
- * ajoute la boucle de messages reelle : WM_PAINT avec zone invalide suivie et
- * BeginPaint/EndPaint reels, WM_COMMAND (clic bouton, BM_CLICK), WM_NOTIFY
- * (NMHDR des controles vers la fenetre parente), SendMessage/PostMessage vers
- * une autre fenetre et SetTimer/KillTimer avec WM_TIMER et TIMERPROC.
+ * Le corps historique reste dans win32_core.inc et les messages de fenetre
+ * dans win32_msg.inc. Cette entree ajoute le texte GDI reel (TextOutA/W,
+ * DrawTextA/W avec SetTextColor/SetBkColor/SetBkMode) via win32_draw.inc ;
+ * le dessin de formes, pixels et bitmaps reste celui du coeur.
  * SPDX-License-Identifier: MIT
  */
 #define win32_begin win32_core_begin
@@ -16,6 +15,7 @@
 #undef win32_syscall
 
 #include "win32_msg.inc"
+#include "win32_draw.inc"
 
 void win32_begin(const struct win32_run_info *info)
 {
@@ -31,5 +31,5 @@ void win32_child_end(void)
 
 int64_t win32_syscall(struct syscall_frame *f)
 {
-    return win32_msg_syscall(f);
+    return dw_syscall(f);
 }
