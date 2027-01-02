@@ -142,6 +142,12 @@ void desktop_open_todo(void);
 void desktop_snip_begin(int mode);
 void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
+/* Shared association chooser (source 0 = Explorer, 1 = desktop) and a modal
+ * message box. The chooser offers Bloc-notes, Paint, Photos and the terminal
+ * editor; "Toujours utiliser" stores the choice in /assoc.ini. */
+void desktop_open_with_dialog(const char *path, int source);
+void desktop_show_message(const char *title, const char *text);
+void desktop_launch_file_with(const char *path, int app);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_notify_update(const char *version, int staged);
 void desktop_notify_calc_changed(void);
