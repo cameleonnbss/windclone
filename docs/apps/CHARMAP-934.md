@@ -30,7 +30,7 @@ barre des tâches, Exécuter et shell).
 python3 tools/qemu/charmap.py windclone-0.1.934.iso
 ```
 
-ISO 0.1.934 reconstruite (`make -j4`, 175 112 192 octets), disque neuf :
+ISO 0.1.934 reconstruite sur main 0.1.933 (`make -j4`, 184 598 528 octets), disque neuf :
 
 1. Run > `charmap` : `charmap: opened glyphs=256 range=U+0020-U+011F`,
    `charmap: selected U+0041`.
