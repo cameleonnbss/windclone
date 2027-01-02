@@ -4,8 +4,9 @@
  * noyau, donc l'application expose deux caméras virtuelles propres dont le
  * flux est généré à la volée (paysage animé, mire animée), avec changement
  * de périphérique dans l'interface. Sélecteur Photo / Vidéo, déclencheur et
- * galerie des prises. Chaque photo est aussi écrite en BMP réel dans
- * /Images/CameraN.bmp sur le disque de données.
+ * galerie des prises. Chaque photo est aussi écrite en PNG réel (RGB 8 bits,
+ * 160x120, deflate stocké et CRC32) dans /Images/CameraN.png sur le disque
+ * de données.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -39,7 +40,9 @@ static uint32_t frame_no;
 #define CAM_BMP_W 160
 #define CAM_BMP_H 120
 #define CAM_BMP_BYTES (54 + CAM_BMP_W * CAM_BMP_H * 3)
-static uint8_t cam_bmp[CAM_BMP_BYTES];
+#define CAM_RAW_BYTES (CAM_BMP_H * (1 + CAM_BMP_W * 3))
+#define CAM_PNG_BYTES (8 + 25 + 12 + 5 + CAM_RAW_BYTES + 4 + 12)
+static uint8_t cam_bmp[CAM_PNG_BYTES];
 
 static const char *dev_name(int d)
 {
@@ -54,18 +57,6 @@ static const char *dev_mode(int d)
     return d == 1 ? "animated test pattern" : "animated landscape";
 }
 
-static void cam_put16(uint8_t *p, int v)
-{
-    p[0] = (uint8_t)(v & 255);
-    p[1] = (uint8_t)((v >> 8) & 255);
-}
-static void cam_put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v & 255);
-    p[1] = (uint8_t)((v >> 8) & 255);
-    p[2] = (uint8_t)((v >> 16) & 255);
-    p[3] = (uint8_t)((v >> 24) & 255);
-}
 
 /* One pixel of the virtual video stream, generated from the device and the
  * current 100 Hz tick so the picture moves every frame. Used both on screen
@@ -141,36 +132,78 @@ static uint32_t frame_pixel(int dev, int x, int y, int w, int h, uint64_t tick)
     return 0x1F4A38;
 }
 
-/* Write the current virtual frame as a real 24-bit BMP, bottom-up, so Photos
- * and Explorer open it and it survives a reboot like any other user file. */
-static void camera_save_bmp(int n)
+static uint32_t cam_crc(uint32_t crc, const uint8_t *p, int n)
 {
-    cam_bmp[0] = 'B'; cam_bmp[1] = 'M';
-    cam_put32(cam_bmp + 2, (uint32_t)CAM_BMP_BYTES);
-    cam_put32(cam_bmp + 6, 0);
-    cam_put32(cam_bmp + 10, 54);
-    cam_put32(cam_bmp + 14, 40);
-    cam_put32(cam_bmp + 18, CAM_BMP_W);
-    cam_put32(cam_bmp + 22, CAM_BMP_H);
-    cam_put16(cam_bmp + 26, 1);
-    cam_put16(cam_bmp + 28, 24);
-    cam_put32(cam_bmp + 30, 0);
-    cam_put32(cam_bmp + 34, CAM_BMP_W * CAM_BMP_H * 3);
-    cam_put32(cam_bmp + 38, 2835);
-    cam_put32(cam_bmp + 42, 2835);
-    cam_put32(cam_bmp + 46, 0);
-    cam_put32(cam_bmp + 50, 0);
-    uint8_t *px = cam_bmp + 54;
+    for (int i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1)));
+    }
+    return crc;
+}
+
+static int cam_put_crc(int p, int from)
+{
+    uint32_t crc = cam_crc(0xFFFFFFFFu, cam_bmp + from, p - from) ^ 0xFFFFFFFFu;
+    cam_bmp[p++] = (uint8_t)(crc >> 24);
+    cam_bmp[p++] = (uint8_t)(crc >> 16);
+    cam_bmp[p++] = (uint8_t)(crc >> 8);
+    cam_bmp[p++] = (uint8_t)crc;
+    return p;
+}
+
+/* Write the current virtual frame as a real PNG (RGB 8 bits, 160x120), with
+ * one stored deflate block, CRC32 per chunk and Adler32, so Photos, Explorer
+ * and any PNG reader open it and it survives a reboot like a user file. */
+static void camera_save_png(int n)
+{
+    int p = 0;
+    static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    for (int i = 0; i < 8; i++) cam_bmp[p++] = sig[i];
+    int h = p;
+    cam_bmp[p++] = 0; cam_bmp[p++] = 0; cam_bmp[p++] = 0; cam_bmp[p++] = 13;
+    cam_bmp[p++] = 'I'; cam_bmp[p++] = 'H'; cam_bmp[p++] = 'D'; cam_bmp[p++] = 'R';
+    int hd = p;
+    cam_bmp[p++] = 0; cam_bmp[p++] = 0;
+    cam_bmp[p++] = (uint8_t)(CAM_BMP_W >> 8); cam_bmp[p++] = (uint8_t)CAM_BMP_W;
+    cam_bmp[p++] = 0; cam_bmp[p++] = 0;
+    cam_bmp[p++] = (uint8_t)(CAM_BMP_H >> 8); cam_bmp[p++] = (uint8_t)CAM_BMP_H;
+    cam_bmp[p++] = 8; cam_bmp[p++] = 2; cam_bmp[p++] = 0; cam_bmp[p++] = 0; cam_bmp[p++] = 0;
+    p = cam_put_crc(p, h + 4);
+    (void)hd;
+    int d = p;
+    uint32_t zlen = 5u + (uint32_t)CAM_RAW_BYTES + 4u;
+    cam_bmp[p++] = (uint8_t)(zlen >> 24); cam_bmp[p++] = (uint8_t)(zlen >> 16);
+    cam_bmp[p++] = (uint8_t)(zlen >> 8); cam_bmp[p++] = (uint8_t)zlen;
+    cam_bmp[p++] = 'I'; cam_bmp[p++] = 'D'; cam_bmp[p++] = 'A'; cam_bmp[p++] = 'T';
+    cam_bmp[p++] = 0x01;                /* BFINAL=1, BTYPE=00 (stocke) */
+    cam_bmp[p++] = (uint8_t)(CAM_RAW_BYTES & 255);
+    cam_bmp[p++] = (uint8_t)((CAM_RAW_BYTES >> 8) & 255);
+    cam_bmp[p++] = (uint8_t)(~CAM_RAW_BYTES & 255);
+    cam_bmp[p++] = (uint8_t)(((~CAM_RAW_BYTES) >> 8) & 255);
     uint64_t tick = timer_ticks() + (uint64_t)n * 7;
+    uint32_t a = 1, b = 0;
     for (int row = 0; row < CAM_BMP_H; row++) {
-        int sy = CAM_BMP_H - 1 - row;       /* BMP rows are bottom-up */
+        cam_bmp[p++] = 0;               /* filtre None */
         for (int col = 0; col < CAM_BMP_W; col++) {
-            uint32_t c = frame_pixel(dev_idx, col, sy, CAM_BMP_W, CAM_BMP_H, tick);
-            *px++ = (uint8_t)(c & 255);
-            *px++ = (uint8_t)((c >> 8) & 255);
-            *px++ = (uint8_t)((c >> 16) & 255);
+            uint32_t c = frame_pixel(dev_idx, col, row, CAM_BMP_W, CAM_BMP_H, tick);
+            uint8_t r = (uint8_t)((c >> 16) & 255);
+            uint8_t g = (uint8_t)((c >> 8) & 255);
+            uint8_t bl = (uint8_t)(c & 255);
+            cam_bmp[p++] = r; cam_bmp[p++] = g; cam_bmp[p++] = bl;
+            a = (a + r) % 65521u; b = (b + a) % 65521u;
+            a = (a + g) % 65521u; b = (b + a) % 65521u;
+            a = (a + bl) % 65521u; b = (b + a) % 65521u;
         }
     }
+    uint32_t adler = (b << 16) | a;
+    cam_bmp[p++] = (uint8_t)(adler >> 24); cam_bmp[p++] = (uint8_t)(adler >> 16);
+    cam_bmp[p++] = (uint8_t)(adler >> 8); cam_bmp[p++] = (uint8_t)adler;
+    p = cam_put_crc(p, d + 4);
+    int e = p;
+    cam_bmp[p++] = 0; cam_bmp[p++] = 0; cam_bmp[p++] = 0; cam_bmp[p++] = 0;
+    cam_bmp[p++] = 'I'; cam_bmp[p++] = 'E'; cam_bmp[p++] = 'N'; cam_bmp[p++] = 'D';
+    p = cam_put_crc(p, e + 4);
     vfs_mkdir("/Images");
     char path[40];
     int pi = 0;
@@ -180,19 +213,49 @@ static void camera_save_bmp(int n)
     if (v == 0) num[ni++] = '0';
     while (v > 0) { num[ni++] = (char)('0' + v % 10); v /= 10; }
     while (ni > 0 && pi < 35) path[pi++] = num[--ni];
-    const char *ext = ".bmp";
+    const char *ext = ".png";
     while (*ext && pi < 39) path[pi++] = *ext++;
     path[pi] = '\0';
     int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd >= 0) {
-        vfs_write(fd, cam_bmp, (uint64_t)CAM_BMP_BYTES);
+        vfs_write(fd, cam_bmp, (uint64_t)p);
         vfs_close(fd);
         disk_save();
         serial_write("camera: wrote ");
         serial_write(path);
         serial_write(" bytes=");
-        serial_write_dec((uint64_t)CAM_BMP_BYTES);
+        serial_write_dec((uint64_t)p);
         serial_write("\n");
+        int64_t rfd = vfs_open(path);
+        if (rfd >= 0) {
+            int64_t got = vfs_read(rfd, cam_bmp, (uint64_t)p);
+            vfs_close(rfd);
+            int sigok = got == (int64_t)p && cam_bmp[0] == 0x89 && cam_bmp[1] == 'P' &&
+                        cam_bmp[2] == 'N' && cam_bmp[3] == 'G';
+            int ihdrok = sigok && cam_bmp[12] == 'I' && cam_bmp[13] == 'H' &&
+                         cam_bmp[14] == 'D' && cam_bmp[15] == 'R';
+            int iendok = sigok && cam_bmp[p - 8] == 'I' && cam_bmp[p - 7] == 'E' &&
+                         cam_bmp[p - 6] == 'N' && cam_bmp[p - 5] == 'D' &&
+                         cam_bmp[p - 4] == 0xAE && cam_bmp[p - 3] == 0x42 &&
+                         cam_bmp[p - 2] == 0x60 && cam_bmp[p - 1] == 0x82;
+            int wchk = ihdrok && cam_bmp[16] == 0 && cam_bmp[17] == 0 &&
+                       cam_bmp[18] == 0 && cam_bmp[19] == CAM_BMP_W;
+            int hchk = ihdrok && cam_bmp[20] == 0 && cam_bmp[21] == 0 &&
+                       cam_bmp[22] == 0 && cam_bmp[23] == CAM_BMP_H;
+            serial_write("camera: png check signature=");
+            serial_write_dec((uint64_t)sigok);
+            serial_write(" ihdr=");
+            serial_write_dec((uint64_t)ihdrok);
+            serial_write(" iend=");
+            serial_write_dec((uint64_t)iendok);
+            serial_write(" size=");
+            serial_write_dec((uint64_t)wchk);
+            serial_write("x");
+            serial_write_dec((uint64_t)hchk);
+            serial_write(" read=");
+            serial_write_dec((uint64_t)got);
+            serial_write("\n");
+        }
     } else {
         serial_write("camera: write failed ");
         serial_write(path);
@@ -503,7 +566,7 @@ static void camera_capture_photo(void)
     serial_write("camera: gallery ");
     serial_write_dec((uint64_t)shot_count);
     serial_write(" shots\n");
-    camera_save_bmp(photo_n);
+    camera_save_png(photo_n);
 }
 
 void camerawin_click(int mx, int my, int x, int y, int w, int h)

@@ -162,8 +162,8 @@
  * EADDRINUSE et ECONNREFUSED explicites. */
 /* 0.1.909 : noyau leger, mmap/munmap/mprotect reels : mmap anonyme et fichier
  * (lecture seule, copie privee), adresses alignees et distinctes, munmap qui
- * rend les pages au PMM et fait fauter toute relecture, mprotect qui coupe la
- * VMA et refuse reellement l'ecriture en lecture seule, fork qui garde les
+ * rend les pages au PMM et fait fauter toute relecture, mprotect qui coupe
+ * la VMA et refuse reellement l'ecriture en lecture seule, fork qui garde les
  * droits des zones ; sonde mmaptest (valeur relue, refus lecture seule, pages
  * liberees) et test hote du noyau mmap. */
 /* 0.1.910 : base Unix, serveurs reseau : inetd sur /etc/inetd.conf (socket
@@ -211,5 +211,9 @@
  * Duktape propre a l'enfant, window.innerWidth/innerHeight = cadre, CSS scope
  * sous .wc-iframe-doc, cadre a defilement interne, placeholders avant/apres
  * les scripts parent, tests edge-render3 et preuves release. */
-#define WC_VERSION "0.1.920"
+/* 0.1.921 : applis Windows 11, Appareil photo : chaque prise est enregistree
+ * en PNG reel (RGB 8 bits, 160x120, deflate stocke, CRC32 et Adler32) dans
+ * /Images/CameraN.png, relue par Photos et conservee apres redemarrage. */
+
+#define WC_VERSION "0.1.921"
 #endif
