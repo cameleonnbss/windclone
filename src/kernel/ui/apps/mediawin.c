@@ -646,7 +646,9 @@ static void start_track(int idx, unsigned off)
     track_rate = pcm_rate;
     track_done_logged = 0;
     playing = 1;
+    audio_set_app("media");
     int r = audio_queue_pcm(pcm_buf + off, track_len, track_rate);
+    audio_set_app("system");
     playing = 0;
     if (r < 0) {
         track_playing = 0;

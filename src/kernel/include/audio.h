@@ -102,6 +102,12 @@ int  audio_ui_enabled(void);
 int  audio_app_volume_get(const char *app);
 void audio_app_volume_set(const char *app, int percent);
 
+/* Application active pour les prochains sons : chaque flux (WAV, PCM, 
+ * beep, flux continu) est attenue par le volume de cette application ;
+ * un volume 0 coupe (muet) ses sons sans toucher aux autres applications. */
+void audio_set_app(const char *app);
+const char *audio_active_app(void);
+
 /* Startup and notification sounds can be disabled separately from the
  * global mute switch. audio_notify_sound() plays a short notification tone
  * only when both the global mute is off and this option is enabled. */
