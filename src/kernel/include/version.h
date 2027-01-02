@@ -177,5 +177,17 @@
  * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
  * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
  * kill -9 sur le second coeur) et -smp 1. */
-#define WC_VERSION "0.1.928"
+/* 0.1.928 : jeux et compatibilite .exe : formatage large UCRT
+ * (__stdio_common_vfwprintf reel, __stdio_common_vswprintf), dialogues sur
+ * ressource RT_DIALOG (DLGTEMPLATE ANSI et DLGTEMPLATEEX Unicode) par
+ * DialogBoxParamA/W, GDI alpha par pixel (AC_SRC_ALPHA) et BitBlt entre DC
+ * quelconques ; tests 27 a 29 de test-pe.py ; rebase sur main 0.1.927. */
+/* 0.1.929 : jeux et compatibilite .exe : presse-papiers Win32 reel
+ * (OpenClipboard, EmptyClipboard, SetClipboardData, GetClipboardData,
+ * IsClipboardFormatAvailable, CloseClipboard) pour CF_TEXT et
+ * CF_UNICODETEXT, partage avec wc_clip du bureau ; test 30 de test-pe.py. */
+/* 0.1.930 : test-pe-seh : simulation Doom (doom_turn) corrigee : attente de
+ * la premiere ligne de position fraiche, gain adaptatif et budget de 40
+ * mouvements, au lieu de deux lignes identiques et 18 tours. */
+#define WC_VERSION "0.1.930"
 #endif

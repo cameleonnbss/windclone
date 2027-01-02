@@ -24,6 +24,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HEADER = os.path.join(ROOT, "src", "kernel", "include", "win32_api.h")
+EXTRA = os.path.join(ROOT, "src", "kernel", "include", "win32_api_898.h")
 OUT = os.path.join(ROOT, "build")
 
 RE_API = re.compile(r"^#define\s+WIN32_API_(\w+)\s+(\d+)\s*/\*\s*(\w+)\s*\*/")
@@ -39,12 +40,13 @@ with open(os.path.join(ROOT, "src", "kernel", "include", "wcabi.h"), encoding="u
 
 def parse():
     apis = []
-    with open(HEADER, "r", encoding="utf-8") as fh:
-        for line in fh:
-            m = RE_API.match(line.strip())
-            if not m:
-                continue
-            apis.append((m.group(1), int(m.group(2)), m.group(3).lower()))
+    for path in (HEADER, EXTRA):
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                m = RE_API.match(line.strip())
+                if not m:
+                    continue
+                apis.append((m.group(1), int(m.group(2)), m.group(3).lower()))
     if not apis:
         raise SystemExit("make-win32-dll: no WIN32_API_* entries in %s" % HEADER)
     ids = [a[1] for a in apis]
@@ -78,8 +80,9 @@ def main():
     for name, _num, dll in apis:
         by_dll.setdefault(dll, []).append(name)
     for dll, names in by_dll.items():
+        libname = "ucrtbase" if dll == "ucrt" else dll
         with open(os.path.join(OUT, dll + ".def"), "w", encoding="utf-8") as fh:
-            fh.write("LIBRARY %s.dll\nEXPORTS\n" % dll)
+            fh.write("LIBRARY %s.dll\nEXPORTS\n" % libname)
             for n in names:
                 fh.write("%s\n" % n)
     with open(os.path.join(OUT, "win32_import_libs.mk"), "w", encoding="utf-8") as fh:
