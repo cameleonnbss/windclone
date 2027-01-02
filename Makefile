@@ -1672,3 +1672,10 @@ clean:
 # a wider command line, and the mismatch only showed up at run time. -include
 # tolerates the first build, when no .d exists yet.
 -include $(filter-out build/initrd-root/%,$(wildcard build/*.d build/*/*.d build/*/*/*.d))
+
+# Test hote du coeur ext2 (sans QEMU), 0.1.928.
+build/ext2_host_test: tests/host/ext2_host.c src/kernel/fs/ext2_core.c src/kernel/include/ext2.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -o $@ tests/host/ext2_host.c src/kernel/fs/ext2_core.c
+test-ext2-host: build/ext2_host_test
+	sh tests/host/ext2_host_test.sh
