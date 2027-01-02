@@ -2162,10 +2162,19 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
   (`src/kernel/drivers/disk.c`) et le flou de fond paresseux
   (`src/kernel/ui/desktop/desktop.c`) sont du code original WindClone (MIT).
 
-## Lot noyau/base Unix 0.1.948 (rm/trash, ulimit, login home)
+## Lot noyau/base Unix 0.1.949 (rm/trash, ulimit, login home)
 
 - Aucun code ni aucune ressource tiers ajoute : les correctifs de
   `src/user/trash_api.h`, `src/user/rm.c`, `src/user/sh.c`, `src/user/account.h`,
   `src/user/awk_core.h`, `src/kernel/sched/proc.c`, `src/kernel/fs/vfs.c`,
   `src/kernel/fs/fat.c` et `src/kernel/include/fat.h` sont du code original
   WindClone (MIT).
+## Lot WinCraft 0.1.948 (villageois et echanges)
+
+- Aucune nouvelle ressource externe : l'icone d'emeraude est un sprite
+  16x16 procedural ecrit dans le code (`item_tex`), comme les fioles et la
+  poudre de redstone ; le villageois reutilise le modele 3D et la texture
+  16x16 deja presents et credites ci-dessus.
+- La capture `docs/screenshots/wincraft-0.1.948-trade.png` est une capture
+  d'ecran du jeu, qui contient le monde, les mobs et l'interface dessines
+  par WinCraft a partir des ressources CC0 deja listees ci-dessus.

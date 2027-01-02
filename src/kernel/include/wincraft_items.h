@@ -199,6 +199,8 @@ enum {
     WC_I_POTION_STRENGTH, WC_I_POTION_STRENGTH_LONG,
     WC_I_POTION_SPEED, WC_I_POTION_SPEED_LONG,
     WC_I_SUGAR, WC_I_GHAST_TEAR, WC_I_REDSTONE_DUST,
+    /* lot 0.1.948: emerald (villager trades) */
+    WC_I_EMERALD,
     WC_ITEM_COUNT
 };
 
@@ -239,7 +241,8 @@ enum {
     WC_SC_PAUSE,
     WC_SC_DEAD,
     WC_SC_WORLDS,
-    WC_SC_ENCHANT   /* lot 0.1.893: enchanting table, 3 offers */
+    WC_SC_ENCHANT,  /* lot 0.1.893: enchanting table, 3 offers */
+    WC_SC_TRADE     /* lot 0.1.948: villager trade screen */
 };
 
 /* Menu actions returned by wcui_click() to the C engine. */

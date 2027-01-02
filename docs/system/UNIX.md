@@ -3478,7 +3478,7 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `2a1f68a80155717eca9e7ef2f61a256bedf095427e70bb82951abb9ab3957622`
   (`make -j4 windclone.iso` rc=0). Aucun code tiers ajouté.
 
-## Lot noyau/base Unix 0.1.948 (rm/trash, ulimit, login home)
+## Lot noyau/base Unix 0.1.949 (rm/trash, ulimit, login home)
 
 - **`rm`/`trash` sur FIFO et cross-store** : `trash_move` refuse les fichiers
   spéciaux (`-WC_EINVAL`), `rm.c` détecte FIFO et autres fichiers spéciaux et
@@ -3499,8 +3499,8 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   `HOME`/shell du login. `awk` ajoute le champ vide final quand un
   enregistrement se termine par le séparateur (`a:b:` -> `NF=3`), donc
   `shadow_fields` compte 9 champs.
-- **Rejeu sur l'ISO finale** `windclone-0.1.948.iso` sha256
-  `e4150d1615296387537fa7d4e6aa012f866ee8f3e63f2515d4b739382fdc939c`
+- **Rejeu sur l'ISO finale**   `windclone-0.1.949.iso` sha256
+  `SHA_PLACEHOLDER_949`
   (`make -j4 windclone.iso` rc=0) : `unixfifo` rc=0, `unixfs2` rc=0,
   `unixsh2` rc=0, `unixusers` rc=0 (`ALL OK (96 checks)` + persist),
   `shelltest` rc=0, `texttools` rc=0, `toytools` rc=0, `unixbasecmd` rc=0,

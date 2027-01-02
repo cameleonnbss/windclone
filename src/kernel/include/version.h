@@ -226,5 +226,12 @@
  * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
  * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
  * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
-#define WC_VERSION "0.1.948"
+/* 0.1.948 : WinCraft lot jeux — villageois passifs (villages ou /summon,
+ * deplacement lent, aucune attaque), interface d'echange au clic droit
+ * (20 ble -> 1 emeraude, 1 emeraude -> 3 pains, 3 emeraudes -> 1 pioche en
+ * fer), emeraude ramassable avec icone 16x16 procedurale ; base main 0.1.947
+ * (Base Unix). */
+/* 0.1.949 : lot noyau/base Unix — rm/trash FIFO et cross-store, ulimit,
+ * login home, champ awk vide final ; base main 0.1.948 (WinCraft). */
+#define WC_VERSION "0.1.949"
 #endif
