@@ -3887,9 +3887,9 @@ Base main 0.1.947 (`0bea13ce`).
   aucun autre type de structure n'existe dans le generateur ; les mobs ne
   portent que les objets listes (pas d'armure de mob) ; aucune ressource
   externe nouvelle, l'arme utilise l'icone 16x16 existante de l'objet.
-## Lot jeux 0.1.958 : fabrique et table de craft 3x3 (issue #498)
+## Lot jeux 0.1.959 : fabrique et table de craft 3x3 (issue #498)
 
-Base main 0.1.957 (`dc064314`).
+Base main 0.1.958 (`882e97ba`).
 
 - **Cause des 12 echecs de `wincraft-test.py`** : dans `wincraft_ui.cpp`,
   `wcui_mouse_frame` deposait la pile tenue par la souris des que le bouton
@@ -3929,10 +3929,10 @@ Base main 0.1.957 (`dc064314`).
     demarrage est valide en boucle (plusieurs Entree possibles) dans fidelite,
     cheats, redstone, worlds et games-test ; le double clic sur les icones
     Tetris et Solitaire de games-test est rejoue de la meme facon.
-- **Tests sur `windclone-0.1.958.iso`** (`make -j4 windclone.iso` rc=0,
-  184 930 304 octets, sha256
-  `af13ccd3c573e3bc1d805da32ebcd2252f887b83ba76f59828c9e56bfbf22854`,
-  QEMU KVM, base main 0.1.957) :
+- **Tests sur `windclone-0.1.959.iso`** (`make -j4 windclone.iso` rc=0,
+  184 979 456 octets, sha256
+  `cae37b04625120d6384662e81293ff8635cfb6a4a263bdc5426c5d6b2bda4290`,
+  QEMU KVM, base main 0.1.958) :
   - `wincraft-test.py` rc=0, 165 PASS / 0 FAIL (avant 0.1.935 : 140 PASS /
     12 FAIL rc=1) ; le nombre de controles conditionnels varie de 1 ou 2
     selon la graine (bloc au sol ramasse ou non, mobs hostiles observes) ;
@@ -3950,12 +3950,12 @@ Base main 0.1.957 (`dc064314`).
 - **Note sur main** : les lots 0.1.954 et 0.1.955 avaient casse la
   construction (version.h sans version_base.h, mkinitrd.sh non executable) ;
   le lot noyau 0.1.956/0.1.957 de main l'a repare avant ce lot, qui n'a donc
-  plus qu'a passer en 0.1.958 dans `version.h`. En revanche, l'allocation
+  plus qu'a passer en 0.1.959 dans `version.h` (0.1.958 pris par le lot Gestionnaire des taches). En revanche, l'allocation
   paresseuse des tampons de WinCraft (~49 Mio par kmalloc, lot 0.1.957) ne
   tenait pas dans la zone de grands blocs de 48 Mio (`OOM kmalloc 18350080
   bytes (large VA area full)`, puis `wincraft: memoire insuffisante pour le
   monde`, le jeu ne s'ouvrait plus) : ce lot porte le tas noyau a 128 Mio
   (16 Mio slabs + 112 Mio grands blocs) dans `src/kernel/mm/kmalloc.c`.
-- **Release** : tag `v0.1.958` pousse ; la file GitHub Actions est saturee,
+- **Release** : tag `v0.1.959` pousse ; la file GitHub Actions est saturee,
   la release peut rester sans actifs (pas d'ISO jointe tant que le workflow
   n'a pas tourne).

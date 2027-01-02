@@ -2204,7 +2204,7 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - La capture `docs/screenshots/wincraft-0.1.952-chest-reload.png` est une
   capture d'ecran du jeu, qui contient le monde, le coffre et l'interface
   dessines par WinCraft a partir des ressources deja listees ci-dessus.
-## Lot WinCraft 0.1.958 (fabrique et table de craft 3x3)
+## Lot WinCraft 0.1.959 (fabrique et table de craft 3x3)
 
 - Aucune nouvelle ressource externe : les correctifs de
   `src/kernel/ui/games/wincraft_ui.cpp` (glisser-deposer, grille rendue,
