@@ -1,5 +1,7 @@
 # Moniteur de performance (0.1.935, issue #430)
 
+Base : main 0.1.933 (`fbe0b34a`). Version montée à **0.1.935**.
+
 ## État avant
 
 Aucune application « Moniteur de performance » n'existait. Le Gestionnaire des
@@ -32,24 +34,27 @@ shell, panneau) et affichée dans la barre des tâches :
 python3 tools/qemu/w11906.py windclone-0.1.935.iso
 ```
 
-ISO 0.1.935 (`make -j4`, 175 Mo), disque neuf, Run > `perfmon` :
+ISO 0.1.935 (`make -j4`, 184 582 144 octets), disque neuf, Run > `perfmon` :
 
 ```
 perfmon: opened
 perfmon: memory used MB=18
-perfmon: memory free MB=18
-perfmon: memory total MB=36
+perfmon: memory free MB=9
+perfmon: memory total MB=28
 perfmon: storage used MB=0
 perfmon: storage total MB=64
 perfmon: processes=1
-perfmon: sample cpu=81% mem=52% mem_used=19MB mem_free=17MB mem_total=36MB disk=0% disk_used=0MB disk_total=64MB hist=8 procs=1
-perfmon: sample cpu=100% mem=52% ...
-perfmon: sample cpu=94% mem=52% ...
-perfmon: closed samples=...
+perfmon: sample cpu=99% mem=68% mem_used=19MB mem_free=8MB mem_total=28MB disk=0% disk_used=0MB disk_total=64MB hist=8 procs=1
+perfmon: sample cpu=100% mem=68% ... hist=15 ...
+perfmon: sample cpu=92% mem=68% ... hist=22 ...
+perfmon: sample cpu=81% mem=68% ... hist=29 ...
+perfmon: sample cpu=77% mem=68% ... hist=35 ...
+perfmon: sample cpu=87% mem=68% ... hist=41 ...
+perfmon: closed samples=6
 ```
 
-Sortie : `ok: w11906 -> Moniteur de performance : memoire 18/36 Mo,
-stockage 0/64 Mo, sample cpu=81% mem=52% disk=0% hist=8 procs=1, fermeture Q`,
+Sortie : `ok: w11906 -> Moniteur de performance : memoire 18/28 Mo,
+stockage 0/64 Mo, sample cpu=99% mem=68% disk=0% hist=8 procs=1, fermeture Q`,
 code 0.
 
 ## Limite
