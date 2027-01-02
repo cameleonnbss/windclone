@@ -14398,6 +14398,371 @@ def run_trashwindow_scenario(iso, shot=None):
     print("    ok: trashwindow -> icone pleine/vide, menu Ouvrir/Vider, fenetre triee (nom/origine/date/taille, total), Restaurer (octets verifies au terminal), Restaurer tout, Vider avec confirmation, refus si vide, /Corbeille vide")
 
 
+
+def run_explorerdrag_scenario(iso, shot=None):
+    """Explorer drag and drop like Windows: file onto folder (homonym renamed
+    "nom (2)"), folder onto the desktop Recycle Bin (icon full + confirmation),
+    text onto Notepad, image onto Paint and Photos, file dropped on the desktop
+    (Ctrl = copy instead of move), forbidden drop refused with a message, and
+    Escape cancels a drag without changing anything; terminal proves locations
+    and bytes."""
+    disk = _fresh_disk("explorerdrag")
+    log1, mon1, qmp1 = ("/tmp/wc-explorerdrag-boot1.log",
+                        "/tmp/wc-explorerdrag-boot1-mon",
+                        "/tmp/wc-explorerdrag-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=30):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        # Seed /tmp/DragLot with folders and known-content files.
+        for cmd, pat in [
+            ("md /tmp/DragLot\n", r"shell: md tmp/DragLot"),
+            ("md /tmp/DragLot/Cible\n", r"shell: md tmp/DragLot/Cible"),
+            ("md /tmp/DragLot/Dossier\n", r"shell: md tmp/DragLot/Dossier"),
+            ("echo deja-cible-000 > /tmp/DragLot/Cible/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo alpha-drag-12345 > /tmp/DragLot/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo beta-drag-67890 > /tmp/DragLot/Beta.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo dossier-drag-abc > /tmp/DragLot/Dossier/Interieur.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo texte-bloc-42 > /tmp/DragLot/Texte.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo annuler-drag-99 > /tmp/DragLot/Annuler.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo bureau-copie-7 > /tmp/DragLot/SurBureau.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo bureau-deplace-8 > /tmp/DragLot/ApresMove.txt\n", r"shell: redirect closed fd \d+"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.15)
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "copy /Bureau/image.png /tmp/DragLot/Photo.png\n")
+        wait_after(mark, r"shell: copied /Bureau/image\.png -> /tmp/DragLot/Photo\.png \(\d+ bytes\)", 30)
+        time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log1, W, "fr")
+
+        # Open Explorer on /tmp/DragLot (8 entries: Cible, Dossier, then files).
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/DragLot")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/DragLot", 20)
+        wait_after(mark, r"wm: explorer rows 9", 20)
+        time.sleep(0.4)
+
+        def row_index(name, rows_hint=10, x=400):
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return ss[-1].strip() if ss else None
+            for i in range(rows_hint):
+                prev = cur_sel()
+                mon.click(x, 245 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.2)
+                    cur = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("explorerdrag: row %r not found" % name)
+
+        mon.shot("/tmp/wc-explorerdrag-before.png")
+
+        # 1. Drag Alpha.txt onto Cible: homonym in Cible -> "Alpha (2).txt".
+        ai = row_index("Alpha.txt", 9, 400)
+        mark = _log_size(log1)
+        y0 = 245 + ai * 26
+        mon.move_to(310, y0)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(0, -52)
+        mon.wait_frames(3)
+        wait_after(mark, r"wm: drag cursor move", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-hover.png")
+        mon.qmp.button("left", False)
+        wait_after(mark, r"wm: explorer drop tmp/DragLot/Alpha\.txt -> tmp/DragLot/Cible/Alpha \(2\)\.txt", 30)
+        wait_after(mark, r"explorer: drop move Alpha\.txt", 20)
+        wait_after(mark, r"wm: drop msg Déplacé vers tmp/DragLot/Cible", 20)
+        wait_after(mark, r"wm: explorer status items=8", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-moved.png")
+
+        # 1b. Drag Beta.txt onto Cible: no homonym, content moves byte for byte.
+        bi = row_index("Beta.txt", 8, 400)
+        by0 = 245 + bi * 26
+        mark = _log_size(log1)
+        mon.drag(310, by0, 0, 245 - by0)
+        wait_after(mark, r"wm: explorer drop tmp/DragLot/Beta\.txt -> tmp/DragLot/Cible/Beta\.txt", 30)
+        wait_after(mark, r"explorer: drop move Beta\.txt", 20)
+        wait_after(mark, r"wm: drop msg Déplacé vers tmp/DragLot/Cible", 20)
+        wait_after(mark, r"wm: explorer status items=7", 20)
+        time.sleep(0.4)
+
+        # 2. Drag folder Dossier onto the desktop Recycle Bin icon.
+        di = row_index("Dossier", 7, 400)
+        mark = _log_size(log1)
+        dy0 = 245 + di * 26
+        mon.move_to(400, dy0)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(54 - 400, 378 - dy0)
+        mon.wait_frames(3)
+        wait_after(mark, r"wm: drag cursor move", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-trash-hover.png")
+        mon.qmp.button("left", False)
+        wait_after(mark, r"wm: explorer recycle tmp/DragLot/Dossier -> Corbeille/Dossier", 30)
+        wait_after(mark, r"trash: moved Dossier", 20)
+        wait_after(mark, r"trash: icon full 1", 20)
+        wait_after(mark, r"wm: drop msg Déplacé dans la Corbeille", 20)
+        wait_after(mark, r"wm: explorer status items=6", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-trash.png")
+
+        # 3a. Drag Texte.txt onto the Bloc-notes window (move it right first).
+        ti = row_index("Texte.txt", 6, 400)
+        ty0 = 245 + ti * 26
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(430, 73, 250, 200)
+        wait_after(mark, r"wm: window moved", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(310, ty0, 900 - 310, 400 - ty0)
+        wait_after(mark, r"wm: dnd note /?tmp/DragLot/Texte\.txt", 20)
+        wait_after(mark, r"notewin: drop open /?tmp/DragLot/Texte\.txt", 20)
+        wait_after(mark, r"wm: notewin opened /?tmp/DragLot/Texte\.txt", 20)
+        wait_after(mark, r"wm: drop msg Déposé dans le Bloc-notes", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorerdrag-note.png")
+        mon.click(880, 238)                     # focus the Bloc-notes title bar
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 25)
+        time.sleep(0.4)
+
+        # 3b. Drag Photo.png onto Paint.
+        pi = row_index("Photo.png", 6, 310)
+        py0 = 245 + pi * 26
+        _ui_run_open(mon, log1, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log1, r"paint: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(450, 82, 250, 200)             # move Paint right (x=384, y=220)
+        wait_after(mark, r"wm: window moved", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(310, py0, 900 - 310, 400 - py0)
+        wait_after(mark, r"wm: dnd paint /?tmp/DragLot/Photo\.png", 20)
+        wait_after(mark, r"paint: drop open /?tmp/DragLot/Photo\.png", 20)
+        wait_after(mark, r"paint: loaded /?tmp/DragLot/Photo\.png", 20)
+        wait_after(mark, r"wm: drop msg Image déposée dans Paint", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorerdrag-paint.png")
+        mon.click(880, 238)                     # focus the Paint title bar
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 25)
+        time.sleep(0.4)
+
+        # 3c. Drag Photo.png onto Photos: move Explorer left (x=0) so its rows
+        # stay visible, then move Photos right (x=264).
+        mark = _log_size(log1)
+        mon.drag(500, 73, -100, 0)
+        wait_after(mark, r"wm: window moved", 20)
+        time.sleep(0.4)
+        pi = row_index("Photo.png", 6, 210)
+        py0 = 245 + pi * 26
+        _ui_start_pin(mon, log1, W, H, 7, r"wm: photos opened via shell", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(420, 75, 250, 150)
+        wait_after(mark, r"wm: window moved", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.drag(210, py0, 900 - 210, 400 - py0)
+        wait_after(mark, r"wm: dnd photos /?tmp/DragLot/Photo\.png", 20)
+        wait_after(mark, r"photo: show .*Photo\.png", 20)
+        wait_after(mark, r"wm: drop msg Image ouverte dans Photos", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorerdrag-photos.png")
+        mon.click(880, 178)                     # focus the Photos title bar
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 25)
+        time.sleep(0.4)
+
+        # 4. Drop SurBureau.txt on the empty desktop with Ctrl: copy, source stays.
+        si = row_index("SurBureau.txt", 6, 210)
+        sy0 = 245 + si * 26
+        mark = _log_size(log1)
+        mon.move_to(210, sy0)
+        time.sleep(0.25)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(950 - 210, 500 - sy0)
+        mon.wait_frames(3)
+        wait_after(mark, r"wm: drag cursor copy", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-copy.png")
+        mon.qmp.button("left", False)
+        wait_after(mark, r"wm: explorer drop tmp/DragLot/SurBureau\.txt -> /Bureau/SurBureau\.txt", 30)
+        wait_after(mark, r"explorer: drop copy SurBureau\.txt", 20)
+        wait_after(mark, r"wm: drop msg Copié sur le Bureau", 20)
+        mon.qmp.key_event("ctrl", False)
+        time.sleep(0.4)
+
+        # Drop ApresMove.txt on the empty desktop without Ctrl: move.
+        mi = row_index("ApresMove.txt", 6, 210)
+        my0 = 245 + mi * 26
+        mark = _log_size(log1)
+        mon.drag(210, my0, 950 - 210, 560 - my0)
+        wait_after(mark, r"wm: explorer drop tmp/DragLot/ApresMove\.txt -> /Bureau/ApresMove\.txt", 30)
+        wait_after(mark, r"explorer: drop move ApresMove\.txt", 20)
+        wait_after(mark, r"wm: drop msg Déplacé sur le Bureau", 20)
+        time.sleep(0.4)
+
+        # 5. Forbidden drop on the taskbar: nothing moves, red message shown.
+        ni = row_index("Annuler.txt", 5, 210)
+        ny0 = 245 + ni * 26
+        mark = _log_size(log1)
+        mon.move_to(210, ny0)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(700 - 210, 745 - ny0)
+        mon.wait_frames(3)
+        wait_after(mark, r"wm: drag cursor refuse", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-refuse-hover.png")
+        mon.qmp.button("left", False)
+        wait_after(mark, r"wm: explorer drop refused onto window tmp/DragLot/Annuler\.txt", 20)
+        wait_after(mark, r"wm: drop msg Dépôt impossible sur cet élément", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-refuse.png")
+        if "wm: explorer drop tmp/DragLot/Annuler.txt ->" in log_from(mark):
+            raise SystemExit("explorerdrag: forbidden taskbar drop moved Annuler.txt")
+
+        # 6. Escape cancels a drag over Cible: no move, file untouched.
+        ci = row_index("Cible", 5, 210)
+        cy0 = 245 + ci * 26
+        mark = _log_size(log1)
+        mon.move_to(210, ny0)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_rel(0, cy0 - ny0)
+        mon.wait_frames(3)
+        wait_after(mark, r"wm: drag cursor move", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-escape-hover.png")
+        mon.key("esc")
+        wait_after(mark, r"wm: drag cancel escape", 20)
+        wait_after(mark, r"wm: drop msg Glissement annulé", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerdrag-escape.png")
+        mon.qmp.button("left", False)
+        time.sleep(0.6)
+        seg = log_from(mark)
+        if ("wm: explorer drop tmp/DragLot/Annuler.txt ->" in seg or
+                "explorer: drop move Annuler.txt" in seg or
+                "explorer: drop copy Annuler.txt" in seg):
+            raise SystemExit("explorerdrag: Escape drag still moved Annuler.txt")
+
+        # 7. Terminal proof: locations and bytes.
+        _u870_open_terminal(mon, log1)
+
+        def term_cmd(cmd, pat, timeout=25):
+            mark = _log_size(log1)
+            mon.type_text(cmd + "\n")
+            _settings_wait_after(log1, mark, pat, timeout)
+            time.sleep(0.25)
+            return log_from(mark)
+
+        def close_cat():
+            mark = _log_size(log1)
+            mon.key("alt-f4")
+            _settings_wait_after(log1, mark, r"program window closed 'cat'", 25)
+            time.sleep(0.35)
+
+        seg = term_cmd("dir /tmp/DragLot/Cible", r"shell: dir /?tmp/DragLot/Cible shows 3 entries, 48 bytes")
+        seg = term_cmd("cat < /tmp/DragLot/Cible/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-drag-67890") != 1:
+            raise SystemExit("explorerdrag: Cible/Beta.txt content differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/Cible/Alpha.txt", r"shell: cat exited with 0")
+        if seg.count("deja-cible-000") != 1 or "alpha-drag-12345" in seg:
+            raise SystemExit("explorerdrag: Cible/Alpha.txt overwritten")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/Texte.txt", r"shell: cat exited with 0")
+        if seg.count("texte-bloc-42") != 1:
+            raise SystemExit("explorerdrag: Texte.txt content differs")
+        close_cat()
+        mark = _log_size(log1)
+        mon.type_text("trash list\n")
+        _settings_wait_after(log1, mark, r"shell: trash exited with 0", 20)
+        time.sleep(0.3)
+        seg = log_from(mark)
+        if "Dossier" not in seg or "/tmp/DragLot/Dossier" not in seg:
+            raise SystemExit("explorerdrag: Dossier missing from trash list")
+        mark = _log_size(log1)
+        mon.type_text("trash restore 1\n")
+        _settings_wait_after(log1, mark, r"Restored:", 20)
+        _settings_wait_after(log1, mark, r"/tmp/DragLot/Dossier", 20)
+        _settings_wait_after(log1, mark, r"shell: trash exited with 0", 20)
+        time.sleep(0.4)
+        seg = term_cmd("cat < /tmp/DragLot/Dossier/Interieur.txt", r"shell: cat exited with 0")
+        if seg.count("dossier-drag-abc") != 1:
+            raise SystemExit("explorerdrag: restored folder content differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/SurBureau.txt", r"shell: cat exited with 0")
+        if seg.count("bureau-copie-7") != 1:
+            raise SystemExit("explorerdrag: Ctrl-drag source SurBureau.txt changed")
+        close_cat()
+        seg = term_cmd("cat < /Bureau/SurBureau.txt", r"shell: cat exited with 0")
+        if seg.count("bureau-copie-7") != 1:
+            raise SystemExit("explorerdrag: Copied SurBureau.txt on Desktop differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/ApresMove.txt", r"shell: input refused")
+        if "bureau-deplace-8" in seg:
+            raise SystemExit("explorerdrag: moved ApresMove.txt still in /tmp")
+        seg = term_cmd("cat < /Bureau/ApresMove.txt", r"shell: cat exited with 0")
+        if seg.count("bureau-deplace-8") != 1:
+            raise SystemExit("explorerdrag: Moved ApresMove.txt on Desktop differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/Annuler.txt", r"shell: cat exited with 0")
+        if seg.count("annuler-drag-99") != 1:
+            raise SystemExit("explorerdrag: Annuler.txt content differs after Escape")
+        close_cat()
+        seg = term_cmd("cat < /tmp/DragLot/Cible/Annuler.txt", r"shell: input refused")
+        if "annuler-drag-99" in seg:
+            raise SystemExit("explorerdrag: Escape drag still moved Annuler.txt into Cible")
+        mon.shot("/tmp/wc-explorerdrag-terminal.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: explorerdrag -> fichier sur dossier (homonyme Alpha (2).txt), dossier sur Corbeille (icone pleine + message), texte sur Bloc-notes, image sur Paint et Photos, depot Bureau (Ctrl copie / deplacement), zone interdite refusee et dite, Echap annule sans effet, emplacements et octets verifies au terminal")
+
 def run_browsercookies_scenario(iso, shot=None):
     """Local login server: protected page refused without cookie, POST login
     sets attributed cookies and redirects 302 to /bienvenue, address bar and
@@ -39559,7 +39924,8 @@ def main():
             ("noteprint", run_noteprint_scenario),
             ("calcdates", run_calcdates_scenario),
             ("shellfor", run_shellfor_scenario),
-            ("mpyrepl", run_mpyrepl_scenario)]:
+            ("mpyrepl", run_mpyrepl_scenario),
+            ("explorerdrag", run_explorerdrag_scenario)]:
         if sc == name:
             fn(iso, shot)
             return
