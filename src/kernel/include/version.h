@@ -177,5 +177,5 @@
  * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
  * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
  * kill -9 sur le second coeur) et -smp 1. */
-#define WC_VERSION "0.1.928"
+#define WC_VERSION "0.1.929"
 #endif

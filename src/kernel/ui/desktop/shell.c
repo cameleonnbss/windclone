@@ -15325,7 +15325,14 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     char *fdata = NULL;
     int got = 0;
     {
+        /* Taille connue : allouer juste ce qu'il faut (un tampon de 8 Mio + 1
+         * demande 16 Mio contigus au buddy et echoue en QEMU 512 Mo, 0.1.929). */
         uint64_t cap = 8192;
+        int64_t fsz = vfs_size(fd);
+        if (fsz > 0) {
+            cap = (uint64_t)fsz;
+            if (cap > FORF_FILE_MAX) cap = FORF_FILE_MAX;
+        }
         fdata = (char *)kmalloc((size_t)(cap + 1));
         if (fdata == NULL) {
             vfs_close(fd);
@@ -15335,11 +15342,9 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int ftrunc = 0;
         for (;;) {
             if ((uint64_t)got >= cap) {
-                if (cap >= FORF_FILE_MAX) {
-                    char probe;
-                    if (vfs_read(fd, &probe, 1) > 0) ftrunc = 1;
-                    break;
-                }
+                char probe;
+                if (vfs_read(fd, &probe, 1) <= 0) break;
+                if (cap >= FORF_FILE_MAX) { ftrunc = 1; break; }
                 uint64_t ncap = cap * 2;
                 if (ncap > FORF_FILE_MAX) ncap = FORF_FILE_MAX;
                 char *nb = (char *)kmalloc((size_t)(ncap + 1));
@@ -15348,6 +15353,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
                 kfree(fdata);
                 fdata = nb;
                 cap = ncap;
+                fdata[got++] = probe;
             }
             int64_t r = vfs_read(fd, fdata + got, cap - (uint64_t)got);
             if (r <= 0) break;

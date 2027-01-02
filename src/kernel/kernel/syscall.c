@@ -248,23 +248,18 @@ static void unix_fcntl_release_key(int pid, uint64_t key)
 }
 
 static uint8_t sys_bounce_cpu[SMP_MAX_CPUS][USER_BUF_MAX];
-/* The PCM bounce buffer is 2 MiB: keep it static only for the BSP and
- * allocate it lazily on an AP, so an 8-core table does not cost 16 MiB of
- * .bss at boot (0.1.929: 512 MiB QEMU left ~8 MiB of low PMM frames). */
-static uint8_t sys_audio_bounce_bsp[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
-static uint8_t *sys_audio_bounce_ap[SMP_MAX_CPUS];
+/* The PCM bounce buffer is 2 MiB per core: allocate it lazily on first use
+ * so an 8-core table does not cost 16 MiB of .bss at boot (0.1.929: 512 MiB
+ * QEMU left ~8 MiB of low PMM frames). */
+static uint8_t *sys_audio_bounce_cpu[SMP_MAX_CPUS];
 static uint8_t *sys_audio_bounce_buf(void)
 {
     int c = smp_cpu_id();
-    if (c <= 0 || c >= SMP_MAX_CPUS)
-        return sys_audio_bounce_bsp;
-    if (!sys_audio_bounce_ap[c]) {
-        uint8_t *p = (uint8_t *)kmalloc(AUDIO_PCM_MAX * 2);
-        if (!p)
-            return sys_audio_bounce_bsp;
-        sys_audio_bounce_ap[c] = p;
-    }
-    return sys_audio_bounce_ap[c];
+    if (c < 0 || c >= SMP_MAX_CPUS)
+        c = 0;
+    if (!sys_audio_bounce_cpu[c])
+        sys_audio_bounce_cpu[c] = (uint8_t *)kmalloc(AUDIO_PCM_MAX * 2);
+    return sys_audio_bounce_cpu[c];
 }
 static uint8_t sys_wav_bounce_cpu[SMP_MAX_CPUS][AUDIO_WAV_MAX];
 #define sys_bounce (sys_bounce_cpu[smp_cpu_id()])
@@ -275,6 +270,8 @@ static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
 {
     uint8_t *d = (uint8_t *)dst;
     uint64_t done = 0;
+    if (dst == NULL)
+        return 0;
     if (len == 0)
         return 1;
     if (!user_range_ok(uaddr, len))

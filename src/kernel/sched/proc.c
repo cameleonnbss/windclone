@@ -28,6 +28,7 @@
 #include "perf.h"
 #include "unixfs.h"
 #include "mmap.h"
+#include "kmalloc.h"
 #include "sched.h"      /* scheduling policy in Rust (sched.c / wc_sched.rs) */
 #include "tmpfs.h"       /* session user -> default uid/gid for new processes */
 #include "spinlock.h"    /* table des processus protegee pour SMP (0.1.910) */
@@ -1648,8 +1649,21 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     if (path == NULL || path[0] == '\0' || argc < 0 || argc > USER_ARG_MAX)
         return WC_EINVAL;
 
-    static struct proc exec_tmp[SMP_MAX_CPUS];
-    struct proc *tmp = &exec_tmp[sched_cpu()];
+    /* struct proc is ~540 KiB: one static copy for the BSP, lazily allocated
+     * for an AP (0.1.929: an 8-core table cost 4.3 MiB of .bss at boot). */
+    static struct proc exec_tmp_bsp;
+    static struct proc *exec_tmp_ap[SMP_MAX_CPUS];
+    int ecpu = sched_cpu();
+    struct proc *tmp;
+    if (ecpu <= 0 || ecpu >= SMP_MAX_CPUS) {
+        tmp = &exec_tmp_bsp;
+    } else {
+        if (!exec_tmp_ap[ecpu])
+            exec_tmp_ap[ecpu] = (struct proc *)kmalloc(sizeof(struct proc));
+        tmp = exec_tmp_ap[ecpu];
+    }
+    if (tmp == NULL)
+        return WC_ENOMEM;
     memset(tmp, 0, sizeof *tmp);
     tmp->pipe_id = -1;
     tmp->mem_limit = table[current].mem_limit;
