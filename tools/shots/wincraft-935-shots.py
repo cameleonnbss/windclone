@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture WinCraft 0.1.933 fidelity proof screenshots and render profile.
+"""Capture WinCraft 0.1.935 fidelity proof screenshots and render profile.
 
     python3 tools/shots/wincraft-887-shots.py [iso] [prefix]
 
@@ -264,7 +264,7 @@ def main():
         except Exception:
             proc.kill()
         qout.close()
-    print("WINCRAFT 933 SHOTS OK")
+    print("WINCRAFT 935 SHOTS OK")
 
 
 if __name__ == "__main__":

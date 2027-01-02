@@ -195,9 +195,5 @@
  * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
  * services et demontage, message « Arret de WindClone... », confirmation du
  * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
-/* 0.1.940 : Gestionnaire de peripheriques reel : liste construite depuis le
- * noyau (PCI via pci_dev_info_get, disques, USB HID, reseau, audio, affichage),
- * proprietes lisibles, desactivation/reactivation qui coupe et restaure les
- * bits du registre de commande PCI et l'etat reseau/audio/affichage. */
 #define WC_VERSION "0.1.940"
 #endif
