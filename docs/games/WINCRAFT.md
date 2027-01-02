@@ -3522,7 +3522,7 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   `wincraft: render tex ssaa trilinear mip0 sharp`.
 - **Captures avant/après** (`tools/shots/wincraft-917-shots.py`, rc=0 sur
   les deux ISO) : avant = ISO de release 0.1.902, après = build local
-  0.1.911 (même code que 0.1.933) ; 6 PNG `docs/screenshots/
+  0.1.933 ; 6 PNG `docs/screenshots/
   wincraft-0.1.933-{jour,brume,nuit}.png` et `-avant-*.png`. À l'œil :
   nuit, l'herbe et la pierre autour de la lave et des torches passent du
   gris-vert froid à un halo ambre/rouge (couleur de lumière des blocs) ;
@@ -3530,10 +3530,12 @@ Base main 0.1.892 (`33e1b1df`, lot jeux et compatibilité .exe), branche
   l'herbe est plus verte ; brume, les dégradés lointains des blocs sont
   plus doux (fondu trilinéaire) et le relief reste net.
 - **Perf `wincraft: prof`** (même scène seed 2024, /time set 6000, vue
-  42,31,65, pitch -38, SSAA 2x 1636x1162, 8 lignes) : avant 0.1.902 =
-  8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; après = 9,62 ticks =
-  96,2 ms = 10,39 ips (blocs 7,88) ; +9,9 % de temps d'image. Journaux
-  `captures/wincraft-0.1.933-{avant-,}prof.txt` et journaux série.
+  42,31,65, pitch -38, SSAA 2x 1636x1162, 8 lignes, QEMU 8.2.2 accéléré
+  KVM sur l'hôte de test ; la perf n'est mesurée qu'en KVM, pas en TCG) :
+  avant 0.1.902 = 8,75 ticks = 87,5 ms = 11,43 ips (blocs 7,12) ; après
+  0.1.933 = 10,62 ticks = 106,2 ms = 9,41 ips (blocs 8,88) ; +21,4 % de
+  temps d'image. Journaux `captures/wincraft-0.1.933-{avant-,}prof.txt` et
+  journaux série.
 - **Limites** : la couleur reste constante par face (pas d'interpolation
   de teinte par coin comme l'intensité) ; pas de nouvelle mesure de perf
   sur l'ISO de release ; les captures « après » viennent du build local
