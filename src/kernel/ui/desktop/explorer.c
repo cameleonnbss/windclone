@@ -4009,18 +4009,24 @@ static int ex_recycle(const char *src)
         klog("wm: explorer recycle refused %d", (int)r);
         return 0;
     }
-    /* Remember the original path in a sidecar so restore can put the item
-     * back exactly where it came from. */
+    /* Remember the original absolute path in a sidecar and in the shared
+     * metadata so the terminal `trash list` / `trash restore` find the item
+     * back exactly where it came from, like an item trashed by the CLI. */
+    char orig[128];
+    int on = 0;
+    if (src[0] != '/') orig[on++] = '/';
+    for (int i = 0; src[i] && on < (int)sizeof orig - 1; i++) orig[on++] = src[i];
+    orig[on] = '\0';
     char side[140];
     ex_copy(side, (int)sizeof side, dst);
     ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
     int64_t sfd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (sfd >= 3) {
-        vfs_write(sfd, src, (uint64_t)ex_len(src));
+        vfs_write(sfd, orig, (uint64_t)ex_len(orig));
         vfs_close(sfd);
     }
     vfs_set_mtime(dst, rtc_unix_now());
-    ex_trash_meta_write(dst, src, r_dir, r_size, r_mtime);
+    ex_trash_meta_write(dst, orig, r_dir, r_size, r_mtime);
     serial_write("wm: explorer recycle ");
     serial_write(src);
     serial_write(" -> ");
