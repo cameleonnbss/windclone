@@ -36,4 +36,7 @@ void perf_report(void);
 uint64_t perf_rdtsc(void);
 uint64_t perf_tsc_per_ms(void);
 
+/* Cycles TSC cumules dans le rendu des trames (mesure reelle du travail CPU). */
+uint64_t perf_frame_cycles(void);
+
 #endif

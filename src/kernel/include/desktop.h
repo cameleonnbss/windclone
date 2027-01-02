@@ -151,6 +151,7 @@ void desktop_open_devmgr(void);
 void desktop_open_taskmgr(void);
 void desktop_open_store(void);
 void desktop_open_eventlog(void);
+void desktop_open_perfmon(void);
 void desktop_uac_request(const char *action, int pending);
 void desktop_open_terminal_at(const char *path); /* Explorer: open terminal / command prompt in folder */
 void desktop_set_term_title(const char *t);

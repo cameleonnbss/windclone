@@ -218,5 +218,9 @@
 /* 0.1.922 : WinCraft, fidelite visuelle suite (issue #379) : couleur de
  * lumiere par face (ciel froide, blocs chauds), brouillard de distance a
  * 64 %, textures SSAA trilineaires des le mip 0. */
-#define WC_VERSION "0.1.922"
+/* 0.1.923 : applis Windows 11, Moniteur de performance : fenetre dediee avec
+ * courbes CPU (cpu_ticks des processus), memoire (pmm) et stockage (volumes
+ * FAT) echantillonnees toutes les 100 ms et journalisees chaque seconde
+ * (perfmon: sample ...). */
+#define WC_VERSION "0.1.923"
 #endif
