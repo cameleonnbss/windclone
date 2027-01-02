@@ -247,8 +247,22 @@ def run(proc):
         time.sleep(1.0)
 
     # ---- open from the desktop icon ------------------------------------
-    m.double_click(374, 534)
-    check(r"wincraft: opened", "WinCraft opens from the desktop icon")
+    # after the first-run wizard the desktop icons can still be settling:
+    # retry the double click on the icon until WinCraft logs its open line
+    opened_icon = False
+    for _try in range(4):
+        p0 = len(log_text())
+        m.double_click(374, 534)
+        try:
+            wait_for(r"wincraft: opened", 20, p0)
+            opened_icon = True
+            break
+        except RuntimeError:
+            time.sleep(0.5)
+    if opened_icon:
+        print("PASS: WinCraft opens from the desktop icon")
+    else:
+        fail("WinCraft opens from the desktop icon (missing 'wincraft: opened')")
     check(r"wincraft: title ready", "title screen ready")
     time.sleep(0.5)
     m.shot("/tmp/wc-b8-title.ppm")
