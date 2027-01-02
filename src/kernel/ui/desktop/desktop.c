@@ -2030,7 +2030,6 @@ static void wall_render(int W, int H)
     if (wc_safe_mode()) {
         gfx_fill(0, 0, W, H, gfx_rgb(0x12, 0x28, 0x45));
         gfx_set_target(NULL, 0, 0);
-        wall_blur_build(W, H);
         return;
     }
 
@@ -2040,7 +2039,6 @@ static void wall_render(int W, int H)
         if (img != NULL && iw > 0 && ih > 0) {
             wall_cover_rgb(img, iw, ih, W, H);
             gfx_set_target(NULL, 0, 0);
-            wall_blur_build(W, H);
             return;
         }
     }
@@ -2048,7 +2046,6 @@ static void wall_render(int W, int H)
     if (wall_style == 1) {
         wall_photo(W, H);
         gfx_set_target(NULL, 0, 0);
-        wall_blur_build(W, H);
         return;
     }
 
@@ -2106,7 +2103,6 @@ static void wall_render(int W, int H)
     }
 
     gfx_set_target(NULL, 0, 0);
-    wall_blur_build(W, H);
 }
 
 /* One way to change the picture, for the shortcut, the desktop menu and the
@@ -4085,6 +4081,8 @@ static int trash_count(void)
         if (de.namelen > (uint64_t)p + 5 &&
             strncmp(de.name + de.namelen - 5, ".orig", 5) == 0)
             continue;
+        if (strcmp(de.name + p, ".wc-trash-meta") == 0)
+            continue;
         if (!nested)
             n++;
     }
@@ -4124,67 +4122,586 @@ void desktop_files_changed(void)
     painted_once = 0;
 }
 
+/* --- Recycle Bin window ---------------------------------------------------
+ * A real list of /Corbeille: name, original location, date and size per row,
+ * sorted newest first, with the total at the bottom. Restore / Restore all /
+ * Empty go through the same Explorer helpers as the terminal, so the window,
+ * the Explorer and `trash` always agree on what the bin holds. */
+#define TW_MAX       64
+#define TW_VISIBLE    8
+#define TW_ROW_H     26
+static struct {
+    char name[64];
+    char path[128];
+    char orig[112];
+    char date[32];
+    uint64_t size;
+    uint64_t mtime;
+    int is_dir;
+} tw_items[TW_MAX];
+static int tw_n;
+static int tw_sel = -1;
+static int tw_scroll;
+static int tw_confirm;
+static char tw_status[80];
+static uint64_t tw_sig;
+
+static int tw_len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static void tw_copy(char *d, int cap, const char *src)
+{
+    int i = 0;
+    while (i < cap - 1 && src[i]) { d[i] = src[i]; i++; }
+    d[i] = '\0';
+}
+static void tw_u64(char *out, int cap, uint64_t v)
+{
+    char t[24]; int n = 0;
+    do { t[n++] = (char)('0' + (int)(v % 10)); v /= 10; } while (v);
+    int o = 0;
+    while (n > 0 && o < cap - 1) out[o++] = t[--n];
+    out[o] = '\0';
+}
+static void tw_fmt_size(uint64_t v, char *out, int cap)
+{
+    uint64_t div = 1;
+    const char *unit = "o";
+    if (v >= 1024ULL * 1024ULL) { div = 1024ULL * 1024ULL; unit = "Mo"; }
+    else if (v >= 1024ULL) { div = 1024ULL; unit = "Ko"; }
+    char n[24]; tw_u64(n, (int)sizeof n, v / div);
+    int o = 0;
+    for (int i = 0; n[i] && o < cap - 1; i++) out[o++] = n[i];
+    if (o < cap - 1) out[o++] = ' ';
+    for (int i = 0; unit[i] && o < cap - 1; i++) out[o++] = unit[i];
+    out[o] = '\0';
+}
+
+static uint64_t tw_tree_size(const char *path)
+{
+    char pref[140];
+    tw_copy(pref, (int)sizeof pref, path);
+    int pn = tw_len(pref);
+    if (pn > 0 && pref[pn - 1] != '/' && pn < (int)sizeof pref - 1) {
+        pref[pn++] = '/';
+        pref[pn] = '\0';
+    }
+    /* vfs_dirent names may or may not carry the leading slash depending on
+     * the tmpfs store; accept both so a folder's bytes are counted. */
+    const char *alt = (pn > 0 && pref[0] == '/') ? pref + 1 : pref;
+    int alen = pn - (alt - pref);
+    uint64_t total = 0;
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0) break;
+        int match = strncmp(de.name, pref, (size_t)pn) == 0;
+        if (!match && alen > 0)
+            match = strncmp(de.name, alt, (size_t)alen) == 0;
+        if (!match) continue;
+        if (!(de.flags & WC_ENTRY_DIR))
+            total += (uint64_t)de.size;
+    }
+    return total;
+}
+
+/* Original path of a trashed item: the .orig sidecar written by recycle, or
+ * the shared .wc-trash-meta/<name>.meta file used by the CLI. */
+static void tw_read_orig(const char *path, char *out, int cap)
+{
+    out[0] = '\0';
+    char side[140];
+    tw_copy(side, (int)sizeof side, path);
+    int sl = tw_len(side);
+    if (sl < (int)sizeof side - 5) tw_copy(side + sl, (int)sizeof side - sl, ".orig");
+    int64_t fd = vfs_open(side);
+    if (fd >= 3) {
+        int64_t got = vfs_read(fd, out, (uint64_t)(cap - 1));
+        if (got > 0) out[got] = '\0'; else out[0] = '\0';
+        vfs_close(fd);
+    }
+    if (out[0]) {
+        int l = tw_len(out);
+        while (l > 0 && (out[l - 1] == '\n' || out[l - 1] == '\r' || out[l - 1] == ' '))
+            out[--l] = '\0';
+        if (out[0]) return;
+    }
+    /* meta file: <bin>/.wc-trash-meta/<name>.meta, path= on the first line */
+    char base[110];
+    int cut = -1;
+    for (int i = 0; path[i]; i++) if (path[i] == '/') cut = i;
+    if (cut <= 0) return;
+    tw_copy(base, (int)sizeof base, path);
+    base[cut] = '\0';
+    char meta[200];
+    int mn = 0;
+    for (int i = 0; base[i] && mn < 90; i++) meta[mn++] = base[i];
+    const char *suf1 = "/.wc-trash-meta/";
+    for (int i = 0; suf1[i] && mn < 180; i++) meta[mn++] = suf1[i];
+    const char *nm = path + cut + 1;
+    for (int i = 0; nm[i] && mn < 190; i++) meta[mn++] = nm[i];
+    const char *suf2 = ".meta";
+    for (int i = 0; suf2[i] && mn < 198; i++) meta[mn++] = suf2[i];
+    meta[mn] = '\0';
+    fd = vfs_open(meta);
+    if (fd >= 3) {
+        char buf[384];
+        int64_t got = vfs_read(fd, buf, (uint64_t)(sizeof buf - 1));
+        vfs_close(fd);
+        if (got > 0) {
+            buf[got] = '\0';
+            if (strncmp(buf, "path=", 5) == 0) {
+                int o = 0;
+                for (int i = 5; buf[i] && buf[i] != '\n' && buf[i] != '\r' && o < cap - 1; i++)
+                    out[o++] = buf[i];
+                out[o] = '\0';
+            }
+        }
+    }
+}
+
+/* Scan /Corbeille into tw_items, sorted by deletion date (newest first), and
+ * log the list once when it changes so the QEMU scenario can check it. */
+static int tw_scan(void)
+{
+    tw_n = 0;
+    uint64_t total = 0;
+    uint64_t sig = 1469598103934665603ULL;
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0) break;
+        int nested = 0;
+        int pfx = bin_entry_prefix(de.name, de.namelen, &nested);
+        if (!pfx || nested) continue;
+        const char *rest = de.name + pfx;
+        int rl = tw_len(rest);
+        if (rl <= 0) continue;
+        if (rl > 5 && strcmp(rest + rl - 5, ".orig") == 0) continue;
+        if (strcmp(rest, ".wc-trash-meta") == 0) continue;
+        if (tw_n >= TW_MAX) break;
+        char *name = tw_items[tw_n].name;
+        int o = 0;
+        while (rest[o] && rest[o] != '/' && o < 63) { name[o] = rest[o]; o++; }
+        name[o] = '\0';
+        char *path = tw_items[tw_n].path;
+        int po = 0;
+        if (de.name[0] != '/') path[po++] = '/';
+        for (int k = 0; de.name[k] && po < 127; k++) path[po++] = de.name[k];
+        path[po] = '\0';
+        tw_items[tw_n].is_dir = (vfs_isdir(path) == 1) ? 1 : 0;
+        tw_items[tw_n].size = tw_items[tw_n].is_dir ? tw_tree_size(path)
+                                                    : (uint64_t)de.size;
+        tw_items[tw_n].mtime = vfs_mtime(path);
+        tw_read_orig(path, tw_items[tw_n].orig, (int)sizeof tw_items[tw_n].orig);
+        tw_items[tw_n].date[0] = '\0';
+        if (tw_items[tw_n].mtime)
+            settings_format_datetime_from_epoch(tw_items[tw_n].mtime,
+                                                tw_items[tw_n].date,
+                                                (int)sizeof tw_items[tw_n].date);
+        sig ^= (uint64_t)tw_n * 1099511628211ULL;
+        for (int k = 0; name[k]; k++) sig = (sig ^ (uint8_t)name[k]) * 1099511628211ULL;
+        sig = (sig ^ tw_items[tw_n].size) * 1099511628211ULL;
+        sig = (sig ^ tw_items[tw_n].mtime) * 1099511628211ULL;
+        total += tw_items[tw_n].size;
+        tw_n++;
+    }
+    /* newest first; same date falls back to the name so the order is stable */
+    for (int i = 1; i < tw_n; i++) {
+        for (int j = i; j > 0; j--) {
+            int sw = 0;
+            if (tw_items[j].mtime > tw_items[j - 1].mtime) sw = 1;
+            else if (tw_items[j].mtime == tw_items[j - 1].mtime &&
+                     strcmp(tw_items[j].name, tw_items[j - 1].name) < 0) sw = 1;
+            if (!sw) break;
+            char tmp[sizeof tw_items[0]];
+            char *a = (char *)&tw_items[j], *b = (char *)&tw_items[j - 1];
+            for (unsigned k = 0; k < sizeof tw_items[0]; k++) { tmp[k] = a[k]; a[k] = b[k]; b[k] = tmp[k]; }
+        }
+    }
+    sig = (sig ^ (uint64_t)tw_n) * 1099511628211ULL;
+    sig = (sig ^ total) * 1099511628211ULL;
+    if (tw_n == 0) { tw_sel = -1; tw_scroll = 0; }
+    else {
+        if (tw_sel < 0) tw_sel = 0;
+        if (tw_sel >= tw_n) tw_sel = tw_n - 1;
+        if (tw_sel < tw_scroll) tw_scroll = tw_sel;
+        if (tw_sel >= tw_scroll + TW_VISIBLE) tw_scroll = tw_sel - TW_VISIBLE + 1;
+        if (tw_scroll > tw_n - TW_VISIBLE) tw_scroll = tw_n > TW_VISIBLE ? tw_n - TW_VISIBLE : 0;
+        if (tw_scroll < 0) tw_scroll = 0;
+    }
+    if (sig != tw_sig) {
+        tw_sig = sig;
+        tw_status[0] = '\0';   /* the bin changed elsewhere: drop stale status */
+        serial_write("trashwin: list count=");
+        serial_write_dec((uint64_t)tw_n);
+        serial_write(" total=");
+        serial_write_dec(total);
+        serial_write("\n");
+        for (int i = 0; i < tw_n; i++) {
+            serial_write("trashwin: item ");
+            serial_write(tw_items[i].name);
+            serial_write(" orig=");
+            serial_write(tw_items[i].orig[0] ? tw_items[i].orig : "-");
+            serial_write(" size=");
+            serial_write_dec(tw_items[i].size);
+            serial_write(" date=");
+            serial_write(tw_items[i].date[0] ? tw_items[i].date : "-");
+            serial_write(tw_items[i].is_dir ? " dir=1\n" : " dir=0\n");
+        }
+    }
+    return tw_n;
+}
+
+static int trashwin_open_window(void)
+{
+    wins[WIN_TRASH].open = 1;
+    wins[WIN_TRASH].min = 0;
+    wins[WIN_TRASH].anim_min = 0;
+    wins[WIN_TRASH].anim_open = anim_clock();
+    wins[WIN_TRASH].paint_slide = ANIM_TRAVEL;
+    raise_window(WIN_TRASH);
+    tw_scan();
+    painted_once = 0;
+    return 1;
+}
+
+static void tw_status_set(const char *msg)
+{
+    tw_copy(tw_status, (int)sizeof tw_status, msg);
+    painted_once = 0;
+}
+
+static void tw_refresh_explorers(void)
+{
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open && wins[i].kind == WIN_EXPLORER)
+            explorer_refresh_inst(wins[i].ex_inst);
+}
+
+static void tw_restore_sel(void)
+{
+    if (tw_n == 0 || tw_sel < 0 || tw_sel >= tw_n) {
+        serial_write("trashwin: refused empty action=restore\n");
+        tw_status_set(tr("corbeille_vide_msg"));
+        return;
+    }
+    char name[64], path[128];
+    tw_copy(name, (int)sizeof name, tw_items[tw_sel].name);
+    tw_copy(path, (int)sizeof path, tw_items[tw_sel].path);
+    serial_write("trashwin: restore ");
+    serial_write(name);
+    serial_write(" path=");
+    serial_write(path);
+    serial_write("\n");
+    int ok = explorer_trash_restore_one(path);
+    tw_scan();
+    tw_refresh_explorers();
+    desktop_trash_changed();
+    serial_write("trashwin: restore result ok=");
+    serial_write_dec((uint64_t)(ok ? 1 : 0));
+    serial_write(" count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    tw_status_set(ok ? tr("restaure") : tr("Restauration impossible"));
+}
+
+static void tw_restore_all_act(void)
+{
+    if (tw_n == 0) {
+        serial_write("trashwin: refused empty action=restore_all\n");
+        tw_status_set(tr("corbeille_vide_msg"));
+        return;
+    }
+    serial_write("trashwin: restore all start count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    int ok = explorer_trash_restore_all();
+    tw_scan();
+    tw_refresh_explorers();
+    desktop_trash_changed();
+    serial_write("trashwin: restore all result ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    tw_status_set(tr("tout_restaure"));
+}
+
+static void tw_empty_open(void)
+{
+    if (tw_n == 0) {
+        serial_write("trashwin: refused empty action=empty\n");
+        tw_status_set(tr("corbeille_vide_msg"));
+        return;
+    }
+    tw_confirm = 1;
+    serial_write("trashwin: confirm open count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    painted_once = 0;
+}
+
+static void tw_empty_cancel(void)
+{
+    if (!tw_confirm) return;
+    tw_confirm = 0;
+    serial_write("trashwin: confirm cancel\n");
+    painted_once = 0;
+}
+
+static void tw_empty_yes(void)
+{
+    if (!tw_confirm) return;
+    tw_confirm = 0;
+    serial_write("trashwin: empty confirmed count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    int deleted = explorer_trash_empty();
+    tw_scan();
+    tw_refresh_explorers();
+    desktop_trash_changed();
+    serial_write("trashwin: emptied n=");
+    serial_write_dec((uint64_t)deleted);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)tw_n);
+    serial_write("\n");
+    tw_status_set(tr("corbeille_videe"));
+}
+
+static void tw_select(int idx)
+{
+    if (tw_n == 0 || idx < 0 || idx >= tw_n) return;
+    tw_sel = idx;
+    if (tw_sel < tw_scroll) tw_scroll = tw_sel;
+    if (tw_sel >= tw_scroll + TW_VISIBLE) tw_scroll = tw_sel - TW_VISIBLE + 1;
+    serial_write("trashwin: select ");
+    serial_write(tw_items[tw_sel].name);
+    serial_write("\n");
+    painted_once = 0;
+}
+
+/* Buttons of the Recycle Bin window. Layout is shared by draw and click. */
+static void tw_btn_rect(const struct window *w, int which, int *bx, int *by, int *bw, int *bh)
+{
+    static const int ox[3] = { 18, 176, 334 };
+    static const int ww[3] = { 150, 150, 180 };
+    *bx = w->x + ox[which];
+    *by = w->y + w->h - 78;
+    *bw = ww[which];
+    *bh = 30;
+}
+
+static void tw_confirm_rect(const struct window *w, int *px, int *py)
+{
+    *px = w->x + (w->w - 360) / 2;
+    *py = w->y + (w->h - 170) / 2;
+}
+
+static void trashwin_click(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    struct window fake;
+    fake.x = wx; fake.y = wy; fake.w = ww; fake.h = wh;
+    tw_scan();
+    if (tw_confirm) {
+        int px, py;
+        tw_confirm_rect(&fake, &px, &py);
+        if (my >= py + 120 && my < py + 150) {
+            if (mx >= px + 36 && mx < px + 166) { serial_write("trashwin: button empty_yes\n"); tw_empty_yes(); return; }
+            if (mx >= px + 194 && mx < px + 324) { serial_write("trashwin: button empty_cancel\n"); tw_empty_cancel(); return; }
+        }
+        return;
+    }
+    int listY = wy + TITLE_H + 90;
+    for (int r = 0; r < TW_VISIBLE; r++) {
+        int idx = tw_scroll + r;
+        if (idx >= tw_n) break;
+        int ry = listY + r * TW_ROW_H;
+        if (my >= ry && my < ry + TW_ROW_H && mx >= wx + 12 && mx < wx + ww - 12) {
+            tw_select(idx);
+            return;
+        }
+    }
+    for (int b = 0; b < 3; b++) {
+        int bx, by, bw, bh;
+        tw_btn_rect(&fake, b, &bx, &by, &bw, &bh);
+        if (mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
+            serial_write(b == 0 ? "trashwin: button restore\n" :
+                         b == 1 ? "trashwin: button restore_all\n" :
+                                  "trashwin: button empty\n");
+            if (b == 0) tw_restore_sel();
+            else if (b == 1) tw_restore_all_act();
+            else tw_empty_open();
+            return;
+        }
+    }
+}
+
+static void trashwin_key(int ch)
+{
+    tw_scan();
+    if (tw_confirm) {
+        if (ch == 'o' || ch == 'O' || ch == 'y' || ch == 'Y' || ch == '\n' || ch == '\r') {
+            serial_write("trashwin: key confirm\n");
+            tw_empty_yes();
+        } else if (ch == 'n' || ch == 'N' || ch == 27) {
+            serial_write("trashwin: key cancel\n");
+            tw_empty_cancel();
+        }
+        return;
+    }
+    if (ch == 0x1F || ch == 0x1E) {
+        if (tw_n > 0) {
+            int n = tw_sel + (ch == 0x1F ? 1 : -1);
+            if (n < 0) n = 0;
+            if (n >= tw_n) n = tw_n - 1;
+            tw_select(n);
+        }
+        return;
+    }
+    if (ch == 'r' || ch == 'R' || ch == '\n' || ch == '\r') {
+        serial_write("trashwin: key restore\n");
+        tw_restore_sel();
+    } else if (ch == 't' || ch == 'T') {
+        serial_write("trashwin: key restore_all\n");
+        tw_restore_all_act();
+    } else if (ch == 'v' || ch == 'V') {
+        serial_write("trashwin: key empty\n");
+        tw_empty_open();
+    } else if (ch == 'j' || ch == 'J') {
+        if (tw_n > 0 && tw_sel < tw_n - 1) tw_select(tw_sel + 1);
+    } else if (ch == 'k' || ch == 'K') {
+        if (tw_n > 0 && tw_sel > 0) tw_select(tw_sel - 1);
+    }
+}
+
+static int trashwin_confirm_open(void)
+{
+    return tw_confirm;
+}
+
 static void draw_trash_content(const struct window *w)
 {
-    int tx = w->x + 24;
-    int ty = w->y + TITLE_H + 18;
-    int n = trash_count();
+    int bx = w->x;
+    int by = w->y + TITLE_H;
+    /* Opaque body so the columns stay readable over the wallpaper. */
+    gfx_fill(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1, C_BODY);
+    tw_scan();
+    uint64_t total = 0;
+    for (int i = 0; i < tw_n; i++) total += tw_items[i].size;
 
-    icon_draw(n > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH, tx, ty, 48);
-    gfx_text_ui_big(tx + 62, ty - 2, tr("recycle_bin"), C_INK);
-    if (n == 0) {
-        gfx_text_ui(tx + 62, ty + 28, tr("corbeille_vide_msg"), C_MUTED);
-    } else {
-        gfx_text_ui(tx + 62, ty + 28,
-                    n == 1 ? tr("k_1_element") : tr("elements_dans_la_corbeille"), C_MUTED);
+    /* Header: icon, title, count + total. */
+    icon_draw(tw_n > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH, bx + 18, by + 14, 40);
+    gfx_text_ui_big(bx + 68, by + 10, tr("recycle_bin"), C_INK);
+    char sub[96]; int sl = 0;
+    {
+        char cnt[24]; tw_u64(cnt, (int)sizeof cnt, (uint64_t)tw_n);
+        for (int i = 0; cnt[i]; i++) sub[sl++] = cnt[i];
+        const char *w1 = tw_n == 1 ? tr("tw_elem_one") : tr("tw_elem_many");
+        for (int i = 0; w1[i] && sl < 76; i++) sub[sl++] = w1[i];
+        const char *sep = "  -  ";
+        for (int i = 0; sep[i] && sl < 80; i++) sub[sl++] = sep[i];
+        const char *tl = tr("tw_total");
+        for (int i = 0; tl[i] && sl < 86; i++) sub[sl++] = tl[i];
+        char ts[24]; tw_fmt_size(total, ts, (int)sizeof ts);
+        for (int i = 0; ts[i] && sl < 94; i++) sub[sl++] = ts[i];
+        sub[sl] = '\0';
     }
+    gfx_text_ui(bx + 68, by + 34, sub, C_MUTED);
 
-    ty += 84;
-    gfx_fill(tx, ty, w->w - 48, 1, C_CHROME_EDGE);
-    if (n == 0) {
-        gfx_text_ui(tx, ty + 18, tr("les_elements_supprimes_dans_lexplorateur"), C_INK);
-        gfx_text_ui(tx, ty + 38, tr("arrivent_ici_avant_detre_effaces"), C_INK);
+    /* Column headers. */
+    int colY = by + 68;
+    int xName = bx + 18, xOrig = bx + 176, xDate = bx + 344, xSize = bx + 474;
+    gfx_text_ui_bold(xName, colY, tr("Nom"), C_MUTED);
+    gfx_text_ui_bold(xOrig, colY, tr("Emplacement d'origine"), C_MUTED);
+    gfx_text_ui_bold(xDate, colY, tr("Date"), C_MUTED);
+    gfx_text_ui_bold(xSize, colY, tr("Taille"), C_MUTED);
+    int listY = by + 90;
+    gfx_fill(bx + 14, listY - 4, w->w - 28, 1, C_CHROME_EDGE);
+
+    uint32_t sel_bg = C_ACCENT;
+    uint32_t sel_ink = C_WHITE;
+    if (tw_n == 0) {
+        gfx_text_ui(bx + (w->w - gfx_text_ui_width(tr("corbeille_vide_msg"))) / 2,
+                    listY + 74, tr("corbeille_vide_msg"), C_MUTED);
+        gfx_text_ui(bx + (w->w - gfx_text_ui_width(tr("les_elements_supprimes_dans_lexplorateur"))) / 2,
+                    listY + 100, tr("les_elements_supprimes_dans_lexplorateur"), C_MUTED);
+        gfx_text_ui(bx + (w->w - gfx_text_ui_width(tr("arrivent_ici_avant_detre_effaces"))) / 2,
+                    listY + 122, tr("arrivent_ici_avant_detre_effaces"), C_MUTED);
     } else {
-        int shown = 0;
-        for (uint64_t i = 0; i < 160 && shown < 4; i++) {
-            struct wc_dirent de;
-            if (vfs_dirent(i, &de) < 0)
-                break;
-            int nested_item = 0;
-            int pfx = bin_entry_prefix(de.name, de.namelen, &nested_item);
-            if (!pfx || nested_item)
-                continue;
-            /* skip .orig sidecars */
-            if (de.namelen > (uint64_t)pfx + 5 &&
-                strncmp(de.name + de.namelen - 5, ".orig", 5) == 0)
-                continue;
-            char name[40];
-            uint64_t k = (uint64_t)pfx, o = 0;
-            for (; k < de.namelen && de.name[k] != '/' && o < sizeof name - 1; k++)
-                name[o++] = de.name[k];
-            name[o] = '\0';
-            /* size */
-            char line[64]; int li = 0;
-            for (int q = 0; name[q] && li < 40; q++) line[li++] = name[q];
-            line[li++] = ' ';
-            if (de.flags & WC_ENTRY_DIR) {
-                const char *d = tr("folder_item");
-                for (int q = 0; d[q] && li < 60; q++) line[li++] = d[q];
-            } else {
-                char sz[16]; int si = 0; uint64_t v = de.size;
-                if (v == 0) sz[si++] = '0';
-                else { char t[16]; int tn = 0; while (v) { t[tn++] = '0' + v % 10; v /= 10; } while (tn) sz[si++] = t[--tn]; }
-                sz[si] = '\0';
-                for (int q = 0; sz[q] && li < 60; q++) line[li++] = sz[q];
-                line[li++] = 'o';
-            }
-            line[li] = '\0';
-            gfx_text_ui(tx, ty + 18 + shown * 18, line, C_INK);
-            shown++;
+        for (int r = 0; r < TW_VISIBLE; r++) {
+            int idx = tw_scroll + r;
+            if (idx >= tw_n) break;
+            int ry = listY + r * TW_ROW_H;
+            int selected = (idx == tw_sel);
+            if (selected)
+                gfx_round_rect(bx + 12, ry + 1, w->w - 24, TW_ROW_H - 2, 6, sel_bg);
+            uint32_t ink = selected ? sel_ink : C_INK;
+            uint32_t muted = selected ? sel_ink : C_MUTED;
+            gfx_text_ui_ellipsis(xName, ry + 5, tw_items[idx].name, 150, ink);
+            gfx_text_ui_ellipsis(xOrig, ry + 5,
+                                 tw_items[idx].orig[0] ? tw_items[idx].orig : "-", 160, muted);
+            gfx_text_ui_ellipsis(xDate, ry + 5,
+                                 tw_items[idx].date[0] ? tw_items[idx].date : "-", 120, muted);
+            char sz[24];
+            if (tw_items[idx].is_dir && tw_items[idx].size == 0) {
+                const char *fold = tr("folder_item");
+                int fi = 0; while (fold[fi] && fi < 22) { sz[fi] = fold[fi]; fi++; }
+                sz[fi] = '\0';
+            } else tw_fmt_size(tw_items[idx].size, sz, (int)sizeof sz);
+            gfx_text_ui_ellipsis(xSize, ry + 5, sz, 140, muted);
         }
-        gfx_text_ui(tx, ty + 96, tr("ouvrez_lexplorateur_pour_vider_la_corbeille"), C_MUTED);
     }
-    gfx_text_ui(tx, ty + 120, tr("ram__la_corbeille_ne_survit_pas_a_larret"), C_MUTED);
+
+    /* Status line, buttons, footer total. */
+    if (tw_status[0])
+        gfx_text_ui(bx + 18, w->y + w->h - 104, tw_status, C_MUTED);
+    for (int b = 0; b < 3; b++) {
+        int rx, ry, rw, rh;
+        tw_btn_rect(w, b, &rx, &ry, &rw, &rh);
+        int disabled = (tw_n == 0);
+        uint32_t bg = disabled ? C_HOVER : (b == 2 ? C_CLOSE : C_ACCENT);
+        uint32_t fg = disabled ? C_MUTED : C_WHITE;
+        gfx_round_rect(rx, ry, rw, rh, 6, bg);
+        const char *lab = b == 0 ? tr("Restaurer") : b == 1 ? tr("Restaurer tout") : tr("vider_la_corbeille");
+        gfx_text_ui(rx + (rw - gfx_text_ui_width(lab)) / 2, ry + 8, lab, fg);
+    }
+    char foot[96]; int fl = 0;
+    {
+        char n[24]; tw_u64(n, (int)sizeof n, (uint64_t)tw_n);
+        for (int i = 0; n[i]; i++) foot[fl++] = n[i];
+        const char *w1 = tw_n == 1 ? tr("tw_elem_one") : tr("tw_elem_many");
+        for (int i = 0; w1[i] && fl < 56; i++) foot[fl++] = w1[i];
+        const char *bar = "   |   ";
+        for (int i = 0; bar[i] && fl < 64; i++) foot[fl++] = bar[i];
+        const char *tl = tr("tw_total");
+        for (int i = 0; tl[i] && fl < 78; i++) foot[fl++] = tl[i];
+        char ts[24]; tw_fmt_size(total, ts, (int)sizeof ts);
+        for (int i = 0; ts[i] && fl < 94; i++) foot[fl++] = ts[i];
+        foot[fl] = '\0';
+    }
+    gfx_text_ui_bold(bx + 18, w->y + w->h - 36, foot, C_INK);
+
+    if (tw_confirm) {
+        gfx_blend_rect(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1,
+                       gfx_rgb(0, 0, 0), 110);
+        int px, py;
+        tw_confirm_rect(w, &px, &py);
+        gfx_round_rect(px, py, 360, 170, 10, C_CHROME_EDGE);
+        gfx_round_rect(px + 1, py + 1, 358, 168, 9, C_BODY);
+        const char *title = tr("Vider la corbeille ?");
+        gfx_text_ui_big(px + (360 - gfx_text_ui_big_width(title)) / 2, py + 18, title, C_INK);
+        char msg[80]; int ml = 0;
+        char cn[24]; tw_u64(cn, (int)sizeof cn, (uint64_t)tw_n);
+        for (int i = 0; cn[i]; i++) msg[ml++] = cn[i];
+        const char *m1 = tw_n == 1 ? tr("tw_confirm_one") : tr("tw_confirm_many");
+        for (int i = 0; m1[i] && ml < 76; i++) msg[ml++] = m1[i];
+        msg[ml] = '\0';
+        gfx_text_ui(px + (360 - gfx_text_ui_width(msg)) / 2, py + 58, msg, C_INK);
+        const char *hint = tr("tw_confirm_hint");
+        gfx_text_ui(px + (360 - gfx_text_ui_width(hint)) / 2, py + 82, hint, C_MUTED);
+        const char *yes = tr("Vider"), *no = tr("Annuler");
+        gfx_round_rect(px + 36, py + 120, 130, 30, 6, C_CLOSE);
+        gfx_text_ui(px + 36 + (130 - gfx_text_ui_width(yes)) / 2, py + 128, yes, C_WHITE);
+        gfx_round_rect(px + 194, py + 120, 130, 30, 6, C_HOVER);
+        gfx_text_ui(px + 194 + (130 - gfx_text_ui_width(no)) / 2, py + 128, no, C_INK);
+    }
 }
 
 /* Inset of a rounded-rect row: how many pixels are outside the quarter disc at
@@ -4221,6 +4738,23 @@ static void draw_glass_border(int x, int y, int w, int h, int r, uint32_t rgb)
         if (orr > ir) gfx_fill(ir + 1, oy, orr - ir, 1, rgb);
         if (il > ir) gfx_fill(ol, oy, orr - ol + 1, 1, rgb);
     }
+}
+
+/* Snapshot of the last completed frame and the z-order position of the window
+ * being drawn, so a window's glass reads the windows stacked above it too. */
+static int g_draw_pos = WIN_TOTAL;
+static uint32_t *scene_prev;
+static int scene_prev_w, scene_prev_h;
+static void scene_prev_capture(int W, int H)
+{
+    if (W <= 0 || H <= 0) return;
+    if (scene_prev == NULL || scene_prev_w != W || scene_prev_h != H) {
+        if (scene_prev != NULL) { kfree(scene_prev); scene_prev = NULL; }
+        scene_prev = gfx_alloc_surface(W, H);
+        scene_prev_w = W; scene_prev_h = H;
+    }
+    if (scene_prev != NULL)
+        gfx_copy_out(scene_prev, W, 0, 0, W, H);
 }
 
 /* `front` is passed in rather than derived from the pointer, because an
@@ -4273,8 +4807,13 @@ static void draw_window(struct window *w, int front)
         int SW = gfx_width(), SH = gfx_height();
         if (SW > 0 && SH > 0) {
             if (mica_bg == NULL || mica_bg_w != SW || mica_bg_h != SH) {
+                if (mica_bg != NULL) {
+                    kfree(mica_bg);
+                    mica_bg = NULL;
+                }
                 mica_bg = gfx_alloc_surface(SW, SH);
-                mica_bg_w = SW; mica_bg_h = SH;
+                mica_bg_w = SW;
+                mica_bg_h = SH;
             }
             if (mica_bg != NULL) {
                 /* Per-monitor Mica: the window belongs to the logical monitor
@@ -4293,11 +4832,47 @@ static void draw_window(struct window *w, int front)
                 int x1 = fx + fw > SW ? SW : fx + fw;
                 int y1 = fy + fh > SH ? SH : fy + fh;
                 if (x1 > x0 && y1 > y0) {
-                    gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
-                                       mx0, my0, mx1, my1,
-                                       mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
-                                       SW);
+                    int above_rects[WIN_TOTAL * 4], above_n = 0;
+                    const uint32_t *above = NULL;
+                    if (scene_prev != NULL && scene_prev_w == SW && scene_prev_h == SH &&
+                        g_draw_pos >= 0 && g_draw_pos < WIN_TOTAL) {
+                        for (int oi = g_draw_pos + 1; oi < WIN_TOTAL; oi++) {
+                            struct window *aw = &wins[order[oi]];
+                            if (!aw->open || aw->min || aw == w) continue;
+                            if (aw->desktop != -1 && aw->desktop != current_desktop) continue;
+                            if (above_n >= WIN_TOTAL) break;
+                            above_rects[above_n * 4 + 0] = aw->x;
+                            above_rects[above_n * 4 + 1] = aw->y;
+                            above_rects[above_n * 4 + 2] = aw->w;
+                            above_rects[above_n * 4 + 3] = aw->h;
+                            above_n++;
+                        }
+                        if (above_n > 0) above = scene_prev;
+                    }
+                    gfx_local_backdrop_ex(NULL, 0, above, above_rects, above_n,
+                                          x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
+                                          mx0, my0, mx1, my1,
+                                          mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
+                                          SW);
                     local_ok = 1;
+                    {
+                        static int fr_r[2] = { -1, -1 }, fr_a[2] = { -1, -1 };
+                        static char fr_win[2][64];
+                        int ci = console ? 1 : 0;
+                        const char *wt = w->title ? w->title : "";
+                        if (wblur != fr_r[ci] || above_n != fr_a[ci] || strcmp(fr_win[ci], wt) != 0) {
+                            int wi = 0;
+                            while (wt[wi] && wi < 62) { fr_win[ci][wi] = wt[wi]; wi++; }
+                            fr_win[ci][wi] = '\0';
+                            fr_r[ci] = wblur; fr_a[ci] = above_n;
+                            serial_write(console ? "wm: acrylic local backdrop fullres r="
+                                                 : "wm: mica local backdrop fullres r=");
+                            serial_write_dec((uint64_t)wblur);
+                            serial_write(" above=");
+                            serial_write_dec((uint64_t)above_n);
+                            serial_write("\n");
+                        }
+                    }
                 }
             }
         }
@@ -4327,6 +4902,8 @@ static void draw_window(struct window *w, int front)
                 gfx_blit_surface(mica_bg + (uint32_t)fy * (uint32_t)mica_bg_w + (uint32_t)fx,
                                  fx, fy, fw, fh, mica_bg_w);
             } else {
+                if (!wall_blur_ready && wall != NULL && wall_w > 0 && wall_h > 0)
+                    wall_blur_build(wall_w, wall_h);
                 const uint32_t *wsrc = wall_blur_ready ? wall_blur : wall;
                 if (wsrc != NULL && wall_w > 0 && wall_h > 0) {
                     for (int row = 0; row < fh; row++) {
@@ -4510,6 +5087,8 @@ static void draw_window(struct window *w, int front)
                         gfx_blit_surface(mica_bg + (uint32_t)ty * (uint32_t)mica_bg_w + (uint32_t)tx,
                                          tx, ty, bw, bh, mica_bg_w);
                 } else {
+                    if (!wall_blur_ready && wall != NULL && wall_w > 0 && wall_h > 0)
+                        wall_blur_build(wall_w, wall_h);
                     const uint32_t *wsrc2 = wall_blur_ready ? wall_blur : wall;
                     if (wsrc2 != NULL && wall_w > 0 && wall_h > 0) {
                         int sx = tx % wall_w; if (sx < 0) sx += wall_w;
@@ -5549,14 +6128,228 @@ static void draw_tray_hidden(int W, int H)
  * and an empty agenda. Acrylic card in the same language as the taskbar. */
 /* Panneau Widgets rendu depuis /System/ui/widgets.html + /etc/theme.css par
  * le moteur C++ HtmlDoc (lot 7). */
-/* Weather summary for the Widgets board: the last real reading cached by the
- * Météo app (city + temperature) when present, otherwise an explicit offline
- * line with the configured city. */
+/* Weather for the Widgets board: a real HTTPS request to Open-Meteo
+ * (geocoding then forecast, or the URL written in weather.url for tests),
+ * with the last Météo cache as an honest offline fallback. */
+#define WG_WX_DEST "net/widgets-weather.json"
+#define WG_WX_GEO_DEST "net/widgets-geo.json"
+static int wg_wx_state;        /* 0 idle, 1 geo fetch, 2 forecast fetch, 3 ready, 4 offline */
+static int wg_wx_net_ok;
+static uint64_t wg_wx_t0;
+static char wg_wx_city[48], wg_wx_temp[16];
+static int wg_wx_code = -1;
+static char wg_wx_url[384], wg_wx_geo[256];
+static void widgets_weather_start(void);
+static void wg_copy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+static int wg_read_file(const char *path, char *buf, int cap)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0;
+    for (;;) {
+        if (n >= cap - 1) break;
+        int64_t r = vfs_read((int)fd, buf + n, (uint64_t)(cap - 1 - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    buf[n] = '\0';
+    return n;
+}
+static int wg_append(char *dst, int pos, int cap, const char *src)
+{
+    while (src && *src && pos < cap - 1) dst[pos++] = *src++;
+    dst[pos] = '\0';
+    return pos;
+}
+static void wg_build_geo_url(const char *city)
+{
+    int n = wg_append(wg_wx_geo, 0, (int)sizeof wg_wx_geo,
+                      "https://geocoding-api.open-meteo.com/v1/search?name=");
+    for (int i = 0; city[i] && n < (int)sizeof wg_wx_geo - 16; i++) {
+        unsigned char c = (unsigned char)city[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            wg_wx_geo[n++] = (char)c;
+        } else if (c == ' ') {
+            wg_wx_geo[n++] = '%'; wg_wx_geo[n++] = '2'; wg_wx_geo[n++] = '0';
+        } else {
+            static const char hex[] = "0123456789ABCDEF";
+            wg_wx_geo[n++] = '%'; wg_wx_geo[n++] = hex[(c >> 4) & 15];
+            wg_wx_geo[n++] = hex[c & 15];
+        }
+    }
+    wg_wx_geo[n] = '\0';
+}
+static const char *wg_find(const char *hay, const char *needle, const char *end)
+{
+    int nl = (int)strlen(needle);
+    for (const char *p = hay; p < end && *p; p++) {
+        if (p + nl > end) break;
+        int k = 0; while (k < nl && p[k] == needle[k]) k++;
+        if (k == nl) return p;
+    }
+    return 0;
+}
+static int wg_token(const char *obj, const char *end, const char *key,
+                    char *out, int cap)
+{
+    char pat[64]; int n = 0;
+    while (key[n] && n < 50) { pat[n] = key[n]; n++; }
+    pat[n++] = '"'; pat[n++] = ':'; pat[n] = '\0';
+    const char *p = wg_find(obj, pat, end);
+    if (!p) return 0;
+    p += n;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    int o = 0;
+    if (*p == '"') {
+        p++;
+        while (p < end && *p != '"' && o < cap - 1) out[o++] = *p++;
+    } else {
+        while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\n' && *p != '\r' && o < cap - 1) out[o++] = *p++;
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+static void widgets_weather_offline(const char *why)
+{
+    wg_wx_state = 4;
+    serial_write("wm: widgets weather offline ");
+    serial_write(why);
+    serial_write("\n");
+}
+static void widgets_weather_start(void)
+{
+    if (wg_wx_state == 1 || wg_wx_state == 2) return;
+    if (!net_resolved()) { widgets_weather_offline("net"); return; }
+    if (net_fetch_busy()) { widgets_weather_offline("busy"); return; }
+    char tmp[256];
+    int n = wg_read_file("weather.url", tmp, (int)sizeof tmp);
+    if (n > 0) {
+        int a = 0, b = n;
+        while (a < b && (tmp[a] == ' ' || tmp[a] == '\t' || tmp[a] == '\r' || tmp[a] == '\n')) a++;
+        while (b > a && (tmp[b - 1] == ' ' || tmp[b - 1] == '\t' || tmp[b - 1] == '\r' || tmp[b - 1] == '\n')) b--;
+        int k = 0;
+        while (a < b && k < (int)sizeof wg_wx_url - 1) wg_wx_url[k++] = tmp[a++];
+        wg_wx_url[k] = '\0';
+        if (k > 0) {
+            if (!net_start_https(wg_wx_url, WG_WX_DEST)) { widgets_weather_offline("busy"); return; }
+            wg_wx_state = 2;
+            wg_wx_t0 = timer_ticks();
+            serial_write("wm: widgets weather fetch ");
+            serial_write(wg_wx_url);
+            serial_write(" source=net\n");
+            return;
+        }
+    }
+    const char *city = settings_weather_city();
+    if (!city || !city[0]) city = "Lille";
+    wg_copy(wg_wx_city, (int)sizeof wg_wx_city, city);
+    wg_build_geo_url(city);
+    if (!net_start_https(wg_wx_geo, WG_WX_GEO_DEST)) { widgets_weather_offline("busy"); return; }
+    wg_wx_state = 1;
+    wg_wx_t0 = timer_ticks();
+    serial_write("wm: widgets weather fetch ");
+    serial_write(wg_wx_geo);
+    serial_write(" source=net\n");
+}
+/* Drive the Widgets weather request from the idle loop. Returns 1 when the
+ * displayed reading changed (a repaint is due). */
+static int widgets_weather_tick(void)
+{
+    if (wg_wx_state != 1 && wg_wx_state != 2) return 0;
+    int t = (int)timer_ticks();
+    if (net_fetch_busy()) {
+        if (t - (int)wg_wx_t0 > 4500) {
+            widgets_weather_offline("timeout");
+            return 1;
+        }
+        return 0;
+    }
+    if (wg_wx_state == 1) {
+        static char body[4096];
+        int n = wg_read_file(WG_WX_GEO_DEST, body, (int)sizeof body);
+        const char *end = body + (n > 0 ? n : 0);
+        const char *res = n > 0 ? wg_find(body, "\"results\":[", end) : 0;
+        char name[40], lat[24], lon[24];
+        if (!res || !wg_token(res, end, "name", name, sizeof name) ||
+            !wg_token(res, end, "latitude", lat, sizeof lat) ||
+            !wg_token(res, end, "longitude", lon, sizeof lon)) {
+            widgets_weather_offline("data");
+            return 1;
+        }
+        wg_copy(wg_wx_city, (int)sizeof wg_wx_city, name);
+        int u = wg_append(wg_wx_url, 0, (int)sizeof wg_wx_url,
+                          "https://api.open-meteo.com/v1/forecast?latitude=");
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, lat);
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, "&longitude=");
+        u = wg_append(wg_wx_url, u, (int)sizeof wg_wx_url, lon);
+        wg_append(wg_wx_url, u, (int)sizeof wg_wx_url,
+                  "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
+                  "&timezone=auto&forecast_days=1");
+        if (!net_start_https(wg_wx_url, WG_WX_DEST)) {
+            widgets_weather_offline("busy");
+            return 1;
+        }
+        wg_wx_state = 2;
+        wg_wx_t0 = timer_ticks();
+        serial_write("wm: widgets weather fetch ");
+        serial_write(wg_wx_url);
+        serial_write(" source=net\n");
+        return 0;
+    }
+    {
+        struct wc_net_status nst;
+        net_status_info(&nst);
+        if (!nst.done || !nst.ok) {
+            widgets_weather_offline(nst.done ? "unreach" : "net");
+            return 1;
+        }
+    }
+    static char body[8192];
+    int n = wg_read_file(WG_WX_DEST, body, (int)sizeof body);
+    const char *end = body + (n > 0 ? n : 0);
+    const char *cur = n > 0 ? wg_find(body, "\"current\":{", end) : 0;
+    char temp[16], codebuf[8];
+    if (!cur || !wg_token(cur, end, "temperature_2m", temp, sizeof temp)) {
+        widgets_weather_offline("data");
+        return 1;
+    }
+    if (!wg_token(cur, end, "weather_code", codebuf, sizeof codebuf)) codebuf[0] = '\0';
+    int code = 0;
+    for (const char *q = codebuf; *q; q++)
+        if (*q >= '0' && *q <= '9') code = code * 10 + (*q - '0');
+    wg_copy(wg_wx_temp, (int)sizeof wg_wx_temp, temp);
+    wg_wx_code = code;
+    wg_wx_net_ok = 1;
+    wg_wx_state = 3;
+    if (wg_wx_city[0] == '\0') wg_copy(wg_wx_city, (int)sizeof wg_wx_city, settings_weather_city());
+    serial_write("wm: widgets weather net ");
+    serial_write(wg_wx_city);
+    serial_write(" ");
+    serial_write(wg_wx_temp);
+    serial_write(" C code=");
+    serial_write_dec((uint64_t)wg_wx_code);
+    serial_write("\n");
+    return 1;
+}
+
 static void widgets_weather_line(char *out, int cap)
 {
     char b[768], city[48], temp[16];
     int code = -1;
     city[0] = temp[0] = '\0';
+    if (wg_wx_net_ok && wg_wx_temp[0]) {
+        wg_copy(city, (int)sizeof city, wg_wx_city[0] ? wg_wx_city : settings_weather_city());
+        wg_copy(temp, (int)sizeof temp, wg_wx_temp);
+        code = wg_wx_code;
+    } else {
     int n = state_load("/weather-cache.ini", b, (int)sizeof b - 1);
     if (n > 0) {
         b[n] = '\0';
@@ -5581,6 +6374,7 @@ static void widgets_weather_line(char *out, int cap)
         const char *cfg = settings_weather_city();
         int k = 0; while (cfg && cfg[k] && k < (int)sizeof city - 1) { city[k] = cfg[k]; k++; }
         city[k] = '\0';
+    }
     }
     int o = 0;
     for (int k = 0; city[k] && o < cap - 1; k++) out[o++] = city[k];
@@ -5678,9 +6472,15 @@ static void draw_widgets(int W, int H)
         (void)rtc_fmt_date(dt, (int)sizeof dt);
         widgets_weather_line(wxline, (int)sizeof wxline);
         widgets_agenda_line(agline, (int)sizeof agline);
-        static int wlog_done = 0;
-        if (!wlog_done) {
-            wlog_done = 1;
+        static char wlog_last[320];
+        char wlog_key[320]; int wk = 0;
+        for (int k = 0; wxline[k] && wk < 150; k++) wlog_key[wk++] = wxline[k];
+        wlog_key[wk++] = '|';
+        for (int k = 0; agline[k] && wk < 318; k++) wlog_key[wk++] = agline[k];
+        wlog_key[wk] = '\0';
+        if (strcmp(wlog_last, wlog_key) != 0) {
+            int k = 0; while (wlog_key[k] && k < 319) { wlog_last[k] = wlog_key[k]; k++; }
+            wlog_last[k] = '\0';
             serial_write("wm: widgets weather ");
             serial_write(wxline);
             serial_write("\n");
@@ -7143,7 +7943,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_TERM)
         return 8;
     if (ctx_kind == CTX_ICON)
-        return 4;
+        return (ctx_icon >= 0 && icons[ctx_icon].win == WIN_TRASH) ? 2 : 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 8;
     if (ctx_kind == CTX_DESKTOP)
@@ -7181,10 +7981,16 @@ static const char *ctx_label(int row)
         }
     }
     if (ctx_kind == CTX_ICON) {
+        if (icons[ctx_icon].win == WIN_TRASH) {
+            switch (row) {
+            case 0: return tr("open");
+            default: return tr("vider_la_corbeille");
+            }
+        }
         switch (row) {
         case 0: return tr("open");
         case 1: return tr("rename");
-        case 2: return (icons[ctx_icon].win == WIN_TRASH) ? tr("vider_la_corbeille") : tr("delete");
+        case 2: return tr("delete");
         default: return tr("proprietes");
         }
     }
@@ -7257,7 +8063,7 @@ static int ctx_row_disabled(int row)
     if (ctx_kind == CTX_DESKTOP_FILE)
         return row == 5 && fileclip_count() <= 0;
     if (ctx_kind == CTX_ICON)
-        return row == 2 && icons[ctx_icon].win == WIN_TRASH && trash_count() == 0;
+        return row == 1 && icons[ctx_icon].win == WIN_TRASH && trash_count() == 0;
     if (ctx_kind == CTX_TASKBAR) {
         int n = ctx_open_windows_n();
         if (row == 0) return n <= 0;
@@ -7782,6 +8588,20 @@ static void ctx_act_legacy(int row, int W, int H)
         return;
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
+        if (icons[idx].win == WIN_TRASH) {
+            if (trashwin_open_window() == 0) return;
+            if (row == 1) {
+                serial_write("trashwin: opened from menu empty\n");
+                tw_empty_open();
+            } else {
+                serial_write("wm: icon opened ");
+                serial_write(icons[idx].label);
+                serial_write("\n");
+                serial_write("trashwin: opened from icon\n");
+            }
+            painted_once = 0;
+            return;
+        }
         if (row == 0) {
             if (shell_icon_is_installer(idx)) {
                 open_installer_from_icon(idx);
@@ -7818,25 +8638,6 @@ static void ctx_act_legacy(int row, int W, int H)
             serial_write(rlab);
             serial_write("\n");
         } else if (row == 2) {
-            if (icons[idx].win == WIN_TRASH) {
-                if (trash_count() == 0) { painted_once = 0; return; }
-                /* open trash window and prompt */
-                wins[WIN_TRASH].open = 1;
-                wins[WIN_TRASH].min = 0;
-                wins[WIN_TRASH].anim_min = 0;
-                raise_window(WIN_TRASH);
-                {
-                    char bp[48]; int bi = 0;
-                    bp[bi++] = '/';
-                    const char *bn = tr("recycle_bin");
-                    for (int k = 0; bn[k] && bi < 46; k++) bp[bi++] = bn[k];
-                    bp[bi] = '\0';
-                    explorer_open_at(bp);
-                }
-                explorer_empty_prompt();
-                painted_once = 0;
-                return;
-            }
             icon_removed[idx] = 1;
             painted_once = 0;
             serial_write("wm: icone supprimee ");
@@ -9037,6 +9838,15 @@ static void handle_right_press(int mx, int my, int W, int H)
     ctx_place(mx, my, W, H);
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
+    if (ctx_kind == CTX_ICON && ctx_icon >= 0 && icons[ctx_icon].win == WIN_TRASH) {
+        serial_write("trashwin: menu open items=");
+        serial_write_dec((uint64_t)ctx_rows());
+        serial_write(" row0=");
+        serial_write(ctx_label(0));
+        serial_write(" row1=");
+        serial_write(ctx_label(1));
+        serial_write("\n");
+    }
     if (ctx_kind == CTX_DESKTOP)
         serial_write("wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser terminal proprietes\n");
     if (ctx_kind == CTX_DESKTOP_FILE) {
@@ -9770,7 +10580,8 @@ int desktop_typing(void)
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
                fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM ||
-               fk == WIN_TETRIS || fk == WIN_SOLITAIRE || fk == WIN_STORE);
+               fk == WIN_TETRIS || fk == WIN_SOLITAIRE || fk == WIN_STORE ||
+               fk == WIN_TRASH);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
@@ -10479,6 +11290,11 @@ int desktop_key_char(int ch)
     {
         int fid = focused();
         int fk = fid >= 0 ? wins[fid].kind : -1;
+        if (fk == WIN_TRASH) {
+            trashwin_key(ch);
+            painted_once = 0;
+            return 1;
+        }
         if (fk == WIN_WINCRAFT) {
             wincraft_key(ch);
             painted_once = 0;
@@ -12136,6 +12952,11 @@ void desktop_key(int ev)
         /* Escape closes the topmost menu or flyout first, the way Windows
          * does. The calendar is already dismissed at the top of this
          * function for every event, so it is not repeated here. */
+        if (focused() == WIN_TRASH && trashwin_confirm_open()) {
+            tw_empty_cancel();
+            serial_write("trashwin: key escape cancel\n");
+            break;
+        }
         int closed = 1;
         if (power_screen) { power_screen_cancel(); }
         else if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
@@ -13085,7 +13906,7 @@ static void draw_power_confirm(int W, int H)
     gfx_blend_rect(0, 0, W, H, C_BLACK, 120);
     gfx_fill(dx, dy, dw, dh, C_WHITE);
     gfx_round_rect(dx, dy, dw, dh, 8, C_CHROME_EDGE);
-    const char *msg = (power_confirm == 2) ? "Voulez-vous eteindre l'ordinateur ?" : "Voulez-vous redemarrer ?";
+    const char *msg = (power_confirm == 2) ? "Voulez-vous vraiment arrêter ?" : "Voulez-vous vraiment redémarrer ?";
     gfx_text_ui_bold(dx + 20, dy + 20, msg, C_INK);
     /* Oui button */
     int bx = dx + 40, by = dy + 70;
@@ -14285,6 +15106,7 @@ static void handle_press(int mx, int my, int W, int H)
             painted_once = 0;
             klog(widgets_open ? "wm: widgets opened" : "wm: widgets closed");
             serial_write(widgets_open ? "wm: widgets opened\n" : "wm: widgets closed\n");
+            if (widgets_open) widgets_weather_start();
             return;
         }
         /* Notification area targets, each on its painted slot: chevron for the
@@ -14658,6 +15480,8 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_CALC)
             calcwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_TRASH)
+            trashwin_click(mx, my, w->x, w->y, w->w, w->h);
         else if (w->kind == WIN_NOTE) {
             notewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
@@ -14955,6 +15779,17 @@ static void handle_press(int mx, int my, int W, int H)
                 painted_once = 0;
                 return;
             }
+            if (w->kind == WIN_TRASH) {
+                trashwin_open_window();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                serial_write("trashwin: opened from icon\n");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
             if (desktop_open_icon_app(i)) {
                 klog("wm: %s opened from icon", icons[i].label);
                 klog("wm: window opened from icon");
@@ -15077,7 +15912,7 @@ static void layout(void)
 
     /* Closed by default: it exists to prove a desktop icon can open a
      * window, which is how a window comes back after being closed. */
-    wins[WIN_TRASH].w = 360;  wins[WIN_TRASH].h = 230;
+    wins[WIN_TRASH].w = 640;  wins[WIN_TRASH].h = 450;
     wins[WIN_TRASH].x = (W - wins[WIN_TRASH].w) / 2;
     wins[WIN_TRASH].y = H - TASKBAR_H - wins[WIN_TRASH].h - 90;
     wins[WIN_TRASH].title = tr("recycle_bin");
@@ -17641,6 +18476,7 @@ static void tb_render_preview(int id)
     pv.anim_open = 0; pv.anim_min = 0; pv.paint_slide = 0; pv.paint_close = 0;
     gfx_set_target(tb_preview_buf, pv.w, pv.h);
     gfx_fill(0, 0, pv.w, pv.h, C_WHITE);
+    g_draw_pos = WIN_TOTAL;
     draw_window(&pv, 1);
     gfx_set_target(NULL, 0, 0);
     for (int y = 0; y < 150; y++) {
@@ -18748,6 +19584,7 @@ void desktop_frame(void)
     int photo_tick = photowin_tick();
     int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
+    int widget_tick = widgets_weather_tick();
     int rec_tick = recorder_tick();
     int snip_tick = snipwin_tick();
     int cal_tick = calendarwin_tick();
@@ -18765,7 +19602,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || clock_ctx_open || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || todo_tick || clock_tick || camera_tick || phone_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || widget_tick || rec_tick || snip_tick || cal_tick || todo_tick || clock_tick || camera_tick || phone_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tray_hidden_open != prev_tray_hidden_open)
@@ -19101,6 +19938,7 @@ void desktop_frame(void)
             shown.y = ty;
             shown.w = tw;
             shown.h = th;
+            g_draw_pos = WIN_TOTAL;
             draw_window(&shown, 0);
             continue;
         }
@@ -19128,6 +19966,7 @@ void desktop_frame(void)
             shown.y = ty;
             shown.w = tw;
             shown.h = th;
+            g_draw_pos = WIN_TOTAL;
             draw_window(&shown, 0);
             continue;
         }
@@ -19140,8 +19979,11 @@ void desktop_frame(void)
             w->paint_slide = window_slide(w);
         struct window shown = *w;
         shown.y += w->paint_slide;
+        g_draw_pos = 0;
+        for (int oi = 0; oi < WIN_TOTAL; oi++) if (order[oi] == (int)(w - wins)) { g_draw_pos = oi; break; }
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
+    g_draw_pos = WIN_TOTAL;
 
     { static int m; if (!m) { m = 1; perf_mark("winpaint"); } }
     if (!fullscreen_program_active() && !fullscreen_photo_active() &&
@@ -19716,6 +20558,7 @@ void desktop_frame(void)
             perf_mark("compose");
         }
     }
+    scene_prev_capture(W, H);
     gfx_reset_clip();
 
     serial_write("gfx: flip ");

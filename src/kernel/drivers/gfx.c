@@ -420,6 +420,27 @@ uint32_t gfx_read_pixel(int x, int y)
     return fb[(uint32_t)y * stride_px + (uint32_t)x];
 }
 
+void gfx_copy_out(uint32_t *dst, int dst_stride, int x, int y, int w, int h)
+{
+    if (dst == NULL || dst_stride <= 0 || w <= 0 || h <= 0)
+        return;
+    int W = gfx_width(), H = gfx_height();
+    if (x < 0) { w += x; dst += -x; x = 0; }
+    if (y < 0) { h += y; dst += (uint32_t)(-y) * (uint32_t)dst_stride; y = 0; }
+    if (x + w > W) w = W - x;
+    if (y + h > H) h = H - y;
+    if (w <= 0 || h <= 0)
+        return;
+    const uint32_t *src = tgt != NULL ? tgt + (uint32_t)y * (uint32_t)tgt_stride
+                                      : (const uint32_t *)(fb + (uint32_t)y * stride_px);
+    int st = tgt != NULL ? tgt_stride : (int)stride_px;
+    for (int row = 0; row < h; row++) {
+        uint32_t *d = dst + (uint32_t)row * (uint32_t)dst_stride;
+        const uint32_t *s = src + (uint32_t)row * (uint32_t)st + (uint32_t)x;
+        for (int col = 0; col < w; col++) d[col] = s[col];
+    }
+}
+
 void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha)
 {
     if (fb == NULL || w <= 0 || h <= 0)
@@ -1148,8 +1169,26 @@ static void text_atlas_scaled(int x, int y, const char *s, uint32_t rgb,
 static int text_atlas_scaled_width(const char *s,
                                    const struct ui_glyph *tab, int count, int pct);
 
+static int gfx_text_bad(const char *s, const char *fn, void *ra)
+{
+    if (s == NULL)
+        return 1;
+    if ((uint64_t)(uintptr_t)s >= 0xffffffff80000000ULL)
+        return 0;
+    serial_write("gfx: bad text ptr ");
+    serial_write_hex((uint64_t)(uintptr_t)s);
+    serial_write(" fn=");
+    serial_write(fn);
+    serial_write(" ra=");
+    serial_write_hex((uint64_t)(uintptr_t)ra);
+    serial_write("\n");
+    return 1;
+}
+
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
 {
+    if (gfx_text_bad(s, "ui", __builtin_return_address(0)))
+        return;
     if (ui_text_scale != 100) {
         text_atlas_scaled(x, y, s, rgb, uifont_glyphs, uifont_glyph_count,
                           uifont_bitmap, ui_text_scale);
@@ -1484,6 +1523,8 @@ void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb)
     char buf[160];
     int n = 0;
 
+    if (gfx_text_bad(s, "ell", __builtin_return_address(0)))
+        return;
     if (maxw <= 0)
         return;
     if (gfx_text_ui_width(s) <= maxw) {
@@ -1656,11 +1697,20 @@ static void gfx_blur_buffer_gauss(uint32_t *buf, int w, int h, int r)
     }
 }
 
-void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
-                        int bx0, int by0, int bx1, int by1,
-                        uint32_t *dst, int dst_stride)
+void gfx_local_backdrop_ex(const uint32_t *src, int src_stride,
+                           const uint32_t *above, const int *above_rects,
+                           int above_n,
+                           int x, int y, int w, int h, int offx, int offy,
+                           int bx0, int by0, int bx1, int by1,
+                           uint32_t *dst, int dst_stride)
 {
-    if (tgt == NULL || dst == NULL || w <= 0 || h <= 0 || dst_stride <= 0)
+    if (dst == NULL || w <= 0 || h <= 0 || dst_stride <= 0)
+        return;
+    if (src == NULL) {
+        if (tgt == NULL) return;
+        src = tgt; src_stride = tgt_stride;
+    }
+    if (src_stride <= 0)
         return;
     int SW = gfx_width(), SH = gfx_height();
     if (SW <= 0 || SH <= 0)
@@ -1674,80 +1724,73 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
     if (bx1 <= bx0) { bx0 = 0; bx1 = SW; }
     if (by1 <= by0) { by0 = 0; by1 = SH; }
 
-    /* Two low-resolution cells of margin on every side: the Gaussian reads
-     * real pixels outside the window rectangle instead of smearing its own
-     * clamped edge, and the upscale blends four cells so a moved or resized
-     * window shows no block steps. */
-    int lw = ((w + 3) >> 2) + 4, lh = ((h + 3) >> 2) + 4;
+    int r = blur_radius;
+    if (r < 1) r = 1;
+    if (r > 12) r = 12;
+    int mar = r;
+    /* Full resolution: one pixel of margin per blur radius, so the Gaussian
+     * reads real pixels outside the window rectangle instead of smearing its
+     * own clamped edge. */
+    int lw = w + 2 * mar, lh = h + 2 * mar;
     if (lw <= 0 || lh <= 0 || lw > 2048 || lh > 2048)
         return;
 
     /* Reused across frames so the compositor never allocates per window. */
-    static uint32_t *low;
-    static int low_cap;
+    static uint32_t *full;
+    static int full_cap;
     int need = lw * lh;
-    if (need > low_cap) {
-        uint32_t *nl = (uint32_t *)kmalloc((size_t)need * 4);
-        if (nl == NULL)
+    if (need > full_cap) {
+        uint32_t *nf = (uint32_t *)kmalloc((size_t)need * 4);
+        if (nf == NULL)
             return;
-        if (low != NULL)
-            kfree(low);          /* growing the cache must not leak the old one */
-        low = nl;
-        low_cap = need;
+        if (full != NULL)
+            kfree(full);
+        full = nf;
+        full_cap = need;
     }
 
-    /* Windows 11 background offset: sample the composed pixels shifted by
-     * the parallax offset (window x/4, y/4), then blur with a real Gaussian. */
     for (int row = 0; row < lh; row++) {
-        int sy = y - 8 + (row << 2) - offy;
+        int sy = y - mar + row - offy;
         if (sy < by0) sy = by0;
         if (sy >= by1) sy = by1 - 1;
-        const uint32_t *src = tgt + (uint32_t)sy * (uint32_t)tgt_stride;
-        uint32_t *lrow = low + (uint32_t)row * (uint32_t)lw;
+        const uint32_t *srow = src + (uint32_t)sy * (uint32_t)src_stride;
+        const uint32_t *arow = (above != NULL && above_n > 0)
+                                   ? above + (uint32_t)sy * (uint32_t)SW : NULL;
+        uint32_t *lrow = full + (uint32_t)row * (uint32_t)lw;
         for (int col = 0; col < lw; col++) {
-            int sx = x - 8 + (col << 2) - offx;
+            int sx = x - mar + col - offx;
             if (sx < bx0) sx = bx0;
             if (sx >= bx1) sx = bx1 - 1;
-            lrow[col] = src[sx];
+            uint32_t v = srow[sx];
+            if (arow != NULL) {
+                for (int k = 0; k < above_n; k++) {
+                    int ax = above_rects[k * 4], ay = above_rects[k * 4 + 1];
+                    int aw = above_rects[k * 4 + 2], ah = above_rects[k * 4 + 3];
+                    if (sx >= ax && sx < ax + aw && sy >= ay && sy < ay + ah) {
+                        v = arow[sx];
+                        break;
+                    }
+                }
+            }
+            lrow[col] = v;
         }
     }
-    /* Quarter-res blur radius: preset 2/4/6/8/10 map to 2/3/4/5/6 so each
-     * per-app radius keeps a distinct, clearly visible blur (0.1.862: the
-     * old /4 rounding made 2 and 4 look nearly identical on screen). */
-    int lr = (blur_radius / 2) + 1;
-    if (lr < 1) lr = 1;
-    if (lr > 12) lr = 12;
-    gfx_blur_buffer_gauss(low, lw, lh, lr);
+    gfx_blur_buffer_gauss(full, lw, lh, r);
 
     for (int row = 0; row < h; row++) {
-        /* The two low cells are 4 px apart: the fractional position inside a
-         * cell is ((row + 8) & 3) / 4, in 1/64 units (0, 16, 32, 48). Shifting
-         * it by 6 overflowed the 0..64 weights and turned the underflow into
-         * coloured noise, most visible in the Mica title strip. */
-        int fy = ((row + 8) & 3) << 4;
-        int ry = (row + 8) >> 2;
-        const uint32_t *r0 = low + (uint32_t)ry * (uint32_t)lw;
-        const uint32_t *r1 = r0 + lw;
+        const uint32_t *srow = full + (uint32_t)(row + mar) * (uint32_t)lw + mar;
         uint32_t *drow = dst + (uint32_t)row * (uint32_t)dst_stride;
-        for (int col = 0; col < w; col++) {
-            int fx = ((col + 8) & 3) << 4;
-            int cx = (col + 8) >> 2;
-            uint32_t a = r0[cx], b = r0[cx + 1];
-            uint32_t c = r1[cx], d = r1[cx + 1];
-            uint32_t top = 0, bot = 0, out = 0;
-            for (int sh = 0; sh <= 16; sh += 8) {
-                uint32_t av = (a >> sh) & 0xFF, bv = (b >> sh) & 0xFF;
-                uint32_t cv = (c >> sh) & 0xFF, dv = (d >> sh) & 0xFF;
-                uint32_t t = av * (64 - fx) + bv * fx;
-                uint32_t u = cv * (64 - fx) + dv * fx;
-                top = (t * (64 - fy) + u * fy) >> 12;
-                bot = top; /* keep the compiler from reordering channels */
-                out |= (top & 0xFF) << sh;
-                (void)bot;
-            }
-            drow[col] = out;
-        }
+        for (int col = 0; col < w; col++)
+            drow[col] = srow[col];
     }
+}
+
+void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
+                        int bx0, int by0, int bx1, int by1,
+                        uint32_t *dst, int dst_stride)
+{
+    gfx_local_backdrop_ex(NULL, 0, NULL, NULL, 0, x, y, w, h, offx, offy,
+                          bx0, by0, bx1, by1, dst, dst_stride);
 }
 
 /* --- back buffer, clip, and flip ------------------------------------- */

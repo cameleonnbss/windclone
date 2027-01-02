@@ -40,6 +40,7 @@ extern void wcui_draw_screen(int screen, int x, int y, int w, int h,
                              int health, int hunger, int night);
 extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
+extern void wcui_set_effects(int strength_ticks, int speed_ticks);
 extern void wcui_pointer_hint(int x, int y, int w, int h);
 extern void wcui_damage_flash(int x, int y, int w, int h, int strength);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
@@ -237,6 +238,8 @@ enum {
     T_NETHER_BRICKS, T_NETHER_FENCE,
     /* lot 0.1.893: lapis ore and nether wart (tints of CC0 baked tiles) */
     T_LAPIS_ORE, T_NETHER_WART,
+    /* lot 0.1.944: brewing stand tile (colour shift of the CC0 cobble) */
+    T_BREWING_STAND,
     TEX_COUNT
 };
 
@@ -385,6 +388,8 @@ static void init_bdef(void)
      * nether wart plant (crossed quads, harvested with any tool) */
     bdef[WC_B_LAPIS_ORE] = (struct blockdef){ T_LAPIS_ORE, T_LAPIS_ORE, T_LAPIS_ORE, 1, 25 };
     bdef[WC_B_NETHER_WART] = (struct blockdef){ T_NETHER_WART, T_NETHER_WART, T_NETHER_WART, 0, 1 };
+    /* lot 0.1.944: brewing stand (stone base, pickaxe speed) */
+    bdef[WC_B_BREWING_STAND] = (struct blockdef){ T_BREWING_STAND, T_BREWING_STAND, T_BREWING_STAND, 1, 4 };
 }
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -964,13 +969,14 @@ static void gen_nether_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed)
             if (h <= NETHER_LAVA_Y + 1 &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 41, seed) & 3) == 0)
                 world[widx(lx, h, lz)] = WC_B_SOUL_SAND;
-            /* lot 0.1.893: nether wart grows on soul sand in the Nether
-             * (one soul sand column in 32 carries the plant above it) */
+            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
+                world[widx(lx, y, lz)] = WC_B_LAVA;
+            /* lot 0.1.897: nether wart grows on soul sand in the Nether
+             * (one soul sand column in 32 carries the plant above it). It is
+             * placed after the lava fill so the plant is not overwritten. */
             if (world[widx(lx, h, lz)] == WC_B_SOUL_SAND && h + 1 < WY &&
                 (hash_u32((uint32_t)x, (uint32_t)z, 61, seed) & 31) == 0)
                 world[widx(lx, h + 1, lz)] = WC_B_NETHER_WART;
-            for (int y = h + 1; y <= NETHER_LAVA_Y && y < WY; y++)
-                world[widx(lx, y, lz)] = WC_B_LAVA;
             for (int y = ceil; y < WY - 1; y++)
                 world[widx(lx, y, lz)] = WC_B_NETHERRACK;
             uint32_t rg = hash_u32((uint32_t)x, (uint32_t)z, 53, seed);
@@ -1414,18 +1420,21 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
      * (Minecraft rule): sky light is the cool daylight/moonlight term, block
      * light adds its own warm torch/lava colour on top, both clamped. */
     int s = (sky * dayl) / LIGHT_MAX_TOP;
-    if (s > 232) s = 232;
+    if (s > 240) s = 240;
+    /* lot 0.1.934: the sky term is cool (blue slightly above red), the block
+     * term is warm amber (torch/lava). Channels are kept up to 383 instead
+     * of being clamped to 255 one by one, so a bright sky plus a torch keeps
+     * its hue (the face brightness clamps later); the caller turns this into
+     * a per-face RGB colour factor. */
+    int sr = (s * 236) >> 8, sg = (s * 244) >> 8, sb = s;
     int br = blk * 18, bg = blk * 15, bb = blk * 9;
-    if (br > 255) br = 255;
-    if (bg > 255) bg = 255;
-    if (bb > 255) bb = 255;
-    int r = s + br, g = s + bg, b = s + bb;
+    int r = sr + br, g = sg + bg, b = sb + bb;
     if (r < 6) r = 6;
     if (g < 6) g = 6;
     if (b < 8) b = 8;
-    if (r > 255) r = 255;
-    if (g > 255) g = 255;
-    if (b > 255) b = 255;
+    if (r > 383) r = 383;
+    if (g > 383) g = 383;
+    if (b > 383) b = 383;
     *lr = r; *lg = g; *lb = b;
 }
 
@@ -1461,8 +1470,9 @@ static uint32_t title_bg[256 * 256];
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_DIAMOND_BOOTS - WC_I_STICK + 1 &&
                                   WC_I_NETHER_WART == WC_I_DIAMOND_BOOTS + 1 &&
-                                  WC_ITEM_COUNT == WC_I_NETHER_WART + 1 &&
-                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 69) ? 1 : -1];
+                                  WC_I_GLASS_BOTTLE == WC_I_NETHER_WART + 1 &&
+                                  WC_I_REDSTONE_DUST + 1 == WC_ITEM_COUNT &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 80) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 16x16 tile: level 1 is 8x8, level 2 4x4, level 3 2x2
@@ -1548,7 +1558,8 @@ static void render_log(void)
     /* 0.1.886: fidelity lot (smooth light, distance fog, texture sharpness) */
     serial_write("wincraft: render light smooth corners sky+block ao4\n");
     serial_write("wincraft: render tex ssaa bilinear mip0 sharp\n");
-    serial_write("wincraft: render fog distance 60pct horizon\n");
+    serial_write("wincraft: render fog distance 64pct horizon\n");
+    serial_write("wincraft: render light color face sky cool block warm\n");
     serial_write("wincraft: render prof sky clear blocks liquid entities resolve ticks10ms\n");
 }
 
@@ -1621,6 +1632,59 @@ static void gen_textures(void)
     tex_tint(T_NETHER_WART, T_TALL_GRASS, 300, 80, 110);
     for (int i = 0; i < 256; i++)
         item_tex[WC_I_NETHER_WART - WC_BLOCK_COUNT][i] = tex_atlas[T_NETHER_WART][i];
+    /* lot 0.1.944: brewing stand (pale stone shift of the CC0 cobble tile)
+     * and the potion icon set. The bottle, sugar, ghast tear and redstone
+     * dust sprites are small procedural 16x16 icons written straight into
+     * item_tex, like the lever and redstone torch sprites above; no new
+     * artwork is added. */
+    tex_tint(T_BREWING_STAND, T_COBBLE, 250, 248, 245);
+    {
+        static const uint32_t liquid[6] = { 0x000000, 0x3A6CE0, 0x8A4AC8, 0xE84A6A, 0x9A3030, 0x30B8E8 };
+        static const int potion_item[6] = { WC_I_GLASS_BOTTLE, WC_I_POTION_WATER,
+            WC_I_POTION_AWKWARD, WC_I_POTION_HEALING, WC_I_POTION_STRENGTH, WC_I_POTION_SPEED };
+        for (int k = 0; k < 6; k++) {
+            uint32_t *d = item_tex[potion_item[k] - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 1; y < 5; y++) for (int x = 6; x < 10; x++) d[y * 16 + x] = 0xC8DCE8;
+            for (int x = 5; x < 11; x++) { d[5 * 16 + x] = 0xC8DCE8; d[6 * 16 + x] = 0xC8DCE8; }
+            for (int y = 7; y < 15; y++) { d[y * 16 + 4] = 0xC8DCE8; d[y * 16 + 11] = 0xC8DCE8; }
+            for (int x = 5; x < 11; x++) d[14 * 16 + x] = 0xC8DCE8;
+            for (int y = 8; y < 14; y++) for (int x = 5; x < 11; x++)
+                d[y * 16 + x] = liquid[k] ? liquid[k] : 0xE8F4FA;
+            if (liquid[k]) for (int y = 9; y < 12; y++) d[y * 16 + 6] = 0xFFF0F0;
+            if (potion_item[k] != WC_I_GLASS_BOTTLE && k > 0) d[7 * 16 + 8] = 0xFFD840;
+        }
+        static const int long_item[2] = { WC_I_POTION_STRENGTH_LONG, WC_I_POTION_SPEED_LONG };
+        static const int src_item[2] = { WC_I_POTION_STRENGTH, WC_I_POTION_SPEED };
+        for (int k = 0; k < 2; k++) {
+            uint32_t *d = item_tex[long_item[k] - WC_BLOCK_COUNT];
+            const uint32_t *q = item_tex[src_item[k] - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = q[i];
+            d[2 * 16 + 7] = 0xFFD840; d[2 * 16 + 8] = 0xFFD840;
+        }
+        {
+            uint32_t *d = item_tex[WC_I_SUGAR - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 8; y < 15; y++) for (int x = 4 + (14 - y) / 2; x < 12 - (14 - y) / 2; x++)
+                d[y * 16 + x] = (y == 14 || x == 4 + (14 - y) / 2 || x == 11 - (14 - y) / 2) ? 0xC8C8D0 : 0xF8F8FF;
+        }
+        {
+            uint32_t *d = item_tex[WC_I_GHAST_TEAR - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 2; y < 15; y++) {
+                int w = y < 5 ? 1 : (y < 8 ? 3 : 4 - (y - 8) / 3);
+                if (w < 1) w = 1;
+                for (int x = 8 - w; x < 8 + w; x++)
+                    d[y * 16 + x] = (x == 8 - w || x == 7 + w || y == 2 || y == 14) ? 0xB8D8D0 : 0xF4FFF8;
+            }
+        }
+        {
+            uint32_t *d = item_tex[WC_I_REDSTONE_DUST - WC_BLOCK_COUNT];
+            for (int i = 0; i < 256; i++) d[i] = 0;
+            for (int y = 9; y < 15; y++) for (int x = 3 + (14 - y); x < 12 - (14 - y) / 2; x++)
+                d[y * 16 + x] = (y == 14 || x == 3 + (14 - y)) ? 0x901010 : 0xE02820;
+        }
+    }
     /* four wheat stages: young green to ripe golden, tinted from the CC0
      * tall grass tile, no new artwork */
     for (int st = 0; st < 4; st++) {
@@ -2105,6 +2169,9 @@ static fix step_x, step_z, step_acc;
 static int step_init;
 static int health = 20, hunger = 20;
 static int hunger_timer, regen_timer, hurt_flash;
+/* lot 0.1.944: potion effects, timers in hundredths of a second (100 Hz PIT);
+ * the serial logs and the HUD show game ticks (20 per second, /5) */
+static int fx_strength, fx_speed;
 /* survival: air bubbles (drowning), fire ticks (lava/fire), world spawn */
 static int air_meter = WC_SURV_AIR_MAX, air_timer, burn_ticks, burn_timer, was_in_water;
 static fix spawn_px, spawn_py, spawn_pz;
@@ -2545,6 +2612,7 @@ static void recentre_window(int ax, int az)
 
 static void respawn_player(void)
 {
+    fx_strength = 0; fx_speed = 0;
     if (!spawn_set) {
         if (spawn_ax < 0) {
             compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
@@ -3729,7 +3797,9 @@ static void compute_target(void)
      * near side of the liquid it meets; every other item aims at solid
      * blocks only (rays pass through water) */
     int sel = wcui_selected_item();
-    int fluids = sel == WC_I_BUCKET ? 3 :
+    /* lot 0.1.944: an empty glass bottle aims at a water source like the
+     * empty bucket, so it can be filled on a water block */
+    int fluids = (sel == WC_I_BUCKET || sel == WC_I_GLASS_BOTTLE) ? 3 :
                  (sel == WC_I_WATER_BUCKET || sel == WC_I_LAVA_BUCKET) ? 0 : 1;
     int hit = raycast(px, py + EYE_HEIGHT, pz, fx, fy, fz, 5 * FQ + FQ / 2,
                 fluids,
@@ -3739,6 +3809,80 @@ static void compute_target(void)
         target_hy = py + EYE_HEIGHT + fmul(fy, target_dist);
     }
 }
+
+/* Lot 0.1.894: same rules as wincraft_logic.hpp (Fortune multiplier and
+ * Silk Touch block list), kept local because the engine is plain C. */
+static int wc_fortune_mult_c(int lvl, uint32_t h)
+{
+    if (lvl <= 0) return 1;
+    return 1 + (int)(h % (uint32_t)(lvl + 1));
+}
+static int wc_silk_touch_block_c(int block)
+{
+    switch (block) {
+    case WC_B_STONE: case WC_B_GRASS: case WC_B_GLASS: case WC_B_ICE:
+    case WC_B_BOOKSHELF: case WC_B_GLOWSTONE: case WC_B_SANDSTONE:
+    case WC_B_COAL_ORE: case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_LAPIS_ORE:
+    case WC_B_NETHER_QUARTZ_ORE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static int wc_can_plant_wart_c(int target) { return target == WC_B_SOUL_SAND; }
+
+/* Lot 0.1.944: same potion rules as wincraft_logic.hpp, kept local because
+ * the engine is plain C. */
+enum { WC_FX_NONE_C = 0, WC_FX_HEAL_C, WC_FX_STRENGTH_C, WC_FX_SPEED_C };
+static int wc_potion_effect_c(int id)
+{
+    switch (id) {
+    case WC_I_POTION_HEALING: return WC_FX_HEAL_C;
+    case WC_I_POTION_STRENGTH: case WC_I_POTION_STRENGTH_LONG: return WC_FX_STRENGTH_C;
+    case WC_I_POTION_SPEED: case WC_I_POTION_SPEED_LONG: return WC_FX_SPEED_C;
+    default: return WC_FX_NONE_C;
+    }
+}
+static int wc_potion_is_drink_c(int id)
+{
+    return id == WC_I_POTION_WATER || id == WC_I_POTION_AWKWARD || wc_potion_effect_c(id) != WC_FX_NONE_C;
+}
+static int wc_potion_ticks_c(int id)
+{
+    if (id == WC_I_POTION_STRENGTH || id == WC_I_POTION_SPEED) return 3600;
+    if (id == WC_I_POTION_STRENGTH_LONG || id == WC_I_POTION_SPEED_LONG) return 9600;
+    return 0;
+}
+static int wc_brew_result_c(int base, int ing)
+{
+    if (base == WC_I_POTION_WATER && ing == WC_I_NETHER_WART) return WC_I_POTION_AWKWARD;
+    if (base == WC_I_POTION_AWKWARD) {
+        if (ing == WC_I_GHAST_TEAR) return WC_I_POTION_HEALING;
+        if (ing == WC_I_BLAZE_POWDER) return WC_I_POTION_STRENGTH;
+        if (ing == WC_I_SUGAR) return WC_I_POTION_SPEED;
+        return 0;
+    }
+    if (ing == WC_I_REDSTONE_DUST) {
+        if (base == WC_I_POTION_STRENGTH) return WC_I_POTION_STRENGTH_LONG;
+        if (base == WC_I_POTION_SPEED) return WC_I_POTION_SPEED_LONG;
+    }
+    return 0;
+}
+static int wc_brew_pick_c(int base, int wart, int tear, int sugar, int blaze, int redstone)
+{
+    if (base == WC_I_POTION_WATER) return wart ? WC_I_NETHER_WART : 0;
+    if (base == WC_I_POTION_AWKWARD) {
+        if (tear) return WC_I_GHAST_TEAR;
+        if (sugar) return WC_I_SUGAR;
+        if (blaze) return WC_I_BLAZE_POWDER;
+        return 0;
+    }
+    if (base == WC_I_POTION_STRENGTH || base == WC_I_POTION_SPEED)
+        return redstone ? WC_I_REDSTONE_DUST : 0;
+    return 0;
+}
+static int wc_redstone_drop_c(uint32_t h) { return 4 + (int)(h & 1); }
 
 static uint8_t drop_of(uint8_t b)
 {
@@ -3838,17 +3982,52 @@ static void break_target(int bx, int by, int bz)
         serial_write_dec((uint64_t)wcui_mine_tool());
         serial_write("\n");
     }
-    if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
-    /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
-    if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
-    /* lot 0.1.893: lapis ore gives 4 to 8 lapis, nether wart 1 to 2 */
-    if (b == WC_B_LAPIS_ORE) {
-        drop = WC_I_LAPIS;
-        drop_n = 4 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 29, world_seed) % 5);
+    /* lot 0.1.894: Silk Touch makes stone, ores, grass, glass, ice,
+     * glowstone, bookshelf and sandstone drop themselves; Fortune multiplies
+     * the ore item drops (coal, diamond, quartz, lapis) by 1..(level+1). */
+    int silk = wcui_selected_ench(WC_ENCH_SILK_TOUCH);
+    int fort = wcui_selected_ench(WC_ENCH_FORTUNE);
+    int silk_drop = 0;
+    if (silk > 0 && drop != WC_B_AIR && wc_silk_touch_block_c((int)b)) {
+        drop = b; drop_n = 1; silk_drop = 1;
+        serial_write("wincraft: silk touch block=");
+        serial_write_dec((uint64_t)b);
+        serial_write("\n");
     }
-    if (b == WC_B_NETHER_WART) {
-        drop = WC_I_NETHER_WART;
-        drop_n = 1 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 31, world_seed) & 1);
+    if (!silk_drop) {
+        if (b == WC_B_WHEAT_3) { drop = WC_I_WHEAT; drop_n = 1; }
+        /* lot 0.1.883: a bookshelf drops its three books, like Minecraft */
+        if (b == WC_B_BOOKSHELF) { drop = WC_I_BOOK; drop_n = 3; }
+        /* lot 0.1.893: lapis ore gives 4 to 8 lapis, nether wart 1 to 2 */
+        uint32_t fh = hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 37, world_seed);
+        int fm = wc_fortune_mult_c(fort, fh);
+        if (b == WC_B_LAPIS_ORE) {
+            drop = WC_I_LAPIS;
+            drop_n = (4 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 29, world_seed) % 5)) * fm;
+        }
+        if (b == WC_B_COAL_ORE || b == WC_B_DIAMOND_ORE || b == WC_B_NETHER_QUARTZ_ORE)
+            drop_n = fm;
+        if (b == WC_B_NETHER_WART) {
+            drop = WC_I_NETHER_WART;
+            drop_n = 1 + (int)(hash_u32((uint32_t)(org_x + bx), (uint32_t)(org_z + bz), 31, world_seed) & 1);
+        }
+        /* lot 0.1.944: redstone ore gives 4 or 5 redstone dust (Minecraft),
+         * the duration ingredient, multiplied by Fortune */
+        if (b == WC_B_REDSTONE_ORE) {
+            drop = WC_I_REDSTONE_DUST;
+            drop_n = wc_redstone_drop_c(fh) * fm;
+        }
+        if (fort > 0 && fm > 1 && (b == WC_B_LAPIS_ORE || b == WC_B_COAL_ORE ||
+                                   b == WC_B_DIAMOND_ORE || b == WC_B_NETHER_QUARTZ_ORE ||
+                                   b == WC_B_REDSTONE_ORE)) {
+            serial_write("wincraft: fortune bonus block=");
+            serial_write_dec((uint64_t)b);
+            serial_write(" mult=");
+            serial_write_dec((uint64_t)fm);
+            serial_write(" drop=");
+            serial_write_dec((uint64_t)drop_n);
+            serial_write("\n");
+        }
     }
     if (drop != WC_B_AIR && !creative) {
         spawn_item_drop(bx, by, bz, drop, drop_n);
@@ -4007,6 +4186,90 @@ static void redstone_update_around(int cx, int cy, int cz)
     }
 }
 
+/* lot 0.1.944: potions. Drinking a potion consumes it from the hand (right
+ * click in play mode) and applies its effect: healing restores 2 hearts at
+ * once, strength adds 3 attack damage, speed multiplies walking speed by 1.2
+ * for 3:00 (8:00 with redstone). Water and awkward potions are drinkable
+ * with no effect, like Minecraft. */
+static void potion_effect_name(int eff, const char **nm)
+{
+    *nm = eff == WC_FX_HEAL_C ? "heal" : eff == WC_FX_STRENGTH_C ? "strength" :
+          eff == WC_FX_SPEED_C ? "speed" : "none";
+}
+static void drink_potion(int id)
+{
+    if (wcui_inv_count(id) <= 0) return;
+    if (!creative) wcui_inv_take(id, 1);
+    int eff = wc_potion_effect_c(id);
+    if (eff == WC_FX_HEAL_C) {
+        health += 4;
+        if (health > 20) health = 20;
+    } else if (eff == WC_FX_STRENGTH_C) {
+        int c = wc_potion_ticks_c(id) * 5;
+        if (c > fx_strength) fx_strength = c;
+    } else if (eff == WC_FX_SPEED_C) {
+        int c = wc_potion_ticks_c(id) * 5;
+        if (c > fx_speed) fx_speed = c;
+    }
+    const char *nm; potion_effect_name(eff, &nm);
+    serial_write("wincraft: potion drank item=");
+    serial_write_dec((uint64_t)id);
+    serial_write(" effect=");
+    serial_write(nm);
+    serial_write(" health=");
+    serial_write_dec((uint64_t)health);
+    serial_write(" strength=");
+    serial_write_dec((uint64_t)(fx_strength / 5));
+    serial_write(" speed=");
+    serial_write_dec((uint64_t)(fx_speed / 5));
+    serial_write("\n");
+    sfx(SFX_EAT);
+}
+/* Brewing stand (alambic). The stand takes one bottle from the hand and the
+ * ingredient it needs from the inventory, burns one blaze powder as fuel (a
+ * strength potion needs one more blaze powder as its ingredient) and gives
+ * back the brewed potion. Recipes: water + nether wart = awkward; awkward +
+ * ghast tear = healing; awkward + blaze powder = strength; awkward + sugar =
+ * speed; strength or speed + redstone dust = extended duration. */
+static void brew_stand_use(void)
+{
+    int sel = wcui_selected_item();
+    int ing = wc_brew_pick_c(sel,
+        wcui_inv_count(WC_I_NETHER_WART) > 0, wcui_inv_count(WC_I_GHAST_TEAR) > 0,
+        wcui_inv_count(WC_I_SUGAR) > 0, wcui_inv_count(WC_I_BLAZE_POWDER) > 0,
+        wcui_inv_count(WC_I_REDSTONE_DUST) > 0);
+    int res = ing ? wc_brew_result_c(sel, ing) : 0;
+    if (!res) {
+        serial_write("wincraft: brewing stand no recipe item=");
+        serial_write_dec((uint64_t)sel);
+        serial_write("\n");
+        wincraft_log("brewing stand needs a bottle and an ingredient");
+        return;
+    }
+    int need_fuel = 1 + (ing == WC_I_BLAZE_POWDER ? 1 : 0);
+    if (wcui_inv_count(WC_I_BLAZE_POWDER) < need_fuel) {
+        serial_write("wincraft: brewing stand no blaze powder\n");
+        wincraft_log("brewing stand has no blaze powder");
+        return;
+    }
+    if (!creative) {
+        if (ing == WC_I_BLAZE_POWDER) {
+            if (!wcui_inv_take(WC_I_BLAZE_POWDER, 2)) return;
+        } else if (!wcui_inv_take(ing, 1) || !wcui_inv_take(WC_I_BLAZE_POWDER, 1)) return;
+        wcui_bucket_swap(sel, res);
+    } else {
+        wcui_inv_add(res, 1);
+    }
+    serial_write("wincraft: brewed potion ");
+    serial_write_dec((uint64_t)res);
+    serial_write(" from base=");
+    serial_write_dec((uint64_t)sel);
+    serial_write(" ingredient=");
+    serial_write_dec((uint64_t)ing);
+    serial_write(" fuel=blaze_powder\n");
+    sfx(SFX_CRAFT);
+}
+
 /* lot 0.1.893: the enchanting table opens its own 3-offer screen; the offers
  * are drawn from the world seed and the table position (wcui_enchant_open) */
 static void open_enchant_table(int bx, int by, int bz)
@@ -4030,6 +4293,11 @@ static void key_place_or_use(void)
         open_enchant_table(tx_b, ty_b, tz_b);
         return;
     }
+    /* lot 0.1.944: brewing stand interaction (right click with a bottle) */
+    if (target_valid && get_block(tx_b, ty_b, tz_b) == WC_B_BREWING_STAND) {
+        brew_stand_use();
+        return;
+    }
     if (sel == WC_I_BOW) return;
     /* lot 0.1.883: shears on a sheep: the wool (and one feather) drop, the
      * sheep stays sheared for 20 s and the shears wear by one point */
@@ -4045,6 +4313,23 @@ static void key_place_or_use(void)
             if (!creative) wcui_tool_use();
             return;
         }
+    }
+    /* lot 0.1.944: drinkable potions (water, awkward, healing, strength,
+     * speed and the redstone-extended ones) are drunk with a right click */
+    if (wc_potion_is_drink_c(sel)) { drink_potion(sel); return; }
+    /* lot 0.1.944: an empty glass bottle fills on a water block */
+    if (sel == WC_I_GLASS_BOTTLE) {
+        if (!target_valid) return;
+        if (get_block(tx_b, ty_b, tz_b) != WC_B_WATER) return;
+        if (creative) wcui_inv_add(WC_I_POTION_WATER, 1);
+        else wcui_bucket_swap(WC_I_GLASS_BOTTLE, WC_I_POTION_WATER);
+        serial_write("wincraft: filled water bottle at ");
+        serial_write_dec((uint64_t)tx_b); serial_write(",");
+        serial_write_dec((uint64_t)ty_b); serial_write(",");
+        serial_write_dec((uint64_t)tz_b);
+        serial_write("\n");
+        sfx(SFX_CLICK);
+        return;
     }
     /* food: bread, cooked and raw meats (food_value in wincraft_logic.hpp) */
     if (wcui_is_food(sel) > 0) {
@@ -4090,6 +4375,27 @@ static void key_place_or_use(void)
             compute_target();
             return;
         }
+    }
+    /* lot 0.1.894: nether wart is replanted on soul sand, like Minecraft */
+    if (sel == WC_I_NETHER_WART) {
+        if (!target_valid) return;
+        int pxb = tx_b, pyb = ty_b, pzb = tz_b;
+        if (get_block(pxb, pyb, pzb) == WC_B_SOUL_SAND) pyb++;
+        if (!wc_can_plant_wart_c((int)get_block(pxb, pyb - 1, pzb))) return;
+        if (pyb >= WY || get_block(pxb, pyb, pzb) != WC_B_AIR) return;
+        set_block_raw(pxb, pyb, pzb, WC_B_NETHER_WART);
+        record_edit(pxb, pyb, pzb, WC_B_NETHER_WART);
+        rebuild_faces_around(pxb, pzb);
+        light_update_at(pxb, pzb);
+        if (!creative) wcui_inv_take(sel, 1);
+        sfx_place(WC_B_SOUL_SAND);
+        serial_write("wincraft: nether wart planted at ");
+        serial_write_dec((uint64_t)pxb); serial_write(",");
+        serial_write_dec((uint64_t)pyb); serial_write(",");
+        serial_write_dec((uint64_t)pzb); serial_write("\n");
+        view_valid = 0;
+        compute_target();
+        return;
     }
     /* wheat seeds: plant on farmland (the cell above the tilled soil) */
     if (sel == WC_I_WHEAT_SEEDS) {
@@ -4660,6 +4966,36 @@ static void flow_tick(uint8_t liquid)
     }
 }
 
+/* lot 0.1.944: potion effect timers; logs the remaining time every 2 s and
+ * when an effect ends (remaining values are game ticks) */
+static void potion_tick(int steps)
+{
+    if (fx_strength > 0) {
+        int before = fx_strength;
+        fx_strength -= steps;
+        if (fx_strength <= 0) {
+            fx_strength = 0;
+            serial_write("wincraft: potion effect ended strength\n");
+        } else if (before / 200 != fx_strength / 200) {
+            serial_write("wincraft: potion strength remaining=");
+            serial_write_dec((uint64_t)(fx_strength / 5));
+            serial_write("\n");
+        }
+    }
+    if (fx_speed > 0) {
+        int before = fx_speed;
+        fx_speed -= steps;
+        if (fx_speed <= 0) {
+            fx_speed = 0;
+            serial_write("wincraft: potion effect ended speed\n");
+        } else if (before / 200 != fx_speed / 200) {
+            serial_write("wincraft: potion speed remaining=");
+            serial_write_dec((uint64_t)(fx_speed / 5));
+            serial_write("\n");
+        }
+    }
+}
+
 static void update_player(fix dt, int steps)
 {
     if (cheat_open) { pvx = pvz = 0; pvy = 0; return; }
@@ -4673,6 +5009,8 @@ static void update_player(fix dt, int steps)
     int s = (right_key ? 1 : 0) - (left_key ? 1 : 0);
     int sy = qsin(yaw), cy = qcos(yaw);
     fix spd = run ? (int)(5.6 * FQ) : (int)(4.3 * FQ);
+    /* lot 0.1.944: speed potion multiplies walking speed by 1.2 */
+    if (fx_speed > 0) spd = (fix)((int64_t)spd * 307 / 256);
     fix want_x = 0, want_z = 0;
     if (f || s) {
         /* forward = (sin yaw, -cos yaw), right = (cos yaw, sin yaw) */
@@ -5771,6 +6109,7 @@ void wincraft_draw(int x, int y, int w, int h)
         int ex = px >> 16, ey = (py + EYE_HEIGHT) >> 16, ez = pz >> 16;
         if (get_block(ex, ey, ez) == WC_B_WATER) air = air_meter;   /* bubbles left */
     }
+    wcui_set_effects(fx_strength / 5, fx_speed / 5);
     wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross, air);
     if (g_state == WC_SC_PLAY && !pointer_locked) wcui_pointer_hint(x, y, w, h);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
@@ -6620,6 +6959,51 @@ static void apply_cheat_line(const char *line)
         } else serial_write("wincraft: cheat bad args\n");
         break;
     }
+    case WC_CHEAT_BREWTEST: {
+        /* test helper (lot 0.1.944): brewing stand two blocks ahead on a
+         * stone floor, a water block one block ahead, glass bottles and the
+         * potion ingredients in the inventory */
+        wcui_inv_add(WC_I_GLASS_BOTTLE, 3);
+        wcui_inv_add(WC_I_BLAZE_POWDER, 12);
+        wcui_inv_add(WC_I_NETHER_WART, 4);
+        int sy2 = qsin(yaw), cy2 = qcos(yaw);
+        int fx2, fz2;
+        if ((sy2 < 0 ? -sy2 : sy2) >= (cy2 < 0 ? -cy2 : cy2)) { fx2 = sy2 >= 0 ? 1 : -1; fz2 = 0; }
+        else { fx2 = 0; fz2 = cy2 >= 0 ? -1 : 1; }
+        int fy2 = py >> 16;
+        int bx1 = (px >> 16) + fx2, bz1 = (pz >> 16) + fz2;
+        int bx2 = (px >> 16) + fx2 * 2, bz2 = (pz >> 16) + fz2 * 2;
+        if (fy2 >= 2 && fy2 + 1 < WY - 1 && bx2 > 0 && bx2 < WX - 1 && bz2 > 0 && bz2 < WZ - 1) {
+            world[widx(bx1, fy2 - 1, bz1)] = WC_B_STONE;
+            record_edit(bx1, fy2 - 1, bz1, WC_B_STONE);
+            world[widx(bx1, fy2, bz1)] = WC_B_WATER;
+            record_edit(bx1, fy2, bz1, WC_B_WATER);
+            world[widx(bx1, fy2 + 1, bz1)] = WC_B_AIR;
+            record_edit(bx1, fy2 + 1, bz1, WC_B_AIR);
+            world[widx(bx2, fy2 - 1, bz2)] = WC_B_STONE;
+            record_edit(bx2, fy2 - 1, bz2, WC_B_STONE);
+            world[widx(bx2, fy2, bz2)] = WC_B_BREWING_STAND;
+            record_edit(bx2, fy2, bz2, WC_B_BREWING_STAND);
+            world[widx(bx2, fy2 + 1, bz2)] = WC_B_AIR;
+            record_edit(bx2, fy2 + 1, bz2, WC_B_AIR);
+            rebuild_faces_around(bx1, bz1);
+            rebuild_faces_around(bx2, bz2);
+            light_update_at(bx1, bz1);
+            light_update_at(bx2, bz2);
+            serial_write("wincraft: cheat brewtest stand=");
+            serial_write_dec((uint64_t)bx2); serial_write(",");
+            serial_write_dec((uint64_t)fy2); serial_write(",");
+            serial_write_dec((uint64_t)bz2);
+            serial_write(" water=");
+            serial_write_dec((uint64_t)bx1); serial_write(",");
+            serial_write_dec((uint64_t)fy2); serial_write(",");
+            serial_write_dec((uint64_t)bz1);
+            serial_write(" blaze=12\n");
+            view_valid = 0;
+            compute_target();
+        } else serial_write("wincraft: cheat bad args\n");
+        break;
+    }
     case WC_CHEAT_ARENA: {
         /* test helper: flat 15x15 stone arena around the player, air cleared
          * above, so the mob/melee/enchanting checks never depend on the
@@ -6656,7 +7040,7 @@ static void apply_cheat_line(const char *line)
         break;
     }
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest\n");
         break;
     default:
         break;
@@ -7005,6 +7389,11 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             compute_target();
             if (mob_target_valid) {
                 int dmg = wcui_attack_damage();
+                /* lot 0.1.944: strength potion adds 3 attack damage */
+                if (fx_strength > 0) {
+                    dmg += 3;
+                    serial_write("wincraft: strength bonus +3\n");
+                }
                 /* lot 0.1.883: jumping critical hit (x1.5) and knockback of
                  * the hit mob away from the player */
                 int crit = (!on_ground && pvy < 0);
@@ -7561,6 +7950,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         update_drops(dt, steps);
         update_particles(dt, steps);
         wcui_furnace_tick(steps);
+        potion_tick(steps);
         farm_tick(steps);
         update_biome_hud();
     }

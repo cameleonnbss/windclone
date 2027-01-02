@@ -9,6 +9,7 @@
 #include "timer.h"
 #include "idt.h"
 #include "io.h"
+#include "smp.h"
 
 #define PIT_CHANNEL0 0x40
 #define PIT_COMMAND  0x43
@@ -43,6 +44,7 @@ void timer_init(uint64_t hz)
 void timer_tick(void)
 {
     wc_timer_ticks++;
+    smp_tick(smp_cpu_id());
 }
 
 uint64_t timer_ticks(void)

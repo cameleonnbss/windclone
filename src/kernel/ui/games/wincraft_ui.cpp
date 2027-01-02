@@ -254,6 +254,18 @@ static const char *item_name(int id)
     case WC_B_LAPIS_ORE: return "Minerai de lapis";
     case WC_B_NETHER_WART: return "Verrue du Nether";
     case WC_I_NETHER_WART: return "Verrue du Nether";
+    case WC_B_BREWING_STAND: return "Alambic";
+    case WC_I_GLASS_BOTTLE: return "Fiole en verre";
+    case WC_I_POTION_WATER: return "Potion d'eau";
+    case WC_I_POTION_AWKWARD: return "Potion étrange";
+    case WC_I_POTION_HEALING: return "Potion de soin";
+    case WC_I_POTION_STRENGTH: return "Potion de force";
+    case WC_I_POTION_STRENGTH_LONG: return "Potion de force allongée";
+    case WC_I_POTION_SPEED: return "Potion de vitesse";
+    case WC_I_POTION_SPEED_LONG: return "Potion de vitesse allongée";
+    case WC_I_SUGAR: return "Sucre";
+    case WC_I_GHAST_TEAR: return "Larme de Ghast";
+    case WC_I_REDSTONE_DUST: return "Poudre de redstone";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -1162,7 +1174,7 @@ static void draw_container(int x, int y, int w, int h)
             wct(ox + 10, oy + 3, txt, can ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x90, 0x90, 0x98));
             char cost[64]; k = 0;
             scat_num(cost, sizeof cost, &k, o->cost_levels);
-            scat(cost, sizeof cost, &k, " niveaux, ");
+            scat(cost, sizeof cost, &k, o->cost_levels > 1 ? " niveaux, " : " niveau, ");
             scat_num(cost, sizeof cost, &k, o->cost_lapis);
             scat(cost, sizeof cost, &k, " lapis");
             wct(ox + 10, oy + 20, cost, can ? gfx_rgb(0xE0, 0xFF, 0xE0) : gfx_rgb(0x80, 0x80, 0x88));
@@ -1300,6 +1312,28 @@ static void draw_hotbar_bg(int hx, int hy)
     gfx_blit_surface(cache, hx, hy, w, h, w);
 }
 
+/* lot 0.1.944: active potion effects shown in the HUD (game ticks) */
+static int g_fx_strength, g_fx_speed;
+extern "C" void wcui_set_effects(int strength_ticks, int speed_ticks)
+{
+    g_fx_strength = strength_ticks;
+    g_fx_speed = speed_ticks;
+}
+static void hud_fx_label(int x, int y, int ticks)
+{
+    int sec = (ticks + 19) / 20;
+    if (sec < 0) sec = 0;
+    char b[12]; int n = 0;
+    int m = sec / 60; sec %= 60;
+    if (m >= 10) b[n++] = (char)('0' + m / 10);
+    b[n++] = (char)('0' + m % 10);
+    b[n++] = ':';
+    b[n++] = (char)('0' + sec / 10);
+    b[n++] = (char)('0' + sec % 10);
+    b[n] = 0;
+    wct_cnt(x, y, b, gfx_rgb(0xFF, 0xFF, 0xFF));
+}
+
 static void draw_hud(int x, int y, int w, int h, int health, int hunger, int night, int air)
 {
     (void)night;
@@ -1320,6 +1354,20 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
         if (air > 10) air = 10;
         for (int i = 0; i < air && i < 10; i++)
             hud_icon9(wchud_bubble, hx + barW - 18 - (9 - i) * 16, yh - 20);
+    }
+    /* lot 0.1.944: potion effect icons (bottle + remaining time) at the top
+     * right of the view, like the Minecraft effect row */
+    if (g_fx_strength > 0) {
+        int ex = x + w - 86, ey = y + 10;
+        gfx_fill(ex, ey, 78, 32, gfx_rgb(0x20, 0x20, 0x28));
+        wincraft_draw_item_icon(WC_I_POTION_STRENGTH, ex + 4, ey, 32);
+        hud_fx_label(ex + 40, ey + 8, g_fx_strength);
+    }
+    if (g_fx_speed > 0) {
+        int ex = x + w - 86, ey = y + 44;
+        gfx_fill(ex, ey, 78, 32, gfx_rgb(0x20, 0x20, 0x28));
+        wincraft_draw_item_icon(WC_I_POTION_SPEED, ex + 4, ey, 32);
+        hud_fx_label(ex + 40, ey + 8, g_fx_speed);
     }
     draw_xp_bar(hx, hy - 14, xp_fill_val());
     {

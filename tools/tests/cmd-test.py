@@ -3093,6 +3093,7 @@ def send_body(c, sid, body):
         n = min(8192, len(body) - off)
         flags = 1 if off + n >= len(body) else 0
         c.sendall(frame(0, flags, sid, body[off:off + n]))
+        time.sleep(0.01)
         off += n
     if not body:
         c.sendall(frame(0, 1, sid, b""))
@@ -3334,7 +3335,7 @@ def run_lot21mux(iso, shot=None):
 
 
 LOT22_SERVER = r"""
-import socket, ssl
+import socket, ssl, time
 LOG = "/tmp/wc-lot22-h2.log"
 def log(s):
     try:
@@ -3367,6 +3368,7 @@ def send_body(c, sid, body):
         n = min(8192, len(body) - off)
         flags = 1 if off + n >= len(body) else 0
         c.sendall(frame(0, flags, sid, body[off:off + n]))
+        time.sleep(0.01)
         off += n
     if not body:
         c.sendall(frame(0, 1, sid, b""))
@@ -3395,12 +3397,22 @@ def serve(c, idx):
                     t2, f2, s2, pl2 = read_frame(c)
                     if t2 == 0 and s2 == sid:
                         data += pl2
-                    flags = f2
+                        flags = f2
+                    elif t2 == 4 and not (f2 & 1):
+                        c.sendall(frame(4, 1, 0, b""))
                 body = bytes(data)
                 log("echo stream=%d bytes=%d" % (sid, len(body)))
                 c.sendall(frame(1, 4, sid, b"\x88"))
                 send_body(c, sid, body)
                 log("echo_sent stream=%d bytes=%d" % (sid, len(body)))
+                # Lot 23 : laisse le client lire toute la reponse et fermer ;
+                # un close immediat provoque un RST qui coupe les gros corps.
+                try:
+                    c.settimeout(1.0)
+                    while True:
+                        read_frame(c)
+                except Exception:
+                    pass
                 return
     except Exception as e:
         log("conn=%d server error: %r" % (idx, e))
@@ -3538,6 +3550,87 @@ def run_lot22mux(iso, shot=None):
     print("    ok: lot22mux -> curl -d @fichier >4096 octets envoye en POST HTTP/2 et renvoye identique")
 
 
+def run_lot23(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot23")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot23\n")
+        wait_for(log, r"shell: batch file /tmp/lot23\.bat", 30, mark)
+        wait_for(log, r"LOT23-TERMINE", 420, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot23\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: findstr source=/tmp/lot23big\.txt matches=1",
+                r"shell: batch exec 'echo LAST=ENDLINE-LOT23'",
+                r"shell: fc /b a=tmp/lot23big\.txt b=tmp/lot23big\.txt identical=1 bytes=\d+",
+                r"shell: fc /b a=tmp/lot23bodybig\.txt b=tmp/lot23big\.txt identical=0 diffs=\d+ first=1",
+                r"LOT23-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot23: missing proof %r\n%s" % (pat, text[-4000:]))
+        m = re.search(r"fc /b a=tmp/lot23big\.txt b=tmp/lot23big\.txt identical=1 bytes=(\d+)", text)
+        if not m or int(m.group(1)) <= 4194304:
+            raise SystemExit("cmd-test lot23: fc identical file not above 4 MiB: %s" % (m.group(0) if m else None))
+        for wrong in (r"FSTR-16M-FAIL", r"FSTR-16MN-FAIL", r"FORF-16M-FAIL",
+                      r"FC-BIG-SAME-FAIL", r"FC-BIG-DIFF-FAIL"):
+            if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot23: failure marker ran: %s" % wrong)
+        for bad in (r"shell: findstr truncated", r"shell: batch for /f truncated"):
+            if re.search(bad, text):
+                raise SystemExit("cmd-test lot23: unexpected truncation: %s" % bad)
+        time.sleep(0.4)
+        qd._shot_png(mon, "/tmp/wc-cmd-lot23.png")
+        if shot:
+            qd._shot_png(mon, shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot23 -> fc /b en flux sur plus de 4 Mio, findstr et for /f sur plus de 4 Mio")
+
+
+def run_lot23mux(iso, shot=None):
+    srv = _start_lot22_server()
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot23mux", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot23mux\n")
+            wait_for(log, r"shell: batch file /tmp/lot23mux\.bat", 30, mark)
+            wait_for(log, r"LOT23MUX-TERMINE", 360, mark)
+            wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot23mux\.bat", 30, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"shell: batch exec 'echo I1=0'",
+                    r"shell: fc /b a=tmp/lot23body\.txt b=tmp/l23/in1\.txt identical=1",
+                    r"shell: batch exec 'echo I2=0'",
+                    r"shell: fc /b a=tmp/lot23body\.txt b=tmp/l23/in2\.txt identical=1",
+                    r"shell: batch exec 'echo I3=0'",
+                    r"shell: fc /b a=tmp/lot23bodybig\.txt b=tmp/l23/in3\.txt identical=1",
+                    r"shell: batch exec 'echo I4=0'",
+                    r"shell: fc /b a=tmp/lot23bodybig\.txt b=tmp/l23/in4\.txt identical=1",
+                    r"shell: curl refused - stdin not bound exit=26",
+                    r"shell: batch exec 'echo I5=26'",
+                    r"LOT23MUX-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot23mux: missing proof %r\n%s" % (pat, text[-5000:]))
+            slog = read_log("/tmp/wc-lot22-h2.log")
+            big = [int(v) for v in re.findall(r"echo_sent stream=1 bytes=(\d+)", slog)]
+            if not any(v > 65535 for v in big):
+                raise SystemExit("cmd-test lot23mux: no echoed body above 65535 bytes: %s" % slog[-1500:])
+            for wrong in (r"IN1-RC-FAIL", r"IN1-FC-FAIL", r"IN2-RC-FAIL", r"IN2-FC-FAIL",
+                          r"IN3-RC-FAIL", r"IN3-FC-FAIL", r"IN4-RC-FAIL", r"IN4-FC-FAIL",
+                          r"IN5-RC-FAIL"):
+                if re.search(r"shell: batch if true 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot23mux: failure marker ran: %s" % wrong)
+            time.sleep(0.4)
+            qd._shot_png(mon, "/tmp/wc-cmd-lot23mux.png")
+            if shot:
+                qd._shot_png(mon, shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        _stop_server(srv)
+    print("    ok: lot23mux -> curl -d @- par < et par tube, -d/-T >65535 octets echo HTTP/2")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -3591,6 +3684,8 @@ SCENARIOS = {
     "lot21mux": run_lot21mux,
     "lot22": run_lot22,
     "lot22mux": run_lot22mux,
+    "lot23": run_lot23,
+    "lot23mux": run_lot23mux,
 }
 
 

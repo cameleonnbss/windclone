@@ -1323,22 +1323,32 @@ Supporte :
   video YouTube via lecteur integre, SVG inline rasterise sur place (0.1.859 :
   rectangle, cercle, ellipse, ligne, chemin, polygone, transformations, degrades
   simples via le rasterizer SVG existant), `iframe` avec document enfant reel
-  charge par HTTP/HTTPS (corps et `<style>` du document enfant, substitues dans
-  un cadre borde aux dimensions demandees, journal `browser: iframe child
-  url=... bytes=...`, 0.1.883), `canvas` 2D dessine par script
+  charge par HTTP/HTTPS, JavaScript execute dans un heap Duktape separe (DOM
+  parent et enfant invisibles entre eux) avec `window.innerWidth/innerHeight`
+  egaux a la taille du cadre, CSS enfant scope sous `.wc-iframe-doc`, viewport
+  fixe a defilement interne (`overflow:auto`), journal
+  `browser: iframe child url=... bytes=... js=N ok=N err=N vw=W vh=H` et
+  `browser: iframe finish frames=N` (0.1.920 ; document enfant simple en
+  0.1.883), `canvas` 2D dessine par script
   (`getContext('2d')`, `fillRect`, `strokeRect`, `arc`/`fill`, `fillText`,
   compteur `canvas=N`, 0.1.883), `<details>/<summary>` interactif (ferme
   masque le contenu, clic sur `summary` bascule, fleche `>`/`v`, journal
-  `browser: details toggle open=0|1`, 0.1.883).
+  `browser: details toggle open=0|1`, 0.1.883), `dialog` non modal (attribut
+  `open` : boite blanche bordee 1 px #767676, coins 6 px, padding 12/14 px,
+  marges 10 px ; sans `open` le dialogue et tout son contenu restent masques ;
+  compteurs `dialog=N dialogclosed=N` dans `gfx modern`, 0.1.943).
 
 Manque :
 - `frame`, `object`/`embed`, `audio`/`video` HTML natifs, MathML,
   `template`/Shadow DOM, composants web, `contenteditable`, glisser-deposer,
-  `dialog`, Geolocation et APIs d'application ; les balises inconnues sont
+  Geolocation et APIs d'application ; les balises inconnues sont
   rendues comme blocs/lignes generiques sans comportement. Limites de
-  l'`iframe` 0.1.883 : DOM/CSS partages avec la page parente (pas de document
-  isole, pas de contexte JavaScript ni de viewport separe), pas de barres de
-  defilement internes.
+  l'`iframe` 0.1.920 : la navigation interne (`location`, liens de l'enfant)
+  n'est pas suivie dans le cadre, pas de `postMessage` ni de
+  `window.parent`/`top` reels, pas de `srcdoc` ni de `sandbox` ; le CSS enfant
+  est scope pour les selecteurs simples, `@media`, `@supports` et `@layer`
+  (les autres `@`-regles sont recopiees telles quelles) et la feuille parente
+  peut encore styler un element enfant qui n'a pas sa propre regle.
 
 #### CSS
 
@@ -1380,7 +1390,7 @@ Manque :
   `clip-path`, `mask`, `mix-blend-mode`, transformations 3D/matrices
   complexes, transitions animees de proprietes non gerees, `position: sticky`
   hors blocs/tableaux pris en charge, isolation des contextes d'empilement,
-  defilement horizontal de la page entiere, barres de defilement des iframes,
+  defilement horizontal de la page entiere,
   `select` avec recherche, validation HTML5 avancee (`setCustomValidity`,
   `novalidate`), `background-attachment`, `background-clip`, mosaique fine
   d'images de fond, `@page` et impression.
@@ -2219,3 +2229,193 @@ Limites : l'apercu et le PDF tronquent le texte source a `BR_LINE_MAX`
 la restauration de session ne reaffiche pas les entrees supprimees mais
 l'onglet ouvert correspondant reste restaure.
 
+## Lot navigateur 0.1.920 : iframe avec JavaScript et viewport separes
+
+Base : main 0.1.913 (`21ad1232`), issue #383, branche
+`freebuff/navigateur-iframe-isole-0.1.920`. Test : `tools/tests/edge-render3.py`
+(serveur local port 8088, QEMU), captures reelles avant sur l'ISO de release
+telechargee 0.1.902 et apres sur l'ISO 0.1.920, ouvertes a l'oeil.
+
+### 1. iframe : contexte JavaScript separe (avant/apres)
+
+- Avant (0.1.902) : le document enfant etait substitue dans la page parente
+  et ses `<script>` n'etaient jamais executes (le parent les avait deja
+  ignores) ; la capture `render3-before-iframe-isole.png` montre
+  « avant js enfant » et le journal n'a aucune ligne `js: console child`.
+- Apres (0.1.920) : `iframe_prepare_page()` dans `src/browser/iframe_child.inc`
+  telecharge l'enfant, appelle `br_js_run_page()` sur le document enfant seul
+  (nouveau heap Duktape, DOM enfant uniquement), puis detruit ce heap
+  (`br_js_live_reset()`). Les scripts du parent tournent ensuite sur la page
+  parente ou l'iframe est remplacee par un marqueur opaque ; le corps enfant
+  n'est injecte qu'apres (`iframe_finish_page()`). Preuve journal :
+  `js: console child tag=CHILD parent=null vw=300x120`, puis
+  `js: console parent tag=PARENT child=null`, et
+  `browser: iframe child url=.../child2.html bytes=... js=1 ok=1 err=0 vw=300 vh=120`.
+  Capture `render3-after-iframe-isole.png` : le parent affiche
+  `parent js tag=PARENT child=null`, l'enfant affiche
+  `enfant js tag=CHILD parent=null vw=300x120`.
+
+### 2. iframe : viewport separe et defilement interne (ecart Edge)
+
+- Avant : le contenu enfant debordait dans la page (fond jaune sur toute la
+  page, aucun cadre a hauteur fixe, pas de barre de defilement).
+- Apres : le cadre est un conteneur fixe
+  `div.wc-iframe` (`width:Wpx;height:Hpx;box-sizing:border-box;overflow:auto`)
+  avec un fils `.wc-iframe-doc` de largeur 100 % ; l'enfant est mis en page a
+  la largeur du cadre et defile seul. La molette dans le cadre journalise
+  `browser: scrollbox 1 scroll=... max=...` sans faire defiler la page
+  parente. Captures `render3-after-iframe-isole.png` (lignes 1-2 visibles,
+  pouce en haut) et `render3-after-iframe-isole-scroll.png` (lignes 1-3,
+  pouce deplace). `window.innerWidth/innerHeight` de l'enfant valent 300x120
+  (`br_js_set_viewport()`), le parent garde ses valeurs.
+
+### 3. iframe : CSS enfant scope (ecart Edge)
+
+- Avant : les regles `<style>` de l'enfant etaient recopiees telles quelles
+  dans le `<head>` parent ; `.t{color:#b91c1c}` de l'enfant colorait le
+  `PARENT` du parent en rouge (`render3-before-iframe-isole.png`).
+- Apres : `ifr_scope_css()` prefixe chaque selecteur par `.wc-iframe-doc`
+  (et remplace `html`/`body`/`:root` par `.wc-iframe-doc`), y compris dans
+  `@media`/`@supports`/`@layer` ; le `PARENT` reste bleu et le `CHILD` est
+  rouge. Les styles sont injectes dans un `<style>` du `<head>` apres les
+  scripts parent.
+
+### 4. Tests et limites
+
+- `edge-render3.py` : rc=0 sur l'ISO locale 0.1.920 (iframe simple, iframe
+  isole + molette, canvas 2D `canvas=1`, SVG inline, details/summary) ; mode
+  avant `WC_RENDER3_BEFORE=1` rc=0 sur l'ISO de release 0.1.902
+  (`before iframe isole: child console=False js_fields=False`).
+- Limites : pas de navigation interne de l'enfant ni de `postMessage` ;
+  `window.parent`/`top` restent l'objet global de l'enfant ; CSS scope limite
+  aux selecteurs simples et `@media`/`@supports`/`@layer` ; 4 iframes maximum
+  par page, 512 Kio par document enfant, pas de `srcdoc`/`sandbox` ; un seul
+  `<style>` par enfant reste la limite pratique en taille (192 Kio cumules).
+- HTTP/2 inchange (mono-flux) ; preuve `http2=1` rejouee sur l'ISO de release
+  0.1.920 (voir `docs/browser/HTTP2.md`).
+
+## Lot navigateur 0.1.943 : ecart Edge `<dialog>` et verification iframe
+
+Base : main 0.1.942 (`7e533128`), issue #478, branche
+`freebuff/navigateur-edge-0.1.943`. Rejeu sur l'ISO locale 0.1.943
+(`windclone-0.1.943.iso`, sha256
+`9b776972c1979d73d4d3d1876cecd1f85b7d9dfc3da2e9eb27c12ef58122552c`) : la
+file GitHub Actions reste saturee (192 runs en file), donc l'ISO de release
+n'est pas jointe a la release v0.1.943.
+
+### 1. iframe isole 0.1.920 verifie sur 0.1.943
+
+- `tools/tests/edge-render3.py` sur l'ISO locale 0.1.943 : rc=0, avec
+  `browser: iframe child url=.../child2.html ... js=1 ok=1 err=0 vw=300 vh=120`,
+  `js: console child tag=CHILD parent=null vw=300x120`,
+  `js: console parent tag=PARENT child=null`, `browser: iframe finish frames=1`
+  et molette -> `browser: scrollbox 1 scroll=...`.
+- Captures copiees dans `docs/screenshots/` : avant
+  `render3-before-iframe-isole.png` (ISO de release 0.1.902 : PARENT rouge
+  par fuite CSS, script enfant non execute, fond jaune sur toute la page,
+  aucun cadre) et apres `render3-after-iframe-isole.png` (ISO locale 0.1.943 :
+  PARENT bleu, CHILD rouge dans cadre 300x120 jaune avec barre de defilement,
+  `enfant js tag=CHILD parent=null vw=300x120`). Les deux captures ont ete
+  ouvertes a l'oeil.
+
+### 2. Ecart Edge `<dialog>` : mesure avant/apres
+
+- Avant (ISO locale 0.1.920, `WC_RENDER3_BEFORE=1`, rc=0) : la page
+  `/dialog.html` contient un `<dialog open>` (note jaune de 220 px) et un
+  `<dialog>` ferme (bloc rouge de 200 px). Aucun des deux n'est mis en page :
+  le dialogue ouvert manque a l'ecran, comme le contenu ferme ; journal
+  `h=290` (minimum de page) et pas de compteur `dialog=`. Cause : libcss n'a
+  pas de style HTML par defaut pour cette balise et la laissait en ligne,
+  ses enfants bloc n'etant alors pas mis en page.
+- Apres (0.1.943) : `g_style_ua()` et `g_style_for()` dans
+  `src/browser/render/browser_gfx.c` forcent `<dialog>` en bloc bordé quand
+  `open` est present (fond blanc, bord 1 px #767676, coins 6 px, padding
+  12/14 px, marges 10 px) et en `display:none` sinon. Journal
+  `dialog=1 dialogclosed=1` et `h=332` (note ouverte 220 px + padding + bord ;
+  le bloc ferme de 200 px n'ajoute rien) ; la capture montre la boite jaune
+  bordee « dialogue ouvert » sans le contenu ferme.
+- Test : `tools/tests/edge-render3.py` rc=0 sur l'ISO locale 0.1.943 ; mode
+  avant rc=0 sur 0.1.920 (`before dialog: h=290 open=False closed=False`).
+  Captures `docs/screenshots/render3-{before,after}-dialog.png` ouvertes a
+  l'oeil.
+- Limites : `open` est lu dans le DOM au rendu ; pas de `showModal()`/`show()`
+  JavaScript, pas de `::backdrop` modal, pas de fermeture par Echap ni de
+  formulaire `method=dialog`.
+
+## Lot reduit 0.1.924 : Ctrl+Shift+T et pile des onglets fermes
+
+Base : main 0.1.923 (`d336092`), lot integre sur main en 0.1.924.
+
+- `Ctrl+Shift+T` (`tab_reopen`) depile une pile LIFO de 8 onglets fermes
+  (`closed_store[8]`, `closed_hist[8][BR_HIST_MAX]`). Chaque entree garde la
+  page sauvegardee (`tab_store`), l'adresse, le titre, l'historique
+  avant/arriere (`hist`, `hist_pos`) et l'etat muet. Fermeture par `Ctrl+W`,
+  clic sur la croix, clic milieu ou menu d'onglet alimente la meme pile
+  (`closed_capture`, `closed_capture_of`) ; au-dela de 8 entrees, la plus
+  ancienne est oubliee.
+- `BR_TAB_MAX` passe a 8 pour permettre de rouvrir plusieurs onglets a la
+  suite ; la bande d'onglets se resserre (largeur minimale 48 px) et affiche
+  `MAXIMUM 8 ONGLETS` si elle est pleine.
+- Pile vide : le journal affiche `browser: tab reopen none`, un bandeau
+  court `AUCUN ONGLET FERME A ROUSVRIR` s'affiche 1,8 s en bas de la page
+  (et la barre d'etat texte prend le meme message) ; le navigateur reste
+  utilisable. `tab_restore_state` remet `ui_newtab`/`ui_sidebar` a 0 pour que
+  la page restauree s'affiche au lieu de l'accueil nouvel onglet.
+
+Preuve QEMU dediee `tools/tests/edge-tab-reopen-stack.py` (port 8094, une
+session) : 3 pages ouvertes (l'onglet 1 a deux pages d'historique p1a -> p1b),
+3 fermetures `Ctrl+W` (p3, p2, p1b), 3 `Ctrl+Shift+T` qui rouvrent dans
+l'ordre inverse p1b (`history=2/2`, retour vers p1a verifie), p2 puis p3 ;
+un 4e `Ctrl+Shift+T` sur pile vide affiche le message puis une navigation
+`Ctrl+L` vers p1a reussit. Resultat `EDGE TAB REOPEN STACK TEST OK` ; captures
+reelles `captures/edge-tab-reopen-stack-*.png`.
+
+Limites : la pile n'est pas persistee dans `/browser.ini` (vidage au
+redemarrage) ; les entrees non sauvegardees (nouvel onglet vide) ne sont pas
+empilees comme avant.
+
+### 3. Rejeu des 14 suites sur l'ISO locale 0.1.943
+
+Commande : chaque suite sur `windclone-0.1.943.iso` (sha256
+`9b776972c1979d73d4d3d1876cecd1f85b7d9dfc3da2e9eb27c12ef58122552c`) via
+`timeout 480 python3 tools/tests/...` ou `tools/qemu/qemu-desktop.py <iso> <scenario>`,
+sauf `tar_tests` : `sh tests/host/tar_tests.sh build`. Resultats : 10 rc=0,
+4 rc=1.
+
+| Suite | rc | Sortie cle |
+|---|---|---|
+| `edge-v2.py` | 0 | `EDGE V2 TEST OK` (9 ok, deux onglets) |
+| `edge-v2-real.py` | 1 | example.com et github.com ok `http2=1` ; echec wikipedia : OOM `pmm_alloc_frame exhausted (free 0 frames)` dans `/bin/browser` (pid 50, t=77s) |
+| `edgechrome` | 0 | `edgechrome` ok (onglets, menu, raccourcis, fenetre) |
+| `edgecss` | 0 | `flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1` |
+| `edge-fidelite.py` | 1 | rendu/grille/formulaires ok ; echec wikipedia : OOM `pmm_alloc_frame exhausted` |
+| `edge-forms.py` | 0 | `EDGE FORMS TEST OK` |
+| `browserjs` | 1 | `js.html` ok (`title JS WindClone`) ; echec `huge.html` : OOM `pmm_alloc_frame exhausted` a t=45s |
+| `tls` | 0 | `TLS CERT REJECT OK` |
+| `tlscert` | 0 | `TLS CERT BROWSER OK` |
+| `browserhttps` | 0 | `https: status 2` |
+| `https_real` | 0 | example.com et github.com `https: status 2` |
+| `dlprogress` | 1 | `download cancel click` non journalise aux deux passages (telechargement deja a 100 % avant le clic, delai QEMU ; `slow.bin` termine 524288 o) |
+| `test-python.py` | 0 | `PYTHON TEST OK (90 script markers, MicroPython via /bin/sh)` |
+| `tar_tests.sh` | 0 | `tar host tests: 261 passed, 0 failed` |
+
+Cause des OOM : sur main 0.1.942, l'initrd fait 76 646 400 octets
+(597 fichiers) contre 71 905 280 (582 fichiers) sur l'ISO 0.1.920 et le PMM
+ne laisse que 6 952 frames libres au boot (contre 9 140 sur 0.1.920, QEMU
+`-m 512`) ; `rootfs/tmp/lot23big.txt` (4 570 907 octets, fixture cmd lot 23)
+en est la principale hausse. Controle : `edge-v2-real.py` sur l'ISO 0.1.920
+locale passe rc=0 (`EDGE V2 REAL HTTPS OK (3 sites, http2=1)`). Aucun
+changement memoire n'est fait dans ce lot.
+
+### 4. Fusion sur main 0.1.945 et ISO finale 0.1.946
+
+Apres le rejeu ci-dessus, main a avance jusqu'a 0.1.945 (Corbeille visible,
+WinCraft 0.1.943/0.1.944) ; `0.1.943` etait deja pris par WinCraft. La
+branche a fusionne `main` sans reecriture et `version.h` passe a `0.1.946`.
+ISO locale finale reconstruite : `windclone-0.1.946.iso`, 184 688 640 octets
+environ, sha256
+`11d877cb8cace33f08bb785adf5dbfb8f5207e68c6a3b7ba6b2e81dc65963743`
+(`make -j4 windclone.iso` rc=0). `edge-render3.py` rejoue rc=0 sur cette ISO
+finale (iframe isole + dialogue). Les rc des 14 suites du paragraphe 3 ont
+ete mesures sur l'ISO locale 0.1.943, construite avec le meme code navigateur
+et le meme initrd, avant le bump de version.

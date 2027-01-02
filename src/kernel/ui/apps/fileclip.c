@@ -29,6 +29,7 @@ struct fc_task {
 struct fc_top {
     char src[FC_PATH];
     char dst[FC_PATH];
+    int  clip_idx;
 };
 
 enum { FC_IDLE = 0, FC_PREP, FC_PROMPT, FC_RUNNING };
@@ -72,6 +73,14 @@ static unsigned char fc_chunk[FC_CHUNK];
 
 static struct fc_top fc_tops[FILECLIP_MAX];
 static int  fc_top_n;
+
+/* Last paste target of each clipboard item and how many times the same
+ * clipboard was pasted there: pasting the same name a second time into the
+ * same folder gives "nom (2).ext" without asking. Reset on clipboard change. */
+static char fc_last_target[FILECLIP_MAX][FC_PATH];
+static int  fc_last_count[FILECLIP_MAX];
+static char fc_job_target[FILECLIP_MAX][FC_PATH];
+static int  fc_job_num[FILECLIP_MAX];
 
 /* --- small string helpers ------------------------------------------------ */
 
@@ -182,11 +191,52 @@ static void fc_unique_name(const char *dir, const char *name, int is_dir,
 
 /* --- clipboard ----------------------------------------------------------- */
 
+/* "nom.ext" -> "nom (2).ext", folders "dossier" -> "dossier (2)". */
+static void fc_numbered_name(const char *dir, const char *name, int is_dir,
+                             int n, char *out, int cap)
+{
+    char stem[FC_PATH], ext[32];
+    stem[0] = '\0'; ext[0] = '\0';
+    if (is_dir) {
+        fc_copy(stem, (int)sizeof stem, name);
+    } else {
+        const char *dot = NULL;
+        for (const char *p = name; *p; p++)
+            if (*p == '.') dot = p;
+        if (dot && dot != name) {
+            int sl = (int)(dot - name);
+            if (sl > FC_PATH - 1) sl = FC_PATH - 1;
+            for (int i = 0; i < sl; i++) stem[i] = name[i];
+            stem[sl] = '\0';
+            fc_copy(ext, (int)sizeof ext, dot);
+        } else {
+            fc_copy(stem, (int)sizeof stem, name);
+        }
+    }
+    for (; n < 100; n++) {
+        char cand[FC_PATH];
+        char digits[16];
+        fc_num(digits, (int)sizeof digits, (unsigned)n);
+        fc_copy(cand, (int)sizeof cand, stem);
+        fc_append(cand, (int)sizeof cand, " (");
+        fc_append(cand, (int)sizeof cand, digits);
+        fc_append(cand, (int)sizeof cand, ")");
+        fc_append(cand, (int)sizeof cand, ext);
+        fc_join(out, cap, dir, cand);
+        if (!vfs_exists(out) && vfs_isdir(out) == -1)
+            return;
+    }
+}
+
 void fileclip_clear(void)
 {
     fc_clip_n = 0;
     fc_clip_cut = 0;
-    for (int i = 0; i < FILECLIP_MAX; i++) fc_clip[i][0] = '\0';
+    for (int i = 0; i < FILECLIP_MAX; i++) {
+        fc_clip[i][0] = '\0';
+        fc_last_target[i][0] = '\0';
+        fc_last_count[i] = 0;
+    }
 }
 
 int fileclip_count(void) { return fc_clip_n; }
@@ -218,6 +268,10 @@ int fileclip_set(const char *const *paths, int n, int cut)
         return WC_EINVAL;
     fc_clip_n = 0;
     fc_clip_cut = cut ? 1 : 0;
+    for (int i = 0; i < FILECLIP_MAX; i++) {
+        fc_last_target[i][0] = '\0';
+        fc_last_count[i] = 0;
+    }
     for (int i = 0; i < n; i++) {
         if (paths[i] == NULL || paths[i][0] == '\0')
             continue;
@@ -301,12 +355,13 @@ static int fc_add_tree(const char *src, const char *dst, int depth)
     return fc_add_task(src, dst, 0);
 }
 
-static int fc_record_top(const char *src, const char *dst)
+static int fc_record_top(const char *src, const char *dst, int clip_idx)
 {
     if (fc_top_n >= FILECLIP_MAX)
         return WC_ENOSPC;
     fc_copy(fc_tops[fc_top_n].src, FC_PATH, src);
     fc_copy(fc_tops[fc_top_n].dst, FC_PATH, dst);
+    fc_tops[fc_top_n].clip_idx = clip_idx;
     fc_top_n++;
     return 0;
 }
@@ -324,7 +379,7 @@ static void fc_commit_item(int idx, const char *dst)
         fc_fail(r);
         return;
     }
-    if (fc_record_top(src, dst) < 0) {
+    if (fc_record_top(src, dst, idx) < 0) {
         fc_fail(WC_ENOSPC);
         return;
     }
@@ -356,13 +411,27 @@ static void fc_advance(void)
             }
         }
 
+        fc_copy(fc_job_target[fc_prep_i], FC_PATH, dst);
+        fc_job_num[fc_prep_i] = 1;
         if (vfs_exists(dst) || vfs_isdir(dst) != -1) {
-            fc_copy(fc_conflict_src, FC_PATH, src);
-            fc_copy(fc_conflict_dst, FC_PATH, dst);
-            fc_conflict_dir = is_dir;
-            fc_state = FC_PROMPT;
-            klog("wm: fileclip conflict %s -> %s", src, dst);
-            return;
+            if (fc_last_count[fc_prep_i] > 0 &&
+                strcmp(fc_last_target[fc_prep_i], dst) == 0) {
+                int num = fc_last_count[fc_prep_i] + 1;
+                fc_numbered_name(fc_dest, base, is_dir, num, dst,
+                                 (int)sizeof dst);
+                fc_job_num[fc_prep_i] = num;
+                klog("wm: fileclip duplicate %s -> %s", src, dst);
+                serial_write("wm: fileclip duplicate numbered ");
+                serial_write(dst);
+                serial_write("\n");
+            } else {
+                fc_copy(fc_conflict_src, FC_PATH, src);
+                fc_copy(fc_conflict_dst, FC_PATH, dst);
+                fc_conflict_dir = is_dir;
+                fc_state = FC_PROMPT;
+                klog("wm: fileclip conflict %s -> %s", src, dst);
+                return;
+            }
         }
         fc_commit_item(fc_prep_i, dst);
         if (fc_state != FC_PREP)
@@ -437,6 +506,14 @@ static void fc_finish_ok(void)
              fc_total_files, (unsigned)fc_total_bytes);
     klog("wm: fileclip done %u files, %u bytes", fc_total_files,
          (unsigned)fc_total_bytes);
+    if (!del_fail && !fc_job_cut) {
+        for (int i = 0; i < fc_top_n; i++) {
+            int ci = fc_tops[i].clip_idx;
+            if (ci < 0 || ci >= FILECLIP_MAX) continue;
+            fc_copy(fc_last_target[ci], FC_PATH, fc_job_target[ci]);
+            fc_last_count[ci] = fc_job_num[ci];
+        }
+    }
     if (!del_fail) {
         explorer_history_record_batch_begin(fc_job_cut ? EX_H_MOVE : EX_H_COPY);
         for (int i = 0; i < fc_top_n; i++)

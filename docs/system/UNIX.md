@@ -3164,3 +3164,316 @@ Lot sur main 0.1.893 (`c4dc02e6`, branche `freebuff/unix-base-894`).
   sockets du noyau courant (pas de `/proc/net`). QEMU absent du bac à sable :
   le scénario invité `unixnet` est fourni mais n'a pas été rejoué ici ; les
   tests hôtes et la boucle locale TCP sont verts.
+
+## Base Unix 0.1.912 : partage de fichiers FTP, ftpd et client ftp (issue #377)
+
+- `ftpd [-p PORT] [-r ROOT] | ftpd --inetd [-r ROOT]` (défaut port 21,
+  racine `/`) est un vrai serveur FTP en espace utilisateur, un processus
+  enfant par connexion. Authentification `USER`/`PASS` sur `/etc/shadow`
+  (`account_password_ok`), et compte anonyme (`anonymous` ou `ftp`, mot de
+  passe libre) seulement si `/etc/ftpusers` contient une ligne non commentée
+  `anonymous` ou `ftp` (`#anonymous` refuse). `/etc/ftpusers` est fourni avec
+  un exemple commenté ; `/ftp/pub/README.txt` est seedé pour l'anonyme.
+- Commandes : `PWD`, `CWD` (dossier existant seulement), `CDUP`, `LIST`/
+  `NLST` (taille réelle, permissions, date réelle `Mon DD HH:MM YYYY` issue
+  de `mtime`), `RETR`, `STOR` (dans le dossier courant, refusé en `550` si
+  les bits d'écriture du dossier ou du fichier manquent), `DELE`, `MKD`,
+  `RMD`, `SIZE`, `TYPE`, `PASV`, `EPSV`, `PORT`, `NOOP`, `SYST`, `FEAT`,
+  `QUIT`.
+- Cloisonnement : tout composant `..` dans `CWD`, `RETR`, `STOR`, `LIST`,
+  `DELE`, `MKD`, `RMD` renvoie `550` sans jamais ouvrir le fichier visé
+  (`CWD ../../etc` et `RETR ../etc/passwd` testés) ; les liens symboliques
+  sur le trajet sous la racine sont aussi refusés. Les fichiers/dossiers
+  créés par une session appartiennent à l'utilisateur connecté (chown, avec
+  repli de droits si le processus hôte n'est pas root).
+- Client `ftp [-u USER] [-w PASS] [-P PORT]` : mode automatique avec
+  `HOST get DISTANT [LOCAL]`, `HOST put LOCAL [DISTANT]`, `HOST ls [CHEMIN]`,
+  `HOST PORT ...`, script `-c "open HOTE PORT; get ...; put ...; ls; bye"`
+  ou commandes sur stdin (`open hôte port`, `user`, `pass`, `get`, `put`,
+  `ls`, `pwd`, `cd`, `delete`, `mkdir`, `rmdir`, `bye`). Connexions de
+  données en `PASV` (repli `EPSV`), `TYPE I` pour les transferts, codes
+  renvoyés au shell (0 succès, 1 échec) et lignes de réponse serveur
+  affichées.
+- `ss` et `netstat` voient la connexion de contrôle et la connexion de
+  données `ESTABLISHED` pendant un transfert, via le noyau (`SYS_NET_SOCKETS`,
+  déjà livré en 0.1.909) : aucun code noyau modifié pour ce lot.
+- Tests hôtes : `make test-ftp-host` rc=0 exécute 53 contrôles AF_UNIX,
+  11 contrôles boucle locale TCP et `tests/host/ftp_host_test.py`
+  (**60 contrôles** : mauvais mot de passe `530`, anonyme refusé puis
+  autorisé par `/etc/ftpusers`, `PWD`/`CWD`/`CWD ../../etc` `550`,
+  `SIZE`, `RETR hello.txt` octet par octet, absent et `../etc/passwd` `550`
+  sans fuite, `LIST` taille et date réelles, `MKD`/`STOR`/`RETR`/`DELE`/`RMD`
+  avec SHA-256 des deux côtés, `STOR`/`DELE`/`MKD` en dossier lecture seule
+  `550`, `STOR ../escape.bin` `550`, transfert de 200 Kio taille + SHA-256,
+  `ss`/`netstat` `ESTABLISHED` sur le contrôle et les données pendant un
+  transfert, client `ftp` automatique/`-c`/stdin avec `get`/`put`/`ls`/`bye`,
+  erreurs `550` et mauvais mot de passe côté client).
+- Invité : `rootfs/tmp/unixftp.sh` (scénario QEMU `unixftp`) crée un compte
+  `bob`, démarre `ftpd`, envoie puis relit un fichier avec comparaison
+  SHA-256 (`sha256sum`), teste `open hôte port`, fichier absent `550`,
+  `../etc/passwd` et `cd ../../etc` `550`, mauvais mot de passe, `STOR` en
+  `readonly` refusé, `MKD`/`DELE`/`RMD`, transfert de 200 Kio avec
+  `wc -c` et SHA-256, `ss`/`netstat` `ESTABLISHED` pendant une connexion,
+  et l'anonyme autorisé/refusé par `/etc/ftpusers`.
+- Limites : pas de TLS/FTPS, pas de `REST`/reprise de transfert, pas de
+  négociation UTF-8 (`FEAT` l'annonce mais les noms sont des octets), pas de
+  quotas ; `PASV` annonce `127.0.0.1` (usage local et boucle locale), `PORT`
+  accepte l'adresse fournie sans filtrage supplémentaire. **QEMU, xorriso,
+  nasm et rustc sont absents du bac à sable** : le scénario invité `unixftp`
+  est fourni mais n'a pas été rejoué ici ; les tests hôtes sont verts.
+
+## Base Unix 0.1.914 : shell utilisable au quotidien (issue #386)
+
+- Conversation interactive : édition de ligne avec `Tab` pour la complétion.
+  Le premier mot est complété depuis les commandes exécutables du `PATH` ;
+  dans les autres positions, les fichiers et dossiers du dossier courant ou
+  du chemin tapé sont complétés. Un chemin partiel comme `/et<Tab>` devient
+  `/etc/`. Un seul candidat est inséré (espace après un fichier ou une
+  commande, pas après un dossier) ; plusieurs candidats étendent d'abord le
+  préfixe commun, et un second `Tab` affiche la liste puis réaffiche
+  `$ ` et la ligne en cours sans la casser.
+- Historique persistant : `~/.sh_history` est relu au démarrage du shell
+  interactif et chaque commande y est ajoutée. La commande intégrée
+  `history` affiche les entrées numérotées (`     1  commande`). `!!`
+  relance la dernière commande, `!N` relance celle du numéro N, `!$`
+  reprend le dernier argument de la dernière commande. Un événement absent
+  affiche `sh: !N: event not found`. `Ctrl+R` ouvre une recherche arrière
+  incrémentale dans l'historique ; Entrée relance la commande trouvée,
+  Échap ou Ctrl+C annule, Retour arrière corrige la recherche.
+- `alias` sans argument affiche la liste complète, `alias nom='...'` définit
+  une alias qui remplace réellement la commande lancée, `unalias nom` et
+  `unalias -a` la retirent. `export NOM=valeur` passe la variable aux
+  processus enfants ; `set` sans argument affiche les variables, `unset`
+  retire une variable. Les fonctions `nom() { ... }` acceptent les
+  arguments (`$1`, `$2`, ...) et `return`.
+- Expansion `~` (variable `HOME`, ou utilisateur courant lu dans
+  `/etc/passwd`) et `~utilisateur` (dossier personnel lu dans
+  `/etc/passwd`) dans `cd`, `ls`, les redirections et les autres mots non
+  cités. `src/user/sh.c` utilise le parseur commun `passwd_core.h`.
+- Tests hôtes : `make test-sh-line` rc=0 exécute
+  `tests/host/sh_line_test.py` (**30 contrôles** sur pty réel : ligne
+  obtenue après `Tab` pour fichier, commande du `PATH`, dossier et `/et<Tab>`,
+  liste au double `Tab` avec ligne conservée ; historique relu depuis
+  `~/.sh_history`, numérotation, `!!`, `!N`, `!$`, `Ctrl+R` sur cinq
+  commandes ; alias qui change la commande, liste, `export` vu par un enfant,
+  `set`/`unset`, fonction ; `cd ~autre` et `~` pour cd, ls et redirection).
+  `tests/host/sh_tests.sh` passe à **246 contrôles** (alias effectif,
+  export enfant, set/unset, fonction, `~` dans cd/ls/redirection).
+  `make test-cxx` exécute aussi `sh_line_test.py`.
+- Invité : `rootfs/tmp/unixsh3.sh` (scénario QEMU `unixsh3`) couvre alias,
+  export, set/unset, fonction et `cd ~user` / `ls ~user` / redirection avec
+  `/etc/passwd`. Les tests `Tab`, `Ctrl+R` et historique interactif sont
+  couverts par le test pty hôte ; QEMU est absent du bac à sable, le scénario
+  invité reste à rejouer sur `main`.
+
+## Base Unix 0.1.916 : éditeur de ligne du shell
+
+- Édition en milieu de ligne : flèches gauche/droite, insertion et
+  effacement au curseur (Retour arrière et Suppr), Début/Fin, `Ctrl+A`,
+  `Ctrl+E`, `Ctrl+K` (coupe jusqu'à la fin) et `Ctrl+U` (coupe jusqu'au
+  début). La ligne est redessinée avec des retours arrière et des espaces,
+  ce que la surface de texte du noyau comprend aussi (`\b` recule la ligne
+  en cours dans `surf_write`).
+- Flèches haut/bas : parcourent l'historique de la session et le fichier
+  `~/.sh_history`. Une commande ancienne peut être modifiée puis relancée ;
+  le curseur revient à la fin à chaque rappel. La ligne en cours est
+  conservée quand on descend plus bas que la dernière entrée.
+- `Ctrl+R` avec aperçu en direct : `(reverse-i-search) mot -> commande`
+  s'affiche pendant la frappe, `Tab` accepte le candidat sans l'exécuter,
+  Entrée l'exécute, Échap ou `Ctrl+C` annule et rend la ligne d'origine.
+  `Ctrl+R` répété cherche une correspondance plus ancienne, Retour arrière
+  corrige la recherche.
+- Historique étendu : `!-N` (N-ième commande avant la fin, `!-1` = `!!`),
+  `!préfixe` (dernière commande commençant par ces lettres) et `!?mot`
+  (dernière commande contenant ce mot, `?` final facultatif). Un événement
+  absent affiche toujours `sh: <événement>: event not found`.
+- Complétion : les espaces échappés (`cd mes\ doc<Tab>`) et les guillemets
+  (`cat "mon fi<Tab>`) sont compris ; le résultat est réinséré avec
+  l'échappement ou les guillemets adaptés. Après une commande connue,
+  `ls --<Tab>` propose `--all` et `--long`. Sans correspondance, la ligne et
+  le curseur ne changent pas. La complétion fonctionne aussi au milieu de
+  la ligne et conserve le texte qui suit le curseur.
+- Tests hôtes : `tests/host/sh_line_test.py` passe à **66 contrôles** sur
+  pty réel, dont 36 nouveaux : édition au milieu, Retour arrière/Suppr au
+  curseur, Début/Fin, `Ctrl+A/E/K/U`, flèches haut/bas avec modification,
+  aperçu `Ctrl+R` puis `Tab` et Échap, `!-2`, `!préfixe`, `!?mot` et leurs
+  erreurs, fichiers avec espaces entre guillemets ou échappés, options `ls`,
+  et absence de correspondance sans casser la ligne. `sh_tests.sh` reste à
+  **246 contrôles**. Le scénario invité `unixsh3` n'est pas modifié ; QEMU
+  absent, il reste à rejouer sur `main`.
+
+## Base Unix 0.1.918 : options de toutes les commandes, ligne longue, unixsh4
+
+- Options par commande : table compacte d'environ 45 commandes (`ls`, `cp`,
+  `mv`, `rm`, `mkdir`, `tar`, `grep`, `ps`, `find`, `chmod`, `ln`, `du`,
+  `df`, `head`, `tail`, `wc`, `sort`, `sed`, `awk`...). Après une commande
+  connue, `--<Tab>` propose ses options courtes et longues (par exemple
+  `ls --<Tab>` -> `--all`, `--long`, `-a`, `-l`), filtre selon le préfixe
+  tapé et ne repropose jamais une option déjà présente sur la ligne. Une
+  option exacte suivie de `Tab` n'ajoute ni espace ni doublon et ne casse
+  pas la ligne. `--` seul affiche toutes les options courtes et longues de
+  la commande. Une commande sans option connue affiche
+  `sh: <commande>: no known options` puis réaffiche la ligne.
+- Ligne longue : une commande plus large que la fenêtre passe proprement à
+  la ligne suivante. Le noyau garde la ligne en cours dans un tampon
+  `pending` agrandi (4096 octets) et la redessine en direct sur plusieurs
+  lignes ; le retour arrière et les déplacements traversent les lignes
+  souples. Édition au milieu, Retour arrière, `Ctrl+A`/`Ctrl+E` et flèches
+  restent corrects sur deux lignes d'affichage.
+- Scénario invité `unixsh4` : `tools/qemu/qemu-desktop.py` lance `/bin/sh`
+  interactif dans le terminal du bureau, envoie la séquence de touches fixe
+  (édition au milieu, flèche haut, `Ctrl+R` avec aperçu puis `Tab`, `!-2`,
+  complétion `cp --rec<Tab>` -> `cp --recursive`), vérifie les sorties
+  réelles et exécute `rootfs/tmp/unixsh4.sh` pour contrôler le fichier copié
+  et les lignes numérotées de l'historique.
+- Tests hôtes sans QEMU : `tests/host/sh_line_test.py` passe à **88
+  contrôles** (16 sur les tables d'options et 6 sur la ligne longue en plus
+  des 66 précédents), `tests/host/unixsh4_test.py` rejoue la même séquence
+  de touches sur pty réel et exécute le même validateur (11 contrôles).
+  `sh_tests.sh` reste à **246 contrôles**. QEMU est absent du bac à sable,
+  le scénario invité `unixsh4` reste à rejouer sur `main` après fusion.
+
+## Base Unix 0.1.921 : contrôle des tâches (jobs, Ctrl+Z, fg/bg, wait, nohup/disown)
+
+- Arrière-plan : `commande &` rend le prompt immédiatement et affiche
+  `[n] pid` (numéro de tâche et pid du groupe), la commande continue pendant
+  qu'on tape autre chose. Les pipelines `a | b &` gardent le même numéro de
+  tâche.
+- `jobs` liste numéro, état (`Running`, `Stopped`, `Done`) et commande. Une
+  tâche terminée est signalée `Done` une fois puis retirée de la liste au
+  passage suivant ; `jobs -l` ajoute pid, code de sortie ou signal d'arrêt.
+- Premier plan et `Ctrl+Z` : une commande externe ou un pipeline lancé sans
+  `&` est inscrit dans la table des tâches et attendu avec `WUNTRACED` et
+  `WCONTINUED`. Le clavier transmet `Ctrl+Z` (octet 26) au terminal ; le
+  noyau envoie `SIGTSTP` au groupe au premier plan, le shell réaffiche
+  `[n] Stopped  commande` et rend le prompt. `fg` / `fg %N` reprend la tâche
+  au premier plan et rend son code de sortie, `bg` / `bg %N` la relance en
+  arrière-plan (`[n] Running`). `fg %1` ou `bg %3` sur une tâche inexistante
+  affiche `sh: fg: %1: no such job` (ou `sh: bg: ...`).
+- `wait` sans argument attend toutes les tâches en arrière-plan et rend le
+  code de la dernière, y compris une tâche déjà terminée dont le code est
+  conservé ; `wait %N` cible une tâche précise. `kill %2` tue le groupe de la
+  tâche 2 comme `kill pid`. `ps` affiche l'état `T` pour les processus
+  suspendus (arrêtés par `SIGTSTP`).
+- `nohup commande` ignore `SIGHUP` : `proc_exec` conserve désormais les
+  signaux en `SIG_IGN` à travers `exec` (et remet les handlers capturés à
+  `SIG_DFL`), donc la commande nohupée survit à la fermeture du terminal.
+  `disown` / `disown %N` retire une tâche de la table sans la tuer ni
+  l'attendre.
+- Tests : scénario invité `unixjobs` dans `tools/qemu/qemu-desktop.py` (deux
+  tâches en arrière-plan, `jobs`, tâche `Done`, commande au premier plan
+  stoppée par une vraie touche `Ctrl+Z`, `ps` état `T`, `bg %2`, `fg %2`,
+  `kill %1`, `wait %1`, `fg %1` inexistante, `nohup` + `SIGHUP` + `disown`,
+  puis exécution de `rootfs/tmp/unixjobs.sh`). Le même scénario tourne sans
+  QEMU dans `tests/host/unixjobs_test.py` sur pty réel (SIGTSTP envoyé au
+  groupe du processus au premier plan) et exécute le même validateur :
+  **14 contrôles**. `make test-unixjobs` et `make test-sh-line` l'incluent.
+  `sh_line_test.py` reste à 88 contrôles, `unixsh4_test.py` à 11 et
+  `sh_tests.sh` à 246. QEMU est absent du bac à sable, le scénario invité
+  `unixjobs` reste à rejouer sur `main` après fusion.
+
+## Base Unix 0.1.923 : éditeur plein écran `edit`
+
+- `edit [fichier]` ouvre un fichier existant ou crée un fichier vide. La
+  première ligne affiche `edit  <nom>` avec la ligne, la colonne et les
+  marqueurs `[Modified]` / `NUM` ; la dernière ligne garde la barre de
+  raccourcis `^O Save  ^X Exit  ^W Find  ^K Cut  ^U Paste  ^L Num  ^G Help`.
+  `nano` n'est pas modifié et reste disponible.
+- Déplacement : flèches gauche/droite/haut/bas, Début/Fin, Page précédente
+  et Page suivante (`ESC [ 5~` / `ESC [ 6~`) ; un fichier de 500 lignes
+  défile sans ralentissement, avec retour à la ligne automatique (ou `-w`
+  en défilement horizontal).
+- Saisie et correction : texte inséré au curseur (UTF-8 conservé), Retour
+  arrière, Suppr, Entrée coupe la ligne au curseur, Retour arrière en début
+  de ligne recolle à la ligne précédente.
+- Enregistrement : `Ctrl+O` affiche `Save to <fichier>? (y/n)` et n'écrit
+  qu'après `y` ; `Ctrl+X` demande `Save modified buffer? (y/n)` si le
+  tampon a changé. `n` quitte sans écrire et laisse le fichier d'origine
+  intact ; `y` enregistre (avec demande de nom si le fichier est nouveau).
+  `Ctrl+W` ouvre `Search: `, place le curseur sur la première occurrence
+  (avec retour au début) et affiche `Not found: <mot>` si absent.
+- Lignes : `Ctrl+K` coupe la ligne courante, `Ctrl+U` la recolle au curseur,
+  `Ctrl+L` active/désactive les numéros de ligne, `Ctrl+G` ouvre la page
+  d'aide des raccourcis (toute touche revient au texte).
+- Sécurité : ouvrir un dossier est refusé avec
+  `edit: <chemin>: Is a directory` et un code de sortie 1 ; un fichier
+  illisible ou protégé affiche `edit: cannot open <chemin>: <raison>`, et
+  une sauvegarde impossible affiche `Cannot write <nom>: <raison>` sans
+  quitter l'éditeur.
+- Tests : scénario invité `unixedit` dans `tools/qemu/qemu-desktop.py`
+  (trois lignes saisies, `Ctrl+O` + `y`, `Ctrl+X`, `cat` puis comparaison
+  octet par octet avec `rootfs/tmp/unixedit.sh`, sortie sans enregistrer
+  qui conserve l'original, refus d'un dossier). Test hôte
+  `tests/host/unixedit_test.py` (**19 contrôles**) qui rejoue les touches
+  sans QEMU : déplacement, insertion au milieu, Entrée/Retour arrière,
+  Suppr, recherche trouvée/absente, coupe et collage, numéros de ligne,
+  aide, confirmation d'écriture, abandon sans écraser, création de fichier,
+  dossier refusé, erreur d'écriture et fichier de 500 lignes. Cibles
+  `make test-unixedit` et `make test-sh-line`. QEMU est absent du bac à
+  sable, le scénario invité `unixedit` reste à rejouer sur `main`.
+
+## Base Unix 0.1.926 : corbeille partagée `rm` -> `/Corbeille` et commande `trash`
+
+- `rm fichier` ne détruit plus : il déplace l'élément vers `/Corbeille` en
+  conservant son chemin d'origine absolu, son heure de modification et sa
+  taille. `rm -f` et `rm -r` suivent exactement la même règle, y compris pour
+  un dossier complet déplacé avec tout son contenu. `rm --purge` (avec `-r`
+  pour un dossier) efface réellement sans passer par la corbeille.
+- La corbeille reste compatible avec le Bureau et l'Explorateur : l'élément
+  est un enfant direct `/Corbeille/<nom_unique>`, le fichier
+  `/Corbeille/<nom_unique>.orig` contient le chemin d'origine exact (format
+  GUI inchangé) et les métadonnées (chemin, `mtime`, taille, type) vivent
+  dans le sous-dossier caché et imbriqué `/Corbeille/.wc-trash-meta/<nom>.meta`,
+  ignoré par la GUI comme les autres entrées imbriquées. Les collisions de
+  nom dans la corbeille reçoivent le suffixe ` (2)`, ` (3)`… avant
+  l'extension. Le Bureau et l'Explorateur ne sont pas modifiés dans ce lot.
+- `trash list` affiche une ligne par élément trié par chemin d'origine :
+  `n°  AAAA-MM-JJ HH:MM  taille  chemin_d'origine` (date UTC de l'heure
+  d'origine, côté et métadonnées masqués). `trash restore <n°>` remet le
+  fichier ou le dossier complet à son emplacement, recrée les dossiers
+  parents manquants et, si un homonyme existe déjà, ne l'écrase pas : il
+  restaure sous `nom (2).ext` (ou `dossier (2)`). `trash purge <n°>` efface
+  un seul élément et ses sidecars. `trash empty` demande confirmation
+  `Empty trash? (y/n)`, vide la corbeille sur `y` et réussit sans erreur si
+  elle est déjà vide. Un numéro inexistant est refusé proprement avec
+  `trash: item not found` et un code de sortie 1.
+- Interface réutilisable : `src/user/trash_api.h` expose le format partagé et
+  les opérations `trash_list`, `trash_restore`, `trash_empty`, `trash_purge`
+  et `trash_move` ; `rm.c` et `trash.c` l'utilisent tous les deux. Une entrée
+  créée par la GUI (seulement un sidecar `.orig`) est listée et restaurée par
+  la CLI, et inversement la GUI lit les éléments déplacés par `rm`.
+- Tests : scénario invité `unixtrash` dans `tools/qemu/qemu-desktop.py`
+  (suppression d'un fichier et d'un dossier complet, sortie des originaux,
+  liste, restauration, comparaison octet par octet via `cmp` dans
+  `rootfs/tmp/unixtrash.sh`, corbeille vidée avec confirmation, corbeille
+  vide sans erreur, refus d'un numéro inexistant). Test hôte
+  `tests/host/unixtrash_test.py` (**70 contrôles**) sans QEMU : métadonnées
+  chemin/heure/taille, date et taille dans `list`, restauration fichier et
+  dossier, dossiers parents recréés, homonyme suffixé, `rm -f`, `rm --purge`
+  fichier et dossier, `trash purge`, entrée GUI, confirmation/annulation de
+  `trash empty`, corbeille vide, refus et codes d'usage. Cibles
+  `make test-unixtrash` et `make test-sh-line`. QEMU est absent du bac à
+  sable, le scénario invité `unixtrash` reste à rejouer sur `main`.
+
+## Lot noyau/base Unix 0.1.947 (mémoire : persistance disque et flou de fond)
+
+- **`disk_save()` sans double tampon de 64 Mio** : l'ancien `databuf` statique
+  recopiait tout le pool tmpfs avant de l'écrire sur disque. Limine réservait
+  donc physiquement 64 Mio de `.bss` en plus du pool `data_pool` de 64 Mio.
+  La sauvegarde écrit désormais chaque fichier directement depuis tmpfs par
+  blocs de 64 Kio, avec les mêmes index et offsets alignés sur 512 octets ;
+  le contenu du disque et le journal `disk_save:` sont inchangés.
+- **Flou de fond paresseux** : le cache `wall_blur` (3 Mio de tas noyau)
+  n'est plus construit à chaque rendu du fond ; il n'est alloué qu'en repli
+  quand aucune surface locale n'est disponible. Sur un démarrage normal,
+  les allocations de tas passent de 16 873 200 à 13 727 472 octets vivants.
+- **Fuite de `mica_bg`** : l'ancien tampon plein écran est libéré par `kfree`
+  avant d'être réalloué lors d'un changement de résolution.
+- **Mesure QEMU `-m 512`** (scénario `unixmem2`, rc=0) :
+  `pmm: frames=7159 free=6903` avant, `frames=23586 free=23330` après
+  (+16 427 pages, 64,2 Mio) ; après démarrage `perf: pmm_free=2390`
+  (9 560 Ko libres, total 28 636 Ko) avant, `perf: pmm_free=19585`
+  (78 340 Ko libres, total 94 344 Ko) après ; `heap_live` 16 873 200 ->
+  13 727 472 octets. ISO finale `windclone-0.1.947.iso` sha256
+  `2a1f68a80155717eca9e7ef2f61a256bedf095427e70bb82951abb9ab3957622`
+  (`make -j4 windclone.iso` rc=0). Aucun code tiers ajouté.

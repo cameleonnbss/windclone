@@ -54,10 +54,12 @@
 #include "usermode.h"
 #include "startup.h"
 #include "services.h"
+#include "power.h"
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
 #include "sched.h"
+#include "smp.h"
 #include "explorer_nat.h"
 #include "explorer_filter.h"
 #include "explorer_detail.h"
@@ -123,6 +125,13 @@ static volatile struct limine_firmware_type_request firmware_type_request = {
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_executable_cmdline_request cmdline_request = {
     .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST,
+    .revision = 0,
+    .response = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST,
     .revision = 0,
     .response = 0,
 };
@@ -500,6 +509,15 @@ void kmain_c(void)
     perf_mark("interrupts");
     serial_write("step: interrupts armed (PIT 100Hz + PS/2 keyboard)\n");
 
+    /* 0.1.910: detection ACPI MADT + reveil des AP par l'APIC local, piles
+     * par coeur et test de contention PMM a 2 coeurs. */
+    {
+        uint64_t rsdp = 0;
+        if (rsdp_request.response != NULL)
+            rsdp = (uint64_t)(uintptr_t)rsdp_request.response->address;
+        smp_init(rsdp, hhdm_request.response->offset);
+    }
+
     /* 8. Phase 4 - initrd. Limine dropped a tar archive into RAM beside
      *    us; we parse it where it lies and read /etc/motd back out. This
      *    is the first data in the system that is *not* part of the kernel
@@ -698,6 +716,8 @@ void kmain_c(void)
         disk_init();
         fat16_init();
         mounts_register_fat();
+        (void)vfs_mount_fstab();
+        power_init();
         account_files_seed();
         syslog_files_seed();
         perf_mark("disk");
@@ -940,6 +960,7 @@ void kmain_c(void)
          * it true. */
         shell_program_pump();
         services_supervise();
+        power_poll();
 
         int redraw = mouse_take_dirty() || shell_dirty()
                                      || shell_program_dirty_any()
@@ -1421,6 +1442,7 @@ void kmain_c(void)
                 perf_report_boot();
                 perf_report();
                 serial_write("boot: startup demo complete\n");
+                proc_smp_sched_enable();
             }
             if ((int)(last_second / 100) >= dump_at_second) {
                 serial_write("log ring (most recent): ");

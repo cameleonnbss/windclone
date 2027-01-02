@@ -171,12 +171,60 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-/* 0.1.911 : navigateur, lot usage quotidien (integre sur main 0.1.910) :
- * historique complet (edge://history, date par entree, filtre, suppression
- * unitaire, effacement total, persistance disque sans reactivation au
- * redemarrage), plein ecran F11 / Echap (chrome, onglets et favoris masques,
- * page sur tout l'ecran), apercu d'impression A4 pagine avec export PDF dans
- * /Documents, et ouverture d'un lien en onglet arriere-plan par Ctrl+clic ou
- * clic milieu. */
-#define WC_VERSION "0.1.911"
+/* 0.1.927 : noyau multiprocesseur, ordonnanceur par coeur et vol de travail :
+ * etat courant, masques READY et pile/TSS/ancrages par coeur, tick LAPIC
+ * periodique sur les AP, migration READY entre coeurs, kill differe d'un
+ * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
+ * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
+ * kill -9 sur le second coeur) et -smp 1. */
+/* 0.1.930 : Explorateur, vue Tuiles reelle : icone selon le type (dossier,
+ * texte, image, executable), nom complet et taille lisible sous chaque
+ * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
+ * courant et la selection ; scenario QEMU explorerview et capture. */
+/* 0.1.931 : noyau, systeme de fichiers ext2 reel sur disque (superbloc,
+ * groupes, inodes, repertoires, ecriture/ajout/troncature/renommage/
+ * suppression, ENOSPC propre, fsync, fstab, mount/umount/df, lecture seule,
+ * deux disques simultanes) ; scenarios QEMU ext2rw et test hote. */
+/* 0.1.932 : lot cmd 23 apres fusion 0.1.931 : findstr/for /f allouent la
+ * taille reelle du fichier, tampons audio paresseux, exec_tmp AP paresseux. */
+/* 0.1.933 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
+ * par face, brouillard 64 %, textures SSAA trilineaires des le mip 0 ;
+ * rebase sur main 0.1.932. */
+/* 0.1.934 : arret et redemarrage propres : FADT ACPI lu au demarrage, S5
+ * reel par PM1a_CNT, reset ACPI/8042, bouton d'alimentation (court = arret
+ * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
+ * services et demontage, message « Arret de WindClone... », confirmation du
+ * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
+/* 0.1.935 : WinCraft, fidelite visuelle (issue #379) : couleur de lumiere
+ * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
+ * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
+ * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
+/* 0.1.942 : Explorateur, fichiers comme sous Windows : copier/couper/coller
+ * multi-selection avec "nom (2).ext" au second collage, dossiers entiers,
+ * Suppr vers la corbeille partagee (metadonnees .wc-trash-meta) y compris
+ * entre volumes (/tmp -> /Corbeille : copie verifiee octet par octet puis
+ * suppression de la source) et Maj+Suppr avec confirmation, renommage refuse
+ * si vide ou caractere interdit, pied de fenetre elements + taille totale ;
+ * scenario QEMU explorercopy. */
+/* 0.1.943 : WinCraft lot jeux — Fortune et Toucher de soie (butin des
+ * minerais, blocs qui se lachent eux-memes), verrue du Nether replantable
+ * sur le sable des ames et posee apres la lave, « 1 niveau » au singulier
+ * dans la table, armure sur le bras verifiee en capture ; rebase sur main
+ * 0.1.942. */
+
+/* 0.1.944 : WinCraft lot jeux — alambic et potions (fioles en verre, potion
+ * d'eau, potion etrange a la verrue du Nether, soin, force, vitesse, duree
+ * allongee a la redstone), effets temporises avec icones dans l'ATH,
+ * consommation a la boisson, poudre de redstone du minerai de redstone. */
+/* 0.1.945 : Corbeille visible comme sous Windows — icone Bureau vide/pleine,
+ * fenetre Corbeille (nom, emplacement d'origine, date, taille, tri par date,
+ * total, Restaurer / Restaurer tout / Vider avec confirmation, refus si vide),
+ * menu contextuel Ouvrir / Vider la Corbeille, restauration avec dossiers
+ * recrees et renommage si homonyme ; scenario QEMU trashwindow. */
+/* 0.1.946 : navigateur, ecart Edge <dialog> : un dialogue ferme reste masque
+ * et un dialogue ouvert s'affiche en boite bordee (compteurs dialog= et
+ * dialogclosed= dans gfx modern) ; captures render3 avant/apres et test
+ * edge-render3.py ; iframe 0.1.920 (JS et viewport separes) reverifie ;
+ * fusion sur main 0.1.945 apres le lot WinCraft 0.1.943. */
+#define WC_VERSION "0.1.947"
 #endif

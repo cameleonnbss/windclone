@@ -34,17 +34,17 @@ int main()
     DetailLayout n = detail_layout(0);
     check("normal column count", n.count, 4);
     check("normal key 0", n.cols[0].key, 0);
-    check("normal key 1", n.cols[1].key, 3);
+    check("normal key 1", n.cols[1].key, 1);
     check("normal key 2", n.cols[2].key, 2);
-    check("normal key 3", n.cols[3].key, 1);
+    check("normal key 3", n.cols[3].key, 3);
     check("normal title name", std::strcmp(n.cols[0].title, "Nom"), 0);
-    check("normal title size", std::strcmp(n.cols[1].title, "Taille"), 0);
+    check("normal title date", std::strcmp(n.cols[1].title, "Date de modification"), 0);
     check("normal title type", std::strcmp(n.cols[2].title, "Type"), 0);
-    check("normal title date", std::strcmp(n.cols[3].title, "Date"), 0);
+    check("normal title size", std::strcmp(n.cols[3].title, "Taille"), 0);
     check("normal x name", n.cols[0].x, 44);
-    check("normal x size", n.cols[1].x, 178);
-    check("normal x type", n.cols[2].x, 250);
-    check("normal x date", n.cols[3].x, 360);
+    check("normal x date", n.cols[1].x, 230);
+    check("normal x type", n.cols[2].x, 384);
+    check("normal x size", n.cols[3].x, 510);
 
     DetailLayout b = detail_layout(1);
     check("bin column count", b.count, 4);
@@ -56,13 +56,13 @@ int main()
     check("bin title del", std::strcmp(b.cols[2].title, "Date de suppression"), 0);
 
     check("hit normal 8", detail_hit_column(n, 8), 0);
-    check("hit normal 177", detail_hit_column(n, 177), 0);
-    check("hit normal 178", detail_hit_column(n, 178), 3);
-    check("hit normal 249", detail_hit_column(n, 249), 3);
-    check("hit normal 250", detail_hit_column(n, 250), 2);
-    check("hit normal 359", detail_hit_column(n, 359), 2);
-    check("hit normal 360", detail_hit_column(n, 360), 1);
-    check("hit normal 900", detail_hit_column(n, 900), 1);
+    check("hit normal 223", detail_hit_column(n, 223), 0);
+    check("hit normal 224", detail_hit_column(n, 224), 1);
+    check("hit normal 377", detail_hit_column(n, 377), 1);
+    check("hit normal 378", detail_hit_column(n, 378), 2);
+    check("hit normal 503", detail_hit_column(n, 503), 2);
+    check("hit normal 504", detail_hit_column(n, 504), 3);
+    check("hit normal 900", detail_hit_column(n, 900), 3);
     check("hit bin 171", detail_hit_column(b, 171), 0);
     check("hit bin 172", detail_hit_column(b, 172), 4);
     check("hit bin 343", detail_hit_column(b, 343), 4);

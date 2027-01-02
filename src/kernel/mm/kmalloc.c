@@ -29,6 +29,7 @@
 #include "kmalloc.h"
 #include "paging.h"
 #include "pmm.h"
+#include "spinlock.h"
 #include "serial.h"
 #include "string.h"
 #include "log.h"       /* kerror: report out-of-memory in the error journal */
@@ -604,6 +605,9 @@ void kmalloc_init(void)
     serial_write(" size classes\n");
 }
 
+/* Verrou unique du tas noyau (slabs + grands blocs) pour SMP (0.1.910). */
+static spinlock_t heap_lock = SPINLOCK_INIT;
+
 void *kmalloc(size_t bytes_v)
 {
     if ((uint64_t)bytes_v > HEAP_MAX_SIZE) {
@@ -614,9 +618,12 @@ void *kmalloc(size_t bytes_v)
     uint64_t bytes = ALIGN_UP((uint64_t)bytes_v, 16);
     if (bytes == 0)
         bytes = 16;
+    uint64_t irqf;
+    spin_lock_irqsave(&heap_lock, &irqf);
     int ci = class_for((size_t)bytes);
     if (ci >= 0) {
         void *p = slab_alloc(ci);
+        spin_unlock_irqrestore(&heap_lock, irqf);
         if (p == NULL) {
             kerror("OOM kmalloc %u bytes (slab table full or no frame)",
                    (unsigned)bytes_v);
@@ -624,18 +631,27 @@ void *kmalloc(size_t bytes_v)
         }
         return p;
     }
-    return large_alloc(bytes);
+    void *p = large_alloc(bytes);
+    spin_unlock_irqrestore(&heap_lock, irqf);
+    return p;
 }
 
 void kfree(void *ptr_v)
 {
     if (ptr_v == NULL)
         return;
+    uint64_t irqf;
+    spin_lock_irqsave(&heap_lock, &irqf);
     int handled = 0;
-    if (slab_free(ptr_v, &handled))
+    if (slab_free(ptr_v, &handled)) {
+        spin_unlock_irqrestore(&heap_lock, irqf);
         return;
-    if (large_free(ptr_v))
+    }
+    if (large_free(ptr_v)) {
+        spin_unlock_irqrestore(&heap_lock, irqf);
         return;
+    }
+    spin_unlock_irqrestore(&heap_lock, irqf);
     kerror("kfree: foreign pointer ignored (not an allocated heap block)");
 }
 

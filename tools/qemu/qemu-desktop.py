@@ -12266,6 +12266,12 @@ MARKERS = {
     "widgets888": ["wm: widgets opened", "wm: widgets weather Lille 12.5 C - ",
                    "wm: widgets agenda ", "wm: widgets closed",
                    "wm: start search doom apps=1 files="],
+    "fid915":  ["wm: explorer tab bar translucent alpha=70",
+                 "wm: explorer details pane translucent alpha=90",
+                 "wm: widgets weather fetch http://10.0.2.2:18090/forecast.json source=net",
+                 "wm: widgets weather net Lille 12.5 C code=2",
+                 "wm: acrylic local backdrop fullres r=4 above=1",
+                 "wm: mica local backdrop fullres r=4"],
     "ctx870":   ["settings: language fr",
                  "wm: explorer context key row 0 Ouvrir",
                  "wm: explorer context key sub 2 Grandes icônes",
@@ -13575,14 +13581,14 @@ def _settings_quit(proc, mon):
             proc.kill()
 
 
-def _settings_boot(iso, disk, log, mon_path, qmp_path):
+def _settings_boot(iso, disk, log, mon_path, qmp_path, mem=512):
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
     proc = subprocess.Popen(
-        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+        ["qemu-system-x86_64", "-cdrom", iso, "-m", str(mem),
          "-display", "none", "-no-reboot",
          "-rtc", "base=2026-08-21T05:37:13,clock=vm",
          "-drive", "file=%s,format=raw" % disk,
@@ -13689,70 +13695,707 @@ def run_settings_scenario(iso, shot=None):
 
 
 def run_explorerview_scenario(iso, shot=None):
-    disk = "/tmp/wc-explorerview-scenario.img"
-    try:
-        os.remove(disk)
-    except FileNotFoundError:
-        pass
-    with open(disk, "wb") as fh:
-        fh.truncate(64 * 1024 * 1024)
+    """Explorer details/tiles: real VFS name/date/type/size columns, toolbar
+    toggle Details <-> Tuiles, selection kept across views, view kept across
+    folders, F2 extension preservation and duplicate-name refusal."""
+    disk = _fresh_disk("explorerview")
     log1, mon1, qmp1 = ("/tmp/wc-explorerview-boot1.log",
                         "/tmp/wc-explorerview-boot1-mon",
                         "/tmp/wc-explorerview-boot1-qmp")
-    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
     try:
+        # Real VFS files with distinct sizes and modification dates. The
+        # folder lives under /tmp (not Documents) so the legacy
+        # Documents order checked below is unchanged. Every typed line stays
+        # under the shell input width; absolute paths also make `touch` hit
+        # the same files as the shell's own `>` redirects.
+        for cmd, pat in [
+            ("md /tmp/ExplViews\n", r"shell: md [Tt]mp/ExplViews"),
+            ("echo aa > /tmp/ExplViews/Petit.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo bonjour > /tmp/ExplViews/Autre.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef > /tmp/ExplViews/Moyen.md\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef > /tmp/ExplViews/Grand.csv\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef >> /tmp/ExplViews/Grand.csv\n", r"shell: redirect closed fd \d+"),
+            ("touch -d 2023-03-10 /tmp/ExplViews/Petit.txt\n", r"shell: touch exited with 0"),
+            ("touch -d 2024-07-04 /tmp/ExplViews/Autre.txt\n", r"shell: touch exited with 0"),
+            ("touch -d 2025-11-22 /tmp/ExplViews/Moyen.md\n", r"shell: touch exited with 0"),
+            ("touch -d 2026-01-15 /tmp/ExplViews/Grand.csv\n", r"shell: touch exited with 0"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log1, mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+
+        mark = _log_size(log1)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
-        _settings_wait(log1, r"wm: explorer opened", 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        # Left navigation pane: Accueil, Bureau, Corbeille, then back to
-        # Documents for the view/sort checks.
+        # Open the dedicated folder through Ctrl+L.
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log1, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/ExplViews")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"explorer: path typed", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer address tmp/ExplViews", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 4", 20)
+        time.sleep(0.4)
+
+        def order_rows():
+            txt = open(log1, errors="replace").read()
+            ms = re.findall(r"wm: explorer order ([^\r\n]+)", txt)
+            if not ms:
+                raise SystemExit("explorerview: explorer order missing")
+            return ms[-1].split()
+
+        def row_y(name):
+            return 240 + names.index(name) * 26 + 13
+
+        # Details: real columns Nom, Date de modification, Type, Taille;
+        # selecting Moyen.md logs its VFS size/type/date.
+        mark = _log_size(log1)
+        mon.click(300, 222)                     # Nom header
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        time.sleep(0.3)
+        names = order_rows()
+        mark = _log_size(log1)
+        mon.click(400, row_y("Moyen.md"))
+        _settings_wait_after(log1, mark, r"wm: explorer select Moyen\.md", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer item Moyen\.md size=17 type=Document Markdown modified=\d{2}/\d{2}/\d{4}", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerview-details.png")
+
+        # Toolbar button: Details -> Tuiles; the selection stays on Moyen.md.
+        mark = _log_size(log1)
+        mon.click(650, 109)
+        _settings_wait_after(log1, mark, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view 3", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view name tuiles", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view selection Moyen\.md", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorerview-tuiles.png")
+
+        # Viewing another folder keeps Tuiles active.
+        mark = _log_size(log1)
+        mon.click(120, 223)                     # Bureau
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Bureau", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(120, 247)                     # Documents
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        # Back to ExplViews, still Tuiles; then toolbar back to Details.
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log1, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/ExplViews")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rows 4", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(575, 109)
+        _settings_wait_after(log1, mark, r"wm: explorer view toggle details", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view 0", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view selection -", 20)
+        time.sleep(0.3)
+
+        # F2: duplicate name refused with a message, original kept.
+        names = order_rows()
+        mark = _log_size(log1)
+        mon.click(400, row_y("Petit.txt"))
+        _settings_wait_after(log1, mark, r"wm: explorer select Petit\.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer item Petit\.txt size=3 type=Document texte modified=\d{2}/\d{2}/\d{4}", 20)
+        mark = _log_size(log1)
+        mon.key("f2")
+        _settings_wait_after(log1, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("Autre")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rename refused name=tmp/ExplViews/Autre\.txt reason=exists", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerview-rename-refus.png")
+        if "wm: explorer rename tmp/ExplViews/Petit.txt -> tmp/ExplViews/Autre.txt" in open(log1, errors="replace").read():
+            raise SystemExit("explorerview: duplicate rename was not refused")
+        # F2 again: rename succeeds and keeps .txt.
+        mark = _log_size(log1)
+        mon.key("f2")
+        _settings_wait_after(log1, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("Renomme")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rename tmp/ExplViews/Petit\.txt -> tmp/ExplViews/Renomme\.txt", 20)
+        time.sleep(0.4)
+
+        # Keep the legacy explorerview log contract used by CI's iso job:
+        # Documents + sorting + view names + reboot persistence.
         for label, y in [("Accueil", 186), ("Bureau", 223),
                          ("Corbeille", 391), ("Documents", 247)]:
+            mark = _log_size(log1)
             mon.click(120, y)
-            _settings_wait(log1, r"explorer: nav pane select " + label, 20)
-            time.sleep(0.4)
-        # View button cycles Details -> Icones -> Liste -> Details.
-        for want in (1, 2, 0):
-            mon.click(613, 187)
-            _settings_wait(log1, r"wm: explorer view %d" % want, 20)
+            _settings_wait_after(log1, mark, r"explorer: nav pane select " + label, 20)
             time.sleep(0.3)
-        # Details mode: sort by Size (ascending, then reverse).
-        mon.click(500, 222)
-        _settings_wait(log1, r"wm: explorer sort col 3 asc 1", 20)
-        _settings_wait(log1, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
+        # Legacy contract: view cycle Details -> Icones -> Liste -> Details,
+        # then Details mode sorted by Size (ascending, then reverse), then
+        # back to Liste for the reboot persistence check.
+        for want in (1, 2, 0):
+            mark = _log_size(log1)
+            mon.click(613, 187)
+            _settings_wait_after(log1, mark, r"wm: explorer view %d" % want, 20)
+            time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(824, 222)
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 3 asc 1", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
         time.sleep(0.3)
-        mon.click(500, 222)
-        _settings_wait(log1, r"wm: explorer sort col 3 asc 0", 20)
-        _settings_wait(log1, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
+        mark = _log_size(log1)
+        mon.click(824, 222)
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 3 asc 0", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
         time.sleep(0.3)
-        # Switch to Liste via the view button (Details -> Icones -> Liste).
-        mon.click(613, 187)
-        _settings_wait(log1, r"wm: explorer view 1", 20)
-        time.sleep(0.3)
-        mon.click(613, 187)
-        _settings_wait(log1, r"wm: explorer view 2", 20)
-        time.sleep(0.5)
+        # Final state for reboot persistence check: Liste + size desc.
+        for want in (1, 2):
+            mark = _log_size(log1)
+            mon.click(613, 187)
+            _settings_wait_after(log1, mark, r"wm: explorer view %d" % want, 20)
+            time.sleep(0.2)
+        if shot:
+            mon.shot(shot)
     finally:
         _settings_quit(proc, mon)
     time.sleep(0.5)
-
     log2, mon2, qmp2 = ("/tmp/wc-explorerview-boot2.log",
                         "/tmp/wc-explorerview-boot2-mon",
                         "/tmp/wc-explorerview-boot2-qmp")
-    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2, mem=768)
     try:
         mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log2, r"wm: explorer opened", 30)
         _settings_wait(log2, r"wm: explorer restored path docs view 2 sort 3 asc 0", 30)
-        txt2 = open(log2, errors="replace").read()
-        if "wm: explorer restored path docs view 2 sort 3 asc 0" not in txt2:
-            raise SystemExit("explorerview reboot: restored mode missing")
-        if shot:
-            time.sleep(0.5)
-            mon2.shot(shot)
+        time.sleep(0.4)
+        # Save Tuiles on /tmp/ExplViews so the next boot restores view 3.
+        m2 = _log_size(log2)
+        mon2.qmp.chord("ctrl-l")
+        _settings_wait_after(log2, m2, r"wm: explorer address edit ctrl-l", 20)
+        mon2.type_text("C:/tmp/ExplViews")
+        mon2.key("ret")
+        _settings_wait_after(log2, m2, r"wm: explorer rows 4", 20)
+        time.sleep(0.3)
+        m2 = _log_size(log2)
+        mon2.click(650, 109)
+        _settings_wait_after(log2, m2, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log2, m2, r"wm: explorer view 3", 20)
+        _settings_wait_after(log2, m2, r"wm: explorer view name tuiles", 20)
+        time.sleep(0.4)
     finally:
         _settings_quit(proc2, mon2)
-    print("    ok: explorerview -> size sort asc/desc, Liste persisted across reboot")
+    time.sleep(0.5)
+    log3, mon3, qmp3 = ("/tmp/wc-explorerview-boot3.log",
+                        "/tmp/wc-explorerview-boot3-mon",
+                        "/tmp/wc-explorerview-boot3-qmp")
+    proc3, mon3, W3, H3 = _settings_boot(iso, disk, log3, mon3, qmp3, mem=768)
+    try:
+        mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log3, r"wm: explorer opened", 30)
+        _settings_wait(log3, r"wm: explorer restored path tmp/ExplViews view 3", 30)
+        time.sleep(0.4)
+    finally:
+        _settings_quit(proc3, mon3)
+    print("    ok: explorerview -> Details/Tuiles, colonnes VFS reelles, selection et vue gardees, F2 extension + refus doublon, Tuiles apres redemarrage")
+
+
+def run_explorercopy_scenario(iso, shot=None):
+    """Explorer file operations like Windows: multi-selection copy/cut/paste a
+    whole folder, second paste gives "nom (2).ext", rename in place (F2) with
+    invalid/empty/duplicate refusal, Delete sends to the shared Recycle Bin
+    (restored with `trash restore`), Shift+Delete asks and purges, footer
+    count/size updated; terminal proves copies byte for byte."""
+    disk = _fresh_disk("explorercopy")
+    log1, mon1, qmp1 = ("/tmp/wc-explorercopy-boot1.log",
+                        "/tmp/wc-explorercopy-boot1-mon",
+                        "/tmp/wc-explorercopy-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=25):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        for cmd, pat in [
+            ("md /tmp/CopySrc\n", r"shell: md [Tt]mp/CopySrc"),
+            ("md /tmp/CopySrc/sous\n", r"shell: md [Tt]mp/CopySrc/sous"),
+            ("md /tmp/CopyDst\n", r"shell: md [Tt]mp/CopyDst"),
+            ("echo alpha-12345 > /tmp/CopySrc/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo beta-67890 > /tmp/CopySrc/sous/Beta.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo gamma-xyz > /tmp/CopySrc/Gamma.md\n", r"shell: redirect closed fd \d+"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Go to the source folder (3 items: Alpha.txt, Gamma.md, sous/).
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/CopySrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/CopySrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorercopy-source.png")
+
+        # Select all, copy, go to destination, paste.
+        mark = _log_size(log1)
+        mon.key("ctrl-a")
+        wait_after(mark, r"wm: explorer select all", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-c")
+        wait_after(mark, r"wm: explorer copy tmp/CopySrc/Alpha\.txt", 20)
+        wait_after(mark, r"wm: explorer copy tmp/CopySrc/sous", 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/CopyDst")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rows 0", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.key("ctrl-v")
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Alpha\.txt -> tmp/CopyDst/Alpha\.txt", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Gamma\.md -> tmp/CopyDst/Gamma\.md", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/sous -> tmp/CopyDst/sous", 25)
+        wait_after(mark, r"wm: fileclip done 3 files", 25)
+        wait_after(mark, r"wm: explorer status items=3 total=22", 25)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorercopy-paste.png")
+
+        # Paste the same clipboard again into the same folder: "nom (2).ext".
+        mark = _log_size(log1)
+        mon.key("ctrl-v")
+        wait_after(mark, r"wm: fileclip duplicate numbered tmp/CopyDst/Alpha \(2\)\.txt", 25)
+        wait_after(mark, r"wm: fileclip duplicate numbered tmp/CopyDst/sous \(2\)", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/Alpha\.txt -> tmp/CopyDst/Alpha \(2\)\.txt", 25)
+        wait_after(mark, r"wm: explorer paste tmp/CopySrc/sous -> tmp/CopyDst/sous \(2\)", 25)
+        wait_after(mark, r"wm: fileclip done 3 files", 25)
+        wait_after(mark, r"wm: explorer status items=6 total=44", 25)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorercopy-duplicate.png")
+
+        def select_row(name):
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return (ss[-1].strip() if ss else None), t
+            prev, t = cur_sel()
+            ms = re.findall(r"wm: explorer status items=(\d+)", t)
+            rows = int(ms[-1]) if ms else 6
+            if rows < 1 or rows > 12:
+                rows = 6
+            for i in range(rows):
+                prev, _ = cur_sel()
+                mon.click(400, 253 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.25)
+                    cur, _ = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("explorercopy: row %r not found" % name)
+
+        # Rename in place with F2: Gamma.md -> Renomme.md (extension kept).
+        select_row("Gamma.md")
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: explorer rename ext preserved \.md", 20)
+        mon.type_text("Renomme")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename tmp/CopyDst/Gamma\.md -> tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.4)
+
+        # Rename refusals: forbidden character and empty name.
+        select_row("Alpha.txt")
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: shortcut F2", 20)
+        mon.type_text("Bad*Name")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename refused name=Bad\*Name reason=invalid", 20)
+        mark = _log_size(log1)
+        mon.key("f2")
+        wait_after(mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.key("backspace")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer rename refused name= reason=empty", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-explorercopy-rename.png")
+
+        # Delete key sends Renomme.md to the shared Recycle Bin (no question).
+        select_row("Renomme.md")
+        mark = _log_size(log1)
+        mon.key("delete")
+        wait_after(mark, r"wm: explorer delete key recycle", 20)
+        wait_after(mark, r"wm: explorer copy verified tmp/CopyDst/Renomme\.md -> Corbeille/Renomme\.md", 20)
+        wait_after(mark, r"wm: explorer recycle tmp/CopyDst/Renomme\.md -> Corbeille/Renomme\.md", 20)
+        wait_after(mark, r"wm: explorer status items=5 total=34", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorercopy-trash.png")
+
+        # Shift+Delete asks, then purges Alpha (2).txt for good.
+        select_row("Alpha (2).txt")
+        mark = _log_size(log1)
+        mon.key("shift-delete")
+        wait_after(mark, r"wm: shortcut Shift\+Delete", 20)
+        wait_after(mark, r"wm: explorer permanent delete confirm", 20)
+        mon.key("o")
+        wait_after(mark, r"wm: explorer permanent delete tmp/CopyDst/Alpha \(2\)\.txt", 20)
+        wait_after(mark, r"wm: explorer status items=4 total=22", 20)
+        time.sleep(0.4)
+
+        # Close the Explorer, reopen the terminal and prove the result there.
+        mon.key("alt-f4")
+        time.sleep(0.6)
+        _u870_open_terminal(mon, log1)
+
+        def term_cmd(cmd, pat, timeout=20):
+            mark = _log_size(log1)
+            mon.type_text(cmd + "\n")
+            _settings_wait_after(log1, mark, pat, timeout)
+            time.sleep(0.25)
+            return log_from(mark)
+
+        seg = term_cmd("cat < /tmp/CopyDst/Alpha.txt", r"shell: cat exited with 0")
+        if seg.count("alpha-12345") < 1:
+            raise SystemExit("explorercopy: Alpha.txt content differs")
+        seg = term_cmd("cat < /tmp/CopyDst/sous/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-67890") < 1:
+            raise SystemExit("explorercopy: sous/Beta.txt content differs")
+
+        # Terminal trash list sees the Explorer deletion and restores it.
+        mark = _log_size(log1)
+        mon.type_text("trash list\n")
+        _settings_wait_after(log1, mark, r"Renomme\.md", 20)
+        _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.3)
+        # The deleted file is really gone from /tmp before the restore.
+        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: input refused")
+        if "gamma-xyz" in seg:
+            raise SystemExit("explorercopy: Renomme.md still in /tmp after Delete")
+        mark = _log_size(log1)
+        mon.type_text("trash restore 1\n")
+        _settings_wait_after(log1, mark, r"Restored:", 20)
+        _settings_wait_after(log1, mark, r"/tmp/CopyDst/Renomme\.md", 20)
+        time.sleep(0.3)
+        seg = term_cmd("cat < /tmp/CopyDst/Renomme.md", r"shell: cat exited with 0")
+        if seg.count("gamma-xyz") < 1:
+            raise SystemExit("explorercopy: restored Renomme.md content differs")
+        mark = _log_size(log1)
+        mon.type_text("trash list\n")
+        _settings_wait_after(log1, mark, r"shell: trash exited with 0", 20)
+        time.sleep(0.6)
+        seg = log_from(mark)
+        if re.search(r"(?m)^\d+  \d{4}-\d{2}-\d{2} .*Renomme\.md", seg):
+            raise SystemExit("explorercopy: trash list still shows Renomme.md")
+        if "shell: trash exited with 0" not in seg:
+            raise SystemExit("explorercopy: final trash list did not finish")
+        mon.shot("/tmp/wc-explorercopy-terminal.png")
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: explorercopy -> copier/coller multi-selection (dossier entier), second collage Alpha (2).txt, F2 + refus nom invalide/vide, Suppr vers Corbeille puis trash restore, Maj+Suppr confirme et purge, pied elements/taille, octets verifies au terminal")
+
+
+
+def run_trashwindow_scenario(iso, shot=None):
+    """Recycle Bin like Windows: two files and a folder deleted in Explorer
+    show up on the desktop icon (full) and in the Corbeille window (name,
+    original location, date, size, sorted newest first, total). Restore one
+    item and prove it byte for byte in the terminal, Restore all, delete
+    again elsewhere to test Empty with confirmation, then verify the bin is
+    empty and the empty actions are refused cleanly."""
+    disk = _fresh_disk("trashwindow")
+    log1, mon1, qmp1 = ("/tmp/wc-trashwindow-boot1.log",
+                        "/tmp/wc-trashwindow-boot1-mon",
+                        "/tmp/wc-trashwindow-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        def wait_after(mark, pat, timeout=30):
+            return _settings_wait_after(log1, mark, pat, timeout)
+
+        def log_from(mark):
+            return open(log1, "rb").read()[mark:].decode(errors="replace")
+
+        # Seed /tmp/TrashSrc with two files and one folder with a file.
+        for cmd, pat in [
+            ("md /tmp/TrashSrc\n", r"shell: md tmp/TrashSrc"),
+            ("md /tmp/TrashSrc/Dossier\n", r"shell: md tmp/TrashSrc/Dossier"),
+            ("echo alpha-trash-12345 > /tmp/TrashSrc/Alpha.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo beta-trash-67890 > /tmp/TrashSrc/Beta.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo dossier-contenu > /tmp/TrashSrc/Dossier/Note.txt\n", r"shell: redirect closed fd \d+"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            wait_after(mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log1, W, "fr")
+
+        # Open Explorer and delete Alpha.txt, Beta.txt, then Dossier/.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/TrashSrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/TrashSrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        def select_row(name, rows_hint=3):
+            def cur_sel():
+                t = open(log1, errors="replace").read()
+                ss = re.findall(r"(?:^|[\r\n])wm: explorer select ([^\r\n|]+)", t)
+                return (ss[-1].strip() if ss else None), t
+            prev, t = cur_sel()
+            ms = re.findall(r"wm: explorer status items=(\d+)", t)
+            rows = int(ms[-1]) if ms else rows_hint
+            if rows < 1 or rows > 12:
+                rows = rows_hint
+            for i in range(rows):
+                prev, _ = cur_sel()
+                mon.click(400, 253 + i * 26)
+                got = None
+                for _ in range(20):
+                    time.sleep(0.25)
+                    cur, _ = cur_sel()
+                    if cur is not None and cur != prev:
+                        got = cur
+                        break
+                if got == name:
+                    return i
+            raise SystemExit("trashwindow: row %r not found" % name)
+
+        for name, expect_items, delay in [
+            ("Alpha.txt", 2, 0.0),
+            ("Beta.txt", 1, 1.4),
+            ("Dossier", 0, 1.4),
+        ]:
+            select_row(name)
+            if delay:
+                time.sleep(delay)
+            mark = _log_size(log1)
+            mon.key("delete")
+            wait_after(mark, r"wm: explorer delete key recycle", 20)
+            wait_after(mark, r"wm: explorer recycle tmp/TrashSrc/" + re.escape(name) +
+                             r" -> Corbeille/" + re.escape(name), 30)
+            wait_after(mark, r"wm: explorer status items=%d" % expect_items, 20)
+            time.sleep(0.4)
+        wait_after(mark, r"trash: icon full 3", 20)
+        mon.shot("/tmp/wc-trashwindow-explorer.png")
+        mon.key("alt-f4")
+        time.sleep(0.6)
+
+        # Right click the desktop icon: Ouvrir / Vider la Corbeille.
+        mark = _log_size(log1)
+        mon.right_click(54, 378)
+        wait_after(mark, r"trashwin: menu open items=2 row0=Ouvrir row1=Vider la Corbeille", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashwindow-menu.png")
+        mon.key("esc")
+        time.sleep(0.4)
+
+        # Double click opens the Corbeille window and lists the 3 items.
+        mark = _log_size(log1)
+        mon.double_click(54, 378)
+        wait_after(mark, r"trashwin: opened from icon", 20)
+        wait_after(mark, r"trashwin: list count=3 total=51", 20)
+        time.sleep(0.5)
+        seg = log_from(mark)
+        idx = seg.rfind("trashwin: list count=3 total=51")
+        if idx < 0:
+            raise SystemExit("trashwindow: list count=3 total=51 missing")
+        block = seg[idx:]
+        stop = block.find("trashwin: list count=", 10)
+        if stop > 0:
+            block = block[:stop]
+        entries = []
+        for line in block.splitlines():
+            line = line.strip()
+            if not line.startswith("trashwin: item "):
+                continue
+            m = re.match(r"trashwin: item (\S+) orig=(.+?) size=(\d+) date=(.+) dir=(\d)$", line)
+            if not m:
+                raise SystemExit("trashwindow: bad item line %r" % line)
+            entries.append((m.group(1), m.group(2), int(m.group(3)), m.group(4), m.group(5)))
+        names = [e[0] for e in entries]
+        if names != ["Dossier", "Beta.txt", "Alpha.txt"]:
+            raise SystemExit("trashwindow: order %r not newest-first" % names)
+        origs = [e[1] for e in entries]
+        if origs != ["/tmp/TrashSrc/Dossier", "/tmp/TrashSrc/Beta.txt", "/tmp/TrashSrc/Alpha.txt"]:
+            raise SystemExit("trashwindow: originals %r wrong" % origs)
+        sizes = {e[0]: e[2] for e in entries}
+        if sizes != {"Dossier": 16, "Beta.txt": 17, "Alpha.txt": 18}:
+            raise SystemExit("trashwindow: sizes %r wrong" % sizes)
+        if entries[0][4] != "1" or entries[1][4] != "0" or entries[2][4] != "0":
+            raise SystemExit("trashwindow: dir flags wrong")
+        mon.shot("/tmp/wc-trashwindow-list.png")
+
+        # Select Alpha.txt (row 3) and click Restaurer.
+        mark = _log_size(log1)
+        mon.click(400, 308 + 2 * 26 + 13)
+        wait_after(mark, r"trashwin: select Alpha\.txt", 20)
+        mark = _log_size(log1)
+        mon.click(285, 567)
+        wait_after(mark, r"trashwin: button restore", 20)
+        wait_after(mark, r"trashwin: restore Alpha\.txt path=/Corbeille/Alpha\.txt", 20)
+        wait_after(mark, r"trash: restored /tmp/TrashSrc/Alpha\.txt", 30)
+        wait_after(mark, r"trashwin: restore result ok=1 count=2", 30)
+        wait_after(mark, r"trashwin: list count=2 total=33", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-restored.png")
+
+        # Terminal proof: Alpha.txt is back byte for byte.
+        _u870_open_terminal(mon, log1)
+
+        def term_cmd(cmd, pat, timeout=25):
+            mark = _log_size(log1)
+            mon.type_text(cmd + "\n")
+            _settings_wait_after(log1, mark, pat, timeout)
+            time.sleep(0.25)
+            return log_from(mark)
+
+        def close_cat():
+            # Alt+F4 closes the command's output window; the Terminal window
+            # stays open underneath and out of the Corbeille title bar.
+            mark = _log_size(log1)
+            mon.key("alt-f4")
+            _settings_wait_after(log1, mark, r"program window closed 'cat'", 25)
+            time.sleep(0.4)
+
+        seg = term_cmd("cat < /tmp/TrashSrc/Alpha.txt", r"shell: cat exited with 0")
+        if seg.count("alpha-trash-12345") < 1:
+            raise SystemExit("trashwindow: restored Alpha.txt content differs")
+        close_cat()
+
+        # Raise the Corbeille by its title bar and use the T shortcut
+        # (Restaurer tout): the remaining two items go back to their places.
+        mark = _log_size(log1)
+        mon.click(600, 200)
+        wait_after(mark, r"wm: window raised id=1", 20)
+        mark = _log_size(log1)
+        mon.key("t")
+        wait_after(mark, r"trashwin: key restore_all", 20)
+        wait_after(mark, r"trashwin: restore all start count=2", 20)
+        wait_after(mark, r"trash: restore all ok=2 failed=0", 30)
+        wait_after(mark, r"trashwin: restore all result ok=2 count=0", 30)
+        wait_after(mark, r"trashwin: list count=0 total=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-all.png")
+
+        # Raise the terminal (its visible right strip) and prove the restored
+        # files byte for byte, closing each cat output window after its check.
+        mark = _log_size(log1)
+        mon.click(900, 400)
+        wait_after(mark, r"wm: window raised id=2", 20)
+        time.sleep(0.4)
+        seg = term_cmd("cat < /tmp/TrashSrc/Beta.txt", r"shell: cat exited with 0")
+        if seg.count("beta-trash-67890") < 1:
+            raise SystemExit("trashwindow: restored Beta.txt content differs")
+        close_cat()
+        seg = term_cmd("cat < /tmp/TrashSrc/Dossier/Note.txt", r"shell: cat exited with 0")
+        if seg.count("dossier-contenu") < 1:
+            raise SystemExit("trashwindow: restored Dossier/Note.txt content differs")
+        close_cat()
+
+        # Delete Beta.txt again from Explorer: the open window must refresh.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_after(mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        wait_after(mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/TrashSrc")
+        mon.key("ret")
+        wait_after(mark, r"wm: explorer address tmp/TrashSrc", 20)
+        wait_after(mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        select_row("Beta.txt", rows_hint=3)
+        mark = _log_size(log1)
+        mon.key("delete")
+        wait_after(mark, r"wm: explorer recycle tmp/TrashSrc/Beta\.txt -> Corbeille/Beta\.txt", 30)
+        wait_after(mark, r"wm: explorer status items=2", 20)
+        wait_after(mark, r"trashwin: list count=1 total=17", 20)
+        wait_after(mark, r"trash: icon full 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.key("alt-f4")
+        wait_after(mark, r"wm: window closed", 25)
+        time.sleep(0.5)
+
+        # Raise the Corbeille title bar (terminal stays underneath), then
+        # Vider la corbeille -> confirmation -> real erase.
+        mark = _log_size(log1)
+        mon.click(600, 200)
+        wait_after(mark, r"wm: window raised id=1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(616, 567)
+        wait_after(mark, r"trashwin: button empty", 20)
+        wait_after(mark, r"trashwin: confirm open count=1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashwindow-confirm.png")
+        mark = _log_size(log1)
+        mon.click(433, 455)
+        wait_after(mark, r"trashwin: button empty_yes", 20)
+        wait_after(mark, r"trashwin: empty confirmed count=1", 20)
+        wait_after(mark, r"trash: emptied 1", 30)
+        wait_after(mark, r"trashwin: emptied n=1 count=0", 30)
+        wait_after(mark, r"trashwin: list count=0 total=0", 20)
+        wait_after(mark, r"trash: icon empty 0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trashwindow-empty.png")
+
+        # Empty bin: all three actions refuse cleanly, no confirmation opens.
+        mark = _log_size(log1)
+        mon.click(616, 567)
+        wait_after(mark, r"trashwin: refused empty action=empty", 20)
+        mon.click(285, 567)
+        wait_after(mark, r"trashwin: refused empty action=restore", 20)
+        mon.click(440, 567)
+        wait_after(mark, r"trashwin: refused empty action=restore_all", 20)
+        time.sleep(0.3)
+        if "trashwin: confirm open" in log_from(mark):
+            raise SystemExit("trashwindow: empty bin opened confirmation")
+
+        # Terminal: the bin is empty and Beta.txt is gone for good.
+        _u870_open_terminal(mon, log1)
+        seg = term_cmd("trash list", r"shell: trash exited with 0")
+        if "Beta.txt" in seg:
+            raise SystemExit("trashwindow: trash list still mentions Beta.txt")
+        if re.search(r"(?m)^\d+  \d{4}-\d{2}-\d{2}", seg):
+            raise SystemExit("trashwindow: trash list still lists items")
+        seg = term_cmd("cat < /tmp/TrashSrc/Beta.txt", r"shell: input refused")
+        if "beta-trash-67890" in seg:
+            raise SystemExit("trashwindow: Beta.txt still in /tmp after Empty")
+        mon.shot("/tmp/wc-trashwindow-terminal.png")
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: trashwindow -> icone pleine/vide, menu Ouvrir/Vider, fenetre triee (nom/origine/date/taille, total), Restaurer (octets verifies au terminal), Restaurer tout, Vider avec confirmation, refus si vide, /Corbeille vide")
 
 
 def run_browsercookies_scenario(iso, shot=None):
@@ -14497,14 +15140,18 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000"):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False, nic="e1000", mem=512, smp=0, allow_reboot=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot"]
+    args = ["qemu-system-x86_64", "-m", str(mem), "-display", "none"]
+    if not allow_reboot:
+        args += ["-no-reboot"]
+    if smp:
+        args += ["-smp", str(smp)]
     if not real_rtc:
         args += ["-rtc", "base=2026-08-21T05:37:13,clock=vm"]
     if use_cd:
@@ -14517,8 +15164,12 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         args += ["-drive", "file=%s,format=raw%s" %
                  (disk, ",if=ide,index=0" if extra_disks else "")]
     if extra_disks:
-        for idx, ed in enumerate(extra_disks, start=1):
-            args += ["-drive", "file=%s,format=raw,if=ide,index=%d" % (ed, idx)]
+        # index 2 is the secondary master, taken by -cdrom; extra disks use
+        # primary slave (1) then secondary slave (3).
+        ide_slots = [1, 3]
+        for idx, ed in enumerate(extra_disks):
+            slot = ide_slots[idx] if idx < len(ide_slots) else idx + 1
+            args += ["-drive", "file=%s,format=raw,if=ide,index=%d" % (ed, slot)]
     if audio_wav:
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
@@ -16023,19 +16674,19 @@ def run_detailsort_scenario(iso, shot=None):
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         _settings_wait(log, r"wm: explorer rows 5", 20)
         time.sleep(0.4)
-        # Visible columns: Nom | Taille | Type | Date.  Click each header.
+        # Visible columns: Nom | Date de modification | Type | Taille.
         mark = _log_size(log)
-        mon.click(330, 222)
+        mon.click(300, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
         mark = _log_size(log)
-        mon.click(500, 222)
+        mon.click(660, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
         mark = _log_size(log)
-        mon.click(600, 222)
+        mon.click(550, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 2 asc 1", 20)
         mark = _log_size(log)
-        mon.click(700, 222)
+        mon.click(400, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-detailsort.png")
@@ -16043,7 +16694,7 @@ def run_detailsort_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: detailsort -> Nom/Taille/Type/Date columns, each header sorts")
+    print("    ok: detailsort -> Nom/Date de modification/Type/Taille columns, each header sorts")
 
 
 def run_addredit_scenario(iso, shot=None):
@@ -16233,6 +16884,337 @@ def run_shelltest_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: shelltest -> sh /tmp/shelltest.sh (ALL OK) + interactive heredocs")
+
+
+def run_unixsh4_scenario(iso, shot=None):
+    """Interactive shell scenario (0.1.917): launches `/bin/sh` in the desktop
+    terminal and sends the fixed unixsh4 keystroke sequence (middle edit, Up
+    history, Ctrl+R preview, !-2, option completion), then runs
+    rootfs/tmp/unixsh4.sh to validate the produced files and history lines."""
+    disk = _fresh_disk("unixsh4")
+    log, monp, qmpp = ("/tmp/wc-unixsh4.log", "/tmp/wc-unixsh4-mon",
+                       "/tmp/wc-unixsh4-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_text("sh\n")
+        time.sleep(1.2)
+
+        def run_line(text):
+            mon.type_text(text)
+            time.sleep(0.4)
+
+        run_line("echo alpha_one\n")
+        run_line("echo beta_two\n")
+        run_line("echo gamma_three\n")
+        run_line("echo data > /tmp/wc_unixsh4_a\n")
+
+        # Middle edit: echo wrld + Left*3 + o -> echo world
+        mon.type_text("echo wrld")
+        time.sleep(0.2)
+        for _ in range(3):
+            mon.key("left")
+            time.sleep(0.08)
+        mon.type_text("o\n")
+        time.sleep(0.5)
+
+        # Up arrow recalls echo world; append " ok".
+        mon.key("up")
+        time.sleep(0.2)
+        mon.type_text(" ok\n")
+        time.sleep(0.5)
+
+        # Ctrl+R preview must show the candidate before Tab accepts it.
+        mark = len(read_log())
+        mon.key("ctrl-r")
+        time.sleep(0.2)
+        mon.type_text("beta")
+        wait_serial_after(mark, r"\(reverse-i-search\) beta -> echo beta_two", 15)
+        mon.key("tab")
+        time.sleep(0.25)
+        mon.type_text("\n")
+        time.sleep(0.5)
+
+        # !-2 recalls echo world ok.
+        mark = len(read_log())
+        mon.type_text("!-2\n")
+        wait_serial_after(mark, r"\nworld ok\n", 15)
+        time.sleep(0.3)
+
+        # Option completion: cp --rec<Tab> -> cp --recursive 
+        mark = len(read_log())
+        mon.type_text("cp --rec")
+        time.sleep(0.25)
+        mon.key("tab")
+        time.sleep(0.25)
+        mon.type_text("/tmp/wc_unixsh4_a /tmp/wc_unixsh4_b\n")
+        wait_serial_after(mark, r"cp --recursive /tmp/wc_unixsh4_a /tmp/wc_unixsh4_b", 15)
+        time.sleep(0.4)
+
+        mark = len(read_log())
+        mon.type_text("cat /tmp/wc_unixsh4_b\n")
+        wait_serial_after(mark, r"\ndata\n", 15)
+        time.sleep(0.3)
+        run_line("history > /tmp/wc_unixsh4_hist\n")
+
+        mark = len(read_log())
+        run_line("sh /tmp/unixsh4.sh\n")
+        wait_serial_after(mark, r"unixsh4: ALL OK", 20)
+        time.sleep(0.4)
+        mon.type_text("exit\n")
+        time.sleep(0.5)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixsh4 -> interactive sh keystrokes + validator")
+
+
+def run_unixjobs_scenario(iso, shot=None):
+    """Job-control scenario (0.1.919): launches `/bin/sh` interactively and
+    drives background jobs, jobs states, a real Ctrl+Z stop, bg/fg, kill %1,
+    wait return codes, ps stopped state T, nohup/disown, then validates the
+    produced files and history with rootfs/tmp/unixjobs.sh."""
+    disk = _fresh_disk("unixjobs")
+    log, monp, qmpp = ("/tmp/wc-unixjobs.log", "/tmp/wc-unixjobs-mon",
+                       "/tmp/wc-unixjobs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.35):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        mark = len(read_log())
+        send("sleep 30 &\n")
+        wait_serial_after(mark, r"\[1\] [0-9]+", 10)
+
+        mark = len(read_log())
+        send("sh -c 'sleep 3; exit 7' &\n")
+        wait_serial_after(mark, r"\[2\] [0-9]+", 10)
+
+        mark = len(read_log())
+        send("jobs\n", 0.5)
+        wait_serial_after(mark, r"\[1\] Running", 10)
+        wait_serial_after(mark, r"\[2\] Running", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs1\n", 0.4)
+
+        mark = len(read_log())
+        send("wait %2; echo wait2=$?\n", 0.4)
+        wait_serial_after(mark, r"wait2=7", 10)
+
+        mark = len(read_log())
+        send("sh -c 'exit 9' &\n")
+        wait_serial_after(mark, r"\[2\] [0-9]+", 10)
+        send("sleep 0.3\n", 0.6)
+
+        mark = len(read_log())
+        send("jobs\n", 0.5)
+        wait_serial_after(mark, r"\[2\] Done", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs_after_done\n", 0.4)
+
+        mark = len(read_log())
+        send("sh -c 'sleep 2; echo fg_done > /tmp/wc_unixjobs_fg; exit 5'\n", 0.4)
+        time.sleep(0.5)
+        mon.key("ctrl-z")
+        wait_serial_after(mark, r"\[2\] Stopped", 10)
+        time.sleep(0.4)
+        send("jobs > /tmp/wc_unixjobs_jobs_stopped\n", 0.4)
+
+        mark = len(read_log())
+        send("ps\n", 0.5)
+        wait_serial_after(mark, r" T ", 10)
+
+        mark = len(read_log())
+        send("bg %2\n", 0.5)
+        wait_serial_after(mark, r"\[2\] Running", 10)
+        send("jobs > /tmp/wc_unixjobs_jobs_bg\n", 0.4)
+
+        mark = len(read_log())
+        send("fg %2; echo fg2=$?\n", 0.5)
+        wait_serial_after(mark, r"fg2=5", 10)
+
+        send("kill %1\n", 0.4)
+        mark = len(read_log())
+        send("wait %1; echo kill1=$?\n", 0.4)
+        wait_serial_after(mark, r"kill1=143", 10)
+
+        send("fg %1 2> /tmp/wc_unixjobs_err\n", 0.4)
+        send("jobs > /tmp/wc_unixjobs_jobs_empty\n", 0.4)
+
+        mark = len(read_log())
+        send("nohup sh -c 'sleep 4; echo survived > /tmp/wc_unixjobs_surv' "
+             "> /tmp/wc_unixjobs_nhlog 2>&1 &\n", 0.4)
+        wait_serial_after(mark, r"\[1\] [0-9]+", 10)
+        send("p=$!\n", 0.3)
+        send("kill -HUP \"$p\"\n", 0.3)
+        send("disown %1\n", 0.3)
+        send("jobs > /tmp/wc_unixjobs_jobs_disown\n", 0.4)
+        send("sleep 5\n", 0.3)
+        time.sleep(5.3)
+
+        mark = len(read_log())
+        send("cat /tmp/wc_unixjobs_surv\n", 0.4)
+        wait_serial_after(mark, r"survived", 10)
+
+        send("history > /tmp/wc_unixjobs_hist\n", 0.4)
+        mark = len(read_log())
+        send("sh /tmp/unixjobs.sh\n", 0.4)
+        wait_serial_after(mark, r"unixjobs: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixjobs -> interactive job control + Ctrl+Z + validator")
+
+
+def run_unixtrash_scenario(iso, shot=None):
+    """Trash scenario (0.1.924): trashes a file and a complete directory from
+    the desktop terminal, checks both left their original place, lists the
+    bin, restores both items, compares the restored file and directory tree
+    byte-for-byte with rootfs/tmp/unixtrash.sh, trashes a throwaway file,
+    empties the bin with confirmation, checks an empty bin succeeds and a
+    missing item number is refused cleanly."""
+    disk = _fresh_disk("unixtrash")
+    log, monp, qmpp = ("/tmp/wc-unixtrash.log", "/tmp/wc-unixtrash-mon",
+                       "/tmp/wc-unixtrash-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.4):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        send("echo hello-trash > /tmp/wc_unixtrash_want_file\n")
+        send("echo root-content > /tmp/wc_unixtrash_want_root\n")
+        send("echo deep-content > /tmp/wc_unixtrash_want_sub\n")
+        send("cat /tmp/wc_unixtrash_want_file > /tmp/wc_unixtrash_file\n")
+        send("mkdir -p /tmp/wc_unixtrash_tree/sub\n")
+        send("cat /tmp/wc_unixtrash_want_root > /tmp/wc_unixtrash_tree/root.txt\n")
+        send("cat /tmp/wc_unixtrash_want_sub > /tmp/wc_unixtrash_tree/sub/deep.bin\n")
+
+        send("rm /tmp/wc_unixtrash_file\n")
+        send("rm -r /tmp/wc_unixtrash_tree\n")
+        send("[ -e /tmp/wc_unixtrash_file ]; echo $? > /tmp/wc_unixtrash_file_gone\n")
+        send("[ -e /tmp/wc_unixtrash_tree ]; echo $? > /tmp/wc_unixtrash_tree_gone\n")
+
+        send("trash list > /tmp/wc_unixtrash_list 2>&1; echo $? > /tmp/wc_unixtrash_list_rc\n")
+        send("ls /Corbeille > /tmp/wc_unixtrash_binlist 2>&1\n")
+
+        send("trash restore 2 > /tmp/wc_unixtrash_restore_tree 2>&1; echo $? > /tmp/wc_unixtrash_restore_tree_rc\n")
+        send("trash restore 1 > /tmp/wc_unixtrash_restore_file 2>&1; echo $? > /tmp/wc_unixtrash_restore_file_rc\n")
+        send("trash list > /tmp/wc_unixtrash_list_after 2>&1\n")
+
+        send("echo throwaway > /tmp/wc_unixtrash_throw\n")
+        send("rm /tmp/wc_unixtrash_throw\n")
+        send("echo y | trash empty > /tmp/wc_unixtrash_empty 2>&1; echo $? > /tmp/wc_unixtrash_empty_rc\n")
+        send("echo y | trash empty > /tmp/wc_unixtrash_empty2 2>&1; echo $? > /tmp/wc_unixtrash_empty2_rc\n")
+        send("trash list > /tmp/wc_unixtrash_list_empty 2>&1\n")
+        send("[ -e /tmp/wc_unixtrash_throw ]; echo $? > /tmp/wc_unixtrash_throw_gone\n")
+        send("ls /Corbeille > /tmp/wc_unixtrash_binlist_empty 2>&1\n")
+        send("trash restore 99 > /tmp/wc_unixtrash_bad 2>&1; echo $? > /tmp/wc_unixtrash_bad_rc\n")
+
+        mark = len(read_log())
+        send("sh /tmp/unixtrash.sh\n", 0.4)
+        wait_serial_after(mark, r"unixtrash: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixtrash -> rm to /Corbeille + trash list/restore/empty + byte-exact validator")
+
+
+def run_unixedit_scenario(iso, shot=None):
+    """Editor scenario (0.1.923): runs `/bin/edit` in the desktop terminal,
+    types three lines, saves with Ctrl+O + y, quits with Ctrl+X, reads the
+    file back with `cat` and compares it byte-for-byte with the expected file
+    through rootfs/tmp/unixedit.sh.  Also checks that quitting without saving
+    keeps the original and that opening a directory is refused."""
+    disk = _fresh_disk("unixedit")
+    log, monp, qmpp = ("/tmp/wc-unixedit.log", "/tmp/wc-unixedit-mon",
+                       "/tmp/wc-unixedit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.4):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        send("echo first line > /tmp/wc_unixedit_want\n")
+        send("echo second line >> /tmp/wc_unixedit_want\n")
+        send("echo third line >> /tmp/wc_unixedit_want\n")
+
+        mark = len(read_log())
+        send("edit /tmp/wc_unixedit_file\n", 0.6)
+        wait_serial_after(mark, r"edit  wc_unixedit_file", 15)
+        send("first line\nsecond line\nthird line", 0.6)
+
+        mark = len(read_log())
+        mon.key("ctrl-o")
+        wait_serial_after(mark, r"Save to wc_unixedit_file\? \(y/n\)", 15)
+        mon.type_fast("y")
+        mark = len(read_log())
+        wait_serial_after(mark, r"Saved wc_unixedit_file", 15)
+        mon.key("ctrl-x")
+        time.sleep(0.8)
+
+        send("cat /tmp/wc_unixedit_file > /tmp/wc_unixedit_got\n", 0.6)
+
+        send("echo keep > /tmp/wc_unixedit_keep\n")
+        mark = len(read_log())
+        send("edit /tmp/wc_unixedit_keep\n", 0.6)
+        wait_serial_after(mark, r"edit  wc_unixedit_keep", 15)
+        send("changed", 0.4)
+        mark = len(read_log())
+        mon.key("ctrl-x")
+        wait_serial_after(mark, r"Save modified buffer\? \(y/n\)", 15)
+        mon.type_fast("n")
+        time.sleep(0.8)
+        send("cat /tmp/wc_unixedit_keep > /tmp/wc_unixedit_keep_got\n", 0.6)
+
+        send("edit /tmp 2> /tmp/wc_unixedit_direrr\n", 0.8)
+        send("echo $? > /tmp/wc_unixedit_dirrc\n", 0.4)
+        send("history > /tmp/wc_unixedit_hist\n", 0.4)
+
+        mark = len(read_log())
+        send("sh /tmp/unixedit.sh\n", 0.4)
+        wait_serial_after(mark, r"unixedit: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixedit -> full-screen editor keystrokes + byte-exact validator")
 
 
 def run_texttools_scenario(iso, shot=None):
@@ -16660,7 +17642,8 @@ def run_pkgmgr_scenario(iso, shot=None):
 
 
 def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
-                         persist=None, ppat=None, persist_timeout=180):
+                         persist=None, ppat=None, persist_timeout=180,
+                         mem=512, smp=0, need=()):
     """Unix base lot 0.1.676: one real QEMU scenario per group, running a
     rootfs/tmp script in the desktop terminal, plus an optional second boot
     on the same data disk for persistence."""
@@ -16671,7 +17654,7 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
         log, monp, qmpp = ("/tmp/wc-%s.log" % sc, "/tmp/wc-%s-mon" % sc,
                            "/tmp/wc-%s-qmp" % sc)
         LOG = log
-        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, mem=mem, smp=smp)
         try:
             mon.click(493, 104)                     # close About, keep terminal
             time.sleep(0.35)
@@ -16683,6 +17666,10 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
             mon.type_text("sh /tmp/%s\n" % script)
             mark, _ = wait_serial_after(mark, okpat, timeout)
             mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+            full = read_log()
+            for want in need:
+                if want not in full:
+                    raise SystemExit("%s: serial proof missing: %s" % (sc, want))
             time.sleep(0.3)
             if shot:
                 _shot_png(mon, shot)
@@ -16713,6 +17700,330 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
             print("    ok: %s -> reboot on same disk PERSIST OK" % sc)
     finally:
         LOG = log0
+
+
+
+def _ext2_tool(*names):
+    for n in names:
+        if os.path.isabs(n) and os.path.exists(n):
+            return n
+        w = shutil.which(n)
+        if w:
+            return w
+    raise SystemExit("ext2rw: missing host tool %s" % names[0])
+
+
+def make_ext2_rw_image(path, label, files, dirs=(), links=()):
+    """Build a real ext2 image with mke2fs, populate it with debugfs."""
+    mke2fs = _ext2_tool("/usr/sbin/mke2fs", "/sbin/mke2fs", "mke2fs",
+                        "/usr/sbin/mkfs.ext2", "mkfs.ext2")
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    with open(path, "wb") as fh:
+        fh.truncate(8 * 1024 * 1024)
+    subprocess.run([mke2fs, "-q", "-t", "ext2", "-b", "1024", "-F",
+                    "-L", label, path], check=True)
+    work = path + ".work"
+    try:
+        os.makedirs(work, exist_ok=True)
+        for d in dirs:
+            subprocess.run([debugfs, "-w", "-R", "mkdir " + d, path],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        for name, data in files.items():
+            src = os.path.join(work, name.replace("/", "_"))
+            with open(src, "wb") as fh:
+                fh.write(data)
+            subprocess.run([debugfs, "-w", "-R", "write %s %s" % (src, name),
+                            path], check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        for name, target in links:
+            subprocess.run([debugfs, "-w", "-R",
+                            "symlink %s %s" % (name, target), path],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    subprocess.run([_ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck"),
+                    "-fn", path], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+def _ext2_host_check(cmd, img, want):
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    r = subprocess.run([debugfs, "-R", cmd, img], capture_output=True)
+    if want not in r.stdout:
+        raise SystemExit("ext2rw: host check %r missing %r on %s" %
+                         (cmd, want, img))
+
+
+def run_ext2rw_scenario(iso, shot=None):
+    """Real ext2 disk proof (0.1.928): two real ext2 images attached as data
+    disks /dev/sdb and /dev/sdc, mounted at boot from /etc/fstab, exercised
+    via /tmp/ext2rw.sh, then checked on the host with e2fsck and debugfs."""
+    disk = _fresh_disk("ext2rw")
+    img_a = "/tmp/wc-ext2rw-a.img"
+    img_b = "/tmp/wc-ext2rw-b.img"
+    pattern = bytes(((i * 37 + 11) & 0xff) for i in range(12345))
+    make_ext2_rw_image(img_a, "WCEXT2A",
+                       {"readme.txt": b"hello ext2\n",
+                        "data/pattern.bin": pattern},
+                       dirs=("data",), links=(("link.txt", "readme.txt"),))
+    make_ext2_rw_image(img_b, "WCEXT2B",
+                       {"bonly.txt": b"seulement-disque-B"})
+    log, monp, qmpp = ("/tmp/wc-ext2rw.log", "/tmp/wc-ext2rw-mon",
+                       "/tmp/wc-ext2rw-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img_a, img_b], mem=1024)
+    try:
+        mon.click(493, 104)                     # close About, keep terminal
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/ext2rw.sh\n")
+        mark, _ = wait_serial_after(mark, r"ext2rw: ALL OK", 300)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    for img in (img_a, img_b):
+        r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+        if r.returncode != 0:
+            raise SystemExit("ext2rw: e2fsck failed on %s\n%s" %
+                             (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /readme.txt", img_a, b"hello ext2")
+    _ext2_host_check("cat /docs/inside.txt", img_a, b"inside-data")
+    _ext2_host_check("cat /fsynced.txt", img_a, b"FSYNCQEMU-928")
+    _ext2_host_check("cat /same.txt", img_a, b"DISK-A-NOUVEAU")
+    _ext2_host_check("cat /same.txt", img_b, b"DISK-B-928-EXT2")
+    _ext2_host_check("cat /bonly.txt", img_b, b"seulement-disque-B")
+    _ext2_host_check("cat /trunc.txt", img_a, b"0123")
+    _ext2_host_check("cat /data/pattern.bin", img_a, pattern)
+    _ext2_host_check("stat /link.txt", img_a, b'Fast link dest: "readme.txt"')
+    _ext2_host_check("stat /mega.bin", img_a, b"Size: 1048576")
+    debugfs = _ext2_tool("/usr/sbin/debugfs", "/sbin/debugfs", "debugfs")
+    for gone in ("work.txt", "moved.txt", "fill.bin", "rodeny.txt"):
+        rr = subprocess.run([debugfs, "-R", "stat /" + gone, img_a],
+                            capture_output=True)
+        if b"Inode:" in rr.stdout:
+            raise SystemExit("ext2rw: deleted file still present: " + gone)
+    print("    ok: ext2rw -> sh /tmp/ext2rw.sh (ALL OK), e2fsck clean, "
+          "debugfs contents + two disks + 1 MiB + fsync OK")
+
+def _acpi_wait_exit(proc, timeout=30):
+    deadline = time.time() + timeout
+    while proc.poll() is None and time.time() < deadline:
+        time.sleep(0.2)
+    if proc.poll() is None:
+        raise SystemExit("acpi: QEMU process still alive after power off/reset")
+    return proc.returncode
+
+
+def _acpi_wait_second_desktop(mon, log, mark, W, H, timeout=150):
+    """After an ACPI reset, wait for the second boot and get to the desktop."""
+    start_mark = mark
+    mark, _ = _settings_wait_after(log, mark, r"boot: desktop ready", timeout)
+    seg = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+    if "wm: oobe activated" in seg and "wm: oobe complete" not in seg:
+        mon.key("ret")
+        mark, _ = _settings_wait_after(log, mark, r"wm: oobe complete", 60)
+        seg = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+    if "wm: login ready" in seg:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        for _ in range(4):
+            mon.click(lx + 455, ly + 175)
+            time.sleep(0.4)
+            ltxt = open(log, encoding="utf-8", errors="replace").read()[start_mark:]
+            if "wm: login layout qwerty" in ltxt:
+                break
+        mon.key("ret")
+        mark, _ = _settings_wait_after(log, mark, r"wm: login session", 90)
+        # The startup demos run behind the login screen and finish before the
+        # session opens; wait for their end if it is still ahead, else settle.
+        try:
+            mark, _ = _settings_wait_after(log, mark, r"boot: startup demo complete", 3)
+        except SystemExit:
+            pass
+        time.sleep(0.8)
+    else:
+        mark, _ = _settings_wait_after(log, mark, r"boot: startup demo complete", timeout)
+        time.sleep(0.5)
+    return mark
+
+
+def run_acpioff_scenario(iso, shot=None):
+    """Arret ACPI reel (0.1.934) : FADT, sync ext2, services, umount, S5 ;
+    QEMU sans -no-shutdown doit se terminer et l'image ext2 rester propre."""
+    disk = _fresh_disk("acpioff")
+    img = "/tmp/wc-acpioff.img"
+    make_ext2_rw_image(img, "WCACPIOFF", {"readme.txt": b"hello acpi\n"})
+    log, monp, qmpp = ("/tmp/wc-acpioff.log", "/tmp/wc-acpioff-mon",
+                       "/tmp/wc-acpioff-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img], mem=1024)
+    try:
+        _settings_wait(log, r"power: ACPI FADT rev", 15)
+        _settings_wait(log, r"ext2: fstab mounted /dev/sdb on /mnt/ext2", 30)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpioff_prep.sh\n")
+        _settings_wait_after(log, mark, r"acpioff: prepared", 30)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(*start_button())
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "docs/screenshots/acpioff-menu.png")
+        mark = _log_size(log)
+        mon.click(W - 117, H - TASKBAR_H - 33)      # Eteindre
+        _settings_wait_after(log, mark, r"wm: power shutdown confirm", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "docs/screenshots/acpioff-confirmation.png")
+        mark = _log_size(log)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
+        except BrokenPipeError:
+            pass
+        _settings_wait_after(log, mark, r"power: shutdown requested", 20)
+        _settings_wait_after(log, mark, r"power: Arrêt de WindClone", 20)
+        _settings_wait_after(log, mark, r"power: sync ext2 /mnt/ext2 ok", 30)
+        _settings_wait_after(log, mark, r"services: shutdown done", 30)
+        _settings_wait_after(log, mark, r"power: umount /mnt/ext2 ok", 20)
+        _settings_wait_after(log, mark, r"power: ACPI S5 write", 20)
+        rc = _acpi_wait_exit(proc, 30)
+        if rc != 0:
+            raise SystemExit("acpioff: QEMU exit code %d, expected 0" % rc)
+        seg = open(log, encoding="utf-8", errors="replace").read()[mark:]
+        for need in ("power: Arrêt de WindClone", "services: rc.shutdown exit 0",
+                     "power: umount done"):
+            if need not in seg:
+                raise SystemExit("acpioff: missing in shutdown log: " + need)
+    finally:
+        try:
+            mon.close()
+            if mon.qmp is not None:
+                mon.qmp.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+    if r.returncode != 0:
+        raise SystemExit("acpioff: e2fsck failed on %s\n%s" %
+                         (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /shutdown.txt", img, b"ACPIOFF-0.1.934")
+    _ext2_host_check("cat /arret/preuve.txt", img, b"dossier-ok")
+    print("    ok: acpioff -> FADT lu, menu+confirmation captures, sync ext2, "
+          "services arretes, umount, S5, QEMU rc=0, e2fsck clean")
+
+
+def run_acpireboot_scenario(iso, shot=None):
+    """Redemarrage ACPI reel (0.1.934) : reset complet sans perdre le disque,
+    fichier ext2 touve apres le second demarrage, puis bouton d'alimentation
+    (appui court) pour l'arret propre."""
+    disk = _fresh_disk("acpireboot")
+    img = "/tmp/wc-acpireboot.img"
+    make_ext2_rw_image(img, "WCACPIREBOOT", {"readme.txt": b"hello reboot\n"})
+    log, monp, qmpp = ("/tmp/wc-acpireboot.log", "/tmp/wc-acpireboot-mon",
+                       "/tmp/wc-acpireboot-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True,
+                               extra_disks=[img], mem=1024, allow_reboot=True)
+    try:
+        _settings_wait(log, r"power: ACPI FADT rev", 15)
+        _settings_wait(log, r"ext2: fstab mounted /dev/sdb on /mnt/ext2", 30)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpireboot_prep.sh\n")
+        _settings_wait_after(log, mark, r"acpireboot: prepared", 30)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(*start_button())
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        mark = _log_size(log)
+        mon.click(W - 117, H - TASKBAR_H - 67)      # Redemarrer
+        _settings_wait_after(log, mark, r"wm: power reboot confirm", 20)
+        mark = _log_size(log)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
+        except BrokenPipeError:
+            pass
+        mark, _ = _settings_wait_after(log, mark, r"power: reboot requested", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: sync ext2 /mnt/ext2 ok", 30)
+        mark, _ = _settings_wait_after(log, mark, r"services: shutdown done", 30)
+        mark, _ = _settings_wait_after(log, mark, r"power: umount /mnt/ext2 ok", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: (?:ACPI reset port|8042 reset)", 20)
+        # Le reset doit relancer un demarrage complet dans le meme QEMU.
+        mark = _acpi_wait_second_desktop(mon, log, mark, W, H, 150)
+        mon.click(493, 104)
+        time.sleep(0.35)
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("sh /tmp/acpireboot_check.sh\n")
+        _settings_wait_after(log, mark, r"acpireboot: PERSIST OK", 60)
+        _settings_wait_after(log, mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+        # Bouton d'alimentation ACPI : appui court -> arret propre journalise.
+        mark = _log_size(log)
+        mon.qmp.cmd("system_powerdown")
+        mark, _ = _settings_wait_after(log, mark, r"power: bouton d'alimentation: appui court", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: shutdown requested", 20)
+        mark, _ = _settings_wait_after(log, mark, r"power: ACPI S5 write", 20)
+        rc = _acpi_wait_exit(proc, 30)
+        if rc != 0:
+            raise SystemExit("acpireboot: QEMU exit code %d after power button" % rc)
+    finally:
+        try:
+            mon.close()
+            if mon.qmp is not None:
+                mon.qmp.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    e2fsck = _ext2_tool("/usr/sbin/e2fsck", "/sbin/e2fsck", "e2fsck")
+    r = subprocess.run([e2fsck, "-fn", img], capture_output=True)
+    if r.returncode != 0:
+        raise SystemExit("acpireboot: e2fsck failed on %s\n%s" %
+                         (img, r.stdout.decode("replace", "ignore")))
+    _ext2_host_check("cat /reboot-me.txt", img, b"REBOOT-PERSIST-0.1.934")
+    print("    ok: acpireboot -> reset complet, disque intact, fichier ext2 "
+          "present apres reset, bouton court = arret propre, e2fsck clean")
 
 
 def run_unixfat_scenario(iso, shot=None):
@@ -28012,13 +29323,13 @@ def run_exsearch_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer sort col 0", 20)
         _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small .* sort=name ', 20)
         mark = _log_size(log)
-        mon.click(500, 222)
+        mon.click(660, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 3", 20)
         mark = _log_size(log)
-        mon.click(600, 222)
+        mon.click(550, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 2", 20)
         mark = _log_size(log)
-        mon.click(700, 222)
+        mon.click(400, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 1", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-exsearch-tri.png")
@@ -32677,14 +33988,14 @@ def run_expl86_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
         time.sleep(0.4)
 
-        # 5) Bascule Details / Grandes icones dans la barre d'outils.
+        # 5) Bascule Details / Tuiles dans la barre d'outils.
         mark = _log_size(log)
         mon.click(650, 109)
-        _settings_wait_after(log, mark, r"wm: explorer view toggle grandes icones", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 3", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name tuiles", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-expl86-grandes-icones.png")
+        _shot_png(mon, "/tmp/wc-expl86-tuiles.png")
         mark = _log_size(log)
         mon.click(575, 109)
         _settings_wait_after(log, mark, r"wm: explorer view toggle details", 20)
@@ -32699,7 +34010,7 @@ def run_expl86_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.2)
         mark = _log_size(log)
-        mon.click(484, 222)              # Taille
+        mon.click(660, 222)              # Taille
         _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.3)
@@ -32710,7 +34021,7 @@ def run_expl86_scenario(iso, shot=None):
             raise SystemExit("expl86: size sort wrong: %r" % names)
         _shot_png(mon, "/tmp/wc-expl86-tri.png")
         mark = _log_size(log)
-        mon.click(784, 222)              # Date
+        mon.click(400, 222)              # Date de modification
         _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.2)
@@ -35514,6 +36825,79 @@ def run_widgets888_scenario(iso, shot=None):
     print("    ok: widgets888 -> meteo reelle du cache (Lille 12.5 C), agenda du jour (Reunion), recherche toutes applis (doom)")
 
 
+def run_fid915_scenario(iso, shot=None):
+    """0.1.915 : barres d'onglets et volet details de l'Explorateur
+    translucides, Widgets meteo par requete reseau reelle (sans cache
+    Meteo), flou local en pleine resolution lisant les fenetres au-dessus."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-fid915-")
+    with open(os.path.join(webdir, "forecast.json"), "w") as fh:
+        fh.write('{"current":{"time":"2026-12-29T05:00","temperature_2m":12.5,'
+                 '"relative_humidity_2m":64,"wind_speed_10m":9.0,"weather_code":2}}')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18090", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11fid915")
+    log, monp, qmpp = ("/tmp/wc-w11fid915.log", "/tmp/wc-w11fid915-mon", "/tmp/wc-w11fid915-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _u870_set_language(mon, log, W, "fr")
+        # 1) Widgets weather: real network request, no Meteo app run before,
+        #    so no /weather-cache.ini exists on this fresh disk.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18090/forecast.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets opened", 20)
+        _settings_wait_after(log, mark, r"wm: widgets weather fetch http://10\.0\.2\.2:18090/forecast\.json source=net", 30)
+        _settings_wait_after(log, mark, r"wm: widgets weather net Lille 12\.5 C code=2", 30)
+        _settings_wait_after(log, mark, r"wm: widgets weather Lille 12\.5 C - Partiellement nuageux", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-915-widgets-net.png")
+        with open(log, "rb") as fh:
+            raw = fh.read()
+        if b"weather: cache saved" in raw or b"weather: opened" in raw:
+            raise SystemExit("fid915: widgets weather used the Meteo cache instead of the network")
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets closed", 20)
+        # 2) Explorer: translucent tab bar and details pane. The terminal stays
+        #    below the Explorer, so the Explorer glass also proves it reads
+        #    windows below and the terminal glass reads the window above.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "terminal", r"wm: terminal opened at", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab bar translucent alpha=70", 20)
+        _settings_wait_after(log, mark, r"wm: acrylic local backdrop fullres r=4 above=1", 20)
+        _settings_wait_after(log, mark, r"wm: mica local backdrop fullres r=4", 20)
+        # Details pane via Ctrl+Shift+P, then select a file to fill it.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-shift-p")
+        _settings_wait_after(log, mark, r"wm: explorer details on", 20)
+        _settings_wait_after(log, mark, r"wm: explorer details pane translucent alpha=90", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-915-explorer-glass.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: fid915 -> onglets+volet details translucides, widgets meteo reseau reel sans cache, flou pleine resolution au-dessus=")
+
+
 def run_ctxen_scenario(iso, shot=None):
     """0.1.856 : les menus contextuels du bureau (texte, terminal, barre des
     taches, barre de titre) suivent la langue anglaise. Bascule en anglais
@@ -37658,6 +39042,22 @@ def main():
         run_unix770_scenario(iso, shot, sc, "unixsh2.sh",
                              r"unixsh2: ALL OK", 120)
         return
+    if sc == "unixsh3":
+        run_unix770_scenario(iso, shot, sc, "unixsh3.sh",
+                             r"unixsh3: ALL OK", 180)
+        return
+    if sc == "unixsh4":
+        run_unixsh4_scenario(iso, shot)
+        return
+    if sc == "unixjobs":
+        run_unixjobs_scenario(iso, shot)
+        return
+    if sc == "unixedit":
+        run_unixedit_scenario(iso, shot)
+        return
+    if sc == "unixtrash":
+        run_unixtrash_scenario(iso, shot)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -37665,6 +39065,37 @@ def main():
     if sc == "unixmem2":
         run_unix770_scenario(iso, shot, sc, "unixmem2.sh",
                              r"unixmem2: ALL OK", 180)
+        return
+    if sc == "smp2":
+        run_unix770_scenario(iso, shot, sc, "smp2.sh",
+                             r"smp2: ALL OK", 180, mem=1024, smp=2,
+                             need=("smp: local APIC bsp=0 cpus=2",
+                                   "smp: apic 1 online",
+                                   "smp: contention cores=2 alloc=10000 unique=10000 dup=0 free=10000",
+                                   "work0=10000 work1=10000 ok"))
+        return
+    if sc == "ext2rw":
+        run_ext2rw_scenario(iso, shot)
+        return
+    if sc == "acpioff":
+        run_acpioff_scenario(iso, shot)
+        return
+    if sc == "acpireboot":
+        run_acpireboot_scenario(iso, shot)
+        return
+    if sc == "smp1":
+        run_unix770_scenario(iso, shot, sc, "smp1.sh",
+                             r"smp1: ALL OK", 180, mem=1024, smp=1,
+                             need=("smp: local APIC bsp=0 cpus=1",
+                                   "smp: uniprocessor mode (1 core)"))
+        return
+    if sc == "smp3":
+        run_unix770_scenario(iso, shot, sc, "smp3.sh",
+                             r"smp3: ALL OK", 180, mem=1024, smp=2,
+                             need=("smp: local APIC bsp=0 cpus=2",
+                                   "smp: apic 1 online",
+                                   "smp: contention cores=2 alloc=10000 unique=10000 dup=0 free=10000",
+                                   "work0=10000 work1=10000 ok"))
         return
     if sc == "unixpkg2":
         run_unix770_scenario(iso, shot, sc, "unixpkg2.sh",
@@ -37785,6 +39216,10 @@ def main():
         run_widgets888_scenario(iso, shot)
         return
 
+    if sc == "fid915":
+        run_fid915_scenario(iso, shot)
+        return
+
     if sc == "ctxen":
         run_ctxen_scenario(iso, shot)
         return
@@ -37803,6 +39238,14 @@ def main():
 
     if sc == "explorerview":
         run_explorerview_scenario(iso, shot)
+        return
+
+    if sc == "explorercopy":
+        run_explorercopy_scenario(iso, shot)
+        return
+
+    if sc == "trashwindow":
+        run_trashwindow_scenario(iso, shot)
         return
 
     if sc == "browsercookies":
@@ -37950,14 +39393,26 @@ def main():
             ("unixpkupgrade", lambda i, s=None: run_unix770_scenario(i, s, "unixpkupgrade", "pkgupgrade.sh", r"pkgupgrade: ALL OK", 120, "pkgupgrade_persist.sh", r"pkgupgrade: PERSIST OK", 120)),
             ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
             ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
+            ("ext2rw", lambda i, s=None: run_ext2rw_scenario(i, s)),
+            ("acpioff", lambda i, s=None: run_acpioff_scenario(i, s)),
+            ("acpireboot", lambda i, s=None: run_acpireboot_scenario(i, s)),
             ("unixsh2", lambda i, s=None: run_unix770_scenario(i, s, "unixsh2", "unixsh2.sh", r"unixsh2: ALL OK", 120)),
+            ("unixsh3", lambda i, s=None: run_unix770_scenario(i, s, "unixsh3", "unixsh3.sh", r"unixsh3: ALL OK", 180)),
+            ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
+            ("unixjobs", lambda i, s=None: run_unixjobs_scenario(i, s)),
+            ("unixedit", lambda i, s=None: run_unixedit_scenario(i, s)),
+            ("unixtrash", lambda i, s=None: run_unixtrash_scenario(i, s)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
+            ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),
+            ("smp1", lambda i, s=None: run_unix770_scenario(i, s, "smp1", "smp1.sh", r"smp1: ALL OK", 180, mem=1024, smp=1)),
+            ("smp3", lambda i, s=None: run_unix770_scenario(i, s, "smp3", "smp3.sh", r"smp3: ALL OK", 180, mem=1024, smp=2)),
             ("unixpkg2", lambda i, s=None: run_unix770_scenario(i, s, "unixpkg2", "unixpkg2.sh", r"unixpkg2: ALL OK", 120, "unixpkg2_persist.sh", r"unixpkg2: PERSIST OK", 120)),
             ("unixservices", lambda i, s=None: run_unix770_scenario(i, s, "unixservices", "unixservices.sh", r"services: ALL OK", 180, "unixservices_persist.sh", r"services: PERSIST OK", 180)),
             ("unixsyslog", lambda i, s=None: run_unix770_scenario(i, s, "unixsyslog", "unixsyslog.sh", r"syslog: ALL OK", 180)),
             ("unixsock", lambda i, s=None: run_unix770_scenario(i, s, "unixsock", "unixsock.sh", r"unixsock: ALL OK", 180)),
             ("unixnet", lambda i, s=None: run_unix770_scenario(i, s, "unixnet", "unixnet.sh", r"unixnet: ALL OK", 240)),
+            ("unixftp", lambda i, s=None: run_unix770_scenario(i, s, "unixftp", "unixftp.sh", r"unixftp: ALL OK", 240)),
             ("unixfs2", lambda i, s=None: run_unix797_fs_scenario(i, s)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),

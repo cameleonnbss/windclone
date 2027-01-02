@@ -3,3 +3,6 @@ proc     /proc   proc     defaults 0 0
 sysfs    /sys    sysfs    defaults 0 0
 tmpfs    /tmp    tmpfs    defaults 0 0
 devtmpfs /dev    devtmpfs defaults 0 0
+# Images ext2 attachees en disques de donnees (montees si presentes)
+/dev/sdb /mnt/ext2 ext2 defaults 0 0
+/dev/sdd /mnt/ext2b ext2 defaults 0 0

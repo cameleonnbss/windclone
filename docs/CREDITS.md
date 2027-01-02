@@ -2094,3 +2094,70 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - Aucun code ni aucune ressource tiers ajoute : corrections des attentes et
   de la boucle du test `rootfs/tmp/shelltest.sh`, code original WindClone
   (MIT).
+
+## Navigateur 0.1.920 (issue #383)
+
+- Aucun code ni aucune ressource tiers ajoute : l'isolation des iframes
+  (`src/browser/iframe_child.inc`, `br_js_set_viewport()`/
+  `br_js_last_stats()` dans `src/browser/js/browser_js.c`) et le test
+  `tools/tests/edge-render3.py` sont du code original WindClone (MIT). Duktape
+  (MIT) et gumbo-parser (Apache-2.0) restent les seules briques tierces du
+  navigateur, deja creditees ci-dessus.
+
+## Lot cmd 0.1.932 (issue #409)
+
+- Aucun code ni aucune ressource tiers ajoute : modifications originales
+  WindClone (MIT) dans `shell.c`, `shell_findstr16.inc`, `net.c`, `tls.c`,
+  scripts et donnees de test `rootfs/tmp/lot23*` et `cmd-test.py`. Le
+  serveur de test h2 reste du code de test original (Python standard).
+- Correctif memoire 0.1.932 (fusion main 0.1.927) : tampon audio PCM alloue
+  au premier usage dans `src/kernel/kernel/syscall.c` et `exec_tmp` AP
+  alloue par `kmalloc` dans `src/kernel/sched/proc.c`, code original
+  WindClone (MIT), comportement inchange.
+## Lot WinCraft 0.1.935 (issue #379)
+
+- Aucun code ni aucune ressource tiers ajoutes : couleur de lumiere par
+  face et brouillard a 64 % sont du code original
+  WindClone (MIT) dans `src/kernel/ui/games/wincraft.c` et
+  `src/kernel/ui/games/wincraft_draw.inc`. Les captures avant/apres
+  (`docs/screenshots/wincraft-0.1.935-*.png`), le script
+  `tools/shots/wincraft-935-shots.py` et les journaux
+  `captures/wincraft-0.1.935-*` sont originaux (MIT).
+- Outils de test seulement, non distribues dans l'ISO : QEMU 8.2.2,
+  NASM 2.16.01, xorriso 1.5.6, GCC mingw-w64 13 win32 et outils dosfstools
+  / mtools (paquets Ubuntu 24.04 extraits dans `/tmp/wc911/tools`, hors
+  depot) ; Linux KVM de l'hote pour les tests.
+
+## Lot navigateur 0.1.943 (issue #478)
+
+- Aucun code ni aucune ressource tiers ajoute : le support `<dialog>` dans
+  `src/browser/render/browser_gfx.c`, le test `tools/tests/edge-render3.py`
+  et les captures `docs/screenshots/render3-*` sont du code original
+  WindClone (MIT). Duktape (MIT), gumbo-parser (Apache-2.0) et libcss /
+  libparserutils / libwapcaplet (MIT) restent les seules briques tierces du
+  navigateur, deja creditees ci-dessus.
+## Lot WinCraft 0.1.943 (Fortune, Toucher de soie, verrue replantable)
+
+- **Aucune nouvelle ressource libre** : pas de nouvelle image ni de nouveau
+  son. Les captures `docs/screenshots/wincraft-0.1.943-enchanter.png` et
+  `wincraft-0.1.943-armor.png` sont des captures d'écran du jeu, qui
+  n'utilise que les ressources déjà créditées ci-dessus (pack Rosources,
+  CC0 1.0 Universal, et le travail propre du projet).
+
+## Lot WinCraft 0.1.944 (alambic et potions)
+
+- Aucune nouvelle ressource externe : l'alambic est un eclaircissement de la
+  tuile cobblestone CC0 deja creditee (Rosources), et les icones de fioles,
+  de sucre, de larme de Ghast et de poudre de redstone sont des sprites
+  16x16 proceduraux ecrits dans le code (`item_tex`), comme le levier et la
+  torche de redstone.
+- Les captures `docs/screenshots/wincraft-0.1.944-inventory.png` et
+  `wincraft-0.1.944-alambic.png` sont des captures d'ecran du jeu, qui
+  contient le monde, les mobs et l'interface dessines par WinCraft a partir
+  des ressources CC0 deja listees ci-dessus.
+
+## Lot noyau/base Unix 0.1.947 (memoire)
+
+- Aucun code ni aucune ressource tiers ajoute : la sauvegarde disque en flux
+  (`src/kernel/drivers/disk.c`) et le flou de fond paresseux
+  (`src/kernel/ui/desktop/desktop.c`) sont du code original WindClone (MIT).

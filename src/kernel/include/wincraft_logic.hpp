@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 112
+#define WC_RECIPE_N 116
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -154,6 +154,7 @@ static inline const struct wc_ench_def *wc_ench_def_of(int e)
     static const struct wc_ench_def tab[WC_ENCH_N] = {
         { "Puissance", 5 }, { "Protection", 4 }, { "Efficacite", 5 },
         { "Solidite", 3 }, { "Recul", 2 }, { "Tranchant", 5 }, { "Chance", 3 },
+        { "Fortune", 3 }, { "Toucher de soie", 1 },
     };
     return (e >= 0 && e < WC_ENCH_N) ? &tab[e] : 0;
 }
@@ -193,6 +194,7 @@ inline int wc_ench_accepts(int item, int e)
     case WC_ENCH_EFFICIENCY: return c == 4;
     case WC_ENCH_UNBREAKING: return c != 0;
     case WC_ENCH_KNOCKBACK: case WC_ENCH_SHARPNESS: case WC_ENCH_LOOTING: return c == 3;
+    case WC_ENCH_FORTUNE: case WC_ENCH_SILK_TOUCH: return c == 4;
     default: return 0;
     }
 }
@@ -225,6 +227,32 @@ inline int wc_efficiency_ticks(int ticks, int lvl)
     if (lvl <= 0 || ticks <= 0) return ticks;
     int t = ticks / (1 + lvl * lvl);
     return t < 1 ? 1 : t;
+}
+/* Lot 0.1.894: Fortune multiplies an ore drop by 1..(level+1), drawn from
+ * a deterministic hash h (same block, same seed = same drop). Silk Touch
+ * makes these blocks drop themselves instead of their item. */
+inline int wc_fortune_mult(int lvl, uint32_t h)
+{
+    if (lvl <= 0) return 1;
+    return 1 + (int)(h % (uint32_t)(lvl + 1));
+}
+inline int wc_silk_touch_block(int block)
+{
+    switch (block) {
+    case WC_B_STONE: case WC_B_GRASS: case WC_B_GLASS: case WC_B_ICE:
+    case WC_B_BOOKSHELF: case WC_B_GLOWSTONE: case WC_B_SANDSTONE:
+    case WC_B_COAL_ORE: case WC_B_IRON_ORE: case WC_B_GOLD_ORE:
+    case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE: case WC_B_LAPIS_ORE:
+    case WC_B_NETHER_QUARTZ_ORE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+/* Lot 0.1.894: nether wart is replanted by using the item on soul sand. */
+inline int wc_can_plant_wart(int target)
+{
+    return target == WC_B_SOUL_SAND;
 }
 inline int armor_tier_of(int id)
 {
@@ -599,6 +627,13 @@ public:
             { int p[9] = { mm, 0, mm, mm, 0, mm, 0, 0, 0 };  /* boots: 3 wide, 2 tall */
               add_shaped(aname[m][3], aboots[m], 1, p); }
         }
+        /* lot 0.1.944: brewing stand (blaze rod over three stone, like the
+         * Minecraft recipe with smooth stone) and glass bottles (3 glass in a
+         * V give 3 bottles, like Minecraft). */
+        { int p[9] = { 0, WC_I_BLAZE_ROD, 0, WC_B_STONE, WC_B_STONE, WC_B_STONE, 0, 0, 0 };
+          add_shaped("Alambic", WC_B_BREWING_STAND, 1, p); }
+        { int p[9] = { WC_B_GLASS, 0, WC_B_GLASS, 0, WC_B_GLASS, 0, 0, 0, 0 };
+          add_shaped("Fioles en verre", WC_I_GLASS_BOTTLE, 3, p); }
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;
@@ -933,6 +968,63 @@ inline int mine_require(int block) {
         return 0;
     }
 }
+
+/* Lot 0.1.944: potions and brewing stand.
+ * Effect ids: 0 none, 1 instant healing, 2 strength, 3 speed. */
+enum { WC_FX_NONE = 0, WC_FX_HEAL, WC_FX_STRENGTH, WC_FX_SPEED };
+inline int wc_potion_effect(int id) {
+    switch (id) {
+    case WC_I_POTION_HEALING: return WC_FX_HEAL;
+    case WC_I_POTION_STRENGTH: case WC_I_POTION_STRENGTH_LONG: return WC_FX_STRENGTH;
+    case WC_I_POTION_SPEED: case WC_I_POTION_SPEED_LONG: return WC_FX_SPEED;
+    default: return WC_FX_NONE;
+    }
+}
+inline int wc_potion_is_drink(int id) {
+    return id == WC_I_POTION_WATER || id == WC_I_POTION_AWKWARD || wc_potion_effect(id) != WC_FX_NONE;
+}
+/* duration in game ticks (20 per second): 3:00 normal, 8:00 extended */
+inline int wc_potion_ticks(int id) {
+    if (id == WC_I_POTION_STRENGTH || id == WC_I_POTION_SPEED) return 3600;
+    if (id == WC_I_POTION_STRENGTH_LONG || id == WC_I_POTION_SPEED_LONG) return 9600;
+    return 0;
+}
+/* Minecraft numbers: healing restores 4 health (2 hearts), strength adds 3
+ * attack damage, speed multiplies walking speed by 1.2 (Q8 = 307). */
+inline int wc_potion_heal_amount(void) { return 4; }
+inline int wc_potion_strength_bonus(int active) { return active ? 3 : 0; }
+inline int wc_potion_speed_q8(int active) { return active ? 307 : 256; }
+/* Brewing recipes: base + ingredient. 0 = no recipe. */
+inline int wc_brew_result(int base, int ing) {
+    if (base == WC_I_POTION_WATER && ing == WC_I_NETHER_WART) return WC_I_POTION_AWKWARD;
+    if (base == WC_I_POTION_AWKWARD) {
+        if (ing == WC_I_GHAST_TEAR) return WC_I_POTION_HEALING;
+        if (ing == WC_I_BLAZE_POWDER) return WC_I_POTION_STRENGTH;
+        if (ing == WC_I_SUGAR) return WC_I_POTION_SPEED;
+        return 0;
+    }
+    if (ing == WC_I_REDSTONE_DUST) {
+        if (base == WC_I_POTION_STRENGTH) return WC_I_POTION_STRENGTH_LONG;
+        if (base == WC_I_POTION_SPEED) return WC_I_POTION_SPEED_LONG;
+    }
+    return 0;
+}
+/* Ingredient the stand takes from the inventory, in a fixed order when the
+ * player carries several (ghast tear, sugar, blaze powder, then redstone). */
+inline int wc_brew_pick(int base, int has_wart, int has_tear, int has_sugar, int has_blaze, int has_redstone) {
+    if (base == WC_I_POTION_WATER) return has_wart ? WC_I_NETHER_WART : 0;
+    if (base == WC_I_POTION_AWKWARD) {
+        if (has_tear) return WC_I_GHAST_TEAR;
+        if (has_sugar) return WC_I_SUGAR;
+        if (has_blaze) return WC_I_BLAZE_POWDER;
+        return 0;
+    }
+    if (base == WC_I_POTION_STRENGTH || base == WC_I_POTION_SPEED)
+        return has_redstone ? WC_I_REDSTONE_DUST : 0;
+    return 0;
+}
+/* Redstone ore gives 4 or 5 redstone dust (Minecraft count). */
+inline int wc_redstone_drop(int seed_hash) { return 4 + (seed_hash & 1); }
 
 struct Options {
     int render_distance;  /* blocks: 16, 24, 32, 48 */

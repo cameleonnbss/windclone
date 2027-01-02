@@ -22,6 +22,7 @@
 #include "gdt.h"
 #include "serial.h"
 #include "string.h"
+#include "smp.h"
 
 /* --- descriptor formats ---------------------------------------------- */
 
@@ -68,17 +69,18 @@ _Static_assert(sizeof(struct tss) == 104, "64-bit TSS is 104 bytes");
  * in any order the linker likes. Nested in a struct, the layout is fixed. */
 struct gdt_table {
     struct gdt_entry     entries[5];
-    struct gdt_tss_entry tss;
+    struct gdt_tss_entry tss[SMP_MAX_CPUS];
 } __attribute__((packed));
 
 static struct gdt_table gdt;
-static struct tss       tss;
+static struct tss       tss[SMP_MAX_CPUS];
 static struct gdtr      gdtr;
 
 /* 16 KiB of kernel stack for interrupts that arrive while a process runs.
  * It must be static: at the moment we switch to it, the user stack is the
  * only other stack in play and it is not ours to trust. */
-static uint8_t kernel_irq_stack[16 * 1024] __attribute__((aligned(16)));
+static uint8_t kernel_irq_stack[SMP_MAX_CPUS][16 * 1024]
+    __attribute__((aligned(16)));
 
 /* Provided by stubs.asm. */
 extern void gdt_flush(struct gdtr *gdtr);
@@ -99,37 +101,36 @@ static void set_entry(struct gdt_entry *e, uint8_t access, uint8_t flags)
 
 void gdt_init(void)
 {
-    memset(&tss, 0, sizeof tss);
-    tss.iomap_base = (uint16_t)sizeof(struct tss);   /* no I/O bitmap */
-
     set_entry(&gdt.entries[0], 0x00, 0x00);   /* 0x00: null — the CPU requires it */
     set_entry(&gdt.entries[1], 0x9A, 0xA0);   /* 0x08: ring-0 code, long mode     */
     set_entry(&gdt.entries[2], 0x92, 0xC0);   /* 0x10: ring-0 data                */
     set_entry(&gdt.entries[3], 0xF2, 0xC0);   /* 0x18: ring-3 data (DPL 3)        */
     set_entry(&gdt.entries[4], 0xFA, 0xA0);   /* 0x20: ring-3 code (DPL 3)        */
 
-    /* 0x28: TSS descriptor — a *system* segment, so the layout (and the
-     * access byte 0x89 = present, DPL 0, 64-bit TSS available) differs
-     * from the code/data entries above, and it is twice as long. */
-    struct gdt_entry *t = &gdt.tss.low;
-    uint64_t base  = (uint64_t)(uintptr_t)&tss;
-    uint32_t limit = (uint32_t)sizeof(struct tss) - 1;
-    t->limit_low   = (uint16_t)(limit & 0xFFFF);
-    t->base_low    = (uint16_t)(base & 0xFFFF);
-    t->base_mid    = (uint8_t)((base >> 16) & 0xFF);
-    t->access      = 0x89;
-    t->granularity = (uint8_t)((limit >> 16) & 0x0F);
-    t->base_high   = (uint8_t)((base >> 24) & 0xFF);
-    gdt.tss.base_high = (uint32_t)(base >> 32);
-    gdt.tss.reserved  = 0;
+    /* One TSS per CPU: selector 0x28 + cpu * 16. */
+    for (int c = 0; c < SMP_MAX_CPUS; c++) {
+        memset(&tss[c], 0, sizeof tss[c]);
+        tss[c].iomap_base = (uint16_t)sizeof(struct tss);
+        tss[c].rsp0 = (uint64_t)(uintptr_t)(kernel_irq_stack[c] +
+                                             sizeof kernel_irq_stack[c]);
+        struct gdt_entry *t = &gdt.tss[c].low;
+        uint64_t base  = (uint64_t)(uintptr_t)&tss[c];
+        uint32_t limit = (uint32_t)sizeof(struct tss) - 1;
+        t->limit_low   = (uint16_t)(limit & 0xFFFF);
+        t->base_low    = (uint16_t)(base & 0xFFFF);
+        t->base_mid    = (uint8_t)((base >> 16) & 0xFF);
+        t->access      = 0x89;
+        t->granularity = (uint8_t)((limit >> 16) & 0x0F);
+        t->base_high   = (uint8_t)((base >> 24) & 0xFF);
+        gdt.tss[c].base_high = (uint32_t)(base >> 32);
+        gdt.tss[c].reserved  = 0;
+    }
 
     gdtr.limit = (uint16_t)(sizeof(gdt) - 1);
     gdtr.base  = (uint64_t)(uintptr_t)&gdt;
 
     gdt_flush(&gdtr);      /* lgdt + far return so CS becomes 0x08 */
     tss_flush(GDT_TSS_SELECTOR);
-
-    tss.rsp0 = (uint64_t)(uintptr_t)(kernel_irq_stack + sizeof kernel_irq_stack);
 
     /* Read the selector back: if the far return did not take, every
      * interrupt gate built later would point at a descriptor we do not
@@ -143,19 +144,36 @@ void gdt_init(void)
     serial_write("gdt: our own table live, ring-3 selectors + TSS ready\n");
 }
 
+static int gdt_cpu_index(void)
+{
+    int c = smp_cpu_id();
+    return (c >= 0 && c < SMP_MAX_CPUS) ? c : 0;
+}
+
+void gdt_init_cpu(int cpu)
+{
+    if (cpu <= 0 || cpu >= SMP_MAX_CPUS)
+        return;
+    gdt_flush(&gdtr);
+    tss_flush((uint16_t)(GDT_TSS_SELECTOR + cpu * 16));
+    __asm__ volatile("" ::: "memory");
+}
+
 uint64_t gdt_boot_stack_top(void)
 {
-    return (uint64_t)(uintptr_t)(kernel_irq_stack + sizeof kernel_irq_stack);
+    int c = gdt_cpu_index();
+    return (uint64_t)(uintptr_t)(kernel_irq_stack[c] +
+                                 sizeof kernel_irq_stack[c]);
 }
 
 uint64_t gdt_irq_stack_top(void)
 {
-    return tss.rsp0;
+    return tss[gdt_cpu_index()].rsp0;
 }
 
 void gdt_set_irq_stack_top(uint64_t top)
 {
-    tss.rsp0 = top;
+    tss[gdt_cpu_index()].rsp0 = top;
     /* Keep the compiler from caching tss.rsp0 across a later ring-3 entry. */
     __asm__ volatile("" ::: "memory");
 }

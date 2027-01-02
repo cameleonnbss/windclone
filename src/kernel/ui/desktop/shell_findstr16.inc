@@ -377,7 +377,7 @@ static int findstr_scan(const char *buf, int len, const struct fs_pat *pats, int
  * des anciens tampons statiques. Le tampon double a partir de 8 Kio jusqu'a
  * FINDSTR_FILE_MAX (4 Mio) ; au-dela, la lecture s'arrete et le dit. Rend 0
  * (ok), -1 (ouverture impossible) ou -2 (memoire epuisee) et pose les deux sorties. */
-#define FINDSTR_FILE_MAX 4194304
+#define FINDSTR_FILE_MAX 16777216
 static int findstr_read_all(const char *raw, char **out, int *outlen, char *resolved, int rcap)
 {
     char sp[192];
@@ -390,17 +390,23 @@ static int findstr_read_all(const char *raw, char **out, int *outlen, char *reso
     }
     int64_t fd = vfs_open(local);
     if (fd < 0) return -1;
+    /* When the file size is known, allocate just what is needed: an 8 MiB
+     * power-of-two buffer + 1 byte asks the buddy for 16 MiB contiguous and
+     * fails under a 512 MiB QEMU (0.1.929). */
     uint64_t cap = 8192;
+    int64_t fsz = vfs_size((int)fd);
+    if (fsz > 0) {
+        cap = (uint64_t)fsz;
+        if (cap > FINDSTR_FILE_MAX) cap = FINDSTR_FILE_MAX;
+    }
     char *buf = (char *)kmalloc((size_t)(cap + 1));
     if (buf == NULL) { vfs_close((int)fd); return -2; }
     int len = 0, truncated = 0;
     for (;;) {
         if ((uint64_t)len >= cap) {
-            if (cap >= FINDSTR_FILE_MAX) {
-                char probe;
-                if (vfs_read((int)fd, &probe, 1) > 0) truncated = 1;
-                break;
-            }
+            char probe;
+            if (vfs_read((int)fd, &probe, 1) <= 0) break;
+            if (cap >= FINDSTR_FILE_MAX) { truncated = 1; break; }
             uint64_t ncap = cap * 2;
             if (ncap > FINDSTR_FILE_MAX) ncap = FINDSTR_FILE_MAX;
             char *nb = (char *)kmalloc((size_t)(ncap + 1));
@@ -409,6 +415,7 @@ static int findstr_read_all(const char *raw, char **out, int *outlen, char *reso
             kfree(buf);
             buf = nb;
             cap = ncap;
+            buf[len++] = probe;
         }
         int64_t got = vfs_read((int)fd, buf + len, cap - (uint64_t)len);
         if (got <= 0) break;

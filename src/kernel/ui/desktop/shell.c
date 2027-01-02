@@ -65,6 +65,7 @@
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
 #define SHELL_ROWS_MAX 32   /* live grid capacity; a taller window shows more rows */
+#define SURF_PENDING_MAX 4096 /* editable output line kept across wraps */
 #define TERM_HIST_MAX  400  /* scrollback rows kept per terminal tab (issue #84)  */
 #define SHELL_CWD_MAX 72
 
@@ -120,9 +121,11 @@ struct surface {
     int     grid_rows;                  /* live rows actually shown (0 = 17) */
     int     grid_cols;                  /* logical cols, always SHELL_COLS    */
     int     next_row;                   /* where the next line goes        */
-    char    pending[SHELL_COLS + 1];     /* the line still being assembled  */
-    uint8_t pending_attr[SHELL_COLS];
+    char    pending[SURF_PENDING_MAX];   /* the line still being assembled  */
+    uint8_t pending_attr[SURF_PENDING_MAX];
     int     pending_len;
+    int     pending_row;                 /* row where the live line starts  */
+    int     pending_shown;               /* rows the live line currently uses */
     int     fg;                          /* the pen the next glyph lands in */
     int     awaiting_attr;               /* 1 = the next byte is a digit    */
     int     saw_color;                   /* 1 = a complete FS+digit pair was
@@ -509,6 +512,8 @@ static void surf_clear(struct surface *s)
     }
     s->next_row = 0;
     s->pending_len = 0;
+    s->pending_row = 0;
+    s->pending_shown = 0;
     s->sb_view = 0;
     /* The pen is deliberately not reset: a form feed says "this is a screen",
      * not "start over in green". A program that paints a frame sets its own
@@ -554,6 +559,68 @@ static void surf_row(struct surface *s, const char *str, const uint8_t *attrs)
     } while (off < n);
     if (s->raster == NULL)
         s->dirty = 1;
+}
+
+/* Redraw the editable pending line live, across as many rows as it needs.
+ * Backspace in surf_write shrinks pending_len and calls this again, so an
+ * edit in the middle of a wrapped command line overwrites the right cells. */
+static void surf_pending_render(struct surface *s)
+{
+    int cols = s->grid_cols > 0 ? s->grid_cols : SHELL_COLS;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int pr = s->pending_row;
+    if (pr < 0) pr = 0;
+    if (pr >= rows) pr = rows - 1;
+    for (int r = pr; r < pr + s->pending_shown && r < rows; r++) {
+        s->rows[r][0] = '\0';
+        for (int c = 0; c < cols; c++)
+            s->attr[r][c] = 0;
+    }
+    int row = pr, off = 0, shown = 0;
+    while (off < s->pending_len) {
+        if (row >= rows) {
+            surf_scroll(s);
+            row = rows - 1;
+            if (pr > 0) pr--;
+        }
+        int c = 0;
+        for (; off + c < s->pending_len && c < cols; c++) {
+            s->rows[row][c] = upper(s->pending[off + c]);
+            s->attr[row][c] = s->pending_attr[off + c];
+        }
+        s->rows[row][c] = '\0';
+        row++;
+        off += c;
+        shown++;
+    }
+    s->pending_row = pr;
+    s->pending_shown = shown;
+    s->next_row = pr + shown;
+    if (s->raster == NULL)
+        s->dirty = 1;
+}
+
+/* Commit the pending line at a newline (or when the buffer is full). */
+static void surf_pending_commit(struct surface *s)
+{
+    int cols = s->grid_cols > 0 ? s->grid_cols : SHELL_COLS;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int pr = s->pending_row;
+    if (pr < 0) pr = 0;
+    if (pr >= rows) pr = rows - 1;
+    for (int r = pr; r < pr + s->pending_shown && r < rows; r++) {
+        s->rows[r][0] = '\0';
+        for (int c = 0; c < cols; c++)
+            s->attr[r][c] = 0;
+    }
+    s->next_row = pr;
+    if (s->pending_len > 0) {
+        s->pending[s->pending_len] = '\0';
+        surf_row(s, s->pending, s->pending_attr);
+    }
+    s->pending_len = 0;
+    s->pending_shown = 0;
+    s->pending_row = s->next_row;
 }
 
 static void surf_put_line(struct surface *s, const char *str)
@@ -2550,6 +2617,16 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
             continue;
         if (c == '\r')
             continue;
+        if (c == '\b') {
+            /* Backspace moves the pending line cursor one cell left, across
+             * wrapped rows too. This is what the /bin/sh line editor uses to
+             * redraw a line after an edit in the middle. */
+            if (s->pending_len > 0) {
+                s->pending_len--;
+                surf_pending_render(s);
+            }
+            continue;
+        }
         if (s->awaiting_attr) {
             /* The byte after FS names the pen. Anything else is not a colour
              * request, so it is dropped rather than painted: a stray FS must
@@ -2580,18 +2657,17 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
             surf_clear(s);
             continue;
         }
-        if (c == '\n' || s->pending_len >= (s->grid_cols > 0 ? s->grid_cols : SHELL_COLS)) {
-            if (s->pending_len > 0) {
-                s->pending[s->pending_len] = '\0';
-                surf_row(s, s->pending, s->pending_attr);
-                s->pending_len = 0;
-            }
-            if (c != '\n')
-                s->pending[s->pending_len++] = c;   /* wrap: keep the byte */
+        if (c == '\n') {
+            surf_pending_commit(s);
             continue;
         }
+        if (s->pending_len == 0 && s->pending_shown == 0)
+            s->pending_row = s->next_row;
+        if (s->pending_len >= SURF_PENDING_MAX - 1)
+            surf_pending_commit(s);
         s->pending_attr[s->pending_len] = (uint8_t)s->fg;
         s->pending[s->pending_len++] = c;
+        surf_pending_render(s);
     }
     /* A surface that shows a raster picture ignores its text grid, so log
      * lines written by a graphics program (browser, games) must not mark the
@@ -3300,7 +3376,10 @@ static int launch(int argc, const char *const *argv,
         if (std_in_open)
             std_in_owner = stage_pid;
 
-        while (proc_pid_live(stage_pid) && guard++ < PIPE_SPIN_MAX)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < PIPE_SPIN_MAX)))
             proc_sched_visit();
 
         if (proc_pid_live(stage_pid)) {
@@ -3363,7 +3442,10 @@ static int launch(int argc, const char *const *argv,
         if (slot >= 0 && redir_err_follow)
             shell_program_merge_stderr(slot);
         int guard = 0;
-        while (proc_pid_live(stage_pid) && guard++ < 2000000)
+        uint64_t guard_t0 = timer_ms();
+        while (proc_pid_live(stage_pid) &&
+               (wc_smp_mode ? (timer_ms() - guard_t0 < 30000)
+                            : (guard++ < 2000000)))
             proc_sched_visit();
         if (slot >= 0)
             shell_program_pump();
@@ -5499,6 +5581,17 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "reboot")) {
         put_line("reboot: saving and restarting");
         power_reboot();
+    }
+    else if (ci_equal(argv[0], "powerbtn")) {
+        if (argc > 1 && ci_equal(argv[1], "long")) {
+            put_line("powerbtn: appui long, coupure nette");
+            serial_write("shell: powerbtn long\n");
+            power_button_long();
+        } else {
+            put_line("powerbtn: appui court, arret propre");
+            serial_write("shell: powerbtn short\n");
+            power_button_short();
+        }
     }
     else if (fat16_present() && ci_equal(argv[0], "echo")) {
         char msg[256]; int mi = 0;
@@ -8441,7 +8534,9 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
-    static char form[65536];
+    /* Lot 23 : corps -d/-T sur 1 Mio (tampon statique, libère la limite 65 535). */
+    #define CURL_BODY_MAX 131072
+    static char form[CURL_BODY_MAX];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
     int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
@@ -8500,9 +8595,37 @@ static void cmd_curl(int argc, const char *const *argv)
             const char *d = argv[++i];
             if (d[0] == '@' && d[1] != '\0') {
                 /* Lot 22 : -d @fichier lit le corps depuis un fichier, ce qui
-                 * depasse la ligne batch de 1024 octets, jusqu'a 65535 octets
-                 * (tampon form) ; un fichier plus grand est tronque et le dit. */
+                 * depasse la ligne batch de 1024 octets ; lot 23 : 1 Mio. */
                 if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
+                if (d[1] == '-' && d[2] == '\0') {
+                    /* Lot 23 : -d @- lit l'entree standard : tube d'etage ou
+                     * fichier `<`. Sans source liee, refus explicite. */
+                    if (!shell_pipe_bound() && !shell_input_bound()) {
+                        put_line("CURL: -D @- SANS ENTREE STANDARD.");
+                        serial_write("shell: curl refused - stdin not bound exit=26\n");
+                        curl_cleanup();
+                        shell_set_errorlevel(26);
+                        return;
+                    }
+                    int trunc = 0;
+                    for (;;) {
+                        char probe;
+                        if (form_len >= (int)sizeof form - 1) {
+                            if (shell_pipe_bound() ? shell_pipe_read(&probe, 1) > 0
+                                                   : shell_input_read(&probe, 1) > 0)
+                                trunc = 1;
+                            break;
+                        }
+                        uint64_t rd = shell_pipe_bound()
+                            ? shell_pipe_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len))
+                            : shell_input_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len));
+                        if (rd == 0) break;
+                        form_len += (int)rd;
+                    }
+                    if (trunc)
+                        serial_write("shell: curl data truncated at 131071 bytes\n");
+                    continue;
+                }
                 int rd = shell_file_read(d + 1, form + form_len,
                                          (int)sizeof form - form_len);
                 if (rd < 0) {
@@ -8514,7 +8637,7 @@ static void cmd_curl(int argc, const char *const *argv)
                 }
                 form_len += rd;
                 if (form_len >= (int)sizeof form - 1) {
-                    serial_write("shell: curl data truncated at 65535 bytes\n");
+                    serial_write("shell: curl data truncated at 131071 bytes\n");
                 }
                 continue;
             }
@@ -8738,8 +8861,7 @@ static void cmd_curl(int argc, const char *const *argv)
     if (upload_file != NULL) {
         /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
          * les octets a partir de N partent, avec Content-Range. */
-        static char upbuf[65536];
-        int un = shell_file_read(upload_file, upbuf, (int)sizeof upbuf);
+        int un = shell_file_read(upload_file, form, (int)sizeof form);
         if (un < 0) {
             put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
             serial_write("shell: curl refused - upload file missing exit=26\n");
@@ -8754,9 +8876,15 @@ static void cmd_curl(int argc, const char *const *argv)
             shell_set_errorlevel(26);
             return;
         }
-        form_len = 0;
-        for (int k = (int)resume_off; k < un && form_len < (int)sizeof form - 1; k++)
-            form[form_len++] = upbuf[k];
+        if (resume_off > 0) {
+            form_len = 0;
+            for (int k = (int)resume_off; k < un; k++) form[form_len++] = form[k];
+        } else {
+            form_len = un;
+        }
+        form[form_len] = '\0';
+        if (un >= (int)sizeof form - 1)
+            serial_write("shell: curl upload truncated at 131071 bytes\n");
         if (!http_has_extra_header("Content-Type:"))
             http_add_extra_header("Content-Type: application/octet-stream");
         if (resume_off > 0) {
@@ -9134,34 +9262,49 @@ static void cmd_fcb(int argc, const char *const *argv)
         shell_set_errorlevel(2);
         return;
     }
-    static char ba[4096], bb[4096];
-    int la = shell_file_read(pa, ba, sizeof ba);
-    int lb = shell_file_read(pb, bb, sizeof bb);
-    if (la < 0 || lb < 0) {
+    int la = 0, lb = 0;
+    int diffs = 0, first = -1, shown = 0;
+    /* Lot 23 : comparaison en flux par blocs de 4 Kio, sans le plafond de
+     * 4095 octets compares des anciens tampons statiques. */
+    int fda = vfs_open(pa), fdb = vfs_open(pb);
+    if (fda < 0 || fdb < 0) {
+        if (fda >= 0) vfs_close(fda);
+        if (fdb >= 0) vfs_close(fdb);
         put_line("FC: FICHIER INTROUVABLE.");
         serial_write("shell: fc /b missing a=");
-        serial_write(la < 0 ? "1" : "0");
+        serial_write(fda < 0 ? "1" : "0");
         serial_write(" b=");
-        serial_write(lb < 0 ? "1" : "0");
+        serial_write(fdb < 0 ? "1" : "0");
         serial_write("\n");
         shell_set_errorlevel(2);
         return;
     }
-    int min = la < lb ? la : lb;
-    int diffs = 0, first = -1, shown = 0;
-    for (int i = 0; i < min; i++) {
-        if (ba[i] != bb[i]) {
+    static unsigned char ca[4096], cb[4096];
+    uint64_t off = 0;
+    la = 0; lb = 0;
+    for (;;) {
+        int ra = (int)vfs_read(fda, ca, sizeof ca);
+        int rb = (int)vfs_read(fdb, cb, sizeof cb);
+        if (ra < 0) ra = 0;
+        if (rb < 0) rb = 0;
+        if (ra == 0 && rb == 0) break;
+        la += ra; lb += rb;
+        int m = ra < rb ? ra : rb;
+        int hi = ra > rb ? ra : rb;
+        for (int i = 0; i < hi; i++) {
+            int ea = i >= ra, eb = i >= rb;
+            if (!ea && !eb && ca[i] == cb[i]) continue;
             diffs++;
-            if (first < 0) first = i;
+            if (first < 0) first = (int)off + i;
             if (shown < 8) {
                 char row[SHELL_COLS + 1]; int r = 0;
                 const char *pre = "ECART A L'OCTET ";
                 for (int k = 0; pre[k] && r < 30; k++) row[r++] = pre[k];
-                dir_put_dec(row, &r, (unsigned long)(i + 1), SHELL_COLS);
+                dir_put_dec(row, &r, (unsigned long)(off + i + 1), SHELL_COLS);
                 const char *mid = " : ";
                 for (int k = 0; mid[k] && r < SHELL_COLS - 6; k++) row[r++] = mid[k];
                 const char *hx = "0123456789ABCDEF";
-                unsigned char ua = (unsigned char)ba[i], ub = (unsigned char)bb[i];
+                unsigned char ua = ea ? 0 : ca[i], ub = eb ? 0 : cb[i];
                 row[r++] = hx[ua >> 4]; row[r++] = hx[ua & 15];
                 row[r++] = ' ';
                 row[r++] = hx[ub >> 4]; row[r++] = hx[ub & 15];
@@ -9170,8 +9313,12 @@ static void cmd_fcb(int argc, const char *const *argv)
                 shown++;
             }
         }
+        (void)m;
+        off += (uint64_t)hi;
     }
-    if (diffs == 0 && la != lb) { diffs = 1; if (first < 0) first = min; }
+    vfs_close(fda);
+    vfs_close(fdb);
+    if (diffs == 0 && la != lb) { diffs = 1; first = la < lb ? la : lb; }
     if (diffs == 0) {
         put_line("FC /B: FICHIERS IDENTIQUES.");
         serial_write("shell: fc /b a=");
@@ -15184,11 +15331,19 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         }
     }
     /* Lot 22 : lecture du fichier entier sur le tas, sans le plafond de 4096
-     * octets : tampon qui double jusqu'a FORF_FILE_MAX (4 Mio). */
+     * octets ; lot 23 : FORF_FILE_MAX = 16 Mio. */
+    #define FORF_FILE_MAX 16777216
     char *fdata = NULL;
     int got = 0;
     {
+        /* Taille connue : allouer juste ce qu'il faut (un tampon de 8 Mio + 1
+         * demande 16 Mio contigus au buddy et echoue en QEMU 512 Mo, 0.1.929). */
         uint64_t cap = 8192;
+        int64_t fsz = vfs_size(fd);
+        if (fsz > 0) {
+            cap = (uint64_t)fsz;
+            if (cap > FORF_FILE_MAX) cap = FORF_FILE_MAX;
+        }
         fdata = (char *)kmalloc((size_t)(cap + 1));
         if (fdata == NULL) {
             vfs_close(fd);
@@ -15198,19 +15353,18 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int ftrunc = 0;
         for (;;) {
             if ((uint64_t)got >= cap) {
-                if (cap >= 4194304) {
-                    char probe;
-                    if (vfs_read(fd, &probe, 1) > 0) ftrunc = 1;
-                    break;
-                }
+                char probe;
+                if (vfs_read(fd, &probe, 1) <= 0) break;
+                if (cap >= FORF_FILE_MAX) { ftrunc = 1; break; }
                 uint64_t ncap = cap * 2;
-                if (ncap > 4194304) ncap = 4194304;
+                if (ncap > FORF_FILE_MAX) ncap = FORF_FILE_MAX;
                 char *nb = (char *)kmalloc((size_t)(ncap + 1));
                 if (nb == NULL) break;
                 for (int i = 0; i < got; i++) nb[i] = fdata[i];
                 kfree(fdata);
                 fdata = nb;
                 cap = ncap;
+                fdata[got++] = probe;
             }
             int64_t r = vfs_read(fd, fdata + got, cap - (uint64_t)got);
             if (r <= 0) break;
@@ -15222,7 +15376,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         if (ftrunc) {
             serial_write("shell: ");
             serial_write(who);
-            serial_write(" for /f truncated at 4194304 bytes\n");
+            serial_write(" for /f truncated at 16777216 bytes\n");
         }
     }
     int lines = 0;

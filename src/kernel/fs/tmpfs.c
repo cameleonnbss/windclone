@@ -637,6 +637,12 @@ int tmpfs_rename_dir(const char *name, const char *newname)
         return WC_EINVAL;
     if (strcmp(newname, name) == 0)
         return 0;
+    /* A directory move across two stores is a copy, not a rename: accepting
+     * it here would leave the slot in its old store while its name points at
+     * the new one, hiding the folder from vfs_dirent (and from the Recycle
+     * Bin). Refuse so the caller copies, verifies and removes the source. */
+    if (store_of_name(newname) != pool[idx].store)
+        return WC_EINVAL;
 
     size_t nl = strlen(newname), ol = strlen(name);
     if (nl >= TMPFS_NAME_MAX)

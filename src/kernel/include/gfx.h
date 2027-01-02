@@ -193,6 +193,22 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
                         int bx0, int by0, int bx1, int by1,
                         uint32_t *dst, int dst_stride);
 
+/* Same local backdrop at full resolution (no quarter-res cells, no bilinear
+ * upscale), reading `src` (NULL = the live back buffer). `above` is an
+ * optional full-screen snapshot of the last completed frame used wherever
+ * the sample point falls inside one of the `above_n` window rectangles
+ * (x,y,w,h each), so the glass reads the windows stacked above it too. */
+void gfx_local_backdrop_ex(const uint32_t *src, int src_stride,
+                           const uint32_t *above, const int *above_rects,
+                           int above_n,
+                           int x, int y, int w, int h, int offx, int offy,
+                           int bx0, int by0, int bx1, int by1,
+                           uint32_t *dst, int dst_stride);
+
+/* Copy a rectangle of the live composition (back buffer, or the framebuffer
+ * without one) into `dst`, ignoring the draw clip. */
+void gfx_copy_out(uint32_t *dst, int dst_stride, int x, int y, int w, int h);
+
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()
  * has taken it) rather than the screen, so a frame is composed invisibly and

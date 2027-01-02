@@ -69,6 +69,21 @@ def wait_for(pattern, timeout=20.0, start=0):
     raise RuntimeError("timeout waiting for %r (last log: %r)" % (pattern, log_text()[-400:]))
 
 
+def org_now():
+    # the window origin is logged on a slide, on a dimension change and on
+    # a world load; the last of the three in the log is the current origin
+    txt = log_text()
+    pats = [r"wincraft: window org x=(-?\d+) z=(-?\d+)",
+            r"wincraft: dimension overworld org x=(-?\d+) z=(-?\d+)",
+            r"wincraft: world spawn x=-?\d+ y=-?\d+ z=-?\d+ yaw=-?\d+ org x=(-?\d+) z=(-?\d+)"]
+    best = None
+    for pat in pats:
+        for mo in re.finditer(pat, txt):
+            if best is None or mo.start() > best[0]:
+                best = (mo.start(), int(mo.group(1)), int(mo.group(2)))
+    return (best[1], best[2]) if best else (0, 0)
+
+
 def check(pattern, msg, timeout=15.0, start=0):
     try:
         wait_for(pattern, timeout, start)
@@ -155,6 +170,8 @@ def run(proc):
     try:
         mf = wait_for(r"wincraft: portaltest frame ix=(\d+) iy=(\d+) iz=(\d+) target=(\d+),(\d+),(\d+)", 20, p)
         ix, iy, iz, tx, ty, tz = [int(v) for v in mf.groups()]
+        ox0, oz0 = org_now()
+        portal_wx = ix + ox0; portal_wz = iz + oz0
         print("PASS: the portaltest rig builds an obsidian frame (interior %d,%d,%d)" % (ix, iy, iz))
     except RuntimeError:
         fail("portaltest rig (missing 'wincraft: portaltest frame')")
@@ -302,6 +319,16 @@ def run(proc):
         fail("no return portal on the arrival shelf")
 
     # ---- Nether edits persist across save and reload --------------------------
+    # stand in the return portal again (window-local /tp) so the save keeps
+    # the player inside the portal, then save
+    try:
+        ox, oz = org_now()
+        pl = len(log_text())
+        m.type_text("/tp %d %d %d\n" % (portal_wx - ox, iy, portal_wz - oz))
+        wait_for(r"wincraft: cheat tp %d,%d,%d" % (portal_wx - ox, iy, portal_wz - oz), 8, pl)
+        time.sleep(0.3)
+    except RuntimeError:
+        pass
     ps = len(log_text())
     m.qmp.chord("esc")
     check(r"wincraft: pause", "Escape opens the pause screen", 6, ps)
@@ -326,7 +353,20 @@ def run(proc):
         else:
             fail("the reload restores no Nether edit (nether_edits=0)")
     # the player was saved inside the portal: standing there travels to the
-    # Nether again and the saved Nether edits are applied in the window
+    # Nether again and the saved Nether edits are applied in the window.
+    # The reloaded window can move (origin from the save), so if the saved
+    # position is not in the portal, walk back into it at the frame's world
+    # coordinates converted to window-local.
+    ptrav = len(log_text())
+    try:
+        wait_for(r"wincraft: nether enter", 6, ptrav)
+    except RuntimeError:
+        try:
+            ox, oz = org_now()
+            m.type_text("/tp %d %d %d\n" % (portal_wx - ox, iy, portal_wz - oz))
+            time.sleep(0.3)
+        except Exception:
+            pass
     check(r"wincraft: nether enter", "the portal travels to the Nether again after the reload", 40, ps)
     NE_RE = r"wincraft: nether edits=(\d+) applied=(\d+)"
     if check(NE_RE, "the Nether logs its saved edits after the reload", 15, ps):

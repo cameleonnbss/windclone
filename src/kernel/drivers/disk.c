@@ -852,9 +852,9 @@ void disk_save(void)
 
     static uint8_t idxbuf[MAX_PERSIST_FILES * IDX_SIZE];
     memset(idxbuf, 0, sizeof idxbuf);
-    /* Disk data buffer bounded by the tmpfs data pool (32 MiB), not by
-     * slots x max-file: 256 files x 512 KiB would be 128 MiB of .bss. */
-    static uint8_t databuf[TMPFS_POOL_BLOCKS * TMPFS_BLOCK];
+    /* The file data is streamed straight from tmpfs to the disk below:
+     * a second full-size copy of the pool in .bss would cost 64 MiB of
+     * physical RAM that Limine has to reserve for the kernel image. */
     uint64_t data_used = 0;
 
     uint32_t i_file = 0;
@@ -899,20 +899,13 @@ void disk_save(void)
         e[122] = (uint8_t)((tmpfs_hidden(i) ? 1 : 0) | (tmpfs_readonly(i) ? 2 : 0) |
                            (tmpfs_system(i) ? 4 : 0) | (tmpfs_archive(i) ? 8 : 0));
 
-        if (!isdir && sz > 0) {
-            if (data_used + sz <= sizeof(databuf)) {
-                int64_t got = tmpfs_read(i, 0, databuf + data_used, sz);
-                if (got < 0)
-                    memset(databuf + data_used, 0, (size_t)sz);
-            }
+        if (!isdir && sz > 0)
             data_used += (sz + 511) & ~511ULL;
-        }
         serial_write("disk_save: file /");
         serial_write(nm);
         serial_write("\n");
         i_file++;
     }
-    if (data_used > sizeof(databuf)) data_used = sizeof(databuf);
     uint32_t total_files = i_file;
 
     serial_write("disk_save: begin\n");
@@ -933,15 +926,48 @@ void disk_save(void)
     }
     uint32_t data_sectors = (uint32_t)((data_used + 511) / 512);
     if (data_sectors > 0) {
-        /* Write in bounded chunks so the ATA layer never gets an oversized
-         * request; ata_dev_write already flushes when it returns. */
-        uint64_t done = 0;
-        while (done < data_sectors) {
-            uint32_t chunk = data_sectors - (uint32_t)done;
-            if (chunk > 2048) chunk = 2048;
-            if (ata_dev_write(data_slot, data_lba + done, chunk,
-                              databuf + done * 512) != 0) return;
-            done += chunk;
+        /* Write each file in bounded chunks straight from tmpfs. The index
+         * offsets stay 512-byte aligned, so one file is independent of the
+         * next and the bytes on disk are identical to the old full copy. */
+        static uint8_t stream_buf[65536];
+        uint64_t write_base = 0;
+        uint32_t seen = 0;
+        for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+            const char *nm = tmpfs_name(i);
+            if (!nm) continue;
+            if (seen >= MAX_PERSIST_FILES) break;
+            seen++;
+            uint64_t sz = tmpfs_size(i);
+            uint8_t isdir = tmpfs_isdir(nm) == 1 ? 1 : 0;
+            if (sz > TMPFS_FILE_MAX) sz = TMPFS_FILE_MAX;
+            if (isdir || sz == 0) continue;
+            uint64_t aligned = (sz + 511) & ~511ULL;
+            if (write_base >= data_used) break;
+            uint64_t this_len = aligned;
+            if (write_base + this_len > data_used)
+                this_len = data_used - write_base;
+            uint64_t pos = 0;
+            while (pos < this_len) {
+                uint32_t chunk = (uint32_t)(this_len - pos);
+                if (chunk > sizeof stream_buf) chunk = sizeof stream_buf;
+                chunk &= ~511u;
+                if (chunk == 0) chunk = 512;
+                if (pos < sz) {
+                    uint64_t left = sz - pos;
+                    size_t want = left < chunk ? (size_t)left : (size_t)chunk;
+                    int64_t got = tmpfs_read(i, pos, stream_buf, want);
+                    if (got < 0) got = 0;
+                    if ((size_t)got < chunk)
+                        memset(stream_buf + (size_t)got, 0, chunk - (size_t)got);
+                } else {
+                    memset(stream_buf, 0, chunk);
+                }
+                uint64_t sec = (write_base + pos) / 512;
+                if (ata_dev_write(data_slot, data_lba + sec, chunk / 512,
+                                  stream_buf) != 0) return;
+                pos += chunk;
+            }
+            write_base += aligned;
         }
     }
     serial_write("disk_save: data written\n");

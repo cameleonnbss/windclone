@@ -25,8 +25,8 @@ QEMU    ?= qemu-system-x86_64
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
 KERNEL_DIRS := init arch/x86 mm sched kernel compat/win32 fs drivers net ipc crypto lib lib/media rust ui/desktop ui/apps ui/games
 KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
-KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
-KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
+KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o build/smp_trampoline_blob.o
+KERNEL_ASM := $(filter-out src/kernel/arch/x86/smp_trampoline.asm,$(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm)))
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
 KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o build/wincraft_ui.o build/htmlui.o build/htmlui_kernel.o
 
@@ -54,7 +54,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/jvm build/md2html build/cxxstl build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/service build/chkconfig build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/sigcheck build/sigign build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/tar build/gzip build/gunzip build/make build/crond build/crontab build/syslogd build/logger build/logrotate build/journalctl build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/groupadd build/groupdel build/usermod build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench build/unixsocktest build/inetd build/httpd build/telnetd build/ss build/netstat build/nettest build/memvictim build/memattack
+USER_BINS := build/js build/jvm build/md2html build/cxxstl build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/service build/chkconfig build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/cowtest build/procstress build/cycle30 build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/sigcheck build/sigign build/expr build/asmbench build/wakebench build/schedbench build/sh build/cp build/mv build/install build/rm build/trash build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/less build/more build/vi build/nano build/edit build/tar build/gzip build/gunzip build/make build/crond build/crontab build/syslogd build/logger build/logrotate build/journalctl build/locale build/localedef build/df build/du build/mpy build/top build/dmesg build/mount build/umount build/lsblk build/blkid build/fdisk build/mknod build/mkfs.vfat build/fsck.vfat build/apt build/winget build/at build/atq build/atrm build/atd build/useradd build/userdel build/passwd build/sudo build/groups build/groupadd build/groupdel build/usermod build/getent build/getty build/pstree build/pgrep build/pkill build/renice build/ifconfig build/ip build/route build/ping build/dns build/wget build/netfail build/netbench build/unixsocktest build/inetd build/httpd build/telnetd build/ss build/netstat build/nettest build/ftpd build/ftp build/memvictim build/memattack
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -167,6 +167,15 @@ build/compat/win32/win32_math.o: src/kernel/compat/win32/win32_math.c
 build/%.asm.o: src/kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
+
+# Trampoline AP (0.1.910): blob binaire plat embarque dans le noyau.
+build/smp_trampoline.bin: src/kernel/arch/x86/smp_trampoline.asm
+	@mkdir -p build
+	$(NASM) -f bin -o $@ $<
+
+build/smp_trampoline_blob.o: build/smp_trampoline.bin
+	@mkdir -p build
+	cd build && objcopy -I binary -O elf64-x86-64 -B i386:x86-64 smp_trampoline.bin smp_trampoline_blob.o
 
 # Rust kernel module (v0.1.480): src/kernel/rust/wc_text.rs is no_std safe-code UTF-8
 # validation shared with Notepad. rustc emits one relocatable object with no
@@ -941,6 +950,40 @@ test-netserver-host: build/unix_socket_host_test build/tcp_loopback_test build/h
 	./build/tcp_loopback_test
 	python3 tests/host/net_server_host_test.py
 
+# Host FTP tests (0.1.911): ftpd + client ftp against wc_host.c and real
+# POSIX loopback sockets, plus independent Python ftplib checks.
+build/ftpd_host_bin build/ftp_host_bin: tests/host/wc_host.c tests/host/argv_host.c src/kernel/include/wcabi.h src/user/wcuser.h src/user/ftpd.c src/user/ftp.c build/unix_host_sys.o build/unix_host_argv.o
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/ftpd.c -o build/ftpd_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/ftp.c -o build/ftp_host.o
+	$(CC) -o build/ftpd_host_bin build/ftpd_host.o build/unix_host_sys.o build/unix_host_argv.o
+	$(CC) -o build/ftp_host_bin build/ftp_host.o build/unix_host_sys.o build/unix_host_argv.o
+
+test-sh-line: build/sh_host build/rm_host_bin build/trash_host_bin
+	python3 tests/host/sh_line_test.py build/sh_host
+	python3 tests/host/unixsh4_test.py build/sh_host
+	python3 tests/host/unixjobs_test.py build/sh_host
+	python3 tests/host/unixtrash_test.py build/rm_host_bin build/trash_host_bin
+
+# Host replay of the guest unixtrash scenario (0.1.926), no QEMU.
+test-unixtrash: build/rm_host_bin build/trash_host_bin
+	python3 tests/host/unixtrash_test.py build/rm_host_bin build/trash_host_bin
+
+# Host replay of the guest unixedit keystroke scenario (0.1.923), no QEMU.
+test-unixedit: build/edit_host_bin
+	python3 tests/host/unixedit_test.py build/edit_host_bin
+
+test-unixsh4: build/sh_host
+	python3 tests/host/unixsh4_test.py build/sh_host
+
+test-unixjobs: build/sh_host
+	python3 tests/host/unixjobs_test.py build/sh_host
+
+test-ftp-host: build/unix_socket_host_test build/tcp_loopback_test build/ftpd_host_bin build/ftp_host_bin build/ss_host_bin build/netstat_host_bin build/nettest_host_bin build/sh_host
+	./build/unix_socket_host_test
+	./build/tcp_loopback_test
+	python3 tests/host/ftp_host_test.py
+
 # Host test noyau mmap (0.1.909): mmap.c avec stubs PMM/pagination/VFS.
 build/mmap_kernel_host.o: src/kernel/mm/mmap.c src/kernel/include/mmap.h src/kernel/include/proc.h src/kernel/include/paging.h src/kernel/include/pmm.h src/kernel/include/vfs.h src/kernel/include/wcabi.h
 	@mkdir -p build
@@ -953,7 +996,7 @@ build/mmap_host_test: tests/host/mmap_kernel_host_test.c build/mmap_kernel_host.
 test-mmap-host: build/mmap_host_test
 	./build/mmap_host_test
 
-test-cxx: check-captures build/devices_test build/part_test build/mmap_host_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin build/pkg_host_bin build/service_host_bin build/chkconfig_host_bin
+test-cxx: check-captures build/devices_test build/part_test build/mmap_host_test build/cat_host_bin build/mknod_host_bin build/pax_core_test build/make_host_test build/htmlui_test build/md2html_test build/cxx_stl_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/readlink_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/less_host_bin build/vi_host_bin build/nano_host_bin build/edit_host_bin build/rm_host_bin build/trash_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/env_host_bin build/wcpkg_host_test build/win32_seh_host_test build/tmpfs_test build/tcp_test build/gzip_host_bin build/zip_host_bin build/unzip_host_bin build/bzip2_host_bin build/xz_host_bin build/wc_host_bin build/tee_host_bin build/du_host_bin build/df_host_bin build/id_host_bin build/whoami_host_bin build/uname_host_bin build/sleep_host_bin build/ps_host_bin build/dmesg_host_bin build/which_host_bin build/pstree_host_bin build/pgrep_host_bin build/pkill_host_bin build/renice_host_bin build/pkg_host_bin build/service_host_bin build/chkconfig_host_bin
 	./build/pax_core_test
 	./build/mmap_host_test
 	./build/devices_test
@@ -990,6 +1033,11 @@ test-cxx: check-captures build/devices_test build/part_test build/mmap_host_test
 	./build/top_test
 	./build/utime_host_test
 	sh tests/host/sh_tests.sh build/sh_host
+	python3 tests/host/sh_line_test.py build/sh_host
+	python3 tests/host/unixsh4_test.py build/sh_host
+	python3 tests/host/unixjobs_test.py build/sh_host
+	python3 tests/host/unixedit_test.py build/edit_host_bin
+	python3 tests/host/unixtrash_test.py build/rm_host_bin build/trash_host_bin
 	sh tests/host/text_tests.sh build
 	sh tests/host/coreutils_tests.sh build
 	sh tests/host/gzip_host_tests.sh build
@@ -1623,4 +1671,11 @@ clean:
 # the stale .o: USER_ARG_MAX was raised in usermode.h while proc.o still refused
 # a wider command line, and the mismatch only showed up at run time. -include
 # tolerates the first build, when no .d exists yet.
--include $(wildcard build/*.d build/*/*.d build/*/*/*.d)
+-include $(filter-out build/initrd-root/%,$(wildcard build/*.d build/*/*.d build/*/*/*.d))
+
+# Test hote du coeur ext2 (sans QEMU), 0.1.928.
+build/ext2_host_test: tests/host/ext2_host.c src/kernel/fs/ext2_core.c src/kernel/include/ext2.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I src/kernel/include -o $@ tests/host/ext2_host.c src/kernel/fs/ext2_core.c
+test-ext2-host: build/ext2_host_test
+	sh tests/host/ext2_host_test.sh

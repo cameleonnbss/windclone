@@ -93,9 +93,12 @@ static long host_open_dir(int dirfd, const char *path, long flags)
     if (flags & WC_O_EXCL) f |= O_EXCL;
     if (flags & WC_O_APPEND) f |= O_APPEND;
     if (flags & WC_O_DIRECTORY) f |= O_DIRECTORY;
-    if (dirfd == WC_AT_FDCWD)
-        return open(host_map_path(path), f, 0644);
-    return openat((int)dirfd, host_map_path(path), f, 0644);
+    if (dirfd == WC_AT_FDCWD) {
+        int r = open(host_map_path(path), f, 0644);
+        return r < 0 ? neg_errno() : r;
+    }
+    int r = openat((int)dirfd, host_map_path(path), f, 0644);
+    return r < 0 ? neg_errno() : r;
 }
 
 static long host_open(const char *path, long flags)
@@ -387,33 +390,9 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         char **argv = (char **)a2;
         char **envp = (char **)a3;
         extern char **environ;
-        static char *merged[256];
-        int m = 0;
-        if (environ != NULL) {
-            for (int i = 0; environ[i] != NULL && m < 250; i++) {
-                const char *eq = environ[i];
-                while (*eq && *eq != '=')
-                    eq++;
-                int over = 0;
-                if (*eq == '=' && envp != NULL) {
-                    size_t nl = (size_t)(eq - environ[i]);
-                    for (int k = 0; envp[k] != NULL; k++) {
-                        if (strncmp(envp[k], environ[i], nl) == 0 &&
-                            envp[k][nl] == '=') {
-                            over = 1;
-                            break;
-                        }
-                    }
-                }
-                if (!over)
-                    merged[m++] = environ[i];
-            }
-        }
-        if (envp != NULL)
-            for (int k = 0; envp[k] != NULL && m < 255; k++)
-                merged[m++] = envp[k];
-        merged[m] = NULL;
-        execve(host_map_exec(path), argv, merged);
+        /* A non-NULL envp is the complete environment chosen by the caller
+         * (env -i passes only its assignments); never merge the host one. */
+        execve(host_map_exec(path), argv, envp != NULL ? envp : environ);
         return -errno;
     }
     case SYS_PIPE: {
@@ -506,7 +485,7 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         usleep((useconds_t)(a0 * 1000));
         return 0;
     case SYS_CHDIR:
-        return chdir((const char *)a0) < 0 ? neg_errno() : 0;
+        return chdir(host_map_path((const char *)a0)) < 0 ? neg_errno() : 0;
     case SYS_GETCWD:
         if (getcwd((char *)a0, (size_t)a1) == NULL)
             return neg_errno();

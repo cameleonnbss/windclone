@@ -126,6 +126,8 @@ enum {
      * (appended after the table so every earlier id keeps its value) */
     WC_B_LAPIS_ORE,
     WC_B_NETHER_WART,
+    /* lot 0.1.944: brewing stand (alambic) */
+    WC_B_BREWING_STAND,
     WC_BLOCK_COUNT
 };
 
@@ -188,6 +190,15 @@ enum {
     WC_I_DIAMOND_HELMET, WC_I_DIAMOND_CHESTPLATE, WC_I_DIAMOND_LEGGINGS, WC_I_DIAMOND_BOOTS,
     /* lot 0.1.893: nether wart harvested on soul sand in the Nether */
     WC_I_NETHER_WART,
+    /* lot 0.1.944: glass bottles, water and awkward bases, healing, strength
+     * and speed potions (normal and redstone-extended), sugar, ghast tear
+     * and redstone dust (duration ingredient) */
+    WC_I_GLASS_BOTTLE,
+    WC_I_POTION_WATER, WC_I_POTION_AWKWARD,
+    WC_I_POTION_HEALING,
+    WC_I_POTION_STRENGTH, WC_I_POTION_STRENGTH_LONG,
+    WC_I_POTION_SPEED, WC_I_POTION_SPEED_LONG,
+    WC_I_SUGAR, WC_I_GHAST_TEAR, WC_I_REDSTONE_DUST,
     WC_ITEM_COUNT
 };
 
@@ -202,6 +213,8 @@ enum {
     WC_ENCH_KNOCKBACK,       /* sword: knockback + 3 blocks/s per level */
     WC_ENCH_SHARPNESS,       /* sword: melee damage + (L+1)/2 */
     WC_ENCH_LOOTING,         /* sword: extra loot on a kill */
+    WC_ENCH_FORTUNE,         /* tools: extra ore drops, 1..(L+1) multiplier */
+    WC_ENCH_SILK_TOUCH,      /* tools: a block drops itself */
     WC_ENCH_N
 };
 

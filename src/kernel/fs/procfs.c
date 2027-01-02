@@ -12,6 +12,7 @@
 #include "mount.h"
 #include "pmm.h"
 #include "timer.h"
+#include "smp.h"
 #include "version.h"
 #include "string.h"
 #include "net.h"
@@ -193,7 +194,7 @@ static int eq(const char *a, const char *b)
 static const char *proc_files[] = {
     "proc/cpuinfo", "proc/meminfo", "proc/processes",
     "proc/uptime", "proc/version", "proc/filesystems", "proc/mounts",
-    "proc/kmsg", "proc/partitions",
+    "proc/kmsg", "proc/partitions", "proc/stat",
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
@@ -641,6 +642,7 @@ static void generate_pid_file(struct sbuf *b, int pid, const char *file)
         sj(b, " ("); sj(b, proc_state_name(e.state)); sj(b, ")\n");
         sj(b, "Pid:\t"); sdec(b, e.pid); sj(b, "\n");
         sj(b, "PPid:\t"); sdec(b, e.ppid); sj(b, "\n");
+        sj(b, "Core:\t"); sdec(b, pi.cpu); sj(b, "\n");
         sj(b, "Pgrp:\t"); sdec(b, proc_pgid_of_pid(pid)); sj(b, "\n");
         sj(b, "Uid:\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\n");
         sj(b, "Gid:\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\n");
@@ -758,22 +760,44 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         }
     }
 
+    if (eq(path, "proc/stat")) {
+        int cores = smp_cpu_count();
+        if (cores < 1)
+            cores = 1;
+        for (int ci = 0; ci < cores; ci++) {
+            sj(&b, "cpu"); sd(&b, (uint64_t)ci);
+            sj(&b, " "); sd(&b, smp_core_busy(ci));
+            sj(&b, " "); sd(&b, smp_core_ticks(ci));
+            sj(&b, "\n");
+        }
+        return b.n;
+    }
     if (eq(path, "proc/cpuinfo")) {
         char vendor[13], brand[49];
         cpu_vendor(vendor);
         cpu_brand(brand);
-        sj(&b, "processor\t: 0\nvendor_id\t: "); sj(&b, vendor);
-        sj(&b, "\ncpu family\t: 6\nmodel\t\t: 6\nmodel name\t: ");
-        sj(&b, brand[0] ? brand : "WindClone virtual x86_64");
-        sj(&b, "\nstepping\t: 3\nmicrocode\t: 0x1\ncpu MHz\t\t: 1000.000\n");
-        sj(&b, "cache size\t: 256 KB\nphysical id\t: 0\nsiblings\t: 1\n");
-        sj(&b, "core id\t\t: 0\ncpu cores\t: 1\napicid\t\t: 0\n");
-        sj(&b, "initial apicid\t: 0\nfpu\t\t: yes\nfpu_exception\t: yes\n");
-        sj(&b, "cpuid level\t: 13\nwp\t\t: yes\n");
-        sj(&b, "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 nx lm longmode\n");
-        sj(&b, "bugs\t\t:\nbogomips\t: 2000.00\nclflush size\t: 64\n");
-        sj(&b, "cache_alignment\t: 64\naddress sizes\t: 48 bits physical, 48 bits virtual\n");
-        sj(&b, "power management:\n\n");
+        int cores = smp_cpu_count();
+        if (cores < 1)
+            cores = 1;
+        for (int ci = 0; ci < cores; ci++) {
+            sj(&b, "processor\t: "); sd(&b, (uint64_t)ci);
+            sj(&b, "\nvendor_id\t: "); sj(&b, vendor);
+            sj(&b, "\ncpu family\t: 6\nmodel\t\t: 6\nmodel name\t: ");
+            sj(&b, brand[0] ? brand : "WindClone virtual x86_64");
+            sj(&b, "\nstepping\t: 3\nmicrocode\t: 0x1\ncpu MHz\t\t: 1000.000\n");
+            sj(&b, "cache size\t: 256 KB\nphysical id\t: 0\nsiblings\t: ");
+            sd(&b, (uint64_t)cores);
+            sj(&b, "\ncore id\t\t: "); sd(&b, (uint64_t)ci);
+            sj(&b, "\ncpu cores\t: "); sd(&b, (uint64_t)cores);
+            sj(&b, "\napicid\t\t: "); sd(&b, smp_cpu_apic_id(ci));
+            sj(&b, "\ninitial apicid\t: "); sd(&b, smp_cpu_apic_id(ci));
+            sj(&b, "\nfpu\t\t: yes\nfpu_exception\t: yes\n");
+            sj(&b, "cpuid level\t: 13\nwp\t\t: yes\n");
+            sj(&b, "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 nx lm longmode\n");
+            sj(&b, "bugs\t\t:\nbogomips\t: 2000.00\nclflush size\t: 64\n");
+            sj(&b, "cache_alignment\t: 64\naddress sizes\t: 48 bits physical, 48 bits virtual\n");
+            sj(&b, "power management:\n\n");
+        }
         return b.n;
     }
     if (eq(path, "proc/meminfo")) {
@@ -1093,8 +1117,8 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
 
     if (eq(dir, "proc")) {
         static const char *names[] = { "cpuinfo", "filesystems", "meminfo",
-                                       "mounts", "processes", "self", "sys",
-                                       "uptime", "version" };
+                                       "mounts", "processes", "self", "stat",
+                                       "sys", "uptime", "version" };
         unsigned nf = sizeof names / sizeof names[0];
         if (index < nf) {
             char child[64];

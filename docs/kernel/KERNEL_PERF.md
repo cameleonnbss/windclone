@@ -442,8 +442,10 @@ owns Explorer's detail view column model and row sorting. Explorer's headers,
 cell positions, header click zones and row order now come from this component
 instead of hardcoded values in `explorer.c`:
 
-- normal folder columns: Nom (x 44, w 130), Taille (178, 66), Type (250, 106),
-  Date (360, 145), with sort keys 0/3/2/1 and click thresholds at 178/250/360;
+- normal folder columns: Nom (x 44, w 180), Date de modification (230, 148),
+  Type (384, 120), Taille (510, 60), with sort keys 0/1/2/3 and click thresholds at 224/378/504;
+- saved Explorer state (`/explorer.ini`, `view=` and per-folder `f|` records) now
+  accepts every view value 0..3, so Tuiles (3) survives a reboot;
 - recycle-bin columns: Nom (44, 124), Emplacement d'origine (180, 160, hit
   172), Date de suppression (350, 132, hit 344), Taille (490, 80, hit 482),
   with sort keys 0/4/1/3;
