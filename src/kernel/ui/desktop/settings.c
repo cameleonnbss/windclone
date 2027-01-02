@@ -579,6 +579,17 @@ static void mt_toggle(int x, int y, int w, const char *label, const char *desc, 
     gfx_round_rect(tx + (on ? 24 : 2), ty + 2, 16, 16, 8, C_WHITE_S);
 }
 
+static int settings_fmt_u64(char *out, int cap, uint64_t v)
+{
+    char tmp[24]; int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v > 0 && n < 23) { tmp[n++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (n > 0 && o < cap - 1) out[o++] = tmp[--n];
+    out[o] = '\0';
+    return o;
+}
+
 static void page_system(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
@@ -608,7 +619,21 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     }
     int colw = (w - 44) / 2;
     row(x + 22, y + 110, colw - 12, tr("processor"), tr("x86_64, 1 cœur"));
-    row(x + 22 + colw, y + 110, colw - 12, tr("memory"), tr("512 Mo"));
+    {
+        /* Memoire reelle lue dans l'allocateur de pages du noyau. */
+        uint64_t mtot = pmm_total_bytes(), mfree = pmm_free_bytes();
+        uint64_t mused = mtot > mfree ? (mtot - mfree) / 1048576 : 0;
+        uint64_t mtotal = mtot / 1048576;
+        char membuf[48]; int mo = 0;
+        mo += settings_fmt_u64(membuf + mo, (int)sizeof membuf - mo, mused);
+        const char *sep = " / ";
+        for (int k = 0; sep[k] && mo < 40; k++) membuf[mo++] = sep[k];
+        mo += settings_fmt_u64(membuf + mo, (int)sizeof membuf - mo, mtotal);
+        const char *unit = " Mo";
+        for (int k = 0; unit[k] && mo < 46; k++) membuf[mo++] = unit[k];
+        membuf[mo] = '\0';
+        row(x + 22 + colw, y + 110, colw - 12, tr("memory"), membuf);
+    }
     row(x + 22, y + 132, colw - 12, tr("kernel"), tr("Monolithique, ring 0/3"));
     row(x + 22 + colw, y + 132, colw - 12, tr("graphics"), tr("Logicielle (framebuffer)"));
     {
@@ -1872,12 +1897,20 @@ static void settings_net_state_log(void)
 static void settings_log_page_state(int p)
 {
     if (p == 0) {
+        uint64_t mtot = pmm_total_bytes(), mfree = pmm_free_bytes();
+        uint64_t mused = mtot > mfree ? mtot - mfree : 0;
         serial_write("settings: system state device=");
         serial_write(setting_device);
+        serial_write(" version=");
+        serial_write(wc_version());
         serial_write(" volume=");
         serial_write_dec((uint64_t)setting_volume);
         serial_write(" brightness=");
         serial_write_dec((uint64_t)setting_brightness);
+        serial_write(" mem_used_kb=");
+        serial_write_dec(mused / 1024);
+        serial_write(" mem_total_kb=");
+        serial_write_dec(mtot / 1024);
         serial_write("\n");
     }
     if (p == 2) settings_net_state_log();

@@ -39862,6 +39862,154 @@ def run_w11850_scenario(iso, shot=None):
     print("    ok: w11850 -> Calculatrice scientifique (sin/cos/tan/log/ln/sqrt/x^y/parentheses justes, souris et clavier, M+/MR/MC, historique)")
 
 
+def run_setpers956_scenario(iso, shot=None):
+    """Lot 1 : les pages Parametres agissent vraiment et tiennent apres
+    redemarrage. Change trois reglages (theme sombre, nom affiche, reseau
+    desactive) plus la couleur d'accent, le fond d'ecran, la taille de texte
+    et le nom de machine, verifie les pages Applications et Systeme sur les
+    vraies donnees, desinstalle audiotest, puis redemarre sur le meme disque."""
+    disk = _fresh_disk("setpers956")
+    log1, mon1, qmp1 = ("/tmp/wc-setpers956-boot1.log",
+                        "/tmp/wc-setpers956-boot1-mon",
+                        "/tmp/wc-setpers956-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1, mem=768)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Personnalisation : fond d'ecran, accent, theme sombre.
+        _ui_open_settings_page(mon, log1, 1, "personalization")
+        mark = _log_size(log1)
+        mon.click(614, 250)                    # Aurore (style 2)
+        _settings_wait_after(log1, mark, r"settings: wallpaper 2", 20)
+        _settings_wait_after(log1, mark, r"wm: wallpaper style 2", 20)
+        mark = _log_size(log1)
+        mon.click(445, 373)                    # accent violet (index 2)
+        _settings_wait_after(log1, mark, r"settings: accent 2", 20)
+        _settings_wait_after(log1, mark, r"wm: accent 3", 20)
+        mark = _log_size(log1)
+        mon.click(619, 505)                    # theme Sombre
+        _settings_wait_after(log1, mark, r"settings: theme dark", 20)
+        _settings_wait_after(log1, mark, r"wm: theme dark", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-setpers956-personnalisation.png")
+        # Accessibilite : taille de texte 125 %.
+        mark = _log_size(log1)
+        mon.click(191, 515)                    # rail Accessibilite (page 10)
+        _settings_wait_after(log1, mark, r"settings: page accessibilite", 20)
+        mark = _log_size(log1)
+        mon.click(526, 241)                    # 125 %
+        _settings_wait_after(log1, mark, r"settings: text size 125", 20)
+        _settings_wait_after(log1, mark, r"gfx: text scale 125", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        # Reseau : etat reel, adresse, puis carte desactivee.
+        mark = _log_size(log1)
+        mon.click(191, 275)                    # rail Reseau (page 2)
+        _settings_wait_after(log1, mark, r"settings: page network", 20)
+        _settings_wait_after(log1, mark,
+                             r"settings: network state enabled=1 link=up lease=valid mode=dhcp", 20)
+        _settings_wait_after(log1, mark,
+                             r"settings: network status ip=10\.0\.2\.15 mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3", 20)
+        mark = _log_size(log1)
+        mon.click(534, 275)                    # Desactiver le reseau
+        _settings_wait_after(log1, mark, r"settings: reseau desactive", 20)
+        _settings_wait_after(log1, mark, r"settings: network state enabled=0 link=down", 20)
+        _settings_wait_after(log1, mark,
+                             r"settings: network status ip=- mask=- gw=- dns=-", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-setpers956-reseau.png")
+        # Applications : liste reelle puis desinstallation d'une appli.
+        mark = _log_size(log1)
+        mon.click(191, 335)                    # rail Applications (page 4)
+        _settings_wait_after(log1, mark, r"settings: page applications", 20)
+        _settings_wait_after(log1, mark, r"settings: apps count=\d+", 20)
+        _settings_wait_after(log1, mark, r"settings: app audiotest size=\d+ system=0", 20)
+        mark = _log_size(log1)
+        mon.click(556, 355)                    # Desinstaller audiotest
+        _settings_wait_after(log1, mark, r"settings: uninstall confirm audiotest", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(700, 429)                    # confirmer
+        _settings_wait_after(log1, mark, r"settings: app uninstalled audiotest", 20)
+        _settings_wait_after(log1, mark, r"settings: app menu entry removed audiotest", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-setpers956-applications.png")
+        # Comptes : nom affiche.
+        mark = _log_size(log1)
+        mon.click(191, 305)                    # rail Comptes (page 3)
+        _settings_wait_after(log1, mark, r"settings: page accounts", 20)
+        _settings_wait_after(log1, mark, r"settings: account state name=", 20)
+        mark = _log_size(log1)
+        mon.click(700, 415)                    # champ Nom affiche
+        _settings_wait_after(log1, mark, r"settings: editing display name", 20)
+        mon.type_text("Atelier956")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"settings: display name Atelier956", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        # Systeme : version, memoire utilisee reelle, nom de machine.
+        mark = _log_size(log1)
+        mon.click(191, 215)                    # rail Systeme (page 0)
+        _settings_wait_after(log1, mark, r"settings: page system", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        ms = re.search(r"settings: system state device=(\S+) version=([\w.]+) volume=\d+ "
+                       r"brightness=\d+ mem_used_kb=(\d+) mem_total_kb=(\d+)", seg)
+        if not ms:
+            raise SystemExit("setpers956: system state memory/version log missing")
+        if ms.group(2) != wc_version():
+            raise SystemExit("setpers956: system version %s != %s" % (ms.group(2), wc_version()))
+        if int(ms.group(3)) <= 0 or int(ms.group(4)) <= int(ms.group(3)):
+            raise SystemExit("setpers956: system memory values invalid: %r" % (ms.group(0),))
+        mark = _log_size(log1)
+        mon.click(817, 188)                    # Renommer la machine
+        _settings_wait_after(log1, mark, r"settings: device edit", 20)
+        mon.type_text("PC956")
+        mark = _log_size(log1)
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"settings: device name PC956", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-setpers956-systeme.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-setpers956-boot2.log",
+                        "/tmp/wc-setpers956-boot2-mon",
+                        "/tmp/wc-setpers956-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, mem=768)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        _settings_wait(log2, r"wm: theme dark", 60)
+        _settings_wait(log2, r"wm: wallpaper style 2", 60)
+        _settings_wait(log2, r"wm: accent 3", 60)
+        _settings_wait(log2, r"gfx: text scale 125", 60)
+        txt2 = open(log2, errors="replace").read()
+        for n in ["settings: profile display=Atelier956", "theme=dark wall=2",
+                  "accent=2", "access=125"]:
+            if n not in txt2:
+                raise SystemExit("setpers956 reboot: missing %s" % n)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 0, "system")
+        mark = _log_size(log2)
+        _settings_wait(log2, r"settings: system state device=PC956 version=" + re.escape(wc_version()), 30)
+        _ui_open_settings_page(mon2, log2, 2, "network")
+        _settings_wait_after(log2, mark, r"settings: network state enabled=0 link=down", 20)
+        _settings_wait_after(log2, mark,
+                             r"settings: network status ip=- mask=- gw=- dns=-", 20)
+        mark = _log_size(log2)
+        mon2.click(191, 335)
+        _settings_wait_after(log2, mark, r"settings: page applications", 20)
+        _settings_wait_after(log2, mark, r"settings: apps count=\d+", 20)
+        seg2 = open(log2, errors="replace").read()[mark:]
+        if "settings: app audiotest size=" in seg2:
+            raise SystemExit("setpers956 reboot: audiotest is still listed after uninstall")
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-setpers956-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("setpers956: theme sombre, fond Aurore, accent violet, texte 125 %, nom affiche Atelier956, reseau desactive, machine PC956 et audiotest desinstalle conserves apres redemarrage. SETPERS956 OK")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -39884,6 +40032,9 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "setpers956":
+        run_setpers956_scenario(iso, shot)
+        return
     if sc == "w11837":
         run_w11837_scenario(iso, shot)
         return
