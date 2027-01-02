@@ -69,5 +69,8 @@
  * cuisson) ; base main 0.1.959. */
 /* 0.1.961 : lot navigateur — rejeu memoire (0.1.947/0.1.960) et moteur
  * (voir docs/browser/BROWSER.md) ; base main 0.1.960. */
-#define WC_VERSION "0.1.961"
+/* 0.1.962 : lot cmd.exe/batch 24 — rejeu des lots 13 a 22 sur main 0.1.961
+ * (memoire 0.1.947/0.1.960 : les 3 rouges OOM passent au vert), corps curl
+ * -d/-T porte a 16 Mio, fc /b en blocs de 64 Kio ; base main 0.1.961. */
+#define WC_VERSION "0.1.962"
 #endif

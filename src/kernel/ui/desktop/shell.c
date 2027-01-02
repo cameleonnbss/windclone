@@ -1818,8 +1818,31 @@ static void redir_end(void)
  * named row. The store holds 4 KiB per file, which is why the cap has never
  * been reached yet; the refusal exists so that it cannot be reached quietly.
  */
-#define STD_IN_MAX 65536
-static char std_in[STD_IN_MAX];
+/* Lot 24 : entree `<` jusqu'a 16 Mio (etait 64 Kio), tampon tas alloue a la
+ * taille du fichier quand elle est connue. */
+#define STD_IN_MAX 16777216
+static char *std_in;
+static int  std_in_cap;
+static int stdin_ensure(int need)
+{
+    if (need <= std_in_cap)
+        return 1;
+    int cap = std_in_cap ? std_in_cap : 65536;
+    while (cap < need && cap < STD_IN_MAX)
+        cap *= 2;
+    if (cap > STD_IN_MAX)
+        cap = STD_IN_MAX;
+    if (need > cap)
+        return 0;
+    char *nb = (char *)kmalloc((size_t)cap);
+    if (nb == NULL)
+        return 0;
+    if (std_in != NULL)
+        kfree(std_in);
+    std_in = nb;
+    std_in_cap = cap;
+    return 1;
+}
 static int  std_in_len;
 static int  std_in_pos;
 /* Which process the buffer belongs to. This is not bookkeeping: since v0.1.14
@@ -1943,19 +1966,30 @@ static int input_begin(char *line, int *len)
     }
 
     int n = 0;
+    {
+        int64_t fsz = vfs_size((int)fd);
+        int want = fsz > 0 ? (int)(fsz + 1) : 65536;
+        if (want > STD_IN_MAX) want = STD_IN_MAX;
+        if (want < 65536) want = 65536;
+        if (!stdin_ensure(want)) {
+            (void)vfs_close((int)fd);
+            return input_refused("out of memory", NULL);
+        }
+    }
     for (;;) {
-        if (n >= STD_IN_MAX) {
+        if (n >= std_in_cap) {
             /* One more byte is the difference between "the file ended" and
              * "the file did not fit", and only the second one is worth a row. */
             char probe;
             if (vfs_read((int)fd, &probe, 1) > 0) {
                 serial_write("shell: input truncated at ");
-                serial_write_dec((uint64_t)STD_IN_MAX);
+                serial_write_dec((uint64_t)std_in_cap);
                 serial_write(" bytes\n");
+                break;
             }
             break;
         }
-        int got = vfs_read((int)fd, std_in + n, STD_IN_MAX - n);
+        int got = vfs_read((int)fd, std_in + n, std_in_cap - n);
         if (got <= 0)
             break;
         n += got;
@@ -8523,6 +8557,36 @@ static int curl_load_cookie_file(const char *path, char *out, int cap)
     return o;
 }
 
+/* Lot 24 : corps curl jusqu'a 16 Mio, tampon tas alloue a la demande et
+ * conserve entre deux appels. */
+#define CURL_BODY_MAX 16777216
+static char *curl_form_buf;
+static int   curl_form_cap;
+static int curl_form_ensure(int need)
+{
+    if (need <= curl_form_cap)
+        return 1;
+    int cap = curl_form_cap ? curl_form_cap : 131072;
+    while (cap < need && cap < CURL_BODY_MAX)
+        cap *= 2;
+    if (cap > CURL_BODY_MAX)
+        cap = CURL_BODY_MAX;
+    if (need > cap)
+        return 0;
+    char *nb = (char *)kmalloc((size_t)cap);
+    if (nb == NULL)
+        return 0;
+    if (curl_form_buf != NULL) {
+        int cp = curl_form_cap < need ? curl_form_cap : need;
+        for (int i = 0; i < cp; i++)
+            nb[i] = curl_form_buf[i];
+        kfree(curl_form_buf);
+    }
+    curl_form_buf = nb;
+    curl_form_cap = cap;
+    return 1;
+}
+
 static void cmd_curl(int argc, const char *const *argv)
 {
     const char *url = NULL, *out = NULL, *method = NULL;
@@ -8534,9 +8598,8 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
     const char *proxy_arg = NULL;
-    /* Lot 23 : corps -d/-T sur 1 Mio (tampon statique, libère la limite 65 535). */
-    #define CURL_BODY_MAX 131072
-    static char form[CURL_BODY_MAX];
+    /* Lot 24 : corps -d/-T sur 16 Mio, tampon tas alloue a la demande
+     * (le plafond de 131 071 octets du lot 23 est leve). */
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
     int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
@@ -8595,8 +8658,10 @@ static void cmd_curl(int argc, const char *const *argv)
             const char *d = argv[++i];
             if (d[0] == '@' && d[1] != '\0') {
                 /* Lot 22 : -d @fichier lit le corps depuis un fichier, ce qui
-                 * depasse la ligne batch de 1024 octets ; lot 23 : 1 Mio. */
-                if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
+                 * depasse la ligne batch de 1024 octets ; lot 23 : 1 Mio ;
+                 * lot 24 : 16 Mio sur le tas. */
+                if (form_len > 0 && curl_form_buf != NULL && form_len < curl_form_cap - 1)
+                    curl_form_buf[form_len++] = '&';
                 if (d[1] == '-' && d[2] == '\0') {
                     /* Lot 23 : -d @- lit l'entree standard : tube d'etage ou
                      * fichier `<`. Sans source liee, refus explicite. */
@@ -8610,24 +8675,44 @@ static void cmd_curl(int argc, const char *const *argv)
                     int trunc = 0;
                     for (;;) {
                         char probe;
-                        if (form_len >= (int)sizeof form - 1) {
-                            if (shell_pipe_bound() ? shell_pipe_read(&probe, 1) > 0
-                                                   : shell_input_read(&probe, 1) > 0)
-                                trunc = 1;
-                            break;
+                        if (curl_form_buf == NULL || form_len >= curl_form_cap - 1) {
+                            if (curl_form_cap >= CURL_BODY_MAX) {
+                                if (shell_pipe_bound() ? shell_pipe_read(&probe, 1) > 0
+                                                       : shell_input_read(&probe, 1) > 0)
+                                    trunc = 1;
+                                break;
+                            }
+                            int want = curl_form_cap ? curl_form_cap * 2 : 131072;
+                            if (want > CURL_BODY_MAX) want = CURL_BODY_MAX;
+                            if (!curl_form_ensure(want)) { trunc = 1; break; }
                         }
                         uint64_t rd = shell_pipe_bound()
-                            ? shell_pipe_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len))
-                            : shell_input_read(form + form_len, (uint64_t)((int)sizeof form - 1 - form_len));
+                            ? shell_pipe_read(curl_form_buf + form_len, (uint64_t)(curl_form_cap - 1 - form_len))
+                            : shell_input_read(curl_form_buf + form_len, (uint64_t)(curl_form_cap - 1 - form_len));
                         if (rd == 0) break;
                         form_len += (int)rd;
                     }
                     if (trunc)
-                        serial_write("shell: curl data truncated at 131071 bytes\n");
+                        serial_write("shell: curl data truncated at 16777215 bytes\n");
                     continue;
                 }
-                int rd = shell_file_read(d + 1, form + form_len,
-                                         (int)sizeof form - form_len);
+                {
+                    int pfd = vfs_open(d + 1);
+                    int64_t psz = pfd >= 0 ? vfs_size(pfd) : -1;
+                    if (pfd >= 0) vfs_close(pfd);
+                    int want = psz > 0 ? (int)(psz + 2) : 131072;
+                    if (want > CURL_BODY_MAX) want = CURL_BODY_MAX;
+                    if (want < 131072) want = 131072;
+                    if (!curl_form_ensure(want)) {
+                        put_line("CURL: MEMOIRE INSUFFISANTE.");
+                        serial_write("shell: curl refused - out of memory exit=26\n");
+                        curl_cleanup();
+                        shell_set_errorlevel(26);
+                        return;
+                    }
+                }
+                int rd = shell_file_read(d + 1, curl_form_buf + form_len,
+                                         curl_form_cap - 1 - form_len);
                 if (rd < 0) {
                     put_line("CURL: FICHIER DE DONNEES INTROUVABLE.");
                     serial_write("shell: curl refused - data file missing exit=26\n");
@@ -8636,13 +8721,20 @@ static void cmd_curl(int argc, const char *const *argv)
                     return;
                 }
                 form_len += rd;
-                if (form_len >= (int)sizeof form - 1) {
-                    serial_write("shell: curl data truncated at 131071 bytes\n");
+                if (form_len >= curl_form_cap - 1) {
+                    serial_write("shell: curl data truncated at 16777215 bytes\n");
                 }
                 continue;
             }
-            if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
-            for (int k = 0; d[k] && form_len < (int)sizeof form - 1; k++) form[form_len++] = d[k];
+            if (!curl_form_ensure(form_len + 2)) {
+                put_line("CURL: MEMOIRE INSUFFISANTE.");
+                serial_write("shell: curl refused - out of memory exit=26\n");
+                curl_cleanup();
+                shell_set_errorlevel(26);
+                return;
+            }
+            if (form_len > 0 && form_len < curl_form_cap - 1) curl_form_buf[form_len++] = '&';
+            for (int k = 0; d[k] && form_len < curl_form_cap - 1; k++) curl_form_buf[form_len++] = d[k];
             continue;
         }
         if ((ci_equal(a, "-H") || ci_equal(a, "--header")) && i + 1 < argc) {
@@ -8861,7 +8953,22 @@ static void cmd_curl(int argc, const char *const *argv)
     if (upload_file != NULL) {
         /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
          * les octets a partir de N partent, avec Content-Range. */
-        int un = shell_file_read(upload_file, form, (int)sizeof form);
+        {
+            int pfd = vfs_open(upload_file);
+            int64_t psz = pfd >= 0 ? vfs_size(pfd) : -1;
+            if (pfd >= 0) vfs_close(pfd);
+            int want = psz > 0 ? (int)(psz + 2) : 131072;
+            if (want > CURL_BODY_MAX) want = CURL_BODY_MAX;
+            if (want < 131072) want = 131072;
+            if (!curl_form_ensure(want)) {
+                put_line("CURL: MEMOIRE INSUFFISANTE.");
+                serial_write("shell: curl refused - out of memory exit=26\n");
+                curl_cleanup();
+                shell_set_errorlevel(26);
+                return;
+            }
+        }
+        int un = shell_file_read(upload_file, curl_form_buf, curl_form_cap - 1);
         if (un < 0) {
             put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
             serial_write("shell: curl refused - upload file missing exit=26\n");
@@ -8878,13 +8985,13 @@ static void cmd_curl(int argc, const char *const *argv)
         }
         if (resume_off > 0) {
             form_len = 0;
-            for (int k = (int)resume_off; k < un; k++) form[form_len++] = form[k];
+            for (int k = (int)resume_off; k < un; k++) curl_form_buf[form_len++] = curl_form_buf[k];
         } else {
             form_len = un;
         }
-        form[form_len] = '\0';
-        if (un >= (int)sizeof form - 1)
-            serial_write("shell: curl upload truncated at 131071 bytes\n");
+        curl_form_buf[form_len] = '\0';
+        if (un >= curl_form_cap - 1)
+            serial_write("shell: curl upload truncated at 16777215 bytes\n");
         if (!http_has_extra_header("Content-Type:"))
             http_add_extra_header("Content-Type: application/octet-stream");
         if (resume_off > 0) {
@@ -8940,11 +9047,11 @@ static void cmd_curl(int argc, const char *const *argv)
             relpaths[u] = mpaths[u];
             fetchdests[u] = mdests[u][0] == '/' ? mdests[u] + 1 : mdests[u];
         }
-        started = net_start_request_h2_multi(method, url, fetchdest, form, form_len,
+        started = net_start_request_h2_multi(method, url, fetchdest, curl_form_buf, form_len,
                                              resume_off, follow, relpaths, fetchdests,
                                              mux_streams);
     } else {
-        started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
+        started = net_start_request(method, sec, url, fetchdest, curl_form_buf, form_len, resume_off);
     }
     net_clear_proxy();
     if (!started) {
@@ -9279,7 +9386,8 @@ static void cmd_fcb(int argc, const char *const *argv)
         shell_set_errorlevel(2);
         return;
     }
-    static unsigned char ca[4096], cb[4096];
+    /* Lot 24 : blocs de 64 Kio (16 fois moins d'appels de lecture). */
+    static unsigned char ca[65536], cb[65536];
     uint64_t off = 0;
     la = 0; lb = 0;
     for (;;) {

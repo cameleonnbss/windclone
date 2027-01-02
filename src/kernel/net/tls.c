@@ -65,10 +65,36 @@ static int      tls_stream_chunked = 0;
 static char     url[2048];
 static char     dest[64];
 static char     host[64];
-/* Lot 23 : corps d'envoi 128 Kio (etait 64 Kio). */
-#define TLS_POST_BODY_MAX 131072
-static char     post_body[TLS_POST_BODY_MAX];
+/* Lot 24 : corps d'envoi jusqu'a 16 Mio (etait 128 Kio), tampon tas alloue
+ * a la demande et garde entre deux requetes. */
+#define TLS_POST_BODY_MAX 16777216
+static char    *post_body;
+static int      post_body_cap;
 static int      post_len;
+static int tls_post_ensure(int need)
+{
+    if (need <= post_body_cap)
+        return 1;
+    int cap = post_body_cap ? post_body_cap : 131072;
+    while (cap < need && cap < TLS_POST_BODY_MAX)
+        cap *= 2;
+    if (cap > TLS_POST_BODY_MAX)
+        cap = TLS_POST_BODY_MAX;
+    if (need > cap)
+        return 0;
+    char *nb = (char *)kmalloc((size_t)cap);
+    if (nb == NULL)
+        return 0;
+    if (post_body != NULL) {
+        int cp = post_body_cap < need ? post_body_cap : need;
+        for (int i = 0; i < cp; i++)
+            nb[i] = post_body[i];
+        kfree(post_body);
+    }
+    post_body = nb;
+    post_body_cap = cap;
+    return 1;
+}
 static uint64_t range_lo, range_hi;
 static char     req_method[8];
 static int      resume_mode;
@@ -489,7 +515,10 @@ static char     h2_err[96];
 static struct hpack_ctx h2_enc;
 static struct hpack_ctx h2_dec;
 /* Lot 23 : file de trames 32 Kio (etait 16 Kio) pour un corps > 64 Kio
- * sans bloquer les ACK SETTINGS/WINDOW_UPDATE en cours de route. */
+ * sans bloquer les ACK SETTINGS/WINDOW_UPDATE en cours de route. Lot 24 :
+ * 4 Kio de reserve pour les trames de controle (SETTINGS ACK, WINDOW_UPDATE,
+ * PING) quand un gros corps remplit la file. */
+#define H2_CTRL_RESERVE 4096
 static uint8_t  h2_q[32768];
 static int      h2_qlen;
 static uint8_t  h2_in[65536];
@@ -753,7 +782,7 @@ static int h2_pump_data(void)
             int off = h2_data_off[si];
             int rem = post_len - off;
             if (rem <= 0) { h2_data_pending[si] = 0; continue; }
-            int room = (int)sizeof h2_q - h2_qlen - 9;
+            int room = (int)sizeof h2_q - h2_qlen - 9 - H2_CTRL_RESERVE;
             if (room <= 0) continue;
             int n = rem > 16384 ? 16384 : rem;
             if (n > room) n = room;
@@ -1358,7 +1387,8 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     http_store_set_resume(resume_mode ? range_start : 0);
     post_len = 0;
     if (post != 0 && plen > 0) {
-        if (plen > (int)sizeof post_body) plen = (int)sizeof post_body;
+        if (plen > TLS_POST_BODY_MAX) plen = TLS_POST_BODY_MAX;
+        if (!tls_post_ensure(plen)) return;
         for (int i = 0; i < plen; i++) post_body[i] = post[i];
         post_len = plen;
     }
@@ -1750,7 +1780,7 @@ int tls_visit(void)
             continue;
         }
 
-        if (h2_selected && get_sent && h2_qlen < (int)sizeof h2_q - 9) {
+        if (h2_selected && get_sent && h2_qlen < (int)sizeof h2_q - 9 - H2_CTRL_RESERVE) {
             int pr = h2_pump_data();
             if (pr < 0) {
                 fail_at(WC_NET_STAGE_HTTP, h2_err[0] ? h2_err : "HTTP/2 DATA queue failed");
