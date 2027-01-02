@@ -67,5 +67,7 @@
  * recettes decalees et miroir gauche-droite, four (minerais, sable,
  * cobblestone, nourriture, 150 ticks par cuisson, 1 combustible par
  * cuisson) ; base main 0.1.959. */
-#define WC_VERSION "0.1.960"
+/* 0.1.961 : lot navigateur — rejeu memoire (0.1.947/0.1.960) et moteur
+ * (voir docs/browser/BROWSER.md) ; base main 0.1.960. */
+#define WC_VERSION "0.1.961"
 #endif

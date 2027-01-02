@@ -125,6 +125,47 @@ p{margin:8px 0}
 <p id="apres">apres dialogue</p>
 </body></html>"""
 
+P_DIALOG_MODAL = """<html><head><title>Render3 dialogue modal</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:8px 0}
+.note{background:#fef3c7;padding:6px;height:80px}
+.grand{height:160px;background:#fecaca;padding:6px;margin:0}
+dialog::backdrop{background:rgba(0,0,0,0.55)}
+</style></head><body>
+<h1>dialogue modal</h1>
+<p id="etat">avant showModal</p>
+<dialog id="dlgMod"><div class="note">dialogue modal ouvert</div></dialog>
+<dialog id="dlgReste"><div class="grand">ferme: ne doit pas apparaitre</div></dialog>
+<script>
+var d=document.getElementById('dlgMod');
+d.showModal();
+console.log('modal open='+(d.getAttribute('open')!==null)+' modal='+d.getAttribute('data-wc-modal'));
+</script>
+</body></html>"""
+
+P_IFRAME3 = """<html><head><title>Render3 iframe modal</title><style>
+body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
+h1{font-size:18px;margin:0 0 8px 0}
+p{margin:6px 0}
+</style></head><body>
+<h1>iframe modal</h1>
+<iframe src="/child3.html" width="300" height="120"></iframe>
+<p>apres iframe modal</p>
+</body></html>"""
+
+P_CHILD3 = """<html><head><title>Enfant modal</title><style>
+body{margin:0;padding:8px;background:#fef9c3;color:#111827;font-size:14px}
+.note{background:#dbeafe;padding:6px;height:50px}
+</style></head><body>
+<dialog id="cdlg"><div class="note">modal enfant</div></dialog>
+<script>
+var cd=document.getElementById('cdlg');
+cd.showModal();
+console.log('child modal='+cd.getAttribute('data-wc-modal')+' open='+(cd.getAttribute('open')!==null));
+</script>
+</body></html>"""
+
 P_EDGE = """<html><head><title>Render3 details</title><style>
 body{margin:0;padding:12px;background:#ffffff;color:#111827;font-size:15px}
 h1{font-size:18px;margin:0 0 8px 0}
@@ -146,6 +187,9 @@ PAGES = {
     "/svg.html": P_SVG,
     "/details.html": P_EDGE,
     "/dialog.html": P_DIALOG,
+    "/dialog2.html": P_DIALOG_MODAL,
+    "/iframe3.html": P_IFRAME3,
+    "/child3.html": P_CHILD3,
 }
 REQS = []
 
@@ -377,6 +421,44 @@ def main():
             if hgt < 320:
                 raise SystemExit("edge-render3: hauteur page avec dialogue ouvert = %d" % hgt)
             print("after dialog: h=%d, ferme masque, ouvert en boite" % hgt)
+        # ---- 5b. showModal() + backdrop (dialogue modal) ----
+        mark = goto("/dialog2.html", "Render3 dialogue modal")
+        time.sleep(0.6)
+        shot("dialog-modal")
+        mm = re.findall(r"browser: gfx modern ([^\n]+)", from_mark(log, mark))
+        line = mm[-1] if mm else ""
+        print("dialog modal log: %s" % line[-160:])
+        if BEFORE:
+            print("before dialog modal: modal=%s backdrop=%s" %
+                  (bool(re.search(r"\bdialogmodal=1\b", line)),
+                   bool(re.search(r"\bbackdrop=1\b", line))))
+        else:
+            wait_log(log, mark, r"js: console modal open=true modal=1", 15)
+            if not re.search(r"\bdialogmodal=1\b", line):
+                raise SystemExit("edge-render3: dialogue modal non compte: %s" % line[-300:])
+            if not re.search(r"\bbackdrop=1\b", line):
+                raise SystemExit("edge-render3: ::backdrop non applique: %s" % line[-300:])
+            if not re.search(r"\bdialog=1\b", line) or not re.search(r"\bdialogclosed=1\b", line):
+                raise SystemExit("edge-render3: compteurs dialogue modal: %s" % line[-300:])
+            print("after dialog modal: showModal + backdrop, un seul dialogue ouvert")
+        # ---- 5c. showModal() dans une iframe (document enfant isole) ----
+        mark = goto("/iframe3.html", "Render3 iframe modal")
+        time.sleep(0.6)
+        shot("iframe-modal")
+        mm = re.findall(r"browser: gfx modern ([^\n]+)", from_mark(log, mark))
+        line = mm[-1] if mm else ""
+        if BEFORE:
+            print("before iframe modal: child modal log=%s" %
+                  bool(re.search(r"js: console child modal=", from_mark(log, mark))))
+        else:
+            wait_log(log, mark, r"browser: iframe child url=" +
+                     re.escape(base + "/child3.html") +
+                     r" bytes=\d+ js=1 ok=1 err=0 vw=300 vh=120", 20)
+            wait_log(log, mark, r"js: console child modal=1 open=true", 15)
+            wait_log(log, mark, r"browser: iframe finish frames=1", 20)
+            if not re.search(r"\bdialogmodal=1\b", line):
+                raise SystemExit("edge-render3: dialogue modal iframe non compte: %s" % line[-300:])
+            print("after iframe modal: showModal enfant + backdrop")
         print("edge-render3 %s ok" % tag)
     finally:
         try:

@@ -2204,6 +2204,15 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - La capture `docs/screenshots/wincraft-0.1.952-chest-reload.png` est une
   capture d'ecran du jeu, qui contient le monde, le coffre et l'interface
   dessines par WinCraft a partir des ressources deja listees ci-dessus.
+## Lot navigateur 0.1.961 (rejeu memoire, showModal/backdrop)
+
+- Aucune nouvelle ressource externe : `showModal()`/`show()`/`close()` et
+  `dialog::backdrop` sont du code original WindClone (MIT) dans
+  `src/browser/js/browser_js.c` et `src/browser/render/browser_gfx.c`.
+- Les captures `docs/screenshots/render3-{before,after}-dialog-modal.png` et
+  `render3-{before,after}-iframe-modal.png` sont des captures d'ecran de QEMU
+  avec les pages de test locales de `tools/tests/edge-render3.py`.
+
 ## Lot WinCraft 0.1.960 (fabrique et table de craft 3x3)
 
 - Aucune nouvelle ressource externe : les correctifs de

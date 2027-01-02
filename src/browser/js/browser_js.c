@@ -1605,6 +1605,39 @@ static void js_log_line(const char *prefix, const char *msg)
 }
 
 /* Rebuild node attrs without the named attribute, then append a new one. */
+static void node_del_attr(int nid, const char *name)
+{
+    if (nid < 0 || nid >= node_count)
+        return;
+    struct js_node *n = &nodes[nid];
+    if (JSEQ(name, "id")) { n->id[0] = '\0'; dom_dirty = 1; return; }
+    if (JSEQ(name, "class")) { n->cls[0] = '\0'; dom_dirty = 1; return; }
+    char out[JS_ATTR_MAX];
+    unsigned long o = 0;
+    const char *p = jstr(nid);
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *st = p;
+        while (*p && *p != ' ' && *p != '=') p++;
+        unsigned long nl = (unsigned long)(p - st);
+        if (*p == '=') {
+            p++;
+            if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p == '"') p++; }
+            else while (*p && *p != ' ') p++;
+        }
+        const char *seg = st;
+        unsigned long sl = (unsigned long)(p - st);
+        if (nl == jlen(name) && jseq_ci_n(st, name, nl)) { dom_dirty = 1; continue; }
+        if (o + sl + 2 < sizeof out) {
+            out[o++] = ' ';
+            for (unsigned long k = 0; k < sl; k++) out[o++] = seg[k];
+        }
+    }
+    out[o] = '\0';
+    jstr_set_n(nid, out, o, JS_ATTR_MAX);
+}
+
 static void node_set_attr(int nid, const char *name, const char *val)
 {
     if (nid < 0 || nid >= node_count)
@@ -2068,6 +2101,36 @@ static duk_ret_t js_node_click(duk_context *ctx)
             duk_call(ctx, 2);
         }
         duk_pop(ctx);
+    }
+    return 0;
+}
+
+static duk_ret_t js_node_show(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid >= 0 && JSEQ(nodes[nid].tag, "dialog")) {
+        node_set_attr(nid, "open", "");
+        node_del_attr(nid, "data-wc-modal");
+    }
+    return 0;
+}
+
+static duk_ret_t js_node_showModal(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid >= 0 && JSEQ(nodes[nid].tag, "dialog")) {
+        node_set_attr(nid, "open", "");
+        node_set_attr(nid, "data-wc-modal", "1");
+    }
+    return 0;
+}
+
+static duk_ret_t js_node_close_dialog(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid >= 0 && JSEQ(nodes[nid].tag, "dialog")) {
+        node_del_attr(nid, "open");
+        node_del_attr(nid, "data-wc-modal");
     }
     return 0;
 }
@@ -3289,6 +3352,12 @@ static void install_node_proto(duk_context *ctx)
     duk_put_prop_string(ctx, -2, "blur");
     duk_push_c_function(ctx, js_node_noop, 0);
     duk_put_prop_string(ctx, -2, "scrollIntoView");
+    duk_push_c_function(ctx, js_node_showModal, 0);
+    duk_put_prop_string(ctx, -2, "showModal");
+    duk_push_c_function(ctx, js_node_show, 0);
+    duk_put_prop_string(ctx, -2, "show");
+    duk_push_c_function(ctx, js_node_close_dialog, 0);
+    duk_put_prop_string(ctx, -2, "close");
 
     const struct { const char *name; duk_c_function get; duk_c_function set; } props[] = {
         {"textContent", js_get_textContent, js_set_textContent},

@@ -997,6 +997,12 @@ suivies par le noyau (`follow_redirect`, 5 sauts).
   rc=0 (`js=1 ok=1 err=0 vw=300 vh=120`, `js: console child`/`parent`,
   `iframe finish frames=1`, molette `scrollbox 1 scroll=`) ; captures
   `docs/screenshots/render3-{before,after}-iframe-isole.png`.
-- Limites : attribut `open` seulement (pas de `showModal()`/`show()` JS, pas
-  de `::backdrop`, pas de `method=dialog`) ; HTTP/2 navigateur inchange
-  (mono-flux, voir `docs/browser/HTTP2.md`).
+- `showModal()`/`show()`/`close()` JavaScript (0.1.961) : `showModal()` pose
+  `open` et `data-wc-modal=1` ; `g_dialog_modal()` force le dialogue en
+  `position: fixed` z-index 10, centre dans le viewport (ou dans le cadre
+  pour un document enfant d'iframe) et un `GI_FILL` fixe z-index 8 peint
+  `::backdrop` (couleur/alpha lus dans `background`/`background-color` hex,
+  `rgb()`/`rgba()`, defaut noir alpha 110). Journal
+  `dialogmodal=N backdrop=1`.
+- Limites : pas de fermeture par Echap ni de `method=dialog` ; HTTP/2
+  navigateur inchange (mono-flux, voir `docs/browser/HTTP2.md`).

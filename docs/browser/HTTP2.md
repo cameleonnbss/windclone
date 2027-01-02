@@ -94,3 +94,16 @@ Note finale : fusion main 0.1.945 -> version 0.1.946, ISO locale finale
 `11d877cb8cace33f08bb785adf5dbfb8f5207e68c6a3b7ba6b2e81dc65963743` ;
 les mesures ci-dessus restent celles de l'ISO locale 0.1.943 (meme code
 navigateur).
+
+## Etat lot 0.1.961 : rejeu memoire, mono-flux inchange
+
+Le multiplexage navigateur au-dela du mono-flux n'est toujours pas fait ;
+le lot 0.1.961 corrige `showModal()`/`::backdrop` et rejoue la memoire, pas
+HTTP/2. Sur l'ISO `windclone-0.1.961.iso` (sha256
+`67874d37c59b41a134cae7a8d62439633154d905694b7d6dc9de047e88a5377c`),
+`edge-v2-real.py` rc=0 avec `EDGE V2 REAL HTTPS OK (3 sites, http2=1)` :
+example.com, github.com et fr.wikipedia.org/wiki/Windows_11 repondent tous
+`code=200 ... http2=1` (l'OOM 0.1.946 a disparu avec les lots memoire
+0.1.947/0.1.960). Le client HTTP/2 multi-flux du noyau
+(`net_start_request_h2_multi`, 2 a 8 flux) n'est toujours pas branche sur le
+chargeur du navigateur, qui reste sequentiel.
