@@ -199,5 +199,12 @@
  * par face (ciel froide, blocs chauds) et brouillard de distance a 64 % ;
  * le fondu trilineraire SSAA de 0.1.933 est retire (fidelite TCG trop
  * lente), la voie SSAA garde un seul prelevement bilineaire au mip. */
-#define WC_VERSION "0.1.935"
+/* 0.1.942 : Explorateur, fichiers comme sous Windows : copier/couper/coller
+ * multi-selection avec "nom (2).ext" au second collage, dossiers entiers,
+ * Suppr vers la corbeille partagee (metadonnees .wc-trash-meta) y compris
+ * entre volumes (/tmp -> /Corbeille : copie verifiee octet par octet puis
+ * suppression de la source) et Maj+Suppr avec confirmation, renommage refuse
+ * si vide ou caractere interdit, pied de fenetre elements + taille totale ;
+ * scenario QEMU explorercopy. */
+#define WC_VERSION "0.1.942"
 #endif

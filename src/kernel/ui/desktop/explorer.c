@@ -2573,6 +2573,7 @@ static int ex_saved_tabs_apply(int inst)
 }
 
 static int ex_restore_one(const char *trashpath);
+static void ex_trash_meta_remove(const char *trashpath);
 static void ex_empty_prompt(void);
 
 static void ex_enter(int row)
@@ -2653,8 +2654,50 @@ static void ex_dlg_open(int kind)
     klog("wm: explorer dialog %s", kind == 1 ? "new folder" : "rename");
 }
 
+static int ex_name_invalid(const char *nm)
+{
+    if (nm == NULL || nm[0] == '\0') return 1;
+    int only_space = 1, has_dot_only = 1;
+    for (int i = 0; nm[i]; i++) {
+        unsigned char c = (unsigned char)nm[i];
+        if (c < 32 || c == 127) return 1;
+        if (c == '<' || c == '>' || c == ':' || c == '"' || c == '/' ||
+            c == '\\' || c == '|' || c == '?' || c == '*') return 1;
+        if (c != ' ') only_space = 0;
+        if (c != '.') has_dot_only = 0;
+    }
+    if (only_space || has_dot_only) return 1;
+    return 0;
+}
+
+static int ex_name_empty(const char *nm)
+{
+    if (nm == NULL) return 1;
+    for (int i = 0; nm[i]; i++)
+        if (nm[i] != ' ' && nm[i] != '\t') return 0;
+    return 1;
+}
+
 static void ex_dialog_commit(void)
 {
+    if (ex_dlg == 2) {
+        if (ex_name_empty(ex_input)) {
+            ex_status_error(tr("nom_vide"));
+            serial_write("wm: explorer rename refused name= reason=empty\n");
+            klog("wm: explorer rename refused empty");
+            ex_dlg = 0; ex_batch_rename = 0;
+            return;
+        }
+        if (ex_name_invalid(ex_input)) {
+            ex_status_error(tr("nom_invalide"));
+            serial_write("wm: explorer rename refused name=");
+            serial_write(ex_input);
+            serial_write(" reason=invalid\n");
+            klog("wm: explorer rename refused invalid char");
+            ex_dlg = 0; ex_batch_rename = 0;
+            return;
+        }
+    }
     if (ex_input_len == 0) {
         ex_dlg = 0;
         return;
@@ -2840,6 +2883,16 @@ static void ex_inline_commit(void)
     ex_copy(full, (int)sizeof full, ex_inline_full);
     ex_inline_buf[ex_inline_len] = '\0';
     int changed = ex_inline_len > 0 && strcmp(ex_inline_buf, ex_inline_orig) != 0;
+    if (changed && (ex_name_empty(ex_inline_buf) || ex_name_invalid(ex_inline_buf))) {
+        int empty = ex_name_empty(ex_inline_buf);
+        ex_status_error(tr(empty ? "nom_vide" : "nom_invalide"));
+        serial_write(empty ? "wm: explorer rename refused name= reason=empty\n"
+                           : "wm: explorer rename refused name=");
+        if (!empty) { serial_write(ex_inline_buf); serial_write(" reason=invalid\n"); }
+        klog(empty ? "wm: explorer inline rename refused empty"
+                   : "wm: explorer inline rename refused invalid char");
+        changed = 0;
+    }
     if (changed) {
         ex_join(target, (int)sizeof target, ex_path, ex_inline_buf);
         int64_t r = vfs_rename(full, target);
@@ -3155,6 +3208,7 @@ static void ex_paste(void)
     }
 }
 
+static int64_t ex_move_path(const char *src, const char *dst);
 static int ex_recycle(const char *src);
 
 static int ex_confirming = 0;
@@ -3434,11 +3488,12 @@ static int ex_hist_apply(const struct ex_hist_entry *e, int undo)
             }
         } else if (e->kind == EX_H_RECYCLE) {
             if (undo) {
-                r = vfs_rename(b, a) == 0;
+                r = ex_move_path(b, a) == 0;
                 if (r) {
                     char side[140];
                     ex_hist_sidecar(side, (int)sizeof side, b);
                     vfs_remove(side);
+                    ex_trash_meta_remove(b);
                     serial_write("wm: file undo recycle ");
                     serial_write(b); serial_write(" -> "); serial_write(a);
                     serial_write("\n");
@@ -3447,7 +3502,7 @@ static int ex_hist_apply(const struct ex_hist_entry *e, int undo)
                     klog("wm: file undo recycle %s -> %s", b, a);
                 }
             } else {
-                r = vfs_rename(a, b) == 0;
+                r = ex_move_path(a, b) == 0;
                 if (r) {
                     char side[140];
                     ex_hist_sidecar(side, (int)sizeof side, b);
@@ -3588,12 +3643,13 @@ static void ex_delete_now(void)
         return;
     }
     for (int k = 0; k < nsel; k++) {
-        char side[140];
-        ex_copy(side, (int)sizeof side, paths[k]);
-        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
-        vfs_remove(side);
-        int64_t r = vfs_remove(paths[k]);
+        int64_t r = vfs_remove_tree(paths[k]);
         if (r == 0) {
+            char side[140];
+            ex_copy(side, (int)sizeof side, paths[k]);
+            ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+            vfs_remove(side);
+            ex_trash_meta_remove(paths[k]);
             klog("wm: explorer delete %s", paths[k]);
         } else {
             ex_status_set(r == WC_EPERM ? tr("fichier_systeme__suppression_impossible") :
@@ -3639,12 +3695,13 @@ static void ex_delete_permanent_now(void)
         return;
     }
     for (int k = 0; k < nsel; k++) {
-        char side[140];
-        ex_copy(side, (int)sizeof side, paths[k]);
-        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
-        vfs_remove(side);
-        int64_t r = vfs_remove(paths[k]);
+        int64_t r = vfs_remove_tree(paths[k]);
         if (r == 0) {
+            char side[140];
+            ex_copy(side, (int)sizeof side, paths[k]);
+            ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+            vfs_remove(side);
+            ex_trash_meta_remove(paths[k]);
             klog("wm: explorer permanent delete %s", paths[k]);
         } else {
             ex_status_set(r == WC_EPERM ? tr("fichier_systeme__suppression_impossible") :
@@ -3702,6 +3759,14 @@ static void ex_delete_key(void)
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
+    /* Suppr outside the bin sends the selection straight to the Recycle Bin
+     * (Windows behaviour, no question). Inside the bin it asks first. */
+    if (strcmp(ex_path, tr("recycle_bin")) != 0) {
+        serial_write("wm: explorer delete key recycle\n");
+        klog("wm: explorer delete key recycle");
+        ex_delete_now();
+        return;
+    }
     ex_delete_prompt();
 }
 
@@ -3711,6 +3776,75 @@ static int ex_is_under(const char *parent, const char *child)
 {
     int n = ex_len(parent);
     return n > 0 && strncmp(parent, child, (size_t)n) == 0 && child[n] == '/';
+}
+
+static void ex_meta_u64(char *buf, int *n, int cap, uint64_t v)
+{
+    char d[24]; int dn = 0;
+    do { d[dn++] = (char)('0' + (int)(v % 10)); v /= 10; } while (v != 0);
+    while (dn > 0 && *n < cap - 1) buf[(*n)++] = d[--dn];
+    buf[*n] = '\0';
+}
+
+static void ex_meta_copy(char *buf, int *n, int cap, const char *t)
+{
+    while (*t && *n < cap - 1) buf[(*n)++] = *t++;
+    buf[*n] = '\0';
+}
+
+static void ex_trash_meta_path(const char *trashpath, char *out, int cap)
+{
+    char dir[110], name[96];
+    ex_copy(dir, (int)sizeof dir, tr("recycle_bin"));
+    int dl = ex_len(dir);
+    ex_copy(dir + dl, (int)sizeof dir - dl, "/.wc-trash-meta");
+    ex_copy(name, (int)sizeof name, ex_base(trashpath));
+    int nl = ex_len(name);
+    ex_copy(name + nl, (int)sizeof name - nl, ".meta");
+    ex_copy(out, cap, dir);
+    int ol = ex_len(out);
+    ex_copy(out + ol, cap - ol, "/");
+    ol = ex_len(out);
+    ex_copy(out + ol, cap - ol, name);
+}
+
+/* Remove the .meta entry and the empty metadata folder when possible. */
+static void ex_trash_meta_remove(const char *trashpath)
+{
+    char meta[200], dir[110];
+    ex_trash_meta_path(trashpath, meta, (int)sizeof meta);
+    ex_copy(dir, (int)sizeof dir, tr("recycle_bin"));
+    int dl = ex_len(dir);
+    ex_copy(dir + dl, (int)sizeof dir - dl, "/.wc-trash-meta");
+    vfs_remove(meta);
+    vfs_remove(dir);
+}
+
+static void ex_trash_meta_write(const char *trashpath, const char *orig,
+                                int is_dir, uint64_t size, uint64_t mtime)
+{
+    char dir[110];
+    ex_copy(dir, (int)sizeof dir, tr("recycle_bin"));
+    int dl = ex_len(dir);
+    ex_copy(dir + dl, (int)sizeof dir - dl, "/.wc-trash-meta");
+    if (vfs_isdir(dir) != 1) vfs_mkdir(dir);
+    char meta[200];
+    ex_trash_meta_path(trashpath, meta, (int)sizeof meta);
+    char buf[768]; int n = 0; buf[0] = '\0';
+    ex_meta_copy(buf, &n, (int)sizeof buf, "path=");
+    ex_meta_copy(buf, &n, (int)sizeof buf, orig);
+    ex_meta_copy(buf, &n, (int)sizeof buf, "\nmtime=");
+    ex_meta_u64(buf, &n, (int)sizeof buf, mtime);
+    ex_meta_copy(buf, &n, (int)sizeof buf, "\nsize=");
+    ex_meta_u64(buf, &n, (int)sizeof buf, size);
+    ex_meta_copy(buf, &n, (int)sizeof buf, "\ndir=");
+    ex_meta_copy(buf, &n, (int)sizeof buf, is_dir ? "1" : "0");
+    ex_meta_copy(buf, &n, (int)sizeof buf, "\n");
+    int64_t fd = vfs_open_flags(meta, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 3) {
+        vfs_write(fd, buf, (uint64_t)n);
+        vfs_close(fd);
+    }
 }
 
 static int ex_trash_count(void)
@@ -3724,12 +3858,107 @@ static int ex_trash_count(void)
             de.name[tlen] != '/')
             continue;
         if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0) continue;
+        if (strcmp(de.name + tlen + 1, ".wc-trash-meta") == 0) continue;
         int nested = 0;
         for (uint64_t k = tlen + 1; k < de.namelen; k++)
             if (de.name[k] == '/') { nested = 1; break; }
         if (!nested) n++;
     }
     return n;
+}
+
+/* Byte-for-byte check of two regular files. */
+static int ex_file_equal(const char *a, const char *b)
+{
+    struct wc_stat sa, sb;
+    if (vfs_stat(a, &sa) != 0 || vfs_stat(b, &sb) != 0)
+        return 0;
+    if (sa.size != sb.size)
+        return 0;
+    int64_t fa = vfs_open(a), fb = vfs_open(b);
+    if (fa < 3 || fb < 3) {
+        if (fa >= 3) vfs_close(fa);
+        if (fb >= 3) vfs_close(fb);
+        return 0;
+    }
+    unsigned char ba[256], bb[256];
+    int ok = 1;
+    for (;;) {
+        int64_t ra = vfs_read(fa, ba, sizeof ba);
+        int64_t rb = vfs_read(fb, bb, sizeof bb);
+        if (ra < 0 || rb < 0 || ra != rb) { ok = 0; break; }
+        if (ra == 0) break;
+        for (int64_t i = 0; i < ra; i++)
+            if (ba[i] != bb[i]) { ok = 0; break; }
+        if (!ok) break;
+    }
+    vfs_close(fa);
+    vfs_close(fb);
+    return ok;
+}
+
+/* Verify a copied directory: same children and same bytes for every file. */
+static int ex_dir_equal(const char *src, const char *dst)
+{
+    char sp[128], dp[128];
+    int sn = ex_len(src), dn = ex_len(dst);
+    if (sn < 1 || dn < 1 || sn > 120 || dn > 120) return 0;
+    for (int i = 0; i < sn; i++) sp[i] = src[i];
+    sp[sn] = '/'; sp[sn + 1] = '\0';
+    for (int i = 0; i < dn; i++) dp[i] = dst[i];
+    dp[dn] = '/'; dp[dn + 1] = '\0';
+    unsigned sc = 0, dc = 0;
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0) break;
+        if (strncmp(de.name, sp, (size_t)sn + 1) == 0) {
+            sc++;
+            const char *rel = de.name + sn + 1;
+            char b[128];
+            int o = 0;
+            for (int k = 0; k < dn && o < 126; k++) b[o++] = dst[k];
+            b[o++] = '/';
+            for (int k = 0; rel[k] && o < 127; k++) b[o++] = rel[k];
+            b[o] = '\0';
+            if (vfs_isdir(de.name) == 1) {
+                if (vfs_isdir(b) != 1) return 0;
+            } else if (!ex_file_equal(de.name, b)) {
+                return 0;
+            }
+        }
+        if (strncmp(de.name, dp, (size_t)dn + 1) == 0)
+            dc++;
+    }
+    return sc == dc;
+}
+
+/* Move a file or a folder to another path. A plain rename covers the common
+ * case inside one store; when source and destination live in different stores
+ * (for example /tmp and the root store, like the Recycle Bin), vfs_rename
+ * refuses with EINVAL. Then copy the whole item, verify the copy byte for
+ * byte, and remove the source only after that check succeeded: a failed copy
+ * leaves the original untouched. */
+static int64_t ex_move_path(const char *src, const char *dst)
+{
+    int64_t r = vfs_rename(src, dst);
+    if (r != WC_EINVAL)
+        return r;
+    int is_dir = vfs_isdir(src) == 1;
+    unsigned files = 0;
+    uint64_t bytes = 0;
+    r = vfs_copy_path(src, dst, is_dir ? &files : NULL, is_dir ? &bytes : NULL);
+    if (r < 0)
+        return r;
+    int ok = is_dir ? ex_dir_equal(src, dst) : ex_file_equal(src, dst);
+    if (!ok) {
+        if (is_dir) (void)vfs_remove_tree(dst);
+        else (void)vfs_remove(dst);
+        klog("wm: explorer copy verify failed %s -> %s", src, dst);
+        return WC_ENOSPC;
+    }
+    klog("wm: explorer copy verified %s -> %s", src, dst);
+    int64_t d = is_dir ? vfs_remove_tree(src) : vfs_remove(src);
+    return d < 0 ? d : 0;
 }
 
 static int ex_recycle(const char *src)
@@ -3766,26 +3995,38 @@ static int ex_recycle(const char *src)
             return 0;
         }
     }
+    int r_dir = vfs_isdir(src) == 1;
+    uint64_t r_mtime = vfs_mtime(src);
+    uint64_t r_size = 0;
+    struct wc_stat r_st;
+    if (vfs_stat(src, &r_st) == 0) r_size = (uint64_t)r_st.size;
     char dst[128];
     ex_unique(dst, (int)sizeof dst, tr("recycle_bin"), ex_base(src));
-    int64_t r = vfs_rename(src, dst);
+    int64_t r = ex_move_path(src, dst);
     if (r < 0) {
         ex_status_set(r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
                       tr("mise_a_la_corbeille_impossible"));
         klog("wm: explorer recycle refused %d", (int)r);
         return 0;
     }
-    /* Remember the original path in a sidecar so restore can put the item
-     * back exactly where it came from. */
+    /* Remember the original absolute path in a sidecar and in the shared
+     * metadata so the terminal `trash list` / `trash restore` find the item
+     * back exactly where it came from, like an item trashed by the CLI. */
+    char orig[128];
+    int on = 0;
+    if (src[0] != '/') orig[on++] = '/';
+    for (int i = 0; src[i] && on < (int)sizeof orig - 1; i++) orig[on++] = src[i];
+    orig[on] = '\0';
     char side[140];
     ex_copy(side, (int)sizeof side, dst);
     ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
     int64_t sfd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (sfd >= 3) {
-        vfs_write(sfd, src, (uint64_t)ex_len(src));
+        vfs_write(sfd, orig, (uint64_t)ex_len(orig));
         vfs_close(sfd);
     }
     vfs_set_mtime(dst, rtc_unix_now());
+    ex_trash_meta_write(dst, orig, r_dir, r_size, r_mtime);
     serial_write("wm: explorer recycle ");
     serial_write(src);
     serial_write(" -> ");
@@ -3866,7 +4107,7 @@ static int ex_restore_one(const char *trashpath)
     }
     char dest[128];
     ex_copy(dest, (int)sizeof dest, orig);
-    int64_t r = vfs_rename(trashpath, dest);
+    int64_t r = ex_move_path(trashpath, dest);
     if (r == WC_EEXIST) {
         /* find slash and dot */
         int slash = -1, dot = -1;
@@ -3900,7 +4141,7 @@ static int ex_restore_one(const char *trashpath)
             cand[ci++] = ')';
             for (int q = 0; ext[q]; q++) cand[ci++] = ext[q];
             cand[ci] = '\0';
-            r = vfs_rename(trashpath, cand);
+            r = ex_move_path(trashpath, cand);
             if (r >= 0) { ex_copy(dest, (int)sizeof dest, cand); break; }
             if (r != WC_EEXIST) break;
         }
@@ -3913,6 +4154,7 @@ static int ex_restore_one(const char *trashpath)
         return 0;
     }
     vfs_remove(side);
+    ex_trash_meta_remove(trashpath);
     disk_save();
     serial_write("wm: explorer restore ");
     serial_write(trashpath);
@@ -4014,6 +4256,7 @@ static void ex_remove_tree(const char *path)
     ex_copy(side, (int)sizeof side, path);
     ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
     vfs_remove(side);
+    ex_trash_meta_remove(path);
     vfs_remove(path);
 }
 
@@ -4077,7 +4320,7 @@ int explorer_drop_move(const char *src, const char *folder, int copy)
     ex_unique(dst, (int)sizeof dst, folder, ex_base(src));
     int64_t r;
     if (copy) r = vfs_copy_path(src, dst, NULL, NULL);
-    else r = vfs_rename(src, dst);
+    else r = ex_move_path(src, dst);
     if (r < 0) {
         ex_status_set(r == WC_EEXIST ? tr("ce_nom_existe_deja") :
                       r == WC_EBUSY ? tr("element_en_cours_dutilisation") :

@@ -351,6 +351,89 @@ static inline void trash_cleanup_meta_dir(const char *root)
     (void)wc_rmdir(dir);
 }
 
+/* Byte-for-byte check of two regular files. */
+static inline int trash_file_equal(const char *a, const char *b)
+{
+    struct wc_stat sa, sb;
+    if (wc_stat(a, &sa) != 0 || wc_stat(b, &sb) != 0)
+        return 0;
+    if (sa.size != sb.size)
+        return 0;
+    long fa = wc_open(a);
+    long fb = wc_open(b);
+    if (fa < 0 || fb < 0) {
+        if (fa >= 0) wc_close(fa);
+        if (fb >= 0) wc_close(fb);
+        return 0;
+    }
+    char ba[256], bb[256];
+    int ok = 1;
+    for (;;) {
+        long ra = wc_read(fa, ba, sizeof ba);
+        long rb = wc_read(fb, bb, sizeof bb);
+        if (ra < 0 || rb < 0 || ra != rb) { ok = 0; break; }
+        if (ra == 0) break;
+        for (long i = 0; i < ra; i++)
+            if (ba[i] != bb[i]) { ok = 0; break; }
+        if (!ok) break;
+    }
+    wc_close(fa);
+    wc_close(fb);
+    return ok;
+}
+
+/* Copy a file or a whole tree, then verify every copied byte.  Returns 0 when
+ * the copy is whole, or a negative WC_* code; the caller keeps the original. */
+static inline int trash_copy_verify(const char *src, const char *dst)
+{
+    if (ut_is_dir(src)) {
+        if (ut_mkdir_p(dst) != 0 || !ut_is_dir(dst))
+            return WC_EACCES;
+        for (unsigned long i = 0; ; i++) {
+            struct wc_dirent de;
+            if (wc_readdir(src, i, &de) != 0)
+                break;
+            unsigned long l = wc_strnlen(de.name, sizeof de.name);
+            if (l == 0 || (l == 1 && de.name[0] == '.') ||
+                (l == 2 && de.name[0] == '.' && de.name[1] == '.'))
+                continue;
+            char cs[UT_PATH_MAX], cd[UT_PATH_MAX];
+            ut_join(cs, (int)sizeof cs, src, de.name);
+            ut_join(cd, (int)sizeof cd, dst, de.name);
+            int r = trash_copy_verify(cs, cd);
+            if (r != 0)
+                return r;
+        }
+        return 0;
+    }
+    int r = ut_copy_file(src, dst, 0);
+    if (r != 0)
+        return r;
+    if (!trash_file_equal(src, dst))
+        return WC_EINVAL;
+    return 0;
+}
+
+/* Move a file or a tree, also between two different volumes (for example
+ * /tmp -> /Corbeille or back).  A plain rename handles one volume; when the
+ * kernel refuses it with EINVAL, copy and verify the whole item first, remove
+ * the original only after the checked copy succeeded, so nothing is lost if
+ * the copy fails. */
+static inline int trash_xmove(const char *src, const char *dst)
+{
+    int rr = (int)wc_rename(src, dst);
+    if (rr == 0)
+        return 0;
+    if (rr != WC_EINVAL)
+        return rr;
+    int cr = trash_copy_verify(src, dst);
+    if (cr != 0) {
+        (void)ut_remove_tree(dst);
+        return cr;
+    }
+    return ut_remove_tree(src);
+}
+
 /* Move one path into the bin and write both sidecars.  Returns 0 on success
  * or a negative WC_* error. */
 static inline int trash_move(const char *arg, const char *root,
@@ -415,7 +498,7 @@ static inline int trash_move(const char *arg, const char *root,
         (void)wc_unlink(side);
         return w2;
     }
-    int rr = (int)wc_rename(orig, trashpath);
+    int rr = trash_xmove(orig, trashpath);
     if (rr != 0) {
         (void)wc_unlink(side);
         (void)wc_unlink(meta);
@@ -551,7 +634,7 @@ static inline int trash_restore(const char *root, int index, char *out_dest,
             return -WC_EINVAL;
         trash_free_name(parent, base, dest, (int)sizeof dest, 0);
     }
-    int rr = (int)wc_rename(it->trash, dest);
+    int rr = trash_xmove(it->trash, dest);
     if (rr != 0)
         return rr;
 
