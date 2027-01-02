@@ -703,22 +703,39 @@ static int ravine_depth(int x, int z, uint32_t seed)
 }
 
 
-/* Simple villages (lot 0.1.764): deterministic houses on a 64x64 absolute grid. */
+/* Simple villages (lot 0.1.764; lot 0.1.958: four houses around a gravel
+ * crossroads, with one chest and one villager per house): deterministic on
+ * a 64x64 absolute grid. */
 static void serial_write_int(int v);
 #define VILLAGE_CELL 64
+#define VILLAGE_HOUSES 4
 struct village_rec { int ax, ay, az; };
 static int village_count, village_nrec;
-static struct village_rec villages[32];
+static struct village_rec villages[64];
 /* lot 0.1.951: absolute position of the chest of every recorded village
  * house (chest against the back wall, on the floor) */
 struct vchest_rec { int ax, ay, az; };
-static struct vchest_rec vchests[32];
+static struct vchest_rec vchests[64];
 static int vchest_n;
 /* lot 0.1.952: absolute position of the chests of every Nether fortress in
  * the window (central room and the four end rooms), recorded at generation */
 struct fchest_rec { int ax, ay, az; };
 static struct fchest_rec fchests[64];
 static int fchest_n;
+/* lot 0.1.958: buried dungeons on a 128x128 absolute grid, with their
+ * chests (two per room), recorded at generation for the serial logs */
+#define DUNGEON_CELL 128
+struct dungeon_rec { int ax, ay, az; };
+static struct dungeon_rec dungeons[16];
+static int dungeon_count, dungeon_nrec;
+struct dchest_rec { int ax, ay, az; };
+static struct dchest_rec dchests[32];
+static int dchest_n;
+static int village_path_cells;
+/* house origins relative to the village anchor (5x5 houses, north and south
+ * rows around the crossroads at z = az) */
+static const int8_t vhouse_dx[VILLAGE_HOUSES] = { -11, 7, -11, 7 };
+static const int8_t vhouse_dz[VILLAGE_HOUSES] = { -11, -11, 3, 3 };
 /* ---- villages (lot 0.1.764) ----------------------------------------- */
 static int vfloor(int v) { return v >= 0 ? v / VILLAGE_CELL : -((-v + VILLAGE_CELL - 1) / VILLAGE_CELL); }
 static void village_pos(int ci, int cj, uint32_t seed, int *ax, int *az)
@@ -752,7 +769,7 @@ static int near_village(int ax, int az, uint32_t seed)
         for (int di = -1; di <= 1; di++) {
             int vx, vz;
             if (!village_anchor(ci + di, cj + dj, seed, &vx, &vz)) continue;
-            if (ax >= vx - 4 && ax <= vx + 8 && az >= vz - 4 && az <= vz + 8) return 1;
+            if (ax >= vx - 17 && ax <= vx + 17 && az >= vz - 17 && az <= vz + 17) return 1;
         }
     return 0;
 }
@@ -765,10 +782,31 @@ static void put_clip(int ax, int y, int az, uint8_t b)
     if (b == WC_B_AIR || b == WC_B_DOOR || b == WC_B_DOOR_UP) door_dir[lz * WX + lx] = 0;
     if (b == WC_B_DOOR || b == WC_B_DOOR_UP) door_dir[lz * WX + lx] = 2;   /* faces +z: front wall */
 }
+/* A gravel village path block: the ground cell becomes gravel and a plant
+ * above it is cleared. Steps are left alone. */
+static void put_path(int ax, int az, uint32_t seed, int stats)
+{
+    struct colinfo ci;
+    column_info(ax, az, seed, &ci);
+    if (ci.h <= SEA_LEVEL + 1 || ci.h >= WY - 6) return;
+    int lx = ax - gen_ox, lz = az - gen_oz;
+    if (lx < clip_x0 || lx >= clip_x1 || lz < clip_z0 || lz >= clip_z1) return;
+    uint8_t top = world[widx(lx, ci.h, lz)];
+    if (top == WC_B_WATER || top == WC_B_LAVA || top == WC_B_AIR || top == WC_B_BEDROCK) return;
+    world[widx(lx, ci.h, lz)] = WC_B_GRAVEL;
+    if (ci.h + 1 < WY) {
+        uint8_t above = world[widx(lx, ci.h + 1, lz)];
+        if (above == WC_B_TALL_GRASS || above == WC_B_FLOWER)
+            world[widx(lx, ci.h + 1, lz)] = WC_B_AIR;
+    }
+    if (stats && ax >= org_x && ax < org_x + WX && az >= org_z && az < org_z + WZ)
+        village_path_cells++;
+}
 /* One 5x5 house: cobble floor and corners, plank walls, glass windows on
- * the four sides, oak door in the middle of the +z front wall, plank roof,
- * a torch inside. Terrain below the floor is filled with cobblestone. */
-static void build_house(int ax, int h0, int az, uint32_t seed)
+ * the four sides, oak door in the middle of the front wall (front 0 = the
+ * -z wall at dz 0, front 1 = the +z wall at dz 4), plank roof, a torch
+ * inside. Terrain below the floor is filled with cobblestone. */
+static void build_house(int ax, int h0, int az, uint32_t seed, int front)
 {
     for (int dx = 0; dx < 5; dx++)
         for (int dz = 0; dz < 5; dz++) {
@@ -788,7 +826,7 @@ static void build_house(int ax, int h0, int az, uint32_t seed)
                 uint8_t b = ((dx == 0 || dx == 4) && (dz == 0 || dz == 4)) ? WC_B_COBBLESTONE : WC_B_PLANKS;
                 if (y == h0 + 2 && ((dx == 2 && (dz == 0 || dz == 4)) || (dz == 2 && (dx == 0 || dx == 4))))
                     b = WC_B_GLASS;
-                if (dx == 2 && dz == 0 && y <= h0 + 2) b = (y == h0 + 1) ? WC_B_DOOR : WC_B_DOOR_UP;
+                if (dx == 2 && dz == (front ? 4 : 0) && y <= h0 + 2) b = (y == h0 + 1) ? WC_B_DOOR : WC_B_DOOR_UP;
                 put_clip(wx, y, wz, b);
             }
             put_clip(wx, h0 + 4, wz, WC_B_PLANKS);
@@ -800,27 +838,50 @@ static void build_house(int ax, int h0, int az, uint32_t seed)
 static void record_village(int ax, int h0, int az)
 {
     village_count++;
-    if (village_nrec < 32) {
+    if (village_nrec < 64) {
         villages[village_nrec].ax = ax; villages[village_nrec].ay = h0; villages[village_nrec].az = az;
         village_nrec++;
     }
-    if (vchest_n < 32) {
+    if (vchest_n < 64) {
         vchests[vchest_n].ax = ax + 1; vchests[vchest_n].ay = h0 + 1; vchests[vchest_n].az = az + 3;
         vchest_n++;
     }
 }
+/* A whole village: gravel crossroads across the anchor, a branch path to
+ * every door, four houses (north row front 1 = door toward the path, south
+ * row front 0 = door toward the path). Writes are clipped to the box being
+ * generated, so a strip prepared for a slide gets the same village. */
+static void build_village(int ax, int h0, int az, uint32_t seed, int stats)
+{
+    for (int d = -16; d <= 16; d++)
+        for (int e = -1; e <= 1; e++) {
+            put_path(ax + d, az + e, seed, stats);
+            put_path(ax + e, az + d, seed, stats);
+        }
+    for (int k = 0; k < VILLAGE_HOUSES; k++) {
+        int hx = ax + vhouse_dx[k], hz = az + vhouse_dz[k];
+        if (k < 2) for (int z = az - 6; z <= az - 2; z++) put_path(hx + 2, z, seed, stats);
+        else put_path(hx + 2, az + 2, seed, stats);
+        build_house(hx, h0, hz, seed, k < 2 ? 1 : 0);
+    }
+}
 static void generate_villages(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
 {
-    int ca0 = vfloor(gen_ox + lx0 - 6), ca1 = vfloor(gen_ox + lx1 + 6);
-    int cb0 = vfloor(gen_oz + lz0 - 6), cb1 = vfloor(gen_oz + lz1 + 6);
+    int ca0 = vfloor(gen_ox + lx0 - 18), ca1 = vfloor(gen_ox + lx1 + 18);
+    int cb0 = vfloor(gen_oz + lz0 - 18), cb1 = vfloor(gen_oz + lz1 + 18);
     for (int cj = cb0; cj <= cb1; cj++)
         for (int ci = ca0; ci <= ca1; ci++) {
             int ax, az, h0;
             if (!village_anchor(ci, cj, seed, &ax, &az)) continue;
             if (!village_ok(ax, az, seed, &h0)) continue;
-            build_house(ax, h0, az, seed);
-            if (stats && ax >= gen_ox + lx0 && ax < gen_ox + lx1 && az >= gen_oz + lz0 && az < gen_oz + lz1)
-                record_village(ax, h0, az);
+            build_village(ax, h0, az, seed, stats);
+            if (stats)
+                for (int k = 0; k < VILLAGE_HOUSES; k++) {
+                    int hx = ax + vhouse_dx[k], hz = az + vhouse_dz[k];
+                    if (hx >= gen_ox + lx0 && hx < gen_ox + lx1 &&
+                        hz >= gen_oz + lz0 && hz < gen_oz + lz1)
+                        record_village(hx, h0, hz);
+                }
         }
 }
 static void force_village(uint32_t seed)
@@ -834,9 +895,91 @@ static void force_village(uint32_t seed)
             village_pos(ci, cj, seed, &ax, &az);
             if (!village_ok(ax, az, seed, &h0)) continue;
             clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
-            build_house(ax, h0, az, seed);
-            record_village(ax, h0, az);
+            build_village(ax, h0, az, seed, 1);
+            for (int k = 0; k < VILLAGE_HOUSES; k++)
+                record_village(ax + vhouse_dx[k], h0, az + vhouse_dz[k]);
             return;
+        }
+}
+
+/* ---- buried dungeons (lot 0.1.958) ------------------------------------ */
+static int dungeon_floor(int v)
+{
+    return v >= 0 ? v / DUNGEON_CELL : -((-v + DUNGEON_CELL - 1) / DUNGEON_CELL);
+}
+/* A dungeon anchor on the 128x128 grid: one cell in two, and cell (0,0)
+ * always holds one at (44,44) near the origin. The room is buried 9 to 16
+ * blocks under the ground, only on dry land. */
+static int dungeon_anchor(int ci, int cj, uint32_t seed, int *ax, int *az, int *ay)
+{
+    uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 211, seed);
+    if (!(ci == 0 && cj == 0) && (hs & 1)) return 0;
+    if (ci == 0 && cj == 0) { *ax = 44; *az = 44; }
+    else {
+        *ax = ci * DUNGEON_CELL + 24 + (int)((hs >> 2) & 79);
+        *az = cj * DUNGEON_CELL + 24 + (int)((hs >> 12) & 79);
+    }
+    struct colinfo c;
+    column_info(*ax, *az, seed, &c);
+    if (c.h <= SEA_LEVEL + 2 || c.h > WY - 10) return 0;
+    int y = c.h - 9 - (int)((hs >> 22) & 7);
+    if (y < 6) y = 6;
+    if (y > c.h - 8) y = c.h - 8;
+    *ay = y;
+    return 1;
+}
+/* A 7x7 buried room: cobblestone and mossy cobblestone walls, floor and
+ * ceiling, 3 blocks of air inside, two chests in opposite corners. */
+static void build_dungeon(int cx, int cz, int ay, uint32_t seed)
+{
+    for (int dx = -3; dx <= 3; dx++)
+        for (int dz = -3; dz <= 3; dz++) {
+            int x = cx + dx, z = cz + dz;
+            int edge = dx == -3 || dx == 3 || dz == -3 || dz == 3;
+            uint32_t r = hash_u32((uint32_t)x, (uint32_t)z, (uint32_t)(ay * 13 + 5), seed);
+            uint8_t wall = (r & 3) == 0 ? WC_B_MOSSY_COBBLE : WC_B_COBBLESTONE;
+            put_clip(x, ay, z, wall);
+            for (int y = ay + 1; y <= ay + 3; y++) put_clip(x, y, z, edge ? wall : WC_B_AIR);
+            put_clip(x, ay + 4, z, wall);
+        }
+    put_clip(cx - 2, ay + 1, cz - 2, WC_B_CHEST);
+    put_clip(cx + 2, ay + 1, cz + 2, WC_B_CHEST);
+}
+static void record_dungeon(int cx, int ay, int cz)
+{
+    for (int i = 0; i < dungeon_nrec; i++)
+        if (dungeons[i].ax == cx && dungeons[i].ay == ay && dungeons[i].az == cz) return;
+    dungeon_count++;
+    if (dungeon_nrec < 16) {
+        dungeons[dungeon_nrec].ax = cx; dungeons[dungeon_nrec].ay = ay; dungeons[dungeon_nrec].az = cz;
+        dungeon_nrec++;
+    }
+}
+static void record_dchest(int ax, int ay, int az)
+{
+    for (int i = 0; i < dchest_n; i++)
+        if (dchests[i].ax == ax && dchests[i].ay == ay && dchests[i].az == az) return;
+    if (dchest_n < 32) {
+        dchests[dchest_n].ax = ax; dchests[dchest_n].ay = ay; dchests[dchest_n].az = az;
+        dchest_n++;
+    }
+}
+static void generate_dungeons(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
+{
+    int X0 = gen_ox + lx0, X1 = gen_ox + lx1 - 1, Z0 = gen_oz + lz0, Z1 = gen_oz + lz1 - 1;
+    int ca0 = dungeon_floor(X0 - 4), ca1 = dungeon_floor(X1 + 4);
+    int cb0 = dungeon_floor(Z0 - 4), cb1 = dungeon_floor(Z1 + 4);
+    for (int cj = cb0; cj <= cb1; cj++)
+        for (int ci = ca0; ci <= ca1; ci++) {
+            int cx, cz, ay;
+            if (!dungeon_anchor(ci, cj, seed, &cx, &cz, &ay)) continue;
+            if (cx + 3 < X0 || cx - 3 > X1 || cz + 3 < Z0 || cz - 3 > Z1) continue;
+            build_dungeon(cx, cz, ay, seed);
+            if (stats) {
+                record_dungeon(cx, ay, cz);
+                record_dchest(cx - 2, ay + 1, cz - 2);
+                record_dchest(cx + 2, ay + 1, cz + 2);
+            }
         }
 }
 
@@ -1166,6 +1309,7 @@ static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats
      * everything inside its footprint */
     clip_x0 = lx0; clip_x1 = lx1; clip_z0 = lz0; clip_z1 = lz1;
     generate_villages(lx0, lx1, lz0, lz1, seed, stats);
+    generate_dungeons(lx0, lx1, lz0, lz1, seed, stats);
     clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
 }
 
@@ -1180,6 +1324,7 @@ static void gen_world(uint32_t seed)
     memset(tree_counts, 0, sizeof tree_counts);
     ravine_count = 0;
     village_count = 0; village_nrec = 0; vchest_n = 0; fchest_n = 0;
+    dungeon_count = 0; dungeon_nrec = 0; dchest_n = 0; village_path_cells = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_dim = dim;
     gen_box(0, WX, 0, WZ, seed, 1);
@@ -1255,6 +1400,30 @@ static void log_structures(void)
         serial_write_int(vchests[i].ay);
         serial_write(" z=");
         serial_write_int(vchests[i].az - org_z);
+        serial_write("\n");
+    }
+    serial_write("wincraft: structures paths count=");
+    serial_write_dec((uint64_t)village_path_cells);
+    serial_write("\n");
+    serial_write("wincraft: structures dungeon count=");
+    serial_write_dec((uint64_t)dungeon_count);
+    serial_write("\n");
+    for (int i = 0; i < dungeon_nrec; i++) {
+        serial_write("wincraft: structure dungeon x=");
+        serial_write_int(dungeons[i].ax - org_x);
+        serial_write(" y=");
+        serial_write_int(dungeons[i].ay);
+        serial_write(" z=");
+        serial_write_int(dungeons[i].az - org_z);
+        serial_write("\n");
+    }
+    for (int i = 0; i < dchest_n; i++) {
+        serial_write("wincraft: dungeon chest x=");
+        serial_write_int(dchests[i].ax - org_x);
+        serial_write(" y=");
+        serial_write_int(dchests[i].ay);
+        serial_write(" z=");
+        serial_write_int(dchests[i].az - org_z);
         serial_write("\n");
     }
 }
@@ -2240,6 +2409,10 @@ struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
     int burn;                       /* lot 0.1.951: next tick the undead burns in the sun */
     int weapon;                     /* lot 0.1.952: held item id (0 none, sword, shovel, bow) */
+    /* lot 0.1.958: worn armor per slot (0 helmet, 1 chestplate, 2 leggings,
+     * 3 boots): tier 0 none, 1 leather, 2 iron, 3 diamond, and the remaining
+     * durability of each piece */
+    int armor[4], adur[4];
     /* lot 0.1.883: arrows stuck in the mob (visible), melee knockback
      * (kb ticks of pushed velocity kvx/kvz), sheep sheared state and timer */
     int stuck, kb, sheared, shear_t;
@@ -2830,19 +3003,61 @@ static void respawn_player(void)
  * save and load code below writes and reads them; the chest functions live
  * in the chest section further down) */
 #define WC_CHEST_SLOTS 27
-#define MAX_CHEST_STORES 32
+#define MAX_CHEST_STORES 64
 struct chest_store {
-    int ax, ay, az, dim, filled;
+    int ax, ay, az, dim, filled, kind;   /* kind: 0 placed, 1 village, 2 fortress, 3 dungeon */
     int sid[WC_CHEST_SLOTS], sn[WC_CHEST_SLOTS], sdur[WC_CHEST_SLOTS];
 };
 static struct chest_store chest_stores[MAX_CHEST_STORES];
 static int chest_store_n, chest_cur = -1;
+/* lot 0.1.958: index of the opened chest stores by chunk (16x16 blocks) and
+ * dimension, rebuilt from the saved stores on every load. The stores keep
+ * their absolute position and are never tied to the loaded window: a chest
+ * whose chunk was not loaded at save time is still indexed, and several
+ * chests can share one chunk (each bucket is a linked list). */
+#define CHEST_CHUNK 16
+#define CHEST_INDEX_BUCKETS 128
+static int chest_idx_head[CHEST_INDEX_BUCKETS];
+static int chest_idx_next[MAX_CHEST_STORES];
+static int chest_index_bucket(int ax, int az, int dm)
+{
+    int cx = ax >= 0 ? ax / CHEST_CHUNK : -((-ax + CHEST_CHUNK - 1) / CHEST_CHUNK);
+    int cz = az >= 0 ? az / CHEST_CHUNK : -((-az + CHEST_CHUNK - 1) / CHEST_CHUNK);
+    return (int)(hash_u32((uint32_t)cx, (uint32_t)cz, (uint32_t)dm, 0x43484553u) &
+                 (CHEST_INDEX_BUCKETS - 1));
+}
+static void chest_index_clear(void)
+{
+    for (int i = 0; i < CHEST_INDEX_BUCKETS; i++) chest_idx_head[i] = -1;
+    for (int i = 0; i < MAX_CHEST_STORES; i++) chest_idx_next[i] = -1;
+}
+static void chest_index_add(int idx)
+{
+    struct chest_store *c = &chest_stores[idx];
+    int b = chest_index_bucket(c->ax, c->az, c->dim);
+    chest_idx_next[idx] = chest_idx_head[b];
+    chest_idx_head[b] = idx;
+}
+static void chest_index_rebuild(void)
+{
+    chest_index_clear();
+    for (int i = 0; i < chest_store_n; i++) chest_index_add(i);
+}
+static int chest_index_find(int ax, int ay, int az, int dm)
+{
+    int b = chest_index_bucket(ax, az, dm);
+    for (int i = chest_idx_head[b]; i >= 0; i = chest_idx_next[i]) {
+        struct chest_store *c = &chest_stores[i];
+        if (c->ax == ax && c->ay == ay && c->az == az && c->dim == dm) return i;
+    }
+    return -1;
+}
 static void chest_save_current(void);
 #define SAVE_DIR  "/Users/user/WinCraft"
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
 #define WORLDS_DIR "/Users/user/WinCraft/worlds"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
-#define WC_SAVE_VER 13            /* lot 0.1.952: per-position chest stores after the Nether edits */
+#define WC_SAVE_VER 14            /* lot 0.1.958: chest stores with kind and chunk index */
 #define WORLD_LIST_N 8
 
 #define SAVE_WORDS 40960   /* lot 0.1.855/0.1.952: two 4096-edit lists + UI blob + drops + chests */
@@ -3089,7 +3304,7 @@ static void save_world(void)
      * with item, count and durability. A chest never opened is not stored
      * and gets its loot on its first open after the reload; an opened chest
      * keeps its exact content and is never refilled. */
-    int chest_rec_w = 5 + WC_CHEST_SLOTS * 3;
+    int chest_rec_w = 6 + WC_CHEST_SLOTS * 3;
     int ncsave = 0;
     while (ncsave < chest_store_n &&
            k + 1 + (ncsave + 1) * chest_rec_w <= SAVE_WORDS - 2) ncsave++;
@@ -3097,7 +3312,7 @@ static void save_world(void)
     for (int i = 0; i < ncsave; i++) {
         struct chest_store *c = &chest_stores[i];
         save_words[k++] = c->ax; save_words[k++] = c->ay; save_words[k++] = c->az;
-        save_words[k++] = c->dim; save_words[k++] = c->filled;
+        save_words[k++] = c->dim; save_words[k++] = c->filled; save_words[k++] = c->kind;
         for (int j = 0; j < WC_CHEST_SLOTS; j++) {
             save_words[k++] = c->sid[j];
             save_words[k++] = c->sn[j];
@@ -3281,17 +3496,20 @@ static int load_world(const char *path)
     /* version 13 (lot 0.1.952): per-position chest stores restored from the
      * save; old saves have none (chests open empty) */
     chest_store_n = 0; chest_cur = -1;
+    chest_index_clear();
     int ncload = 0;
     if (sver >= 13 && k < words) {
         int n = save_words[k++];
         if (n < 0) n = 0;
         if (n > MAX_CHEST_STORES) n = MAX_CHEST_STORES;
-        int rec_w = 5 + WC_CHEST_SLOTS * 3;
+        int rec_w = (sver >= 14 ? 6 : 5) + WC_CHEST_SLOTS * 3;
         for (int i = 0; i < n && k + rec_w <= words; i++) {
             struct chest_store *c = &chest_stores[chest_store_n];
             c->ax = save_words[k++]; c->ay = save_words[k++]; c->az = save_words[k++];
             c->dim = save_words[k++]; c->filled = save_words[k++];
+            c->kind = sver >= 14 ? save_words[k++] : 0;
             if (c->dim < 0 || c->dim > 1) c->dim = 0;
+            if (c->kind < 0 || c->kind > 3) c->kind = 0;
             c->filled = c->filled ? 1 : 0;
             for (int j = 0; j < WC_CHEST_SLOTS; j++) {
                 c->sid[j] = save_words[k++]; c->sn[j] = save_words[k++]; c->sdur[j] = save_words[k++];
@@ -3302,6 +3520,7 @@ static int load_world(const char *path)
             chest_store_n++;
             ncload++;
         }
+        chest_index_rebuild();
     }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
@@ -3311,6 +3530,9 @@ static int load_world(const char *path)
     view_valid = 0;
     wc_str_copy(cur_world_path, 96, path);
     if (lname[0]) wc_str_copy(cur_world_name, 24, lname);
+    serial_write("wincraft: window org x="); serial_write_int(org_x);
+    serial_write(" z="); serial_write_int(org_z);
+    serial_write(" slides=0\n");
     serial_write("wincraft: loaded ");
     serial_write(path);
     serial_write(" edits=");
@@ -3554,6 +3776,50 @@ static const char *mob_weapon_name(int id)
 /* lot 0.1.952: >= 0 forces the weapon of the next spawn (the /weapontest
  * cheat); -1 lets the normal roll decide */
 static int forced_weapon = -1;
+/* lot 0.1.958: >= 1 forces a full armor set (leather/iron/diamond) of that
+ * tier on the next spawn (the /armortest cheat); -1 lets the roll decide */
+static int forced_armor = -1;
+static const char *const mob_armor_piece[4] = { "helmet", "chestplate", "leggings", "boots" };
+static const char *const mob_armor_tiername[4] = { "none", "leather", "iron", "diamond" };
+/* armor item id of a piece: the 12 armor items are contiguous by tier
+ * (leather, iron, diamond) then slot (helmet .. boots) */
+static int mob_armor_item(int tier, int slot)
+{
+    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    return WC_I_LEATHER_HELMET + (tier - 1) * 4 + slot;
+}
+static int mob_armor_def(int tier, int slot)
+{
+    static const int d[3][4] = { { 1, 3, 2, 1 }, { 2, 6, 5, 2 }, { 3, 8, 6, 3 } };
+    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    return d[tier - 1][slot];
+}
+static int mob_armor_maxdur(int tier, int slot)
+{
+    static const int d[3][4] = { { 55, 80, 75, 65 }, { 165, 240, 225, 195 },
+                                  { 363, 528, 495, 429 } };
+    if (tier < 1 || tier > 3 || slot < 0 || slot > 3) return 0;
+    return d[tier - 1][slot];
+}
+static int mob_armor_points(const struct mob *m)
+{
+    int p = 0;
+    for (int i = 0; i < 4; i++) if (m->armor[i] > 0) p += mob_armor_def(m->armor[i], i);
+    return p;
+}
+static void log_mob_armor(const char *what, int type, int tier, int slot, int dropped)
+{
+    serial_write("wincraft: mob armor ");
+    serial_write(what);
+    serial_write(" ");
+    serial_write(mob_name(type));
+    serial_write(" ");
+    serial_write(mob_armor_tiername[tier]);
+    serial_write("-");
+    serial_write(mob_armor_piece[slot]);
+    if (what[0] == 'd') serial_write(dropped ? " dropped=1\n" : " dropped=0\n");
+    else serial_write("\n");
+}
 
 static void log_mob(const char *what, int type)
 {
@@ -3708,6 +3974,29 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
         if ((wr & 31) == 0) m->weapon = WC_I_IRON_SWORD;
         else if ((wr & 31) == 1) m->weapon = WC_I_IRON_SHOVEL;
     }
+    /* lot 0.1.958: armor, like Minecraft: a natural zombie or skeleton
+     * spawns with random armor pieces (about 15 % per slot, leather most
+     * common, then iron, then diamond); a forced spawn (/armortest) wears a
+     * full set of the given tier; other mobs and /summon have none */
+    for (int i = 0; i < 4; i++) { m->armor[i] = 0; m->adur[i] = 0; }
+    if (type == 1 || type == 2) {
+        int ft = forced_armor;
+        if (ft >= 1 && ft <= 3) {
+            for (int i = 0; i < 4; i++) {
+                m->armor[i] = ft;
+                m->adur[i] = mob_armor_maxdur(ft, i);
+            }
+        } else if (natural) {
+            uint32_t ar = hash_u32((uint32_t)(x * 131 + z * 17 + y * 7), (uint32_t)timer_ticks(), 223, world_seed);
+            for (int i = 0; i < 4; i++) {
+                if (((ar >> (i * 5)) & 31) >= 5) continue;
+                int tr = (int)((ar >> (20 + i * 3)) % 10);
+                int tier = tr < 6 ? 1 : tr < 9 ? 2 : 3;
+                m->armor[i] = tier;
+                m->adur[i] = mob_armor_maxdur(tier, i);
+            }
+        }
+    }
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->steered = 0; m->light = light; m->fall_peak = 0;
     m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3731,6 +4020,20 @@ static int spawn_mob_dir_ex(int type, int dist, int ang, int natural)
     serial_write_dec((uint64_t)light);
     serial_write(" weapon=");
     serial_write(mob_weapon_name(m->weapon));
+    serial_write(" armor=");
+    int ap = mob_armor_points(m);
+    if (ap == 0) serial_write("none");
+    else {
+        int first = 1;
+        for (int i = 0; i < 4; i++) {
+            if (!m->armor[i]) continue;
+            if (!first) serial_write(",");
+            first = 0;
+            serial_write_dec((uint64_t)m->armor[i]);
+        }
+        serial_write(" points=");
+        serial_write_dec((uint64_t)ap);
+    }
     serial_write("\n");
     sfx_mob(type);
     return 1;
@@ -3762,15 +4065,18 @@ static int spawn_village_villagers(void)
     for (int vi = 0; vi < village_nrec; vi++) {
         int vbase_x = villages[vi].ax - org_x, vbase_z = villages[vi].az - org_z;
         int lx = 0, lz = 0, found = 0;
-        static const int8_t off_z[6] = { -2, -3, -1, 5, 6, 7 };
-        for (int oi = 0; oi < 6 && !found; oi++)
+        /* lot 0.1.958: ring around the house (front, back and sides), feet
+         * may stand in tall grass or a flower like a natural mob spawn */
+        for (int dz = -3; dz <= 8 && !found; dz++)
             for (int dx = 0; dx < 5 && !found; dx++) {
-                int cx = vbase_x + dx, cz = vbase_z + off_z[oi];
+                int cx = vbase_x + dx, cz = vbase_z + dz;
                 if (cx < 4 || cx >= WX - 4 || cz < 4 || cz >= WZ - 4) continue;
                 int cy = find_spawn_y(cx, cz);
                 if (cy < 2 || cy >= WY - 2) continue;
                 if (!bdef[get_block(cx, cy - 1, cz)].solid) continue;
-                if (get_block(cx, cy, cz) != WC_B_AIR || get_block(cx, cy + 1, cz) != WC_B_AIR) continue;
+                uint8_t feet = get_block(cx, cy, cz);
+                if ((feet != WC_B_AIR && feet != WC_B_TALL_GRASS && feet != WC_B_FLOWER) ||
+                    get_block(cx, cy + 1, cz) != WC_B_AIR) continue;
                 lx = cx; lz = cz; found = 1;
             }
         if (!found) continue;
@@ -3779,17 +4085,21 @@ static int spawn_village_villagers(void)
             if (mobs[i].alive && mobs[i].type == 8 &&
                 (mobs[i].x >> 16) >= lx - 12 && (mobs[i].x >> 16) <= lx + 12 &&
                 (mobs[i].z >> 16) >= lz - 12 && (mobs[i].z >> 16) <= lz + 12) near++;
-        if (near >= 2) continue;
+        if (near >= 1) continue; /* lot 0.1.958: one villager per house */
         int slot = -1;
         for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
         if (slot < 0) return 0;
         int y = find_spawn_y(lx, lz);
         if (y < 2 || y >= WY - 2) continue;
         if (!bdef[get_block(lx, y - 1, lz)].solid) continue;
-        if (get_block(lx, y, lz) != WC_B_AIR || get_block(lx, y + 1, lz) != WC_B_AIR) continue;
+        uint8_t sfeet = get_block(lx, y, lz);
+        if ((sfeet != WC_B_AIR && sfeet != WC_B_TALL_GRASS && sfeet != WC_B_FLOWER) ||
+            get_block(lx, y + 1, lz) != WC_B_AIR) continue;
+        if (sfeet != WC_B_AIR) world[widx(lx, y, lz)] = WC_B_AIR;
         struct mob *m = &mobs[slot];
         m->alive = 1; m->type = 8; m->hp = mobdefs[8].hp; m->hurt = 0; m->cd = 0;
         m->burn = 0; m->weapon = 0;
+        for (int ai = 0; ai < 4; ai++) { m->armor[ai] = 0; m->adur[ai] = 0; }
         m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
         m->steered = 0; m->light = light_level_at(lx, y, lz); m->fall_peak = 0;
         m->stuck = 0; m->kb = 0; m->sheared = 0; m->shear_t = 0; m->kvx = m->kvz = 0;
@@ -3931,6 +4241,65 @@ static void chest_fill_fortress_loot(int seed, int ax, int ay, int az, struct ch
         }
     }
 }
+static void chest_fill_dungeon_loot(int seed, int ax, int ay, int az, struct chest_store *c)
+{
+    /* lot 0.1.958: buried dungeon chest table, near Minecraft Java (same
+     * table as wc_dungeon_chest_loot): gunpowder, string, wheat, bread,
+     * bucket, iron and gold ingots, redstone dust, diamond, coal, bone,
+     * rotten flesh and worn iron tools. 1 to 3 stacks. */
+    static const struct chest_loot_ent tab[] = {
+        { WC_I_GUNPOWDER, 10, 1, 4, 0 },
+        { WC_I_STRING, 10, 1, 4, 0 },
+        { WC_I_WHEAT, 15, 1, 4, 0 },
+        { WC_I_BREAD, 15, 1, 1, 0 },
+        { WC_I_BUCKET, 10, 1, 1, 0 },
+        { WC_I_IRON_INGOT, 10, 1, 4, 0 },
+        { WC_I_GOLD_INGOT, 5, 1, 4, 0 },
+        { WC_I_REDSTONE_DUST, 15, 1, 4, 0 },
+        { WC_I_DIAMOND, 5, 1, 1, 0 },
+        { WC_I_COAL, 15, 1, 4, 0 },
+        { WC_I_BONE, 10, 1, 4, 0 },
+        { WC_I_ROTTEN_FLESH, 10, 1, 4, 0 },
+        { WC_I_IRON_PICKAXE, 5, 1, 1, 1 },
+        { WC_I_IRON_SWORD, 5, 1, 1, 1 },
+        { WC_I_IRON_AXE, 5, 1, 1, 1 },
+        { WC_I_IRON_SHOVEL, 5, 1, 1, 1 },
+        { WC_I_IRON_HOE, 5, 1, 1, 1 },
+    };
+    const int ntab = (int)(sizeof(tab) / sizeof(tab[0]));
+    int wsum = 0;
+    for (int i = 0; i < ntab; i++) wsum += tab[i].w;
+    for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
+    uint32_t st = (uint32_t)seed * 2654435761u;
+    st ^= (uint32_t)ax * 0x9E3779B1u; st ^= (uint32_t)ay * 0x85EBCA77u; st ^= (uint32_t)az * 0xC2B2AE3Du;
+    st ^= 0x44554E47u;   /* "DUNG" domain tag */
+    if (st == 0) st = 0xA341316Cu;
+    for (int i = 0; i < 4; i++) chest_next(&st);
+    int rolls = 1 + (int)(chest_next(&st) % 3);   /* 1..3 stacks */
+    int used = 0;
+    for (int r = 0; r < rolls; r++) {
+        int pick = (int)(chest_next(&st) % (uint32_t)wsum);
+        int ei = 0;
+        while (ei < ntab - 1 && pick >= tab[ei].w) { pick -= tab[ei].w; ei++; }
+        int id = tab[ei].id, lo = tab[ei].lo, hi = tab[ei].hi, tool = tab[ei].tool;
+        int cnt = lo + (int)(chest_next(&st) % (uint32_t)(hi - lo + 1));
+        int slot = -1;
+        if (!tool)
+            for (int k = 0; k < used; k++) if (c->sid[k] == id) { slot = k; break; }
+        if (slot < 0) {
+            if (used >= WC_CHEST_SLOTS) continue;
+            slot = used++;
+            c->sid[slot] = id; c->sn[slot] = 0; c->sdur[slot] = 0;
+        }
+        c->sn[slot] += cnt;
+        if (tool) {
+            int wear = 20 + (int)(chest_next(&st) % 55);
+            int left = 251 * (100 - wear) / 100;
+            if (left < 1) left = 1;
+            c->sdur[slot] = left;
+        }
+    }
+}
 static int chest_is_village(int ax, int ay, int az)
 {
     if (dim != 0) return 0;
@@ -3943,6 +4312,63 @@ static int chest_is_fortress(int ax, int ay, int az)
     if (dim != 1) return 0;
     for (int i = 0; i < fchest_n; i++)
         if (fchests[i].ax == ax && fchests[i].ay == ay && fchests[i].az == az) return 1;
+    return 0;
+}
+static int chest_is_dungeon(int ax, int ay, int az)
+{
+    if (dim != 0) return 0;
+    for (int i = 0; i < dchest_n; i++)
+        if (dchests[i].ax == ax && dchests[i].ay == ay && dchests[i].az == az) return 1;
+    return 0;
+}
+/* lot 0.1.958: positional chest classification, a pure function of the seed
+ * and the absolute chest position. It works even when the structure records
+ * of the current window do not hold the chest (after a slide, a reload at
+ * another place, or a strip prepared without stats): the chest keeps its
+ * loot type and never depends on the loaded chunk list. */
+static int chest_village_pos(int ax, int ay, int az)
+{
+    if (dim != 0) return 0;
+    int ci0 = vfloor(ax - 18), ci1 = vfloor(ax + 18);
+    int cj0 = vfloor(az - 18), cj1 = vfloor(az + 18);
+    for (int cj = cj0; cj <= cj1; cj++)
+        for (int ci = ci0; ci <= ci1; ci++) {
+            int vx, vz, h0;
+            if (!village_anchor(ci, cj, world_seed, &vx, &vz)) continue;
+            if (!village_ok(vx, vz, world_seed, &h0)) continue;
+            if (ay != h0 + 1) continue;
+            for (int k = 0; k < VILLAGE_HOUSES; k++)
+                if (ax == vx + vhouse_dx[k] + 1 && az == vz + vhouse_dz[k] + 3) return 1;
+        }
+    return 0;
+}
+static int chest_dungeon_pos(int ax, int ay, int az)
+{
+    if (dim != 0) return 0;
+    int ci = dungeon_floor(ax), cj = dungeon_floor(az);
+    for (int dj = -1; dj <= 1; dj++)
+        for (int di = -1; di <= 1; di++) {
+            int cx, cz, cy;
+            if (!dungeon_anchor(ci + di, cj + dj, world_seed, &cx, &cz, &cy)) continue;
+            if (ay != cy + 1) continue;
+            if ((ax == cx - 2 && az == cz - 2) || (ax == cx + 2 && az == cz + 2)) return 1;
+        }
+    return 0;
+}
+static int chest_fortress_pos(int ax, int ay, int az)
+{
+    if (dim != 1) return 0;
+    int ci = fort_floor_div(ax), cj = fort_floor_div(az);
+    for (int dj = -1; dj <= 1; dj++)
+        for (int di = -1; di <= 1; di++) {
+            int fx, fz, fy;
+            if (!fort_anchor(ci + di, cj + dj, world_seed, &fx, &fz, &fy)) continue;
+            if (ay != fy + 1) continue;
+            int end = FORT_ARM - 3;
+            if (ax == fx + 2 && az == fz + 2) return 1;
+            if (az == fz + 2 && (ax == fx + end + 2 || ax == fx - end + 2)) return 1;
+            if (ax == fx + 2 && (az == fz + end + 2 || az == fz - end + 2)) return 1;
+        }
     return 0;
 }
 static void chest_save_current(void)
@@ -3966,32 +4392,41 @@ static int chest_slots_used(const struct chest_store *c)
 static void open_chest_at(int ax, int ay, int az)
 {
     chest_save_current();
-    int idx = -1;
-    for (int i = 0; i < chest_store_n; i++)
-        if (chest_stores[i].ax == ax && chest_stores[i].ay == ay &&
-            chest_stores[i].az == az && chest_stores[i].dim == dim) { idx = i; break; }
+    int idx = chest_index_find(ax, ay, az, dim);
     if (idx < 0) {
-        if (chest_store_n >= MAX_CHEST_STORES) idx = MAX_CHEST_STORES - 1;
+        int full = chest_store_n >= MAX_CHEST_STORES;
+        if (full) idx = MAX_CHEST_STORES - 1;
         else idx = chest_store_n++;
         struct chest_store *c = &chest_stores[idx];
-        c->ax = ax; c->ay = ay; c->az = az; c->dim = dim; c->filled = 0;
+        c->ax = ax; c->ay = ay; c->az = az; c->dim = dim; c->filled = 0; c->kind = 0;
         for (int i = 0; i < WC_CHEST_SLOTS; i++) { c->sid[i] = 0; c->sn[i] = 0; c->sdur[i] = 0; }
+        if (full) chest_index_rebuild();
+        else chest_index_add(idx);
     }
     struct chest_store *c = &chest_stores[idx];
     if (!c->filled) {
         c->filled = 1;
-        int vil = chest_is_village(ax, ay, az);
-        int fort = !vil && chest_is_fortress(ax, ay, az);
+        int kind = c->kind;
+        if (kind == 0) {
+            int vil = chest_is_village(ax, ay, az) || chest_village_pos(ax, ay, az);
+            int fort = !vil && (chest_is_fortress(ax, ay, az) || chest_fortress_pos(ax, ay, az));
+            int dung = !vil && !fort && (chest_is_dungeon(ax, ay, az) || chest_dungeon_pos(ax, ay, az));
+            kind = vil ? 1 : fort ? 2 : dung ? 3 : 0;
+            c->kind = kind;
+        }
+        int vil = kind == 1, fort = kind == 2, dung = kind == 3;
         if (vil) chest_fill_village_loot(world_seed, ax, ay, az, c);
         else if (fort) chest_fill_fortress_loot(world_seed, ax, ay, az, c);
+        else if (dung) chest_fill_dungeon_loot(world_seed, ax, ay, az, c);
         serial_write("wincraft: chest loot x="); serial_write_int(ax);
         serial_write(" y="); serial_write_int(ay);
         serial_write(" z="); serial_write_int(az);
         serial_write(" village="); serial_write_dec((uint64_t)vil);
         if (fort) serial_write(" fortress=1");
+        if (dung) serial_write(" dungeon=1");
         serial_write(" slots="); serial_write_dec((uint64_t)chest_slots_used(c));
         serial_write(" items="); serial_write_dec((uint64_t)chest_items_total(c));
-        if (vil || fort) {
+        if (vil || fort || dung) {
             serial_write(" ids=");
             int first = 1;
             for (int i = 0; i < WC_CHEST_SLOTS; i++) {
@@ -4176,6 +4611,33 @@ static int damage_mob(int i, int dmg)
 {
     struct mob *m = &mobs[i];
     if (!m->alive) return 0;
+    /* lot 0.1.958: mob armor reduces the damage like the player armor:
+     * each armor point removes 4 % (max 80 %), and every worn piece loses
+     * one durability point per hit; a piece that reaches 0 breaks */
+    int orig_dmg = dmg;
+    int mpts = mob_armor_points(m);
+    if (mpts > 0 && dmg > 0) {
+        int pct = mpts * 4;
+        if (pct > 80) pct = 80;
+        int nd = (dmg * (100 - pct) + 50) / 100;
+        if (nd < 1) nd = 1;
+        serial_write("wincraft: mob armor reduced dmg=");
+        serial_write_dec((uint64_t)orig_dmg);
+        serial_write(" to ");
+        serial_write_dec((uint64_t)nd);
+        serial_write(" points=");
+        serial_write_dec((uint64_t)mpts);
+        serial_write("\n");
+        dmg = nd;
+        for (int ai = 0; ai < 4; ai++) {
+            if (!m->armor[ai]) continue;
+            if (m->adur[ai] > 0) m->adur[ai]--;
+            if (m->adur[ai] <= 0) {
+                log_mob_armor("broke", m->type, m->armor[ai], ai, 0);
+                m->armor[ai] = 0;
+            }
+        }
+    }
     m->hp -= dmg;
     m->hurt = 15;
     sfx_mob(m->type);
@@ -4212,6 +4674,16 @@ static int damage_mob(int i, int dmg)
             serial_write("wincraft: mob weapon ");
             serial_write(mob_weapon_name(m->weapon));
             serial_write(wdrop ? " dropped=1\n" : " dropped=0\n");
+        }
+        /* lot 0.1.958: worn armor pieces drop on death with about the
+         * Minecraft chance (8.5 % each, rolled 1 in 16 by the tick, slot,
+         * mob and seed) */
+        for (int ai = 0; ai < 4; ai++) {
+            if (!m->armor[ai]) continue;
+            uint32_t ar = hash_u32((uint32_t)timer_ticks(), (uint32_t)(211 + ai * 7 + m->type), world_seed, 0x5A17u);
+            int adrop = (ar % 12) == 0;   /* 8.3 %, close to Minecraft 8.5 % */
+            if (adrop) spawn_item_drop_at(m->x, m->y + FQ / 4, m->z, mob_armor_item(m->armor[ai], ai), 1, "mob drop");
+            log_mob_armor("drop", m->type, m->armor[ai], ai, adrop);
         }
         /* lot 0.1.893: Looting, each level adds one extra roll of the drop
          * (half the rolls succeed, decided by the tick, mob and seed) */
@@ -6427,8 +6899,10 @@ static void update_mobs(fix dt)
                 int type = 4 + (int)(hash_u32((uint32_t)timer_ticks(), 7, world_seed, 3) % 5);
                 spawn_mob_natural(type, 16 + (int)(hash_u32((uint32_t)timer_ticks(), 9, world_seed, 4) % 21), 3);
             }
-            /* lot 0.1.948: villagers in the village houses */
-            spawn_village_villagers();
+            /* lot 0.1.948: villagers in the village houses; lot 0.1.958:
+             * fill every house of the village in the same pass */
+            for (int vsp = 0; vsp < VILLAGE_HOUSES; vsp++)
+                if (!spawn_village_villagers()) break;
         }
     }
 }
@@ -6482,6 +6956,7 @@ static void start_solo(void)
         wcui_reset_kit();
         wcui_chest_clear();
         chest_store_n = 0; chest_cur = -1;
+        chest_index_clear();
         wcui_furnace_clear();
         respawn_player();          /* chooses the spawn and places the springs */
         was_night = 0;
@@ -6823,6 +7298,7 @@ static void start_fresh_world(uint32_t seed)
     wcui_reset_kit();
     wcui_chest_clear();
     chest_store_n = 0; chest_cur = -1;
+    chest_index_clear();
     wcui_furnace_clear();
     respawn_player();
     was_night = 0;
@@ -7757,7 +8233,7 @@ static void apply_cheat_line(const char *line)
         int dup = 0;
         for (int i = 0; i < vchest_n; i++)
             if (vchests[i].ax == rx && vchests[i].ay == cy3 && vchests[i].az == rz) dup = 1;
-        if (!dup && vchest_n < 32) {
+        if (!dup && vchest_n < 64) {
             vchests[vchest_n].ax = rx; vchests[vchest_n].ay = cy3; vchests[vchest_n].az = rz;
             vchest_n++;
         }
@@ -7785,8 +8261,47 @@ static void apply_cheat_line(const char *line)
         serial_write("\n");
         break;
     }
+    case WC_CHEAT_ARMORTEST: {
+        /* lot 0.1.958: a zombie or skeleton two blocks ahead with a full
+         * forced armor set (1 leather, 2 iron, 3 diamond) (tests) */
+        forced_armor = c.a;
+        spawn_mob_dir(c.item, 2, yaw);
+        forced_armor = -1;
+        serial_write("wincraft: cheat armortest ");
+        serial_write(mob_name(c.item));
+        serial_write(" tier=");
+        serial_write_dec((uint64_t)c.a);
+        serial_write("\n");
+        break;
+    }
+    case WC_CHEAT_CLEARMOBS:
+        /* lot 0.1.958: remove every living mob so a test starts from an
+         * empty arena (test isolation) */
+        for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
+        serial_write("wincraft: cheat clearmobs\n");
+        break;
+    case WC_CHEAT_HURTMOB: {
+        /* lot 0.1.958: damage the nearest living mob through damage_mob so
+         * the armor reduction, breakage and death drops are exercised by
+         * the tests without relying on mouse aim on a slow VM */
+        int best = -1;
+        fix bd = 0;
+        for (int i = 0; i < MAX_MOBS; i++) {
+            if (!mobs[i].alive) continue;
+            fix ddx = mobs[i].x - px, ddz = mobs[i].z - pz;
+            fix d = (fix)isqrt64((uint64_t)((int64_t)ddx * ddx + (int64_t)ddz * ddz));
+            if (best < 0 || d < bd) { best = i; bd = d; }
+        }
+        if (best >= 0) {
+            serial_write("wincraft: cheat hurtmob ");
+            serial_write(mob_name(mobs[best].type));
+            serial_write("\n");
+            damage_mob(best, c.a);
+        } else serial_write("wincraft: cheat hurtmob none\n");
+        break;
+    }
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest|chesttest|weapontest\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|clearmobs|hurtmob|weather|redstone|digest|flowtest|portaltest|armor|xp|enchanttest|arena|brewtest|chesttest|weapontest|armortest\n");
         break;
     default:
         break;

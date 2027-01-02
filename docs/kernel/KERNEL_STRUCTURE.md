@@ -347,7 +347,9 @@ etaient deja pris.
   taille. Les classes 16..2048 partagent une page de 4 Kio (256 a 2 objets,
   bitmap par slab) ; les classes 4096..65536 par pas de 4096 prennent un chunk
   de 1 a 16 pages avec un objet par chunk ; au-dela de 64 Kio, l'arène large de
-  48 Mio (`LARGE_BASE = HEAP_BASE + 16 Mio`) sert des extents alignes sur les
+  112 Mio depuis 0.1.958 (`LARGE_BASE = HEAP_BASE + 16 Mio`, tas total 128 Mio ;
+  48 Mio avant 0.1.958, porte pour les ~67 Mio de buffers de WinCraft alloues
+  depuis 0.1.953) sert des extents alignes sur les
   pages avec un en-tête de 64 octets et une liste d'extents libres fusionnes.
   Un slab vide est immediatement rendu au PMM (unmap + cadres liberes), un bloc
   large libere rend ses cadres au PMM et garde seulement son extent virtuel

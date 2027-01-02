@@ -2204,10 +2204,24 @@ Claude (Anthropic) est credite comme co-auteur des commits de cette etape.
 - La capture `docs/screenshots/wincraft-0.1.952-chest-reload.png` est une
   capture d'ecran du jeu, qui contient le monde, le coffre et l'interface
   dessines par WinCraft a partir des ressources deja listees ci-dessus.
-## Lot WinCraft 0.1.959 (fabrique et table de craft 3x3)
+## Lot WinCraft 0.1.960 (fabrique et table de craft 3x3)
 
 - Aucune nouvelle ressource externe : les correctifs de
   `src/kernel/ui/games/wincraft_ui.cpp` (glisser-deposer, grille rendue,
   fermeture d'ecran) et de `src/kernel/include/wincraft_logic.hpp` (motif
   miroir, recettes decalees) sont du code original WindClone (MIT).
 - Aucune capture d'ecran ajoutee pour ce lot.
+
+## Lot WinCraft 0.1.958 (coffres hors fenetre, armure des mobs, villages et donjons)
+
+- Aucune nouvelle ressource externe : les pieces d'armure des mobs
+  (casque, plastron, jambieres, bottes en cuir, fer ou diamant) sont des
+  boites teintees dessinees par `draw_mob_model` a partir des couleurs
+  procedurales du jeu, sans texture ni modele importe ; les chemins de
+  village reutilisent le bloc gravel existant et les donjons les blocs
+  cobblestone et mossy cobblestone deja presents. Aucune texture, aucun son,
+  aucun modele tiers.
+- Les captures `docs/screenshots/wincraft-0.1.958-armored-mob.png` et
+  `docs/screenshots/wincraft-0.1.958-village.png` sont des captures d'ecran
+  du jeu, qui contiennent le monde, les mobs et l'interface dessines par
+  WinCraft a partir des ressources deja listees ci-dessus.

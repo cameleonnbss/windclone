@@ -706,6 +706,64 @@ int main()
             CHECK(seen[WC_I_DIAMOND] < seen[WC_I_GOLD_INGOT]);
             CHECK(swords >= 0);
         }
+        // lot 0.1.958: buried dungeon chest loot (weighted, deterministic,
+        // worn iron tools, other domain than village and fortress chests)
+        {
+            int sid[27], sn[27], sdur[27];
+            int n = wc_dungeon_chest_loot(12345, 10, 20, 30, sid, sn, sdur, 27);
+            CHECK(n >= 1 && n <= 27);
+            int tot = 0, tools = 0;
+            for (int i = 0; i < n; i++) {
+                CHECK(sid[i] == WC_I_GUNPOWDER || sid[i] == WC_I_STRING ||
+                      sid[i] == WC_I_WHEAT || sid[i] == WC_I_BREAD ||
+                      sid[i] == WC_I_BUCKET || sid[i] == WC_I_IRON_INGOT ||
+                      sid[i] == WC_I_GOLD_INGOT || sid[i] == WC_I_REDSTONE_DUST ||
+                      sid[i] == WC_I_DIAMOND || sid[i] == WC_I_COAL ||
+                      sid[i] == WC_I_BONE || sid[i] == WC_I_ROTTEN_FLESH ||
+                      sid[i] == WC_I_IRON_PICKAXE || sid[i] == WC_I_IRON_SWORD ||
+                      sid[i] == WC_I_IRON_AXE || sid[i] == WC_I_IRON_SHOVEL ||
+                      sid[i] == WC_I_IRON_HOE);
+                CHECK(sn[i] >= 1);
+                tot += sn[i];
+                if (sid[i] >= WC_I_IRON_PICKAXE && sid[i] <= WC_I_IRON_HOE && sid[i] != WC_I_DIAMOND) {
+                    CHECK(armor_slot_of(sid[i]) < 0 && is_tool(sid[i]));
+                    tools++;
+                    CHECK(sdur[i] > 0 && sdur[i] < item_max_dur(sid[i]));
+                } else if (sid[i] == WC_I_IRON_PICKAXE || sid[i] == WC_I_IRON_SWORD ||
+                           sid[i] == WC_I_IRON_AXE || sid[i] == WC_I_IRON_SHOVEL ||
+                           sid[i] == WC_I_IRON_HOE) {
+                    tools++;
+                    CHECK(sdur[i] > 0 && sdur[i] < item_max_dur(sid[i]));
+                } else CHECK(sdur[i] == 0);
+            }
+            CHECK(tot >= 1);
+            int sid2[27], sn2[27], sd2[27];
+            int n2 = wc_dungeon_chest_loot(12345, 10, 20, 30, sid2, sn2, sd2, 27);
+            CHECK(n2 == n);
+            for (int i = 0; i < n; i++) CHECK(sid2[i] == sid[i] && sn2[i] == sn[i] && sd2[i] == sdur[i]);
+            int vs[27], vn[27], vd[27];
+            int vn_slots = wc_village_chest_loot(12345, 10, 20, 30, vs, vn, vd, 27);
+            int same = (vn_slots == n);
+            if (same) for (int i = 0; i < n; i++) if (vs[i] != sid[i] || vn[i] != sn[i]) { same = 0; break; }
+            CHECK(!same);
+            int seen[WC_ITEM_COUNT];
+            for (int i = 0; i < WC_ITEM_COUNT; i++) seen[i] = 0;
+            for (int k = 0; k < 600; k++) {
+                int a[27], b[27], d[27];
+                int na = wc_dungeon_chest_loot(99, k, 40 + k / 20, 50, a, b, d, 27);
+                for (int i = 0; i < na; i++) seen[a[i]]++;
+            }
+            CHECK(seen[WC_I_GUNPOWDER] > 0 && seen[WC_I_STRING] > 0 &&
+                  seen[WC_I_WHEAT] > 0 && seen[WC_I_BREAD] > 0 &&
+                  seen[WC_I_BUCKET] > 0 && seen[WC_I_IRON_INGOT] > 0 &&
+                  seen[WC_I_GOLD_INGOT] > 0 && seen[WC_I_REDSTONE_DUST] > 0 &&
+                  seen[WC_I_DIAMOND] > 0 && seen[WC_I_COAL] > 0 &&
+                  seen[WC_I_BONE] > 0 && seen[WC_I_ROTTEN_FLESH] > 0 &&
+                  (seen[WC_I_IRON_PICKAXE] + seen[WC_I_IRON_SWORD] +
+                   seen[WC_I_IRON_AXE] + seen[WC_I_IRON_SHOVEL] + seen[WC_I_IRON_HOE]) > 0);
+            CHECK(seen[WC_I_DIAMOND] < seen[WC_I_COAL]);
+            CHECK(tools >= 0);
+        }
         {
             Crafting pc;
             pc.init();
@@ -860,6 +918,13 @@ int main()
         CHECK(wc_cheat_parse_line("/give os", &c) == 0 && c.item == WC_I_BONE);
         CHECK(wc_cheat_parse_line("/give gunpowder", &c) == 0 && c.item == WC_I_GUNPOWDER);
         CHECK(wc_cheat_parse_line("/chesttest", &c) == 0 && c.kind == WC_CHEAT_CHESTTEST);
+        CHECK(wc_cheat_parse_line("/armortest zombie", &c) == 0 &&
+              c.kind == WC_CHEAT_ARMORTEST && c.item == 1 && c.a == 2);
+        CHECK(wc_cheat_parse_line("/armortest skeleton diamond", &c) == 0 &&
+              c.kind == WC_CHEAT_ARMORTEST && c.item == 2 && c.a == 3);
+        CHECK(wc_cheat_parse_line("/armortest zombie leather", &c) == 0 && c.a == 1);
+        CHECK(wc_cheat_parse_line("/armortest zombie 9", &c) == 2);
+        CHECK(wc_cheat_parse_line("/armortest creeper", &c) == 0 && c.item == 0);
         CHECK(wc_cheat_parse_line("/give emerald 5", &c) == 0 && c.item == WC_I_EMERALD && c.count == 5);
         CHECK(wc_cheat_parse_line("/give emeraude", &c) == 0 && c.item == WC_I_EMERALD);
         /* lot 0.1.945: /summon is the Minecraft alias of /mob */

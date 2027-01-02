@@ -37,9 +37,7 @@
 void panic(const char *why);
 
 #define HEAP_BASE        0x4000000000ULL
-#define HEAP_MAX_SIZE    (128ULL * 1024 * 1024)  /* 0.1.958 : 64 Mio ne suffisait
-                                                    plus aux tampons de WinCraft
-                                                    alloues a l'ouverture */
+#define HEAP_MAX_SIZE    (128ULL * 1024 * 1024)  /* 0.1.958: 112 MiB large area for WinCraft */
 #define SLAB_AREA_SIZE   (16ULL * 1024 * 1024)   /* 4096 pages of slab region */
 #define LARGE_BASE       (HEAP_BASE + SLAB_AREA_SIZE)
 #define LARGE_AREA_SIZE  (HEAP_MAX_SIZE - SLAB_AREA_SIZE) /* 112 MiB */

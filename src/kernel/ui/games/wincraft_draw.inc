@@ -1815,6 +1815,52 @@ static void draw_mob_model(struct mob *m)
                      (fix)7 << 12, (fix)wtop << 12, (fix)4 << 12,
                      cs, sn, light);
     }
+    /* lot 0.1.958: the armor worn by the mob, drawn as tinted plate boxes
+     * over the body parts in the tier colour (leather brown, iron grey,
+     * diamond cyan): helmet over the head, chestplate, leggings and boots */
+    if (m->armor[0] || m->armor[1] || m->armor[2] || m->armor[3]) {
+        static uint32_t mob_armor_tex[4][256];
+        static int mob_armor_tex_ready;
+        if (!mob_armor_tex_ready) {
+            static const int acol[4][3] = {
+                { 0, 0, 0 }, { 214, 168, 122 }, { 236, 240, 248 }, { 150, 228, 242 }
+            };
+            mob_armor_tex_ready = 1;
+            for (int t = 1; t <= 3; t++)
+                for (int y = 0; y < 16; y++)
+                    for (int x = 0; x < 16; x++) {
+                        int sh = 200;
+                        if (x == 0 || x == 15 || y == 0 || y == 15) sh = 150;
+                        else if ((x == 2 || x == 13) && (y == 2 || y == 13)) sh = 250;
+                        else if (((x + y) & 7) == 0) sh = 180;
+                        int r = acol[t][0] * sh / 255, g = acol[t][1] * sh / 255, b = acol[t][2] * sh / 255;
+                        if (r > 255) r = 255;
+                        if (g > 255) g = 255;
+                        if (b > 255) b = 255;
+                        mob_armor_tex[t][y * 16 + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                    }
+        }
+        if (m->armor[0])
+            draw_mob_box(mob_armor_tex[m->armor[0]], (const uint32_t *)0, m->x, m->y, m->z,
+                         (fix)(-20480), (fix)24 << 12, (fix)(-20480),
+                         (fix)5 << 12, (fix)31 << 12, (fix)5 << 12, cs, sn, light);
+        if (m->armor[1])
+            draw_mob_box(mob_armor_tex[m->armor[1]], (const uint32_t *)0, m->x, m->y, m->z,
+                         (fix)(-20480), (fix)12 << 12, (fix)(-12288),
+                         (fix)5 << 12, (fix)22 << 12, (fix)3 << 12, cs, sn, light);
+        if (m->armor[2])
+            draw_mob_box(mob_armor_tex[m->armor[2]], (const uint32_t *)0, m->x, m->y, m->z,
+                         (fix)(-20480), (fix)4 << 12, (fix)(-12288),
+                         (fix)5 << 12, (fix)12 << 12, (fix)3 << 12, cs, sn, light);
+        if (m->armor[3]) {
+            draw_mob_box(mob_armor_tex[m->armor[3]], (const uint32_t *)0, m->x, m->y, m->z,
+                         (fix)(-16384), (fix)0 << 12, (fix)(-12288),
+                         (fix)0 << 12, (fix)4 << 12, (fix)3 << 12, cs, sn, light);
+            draw_mob_box(mob_armor_tex[m->armor[3]], (const uint32_t *)0, m->x, m->y, m->z,
+                         (fix)0 << 12, (fix)0 << 12, (fix)(-12288),
+                         (fix)4 << 12, (fix)4 << 12, (fix)3 << 12, cs, sn, light);
+        }
+    }
     /* lot 0.1.883: the player's arrows stick out of the mob, visible until
      * the mob dies (up to four) */
     if (m->stuck > 0) {
