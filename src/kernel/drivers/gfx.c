@@ -1169,8 +1169,26 @@ static void text_atlas_scaled(int x, int y, const char *s, uint32_t rgb,
 static int text_atlas_scaled_width(const char *s,
                                    const struct ui_glyph *tab, int count, int pct);
 
+static int gfx_text_bad(const char *s, const char *fn, void *ra)
+{
+    if (s == NULL)
+        return 1;
+    if ((uint64_t)(uintptr_t)s >= 0xffffffff80000000ULL)
+        return 0;
+    serial_write("gfx: bad text ptr ");
+    serial_write_hex((uint64_t)(uintptr_t)s);
+    serial_write(" fn=");
+    serial_write(fn);
+    serial_write(" ra=");
+    serial_write_hex((uint64_t)(uintptr_t)ra);
+    serial_write("\n");
+    return 1;
+}
+
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
 {
+    if (gfx_text_bad(s, "ui", __builtin_return_address(0)))
+        return;
     if (ui_text_scale != 100) {
         text_atlas_scaled(x, y, s, rgb, uifont_glyphs, uifont_glyph_count,
                           uifont_bitmap, ui_text_scale);
@@ -1505,6 +1523,8 @@ void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb)
     char buf[160];
     int n = 0;
 
+    if (gfx_text_bad(s, "ell", __builtin_return_address(0)))
+        return;
     if (maxw <= 0)
         return;
     if (gfx_text_ui_width(s) <= maxw) {

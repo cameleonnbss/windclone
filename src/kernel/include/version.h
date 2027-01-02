@@ -177,5 +177,9 @@
  * processus RUNNING distant, /proc/stat par coeur et lignes de charge par
  * coeur dans top ; preuve QEMU -smp 2 (4 gourmands finis, deux coeurs charges,
  * kill -9 sur le second coeur) et -smp 1. */
-#define WC_VERSION "0.1.928"
+/* 0.1.930 : Explorateur, vue Tuiles reelle : icone selon le type (dossier,
+ * texte, image, executable), nom complet et taille lisible sous chaque
+ * tuile, contenu lu dans le VFS, bascule Details/Tuiles qui garde le dossier
+ * courant et la selection ; scenario QEMU explorerview et capture. */
+#define WC_VERSION "0.1.930"
 #endif

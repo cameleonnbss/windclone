@@ -13581,14 +13581,14 @@ def _settings_quit(proc, mon):
             proc.kill()
 
 
-def _settings_boot(iso, disk, log, mon_path, qmp_path):
+def _settings_boot(iso, disk, log, mon_path, qmp_path, mem=512):
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
     proc = subprocess.Popen(
-        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+        ["qemu-system-x86_64", "-cdrom", iso, "-m", str(mem),
          "-display", "none", "-no-reboot",
          "-rtc", "base=2026-08-21T05:37:13,clock=vm",
          "-drive", "file=%s,format=raw" % disk,
@@ -13695,70 +13695,216 @@ def run_settings_scenario(iso, shot=None):
 
 
 def run_explorerview_scenario(iso, shot=None):
-    disk = "/tmp/wc-explorerview-scenario.img"
-    try:
-        os.remove(disk)
-    except FileNotFoundError:
-        pass
-    with open(disk, "wb") as fh:
-        fh.truncate(64 * 1024 * 1024)
+    """Explorer details/tiles: real VFS name/date/type/size columns, toolbar
+    toggle Details <-> Tuiles, selection kept across views, view kept across
+    folders, F2 extension preservation and duplicate-name refusal."""
+    disk = _fresh_disk("explorerview")
     log1, mon1, qmp1 = ("/tmp/wc-explorerview-boot1.log",
                         "/tmp/wc-explorerview-boot1-mon",
                         "/tmp/wc-explorerview-boot1-qmp")
-    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
     try:
+        # Real VFS files with distinct sizes and modification dates. The
+        # folder lives under /tmp (not Documents) so the legacy
+        # Documents order checked below is unchanged. Every typed line stays
+        # under the shell input width; absolute paths also make `touch` hit
+        # the same files as the shell's own `>` redirects.
+        for cmd, pat in [
+            ("md /tmp/ExplViews\n", r"shell: md [Tt]mp/ExplViews"),
+            ("echo aa > /tmp/ExplViews/Petit.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo bonjour > /tmp/ExplViews/Autre.txt\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef > /tmp/ExplViews/Moyen.md\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef > /tmp/ExplViews/Grand.csv\n", r"shell: redirect closed fd \d+"),
+            ("echo 0123456789abcdef >> /tmp/ExplViews/Grand.csv\n", r"shell: redirect closed fd \d+"),
+            ("touch -d 2023-03-10 /tmp/ExplViews/Petit.txt\n", r"shell: touch exited with 0"),
+            ("touch -d 2024-07-04 /tmp/ExplViews/Autre.txt\n", r"shell: touch exited with 0"),
+            ("touch -d 2025-11-22 /tmp/ExplViews/Moyen.md\n", r"shell: touch exited with 0"),
+            ("touch -d 2026-01-15 /tmp/ExplViews/Grand.csv\n", r"shell: touch exited with 0"),
+        ]:
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log1, mark, pat, 30)
+            time.sleep(0.2)
+        _wc_clean_desktop(mon, W, H)
+
+        mark = _log_size(log1)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
-        _settings_wait(log1, r"wm: explorer opened", 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        # Left navigation pane: Accueil, Bureau, Corbeille, then back to
-        # Documents for the view/sort checks.
+        # Open the dedicated folder through Ctrl+L.
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log1, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/ExplViews")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"explorer: path typed", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer address tmp/ExplViews", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 4", 20)
+        time.sleep(0.4)
+
+        def order_rows():
+            txt = open(log1, errors="replace").read()
+            ms = re.findall(r"wm: explorer order ([^\r\n]+)", txt)
+            if not ms:
+                raise SystemExit("explorerview: explorer order missing")
+            return ms[-1].split()
+
+        def row_y(name):
+            return 240 + names.index(name) * 26 + 13
+
+        # Details: real columns Nom, Date de modification, Type, Taille;
+        # selecting Moyen.md logs its VFS size/type/date.
+        mark = _log_size(log1)
+        mon.click(300, 222)                     # Nom header
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        time.sleep(0.3)
+        names = order_rows()
+        mark = _log_size(log1)
+        mon.click(400, row_y("Moyen.md"))
+        _settings_wait_after(log1, mark, r"wm: explorer select Moyen\.md", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer item Moyen\.md size=17 type=Document Markdown modified=\d{2}/\d{2}/\d{4}", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerview-details.png")
+
+        # Toolbar button: Details -> Tuiles; the selection stays on Moyen.md.
+        mark = _log_size(log1)
+        mon.click(650, 109)
+        _settings_wait_after(log1, mark, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view 3", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view name tuiles", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view selection Moyen\.md", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-explorerview-tuiles.png")
+
+        # Viewing another folder keeps Tuiles active.
+        mark = _log_size(log1)
+        mon.click(120, 223)                     # Bureau
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Bureau", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(120, 247)                     # Documents
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        # Back to ExplViews, still Tuiles; then toolbar back to Details.
+        mark = _log_size(log1)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log1, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/tmp/ExplViews")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rows 4", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer keep view 3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(575, 109)
+        _settings_wait_after(log1, mark, r"wm: explorer view toggle details", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view 0", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer view selection -", 20)
+        time.sleep(0.3)
+
+        # F2: duplicate name refused with a message, original kept.
+        names = order_rows()
+        mark = _log_size(log1)
+        mon.click(400, row_y("Petit.txt"))
+        _settings_wait_after(log1, mark, r"wm: explorer select Petit\.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer item Petit\.txt size=3 type=Document texte modified=\d{2}/\d{2}/\d{4}", 20)
+        mark = _log_size(log1)
+        mon.key("f2")
+        _settings_wait_after(log1, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("Autre")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rename refused name=tmp/ExplViews/Autre\.txt reason=exists", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-explorerview-rename-refus.png")
+        if "wm: explorer rename tmp/ExplViews/Petit.txt -> tmp/ExplViews/Autre.txt" in open(log1, errors="replace").read():
+            raise SystemExit("explorerview: duplicate rename was not refused")
+        # F2 again: rename succeeds and keeps .txt.
+        mark = _log_size(log1)
+        mon.key("f2")
+        _settings_wait_after(log1, mark, r"wm: explorer dialog rename", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rename ext preserved \.txt", 20)
+        mon.type_text("Renomme")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rename tmp/ExplViews/Petit\.txt -> tmp/ExplViews/Renomme\.txt", 20)
+        time.sleep(0.4)
+
+        # Keep the legacy explorerview log contract used by CI's iso job:
+        # Documents + sorting + view names + reboot persistence.
         for label, y in [("Accueil", 186), ("Bureau", 223),
                          ("Corbeille", 391), ("Documents", 247)]:
+            mark = _log_size(log1)
             mon.click(120, y)
-            _settings_wait(log1, r"explorer: nav pane select " + label, 20)
-            time.sleep(0.4)
-        # View button cycles Details -> Icones -> Liste -> Details.
-        for want in (1, 2, 0):
-            mon.click(613, 187)
-            _settings_wait(log1, r"wm: explorer view %d" % want, 20)
+            _settings_wait_after(log1, mark, r"explorer: nav pane select " + label, 20)
             time.sleep(0.3)
-        # Details mode: sort by Size (ascending, then reverse).
-        mon.click(500, 222)
-        _settings_wait(log1, r"wm: explorer sort col 3 asc 1", 20)
-        _settings_wait(log1, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
+        # Legacy contract: view cycle Details -> Icones -> Liste -> Details,
+        # then Details mode sorted by Size (ascending, then reverse), then
+        # back to Liste for the reboot persistence check.
+        for want in (1, 2, 0):
+            mark = _log_size(log1)
+            mon.click(613, 187)
+            _settings_wait_after(log1, mark, r"wm: explorer view %d" % want, 20)
+            time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(824, 222)
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 3 asc 1", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
         time.sleep(0.3)
-        mon.click(500, 222)
-        _settings_wait(log1, r"wm: explorer sort col 3 asc 0", 20)
-        _settings_wait(log1, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
+        mark = _log_size(log1)
+        mon.click(824, 222)
+        _settings_wait_after(log1, mark, r"wm: explorer sort col 3 asc 0", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
         time.sleep(0.3)
-        # Switch to Liste via the view button (Details -> Icones -> Liste).
-        mon.click(613, 187)
-        _settings_wait(log1, r"wm: explorer view 1", 20)
-        time.sleep(0.3)
-        mon.click(613, 187)
-        _settings_wait(log1, r"wm: explorer view 2", 20)
-        time.sleep(0.5)
+        # Final state for reboot persistence check: Liste + size desc.
+        for want in (1, 2):
+            mark = _log_size(log1)
+            mon.click(613, 187)
+            _settings_wait_after(log1, mark, r"wm: explorer view %d" % want, 20)
+            time.sleep(0.2)
+        if shot:
+            mon.shot(shot)
     finally:
         _settings_quit(proc, mon)
     time.sleep(0.5)
-
     log2, mon2, qmp2 = ("/tmp/wc-explorerview-boot2.log",
                         "/tmp/wc-explorerview-boot2-mon",
                         "/tmp/wc-explorerview-boot2-qmp")
-    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2, mem=768)
     try:
         mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log2, r"wm: explorer opened", 30)
         _settings_wait(log2, r"wm: explorer restored path docs view 2 sort 3 asc 0", 30)
-        txt2 = open(log2, errors="replace").read()
-        if "wm: explorer restored path docs view 2 sort 3 asc 0" not in txt2:
-            raise SystemExit("explorerview reboot: restored mode missing")
-        if shot:
-            time.sleep(0.5)
-            mon2.shot(shot)
+        time.sleep(0.4)
+        # Save Tuiles on /tmp/ExplViews so the next boot restores view 3.
+        m2 = _log_size(log2)
+        mon2.qmp.chord("ctrl-l")
+        _settings_wait_after(log2, m2, r"wm: explorer address edit ctrl-l", 20)
+        mon2.type_text("C:/tmp/ExplViews")
+        mon2.key("ret")
+        _settings_wait_after(log2, m2, r"wm: explorer rows 4", 20)
+        time.sleep(0.3)
+        m2 = _log_size(log2)
+        mon2.click(650, 109)
+        _settings_wait_after(log2, m2, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log2, m2, r"wm: explorer view 3", 20)
+        _settings_wait_after(log2, m2, r"wm: explorer view name tuiles", 20)
+        time.sleep(0.4)
     finally:
         _settings_quit(proc2, mon2)
-    print("    ok: explorerview -> size sort asc/desc, Liste persisted across reboot")
+    time.sleep(0.5)
+    log3, mon3, qmp3 = ("/tmp/wc-explorerview-boot3.log",
+                        "/tmp/wc-explorerview-boot3-mon",
+                        "/tmp/wc-explorerview-boot3-qmp")
+    proc3, mon3, W3, H3 = _settings_boot(iso, disk, log3, mon3, qmp3, mem=768)
+    try:
+        mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log3, r"wm: explorer opened", 30)
+        _settings_wait(log3, r"wm: explorer restored path tmp/ExplViews view 3", 30)
+        time.sleep(0.4)
+    finally:
+        _settings_quit(proc3, mon3)
+    print("    ok: explorerview -> Details/Tuiles, colonnes VFS reelles, selection et vue gardees, F2 extension + refus doublon, Tuiles apres redemarrage")
 
 
 def run_browsercookies_scenario(iso, shot=None):
@@ -16031,19 +16177,19 @@ def run_detailsort_scenario(iso, shot=None):
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         _settings_wait(log, r"wm: explorer rows 5", 20)
         time.sleep(0.4)
-        # Visible columns: Nom | Taille | Type | Date.  Click each header.
+        # Visible columns: Nom | Date de modification | Type | Taille.
         mark = _log_size(log)
-        mon.click(330, 222)
+        mon.click(300, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
         mark = _log_size(log)
-        mon.click(500, 222)
+        mon.click(660, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
         mark = _log_size(log)
-        mon.click(600, 222)
+        mon.click(550, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 2 asc 1", 20)
         mark = _log_size(log)
-        mon.click(700, 222)
+        mon.click(400, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-detailsort.png")
@@ -16051,7 +16197,7 @@ def run_detailsort_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: detailsort -> Nom/Taille/Type/Date columns, each header sorts")
+    print("    ok: detailsort -> Nom/Date de modification/Type/Taille columns, each header sorts")
 
 
 def run_addredit_scenario(iso, shot=None):
@@ -28356,13 +28502,13 @@ def run_exsearch_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer sort col 0", 20)
         _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small .* sort=name ', 20)
         mark = _log_size(log)
-        mon.click(500, 222)
+        mon.click(660, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 3", 20)
         mark = _log_size(log)
-        mon.click(600, 222)
+        mon.click(550, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 2", 20)
         mark = _log_size(log)
-        mon.click(700, 222)
+        mon.click(400, 222)
         _settings_wait_after(log, mark, r"wm: explorer sort col 1", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-exsearch-tri.png")
@@ -33021,14 +33167,14 @@ def run_expl86_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
         time.sleep(0.4)
 
-        # 5) Bascule Details / Grandes icones dans la barre d'outils.
+        # 5) Bascule Details / Tuiles dans la barre d'outils.
         mark = _log_size(log)
         mon.click(650, 109)
-        _settings_wait_after(log, mark, r"wm: explorer view toggle grandes icones", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view toggle tuiles", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 3", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name tuiles", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-expl86-grandes-icones.png")
+        _shot_png(mon, "/tmp/wc-expl86-tuiles.png")
         mark = _log_size(log)
         mon.click(575, 109)
         _settings_wait_after(log, mark, r"wm: explorer view toggle details", 20)
@@ -33043,7 +33189,7 @@ def run_expl86_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.2)
         mark = _log_size(log)
-        mon.click(484, 222)              # Taille
+        mon.click(660, 222)              # Taille
         _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.3)
@@ -33054,7 +33200,7 @@ def run_expl86_scenario(iso, shot=None):
             raise SystemExit("expl86: size sort wrong: %r" % names)
         _shot_png(mon, "/tmp/wc-expl86-tri.png")
         mark = _log_size(log)
-        mon.click(784, 222)              # Date
+        mon.click(400, 222)              # Date de modification
         _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.2)
