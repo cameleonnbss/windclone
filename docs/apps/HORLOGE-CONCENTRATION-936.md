@@ -1,5 +1,7 @@
 # Horloge — sessions de concentration (0.1.936, issue #422)
 
+Base : main 0.1.933 (`fbe0b34a`). Version montée à **0.1.936**.
+
 ## État avant
 
 L'application Horloge (`src/kernel/ui/apps/clockwin.c`) a quatre onglets :
@@ -30,7 +32,7 @@ persistance) n'existaient pas.
 python3 tools/qemu/w11904.py windclone-0.1.936.iso
 ```
 
-ISO 0.1.936 construite localement (`make -j4`, 175 087 616 octets), disque
+ISO 0.1.936 construite localement (`make -j4`, 184 573 952 octets), disque
 neuf, deux démarrages TCG :
 
 1. Horloge > Concentration : `clock: focus loaded dur=900 rem=900 state=0 sessions=0`,
