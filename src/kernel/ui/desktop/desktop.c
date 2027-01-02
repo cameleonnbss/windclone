@@ -10365,6 +10365,7 @@ int desktop_key_char(int ch)
             strcmp(line, "write") != 0 && strcmp(line, "media") != 0 &&
             strcmp(line, "store") != 0 && strcmp(line, "terminal") != 0 &&
             strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
+            strcmp(line, "imgview") != 0 && strcmp(line, "photos") != 0 &&
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
@@ -10455,6 +10456,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
                 serial_write("shell: running 'eventlog' from the prompt\n");
                 desktop_open_eventlog();
+            } else if (strcmp(line, "imgview") == 0 || strcmp(line, "photos") == 0) {
+                serial_write("shell: running 'imgview' from the prompt\n");
+                desktop_open_photo(NULL);
             } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
                 serial_write("shell: running 'control' from the prompt\n");
                 open_fixed(WIN_CONTROL);

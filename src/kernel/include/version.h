@@ -195,5 +195,9 @@
  * propre, long = coupure nette), sync de tous les FS dont ext2, arret des
  * services et demontage, message « Arret de WindClone... », confirmation du
  * menu Demarrer ; scenarios QEMU acpioff et acpireboot. */
-#define WC_VERSION "0.1.934"
+/* 0.1.942 : Photos : lecture reelle des metadonnees EXIF (fabricant, modele,
+ * date de prise, tags Make/Model/DateTime/DateTimeOriginal de l'APP1) en plus
+ * des dimensions, du format, de la taille et de la date du fichier ; journal
+ * photo: exif et panneau d'informations agrandi. */
+#define WC_VERSION "0.1.942"
 #endif

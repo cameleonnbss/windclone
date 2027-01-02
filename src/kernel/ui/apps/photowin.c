@@ -313,11 +313,88 @@ static int decode_jpg(const uint8_t *d, int len)
     return w * 65536 + h;
 }
 
+static char exif_make[32];
+static char exif_model[32];
+static char exif_date[24];
+
+static uint16_t exif_rd16(const uint8_t *p, int le)
+{
+    return le ? (uint16_t)(p[0] | ((uint16_t)p[1] << 8))
+              : (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static uint32_t exif_rd32(const uint8_t *p, int le)
+{
+    return le ? ((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24))
+              : (((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]);
+}
+
+static void exif_copy_ascii(const uint8_t *t, int tlen, uint32_t off, uint32_t cnt, char *out, int cap)
+{
+    if (off >= (uint32_t)tlen || cap < 2) return;
+    int n = 0;
+    for (uint32_t i = 0; i < cnt && off + i < (uint32_t)tlen && n < cap - 1; i++) {
+        uint8_t c = t[off + i];
+        if (c == 0) break;
+        if (c < 32 || c > 126) c = ' ';
+        out[n++] = (char)c;
+    }
+    out[n] = '\0';
+}
+
+static void exif_parse_ifd(const uint8_t *t, int tlen, uint32_t off, int le, int is_exif)
+{
+    if (off == 0 || off + 2 > (uint32_t)tlen) return;
+    uint16_t n = exif_rd16(t + off, le);
+    uint32_t p = off + 2;
+    for (uint16_t i = 0; i < n; i++, p += 12) {
+        if (p + 12 > (uint32_t)tlen) break;
+        uint16_t tag = exif_rd16(t + p, le);
+        uint16_t type = exif_rd16(t + p + 2, le);
+        uint32_t cnt = exif_rd32(t + p + 4, le);
+        if (is_exif) {
+            if (tag == 0x9003 && type == 2) {
+                uint32_t o = cnt <= 4 ? p + 8 : exif_rd32(t + p + 8, le);
+                exif_copy_ascii(t, tlen, o, cnt, exif_date, (int)sizeof exif_date);
+            }
+        } else {
+            if (tag == 0x010F && type == 2) {
+                uint32_t o = cnt <= 4 ? p + 8 : exif_rd32(t + p + 8, le);
+                exif_copy_ascii(t, tlen, o, cnt, exif_make, (int)sizeof exif_make);
+            } else if (tag == 0x0110 && type == 2) {
+                uint32_t o = cnt <= 4 ? p + 8 : exif_rd32(t + p + 8, le);
+                exif_copy_ascii(t, tlen, o, cnt, exif_model, (int)sizeof exif_model);
+            } else if (tag == 0x0132 && type == 2 && !exif_date[0]) {
+                uint32_t o = cnt <= 4 ? p + 8 : exif_rd32(t + p + 8, le);
+                exif_copy_ascii(t, tlen, o, cnt, exif_date, (int)sizeof exif_date);
+            } else if (tag == 0x8769 && type == 4) {
+                exif_parse_ifd(t, tlen, exif_rd32(t + p + 8, le), le, 1);
+            }
+        }
+    }
+}
+
+static void exif_parse_app1(const uint8_t *d, int len)
+{
+    if (len < 20 || d[0] != 'E' || d[1] != 'x' || d[2] != 'i' || d[3] != 'f') return;
+    const uint8_t *t = d + 6;
+    int tlen = len - 6;
+    int le;
+    if (t[0] == 'I' && t[1] == 'I') le = 1;
+    else if (t[0] == 'M' && t[1] == 'M') le = 0;
+    else return;
+    if (exif_rd16(t + 2, le) != 42) return;
+    uint32_t ifd0 = exif_rd32(t + 4, le);
+    exif_parse_ifd(t, tlen, ifd0, le, 0);
+}
+
 static void jpeg_meta_parse(const uint8_t *d, int len)
 {
     jpg_bits = 0; jpg_comp = 0;
+    exif_make[0] = '\0'; exif_model[0] = '\0'; exif_date[0] = '\0';
     if (len < 4 || d[0] != 0xFF || d[1] != 0xD8) return;
     int i = 2;
+    int got_sof = 0;
     while (i + 4 < len) {
         if (d[i] != 0xFF) { i++; continue; }
         uint8_t m = d[i + 1];
@@ -325,13 +402,16 @@ static void jpeg_meta_parse(const uint8_t *d, int len)
         if (m == 0xD9 || m == 0xDA) break;
         int seg = (d[i + 2] << 8) | d[i + 3];
         if (seg < 2) break;
-        if ((m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) ||
-            (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF)) {
+        if (m == 0xE1 && i + 4 + seg <= len) {
+            exif_parse_app1(d + i + 4, seg - 2);
+        }
+        if (!got_sof && ((m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) ||
+            (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF))) {
             if (i + 9 < len) {
                 jpg_bits = d[i + 4];
                 jpg_comp = d[i + 9];
             }
-            break;
+            got_sof = 1;
         }
         i += 2 + seg;
     }
@@ -662,6 +742,15 @@ static int load_current(void)
     serial_write(meta_date);
     serial_write(" mtime=");
     serial_write_dec(it->mtime);
+    serial_write("\n");
+    serial_write("photo: exif ");
+    serial_write(it->path);
+    serial_write(" make=");
+    serial_write(exif_make[0] ? exif_make : "inconnu");
+    serial_write(" model=");
+    serial_write(exif_model[0] ? exif_model : "inconnu");
+    serial_write(" date=");
+    serial_write(exif_date[0] ? exif_date : "inconnue");
     serial_write("\n");
     serial_write("photo: status ");
     serial_write(it->name);
@@ -1787,7 +1876,7 @@ void photowin_draw(int x, int y, int w, int h)
 
     /* Info overlay */
     if (info_open) {
-        int ix = ax + 12, iy = ay + 12, iw = w - 60 < 420 ? w - 60 : 420, ih = 168;
+        int ix = ax + 12, iy = ay + 12, iw = w - 60 < 420 ? w - 60 : 420, ih = 228;
         if (iw < 180) iw = 180;
         w11_panel(ix, iy, iw, ih, 8);
         gfx_text_ui_bold(ix + 12, iy + 10, tr("photos_info_title"), w11_ink());
@@ -1837,6 +1926,22 @@ void photowin_draw(int x, int y, int w, int h)
         for (int i = 0; meta_date[i] && dn < 60; i++) dl[dn++] = meta_date[i];
         dl[dn] = '\0';
         gfx_text_ui(ix + 12, iy + 136, dl, w11_muted());
+        char el[128]; int en = 0;
+        const char *ep = "Appareil : ";
+        while (*ep && en < 60) el[en++] = *ep++;
+        const char *mk = exif_make[0] ? exif_make : "inconnu";
+        while (*mk && en < 90) el[en++] = *mk++;
+        if (exif_model[0]) { el[en++] = ' '; const char *mo = exif_model; while (*mo && en < 110) el[en++] = *mo++; }
+        el[en] = '\0';
+        gfx_text_ui_ellipsis(ix + 12, iy + 158, el, iw - 24, w11_ink());
+        el[0] = '\0'; en = 0;
+        ep = "Prise : ";
+        while (*ep && en < 40) el[en++] = *ep++;
+        const char *ed = exif_date[0] ? exif_date : "inconnue";
+        while (*ed && en < 100) el[en++] = *ed++;
+        el[en] = '\0';
+        gfx_text_ui_ellipsis(ix + 12, iy + 178, el, iw - 24, w11_muted());
+        gfx_text_ui_ellipsis(ix + 12, iy + 198, meta_desc[0] ? meta_desc : fmt_name(img_fmt), iw - 24, w11_muted());
     }
 
     /* Status bar */
