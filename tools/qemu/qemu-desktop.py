@@ -13581,14 +13581,14 @@ def _settings_quit(proc, mon):
             proc.kill()
 
 
-def _settings_boot(iso, disk, log, mon_path, qmp_path):
+def _settings_boot(iso, disk, log, mon_path, qmp_path, mem=512):
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
     proc = subprocess.Popen(
-        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+        ["qemu-system-x86_64", "-cdrom", iso, "-m", str(mem),
          "-display", "none", "-no-reboot",
          "-rtc", "base=2026-08-21T05:37:13,clock=vm",
          "-drive", "file=%s,format=raw" % disk,
@@ -13702,7 +13702,7 @@ def run_explorerview_scenario(iso, shot=None):
     log1, mon1, qmp1 = ("/tmp/wc-explorerview-boot1.log",
                         "/tmp/wc-explorerview-boot1-mon",
                         "/tmp/wc-explorerview-boot1-qmp")
-    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1, mem=768)
     try:
         # Real VFS files with distinct sizes and modification dates. The
         # folder lives under /tmp (not Documents) so the legacy
@@ -13870,7 +13870,7 @@ def run_explorerview_scenario(iso, shot=None):
     log2, mon2, qmp2 = ("/tmp/wc-explorerview-boot2.log",
                         "/tmp/wc-explorerview-boot2-mon",
                         "/tmp/wc-explorerview-boot2-qmp")
-    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2, mem=768)
     try:
         mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log2, r"wm: explorer opened", 30)
@@ -13896,7 +13896,7 @@ def run_explorerview_scenario(iso, shot=None):
     log3, mon3, qmp3 = ("/tmp/wc-explorerview-boot3.log",
                         "/tmp/wc-explorerview-boot3-mon",
                         "/tmp/wc-explorerview-boot3-qmp")
-    proc3, mon3, W3, H3 = _settings_boot(iso, disk, log3, mon3, qmp3)
+    proc3, mon3, W3, H3 = _settings_boot(iso, disk, log3, mon3, qmp3, mem=768)
     try:
         mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log3, r"wm: explorer opened", 30)
