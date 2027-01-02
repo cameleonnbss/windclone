@@ -30,6 +30,8 @@
 #include "paging.h"
 #include "serial.h"
 #include "pci.h"
+#include "vesa.h"
+#include "sysinfo.h"
 
 /* Where we map the device buffer. Any low address we own will do; keeping
  * it away from the heap (0x4000000000) and userland (4-8 MiB) matters. */
@@ -71,6 +73,7 @@ static int second_res = 0;          /* 0=800x600, 1=1024x768, 2=1280x720 */
 static int primary_screen = 0;
 static uint64_t bb_bytes = 0;
 static volatile uint8_t *bochs_mmio = NULL;
+static uint64_t primary_phys = 0;
 
 static const int second_res_w[3] = { 800, 1024, 1280 };
 static const int second_res_h[3] = { 600, 768, 720 };
@@ -307,6 +310,7 @@ int gfx_init(uint64_t hhdm_offset)
     uint64_t vaddr = (uint64_t)f->address;
     uint64_t paddr = (hhdm_offset != 0 && vaddr >= hhdm_offset) ? vaddr - hhdm_offset : vaddr;
     uint64_t bytes = (uint64_t)f->pitch * f->height;
+    primary_phys = paddr;
 
     for (uint64_t off = 0; off < bytes; off += 4096)
         paging_map_page(FB_VIRT + off, paddr + off, PTE_WRITE | PTE_PCD);
@@ -332,6 +336,38 @@ int gfx_init(uint64_t hhdm_offset)
     cl_y1 = height;
     bb_bytes = 0;
 
+    vesa_init(width, height);
+    {
+        const char *cl = wc_boot_cmdline();
+        while (cl != NULL && *cl) {
+            while (*cl == ' ' || *cl == '\t') cl++;
+            if (!*cl) break;
+            const char *tok = cl;
+            while (*cl && *cl != ' ' && *cl != '\t') cl++;
+            if (cl - tok > 5 && tok[0] == 'v' && tok[1] == 'e' && tok[2] == 's' &&
+                tok[3] == 'a' && tok[4] == '=') {
+                const char *p = tok + 5;
+                int w = 0, h = 0;
+                while (*p >= '0' && *p <= '9' && p < tok + 5 + 5) { w = w * 10 + (*p - '0'); p++; }
+                if (*p == 'x' || *p == 'X') {
+                    p++;
+                    while (*p >= '0' && *p <= '9' && p < cl) { h = h * 10 + (*p - '0'); p++; }
+                }
+                if (w > 0 && h > 0 && p == cl) {
+                    if (gfx_set_mode(w, h) == 0) {
+                        serial_write("vesa: boot mode via cmdline ");
+                        serial_write_dec((uint64_t)w);
+                        serial_write("x");
+                        serial_write_dec((uint64_t)h);
+                        serial_write("\n");
+                    } else {
+                        serial_write("vesa: boot mode rejected\n");
+                    }
+                }
+            }
+        }
+    }
+
     serial_write("gfx: framebuffer_count ");
     serial_write_dec(framebuffer_request.response->framebuffer_count);
     serial_write("\n");
@@ -340,13 +376,66 @@ int gfx_init(uint64_t hhdm_offset)
     serial_write("x");
     serial_write_dec((uint64_t)height);
     serial_write(" bpp=32 pitch=");
-    serial_write_dec(f->pitch);
+    serial_write_dec((uint64_t)stride_px * 4);
     serial_write(" physical=");
     serial_write_hex(paddr);
     serial_write("\n");
     gfx_detect_second();
     return 0;
 }
+
+/* Change la résolution à chaud (Paramètres ou cmdline vesa=WxH).
+ * Le framebuffer physique ne bouge pas : on remappe les pages de la nouvelle
+ * taille, on met à jour la géométrie et le back buffer. */
+int gfx_set_mode(int w, int h)
+{
+    if (fb == NULL || !vesa_available()) return -1;
+    if (w < 640 || h < 480) return -1;
+    uint64_t bytes = (uint64_t)w * (uint64_t)h * 4;
+    if (bytes > (16ULL << 20)) return -1;
+    if (vesa_set_mode(w, h) != 0) return -1;
+    for (uint64_t off = 0; off < bytes; off += 4096)
+        paging_map_page(FB_VIRT + off, primary_phys + off, PTE_WRITE | PTE_PCD);
+    width = w;
+    height = h;
+    stride_px = (uint32_t)w;
+    gphys[0].fb = fb;
+    gphys[0].w = w;
+    gphys[0].h = h;
+    gphys[0].stride = stride_px;
+    screens_layout();
+    if (bb != NULL) {
+        uint32_t *nb = (uint32_t *)kmalloc((size_t)width * (size_t)height * 4);
+        if (nb != NULL) {
+            kfree(bb);
+            bb = nb;
+            bb_bytes = (uint64_t)width * (uint64_t)height * 4;
+            tgt = bb;
+        } else {
+            bb = NULL;
+            bb_bytes = 0;
+            tgt = NULL;
+        }
+    }
+    tgt_stride = (int)stride_px;
+    tgt_w = width;
+    tgt_h = height;
+    cl_x0 = cl_y0 = 0;
+    cl_x1 = width;
+    cl_y1 = height;
+    serial_write("gfx: mode ");
+    serial_write_dec((uint64_t)width);
+    serial_write("x");
+    serial_write_dec((uint64_t)height);
+    serial_write(" via ");
+    serial_write(vesa_backend());
+    serial_write("\n");
+    return 0;
+}
+
+int gfx_hw_cursor_available(void) { return vesa_hw_cursor_available(); }
+void gfx_hw_cursor_move(int x, int y) { vesa_hw_cursor_move(x, y); }
+void gfx_hw_cursor_show(int on) { vesa_hw_cursor_show(on); }
 
 void gfx_pixel(int x, int y, uint32_t rgb)
 {

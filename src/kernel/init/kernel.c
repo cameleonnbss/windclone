@@ -421,6 +421,9 @@ void kmain_c(void)
      * Phase 8: if the bootloader handed us a linear framebuffer, that is
      * what the screen is actually showing, so the text plane must NOT
      * re-program the CRTC into text mode behind our back. */
+    wc_set_boot_cmdline(cmdline_request.response != NULL &&
+                        cmdline_request.response->cmdline != NULL
+                        ? cmdline_request.response->cmdline : "");
     int gfx_up = (gfx_init(hhdm_request.response->offset) == 0);
     perf_mark("gfx");
     vga_init((void *)(uintptr_t)0xB8000, gfx_up ? 0 : 1);
@@ -433,9 +436,6 @@ void kmain_c(void)
 
     /* 4. Console: serial is the ground truth, VGA the friendly face. */
     serial_write("step: console ready\n");
-    wc_set_boot_cmdline(cmdline_request.response != NULL &&
-                        cmdline_request.response->cmdline != NULL
-                        ? cmdline_request.response->cmdline : "");
     if (wc_boot_cmdline()[0]) {
         serial_write("boot: cmdline ");
         serial_write(wc_boot_cmdline());

@@ -1601,6 +1601,19 @@ static int cursor_shape_id(int mask)
     }
 }
 
+/* Curseur matériel SVGA s'il est disponible : on ne peint plus la flèche
+ * dans le back buffer, on déplace le curseur du contrôleur. Sinon on garde le
+ * curseur logiciel historique. */
+static void desktop_cursor_out(int mx, int my, int cur_mask)
+{
+    if (gfx_hw_cursor_available()) {
+        if (wincraft_captures_mouse()) gfx_hw_cursor_show(0);
+        else gfx_hw_cursor_move(mx, my);
+        return;
+    }
+    if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
+}
+
 /* One title-bar button, painted from its index. BTN_CLOSE lights the same red
  * the operating system people run shows on hover; the other two are neutral
  * chrome that only lifts a shade when the pointer is over them. */
@@ -20317,7 +20330,7 @@ void desktop_frame(void)
         gfx_text_ui_bold(px + 20, py + 20, "Controle de compte", C_INK);
         gfx_text_ui(px + 20, py + 50, uac_action, C_INK);
         gfx_text_ui(px + 20, py + 74, "Oui (O) / Non (N)", C_MUTED);
-        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        desktop_cursor_out(mx, my, cur_mask);
         if (full) gfx_flip();
         prev_mx = mx; prev_my = my; painted_once = 1;
         return;
@@ -20329,7 +20342,7 @@ void desktop_frame(void)
             draw_login(W, H);
         }
         draw_system_banner(W);
-        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        desktop_cursor_out(mx, my, cur_mask);
         if (full)
             gfx_flip();
         prev_mx = mx;
@@ -20339,7 +20352,7 @@ void desktop_frame(void)
     }
     if (install_active) {
         installer_draw(W, H);
-        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        desktop_cursor_out(mx, my, cur_mask);
         if (full)
             gfx_flip();
         prev_mx = mx;
@@ -20487,7 +20500,7 @@ void desktop_frame(void)
         gfx_text_ui_bold(26, 20, mzb, C_WHITE);
     }
     draw_system_banner(W);
-    if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
+    desktop_cursor_out(mx, my, cur_mask);
     dnd_draw_cursor_badge(mx, my);
         if (!partial_comp) {
             area = gfx_flip();

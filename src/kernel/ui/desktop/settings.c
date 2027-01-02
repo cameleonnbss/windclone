@@ -6532,11 +6532,13 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             if (mx >= bx && mx < bx + 232 && my >= rby && my < rby + 34) {
                 setting_res = i;
                 settings_save();
+                int mode_ok = (gfx_set_mode(display_res_w[i], display_res_h[i]) == 0);
+                if (mode_ok) desktop_request_paint();
                 serial_write("settings: resolution ");
                 serial_write_dec((uint64_t)display_res_w[i]);
                 serial_write("x");
                 serial_write_dec((uint64_t)display_res_h[i]);
-                serial_write("\n");
+                serial_write(mode_ok ? " hot\n" : "\n");
                 return 1;
             }
         }
