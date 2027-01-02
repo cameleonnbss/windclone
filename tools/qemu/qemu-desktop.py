@@ -16438,6 +16438,71 @@ def run_unixjobs_scenario(iso, shot=None):
     print("    ok: unixjobs -> interactive job control + Ctrl+Z + validator")
 
 
+def run_unixtrash_scenario(iso, shot=None):
+    """Trash scenario (0.1.924): trashes a file and a complete directory from
+    the desktop terminal, checks both left their original place, lists the
+    bin, restores both items, compares the restored file and directory tree
+    byte-for-byte with rootfs/tmp/unixtrash.sh, trashes a throwaway file,
+    empties the bin with confirmation, checks an empty bin succeeds and a
+    missing item number is refused cleanly."""
+    disk = _fresh_disk("unixtrash")
+    log, monp, qmpp = ("/tmp/wc-unixtrash.log", "/tmp/wc-unixtrash-mon",
+                       "/tmp/wc-unixtrash-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mon.type_fast("sh\n")
+        time.sleep(1.2)
+
+        def send(text, settle=0.4):
+            mon.type_fast(text)
+            time.sleep(settle)
+
+        send("echo hello-trash > /tmp/wc_unixtrash_want_file\n")
+        send("echo root-content > /tmp/wc_unixtrash_want_root\n")
+        send("echo deep-content > /tmp/wc_unixtrash_want_sub\n")
+        send("cat /tmp/wc_unixtrash_want_file > /tmp/wc_unixtrash_file\n")
+        send("mkdir -p /tmp/wc_unixtrash_tree/sub\n")
+        send("cat /tmp/wc_unixtrash_want_root > /tmp/wc_unixtrash_tree/root.txt\n")
+        send("cat /tmp/wc_unixtrash_want_sub > /tmp/wc_unixtrash_tree/sub/deep.bin\n")
+
+        send("rm /tmp/wc_unixtrash_file\n")
+        send("rm -r /tmp/wc_unixtrash_tree\n")
+        send("[ -e /tmp/wc_unixtrash_file ]; echo $? > /tmp/wc_unixtrash_file_gone\n")
+        send("[ -e /tmp/wc_unixtrash_tree ]; echo $? > /tmp/wc_unixtrash_tree_gone\n")
+
+        send("trash list > /tmp/wc_unixtrash_list 2>&1; echo $? > /tmp/wc_unixtrash_list_rc\n")
+        send("ls /Corbeille > /tmp/wc_unixtrash_binlist 2>&1\n")
+
+        send("trash restore 2 > /tmp/wc_unixtrash_restore_tree 2>&1; echo $? > /tmp/wc_unixtrash_restore_tree_rc\n")
+        send("trash restore 1 > /tmp/wc_unixtrash_restore_file 2>&1; echo $? > /tmp/wc_unixtrash_restore_file_rc\n")
+        send("trash list > /tmp/wc_unixtrash_list_after 2>&1\n")
+
+        send("echo throwaway > /tmp/wc_unixtrash_throw\n")
+        send("rm /tmp/wc_unixtrash_throw\n")
+        send("echo y | trash empty > /tmp/wc_unixtrash_empty 2>&1; echo $? > /tmp/wc_unixtrash_empty_rc\n")
+        send("echo y | trash empty > /tmp/wc_unixtrash_empty2 2>&1; echo $? > /tmp/wc_unixtrash_empty2_rc\n")
+        send("trash list > /tmp/wc_unixtrash_list_empty 2>&1\n")
+        send("[ -e /tmp/wc_unixtrash_throw ]; echo $? > /tmp/wc_unixtrash_throw_gone\n")
+        send("ls /Corbeille > /tmp/wc_unixtrash_binlist_empty 2>&1\n")
+        send("trash restore 99 > /tmp/wc_unixtrash_bad 2>&1; echo $? > /tmp/wc_unixtrash_bad_rc\n")
+
+        mark = len(read_log())
+        send("sh /tmp/unixtrash.sh\n", 0.4)
+        wait_serial_after(mark, r"unixtrash: ALL OK", 20)
+        time.sleep(0.4)
+        send("exit\n", 0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixtrash -> rm to /Corbeille + trash list/restore/empty + byte-exact validator")
+
+
 def run_unixedit_scenario(iso, shot=None):
     """Editor scenario (0.1.923): runs `/bin/edit` in the desktop terminal,
     types three lines, saves with Ctrl+O + y, quits with Ctrl+X, reads the
@@ -38023,6 +38088,9 @@ def main():
     if sc == "unixedit":
         run_unixedit_scenario(iso, shot)
         return
+    if sc == "unixtrash":
+        run_unixtrash_scenario(iso, shot)
+        return
     if sc == "unixcu2":
         run_unix770_scenario(iso, shot, sc, "unixcu2.sh",
                              r"unixcu2: ALL OK", 120)
@@ -38338,6 +38406,7 @@ def main():
             ("unixsh4", lambda i, s=None: run_unixsh4_scenario(i, s)),
             ("unixjobs", lambda i, s=None: run_unixjobs_scenario(i, s)),
             ("unixedit", lambda i, s=None: run_unixedit_scenario(i, s)),
+            ("unixtrash", lambda i, s=None: run_unixtrash_scenario(i, s)),
             ("unixcu2", lambda i, s=None: run_unix770_scenario(i, s, "unixcu2", "unixcu2.sh", r"unixcu2: ALL OK", 120)),
             ("unixmem2", lambda i, s=None: run_unix770_scenario(i, s, "unixmem2", "unixmem2.sh", r"unixmem2: ALL OK", 180)),
             ("smp2", lambda i, s=None: run_unix770_scenario(i, s, "smp2", "smp2.sh", r"smp2: ALL OK", 180, mem=1024, smp=2)),

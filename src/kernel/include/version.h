@@ -171,5 +171,5 @@
  * Content-Type, telnetd avec login sur /etc/shadow puis shell, ss et netstat
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
-#define WC_VERSION "0.1.925"
+#define WC_VERSION "0.1.926"
 #endif
