@@ -495,7 +495,12 @@ static char drag_file[128];
 static int drag_file_active = 0;
 static int dnd_src_inst = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
+static int drag_grab_x, drag_grab_y, drag_grab_w; /* maximised restore under cursor */
+static int drag_cancel_win, drag_cancel_x, drag_cancel_y, drag_cancel_w, drag_cancel_h;
+static int drag_cancel_snap, drag_cancel_max;
 static int resizing, resize_win, resize_mask, resize_changed;
+static int resize_cancel_x, resize_cancel_y, resize_cancel_w, resize_cancel_h;
+static int resize_cancel_snap, resize_cancel_max;
 static int prev_left;
 /* The last title-bar press, kept only to recognise the second press of a
  * double-click: which window, which tick, and where. -1 means no candidate,
@@ -505,6 +510,11 @@ static int dbl_id = -1;
 static int dbl_snapped = 0;
 static uint64_t dbl_tick;
 static int dbl_x, dbl_y;
+/* Double-click recognition on a resize border: a second press on the same
+ * edge is swallowed so a border never maximises or restarts a resize. */
+static int edge_dbl_id = -1;
+static uint64_t edge_dbl_tick;
+static int edge_dbl_x, edge_dbl_y;
 
 /* Defined with the input code below; the system-key handler lives above it and
  * Win+D is the same action as the start menu's "show desktop" row. */
@@ -653,6 +663,7 @@ static int magnify_last_left = -1, magnify_last_top = -1, magnify_last_zoom = -1
 static int secure_open = 0;
 static int power_confirm = 0; /* 0 none, 1 reboot, 2 shutdown */
 static int shutdown_box = 0; /* Alt+F4 on desktop */
+static int shutdown_sel = 0; /* 0 Arreter, 1 Redemarrer, 2 Annuler */
 static int tv_open, prev_tv_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
@@ -734,6 +745,7 @@ static const char *const cursor_shape[] = {
 /* Raising is a rotation: the focused window is always the last one drawn. */
 static void raise_window(int id)
 {
+    int old_top = order[WIN_TOTAL - 1];
     serial_write("wm: window raised pid ");
     serial_write_dec((uint64_t)(id >= 0 && id < WIN_TOTAL ? wins[id].pid : 0));
     serial_write("\n");
@@ -746,6 +758,11 @@ static void raise_window(int id)
         for (int j = i; j < WIN_TOTAL - 1; j++)
             order[j] = order[j + 1];
         order[WIN_TOTAL - 1] = id;
+        if (old_top != id && id >= 0 && id < WIN_TOTAL) {
+            serial_write("wm: active window '");
+            serial_write(wins[id].title ? wins[id].title : "");
+            serial_write("' border=accent shadow=strong\n");
+        }
         return;
     }
 }
@@ -4866,7 +4883,11 @@ static void draw_window(struct window *w, int front)
     int mx = mouse_x();
     int my = mouse_y();
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
-    uint32_t border = console ? gfx_rgb(0x2B, 0x36, 0x48) : C_CHROME_EDGE;
+    /* The active window carries the accent border and a deeper drop shadow;
+     * inactive windows keep the quiet grey edge and a lighter shadow, so the
+     * front window reads at a glance. */
+    uint32_t border = console ? (front ? gfx_rgb(0x3C, 0x8C, 0xD8) : gfx_rgb(0x2B, 0x36, 0x48))
+                              : (front ? C_ACCENT : C_CHROME_EDGE);
     /* The compositor supplies the blurred local backdrop. High contrast turns
      * Mica off: windows then keep a solid themed body and a solid caption. */
     int mica_ok = !gfx_contrast_on();
@@ -4886,7 +4907,8 @@ static void draw_window(struct window *w, int front)
          * shadow; anything else recomposes the soft falloff around the frame. */
         if (!(cx >= w->x && cy >= w->y && cx + cw <= w->x + w->w &&
               cy + ch <= w->y + w->h))
-            gfx_shadow_round(w->x, w->y, w->w, w->h, WIN_RADIUS, 24, 8, 170);
+            gfx_shadow_round(w->x, w->y, w->w, w->h, WIN_RADIUS,
+                             front ? 30 : 18, front ? 11 : 5, front ? 205 : 105);
     }
 
     /* Windows 11 corners: a rounded body with a one-pixel edge that follows the
@@ -8014,6 +8036,12 @@ enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT
 
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
+/* Application menu (F10 / Alt tap) and keyboard Move/Size from the window
+ * system menu. Both are WM overlays tied to one window. */
+static int appmenu_open, appmenu_win, appmenu_sel;
+static int sysmenu_mode;      /* 0 none, 1 Deplacer, 2 Taille */
+static int sysmenu_win;
+static int sysmenu_ox, sysmenu_oy, sysmenu_ow, sysmenu_oh, sysmenu_osnap, sysmenu_omax;
 static int ctx_x, ctx_y;
 static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
 static int ctx_sel = -1;      /* ligne selectionnee au clavier (fleches) */
@@ -8055,6 +8083,8 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP)
         return 10;
     if (ctx_kind == CTX_TASKBAR)
+        return 6;
+    if (ctx_kind == CTX_TITLE)
         return 6;
     return 5;
 }
@@ -8124,11 +8154,11 @@ static const char *ctx_label(int row)
     }
     if (ctx_kind == CTX_TITLE) {
         switch (row) {
-        case 0: return tr("Déplacer");
-        case 1: return tr("Taille");
-        case 2: return tr("reduire");
-        case 3: return (wins[ctx_win].max || wins[ctx_win].snap)
-                       ? tr("Restaurer") : tr("Agrandir");
+        case 0: return tr("Restaurer");
+        case 1: return tr("Déplacer");
+        case 2: return tr("Taille");
+        case 3: return tr("reduire");
+        case 4: return tr("Agrandir");
         default: return tr("Fermer");
         }
     }
@@ -8212,7 +8242,7 @@ static int ctx_row_at(int mx, int my)
 /* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
 int desktop_ctx_menu_open(void)
 {
-    return ctx_open || quicklink_open || tb_ctx_open;
+    return ctx_open || quicklink_open || tb_ctx_open || appmenu_open || sysmenu_mode != 0;
 }
 
 static void ctx_place(int mx, int my, int W, int H)
@@ -8914,9 +8944,130 @@ static void ctx_sub_act(int item, int W, int H)
     painted_once = 0;
 }
 
+/* Keyboard Move/Size from the window system menu (Alt+Space): arrows move or
+ * resize by 16 px, Entree commits and Echap puts the original rect back. */
+static void sysmenu_begin(int id, int mode)
+{
+    if (id < 0 || id >= WIN_TOTAL || !wins[id].open)
+        return;
+    struct window *w = &wins[id];
+    sysmenu_mode = mode;
+    sysmenu_win = id;
+    sysmenu_ox = w->x; sysmenu_oy = w->y;
+    sysmenu_ow = w->w; sysmenu_oh = w->h;
+    sysmenu_osnap = w->snap; sysmenu_omax = w->max;
+    serial_write(mode == 1 ? "wm: system menu move start\n"
+                           : "wm: system menu size start\n");
+    klog(mode == 1 ? "wm: system menu move start"
+                   : "wm: system menu size start");
+    painted_once = 0;
+}
+
+static void sysmenu_end(int commit)
+{
+    if (!sysmenu_mode)
+        return;
+    int id = sysmenu_win;
+    int mode = sysmenu_mode;
+    if (!commit && id >= 0 && id < WIN_TOTAL && wins[id].open) {
+        struct window *w = &wins[id];
+        w->x = sysmenu_ox; w->y = sysmenu_oy;
+        w->w = sysmenu_ow; w->h = sysmenu_oh;
+        w->snap = sysmenu_osnap; w->max = sysmenu_omax;
+    }
+    sysmenu_mode = 0;
+    if (mode == 1)
+        serial_write(commit ? "wm: system menu move done\n"
+                            : "wm: system menu move cancelled\n");
+    else
+        serial_write(commit ? "wm: system menu size done\n"
+                            : "wm: system menu size cancelled\n");
+    klog(mode == 1 ? (commit ? "wm: system menu move done"
+                            : "wm: system menu move cancelled")
+                   : (commit ? "wm: system menu size done"
+                            : "wm: system menu size cancelled"));
+    if (commit)
+        desktop_persist_windows();
+    painted_once = 0;
+}
+
 static void ctx_act(int row, int W, int H)
 {
     if (ctx_row_disabled(row)) {
+        painted_once = 0;
+        return;
+    }
+    if (ctx_kind == CTX_TITLE) {
+        int id = ctx_win;
+        ctx_close();
+        if (id < 0 || id >= WIN_TOTAL || !wins[id].open)
+            return;
+        struct window *w = &wins[id];
+        if (row == 0) {
+            if (w->max) {
+                set_maximised(w, 0, W, H);
+            } else if (w->snap != SNAP_NONE) {
+                w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
+                w->snap = SNAP_NONE;
+                klog("wm: window restored");
+            }
+            serial_write("wm: system menu restore '");
+            serial_write(w->title ? w->title : "");
+            serial_write("'\n");
+            serial_write("wm: title rect ");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->y);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->w);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->h);
+            serial_write("\n");
+            klog("wm: system menu restore");
+            painted_once = 0;
+            return;
+        }
+        if (row == 1) { sysmenu_begin(id, 1); return; }
+        if (row == 2) { sysmenu_begin(id, 2); return; }
+        if (row == 3) {
+            w->min = 1;
+            w->anim_min = anim_clock();
+            w->paint_close = 0;
+            serial_write("wm: system menu minimise '");
+            serial_write(w->title ? w->title : "");
+            serial_write("'\n");
+            klog("wm: system menu minimise");
+            painted_once = 0;
+            return;
+        }
+        if (row == 4) {
+            if (!w->max)
+                set_maximised(w, 1, W, H);
+            serial_write("wm: system menu maximise '");
+            serial_write(w->title ? w->title : "");
+            serial_write("'\n");
+            serial_write("wm: title rect ");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->y);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->w);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->h);
+            serial_write("\n");
+            klog("wm: system menu maximise");
+            painted_once = 0;
+            return;
+        }
+        if (row == 5) {
+            serial_write("wm: system menu close '");
+            serial_write(w->title ? w->title : "");
+            serial_write("'\n");
+            klog("wm: system menu close");
+            close_window(id);
+            painted_once = 0;
+            return;
+        }
         painted_once = 0;
         return;
     }
@@ -9118,6 +9269,129 @@ static void draw_ctx(int W, int H)
             if (active)
                 gfx_text_ui(sx + CTX_SUB_W - 16, iy + 8, "•", C_ACCENT);
         }
+    }
+}
+
+/* --- application menu (F10 / Alt tap) ----------------------------------
+ * Windows activates the focused application's menu bar with F10 or a tap of
+ * Alt. WindClone applications draw their own toolbars, so the WM presents a
+ * compact menu bar under the title strip: Fichier, Edition, Affichage, Aide.
+ * Left/Right/Up/Down walk the entries, Entree runs the highlighted one and
+ * Echap closes the bar. */
+static const char *const appmenu_names[4] = {
+    "Fichier", "Édition", "Affichage", "Aide"
+};
+
+static int appmenu_bar_rect(int W, int H, int *bx, int *by, int *bw, int *bh)
+{
+    if (!appmenu_open || appmenu_win < 0 || appmenu_win >= WIN_TOTAL ||
+        !wins[appmenu_win].open || wins[appmenu_win].min)
+        return 0;
+    struct window *w = &wins[appmenu_win];
+    int x = w->x + 1, y = w->y + TITLE_H;
+    int ww = w->w - 2;
+    if (ww < 120) ww = w->w;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x + ww > W) ww = W - x;
+    if (y + 28 > H - TASKBAR_H) y = H - TASKBAR_H - 28;
+    if (y < 0) y = 0;
+    if (ww <= 4) return 0;
+    *bx = x; *by = y; *bw = ww; *bh = 28;
+    return 1;
+}
+
+static int appmenu_item_rect(int row, int W, int H, int *ix, int *iw)
+{
+    int bx, by, bw, bh;
+    if (!appmenu_bar_rect(W, H, &bx, &by, &bw, &bh))
+        return 0;
+    if (row < 0 || row > 3) return 0;
+    int x = bx + 8;
+    for (int i = 0; i < row; i++) {
+        int tw = gfx_text_ui_width(appmenu_names[i]) + 26;
+        x += tw;
+    }
+    int w = gfx_text_ui_width(appmenu_names[row]) + 26;
+    if (x + w > bx + bw - 4) return 0;
+    *ix = x; *iw = w;
+    return 1;
+}
+
+static void appmenu_close(void)
+{
+    if (!appmenu_open)
+        return;
+    appmenu_open = 0;
+    appmenu_win = -1;
+    appmenu_sel = 0;
+    serial_write("wm: app menu closed\n");
+    klog("wm: app menu closed");
+    painted_once = 0;
+}
+
+static void appmenu_open_for(int id, int W, int H)
+{
+    (void)W;
+    (void)H;
+    if (id < 0 || id >= WIN_TOTAL || !wins[id].open || wins[id].min)
+        return;
+    appmenu_open = 1;
+    appmenu_win = id;
+    appmenu_sel = 0;
+    serial_write("wm: app menu opened '");
+    serial_write(wins[id].title ? wins[id].title : "");
+    serial_write("'\n");
+    serial_write("wm: app menu row 0 ");
+    serial_write(appmenu_names[0]);
+    serial_write("\n");
+    klog("wm: app menu open");
+    painted_once = 0;
+}
+
+static void appmenu_activate(int row)
+{
+    if (row < 0 || row > 3) return;
+    serial_write("wm: app menu activate row ");
+    serial_write_dec((uint64_t)row);
+    serial_write(" ");
+    serial_write(appmenu_names[row]);
+    serial_write("\n");
+    klog("wm: app menu action %s", appmenu_names[row]);
+    appmenu_close();
+}
+
+static int appmenu_row_at(int mx, int my, int W, int H)
+{
+    int bx, by, bw, bh;
+    if (!appmenu_bar_rect(W, H, &bx, &by, &bw, &bh))
+        return -1;
+    if (my < by || my >= by + bh) return -1;
+    for (int i = 0; i < 4; i++) {
+        int ix, iw;
+        if (!appmenu_item_rect(i, W, H, &ix, &iw)) continue;
+        if (mx >= ix && mx < ix + iw) return i;
+    }
+    return -1;
+}
+
+static void draw_appmenu(int W, int H)
+{
+    int bx, by, bw, bh;
+    if (!appmenu_bar_rect(W, H, &bx, &by, &bw, &bh))
+        return;
+    gfx_shadow_round(bx, by, bw, bh, 4, 12, 5, 120);
+    gfx_round_rect(bx, by, bw, bh, 4, C_CHROME_EDGE);
+    gfx_round_rect(bx + 1, by + 1, bw - 2, bh - 2, 3, C_BODY);
+    for (int i = 0; i < 4; i++) {
+        int ix, iw;
+        if (!appmenu_item_rect(i, W, H, &ix, &iw))
+            continue;
+        if (i == appmenu_sel) {
+            gfx_round_rect(ix + 1, by + 3, iw - 2, bh - 6, 3, C_HOVER);
+            gfx_fill(ix + 8, by + bh - 4, iw - 16, 2, C_ACCENT);
+        }
+        gfx_text_ui(ix + 13, by + 7, appmenu_names[i], C_INK);
     }
 }
 
@@ -10882,7 +11156,26 @@ int desktop_typing(void)
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
                            desk_msg_open || desk_openwith ||
                            quicklink_open || power_screen || tb_ctx_open ||
+                           shutdown_box || appmenu_open || sysmenu_mode != 0 ||
                            fileclip_modal() || uac_open || app);
+}
+
+/* Tab switches windows when the focused window has no internal focus of its
+ * own: Explorer and Settings outside an edit field. Applications with a real
+ * editor or form (Bloc-notes, WordPad, Paint, terminal, contacts...) keep Tab
+ * for their own fields, so the byte keeps its old path there. */
+int desktop_tab_cycles(void)
+{
+    int f = focused();
+    if (f < 0 || !gfx_ready())
+        return 0;
+    if (desktop_typing())
+        return 0;
+    if (wins[f].kind == WIN_EXPLORER)
+        return !explorer_typing_inst(wins[f].ex_inst);
+    if (wins[f].kind == WIN_SETTINGS)
+        return !settings_typing();
+    return 0;
 }
 
 int desktop_selection_owned(void)
@@ -10923,9 +11216,46 @@ int desktop_key_char(int ch)
     }
     last_input_tick = timer_ticks();
     if (shutdown_box) {
-        if (ch == 27) { shutdown_box = 0; painted_once = 0; return 1; }
-        if (ch == 'a' || ch == 'A') { shutdown_box = 0; painted_once = 0; power_shutdown(); }
-        if (ch == 'r' || ch == 'R') { shutdown_box = 0; painted_once = 0; power_reboot(); }
+        static const char *const sd_opts[3] = { "Arrêter", "Redémarrer", "Annuler" };
+        if (ch == 27) {
+            shutdown_box = 0;
+            serial_write("wm: shutdown box cancel\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 0x1E || ch == 0x1F || ch == 0x1C || ch == 0x1D) {
+            int fwd = (ch == 0x1F || ch == 0x1D);
+            shutdown_sel = (shutdown_sel + (fwd ? 1 : 2)) % 3;
+            serial_write("wm: shutdown box row ");
+            serial_write_dec((uint64_t)shutdown_sel);
+            serial_write(" ");
+            serial_write(sd_opts[shutdown_sel]);
+            serial_write("\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == ' ') {
+            int pick = shutdown_sel;
+            shutdown_box = 0;
+            shutdown_sel = 0;
+            painted_once = 0;
+            serial_write("wm: shutdown box activate ");
+            serial_write(sd_opts[pick]);
+            serial_write("\n");
+            if (pick == 0) power_shutdown();
+            else if (pick == 1) power_reboot();
+            return 1;
+        }
+        if (ch == 'a' || ch == 'A') {
+            shutdown_box = 0; shutdown_sel = 0; painted_once = 0;
+            serial_write("wm: shutdown box activate Arrêter\n");
+            power_shutdown();
+        }
+        if (ch == 'r' || ch == 'R') {
+            shutdown_box = 0; shutdown_sel = 0; painted_once = 0;
+            serial_write("wm: shutdown box activate Redémarrer\n");
+            power_reboot();
+        }
         return 1;
     }
     if (secure_open) {
@@ -11509,6 +11839,72 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (appmenu_open) {
+        if (ch == 27) { appmenu_close(); return 1; }
+        if (ch == 0x1E || ch == 0x1F || ch == 0x1C || ch == 0x1D) {
+            int fwd = (ch == 0x1F || ch == 0x1D);
+            appmenu_sel = (appmenu_sel + (fwd ? 1 : 3)) % 4;
+            serial_write("wm: app menu row ");
+            serial_write_dec((uint64_t)appmenu_sel);
+            serial_write(" ");
+            serial_write(appmenu_names[appmenu_sel]);
+            serial_write("\n");
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == ' ') {
+            appmenu_activate(appmenu_sel);
+            return 1;
+        }
+        return 1;
+    }
+    if (sysmenu_mode) {
+        if (ch == 27) { sysmenu_end(0); return 1; }
+        if (ch == '\n' || ch == '\r' || ch == ' ') { sysmenu_end(1); return 1; }
+        if (ch == 0x1E || ch == 0x1F || ch == 0x1C || ch == 0x1D) {
+            int id = sysmenu_win;
+            if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
+                struct window *w = &wins[id];
+                int W = gfx_width(), H = gfx_height();
+                if (sysmenu_mode == 1) {
+                    if (ch == 0x1E) w->y -= 16;
+                    else if (ch == 0x1F) w->y += 16;
+                    else if (ch == 0x1C) w->x -= 16;
+                    else w->x += 16;
+                    if (w->x < 0) w->x = 0;
+                    if (w->y < 0) w->y = 0;
+                    if (w->x + w->w > W) w->x = W - w->w;
+                    if (w->y + w->h > H - TASKBAR_H) w->y = H - TASKBAR_H - w->h;
+                    if (w->x < 0) w->x = 0;
+                    if (w->y < 0) w->y = 0;
+                    serial_write("wm: system menu moved x=");
+                    serial_write_dec((uint64_t)w->x);
+                    serial_write(" y=");
+                    serial_write_dec((uint64_t)w->y);
+                    serial_write("\n");
+                } else {
+                    if (ch == 0x1C) w->w -= 16;
+                    else if (ch == 0x1D) w->w += 16;
+                    else if (ch == 0x1E) w->h -= 16;
+                    else w->h += 16;
+                    if (w->w < MIN_W) w->w = MIN_W;
+                    if (w->h < MIN_H) w->h = MIN_H;
+                    if (w->x + w->w > W) w->w = W - w->x;
+                    if (w->y + w->h > H - TASKBAR_H) w->h = H - TASKBAR_H - w->y;
+                    if (w->w < MIN_W) w->w = MIN_W;
+                    if (w->h < MIN_H) w->h = MIN_H;
+                    serial_write("wm: system menu resized w=");
+                    serial_write_dec((uint64_t)w->w);
+                    serial_write(" h=");
+                    serial_write_dec((uint64_t)w->h);
+                    serial_write("\n");
+                }
+                painted_once = 0;
+            }
+            return 1;
+        }
+        return 1;
+    }
     if (ctx_open && ch == 27) {
         if (ctx_kbd && ctx_sub >= 0) {
             ctx_sub = -1;
@@ -11523,23 +11919,32 @@ int desktop_key_char(int ch)
     if (ctx_open) {
         int rows = ctx_rows();
         int W = gfx_width(), H = gfx_height();
-        if (ch == 0x1F || ch == 0x1E) {
+        if (ch == 0x1F || ch == 0x1E ||
+            (ctx_kind == CTX_TITLE && (ch == 0x1C || ch == 0x1D))) {
             ctx_kbd = 1;
+            int fwd = (ch == 0x1F || ch == 0x1D);
             if (ctx_sub >= 0) {
                 int n = ctx_sub_count();
                 if (ctx_sub_sel < 0) ctx_sub_sel = 0;
-                else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
+                else ctx_sub_sel = (ctx_sub_sel + (fwd ? 1 : n - 1)) % n;
                 serial_write("wm: context key sub ");
                 serial_write_dec((uint64_t)ctx_sub_sel);
                 serial_write("\n");
             } else {
-                if (ctx_sel < 0) ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
-                else ctx_sel = (ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
+                if (ctx_sel < 0) ctx_sel = fwd ? 0 : rows - 1;
+                else ctx_sel = (ctx_sel + (fwd ? 1 : rows - 1)) % rows;
                 serial_write("wm: context key row ");
                 serial_write_dec((uint64_t)ctx_sel);
                 serial_write(" ");
                 serial_write(ctx_label(ctx_sel));
                 serial_write("\n");
+                if (ctx_kind == CTX_TITLE) {
+                    serial_write("wm: system menu row ");
+                    serial_write_dec((uint64_t)ctx_sel);
+                    serial_write(" ");
+                    serial_write(ctx_label(ctx_sel));
+                    serial_write("\n");
+                }
             }
             painted_once = 0;
             return 1;
@@ -11584,6 +11989,13 @@ int desktop_key_char(int ch)
             serial_write(" ");
             serial_write(ctx_label(row));
             serial_write("\n");
+            if (ctx_kind == CTX_TITLE) {
+                serial_write("wm: system menu activate row ");
+                serial_write_dec((uint64_t)row);
+                serial_write(" ");
+                serial_write(ctx_label(row));
+                serial_write("\n");
+            }
             ctx_act(row, W, H);
             return 1;
         }
@@ -11954,6 +12366,20 @@ static void close_window_now(int id)
 {
     struct window *w = &wins[id];
 
+    if (sysmenu_mode && sysmenu_win == id)
+        sysmenu_mode = 0;
+    if (appmenu_open && appmenu_win == id)
+        appmenu_close();
+    if (drag_win == id) {
+        drag_armed = 0;
+        dragging = 0;
+        drag_win = -1;
+    }
+    if (resize_win == id) {
+        resizing = 0;
+        resize_win = -1;
+        resize_mask = 0;
+    }
     dbl_id = -1;
     drag_was_max = 0;
     if (w->kind == WIN_CALC) {
@@ -12798,6 +13224,8 @@ void desktop_key(int ev)
 
     case WC_SYS_CLOSE:
         serial_write("wm: hotkey alt-f4\n");
+        if (appmenu_open) appmenu_close();
+        if (sysmenu_mode) sysmenu_end(0);
         if (run_open) {
             serial_write("wm: shortcut Alt+F4 run\n");
             run_close();
@@ -12827,7 +13255,10 @@ void desktop_key(int ev)
         serial_write("wm: shortcut alt-space\n");
         {
             int id = focused();
-            if (id < 0) break;
+            if (id < 0) {
+                klog("wm: system menu with no window");
+                break;
+            }
             ctx_kind = CTX_TITLE;
             ctx_win = id;
             ctx_x = wins[id].x;
@@ -12835,9 +13266,155 @@ void desktop_key(int ev)
             ctx_sub = -1;
             ctx_open = 1;
             ctx_place(ctx_x, ctx_y, W, H);
+            ctx_kbd = 1;
+            ctx_sel = -1;
+            serial_write("wm: system menu open '");
+            serial_write(wins[id].title ? wins[id].title : "");
+            serial_write("' rows=");
+            serial_write_dec((uint64_t)ctx_rows());
+            serial_write("\n");
+            serial_write("wm: system menu row 0 ");
+            serial_write(ctx_label(0));
+            serial_write("\n");
+            klog("wm: system menu open");
             painted_once = 0;
         }
         break;
+
+    case WC_SYS_APP_MENU:
+    case WC_SYS_ALT_TAP: {
+        serial_write(ev == WC_SYS_APP_MENU ? "wm: shortcut F10 menu app\n"
+                                           : "wm: shortcut Alt menu app\n");
+        int id = focused();
+        if (id < 0) {
+            klog("wm: app menu with no window");
+            break;
+        }
+        if (appmenu_open) {
+            appmenu_close();
+            break;
+        }
+        appmenu_open_for(id, W, H);
+        break;
+    }
+
+    case WC_SYS_TAB_WINDOW: {
+        serial_write("wm: shortcut Tab window\n");
+        int f = focused();
+        if (f < 0)
+            break;
+        int pick = -1;
+        for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+            int id = order[i];
+            struct window *w = &wins[id];
+            if (id == f || !w->open || w->min || w->anim_close)
+                continue;
+            if (w->desktop != -1 && w->desktop != current_desktop)
+                continue;
+            pick = id;
+            break;
+        }
+        if (pick < 0) {
+            serial_write("wm: tab window no other\n");
+            break;
+        }
+        raise_window(pick);
+        serial_write("wm: tab window '");
+        serial_write(wins[pick].title ? wins[pick].title : "");
+        serial_write("'\n");
+        klog("wm: tab window %s", wins[pick].title ? wins[pick].title : "");
+        painted_once = 0;
+        break;
+    }
+
+    case WC_SYS_MIN_OTHERS: {
+        serial_write("wm: shortcut Win+Home\n");
+        int f = focused();
+        if (f < 0) {
+            klog("wm: win-home with no active window");
+            break;
+        }
+        int any = 0, n = 0;
+        for (int i = 0; i < WIN_TOTAL; i++) {
+            struct window *w = &wins[i];
+            if (i == f || !w->open || w->anim_close) continue;
+            if (w->desktop != -1 && w->desktop != current_desktop) continue;
+            if (!w->min) any = 1;
+        }
+        for (int i = 0; i < WIN_TOTAL; i++) {
+            struct window *w = &wins[i];
+            if (i == f || !w->open || w->anim_close) continue;
+            if (w->desktop != -1 && w->desktop != current_desktop) continue;
+            if (any) {
+                if (w->min) continue;
+                w->min = 1; w->anim_min = anim_clock(); w->paint_close = 0; n++;
+            } else {
+                if (!w->min) continue;
+                w->min = 0; w->anim_min = 0; n++;
+            }
+        }
+        if (any) {
+            serial_write("wm: others minimised ");
+            serial_write_dec((uint64_t)n);
+            serial_write("\n");
+            klog("wm: minimize others %d", n);
+        } else {
+            serial_write("wm: others restored ");
+            serial_write_dec((uint64_t)n);
+            serial_write("\n");
+            klog("wm: restore others %d", n);
+        }
+        painted_once = 0;
+        break;
+    }
+
+    case WC_SYS_MOVE_HALF_LEFT:
+    case WC_SYS_MOVE_HALF_RIGHT: {
+        int right = (ev == WC_SYS_MOVE_HALF_RIGHT);
+        serial_write(right ? "wm: shortcut Win+Shift+Right\n"
+                           : "wm: shortcut Win+Shift+Left\n");
+        int id = focused();
+        if (id < 0) {
+            klog("wm: move half with no window");
+            break;
+        }
+        struct window *w = &wins[id];
+        int work = H - TASKBAR_H;
+        if (!w->max && w->snap == SNAP_NONE) {
+            w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+        }
+        if (w->max)
+            set_maximised(w, 0, W, H);
+        int nx = right ? W / 2 : 0;
+        int ny = w->y;
+        if (ny < 0) ny = 0;
+        if (ny + w->h > work) ny = work - w->h;
+        if (ny < 0) ny = 0;
+        w->x = nx;
+        w->y = ny;
+        w->max = 0;
+        w->snap = right ? SNAP_RIGHT : SNAP_LEFT;
+        serial_write("wm: moved half ");
+        serial_write(right ? "right" : "left");
+        serial_write(" x="); serial_write_dec((uint64_t)w->x);
+        serial_write(" y="); serial_write_dec((uint64_t)w->y);
+        serial_write(" w="); serial_write_dec((uint64_t)w->w);
+        serial_write(" h="); serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
+        serial_write("wm: title rect ");
+        serial_write_dec((uint64_t)w->x);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->y);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->w);
+        serial_write(",");
+        serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
+        klog("wm: moved to %s half", right ? "right" : "left");
+        desktop_persist_windows();
+        painted_once = 0;
+        break;
+    }
 
     case WC_SYS_PROPERTIES: {
         serial_write("wm: shortcut Alt+Entree\n");
@@ -12919,6 +13496,52 @@ void desktop_key(int ev)
 
     case WC_SYS_MAGNIFY_CLOSE:
         serial_write("wm: shortcut Win+Echap\n");
+        if (sysmenu_mode) { sysmenu_end(0); break; }
+        if (drag_armed || dragging) {
+            int id = drag_cancel_win;
+            if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
+                struct window *w = &wins[id];
+                w->x = drag_cancel_x; w->y = drag_cancel_y;
+                w->w = drag_cancel_w; w->h = drag_cancel_h;
+                w->snap = drag_cancel_snap; w->max = drag_cancel_max;
+                serial_write("wm: drag cancel '");
+                serial_write(w->title ? w->title : "");
+                serial_write("'\n");
+            }
+            drag_armed = 0; dragging = 0; drag_win = -1;
+            drag_restore = 0; drag_was_max = 0; dbl_id = -1;
+            klog("wm: drag cancelled");
+            painted_once = 0;
+            break;
+        }
+        if (resizing) {
+            int id = resize_win;
+            if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
+                struct window *w = &wins[id];
+                w->x = resize_cancel_x; w->y = resize_cancel_y;
+                w->w = resize_cancel_w; w->h = resize_cancel_h;
+                w->snap = resize_cancel_snap; w->max = resize_cancel_max;
+            }
+            resizing = 0; resize_mask = 0; resize_changed = 0; resize_win = -1;
+            serial_write("wm: resize cancel\n");
+            klog("wm: resize cancelled");
+            painted_once = 0;
+            break;
+        }
+        if (drag_file_active || desktop_file_dragging || desktop_file_drag_armed ||
+            icon_dragging || icon_drag_armed || explorer_dnd_active_inst(0) ||
+            explorer_dnd_active_inst(1)) {
+            explorer_dnd_cancel_inst(0);
+            explorer_dnd_cancel_inst(1);
+            drag_file_active = 0; drag_file[0] = '\0';
+            desktop_file_dragging = 0; desktop_file_drag_armed = 0;
+            desktop_file_drag_idx = -1;
+            icon_dragging = 0; icon_drag_armed = 0; icon_drag_idx = -1;
+            serial_write("wm: drag cancel\n");
+            klog("wm: drag cancelled");
+            painted_once = 0;
+            break;
+        }
         if (magnify_zoom > 100) {
             magnify_zoom = 100;
             magnify_last_left = magnify_last_top = -1;
@@ -13253,6 +13876,8 @@ void desktop_key(int ev)
         /* Escape closes the topmost menu or flyout first, the way Windows
          * does. The calendar is already dismissed at the top of this
          * function for every event, so it is not repeated here. */
+        if (sysmenu_mode) { sysmenu_end(0); break; }
+        if (appmenu_open) { appmenu_close(); break; }
         if (explorer_dnd_active_inst(0) || explorer_dnd_active_inst(1) ||
             desktop_file_dragging || desktop_file_drag_armed ||
             icon_dragging || icon_drag_armed) {
@@ -13279,7 +13904,7 @@ void desktop_key(int ev)
         else if (desk_msg_open) { desk_msg_close(); }
         else if (desk_openwith) { desk_openwith_cancel(); }
         else if (desk_props_open) { desk_props_close(); }
-        else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
+        else if (shutdown_box) { shutdown_box = 0; shutdown_sel = 0; painted_once = 0; serial_write("wm: shutdown box cancel\n"); }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
         else if (run_open) { run_close(); }
         else if (quicklink_open) { serial_write("wm: quicklink cancel\n"); quicklink_close(); }
@@ -14275,16 +14900,20 @@ static void draw_shutdown_box(int W, int H)
 {
     int dw = 320, dh = 160;
     int dx = (W - dw)/2, dy = (H - dh)/2;
+    int mx = mouse_x(), my = mouse_y();
     gfx_blend_rect(0, 0, W, H, C_BLACK, 100);
+    gfx_shadow_round(dx, dy, dw, dh, 8, 22, 7, 150);
     gfx_fill(dx, dy, dw, dh, C_WHITE);
     gfx_round_rect(dx, dy, dw, dh, 8, C_CHROME_EDGE);
     gfx_text_ui_bold(dx + 20, dy + 16, "Arrêter l'ordinateur", C_INK);
     const char *opts[3] = { "Arrêter", "Redémarrer", "Annuler" };
     for (int i = 0; i < 3; i++) {
         int bx = dx + 20, by = dy + 50 + i*34;
-        gfx_fill(bx, by, dw - 40, 28, C_HOVER);
-        gfx_round_rect(bx, by, dw - 40, 28, 4, C_CHROME_EDGE);
-        gfx_text_ui(bx + 12, by + 6, opts[i], C_INK);
+        int hot = mx >= bx && mx < bx + dw - 40 && my >= by && my < by + 28;
+        int sel = (i == shutdown_sel);
+        gfx_fill(bx, by, dw - 40, 28, sel ? C_ACCENT : (hot ? C_HOVER : C_HOVER));
+        gfx_round_rect(bx, by, dw - 40, 28, 4, sel ? C_ACCENT_DEEP : C_CHROME_EDGE);
+        gfx_text_ui(bx + 12, by + 6, opts[i], sel ? C_WHITE : C_INK);
     }
 }
 
@@ -14451,6 +15080,25 @@ static void tb_activate_id(int id)
         raise_window(pick);
         klog("wm: taskbar raised");
     }
+}
+
+/* A double-click on a resize border is deliberately inert: the first press
+ * may arm a resize, but the second within the double-click window is dropped
+ * instead of restarting it or being mistaken for a title double-click. */
+static int edge_double_click(int id, int mx, int my)
+{
+    uint64_t now = anim_clock();
+    if (edge_dbl_id == id && now - edge_dbl_tick <= DBL_CLICK_TICKS &&
+        mx >= edge_dbl_x - 8 && mx <= edge_dbl_x + 8 &&
+        my >= edge_dbl_y - 8 && my <= edge_dbl_y + 8) {
+        edge_dbl_id = -1;
+        return 1;
+    }
+    edge_dbl_id = id;
+    edge_dbl_tick = now;
+    edge_dbl_x = mx;
+    edge_dbl_y = my;
+    return 0;
 }
 
 static void handle_press(int mx, int my, int W, int H)
@@ -14750,15 +15398,20 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
     if (shutdown_box) {
+        static const char *const sd_opts[3] = { "Arrêter", "Redémarrer", "Annuler" };
         int dw = 320, dh = 160;
         int dx = (W - dw)/2, dy = (H - dh)/2;
         for (int i = 0; i < 3; i++) {
             int bx = dx + 20, by = dy + 50 + i*34;
             if (mx >= bx && mx < bx + dw - 40 && my >= by && my < by + 28) {
+                shutdown_box = 0;
+                shutdown_sel = 0;
+                painted_once = 0;
+                serial_write("wm: shutdown box click ");
+                serial_write(sd_opts[i]);
+                serial_write("\n");
                 if (i == 0) power_shutdown();
                 else if (i == 1) power_reboot();
-                shutdown_box = 0;
-                painted_once = 0;
                 return;
             }
         }
@@ -14899,6 +15552,16 @@ static void handle_press(int mx, int my, int W, int H)
                 return;
             }
         }
+        return;
+    }
+
+    /* The application menu owns the press while it is open, like any menu. */
+    if (appmenu_open) {
+        int row = appmenu_row_at(mx, my, W, H);
+        if (row >= 0)
+            appmenu_activate(row);
+        else
+            appmenu_close();
         return;
     }
 
@@ -15626,9 +16289,18 @@ static void handle_press(int mx, int my, int W, int H)
          * BTN_DY, so it never overlaps the minimise / maximise / close buttons;
          * below it the title bar still drags, and the buttons still act. */
         if (!w->max && my < w->y + RESIZE_EDGE) {
+            if (edge_double_click(id, mx, my)) {
+                serial_write("wm: border double-click ignored\n");
+                klog("wm: border double-click ignored");
+                painted_once = 0;
+                return;
+            }
             int m = RS_TOP;
             if (mx < w->x + RESIZE_EDGE)         m |= RS_LEFT;
             if (mx >= w->x + w->w - RESIZE_EDGE) m |= RS_RIGHT;
+            resize_cancel_x = w->x; resize_cancel_y = w->y;
+            resize_cancel_w = w->w; resize_cancel_h = w->h;
+            resize_cancel_snap = w->snap; resize_cancel_max = w->max;
             snap_detach_for_resize(w);
             resizing = 1;
             resize_win = id;
@@ -15720,12 +16392,19 @@ static void handle_press(int mx, int my, int W, int H)
         dbl_x = mx;
         dbl_y = my;
         dbl_snapped = (w->snap != SNAP_NONE) ? 1 : 0;
+        drag_cancel_win = id;
+        drag_cancel_x = w->x; drag_cancel_y = w->y;
+        drag_cancel_w = w->w; drag_cancel_h = w->h;
+        drag_cancel_snap = w->snap; drag_cancel_max = w->max;
         if (w->max) {
             /* A maximised title restores only when the drag actually moves,
              * not on the press: wait for the second press of a double-click
              * to see the same title bar and restore through set_maximised(). */
             drag_was_max = 1;
             drag_restore = 0;
+            drag_grab_x = mx - w->x;
+            drag_grab_y = my - w->y;
+            drag_grab_w = w->w > 0 ? w->w : 1;
         } else {
             drag_was_max = 0;
             /* Remember whether this drag started from a snapped tile, so the
@@ -15770,10 +16449,30 @@ static void handle_press(int mx, int my, int W, int H)
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
             continue;
+        int was_active = (id == focused());
         raise_window(id);
         sel_icon = -1;
+        if (!was_active) {
+            /* A click on an inactive window activates it without reaching
+             * the application content behind the chrome. */
+            serial_write("wm: window activated by click '");
+            serial_write(w->title ? w->title : "");
+            serial_write("'\n");
+            klog("wm: window activated by click %s", w->title ? w->title : "");
+            painted_once = 0;
+            return;
+        }
         int edge = w->max ? RS_NONE : resize_edge_at(w, mx, my);
         if (edge) {
+            if (edge_double_click(id, mx, my)) {
+                serial_write("wm: border double-click ignored\n");
+                klog("wm: border double-click ignored");
+                painted_once = 0;
+                return;
+            }
+            resize_cancel_x = w->x; resize_cancel_y = w->y;
+            resize_cancel_w = w->w; resize_cancel_h = w->h;
+            resize_cancel_snap = w->snap; resize_cancel_max = w->max;
             snap_detach_for_resize(w);
             resizing = 1;
             resize_win = id;
@@ -19523,13 +20222,30 @@ void desktop_frame(void)
                 dw->snap = SNAP_NONE;
                 dw->w = rw;
                 dw->h = rh;
-                dw->x = drag_arm_x - rw / 2;
-                dw->y = drag_arm_y - TITLE_H / 2;
+                /* Restore under the cursor: keep the same relative horizontal
+                 * position in the restored width, and the same title-bar grip
+                 * vertically, as Windows does when a maximised window is
+                 * dragged off the top of the screen. */
+                int relx = drag_grab_x * rw / drag_grab_w;
+                int gy = drag_grab_y;
+                if (gy < 0) gy = 0;
+                if (gy > TITLE_H - 1) gy = TITLE_H / 2;
+                dw->x = drag_arm_x - relx;
+                dw->y = drag_arm_y - gy;
                 clamp_to_desktop(dw, W, H);
                 grab_dx = drag_arm_x - dw->x;
                 grab_dy = drag_arm_y - dw->y;
                 drag_restore = 0;
                 drag_was_max = 0;
+                serial_write("wm: drag restore under cursor x=");
+                serial_write_dec((uint64_t)dw->x);
+                serial_write(" y=");
+                serial_write_dec((uint64_t)dw->y);
+                serial_write(" w=");
+                serial_write_dec((uint64_t)dw->w);
+                serial_write(" h=");
+                serial_write_dec((uint64_t)dw->h);
+                serial_write("\n");
                 serial_write("wm: window restored\n");
                 serial_write("wm: title rect ");
                 serial_write_dec((uint64_t)dw->x);
@@ -20894,6 +21610,8 @@ void desktop_frame(void)
         draw_search(W, H);
     if (quicklink_open)
         draw_quicklink(W, H);
+    if (appmenu_open)
+        draw_appmenu(W, H);            /* F10 / Alt application menu             */
     if (ctx_open)
         draw_ctx(W, H);                /* the second button's menu              */
     if (clock_ctx_open)
