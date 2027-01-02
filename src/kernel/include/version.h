@@ -172,5 +172,4 @@
  * lus depuis le noyau (SYS_NET_SOCKETS), socket processus PFD_SOCK et
  * boucle locale TCP. */
 #define WC_VERSION "0.1.924"
-#define WC_VERSION "0.1.923"
 #endif
